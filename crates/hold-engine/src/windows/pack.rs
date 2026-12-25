@@ -2,24 +2,32 @@
 //! ([`Run::unpack`]) by the way F5 extracts what it is given (`extract`), or tested
 //! ([`Run::check`]). What goes wrong with one archive never stops the others, and names it.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use hold_archive::{ArchiveError, CompressOptions, Format, Table, Watcher};
-use hold_core::messages::WRONG_PASSWORD;
-use hold_core::ops::{Done, Failure, OnConflict, Outcome, PackFormat, Progress, Resolve, Source};
+use hold_archive::{ArchiveError, CompressOptions, Format, LINKS_NAMED, Table, Watcher};
+use hold_core::messages::{ARCHIVE_LOCKED, WRONG_PASSWORD};
+use hold_core::ops::{Done, Failure, OnConflict, Outcome, PackFormat, Progress, Source, Stamp};
 use hold_core::path;
+use hold_core::settings::PackLevel;
 use hold_win::wide::verbatim;
 
 use super::extract::{PAUSED_TICK, Stop, needs_password};
-use super::ops::{Run, free_path, name_of, stamp_of};
+use super::ops::{Given, Run, folder_there, free_path, name_of, stamp_of};
 use crate::ops::OpCtl;
 
-/// How hard a new archive is compressed, from 0 to 9: what 7-Zip and Explorer do by default.
-const LEVEL: u32 = 5;
+/// How hard a new archive is compressed, from 0 to 9 (`archives.level`): « Normale » is what
+/// 7-Zip and Explorer do by default.
+fn level_of(level: PackLevel) -> u32 {
+    match level {
+        PackLevel::Fast => 1,
+        PackLevel::Normal => 5,
+        PackLevel::Strong => 9,
+    }
+}
 
 /// Blocks while the operation is paused; then, whether it is cancelled.
 fn stopped(ctl: &OpCtl) -> bool {
@@ -70,7 +78,13 @@ impl Watcher for Testing<'_> {
 
 impl Run<'_> {
     /// A new archive of `sources` at `dest`, or beside what has that name.
-    pub(super) fn compress(&mut self, sources: &[Source], dest: &Path, format: PackFormat) {
+    pub(super) fn compress(
+        &mut self,
+        sources: &[Source],
+        dest: &Path,
+        format: PackFormat,
+        level: PackLevel,
+    ) {
         let paths: Vec<PathBuf> = sources.iter().map(|s| s.path.clone()).collect();
         let format = match format {
             PackFormat::Zip => Format::Zip,
@@ -88,11 +102,18 @@ impl Run<'_> {
         };
         let options = CompressOptions::default();
         let stop = || stopped(ctl);
-        let made =
-            hold_archive::compress_with(&paths, dest, format, LEVEL, &options, &mut tell, &stop);
+        let made = hold_archive::compress_with(
+            &paths,
+            dest,
+            format,
+            level_of(level),
+            &options,
+            &mut tell,
+            &stop,
+        );
         let failed = match made {
             Ok(stats) => {
-                self.out.links = stats.skipped_links;
+                self.left_out(stats.skipped_links, stats.links_named);
                 self.out.done.push(archive_made(stats.path, &stats.folders));
                 stats.failed
             }
@@ -120,7 +141,7 @@ impl Run<'_> {
         for archive in archives {
             let read = tables.table(archive, &|| ctl.cancelled());
             let read = read.map_err(Stop::from).and_then(|table| {
-                let known = tables.passwords().get(archive).is_some();
+                let known = self.password(archive).is_some();
                 match !known && needs_password(&table, &[], "") {
                     true => Err(Stop::Locked(false)),
                     false => Ok(table),
@@ -141,19 +162,23 @@ impl Run<'_> {
     }
 
     /// Extracts all of each of `archives` to `dest`.
-    pub(super) fn unpack(
-        &mut self,
-        archives: &[PathBuf],
-        dest: &Path,
-        how: (OnConflict, &[(PathBuf, Resolve)]),
-    ) {
+    pub(super) fn unpack(&mut self, archives: &[PathBuf], dest: &Path, how: (OnConflict, &Given)) {
         let Some(opened) = self.open_all(archives) else {
             return;
         };
         let parts = |a: &PathBuf| hold_archive::volume_set(a);
         let kept: Vec<PathBuf> = archives.iter().flat_map(parts).collect();
         let mut used = Vec::new();
+        // (looked at by a redo only)
+        let mut wrote = HashMap::new();
         self.each(&opened, archives.len() > 1, |sub, archive, table| {
+            // (gone since the last archive)
+            if sub.ctl.quiet()
+                && let Err(gone) = folder_there(dest)
+            {
+                sub.out.fatal = Some(gone);
+                return;
+            }
             let into = match table.single_root() {
                 Some(_) => dest.to_path_buf(),
                 None => {
@@ -163,7 +188,12 @@ impl Run<'_> {
                 }
             };
             sub.kept = kept.clone();
+            sub.wrote = std::mem::take(&mut wrote);
             sub.extract_all(archive, table, &into, how);
+            if !how.1.is_empty() || how.0 == OnConflict::ReplaceSame {
+                wrote = std::mem::take(&mut sub.wrote);
+                wrote.extend(written(&sub.out));
+            }
         });
     }
 
@@ -173,7 +203,7 @@ impl Run<'_> {
             return;
         };
         self.each(&opened, archives.len() > 1, |sub, archive, table| {
-            let password = sub.on.tables.passwords().get(archive);
+            let password = sub.password(archive);
             let tell = sub.tell(table.weight(""));
             let testing = Testing {
                 ctl: sub.ctl,
@@ -234,13 +264,19 @@ impl Run<'_> {
         }
         let mut fatal = out.fatal;
         if out.locked.is_some() {
-            // (it is asked for the next time)
-            self.on.tables.passwords().forget(archive);
-            fatal = Some(WRONG_PASSWORD.to_string());
+            self.forget_password(archive);
+            fatal = Some(match self.ctl.quiet() {
+                true => ARCHIVE_LOCKED.to_string(),
+                false => WRONG_PASSWORD.to_string(),
+            });
         }
         let name = name_of(archive);
         match fatal {
-            Some(message) if several => self.out.failed.push(Failure { name, message }),
+            Some(message) if several => self.out.failed.push(Failure {
+                name,
+                message,
+                check: None,
+            }),
             Some(message) => self.out.fatal = Some(message),
             None => {
                 // (what is said of the archive itself has its name already)
@@ -255,6 +291,13 @@ impl Run<'_> {
             }
         }
         self.out.links += out.links;
+        let named = out.links_named.into_iter().map(|link| match several {
+            true => format!("{}\\{link}", name_of(archive)),
+            false => link,
+        });
+        self.out.links_named.extend(named);
+        self.out.links_named.truncate(LINKS_NAMED);
+        self.out.skipped += out.skipped;
         self.out.files += out.files;
         self.out.unverified |= out.unverified;
         self.out.open_ended |= out.open_ended;
@@ -307,6 +350,18 @@ fn archive_made(at: PathBuf, folders: &[PathBuf]) -> Done {
         path: top.clone(),
         made: made.collect(),
     }
+}
+
+/// The files and folders an extraction made, by [`path::key`], as it left them.
+fn written(out: &Outcome) -> impl Iterator<Item = (String, Stamp)> {
+    let made = out.done.iter().flat_map(|d| match d {
+        Done::Unpacked { path, made } => (made.iter())
+            .map(|(rel, stamp)| (path.join(rel), *stamp))
+            .collect(),
+        _ => Vec::new(),
+    });
+    let alone = out.seen.iter().cloned();
+    made.chain(alone).map(|(p, stamp)| (path::key(&p), stamp))
 }
 
 #[cfg(test)]

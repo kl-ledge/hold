@@ -4,6 +4,8 @@
 // The snapshot's shape is pinned by crates/hold-core/tests/fixtures/snapshot.json.
 const path = require("path");
 const fs = require("fs");
+/** Rust's snapshot fixture: the lot 6 fields come from it. */
+const FIXTURE = JSON.parse(fs.readFileSync(path.join(__dirname, "../../crates/hold-core/tests/fixtures/snapshot.json"), "utf8"));
 
 const root = path.resolve(__dirname, "../..");
 const fixture = JSON.parse(fs.readFileSync(path.join(root, "crates/hold-core/tests/fixtures/snapshot.json"), "utf8"));
@@ -12,9 +14,9 @@ const NBSP = "\u00a0";
 /** Sizes as Rust writes them: a no-break space before the unit. */
 const sz = (text) => text.replace(/ (o|Ko|Mo|Go|To)$/, `${NBSP}$1`);
 const HIDDEN = 1;
-const up = ["..", "", "<HAUT>", "", "up", null, 0];
-const D = (name, date, hidden) => [name, "", "<DOSSIER>", date, "dir", null, hidden ? HIDDEN : 0];
-const F = (name, ext, size, date, hidden) => [name, ext, sz(size), date, "file", null, hidden ? HIDDEN : 0];
+const up = ["..", "", "<HAUT>", "", "up", null, 0, null, null];
+const D = (name, date, hidden) => [name, "", "<DOSSIER>", date, "dir", null, hidden ? HIDDEN : 0, null, null];
+const F = (name, ext, size, date, hidden) => [name, ext, sz(size), date, "file", null, hidden ? HIDDEN : 0, null, null];
 
 // the drives of the mockup's popup (`drivesData()`): root, name, free, total, use, icon
 const drives = [
@@ -129,7 +131,7 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
   }
   const marked = new Set(more.marked ?? []);
   const plain = typeof list === "function" ? list : (i) => list[i];
-  const markOf = (row) => (marked.has(row[1] ? `${row[0]}.${row[1]}` : row[0]) ? [...row.slice(0, 6), row[6] | MARKED] : row);
+  const markOf = (row) => (marked.has(row[1] ? `${row[0]}.${row[1]}` : row[0]) ? [...row.slice(0, 6), row[6] | MARKED, ...row.slice(7)] : row);
   rowCount ??= list.length;
   if (marked.size > 0) summary = MARKED_SUMMARY;
   const atRoot = p.endsWith("\\");
@@ -170,7 +172,7 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     split: !!more.split,
     activePane: active,
     prompt: `${folders[active]}>`,
-    letters: "commandLine",
+    letters: "quickFilter",
     functionBar: true,
     functionKeys: fixture.functionKeys,
     favorites: favorites(folders),
@@ -183,6 +185,8 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
       current: r.startsWith(drive),
     })),
     showHidden: hidden,
+    // lot 6 PR 8: no colour rule
+    fileColors: [],
     keymap: fixture.keymap,
     update: UPDATES[update],
     // lot 3: no operation, no window (the lot 3 states put theirs with `ops3`)
@@ -193,9 +197,13 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     viewer: null,
     // lot 5: « Rechercher partout » closed (the lot 5 states put theirs with `ops5`)
     search: null,
+    agents: null,
     indexTip: "Index à jour · 3 lecteurs",
     // lot 5 PR 3: Alt F7's window closed (the lot 5 states put theirs with `ops5`)
     advanced: null,
+    // lot 6: the settings as Rust's fixture has them, and Hold's coral (the theme is the URL's)
+    settings: structuredClone(FIXTURE.settings),
+    theme: { theme: "auto", accent: { kind: "hold", name: "coral" }, uiScale: 100 },
   };
   return { snapshot, rows, rowCount, generation };
 }
@@ -371,7 +379,7 @@ function withKey(row, view) {
       : view === "icons" && row[0] in THUMBS
         ? thumbKey(row[0])
         : `t:${row[1].toLowerCase()}:${size}`;
-  return [...row.slice(0, 5), key, row[6]];
+  return [...row.slice(0, 5), key, ...row.slice(6)];
 }
 
 /** The thumbnail of a key, if it is one of THUMBS'. */
@@ -531,6 +539,7 @@ const LOT3 = {
       header: "Copies · 1 sur 1",
       question: {
         kind: "conflict",
+        at: 0,
         op: 1,
         text: "« rapport.pdf » existe déjà dans E:\\Sauvegarde.",
         newLine: "Nouveau : 1,2\u00a0Mo · 20/12/2026 15:33 · plus récent",
@@ -806,6 +815,12 @@ const OPEN_KEYS = [
   ["Ctrl Entrée", "dans l'autre volet"],
 ];
 
+/** The same as Rust writes them since 2026-12-24, shorter: Tab joined them. */
+const SHORT_KEYS = [
+  ["Entrée", "ouvrir"],
+  ["Ctrl Entrée", "autre volet"],
+];
+
 /** The search open on `text`, with `more` over it. */
 const SEARCH = (text, more = {}) => ({
   open: true,
@@ -823,6 +838,7 @@ const SEARCH = (text, more = {}) => ({
   history: [],
   footer: null,
   contentToo: null,
+  scope: { everywhere: true, label: "Partout", path: null },
   ...more,
 });
 
@@ -959,6 +975,37 @@ const LOT5 = {
     });
     s.indexTip = "Index à jour · 3 lecteurs";
   },
+  // Ctrl F in the open folder, walked, and nothing found there (spec of 2026-12-24)
+  dossier: (s) => {
+    const rows = HITS.filter(([, w]) => w.startsWith("D:\\Projets"));
+    s.search = SEARCH("facture", {
+      rows: rows.map((h) => hitRow(h, "facture")),
+      total: rows.length,
+      chosen: 0,
+      countLine: `${rows.length} résultats pour l'instant`,
+      indexLine: "Recherche en cours…",
+      footer: [...SHORT_KEYS, ["Maj Entrée", "dans un onglet"], ["Alt F7", "recherche avancée"], ["Tab", "partout"]],
+      scope: { everywhere: false, label: "Projets", path: P },
+    });
+  },
+  dossiervide: (s) => {
+    s.search = SEARCH("facture 2025", {
+      countLine: "Aucun résultat",
+      indexLine: P,
+      emptyLine: "Aucun nom ne contient « facture 2025 » dans ce dossier.",
+      contentToo: "Chercher aussi dans le contenu (Alt Maj F7)",
+      footer: [
+        ["Entrée", "chercher dans le contenu"],
+        ["Alt F7", "recherche avancée"],
+        ["Tab", "partout"],
+      ],
+      scope: { everywhere: false, label: "Relevés bancaires 2025", path: P },
+    });
+  },
+  partout: (s) => {
+    LOT5.frappe(s);
+    s.search.footer = [...SHORT_KEYS, ["Maj Entrée", "dans un onglet"], ["Alt F7", "recherche avancée"], ["Tab", "ce dossier"]];
+  },
   historique: (s) => {
     const past = [
       ["facture", "aujourd'hui 09:12"],
@@ -1054,9 +1101,603 @@ STATES.push(
     ops5: scene,
     whole: true,
   })),
+  // Ctrl F in the open folder, and everywhere with every key of its foot: no mockup
+  ...["dossier", "dossiervide", "partout"].map((scene) => ({ name: `recherche-${scene}`, state: "normal", split: true, ops5: scene })),
   // the field closed, and under 960 px a magnifier: no mockup
   { name: "recherche-fermee", state: "normal" },
   { name: "recherche-loupe", state: "normal", size: [900, 640] },
 );
 
-module.exports = { scenario, STATES, THUMBS, thumbOf, LOT3, LOT4, LOT5 };
+// ---- Lot 6: the Settings window (docs/mockups/lot-6/Parametres.dc.html, 1280 × 800, dark and light) ----
+// Each state is the mockup's scene, the window opened on its section, the values as the scene draws them. Général
+// has no Total Commander card until PR 12, Affichage neither Colonnes nor Couleurs until PRs 7 and 8.
+const LOT6 = {
+  // Berth installed and followed, its accent not Windows'
+  general: (s) => {
+    s.theme.accent = { kind: "berth", light: "#d6543d", dark: "#f27a63", windows: false };
+  },
+  affichage: () => {},
+  volets: () => {},
+  commande: (s) => {
+    s.settings.values.commandHistory = 50;
+    s.settings.terminals = { wt: true, pwsh: true, distros: ["Ubuntu"] };
+  },
+  // settings.json changed outside Hold and no longer read
+  casse: (s) => {
+    LOT6.general(s);
+    s.settings.file = { state: "broken", reason: "expected `,` or `}` at line 14 column 3" };
+  },
+  // Tri d'un nouvel onglet open
+  liste: () => {},
+  // Rétablir's dialog and Chercher are drawn on Copies (PR 4): the app shows them on Général and Affichage
+  retablir: (s) => {
+    LOT6.general(s);
+    s.settings.values.theme = "dark";
+    s.settings.values.startup.panes = s.settings.defaults.startup.panes === "two" ? "one" : "two";
+    s.settings.values.startup.tabs = s.settings.defaults.startup.tabs === "restore" ? "home" : "restore";
+    s.settings.notDefault.general = 3;
+  },
+  chercher: () => {},
+  // PR 4's sections, the values as the mockup draws them
+  favoris: (s) => {
+    const fav = (at, name, path, items = null) => ({ at, name, path, missing: false, items });
+    s.settings.favorites = [
+      fav([0], "Projets", "D:\\Projets"),
+      fav([1], "Téléchargements", "C:\\Users\\moi\\Downloads"),
+      fav([2], "Travail", null, [
+        fav([2, 0], "Dépôt pdvipw01", "\\\\pdvipw01.dev.speos.lan\\depot"),
+        fav([2, 1], "Recette", "D:\\Recette\\2026"),
+        fav([2, 2], "Livraisons", "E:\\Livraisons"),
+      ]),
+      fav([3], "Total Commander", null, [
+        fav([3, 0], "Outils", "C:\\Outils"),
+        fav(
+          [3, 1],
+          "Clients",
+          null,
+          [0, 1, 2, 3, 4, 5].map((i) => fav([3, 1, i], `Client ${i + 1}`, `D:\\Clients\\${i + 1}`)),
+        ),
+      ]),
+    ];
+  },
+  copies: () => {},
+  recherche: (s) => {
+    const drive = (letter, label, media, fs, indexed, names, removable = false) => ({
+      letter,
+      label,
+      fs,
+      indexed,
+      names,
+      byDefault: indexed,
+      removable,
+      media,
+      building: null,
+    });
+    s.settings.drives = [
+      drive("C", "Windows", "ssd", "NTFS", true, 1214380),
+      drive("D", "Données", "ssd", "NTFS", true, 402115),
+      drive("E", "Sauvegardes", "hdd", "NTFS", false, null),
+      drive("F", "", "usb", "exFAT", false, null, true),
+    ];
+    s.settings.values.indexExcluded = ["node_modules", ".git", "AppData", "$Recycle.Bin", "D:\\Projets\\archives-2019"];
+    s.settings.defaults.indexExcluded = ["node_modules", ".git", "AppData", "$Recycle.Bin"];
+    s.settings.values.searchHistory = { searches: 8, names: 20 };
+    s.settings.notDefault.search = 1;
+  },
+  archives: () => {},
+  visionneuse: (s) => {
+    s.settings.values.editor = "C:\\Program Files\\Notepad++\\notepad++.exe";
+    s.settings.notDefault.viewer = 1;
+  },
+  groupe: (s) => LOT6.favoris(s),
+};
+const SECTION_OF = {
+  general: "Général",
+  affichage: "Affichage",
+  volets: "Volets et onglets",
+  commande: "Ligne de commande",
+  casse: "Général",
+  liste: "Volets et onglets",
+  retablir: "Général",
+  chercher: "Affichage",
+  favoris: "Favoris",
+  copies: "Copies",
+  recherche: "Recherche et index",
+  archives: "Archives",
+  visionneuse: "Visionneuse",
+  groupe: "Favoris",
+};
+// what is done in the window before the shot
+const SETTINGS_ACT = {
+  liste: { click: '[aria-label="Tri d’un nouvel onglet"]' },
+  retablir: { click: ".hold-set-reset" },
+  chercher: { type: "cachés" },
+  favoris: { click: '[role="treeitem"][aria-label="Dépôt pdvipw01"]' },
+  groupe: { click: '[role="treeitem"][aria-label="Travail"]', key: "Delete" },
+};
+
+STATES.push(
+  ...Object.keys(LOT6).map((scene) => ({
+    name: `parametres-${scene}`,
+    state: "normal",
+    ops6: scene,
+    settingsSection: SECTION_OF[scene],
+    settingsAct: SETTINGS_ACT[scene],
+    mockup: { file: "lot-6/Parametres.dc.html", props: { scene }, themes: true },
+  })),
+);
+
+// Copies with a limit and the check on (no mockup draws it: the field takes the limit, Rétablir is active)
+LOT6["copies-limitee"] = (s) => {
+  s.settings.values.copies = { speedLimit: 20, verify: true };
+  s.settings.notDefault.copies = 2;
+};
+STATES.push({ name: "parametres-copies-limitee", state: "normal", ops6: "copies-limitee", settingsSection: "Copies" });
+
+// Taille de l'interface (decision of the owner, 2026-12-24: 100 to 200 %, the whole window and Settings): the render
+// zooms as the webview does (window.cjs); no mockup draws it
+LOT6["echelle-100"] = (s) => {
+  s.theme.uiScale = 100;
+};
+LOT6["echelle-150"] = (s) => {
+  s.theme.uiScale = 150;
+  s.settings.values.display.uiScale = 150;
+};
+STATES.push(
+  ...["echelle-100", "echelle-150"].map((scene) => ({ name: `fichiers-${scene}`, state: "normal", ops6: scene })),
+  // a search's results tab, whose grid has its Dossier column
+  { name: "resultats-echelle-150", state: "normal", ops6: "echelle-150", ops5: "fin", split: true, whole: true },
+  // the Settings window at the same scale, on its Affichage section
+  ...["echelle-100", "echelle-150"].map((scene) => ({ name: `parametres-${scene}`, state: "normal", ops6: scene, settingsSection: "Affichage" })),
+  // 200 % on a 1536 px wide screen: 768 px CSS, under #36's 800 px, where « Paramètres » must stay (review-qa's F1)
+  { name: "parametres-echelle-200-etroite", state: "normal", ops6: "echelle-200", settingsSection: "Affichage", size: [1536, 1280] },
+);
+LOT6["echelle-200"] = (s) => {
+  s.theme.uiScale = 200;
+  s.settings.values.display.uiScale = 200;
+};
+
+// Favoris with one favourite, as a first use leaves it (review-qa's P1: the dark palette of this window, against
+// favoris.png)
+LOT6["favoris-un"] = (s) => {
+  s.settings.favorites = [{ at: [0], name: "Projets", path: "D:\\Projets", missing: false, items: null }];
+};
+STATES.push({ name: "parametres-favoris-un", state: "normal", ops6: "favoris-un", settingsSection: "Favoris" });
+
+// Lot 6 PR 7, the columns of Détails (affichage.png, spec « Affichage »). The rows' Attr. letters, as the listing would
+// give them: L read-only, C hidden, S system, A archive; none for `..` and for most folders
+const LETTERS = ["A", "", "A", "LA", "", "A", "CA", "A", "", "LCSA"];
+const attributesOf = (row, i) => [...row.slice(0, 7), row[4] === "up" ? "" : LETTERS[i % LETTERS.length], row[8] ?? null];
+// Ext. not shown: Hold gives the whole name in Nom and an empty Ext.
+const nameWhole = (row) => [row[1] ? `${row[0]}.${row[1]}` : row[0], "", ...row.slice(2)];
+LOT6["colonnes-attributs"] = (s) => {
+  s.settings.values.display.columns = ["name", "ext", "size", "modified", "attributes"].map((id) => ({ id, width: null }));
+  return { row: attributesOf };
+};
+// another order, Ext. hidden, Taille pulled wider (a width kept in `display.columns`)
+LOT6["colonnes-ordre"] = (s) => {
+  s.settings.values.display.columns = [
+    { id: "name", width: null },
+    { id: "modified", width: null },
+    { id: "size", width: 120 },
+    { id: "attributes", width: null },
+  ];
+  return { row: (row, i) => attributesOf(nameWhole(row), i) };
+};
+STATES.push(
+  { name: "fichiers-colonnes-attributs", state: "normal", ops6: "colonnes-attributs" },
+  { name: "fichiers-colonnes-ordre", state: "normal", ops6: "colonnes-ordre", split: true },
+  // Affichage › Colonnes as the mockup draws it (Attributs not shown, the default), then with the order changed
+  { name: "parametres-colonnes", state: "normal", ops6: "echelle-100", settingsSection: "Affichage" },
+  { name: "parametres-colonnes-ordre", state: "normal", ops6: "colonnes-ordre", settingsSection: "Affichage" },
+);
+
+// Couleurs des fichiers (PR 8): four rules on, rows coloured as Hold gives them (the 9th cell, the first rule that
+// takes the entry; masks take files, the attribute files and folders), `fileColors` in the snapshot
+const COLOR_RULES = [
+  { name: "Documents", masks: "*.md *.pdf *.txt", color: "#5f9ec9" },
+  { name: "Images et vidéos", masks: "*.jpg *.png *.mp4", color: "#d0779f" },
+  { name: "Données", masks: "*.json *.yaml *.toml *.sql", color: "#c9a24a" },
+  { name: "Fichiers cachés", attribute: "hidden", color: "#8a847c" },
+];
+const ruleOf = (row) => {
+  if (row[4] === "up") return null;
+  const at = COLOR_RULES.findIndex((r) =>
+    r.attribute ? (row[6] & 1) !== 0 : row[1] !== "" && r.masks.split(" ").some((m) => m.slice(2).toLowerCase() === row[1].toLowerCase()),
+  );
+  return at < 0 ? null : at;
+};
+LOT6.couleurs = (s) => {
+  s.settings.values.display.colorRules = { enabled: true, rules: COLOR_RULES };
+  s.fileColors = COLOR_RULES.map((r) => r.color);
+  return { row: (row) => [...row.slice(0, 8), ruleOf(row)] };
+};
+STATES.push(
+  { name: "fichiers-couleurs", state: "normal", ops6: "couleurs", marked: ["README.md"] },
+  {
+    name: "parametres-couleurs",
+    state: "normal",
+    ops6: "couleurs",
+    settingsSection: "Affichage",
+    settingsAct: { click: '[role="option"] >> nth=0' },
+  },
+  {
+    name: "parametres-couleur-dialogue",
+    state: "normal",
+    ops6: "couleurs",
+    settingsSection: "Affichage",
+    settingsAct: { click: '[role="option"] >> nth=1', key: "Enter" },
+  },
+);
+
+module.exports = { scenario, STATES, THUMBS, thumbOf, LOT3, LOT4, LOT5, LOT6 };
+
+// 0.8.1, narrow (docs/specs/2026-12-24-hold-0.8.1-etroit-design.md): Paramètres at 760 and 680 CSS px, the files
+// window and its F bar at 683, 720 and 1080
+STATES.push(
+  ...[760, 683, 680].flatMap((w) =>
+    ["Général", "Affichage", "Copies"].map((section) => ({
+      name: `etroit-parametres-${section
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()}-${w}`,
+      state: "normal",
+      settingsSection: section,
+      size: [w, 800],
+    })),
+  ),
+  ...[683, 720, 1080].map((w) => ({ name: `etroit-fichiers-${w}`, state: "normal", size: [w, 560] })),
+  ...[683, 930, 929, 845].map((w) => ({ name: `etroit-volets-${w}`, state: "normal", split: true, size: [w, 560] })),
+  ...[683, 1154, 885].map((w) => ({ name: `etroit-resultats-${w}`, state: "normal", split: true, ops5: "fin", size: [w, 560] })),
+  // the height (Q3): the files window at 683 × 384 (F bar and status lines folded) and 683 × 520 (F bar folded);
+  // Paramètres at 683 × 384, its head scrolling with the page
+  ...[384, 520].map((h) => ({ name: `bas-volets-683x${h}`, state: "normal", split: true, size: [683, h] })),
+  { name: "bas-parametres-general-683x384", state: "normal", settingsSection: "Général", size: [683, 384] },
+  { name: "bas-parametres-affichage-683x384", state: "normal", settingsSection: "Affichage", size: [683, 384] },
+);
+// Raccourcis clavier (PR 10): the real lines Rust sends with the window open (apps/hold/src/settings/keys.fixture.json:
+// 130 lines, 4 changes), each scene as its mockup draws it
+const KEYS = require("../../apps/hold/src/settings/keys.fixture.json");
+const keysScene = (more) => (s) => {
+  s.settings.keys = structuredClone(KEYS.keys);
+  s.settings.notDefault.keys = KEYS.keys.changes;
+  s.settings.notes = [];
+  if (more) more(s);
+};
+const SWAP_CELL = '.hold-keys-row[data-action="swapPanes"] .hold-keys-cell >> nth=0';
+const KEY_SCENES = {
+  raccourcis: [keysScene(), undefined],
+  saisie: [keysScene(), { click: SWAP_CELL }],
+  conflit: [keysScene((s) => (s.keyTry = KEYS.tryTaken)), { click: SWAP_CELL, press: ["Alt+ArrowDown"] }],
+  reservee: [keysScene((s) => (s.keyTry = KEYS.tryWin)), { click: SWAP_CELL, press: ["Meta+KeyE"] }],
+  notes: [keysScene((s) => (s.settings.notes = structuredClone(KEYS.notes))), undefined],
+  grisees: [keysScene(), { click: '.hold-keys-pill >> text="Fenêtre et outils"' }],
+  schema: [keysScene(), { click: '[role="radio"] >> text="Explorateur"' }],
+  vide: [keysScene(), { fill: [".hold-keys-search input", "ctrl alt y"] }],
+  filtre: [keysScene(), { click: ".hold-keys-bykey", press: ["F5"] }],
+};
+for (const [scene, [ops, act]] of Object.entries(KEY_SCENES)) {
+  LOT6[`keys-${scene}`] = ops;
+  STATES.push({
+    name: `parametres-${scene}`,
+    state: "normal",
+    ops6: `keys-${scene}`,
+    settingsSection: "Raccourcis clavier",
+    settingsAct: act,
+    mockup: { file: "lot-6/Parametres.dc.html", props: { scene }, themes: true },
+  });
+}
+
+// 0.8.1, Raccourcis narrow (spec « Raccourcis clavier », under 1040) and low (« Raccourcis s'ouvre défilé jusqu'à sa
+// recherche »), next to the mockups etroit/Raccourcis760, Raccourcis680, Conflit680 and Raccourcis683x384
+for (const [name, scene, size] of [
+  ["etroit-raccourcis-760", "raccourcis", [760, 800]],
+  ["etroit-raccourcis-680", "raccourcis", [680, 800]],
+  ["etroit-raccourcis-960", "raccourcis", [960, 800]],
+  ["etroit-conflit-680", "conflit", [680, 1200]],
+  ["bas-raccourcis-683x384", "raccourcis", [683, 384]],
+]) {
+  const [, act] = KEY_SCENES[scene];
+  STATES.push({ name, state: "normal", ops6: `keys-${scene}`, settingsSection: "Raccourcis clavier", settingsAct: act, size });
+}
+
+// 0.8.1, review-qa C2: « Dans »'s list open in Recherche avancée, in a high window (as before the branch), at
+// 1180 x 560 and in a low window (683 x 384, the dialog scrolls and the list makes it scroll further)
+for (const size of [
+  [1180, 760],
+  [1180, 560],
+  [683, 384],
+]) {
+  STATES.push({ name: `bas-avanceeliste-${size[0]}x${size[1]}`, state: "normal", split: true, ops5: "avanceeliste", whole: true, size });
+}
+
+// 0.8.1, review-qa C1: Paramètres' dialogs in a low window (Rétablir on Général, the scheme of Raccourcis clavier),
+// never more than the room under the title bar less 32 px, their list scrolling, their buttons in view. Rétablir on
+// Volets et onglets, its 6 settings changed, is the tallest: taller than the room, its list scrolls
+LOT6["retablir-volets"] = (s) => {
+  const v = s.settings.values;
+  const d = s.settings.defaults;
+  v.panes.newTabView = d.panes.newTabView === "icons" ? "details" : "icons";
+  v.panes.newTabSort = { by: d.panes.newTabSort.by === "modified" ? "name" : "modified", desc: !d.panes.newTabSort.desc };
+  v.panes.newTabPath = d.panes.newTabPath === "home" ? "same" : "home";
+  v.panes.newTabAt = d.panes.newTabAt === "end" ? "afterActive" : "end";
+  v.functionBar = !d.functionBar;
+  v.letters = d.letters === "quickJump" ? "quickFilter" : "quickJump";
+  s.settings.notDefault.panes = 6;
+};
+for (const size of [
+  [1180, 800],
+  [683, 384],
+]) {
+  STATES.push({
+    name: `bas-retablir-volets-${size[0]}x${size[1]}`,
+    state: "normal",
+    ops6: "retablir-volets",
+    settingsSection: "Volets et onglets",
+    settingsAct: SETTINGS_ACT.retablir,
+    size,
+  });
+}
+STATES.push(
+  {
+    name: "bas-retablir-683x384",
+    state: "normal",
+    ops6: "retablir",
+    settingsSection: "Général",
+    settingsAct: SETTINGS_ACT.retablir,
+    size: [683, 384],
+  },
+  {
+    name: "bas-schema-683x384",
+    state: "normal",
+    ops6: "keys-schema",
+    settingsSection: "Raccourcis clavier",
+    settingsAct: KEY_SCENES.schema[1],
+    size: [683, 384],
+  },
+);
+
+// 0.8.1, review-qa C4: the files window at 683 x 384, the status line at the right of the command line, a command
+// typed: short (the line cut by its end), long (gone), and none (the line whole, for the size of its place)
+for (const typed of ["vide", "court", "moyen", "long", "tres", "cache"]) {
+  STATES.push({ name: `bas-saisie-${typed}-683x384`, state: "normal", split: true, size: [683, 384] });
+}
+
+// 0.8.1, review-qa C6: Paramètres at its least width (960) and Taille de l'interface at 200 %, 480 px CSS: Thème and
+// Volets no longer fit either, each goes whole in a column (not 3 + 1); Affichage's Taille, which fits, stays in a row
+STATES.push(
+  { name: "etroit-parametres-general-960-200", state: "normal", ops6: "echelle-200", settingsSection: "Général", size: [960, 1000] },
+  { name: "etroit-parametres-affichage-960-200", state: "normal", ops6: "echelle-200", settingsSection: "Affichage", size: [960, 1000] },
+);
+
+// 0.8.1, review-qa C8: Couleurs's rule dialog in a low window (one body scrolling, its bar styled) and as before
+for (const size of [
+  [683, 384],
+  [1180, 800],
+]) {
+  STATES.push({
+    name: `bas-couleur-dialogue-${size[0]}x${size[1]}`,
+    state: "normal",
+    ops6: "couleurs",
+    settingsSection: "Affichage",
+    settingsAct: { click: '[role="option"] >> nth=1', key: "Enter" },
+    size,
+  });
+}
+
+// 0.8.1, review-qa C9: the same dialog between 560 and 600 px of height, and a rule « Par attribut » under another
+// one (its shadow warning makes the form taller)
+LOT6["couleurs-attribut"] = (s) => {
+  const out = LOT6.couleurs(s);
+  s.settings.values.display.colorRules.rules = [...COLOR_RULES, { name: "Fichiers système", attribute: "system", color: "#7fa36b" }];
+  return out;
+};
+for (const size of [
+  [1180, 560],
+  [1180, 600],
+]) {
+  STATES.push({
+    name: `bas-couleur-dialogue-${size[0]}x${size[1]}`,
+    state: "normal",
+    ops6: "couleurs",
+    settingsSection: "Affichage",
+    settingsAct: { click: '[role="option"] >> nth=1', key: "Enter" },
+    size,
+  });
+}
+for (const size of [
+  [1180, 560],
+  [1180, 800],
+  [683, 384],
+]) {
+  STATES.push({
+    name: `bas-couleur-attribut-${size[0]}x${size[1]}`,
+    state: "normal",
+    ops6: "couleurs-attribut",
+    settingsSection: "Affichage",
+    settingsAct: { click: '[role="option"] >> nth=4', key: "Enter" },
+    size,
+  });
+}
+// the same, scrolled to the end of the body: the whole preview is within reach
+for (const [rule, ops6, nth] of [
+  ["dialogue", "couleurs", 1],
+  ["attribut", "couleurs-attribut", 4],
+]) {
+  for (const size of [
+    [1180, 560],
+    [683, 384],
+  ]) {
+    STATES.push({
+      name: `bas-couleur-${rule}-fin-${size[0]}x${size[1]}`,
+      state: "normal",
+      ops6,
+      settingsSection: "Affichage",
+      settingsAct: { click: `[role="option"] >> nth=${nth}`, key: "Enter", scrollEnd: ".hold-set-dialog-body" },
+      size,
+    });
+  }
+}
+
+// Owner's decision A (2026-12-24): Paramètres › Ligne de commande hidden, the files window has no command line (the
+// panes take its height; under 480 px the status lines stay); with letters « Va dans la ligne de commande », Volets et
+// onglets says where letters go
+LOT6["ligne-cachee"] = (s) => {
+  s.settings.values.commandLine.visible = false;
+  s.settings.values.letters = "commandLine";
+  s.letters = "commandLine";
+};
+LOT6["ligne-lettres"] = (s) => {
+  s.settings.values.letters = "commandLine";
+  s.letters = "commandLine";
+};
+for (const [suffix, ops6] of [
+  ["affichee", "ligne-lettres"],
+  ["cachee", "ligne-cachee"],
+]) {
+  STATES.push(
+    { name: `ligne-${suffix}`, state: "normal", ops6, split: true },
+    { name: `ligne-${suffix}-683x384`, state: "normal", ops6, split: true, size: [683, 384] },
+    { name: `ligne-${suffix}-parametres`, state: "normal", ops6, settingsSection: "Volets et onglets" },
+  );
+}
+
+// ---- The « Agents » panel (docs/mockups/agents), beside its captures ----
+
+/** The panel in every state, as Rust gives it (crates/hold-core/tests/fixtures/agents.json). */
+const AGENTS = JSON.parse(fs.readFileSync(path.join(root, "crates/hold-core/tests/fixtures/agents.json"), "utf8"));
+let agentOp = 0;
+/** A line of the panel. */
+const op = (state, title, status, detail, more = {}) => ({
+  id: ++agentOp,
+  title,
+  titleTip: title,
+  state,
+  status,
+  percent: null,
+  detail,
+  detailTip: detail,
+  errors: [],
+  errorsMore: 0,
+  canUndo: false,
+  canShow: true,
+  ...more,
+});
+const asks = (title, detail) => op("approval", title, "attend votre réponse", detail, { canShow: false });
+const moving = () => op("running", "Déplacer 12 fichiers → D:\\Factures", `62${NBSP}%`, "184 Mo/s · encore 0:41", { percent: 62 });
+const undoable = { canUndo: true };
+const renamed = () => op("done", "Renommer scan.pdf → facture-12.pdf", "fini", "dans D:\\Factures", undoable);
+/** codex, gone. */
+const codex = () => ({
+  name: "codex",
+  connected: false,
+  ops: [
+    op("done", "Compresser photos-noel → photos-noel.zip", "fini", "dans E:\\Sauvegarde, 214 Mo", undoable),
+    op("done", "Créer le dossier 2026-12", "fini", "dans E:\\Sauvegarde", undoable),
+  ],
+});
+/** The panel with claude-code's `ops`, then `others`. */
+function agentsView(ops, others = []) {
+  const agents = [{ name: "claude-code", connected: true, ops }, ...others];
+  const all = agents.flatMap((a) => a.ops);
+  const asking = all.filter((o) => o.state === "approval" || o.state === "asking").length;
+  const running = all.filter((o) => o.state === "running" || o.state === "waiting").length;
+  return { agents, asking, running, label: "Agents", approval: null };
+}
+const usual = (n = 3) => [asks(`Supprimer définitivement ${n} éléments`, "dans D:\\Factures\\2019"), moving(), renamed()];
+/** Paths as long, and as odd, as they come. */
+const DELETED = [
+  "D:\\Factures\\2019\\janvier\\facture-001.pdf",
+  "D:\\Factures\\2019\\janvier\\facture-002.pdf",
+  "D:\\Factures\\2019\\janvier\\facture-003 (copie).pdf",
+  "D:\\Factures\\2019\\Fournisseurs\\Imprimerie des Trois Ponts\\Devis et bons de commande\\Relances\\Devis signé du 14 mars, version corrigée après appel.pdf",
+  "D:\\Factures\\2019\\fevrier\\facture-011.pdf",
+  "D:\\Factures\\2019\\\u2067צילום\u2069\\\u2067חשבון\u2069.\u2068exe\u2069",
+  "D:\\Factures\\2019\\fevrier\\facture[U+202E]fdp.exe",
+  "D:\\Factures\\2019\\mars\\releve.xlsx",
+  "\\\\nas\\commun\\Comptabilité\\Exercices clos\\2019\\Justificatifs scannés\\Déplacements\\Notes de frais, premier semestre\\taxi-gare-de-lyon-2019-03-28.jpg",
+  ...Array.from({ length: 91 }, (_, i) => `D:\\Factures\\2019\\avril\\facture-${String(i + 24).padStart(3, "0")}.pdf`),
+];
+/** The window that asks for `items` to be deleted, by `agent`. */
+const asked = (s, title, items, agent = "claude-code") => {
+  s.agents = agentsView([asks(title, "dans D:\\Factures"), moving(), renamed()], [codex()]);
+  s.agents.agents[0].name = agent;
+  const op = s.agents.agents[0].ops[0].id;
+  s.agents.approval = { op, agent, title, items: items.slice(0, 12), more: Math.max(0, items.length - 12) };
+  s.ops.question = { kind: "delete", op, count: items.length, items };
+  s.ops.askedBy = agent;
+};
+const file = (path) => ({ path, folder: false });
+const folder = (path) => ({ path, folder: true });
+/** Each scene sets the snapshot's agents, and the question on screen. */
+const AGENT_SCENES = {
+  repos: (s) => (s.agents = agentsView([renamed()])),
+  travail: (s) => (s.agents = agentsView([moving()])),
+  question: (s) => (s.agents = agentsView(usual(), [codex()])),
+  vide: (s) => (s.agents = agentsView([])),
+  lignes: (s) => (s.agents = AGENTS.conflict.agents),
+  long: (s) =>
+    (s.agents = agentsView([
+      ...usual(),
+      op(
+        "done",
+        "Déplacer « Compte rendu de la réuni…version finale.docx » → D:\\Projets\\…\\Comptes rendus",
+        "fini",
+        "depuis C:\\Users\\moi\\…\\Téléchargements",
+        undoable,
+      ),
+      ...Array.from({ length: 12 }, renamed),
+    ])),
+  suppression: (s) => {
+    const items = DELETED.map((path, i) => (i === 4 ? folder("D:\\Factures\\2019\\fevrier") : file(path)));
+    asked(s, "Supprimer définitivement 100 éléments", items);
+  },
+  suppressionun: (s) => asked(s, "Supprimer définitivement releve.xlsx", [file("D:\\Factures\\2019\\mars\\releve.xlsx")]),
+  suppressiondossier: (s) => asked(s, "Supprimer définitivement le dossier 2019", [folder("D:\\Factures\\2019")]),
+  // a name of 64 characters without a space, one of an item too
+  suppressionnom: (s) => {
+    const name = `${"releve".repeat(20)}.xlsx`;
+    asked(
+      s,
+      `Supprimer définitivement ${name.slice(0, 24)}…${name.slice(-15)}`,
+      [file(`D:\\Factures\\${name}`)],
+      "agent-de-facturation-".repeat(4).slice(0, 64),
+    );
+  },
+  conflit: (s) => {
+    s.agents = AGENTS.conflict.agents;
+    s.ops = AGENTS.conflict.ops;
+  },
+  place: (s) => {
+    s.agents = AGENTS.conflict.agents;
+    const question = { kind: "room", op: 11, text: `Il faut 12,4${NBSP}Go sur E: ; 3,1${NBSP}Go sont libres.` };
+    s.ops = { ...AGENTS.conflict.ops, question };
+  },
+  tout: (s) => {
+    s.agents = agentsView(usual());
+    s.update = UPDATES.prete;
+    s.ops.indicator = { percent: 62, percentText: `62${NBSP}%`, time: "0:41", more: "+2", label: "Copies en cours" };
+  },
+};
+for (const [name, set] of Object.entries(AGENT_SCENES)) {
+  LOT6[`agents-${name}`] = (s) => {
+    s.ops = structuredClone(s.ops);
+    set(s);
+  };
+  for (const size of [
+    [1180, 760],
+    [720, 420],
+    [683, 384],
+  ]) {
+    // (`barre`: the title bar alone, the panel closed)
+    for (const barre of ["repos", "travail", "question", "tout"].includes(name) ? ["", "barre-"] : [""]) {
+      STATES.push({ name: `agents-${barre}${name}-${size[0]}x${size[1]}`, state: "normal", split: true, ops6: `agents-${name}`, size });
+    }
+  }
+}
+STATES.push(
+  { name: "agents-clavier-1180x760", state: "normal", split: true, ops6: "agents-question", size: [1180, 760] },
+  { name: "agents-reglage-1180x760", state: "normal", ops6: "agents-repos", settingsSection: "Général", size: [1180, 760] },
+  { name: "agents-reglage-683x384", state: "normal", ops6: "agents-repos", settingsSection: "Général", size: [683, 384] },
+);
+STATES.at(-1).settingsAct = { scrollEnd: ".hold-set-form" };

@@ -18,13 +18,13 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 | Deux volets côte à côte, chacun avec ses onglets ; Tab passe de l'un à l'autre | TC, RF | 2 | proto |
 | Volet actif marqué par un liseré corail à deux volets ; onglets en pastilles, l'actif rempli | Hold | 1 | proto |
 | Échanger les volets (Ctrl U), ouvrir le dossier sous le curseur dans le volet gauche ou droit (Ctrl ←, Ctrl →) | TC | 2 | proto |
-| Onglets : nouveau, fermer, rouvrir le dernier fermé, verrouiller, Alt 1 à 9 | TC, RF | 1 | proto |
+| Onglets : nouveau, fermer, rouvrir le dernier fermé, verrouiller, Alt 1 à 9 ; fermer le seul onglet d'un volet ferme le volet, à deux volets | TC, RF | 1 | proto |
 | Onglets glissés hors de la fenêtre pour en faire une nouvelle ; sessions d'onglets enregistrées | RF | 8 | — |
 | Ligne du chemin au-dessus de chaque liste (`D:\Projets\berth\*.*`), avec la navigation, l'espace libre et la vue du volet | TC | 1 | proto |
 | Segments du chemin cliquables dans la ligne du chemin, Ctrl L pour taper un chemin | RF | 1 | proto |
 | Pas de barre latérale : lecteurs dans une fenêtre sous la puce du lecteur, avec leur espace libre (lot 1) ; favoris sous un bouton étoile de la ligne du chemin, en groupes et sous-menus (lot 2) | Hold, TC | 1–2 | écran |
 | Barre des touches de fonction en bas (F3 à F8, Alt F4) : elle montre les touches en vigueur, seul endroit hors de Paramètres où des touches s'affichent ; elle peut être masquée | TC | 2 | proto |
-| Ligne de commande sous les volets, limitée à leur largeur ; les lettres tapées y vont | TC | 2 | proto |
+| Ligne de commande sous les volets, limitée à leur largeur ; Ctrl / y va, ou les lettres tapées avec le réglage `letters` | TC | 2 | proto |
 | Bouton Paramètres (engrenage) dans la barre de titre, Ctrl , | Hold | 6 | proto |
 | Look de Berth : palette « Établi » de Ledge, Geist, thème clair et sombre, fenêtre opaque | Hold | 1 | écran |
 
@@ -120,21 +120,36 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 | Invite avec le dossier du volet actif ; `cd`, lettre de lecteur (lot 2) ; `md` (lot 3, avec F7) | TC | 2, 3 | proto |
 | Un mot qui n'est pas un chemin lance le programme dans le dossier ouvert, sans droits administrateur | RF, TC | 2 | proto (simulé) |
 | Ctrl Entrée colle le nom sous le curseur, Ctrl P le chemin du volet ; Ctrl E ou Ctrl ↓ rappellent les 50 dernières commandes ; Tab complète un nom | TC | 2 | — |
+| L'interrupteur « Ligne de commande » de Paramètres la cache vraiment ; masquée, les lettres réglées sur la ligne de commande filtrent le volet, les touches qui la visent (Ctrl /, Ctrl Entrée, Ctrl P, Ctrl E, Ctrl ↓) ne font rien, et le texte en cours est gardé | TC, Hold | suivant | — |
 
 ## Paramètres
 
 | Fonctionnalité | Source | Lot | Maquette |
 |---|---|---|---|
-| Raccourcis clavier : 117 actions en 11 catégories, deux combinaisons chacune, saisie au clic, conflits signalés | Hold, TC | 6 | écran |
+| Raccourcis clavier : 131 actions en 11 catégories, deux combinaisons chacune, saisie au clic, conflits signalés | Hold, TC | 6 | écran |
 | Schémas Hold (Total Commander), Explorateur ; import et export | Hold | 6 | écran |
 | Import des réglages de Total Commander depuis `wincmd.ini` : raccourcis, favoris et leurs sous-menus, onglets, colonnes, couleurs | Hold | 6 | écran |
 | Pages Général, Affichage, Volets et onglets, Copies, Recherche et index, Ligne de commande, Archives, Visionneuse | Hold | 6 | écran |
+
+## Agents
+
+Guide : [`agents.md`](agents.md). Spec : [`2026-12-24-hold-agents-design.md`](specs/2026-12-24-hold-agents-design.md). Maquette : [`mockups/agents/`](mockups/agents/index.html).
+
+| Fonctionnalité | Source | Lot | Maquette |
+|---|---|---|---|
+| Les agents (Claude Code et autres clients MCP, sous Windows ou WSL) lisent par le Hold ouvert avec `hold-mcp.exe` : état, dossiers, recherches, « montrer » | Hold | Agents, 1 | — |
+| Ils copient, déplacent, renomment, créent, compressent, extraient et mettent à la corbeille, dans la même file que la personne, sans toucher à ses volets, à son presse-papiers ni à son Ctrl Z | Hold | Agents, 2 | — |
+| Indicateur « Agents » de la barre de titre et panneau (Ctrl Maj J) : ce que chaque agent a fait, Répondre, Montrer, Arrêter, Annuler, Détails | Hold | Agents, 2 | écran |
+| Suppression définitive demandée par un agent : jamais sans l'accord de la personne, chemins montrés en entier, Entrée refuse, « Plus tard » la laisse en attente | Hold | Agents, 2 | écran |
+| Accès des agents : interrupteur dans Paramètres › Général, effet immédiat | Hold | Agents, 2 | écran |
+| `hold-mcp.exe` installé avec Hold, qui démarre s'il est fermé | Hold | Agents, 3 | — |
 
 ## Avec Berth
 
 | Fonctionnalité | Source | Lot | Maquette |
 |---|---|---|---|
 | Hold dans le réglage « Gestionnaire de fichiers » de Berth : la case Fichiers du dock et « Afficher dans le dossier » de la recherche l'ouvrent | Hold | 7 | — |
+| Une seule fenêtre : `hold.exe "<dossier>"` ouvre un onglet dans le Hold ouvert, `hold.exe --select "<chemin>"` met le curseur sur le fichier, `hold.exe` seul ramène la fenêtre devant | Hold | 7 | — |
 | Les fenêtres de Hold sous la case Fichiers du dock (point, aperçus, attention) | Hold | 7 | — |
 | Thème, accent et surfaces translucides suivant ceux de Berth | Hold | 7 | — |
 | Installateur NSIS par utilisateur et mises à jour signées, comme Berth | Hold | 7 | — |

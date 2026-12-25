@@ -10,6 +10,8 @@ import type {
   Advanced,
   AdvancedWindow,
   Action,
+  AgentsView,
+  ApprovalItem,
   Alert,
   Content,
   Crumb,
@@ -131,12 +133,14 @@ const UNIT_ACTIONS: readonly string[] = [
   "undo",
   "redo",
   "showQueue",
+  "showAgents",
   "pauseAll",
   "cancelCurrent",
   "queue",
   "insertName",
   "insertPath",
   "insertPanePath",
+  "commandLine",
   "commandHistory",
   "complete",
   "clearLine",
@@ -162,11 +166,29 @@ const UNIT_ACTIONS: readonly string[] = [
   "searchOpenOther",
   "searchClose",
   "searchLeave",
+  "searchScope",
   "searchForget",
   "searchAllToPane",
   "advancedSearch",
   "advancedSearchContent",
   "searchStop",
+  "settings",
+  "openTerminal",
+  "uiScaleUp",
+  "uiScaleDown",
+  "uiScaleReset",
+  "multiRename",
+  "createLink",
+  "compareFiles",
+  "treeView",
+  "flatView",
+  "fullScreen",
+  "commandPalette",
+  "newWindow",
+  "compareFolders",
+  "syncFolders",
+  "mainMenu",
+  "help",
 ];
 
 const KEY_CONTEXTS: readonly unknown[] = ["list", "line", "both", "copyDialog", "preview", "viewer", "search"];
@@ -380,11 +402,18 @@ function isIndicator(value: unknown): value is Indicator {
   );
 }
 
+function isApprovalItems(value: unknown): value is ApprovalItem[] {
+  return Array.isArray(value) && value.every((item) => isRecord(item) && typeof item.path === "string" && typeof item.folder === "boolean");
+}
+
 function isQuestion(value: unknown): value is QuestionView {
-  if (!isRecord(value) || !isCount(value.op) || typeof value.text !== "string") return false;
+  if (!isRecord(value) || !isCount(value.op)) return false;
+  if (value.kind === "delete") return isCount(value.count) && isApprovalItems(value.items);
+  if (typeof value.text !== "string") return false;
   if (value.kind === "room") return true;
   return (
     value.kind === "conflict" &&
+    isCount(value.at) &&
     typeof value.newLine === "string" &&
     typeof value.existingLine === "string" &&
     typeof value.canReplace === "boolean" &&
@@ -407,8 +436,51 @@ function isOps(value: unknown): value is OpsView {
     isNullableString(value.waitingButton) &&
     (value.indicator === null || isIndicator(value.indicator)) &&
     (value.question === null || isQuestion(value.question)) &&
+    (value.askedBy === undefined || typeof value.askedBy === "string") &&
+    (value.askedFor === undefined || typeof value.askedFor === "string") &&
     typeof value.canUndo === "boolean" &&
     typeof value.canRedo === "boolean"
+  );
+}
+
+const AGENT_ROW_STATES: readonly unknown[] = ["approval", "asking", "running", "waiting", "done", "undone", "stopped", "refused", "errors"];
+
+function isAgentOp(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isCount(value.id) &&
+    typeof value.title === "string" &&
+    typeof value.titleTip === "string" &&
+    AGENT_ROW_STATES.includes(value.state) &&
+    typeof value.status === "string" &&
+    (value.percent === null || (isCount(value.percent) && value.percent <= 100)) &&
+    typeof value.detail === "string" &&
+    typeof value.detailTip === "string" &&
+    Array.isArray(value.errors) &&
+    value.errors.every(isFailure) &&
+    isCount(value.errorsMore) &&
+    typeof value.canUndo === "boolean" &&
+    typeof value.canShow === "boolean"
+  );
+}
+
+function isAgents(value: unknown): value is AgentsView {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.agents) &&
+    value.agents.every(
+      (a) => isRecord(a) && typeof a.name === "string" && typeof a.connected === "boolean" && Array.isArray(a.ops) && a.ops.every(isAgentOp),
+    ) &&
+    isCount(value.asking) &&
+    isCount(value.running) &&
+    typeof value.label === "string" &&
+    (value.approval === null ||
+      (isRecord(value.approval) &&
+        isCount(value.approval.op) &&
+        typeof value.approval.agent === "string" &&
+        typeof value.approval.title === "string" &&
+        isApprovalItems(value.approval.items) &&
+        isCount(value.approval.more)))
   );
 }
 
@@ -557,19 +629,94 @@ export function isSnapshot(value: unknown): value is Snapshot {
     value.keymap.every(isBinding) &&
     isUpdate(value.update) &&
     typeof value.prompt === "string" &&
-    (value.letters === "commandLine" || value.letters === "quickJump") &&
+    (value.letters === "quickFilter" || value.letters === "commandLine" || value.letters === "quickJump") &&
     typeof value.functionBar === "boolean" &&
     Array.isArray(value.functionKeys) &&
     value.functionKeys.every(isFunctionKey) &&
     Array.isArray(value.favorites) &&
     value.favorites.every(isFavorite) &&
     isOps(value.ops) &&
+    (value.agents === null || isAgents(value.agents)) &&
     (value.dialog === null || isDialog(value.dialog)) &&
     (value.preview === null || isPreview(value.preview)) &&
     (value.viewer === null || isViewer(value.viewer)) &&
     (value.search === null || isSearch(value.search)) &&
     typeof value.indexTip === "string" &&
-    (value.advanced === null || isAdvancedWindow(value.advanced))
+    (value.advanced === null || isAdvancedWindow(value.advanced)) &&
+    isSettings(value.settings) &&
+    isTheme(value.theme) &&
+    Array.isArray(value.fileColors) &&
+    value.fileColors.every((c) => typeof c === "string")
+  );
+}
+
+/** What both windows wear (lot 6). */
+function isTheme(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    (value.theme === "auto" || value.theme === "light" || value.theme === "dark") &&
+    isRecord(value.accent) &&
+    typeof value.accent.kind === "string" &&
+    [100, 125, 150, 175, 200].includes(value.uiScale as number)
+  );
+}
+
+/** The settings: the file's state, the notes, the last change and the values (lot 6). */
+function isSettings(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isRecord(value.file) &&
+    typeof value.file.state === "string" &&
+    (value.notSaved === null ||
+      (isRecord(value.notSaved) &&
+        typeof value.notSaved.kind === "string" &&
+        (value.notSaved.code === null || typeof value.notSaved.code === "number") &&
+        typeof value.notSaved.message === "string" &&
+        typeof value.notSaved.path === "string")) &&
+    Array.isArray(value.notes) &&
+    value.notes.every((n) => isRecord(n) && typeof n.topic === "string" && typeof n.kind === "string" && typeof n.text === "string") &&
+    (value.last === null ||
+      (isRecord(value.last) && isRecord(value.last.change) && typeof value.last.seq === "number" && typeof value.last.undone === "boolean")) &&
+    typeof value.agentsForRun === "boolean" &&
+    isRecord(value.values) &&
+    typeof value.values.showHidden === "boolean" &&
+    typeof value.values.functionBar === "boolean" &&
+    typeof value.values.agents === "boolean" &&
+    typeof value.values.commandHistory === "number" &&
+    typeof value.values.theme === "string" &&
+    isRecord(value.values.panes) &&
+    isRecord(value.values.commandLine) &&
+    isRecord(value.defaults) &&
+    isRecord(value.defaults.commandLine) &&
+    typeof value.open === "boolean" &&
+    (value.berth === null || typeof value.berth === "string") &&
+    (value.terminals === null || (isRecord(value.terminals) && Array.isArray(value.terminals.distros))) &&
+    isRecord(value.notDefault) &&
+    ["general", "display", "panes", "commandLine", "copies", "search", "archives", "viewer", "keys"].every(
+      (k) => typeof (value.notDefault as Record<string, unknown>)[k] === "number",
+    ) &&
+    Array.isArray(value.favorites) &&
+    value.favorites.every(isFavoriteRow) &&
+    Array.isArray(value.drives) &&
+    value.drives.every((d) => isRecord(d) && typeof d.letter === "string" && typeof d.indexed === "boolean") &&
+    (value.keys === null ||
+      (isRecord(value.keys) &&
+        typeof value.keys.scheme === "string" &&
+        typeof value.keys.changes === "number" &&
+        Array.isArray(value.keys.rows) &&
+        value.keys.rows.every((r) => isRecord(r) && typeof r.label === "string" && Array.isArray(r.cells)) &&
+        Array.isArray(value.keys.categories)))
+  );
+}
+
+/** A row of Paramètres › Favoris: its address, name and, for a group, its rows. */
+function isFavoriteRow(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.at) &&
+    value.at.every((i) => typeof i === "number") &&
+    typeof value.name === "string" &&
+    (value.items === null || (Array.isArray(value.items) && value.items.every(isFavoriteRow)))
   );
 }
 
@@ -606,7 +753,11 @@ function isSearch(value: unknown): value is SearchView {
     Array.isArray(value.history) &&
     typeof value.indexLine === "string" &&
     (value.footer === null || (Array.isArray(value.footer) && value.footer.every(isFooterKey))) &&
-    isNullableString(value.contentToo)
+    isNullableString(value.contentToo) &&
+    isRecord(value.scope) &&
+    typeof value.scope.everywhere === "boolean" &&
+    typeof value.scope.label === "string" &&
+    isNullableString(value.scope.path)
   );
 }
 
@@ -615,12 +766,14 @@ const ROW_KINDS: readonly string[] = ["up", "dir", "file"];
 function isRow(value: unknown): value is Row {
   return (
     Array.isArray(value) &&
-    value.length === 7 &&
+    value.length === 9 &&
     value.slice(0, 4).every((cell) => typeof cell === "string") &&
     typeof value[4] === "string" &&
     ROW_KINDS.includes(value[4]) &&
     isNullableString(value[5]) &&
-    isCount(value[6])
+    isCount(value[6]) &&
+    isNullableString(value[7]) &&
+    (value[8] === null || isCount(value[8]))
   );
 }
 

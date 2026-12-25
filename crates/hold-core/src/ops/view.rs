@@ -90,6 +90,8 @@ pub enum QuestionView {
     Conflict {
         /// The operation.
         op: OpId,
+        /// Its place among those the operation asked about: an answer gives it back, and counts for it only.
+        at: usize,
         /// `« rapport.pdf » existe déjà dans E:\Sauvegarde.`
         text: String,
         /// `Nouveau : 1,2 Mo · 20/12/2026 15:33`.
@@ -115,6 +117,26 @@ pub enum QuestionView {
         /// `Il faut 12,4 Go sur E: ; 3,1 Go sont libres.`
         text: String,
     },
+    /// « Supprimer définitivement », which an agent asks: nothing is deleted before the answer.
+    #[serde(rename_all = "camelCase")]
+    Delete {
+        /// The operation it will be.
+        op: OpId,
+        /// How many items.
+        count: u32,
+        /// Each of them.
+        items: Vec<ApprovalItem>,
+    },
+}
+
+/// An item of a permanent deletion.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovalItem {
+    /// Its whole path, what could disguise it written out ([`crate::plain::exact`]).
+    pub path: String,
+    /// It is a folder: all it holds goes too.
+    pub folder: bool,
 }
 
 /// What the copies window, its indicator and Ctrl Z show.
@@ -135,6 +157,13 @@ pub struct OpsView {
     pub indicator: Option<Indicator>,
     /// The question asked.
     pub question: Option<QuestionView>,
+    /// The name of the agent whose question it is; `None` for the person's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_by: Option<String>,
+    /// What that agent does and stopped on it, after its name: `copie 12 fichiers vers
+    /// E:\Sauvegarde`; `None` for a permanent deletion, which has not begun.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_for: Option<String>,
     /// Ctrl Z does something.
     pub can_undo: bool,
     /// Ctrl Y does something.

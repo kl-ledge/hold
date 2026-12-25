@@ -21,12 +21,84 @@ pub const LINK: u8 = 2;
 /// Flag of a row: the entry is marked (written in coral, weight 600).
 pub const MARKED: u8 = 4;
 
-/// One row: `[name, ext, size, modified, kind, icon, flags]`. A folder's size is
+/// One row: `[name, ext, size, modified, kind, icon, flags, attributes, color]`. A folder's size is
 /// `<DOSSIER>`, `…` while it is walked, then its size (`1,2 Mo`, `1,2 Mo+` when a subfolder
 /// could not be read). `kind` is `up` (`..`), `dir`
 /// or `file`; `icon` is the key of its picture for the `hold-icon` protocol (see
-/// [`icons`]; `..` has a plain folder's); `flags` are [`HIDDEN`], [`LINK`] and [`MARKED`].
-pub type Row = (String, String, String, String, RowKind, Option<String>, u8);
+/// [`icons`]; `..` has a plain folder's); `flags` are [`HIDDEN`], [`LINK`] and [`MARKED`];
+/// `attributes`, while the Attr. column is shown (`display.columns`), the letters of
+/// [`attributes`] (empty for `..`). With Ext. not shown, the name keeps its extension and
+/// `ext` is empty. When the columns shown or their order change, every tab's rows get a new
+/// generation, so a view drops the rows it kept; a width alone changes no row. `color`: the
+/// index in `display.colorRules.rules` of the first rule that takes the entry, whose colour
+/// is the snapshot's `file_colors` at that index; `None` when none does, while the switch is
+/// off, and for `..`. When the switch, or the rules' masks and attributes (their count and
+/// order too) change, every tab's rows get a new generation; a colour or a name alone
+/// changes no row.
+pub type Row = (
+    String,
+    String,
+    String,
+    String,
+    RowKind,
+    Option<String>,
+    u8,
+    Option<String>,
+    Option<u32>,
+);
+
+/// The Attr. column of an entry: `L` read-only, `C` hidden, `S` system, `A` archive, in that
+/// order; empty without any.
+pub fn attributes(attrs: u32) -> String {
+    use crate::entry::attrs::{ARCHIVE, HIDDEN, READONLY, SYSTEM};
+    [
+        (READONLY, 'L'),
+        (HIDDEN, 'C'),
+        (SYSTEM, 'S'),
+        (ARCHIVE, 'A'),
+    ]
+    .into_iter()
+    .filter(|(bit, _)| attrs & bit != 0)
+    .map(|(_, letter)| letter)
+    .collect()
+}
+
+/// The colour rules as the rows match them (`display.colorRules`): none while the switch is
+/// off.
+struct ColorRules(Vec<ColorMatch>);
+
+/// What a colour rule takes: names matching masks, or entries with an attribute's bit.
+enum ColorMatch {
+    Masks(crate::mask::Mask),
+    Attribute(u32),
+}
+
+impl ColorRules {
+    fn of(setting: &crate::settings::ColorRules) -> Self {
+        let rules = (setting.rules.iter())
+            .filter(|_| setting.enabled)
+            .map(|r| match (&r.masks, r.attribute) {
+                // (split by spaces in the setting, by `;` for the masks of Num+)
+                (Some(masks), _) => ColorMatch::Masks(crate::mask::Mask::parse(
+                    &masks.split_whitespace().collect::<Vec<_>>().join(";"),
+                )),
+                (None, Some(a)) => ColorMatch::Attribute(a.bit()),
+                // (not kept: takes nothing)
+                (None, None) => ColorMatch::Attribute(0),
+            })
+            .collect();
+        Self(rules)
+    }
+
+    /// The index of the first rule that takes the entry `name` (a folder when `is_dir`).
+    fn index(&self, name: &str, is_dir: bool, attrs: u32) -> Option<u32> {
+        let at = self.0.iter().position(|m| match m {
+            ColorMatch::Masks(mask) => mask.matches(name, is_dir),
+            ColorMatch::Attribute(bit) => attrs & bit != 0,
+        })?;
+        u32::try_from(at).ok()
+    }
+}
 
 /// What a row is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,6 +168,13 @@ impl Core {
             true => "<PARTAGE>",
             false => "<DOSSIER>",
         };
+        let columns = &self.prefs.display.columns;
+        let shows = |id| columns.iter().any(|c| c.id == id);
+        let (with_ext, with_attrs) = (
+            shows(crate::settings::ColumnId::Ext),
+            shows(crate::settings::ColumnId::Attributes),
+        );
+        let colors = ColorRules::of(&self.prefs.display.color_rules);
         let mut paths = Vec::new();
         let rows = (start..end)
             .map(|row| {
@@ -112,9 +191,14 @@ impl Core {
                         RowKind::Up,
                         Some(icons::folder_key(tab.view).to_string()),
                         0,
+                        with_attrs.then(String::new),
+                        None,
                     ),
                     Some((i, e)) => {
-                        let (name, ext) = split_name_and_ext(e.shown_name(), e.kind);
+                        let (name, ext) = match with_ext {
+                            true => split_name_and_ext(e.shown_name(), e.kind),
+                            false => (e.shown_name(), ""),
+                        };
                         let is_dir = e.kind == EntryKind::Dir;
                         let flags = if e.is_hidden() { HIDDEN } else { 0 }
                             | if e.link { LINK } else { 0 }
@@ -152,6 +236,8 @@ impl Core {
                             if is_dir { RowKind::Dir } else { RowKind::File },
                             Some(key),
                             flags,
+                            with_attrs.then(|| attributes(e.attrs)),
+                            colors.index(e.shown_name(), is_dir, e.attrs),
                         )
                     }
                 }

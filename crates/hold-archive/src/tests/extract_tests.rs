@@ -341,7 +341,7 @@ fn links_in_the_archive_are_skipped_and_counted() {
         .unwrap();
     link(&mut tb, "d/sym", tar::EntryType::Symlink, "/etc");
     link(&mut tb, "d/hard", tar::EntryType::Link, "d/a");
-    link(&mut tb, "other", tar::EntryType::Symlink, "d");
+    link(&mut tb, "Other", tar::EntryType::Symlink, "d");
     let safe = tb.get_ref().clone();
     tb.append(
         &tar_header("other/x", tar::EntryType::Regular, 1),
@@ -355,7 +355,9 @@ fn links_in_the_archive_are_skipped_and_counted() {
     let t = Table::read(&arch, None, &|| false).unwrap();
     assert_eq!(t.counts(), (1, 1), "links do not show");
     let st = Run::new(&arch, &out.join("all")).go(&Told::new(&out));
-    assert_eq!(st.map(|s| (s.files, s.skipped_links)), Ok((1, 3)));
+    let st = st.unwrap();
+    assert_eq!((st.files, st.skipped_links), (1, 3));
+    assert_eq!(st.links_named, ["d/sym", "d/hard", "Other"]);
     let (some, dest) = (Told::new(&out), out.join("some"));
     let st = Run::new(&arch, &dest).only("", &["d"]).go(&some);
     assert_eq!(st.map(|s| (s.files, s.skipped_links)), Ok((1, 2)));

@@ -272,6 +272,23 @@ fn sort_by_every_column_folder_included() {
 }
 
 #[test]
+fn the_results_tab_keeps_its_folder_column_whatever_the_columns() {
+    use crate::settings::{Column, ColumnId};
+    let (mut core, _, _) = four();
+    let before = folders(&core);
+    core.apply_setting(SettingChange::Columns(vec![Column {
+        id: ColumnId::Name,
+        width: None,
+    }]));
+    assert_eq!(core.prefs().display.columns.len(), 1);
+    assert_eq!(folders(&core), before);
+    let tab = tab_view(&core).id;
+    let fx = core.sort_by(tab, SortKey::Folder);
+    run_sorts(&mut core, &fx);
+    assert_eq!(names(&core), ["pdf", "a.pdf", "c.pdf", "b.pdf"]);
+}
+
+#[test]
 fn a_search_in_several_folders_shows_whole_folders() {
     let mut core = listed(r"D:\Projets", vec![]);
     let mut served = Served::default();
@@ -591,7 +608,10 @@ fn f2_renames_a_result_and_does_not_search_again() {
         ctrl: true,
         ..crate::keymap::KeyPress::default()
     };
-    let action = crate::keymap::match_key(&crate::keymap::default_keymap(), &press);
+    let action = crate::keymap::match_key(
+        &crate::keymap::default_keymap(crate::keymap::KeyScheme::Hold),
+        &press,
+    );
     assert_eq!(action, Some(Action::Refresh));
     assert!(!act(&mut core, Action::Refresh).find.is_empty());
     let (mut core, _, _) = four();
@@ -754,6 +774,7 @@ fn maj_enter_from_ctrl_f_puts_all_hits_in_a_tab() {
             path.len(),
             is_system(Path::new(path)),
         ),
+        attrs: 0,
     };
     let token = core.search_text("fac".into()).search.unwrap().token;
     core.on_search(token, vec![hit(r"D:\a\facture.pdf"), hit(r"E:\b\fac.txt")]);
@@ -791,6 +812,59 @@ fn maj_enter_from_ctrl_f_puts_all_hits_in_a_tab() {
 }
 
 #[test]
+fn a_hidden_rule_colours_a_result_of_the_index() {
+    use crate::entry::attrs;
+    use crate::search::{Hit, Query, is_system, rank};
+    use crate::settings::{ColorAttribute, ColorRule, ColorRules};
+    let mut core = listed(r"D:\Projets", vec![]);
+    let fx = core.act(Action::ToggleHidden, 10, 1);
+    run_sorts(&mut core, &fx);
+    core.apply_setting(SettingChange::ColorRules(ColorRules {
+        enabled: true,
+        rules: vec![ColorRule {
+            name: "Cachés".into(),
+            masks: None,
+            attribute: Some(ColorAttribute::Hidden),
+            color: "#B36A5E".into(),
+        }],
+    }));
+    let hit = |path: &str, a: u32| Hit {
+        path: path.into(),
+        is_dir: false,
+        rank: rank(
+            &Query::parse("fac"),
+            path.rsplit('\\').next().unwrap(),
+            false,
+            path.len(),
+            is_system(Path::new(path)),
+        ),
+        attrs: a,
+    };
+    // Ctrl F, then Shift Enter: the index's results in a results tab
+    let token = core.search_text("fac".into()).search.unwrap().token;
+    core.on_search(
+        token,
+        vec![
+            hit(r"D:\a\facture.pdf", attrs::HIDDEN),
+            hit(r"D:\a\fac.txt", 0),
+        ],
+    );
+    let fx = core.act(Action::SearchAllToPane, 10, 1);
+    Served::default().serve(&mut core, &fx);
+    let v = tab_view(&core);
+    let page = core.rows(v.id, v.generation, 0, 10).unwrap();
+    let colour = |name: &str| {
+        page.rows
+            .iter()
+            .find(|r| r.0 == name)
+            .unwrap_or_else(|| panic!("{name} in {:?}", page.rows))
+            .8
+    };
+    assert_eq!(colour("facture"), Some(0), "hidden: coloured");
+    assert_eq!(colour("fac"), None);
+}
+
+#[test]
 fn shift_enter_reads_the_size_and_date_of_its_results() {
     use crate::search::{Hit, Query, is_system, rank};
     let mut core = listed(r"D:\Projets", vec![]);
@@ -804,6 +878,7 @@ fn shift_enter_reads_the_size_and_date_of_its_results() {
             path.len(),
             is_system(Path::new(path)),
         ),
+        attrs: 0,
     };
     let token = core.search_text("fac".into()).search.unwrap().token;
     core.on_search(
@@ -852,7 +927,7 @@ fn shift_enter_reads_the_size_and_date_of_its_results() {
 fn shift_enter_is_a_key_of_ctrl_f_s_list() {
     use crate::keymap::{KeyContext, default_keymap};
     let keys = |a: Action| -> Vec<(String, KeyContext)> {
-        default_keymap()
+        default_keymap(crate::keymap::KeyScheme::Hold)
             .into_iter()
             .filter(|b| b.action == a)
             .map(|b| (b.keys, b.context))
@@ -1671,7 +1746,7 @@ fn two_readmes_deleted(core: &mut Core, served: &mut Served, run: u64) -> OpJob 
     act(core, Action::DeletePermanent);
     let fx = core.dialog_submit("", OnConflict::Ask, false, core.dialog_shown());
     let job = fx.ops.into_iter().next().expect("the deletion");
-    let Work::Delete { sources } = &job.work else {
+    let Work::Delete { sources, .. } = &job.work else {
         panic!("a deletion");
     };
     assert_eq!(sources.len(), 2);
@@ -1688,6 +1763,7 @@ fn a_deletion_partly_done_takes_away_only_the_results_the_disk_no_longer_has() {
         failed: vec![crate::ops::Failure {
             name: "README.md".into(),
             message: "Accès refusé.".into(),
+            check: None,
         }],
         ..Outcome::default()
     };
@@ -1753,6 +1829,7 @@ fn a_deletion_cancelled_asks_about_an_archive_not_its_members() {
     let mut fx = Effects::default();
     let delete = Work::Delete {
         sources: vec![crate::ops::Source::new(Path::new(r"D:\"), "Projets", true)],
+        seen: Vec::new(),
     };
     let cancelled = Outcome {
         cancelled: true,

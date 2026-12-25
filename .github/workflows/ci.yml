@@ -3,7 +3,7 @@
 #
 # Linux checks: what does not need Windows.
 #
-# hold-core, hold-engine and hold-archive (without its Windows calls) run here. hold-win is empty off
+# hold-core, hold-engine, hold-archive and hold-mcp (without their Windows calls) run here. hold-win is empty off
 # Windows and the app (Tauri) needs GTK on Linux: both are built and tested by
 # ci-windows.yml. Do not install GTK or WebKit to widen this job.
 name: CI
@@ -66,10 +66,10 @@ jobs:
 
       # --locked fails if Cargo.lock is stale for any workspace crate.
       - name: Clippy
-        run: cargo clippy -p hold-core -p hold-engine -p hold-archive --all-targets --locked -- -D warnings
+        run: cargo clippy -p hold-core -p hold-engine -p hold-archive -p hold-mcp --all-targets --locked -- -D warnings
 
       - name: Test
-        run: cargo test -p hold-core -p hold-engine -p hold-archive --locked
+        run: cargo test -p hold-core -p hold-engine -p hold-archive -p hold-mcp --locked
 
       - name: Typecheck
         run: pnpm -r exec tsc --noEmit

@@ -257,7 +257,14 @@ fn move_other_volume_deletes_source_after_check() {
     tree(&keep);
     std::fs::create_dir_all(&dst).unwrap();
     let t = Arc::new(tracker());
-    let out = execute(std::slice::from_ref(&src), &dst, &t, 8, false);
+    let out = execute(
+        std::slice::from_ref(&src),
+        &dst,
+        &t,
+        8,
+        false,
+        HashSet::new(),
+    );
     assert!(src.exists(), "nothing is removed before the check");
     assert!(finish(Transfer::Move, std::slice::from_ref(&src), &dst, &t, out).unwrap());
     assert!(!src.exists(), "the source and its emptied folders are gone");
@@ -267,12 +274,23 @@ fn move_other_volume_deletes_source_after_check() {
     tree(&src);
     let dst2 = b.0.join("cible 2");
     std::fs::create_dir_all(&dst2).unwrap();
-    let out = execute(std::slice::from_ref(&src), &dst2, &t, 8, false);
+    let out = execute(
+        std::slice::from_ref(&src),
+        &dst2,
+        &t,
+        8,
+        false,
+        HashSet::new(),
+    );
     std::fs::write(dst2.join("source/racine.txt"), b"autre longueur").unwrap();
     let e = finish(Transfer::Move, std::slice::from_ref(&src), &dst2, &t, out)
         .expect_err("a copy did not match");
     assert_eq!(
-        e.downcast_ref::<NotVerified>().map(|n| n.sources.clone()),
+        e.downcast_ref::<NotVerified>().map(|n| n
+            .differs
+            .iter()
+            .map(|(s, _)| s.clone())
+            .collect::<Vec<_>>()),
         Some(vec![src.join("racine.txt")])
     );
     assert_eq!(std::fs::read(src.join("racine.txt")).unwrap(), b"bonjour");
@@ -310,6 +328,201 @@ fn move_to_a_real_second_volume() {
     );
     assert!(!src.exists());
     same_content(&keep, &there.0.join("source"));
+}
+
+/// Two sources of one name moved together, one of them from another volume, « Replace » given for
+/// all beforehand: the second is kept beside the first, as on one volume, and never replaces it.
+#[test]
+fn a_source_from_another_volume_does_not_replace_the_other() {
+    let Some(other) = std::env::var_os("HOLD_TEST_OTHER_VOLUME").map(PathBuf::from) else {
+        eprintln!("NOT RUN: set HOLD_TEST_OTHER_VOLUME to a folder on another volume");
+        return;
+    };
+    let b = Scratch::new("two-volumes");
+    let far = other.join(format!("hold-copy-two-volumes-{}", std::process::id()));
+    let far = Scratch(far);
+    let dst = b.0.join("cible");
+    let dirs = [b.0.join("un"), far.0.join("deux"), dst.clone()];
+    for there in [true, false] {
+        for (dir, text) in dirs.iter().zip(["un", "deux", "ancien"]) {
+            let _ = std::fs::remove_dir_all(dir);
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("a.txt"), text).unwrap();
+        }
+        if !there {
+            std::fs::remove_file(dst.join("a.txt")).unwrap();
+        }
+        let sources = [dirs[0].join("a.txt"), dirs[1].join("a.txt")];
+        assert!(!same_volume(&sources[0], &sources[1]));
+        let t = Arc::new(answering(Resolve::Replace));
+        assert!(transfer(Transfer::Move, &sources, &dst, t).unwrap());
+        let text = |n: &str| std::fs::read_to_string(dst.join(n)).unwrap_or_default();
+        assert_eq!(
+            [text("a.txt"), text("a (2).txt")],
+            ["un", "deux"],
+            "{there}"
+        );
+        assert!(sources.iter().all(|s| !s.exists()));
+    }
+}
+
+/// A move from two volumes is made in two parts. What the first has just moved is not there to be
+/// replaced by the second: a file, or a folder, of the same name goes beside it, as on one volume.
+/// (Both parts are run here on one disk; `hold-engine` has the same with a share.)
+#[test]
+fn the_second_part_of_a_move_goes_beside_the_first() {
+    let b = Scratch::new("two-parts");
+    let [un, deux, dst] = ["un", "deux", "cible"].map(|n| b.0.join(n));
+    // the name taken before the move, or not
+    for there in [true, false] {
+        for dir in [&un, &deux, &dst] {
+            let _ = std::fs::remove_dir_all(dir);
+            std::fs::create_dir_all(dir.join("d")).unwrap();
+            for name in ["a.txt", "d/b.txt"] {
+                std::fs::write(dir.join(name), dir.file_name().unwrap().to_str().unwrap()).unwrap();
+            }
+        }
+        if !there {
+            std::fs::remove_dir_all(&dst).unwrap();
+            std::fs::create_dir(&dst).unwrap();
+        }
+        let both = |dir: &Path| ["a.txt", "d"].map(|n| dir.join(n));
+        let t = Arc::new(answering(Resolve::Replace));
+        assert!(in_parts(Transfer::Move, &both(&un), &both(&deux), &dst, &t).unwrap());
+        let text = |n: &str| std::fs::read_to_string(dst.join(n)).unwrap_or_default();
+        assert_eq!(
+            [text("a.txt"), text("a (2).txt")],
+            ["un", "deux"],
+            "{there}"
+        );
+        let beside = if there { "d/b (2).txt" } else { "d (2)/b.txt" };
+        assert_eq!([text("d/b.txt"), text(beside)], ["un", "deux"], "{there}");
+        assert!(both(&un).iter().chain(&both(&deux)).all(|p| !p.exists()));
+    }
+}
+
+/// The first part's folder that holds a link goes whole through the shell's engine, and what that
+/// one put over a file of the destination is not in the results: the second part does not replace
+/// it either.
+#[test]
+fn a_folder_the_shell_moved_is_not_replaced_by_the_second_part() {
+    if guard::not_run_without_shell("a_folder_the_shell_moved_is_not_replaced_by_the_second_part") {
+        return;
+    }
+    let b = Scratch::new("two-parts-link");
+    let [un, deux, dst] = ["un", "deux", "cible"].map(|n| b.0.join(n).join("d"));
+    for (dir, text) in [(&un, "un"), (&deux, "deux"), (&dst, "ancien")] {
+        std::fs::create_dir_all(dir.join("e")).unwrap();
+        for name in ["b.txt", "e/c.txt"] {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+    }
+    std::fs::create_dir_all(b.0.join("ailleurs")).unwrap();
+    std::fs::write(b.0.join("ailleurs/loin.txt"), "loin").unwrap();
+    assert!(junction(&un.join("lien"), &b.0.join("ailleurs")));
+    let t = Arc::new(answering(Resolve::Replace));
+    fileops::SAYS_YES.set(windows::Win32::UI::Shell::FOF_NOCONFIRMATION.0);
+    let r = in_parts(
+        Transfer::Move,
+        std::slice::from_ref(&un),
+        std::slice::from_ref(&deux),
+        &b.0.join("cible"),
+        &t,
+    );
+    fileops::SAYS_YES.set(0);
+    assert!(r.unwrap());
+    let text = |n: &str| std::fs::read_to_string(dst.join(n)).unwrap_or_default();
+    let names = ["b.txt", "b (2).txt", "e/c.txt", "e/c (2).txt"];
+    assert_eq!(names.map(text), ["un", "deux", "un", "deux"]);
+    assert!(!un.exists() && !deux.exists());
+    assert_eq!(
+        std::fs::read_to_string(b.0.join("ailleurs/loin.txt")).unwrap(),
+        "loin"
+    );
+}
+
+/// What the shell's engine moved of the first part counts too, what it left does not.
+#[test]
+fn the_first_part_s_leftovers_have_their_places() {
+    let b = Scratch::new("leftovers");
+    let (moved, left) = (b.0.join("un.txt"), b.0.join("deux.txt"));
+    std::fs::write(&left, "x").unwrap();
+    let dst = b.0.join("cible");
+    let failed = [(moved, dst.join("un.txt")), (left, dst.join("deux.txt"))];
+    let taken: HashSet<String> = moved_since(&failed).collect();
+    assert_eq!(taken, HashSet::from([key(&dst.join("un.txt"))]));
+    // a source going there is put beside it, nothing asked
+    let new = b.0.join("autre").join("un.txt");
+    std::fs::create_dir_all(b.0.join("autre")).unwrap();
+    std::fs::write(&new, "x").unwrap();
+    std::fs::create_dir_all(&dst).unwrap();
+    std::fs::write(dst.join("un.txt"), "x").unwrap();
+    let p = plan(&[new], &dst, false, taken);
+    assert!(p.conflicts.is_empty());
+    assert_eq!(p.jobs[0].dst, dst.join("un (2).txt"));
+}
+
+/// The files of a folder left whole to the shell's engine, before it runs: none behind a link.
+#[test]
+fn the_files_of_a_folder_with_a_link_have_their_places() {
+    let b = Scratch::new("files-under");
+    let (src, dst) = (b.0.join("un").join("d"), b.0.join("cible"));
+    std::fs::create_dir_all(src.join("e")).unwrap();
+    std::fs::create_dir_all(b.0.join("ailleurs")).unwrap();
+    for f in [
+        src.join("b.txt"),
+        src.join("e/c.txt"),
+        b.0.join("ailleurs/loin.txt"),
+    ] {
+        std::fs::write(f, "x").unwrap();
+    }
+    assert!(junction(&src.join("lien"), &b.0.join("ailleurs")));
+    let mut files = Vec::new();
+    files_under(&src, &dst, &mut files);
+    files.sort();
+    let want = ["b.txt", r"e\c.txt", "lien"].map(|n| (src.join(n), dst.join("d").join(n)));
+    assert_eq!(files, want);
+    // once the shell's engine has moved them
+    std::fs::remove_file(src.join("b.txt")).unwrap();
+    let taken: Vec<String> = moved_since(&files).collect();
+    assert_eq!(taken, [key(&dst.join("d").join("b.txt"))]);
+}
+
+/// A file Hold's engine could not write goes to the shell's under the name it was given, not its
+/// own: that one is of the file just moved.
+#[test]
+fn a_leftover_keeps_the_name_it_was_given() {
+    if guard::not_run_without_shell("a_leftover_keeps_the_name_it_was_given") {
+        return;
+    }
+    let b = Scratch::new("leftover-name");
+    let (src, dst) = (b.0.join("deux").join("a.txt"), b.0.join("cible"));
+    for (at, text) in [(&src, "deux"), (&dst.join("a.txt"), "un")] {
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, text).unwrap();
+    }
+    let out = Outcome {
+        failed: vec![Failed {
+            src: src.clone(),
+            dst: dst.join("a (2).txt"),
+            only: None,
+        }],
+        ..Outcome::default()
+    };
+    // (yes to the shell's window, if it had to ask)
+    fileops::SAYS_YES.set(windows::Win32::UI::Shell::FOF_NOCONFIRMATION.0);
+    let r = finish(
+        Transfer::Move,
+        std::slice::from_ref(&src),
+        &dst,
+        &Arc::new(tracker()),
+        out,
+    );
+    fileops::SAYS_YES.set(0);
+    assert!(r.unwrap());
+    let text = |n: &str| std::fs::read_to_string(dst.join(n)).unwrap_or_default();
+    assert_eq!([text("a.txt"), text("a (2).txt")], ["un", "deux"]);
+    assert!(!src.exists());
 }
 
 #[test]
@@ -477,6 +690,58 @@ fn replace_goes_through_temp_name() {
     assert!(!src.join("c.txt").exists());
 }
 
+/// A « Replace » answered about one file replaces no other, whether the bin takes the old one or
+/// not: the one there stays, and so does the source of a move. Gone meanwhile, its name is free.
+#[test]
+fn replace_only_the_file_seen() {
+    let b = Scratch::new("only");
+    let (src, dst) = (b.0.join("source"), b.0.join("cible"));
+    let answer = |change: Option<&'static str>, bin: bool| {
+        let mut t = tracker();
+        // (after the answer: what the room question leaves time for)
+        t.ask = Some(Box::new(move |list| {
+            let c = &list[0];
+            match change {
+                Some("") => std::fs::remove_file(&c.dst).unwrap(),
+                Some(text) => std::fs::write(&c.dst, text).unwrap(),
+                None => {}
+            }
+            Some(vec![Resolve::ReplaceOnly(c.there())])
+        }));
+        Arc::new(if bin { t.keeping_replaced_in_bin() } else { t })
+    };
+    for kind in [Transfer::Copy, Transfer::Move] {
+        for bin in [false, true] {
+            for (change, want) in [
+                (None, "neuf"),
+                (Some(""), "neuf"),
+                (Some("un autre"), "un autre"),
+            ] {
+                std::fs::create_dir_all(&src).unwrap();
+                std::fs::create_dir_all(&dst).unwrap();
+                let (from, to) = (src.join("a.txt"), dst.join("a.txt"));
+                std::fs::write(&from, "neuf").unwrap();
+                std::fs::write(&to, "ancien").unwrap();
+                let t = answer(change, bin);
+                let ok = transfer(kind, std::slice::from_ref(&from), &dst, t.clone());
+                assert!(ok.unwrap());
+                assert_eq!(std::fs::read_to_string(&to).unwrap(), want, "{change:?}");
+                let stays = want != "neuf";
+                assert_eq!(from.exists(), stays || kind == Transfer::Copy);
+                assert_eq!(lock(&t.changed).len(), usize::from(stays));
+                assert_eq!(lock(&t.results).len(), usize::from(!stays));
+                assert_eq!(std::fs::read_dir(&dst).unwrap().count(), 1);
+                for (_, at) in lock(&t.binned).drain(..) {
+                    let _ = std::fs::remove_file(&at);
+                    if let Some(info) = super::super::recycle::info_record_of(&at) {
+                        let _ = std::fs::remove_file(info);
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn skip_and_keep_both_and_as() {
     let b = Scratch::new("answers");
@@ -552,6 +817,39 @@ fn skip_and_keep_both_and_as() {
     assert!(dst.join("dossier (2)").is_dir());
 }
 
+/// What closing Hold and installing its update wait for: a big new file is written under its final
+/// name, and stopped midway it goes.
+#[test]
+fn a_big_file_cancelled_midway_leaves_nothing_under_its_name() {
+    let b = Scratch::new("cancel-big");
+    let (src, dst) = (b.0.join("gros.bin"), b.0.join("cible"));
+    let long = 128 << 20;
+    std::fs::File::create(&src).unwrap().set_len(long).unwrap();
+    std::fs::create_dir_all(&dst).unwrap();
+    let copy = dst.join("gros.bin");
+    let (cancel, seen) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::<AtomicBool>::default(),
+    );
+    let (stop, there, at) = (cancel.clone(), seen.clone(), copy.clone());
+    let t = Tracker::new(
+        Box::new(move |_, _, _| {
+            if at.exists() {
+                there.store(true, Ordering::Relaxed);
+                stop.store(true, Ordering::Relaxed);
+            }
+        }),
+        cancel,
+    );
+    // (slow enough to be stopped midway)
+    t.limit.store(32 << 20, Ordering::Relaxed);
+    let sources = std::slice::from_ref(&src);
+    assert!(!transfer(Transfer::Copy, sources, &dst, Arc::new(t)).unwrap());
+    assert!(seen.load(Ordering::Relaxed), "stopped before it began");
+    assert!(!copy.exists(), "a part-written file stays");
+    assert_eq!(std::fs::metadata(&src).unwrap().len(), long);
+}
+
 #[test]
 fn cancel_keeps_what_is_done() {
     let b = Scratch::new("cancel");
@@ -599,7 +897,14 @@ fn cancel_keeps_what_is_done() {
     ));
     let dst2 = b.0.join("cible 2");
     std::fs::create_dir_all(&dst2).unwrap();
-    let out = execute(std::slice::from_ref(&src), &dst2, &t, 4, false);
+    let out = execute(
+        std::slice::from_ref(&src),
+        &dst2,
+        &t,
+        4,
+        false,
+        HashSet::new(),
+    );
     assert!(!finish(Transfer::Move, std::slice::from_ref(&src), &dst2, &t, out).unwrap());
     assert_eq!(
         std::fs::read_dir(src.join("a/b/c")).unwrap().count(),
@@ -756,7 +1061,14 @@ fn long_paths_over_260() {
     );
     same(&src, &moved.join("source"));
     let t = Arc::new(tracker());
-    let out = execute(std::slice::from_ref(&src), &moved, &t, 4, false);
+    let out = execute(
+        std::slice::from_ref(&src),
+        &moved,
+        &t,
+        4,
+        false,
+        HashSet::new(),
+    );
     assert!(finish(Transfer::Move, std::slice::from_ref(&src), &moved, &t, out).unwrap());
     assert!(!src.exists());
     assert_eq!(
@@ -880,6 +1192,7 @@ fn order_spreads_small_files_over_folders() {
         size,
         op: Op::Copy,
         replace: false,
+        only: None,
     };
     let jobs = vec![
         j("a", "1", 10),
@@ -1101,4 +1414,405 @@ fn a_replace_that_fails_keeps_the_old_file() {
         );
         assert!(lock(&t.results).is_empty(), "{kept:?}: nothing to undo");
     }
+}
+
+/// With the check (`copies.verify`), a copy whose bytes differ, size and time alike, is said
+/// and stays; the others pass; the source is never touched. Without it, nothing is read back.
+#[test]
+fn a_copy_checked_byte_by_byte() {
+    let b = Scratch::new("verify");
+    let (src, dst) = (b.0.join("source"), b.0.join("cible"));
+    tree(&src);
+    std::fs::create_dir_all(&dst).unwrap();
+    let mut t = tracker();
+    t.verify = true;
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let to = told.clone();
+    t.on_verify = Some(Box::new(move |p| lock(&to).push(p)));
+    let t = Arc::new(t);
+    let out = execute(
+        std::slice::from_ref(&src),
+        &dst,
+        &t,
+        8,
+        false,
+        HashSet::new(),
+    );
+    assert!(finish(Transfer::Copy, std::slice::from_ref(&src), &dst, &t, out).unwrap());
+    assert_eq!(lock(&told).last(), Some(&1000), "the check went to its end");
+    // the same length, another byte, the same time
+    let copy = dst.join("source/racine.txt");
+    let when = std::fs::metadata(&copy).unwrap().modified().unwrap();
+    std::fs::write(&copy, b"bonjouR").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&copy)
+        .unwrap()
+        .set_modified(when)
+        .unwrap();
+    let pairs = vec![(src.join("racine.txt"), copy.clone())];
+    let n = check(&pairs, true, Transfer::Copy, &t);
+    assert_eq!(n.differs, pairs);
+    assert!(
+        check(&pairs, false, Transfer::Move, &t).is_empty(),
+        "size and time alike"
+    );
+    assert!(
+        check(&pairs, false, Transfer::Copy, &t).is_empty(),
+        "no check asked"
+    );
+    // gone: not read back
+    std::fs::remove_file(&copy).unwrap();
+    let n = check(&pairs, true, Transfer::Copy, &t);
+    assert_eq!(n.unreadable.len(), 1);
+    assert_eq!(std::fs::read(src.join("racine.txt")).unwrap(), b"bonjour");
+}
+
+/// The speed limit slows the bytes counted, and a change holds at once.
+#[test]
+fn the_speed_limit_slows_and_follows_its_setting() {
+    let t = tracker();
+    t.limit.store(4 << 20, Ordering::Relaxed);
+    let run = Run::new(&t, 8 << 20);
+    let from = Instant::now();
+    for _ in 0..16 {
+        run.add(128 << 10, None);
+    }
+    // 2 MB at 4 MB/s: about half a second
+    assert!(
+        from.elapsed() >= Duration::from_millis(400),
+        "{:?}",
+        from.elapsed()
+    );
+    t.limit.store(0, Ordering::Relaxed);
+    let from = Instant::now();
+    for _ in 0..16 {
+        run.add(128 << 10, None);
+    }
+    assert!(
+        from.elapsed() < Duration::from_millis(200),
+        "{:?}",
+        from.elapsed()
+    );
+}
+
+/// The limit holds whatever the size of a chunk: a chunk that takes longer than half a second
+/// at the limit is waited for whole (review M1).
+#[test]
+fn the_speed_limit_holds_for_big_chunks() {
+    let t = tracker();
+    t.limit.store(2 << 20, Ordering::Relaxed);
+    let run = Run::new(&t, 6 << 20);
+    let from = Instant::now();
+    for _ in 0..3 {
+        run.add(2 << 20, None);
+    }
+    // 6 MB at 2 MB/s: three seconds
+    assert!(
+        from.elapsed() >= Duration::from_millis(2700),
+        "{:?}",
+        from.elapsed()
+    );
+}
+
+/// A wait for the limit lets go at once on Annuler.
+#[test]
+fn a_wait_for_the_speed_limit_lets_go_on_cancel() {
+    let t = tracker();
+    t.limit.store(1 << 20, Ordering::Relaxed);
+    let run = Run::new(&t, 8 << 20);
+    let from = Instant::now();
+    std::thread::scope(|s| {
+        s.spawn(|| run.add(8 << 20, None));
+        std::thread::sleep(Duration::from_millis(100));
+        t.cancel.store(true, Ordering::Relaxed);
+    });
+    assert!(
+        from.elapsed() < Duration::from_millis(500),
+        "{:?}",
+        from.elapsed()
+    );
+}
+
+/// After a pause that several threads waited out, the limit's clock is not ahead of now:
+/// the copy goes on at the limit at once (review M2).
+#[test]
+fn a_pause_on_several_threads_does_not_push_the_clock_ahead() {
+    let t = tracker();
+    t.limit.store(4 << 20, Ordering::Relaxed);
+    let run = Run::new(&t, 8 << 20);
+    t.paused.store(true, Ordering::Relaxed);
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| run.wait_if_paused());
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        t.paused.store(false, Ordering::Relaxed);
+    });
+    assert!(lock(&run.clock).0 <= Instant::now(), "the clock is ahead");
+    let from = Instant::now();
+    run.add(1 << 20, None);
+    // 1 MB at 4 MB/s: a quarter of a second
+    assert!(
+        from.elapsed() < Duration::from_millis(400),
+        "{:?}",
+        from.elapsed()
+    );
+}
+
+/// A limit changed counts from the change: the bytes before it, at the old limit, are not
+/// counted at the new one (review M2).
+#[test]
+fn a_changed_limit_counts_from_the_change() {
+    let t = tracker();
+    t.limit.store(16 << 20, Ordering::Relaxed);
+    let run = Run::new(&t, 8 << 20);
+    run.add(4 << 20, None);
+    t.limit.store(2 << 20, Ordering::Relaxed);
+    let from = Instant::now();
+    run.add(2 << 20, None);
+    // 2 MB at 2 MB/s: a second, not the 4 MB before counted too
+    let took = from.elapsed();
+    assert!(
+        took >= Duration::from_millis(800) && took < Duration::from_millis(1600),
+        "{took:?}"
+    );
+}
+
+/// A move on one volume is a rename: no limit (spec l. 447), and its progress still counts
+/// (review M3).
+#[test]
+fn a_rename_is_not_slowed_by_the_limit() {
+    let b = Scratch::new("rename-limit");
+    let t = tracker();
+    t.limit.store(1 << 20, Ordering::Relaxed);
+    let jobs: Vec<Job> = (0..200)
+        .map(|i| {
+            let src = b.0.join(format!("{i}.txt"));
+            std::fs::write(&src, b"x").unwrap();
+            Job {
+                src,
+                dst: b.0.join(format!("{i}.moved")),
+                size: RENAME_WEIGHT,
+                op: Op::Rename,
+                replace: false,
+                only: None,
+            }
+        })
+        .collect();
+    let run = Run::new(&t, 200 * RENAME_WEIGHT);
+    let from = Instant::now();
+    for j in &jobs {
+        run_job(j, &run).unwrap();
+    }
+    // slowed by the limit, it would take 12.5 s; a loaded CI runner took 3.95 s for the renames alone
+    assert!(
+        from.elapsed() < Duration::from_secs(8),
+        "{:?}",
+        from.elapsed()
+    );
+    assert_eq!(run.done.load(Ordering::Relaxed), 200 * RENAME_WEIGHT);
+    assert!(b.0.join("199.moved").exists());
+}
+
+/// With the check, a source that cannot be read is still checked for size and time, as a
+/// move without the check would be: a copy of another size is not let through (review M4).
+#[test]
+fn a_source_not_readable_is_still_checked_for_size_and_time() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let b = Scratch::new("verify-locked");
+    let (src, copy) = (b.0.join("source.txt"), b.0.join("copie.txt"));
+    std::fs::write(&src, b"bonjour").unwrap();
+    std::fs::write(&copy, b"bonjour, plus long").unwrap();
+    // shared with no one: the check cannot open it to read
+    let _locked = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&src)
+        .unwrap();
+    let pairs = vec![(src, copy)];
+    let t = tracker();
+    assert_eq!(check(&pairs, true, Transfer::Move, &t).differs, pairs);
+    assert_eq!(check(&pairs, true, Transfer::Copy, &t).differs, pairs);
+}
+
+/// A copy that does not check out, in an operation whose leftovers the shell could not take:
+/// what was left is said with the copies (review M5).
+#[test]
+fn a_copy_not_verified_carries_what_the_shell_left() {
+    let b = Scratch::new("verify-left");
+    let (src, dst) = (b.0.join("source"), b.0.join("cible"));
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::create_dir_all(&dst).unwrap();
+    let (a, copy) = (src.join("a.txt"), dst.join("a.txt"));
+    std::fs::write(&a, b"bonjour").unwrap();
+    std::fs::write(&copy, b"bonjouR").unwrap();
+    let when = std::fs::metadata(&a).unwrap().modified().unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&copy)
+        .unwrap()
+        .set_modified(when)
+        .unwrap();
+    let mut t = tracker();
+    t.verify = true;
+    let t = Arc::new(t);
+    let out = Outcome {
+        failed: vec![Failed {
+            src: src.join("refusé.txt"),
+            dst: dst.join("refusé.txt"),
+            only: None,
+        }],
+        copied: vec![(a.clone(), copy.clone())],
+        ..Outcome::default()
+    };
+    let r =
+        guard::with_no_shell(|| finish(Transfer::Copy, std::slice::from_ref(&src), &dst, &t, out));
+    let e = r.expect_err("a copy differs");
+    let n = e.downcast_ref::<NotVerified>().expect("not verified");
+    assert_eq!(n.differs, vec![(a, copy)]);
+    assert_eq!(n.left, 1, "the item the shell left");
+}
+
+/// A replacement Windows refused goes to the shell's engine, which would replace whatever is there:
+/// not once another file took the name.
+#[test]
+fn a_refused_replacement_is_looked_at_again_before_the_shell() {
+    let b = Scratch::new("only-shell");
+    let (src, dst) = (b.0.join("source"), b.0.join("cible"));
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::create_dir_all(&dst).unwrap();
+    let failed = ["a.txt", "b.txt"].map(|name| {
+        std::fs::write(src.join(name), "neuf").unwrap();
+        std::fs::write(dst.join(name), "ancien").unwrap();
+        Failed {
+            src: src.join(name),
+            dst: dst.join(name),
+            only: Seen::now(&dst.join(name)).unwrap(),
+        }
+    });
+    std::fs::write(dst.join("b.txt"), "un autre").unwrap();
+    let t = Arc::new(tracker());
+    let out = Outcome {
+        failed: failed.into(),
+        ..Outcome::default()
+    };
+    let r =
+        guard::with_no_shell(|| finish(Transfer::Copy, std::slice::from_ref(&src), &dst, &t, out));
+    let e = r.expect_err("no shell");
+    let left = e.downcast_ref::<PartlyDone>().expect("one left").left;
+    assert_eq!(left, Some(1), "a.txt alone");
+    assert_eq!(*lock(&t.changed), [dst.join("b.txt")]);
+}
+
+/// The check of a big file tells its progress as it reads, never going back, and lets go
+/// on Annuler in the middle of the file (review M6).
+#[test]
+fn the_check_of_a_big_file_tells_its_progress_and_stops_inside_it() {
+    let b = Scratch::new("verify-big");
+    let (src, copy) = (b.0.join("gros.bin"), b.0.join("copie.bin"));
+    let bytes: Vec<u8> = (0..64u32 << 20).map(|i| (i % 251) as u8).collect();
+    std::fs::write(&src, &bytes).unwrap();
+    std::fs::copy(&src, &copy).unwrap();
+    let pairs = vec![(src, copy)];
+    // to its end
+    let mut t = tracker();
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let to = told.clone();
+    t.on_verify = Some(Box::new(move |p| lock(&to).push(p)));
+    assert!(check(&pairs, true, Transfer::Copy, &t).is_empty());
+    let told = lock(&told).clone();
+    assert!(
+        told.iter().any(|&p| p > 0 && p < 1000),
+        "told inside the file: {told:?}"
+    );
+    assert!(
+        told.windows(2).all(|w| w[0] <= w[1]),
+        "never back: {told:?}"
+    );
+    assert_eq!(told.last(), Some(&1000));
+    // Annuler at the first step inside the file
+    let mut t = tracker();
+    let cancel = t.cancel.clone();
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let to = told.clone();
+    t.on_verify = Some(Box::new(move |p| {
+        lock(&to).push(p);
+        if p > 0 {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }));
+    let _ = check(&pairs, true, Transfer::Copy, &t);
+    let told = lock(&told).clone();
+    assert!(
+        told.last().is_some_and(|&p| p < 1000),
+        "stopped inside the file: {told:?}"
+    );
+}
+
+/// A read error without Windows' code is said as « cannot read from the device », never as
+/// code 0, « the operation succeeded » (review F2).
+#[test]
+fn a_read_error_without_a_code_is_a_read_fault() {
+    assert_eq!(read_error(&std::io::Error::other("x")), 30);
+    assert_eq!(read_error(&std::io::Error::from_raw_os_error(5)), 5);
+}
+
+/// Several threads checking many files: the progress told never goes back, however long the
+/// one told takes to hear it (review F3).
+#[test]
+fn the_check_s_progress_never_goes_back_on_several_threads() {
+    let b = Scratch::new("verify-many");
+    let pairs: Vec<(PathBuf, PathBuf)> = (0..64)
+        .map(|i| {
+            let (src, copy) = (b.0.join(format!("{i}.bin")), b.0.join(format!("{i}.copie")));
+            std::fs::write(&src, vec![i as u8; 256 << 10]).unwrap();
+            std::fs::copy(&src, &copy).unwrap();
+            (src, copy)
+        })
+        .collect();
+    let mut t = tracker();
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let to = told.clone();
+    t.on_verify = Some(Box::new(move |p| {
+        // (a hearer slower on some values than on others: told out of order, it shows)
+        if p % 2 == 0 {
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        lock(&to).push(p);
+    }));
+    assert!(check(&pairs, true, Transfer::Copy, &t).is_empty());
+    let told = lock(&told).clone();
+    assert!(
+        told.windows(2).all(|w| w[0] <= w[1]),
+        "never back: {told:?}"
+    );
+    assert_eq!(told.last(), Some(&1000));
+}
+
+/// The plan's measure: a file of 200 MB copied at a limit of 20 MB/s takes ten seconds,
+/// within 15 %.
+#[test]
+fn a_file_of_200_mb_at_20_mb_s_takes_ten_seconds() {
+    let b = Scratch::new("speed-measure");
+    let (src, dst) = (b.0.join("gros.bin"), b.0.join("cible"));
+    std::fs::create_dir_all(&dst).unwrap();
+    let bytes: Vec<u8> = (0..200u32 << 20).map(|i| (i % 253) as u8).collect();
+    std::fs::write(&src, &bytes).unwrap();
+    drop(bytes);
+    let t = tracker();
+    t.limit.store(20 << 20, Ordering::Relaxed);
+    let t = Arc::new(t);
+    let from = Instant::now();
+    assert!(transfer(Transfer::Copy, std::slice::from_ref(&src), &dst, t).unwrap());
+    let took = from.elapsed();
+    eprintln!("200 MB at 20 MB/s: {took:?}");
+    assert!(
+        took >= Duration::from_millis(8500) && took <= Duration::from_millis(11500),
+        "{took:?}"
+    );
+    assert_eq!(
+        std::fs::metadata(dst.join("gros.bin")).unwrap().len(),
+        200 << 20
+    );
 }

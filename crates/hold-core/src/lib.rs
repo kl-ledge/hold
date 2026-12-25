@@ -7,6 +7,7 @@
 
 #![warn(missing_docs)]
 
+pub mod agents;
 pub mod archive;
 pub mod command;
 pub mod ctxmenu;
@@ -19,10 +20,13 @@ pub mod icons;
 pub mod jump;
 pub mod keymap;
 pub mod listing;
+pub mod look;
 pub mod mask;
 pub mod messages;
+pub mod open_request;
 pub mod ops;
 pub mod path;
+pub mod plain;
 pub mod preview;
 pub mod programs;
 pub mod rows;
@@ -32,4 +36,5 @@ pub mod sizes_cache;
 pub mod snapshot;
 pub mod sort;
 pub mod state;
+pub mod terminal;
 pub mod update;

@@ -29,6 +29,7 @@ mod find;
 mod ops;
 mod preview;
 mod search;
+mod settings_file;
 
 /// Folders: `D:\x` has three files and a folder `sous`; `D:\x\sous` one file;
 /// `D:\programmes` a program; `D:\interdit`
@@ -191,6 +192,10 @@ struct App {
     published: AtomicUsize,
     opened: Mutex<Vec<PathBuf>>,
     quit: AtomicBool,
+    /// How many times the installer was asked for.
+    installs: AtomicUsize,
+    /// How many times `agents` was said to have changed.
+    agents: AtomicUsize,
     logs: Mutex<Vec<String>>,
     /// The programs launched.
     launched: Mutex<Vec<Launched>>,
@@ -221,6 +226,14 @@ impl Outside for App {
 
     fn quit(&self) {
         self.quit.store(true, Ordering::SeqCst);
+    }
+
+    fn install_update(&self) {
+        self.installs.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn agents_changed(&self) {
+        self.agents.fetch_add(1, Ordering::SeqCst);
     }
 
     /// The server `nas` knows « bon ».
@@ -324,6 +337,21 @@ fn rig_with(settings_path: Option<PathBuf>, frame: Duration) -> Rig {
 
 /// A rig whose folder sizes are kept in `kept_sizes`.
 fn rig_full(settings_path: Option<PathBuf>, frame: Duration, kept_sizes: Option<PathBuf>) -> Rig {
+    let start = settings_path.map(|path| crate::settings_file::SettingsStart {
+        path,
+        read: None,
+        unwritten: false,
+    });
+    rig_on(Settings::default(), start, frame, kept_sizes)
+}
+
+/// A rig whose state starts from `settings`, the settings file being `start`.
+fn rig_on(
+    settings: Settings,
+    start: Option<crate::settings_file::SettingsStart>,
+    frame: Duration,
+    kept_sizes: Option<PathBuf>,
+) -> Rig {
     let (tx, rx) = mpsc::channel();
     let disk = Arc::new(Disk::default());
     let app = Arc::new(App {
@@ -331,11 +359,13 @@ fn rig_full(settings_path: Option<PathBuf>, frame: Duration, kept_sizes: Option<
         published: AtomicUsize::new(0),
         opened: Mutex::new(Vec::new()),
         quit: AtomicBool::new(false),
+        installs: AtomicUsize::new(0),
+        agents: AtomicUsize::new(0),
         logs: Mutex::new(Vec::new()),
         launched: Mutex::new(Vec::new()),
         edited: Mutex::new(Vec::new()),
     });
-    let core = Core::new(Settings::default(), PathBuf::from(r"D:\x"), Env::plain());
+    let core = Core::new(settings, PathBuf::from(r"D:\x"), Env::plain());
     let brush = Arc::new(Brush::default());
     let icons = Arc::new(Icons::new(brush.clone()));
     let fake_ops = Arc::new(ops::FakeOps::default());
@@ -349,7 +379,7 @@ fn rig_full(settings_path: Option<PathBuf>, frame: Duration, kept_sizes: Option<
     let fake_facts = Arc::new(search::FakeFacts::default());
     let find_index = Arc::new(find::FakeFindIndex::default());
     // (the finder walks through a source that finds nothing: the tests ask the index)
-    let finder = crate::finder::Finder::new(Arc::new(find::NoDisk), find_index.clone());
+    let finder = crate::finder::Finder::new(Arc::new(find::SlowDisk), find_index.clone());
     let hub = Hub::new(
         core,
         disk.clone(),
@@ -361,7 +391,7 @@ fn rig_full(settings_path: Option<PathBuf>, frame: Duration, kept_sizes: Option<
             }),
             facts: Some(fake_facts.clone()),
             finder: Some(Arc::new(finder)),
-            settings_path,
+            settings: start,
             trace: true,
             started: Instant::now(),
             frame,
@@ -374,6 +404,7 @@ fn rig_full(settings_path: Option<PathBuf>, frame: Duration, kept_sizes: Option<
             menus: Some(fake_menus.clone()),
             previews: Some(Arc::new(preview::Reader)),
             kept_sizes,
+            berth: None,
         },
     );
     hub.intent(Core::start);
@@ -945,4 +976,14 @@ fn a_file_made_on_disk_shows_in_the_list_and_a_folder_left_is_no_longer_watched(
         watched = rig.disk.watched.lock().unwrap().keys().cloned().collect();
     }
     assert_eq!(watched, [PathBuf::from(r"D:\x\sous")]);
+}
+
+#[test]
+fn ctrl_alt_t_that_does_not_start_gives_the_alert() {
+    let r = rig(None);
+    r.ready();
+    r.hub.intent(|core| core.act(Action::OpenTerminal, 10, 1));
+    let s = r.until(|s| s.panes[0].tab.alert.is_some());
+    let text = s.panes[0].tab.alert.as_ref().unwrap().text();
+    assert!(text.contains("wt.exe"), "{text}");
 }

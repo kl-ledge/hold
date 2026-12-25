@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-keymap-import"
+description = "Enables the keymap_import command without any pre-configured scope."
+commands.allow = ["keymap_import"]
+
+[[permission]]
+identifier = "deny-keymap-import"
+description = "Denies the keymap_import command without any pre-configured scope."
+commands.deny = ["keymap_import"]

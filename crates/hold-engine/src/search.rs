@@ -12,8 +12,8 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use hold_core::drive::Drive;
-use hold_core::search::{Hit, RootState};
-use hold_core::state::SearchJob;
+use hold_core::search::{DriveIndex, Hit, RootState};
+use hold_core::state::{IndexRoots, SearchJob};
 
 /// How long the size and date of one row may take to read (a slow network drive): past it,
 /// its cells stay empty.
@@ -27,8 +27,12 @@ pub trait SearchService: Send + Sync + 'static {
     /// dropped without an answer), and calls `reply` once, on any thread, with the job's
     /// token and the hits, the best ranked first, [`SearchJob::max`] at most.
     fn search(&self, job: SearchJob, reply: Box<dyn FnOnce(u64, Vec<Hit>) + Send>);
-    /// The drives added by hand to the defaults (« Indexer E: »), all of them each time.
-    fn set_roots(&self, extra: Vec<char>);
+    /// The drives added to the defaults (« Indexer E: », Paramètres) and the defaults left out,
+    /// all of them each time.
+    fn set_roots(&self, roots: IndexRoots);
+    /// The folders the walks leave out (`indexExcluded`), all of them each time: the drives
+    /// it changes are walked again.
+    fn set_excluded(&self, excluded: Vec<String>);
     /// The drives Windows has now, each time they change: a drive gone leaves the results at
     /// once and is let go (no handle kept on it).
     fn drives(&self, drives: Vec<Drive>);
@@ -44,14 +48,18 @@ pub trait SearchService: Send + Sync + 'static {
 pub trait IndexSink: Send + Sync + 'static {
     /// Every root and its state, all of them each time.
     fn state(&self, roots: Vec<(PathBuf, RootState)>);
+    /// What it knows of each drive Windows has, all of them each time they change.
+    fn drives(&self, _drives: Vec<DriveIndex>) {}
 }
 
 /// What the service starts with.
 pub struct SearchStart {
     /// Where its files are kept (`%LOCALAPPDATA%\dev.hold.app\index\`).
     pub dir: PathBuf,
-    /// The drives added by hand, from the settings.
-    pub extra: Vec<char>,
+    /// The drives added and left out, from the settings.
+    pub roots: IndexRoots,
+    /// The folders left out, from the settings (`indexExcluded`).
+    pub excluded: Vec<String>,
     /// Where its roots' states go.
     pub sink: Arc<dyn IndexSink>,
 }
@@ -69,7 +77,9 @@ impl SearchService for NoSearch {
         reply(job.token, Vec::new());
     }
 
-    fn set_roots(&self, _extra: Vec<char>) {}
+    fn set_roots(&self, _roots: IndexRoots) {}
+
+    fn set_excluded(&self, _excluded: Vec<String>) {}
 
     fn drives(&self, _drives: Vec<Drive>) {}
 

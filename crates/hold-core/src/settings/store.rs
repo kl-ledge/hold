@@ -13,6 +13,7 @@ use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use super::document::merged;
 use super::migrate::migrate;
 use super::schema::{SETTINGS_VERSION, Settings, SettingsError, lenient_notes};
 
@@ -53,24 +54,79 @@ pub fn load(path: &Path) -> Result<LoadOutcome, SettingsError> {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(LoadOutcome::FirstRun),
         Err(e) => return Err(e.into()),
     };
-    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&text) else {
-        return recover(path);
-    };
-    let version = match value.get("version") {
+    match read(&text) {
+        Ok(r) => Ok(LoadOutcome::Loaded(Box::new(r.settings), r.notes)),
+        Err(Unreadable::Newer { found }) => Ok(LoadOutcome::Newer { found }),
+        Err(Unreadable::Io(e)) => Err(SettingsError::Io(e)),
+        Err(Unreadable::Content(_)) => recover(path),
+    }
+}
+
+/// A settings file read: the document as written, the settings it gives, and the notes
+/// of [`lenient_notes`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Read {
+    /// The JSON as written, keys in their order: what [`save_merged`] writes over.
+    pub document: serde_json::Value,
+    /// The settings, migrated and clamped.
+    pub settings: Settings,
+    /// A note for each setting written by hand that took its default.
+    pub notes: Vec<String>,
+}
+
+/// Why a settings file could not be read.
+#[derive(Debug)]
+pub enum Unreadable {
+    /// Not JSON, an unreadable version or a strictly typed field of the wrong type; the
+    /// text says what.
+    Content(String),
+    /// Written by a newer Hold.
+    Newer {
+        /// Schema version found in the file.
+        found: u32,
+    },
+    /// The migration hit the disk and failed.
+    Io(io::Error),
+}
+
+impl std::fmt::Display for Unreadable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Content(why) => f.write_str(why),
+            Self::Io(e) => write!(f, "{e}"),
+            Self::Newer { found } => write!(f, "version {found} is a newer Hold's"),
+        }
+    }
+}
+
+/// Reads the bytes of a settings file, with no effect on the disk: [`load`] at launch, and
+/// the file read again when it changes while Hold runs (lot 6).
+///
+/// # Errors
+///
+/// [`Unreadable`] when the bytes are not settings this Hold reads.
+pub fn read(bytes: &[u8]) -> Result<Read, Unreadable> {
+    let document = serde_json::from_slice::<serde_json::Value>(bytes)
+        .map_err(|e| Unreadable::Content(e.to_string()))?;
+    let version = match document.get("version") {
         None => SETTINGS_VERSION,
-        Some(v) => match v.as_u64().and_then(|n| u32::try_from(n).ok()) {
-            Some(n) => n,
-            None => return recover(path),
-        },
+        Some(v) => v
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or_else(|| Unreadable::Content(format!("version {v} is not a number")))?,
     };
     if version > SETTINGS_VERSION {
-        return Ok(LoadOutcome::Newer { found: version });
+        return Err(Unreadable::Newer { found: version });
     }
-    let notes = lenient_notes(&value);
-    match migrate(value, version) {
-        Ok(settings) => Ok(LoadOutcome::Loaded(Box::new(settings), notes)),
-        Err(SettingsError::Io(e)) => Err(e.into()),
-        Err(_) => recover(path),
+    let notes = lenient_notes(&document);
+    match migrate(document.clone(), version) {
+        Ok(settings) => Ok(Read {
+            document,
+            settings,
+            notes,
+        }),
+        Err(SettingsError::Io(e)) => Err(Unreadable::Io(e)),
+        Err(e) => Err(Unreadable::Content(e.to_string())),
     }
 }
 
@@ -99,6 +155,25 @@ fn recover(path: &Path) -> Result<LoadOutcome, SettingsError> {
 pub fn save(path: &Path, settings: &Settings) -> Result<(), SettingsError> {
     write_atomic(path, &serde_json::to_vec_pretty(settings)?)?;
     Ok(())
+}
+
+/// Writes `settings` laid over `document` (see [`merged`]) to `path` atomically, and gives
+/// back the document and the bytes written.
+///
+/// # Errors
+///
+/// [`SettingsError::Io`] on any filesystem failure, [`SettingsError::Json`] if
+/// serialization fails.
+pub fn save_merged(
+    path: &Path,
+    document: &serde_json::Value,
+    settings: &Settings,
+) -> Result<(serde_json::Value, Vec<u8>), SettingsError> {
+    let out = merged(document, settings);
+    let mut bytes = serde_json::to_vec_pretty(&out)?;
+    bytes.push(b'\n');
+    write_atomic(path, &bytes)?;
+    Ok((out, bytes))
 }
 
 /// Writes `bytes` to `path` through a temporary sibling (`<name>.tmp`), flushed to disk
@@ -331,7 +406,7 @@ mod tests {
             LoadOutcome::Loaded(s, notes) => {
                 assert!(s.show_hidden);
                 assert_eq!(s.session.panes[0].tabs[0].path, r"D:\Projets");
-                assert_eq!(s.letters, super::super::Letters::CommandLine);
+                assert_eq!(s.letters, super::super::Letters::QuickFilter);
                 assert!(s.function_bar);
                 assert_eq!(s.command_history, ["dir", "notepad"]);
                 assert_eq!(notes.len(), 3, "{notes:?}");
@@ -349,5 +424,67 @@ mod tests {
         fs::write(&path, text).unwrap();
         assert!(matches!(load(&path).unwrap(), LoadOutcome::Loaded(..)));
         assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    }
+
+    #[test]
+    fn read_does_not_rename() {
+        let (d, path) = file();
+        fs::write(&path, "{ broken").unwrap();
+        assert!(matches!(
+            read(&fs::read(&path).unwrap()),
+            Err(Unreadable::Content(_))
+        ));
+        assert!(matches!(
+            read(br#"{"version": 99}"#),
+            Err(Unreadable::Newer { found: 99 })
+        ));
+        assert!(backups(&d.0).is_empty());
+        assert!(path.exists());
+    }
+
+    /// A file as Hold 0.5.0 wrote it, with a key of the user's own and a key order of
+    /// their own: read, then saved with one change, it keeps both.
+    #[test]
+    fn a_v050_file_reads_and_writes_without_loss() {
+        let (_d, path) = file();
+        let text = r#"{
+  "showHidden": false,
+  "version": 2,
+  "comment": "mes réglages",
+  "session": { "panes": [ { "tabs": [ { "path": "D:\\Projets", "sort": { "key": "name", "dir": "asc" }, "view": "details", "locked": false } ], "active": 0 } ], "activePane": 0, "split": false },
+  "keymap": [ { "action": "tabNew", "keys": ["Ctrl+N"] }, { "action": "notYetInHold", "keys": ["F1"] } ],
+  "favorites": [ { "name": "Projets", "path": "D:\\Projets", "icon": "mine" } ],
+  "letters": "quickJump"
+}"#;
+        fs::write(&path, text).unwrap();
+        let r = read(&fs::read(&path).unwrap()).unwrap();
+        let mut s = r.settings.clone();
+        s.show_hidden = true;
+        let (written, _) = save_merged(&path, &r.document, &s).unwrap();
+        let again = read(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(again.settings, s);
+        assert_eq!(again.document, written);
+        let keys: Vec<&str> = again
+            .document
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            &keys[..7],
+            [
+                "showHidden",
+                "version",
+                "comment",
+                "session",
+                "keymap",
+                "favorites",
+                "letters"
+            ]
+        );
+        assert_eq!(again.document["comment"], "mes réglages");
+        assert_eq!(again.document["keymap"][1]["action"], "notYetInHold");
+        assert_eq!(again.document["favorites"][0]["icon"], "mine");
     }
 }

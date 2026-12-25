@@ -2,7 +2,7 @@ import { expect, test, vi } from "vitest";
 import { PAGE, RowCache, listKeyOf, type FetchRows } from "./rowCache";
 import type { Refusal, Row, RowsPage } from "./snapshot";
 
-const row = (name: string): Row => [name, "", "1 o", "", "file", null, 0];
+const row = (name: string): Row => [name, "", "1 o", "", "file", null, 0, null, null];
 
 /** A fetch whose answers the test hands out by hand, in any order. */
 function manual() {

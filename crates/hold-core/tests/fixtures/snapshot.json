@@ -540,6 +540,11 @@
       "context": "list"
     },
     {
+      "keys": "Ctrl+Shift+J",
+      "action": "showAgents",
+      "context": "list"
+    },
+    {
       "keys": "Ctrl+Alt+P",
       "action": "pauseAll",
       "context": "list"
@@ -563,6 +568,36 @@
       "keys": "Ctrl+P",
       "action": "insertPanePath",
       "context": "both"
+    },
+    {
+      "keys": "Ctrl+/",
+      "action": "commandLine",
+      "context": "both"
+    },
+    {
+      "keys": "Ctrl+,",
+      "action": "settings",
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Alt+T",
+      "action": "openTerminal",
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+=",
+      "action": "uiScaleUp",
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+-",
+      "action": "uiScaleDown",
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Digit0",
+      "action": "uiScaleReset",
+      "context": "list"
     },
     {
       "keys": "Ctrl+E",
@@ -741,7 +776,7 @@
     },
     {
       "keys": "Tab",
-      "action": "searchLeave",
+      "action": "searchScope",
       "context": "search"
     },
     {
@@ -962,13 +997,6 @@
       "context": "list"
     },
     {
-      "keys": "Ctrl+Alt+T",
-      "action": {
-        "quickJump": "T"
-      },
-      "context": "list"
-    },
-    {
       "keys": "Ctrl+Alt+U",
       "action": {
         "quickJump": "U"
@@ -1016,7 +1044,7 @@
     "version": "0.2.0"
   },
   "prompt": "D:\\Projets\\berth>",
-  "letters": "commandLine",
+  "letters": "quickFilter",
   "functionBar": true,
   "functionKeys": [
     {
@@ -1107,10 +1135,241 @@
     "canUndo": false,
     "canRedo": false
   },
+  "agents": null,
   "dialog": null,
   "preview": null,
   "viewer": null,
   "search": null,
   "indexTip": "",
-  "advanced": null
+  "advanced": null,
+  "settings": {
+    "file": {
+      "state": "ok"
+    },
+    "notSaved": {
+      "kind": "diskFull",
+      "code": 112,
+      "message": "There is not enough space on the disk. (os error 112)",
+      "path": "C:\\Users\\jde\\AppData\\Roaming\\Hold\\settings.json"
+    },
+    "notes": [],
+    "last": null,
+    "agentsForRun": false,
+    "values": {
+      "showHidden": false,
+      "letters": "quickFilter",
+      "functionBar": true,
+      "agents": true,
+      "editor": null,
+      "commandHistory": 0,
+      "indexDrives": [],
+      "searchHistory": {
+        "searches": 0,
+        "names": 0
+      },
+      "theme": "berth",
+      "accent": null,
+      "startup": {
+        "tabs": "restore",
+        "panes": "last"
+      },
+      "display": {
+        "uiScale": 100,
+        "columns": [
+          {
+            "id": "name",
+            "width": null
+          },
+          {
+            "id": "ext",
+            "width": null
+          },
+          {
+            "id": "size",
+            "width": null
+          },
+          {
+            "id": "modified",
+            "width": null
+          }
+        ],
+        "colorRules": {
+          "enabled": false,
+          "rules": []
+        }
+      },
+      "panes": {
+        "newTabView": "details",
+        "newTabSort": {
+          "by": "name",
+          "desc": false
+        },
+        "newTabPath": "same",
+        "newTabAt": "afterActive"
+      },
+      "commandLine": {
+        "visible": true,
+        "terminal": null
+      },
+      "delete": {
+        "default": "recycle",
+        "confirmRecycle": true
+      },
+      "copies": {
+        "speedLimit": null,
+        "verify": false
+      },
+      "indexExcluded": [
+        "AppData",
+        "node_modules",
+        ".git",
+        "$Recycle.Bin",
+        "System Volume Information",
+        "__pycache__",
+        ".cargo",
+        ".rustup",
+        ".gradle",
+        ".nuget"
+      ],
+      "indexSkipped": [],
+      "archives": {
+        "enterOpens": "folder",
+        "format": "zip",
+        "level": "normal",
+        "deleteAfter": false,
+        "rememberPasswords": "session"
+      },
+      "viewer": {
+        "wrap": true,
+        "lineNumbers": false,
+        "encoding": "auto"
+      },
+      "keyScheme": "hold"
+    },
+    "defaults": {
+      "showHidden": false,
+      "letters": "quickFilter",
+      "functionBar": true,
+      "agents": true,
+      "editor": null,
+      "commandHistory": 0,
+      "indexDrives": [],
+      "searchHistory": {
+        "searches": 0,
+        "names": 0
+      },
+      "theme": "berth",
+      "accent": null,
+      "startup": {
+        "tabs": "restore",
+        "panes": "last"
+      },
+      "display": {
+        "uiScale": 100,
+        "columns": [
+          {
+            "id": "name",
+            "width": null
+          },
+          {
+            "id": "ext",
+            "width": null
+          },
+          {
+            "id": "size",
+            "width": null
+          },
+          {
+            "id": "modified",
+            "width": null
+          }
+        ],
+        "colorRules": {
+          "enabled": false,
+          "rules": []
+        }
+      },
+      "panes": {
+        "newTabView": "details",
+        "newTabSort": {
+          "by": "name",
+          "desc": false
+        },
+        "newTabPath": "same",
+        "newTabAt": "afterActive"
+      },
+      "commandLine": {
+        "visible": true,
+        "terminal": null
+      },
+      "delete": {
+        "default": "recycle",
+        "confirmRecycle": true
+      },
+      "copies": {
+        "speedLimit": null,
+        "verify": false
+      },
+      "indexExcluded": [
+        "AppData",
+        "node_modules",
+        ".git",
+        "$Recycle.Bin",
+        "System Volume Information",
+        "__pycache__",
+        ".cargo",
+        ".rustup",
+        ".gradle",
+        ".nuget"
+      ],
+      "indexSkipped": [],
+      "archives": {
+        "enterOpens": "folder",
+        "format": "zip",
+        "level": "normal",
+        "deleteAfter": false,
+        "rememberPasswords": "session"
+      },
+      "viewer": {
+        "wrap": true,
+        "lineNumbers": false,
+        "encoding": "auto"
+      },
+      "keyScheme": "hold"
+    },
+    "open": false,
+    "berth": "windows",
+    "terminals": {
+      "wt": true,
+      "pwsh": false,
+      "distros": [
+        "Ubuntu"
+      ]
+    },
+    "notDefault": {
+      "general": 0,
+      "display": 0,
+      "panes": 0,
+      "commandLine": 0,
+      "copies": 0,
+      "search": 0,
+      "archives": 0,
+      "viewer": 0,
+      "keys": 0
+    },
+    "favorites": [],
+    "drives": [],
+    "keys": null
+  },
+  "theme": {
+    "theme": "dark",
+    "accent": {
+      "kind": "berth",
+      "light": "#005a9e",
+      "dark": "#99ebff",
+      "windows": true
+    },
+    "uiScale": 100
+  },
+  "fileColors": []
 }

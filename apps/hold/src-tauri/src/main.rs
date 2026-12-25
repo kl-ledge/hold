@@ -7,26 +7,52 @@
 #![warn(missing_docs)]
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod agents;
 mod app;
 mod commands;
 mod icons;
+mod instance;
+mod once;
 mod publish;
+mod settings_window;
 mod startup;
+#[cfg(debug_assertions)]
+mod test_env;
 mod update;
 mod view;
 mod window;
 
+use hold_core::open_request::OpenRequest;
+
 fn main() {
+    #[cfg(debug_assertions)]
+    if test_env::start_again() {
+        return;
+    }
     let started = std::time::Instant::now();
     let mut context = tauri::generate_context!();
     let identifier = startup::identifier(&context.config().identifier, cfg!(debug_assertions));
+    let asked = instance::asked();
+    let background = asked == OpenRequest::Background;
+    // (started for an agent where the person would not see it, or with rights they did not give)
+    if background && let Some(why) = agents::out_of_place() {
+        return agents::serve_nobody(&identifier, why);
+    }
+    instance::wait_for_previous_exit(&identifier);
+    if background && let Some(why) = app::no_use_for_agents(app::settings_file().as_deref()) {
+        return agents::serve_nobody(&identifier, why);
+    }
     context.config_mut().identifier = identifier;
     tauri::Builder::default()
+        // (first, so that a second launch ends before anything else starts)
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            instance::on_second_launch(app, args, &cwd);
+        }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .register_asynchronous_uri_scheme_protocol(icons::SCHEME, icons::handle)
         .register_asynchronous_uri_scheme_protocol(view::SCHEME, view::handle)
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(once::once(tauri::generate_handler![
             commands::get_snapshot,
             commands::rows::rows,
             commands::act::act,
@@ -70,6 +96,12 @@ fn main() {
             commands::ops::answer_conflict,
             commands::ops::answer_room,
             commands::ops::context_menu,
+            commands::agents::agent_answer,
+            commands::agents::agent_later,
+            commands::agents::agent_approve,
+            commands::agents::agent_show,
+            commands::agents::agent_undo,
+            commands::agents::agent_stop,
             commands::preview::preview_text,
             commands::preview::viewer_step,
             commands::preview::viewer_close,
@@ -85,9 +117,27 @@ fn main() {
             commands::search::index_retry,
             commands::search::advanced_start,
             commands::search::advanced_stop,
-        ])
+            commands::settings::settings_apply,
+            commands::settings::settings_undo,
+            commands::settings::ui_scale_step,
+            commands::settings::favorite_edit,
+            commands::settings::column_width,
+            commands::settings::keymap_try,
+            commands::settings::keymap_set,
+            commands::settings::keymap_reset,
+            commands::settings::keymap_drop_unread,
+            commands::settings::keymap_scheme,
+            commands::settings::keymap_export,
+            commands::settings::keymap_preview,
+            commands::settings::keymap_import,
+            commands::settings::files_focus,
+            commands::settings::settings_open_file,
+            commands::settings::settings_show_backup,
+            commands::settings::settings_save_now,
+            commands::settings::settings_show_file,
+        ]))
         .setup(move |app| {
-            app::setup(app, started)?;
+            app::setup(app, started, asked)?;
             Ok(())
         })
         .build(context)

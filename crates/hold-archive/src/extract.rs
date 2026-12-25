@@ -37,6 +37,9 @@ pub struct Extract<'a> {
     pub anyway: bool,
 }
 
+/// The most links left out that are named.
+pub const LINKS_NAMED: usize = 20;
+
 /// What an extraction did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Stats {
@@ -48,6 +51,8 @@ pub struct Stats {
     pub renamed: u64,
     /// Links left out.
     pub skipped_links: u64,
+    /// The names of the first of them, [`LINKS_NAMED`] at most.
+    pub links_named: Vec<String>,
     /// Members that could not be read or written, in the archive's order.
     pub failed: Vec<Failure>,
 }
@@ -77,6 +82,7 @@ pub(crate) enum How {
 pub(crate) struct Plan {
     pub targets: Vec<Option<Target>>,
     pub links: u64,
+    pub links_named: Vec<String>,
     /// A file that is there is to be replaced.
     pub replaces: bool,
     /// A dangerous name is part of it.
@@ -110,7 +116,12 @@ fn plan(x: &Extract, table: &Table, go_on: &dyn Fn() -> Result<()>) -> Result<Pl
         go_on()?;
         if chosen.covers(&h.path) {
             match h.link {
-                true => plan.links += 1,
+                true => {
+                    plan.links += 1;
+                    if plan.links_named.len() < LINKS_NAMED {
+                        plan.links_named.push(h.name.to_string());
+                    }
+                }
                 false => plan.dangerous = true,
             }
             hidden.insert_all(&h.path);

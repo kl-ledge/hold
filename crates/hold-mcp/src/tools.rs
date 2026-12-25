@@ -1,0 +1,1156 @@
+//! The tools of the MCP server: each turns its arguments into a request, asks Hold off the async
+//! thread, and gives the reply as compact JSON, with what is missing said in words. What went
+//! wrong is a result marked `isError`, not a protocol error, so that the model reads it.
+
+use std::sync::Arc;
+
+use hold_core::agents::protocol::{
+    FilesReply, FolderReply, Item, NamesReply, OnClash, OperationReply, Reply, Request, StatusReply,
+};
+use hold_core::ops::{CheckFailed, LeftOut, OpId};
+use hold_core::search::{Advanced, ContentRule, DateRule, Places, SizeRule};
+use hold_core::sort::{SortDir, SortKey, SortSpec};
+use hold_core::state::AgentOpState;
+use jiff::Timestamp;
+use jiff::civil::DateTime;
+use jiff::tz::Offset;
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{CallToolResult, ContentBlock};
+use rmcp::schemars::{self, JsonSchema};
+use rmcp::service::RequestContext;
+use rmcp::{RoleServer, ServerHandler, tool, tool_handler, tool_router};
+use serde::{Deserialize, Serialize};
+
+use crate::link::{ClientName, GivenUp, Link};
+use crate::paths::{Caller, in_words, item_name, to_caller, to_windows};
+
+/// The most items of a result, and how many without a `limit`.
+const MOST: u32 = 200;
+/// The longest search of files, in seconds, and how long without a `timeout_s`.
+const LONGEST: u32 = 60;
+const TIMEOUT: u32 = 30;
+
+/// Why an operation cannot be undone, as the agent is told.
+const NO_BIN: &str =
+    "It cannot be undone: there is no recycle bin there to take back what it makes.";
+const NO_REDO: &str = "An undo cannot be undone.";
+const WAITS: &str = "Nothing is deleted yet: Hold waits for the person to allow it. Tell them, then follow it with operation. Once done, it cannot be undone.";
+
+/// The MCP server.
+pub struct Server {
+    caller: Caller,
+    link: Arc<dyn Link>,
+    client: ClientName,
+}
+
+impl Server {
+    /// A server for `caller`, which asks through `link` and writes the client's name in
+    /// `client` before its first call.
+    pub fn new(caller: Caller, link: Arc<dyn Link>, client: ClientName) -> Self {
+        Self {
+            caller,
+            link,
+            client,
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ListFolderArgs {
+    /// Absolute path of the folder, or of an archive (zip, 7z, rar…) or a folder in it.
+    path: String,
+    /// How many entries to skip: next_offset of the previous result.
+    #[serde(default)]
+    offset: u32,
+    /// How many entries at most, 200 at most.
+    #[serde(default = "most")]
+    #[schemars(range(min = 1, max = 200))]
+    limit: u32,
+    /// The order of the whole list; folders always come first.
+    #[serde(default)]
+    sort: Sort,
+    /// Z to A, biggest or newest first.
+    #[serde(default)]
+    descending: bool,
+}
+
+#[derive(Default, Clone, Copy, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+#[schemars(inline)]
+enum Sort {
+    #[default]
+    Name,
+    Extension,
+    Size,
+    Modified,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SearchNamesArgs {
+    /// Words the name must hold, in any order, without case. A word with * or ? must match the
+    /// whole name (*.pdf, *report*).
+    query: String,
+    /// Only under this folder (absolute path); every indexed drive without it.
+    #[serde(default)]
+    path: Option<String>,
+    /// Hidden and system entries too.
+    #[serde(default)]
+    hidden: bool,
+    /// How many results at most, 200 at most.
+    #[serde(default = "most")]
+    #[schemars(range(min = 1, max = 200))]
+    limit: u32,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SearchFilesArgs {
+    /// Absolute path of the folder to search.
+    path: String,
+    /// Words the name must hold, in any order, without case. A word with * or ? must match the
+    /// whole name (*.pdf, *report*).
+    /// Every name without it.
+    #[serde(default)]
+    name: Option<String>,
+    /// Text the file must hold. Folders and members of archives are then not found.
+    #[serde(default)]
+    content: Option<String>,
+    /// content is a regular expression.
+    #[serde(default)]
+    regex: bool,
+    /// content is searched with its case.
+    #[serde(default)]
+    case_sensitive: bool,
+    /// content is searched as whole words.
+    #[serde(default)]
+    whole_words: bool,
+    /// Smallest size of the file, in bytes. Not together with max_size. Folders are then not
+    /// found.
+    #[serde(default)]
+    min_size: Option<u64>,
+    /// Biggest size of the file, in bytes. Not together with min_size. Folders are then not
+    /// found.
+    #[serde(default)]
+    max_size: Option<u64>,
+    /// Modified at this time or later: ISO 8601, 2026-12-01 or 2026-12-01T08:00:00+01:00; UTC
+    /// without an offset.
+    #[serde(default)]
+    modified_since: Option<String>,
+    /// Search the subfolders too.
+    #[serde(default = "yes")]
+    subfolders: bool,
+    /// Search the names in archives (zip, 7z, rar…) too.
+    #[serde(default)]
+    archives: bool,
+    /// Hidden and system entries too, and what is in hidden folders.
+    #[serde(default)]
+    hidden: bool,
+    /// Find folders too, not only files.
+    #[serde(default = "yes")]
+    folders: bool,
+    /// How many results at most, 200 at most.
+    #[serde(default = "most")]
+    #[schemars(range(min = 1, max = 200))]
+    limit: u32,
+    /// Seconds after which the search stops and gives what it found, 60 at most.
+    #[serde(default = "timeout")]
+    #[schemars(range(min = 1, max = 60))]
+    timeout_s: u32,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ShowArgs {
+    /// Absolute path of the folder to open, or of the file to select in its folder.
+    #[serde(default)]
+    path: Option<String>,
+    /// In the place of path: the number of an operation, to show what it made.
+    #[serde(default)]
+    operation: Option<u64>,
+}
+
+/// What is done with a name that is taken.
+#[derive(Default, Clone, Copy, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(inline)]
+enum Clash {
+    #[default]
+    Ask,
+    Skip,
+    KeepBoth,
+}
+
+impl From<Clash> for OnClash {
+    fn from(clash: Clash) -> Self {
+        match clash {
+            Clash::Ask => OnClash::Ask,
+            Clash::Skip => OnClash::Skip,
+            Clash::KeepBoth => OnClash::KeepBoth,
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct TransferArgs {
+    /// Absolute paths of the files and folders, each once, none inside another.
+    #[schemars(length(min = 1, max = 10000))]
+    sources: Vec<String>,
+    /// Absolute path of the folder they go into. It must exist.
+    folder: String,
+    /// When a name is taken there: ask the person in Hold (the operation waits), skip the item, or
+    /// keep_both, under a free name such as "report (2).pdf".
+    #[serde(default)]
+    on_conflict: Clash,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct RenameArgs {
+    /// Absolute path of the file or folder.
+    path: String,
+    /// The new name alone, not a path.
+    name: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CreateFolderArgs {
+    /// Absolute path of the new folder.
+    path: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CompressArgs {
+    /// Absolute paths of the files and folders, each once, none inside another.
+    #[schemars(length(min = 1, max = 10000))]
+    sources: Vec<String>,
+    /// Absolute path of the new archive, in a folder that exists. Its extension says the format:
+    /// .zip, .7z, .tar.gz or .tar.zst.
+    archive: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ExtractArgs {
+    /// Absolute paths of the archives (zip, 7z, rar, tar.gz…).
+    #[schemars(length(min = 1, max = 10000))]
+    archives: Vec<String>,
+    /// Absolute path of the folder they are extracted into. It must exist.
+    folder: String,
+    /// When a name is taken there: ask the person in Hold (the operation waits), skip the item, or
+    /// keep_both, under a free name such as "report (2).pdf".
+    #[serde(default)]
+    on_conflict: Clash,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct RecycleArgs {
+    /// Absolute paths of the files and folders, each once, none inside another.
+    #[schemars(length(min = 1, max = 10000))]
+    paths: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct DeleteArgs {
+    /// Absolute paths of the files and folders, each once, none inside another.
+    #[schemars(length(min = 1, max = 1000))]
+    paths: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct OperationArgs {
+    /// The number the tool that started it gave.
+    operation: u64,
+    /// Seconds to wait for its end, or for a question to the person, 60 at most; 0 answers at once.
+    #[serde(default = "timeout")]
+    #[schemars(range(max = 60))]
+    wait_s: u32,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct OneOperationArgs {
+    /// The number the tool that started it gave.
+    operation: u64,
+}
+
+fn most() -> u32 {
+    MOST
+}
+
+fn timeout() -> u32 {
+    TIMEOUT
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[tool_router]
+impl Server {
+    #[tool(
+        description = "The drives of the PC (free and total bytes, whether search_names covers them), and what the person sees in Hold: the folder of each pane, which pane is active, and the entries they marked (\"the files I marked\" are these).",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn status(&self, context: RequestContext<RoleServer>) -> CallToolResult {
+        result(match self.ask(&context, Request::Status).await {
+            Ok(Reply::Status(status)) => Ok(self.status_text(status)),
+            other => Err(unexpected(other)),
+        })
+    }
+
+    #[tool(
+        description = "Lists a folder or an archive, sorted, hidden entries included, 200 entries at most per call. total is the number of entries of the folder; when next_offset is given, more follow: call again with it as offset. Sizes are in bytes, dates in UTC.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_folder(
+        &self,
+        Parameters(args): Parameters<ListFolderArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let offset = args.offset;
+        let request = |path| Request::ListFolder {
+            path,
+            offset,
+            limit: args.limit.clamp(1, MOST),
+            sort: SortSpec {
+                key: match args.sort {
+                    Sort::Name => SortKey::Name,
+                    Sort::Extension => SortKey::Ext,
+                    Sort::Size => SortKey::Size,
+                    Sort::Modified => SortKey::Modified,
+                },
+                dir: if args.descending {
+                    SortDir::Desc
+                } else {
+                    SortDir::Asc
+                },
+            },
+        };
+        result(match self.ask_at(&context, &args.path, request).await {
+            Ok(Reply::Folder(folder)) => Ok(self.folder_text(offset, folder)),
+            other => Err(unexpected(other)),
+        })
+    }
+
+    #[tool(
+        description = "Finds files and folders by name at once, through Hold's index of the drives. It misses what the index leaves out: folders such as AppData, node_modules, .git and those excluded in Hold's settings, and the drives given in not_indexed. Without path, only the fixed drives of the PC are searched: not network or removable drives, nor the files of WSL. Use search_files for all of these: it walks what the index leaves out, with hidden for AppData and .git. Gives neither sizes nor dates.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn search_names(
+        &self,
+        Parameters(args): Parameters<SearchNamesArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        if let Err(why) = only_a_name("query", &args.query) {
+            return result(Err(why));
+        }
+        let request = |under| Request::SearchNames {
+            text: args.query,
+            under,
+            hidden: args.hidden,
+            max: args.limit.clamp(1, MOST),
+        };
+        let reply = match &args.path {
+            Some(path) => {
+                self.ask_at(&context, path, |path| request(Some(path)))
+                    .await
+            }
+            None => self.ask(&context, request(None)).await,
+        };
+        result(match reply {
+            Ok(Reply::Names(names)) => Ok(self.names_text(names)),
+            other => Err(unexpected(other)),
+        })
+    }
+
+    #[tool(
+        description = "Searches a folder by reading the disk: by name, content, size or date, in archives too. Slower than search_names, but it also walks the folders the index leaves out (AppData and .git are hidden: set hidden for them). It stops after timeout_s seconds with what it found. Sizes are in bytes, dates in UTC.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn search_files(
+        &self,
+        Parameters(args): Parameters<SearchFilesArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let timeout_s = args.timeout_s.clamp(1, LONGEST);
+        let rule = match rule(&args) {
+            Ok(rule) => rule,
+            Err(why) => return result(Err(why)),
+        };
+        let request = |path: String| Request::SearchFiles {
+            rule: Advanced {
+                places: Places::Folders(vec![path.into()]),
+                ..rule
+            },
+            max: args.limit.clamp(1, MOST),
+            timeout_s,
+        };
+        result(match self.ask_at(&context, &args.path, request).await {
+            Ok(Reply::Files(files)) => Ok(self.files_text(timeout_s, files)),
+            other => Err(unexpected(other)),
+        })
+    }
+
+    #[tool(
+        description = "Only when the person asks to see it: this brings Hold's window to the front.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn show(
+        &self,
+        Parameters(args): Parameters<ShowArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let (shown, reply) = match (args.path, args.operation) {
+            (Some(path), None) => {
+                let request = |path| Request::Show { path };
+                let reply = self.ask_at(&context, &path, request).await;
+                (path, reply)
+            }
+            (None, Some(id)) => {
+                let request = Request::ShowOperation { id: OpId(id) };
+                let reply = self.ask(&context, request).await;
+                (format!("operation {id}"), reply)
+            }
+            _ => return result(Err("Give either path or operation.".into())),
+        };
+        result(match reply {
+            Ok(Reply::Done) => Ok(format!("Hold shows {shown}")),
+            other => Err(unexpected(other)),
+        })
+    }
+
+    #[tool(
+        description = "Copies files and folders into a folder that exists, in the background: gives an operation number at once, for operation to follow (32 unfinished at most, beyond it is refused). Nothing is ever replaced unless the person says so in Hold. Entries of an archive can be copied out (C:\\a.zip\\photos\\x.jpg), all from the same folder of the same archive; copying into the folder the sources are in makes copies beside them.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn copy(
+        &self,
+        Parameters(args): Parameters<TransferArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let request = self
+            .both(&args.sources, &args.folder)
+            .map(|(sources, folder)| Request::Copy {
+                sources,
+                folder,
+                on_conflict: args.on_conflict.into(),
+            });
+        self.start(&context, request, NO_BIN).await
+    }
+
+    #[tool(
+        name = "move",
+        description = "Moves files and folders into a folder that exists, in the background: gives an operation number at once, for operation to follow (32 unfinished at most, beyond it is refused). Nothing is ever replaced unless the person says so in Hold.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn move_to(
+        &self,
+        Parameters(args): Parameters<TransferArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let request = self
+            .both(&args.sources, &args.folder)
+            .map(|(sources, folder)| Request::Move {
+                sources,
+                folder,
+                on_conflict: args.on_conflict.into(),
+            });
+        self.start(&context, request, NO_BIN).await
+    }
+
+    #[tool(
+        description = "Renames a file or a folder in its folder, in the background: gives an operation number at once, for operation to follow (32 unfinished at most, beyond it is refused). Refused when the name is taken: nothing is replaced and the person is asked nothing.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn rename(
+        &self,
+        Parameters(args): Parameters<RenameArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let name = args.name;
+        let request = to_windows(&args.path, &self.caller);
+        let request = request.map(|path| Request::Rename { path, name });
+        self.start(&context, request, NO_BIN).await
+    }
+
+    #[tool(
+        description = "Makes a folder, and the folders above it that are missing, in the background: gives an operation number at once, for operation to follow (32 unfinished at most, beyond it is refused). Refused when something has that name; the person is asked nothing.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn create_folder(
+        &self,
+        Parameters(args): Parameters<CreateFolderArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let request = to_windows(&args.path, &self.caller);
+        let request = request.map(|path| Request::CreateFolder { path });
+        self.start(&context, request, NO_BIN).await
+    }
+
+    #[tool(
+        description = "Packs files and folders into a new archive, in the background: gives an operation number at once, for operation to follow (32 unfinished at most, beyond it is refused). Nothing is replaced and the person is asked nothing: when the name is taken, the archive gets a free one, such as \"photos (2).zip\", which operation gives in results.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn compress(
+        &self,
+        Parameters(args): Parameters<CompressArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let request = self
+            .both(&args.sources, &args.archive)
+            .map(|(sources, archive)| Request::Compress { sources, archive });
+        self.start(&context, request, NO_BIN).await
+    }
+
+    #[tool(
+        description = "Extracts whole archives into a folder that exists, in the background: gives an operation number at once, for operation to follow (32 unfinished at most, beyond it is refused). An archive with several items at its root gets a folder of its name there. Nothing is ever replaced unless the person says so in Hold; an archive protected by a password fails.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn extract(
+        &self,
+        Parameters(args): Parameters<ExtractArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let request = self
+            .both(&args.archives, &args.folder)
+            .map(|(archives, folder)| Request::Extract {
+                archives,
+                folder,
+                on_conflict: args.on_conflict.into(),
+            });
+        self.start(&context, request, NO_BIN).await
+    }
+
+    #[tool(
+        description = "Puts files and folders in the recycle bin, in the background: gives an operation number at once, for operation to follow (32 unfinished at most, beyond it is refused); undo brings them back. The person is asked nothing. When the bin cannot take one of them (network, WSL, too big), or has no room left for all of them with what it holds, nothing at all is done and the answer names it. One that cannot go at its turn (in use, no right to it, a bin filled since) stays where it is and operation names it; it is never deleted for good instead.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn recycle(
+        &self,
+        Parameters(args): Parameters<RecycleArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let request = self
+            .windows(&args.paths)
+            .map(|paths| Request::Recycle { paths });
+        self.start(&context, request, NO_BIN).await
+    }
+
+    #[tool(
+        description = "Asks the person, in Hold, to delete files and folders for good: nothing is deleted before they allow it, and it cannot be undone. Answers at once: tell the person that Hold waits for their answer, then follow it with operation. It counts among your operations, 32 unfinished at most. Prefer recycle wherever there is a recycle bin.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn delete_permanently(
+        &self,
+        Parameters(args): Parameters<DeleteArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let request = self.windows(&args.paths);
+        let request = request.map(|paths| Request::DeletePermanently { paths });
+        self.start(&context, request, WAITS).await
+    }
+
+    #[tool(
+        description = "Where an operation started by this connection stands: queued, running, waiting for the person, or over, with what it made and what it could not do. Waits up to wait_s seconds for its end, and answers sooner when it needs the person: tell them, for only they can answer, in Hold.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn operation(
+        &self,
+        Parameters(args): Parameters<OperationArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let request = Request::Operation {
+            id: OpId(args.operation),
+            wait_s: args.wait_s.min(LONGEST),
+        };
+        result(match self.ask(&context, request).await {
+            Ok(Reply::Operation(op)) => Ok(self.operation_text(op)),
+            other => Err(unexpected(other)),
+        })
+    }
+
+    #[tool(
+        description = "Stops an operation started by this connection, or withdraws its question to the person. What it did before stays: operation says what, and whether undo can take it back.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn cancel(
+        &self,
+        Parameters(args): Parameters<OneOperationArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let id = OpId(args.operation);
+        result(match self.ask(&context, Request::Cancel { id }).await {
+            Ok(Reply::Done) => Ok(format!(
+                "Operation {} is being stopped. What it did stays; operation says what.",
+                args.operation
+            )),
+            other => Err(unexpected(other)),
+        })
+    }
+
+    #[tool(
+        description = "Undoes an operation started by this connection that is over, when it said undoable, in the background: gives the number of the undo, for operation to follow (32 unfinished at most, beyond it is refused). Items changed since are left as they are; nothing is replaced and the person is asked nothing.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn undo(
+        &self,
+        Parameters(args): Parameters<OneOperationArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let id = OpId(args.operation);
+        self.start(&context, Ok(Request::Undo { id }), NO_REDO)
+            .await
+    }
+}
+
+#[tool_handler(
+    name = "hold",
+    instructions = "Hold is the file manager of the person's Windows PC. Every path is absolute, and results write paths as you do: /mnt/c/… and /home/… from WSL, C:\\… from Windows. What changes files runs in the background as an operation, which only this connection can follow, cancel or undo; nothing is replaced, nor deleted for good, without the person's answer in Hold."
+)]
+impl ServerHandler for Server {}
+
+/// Gives its call up as it goes; one that is over does not mind.
+struct Leaving(GivenUp);
+
+impl Drop for Leaving {
+    fn drop(&mut self) {
+        self.0.give_up();
+    }
+}
+
+impl Server {
+    /// Hold's reply; what it did not carry out is an error.
+    async fn ask(
+        &self,
+        context: &RequestContext<RoleServer>,
+        request: Request,
+    ) -> Result<Reply, String> {
+        if let Some(client) = context.client_info() {
+            // (kept from the first call)
+            let _ = self.client.set(client.name);
+        }
+        let link = self.link.clone();
+        // (the client cancels, or this future goes with its connection: the call must not act later)
+        let leaving = Leaving(GivenUp::default());
+        let given_up = leaving.0.clone();
+        let call = tokio::task::spawn_blocking(move || link.call(request, &given_up));
+        let reply =
+            (context.ct.run_until_cancelled(call).await).ok_or("The call was cancelled.")?;
+        match reply.map_err(|e| format!("hold-mcp failed: {e}"))?? {
+            Reply::Failed { message } => Err(in_words(&message, &self.caller)),
+            reply => Ok(reply),
+        }
+    }
+
+    /// Asks what `request` makes of `path`, given as the agent writes it.
+    async fn ask_at(
+        &self,
+        context: &RequestContext<RoleServer>,
+        path: &str,
+        request: impl FnOnce(String) -> Request,
+    ) -> Result<Reply, String> {
+        let windows = to_windows(path, &self.caller)?;
+        let reply = self.ask(context, request(windows.clone())).await;
+        // (Hold's message may name the path)
+        reply.map_err(|message| rename(&message, &windows, path))
+    }
+
+    /// `paths` as Hold writes them.
+    fn windows(&self, paths: &[String]) -> Result<Vec<String>, String> {
+        let windows = paths.iter().map(|p| to_windows(p, &self.caller));
+        windows.collect()
+    }
+
+    fn both(&self, paths: &[String], path: &str) -> Result<(Vec<String>, String), String> {
+        Ok((self.windows(paths)?, to_windows(path, &self.caller)?))
+    }
+
+    /// Asks for an operation, and gives its number; `not_undoable` says why it cannot be undone,
+    /// when it cannot.
+    async fn start(
+        &self,
+        context: &RequestContext<RoleServer>,
+        request: Result<Request, String>,
+        not_undoable: &'static str,
+    ) -> CallToolResult {
+        let reply = match request {
+            Ok(request) => self.ask(context, request).await,
+            Err(why) => Err(why),
+        };
+        result(match reply {
+            Ok(Reply::Started { id, undoable }) => Ok(json(&Started {
+                operation: id.0,
+                undoable,
+                note: (!undoable).then_some(not_undoable),
+            })),
+            other => Err(unexpected(other)),
+        })
+    }
+
+    fn path(&self, path: &str) -> String {
+        to_caller(path, &self.caller)
+    }
+
+    fn found(&self, items: Vec<Item>) -> Vec<Found> {
+        let found = |item: Item| Found {
+            path: self.path(&item.path),
+            kind: if item.is_dir { "folder" } else { "file" },
+            size: item.size,
+            modified: item.modified_ms.and_then(date),
+        };
+        items.into_iter().map(found).collect()
+    }
+
+    fn operation_text(&self, op: OperationReply) -> String {
+        // (what is about the whole operation has no name)
+        let nothing =
+            op.errors.iter().any(|e| e.name.is_empty()) && op.results_total == 0 && !op.undoable;
+        let (state, meaning) = match op.state {
+            AgentOpState::Approval => (
+                "waiting_for_the_person",
+                "Nothing is deleted yet: the person must allow it in Hold. Tell them, and ask again once they have answered.",
+            ),
+            AgentOpState::Asking => (
+                "waiting_for_the_person",
+                "It is stopped on a question that only the person can answer, in Hold (a name taken, not enough room). Tell them, and ask again once they have answered.",
+            ),
+            AgentOpState::Refused => (
+                "refused",
+                "The person said no in Hold: nothing was deleted. Do not ask again unless they want it.",
+            ),
+            AgentOpState::Waiting => ("queued", "It starts once the disks it uses are free."),
+            AgentOpState::Running => ("running", "It is under way."),
+            AgentOpState::Cancelled => (
+                "stopped",
+                "It was stopped before its end: what it did before stays.",
+            ),
+            AgentOpState::Failed if nothing => ("failed", "Nothing was done: errors says why."),
+            AgentOpState::Failed => (
+                "done_with_errors",
+                "It is over, but the items in errors were not done.",
+            ),
+            AgentOpState::Done if op.undone => ("done", "It is over, and was undone since."),
+            AgentOpState::Done => ("done", "It is over, without error."),
+        };
+        let left_out = self.left_out(&op.left_out);
+        let (state, meaning) = match op.state {
+            AgentOpState::Done if !op.undone && !left_out.is_empty() => (
+                "done_with_items_left_out",
+                "It is over, but not everything is in it: left_out says what is missing, and results lists what was made. Tell the person before removing any original.",
+            ),
+            _ => (state, meaning),
+        };
+        let errors = op.errors.into_iter().take(MOST as usize).map(|e| NotDone {
+            item: (!e.name.is_empty()).then(|| item_name(&e.name, &self.caller)),
+            why: match e.check {
+                Some(CheckFailed::Differs) => "The copy differs from the original.".into(),
+                Some(CheckFailed::Unreadable) => {
+                    format!("The copy could not be read back. {}", e.message)
+                        .trim_end()
+                        .into()
+                }
+                None => in_words(&e.message, &self.caller),
+            },
+        });
+        let errors: Vec<_> = errors.collect();
+        let results = op.results.iter().take(MOST as usize);
+        let results: Vec<_> = results.map(|p| self.path(p)).collect();
+        let mut missing = Vec::new();
+        for (what, given, total) in [
+            ("errors", errors.len(), op.errors_total),
+            ("results", results.len(), op.results_total),
+        ] {
+            if (given as u32) < total {
+                missing.push(format!(
+                    "Only the first {given} of {total} {what} are given."
+                ));
+            }
+        }
+        json(&Operation {
+            operation: op.id.0,
+            state,
+            meaning,
+            percent: op.percent,
+            undoable: op.undoable,
+            missing,
+            left_out,
+            errors,
+            results,
+        })
+    }
+
+    /// What an operation left out without an error, in sentences.
+    fn left_out(&self, left: &LeftOut) -> Vec<String> {
+        let mut said = Vec::new();
+        if left.links > 0 {
+            let named = left.links_named.iter().map(|n| item_name(n, &self.caller));
+            let named = named.collect::<Vec<_>>().join(", ");
+            let (links, were) = match left.links {
+                1 => ("link", "was"),
+                _ => ("links", "were"),
+            };
+            let first = match (left.links_named.len() as u64) < left.links {
+                true => ", the first",
+                false => "",
+            };
+            said.push(format!(
+                "{} {links} (symbolic links or junctions) {were} left out, with what they lead to{first}: {named}.",
+                left.links
+            ));
+        }
+        match left.skipped {
+            0 => {}
+            1 => said.push("1 item was skipped, its name being taken.".into()),
+            n => said.push(format!("{n} items were skipped, their names being taken.")),
+        }
+        said
+    }
+
+    fn status_text(&self, status: StatusReply) -> String {
+        let drives = status.drives.into_iter().map(|d| Drive {
+            root: self.path(&d.root),
+            free: d.free,
+            total: d.total,
+            indexed: d.indexed,
+        });
+        let panes = status.panes.into_iter().map(|p| Pane {
+            folder: self.path(&p.folder),
+            active: p.active,
+            marked_total: p.marked_total,
+            missing: ((p.marked.len() as u32) < p.marked_total).then(|| {
+                format!(
+                    "Only the first {} marked entries are given.",
+                    p.marked.len()
+                )
+            }),
+            marked: p.marked.iter().map(|m| self.path(m)).collect(),
+        });
+        json(&Status {
+            drives: drives.collect(),
+            panes: panes.collect(),
+        })
+    }
+
+    fn folder_text(&self, offset: u32, folder: FolderReply) -> String {
+        let end = offset.saturating_add(folder.items.len() as u32);
+        json(&Folder {
+            total: folder.total,
+            next_offset: (!folder.items.is_empty() && end < folder.total).then_some(end),
+            items: self.found(folder.items),
+        })
+    }
+
+    fn names_text(&self, names: NamesReply) -> String {
+        let mut missing = Vec::new();
+        if names.truncated {
+            missing.push(more(names.items.len()));
+        }
+        if !names.not_indexed.is_empty() {
+            missing.push(
+                "The drives in not_indexed were not searched: use search_files there.".into(),
+            );
+        }
+        json(&Results {
+            missing,
+            not_indexed: names.not_indexed.iter().map(|d| self.path(d)).collect(),
+            items: self.found(names.items),
+        })
+    }
+
+    fn files_text(&self, timeout_s: u32, files: FilesReply) -> String {
+        let mut missing = Vec::new();
+        if files.truncated {
+            missing.push(more(files.items.len()));
+        }
+        if files.timed_out {
+            let longer = if timeout_s < LONGEST {
+                format!(", or give a longer timeout_s ({LONGEST} at most)")
+            } else {
+                String::new()
+            };
+            missing.push(format!(
+                "The search was stopped after {timeout_s} s, before its end: search a smaller folder{longer}."
+            ));
+        }
+        if files.unread {
+            missing.push(
+                "Some folders or files could not be read: results may be missing there.".into(),
+            );
+        }
+        json(&Results {
+            missing,
+            not_indexed: Vec::new(),
+            items: self.found(files.items),
+        })
+    }
+}
+
+#[derive(Serialize)]
+struct Started {
+    operation: u64,
+    undoable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    note: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+struct Operation {
+    operation: u64,
+    state: &'static str,
+    meaning: &'static str,
+    percent: u8,
+    undoable: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    missing: Vec<String>,
+    /// What it did not do, without an error.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    left_out: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    errors: Vec<NotDone>,
+    /// The paths of what it made.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    results: Vec<String>,
+}
+
+/// An item an operation did not do; without a name, the whole operation.
+#[derive(Serialize)]
+struct NotDone {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    item: Option<String>,
+    why: String,
+}
+
+#[derive(Serialize)]
+struct Status {
+    drives: Vec<Drive>,
+    /// Left, then right.
+    panes: Vec<Pane>,
+}
+
+#[derive(Serialize)]
+struct Drive {
+    root: String,
+    #[serde(rename = "free_bytes", skip_serializing_if = "Option::is_none")]
+    free: Option<u64>,
+    #[serde(rename = "total_bytes", skip_serializing_if = "Option::is_none")]
+    total: Option<u64>,
+    indexed: bool,
+}
+
+#[derive(Serialize)]
+struct Pane {
+    folder: String,
+    active: bool,
+    marked_total: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    missing: Option<String>,
+    marked: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct Folder {
+    total: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_offset: Option<u32>,
+    items: Vec<Found>,
+}
+
+#[derive(Serialize)]
+struct Results {
+    /// What the results lack, in words; what is missing comes first, before a long list.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    missing: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    not_indexed: Vec<String>,
+    items: Vec<Found>,
+}
+
+/// An entry; its name is the end of its path.
+#[derive(Serialize)]
+struct Found {
+    path: String,
+    #[serde(rename = "type")]
+    kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    size: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    modified: Option<String>,
+}
+
+fn json(value: &impl Serialize) -> String {
+    serde_json::to_string(value).unwrap_or_else(|e| e.to_string())
+}
+
+fn result(answer: Result<String, String>) -> CallToolResult {
+    match answer {
+        Ok(text) => CallToolResult::success(vec![ContentBlock::text(text)]),
+        Err(why) => CallToolResult::error(vec![ContentBlock::text(why)]),
+    }
+}
+
+/// Why there is no result: an error, or a reply that is not the request's.
+fn unexpected(reply: Result<Reply, String>) -> String {
+    match reply {
+        Ok(_) => "Hold answered something else than what was asked.".into(),
+        Err(why) => why,
+    }
+}
+
+fn more(given: usize) -> String {
+    format!("There are more results than the {given} given: narrow the search to see them.")
+}
+
+/// Refuses, for the argument `what`, words that hold a `/`: no name does, so nothing would ever be
+/// found. A word with a `\` is Hold's way to look in the whole path.
+fn only_a_name(what: &str, words: &str) -> Result<(), String> {
+    if words.contains('/') {
+        return Err(format!(
+            "{what} is matched against names, which hold no /: give the folder in path, and only the name in {what}."
+        ));
+    }
+    Ok(())
+}
+
+/// `message` with `path` in the place of `windows`, where `windows` is a whole path, not the start
+/// of a longer one (`C:\Program` in `C:\Program Files`): followed by what Hold's messages write
+/// after a path. In doubt, Hold's own form stays, which is right too.
+fn rename(message: &str, windows: &str, path: &str) -> String {
+    let mut out = String::new();
+    let mut rest = message;
+    while let Some(at) = rest.find(windows) {
+        let (before, after) = (&rest[..at], &rest[at + windows.len()..]);
+        let starts = !before.ends_with(|c: char| c.is_alphanumeric() || ['\\', '/'].contains(&c));
+        let ends = ["", "."].contains(&after) || [" : ", " »"].iter().any(|s| after.starts_with(s));
+        out.push_str(before);
+        out.push_str(if starts && ends { path } else { windows });
+        rest = after;
+    }
+    out + rest
+}
+
+/// The search `args` asks for, its place left out.
+fn rule(args: &SearchFilesArgs) -> Result<Advanced, String> {
+    only_a_name("name", args.name.as_deref().unwrap_or_default())?;
+    // (Hold's bounds are strict, and it takes one)
+    let size = match (args.min_size, args.max_size) {
+        (Some(_), Some(_)) => {
+            return Err(
+                "Hold filters on one size: give min_size or max_size, not both, then compare the sizes in the results."
+                    .into(),
+            );
+        }
+        (Some(min), None) => min.checked_sub(1).map(SizeRule::Over),
+        (None, Some(max)) => max.checked_add(1).map(SizeRule::Under),
+        (None, None) => None,
+    };
+    let content = args.content.as_ref().filter(|text| !text.is_empty());
+    let content = content.map(|text| ContentRule {
+        text: text.clone(),
+        case: args.case_sensitive,
+        whole_words: args.whole_words,
+        regex: args.regex,
+    });
+    let since = args.modified_since.as_deref().map(moment).transpose()?;
+    // A name alone goes through the index in Hold, which would miss the folders this tool is
+    // there to walk; a date that every entry passes makes it walk.
+    let since = since.or((content.is_none() && size.is_none()).then_some(i64::MIN));
+    Ok(Advanced {
+        content,
+        size,
+        modified: since.map(|ms| DateRule::Since { ms }),
+        subfolders: args.subfolders,
+        in_archives: args.archives,
+        hidden: args.hidden,
+        folders: args.folders,
+        ..Advanced::named(
+            args.name.as_deref().unwrap_or_default(),
+            Places::Folders(Vec::new()),
+        )
+    })
+}
+
+/// The Unix milliseconds of an ISO 8601 date, or date and time.
+fn moment(text: &str) -> Result<i64, String> {
+    let text = text.trim();
+    let moment = text.parse::<Timestamp>().or_else(|_| {
+        let utc = |local: DateTime| Offset::UTC.to_timestamp(local);
+        text.parse().and_then(utc)
+    });
+    moment.map(Timestamp::as_millisecond).map_err(|_| {
+        format!(
+            "modified_since must be an ISO 8601 date, like 2026-12-01 or 2026-12-01T08:00:00+01:00: {text:?} is not"
+        )
+    })
+}
+
+/// `ms`, in Unix milliseconds, as an ISO 8601 time in UTC; `None` out of the calendar.
+fn date(ms: i64) -> Option<String> {
+    let moment = Timestamp::from_millisecond(ms).ok()?;
+    Some(moment.strftime("%Y-%m-%dT%H:%M:%SZ").to_string())
+}
+
+#[cfg(test)]
+mod tests;

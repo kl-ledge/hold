@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Hold 0.8.1 : la fenêtre des fichiers, basse et étroite</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+.hd{--bench:#12100c;--pane:#221f1b;--side:#1e1b17;--well:#191612;--card:#2c2924;--raise:#35312d;--ink:#f3eee6;--ink2:#a09a93;--line:#f3eee617;--line2:#f3eee62b;--coral:#f27a63;--cur:#f27a6338;--folder:#d7a35a}
+.hl{--bench:#e7e2da;--pane:#fbf7f1;--side:#f3efe9;--well:#efebe5;--card:#fffefb;--raise:#e9e5df;--ink:#251e14;--ink2:#70685c;--line:#251e141c;--line2:#251e1433;--coral:#d6543d;--cur:#d6543d2e;--folder:#c48a35}
+.mono{font-family:'Geist Mono',monospace}
+button{border:0;background:none;color:inherit;font:inherit;padding:0}
+</style>
+</helmet>
+<!-- The whole files window, two panes, at a given width and height in CSS px. Under 560 px of height the function key bar folds; under 480 the panes' summary lines fold into the command line. -->
+<div class="{{themeClass}}" style="width: {{winW}}; height: {{winH}}; display: flex; flex-direction: column; overflow: hidden; background: var(--bench); color: var(--ink); font-family: 'Geist', system-ui, sans-serif; font-size: 13px; line-height: 20px">
+
+<!-- Title bar, 40 px: always there -->
+<div style="flex: none; display: flex; align-items: center; gap: 4px; height: 40px; padding-left: 14px; background: var(--side); border-bottom: 1px solid var(--line)">
+<span aria-hidden="true" style="width: 18px; height: 14px; border-radius: 4px; background: var(--coral)"></span>
+<div style="flex: 1"></div>
+<button aria-label="Chercher" style="width: 32px; height: 28px; display: grid; place-items: center; color: var(--ink2)"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></button>
+<div style="flex: 1"></div>
+<button aria-label="Deux volets" style="width: 32px; height: 28px; display: grid; place-items: center; border-radius: 8px; background: var(--raise)"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M12 4v16"/></svg></button>
+<button aria-label="Paramètres" style="width: 32px; height: 28px; display: grid; place-items: center; color: var(--ink2)"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8" stroke-dasharray="3 2.3"/></svg></button>
+<button aria-label="Réduire" style="width: 46px; height: 40px; display: grid; place-items: center; color: var(--ink2)"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M0 5h10" stroke="currentColor"/></svg></button>
+<button aria-label="Agrandir" style="width: 46px; height: 40px; display: grid; place-items: center; color: var(--ink2)"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor"/></svg></button>
+<button aria-label="Fermer" style="width: 46px; height: 40px; display: grid; place-items: center; color: var(--ink2)"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor"/></svg></button>
+</div>
+
+<!-- The bench: the two panes -->
+<div style="flex: 1; min-height: 0; display: flex; gap: 6px; padding: 6px">
+<sc-for list="{{panes}}" as="p" hint-placeholder-count="2">
+<div style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; border-radius: 10px; background: var(--pane); box-shadow: 0 0 0 1px {{p.edge}}; overflow: hidden">
+<!-- Tabs, 38 px: always there -->
+<div style="flex: none; display: flex; align-items: center; gap: 4px; height: 38px; padding: 0 6px; overflow: hidden; border-bottom: 1px solid var(--line)">
+<sc-for list="{{p.tabs}}" as="t" hint-placeholder-count="3"><span style="flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 8px; background: {{t.bg}}; color: {{t.color}}; white-space: nowrap; overflow: hidden"><span style="overflow: hidden; text-overflow: ellipsis">{{t.name}}</span><sc-if value="{{t.on}}" hint-placeholder-val="{{false}}"><span aria-label="Fermer l’onglet" style="color: var(--ink2)">×</span></sc-if></span></sc-for>
+<span style="flex: none; width: 26px; text-align: center; color: var(--ink2)">+</span>
+</div>
+<!-- Path line, 38 px: always there -->
+<div style="flex: none; display: flex; align-items: center; gap: 6px; height: 38px; padding: 0 8px; border-bottom: 1px solid var(--line); color: var(--ink2)">
+<span style="flex: none; letter-spacing: 6px">‹›↑</span><span style="flex: none; color: var(--ink)">★</span>
+<span class="mono" style="flex: none; height: 22px; padding: 0 6px; border-radius: 6px; background: var(--raise); color: var(--ink); font-size: 12px; line-height: 22px">{{p.drive}} ▾</span>
+<span class="mono" style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px">{{p.path}}</span>
+<span style="flex: none; display: flex; gap: 2px; padding: 2px; border-radius: 8px; box-shadow: 0 0 0 1px var(--line2)"><span aria-label="Détails" style="width: 24px; height: 18px; border-radius: 6px; background: var(--raise); color: var(--ink); font-size: 11px; line-height: 18px; text-align: center">☰</span><span aria-label="Icônes" style="width: 24px; height: 18px; font-size: 11px; line-height: 18px; text-align: center">▦</span></span>
+</div>
+<!-- Column header: always there -->
+<div style="flex: none; display: grid; grid-template-columns: {{tracks}}; gap: 8px; align-items: center; padding: 6px 24px 6px 12px; font-size: 12px; color: var(--ink2); border-bottom: 1px solid var(--line)">
+<sc-for list="{{heads}}" as="h" hint-placeholder-count="3"><span title="{{h.title}}" style="min-width: 0; overflow: hidden; white-space: nowrap; text-align: {{h.align}}; color: {{h.color}}">{{h.t}}</span></sc-for>
+</div>
+<!-- The rows: what the height is for -->
+<div style="flex: 1; min-height: 0; overflow: hidden; padding-top: 2px">
+<sc-for list="{{p.rows}}" as="r" hint-placeholder-count="8">
+<div style="display: grid; grid-template-columns: {{tracks}}; gap: 8px; align-items: center; height: 28px; margin: 0 6px; padding: 0 18px 0 6px; border-radius: 6px; background: {{r.bg}}">
+<sc-for list="{{r.cells}}" as="c" hint-placeholder-count="3"><span class="{{c.cls}}" style="min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: {{c.align}}; color: {{c.color}}; font-size: {{c.size}}">{{c.t}}</span></sc-for>
+</div>
+</sc-for>
+</div>
+<!-- Summary line: folds under 480 px of height -->
+<sc-if value="{{showSummary}}" hint-placeholder-val="{{true}}"><div style="flex: none; padding: 6px 12px; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{p.summary}}</div></sc-if>
+</div>
+</sc-for>
+</div>
+
+<!-- Command line, 32 px: always there; under 480 px of height it carries the active pane's summary on its right -->
+<div style="flex: none; margin: 0 6px 6px; display: flex; align-items: center; gap: 8px; height: 32px; box-sizing: border-box; padding: 0 12px; border-radius: 10px; background: var(--well); box-shadow: 0 0 0 1px var(--line); font-size: 12px; color: var(--ink2)">
+<span class="mono" style="flex: none">{{prompt}}</span>
+<span style="flex: 1"></span>
+<sc-if value="{{cmdSummary}}" hint-placeholder-val="{{false}}"><span title="{{cmdSummary}}" style="flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{cmdSummary}}</span></sc-if>
+</div>
+
+<!-- Function key bar: folds under 560 px of height; the keys still work -->
+<sc-if value="{{showKeys}}" hint-placeholder-val="{{true}}">
+<div role="group" aria-label="Touches de fonction" style="flex: none; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; padding: 6px; background: var(--side); border-top: 1px solid var(--line)">
+<sc-for list="{{keys}}" as="k" hint-placeholder-count="7">
+<button title="{{k.title}}" aria-label="{{k.aria}}" style="display: flex; align-items: center; justify-content: center; gap: {{keyGap}}; min-width: 0; height: 30px; border-radius: 8px; background: var(--card); white-space: nowrap; overflow: hidden"><span style="font-size: 11px; font-weight: 600; color: var(--coral)">{{k.key}}</span><sc-if value="{{k.label}}" hint-placeholder-val="{{true}}"><span>{{k.label}}</span></sc-if></button>
+</sc-for>
+</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["sombre","clair"],"default":"sombre"},"largeur":{"editor":"number","default":683},"hauteur":{"editor":"number","default":384},"$preview":{"width":683,"height":384}}'>
+class Component extends DCLogic {
+  renderVals() {
+    // The window's size in CSS px (logical px ÷ the interface size).
+    const W = +this.props.largeur || 683, H = +this.props.hauteur || 384;
+    // Height: what folds, in this order. Everything else always stays.
+    const showKeys = H >= 560;    // 1. the function key bar (43 px)
+    const showSummary = H >= 480; // 2. the summary lines (33 px), into the command line
+    // Width: the panes' columns (Volets.dc.html) and the function key bar (Barre.dc.html).
+    const pane = (W - 18) / 2, NAME_MIN = 120, MARK = 30;
+    const own = { ext: 64, size: 84, modified: 128 }, names = { ext: 'Ext.', size: 'Taille', modified: 'Modifié' };
+    let shown = ['ext', 'size', 'modified'];
+    const room = (cols) => pane - 36 - cols.reduce((n, c) => n + own[c] + 8, 0) - (cols.length < 3 ? MARK : 0);
+    for (const c of ['ext', 'modified', 'size']) { if (room(shown) >= NAME_MIN) break; shown = shown.filter((x) => x !== c); }
+    const hidden = ['ext', 'size', 'modified'].filter((c) => !shown.includes(c));
+    const more = hidden.length ? `⋯ ${hidden.length}` : '';
+    const tracks = ['minmax(0, 1fr)', ...shown.map((c) => own[c] + 'px'), ...(more ? ['auto'] : [])].join(' ');
+    const heads = [{ t: 'Nom ↑', align: 'left', color: 'var(--ink)', title: '' }, ...shown.map((c) => ({ t: names[c], align: c === 'size' ? 'right' : 'left', color: 'var(--ink2)', title: '' })),
+      ...(more ? [{ t: more, align: 'right', color: 'var(--ink2)', title: `Masqué faute de place : ${hidden.map((c) => names[c]).join(', ')}. Élargir la fenêtre ou passer à un volet (Ctrl F11) les rend.` }] : [])];
+    const rowsOf = (list, cur) => list.map(([n, e, s, d], i) => {
+      const dir = s === '<DIR>';
+      const v = { ext: dir ? '' : e, size: s, modified: d };
+      return { bg: i === cur ? 'var(--cur)' : 'transparent', cells: [
+        { t: (dir ? '▸ ' : '') + (shown.includes('ext') || !e ? n : `${n}.${e}`), align: 'left', color: 'var(--ink)', cls: '', size: '13px' },
+        ...shown.map((c) => ({ t: v[c], align: c === 'size' ? 'right' : 'left', color: 'var(--ink2)', cls: c === 'ext' ? '' : 'mono', size: '12px' })),
+        ...(more ? [{ t: '', align: 'right', color: '', cls: '', size: '12px' }] : [])] };
+    });
+    const left = [['..', '', '<DIR>', '24/12/2026 09:12'], ['apps', '', '<DIR>', '24/12/2026 17:40'], ['docs', '', '<DIR>', '24/12/2026 16:58'], ['scripts', '', '<DIR>', '22/12/2026 10:03'], ['vendor', '', '<DIR>', '20/12/2026 08:47'], ['Cargo', 'toml', '2,1 Ko', '23/12/2026 11:02'], ['Cargo', 'lock', '88,4 Ko', '23/12/2026 11:02'], ['README', 'md', '6,4 Ko', '24/12/2026 10:15'], ['LICENSE', '', '1,1 Ko', '01/12/2026 09:00'], ['berth-installeur', 'msi', '48,2 Mo', '22/12/2026 18:30'], ['notes', 'txt', '3,2 Ko', '24/12/2026 15:30'], ['rustfmt', 'toml', '0,1 Ko', '01/12/2026 09:00'], ['package', 'json', '1,4 Ko', '23/12/2026 16:20'], ['pnpm-lock', 'yaml', '212,0 Ko', '23/12/2026 16:20']];
+    const right = [['..', '', '<DIR>', '01/12/2026 08:00'], ['Factures', '', '<DIR>', '20/12/2026 14:22'], ['Photos', '', '<DIR>', '24/12/2026 12:05'], ['rapport-annuel', 'pdf', '1,8 Mo', '19/12/2026 09:41'], ['photos-noel', 'zip', '47,6 Mo', '24/12/2026 12:05'], ['budget-2027', 'xlsx', '88,0 Ko', '23/12/2026 17:12'], ['contrat-bail', 'pdf', '412,3 Ko', '02/12/2026 10:30'], ['liste-courses', 'txt', '0,4 Ko', '23/12/2026 19:01'], ['declaration', 'pdf', '96,2 Ko', '15/12/2026 08:12'], ['vacances', 'docx', '22,9 Ko', '10/12/2026 21:40'], ['sauvegarde', 'log', '5,5 Ko', '24/12/2026 03:00'], ['cles', 'kdbx', '18,0 Ko', '21/12/2026 22:15'], ['recu-impots', 'pdf', '70,1 Ko', '12/12/2026 09:30'], ['ordonnance', 'pdf', '33,0 Ko', '08/12/2026 16:45']];
+    const tab = (name, on) => ({ name, on, bg: on ? 'var(--raise)' : 'transparent', color: on ? 'var(--ink)' : 'var(--ink2)' });
+    const sumL = '5 dossiers · 9 fichiers, 360,1 Ko', sumR = '3 dossiers · 11 fichiers, 50,1 Mo';
+    const F = W >= 1080 ? 'complet' : W >= 700 ? 'court' : 'touches';
+    const keys = [['F3', 'Voir'], ['F4', 'Modifier'], ['F5', 'Copier'], ['F6', 'Déplacer'], ['F7', 'Nouveau dossier', 'Dossier'], ['F8', 'Supprimer'], ['Alt F4', 'Quitter']]
+      .map(([key, full, short]) => ({ key, label: F === 'complet' ? full : F === 'court' ? (short || full) : '', title: F === 'complet' ? '' : `${key} ${full}`, aria: `${key} ${full}` }));
+    return { themeClass: this.props.theme === 'clair' ? 'hl' : 'hd', winW: W + 'px', winH: H + 'px', tracks, heads, showKeys, showSummary, keys, keyGap: F === 'complet' ? '10px' : '4px',
+      prompt: 'D:\\Projets\\berth>', cmdSummary: showSummary ? '' : sumL,
+      panes: [
+        { edge: 'var(--coral)', tabs: [tab('berth', true), tab('Téléchargements', false), tab('Documents', false)], drive: 'D:', path: '\\Projets\\berth\\*.*', rows: rowsOf(left, 5), summary: sumL },
+        { edge: 'var(--line)', tabs: [tab('2026-12', true), tab('Sauvegarde', false)], drive: 'E:', path: '\\Sauvegarde\\2026-12\\*.*', rows: rowsOf(right, -1), summary: sumR }] };
+  }
+}
+</script>
+</body>
+</html>

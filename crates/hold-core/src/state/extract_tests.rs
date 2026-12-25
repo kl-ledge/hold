@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use super::archive_tests::{act, answer, deeper, disk, entered, on, said, submit, through};
 use super::ops::Origin;
-use super::ops_tests::{advance, clocked};
+use super::ops_tests::{THERE, advance, clocked};
 use super::tests::{file, tab_view};
 use super::*;
 use crate::archive::{ArchiveFault, Password};
@@ -110,6 +110,7 @@ fn f5_from_a_subfolder() {
             folder: true,
             on_conflict: OnConflict::Ask,
             answers: Vec::new(),
+            asked: Vec::new(),
         }
     );
     // its lanes: the archive's drive, the destination's; the members are no paths
@@ -168,10 +169,12 @@ fn conflicts_and_room_use_lot_3_windows() {
     core.on_op_conflicts(
         job.id,
         vec![Conflict {
+            source: r"C:\a.zip\lisez.txt".into(),
             name: "lisez.txt".into(),
             folder: r"E:\sortie".into(),
             new: there,
             existing: there,
+            there: THERE,
             mismatched: false,
             free_name: "lisez (2).txt".into(),
         }],
@@ -182,7 +185,7 @@ fn conflicts_and_room_use_lot_3_windows() {
             if text == r"« lisez.txt » existe déjà dans E:\sortie."),
         "{question:?}"
     );
-    let fx = core.answer_conflict(job.id, ConflictChoice::Replace, false);
+    let fx = core.answer_conflict(job.id, 0, ConflictChoice::Replace, false);
     let given = vec![(PathBuf::from(r"E:\sortie\lisez.txt"), Resolve::Replace)];
     assert_eq!(
         fx.op_answers,
@@ -206,15 +209,17 @@ fn redo_extracts_again() {
         modified_ms: 0,
     };
     let conflict = Conflict {
+        source: r"C:\a.zip\lisez.txt".into(),
         name: "lisez.txt".into(),
         folder: r"E:\sortie".into(),
         new: there,
         existing: there,
+        there: THERE,
         mismatched: false,
         free_name: "lisez (2).txt".into(),
     };
     core.on_op_conflicts(job.id, vec![conflict]);
-    core.answer_conflict(job.id, ConflictChoice::Replace, false);
+    core.answer_conflict(job.id, 0, ConflictChoice::Replace, false);
     core.on_op_done(job.id, done(&[r"E:\sortie\lisez.txt"]));
     let undo = act(&mut core, Action::Undo).ops.remove(0);
     core.on_op_done(undo.id, done(&["x"]));
@@ -448,6 +453,7 @@ fn a_partial_extraction_can_be_undone() {
         failed: vec![Failure {
             name: "a.zip".into(),
             message: "x".into(),
+            check: None,
         }],
         ..Outcome::default()
     });
@@ -481,6 +487,7 @@ fn skipped_links_are_on_the_card() {
         failed: vec![Failure {
             name: r"photos\b.jpg".into(),
             message: "Ce fichier est abîmé dans l'archive.".into(),
+            check: None,
         }],
         ..done(&[r"E:\sortie\photos"])
     };

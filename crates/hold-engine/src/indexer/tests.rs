@@ -261,13 +261,20 @@ impl IndexSource for Fake {
     }
 }
 
-/// Every state told, the last one last.
+/// Every state told, the last one last; what was last told of the drives.
 #[derive(Default)]
-struct Sink(Mutex<Vec<Vec<(PathBuf, RootState)>>>);
+struct Sink(
+    Mutex<Vec<Vec<(PathBuf, RootState)>>>,
+    Mutex<Vec<DriveIndex>>,
+);
 
 impl IndexSink for Sink {
     fn state(&self, roots: Vec<(PathBuf, RootState)>) {
         lock(&self.0).push(roots);
+    }
+
+    fn drives(&self, drives: Vec<DriveIndex>) {
+        *lock(&self.1) = drives;
     }
 }
 
@@ -315,13 +322,33 @@ struct Test {
     ix: Indexer,
 }
 
+fn start_excluding(fake: &Arc<Fake>, dir: &Path, excluded: Excluded) -> Test {
+    let sink = Arc::new(Sink::default());
+    let ix = Indexer::start(
+        fake.clone(),
+        sink.clone(),
+        dir.to_path_buf(),
+        IndexRoots::default(),
+        excluded,
+        FAST,
+    );
+    Test {
+        sink,
+        dir: dir.to_path_buf(),
+        ix,
+    }
+}
+
 fn start(fake: &Arc<Fake>, dir: &Path, extra: &[char], timing: Timing) -> Test {
     let sink = Arc::new(Sink::default());
     let ix = Indexer::start(
         fake.clone(),
         sink.clone(),
         dir.to_path_buf(),
-        extra.to_vec(),
+        IndexRoots {
+            added: extra.to_vec(),
+            skipped: Vec::new(),
+        },
         Excluded::default(),
         timing,
     );
@@ -1094,5 +1121,153 @@ fn alt_f7_finds_every_name_under_a_folder_and_nothing_off_the_index() {
         None,
         "cancelled"
     );
+    t.ix.stop();
+}
+
+#[test]
+fn a_folder_is_not_asked_of_an_index_partly_walked() {
+    use crate::finder::FindIndex;
+    let fake = Fake::new();
+    fake.volume(&d(), true);
+    let projets = fake.dir(&d(), "Projets");
+    fake.file(&d(), "Projets/facture.pdf");
+    let lent = fake.dir(&d(), "Lent");
+    fake.close_gate(&lent);
+    let dir = temp_dir();
+    let t = start(&fake, &dir, &[], FAST);
+    t.drives(&[(&d(), DriveKind::Fixed)]);
+    wait_until("walking D:", || fake.lists_of(&lent) == 1);
+    // a part is taken each PARTIAL_EVERY: on a busy machine, the first may come before Projets
+    // was walked, so the clock goes on until one has it (far below the walk's own limit)
+    wait_until("partly searched", || {
+        fake.advance(quota::PARTIAL_EVERY);
+        // (100 ms a turn: at most 100 turns, 200 s of the clock, in wait_until's 10 s)
+        std::thread::sleep(Duration::from_millis(100));
+        !t.find("facture").is_empty()
+    });
+    let find = || {
+        let no = AtomicBool::new(false);
+        t.ix.find(
+            &Query::parse("facture"),
+            Some(&projets),
+            false,
+            true,
+            100,
+            &no,
+        )
+        .map(|hits| hits.len())
+    };
+    assert_eq!(find(), None, "a part may be missing: the folder is walked");
+    fake.open_gate();
+    wait_until("D: told ready", || t.state(&d()) == Some(RootState::Ready));
+    assert_eq!(find(), Some(1));
+    t.ix.stop();
+}
+
+// ---- Paramètres: the drives and the folders left out ----
+
+#[test]
+fn a_default_drive_unchecked_is_let_go() {
+    let fake = Fake::new();
+    fake.volume(&d(), true);
+    fake.file(&d(), "a.txt");
+    let dir = temp_dir();
+    let t = start(&fake, &dir, &[], FAST);
+    t.drives(&[(&d(), DriveKind::Fixed)]);
+    wait_until("indexed", || t.state(&d()) == Some(RootState::Ready));
+    wait_until("its names told", || {
+        lock(&t.sink.1).first().is_some_and(|f| f.names.is_some())
+    });
+    let told = lock(&t.sink.1).clone();
+    assert_eq!(told.len(), 1);
+    assert_eq!(
+        (
+            told[0].letter,
+            told[0].fs.as_str(),
+            told[0].by_default,
+            told[0].removable
+        ),
+        ('D', "NTFS", true, false)
+    );
+    assert_eq!(told[0].media, Some(Media::Ssd));
+    t.ix.set_roots(IndexRoots {
+        added: Vec::new(),
+        skipped: vec!['D'],
+    });
+    wait_until("let go", || t.state(&d()).is_none());
+    assert!(t.find("a").is_empty());
+    wait_until("no names any more", || {
+        lock(&t.sink.1).first().is_some_and(|f| f.names.is_none())
+    });
+    t.ix.stop();
+}
+
+#[test]
+fn excluded_folder_is_skipped_but_found() {
+    let fake = Fake::new();
+    fake.volume(&d(), true);
+    fake.dir(&d(), "web");
+    fake.dir(&d(), "web/node_modules");
+    fake.file(&d(), "web/node_modules/pkg.json");
+    fake.dir(&d(), "Archives");
+    fake.file(&d(), "Archives/vieux.txt");
+    let dir = temp_dir();
+    let t = start(&fake, &dir, &[], FAST);
+    t.drives(&[(&d(), DriveKind::Fixed)]);
+    wait_until("indexed", || t.state(&d()) == Some(RootState::Ready));
+    assert!(t.find("pkg").is_empty(), "rustyfiles' list by default");
+    assert_eq!(t.find("vieux"), ["vieux.txt"]);
+    // the list changed in Paramètres: the drive is walked again with it
+    // (as the fake builds its paths on Linux: `D:\/Archives`)
+    let archives = d().join("Archives").to_string_lossy().into_owned();
+    t.ix.set_excluded(vec![archives.clone()]);
+    wait_until("walked again", || t.find("pkg") == ["pkg.json"]);
+    assert!(t.find("vieux").is_empty());
+    assert_eq!(
+        t.find("Archives"),
+        ["Archives"],
+        "the folder itself is found"
+    );
+    // what it left out is kept beside the index: another start with the same list does not walk
+    wait_until("saved", || {
+        std::fs::read_to_string(dir.join("d.excluded")).is_ok_and(|x| x.contains("Archives"))
+    });
+    t.ix.stop();
+    let lists = fake.lists_of(&d());
+    let t = start_excluding(&fake, &dir, Excluded::from_list(&[archives]));
+    t.drives(&[(&d(), DriveKind::Fixed)]);
+    wait_until("ready", || t.state(&d()) == Some(RootState::Ready));
+    settle();
+    assert_eq!(fake.lists_of(&d()), lists, "not walked again");
+    t.ix.stop();
+    // and with another list it is
+    let t = start(&fake, &dir, &[], FAST);
+    t.drives(&[(&d(), DriveKind::Fixed)]);
+    wait_until("walked with the defaults", || {
+        t.state(&d()) == Some(RootState::Ready)
+            && t.find("pkg").is_empty()
+            && t.find("vieux") == ["vieux.txt"]
+    });
+    t.ix.stop();
+}
+
+#[test]
+fn a_folder_left_out_on_another_drive_walks_nothing_here() {
+    let fake = Fake::new();
+    fake.volume(&d(), true);
+    fake.file(&d(), "a.txt");
+    let dir = temp_dir();
+    let t = start(&fake, &dir, &[], FAST);
+    t.drives(&[(&d(), DriveKind::Fixed)]);
+    wait_until("indexed", || t.state(&d()) == Some(RootState::Ready));
+    let lists = fake.lists_of(&d());
+    let mut list: Vec<String> = index::DEFAULT_EXCLUDED
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    list.push(r"E:\Vieux".into());
+    t.ix.set_excluded(list);
+    settle();
+    assert_eq!(fake.lists_of(&d()), lists);
     t.ix.stop();
 }

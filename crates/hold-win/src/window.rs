@@ -1,15 +1,25 @@
 // Copyright (c) 2026 Özer Güzel (gelenmedya). MIT License: see vendor/rustyfiles/LICENSE.
 // From rustyfiles crates/rf-win/src/window.rs at 00303a5, adapted for Hold.
 
-//! The main window's frame: a dark or light frame, Windows 11's corners.
+//! The main window's frame: a dark or light frame, Windows 11's corners; and whether it is in
+//! front, or its taskbar button flashes instead; and the window that comes minimized, for a Hold
+//! that runs without it.
 //!
 //! From rustyfiles: `set_dark_mode` and `set_round_corners`, here returning their errors.
 
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, LPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
     DWMWINDOWATTRIBUTE, DwmGetWindowAttribute, DwmSetWindowAttribute,
 };
+use windows::Win32::UI::WindowsAndMessaging::{
+    AllowSetForegroundWindow, EnumWindows, FLASHW_TIMERNOFG, FLASHW_TRAY, FLASHWINFO,
+    FlashWindowEx, GetClassNameW, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
+    IsIconic, IsWindowVisible, SW_RESTORE, SW_SHOWMINNOACTIVE, ShowWindow,
+};
+use windows::core::BOOL;
+
+use crate::wide::from_wide;
 
 /// Draws the window's frame dark or light, to follow the theme.
 pub fn set_dark_frame(hwnd: isize, dark: bool) -> windows::core::Result<()> {
@@ -42,6 +52,107 @@ pub fn resize_edge(scale: f64) -> i32 {
     unsafe {
         GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
     }
+}
+
+/// Whether the window is the one in front, which has the keyboard.
+pub fn is_front(hwnd: isize) -> bool {
+    // SAFETY: no argument; the handle given, null at times, is only compared.
+    // https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-getforegroundwindow
+    hwnd != 0 && unsafe { GetForegroundWindow() }.0 as isize == hwnd
+}
+
+/// Shows a hidden window minimized: its button comes in the taskbar, and what is in front stays
+/// there with the keyboard.
+pub fn show_minimized(hwnd: isize) {
+    // SAFETY: a window's handle; an invalid one does nothing.
+    // (what it returns is whether the window was visible, not an error)
+    // https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-showwindow
+    let _ = unsafe { ShowWindow(HWND(hwnd as *mut _), SW_SHOWMINNOACTIVE) };
+}
+
+/// Opens a minimized window where it was, and makes it the active one if Windows lets it.
+pub fn restore(hwnd: isize) {
+    // SAFETY: as `show_minimized`.
+    let _ = unsafe { ShowWindow(HWND(hwnd as *mut _), SW_RESTORE) };
+}
+
+/// A top-level window, as it is on the screen; for tests.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seen {
+    /// Its handle.
+    pub hwnd: isize,
+    /// Its process.
+    pub pid: u32,
+    /// Its title.
+    pub title: String,
+    /// Its class, as its program named it.
+    pub class: String,
+    /// It is shown, minimized or not.
+    pub visible: bool,
+    /// It is minimized.
+    pub minimized: bool,
+}
+
+/// The top-level windows of the desktop, those of other programs too, hidden or not; for tests.
+pub fn top_windows() -> Vec<Seen> {
+    unsafe extern "system" fn found(hwnd: HWND, all: LPARAM) -> BOOL {
+        // SAFETY: the vector `top_windows` lends for the length of the enumeration, on this thread.
+        let all = unsafe { &mut *(all.0 as *mut Vec<HWND>) };
+        all.push(hwnd);
+        true.into()
+    }
+    let mut all = Vec::<HWND>::new();
+    let to = LPARAM(std::ptr::from_mut(&mut all) as isize);
+    // SAFETY: `found` only pushes into `all`, which outlives the call.
+    // https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-enumwindows
+    let _ = unsafe { EnumWindows(Some(found), to) };
+    all.into_iter().map(seen).collect()
+}
+
+fn seen(hwnd: HWND) -> Seen {
+    let (mut pid, mut title, mut class) = (0, [0u16; 256], [0u16; 256]);
+    // SAFETY: a window gone meanwhile gives 0 or false; `pid`, `title` and `class` are live, and
+    // the slices say how long they are.
+    // https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-getwindowtextw
+    let (long, named, visible, minimized) = unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        (
+            GetWindowTextW(hwnd, &mut title),
+            GetClassNameW(hwnd, &mut class),
+            IsWindowVisible(hwnd).as_bool(),
+            IsIconic(hwnd).as_bool(),
+        )
+    };
+    Seen {
+        hwnd: hwnd.0 as isize,
+        pid,
+        class: from_wide(&class[..named.max(0) as usize]),
+        title: from_wide(&title[..long.max(0) as usize]),
+        visible,
+        minimized,
+    }
+}
+
+/// Lets process `pid` put its window in front, if this process may itself.
+pub fn let_to_the_front(pid: u32) {
+    // SAFETY: a plain number. Refused when this process has not the right: nothing changes.
+    // https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-allowsetforegroundwindow
+    let _ = unsafe { AllowSetForegroundWindow(pid) };
+}
+
+/// Flashes the window's taskbar button until the window comes to the front.
+pub fn flash(hwnd: isize) {
+    let how = FLASHWINFO {
+        cbSize: size_of::<FLASHWINFO>() as u32,
+        hwnd: HWND(hwnd as *mut _),
+        dwFlags: FLASHW_TRAY | FLASHW_TIMERNOFG,
+        uCount: 0,
+        dwTimeout: 0,
+    };
+    // SAFETY: `how` is a live FLASHWINFO of the size it says; an invalid `hwnd` flashes nothing.
+    // (what it returns is how the window was before, not an error)
+    // https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-flashwindowex
+    let _ = unsafe { FlashWindowEx(&how) };
 }
 
 fn set_attribute<T>(
@@ -139,6 +250,30 @@ mod tests {
     fn round_corners_are_accepted() {
         let window = TestWindow::new();
         set_round_corners(window.0).expect("round corners");
+    }
+
+    #[test]
+    fn a_hidden_window_is_not_in_front() {
+        let window = TestWindow::new();
+        flash(window.0);
+        assert!(!is_front(window.0));
+        assert!(!is_front(0), "whatever is in front, or nothing");
+    }
+
+    #[test]
+    fn a_window_that_comes_minimized_leaves_the_front_alone() {
+        let window = TestWindow::new();
+        let now = || {
+            top_windows()
+                .into_iter()
+                .find(|w| w.hwnd == window.0)
+                .unwrap()
+        };
+        assert!(!now().visible);
+        assert_eq!(now().title, "hold-win test");
+        show_minimized(window.0);
+        assert!(now().visible && now().minimized, "{:?}", now());
+        assert!(!is_front(window.0));
     }
 
     #[test]

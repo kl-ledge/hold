@@ -13,6 +13,7 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
+use super::agents::{AgentEnd, AgentId, AgentOpState};
 use super::archives::Out;
 use super::passwords::Waiting;
 use super::tab::Target;
@@ -22,7 +23,9 @@ use crate::format::datetime_fr;
 use crate::keymap::Action;
 use crate::listing::TabId;
 use crate::messages as alerts;
-use crate::ops::dest::{self, Dest};
+use crate::ops::agent_words::{self, Said};
+use crate::ops::check;
+use crate::ops::dest;
 use crate::ops::messages as words;
 use crate::ops::names::{self, NameRefusal};
 use crate::ops::pace::{self, CardIn, SpeedMeter, Stage};
@@ -30,11 +33,15 @@ use crate::ops::pack::{self, PackFormat};
 use crate::ops::queue::{Lanes, Queue};
 use crate::ops::undo::{History, Record, inverse};
 use crate::ops::view::{
-    CardState, DialogKind, DialogView, FieldView, FormatView, Indicator, OpCard, OpsView,
-    OpsWindow, QuestionView,
+    ApprovalItem, CardState, DialogKind, DialogView, FieldView, FormatView, Indicator, OpCard,
+    OpsView, OpsWindow, QuestionView,
 };
-use crate::ops::{Done, Failure, Mode, OnConflict, OpId, Outcome, Progress, Resolve, Source, Work};
+use crate::ops::{
+    About, Done, Failure, Mode, OnConflict, OpId, Outcome, Progress, Resolve, Source, Stamp, Work,
+};
 use crate::path;
+use crate::plain;
+use crate::update::UpdateView;
 
 /// An operation to carry out: `short` ones start at once on a worker (a rename, a creation, a
 /// move on one volume); the others wait for their lanes ([`Core::on_op_lanes`]) and start
@@ -47,6 +54,17 @@ pub struct OpJob {
     pub work: Work,
     /// It starts now, outside the queue.
     pub short: bool,
+    /// An agent's: nothing it does may open a window.
+    pub quiet: bool,
+}
+
+/// Who asked for an operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asker {
+    /// The person, from this tab: where its alerts go.
+    Person(TabId),
+    /// An agent: it has no tab, no window, and no place in the person's history.
+    Agent(AgentId),
 }
 
 /// What a button or a key does to an operation under way.
@@ -107,6 +125,8 @@ pub struct Facts {
 /// A name a copy meets at its destination, as the engine plans it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Conflict {
+    /// The file copied; of an archive, its path there after the archive's.
+    pub source: PathBuf,
     /// The name.
     pub name: String,
     /// The folder where it exists.
@@ -115,6 +135,8 @@ pub struct Conflict {
     pub new: Facts,
     /// The file there.
     pub existing: Facts,
+    /// The same with its number, by which a redo knows whether it is still it.
+    pub there: Stamp,
     /// A file against a folder, or the other way: « Remplacer » is greyed.
     pub mismatched: bool,
     /// The name « Garder les deux » would give (`rapport (2).pdf`).
@@ -176,6 +198,12 @@ pub(super) enum Origin {
     /// The redo of this record: it can be undone again, what could be redone kept. With what
     /// gives it back ([`History::give_back_redo`]).
     Redo(Box<Record>, u64),
+    /// An agent's: what it did is kept with the agents' operations, never in the history. The one
+    /// it undoes, for an undo.
+    Agent {
+        /// The operation undone.
+        undoes: Option<OpId>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -187,14 +215,23 @@ enum OpState {
     Ended(pace::Outcome),
 }
 
+/// An operation to add to the list.
+struct NewOp {
+    id: OpId,
+    work: Work,
+    title: String,
+    asker: Asker,
+    origin: Origin,
+    queued: bool,
+}
+
 #[derive(Debug, Clone)]
 struct Op {
     id: OpId,
     work: Work,
     title: String,
     origin: Origin,
-    /// The tab it was asked from: where its alerts go.
-    tab: TabId,
+    asker: Asker,
     state: OpState,
     started: Option<Instant>,
     ended: Option<Instant>,
@@ -202,8 +239,12 @@ struct Op {
     meter: SpeedMeter,
     failures: Vec<Failure>,
     fatal: Option<String>,
+    /// How many conflicts it asked about, question after question.
+    conflicts: usize,
     /// Links left out, of an archive or of what is compressed.
     links: u64,
+    /// Its question answered, for its thread, which gets it once its disks are free again.
+    answer: Option<OpAnswer>,
     /// What its card says once all went well, when that is more than its title.
     result: Option<String>,
     /// « File d'attente »: behind the queue.
@@ -255,6 +296,24 @@ impl Op {
         matches!(self.state, OpState::Ended(_))
     }
 
+    /// The person's: the copies window and its keys are for those only.
+    fn persons(&self) -> bool {
+        match self.asker {
+            Asker::Person(_) => true,
+            Asker::Agent(_) => false,
+        }
+    }
+
+    /// How far it is, 0 to 100.
+    fn percent(&self) -> u8 {
+        match (self.state, self.progress.verifying) {
+            (OpState::Ended(pace::Outcome::Done), _) => 100,
+            // (the check counts again from 0)
+            (_, Some(v)) => (v.min(1000) / 10) as u8,
+            _ => (self.progress.fraction() * 100.0).floor() as u8,
+        }
+    }
+
     /// Its card stays until « Fermer » even when all went well: a test.
     fn stays(&self) -> bool {
         matches!(self.work, Work::Check { .. })
@@ -270,6 +329,8 @@ impl Op {
 enum Question {
     Conflicts {
         op: OpId,
+        /// How many the operation asked about before these.
+        before: usize,
         list: Vec<Conflict>,
         answers: Vec<Option<Resolve>>,
         refusal: Option<String>,
@@ -278,12 +339,24 @@ enum Question {
         op: OpId,
         text: String,
     },
+    /// An agent's permanent deletion, to allow: no operation yet. What it would delete is here and
+    /// nowhere else until then, so that it is what was shown.
+    Approval {
+        op: OpId,
+        work: Work,
+        /// `Supprimer définitivement 102 éléments`.
+        title: String,
+        /// What is shown of each item, made once: the snapshot has them all.
+        items: Vec<ApprovalItem>,
+    },
 }
 
 impl Question {
     fn op(&self) -> OpId {
         match self {
-            Question::Conflicts { op, .. } | Question::Room { op, .. } => *op,
+            Question::Conflicts { op, .. }
+            | Question::Room { op, .. }
+            | Question::Approval { op, .. } => *op,
         }
     }
 }
@@ -311,6 +384,11 @@ struct Dialog {
     /// turning items to a permanent deletion): its main button counts only for what the view
     /// showed ([`DialogView::shown`]).
     shown: u64,
+    /// Not shown: F8 to the bin without asking (`delete.confirmRecycle` off). It goes as soon
+    /// as the bin takes everything; the window shows when the bin refuses an item.
+    quiet: bool,
+    /// [`DialogKind::Quit`]'s: it asks for the update that is ready, and not to quit.
+    update: bool,
 }
 
 /// An operation asked in the Copy or Move window, which waits for its [`DestCheckJob`].
@@ -330,6 +408,8 @@ pub(crate) struct Ops {
     queue: Queue,
     window: OpsWindow,
     questions: VecDeque<Question>,
+    /// The agent's operation whose question the person opened (« Répondre »).
+    opened: Option<OpId>,
     history: History,
     dialog: Option<Dialog>,
     /// Operations that wait for their archive's password.
@@ -341,7 +421,8 @@ pub(crate) struct Ops {
 struct Held {
     id: OpId,
     work: Work,
-    tab: TabId,
+    /// Always the person: an agent's fails instead.
+    asker: Asker,
     origin: Origin,
     queued: bool,
 }
@@ -404,7 +485,11 @@ impl Core {
             Action::CheckArchive => self.check_archives(p, t, fx),
             Action::NewFolder => self.open_create(p, t, DialogKind::NewFolder),
             Action::NewFile => self.open_create(p, t, DialogKind::NewFile),
-            Action::Delete => self.open_delete(p, t, false, fx),
+            // (F8 and Suppr: where `delete.default` says; Maj Suppr: always for good)
+            Action::Delete => {
+                let permanent = self.prefs.delete.default == crate::settings::DeleteTo::Permanent;
+                self.open_delete(p, t, permanent, fx);
+            }
             Action::DeletePermanent => self.open_delete(p, t, true, fx),
             Action::Duplicate => {
                 let sources = self.selection(p, t);
@@ -443,7 +528,9 @@ impl Core {
                 self.ops.window = match self.ops.window {
                     OpsWindow::Open => OpsWindow::Minimized,
                     OpsWindow::Minimized => OpsWindow::Open,
-                    OpsWindow::Closed if self.ops.list.iter().any(|o| !o.ended()) => {
+                    OpsWindow::Closed
+                        if (self.ops.list.iter()).any(|o| o.persons() && !o.ended()) =>
+                    {
                         OpsWindow::Open
                     }
                     OpsWindow::Closed => OpsWindow::Closed,
@@ -451,7 +538,8 @@ impl Core {
             }
             Action::PauseAll => self.pause_all(fx),
             Action::CancelCurrent => {
-                if let Some(id) = self.ops.list.iter().find(|o| o.running()).map(|o| o.id) {
+                let mut list = self.ops.list.iter();
+                if let Some(id) = list.find(|o| o.persons() && o.running()).map(|o| o.id) {
                     fx.op_control.push((id, OpControl::Cancel));
                 }
             }
@@ -468,14 +556,60 @@ impl Core {
         self.tick_ops();
     }
 
-    /// Alt F4, « Quitter »: with operations under way, the window « Des copies sont en
+    /// Whether an operation, whoever's, waits, runs or asks: quitting then asks first.
+    pub fn has_unfinished_ops(&self) -> bool {
+        self.ops.list.iter().any(|o| !o.ended())
+    }
+
+    /// Alt F4, « Quitter »: with operations under way, the agents' too, the window « Des copies sont en
     /// cours » asks first.
     pub(super) fn quit(&mut self, fx: &mut Effects) {
-        if self.ops.list.iter().any(|o| !o.ended()) {
+        if self.has_unfinished_ops() {
             let (p, t) = self.active();
             self.open_dialog(p, t, DialogKind::Quit, Vec::new(), None);
         } else {
+            self.ops.opened = None;
             fx.quit = true;
+        }
+    }
+
+    /// A click on « Mise à jour prête »: the installer ends Hold, so that this asks as [`quit`](Self::quit)
+    /// does. Nothing when no update is ready (a second click while it installs).
+    pub fn install_update(&mut self) -> Effects {
+        let mut fx = Effects::default();
+        if !matches!(self.update, UpdateView::Ready { .. }) {
+            return fx;
+        }
+        if self.has_unfinished_ops() {
+            let (p, t) = self.active();
+            self.open_dialog(p, t, DialogKind::Quit, Vec::new(), None);
+            if let Some(d) = &mut self.ops.dialog {
+                d.update = true;
+            }
+        } else {
+            self.ops.opened = None;
+            self.start_install(&mut fx);
+        }
+        fx
+    }
+
+    /// The update that is ready is installed; no agent comes in any more ([`Core::installing`]).
+    fn start_install(&mut self, fx: &mut Effects) {
+        if self.begin_update_install().is_some() {
+            fx.install = true;
+            fx.agents = true;
+        }
+    }
+
+    /// The update of `version` could not start: an operation told to stop did not. It is offered
+    /// again, agents may come back, and the person is told.
+    pub fn update_put_off(&mut self, version: String) -> Effects {
+        self.update = UpdateView::Ready { version };
+        let (p, t) = self.active();
+        self.say(p, t, words::UPDATE_PUT_OFF);
+        Effects {
+            agents: true,
+            ..Effects::default()
         }
     }
 
@@ -506,12 +640,14 @@ impl Core {
             base: self.tab(p, t).path().to_path_buf(),
             sources,
             field,
-            format: (kind == DialogKind::Compress).then(PackFormat::default),
+            format: (kind == DialogKind::Compress).then_some(self.prefs.archives.format),
             refusal: None,
             check: self.ops.next_check,
             refused: None,
             asked: None,
             shown: self.ops.next_check,
+            quiet: false,
+            update: false,
         });
     }
 
@@ -554,7 +690,8 @@ impl Core {
         if sources.is_empty() {
             return;
         }
-        let name = pack::archive_name(&sources, self.tab(p, t).path(), PackFormat::default());
+        let format = self.prefs.archives.format;
+        let name = pack::archive_name(&sources, self.tab(p, t).path(), format);
         let field = archive_field(&path::join(&self.other_folder(p), &name));
         self.open_dialog(p, t, DialogKind::Compress, sources, Some(field));
     }
@@ -603,7 +740,7 @@ impl Core {
         if !self.tab(p, t).inside() {
             self.unmark_sources(p, t, &found);
         }
-        let archives = paths_of_each(&found);
+        let archives = pack::paths_of_each(&found);
         self.start_once(Work::Check { archives }, self.tab(p, t).id, fx);
     }
 
@@ -645,6 +782,12 @@ impl Core {
         };
         let paths = sources.iter().map(|s| s.path.clone()).collect();
         self.open_dialog(p, t, kind, sources, None);
+        if !permanent
+            && !self.prefs.delete.confirm_recycle
+            && let Some(d) = &mut self.ops.dialog
+        {
+            d.quiet = true;
+        }
         if !permanent {
             fx.bin_checks.push(BinCheckJob {
                 check: self.ops.next_check,
@@ -654,8 +797,21 @@ impl Core {
     }
 
     /// What the recycle bin refuses of the Delete window's items: the window says so before
-    /// asking. A late answer (another window since) is dropped.
-    pub fn on_bin_check(&mut self, check: u64, refused: Vec<PathBuf>) {
+    /// asking. A late answer (another window since) is dropped. Not asked
+    /// (`delete.confirmRecycle` off): the bin takes everything and it goes at once, else the
+    /// window shows.
+    pub fn on_bin_check(&mut self, check: u64, refused: Vec<PathBuf>) -> Effects {
+        if let Some(d) = &mut self.ops.dialog
+            && d.check == check
+            && d.kind == DialogKind::Recycle
+            && d.quiet
+        {
+            if refused.is_empty() {
+                let shown = d.shown;
+                return self.dialog_submit("", OnConflict::default(), false, shown);
+            }
+            d.quiet = false;
+        }
         if let Some(d) = &mut self.ops.dialog
             && d.check == check
             && d.kind == DialogKind::Recycle
@@ -667,6 +823,7 @@ impl Core {
             }
             d.refused = Some(refused);
         }
+        Effects::default()
     }
 
     /// Whether the destination of the operation asked with `check` will do: the operation starts,
@@ -721,14 +878,139 @@ impl Core {
         told.any(|d| path::below(dest, d).is_some())
     }
 
-    /// Whether an operation asks something (a conflict, the room).
+    /// Whether a question is on screen: a conflict, the room, an agent's.
     pub(super) fn has_question(&self) -> bool {
-        !self.ops.questions.is_empty()
+        self.shown_question().is_some()
+    }
+
+    /// Whether an operation of the person asks something (a conflict, the room).
+    pub(super) fn has_own_question(&self) -> bool {
+        self.own_question().is_some()
+    }
+
+    /// The place of the first question asked by the person's operations.
+    fn own_question(&self) -> Option<usize> {
+        self.ops.questions.iter().position(|q| !self.is_agents(q))
+    }
+
+    /// Whether `q` is asked for an agent.
+    fn is_agents(&self, q: &Question) -> bool {
+        match q {
+            Question::Approval { .. } => true,
+            Question::Conflicts { op, .. } | Question::Room { op, .. } => self.is_agent_op(*op),
+        }
+    }
+
+    /// The place of the question on screen: the person's first, else the agent's they opened, once
+    /// no window of theirs is open.
+    fn shown_question(&self) -> Option<usize> {
+        self.own_question().or_else(|| {
+            let opened = self.ops.opened?;
+            let at = || self.ops.questions.iter().position(|q| q.op() == opened);
+            (!self.has_own_window()).then(at).flatten()
+        })
+    }
+
+    /// Whether a window of the person's is on screen: a question of theirs, an operation's, a
+    /// password's, an account's, Alt F7's.
+    fn has_own_window(&self) -> bool {
+        self.has_own_question() || self.advanced.is_some() || self.dialog_shown() != 0
+    }
+
+    /// After each change: an agent's question that a window of the person has covered goes back to the
+    /// indicator, as after « Plus tard ». It would else come back under a click or a key meant for
+    /// that window.
+    pub fn agent_question_covered(&mut self) {
+        if self.ops.opened.is_some() && self.has_own_window() {
+            self.agent_question_close();
+        }
+    }
+
+    /// « Répondre »: the question of the agent's operation `id` comes on screen; not over a window of
+    /// the person, nor once it closes.
+    pub fn agent_question_open(&mut self, id: OpId) {
+        if self.has_own_window() {
+            return;
+        }
+        let mut questions = self.ops.questions.iter();
+        if questions.any(|q| q.op() == id && self.is_agents(q)) {
+            self.ops.opened = Some(id);
+        }
+    }
+
+    /// Escape, « Plus tard »: the agent's question on screen waits again, nothing decided.
+    pub fn agent_question_close(&mut self) {
+        let opened = self.ops.opened.take();
+        for q in &mut self.ops.questions {
+            if let Question::Conflicts { op, refusal, .. } = q
+                && Some(*op) == opened
+            {
+                *refusal = None;
+            }
+        }
+    }
+
+    /// Whether operation `id` waits for an answer.
+    pub(super) fn asks(&self, id: OpId) -> bool {
+        self.ops.questions.iter().any(|q| q.op() == id)
+    }
+
+    /// The question of operation `id`, if any, is no longer asked.
+    fn forget_question(&mut self, id: OpId) {
+        self.ops.questions.retain(|q| q.op() != id);
+        if self.ops.opened == Some(id) {
+            self.ops.opened = None;
+        }
+    }
+
+    /// `work`, asked by an agent under the number `id`, waits for the person to allow it.
+    pub(super) fn ask_approval(&mut self, id: OpId, work: Work) {
+        let sources = match &work {
+            Work::Delete { sources, .. } => sources.as_slice(),
+            _ => &[],
+        };
+        let item = |s: &Source| ApprovalItem {
+            path: plain::in_order(&plain::exact(&s.path.to_string_lossy())),
+            folder: s.is_dir,
+        };
+        let asked = Question::Approval {
+            op: id,
+            title: agent_words::deletion(sources),
+            items: sources.iter().map(item).collect(),
+            work,
+        };
+        self.ops.questions.push_back(asked);
+    }
+
+    /// Takes what the agent's request `id` would do, when it is the question on screen.
+    pub(super) fn take_approval_shown(&mut self, id: OpId) -> Option<Work> {
+        let at = self.shown_question()?;
+        match &self.ops.questions[at] {
+            Question::Approval { op, .. } if *op == id => self.take_approval(id),
+            _ => None,
+        }
+    }
+
+    fn take_approval(&mut self, id: OpId) -> Option<Work> {
+        let approval = |q: &Question| matches!(q, Question::Approval { op, .. } if *op == id);
+        let at = self.ops.questions.iter().position(approval)?;
+        let taken = self.ops.questions.remove(at)?;
+        self.forget_question(id);
+        match taken {
+            Question::Approval { work, .. } => Some(work),
+            Question::Conflicts { .. } | Question::Room { .. } => None,
+        }
     }
 
     /// What the window open says ([`DialogView::shown`]); 0 without one.
     pub fn dialog_shown(&self) -> u64 {
-        let dialog = self.ops.dialog.as_ref().map(|d| d.shown);
+        // (a quiet one, waiting for the bin, is not shown: the password window may be)
+        let dialog = self
+            .ops
+            .dialog
+            .as_ref()
+            .filter(|d| !d.quiet)
+            .map(|d| d.shown);
         dialog
             .or_else(|| self.password_shown())
             .or_else(|| self.account_shown())
@@ -740,7 +1022,7 @@ impl Core {
     /// ([`DialogView::shown`]); meant for a window replaced since, it does nothing, but one that
     /// only says something else since is closed.
     pub fn dialog_cancel(&mut self, shown: u64) -> Effects {
-        if let Some(d) = &self.ops.dialog {
+        if let Some(d) = self.ops.dialog.as_ref().filter(|d| !d.quiet) {
             if (d.check..=d.shown).contains(&shown) {
                 self.ops.dialog = None;
             }
@@ -824,59 +1106,34 @@ impl Core {
                     Mode::Move
                 };
                 let typed = self.env.vars.expand(text);
-                let read = dest::read(&typed, &d.base, &d.sources, mode);
-                // (out of an archive, and into it again)
-                let back = d.out.as_ref().is_some_and(|out| match &read {
-                    Ok(Dest::To(to)) => path::below(&out.archive, to).is_some(),
-                    Ok(Dest::Duplicate) => true,
-                    Err(e) => matches!(e, dest::DestRefusal::IntoItself { .. }),
+                let made = dest::read(&typed, &d.base).map_err(|e| e.text());
+                let made = made.and_then(|dest| match d.out.clone() {
+                    Some(out) => {
+                        check::extract(out.archive, out.members, out.base, dest, on_conflict)
+                    }
+                    None => check::transfer(d.sources.clone(), dest, mode, on_conflict),
                 });
-                if back {
-                    refuse(self, alerts::ARCHIVE_READ_ONLY.to_string());
-                    return fx;
-                }
-                match read {
-                    Err(e) => {
-                        refuse(self, e.text());
+                let mut work = match made {
+                    Ok(work) => work,
+                    Err(refusal) => {
+                        refuse(self, refusal);
                         return fx;
                     }
-                    Ok(Dest::Duplicate) => vec![Work::Duplicate {
-                        sources: d.sources.clone(),
-                        name: None,
-                    }],
-                    Ok(Dest::To(dest)) => {
-                        let known = self.known_folder(&dest);
-                        // the other pane's folder, as the window proposed it, or typed as one
-                        let folder = typed.trim_end().ends_with(['\\', '/'])
-                            || d.field
-                                .as_ref()
-                                .is_some_and(|f| path::same(Path::new(&f.value), &dest));
-                        let work = match d.out.clone() {
-                            Some(out) => Work::Extract {
-                                archive: out.archive,
-                                members: out.members,
-                                base: out.base,
-                                dest,
-                                folder,
-                                on_conflict,
-                                answers: Vec::new(),
-                            },
-                            None => Work::Transfer {
-                                folder,
-                                mode,
-                                sources: d.sources.clone(),
-                                dest,
-                                on_conflict,
-                                answers: Vec::new(),
-                            },
-                        };
-                        if !known {
-                            self.look_first(work, queued, &mut fx);
-                            return fx;
-                        }
-                        vec![work]
+                };
+                if let Work::Transfer { dest, folder, .. } | Work::Extract { dest, folder, .. } =
+                    &mut work
+                {
+                    // the other pane's folder, as the window proposed it, or typed as one
+                    *folder = typed.trim_end().ends_with(['\\', '/'])
+                        || d.field
+                            .as_ref()
+                            .is_some_and(|f| path::same(Path::new(&f.value), dest));
+                    if !self.known_folder(dest) {
+                        self.look_first(work, queued, &mut fx);
+                        return fx;
                     }
                 }
+                vec![work]
             }
             DialogKind::Compress => {
                 let typed = self.env.vars.expand(text);
@@ -888,35 +1145,25 @@ impl Core {
                     true => typed.to_string() + &pack::archive_name(&d.sources, &d.base, format),
                     false => pack::with_format(typed, format),
                 };
-                let dest = match dest::read(&typed, &d.base, &[], Mode::Copy) {
-                    Ok(Dest::To(dest)) => dest,
-                    // (a folder may have an archive's name)
-                    Ok(Dest::Duplicate) => d.base.clone(),
-                    Err(dest::DestRefusal::Empty) => {
-                        refuse(self, NameRefusal::Empty.text());
+                let made = dest::read(&typed, &d.base).map_err(|e| match e {
+                    dest::DestRefusal::Empty => NameRefusal::Empty.text(),
+                    e => e.text(),
+                });
+                let (level, delete) = (self.prefs.archives.level, self.prefs.archives.delete_after);
+                let made = made.and_then(|dest| {
+                    check::compress(d.sources.clone(), dest, format, level, delete)
+                });
+                let work = match made {
+                    Ok(work) => work,
+                    Err(refusal) => {
+                        refuse(self, refusal);
                         return fx;
                     }
-                    Err(e) => {
-                        refuse(self, e.text());
-                        return fx;
-                    }
                 };
-                let Some(folder) = path::parent(&dest) else {
-                    // (`\\nas\x.zip`: among the shares, not in one)
-                    let server = path::up(&dest).and_then(|up| path::server(&up));
-                    let text = server.map_or(NameRefusal::Empty.text(), |server| {
-                        dest::DestRefusal::Server(server).text()
-                    });
-                    refuse(self, text);
-                    return fx;
-                };
-                let known = self.known_folder(&folder);
-                let work = Work::Compress {
-                    sources: d.sources.clone(),
-                    dest,
-                    format,
-                };
-                if !known {
+                if !work
+                    .place()
+                    .is_some_and(|folder| self.known_folder(&folder))
+                {
                     self.look_first(work, queued, &mut fx);
                     return fx;
                 }
@@ -924,27 +1171,19 @@ impl Core {
             }
             DialogKind::Unpack => {
                 let typed = self.env.vars.expand(text);
-                let dest = match dest::read(&typed, &d.base, &[], Mode::Copy) {
-                    Ok(Dest::To(dest)) => dest,
-                    Ok(Dest::Duplicate) => d.base.clone(),
-                    Err(e) => {
-                        refuse(self, e.text());
+                let made = dest::read(&typed, &d.base).map_err(|e| e.text());
+                let made = made.and_then(|dest| check::unpack(&d.sources, dest, on_conflict));
+                let work = match made {
+                    Ok(work) => work,
+                    Err(refusal) => {
+                        refuse(self, refusal);
                         return fx;
                     }
                 };
-                let into_one = |s: &Source| path::below(&s.path, &dest).is_some();
-                if d.sources.iter().any(into_one) {
-                    refuse(self, alerts::ARCHIVE_READ_ONLY.to_string());
-                    return fx;
-                }
-                let known = self.known_folder(&dest);
-                let work = Work::Unpack {
-                    archives: paths_of_each(&d.sources),
-                    dest,
-                    on_conflict,
-                    answers: Vec::new(),
-                };
-                if !known {
+                if !work
+                    .place()
+                    .is_some_and(|folder| self.known_folder(&folder))
+                {
                     self.look_first(work, queued, &mut fx);
                     return fx;
                 }
@@ -987,21 +1226,34 @@ impl Core {
                     works.push(Work::Recycle { sources: bin });
                 }
                 if !gone.is_empty() {
-                    works.push(Work::Delete { sources: gone });
+                    works.push(Work::Delete {
+                        sources: gone,
+                        seen: Vec::new(),
+                    });
                 }
                 works
             }
             DialogKind::Delete => vec![Work::Delete {
                 sources: d.sources.clone(),
+                seen: Vec::new(),
             }],
             // (their own commands: `password_submit`, `account_submit`)
             DialogKind::Password | DialogKind::Account => return fx,
             DialogKind::Quit => {
+                let update = d.update;
+                self.ops.dialog = None;
+                // (no update is ready any more: nothing to stop the operations for)
+                if update && !matches!(self.update, UpdateView::Ready { .. }) {
+                    return fx;
+                }
                 for o in self.ops.list.iter().filter(|o| !o.ended()) {
                     fx.op_control.push((o.id, OpControl::Cancel));
                 }
-                self.ops.dialog = None;
-                fx.quit = true;
+                self.ops.opened = None;
+                match update {
+                    true => self.start_install(&mut fx),
+                    false => fx.quit = true,
+                }
                 return fx;
             }
         };
@@ -1063,7 +1315,7 @@ impl Core {
         }
     }
 
-    /// Starts `work`: a short one at once, the others in the queue.
+    /// Starts `work`, asked by the person from `tab`: a short one at once, the others in the queue.
     pub(super) fn start_op(
         &mut self,
         work: Work,
@@ -1072,25 +1324,77 @@ impl Core {
         queued: bool,
         fx: &mut Effects,
     ) -> OpId {
-        self.ops.next_id += 1;
-        let id = OpId(self.ops.next_id);
-        let short = work.is_short();
         let title = match &origin {
             Origin::Undo(r) => words::undo_title(&r.title),
-            _ => words::title(&work),
+            Origin::New | Origin::Redo(..) | Origin::Agent { .. } => words::title(&work),
         };
         // (a file of an archive opened, or a test, changes nothing that could be redone)
         let changes = !matches!(work, Work::OpenMember { .. } | Work::Check { .. });
         if matches!(origin, Origin::New) && changes {
             self.ops.history.new_op();
         }
+        let id = self.next_op();
+        let new = NewOp {
+            id,
+            work,
+            title,
+            asker: Asker::Person(tab),
+            origin,
+            queued,
+        };
+        self.add_op(new, fx);
+        id
+    }
+
+    /// The number of a new operation.
+    pub(super) fn next_op(&mut self) -> OpId {
+        self.ops.next_id += 1;
+        OpId(self.ops.next_id)
+    }
+
+    /// Starts `work` as operation `id`, asked by `agent`: in the same queue, the person's history
+    /// left alone. `undoes`: the operation it undoes.
+    pub(super) fn start_agent_op(
+        &mut self,
+        id: OpId,
+        work: Work,
+        title: String,
+        agent: AgentId,
+        undoes: Option<OpId>,
+        fx: &mut Effects,
+    ) {
+        let new = NewOp {
+            id,
+            work,
+            title,
+            asker: Asker::Agent(agent),
+            origin: Origin::Agent { undoes },
+            queued: false,
+        };
+        self.add_op(new, fx);
+    }
+
+    fn add_op(&mut self, new: NewOp, fx: &mut Effects) {
+        let NewOp {
+            id,
+            work,
+            title,
+            asker,
+            origin,
+            queued,
+        } = new;
+        let short = work.is_short();
+        let quiet = match asker {
+            Asker::Person(_) => false,
+            Asker::Agent(_) => true,
+        };
         let now = self.now();
         self.ops.list.push(Op {
             id,
             work: work.clone(),
             title,
             origin,
-            tab,
+            asker,
             state: if short {
                 OpState::Running
             } else {
@@ -1100,9 +1404,11 @@ impl Core {
             ended: None,
             progress: Progress::default(),
             meter: SpeedMeter::default(),
+            conflicts: 0,
             failures: Vec::new(),
             fatal: None,
             links: 0,
+            answer: None,
             result: None,
             queued,
             dismissed: false,
@@ -1111,14 +1417,27 @@ impl Core {
         });
         if !short {
             self.ops.queue.add(id, queued, work.copies());
+            if quiet {
+                self.ops.queue.set_agents(id);
+            }
         }
-        fx.ops.push(OpJob { id, work, short });
-        id
+        fx.ops.push(OpJob {
+            id,
+            work,
+            short,
+            quiet,
+        });
     }
 
-    /// Starts `work`, unless the same is under way already.
+    /// No operation runs, waits in the queue or waits for a password, the agents' neither.
+    pub(super) fn ops_idle(&self) -> bool {
+        self.ops.held.is_empty() && self.ops.list.iter().all(|o| o.ended())
+    }
+
+    /// Starts `work`, unless the person has the same under way already.
     pub(super) fn start_once(&mut self, work: Work, tab: TabId, fx: &mut Effects) {
-        if !self.ops.list.iter().any(|o| !o.ended() && o.work == work) {
+        let same = |o: &Op| o.persons() && !o.ended() && o.work == work;
+        if !self.ops.list.iter().any(same) {
             self.start_op(work, tab, Origin::New, false, fx);
             self.tick_ops();
         }
@@ -1133,18 +1452,24 @@ impl Core {
     pub(super) fn start_held(&mut self, id: OpId, fx: &mut Effects) {
         if let Some(at) = self.ops.held.iter().position(|h| h.id == id) {
             let h = self.ops.held.remove(at);
-            self.start_op(h.work, h.tab, h.origin, h.queued, fx);
+            match h.asker {
+                Asker::Person(tab) => {
+                    self.start_op(h.work, tab, h.origin, h.queued, fx);
+                }
+                // (never held: it failed)
+                Asker::Agent(_) => {}
+            }
             self.tick_ops();
         }
     }
 
     /// Operation `id` will not have its password: it is forgotten, but a redo can be asked again.
-    /// Gives the tab it was asked from.
-    pub(super) fn drop_held(&mut self, id: OpId) -> Option<TabId> {
+    /// Gives who asked for it.
+    pub(super) fn drop_held(&mut self, id: OpId) -> Option<Asker> {
         let at = self.ops.held.iter().position(|h| h.id == id)?;
         let h = self.ops.held.remove(at);
         self.give_back(h.origin);
-        Some(h.tab)
+        Some(h.asker)
     }
 
     /// An operation did nothing: an undo, or a redo, can be asked again.
@@ -1153,6 +1478,8 @@ impl Core {
             Origin::New => {}
             Origin::Undo(record) => self.ops.history.give_back_undo(*record),
             Origin::Redo(record, taken) => self.ops.history.give_back_redo(*record, taken),
+            // (kept with the agents' operations)
+            Origin::Agent { .. } => {}
         }
     }
 
@@ -1167,13 +1494,17 @@ impl Core {
         }
     }
 
-    /// Starts what the queue lets start.
+    /// Starts what the queue lets start; one that had stopped on a question goes on with its answer.
     fn run_queue(&mut self, fx: &mut Effects) {
         let now = self.now();
         for id in self.ops.queue.start_ready() {
             if let Some(op) = self.op_mut(id) {
                 op.state = OpState::Running;
-                op.started = Some(now);
+                op.started.get_or_insert(now);
+                if let Some(answer) = op.answer.take() {
+                    fx.op_answers.push((id, answer));
+                    continue;
+                }
             }
             fx.op_run.push(id);
         }
@@ -1205,54 +1536,117 @@ impl Core {
     }
 
     /// Operation `id` meets these names at its destination: « Ce nom existe déjà » asks,
-    /// after the questions already asked.
-    pub fn on_op_conflicts(&mut self, id: OpId, list: Vec<Conflict>) {
+    /// after the questions already asked. An agent's waits, nothing on screen, and what its disks
+    /// held back starts.
+    pub fn on_op_conflicts(&mut self, id: OpId, list: Vec<Conflict>) -> Effects {
         if list.is_empty() {
-            return;
+            return Effects::default();
+        }
+        let mut before = 0;
+        if let Some(op) = self.op_mut(id) {
+            before = op.conflicts;
+            op.conflicts += list.len();
+            let about: Vec<(PathBuf, PathBuf)> = (list.iter())
+                .map(|c| (c.source.clone(), path::join(&c.folder, &c.name)))
+                .collect();
+            op.work.asking(&about);
         }
         let answers = vec![None; list.len()];
         self.ops.questions.push_back(Question::Conflicts {
             op: id,
+            before,
             list,
             answers,
             refusal: None,
         });
-        self.tick_ops();
+        self.question_asked(id)
     }
 
     /// Operation `id` needs `need` bytes on `drive`, where `free` are: « Pas assez de place ».
-    pub fn on_op_room(&mut self, id: OpId, need: u64, free: u64, drive: &str) {
+    /// An agent's waits as its conflicts do.
+    pub fn on_op_room(&mut self, id: OpId, need: u64, free: u64, drive: &str) -> Effects {
         self.ops.questions.push_back(Question::Room {
             op: id,
             text: words::room_text(need, free, drive),
         });
-        self.tick_ops();
+        self.question_asked(id)
     }
 
-    /// A button of the conflict window, for the conflict shown; `all` is the box « Faire de
+    /// Operation `id` asks: an agent's gives its disks back until its answer, which may be long to
+    /// come; the person's keeps them.
+    fn question_asked(&mut self, id: OpId) -> Effects {
+        let mut fx = Effects::default();
+        if self.is_agent_op(id) {
+            self.ops.queue.ask(id);
+            self.run_queue(&mut fx);
+        }
+        self.tick_ops();
+        fx
+    }
+
+    /// The answer to operation `id`'s question: to its thread at once, but for an agent's of the
+    /// queue, whose thread goes on once its disks are free again.
+    fn give_answer(&mut self, id: OpId, answer: OpAnswer, fx: &mut Effects) {
+        if self.is_agent_op(id) {
+            self.ops.queue.answered(id);
+        }
+        if !self.is_agent_op(id) || !self.ops.queue.is_waiting(id) {
+            fx.op_answers.push((id, answer));
+            return;
+        }
+        if let Some(op) = self.op_mut(id) {
+            op.state = OpState::Waiting;
+            op.answer = Some(answer);
+        }
+        self.run_queue(fx);
+    }
+
+    /// « Annuler la copie » of a question.
+    fn cancel_asking(&mut self, id: OpId, fx: &mut Effects) {
+        if self.is_agent_op(id) {
+            self.stop_agent_op(id, fx);
+        } else {
+            self.forget_question(id);
+            fx.op_control.push((id, OpControl::Cancel));
+        }
+    }
+
+    /// A button of the conflict window, for the conflict shown, `place` among the operation's:
+    /// an answer to another one does nothing (two clicks for one conflict). `all` is the box « Faire de
     /// même pour les … autres conflits ». Once every conflict is answered, the operation's
     /// thread gets the answers.
-    pub fn answer_conflict(&mut self, op: OpId, choice: ConflictChoice, all: bool) -> Effects {
+    pub fn answer_conflict(
+        &mut self,
+        op: OpId,
+        place: usize,
+        choice: ConflictChoice,
+        all: bool,
+    ) -> Effects {
         let mut fx = Effects::default();
+        let Some(shown) = self.shown_question() else {
+            return fx;
+        };
         let Some(Question::Conflicts {
             op: asked,
+            before,
             list,
             answers,
             refusal,
-        }) = self.ops.questions.front_mut()
+        }) = self.ops.questions.get_mut(shown)
         else {
             return fx;
         };
         if *asked != op {
             return fx;
         }
-        let Some(at) = answers.iter().position(Option::is_none) else {
+        let Some(at) =
+            (answers.iter().position(Option::is_none)).filter(|&at| *before + at == place)
+        else {
             return fx;
         };
         let resolve = match choice {
             ConflictChoice::Cancel => {
-                self.ops.questions.retain(|q| q.op() != op);
-                fx.op_control.push((op, OpControl::Cancel));
+                self.cancel_asking(op, &mut fx);
                 self.tick_ops();
                 return fx;
             }
@@ -1290,18 +1684,17 @@ impl Core {
                     )
                 })
                 .collect();
-            self.ops.questions.pop_front();
-            if let Some(Op {
-                work:
-                    Work::Transfer { answers, .. }
-                    | Work::Extract { answers, .. }
-                    | Work::Unpack { answers, .. },
-                ..
-            }) = self.op_mut(op)
-            {
-                answers.extend(given.iter().cloned());
+            let about: Vec<About> = (list.iter())
+                .map(|c| About {
+                    source: c.source.clone(),
+                    there: c.there,
+                })
+                .collect();
+            self.forget_question(op);
+            if let Some(o) = self.op_mut(op) {
+                o.work.answered(&given, about);
             }
-            fx.op_answers.push((op, OpAnswer::Conflicts(given)));
+            self.give_answer(op, OpAnswer::Conflicts(given), &mut fx);
         }
         self.tick_ops();
         fx
@@ -1310,22 +1703,37 @@ impl Core {
     /// A button of « Pas assez de place »: `None` is « Annuler la copie ».
     pub fn answer_room(&mut self, op: OpId, choice: Option<RoomChoice>) -> Effects {
         let mut fx = Effects::default();
-        if !matches!(self.ops.questions.front(), Some(Question::Room { op: o, .. }) if *o == op) {
+        let shown = self.shown_question().filter(|&at| {
+            matches!(&self.ops.questions[at], Question::Room { op: asked, .. } if *asked == op)
+        });
+        if shown.is_none() {
             return fx;
         }
-        self.ops.questions.pop_front();
         match choice {
-            Some(c) => fx.op_answers.push((op, OpAnswer::Room(c))),
-            None => fx.op_control.push((op, OpControl::Cancel)),
+            Some(c) => {
+                self.forget_question(op);
+                self.give_answer(op, OpAnswer::Room(c), &mut fx);
+            }
+            None => self.cancel_asking(op, &mut fx),
         }
         self.tick_ops();
         fx
     }
 
+    /// Whether operation `id` is one of the person's, which the copies window's buttons act on.
+    fn is_persons(&self, id: OpId) -> bool {
+        self.ops.list.iter().any(|o| o.id == id && o.persons())
+    }
+
+    /// Whether operation `id`, started, is an agent's.
+    fn is_agent_op(&self, id: OpId) -> bool {
+        self.ops.list.iter().any(|o| o.id == id && !o.persons())
+    }
+
     /// « Pause » on a card.
     pub fn op_pause(&mut self, id: OpId) -> Effects {
         let mut fx = Effects::default();
-        if self.ops.queue.pause(id) {
+        if self.is_persons(id) && self.ops.queue.pause(id) {
             if let Some(op) = self.op_mut(id) {
                 op.state = OpState::Paused;
                 op.meter.pause();
@@ -1339,7 +1747,7 @@ impl Core {
     pub fn op_resume(&mut self, id: OpId) -> Effects {
         let mut fx = Effects::default();
         let now = self.now();
-        if self.ops.queue.resume(id) {
+        if self.is_persons(id) && self.ops.queue.resume(id) {
             if let Some(op) = self.op_mut(id) {
                 op.state = OpState::Running;
                 let t = op.secs(now);
@@ -1350,13 +1758,14 @@ impl Core {
         fx
     }
 
-    /// Ctrl Alt P: every operation under way paused, or all resumed when all are paused.
+    /// Ctrl Alt P: every operation of the person under way paused, or all resumed when all are
+    /// paused; the agents' go on.
     fn pause_all(&mut self, fx: &mut Effects) {
         let running: Vec<(OpId, bool)> = self
             .ops
             .list
             .iter()
-            .filter(|o| o.running())
+            .filter(|o| o.persons() && o.running())
             .map(|o| (o.id, o.state == OpState::Paused))
             .collect();
         let resume = !running.is_empty() && running.iter().all(|(_, paused)| *paused);
@@ -1371,23 +1780,145 @@ impl Core {
 
     /// « Annuler » on a card: a waiting operation leaves the queue, its card with it (an undo or a
     /// redo can be asked again); one under way stops, what it did staying (its end comes through
-    /// [`on_op_done`](Self::on_op_done)).
+    /// [`on_op_done`](Self::on_op_done)). An agent's is stopped by
+    /// [`agent_cancel`](Self::agent_cancel) only.
     pub fn op_cancel(&mut self, id: OpId) -> Effects {
         let mut fx = Effects::default();
-        if self.ops.queue.is_waiting(id) {
-            self.ops.queue.remove(id);
-            if let Some(at) = self.ops.list.iter().position(|o| o.id == id) {
-                let op = self.ops.list.remove(at);
-                self.give_back(op.origin);
-            }
-            self.ops.questions.retain(|q| q.op() != id);
-            fx.op_control.push((id, OpControl::Cancel));
-            self.run_queue(&mut fx);
+        if !self.is_persons(id) {
+            return fx;
+        }
+        if let Some(op) = self.leave_queue(id, &mut fx) {
+            self.give_back(op.origin);
         } else if self.ops.list.iter().any(|o| o.id == id && o.running()) {
             fx.op_control.push((id, OpControl::Cancel));
         }
         self.tick_ops();
         fx
+    }
+
+    /// Operation `id`, if it waits, leaves the queue, and what it held back starts.
+    fn leave_queue(&mut self, id: OpId, fx: &mut Effects) -> Option<Op> {
+        if !self.ops.queue.is_waiting(id) {
+            return None;
+        }
+        self.ops.queue.remove(id);
+        self.forget_question(id);
+        fx.op_control.push((id, OpControl::Cancel));
+        self.run_queue(fx);
+        let at = self.ops.list.iter().position(|o| o.id == id)?;
+        Some(self.ops.list.remove(at))
+    }
+
+    /// Stops the agent's operation `id`, not over yet: at once if it has not begun, else when its
+    /// thread says so, with what it did, its question or its answer gone meanwhile.
+    pub(super) fn stop_agent_op(&mut self, id: OpId, fx: &mut Effects) {
+        if let Some(work) = self.take_approval(id) {
+            self.agent_op_unstarted(id, work, AgentOpState::Cancelled, Outcome::default());
+            return;
+        }
+        if let Some(op) = self.op_mut(id).filter(|o| o.started.is_some()) {
+            op.state = OpState::Running;
+            op.answer = None;
+            self.ops.queue.stopping(id);
+        }
+        match self.leave_queue(id, fx) {
+            Some(op) => {
+                let outcome = Outcome {
+                    cancelled: true,
+                    ..Outcome::default()
+                };
+                self.agent_op_over(op, outcome);
+            }
+            None => {
+                self.forget_question(id);
+                fx.op_control.push((id, OpControl::Cancel));
+            }
+        }
+    }
+
+    /// Where the agent's operation `id` stands and how far it is; `None` once it is over.
+    pub(super) fn agent_op_now(&self, id: OpId) -> Option<(AgentOpState, u8)> {
+        let approval = |q: &Question| matches!(q, Question::Approval { op, .. } if *op == id);
+        if self.ops.questions.iter().any(approval) {
+            return Some((AgentOpState::Approval, 0));
+        }
+        let op = self.ops.list.iter().find(|o| o.id == id)?;
+        let state = match op.state {
+            _ if self.asks(id) => AgentOpState::Asking,
+            OpState::Waiting => AgentOpState::Waiting,
+            OpState::Running | OpState::Paused => AgentOpState::Running,
+            OpState::Ended(how) => how.into(),
+        };
+        Some((state, op.percent()))
+    }
+
+    /// What the panel says of the agent's operation `id`, not over: its state, how far it is, and
+    /// the line under its title.
+    pub(super) fn agent_op_words(&self, id: OpId) -> (String, u8, Said) {
+        let asked = self.ops.questions.iter().find(|q| q.op() == id);
+        if let Some(asked) = asked {
+            let said = match asked {
+                // (its line says where)
+                Question::Approval { .. } => Said::default(),
+                Question::Room { text, .. } => Said::plain(text.clone()),
+                Question::Conflicts { list, answers, .. } => {
+                    let at = answers.iter().position(Option::is_none).unwrap_or(0);
+                    list.get(at)
+                        .map_or_else(Said::default, |c| agent_words::exists(&c.name))
+                }
+            };
+            return (agent_words::ASKS.to_string(), 0, said);
+        }
+        let Some(op) = self.ops.list.iter().find(|o| o.id == id) else {
+            return Default::default();
+        };
+        if let Some(why) = self.ops.queue.wait_reason(id) {
+            let said = Said::plain(why.text());
+            return (words::WAITING.to_string(), 0, said);
+        }
+        let card = self.card(op, Stage::Hidden, self.now());
+        (card.status, card.percent, Said::plain(card.detail))
+    }
+
+    /// The permanent deletion on screen: its number and its items.
+    pub(super) fn approval_shown(&self) -> Option<(OpId, &str, &[ApprovalItem])> {
+        match &self.ops.questions[self.shown_question()?] {
+            Question::Approval {
+                op, title, items, ..
+            } => Some((*op, title, items)),
+            _ => None,
+        }
+    }
+
+    /// An agent's operation is over: kept with the agents', out of the person's sight.
+    fn agent_op_over(&mut self, mut op: Op, outcome: Outcome) {
+        op.state = OpState::Ended(how_it_ended(&outcome));
+        let undoes = match op.origin {
+            Origin::Agent { undoes } => undoes,
+            Origin::New | Origin::Undo(_) | Origin::Redo(..) => None,
+        };
+        let begun = op.started.is_some() && matches!(op.work, Work::Delete { .. });
+        let end = AgentEnd {
+            deleted: begun.then_some((op.progress.items, op.progress.total_items)),
+            state: how_it_ended(&outcome).into(),
+            percent: op.percent(),
+            title: op.title,
+            work: op.work,
+            undoes,
+            outcome,
+        };
+        self.agent_op_ended(op.id, end);
+    }
+
+    /// The end of an agent's operation: the lists follow what it did, and nothing else of the
+    /// person's moves (neither the cursor, nor an alert, nor the editor, nor the history).
+    fn on_agent_op_done(&mut self, op: Op, outcome: Outcome, fx: &mut Effects) {
+        self.forget_touched_sizes(&op.work, &outcome.done, fx);
+        self.results_follow(&op.work, &outcome, fx);
+        self.agent_op_over(op, outcome);
+        self.run_queue(fx);
+        self.tick_ops();
+        self.follow_preview(fx);
     }
 
     /// « Fermer » on a card in error.
@@ -1409,15 +1940,24 @@ impl Core {
 
     /// Operation `id` is over: its card says how; what it did goes to the history (a
     /// permanent deletion does not undo); its alerts go to its tab's alert line; the cursor
-    /// goes to what it made, renamed or brought back in the folder open.
+    /// goes to what it made, renamed or brought back in the folder open. An agent's does none of
+    /// that ([`agent_op`](Self::agent_op) says how it went).
     pub fn on_op_done(&mut self, id: OpId, outcome: Outcome) -> Effects {
         let mut fx = Effects::default();
         let now = self.now();
         self.ops.queue.remove(id);
-        self.ops.questions.retain(|q| q.op() != id);
+        self.forget_question(id);
         let Some(at) = self.ops.list.iter().position(|o| o.id == id) else {
             self.run_queue(&mut fx);
             return fx;
+        };
+        let tab = match self.ops.list[at].asker {
+            Asker::Person(tab) => tab,
+            Asker::Agent(_) => {
+                let op = self.ops.list.remove(at);
+                self.on_agent_op_done(op, outcome, &mut fx);
+                return fx;
+            }
         };
         // (closed without a card: a window or the alert line says it)
         let own = self.ops.list[at].work.archive();
@@ -1428,13 +1968,13 @@ impl Core {
         {
             let op = self.ops.list.remove(at);
             if outcome.program {
-                let (p, t) = self.locate(op.tab).unwrap_or_else(|| self.active());
+                let (p, t) = self.locate(tab).unwrap_or_else(|| self.active());
                 self.say(p, t, alerts::PROGRAM_NOT_RUN);
             } else {
                 self.ops.held.push(Held {
                     id,
                     work: op.work,
-                    tab: op.tab,
+                    asker: op.asker,
                     origin: op.origin,
                     queued: op.queued,
                 });
@@ -1445,13 +1985,7 @@ impl Core {
             self.tick_ops();
             return fx;
         }
-        let result = if outcome.fatal.is_some() || !outcome.failed.is_empty() {
-            pace::Outcome::Failed
-        } else if outcome.cancelled {
-            pace::Outcome::Cancelled
-        } else {
-            pace::Outcome::Done
-        };
+        let result = how_it_ended(&outcome);
         let op = &mut self.ops.list[at];
         op.state = OpState::Ended(result);
         op.ended = Some(now);
@@ -1474,8 +2008,7 @@ impl Core {
                 .map(words::compressed),
             _ => None,
         };
-        let (work, title, origin, tab) =
-            (op.work.clone(), op.title.clone(), op.origin.clone(), op.tab);
+        let (work, title, origin) = (op.work.clone(), op.title.clone(), op.origin.clone());
         let record = |title: String| Record {
             work: work.clone(),
             title,
@@ -1494,11 +2027,30 @@ impl Core {
                 {
                     self.edit(tab, path.clone(), &mut fx);
                 }
+                // « Supprimer les fichiers compressés » (`archives.deleteAfter`): to the bin, once
+                // the archive is made whole
+                if let Work::Compress {
+                    sources,
+                    delete_after: true,
+                    ..
+                } = &work
+                    && result == pace::Outcome::Done
+                {
+                    self.start_once(
+                        Work::Recycle {
+                            sources: sources.clone(),
+                        },
+                        tab,
+                        &mut fx,
+                    );
+                }
             }
-            Origin::New => {}
+            // (an agent's: gone above)
+            Origin::New | Origin::Agent { .. } => {}
             Origin::Undo(_) | Origin::Redo(..) if unbegun => self.give_back(origin),
-            Origin::Undo(undone) => {
+            Origin::Undo(mut undone) => {
                 if !outcome.done.is_empty() {
+                    undone.work.undone(&outcome);
                     self.ops.history.push_redo(*undone);
                 }
             }
@@ -1560,7 +2112,9 @@ impl Core {
         let mut touched: Vec<PathBuf> = done
             .iter()
             .flat_map(|d| match d {
-                Done::Copied { to, .. } | Done::Restored { to, .. } => vec![to.clone()],
+                Done::Copied { to, .. } | Done::Stayed { to, .. } | Done::Restored { to, .. } => {
+                    vec![to.clone()]
+                }
                 Done::Moved { from, to } | Done::Renamed { from, to } => {
                     vec![from.clone(), to.clone()]
                 }
@@ -1568,7 +2122,7 @@ impl Core {
                 Done::Created { path } | Done::Unpacked { path, .. } => vec![path.clone()],
             })
             .collect();
-        if let Work::Delete { sources } = work {
+        if let Work::Delete { sources, .. } = work {
             touched.extend(sources.iter().map(|s| s.path.clone()));
         }
         for x in &touched {
@@ -1861,18 +2415,18 @@ impl Core {
         }
     }
 
-    /// The copies window follows its cards: it opens when a card shows (an operation past
-    /// 600 ms), stays tucked away once tucked, except for a question or an error, and
-    /// closes when its last card goes. Ended operations whose card is gone are forgotten.
-    /// The engine calls it a few times a second while operations exist. Returns whether the
-    /// window or a card changed.
+    /// The copies window follows its cards, the person's operations: it opens when a card shows
+    /// (an operation past 600 ms), stays tucked away once tucked, except for a question or an
+    /// error, and closes when its last card goes. Ended operations whose card is gone are
+    /// forgotten. The engine calls it a few times a second while operations exist. Returns
+    /// whether the window or a card changed.
     pub fn tick_ops(&mut self) -> bool {
         let now = self.now();
         let asking: Vec<OpId> = self.ops.questions.iter().map(Question::op).collect();
         let mut changed = false;
         let mut reopen = false;
         let mut shows = false;
-        for op in &mut self.ops.list {
+        for op in self.ops.list.iter_mut().filter(|o| o.persons()) {
             let stage = op.stage(now, asking.contains(&op.id));
             if stage != op.seen {
                 changed = true;
@@ -1890,12 +2444,9 @@ impl Core {
             .retain(|o| !(o.ended() && o.seen == Stage::Hidden));
         changed |= before != self.ops.list.len();
         let window = self.ops.window;
-        let visible = self.ops.list.iter().any(|o| o.seen != Stage::Hidden);
-        let waiting = self
-            .ops
-            .list
-            .iter()
-            .any(|o| self.ops.queue.is_waiting(o.id));
+        let mut persons = self.ops.list.iter().filter(|o| o.persons());
+        let visible = persons.clone().any(|o| o.seen != Stage::Hidden);
+        let waiting = persons.any(|o| self.ops.queue.is_waiting(o.id));
         self.ops.window = match window {
             _ if !visible && !waiting => OpsWindow::Closed,
             OpsWindow::Closed if shows => OpsWindow::Open,
@@ -1905,13 +2456,15 @@ impl Core {
         changed || window != self.ops.window
     }
 
-    /// What the snapshot shows of the operations, at this moment.
+    /// What the snapshot shows of the person's operations, at this moment.
     pub(crate) fn ops_view(&self) -> OpsView {
         let now = self.now();
+        let question = (self.shown_question()).map(|at| &self.ops.questions[at]);
+        let agents = question.filter(|q| self.is_agents(q));
         let asking: Vec<OpId> = self.ops.questions.iter().map(Question::op).collect();
         let mut cards = Vec::new();
         let mut waiting = Vec::new();
-        for op in &self.ops.list {
+        for op in self.ops.list.iter().filter(|o| o.persons()) {
             if self.ops.queue.is_waiting(op.id) {
                 if let Some(reason) = self.ops.queue.wait_reason(op.id) {
                     waiting.push(OpCard {
@@ -1985,17 +2538,24 @@ impl Core {
             cards,
             waiting,
             indicator,
-            question: self.ops.questions.front().map(|q| self.question_view(q)),
+            question: question.map(|q| self.question_view(q)),
+            asked_by: agents.and_then(|q| self.agents.name_of(q.op())),
+            asked_for: (agents.filter(|q| !matches!(q, Question::Approval { .. })))
+                .and_then(|q| Some(self.agents.op(q.op())?.words.asks.tip.clone())),
             can_undo: self.ops.history.can_undo(),
             can_redo: self.ops.history.can_redo(),
         }
     }
 
+    /// Whether `work` goes at the speed limit: copies and moves, with a limit set
+    /// (`copies.speedLimit`; not the extraction, nor the compression).
+    fn limited(&self, work: &Work) -> bool {
+        self.prefs.copies.speed_limit.is_some()
+            && matches!(work, Work::Transfer { .. } | Work::Duplicate { .. })
+    }
+
     fn card(&self, op: &Op, stage: Stage, now: Instant) -> OpCard {
-        let percent = match op.state {
-            OpState::Ended(pace::Outcome::Done) => 100,
-            _ => (op.progress.fraction() * 100.0).floor() as u8,
-        };
+        let percent = op.percent();
         let (state, status, detail) = match (stage, op.state) {
             (Stage::Result(pace::Outcome::Done), _) => (
                 CardState::Done,
@@ -2024,7 +2584,9 @@ impl Core {
             ),
             _ => {
                 let nothing = op.progress.total_bytes == 0 && op.progress.total_items == 0;
-                let detail = if op.progress.planning || nothing {
+                let detail = if op.progress.verifying.is_some() {
+                    words::verifying(percent)
+                } else if op.progress.planning || nothing {
                     words::PREPARING.to_string()
                 } else if op.by_items() {
                     words::items_detail(op.progress.items, op.progress.total_items)
@@ -2033,7 +2595,12 @@ impl Core {
                         Some(rate) => {
                             let left = op.progress.total_bytes.saturating_sub(op.progress.bytes);
                             let eta = pace::eta_secs(left, Some(rate)).map(pace::eta_fr);
-                            words::running_detail(&pace::speed_fr(rate), eta.as_deref())
+                            let speed = pace::speed_fr(rate);
+                            let speed = match self.limited(&op.work) {
+                                true => words::limited(&speed),
+                                false => speed,
+                            };
+                            words::running_detail(&speed, eta.as_deref())
                         }
                         None => words::PREPARING.to_string(),
                     }
@@ -2061,12 +2628,18 @@ impl Core {
 
     fn question_view(&self, q: &Question) -> QuestionView {
         match q {
+            Question::Approval { op, items, .. } => QuestionView::Delete {
+                op: *op,
+                count: items.len() as u32,
+                items: items.clone(),
+            },
             Question::Room { op, text } => QuestionView::Room {
                 op: *op,
                 text: text.clone(),
             },
             Question::Conflicts {
                 op,
+                before,
                 list,
                 answers,
                 refusal,
@@ -2076,10 +2649,19 @@ impl Core {
                 let others = answers.iter().skip(at + 1).filter(|a| a.is_none()).count();
                 let tz = &*self.env.tz;
                 let newer_new = c.new.modified_ms > c.existing.modified_ms;
+                let agents = self.is_agents(q);
+                let drawn = |text: &str| plain::in_order(&plain::asked(text));
                 let newer_old = c.existing.modified_ms > c.new.modified_ms;
                 QuestionView::Conflict {
                     op: *op,
-                    text: words::conflict_text(&c.name, &c.folder),
+                    at: before + at,
+                    text: match agents {
+                        true => words::conflict_text(
+                            &drawn(&c.name),
+                            Path::new(&drawn(&c.folder.to_string_lossy())),
+                        ),
+                        false => words::conflict_text(&c.name, &c.folder),
+                    },
                     new_line: words::conflict_line(
                         "Nouveau",
                         c.new.size,
@@ -2094,7 +2676,11 @@ impl Core {
                     ),
                     can_replace: !c.mismatched,
                     replace_tip: c.mismatched.then(|| words::MISMATCHED.to_string()),
-                    free_name: c.free_name.clone(),
+                    // (a name to be given: what can be composed is, and no isolate goes in it)
+                    free_name: match agents {
+                        true => plain::asked(&plain::composed(&c.free_name)),
+                        false => c.free_name.clone(),
+                    },
                     for_rest: words::for_the_rest(others),
                     refusal: refusal.clone(),
                 }
@@ -2104,7 +2690,7 @@ impl Core {
 
     /// The window open, for the snapshot: an operation's, else a password's or an account's.
     pub(crate) fn dialog_view(&self) -> Option<DialogView> {
-        let Some(d) = self.ops.dialog.as_ref() else {
+        let Some(d) = self.ops.dialog.as_ref().filter(|d| !d.quiet) else {
             return self.password_view().or_else(|| self.account_view());
         };
         let cancel = "Annuler".to_string();
@@ -2208,16 +2794,33 @@ impl Core {
             DialogKind::Password | DialogKind::Account => return None,
             DialogKind::Quit => {
                 let n = self.ops.list.iter().filter(|o| !o.ended()).count();
-                DialogView {
-                    cancel: "Continuer les copies".into(),
-                    ..plain(
-                        "Des copies sont en cours",
-                        words::quit_prompt(n),
-                        "Quitter quand même",
-                    )
+                let text = words::quit_prompt(n, d.update);
+                let (now, anyway) = match d.update {
+                    true => ("Installer", "Installer quand même"),
+                    false => ("Quitter", "Quitter quand même"),
+                };
+                match n {
+                    // (they ended while it asked: nothing goes on by itself, so that one that failed
+                    // is seen)
+                    0 => plain("Plus rien n'est en cours", text, now),
+                    _ => DialogView {
+                        cancel: "Continuer les copies".into(),
+                        ..plain("Des copies sont en cours", text, anyway)
+                    },
                 }
             }
         })
+    }
+}
+
+/// How an operation ended, in a word.
+fn how_it_ended(outcome: &Outcome) -> pace::Outcome {
+    if outcome.fatal.is_some() || !outcome.failed.is_empty() {
+        pace::Outcome::Failed
+    } else if outcome.cancelled {
+        pace::Outcome::Cancelled
+    } else {
+        pace::Outcome::Done
     }
 }
 
@@ -2243,12 +2846,6 @@ fn archive_field(at: &Path) -> FieldView {
         select: [units(&value[..start]), units(&value[..start + stem.len()])],
         value,
     }
-}
-
-/// The paths of `archives`, a set in several parts once.
-fn paths_of_each(archives: &[Source]) -> Vec<PathBuf> {
-    let each = pack::one_of_each(archives).into_iter();
-    each.map(|a| a.path.clone()).collect()
 }
 
 /// The name of the entry of folder `dir` that holds `path` (or is it), if `path` is under

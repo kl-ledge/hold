@@ -233,7 +233,7 @@ fn the_snapshot_carries_the_prompt_the_settings_and_the_name_under_the_cursor() 
     let mut core = projets();
     let s = core.snapshot();
     assert_eq!(s.prompt, r"D:\Projets>");
-    assert_eq!(s.letters, Letters::CommandLine);
+    assert_eq!(s.letters, Letters::QuickFilter);
     assert!(s.function_bar);
     assert_eq!(tab_view(&core).cursor_name, None, "`..`");
     core.act(Action::Last, 10, 1);

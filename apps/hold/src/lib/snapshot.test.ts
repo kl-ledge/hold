@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import agents from "../../../../crates/hold-core/tests/fixtures/agents.json";
 import previews from "../../../../crates/hold-core/tests/fixtures/previews.json";
 import rows from "../../../../crates/hold-core/tests/fixtures/rows.json";
 import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
@@ -6,6 +7,21 @@ import { isAction, isRowsPage, isSnapshot } from "./snapshotGuards";
 
 test("the snapshot Rust publishes passes the check", () => {
   expect(isSnapshot(fixture)).toBe(true);
+});
+
+test("no agent, then a panel in every state and each question of an agent, pass the check", () => {
+  expect(fixture.agents).toBeNull();
+  for (const part of [agents.delete, agents.conflict]) expect(isSnapshot({ ...fixture, ...part })).toBe(true);
+  expect(agents.delete.ops.question.kind).toBe("delete");
+  const op = agents.conflict.agents.agents[0]!.ops[0]!;
+  const withOp = (more: object) => ({
+    ...fixture,
+    agents: { ...agents.conflict.agents, agents: [{ name: "a", connected: true, ops: [{ ...op, ...more }] }] },
+  });
+  expect(isSnapshot(withOp({}))).toBe(true);
+  expect(isSnapshot(withOp({ state: "gone" }))).toBe(false);
+  expect(isSnapshot(withOp({ percent: 120 }))).toBe(false);
+  expect(isSnapshot({ ...fixture, ops: { ...agents.delete.ops, question: { kind: "delete", op: 1, count: 1, paths: [1] } } })).toBe(false);
 });
 
 test("a page of rows Rust answers passes the check", () => {
@@ -18,6 +34,47 @@ test("a snapshot without panes or with a bad active index is refused", () => {
   expect(isSnapshot({ ...fixture, split: "non" })).toBe(false);
   expect(isSnapshot({ ...fixture, split: true, panes: [fixture.panes[0], fixture.panes[0]], activePane: 1 })).toBe(true);
   expect(isSnapshot(null)).toBe(false);
+});
+
+test("the settings are checked (lot 6)", () => {
+  expect(fixture.settings.file.state).toBe("ok");
+  const broken: unknown = { ...fixture, settings: { ...fixture.settings, file: { state: "broken", reason: "expected value at line 3" } } };
+  expect(isSnapshot(broken)).toBe(true);
+  const missing = structuredClone(fixture) as Partial<typeof fixture>;
+  delete missing.settings;
+  expect(isSnapshot(missing)).toBe(false);
+});
+
+test("the settings not saved are checked", () => {
+  expect(fixture.settings.notSaved).toEqual({
+    kind: "diskFull",
+    code: 112,
+    message: "There is not enough space on the disk. (os error 112)",
+    path: "C:\\Users\\jde\\AppData\\Roaming\\Hold\\settings.json",
+  });
+  const saved: unknown = { ...fixture, settings: { ...fixture.settings, notSaved: null } };
+  expect(isSnapshot(saved)).toBe(true);
+  const noCode: unknown = { ...fixture, settings: { ...fixture.settings, notSaved: { ...fixture.settings.notSaved, code: null } } };
+  expect(isSnapshot(noCode)).toBe(true);
+  const bad: unknown = { ...fixture, settings: { ...fixture.settings, notSaved: { ...fixture.settings.notSaved, code: "112" } } };
+  expect(isSnapshot(bad)).toBe(false);
+  const missing = structuredClone(fixture) as { settings: Partial<typeof fixture.settings> };
+  delete missing.settings.notSaved;
+  expect(isSnapshot(missing)).toBe(false);
+});
+
+test("the theme worn and the lot 6 settings are checked", () => {
+  expect(fixture.theme.theme).toBe("dark");
+  expect(fixture.theme.accent.kind).toBe("berth");
+  expect(fixture.settings.values.panes.newTabAt).toBe("afterActive");
+  expect(fixture.settings.terminals?.distros).toEqual(["Ubuntu"]);
+  const noTheme = structuredClone(fixture) as Partial<typeof fixture>;
+  delete noTheme.theme;
+  expect(isSnapshot(noTheme)).toBe(false);
+  expect(isSnapshot({ ...fixture, theme: { ...fixture.theme, theme: "sepia" } })).toBe(false);
+  expect(isSnapshot({ ...fixture, settings: { ...fixture.settings, open: "oui" } })).toBe(false);
+  expect(isSnapshot({ ...fixture, settings: { ...fixture.settings, berth: null, terminals: null } })).toBe(true);
+  expect(isAction("settings") && isAction("openTerminal")).toBe(true);
 });
 
 test("a tab's fields are checked", () => {
@@ -158,19 +215,22 @@ test("the favourites' tree and the folder's star are checked", () => {
   expect(isSnapshot({ ...fixture, favorites: [{ ...nested, tip: undefined }] })).toBe(false);
 });
 
-test("the key table has Alt ↓ and Ctrl Alt A to Z but C and P; a tab carries its history", () => {
+test("the key table has Alt ↓ and Ctrl Alt A to Z but C, P and T; a tab carries its history", () => {
   expect(isAction("history")).toBe(true);
   expect(isAction({ quickJump: "A" })).toBe(true);
   expect(isAction({ quickJump: "" })).toBe(false);
   expect(isAction({ quickJump: "AB" })).toBe(false);
   expect(isAction({ quickJump: 1 })).toBe(false);
   const jumps = fixture.keymap.filter((b) => typeof b.action === "object" && "quickJump" in b.action).map((b) => b.keys);
-  // Ctrl Alt C copies the names, Ctrl Alt P pauses the copies (lot 3)
-  expect(jumps).toHaveLength(24);
+  // Ctrl Alt C copies the names, Ctrl Alt P pauses the copies (lot 3), Ctrl Alt T opens a terminal (lot 6)
+  expect(jumps).toHaveLength(23);
   expect(jumps).not.toContain("Ctrl+Alt+C");
   expect(jumps).not.toContain("Ctrl+Alt+P");
+  expect(jumps).not.toContain("Ctrl+Alt+T");
+  expect(fixture.keymap.find((b) => b.keys === "Ctrl+Alt+T")?.action).toBe("openTerminal");
+  expect(fixture.keymap.find((b) => b.keys === "Ctrl+,")?.action).toBe("settings");
   expect(jumps[0]).toBe("Ctrl+Alt+A");
-  expect(jumps[23]).toBe("Ctrl+Alt+Z");
+  expect(jumps[22]).toBe("Ctrl+Alt+Z");
   expect(fixture.keymap.find((b) => b.action === "history")?.keys).toBe("Alt+ArrowDown");
   expect(fixture.panes[0]!.tab.history).toEqual([{ name: "berth", path: "D:\\Projets\\berth", step: 0 }]);
   const noHistory = structuredClone(fixture);

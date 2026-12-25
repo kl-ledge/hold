@@ -119,8 +119,8 @@ test("a card in error: « erreurs » in coral, « Détails » unfolds the list, 
     detail: "3 éléments non copiés",
     close: true,
     errors: [
-      { name: "a.txt", message: "Accès refusé." },
-      { name: "b.txt", message: "Le fichier est utilisé par un autre processus." },
+      { name: "a.txt", message: "Accès refusé.", check: null },
+      { name: "b.txt", message: "Le fichier est utilisé par un autre processus.", check: null },
     ],
   };
   render(<CopiesWindow ops={ops({ cards: [failed], waiting: [], waitingButton: null })} />);
@@ -201,8 +201,8 @@ test("a test that found damaged files names them under « Détails »", () => {
     detail: "2 fichiers abîmés",
     close: true,
     errors: [
-      { name: "photos\\a.jpg", message: "Ce fichier est abîmé dans l'archive." },
-      { name: "photos\\b.jpg", message: "Ce fichier est abîmé dans l'archive." },
+      { name: "photos\\a.jpg", message: "Ce fichier est abîmé dans l'archive.", check: null },
+      { name: "photos\\b.jpg", message: "Ce fichier est abîmé dans l'archive.", check: null },
     ],
   };
   render(<CopiesWindow ops={ops({ cards: [tested], waiting: [], waitingButton: null })} />);

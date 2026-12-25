@@ -1,0 +1,20 @@
+import { useRootAccent } from "../lib/accent";
+import { useRootTheme } from "../lib/theme";
+import { useSnapshot } from "../lib/useSnapshot";
+import { SettingsWindow } from "./SettingsWindow";
+
+/**
+ * The page of the Settings window (`index.html?window=settings`): the same snapshot as the files window, in the same
+ * theme. (Taille de l'interface is the webview's zoom, which Rust sets on each window.)
+ * @returns The window, once the first snapshot is there.
+ */
+export function SettingsApp() {
+  const snapshot = useSnapshot();
+  useRootTheme(snapshot?.theme.theme);
+  useRootAccent(snapshot?.theme.accent);
+  if (!snapshot) return null;
+  // (a folder inside an archive cannot be a favourite: « Ajouter le dossier du volet » is greyed there)
+  const tab = snapshot.panes[snapshot.activePane]?.tab;
+  const pane = tab && tab.archive === null ? tab.path : null;
+  return <SettingsWindow settings={snapshot.settings} theme={snapshot.theme} keymap={snapshot.keymap} pane={pane} />;
+}

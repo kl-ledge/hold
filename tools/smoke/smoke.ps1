@@ -6,7 +6,8 @@
 #
 # For a throwaway Windows (.github/workflows/build-windows.yml): it installs Hold for the
 # current user, changes the screen's size and takes the keyboard. Refused elsewhere unless
-# -Anywhere is given. Every check runs even after another failed; the exit code is 1 if one
+# -Anywhere is given, and then without the checks that use the account's own settings, or that
+# update and uninstall Hold. Every check runs even after another failed; the exit code is 1 if one
 # did. <folder> gets a numbered picture of the screen for each gesture, Hold's trace, what it
 # wrote to stderr, what its page logged, and results.json.
 
@@ -55,6 +56,8 @@ function Add-Warning([string]$Message) {
 
 function Step([string]$Name, [scriptblock]$Body) {
     $before = $script:Shots.Count
+    $script:Run.Since = [datetime]::UtcNow
+    $script:Run.Check = $Name
     $script:Warnings.Clear()
     $failure = $null
     try { & $Body | Out-Host }
@@ -70,6 +73,9 @@ function Step([string]$Name, [scriptblock]$Body) {
 . (Join-Path $PSScriptRoot 'desktop.ps1')
 . (Join-Path $PSScriptRoot 'page.ps1')
 . (Join-Path $PSScriptRoot 'fixtures.ps1')
+. (Join-Path $PSScriptRoot 'agents.ps1')
+. (Join-Path $PSScriptRoot 'installer.ps1')
+. (Join-Path $PSScriptRoot 'limit.ps1')
 
 # ---- starting and closing ------------------------------------------------------------
 
@@ -105,6 +111,15 @@ function Start-DrivenHold([string]$Name, [string]$AppData) {
     }
 }
 
+# Starts hold.exe while Hold is open: it hands its arguments over and ends.
+function Invoke-SecondLaunch([string]$Arguments) {
+    $more = if ($Arguments) { @{ ArgumentList = $Arguments } } else { @{} }
+    $second = Start-Process $Exe -PassThru -Environment @{ APPDATA = $AppData } @more
+    [void]$second.Handle
+    Assert-That ($second.WaitForExit(15000)) 'the second hold.exe still runs after 15 s'
+    Assert-That (@(Get-Process hold).Count -eq 1) 'there is not one hold.exe'
+}
+
 function Get-Trace { if (Test-Path $script:TraceFile) { Get-Content $script:TraceFile -Encoding utf8 } }
 
 function Assert-NoPanic {
@@ -128,7 +143,7 @@ function Assert-Closed {
 }
 
 function Stop-Leftover {
-    if ($script:Hold -and -not $script:Hold.HasExited) { $script:Hold.Kill($true); $script:Hold.WaitForExit() }
+    if ($script:Hold -and -not $script:Hold.HasExited) { $script:Hold.Kill($true); [void]$script:Hold.WaitForExit(15000) }
 }
 
 function Save-Trace([string]$Name) {
@@ -161,9 +176,11 @@ function Reset-Panes {
     for ($i = 0; $i -lt 12; $i++) {
         $s = Get-State
         $t = $s.panes[$s.activePane].tab
-        if ($s.viewer -or $s.dialog -or $s.ops.question) { Send-Keys 'Escape' }
+        if ($s.viewer -or $s.dialog -or $s.ops.question -or (Test-Panel)) { Send-Keys 'Escape' }
         elseif ($s.preview) { Send-Keys 'Ctrl+Q' }
         elseif ($s.activePane -ne 0) { Send-Keys 'Tab' }
+        # (a tab that « Montrer » or a second launch opened: going up from it would never come to the folder)
+        elseif ($t.path -ne $F.Left -and @($s.panes[0].tabs).Count -gt 1) { Send-Keys 'Ctrl+W' }
         elseif ($t.path -ne $F.Left) { Send-Keys 'Back' }
         else { return }
         Start-Sleep -Milliseconds 400
@@ -368,6 +385,8 @@ function Wait-Answered {
 
 # ======================================================================================
 
+# (the job has 20 min: enough is left to keep the pictures and the traces. A whole run takes about 5)
+[void](Start-Limit 15 $script:Results $Out)
 try {
     if (Test-Path $Work) { Remove-Item -Recurse -Force $Work }
     New-Item -ItemType Directory $Work | Out-Null
@@ -380,10 +399,13 @@ try {
     Write-Host "Windows: $([Environment]::OSVersion.Version), $((Get-Culture).Name)"
 
     $Exe = Join-Path $env:LOCALAPPDATA 'Hold\hold.exe'
+    # (what agents launch, and what starts the hold.exe beside it)
+    $Mcp = Join-Path (Split-Path $Exe) 'hold-mcp.exe'
     Step 'the installer installs silently' {
-        $setup = Start-Process $Installer '/S' -PassThru -Wait
-        Assert-That ($setup.ExitCode -eq 0) "the installer's exit code is $($setup.ExitCode)"
+        $code = Invoke-Setup $Installer '/S'
+        Assert-That ($code -eq 0) "the installer's exit code is $code"
         Assert-That (Test-Path $Exe) "$Exe is not there"
+        Assert-That (Test-Path $Mcp) "$Mcp is not there"
     }
     Step 'the licence and the notices are beside the program' {
         foreach ($name in 'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES.txt') {
@@ -653,6 +675,61 @@ try {
         Assert-OnlyRight @()
     }
 
+    # ---- the keyboard: letters, Ctrl /, Ctrl F, Ctrl W ----
+    Step 'letters filter the pane, Ctrl / goes to the command line and keeps the filter' {
+        Reset-Panes
+        # (several times: two letters swapped on their way to Hold leave another filter, and only now and then)
+        foreach ($turn in 1..5) {
+            if ($turn -gt 1) {
+                Send-Keys 'Escape'
+                [void](Wait-Until 'Escape takes the filter away' 5 { -not (Get-Tab).filter })
+            }
+            Send-Text 'seul'
+            # (`..` is a row)
+            [void](Wait-Until "the pane shows seul.txt alone, time $turn" 5 { (Get-Tab).filter -eq 'seul' -and (Get-Tab).rowCount -eq 2 })
+        }
+        Save-Shot 'letters-filter'
+        Send-Keys 'Ctrl+Slash'
+        [void](Wait-Until 'the command line has the keyboard' 5 { Read-Page "!!document.activeElement?.closest('.hold-cmdline')" })
+        Assert-That ((Get-Tab).filter -eq 'seul') 'the filter went'
+        Send-Text 'cd'
+        [void](Wait-Until 'the text goes into the line' 5 { (Read-Page "document.querySelector('.hold-cmdline input').value") -eq 'cd' })
+        Save-Shot 'command-line'
+        Send-Keys 'Escape'
+        Send-Keys 'Ctrl+S'
+        Send-Keys 'Escape'
+        [void](Wait-Until 'the filter is taken away' 5 { -not (Get-Tab).filter })
+    }
+    Step 'Ctrl F finds in the folders under the open one, Tab goes everywhere and back' {
+        Reset-Panes
+        Send-Keys 'Ctrl+F'
+        [void](Wait-Until 'the field searches the open folder' 5 { $s = (Get-State).search; $s.open -and $s.scope.path -eq $F.Left })
+        Send-Text 'dedans'
+        $found = { $s = (Get-State).search; $s.total -eq 1 -and $s.rows[0].name -eq 'dedans.txt' -and $s.indexLine -eq $F.Left }
+        [void](Wait-Until 'dedans.txt is found under it' 15 $found)
+        Save-Shot 'search-folder'
+        Send-Keys 'Tab'
+        [void](Wait-Until 'Tab searches everywhere' 5 { (Get-State).search.scope.everywhere })
+        Assert-That (Read-Page "document.activeElement?.getAttribute('role') === 'searchbox'") 'the field lost the keyboard'
+        Save-Shot 'search-everywhere'
+        Send-Keys 'Tab'
+        [void](Wait-Until 'Tab comes back to the folder' 15 $found)
+        Send-Keys 'Escape'
+        Send-Keys 'Escape'
+        [void](Wait-Until 'the field is closed' 5 { -not (Get-State).search })
+    }
+    Step 'Ctrl W on the only tab closes the pane, Ctrl F11 brings it back' {
+        Reset-Panes
+        Send-Keys 'Tab'
+        [void](Wait-Until 'the right pane is active' 5 { (Get-State).activePane -eq 1 })
+        Send-Keys 'Ctrl+W'
+        [void](Wait-Until 'one pane is left' 5 { @((Get-State).panes).Count -eq 1 })
+        Assert-That ((Get-Tab).path -eq $F.Left) 'the left pane is not the one left'
+        Save-Shot 'pane-closed'
+        Send-Keys 'Ctrl+F11'
+        [void](Wait-Until 'the right pane is back on its folder' 10 { $p = @((Get-State).panes); $p.Count -eq 2 -and $p[1].tab.path -eq $F.Right })
+    }
+
     # ---- a copy onto a name already there ----
     $Clash = Join-Path $F.Right 'conflit.txt'
     [System.IO.File]::WriteAllText($Clash, 'ancien')
@@ -686,6 +763,14 @@ try {
     }
     Remove-Item -ErrorAction Ignore $Clash
 
+    # ---- an agent, over hold-mcp.exe ----
+    try { Test-Agents $Mcp $Work }
+    finally {
+        Stop-Agent
+        # (a check that failed leaves it open, over the next ones)
+        try { Close-Panel } catch { Write-Host "the agents' panel: $_" }
+    }
+
     # ---- a document opened from the zip, then the end ----
     Step 'Enter on a text inside the zip opens a read-only copy' {
         Enter-Archive 'archive.zip'
@@ -700,6 +785,27 @@ try {
         Assert-That ($copy[0].IsReadOnly) 'the copy can be written'
     }
     if ($script:Reader) { Stop-Process -Id $script:Reader.Id }
+    Step 'a second launch hands over to the Hold that is open' {
+        $asked = Join-Path $Work 'demandé, ici'
+        New-Item -ItemType Directory $asked | Out-Null
+        foreach ($name in 'a.txt', 'été 2.txt', 'z.txt') { Set-Content (Join-Path $asked $name) $name }
+        $before = Get-State
+        $count = $before.panes[$before.activePane].tabs.Count
+        Invoke-SecondLaunch "`"$asked`""
+        Wait-Listed $asked
+        Assert-That ((Get-State).panes[$before.activePane].tabs.Count -eq $count + 1) 'the folder did not get one tab of its own'
+        Invoke-SecondLaunch "--select `"$(Join-Path $asked 'été 2.txt')`""
+        [void](Wait-Until 'the cursor is on the file asked' 10 { (Get-Tab).cursorName -eq 'été 2.txt' })
+        $s = Get-State
+        Assert-That ($s.panes[$s.activePane].tabs.Count -eq $count + 1) 'the tab on the folder was not taken'
+        [void][Desk]::ShowWindow($script:Window, 6)
+        Invoke-SecondLaunch
+        [void](Wait-Until 'Hold is back in front' 10 { -not [Desk]::IsIconic($script:Window) })
+        Assert-Front
+        Save-Shot 'second-launch'
+        Send-Keys 'Ctrl+W'
+        [void](Wait-Until 'its tab closes' 5 { $s = Get-State; $s.panes[$s.activePane].tabs.Count -eq $count })
+    }
     Step 'nothing failed in the page, no panic' {
         Assert-NoPanic
         $log = Join-Path $Out 'page.log'
@@ -749,6 +855,50 @@ try {
         Assert-NoPanic
     }
     Stop-Leftover
+
+    Step 'started again while it closes: the new one waits, then opens' {
+        Start-Hold 'closing' $AppData
+        $closing = $script:Hold
+        Assert-That ($closing.CloseMainWindow()) 'the window does not take the close message'
+        Start-Hold 'relaunched' $AppData
+        Assert-That ($closing.WaitForExit(15000)) 'the first Hold still runs'
+        Assert-That (-not $script:Hold.HasExited) 'the second Hold ended'
+        Assert-That ($script:Hold.CloseMainWindow()) 'the window does not take the close message'
+        Assert-Closed
+        Assert-NoPanic
+    }
+    Stop-Leftover
+
+    # ---- the account's own Hold: started by an agent's call, updated, uninstalled ----
+    # (the desktop gives the Hold it starts the account's environment, %APPDATA% included)
+    if ($env:GITHUB_ACTIONS -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
+        $own = Join-Path $env:APPDATA 'Hold\settings.json'
+        $kept = "$own.before-smoke"
+        New-Item -ItemType Directory -Force (Split-Path $own) | Out-Null
+        # (one already there is from a run cut short: it is the account's)
+        if ((Test-Path $own) -and -not (Test-Path $kept)) { Copy-Item $own $kept }
+        # (the desktop reads them again as they change: Hold logs, and closes 5 s after the last agent)
+        [Environment]::SetEnvironmentVariable('HOLD_TRACE', '1', 'User')
+        [Environment]::SetEnvironmentVariable('HOLD_IDLE_EXIT', '5', 'User')
+        Start-Sleep -Seconds 2
+        try {
+            Test-Background $Mcp $Exe $AppData $Work
+            Test-Installer $Installer $Mcp $Exe $Work
+        }
+        finally {
+            foreach ($name in 'HOLD_TRACE', 'HOLD_IDLE_EXIT') { [Environment]::SetEnvironmentVariable($name, $null, 'User') }
+            try { Stop-Agent } catch { Write-Host "the agent: $_" }
+            try { Stop-Other } catch { Write-Host "the other program: $_" }
+            Get-Process hold -ErrorAction Ignore | Stop-Process -Force
+            if (Test-Path $kept) { Move-Item -Force $kept $own }
+            else { Remove-Item $own -ErrorAction Ignore }
+        }
+    }
+    else {
+        Step 'left out: Hold closed, updated, uninstalled' {
+            Add-Warning "not a runner of GitHub's: these checks replace the account's settings and uninstall its Hold"
+        }
+    }
 }
 catch {
     # (the run itself broke, outside a check)
@@ -758,12 +908,8 @@ catch {
 finally {
     Stop-Leftover
     if ($script:TraceFile) { Save-Trace 'last' }
-    ConvertTo-Json -Depth 5 -InputObject $script:Results | Set-Content -Encoding utf8NoBOM (Join-Path $Out 'results.json')
-    $table = @('| | Check | Pictures |', '|---|---|---|') + @($script:Results | ForEach-Object {
-            "| $($_.passed ? 'ok' : '**FAILED**') | $($_.check)$($_.failure ? " : $($_.failure -replace '\|', '/' -replace '\s+', ' ')" : '')$($_.warnings | ForEach-Object { "<br>warning: $($_ -replace '\|', '/')" }) | $($_.shots -join ', ') |"
-        })
-    $table | Out-Host
-    if ($env:GITHUB_STEP_SUMMARY) { $table | Add-Content -Encoding utf8NoBOM $env:GITHUB_STEP_SUMMARY }
+    $script:Run.Over = $true
+    Write-Results $script:Results $Out
 }
 
 $failed = @($script:Results | Where-Object { -not $_.passed }).Count

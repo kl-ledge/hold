@@ -689,6 +689,9 @@ pub(crate) struct Tab {
     /// The entry an operation made, renamed or brought back: the cursor goes to it as soon
     /// as the watch brings it.
     pub expect: Option<Arc<str>>,
+    /// The entry a launch of `hold.exe` asked to show, and its folder: looked for once the
+    /// folder's listing is done ([`look_for_asked`](Self::look_for_asked)).
+    pub asked: Option<(PathBuf, Arc<str>)>,
     /// The results of a search, kept as long as the tab is open (lot 5).
     pub results: Option<Box<super::results::Results>>,
 }
@@ -725,6 +728,7 @@ impl Tab {
             unfiltered: None,
             rename: None,
             expect: None,
+            asked: None,
             results: None,
         }
     }

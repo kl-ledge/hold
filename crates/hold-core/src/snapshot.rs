@@ -20,7 +20,8 @@ use crate::path;
 use crate::settings::Letters;
 use crate::sort::SortSpec;
 use crate::state::{
-    AdvancedWindow, Content, Core, ListState, ResultsTab, SearchView, Tab, View, ViewToken,
+    AdvancedWindow, AgentsView, Content, Core, ListState, ResultsTab, SearchView, SettingsView,
+    Tab, View, ViewToken,
 };
 use crate::update::UpdateView;
 
@@ -56,6 +57,8 @@ pub struct Snapshot {
     /// The operations: the copies window, its indicator, the question asked, undo and redo
     /// (lot 3).
     pub ops: OpsView,
+    /// The « Agents » panel and its indicator; `None`, no indicator, until an agent comes.
+    pub agents: Option<AgentsView>,
     /// The operation window open (Copier, Supprimer, Nouveau dossier…), if one is.
     pub dialog: Option<DialogView>,
     /// The quick view (Ctrl Q), while it is open: drawn in the place of the inactive pane, or
@@ -70,6 +73,14 @@ pub struct Snapshot {
     pub index_tip: String,
     /// Alt F7's window, while it is open (lot 5).
     pub advanced: Option<AdvancedWindow>,
+    /// The settings as the Settings window shows them: the file's state, the notes, the
+    /// last change and the values (lot 6).
+    pub settings: SettingsView,
+    /// The theme, accent and text size both windows wear (lot 6).
+    pub theme: crate::look::ThemeView,
+    /// Couleurs des fichiers: the rules' colours, in their order, as a row's colour index
+    /// reads them (`#C9A24A`); empty while the switch is off.
+    pub file_colors: Vec<String>,
 }
 
 /// What the quick view or the viewer shows of an entry.
@@ -392,12 +403,25 @@ impl Core {
                 .collect(),
             favorites: self.favorite_views(&tree, &favorites::RESERVED),
             ops: self.ops_view(),
+            agents: self.agents_view(),
             dialog: self.dialog_view(),
             preview: self.quick_view(),
             viewer: self.viewer_view(),
             search: self.search_view(),
             index_tip: self.index_tip(),
             advanced: self.advanced_view(),
+            settings: self.settings_view(),
+            theme: crate::look::worn(
+                &self.prefs,
+                self.berth.as_ref(),
+                self.windows_accent.as_ref(),
+            ),
+            file_colors: match self.prefs.display.color_rules.enabled {
+                true => (self.prefs.display.color_rules.rules.iter())
+                    .map(|r| r.color.clone())
+                    .collect(),
+                false => Vec::new(),
+            },
         }
     }
 

@@ -49,17 +49,27 @@ use names::Names;
 
 /// "No node": the root's parent.
 const NONE: u32 = u32::MAX;
-const DIR: u8 = 1;
-const HIDDEN: u8 = 2;
-const REPARSE: u8 = 4;
+/// A node's flags: what it is, and the Windows attributes a colour rule asks for.
+type Flags = u16;
+const DIR: Flags = 1;
+const HIDDEN: Flags = 2;
+const REPARSE: Flags = 4;
 /// A cloud sync folder (OneDrive…): a reparse point the walk enters.
-const CLOUD: u8 = 8;
+const CLOUD: Flags = 8;
 /// A folder whose contents the walk left out ([`Excluded`], `CACHEDIR.TAG`).
-const LEFT_OUT: u8 = 16;
-const REMOVED: u8 = 128;
+const LEFT_OUT: Flags = 16;
+const SYSTEM: Flags = 32;
+const READONLY: Flags = 64;
+const REMOVED: Flags = 128;
+const COMPRESSED: Flags = 256;
+const ENCRYPTED: Flags = 512;
 
 /// Windows' file attributes the index reads.
+const ATTR_READONLY: u32 = 0x1;
 const ATTR_HIDDEN: u32 = 0x2;
+const ATTR_SYSTEM: u32 = 0x4;
+const ATTR_COMPRESSED: u32 = 0x800;
+const ATTR_ENCRYPTED: u32 = 0x4000;
 const ATTR_DIRECTORY: u32 = 0x10;
 const ATTR_REPARSE_POINT: u32 = 0x400;
 
@@ -147,6 +157,9 @@ pub struct Hit {
     pub is_dir: bool,
     /// Its place among the hits.
     pub rank: Rank,
+    /// Its Windows attributes the index keeps (`FILE_ATTRIBUTE_*`): hidden, system,
+    /// read-only, compressed, encrypted, and the folder's bit.
+    pub attrs: u32,
 }
 
 /// The folders whose contents the index leaves out; the folder itself stays listed.
@@ -159,19 +172,9 @@ pub struct Excluded {
 }
 
 /// rustyfiles' list: app data, caches, version-control internals. They hold most of a drive's
-/// entries and are rarely searched. (A folder holding a `CACHEDIR.TAG` is left out too.)
-pub const DEFAULT_EXCLUDED: &[&str] = &[
-    "AppData",
-    "node_modules",
-    ".git",
-    "$Recycle.Bin",
-    "System Volume Information",
-    "__pycache__",
-    ".cargo",
-    ".rustup",
-    ".gradle",
-    ".nuget",
-];
+/// entries and are rarely searched. (A folder holding a `CACHEDIR.TAG` is left out too.) The
+/// settings' default (`indexExcluded`).
+pub use hold_core::settings::DEFAULT_EXCLUDED;
 
 impl Default for Excluded {
     fn default() -> Self {
@@ -179,6 +182,86 @@ impl Default for Excluded {
             names: DEFAULT_EXCLUDED.iter().map(|s| s.to_string()).collect(),
             dirs: Vec::new(),
         }
+    }
+}
+
+impl Excluded {
+    /// From the settings (`indexExcluded`): an entry with `\`, `/` or `:` is a folder
+    /// (`D:\Projets\archives-2019`, `/` read as `\`), kept only when it is a full path (a drive
+    /// or a share: `C:foo` or `Projets\x` would never match); any other is a name found
+    /// anywhere (`node_modules`).
+    pub fn from_list(list: &[String]) -> Excluded {
+        let (mut names, mut dirs) = (Vec::new(), Vec::new());
+        for e in list.iter().map(|e| e.trim()).filter(|e| !e.is_empty()) {
+            if e.contains(['\\', '/', ':']) {
+                // (`/` is `\` only on Windows: the tests' drives are made of Linux paths)
+                let e = match cfg!(windows) {
+                    true => e.replace('/', "\\"),
+                    false => e.to_string(),
+                };
+                let b = e.as_bytes();
+                let full = (b.len() >= 3
+                    && b[0].is_ascii_alphabetic()
+                    && b[1] == b':'
+                    && matches!(b[2], b'\\' | b'/'))
+                    || (b.len() > 2 && matches!(&b[..2], b"\\\\" | b"//"))
+                    || (!cfg!(windows) && e.starts_with('/'));
+                if full {
+                    dirs.push(PathBuf::from(e));
+                }
+            } else {
+                names.push(e.to_string());
+            }
+        }
+        Excluded { names, dirs }
+    }
+
+    /// Whether the two leave out the same folders (case and order ignored).
+    pub fn same(&self, other: &Excluded) -> bool {
+        Skip::new(self).sorted() == Skip::new(other).sorted()
+    }
+
+    /// Whether going from `self` to `other` changes what the walk of `root` leaves out: any
+    /// name, or a folder on it.
+    pub fn touches(&self, other: &Excluded, root: &Path) -> bool {
+        let (a, b) = (Skip::new(self).sorted(), Skip::new(other).sorted());
+        if a.0 != b.0 {
+            return true;
+        }
+        let root = fold_path(root);
+        let on = |d: &String| d.starts_with(&root);
+        a.1.iter()
+            .filter(|d| on(d))
+            .ne(b.1.iter().filter(|d| on(d)))
+    }
+
+    /// As kept beside an index (`d.excluded` by `d.idx`): what its walk left out, a line each.
+    pub fn written(&self) -> String {
+        let mut s = String::new();
+        for n in &self.names {
+            s.push_str("name\t");
+            s.push_str(n);
+            s.push('\n');
+        }
+        for d in &self.dirs {
+            s.push_str("dir\t");
+            s.push_str(&d.to_string_lossy());
+            s.push('\n');
+        }
+        s
+    }
+
+    /// Read back from [`written`](Self::written); lines it does not know are skipped.
+    pub fn read(text: &str) -> Excluded {
+        let (mut names, mut dirs) = (Vec::new(), Vec::new());
+        for line in text.lines() {
+            match line.split_once('\t') {
+                Some(("name", n)) => names.push(n.to_string()),
+                Some(("dir", d)) => dirs.push(PathBuf::from(d)),
+                _ => {}
+            }
+        }
+        Excluded { names, dirs }
     }
 }
 
@@ -202,6 +285,14 @@ impl Skip {
         }
     }
 
+    fn sorted(mut self) -> (Vec<String>, Vec<String>) {
+        self.names.sort();
+        self.names.dedup();
+        self.dirs.sort();
+        self.dirs.dedup();
+        (self.names, self.dirs)
+    }
+
     /// Whether the walk leaves the contents of `dir` (named `name`) out.
     fn skips(&self, dir: &Path, name: &str) -> bool {
         let name = name.to_lowercase();
@@ -211,11 +302,11 @@ impl Skip {
 
 /// Whether the walk goes into a folder with these flags: any folder but a reparse point, and a
 /// reparse point only when it is a cloud folder. Junctions and symbolic links stay listed.
-fn enters(f: u8) -> bool {
+fn enters(f: Flags) -> bool {
     f & DIR != 0 && (f & REPARSE == 0 || f & CLOUD != 0)
 }
 
-fn flags_of(attrs: u32, tag: u32) -> u8 {
+fn flags_of(attrs: u32, tag: u32) -> Flags {
     let mut f = 0;
     if attrs & ATTR_DIRECTORY != 0 {
         f |= DIR;
@@ -230,7 +321,38 @@ fn flags_of(attrs: u32, tag: u32) -> u8 {
             f |= CLOUD;
         }
     }
+    for (attr, flag) in KEPT {
+        if attrs & attr != 0 {
+            f |= flag;
+        }
+    }
     f
+}
+
+/// The Windows attributes kept as flags for the colour rules, besides hidden.
+const KEPT: [(u32, Flags); 4] = [
+    (ATTR_SYSTEM, SYSTEM),
+    (ATTR_READONLY, READONLY),
+    (ATTR_COMPRESSED, COMPRESSED),
+    (ATTR_ENCRYPTED, ENCRYPTED),
+];
+
+/// The Windows attributes of a node with these flags, as far as the index keeps them: the
+/// folder's bit, hidden, and [`KEPT`].
+fn attrs_of(f: Flags) -> u32 {
+    let mut a = 0;
+    if f & DIR != 0 {
+        a |= ATTR_DIRECTORY;
+    }
+    if f & HIDDEN != 0 {
+        a |= ATTR_HIDDEN;
+    }
+    for (attr, flag) in KEPT {
+        if f & flag != 0 {
+            a |= attr;
+        }
+    }
+    a
 }
 
 /// A name's key in the folder table: hashed case-insensitively.
@@ -249,7 +371,7 @@ pub struct Index {
     parent: Vec<u32>,
     /// Each entry's name, an id into `names`.
     name_id: Vec<u32>,
-    flags: Vec<u8>,
+    flags: Vec<Flags>,
     names: Names,
     /// Folders by (parent, folded name): finding a folder from a path when it changes.
     dirs: IdTable,
@@ -441,13 +563,13 @@ impl Index {
         false
     }
 
-    fn push(&mut self, parent: u32, name: &str, f: u8) -> u32 {
+    fn push(&mut self, parent: u32, name: &str, f: Flags) -> u32 {
         let k = self.names.intern(name);
         self.push_id(parent, k, f)
     }
 
     /// [`Self::push`] with a name already in this index's table.
-    fn push_id(&mut self, parent: u32, k: u32, f: u8) -> u32 {
+    fn push_id(&mut self, parent: u32, k: u32, f: Flags) -> u32 {
         let id = self.parent.len() as u32;
         self.parent.push(parent);
         self.name_id.push(k);

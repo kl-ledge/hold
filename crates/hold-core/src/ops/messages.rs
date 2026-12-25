@@ -9,7 +9,7 @@ use crate::format::{NBSP, size_fr};
 use crate::messages::count_fr;
 
 /// `n` and its noun, singular for 0 and 1.
-fn counted(n: usize, singular: &str, plural: &str) -> String {
+pub(super) fn counted(n: usize, singular: &str, plural: &str) -> String {
     format!(
         "{} {}",
         count_fr(n as u64),
@@ -49,7 +49,7 @@ fn what_archives(archives: &[PathBuf]) -> String {
 }
 
 /// `3 éléments`, whatever they are: the windows' texts.
-fn items(n: usize) -> String {
+pub(super) fn items(n: usize) -> String {
     counted(n, "élément", "éléments")
 }
 
@@ -72,7 +72,7 @@ pub fn title(work: &Work) -> String {
         }
         Work::Duplicate { sources, .. } => format!("Dupliquer {}", what(sources)),
         Work::Recycle { sources } => format!("Corbeille : {}", items_or_name(sources)),
-        Work::Delete { sources } => format!("Supprimer : {}", items_or_name(sources)),
+        Work::Delete { sources, .. } => format!("Supprimer : {}", items_or_name(sources)),
         Work::Rename { from, .. } => format!("Renommer {}", name_of(from)),
         Work::NewFolder { path } | Work::NewFile { path } => format!("Créer {}", name_of(path)),
         Work::Extract { members, dest, .. } => {
@@ -126,7 +126,7 @@ pub fn done_detail(work: &Work, title: &str) -> String {
         Work::Recycle { sources } => {
             format!("Envoyé à la corbeille : {}", items_or_name(sources))
         }
-        Work::Delete { sources } => format!("Supprimé : {}", items_or_name(sources)),
+        Work::Delete { sources, .. } => format!("Supprimé : {}", items_or_name(sources)),
         Work::Compress { dest, .. } => compressed(&name_of(dest)),
         Work::Unpack { archives, dest, .. } => {
             let what = what_archives(archives);
@@ -283,6 +283,30 @@ pub fn running_detail(speed: &str, eta: Option<&str>) -> String {
     }
 }
 
+/// A copy's speed under the limit (`copies.speedLimit`): `20 Mo/s, limitée`.
+pub fn limited(speed: &str) -> String {
+    format!("{speed}, limitée")
+}
+
+/// The copies read back and compared: `Vérification · 38 %`.
+pub fn verifying(percent: u8) -> String {
+    format!("Vérification · {}", self::percent(percent))
+}
+
+/// A copy that differs from its original (`copies.verify`): `La copie de rapport.pdf diffère
+/// de l'original.`
+pub fn copy_differs(name: &str) -> String {
+    format!("La copie de {name} diffère de l'original.")
+}
+
+/// A copy that could not be read back: `Impossible de relire la copie de rapport.pdf : Accès
+/// refusé.` (`why` ends with its full stop, as Windows writes it).
+pub fn copy_unreadable(name: &str, why: &str) -> String {
+    let why = why.trim_end();
+    let stop = if why.ends_with('.') { "" } else { "." };
+    format!("Impossible de relire la copie de {name} : {why}{stop}")
+}
+
 /// A deletion's detail: `1 204 sur 3 410 éléments`.
 pub fn items_detail(done: u64, total: u64) -> String {
     format!(
@@ -372,14 +396,23 @@ pub fn delete_prompt(sources: &[Source]) -> String {
 pub const BIN_REFUSES: &str =
     "Ces éléments ne peuvent pas aller à la corbeille : ils seront supprimés définitivement.";
 
-/// Quitting with operations under way: `Quitter arrête 2 opérations. Ce qui est déjà copié
-/// reste.`
-pub fn quit_prompt(n: usize) -> String {
+/// Quitting with `n` operations under way: `Quitter arrête 2 opérations. Ce qui est déjà copié
+/// reste.` `Installer`, for an `update` of Hold. They may all end while the window asks.
+pub fn quit_prompt(n: usize, update: bool) -> String {
+    match (n, update) {
+        (0, false) => return "Hold peut se fermer.".into(),
+        (0, true) => return "La mise à jour peut s'installer.".into(),
+        _ => {}
+    }
     format!(
-        "Quitter arrête {}. Ce qui est déjà copié reste.",
+        "{} arrête {}. Ce qui est déjà copié reste.",
+        if update { "Installer" } else { "Quitter" },
         counted(n, "opération", "opérations")
     )
 }
+
+/// The update of Hold given up, for now.
+pub const UPDATE_PUT_OFF: &str = "La mise à jour n'a pas commencé : une opération ne s'arrête pas. Réessayez quand elle sera finie.";
 
 /// A conflict: `« rapport.pdf » existe déjà dans E:\Sauvegarde.`
 pub fn conflict_text(name: &str, folder: &Path) -> String {
@@ -444,6 +477,7 @@ mod tests {
             folder: false,
             on_conflict: OnConflict::Ask,
             answers: Vec::new(),
+            asked: Vec::new(),
         }
     }
 
@@ -501,7 +535,10 @@ mod tests {
             done_detail(&bin, &title(&bin)),
             "Envoyé à la corbeille : 3 éléments"
         );
-        let del = Work::Delete { sources: files(3) };
+        let del = Work::Delete {
+            sources: files(3),
+            seen: Vec::new(),
+        };
         assert_eq!(title(&del), "Supprimer : 3 éléments");
         assert_eq!(done_detail(&del, &title(&del)), "Supprimé : 3 éléments");
         assert_eq!(
@@ -552,7 +589,7 @@ mod tests {
             "Supprimer définitivement « rapport.pdf » ? Cette suppression ne s'annule pas."
         );
         assert_eq!(
-            quit_prompt(2),
+            quit_prompt(2, false),
             "Quitter arrête 2 opérations. Ce qui est déjà copié reste."
         );
         assert_eq!(
@@ -571,6 +608,27 @@ mod tests {
         assert_eq!(
             room_text(13_314_398_618, 3_328_599_654, "E:"),
             format!("Il faut 12,4{NBSP}Go sur E: ; 3,1{NBSP}Go sont libres.")
+        );
+    }
+
+    #[test]
+    fn the_check_after_the_copy_says() {
+        assert_eq!(
+            limited(&format!("20{NBSP}Mo/s")),
+            format!("20{NBSP}Mo/s, limitée")
+        );
+        assert_eq!(verifying(38), format!("Vérification · 38{NBSP}%"));
+        assert_eq!(
+            copy_differs("rapport.pdf"),
+            "La copie de rapport.pdf diffère de l'original."
+        );
+        assert_eq!(
+            copy_unreadable("rapport.pdf", "Accès refusé."),
+            "Impossible de relire la copie de rapport.pdf : Accès refusé."
+        );
+        assert_eq!(
+            copy_unreadable("rapport.pdf", "Le périphérique n'est pas prêt"),
+            "Impossible de relire la copie de rapport.pdf : Le périphérique n'est pas prêt."
         );
     }
 }
