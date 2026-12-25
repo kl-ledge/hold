@@ -102,6 +102,8 @@ mod server_tests;
 #[cfg(test)]
 mod settings_tests;
 #[cfg(test)]
+mod sidebar_sources_tests;
+#[cfg(test)]
 mod sidebar_tests;
 #[cfg(test)]
 mod size_tests;
@@ -122,7 +124,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::drive::Drive;
+use crate::drive::{Drive, KnownFolder};
 use crate::entry::{Entry, Filter};
 use crate::format::{FixedOffset, LocalOffset};
 use crate::keymap::KeyBinding;
@@ -726,9 +728,11 @@ pub struct Core {
     pub(crate) compare: Option<compare::CompareWin>,
     /// Its options kept for the next opening (`compare`).
     pub(crate) compare_kept: crate::settings::CompareOptions,
-    /// The folders the tabs last went to, for the sidebar's Récents (`recentFolders`): kept
-    /// as read and written back.
+    /// The folders of the disk the tabs last arrived in, for the sidebar's Récents
+    /// (`recentFolders`): the most recent first, kept in the settings.
     pub(crate) recent_folders: Vec<String>,
+    /// Windows' folders found, as `hold-win` read them off the window's thread; empty until.
+    pub(crate) known_folders: Vec<KnownFolder>,
     /// Ctrl M's window, while it is open (lot 8).
     pub(crate) multi_rename: Option<multi_rename::MultiRenameWin>,
     /// Ctrl Maj F5's window, while it is open (lot 8).
@@ -813,6 +817,7 @@ impl Core {
                 .take(crate::settings::RECENT_FOLDERS)
                 .cloned()
                 .collect(),
+            known_folders: Vec::new(),
             started: false,
             waiting_requests: VecDeque::new(),
             settings_state: settings::SettingsState::default(),
@@ -866,6 +871,11 @@ impl Core {
             core.panes.push(Pane::new(vec![tab], 0));
         }
         core.active_pane = session.active_pane.min(core.shown() - 1);
+        // (the folders opened at launch are reached already: nobody opened them, they are no
+        // recent folders, and a Hold launched and closed leaves its file as it was)
+        for tab in core.panes.iter_mut().flat_map(|p| p.tabs.iter_mut()) {
+            tab.reached = Some(tab.path().to_path_buf());
+        }
         core
     }
 
@@ -931,6 +941,16 @@ impl Core {
     /// Where the window is, kept with the settings.
     pub fn set_window(&mut self, place: WindowPlace) {
         self.window = Some(place);
+    }
+
+    /// Windows' folders found (Bureau, Documents…), read off the window's thread. Returns
+    /// whether they changed.
+    pub fn set_known_folders(&mut self, found: Vec<KnownFolder>) -> bool {
+        if self.known_folders == found {
+            return false;
+        }
+        self.known_folders = found;
+        true
     }
 
     /// The drives the sidebar shows. Returns whether they changed.

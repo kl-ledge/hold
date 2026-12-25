@@ -41,7 +41,7 @@ use std::time::{Duration, Instant};
 use hold_core::archive::ArchiveFault;
 use hold_core::archive::{ArchivePlace, Place, opens_on_enter};
 use hold_core::command::{file_url_paths, program_path};
-use hold_core::drive::Drive;
+use hold_core::drive::{Drive, KnownFolder};
 use hold_core::entry::Entry;
 use hold_core::listing::{FolderSize, ListError, TabId};
 use hold_core::messages::{self, OpenFailure};
@@ -2155,6 +2155,15 @@ impl DrivesSink for DrivesTo {
         // (the lock released: a drive gone leaves the index's results)
         inner.search_drives(drives);
         if changed {
+            inner.pacer.request(Instant::now());
+        }
+    }
+
+    fn known_folders(&self, folders: Vec<KnownFolder>) {
+        let Some(inner) = self.0.upgrade() else {
+            return;
+        };
+        if lock(&inner.core).set_known_folders(folders) {
             inner.pacer.request(Instant::now());
         }
     }

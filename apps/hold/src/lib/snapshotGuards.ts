@@ -571,10 +571,27 @@ function isOps(value: unknown): value is OpsView {
 
 const AGENT_ROW_STATES: readonly unknown[] = ["approval", "asking", "running", "waiting", "done", "undone", "stopped", "refused", "errors"];
 
+const AGENT_OP_KINDS: readonly unknown[] = [
+  "copy",
+  "move",
+  "duplicate",
+  "recycle",
+  "deletePermanently",
+  "rename",
+  "newFolder",
+  "newFile",
+  "link",
+  "extract",
+  "compress",
+  "check",
+  "undo",
+];
+
 function isAgentOp(value: unknown): boolean {
   return (
     isRecord(value) &&
     isCount(value.id) &&
+    AGENT_OP_KINDS.includes(value.kind) &&
     typeof value.title === "string" &&
     typeof value.titleTip === "string" &&
     typeof value.action === "string" &&
