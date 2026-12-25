@@ -349,6 +349,76 @@ export interface AdvancedWindow {
   home: string;
 }
 
+/** « Casse » of Ctrl M's window. */
+export type Casing = "same" | "lower" | "upper" | "first";
+
+/** What Ctrl M's window's fields say (lot 8), sent at each key (`multiRenameSet`). */
+export interface RenameMask {
+  /** The mask of the name: `[N]` when the window opens. */
+  name: string;
+  /** The mask of the extension: `[E]` when the window opens. */
+  ext: string;
+  /** « Chercher »; empty: nothing is replaced. */
+  find: string;
+  /** « Remplacer par ». */
+  replace: string;
+  /** « Majuscules et minuscules différentes ». */
+  caseSensitive: boolean;
+  /** « Expression régulière »: `find` is one, `$1` in `replace` its first group. */
+  regex: boolean;
+  /** « Casse ». */
+  casing: Casing;
+  /** The counter's first value (`[C]`). */
+  start: number;
+  /** What the counter adds from one entry to the next. */
+  step: number;
+  /** How many digits the counter takes at least, zeros in front (20 at most). */
+  digits: number;
+}
+
+/** Ctrl M's window, while it is open (lot 8): its head; the lines come by slices (`multiRenameLines`). */
+export interface MultiRenameView {
+  /** The window's number, given back by its commands. */
+  id: number;
+  /** The mask the lines are of: a slice of an older version is asked again. */
+  version: number;
+  /** The fields. */
+  mask: RenameMask;
+  /** `Renommer 6 fichiers`. */
+  title: string;
+  /** How many lines. */
+  count: number;
+  /** How many are refused. */
+  refused: number;
+  /** The line at the bottom: `2 noms refusés : rien ne sera renommé tant qu’il en reste.`… */
+  summary: string;
+  /** The main button: `Renommer 5 fichiers`. */
+  button: string;
+  /** The button can be pressed: no refusal, and a name that changes. */
+  canRename: boolean;
+}
+
+/** One line of Ctrl M's list. */
+export interface RenameLineView {
+  /** The name now. */
+  from: string;
+  /** The new one. */
+  to: string;
+  /** Why it is refused, in words. */
+  refusal: string | null;
+  /** The name changes. */
+  changes: boolean;
+}
+
+/** A slice of Ctrl M's list. */
+export interface RenameLines {
+  /** The mask they are of (`MultiRenameView.version`). */
+  version: number;
+  /** The first one's place. */
+  start: number;
+  lines: RenameLineView[];
+}
+
 /** A line of « Dans »'s list: choosing it puts its `text` in the field. */
 export interface PlaceChoice {
   kind: "indexed" | "drive" | "otherPane" | "selection";
@@ -461,6 +531,8 @@ export interface Snapshot {
   indexTip: string;
   /** Alt F7's window, while it is open (lot 5). */
   advanced: AdvancedWindow | null;
+  /** Ctrl M's window, while it is open (lot 8): its lines come by slices (`multiRenameLines`). */
+  multiRename: MultiRenameView | null;
   /** The settings as the Settings window shows them (lot 6). */
   settings: SettingsView;
   /** The theme, accent and text size both windows wear (lot 6). */
