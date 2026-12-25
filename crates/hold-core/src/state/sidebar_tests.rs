@@ -172,6 +172,53 @@ fn ctrl_shift_b_shows_and_hides_the_sidebar() {
     assert!(core.prefs().sidebar.visible);
 }
 
+/// Ctrl Maj B is no change of Paramètres, as Ctrl H is not: the bottom line stays as it was,
+/// and Annuler undoes what was changed there.
+#[test]
+fn ctrl_shift_b_is_no_last_change() {
+    let mut core = sample();
+    core.act(Action::ToggleSidebar, 10, 1);
+    assert_eq!(core.settings_view().last, None);
+    set(&mut core, SettingChange::SidebarSide(SidebarSide::Right));
+    core.act(Action::ToggleSidebar, 10, 1);
+    let last = core.settings_view().last.unwrap();
+    assert_eq!(last.change, SettingChange::SidebarSide(SidebarSide::Right));
+    core.undo_setting();
+    assert_eq!(core.prefs().sidebar.side, SidebarSide::Left);
+    assert!(core.prefs().sidebar.visible, "Ctrl Maj B's own stays");
+}
+
+/// Annuler a move puts back the order alone: a title folded since stays folded, a box
+/// checked since stays checked.
+#[test]
+fn a_move_undone_keeps_the_folds_made_since() {
+    let mut core = sample();
+    set(
+        &mut core,
+        SettingChange::SidebarMove(SectionMove {
+            id: SectionId::Favorites,
+            to: MoveTo::Down,
+        }),
+    );
+    set(
+        &mut core,
+        SettingChange::SidebarSectionFolded(SectionSwitch {
+            id: SectionId::Drives,
+            on: true,
+        }),
+    );
+    core.undo_setting();
+    assert_eq!(
+        known(&core),
+        [
+            (SectionId::Favorites, true, false),
+            (SectionId::Folders, true, false),
+            (SectionId::Drives, true, true),
+            (SectionId::Recents, false, false),
+        ]
+    );
+}
+
 /// « Rétablir cette rubrique »: everything back, width, order, boxes and folds, but not the
 /// recent folders, which are data; a section Hold does not know stays.
 #[test]
