@@ -5273,6 +5273,42 @@ input:focus-visible {
 :root[data-theme="dark"] .l8-dot.is-violet { --l8-tag: #ad83e0; }
 .l8-branch { color: var(--at-ink); font-weight: 500; }
 
+/* Fourth batch: the states the third left out. Duplicates being read, or none found; the files skipped under the sum. */
+.l8-dsum small { display: block; font-size: var(--text-xs); line-height: 16px; text-align: right; }
+.l8-dread { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 12px; border-top: 1px solid var(--at-line); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+.l8-dread .hold-modal-button { align-self: flex-start; height: 28px; padding: 0 10px; font-size: var(--text-sm); }
+.l8-dnone { flex: none; display: flex; flex-direction: column; gap: 4px; align-items: center; padding: 96px 24px 0; border-top: 1px solid var(--at-line); text-align: center; }
+.l8-dnone small { font-size: var(--text-sm); color: var(--at-ink2); }
+.l8-dups .l8-ulist:empty { border-top: 0; }
+/* A sound without a cover: the type's icon where the picture goes. A file that cannot be read: the alert line under the head. */
+.l8-media > .hold-alert { margin: 8px 12px 0; font-size: var(--text-sm); }
+.l8-usage .l8-screen.l8-sound svg { stroke-width: 1.2; }
+/* Tab sets: the name window; Paramètres › Volets et onglets, one set a line with its buttons. */
+.l8-tsave .hold-modal-line > span { flex: none; }
+.win .hold-settings { height: 100%; }
+.l8-sets .hold-set-item, .l8-tags .hold-set-item { min-height: 40px; }
+.l8-sets .hold-set-item-a { flex-basis: 180px; }
+.l8-sets .hold-set-item-b.is-ask { color: var(--at-ink); font-weight: 500; }
+.l8-set-acts { flex: none; display: flex; gap: 6px; }
+.hold-settings .l8-set-acts .hold-set-button { height: 28px; padding: 0 10px; }
+.hold-settings .hold-set-button.is-danger { background: #c4442e; color: #fff; font-weight: 600; }
+.l8-set-hint { margin: 8px 0 6px; max-width: 680px; }
+.l8-sets .hold-set-empty { padding: 10px 0 2px; }
+.l8-tags .hold-set-list { max-width: 420px; }
+.l8-tags .l8-dot { width: 12px; height: 12px; }
+.l8-tags .hold-set-input { flex: 1 1 auto; height: 28px; }
+/* Several windows: the tab dropped on the desktop, out of every window. */
+.l8-desktop { position: absolute; inset: 0; background: linear-gradient(160deg, #6f8aa6 0%, #44607d 55%, #2f465e 100%); }
+.hold-window.l8-win1 { position: absolute; left: 0; top: 0; width: 980px; height: 560px; border-radius: 10px; overflow: hidden; background: var(--at-pane); box-shadow: 0 0 0 1px var(--at-line3), 0 24px 48px -20px rgba(0, 0, 0, .6); }
+.l8-ghost.l8-ghost-free { left: 170px; top: 630px; }
+/* Convert: the video's options; a selection with no common format says so in the alert line. */
+.l8-copts.l8-vopts { grid-template-columns: max-content 170px; align-items: start; }
+.l8-vopts .l8-filter { height: 32px; }
+.l8-conv > .hold-alert { margin: 0; font-size: var(--text-sm); }
+.win .hold-menu.l8-sub.l8-sub-wide { width: 210px; }
+.l8-variants { margin: -6px 0 12px; }
+.l8-variants[hidden] { display: none; }
+
 /* 4. The page around the drawing. */
 html, body { height: auto; }
 body { overflow: auto; overflow-x: clip; user-select: auto; background: var(--at-bench); color: var(--at-ink); font-size: 16px; line-height: 1.55; }
@@ -5308,6 +5344,7 @@ kbd { font: 500 .88em var(--hold-mono); padding: 1px 5px; border-radius: 4px; ba
 <div class="pick" id="theme" role="group" aria-label="Thème"><button type="button" data-theme-set="dark">Sombre</button><button type="button" data-theme-set="light">Clair</button></div>
 </div>
 <p class="say" id="say" role="status"></p>
+<div class="pick l8-variants" id="variants" role="group" aria-label="Variante" hidden></div>
 <div class="scroll" tabindex="0" role="region" aria-label="La fenêtre de Hold">
 <div class="stage" id="stage"><div class="win" id="win"></div></div>
 </div>
@@ -5433,7 +5470,7 @@ const defaultMask = () => ({ name: "[P] [A]-[M]-[J] [C]", ext: "[E]", find: "", 
 
 /* ---- files of the panes ---- */
 function rowsOf(p) {
-  if (B3() && ROWS3[PATH_OF()[p]]) return [...(PATH_OF()[p].length > 3 ? [{ up: true, name: "..", size: "<HAUT>", ext: "", date: "" }] : []), ...ROWS3[PATH_OF()[p]]];
+  if (B3() && ROWS3[PATH_OF()[p]]) return [...(PATH_OF()[p].length > 3 ? [{ up: true, name: "..", size: "<HAUT>", ext: "", date: "" }] : []), ...rows3(PATH_OF()[p])];
   if (scene <= 1) {
     if (p === 0) return [{ up: true, name: "..", size: "<HAUT>", ext: "", date: "" }, ...PHOTOS.map((n, i) => ({ name: n, ext: "jpg", size: `${(3.1 + (day(n) % 17) / 10).toFixed(1).replace(".", ",")} Mo`, date: PHOTO_DATES[i] })), { name: "Noël 2026 001", ext: "jpg", size: "3,9 Mo", date: "26/12/2026 10:00" }];
     return [{ up: true, name: "..", size: "<HAUT>", ext: "", date: "" }, { dir: true, name: "2025", size: "<DOSSIER>", ext: "", date: "02/01/2026 10:12" }, { dir: true, name: "2026", size: "<DOSSIER>", ext: "", date: "25/12/2026 09:31" }];
@@ -5467,21 +5504,26 @@ function paneHtml(p) {
     if (!marks[p].has(r.key)) return "";
     return `<span class="l8-tag">${!x.r || !x.l ? "absent en face" : w === "?" ? "même date, autre taille" : "plus récent"}</span>`;
   };
-  const git = scene === 18 && p === 0;
+  const git = GIT_SCENES.includes(scene) && p === 0;
   return `<section class="hold-pane ${p === active ? "is-active" : "is-inactive"}" data-pane="${p}" aria-label="${p ? "Volet droit" : "Volet gauche"}"${git ? ' style="--hold-tracks:minmax(0,1fr) 36px 80px 124px 72px"' : ""}>
 <div role="tablist" aria-label="Onglets" class="hold-tabbar">${tabsOf(p, parts.at(-1) ?? root)}<button type="button" class="hold-tab-new" aria-label="Nouvel onglet" title="Nouvel onglet">+</button></div>
 <div class="hold-pathline"><div role="group" aria-label="Navigation" class="hold-navs">${nav("Précédent", '<path d="M15 18l-6-6 6-6"/>', false)}${nav("Suivant", '<path d="M9 18l6-6-6-6"/>', false)}${nav("Dossier parent", '<path d="M12 19V5M5 12l7-7 7 7"/>')}</div>
 <button type="button" class="hold-nav hold-star" aria-label="Ajouter aux favoris" title="Favoris">${svg('<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>', 14, "")}</button>
-<span class="hold-crumbs"><button type="button" class="hold-crumb is-root" style="min-width:calc(2ch + 11px)" title="Lecteurs"><span class="hold-crumb-name">${root}</span>${svg(CHEVRON, 8, "hold-crumb-chevron", 10)}</button><span class="hold-crumb-sep">\\</span>${crumbs}<span class="hold-crumb-sep hold-crumb-tail">*.*</span></span><span class="hold-free">${root === "E:" ? "21,4 Go" : "612 Go"} libres</span></div>
-${git ? gitBodyHtml() : `<div class="hold-columns"><span class="hold-column is-sorted">Nom ↑</span><span class="hold-column">Ext.</span><span class="hold-column" style="text-align:right">Taille</span><span class="hold-column">Modifié</span></div>
+<span class="hold-crumbs"><button type="button" class="hold-crumb is-root" style="min-width:calc(2ch + 11px)" title="Lecteurs"><span class="hold-crumb-name">${root}</span>${svg(CHEVRON, 8, "hold-crumb-chevron", 10)}</button><span class="hold-crumb-sep">\\</span>${crumbs}<span class="hold-crumb-sep hold-crumb-tail">*.*</span></span><span class="hold-free">${root === "Z:" ? "" : `${root === "E:" ? "21,4 Go" : "612 Go"} libres`}</span></div>
+${B3() ? paneAlert(p) : ""}${git ? gitBodyHtml() : `<div class="hold-columns"><span class="hold-column is-sorted">Nom ↑</span><span class="hold-column">Ext.</span><span class="hold-column" style="text-align:right">Taille</span><span class="hold-column">Modifié</span></div>
 <div role="listbox" aria-label="Fichiers" class="hold-list" aria-multiselectable="true"><div class="hold-list-body" style="height:${rows.length * 28}px">${rows.map((r, i) => `<div role="option" aria-selected="${marks[p].has(r.key ?? i)}" data-row="${i}" class="hold-row${i === CURSOR() && p === active ? " is-cursor" : ""}${marks[p].has(r.key ?? i) ? " is-marked" : ""}${r.renaming ? " is-renaming" : ""}${(scene === 5 || scene === 6) && !closed && p === 1 && r.name === "Association" ? " l8-drop" : ""}" style="top:${i * 28}px">${r.renaming
     ? `<span class="hold-row-name is-renaming" style="grid-column:1 / span 2"><span class="hold-pic" style="width:16px;height:16px">${svg(FILE, 16, "hold-icon-file")}</span><span class="hold-rename-place"><input class="hold-rename" id="paste-name" aria-label="Nom du fichier collé" spellcheck="false" value="${esc(r.name)}.${r.ext}"></span></span>`
     : `<span class="hold-row-name"><span class="hold-pic" style="width:16px;height:16px">${r.dir || r.up ? svg(FOLDER, 16, "hold-icon-folder") : svg(FILE, 16, "hold-icon-file")}</span><span class="hold-ellipsis">${esc(r.name)}</span>${tag(r)}</span><span class="hold-row-ext">${esc(r.ext)}</span>`}<span class="hold-row-size">${esc(r.size)}</span><span class="hold-row-date">${r.date}</span></div>`).join("")}</div></div>
 <div class="hold-summary">${marked.length ? `${marked.length} marqué${marked.length > 1 ? "s" : ""} sur ${files} fichier${files > 1 ? "s" : ""}` : `${dirs} dossier${dirs > 1 ? "s" : ""} · ${files} fichier${files > 1 ? "s" : ""}`}</div>`}</section>`;
 }
 function windowHtml() {
-  const right = scene === 4 ? usageHtml() : scene === 12 || scene === 13 ? mediaHtml() : scene === 15 ? dupHtml() : paneHtml(1);
+  if (SETTINGS_SCENES.includes(scene)) return settingsHtml();
+  const right = scene === 4 ? usageHtml() : MEDIA_SCENES.includes(scene) ? mediaHtml() : DUP_SCENES.includes(scene) ? dupHtml() : paneHtml(1);
   const compare = scene === 2 ? compareLine() : "";
+  if (scene === 26) return `<div class="l8-desktop" aria-hidden="true"></div>${filesWindowHtml(right, compare).replace('<div class="hold-window">', '<div class="hold-window l8-win1">')}${win2Html()}`;
+  return filesWindowHtml(right, compare);
+}
+function filesWindowHtml(right, compare) {
   return `<div class="hold-window">${PARTS.titlebar.replace("%SIDE%", "").replace("%TWO%", "true")}
 <div class="hold-main"><div class="hold-body"><div class="hold-bench">${paneHtml(0)}${right}</div>${compare}<div class="hold-cmdline-place"><label class="hold-cmdline"><span class="hold-cmdline-field"><span class="hold-cmdline-prompt">${esc(PATH_OF()[0])}&gt;</span><input aria-label="Ligne de commande" spellcheck="false" autocomplete="off"></span></label></div></div></div>
 ${PARTS.fkeys}${scene <= 1 ? renameHtml() : scene === 3 ? syncHtml() : B3() ? overlay3() : closed ? "" : scene === 5 ? dragHtml() : scene === 6 ? dropMenuHtml() : scene === 7 ? linkHtml() : scene === 9 ? cutHtml() : scene >= 10 ? compareBHtml() + (confirmOpen ? confirmHtml() : "") : ""}</div>`;
@@ -5788,6 +5830,22 @@ const ROWS3 = {
   [SAVE_PHOTOS]: [d3("2025", "03/01/2026 09:12"), f3("affiche.png", "1,2 Mo", "18/12/2026 11:47"), f3("IMG_4821.jpg", "3,6 Mo", "24/12/2026 18:02")],
   [`${REPO}\\docs`]: [d3("adr", "21/12/2026 10:00"), d3("mockups", "25/12/2026 11:40"), d3("specs", "25/12/2026 11:38"), f3("shortcuts.md", "9 Ko", "24/12/2026 18:30")],
 };
+// fourth batch: the same videos on a network drive that does not answer, and a video too big inside an archive
+const NET = "Z:\\Vidéos\\Association", ZIP = `${DOWNLOADS}\\rushes.zip`, BERTH = "D:\\Projets\\berth";
+ROWS3[NET] = ROWS3[VIDEOS];
+ROWS3[ZIP] = [f3("rushes-ag.mp4", "2,1 Go", "14/12/2026 18:05")];
+const MEDIA_SCENES = [12, 13, 21, 22], DUP_SCENES = [15, 19, 20], GIT_SCENES = [18, 30, 31], SETTINGS_SCENES = [25, 32];
+// what the conversion wrote in E:\Sauvegarde\Photos: one image while the card runs, three at the end
+const CONV_OUT = [f3("IMG_4821 (2).jpg", "1,1 Mo", "25/12/2026 11:52"), f3("IMG_4822.jpg", "1,2 Mo", "25/12/2026 11:52"), f3("IMG_4825.jpg", "1,3 Mo", "25/12/2026 11:52")];
+function rows3(path) {
+  let rows = ROWS3[path];
+  if (scene === 24 && path === BERTH) rows = rows.filter((r) => r.key !== "target");
+  if (path === SAVE_PHOTOS && ((scene === 17 && conv.done) || scene === 29)) {
+    const out = scene === 29 ? CONV_OUT : CONV_OUT.slice(0, 1);
+    rows = [...rows.filter((r) => r.dir), ...[...rows.filter((r) => !r.dir), ...out].sort((a, b) => a.name.localeCompare(b.name, "fr"))];
+  }
+  return rows;
+}
 const TABSETS = {
   now: { l: [["Association", LEFT_SYNC], ["Photos", `${LEFT_SYNC}\\Photos`], ["Noël", NOEL]], r: [["Association", RIGHT_SYNC], ["Téléchargements", DOWNLOADS]] },
   "Projet Berth": { l: [["berth", "D:\\Projets\\berth"], ["hold", REPO], ["docs", `${REPO}\\docs`]], r: [["target", "D:\\Projets\\berth\\target"]] },
@@ -5795,43 +5853,70 @@ const TABSETS = {
   before: { l: [["Téléchargements", DOWNLOADS]], r: [["Musique", "D:\\Musique"]] },
 };
 let media = {}, tset = {}, menuOpen = false, dupMarks = new Set(), dupCursor = "", dupSay = "", fmt = "jpg", conv = {}, folded = new Set(), tags = {};
+let variant = "", tsave = {}, sets = [], setAsk = "", setEdit = -1, tagNames = [], lostTags = 3, groupBy = "type", vconv = {};
 function paths3() {
-  if (scene === 14) return [tset.cur.l[0][1], tset.cur.r[0][1]];
-  return { 12: [VIDEOS, ""], 13: [VIDEOS, ""], 15: ["C:\\", ""], 16: [LEFT_SYNC, RIGHT_SYNC, DOWNLOADS], 17: [PHONE, SAVE_PHOTOS], 18: [REPO, `${REPO}\\docs`] }[scene];
+  if (scene === 14 || scene === 23 || scene === 24) return [tset.cur.l[0][1], scene === 24 ? BERTH : tset.cur.r[0][1]];
+  return { 12: [VIDEOS, ""], 13: [VIDEOS, ""], 15: ["C:\\", ""], 16: [LEFT_SYNC, RIGHT_SYNC, DOWNLOADS], 17: [PHONE, SAVE_PHOTOS], 18: [REPO, `${REPO}\\docs`],
+    19: ["C:\\", ""], 20: ["C:\\", ""], 21: [VIDEOS, ""], 22: [variant === "zip" ? ZIP : NET, ""], 25: [VIDEOS, ""], 26: [LEFT_SYNC, RIGHT_SYNC, DOWNLOADS],
+    27: [PHONE, SAVE_PHOTOS], 28: [PHONE, SAVE_PHOTOS], 29: [PHONE, SAVE_PHOTOS], 30: [REPO, `${REPO}\\docs`], 31: [REPO, `${REPO}\\docs`], 32: [VIDEOS, ""] }[scene];
 }
 function cursor3() {
-  const key = { 12: "assemblee-2026.mp4", 13: "concert-noel.mkv", 17: "IMG_2041.heic" }[scene];
-  return scene === 15 ? -1 : key ? rowsOf(0).findIndex((r) => r.key === key) : scene === 16 ? 2 : 1;
+  const key = { 12: "assemblee-2026.mp4", 13: "concert-noel.mkv", 17: "IMG_2041.heic", 21: "discours.m4a", 22: variant === "zip" ? "rushes-ag.mp4" : "assemblee-2026.mp4", 27: "VID_2044.mp4", 28: "VID_2044.mp4", 29: "IMG_2041.heic" }[scene];
+  return DUP_SCENES.includes(scene) ? -1 : key ? rowsOf(0).findIndex((r) => r.key === key) : scene === 16 || scene === 26 ? 2 : 1;
 }
 function tabsOf(p, name) {
   const tab = (n, on, cls = "") => `<button type="button" role="tab" aria-selected="${on}" class="hold-tab${on ? " is-active" : ""}${cls}"><span class="hold-ellipsis">${esc(n)}</span></button>`;
-  if (scene === 14) return (p ? tset.cur.r : tset.cur.l).map(([n], i) => tab(n, i === 0)).join("");
-  if (scene === 16) return [[tab("Association", true), tab("Photos", false), tab("Compta 2026", false, " l8-tab-gap")], [tab("Association", true)], [tab("Téléchargements", true), '<span class="l8-insert"></span>', tab("Musique", false)]][p].join("");
+  if (scene === 24 && p) return tab("berth", true);
+  if (scene === 14 || scene === 23 || scene === 24) return (p ? tset.cur.r : tset.cur.l).map(([n], i) => tab(n, i === 0)).join("");
+  if (scene === 16 || scene === 26) return [[tab("Association", true), tab("Photos", false), tab("Compta 2026", false, " l8-tab-gap")], [tab("Association", true)], [tab("Téléchargements", true), scene === 16 ? '<span class="l8-insert"></span>' : "", tab("Musique", false)]][p].join("");
   return tab(name, true);
+}
+const ALERT_ICON = '<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/>';
+// the alert line (views/AlertLine.tsx): the sentence, its path in Geist Mono
+const alertHtml = (before, subject, after) => `<div class="hold-alert" role="alert">${svg(ALERT_ICON, 16, "")}<span>${esc(before)}${subject ? `<span class="hold-mono">${esc(subject)}</span>` : ""}${esc(after)}</span></div>`;
+function paneAlert(p) {
+  return scene === 24 && p === 1 ? alertHtml("", `${BERTH}\\target`, ` n’existe plus : ouvert sur ${BERTH}.`) : "";
 }
 const menuItem = (label, attrs = "", cls = "") => `<button type="button" role="menuitem" class="hold-menu-item${cls}"${attrs}>${label}</button>`;
 function overlay3() {
   if (scene === 14) return menuOpen ? `<div class="hold-menu l8-pop" role="menu" aria-label="Onglets">${menuItem("Enregistrer les onglets…", ' data-act="tsave"')}${menuItem('Ouvrir un ensemble d’onglets<span class="l8-more">›</span>', "", " is-open")}<div class="hold-menu l8-sub" role="menu" aria-label="Ensembles d’onglets">${menuItem("Projet Berth", ' data-tset="Projet Berth"')}${menuItem("Compta 2026", ' data-tset="Compta 2026"')}<div class="hold-menu-sep"></div>${menuItem("Avant l’ouverture", ' data-tset="before"')}</div></div>` : "";
   if (scene === 18) return menuOpen ? tagMenuHtml() : "";
+  if (scene === 31) return menuOpen ? groupMenuHtml() : "";
   if (scene === 16) return win2Html();
   if (scene === 17) return conv.done ? convCardHtml() : conv.closed ? "" : convertHtml();
+  if (scene === 23) return tsave.closed ? "" : tsaveHtml();
+  if (scene === 27) return conv.closed ? "" : convVideoHtml();
+  if (scene === 28) return conv.closed ? "" : convMixHtml();
+  if (scene === 29) return conv.closed ? "" : convDoneHtml();
   return "";
 }
 
 /* the quick view of a video (Ctrl Q): paused on the first image */
-const VIDEO_LENGTH = 727;
+const VIDEO_LENGTH = 727, SOUND_LENGTH = 1471;
+const mediaLength = () => (scene === 21 ? SOUND_LENGTH : VIDEO_LENGTH);
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const factsHtml = (xs) => `<dl class="hold-facts">${xs.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>`;
-function mediaHtml() {
-  const mkv = scene === 13;
-  const head = `<div class="hold-preview-head">${svg('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5v5l4.5-2.5z"/>', 16, "")}<span class="hold-preview-name">${mkv ? "concert-noel.mkv" : "assemblee-2026.mp4"}</span><span class="hold-preview-what">Aperçu rapide</span></div>`;
-  const open = `<section class="l8-usage hold-preview l8-media" aria-label="Aperçu rapide" tabindex="-1">${head}`;
-  if (mkv) return `${open}<div class="l8-screen is-none">${svg(`${FILE}<path d="M10.5 12v5l4-2.5z"/>`, 72)}<span>MKV · HEVC</span></div>${factsHtml([["Durée", "1:42:15"], ["Dimensions", "3840 × 2160"], ["Vidéo", "HEVC (H.265)"], ["Son", "E-AC-3, 5.1"], ["Taille", "3,8 Go"], ["Modifié", "21/12/2026 23:10"]])}<div class="hold-view-note">Cet aperçu ne lit pas ce format. Entrée l’ouvre avec le programme de Windows.</div></section>`;
-  const pct = (media.t / VIDEO_LENGTH) * 100;
+const NOTE = '<path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>';
+const VIDEO_ICON = '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5v5l4.5-2.5z"/>';
+function controlsHtml() {
+  const len = mediaLength(), pct = (media.t / len) * 100;
   const play = media.playing ? '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>' : '<path d="M7 4.5v15l12-7.5z"/>';
   const sound = media.muted ? '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9.5l5 5M22 9.5l-5 5"/>' : '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/>';
+  return `<div class="l8-controls" role="group" aria-label="Lecture"><button type="button" class="l8-ctl" data-media="play" aria-label="${media.playing ? "Pause" : "Lecture"}" title="${media.playing ? "Pause" : "Lecture"} (Espace)">${svg(play, 16, "")}</button><span class="l8-time">${clock(media.t)} / ${clock(len)}</span><button type="button" class="l8-seek" data-media="seek" aria-label="Position : ${clock(media.t)}"><span style="width:${pct}%"></span><i style="left:${pct}%"></i></button><button type="button" class="l8-ctl" data-media="mute" aria-pressed="${!!media.muted}" aria-label="Muet" title="Muet (M)">${svg(sound, 16, "is-line")}</button><span class="l8-vol${media.muted ? " is-muted" : ""}"><span style="width:70%"></span></span></div>`;
+}
+function mediaHtml() {
+  const kind = { 13: "mkv", 21: "sound", 22: "fail" }[scene] ?? "video", zip = kind === "fail" && variant === "zip";
+  const name = { mkv: "concert-noel.mkv", sound: "discours.m4a", fail: zip ? "rushes-ag.mp4" : "assemblee-2026.mp4", video: "assemblee-2026.mp4" }[kind];
+  const head = `<div class="hold-preview-head">${svg(kind === "sound" ? NOTE : VIDEO_ICON, 16, "")}<span class="hold-preview-name">${name}</span><span class="hold-preview-what">Aperçu rapide</span></div>`;
+  const open = `<section class="l8-usage hold-preview l8-media" aria-label="Aperçu rapide" tabindex="-1">${head}`;
+  if (kind === "mkv") return `${open}<div class="l8-screen is-none">${svg(`${FILE}<path d="M10.5 12v5l4-2.5z"/>`, 72)}<span>MKV · HEVC</span></div>${factsHtml([["Durée", "1:42:15"], ["Dimensions", "3840 × 2160"], ["Vidéo", "HEVC (H.265)"], ["Son", "E-AC-3, 5.1"], ["Taille", "3,8 Go"], ["Modifié", "21/12/2026 23:10"]])}<div class="hold-view-note">Cet aperçu ne lit pas ce format. Entrée l’ouvre avec le programme de Windows.</div></section>`;
+  // nothing read from the file: only what its folder says, its size and its date
+  if (kind === "fail") return `${open}${zip ? alertHtml("Trop gros pour l’aperçu dans une archive (2,1 Go).", "", "") : alertHtml("Lecture impossible : le fichier ne répond pas.", "", "")}<div class="l8-screen is-none">${svg(`${FILE}<path d="M10.5 12v5l4-2.5z"/>`, 72)}</div>${factsHtml(zip ? [["Taille", "2,1 Go"], ["Modifié", "14/12/2026 18:05"]] : [["Taille", "486 Mo"], ["Modifié", "14/12/2026 17:20"]])}</section>`;
+  if (kind === "sound") return `${open}<div class="l8-screen is-none l8-sound" role="img" aria-label="Pas de pochette">${svg(NOTE, 96)}</div>
+${controlsHtml()}
+${factsHtml([["Durée", "24:31"], ["Son", "AAC, stéréo, 44,1 kHz"], ["Débit", "64 kbit/s"], ["Taille", "11,4 Mo"], ["Modifié", "14/12/2026 15:02"]])}</section>`;
   return `${open}<div class="l8-screen"><div class="l8-frame" role="img" aria-label="${media.playing ? "La vidéo" : "La première image de la vidéo, en pause"}"><span class="l8-frame-light"></span><span class="l8-frame-stage"></span><span class="l8-frame-people"><i></i><i></i><i></i><i></i><i></i></span>${media.playing ? "" : `<span class="l8-frame-play">${svg('<path d="M8 5v14l11-7z"/>', 26, "")}</span>`}</div></div>
-<div class="l8-controls" role="group" aria-label="Lecture"><button type="button" class="l8-ctl" data-media="play" aria-label="${media.playing ? "Pause" : "Lecture"}" title="${media.playing ? "Pause" : "Lecture"} (Espace)">${svg(play, 16, "")}</button><span class="l8-time">${clock(media.t)} / ${clock(VIDEO_LENGTH)}</span><button type="button" class="l8-seek" data-media="seek" aria-label="Position : ${clock(media.t)}"><span style="width:${pct}%"></span><i style="left:${pct}%"></i></button><button type="button" class="l8-ctl" data-media="mute" aria-pressed="${!!media.muted}" aria-label="Muet" title="Muet (M)">${svg(sound, 16, "is-line")}</button><span class="l8-vol${media.muted ? " is-muted" : ""}"><span style="width:70%"></span></span></div>
+${controlsHtml()}
 ${factsHtml([["Durée", "12:07"], ["Dimensions", "1920 × 1080"], ["Vidéo", "H.264, 25 images/s"], ["Son", "AAC, stéréo, 48 kHz"], ["Taille", "486 Mo"], ["Modifié", "14/12/2026 17:20"]])}</section>`;
 }
 
@@ -5869,19 +5954,21 @@ function dupHtml() {
   return `<section class="l8-usage l8-dups hold-preview" aria-label="Utilisation du disque" tabindex="-1">
 <div class="hold-preview-head">${svg('<rect x="3" y="3" width="10" height="18" rx="1"/><rect x="15" y="3" width="6" height="8" rx="1"/><rect x="15" y="13" width="6" height="8" rx="1"/>', 16, "")}<span class="hold-preview-name">C:\\</span><span class="hold-preview-what">Utilisation du disque</span></div>
 <div class="l8-usage-sum"><b>212 Go</b><span>486 320 fichiers</span></div>
-<div class="l8-dtools"><button type="button" class="hold-modal-button" aria-pressed="true">Chercher les doublons</button><label class="l8-check">Taille minimale <input class="hold-modal-field" value="1 Mo" aria-label="Taille minimale" spellcheck="false"></label><span class="l8-dsum">${DUPS.length} groupes · <b>${human(total)}</b> à gagner</span></div>
-<div class="l8-dtools"><button type="button" class="hold-modal-button" data-dupall="old">Marquer tous sauf le plus ancien</button><button type="button" class="hold-modal-button" data-dupall="new">… sauf le plus récent</button></div>
+<div class="l8-dtools"><button type="button" class="hold-modal-button" aria-pressed="true">Chercher les doublons</button><label class="l8-check">Taille minimale <input class="hold-modal-field" value="1 Mo" aria-label="Taille minimale" spellcheck="false"></label>${scene === 15 ? `<span class="l8-dsum">${DUPS.length} groupes · <b>${human(total)}</b> à gagner<small>3 fichiers illisibles : sautés.</small></span>` : ""}</div>
+${scene === 19 ? `<div class="l8-dread" role="status"><span>Lecture… 1,2 Go sur 8,4 Go</span><span class="hold-copy-bar" role="progressbar" aria-label="Lecture" aria-valuemin="0" aria-valuemax="100" aria-valuenow="14"><span style="width:14%"></span></span><button type="button" class="hold-modal-button" data-act="dupstop">Arrêter</button></div><div class="l8-ulist"></div>
+</section>` : ""}${scene === 20 ? `<div class="l8-dnone" role="status"><span>Aucun doublon de 1 Mo ou plus dans <span class="hold-mono">C:\\</span></span><small>Baissez la taille minimale pour chercher plus petit.</small></div><div class="l8-ulist"></div>
+</section>` : ""}${scene !== 15 ? "" : `<div class="l8-dtools"><button type="button" class="hold-modal-button" data-dupall="old">Marquer tous sauf le plus ancien</button><button type="button" class="hold-modal-button" data-dupall="new">… sauf le plus récent</button></div>
 ${dupSay ? `<div class="hold-alert" role="alert">${svg('<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.01"/>', 16, "")}<span>${esc(dupSay)}</span></div>` : ""}
 <div class="l8-ulist l8-dlist">${DUPS.map(group).join("")}</div>
 <div class="l8-dfoot" role="status">${marked.length ? `${marked.length} exemplaire${marked.length > 1 ? "s" : ""} marqué${marked.length > 1 ? "s" : ""} · ${human(freed)} · F8 les envoie à la corbeille` : "Espace marque un exemplaire."}</div>
-</section>`;
+</section>`}`;
 }
 
 /* several windows: a second files window, a tab dragged onto its bar */
 function win2Html() {
   const t = PARTS.titlebar, grip = t.slice(0, t.indexOf("</div>") + 6), buttons = t.slice(t.indexOf('<button type="button" class="hold-winbtn"'));
   return `<div class="l8-win2" role="group" aria-label="Deuxième fenêtre de fichiers">${grip}<div class="hold-titlebar-end">${buttons}<div class="hold-bench">${paneHtml(2)}</div></div>
-<div class="l8-float l8-ghost" aria-hidden="true">${svg('<path d="M4 2v16l4.5-4 3 6.5 2.6-1.2-3-6.3 6-.2z"/>', 22, "l8-pointer")}<span class="hold-tab is-active"><span class="hold-ellipsis">Compta 2026</span></span><span class="l8-drag-say">${svg('<path d="M5 12h14M13 6l6 6-6 6"/>', 14)}<b>Déplacer</b> dans cette fenêtre</span></div>`;
+<div class="l8-float l8-ghost${scene === 26 ? " l8-ghost-free" : ""}" aria-hidden="true">${svg('<path d="M4 2v16l4.5-4 3 6.5 2.6-1.2-3-6.3 6-.2z"/>', 22, "l8-pointer")}<span class="hold-tab is-active"><span class="hold-ellipsis">Compta 2026</span></span><span class="l8-drag-say">${scene === 26 ? `${svg('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18M12 12v4M10 14h4"/>', 14)}<b>Nouvelle fenêtre</b>` : `${svg('<path d="M5 12h14M13 6l6 6-6 6"/>', 14)}<b>Déplacer</b> dans cette fenêtre`}</span></div>`;
 }
 
 /* convert */
@@ -5917,6 +6004,44 @@ function convCardHtml() {
 <div class="hold-copy-buttons"><button type="button" class="hold-copy-button" data-act="cvstop">Arrêter</button></div></div></section>`;
 }
 
+/* convert a video; a selection with no common format; the card at the end */
+const VFORMATS = [["mp4", "MP4 (H.264)"], ["m4a", "Son seul (M4A)"], ["mp3", "Son seul (MP3)"], ["gif", "GIF animé"], ["png", "Image (PNG)"]];
+function convVideoHtml() {
+  const label = VFORMATS.find((f) => f[0] === vconv.fmt)[1], sound = vconv.fmt === "m4a" || vconv.fmt === "mp3", still = vconv.fmt === "png";
+  const fbtn = ([id, l]) => `<button type="button" class="l8-filter" role="radio" data-vfmt="${id}" aria-checked="${id === vconv.fmt}" aria-pressed="${id === vconv.fmt}">${l}</button>`;
+  const qbtn = (q) => `<button type="button" class="l8-filter" role="radio" data-vq="${q}" aria-checked="${q === vconv.q}" aria-pressed="${q === vconv.q}"${still ? " disabled" : ""}>${q}</button>`;
+  const side = (v) => `<option${vconv.side === v ? " selected" : ""}>${v}</option>`;
+  const to = `VID_2044.${vconv.fmt}`;
+  return `<div class="hold-modal-backdrop"><div class="hold-modal l8-conv" role="dialog" aria-modal="true" aria-labelledby="l8-conv-title">
+<div class="hold-modal-title" id="l8-conv-title">Convertir</div>
+<div class="l8-fams"><span class="l8-fam">1 vidéo</span><span>MP4</span></div>
+<div class="l8-opts"><span class="hold-modal-choice">Format</span><div class="l8-filters" role="radiogroup" aria-label="Format de sortie">${VFORMATS.map(fbtn).join("")}</div></div>
+<div class="l8-copts l8-vopts"><div class="l8-field${still ? " is-off" : ""}"><span>Qualité</span><div class="l8-filters" role="radiogroup" aria-label="Qualité">${["Basse", "Moyenne", "Haute"].map(qbtn).join("")}</div></div><label class="l8-field${sound ? " is-off" : ""}"><span>Plus petit côté</span><select class="hold-modal-select" data-vside${sound ? " disabled" : ""}>${side("Inchangé")}${side("1080 px")}${side("720 px")}${side("480 px")}</select></label></div>
+<label class="l8-field"><span>Dans</span><input class="hold-modal-field" value="${SAVE_PHOTOS}" spellcheck="false"></label>
+<div class="l8-names" role="table" aria-label="Fichiers écrits"><div class="l8-names-head" role="row"><span>Original</span><span></span><span>Converti</span></div><div class="l8-name"><span class="is-same">VID_2044.mp4</span><span class="l8-arrow">→</span><span class="is-new">${to}</span></div></div>
+<div class="l8-note">Les originaux ne sont jamais remplacés : un nom pris reçoit « (2) ».</div>
+<div class="l8-foot"><span class="l8-sum" role="status">1 vidéo en ${label} dans ${SAVE_PHOTOS}. Ctrl Z l’envoie à la corbeille.</span><button type="button" class="hold-modal-button" data-act="cvcancel">Annuler</button><button type="button" class="hold-modal-button is-primary" data-act="vconvert">Convertir</button></div>
+</div></div>`;
+}
+function convMixHtml() {
+  return `<div class="hold-modal-backdrop"><div class="hold-modal l8-conv" role="dialog" aria-modal="true" aria-labelledby="l8-conv-title">
+<div class="hold-modal-title" id="l8-conv-title">Convertir</div>
+<div class="l8-fams"><span class="l8-fam">3 images</span><span class="l8-fam">1 vidéo</span><span>3 JPEG, 1 MP4</span></div>
+${alertHtml("Ces fichiers n’ont pas de format de sortie commun. Convertissez les images et la vidéo séparément.", "", "")}
+<div class="l8-foot"><span class="l8-sum"></span><button type="button" class="hold-modal-button" data-act="cvcancel">Annuler</button><button type="button" class="hold-modal-button is-primary" aria-disabled="true">Convertir</button></div>
+</div></div>`;
+}
+function convDoneHtml() {
+  const err = (n) => `<li><span class="hold-copy-error-name">${n}</span> : Windows ne sait pas lire ce HEIC (extension HEIF absente).</li>`;
+  const title = `Conversion · 6 images → ${SAVE_PHOTOS}`;
+  return `<section role="dialog" aria-modal="false" aria-label="Copies" class="hold-copies"><div class="hold-copies-head"><span class="hold-copies-title">Copies</span><button type="button" class="hold-copies-tuck" aria-label="Réduire dans la barre de titre" title="Réduire dans la barre de titre">${svg('<path d="M7 12h10"/>', 14, "")}</button></div>
+<div role="group" aria-label="Conversion" class="hold-copy-card"><div class="hold-copy-head"><span class="hold-copy-title" title="${esc(title)}">${esc(title)}</span><span class="hold-copy-status is-error">erreurs</span></div>
+<span class="hold-copy-bar"><span style="width:100%"></span></span>
+<span class="hold-copy-detail">3 images converties · 3 non converties</span>
+${conv.details ? `<ul class="hold-copy-errors">${["IMG_2041.heic", "IMG_2042.heic", "IMG_2043.heic"].map(err).join("")}</ul>` : ""}
+<div class="hold-copy-buttons"><button type="button" class="hold-copy-button is-raised" data-act="cvdetails" aria-expanded="${!!conv.details}">Détails</button><button type="button" class="hold-copy-button" data-act="cvclose">Fermer</button></div></div></section>`;
+}
+
 /* Git column, colour tags, grouping by type */
 const TAGS = [["rouge", "Rouge"], ["orange", "Orange"], ["jaune", "Jaune"], ["vert", "Vert"], ["bleu", "Bleu"], ["violet", "Violet"]];
 const GIT = [
@@ -5939,13 +6064,17 @@ function gitBodyHtml() {
     if (shut) continue;
     for (const r of grp.rows) {
       const dots = (tags[r.key] ?? []).map((c) => `<span class="l8-dot is-${c}" title="${TAGS.find((t) => t[0] === c)[1]}"></span>`).join("");
-      out.push(`<div role="option" aria-selected="false" class="hold-row${r.key === TAG_TARGET ? " is-cursor l8-anchor" : ""}" style="top:${top}px"><span class="hold-row-name"><span class="hold-pic" style="width:16px;height:16px">${r.dir ? svg(FOLDER, 16, "hold-icon-folder") : svg(FILE, 16, "hold-icon-file")}</span>${dots ? `<span class="l8-dots">${dots}</span>` : ""}<span class="hold-ellipsis">${esc(r.name)}</span></span><span class="hold-row-ext">${esc(r.ext)}</span><span class="hold-row-size">${esc(r.size)}</span><span class="hold-row-date">${r.date}</span><span class="l8-git${gitCls(r.git)}">${r.git ?? ""}</span></div>`);
+      out.push(`<div role="option" aria-selected="false" class="hold-row${r.key === TAG_TARGET && scene === 18 ? " is-cursor l8-anchor" : ""}" style="top:${top}px"><span class="hold-row-name"><span class="hold-pic" style="width:16px;height:16px">${r.dir ? svg(FOLDER, 16, "hold-icon-folder") : svg(FILE, 16, "hold-icon-file")}</span>${dots ? `<span class="l8-dots">${dots}</span>` : ""}<span class="hold-ellipsis">${esc(r.name)}</span></span><span class="hold-row-ext">${esc(r.ext)}</span><span class="hold-row-size">${esc(r.size)}</span><span class="hold-row-date">${r.date}</span><span class="l8-git${gitCls(r.git)}">${scene === 30 ? "" : (r.git ?? "")}</span></div>`);
       top += 28;
     }
   }
   return `<div class="hold-columns"><span class="hold-column is-sorted">Nom ↑</span><span class="hold-column">Ext.</span><span class="hold-column" style="text-align:right">Taille</span><span class="hold-column">Modifié</span><span class="hold-column">Git</span></div>
 <div role="listbox" aria-label="Fichiers, regroupés par type" class="hold-list"><div class="hold-list-body" style="height:${top}px">${out.join("")}</div></div>
-<div class="hold-summary"><span class="l8-branch">main · 2 ↑ 1 ↓</span> · 3 dossiers · 9 fichiers</div>`;
+<div class="hold-summary">${scene === 30 ? "Git trop lent ici : état non montré." : '<span class="l8-branch">main · 2 ↑ 1 ↓</span>'} · 3 dossiers · 9 fichiers</div>`;
+}
+const GROUPS = [["none", "Rien"], ["type", "Type"], ["date", "Date de modification"], ["size", "Taille"], ["tag", "Étiquette"], ["git", "État Git"]];
+function groupMenuHtml() {
+  return `<div class="hold-menu l8-pop" role="menu" aria-label="Liste">${menuItem("Nouveau dossier")}<div class="hold-menu-sep"></div>${menuItem('Regrouper par<span class="l8-more">›</span>', "", " is-open")}<div class="hold-menu-sep"></div>${menuItem("Propriétés")}<div class="hold-menu l8-sub l8-sub-wide" role="menu" aria-label="Regrouper par">${GROUPS.map(([k, l]) => menuItem(`${l}${groupBy === k ? '<span class="l8-more">✓</span>' : ""}`, ` data-groupby="${k}" role="menuitemradio" aria-checked="${groupBy === k}"`)).join("")}</div></div>`;
 }
 function tagMenuHtml() {
   const on = tags[TAG_TARGET] ?? [];
@@ -5954,13 +6083,79 @@ function tagMenuHtml() {
 function placePop() {
   const w = win.getBoundingClientRect(), m = win.querySelector(".l8-pop");
   if (m) {
-    const a = win.querySelector(scene === 14 ? '[data-pane="0"] .hold-tab-new' : ".l8-anchor .hold-ellipsis");
-    if (a) { const r = a.getBoundingClientRect(); m.style.left = `${r.left - w.left + (scene === 14 ? 4 : 20)}px`; m.style.top = `${r.top - w.top + (scene === 14 ? r.height + 6 : 18)}px`; }
+    const a = win.querySelector(scene === 14 ? '[data-pane="0"] .hold-tab-new' : scene === 31 ? '[data-pane="0"] .hold-list-body' : ".l8-anchor .hold-ellipsis");
+    if (a && scene === 31) { const r = a.getBoundingClientRect(); m.style.left = `${r.left - w.left + 150}px`; m.style.top = `${r.bottom - w.top + 14}px`; }
+    else if (a) { const r = a.getBoundingClientRect(); m.style.left = `${r.left - w.left + (scene === 14 ? 4 : 20)}px`; m.style.top = `${r.top - w.top + (scene === 14 ? r.height + 6 : 18)}px`; }
     const o = m.querySelector(".is-open"), s = m.querySelector(".l8-sub");
     if (o && s) { const room = w.height - 52 - (m.offsetTop + o.offsetTop - 4); s.style.top = `${s.offsetHeight > room ? o.offsetTop + o.offsetHeight + 4 - s.offsetHeight : o.offsetTop - 4}px`; }
   }
   const g = win.querySelector(".l8-ghost"), at = win.querySelector(".l8-insert");
   if (g && at) { const r = at.getBoundingClientRect(); g.style.left = `${r.left - w.left + 4}px`; g.style.top = `${r.top - w.top + 20}px`; }
+}
+
+/* tab sets: the name asked by « Enregistrer les onglets… »; a name already taken replaces its set */
+const TAKEN_SETS = ["Compta 2026"];
+const setTaken = () => TAKEN_SETS.some((n) => n.toLowerCase() === tsave.name.trim().toLowerCase());
+function tsaveHtml() {
+  const empty = !tsave.name.trim(), taken = setTaken();
+  return `<div class="hold-modal-backdrop"><div class="hold-modal l8-tsave" role="dialog" aria-modal="true" aria-labelledby="l8-tsave-title">
+<div class="hold-modal-title" id="l8-tsave-title">Enregistrer les onglets</div>
+<label class="hold-modal-line"><span>Nom</span><input class="hold-modal-field" id="l8-tset-name" data-tname value="${esc(tsave.name)}" spellcheck="false" autocomplete="off"></label>
+${taken ? '<div class="hold-modal-refusal" role="status">Un ensemble porte déjà ce nom : il sera remplacé.</div>' : ""}
+<div class="hold-modal-text">3 onglets à gauche, 2 à droite</div>
+<div class="hold-modal-buttons"><button type="button" class="hold-modal-button" data-act="tscancel">Annuler</button><button type="button" class="hold-modal-button is-primary" data-act="tsok"${empty ? ' aria-disabled="true"' : ""}>${taken ? "Remplacer" : "Enregistrer"}</button></div>
+</div></div>`;
+}
+
+/* the Settings window (the HTML of docs/mockups/agents, « Paramètres, rubrique Général »; rows from settings/sections.tsx) */
+const GEAR = "M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z";
+const SET_NAV = [["general", "Général"], ["display", "Affichage"], ["panes", "Volets et onglets"], ["sidebar", "Barre latérale"], ["favorites", "Favoris"], ["keys", "Raccourcis clavier"], ["copies", "Copies"], ["search", "Recherche et index"], ["commandLine", "Ligne de commande"], ["archives", "Archives"], ["viewer", "Visionneuse"]];
+const SETS = () => [
+  { name: "Projet Berth", what: "4 onglets · enregistré le 25/12/2026" },
+  { name: "Compta 2026", what: "3 onglets · enregistré le 20/12/2026" },
+  { name: "Avant l’ouverture", what: "2 onglets · ouvert le 25/12/2026 11:48", fixed: true },
+];
+const TAG_NAMES = () => ["À relire", ...TAGS.slice(1).map((t) => t[1])];
+const setSeg = (label, options, value) => `<span role="radiogroup" aria-label="${label}" class="hold-set-seg">${options.map((o) => `<button type="button" role="radio" aria-checked="${o === value}" class="hold-set-seg-option">${o}</button>`).join("")}</span>`;
+const setToggle = (label, on) => `<button type="button" role="switch" aria-label="${label}" aria-checked="${on}" class="hold-set-toggle"><span class="hold-set-toggle-knob"></span></button>`;
+const setSelect = (label, text, width) => `<div class="hold-set-select-wrap" style="flex-basis:${width}px"><button type="button" aria-label="${label}" aria-haspopup="listbox" class="hold-set-select"><span class="hold-set-select-text">${text}</span><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3"/></svg></button></div>`;
+const setRow = (id, label, sub, controls, hint = "") => `<div class="hold-set-row" data-row="${id}"><span class="hold-set-label"><span>${label}</span>${sub ? `<span class="hold-set-sub">${sub}</span>` : ""}</span><div class="hold-set-cell"><div class="hold-set-controls">${controls}</div>${hint ? `<span class="hold-set-hint">${hint}</span>` : ""}</div></div>`;
+const setBlock = (name, body, cls = "") => `<section class="hold-set-block${cls}"><h2 class="hold-set-cap">${name}</h2>${body}</section>`;
+function setsListHtml() {
+  const row = (x, i) => {
+    const asking = setAsk === x.name, editing = setEdit === i;
+    const acts = asking
+      ? `<button type="button" class="hold-set-button is-danger" data-setdel="${i}">Supprimer</button><button type="button" class="hold-set-button" data-setkeep="${i}">Garder</button>`
+      : `${x.fixed ? "" : `<button type="button" class="hold-set-button" data-setren="${i}">Renommer</button>`}<button type="button" class="hold-set-button" data-setask="${i}">Supprimer</button>`;
+    return `<div role="listitem" class="hold-set-item"><span class="hold-set-item-a">${editing ? `<input class="hold-rename hold-set-rename" id="l8-set-rename" aria-label="Nouveau nom de l’ensemble" value="${esc(x.name)}" spellcheck="false">` : esc(x.name)}</span><span class="hold-set-item-b${asking ? " is-ask" : ""}">${asking ? `Supprimer « ${esc(x.name)} » ?` : x.what}</span><span class="l8-set-acts">${acts}</span></div>`;
+  };
+  const body = sets.length ? `<div role="list" aria-label="Ensembles d’onglets" class="hold-set-list">${sets.map(row).join("")}</div>` : "<p class=\"hold-set-empty\">Aucun ensemble d’onglets. Clic droit sur la barre d’onglets › « Enregistrer les onglets… » pour en créer un.</p>";
+  return `${body}<span class="hold-set-hint l8-set-hint">Les ensembles s’ouvrent par un clic droit sur la barre d’onglets. Les commandes sont à attribuer dans Raccourcis clavier.</span>`;
+}
+function tagNamesHtml() {
+  return `<div role="list" aria-label="Étiquettes" class="hold-set-list l8-tagnames">${TAGS.map(([c, l], i) => `<div role="listitem" class="hold-set-item"><span class="l8-dot is-${c}"></span><input class="hold-set-input" data-tagname="${i}" aria-label="Nom de l’étiquette ${l.toLowerCase()}" value="${esc(tagNames[i])}" spellcheck="false"></div>`).join("")}</div>`;
+}
+function settingsHtml() {
+  const sec = scene === 25 ? "panes" : "display";
+  const nav = SET_NAV.map(([id, n]) => `<button type="button" data-section="${id}"${id === sec ? ' aria-current="page"' : ""} class="hold-set-nav-item"><span class="hold-set-nav-name">${n}</span></button>`).join("");
+  const head = sec === "panes"
+    ? ["Volets et onglets", "Comment s’ouvrent les volets, les onglets et les dossiers."]
+    : ["Affichage", "La taille de l’interface, les colonnes des volets en vue Détails et les couleurs des fichiers."];
+  const form = sec === "panes"
+    ? setBlock("Volets", setRow("newTabView", "Vue d’un nouvel onglet", "", setSeg("Vue d’un nouvel onglet", ["Détails", "Icônes"], "Détails")) + setRow("newTabSort", "Tri d’un nouvel onglet", "", setSelect("Tri d’un nouvel onglet", "Nom, croissant", 200)))
+      + setBlock("Onglets", setRow("newTabPath", "Nouvel onglet (Ctrl\u00a0T)", "", setSeg("Nouvel onglet (Ctrl\u00a0T)", ["Sur le même dossier", "Sur le dossier personnel"], "Sur le même dossier")) + setRow("newTabAt", "Position", "", setSeg("Position", ["Après l’onglet actif", "À la fin"], "Après l’onglet actif")) + setRow("functionBar", "Barre des touches de fonction", "F3 Voir … F8 Supprimer, sous les volets", setToggle("Barre des touches de fonction", true)))
+      + setBlock("Ensembles d’onglets", setsListHtml(), " l8-sets")
+      + setBlock("Lettres tapées dans un volet", setRow("letters", "Une lettre seule", "", setSeg("Une lettre seule", ["Filtre le volet", "Va dans la ligne de commande", "Saute au nom"], "Filtre le volet"), "La lettre ouvre le badge Filtre. Comme Total Commander, elle peut aller dans la ligne de commande ; Ctrl\u00a0Alt\u00a0lettre saute au nom."))
+    // (Liste and Couleurs des fichiers come between the two, unchanged: not drawn here)
+    : setBlock("Interface", setRow("uiScale", "Taille de l’interface", "Ctrl\u00a0= et Ctrl\u00a0- la changent aussi, Ctrl\u00a00 revient à 100\u00a0%", setSeg("Taille de l’interface", ["100\u00a0%", "125\u00a0%", "150\u00a0%", "175\u00a0%", "200\u00a0%"], "100\u00a0%")))
+      + setBlock("Étiquettes", tagNamesHtml(), " l8-tags");
+  const foot = sec === "display" && lostTags
+    ? `<span class="hold-set-foot-text" role="status">${lostTags} étiquettes sur des fichiers introuvables</span><button type="button" class="hold-set-button" data-act="tagsdrop">Les retirer</button>`
+    : '<span class="hold-set-foot-text" role="status">Les changements sont enregistrés aussitôt.</span>';
+  return `<div class="hold-settings"><header class="hold-titlebar hold-set-titlebar"><div class="hold-titlebar-grip hold-set-grip"><svg aria-hidden="true" class="hold-titlebar-icon hold-set-gear" width="16" height="16" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path d="${GEAR}"></path></svg><span class="hold-titlebar-name">Paramètres</span></div><button type="button" class="hold-set-files">Fichiers</button><div class="hold-set-drag"></div><button type="button" class="hold-winbtn" aria-label="Réduire"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M0 5h10"></path></svg></button><button type="button" class="hold-winbtn hold-winbtn-close" aria-label="Fermer"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10"></path></svg></button></header>
+<div class="hold-set-body"><nav aria-label="Rubriques des paramètres" class="hold-set-nav"><label class="hold-set-search"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><input placeholder="Chercher un réglage" aria-label="Chercher un réglage" type="search" value=""></label>${nav}</nav>
+<main class="hold-set-main"><div class="hold-set-head"><h1>${head[0]}</h1><p>${head[1]}</p></div><div class="hold-set-form">${form}</div>
+<footer class="hold-set-foot">${foot}<button type="button" class="hold-set-reset">Rétablir cette rubrique</button></footer></main></div></div>`;
 }
 
 /* ---- drawing ---- */
@@ -5995,8 +6190,24 @@ const CASES = [
   ["Plusieurs fenêtres", "Ctrl N a ouvert une deuxième fenêtre. L’onglet « Compta 2026 » est glissé hors de la première : lâché sur la barre de l’autre fenêtre, il s’y range ; lâché ailleurs, il devient une nouvelle fenêtre.", () => { }],
   ["Convertir", "Clic droit › « Convertir… » sur six photos marquées : le format de sortie, ses options, et le dossier de l’autre volet. Les originaux ne sont jamais remplacés. « Convertir » montre la carte de la file des copies.", () => { }],
   ["Git, étiquettes, regroupement", "Provisoire, en attente du propriétaire. Un dépôt Git en vue Détails : la colonne « Git », des pastilles d’étiquette devant les noms, la liste regroupée par type. Un clic sur un en-tête de groupe le replie.", () => { }],
+  ["Doublons : recherche en cours", "« Chercher les doublons » lit les fichiers à part : ce qui est lu sur ce qu’il y a à lire, une barre, et « Arrêter ».", () => { }],
+  ["Doublons : rien trouvé", "Aucun groupe dans le dossier mesuré : la phrase le dit, avec la taille minimale, et propose de la baisser.", () => { }],
+  ["Aperçu d’un son", "Ctrl Q sur un son sans pochette : l’icône du type à la place de l’image, les mêmes commandes que la vidéo, en pause au départ, puis les détails.", () => { }],
+  ["Aperçu : lecture impossible", "Une vidéo sur un lecteur réseau qui ne répond pas : la ligne d’alerte, et les détails que Hold connaît sans lire le fichier. La variante « Dans une archive » montre le refus au-delà de 512 Mo.", () => { }],
+  ["Ensembles : le nom", "« Enregistrer les onglets… » demande un nom. Un nom vide grise « Enregistrer » ; un nom déjà pris le change en « Remplacer ». Tapez « Compta 2026 », ou choisissez la variante.", () => { }],
+  ["Ensembles : dossier disparu", "« Projet Berth » est ouvert, mais un de ses dossiers n’existe plus : l’onglet s’ouvre sur le plus proche parent qui existe, avec la ligne d’alerte du volet.", () => { }],
+  ["Paramètres : ensembles", "Paramètres › Volets et onglets : un ensemble par ligne, avec « Renommer » et « Supprimer ». « Avant l’ouverture » ne se renomme pas. « Supprimer » demande dans la ligne. La variante « Aucun ensemble » montre la liste vide.", () => { }],
+  ["Plusieurs fenêtres : nouvelle", "L’onglet « Compta 2026 » est glissé sur le bureau, hors de toute fenêtre : l’image glissée dit « Nouvelle fenêtre ». Au lâcher, il devient une fenêtre.", () => { }],
+  ["Convertir une vidéo", "Clic droit › « Convertir… » sur une vidéo : MP4, le son seul, un GIF animé ou une image. La qualité et le plus petit côté ; le son seul n’a pas de plus petit côté, l’image pas de qualité.", () => { }],
+  ["Convertir : rien en commun", "Trois images et une vidéo marquées : aucun format de sortie ne convient à toutes. La fenêtre le dit, sans format proposé, et « Convertir » est grisé.", () => { }],
+  ["Conversion terminée", "La carte « Conversion » à la fin, ses refus gardés ligne à ligne. Les trois JPEG écrits sont dans le volet de droite. « Fermer » retire la carte.", () => { }],
+  ["Git trop lent", "Provisoire, en attente du propriétaire. Un dépôt où Git dépasse 3 secondes : la colonne « Git » reste vide, et la ligne d’état du volet le dit à la place de la branche.", () => { }],
+  ["Regrouper par", "Provisoire, en attente du propriétaire. Clic droit sur le fond de la liste › « Regrouper par » : un seul choix à la fois, « Rien » par défaut, gardé par onglet.", () => { }],
+  ["Paramètres : étiquettes", "Provisoire, en attente du propriétaire. Paramètres › Affichage : le nom de chaque couleur se change ici. La ligne d’état compte les étiquettes de fichiers introuvables. Les blocs Liste et Couleurs des fichiers, inchangés, ne sont pas redessinés.", () => { }],
 ];
-const ORDER = [0, 1, 2, 3, 10, 11, 4, 5, 6, 7, 8, 9, 12, 13, 14, 15, 16, 17, 18];
+const ORDER = [0, 1, 2, 3, 10, 11, 4, 5, 6, 7, 8, 9, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32];
+// scenes drawn two ways: the second is a button under the explanation
+const VARIANTS = { 22: [["net", "Lecteur réseau"], ["zip", "Dans une archive"]], 23: [["free", "Nom libre"], ["taken", "Nom déjà pris"]], 25: [["full", "Trois ensembles"], ["empty", "Aucun ensemble"]] };
 $("#cases").innerHTML = ORDER.map((i) => `<button type="button" data-case="${i}">${CASES[i][0]}</button>`).join("");
 function show(i) {
   scene = i; active = 0; mask = defaultMask(); sync = {}; filters = { "→": true, "←": true, "?": true, "=": false };
@@ -6004,16 +6215,34 @@ function show(i) {
   bopts = { subdirs: true, content: false, nodate: false, asym: false }; bfilters = { "→": true, "←": true, "≠": true, "=": false, "×": true, both: true, single: true }; cf = { r: true, l: true, d: true }; confirmOpen = false;
   closed = false; dragMode = "copy"; linkType = "lnk"; pasted = { name: "Image collée 2026-12-25 114205", editing: true }; cut = {};
   marks[0] = new Set(i <= 1 ? [1, 2, 3, 4, 5, 6] : i === 5 || i === 6 ? DRAGGED : i === 7 ? [1, "budget-2027.xlsx"] : []); marks[1] = new Set();
-  media = { playing: false, t: 0, muted: false }; tset = { cur: TABSETS.now, before: TABSETS.before }; menuOpen = i === 14 || i === 18; marks[2] = new Set();
+  media = { playing: false, t: 0, muted: false }; tset = { cur: i === 24 ? TABSETS["Projet Berth"] : TABSETS.now, before: TABSETS.before }; menuOpen = i === 14 || i === 18 || i === 31; marks[2] = new Set();
   dupMarks = new Set(["0:1", "1:1", "1:2", "1:3"]); dupCursor = "1:0"; dupSay = "Gardez au moins un exemplaire de IMG_2041.jpg.";
-  fmt = "jpg"; conv = { meta: "keep", side: "1920 px", done: false, closed: false }; folded = new Set(["Fichiers LOG"]); tags = { "AGENTS.md": ["vert"], "notes-lot-8.md": ["rouge", "jaune"], "README.md": ["bleu"] };
+  fmt = "jpg"; conv = { meta: "keep", side: "1920 px", done: false, closed: false, details: true }; folded = new Set(i === 31 ? ["Fichiers JSON", "Fichiers LOCK", "Fichiers LOG", "Fichiers MD"] : ["Fichiers LOG"]); tags = { "AGENTS.md": ["vert"], "notes-lot-8.md": ["rouge", "jaune"], "README.md": ["bleu"] };
+  variant = VARIANTS[i]?.[0][0] ?? ""; tsave = { name: "Projet Berth", closed: false }; sets = SETS(); setAsk = "Compta 2026"; setEdit = -1; tagNames = TAG_NAMES(); lostTags = 3; groupBy = "type"; vconv = { fmt: "mp4", q: "Moyenne", side: "Inchangé" };
   if (i === 17) marks[0] = new Set(CONV);
-  if (i === 15) active = 1;
+  if (i === 27) marks[0] = new Set(["VID_2044.mp4"]);
+  if (i === 28) marks[0] = new Set(["IMG_4821.jpg", "IMG_4822.jpg", "IMG_4825.jpg", "VID_2044.mp4"]);
+  if (DUP_SCENES.includes(i)) active = 1;
   CASES[i][2]();
   say.textContent = CASES[i][1];
   for (const b of $("#cases").children) b.setAttribute("aria-pressed", b.dataset.case === String(i));
+  drawVariants();
   draw();
   if (i === 8) { const f = $("#paste-name"); f.focus({ preventScroll: true }); f.setSelectionRange(0, pasted.name.length); }
+  if (i === 23) focusEnd("l8-tset-name");
+}
+function focusEnd(id) { const f = document.getElementById(id); if (f) { f.focus({ preventScroll: true }); f.setSelectionRange(f.value.length, f.value.length); } }
+function drawVariants() {
+  const box = $("#variants"), list = VARIANTS[scene] ?? [];
+  box.hidden = !list.length;
+  box.innerHTML = list.map(([k, l]) => `<button type="button" data-variant="${k}" aria-pressed="${k === variant}">${l}</button>`).join("");
+}
+function setVariant(k) {
+  variant = k;
+  if (scene === 23) { tsave = { name: k === "taken" ? "Compta 2026" : "Projet Berth", closed: false }; }
+  if (scene === 25) { sets = k === "empty" ? [] : SETS(); setAsk = k === "empty" ? "" : "Compta 2026"; setEdit = -1; }
+  drawVariants(); draw();
+  if (scene === 23) focusEnd("l8-tset-name");
 }
 
 /* ---- actions ---- */
@@ -6023,6 +6252,7 @@ document.addEventListener("click", (e) => {
   const d = el?.dataset ?? {};
   if (d.themeSet) { document.documentElement.dataset.theme = d.themeSet; return draw(); }
   if (d.case) return show(+d.case);
+  if (d.variant) return setVariant(d.variant);
   if (!win.contains(e.target)) return;
   if (d.token) {
     const key = d.into, field = document.getElementById(`m-${key}`), pos = field.selectionStart ?? mask[key].length;
@@ -6057,9 +6287,23 @@ document.addEventListener("click", (e) => {
   else if (d.filter) filters[d.filter] = !filters[d.filter];
   else if (d.into !== undefined && scene === 4) { usagePath.push(+d.into); usageCursor = 0; }
   else if (d.up) { usagePath.pop(); usageCursor = 0; }
-  else if (d.media) { if (d.media === "play") media.playing = !media.playing; else if (d.media === "mute") media.muted = !media.muted; else { const r = el.getBoundingClientRect(); media.t = Math.max(0, Math.min(VIDEO_LENGTH, Math.round(((e.clientX - r.left) / r.width) * VIDEO_LENGTH))); } }
+  else if (d.media) { if (d.media === "play") media.playing = !media.playing; else if (d.media === "mute") media.muted = !media.muted; else { const r = el.getBoundingClientRect(); media.t = Math.max(0, Math.min(mediaLength(), Math.round(((e.clientX - r.left) / r.width) * mediaLength()))); } }
   else if (d.tset) { const name = d.tset === "before" ? "Avant l’ouverture" : d.tset, to = d.tset === "before" ? tset.before : TABSETS[d.tset]; tset.before = tset.cur; tset.cur = to; menuOpen = false; say.textContent = `« ${name} » remplace les onglets de la fenêtre. Ceux d’avant sont gardés sous « Avant l’ouverture ».`; }
-  else if (d.act === "tsave") { menuOpen = false; say.textContent = "Enregistrer demande un nom, par exemple « Projet Berth ». Un nom déjà pris : « Remplacer l’ensemble « Projet Berth » ? »"; }
+  else if (d.act === "tsave") return show(23);
+  else if (d.act === "tsok") { if (el.getAttribute("aria-disabled")) return; const n = tsave.name.trim(), taken = setTaken(); tsave.closed = true; say.textContent = taken ? `« ${n} » est remplacé par les onglets de la fenêtre.` : `« ${n} » est enregistré : 3 onglets à gauche, 2 à droite.`; }
+  else if (d.act === "tscancel") { tsave.closed = true; say.textContent = "Rien n’est fait."; }
+  else if (d.setask !== undefined) { setAsk = sets[+d.setask].name; setEdit = -1; }
+  else if (d.setkeep !== undefined) { setAsk = ""; }
+  else if (d.setdel !== undefined) { const x = sets[+d.setdel]; sets = sets.filter((y) => y !== x); setAsk = ""; say.textContent = `« ${x.name} » est supprimé.`; }
+  else if (d.setren !== undefined) { setEdit = +d.setren; setAsk = ""; draw(); const f = $("#l8-set-rename"); f.focus(); f.select(); return; }
+  else if (d.act === "tagsdrop") { lostTags = 0; say.textContent = "Les étiquettes des fichiers introuvables sont retirées."; }
+  else if (d.act === "dupstop") { say.textContent = "Recherche arrêtée."; return; }
+  else if (d.vfmt) vconv.fmt = d.vfmt;
+  else if (d.vq) vconv.q = d.vq;
+  else if (d.act === "vconvert") { conv.closed = true; marks[0] = new Set(); say.textContent = "La conversion passe par la file des copies, dans une carte « Conversion ». Les refus sont dits ligne à ligne ; Ctrl Z envoie les fichiers produits à la corbeille."; }
+  else if (d.act === "cvdetails") conv.details = !conv.details;
+  else if (d.act === "cvclose") { conv.closed = true; say.textContent = "La carte est fermée : les trois images restent dans E:\\Sauvegarde\\Photos."; }
+  else if (d.groupby) { groupBy = d.groupby; menuOpen = false; if (d.groupby !== "type") say.textContent = "Seul le regroupement par type est dessiné ici."; }
   else if (d.dup) toggleDup(d.dup);
   else if (d.dupall) markAllBut(d.dupall);
   else if (d.fmt) fmt = d.fmt;
@@ -6080,12 +6324,15 @@ document.addEventListener("change", (e) => {
   else if (t.dataset.ltype) { linkType = t.dataset.ltype; draw(); }
   else if (t.dataset.bopt) { bopts[t.dataset.bopt] = t.checked; sync = {}; draw(); }
   else if (t.dataset.meta) { conv.meta = t.dataset.meta; draw(); }
+  else if (t.dataset.vside !== undefined) { vconv.side = t.value; draw(); }
   else if (t.dataset.cf) { cf[t.dataset.cf] = t.checked; draw(); }
   else if (t.dataset.off) { const i = +t.dataset.off; if (t.checked) { delete sync[`off${i}`]; if ((sync[i] ?? wayOf(SYNC[i])) === "?") sync[i] = "→"; } else sync[`off${i}`] = true; draw(); }
 });
 document.addEventListener("input", (e) => {
   const t = e.target;
   if (t.dataset.mask) { mask[t.dataset.mask] = t.value; draw(); }
+  else if (t.dataset.tname !== undefined) { tsave.name = t.value; draw(); }
+  else if (t.dataset.tagname !== undefined) { tagNames[+t.dataset.tagname] = t.value; }
   else if (t.dataset.num) { const n = parseInt(t.value, 10); if (!Number.isNaN(n)) { mask[t.dataset.num] = Math.max(t.dataset.num === "digits" ? 1 : 0, Math.min(9, n) * (t.dataset.num === "digits" ? 1 : 1)); if (t.dataset.num !== "digits") mask[t.dataset.num] = n; draw(); } }
 });
 document.addEventListener("keydown", (e) => {
@@ -6094,16 +6341,22 @@ document.addEventListener("keydown", (e) => {
   else if (scene === 5 && !closed && (e.key === "Shift" || e.key === "Alt" || e.key === "Control")) { e.preventDefault(); dragMode = e.key === "Shift" ? "move" : e.key === "Alt" ? "link" : "copy"; draw(); }
   else if (scene >= 10 && scene <= 11 && !closed && e.key === "Escape") { if (confirmOpen) confirmOpen = false; else closed = true; draw(); }
   else if ((scene === 6 || scene === 7) && !closed && e.key === "Escape") { closed = true; say.textContent = "Rien n’est fait."; draw(); }
-  else if (scene === 12 && !e.target.closest("input") && [" ", "ArrowLeft", "ArrowRight", "m", "M"].includes(e.key)) {
+  else if (scene === 23 && e.target.id === "l8-tset-name" && (e.key === "Enter" || e.key === "Escape")) { e.preventDefault(); win.querySelector(`[data-act="${e.key === "Enter" ? "tsok" : "tscancel"}"]`).click(); }
+  else if (scene === 25 && e.target.id === "l8-set-rename" && (e.key === "Enter" || e.key === "Escape")) {
+    const n = e.target.value.trim();
+    if (e.key === "Enter" && n && !sets.some((x, i) => i !== setEdit && x.name.toLowerCase() === n.toLowerCase())) { say.textContent = `Renommé « ${n} ».`; sets[setEdit] = { ...sets[setEdit], name: n }; }
+    setEdit = -1; draw();
+  }
+  else if ((scene === 12 || scene === 21) && !e.target.closest("input") && [" ", "ArrowLeft", "ArrowRight", "m", "M"].includes(e.key)) {
     e.preventDefault();
     if (e.key === " ") media.playing = !media.playing;
-    else if (e.key === "ArrowLeft" || e.key === "ArrowRight") media.t = Math.max(0, Math.min(VIDEO_LENGTH, media.t + (e.key === "ArrowLeft" ? -5 : 5)));
+    else if (e.key === "ArrowLeft" || e.key === "ArrowRight") media.t = Math.max(0, Math.min(mediaLength(), media.t + (e.key === "ArrowLeft" ? -5 : 5)));
     else media.muted = !media.muted;
     draw();
   }
   else if (scene === 15 && e.key === " " && !e.target.closest("input")) { e.preventDefault(); toggleDup(dupCursor); draw(); }
-  else if ((scene === 14 || scene === 18) && menuOpen && e.key === "Escape") { menuOpen = false; draw(); }
-  else if (scene === 17 && e.key === "Escape" && !conv.done && !conv.closed) { conv.closed = true; draw(); }
+  else if ((scene === 14 || scene === 18 || scene === 31) && menuOpen && e.key === "Escape") { menuOpen = false; draw(); }
+  else if ((scene === 17 || scene === 27 || scene === 28) && e.key === "Escape" && !conv.done && !conv.closed) { conv.closed = true; draw(); }
   else if (scene === 8 && e.target.id === "paste-name" && (e.key === "Enter" || e.key === "Escape")) {
     if (e.key === "Enter") pasted.name = e.target.value.replace(/\.png$/i, "").trim() || pasted.name;
     pasted.editing = false;
@@ -6112,7 +6365,7 @@ document.addEventListener("keydown", (e) => {
   }
 });
 document.addEventListener("contextmenu", (e) => {
-  if ((scene === 14 && e.target.closest('[data-pane="0"] .hold-tabbar')) || (scene === 18 && e.target.closest('[data-pane="0"] .hold-row'))) { e.preventDefault(); menuOpen = true; draw(); }
+  if ((scene === 14 && e.target.closest('[data-pane="0"] .hold-tabbar')) || (scene === 18 && e.target.closest('[data-pane="0"] .hold-row')) || (scene === 31 && e.target.closest('[data-pane="0"] .hold-list') && !e.target.closest(".hold-row, .l8-grp"))) { e.preventDefault(); menuOpen = true; draw(); }
 });
 document.addEventListener("keyup", (e) => {
   if (scene === 5 && !closed && (e.key === "Shift" || e.key === "Alt" || e.key === "Control")) { dragMode = "copy"; draw(); }
