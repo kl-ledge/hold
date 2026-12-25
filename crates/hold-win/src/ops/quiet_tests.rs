@@ -11,6 +11,7 @@ use windows_core::HRESULT;
 
 use super::engine_guard as guard;
 use super::fastcopy;
+use super::fastrecycle::NotForBin;
 use super::fastrecycle::testing::{Scratch, hold_bin, not_run_without_fast_bin, take_out_of_bin};
 use super::fileops::{self, Left, NO_ENGINE, Tracker, Transfer, lock};
 
@@ -176,13 +177,16 @@ fn what_the_bin_spares_stays() {
         }
         Ok(true)
     };
-    let known = |_: &[PathBuf]| vec![all[2].clone()];
+    let known = |_: &[PathBuf]| vec![(all[2].clone(), NotForBin::NoRoom)];
     let done = without_engine(|| fileops::recycle_left_quietly(&all, &t, &known, &engine));
     assert!(done.unwrap());
     assert!(!all[0].exists() && all[1].exists() && all[2].exists());
     let mut spared = left(&t);
     spared.sort_by(|a, b| a.0.cmp(&b.0));
-    let want = [&all[2], &all[1]].map(|p| (p.clone(), Left::BinRefuses));
+    let want = [
+        (all[2].clone(), Left::Bin(NotForBin::NoRoom)),
+        (all[1].clone(), Left::Bin(NotForBin::Never)),
+    ];
     assert_eq!(spared, want);
     assert!(refused(&t).is_empty());
 }
@@ -337,8 +341,29 @@ fn a_quiet_job_of_the_shell_tells_what_it_leaves() {
     }
 }
 
-/// A name taken after it was looked at: the engine is ended before it replaces what is there. In
-/// its own folder, the copy has a free name.
+/// The staging folders left in `dir`.
+fn stages(dir: &Path) -> usize {
+    let names = std::fs::read_dir(dir).unwrap().flatten();
+    names
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".holdstage"))
+        .count()
+}
+
+/// A tracker that runs `f` as the shell's engine is about to take the file `f.txt`, once it looked
+/// whether its name is free.
+fn as_f_goes(f: impl Fn() + Send + Sync + 'static) -> Tracker {
+    let mut t = quiet();
+    t.on_progress = Box::new(move |_, _, name| {
+        if name.is_some_and(|n| n.starts_with('f')) {
+            f();
+        }
+    });
+    t
+}
+
+/// A name taken after it was looked at, as the shell's engine is about to write: what is there
+/// stays, the item is told, and it is still whole where it was. In its own folder, the copy has a
+/// free name.
 #[test]
 fn the_shell_never_goes_over_what_came_since() {
     if guard::not_run_without_shell("quiet_tests::the_shell_never_goes_over_what_came_since") {
@@ -346,39 +371,220 @@ fn the_shell_never_goes_over_what_came_since() {
     }
     let s = Scratch::new("quiet-since");
     let at = |n: &str| s.0.join(n);
-    for d in [r"un\d", "cible", "loin"] {
+    for d in [r"un\d\sous", "cible"] {
         std::fs::create_dir_all(at(d)).unwrap();
     }
     std::fs::write(at(r"un\d\f.txt"), "neuf").unwrap();
-    junction(&at(r"un\d\lien"), &at("loin"));
+    let text = |n: &str| std::fs::read_to_string(at(n)).unwrap();
     for kind in [Transfer::Copy, Transfer::Move] {
-        let mut t = quiet();
-        // (told before the folder is made, once its name was looked at)
         let theirs = at(r"cible\d");
-        t.on_progress = Box::new(move |_, _, _| {
-            if std::fs::create_dir(&theirs).is_ok() {
-                std::fs::write(theirs.join("f.txt"), "à eux").unwrap();
-            }
+        let mut t = as_f_goes(move || {
+            let _ = std::fs::create_dir(&theirs);
+            let _ = std::fs::write(theirs.join("f.txt"), "à eux");
         });
+        t.far = true;
         let t = Arc::new(t);
         let (from, to, mine) = (at(r"un\d"), at("cible"), t.clone());
-        let done = in_time(move || fastcopy::across(kind, &[from], &to, &mine));
+        let done = in_time(move || fileops::transfer_tracked(kind, &[from], &to, mine));
         assert!(done.unwrap());
-        let text = |n: &str| std::fs::read_to_string(at(n)).unwrap();
         assert_eq!(text(r"cible\d\f.txt"), "à eux", "{kind:?}");
         assert_eq!(text(r"un\d\f.txt"), "neuf", "{kind:?}");
-        assert!(!left(&t).is_empty() || !refused(&t).is_empty(), "{kind:?}");
+        assert_eq!(left(&t), [(at(r"un\d"), Left::Taken)], "{kind:?}");
+        assert!(lock(&t.results).is_empty() && refused(&t).is_empty());
+        assert_eq!(stages(&at("cible")), 0);
         std::fs::remove_dir_all(at(r"cible\d")).unwrap();
     }
     let t = Arc::new(quiet());
     let (from, to, mine) = (at(r"un\d"), at("un"), t.clone());
-    let done = in_time(move || fastcopy::transfer(Transfer::Copy, &[from], &to, mine));
+    let done = in_time(move || fileops::transfer_tracked(Transfer::Copy, &[from], &to, mine));
     assert!(done.unwrap());
     assert!(left(&t).is_empty() && refused(&t).is_empty());
-    assert_eq!(
-        std::fs::read_to_string(at(r"un\d (2)\f.txt")).unwrap(),
-        "neuf"
-    );
+    assert_eq!(text(r"un\d (2)\f.txt"), "neuf");
+    assert_eq!(stages(&at("un")), 0);
+}
+
+/// Stopped while the shell's engine copies: nothing is at the destination, not even hidden, and
+/// what was to be moved is whole where it was.
+#[test]
+fn a_transfer_of_the_shell_stopped_leaves_nothing() {
+    if guard::not_run_without_shell("quiet_tests::a_transfer_of_the_shell_stopped_leaves_nothing") {
+        return;
+    }
+    let s = Scratch::new("quiet-stopped");
+    let at = |n: &str| s.0.join(n);
+    std::fs::create_dir_all(at("d")).unwrap();
+    std::fs::create_dir_all(at("cible")).unwrap();
+    for f in ["a.txt", "f.txt", "z.txt"] {
+        std::fs::write(at("d").join(f), "x").unwrap();
+    }
+    for kind in [Transfer::Copy, Transfer::Move] {
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop = cancel.clone();
+        let mut t = as_f_goes(move || stop.store(true, std::sync::atomic::Ordering::SeqCst));
+        (t.cancel, t.far) = (cancel, true);
+        let t = Arc::new(t);
+        let (from, to, mine) = (at("d"), at("cible"), t.clone());
+        let done = in_time(move || fileops::transfer_tracked(kind, &[from], &to, mine));
+        assert!(!done.unwrap());
+        assert!(lock(&t.results).is_empty(), "{kind:?}");
+        assert_eq!(std::fs::read_dir(at("cible")).unwrap().count(), 0);
+        assert_eq!(std::fs::read_dir(at("d")).unwrap().count(), 3);
+    }
+}
+
+/// Onto another volume: whole, then undone; or not at all, when a file of it does not read or it
+/// holds a link, which the shell's engine would make an empty folder of. What cannot be taken away
+/// from the old place is told, and the undo still puts back what was.
+#[test]
+fn a_move_by_the_shell_is_whole_or_not_at_all() {
+    if guard::not_run_without_shell("quiet_tests::a_move_by_the_shell_is_whole_or_not_at_all") {
+        return;
+    }
+    let s = Scratch::new("quiet-move");
+    let at = |n: &str| s.0.join(n);
+    for d in [r"d\sous\vide", "cible", "loin", "lie"] {
+        std::fs::create_dir_all(at(d)).unwrap();
+    }
+    std::fs::write(at(r"d\a.txt"), "a").unwrap();
+    std::fs::write(at(r"d\sous\b.txt"), "b").unwrap();
+    std::fs::write(at(r"loin\c.txt"), "c").unwrap();
+    junction(&at(r"lie\lien"), &at("loin"));
+    let far = || {
+        let mut t = quiet();
+        t.far = true;
+        Arc::new(t)
+    };
+    let go = |from: &str| {
+        let t = far();
+        let (from, to, mine) = (at(from), at("cible"), t.clone());
+        let run = move || fileops::transfer_tracked(Transfer::Move, &[from], &to, mine);
+        assert!(in_time(run).unwrap());
+        assert_eq!(stages(&at("cible")), 0);
+        t
+    };
+    let undo = |t: &Tracker| super::recycle::restore_moved(&lock(&t.results), &|| false).done;
+
+    let t = go("d");
+    assert!(refused(&t).is_empty() && left(&t).is_empty());
+    assert_eq!(*lock(&t.results), [(at("d"), at(r"cible\d"))]);
+    assert!(!at("d").exists() && at(r"cible\d\sous\vide").is_dir());
+    assert_eq!(undo(&t), 1);
+    assert_eq!(std::fs::read(at(r"d\sous\b.txt")).unwrap(), b"b");
+
+    let (t, from) = (far(), [at("lie")]);
+    let done = without_engine(|| {
+        fileops::transfer_tracked(Transfer::Move, &from, &at("cible"), t.clone())
+    });
+    assert!(done.unwrap());
+    assert_eq!(left(&t), [(at("lie"), Left::HasLink)]);
+    assert!(at(r"lie\lien\c.txt").exists());
+
+    if let Some(_shut) = Shut::new(&[(&at(r"d\a.txt"), "RD")]) {
+        let t = go("d");
+        assert_eq!(left(&t), [(at("d"), Left::NotWhole)]);
+        assert_eq!(refused(&t)[0].0, at(r"d\a.txt"));
+        assert!(lock(&t.results).is_empty() && !at(r"cible\d").exists());
+        assert!(at(r"d\sous\b.txt").exists());
+    }
+    if let Some(_shut) = Shut::new(&[(&at(r"d\a.txt"), "DE"), (&at("d"), "DC")]) {
+        let t = go("d");
+        assert_eq!(left(&t), [(at("d"), Left::SourceStays)]);
+        assert_eq!(std::fs::read(at(r"cible\d\a.txt")).unwrap(), b"a");
+        assert!(at(r"d\a.txt").exists() && !at(r"d\sous\b.txt").exists());
+        assert_eq!(undo(&t), 1);
+        assert_eq!(std::fs::read(at(r"d\sous\b.txt")).unwrap(), b"b");
+    }
+}
+
+/// The shell's engine makes an empty folder of a junction it copies: the link is told as left out,
+/// and nothing stands for it.
+#[test]
+fn a_link_the_shell_does_not_copy_is_told() {
+    if guard::not_run_without_shell("quiet_tests::a_link_the_shell_does_not_copy_is_told") {
+        return;
+    }
+    let s = Scratch::new("quiet-link");
+    let at = |n: &str| s.0.join(n);
+    for d in ["d", "cible", "loin"] {
+        std::fs::create_dir_all(at(d)).unwrap();
+    }
+    std::fs::write(at(r"loin\c.txt"), "c").unwrap();
+    std::fs::write(at(r"d\a.txt"), "a").unwrap();
+    junction(&at(r"d\lien"), &at("loin"));
+    let t = Arc::new(quiet());
+    let (from, to, mine) = (at("d"), at("cible"), t.clone());
+    let done = in_time(move || fastcopy::transfer(Transfer::Copy, &[from], &to, mine));
+    assert!(done.unwrap());
+    assert_eq!(*lock(&t.links), [PathBuf::from(r"d\lien")]);
+    assert_eq!(*lock(&t.results), [(at("d"), at(r"cible\d"))]);
+    assert!(at(r"cible\d\a.txt").exists() && !at(r"cible\d\lien").exists());
+    assert!(at(r"loin\c.txt").exists());
+}
+
+/// `p` by its short names (`RUNNER~1`), where the volume has them.
+fn short(p: &Path) -> Option<PathBuf> {
+    use std::os::windows::process::CommandExt as _;
+    let ask = format!(r#"/d /c for %I in ("{}") do @echo %~sI"#, p.display());
+    let said = std::process::Command::new("cmd").raw_arg(ask).output();
+    let short = PathBuf::from(String::from_utf8(said.ok()?.stdout).ok()?.trim());
+    (short != p && short.is_dir()).then_some(short)
+}
+
+/// An item asked for by a short name, or in another case, is told once, by the name asked for: the
+/// shell's engine gives its long one.
+#[test]
+fn an_item_is_told_by_the_name_it_was_asked_for() {
+    if guard::not_run_without_shell("quiet_tests::an_item_is_told_by_the_name_it_was_asked_for") {
+        return;
+    }
+    let s = Scratch::new("quiet-short");
+    let at = |n: &str| s.0.join(n);
+    std::fs::create_dir_all(at("un dossier au nom long")).unwrap();
+    std::fs::create_dir(at("cible")).unwrap();
+    for f in ["a.txt", "b.txt"] {
+        std::fs::write(at("un dossier au nom long").join(f), "x").unwrap();
+    }
+    let other_case = at("UN DOSSIER AU NOM LONG");
+    let asked = [Some(other_case), short(&at("un dossier au nom long"))];
+    for from in asked.into_iter().flatten() {
+        let Some(_shut) = Shut::new(&[(&from.join("a.txt"), "RD")]) else {
+            return;
+        };
+        let to = at("cible");
+        let t = Arc::new(quiet());
+        let (one, mine) = (from.clone(), t.clone());
+        let done = in_time(move || fileops::transfer_tracked(Transfer::Copy, &[one], &to, mine));
+        assert!(done.unwrap());
+        let told: Vec<_> = refused(&t).into_iter().map(|(p, _)| p).collect();
+        assert_eq!(told, [from.join("a.txt")]);
+        assert_eq!(left(&t), []);
+        let made = at("cible").join(from.file_name().unwrap());
+        assert_eq!(*lock(&t.results), [(from, made.clone())]);
+        std::fs::remove_dir_all(made).unwrap();
+    }
+}
+
+/// A pass of the shell's engine that ends early did not refuse what it did not reach.
+#[test]
+fn what_a_stopped_pass_did_not_reach_is_not_refused() {
+    let s = Scratch::new("quiet-unreached");
+    let all = ["a.txt", "b.txt"].map(|n| s.0.join(n));
+    for p in &all {
+        std::fs::write(p, b"x").unwrap();
+    }
+    let t = Arc::new(quiet());
+    let engine = |items: &[PathBuf]| {
+        lock(&t.results).push((items[0].clone(), items[0].with_extension("bin")));
+        let stopped = windows::Win32::Foundation::ERROR_CANCELLED.to_hresult();
+        lock(&t.failures).push((stopped, Some(items[1].clone())));
+        Ok(false)
+    };
+    let done = guard::with_forced_shell(true, || {
+        without_engine(|| fileops::recycle_left_quietly(&all, &t, &|_| Vec::new(), &engine))
+    });
+    assert!(done.unwrap());
+    assert!(refused(&t).is_empty(), "{:?}", refused(&t));
+    assert_eq!(left(&t), [(all[1].clone(), Left::NotDone)]);
 }
 
 /// The shell's own recycle, for what Hold's way is not for: to the bin, or named, without a window.

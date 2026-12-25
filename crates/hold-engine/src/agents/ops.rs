@@ -24,6 +24,7 @@ use hold_core::state::{AgentId, AgentOp, AgentOpState, Core, Effects, Env};
 use super::read::{Answer, CLOSING, STOPPED, absolute, open};
 use super::session::Session;
 use crate::lister::BATCH;
+use crate::ops::BinRefusal;
 
 /// The most items of a request.
 const MOST: usize = 10_000;
@@ -282,24 +283,44 @@ fn recycle(mut asked: Asked, paths: &[String]) -> Answer {
     let given = items(paths, MOST)?;
     let sources = sources_of(asked.all_on_disk(given)?);
     let paths: Vec<PathBuf> = sources.iter().map(|s| s.path.clone()).collect();
-    let ops = &asked.session.agents.sources.ops;
-    // (the bin would be asked for each when its turn comes: what it would not take, or not all of
-    // it together, is said before anything goes in it)
-    let too_much = ops.not_for_bin(&paths);
-    if !too_much.is_empty() {
-        let refused = ops.bin_refused(&paths);
-        if refused.is_empty() {
-            return Err(format!(
-                "La corbeille n'est pas sûre de garder {} : trop gros pour elle, seuls ou ensemble ; rien n'y a été mis. L'outil delete_permanently demande à la personne une suppression définitive.",
-                several(&too_much)
-            ));
-        }
-        return Err(format!(
-            "La corbeille ne prend pas {} : rien n'y a été mis. L'outil delete_permanently demande à la personne une suppression définitive.",
-            several(&refused)
-        ));
+    let agents = &asked.session.agents;
+    let stop = || asked.session.is_over() || agents.hub.quitting();
+    // (it reads the size of everything there: neither a client that left nor Hold closing waits for
+    // it, and nothing starts then)
+    let refused = agents.sources.ops.not_for_bin(&paths, &stop);
+    asked.goes_on()?;
+    if agents.hub.quitting() {
+        return Err(CLOSING.into());
+    }
+    if let Some(why) = bin_refusal(&refused) {
+        return Err(why);
     }
     asked.start(Work::Recycle { sources }, true)
+}
+
+/// Why the bin does not have what was asked: the items `refused` for the first of these reasons
+/// there is, the bin never taking them, no room, no size.
+fn bin_refusal(refused: &[(PathBuf, BinRefusal)]) -> Option<String> {
+    const ASKS: &str = "l'outil delete_permanently lui demande une suppression définitive.";
+    let of = |why: BinRefusal| -> Option<String> {
+        let all = refused.iter().filter(|(_, w)| *w == why);
+        let all: Vec<PathBuf> = all.map(|(p, _)| p.clone()).collect();
+        (!all.is_empty()).then(|| several(&all))
+    };
+    if let Some(items) = of(BinRefusal::Never) {
+        return Some(format!(
+            "La corbeille ne prend pas {items} : rien n'y a été mis. L'outil delete_permanently demande à la personne une suppression définitive."
+        ));
+    }
+    if let Some(items) = of(BinRefusal::NoRoom) {
+        return Some(format!(
+            "La corbeille n'a plus assez de place pour {items}, et Windows en ferait en supprimant définitivement ce qu'elle a de plus ancien : rien n'y a été mis. La personne peut vider la corbeille ou lui donner plus de place ; {ASKS}"
+        ));
+    }
+    let items = of(BinRefusal::Unmeasured)?;
+    Some(format!(
+        "Hold n'a pas pu vérifier que la corbeille a la place de {items} : rien n'y a été mis. La personne peut le faire elle-même ; {ASKS}"
+    ))
 }
 
 /// Asks the person: nothing starts. What each item is now is read here, so that no other that takes

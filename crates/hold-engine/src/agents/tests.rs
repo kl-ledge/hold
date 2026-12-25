@@ -35,7 +35,7 @@ use super::{AgentSources, Agents, Wire, session};
 use crate::finder::{FindIndex, FindSkip, FindSource, LateIndex, Member};
 use crate::hub::{FRAME, Hub, HubConfig, HubHandle, Outside, SearchConfig};
 use crate::lister::DirSource;
-use crate::ops::{Looked, OpCtl, OpSource};
+use crate::ops::{BinRefusal, Looked, OpCtl, OpSource};
 use crate::search::{SearchService, SearchStart};
 use crate::sizes::SizeSource;
 
@@ -187,15 +187,33 @@ impl OpSource for Fake {
         paths.iter().filter(refuses).cloned().collect()
     }
 
-    /// `D:\grand` and `E:\y` hold, each, more than half of what the bin does.
-    fn not_for_bin(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
-        let big = |p: &&PathBuf| [r"D:\grand", r"E:\y"].iter().any(|b| *p == Path::new(b));
-        let mut all: Vec<_> = paths.iter().filter(big).cloned().collect();
-        if all.len() < 2 {
-            all.clear();
+    /// `D:\grand` and `E:\y` hold, each, more than half of the room left in the bin; `D:\x\sous`
+    /// does not read, and `D:\x\sous\fond` is measured until the gate opens.
+    fn not_for_bin(
+        &self,
+        paths: &[PathBuf],
+        stop: &dyn Fn() -> bool,
+    ) -> Vec<(PathBuf, BinRefusal)> {
+        let is = |p: &Path, names: &[&str]| names.iter().any(|n| p == Path::new(n));
+        if paths.iter().any(|p| is(p, &[r"D:\x\sous\fond"])) {
+            self.gate.waiting.fetch_add(1, Ordering::SeqCst);
+            let begun = Instant::now();
+            while !stop() && !*self.gate.open.lock().unwrap() && begun.elapsed() < LONG {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            self.gate.waiting.fetch_sub(1, Ordering::SeqCst);
         }
-        all.extend(self.bin_refused(paths));
-        all
+        let big = |p: &&PathBuf| is(p, &[r"D:\grand", r"E:\y"]);
+        let full = paths.iter().filter(big).count() > 1;
+        let why = |p: &PathBuf| match () {
+            () if !self.bin_refused(std::slice::from_ref(p)).is_empty() => Some(BinRefusal::Never),
+            () if full && big(&p) => Some(BinRefusal::NoRoom),
+            () if is(p, &[r"D:\x\sous"]) => Some(BinRefusal::Unmeasured),
+            () => None,
+        };
+        (paths.iter())
+            .filter_map(|p| Some((p.clone(), why(p)?)))
+            .collect()
     }
 
     fn identity(&self, path: &Path) -> Option<Stamp> {
