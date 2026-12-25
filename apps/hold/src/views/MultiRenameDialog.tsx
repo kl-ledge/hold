@@ -65,10 +65,15 @@ export function MultiRenameDialog({ view }: { view: MultiRenameView }) {
     void multiRenameLines(view.id, start, SLICE)
       .then((slice) => {
         if (slice === null || slice.version < view.version) return;
-        setLines((had) => ({
-          version: slice.version,
-          lines: start === 0 || had.version !== slice.version ? slice.lines : [...had.lines.slice(0, start), ...slice.lines],
-        }));
+        // (answers may come back out of order: one older than the names on screen never replaces them)
+        setLines((had) =>
+          slice.version < had.version
+            ? had
+            : {
+                version: slice.version,
+                lines: start === 0 || had.version !== slice.version ? slice.lines : [...had.lines.slice(0, start), ...slice.lines],
+              },
+        );
       })
       .catch(() => {})
       .finally(() => (asking.current = false));

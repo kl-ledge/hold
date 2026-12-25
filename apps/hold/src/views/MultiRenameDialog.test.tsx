@@ -122,7 +122,8 @@ test("the counter: a number goes into the mask, anything else stays on screen an
 test("a new version asks for the lines again; a slice of an older version is left", async () => {
   const { rerender } = render(<MultiRenameDialog view={view()} />);
   await waitFor(() => expect(screen.getAllByRole("row")[1]!.textContent).toBe("a.txt→b.txt"));
-  // the snapshot says 2 while Rust still answers version 1: that slice is left
+  // the snapshot says 2 while Rust still answers version 1, with other names: that slice is left
+  slices[1] = [line("a.txt", "old.txt"), line("c.txt", "old (1).txt")];
   rerender(<MultiRenameDialog view={view({ version: 2 })} />);
   await waitFor(() => expect(calls("multi_rename_lines")).toHaveLength(2));
   await act(() => Promise.resolve());
@@ -134,6 +135,26 @@ test("a new version asks for the lines again; a slice of an older version is lef
   await waitFor(() => expect(screen.getAllByRole("row")[1]!.textContent).toBe("a.txt→e.txt"));
   expect(calls("multi_rename_lines").at(-1)).toEqual({ id: 7, start: 0, count: 200 });
   expect(screen.getAllByRole("row")).toHaveLength(3);
+});
+
+test("answers back out of order: the older one, come last, does not replace the newer names (review-qa2)", async () => {
+  // each ask waits for its answer by hand: version 1's is held while version 2's comes
+  const held: ((version: number) => void)[] = [];
+  invoke.mockImplementation((cmd: string) =>
+    cmd === "multi_rename_lines"
+      ? new Promise((resolve) =>
+          held.push((v) => resolve({ version: v, start: 0, lines: v === 1 ? [line("a.txt", "v1.txt")] : [line("a.txt", "v2.txt")] })),
+        )
+      : Promise.resolve(undefined),
+  );
+  const { rerender } = render(<MultiRenameDialog view={view({ count: 1 })} />);
+  rerender(<MultiRenameDialog view={view({ count: 1, version: 2 })} />);
+  await waitFor(() => expect(held).toHaveLength(2));
+  await act(async () => held[1]!(2));
+  expect(screen.getAllByRole("row")[1]!.textContent).toBe("a.txt→v2.txt");
+  // (the first ask, sent at version 1, answers version 1 now)
+  await act(async () => held[0]!(1));
+  expect(screen.getAllByRole("row")[1]!.textContent).toBe("a.txt→v2.txt");
 });
 
 test("a refused line says why; the summary is in coral; the button stays greyed and neither it nor Entrée renames", async () => {
