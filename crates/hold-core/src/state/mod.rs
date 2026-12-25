@@ -93,6 +93,8 @@ mod server_tests;
 #[cfg(test)]
 mod settings_tests;
 #[cfg(test)]
+mod sidebar_tests;
+#[cfg(test)]
 mod size_tests;
 #[cfg(test)]
 mod tab_tests;
@@ -148,9 +150,10 @@ pub use search::{
     SearchJob, SearchRow, SearchView,
 };
 pub use settings::{
-    DriveChoice, DriveRow, FavoriteCheckJob, HistoryCount, LastChange, NotDefault, NoteKind,
-    NoteTopic, SaveFailKind, SaveFailure, SearchHistory, SettingChange, SettingsFile, SettingsNote,
-    SettingsSection, SettingsValues, SettingsView, UiScaleStep,
+    DriveChoice, DriveRow, FavoriteCheckJob, FolderSwitch, HistoryCount, LastChange, MoveTo,
+    NotDefault, NoteKind, NoteTopic, SaveFailKind, SaveFailure, SearchHistory, SectionMove,
+    SectionSwitch, SettingChange, SettingsFile, SettingsNote, SettingsSection, SettingsValues,
+    SettingsView, UiScaleStep,
 };
 pub use tab::View;
 pub use watch::WatchJob;
@@ -687,6 +690,9 @@ pub struct Core {
     pub(crate) advanced: Option<results::AdvancedWin>,
     /// The names Alt F7 searched for, the most recent first (« Rechercher »'s list).
     pub(crate) advanced_names: Vec<String>,
+    /// The folders the tabs last went to, for the sidebar's Récents (`recentFolders`): kept
+    /// as read and written back.
+    pub(crate) recent_folders: Vec<String>,
     /// The session's tabs have been listed ([`start`](Self::start)).
     pub(crate) started: bool,
     /// What launches of `hold.exe` asked while a window waited for an answer, in order.
@@ -757,6 +763,10 @@ impl Core {
                 .advanced_names
                 .iter()
                 .take(crate::settings::ADVANCED_NAMES)
+                .cloned()
+                .collect(),
+            recent_folders: (settings.recent_folders.iter())
+                .take(crate::settings::RECENT_FOLDERS)
                 .cloned()
                 .collect(),
             started: false,
@@ -858,6 +868,7 @@ impl Core {
             index_drives: self.search.index_drives.clone(),
             advanced_names: self.advanced_names.clone(),
             settings_window: self.settings_window,
+            recent_folders: self.recent_folders.clone(),
             prefs: self.prefs.clone(),
             ..Settings::default()
         }
