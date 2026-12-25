@@ -345,6 +345,12 @@ pub static CATALOG: &[CatalogLine] = &[
         None,
     ),
     line("Aperçu rapide", KeyCategory::Files, Action::QuickView, None),
+    line(
+        "Utilisation du disque",
+        KeyCategory::Files,
+        Action::DiskUsage,
+        None,
+    ),
     line("Voir", KeyCategory::Files, Action::View, None),
     line("Modifier", KeyCategory::Files, Action::Edit, None),
     line(
