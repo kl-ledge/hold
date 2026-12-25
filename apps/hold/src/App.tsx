@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { useCopyFlash } from "./lib/copyFlash";
 import { readableColor, useWornTheme } from "./lib/fileColors";
 import { intents, opsWindow } from "./lib/ipc";
@@ -642,6 +642,14 @@ export function App() {
   const quick = snapshot?.preview ? <PreviewPane key="preview" ref={quickView} preview={snapshot.preview} paused={snapshot.viewer !== null} /> : null;
   // the measure (Ctrl Maj U) takes the same place; never with the quick view (decision 72)
   const side = quick ?? (snapshot?.diskUsage ? <DiskUsagePane key="usage" view={snapshot.diskUsage} /> : null);
+  // decision 127: a click in the measure gives it the keyboard, as in the quick view; a click in
+  // the other pane gives the keyboard back to it (Rust's Tab, decision 70, either way)
+  const clickKeys = (event: PointerEvent) => {
+    const usage = snapshot?.diskUsage;
+    if (!usage || !(event.target instanceof Element)) return;
+    const inUsage = event.target.closest(".l8-usage") !== null;
+    if (inUsage !== usage.keys && (inUsage || event.target.closest(".hold-pane") !== null)) act("otherPane");
+  };
   const barShown = sidebarOn && (!narrowBar || over);
   const barRight = snapshot?.sidebar.settings.side === "right";
   return (
@@ -675,7 +683,7 @@ export function App() {
           />
         )}
         <div className="hold-body">
-          <main className="hold-bench">
+          <main className="hold-bench" onPointerDownCapture={clickKeys}>
             {snapshot?.panes.map((pane, i) =>
               side && i !== snapshot.activePane ? (
                 side
