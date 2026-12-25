@@ -98,6 +98,17 @@ fn again(app: &AppHandle, args: Vec<String>, cwd: PathBuf) {
         });
 }
 
+/// Starts Hold again, with nothing asked, and ends this one: it is of no use any more, though its
+/// operations, its settings and its agents are over with properly.
+pub fn start_again(app: &AppHandle) {
+    let started = std::env::current_exe().and_then(|me| Command::new(me).spawn());
+    match started {
+        Ok(started) => hold_win::window::let_to_the_front(started.id()),
+        Err(e) => log(app, &format!("not started again: {e}")),
+    }
+    app.exit(0);
+}
+
 /// How often a Hold without its window looks whether it is still needed.
 const LOOK: Duration = Duration::from_secs(1);
 

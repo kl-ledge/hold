@@ -97,7 +97,7 @@ pub(crate) const OPS_STOP_MORE: Duration = Duration::from_secs(60);
 
 /// Cancels the operations and waits for them to stop through `close` ([`Hub::close_ops`]):
 /// [`OPS_STOP`], then [`OPS_STOP_MORE`] if they have not. Whether they all stopped.
-fn stop_ops(close: impl Fn(Duration) -> bool) -> bool {
+pub(crate) fn stop_ops(close: impl Fn(Duration) -> bool) -> bool {
     close(OPS_STOP) || close(OPS_STOP_MORE)
 }
 
