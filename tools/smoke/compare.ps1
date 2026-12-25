@@ -32,7 +32,8 @@ function Test-Compare([string]$Work) {
     }
     [System.IO.File]::WriteAllText((Join-Path $L 'gauche seule.txt'), 'Première ligne, à gauche seulement')
     [System.IO.File]::WriteAllText((Join-Path $R 'droite seule.txt'), 'Première ligne, à droite seulement')
-    $before = @{ Left = @(Get-Tree $L); Right = @(Get-Tree $R) }
+    # (not $before: Step has one of its own, a number, which the steps' bodies would see instead)
+    $trees = @{ Left = @(Get-Tree $L); Right = @(Get-Tree $R) }
     $after = @(Get-ChildItem -File $L, $R | Group-Object Name | ForEach-Object Name | Sort-Object)
     $script:CompareOpened = $false
 
@@ -52,17 +53,17 @@ function Test-Compare([string]$Work) {
         $c = (Get-State).compare
         Assert-That ($c.counts.right -eq 1 -and $c.counts.left -eq 1 -and $c.counts.equal -eq 1 -and $c.counts.differs -eq 0) "the counts are $($c.counts | ConvertTo-Json -Compress)"
         $rows = Get-CompareRows | ForEach-Object { "$($_.left)|$($_.sign)|$($_.right)" }
-        # (« = » is not shown at first)
-        Assert-That (($rows -join ' ; ') -eq '—|←|droite seule.txt ; gauche seule.txt|→|—') "the lines are « $($rows -join ' ; ') »"
+        # (« = » is not shown at first; the lines come in the walk's order: the left side's, then what is on the right only)
+        Assert-That (($rows -join ' ; ') -eq 'gauche seule.txt|→|— ; —|←|droite seule.txt') "the lines are « $($rows -join ' ; ') »"
         Assert-That ((Get-Text '.hold-cmp-note') -match '1 copie vers la droite') "the bilan says « $(Get-Text '.hold-cmp-note') »"
         Assert-That (Read-Page "document.activeElement === document.querySelector('.hold-cmp-table')") 'the list does not have the keyboard'
     }
     Step 'F3 on a line opens the viewer over the window; Escape comes back to the list' {
         Assert-That ([bool](Get-State).compare) 'the window is not open'
-        # (the cursor is on the first line: droite seule.txt, which has no left side)
+        # (the cursor is on the first line: gauche seule.txt, which has no right side)
         Send-Keys 'Home'
         Send-Keys 'F3'
-        [void](Wait-Until 'the viewer shows droite seule.txt' 10 { (Get-Text '.hold-viewer .hold-view-text') -match 'à droite seulement' })
+        [void](Wait-Until 'the viewer shows gauche seule.txt' 10 { (Get-Text '.hold-viewer .hold-view-text') -match 'à gauche seulement' })
         Save-Shot 'compare-viewer'
         Assert-That ([bool](Get-State).compare) 'the window closed under the viewer'
         Assert-That (Read-Page "!!document.querySelector('.hold-cmp-under')") 'the window is not under the viewer'
@@ -99,7 +100,7 @@ function Test-Compare([string]$Work) {
     }
     Step 'Ctrl Z undoes the whole synchronisation, both ways' {
         Send-Keys 'Ctrl+Z'
-        [void](Wait-Until 'Ctrl Z takes both copies away' 20 { (Test-Tree $before.Left $L) -and (Test-Tree $before.Right $R) })
+        [void](Wait-Until 'Ctrl Z takes both copies away' 20 { (Test-Tree $trees.Left $L) -and (Test-Tree $trees.Right $R) })
         Save-Shot 'compare-undone'
     }
 
