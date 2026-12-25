@@ -706,6 +706,26 @@ test("the measure (Ctrl Maj U) takes the same place; with the keyboard (Tab), a 
   }
 });
 
+test("a click in the measure gives it the keyboard, a click in the list gives it back (decision 127)", async () => {
+  answers.get_snapshot = { ...(split() as object), diskUsage: { ...diskUsage.stopped, keys: false } };
+  try {
+    const { container, getByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("region", { name: "Utilisation du disque" })).toBeTruthy());
+    const acts = () => invoke.mock.calls.filter(([c]) => c === "act").map(([, a]) => (a as { action: string }).action);
+    invoke.mockClear();
+    // (in the list of the pane that has the keyboard: nothing to give)
+    fireEvent.pointerDown(container.querySelector(".hold-pane:not(.l8-usage) .hold-row")!);
+    fireEvent.pointerDown(container.querySelector(".l8-urow")!);
+    await waitFor(() => expect(acts()).toEqual(["otherPane"]));
+    act(() => listeners["hold://snapshot"]!({ payload: { ...(split() as object), diskUsage: { ...diskUsage.stopped, keys: true } } }));
+    fireEvent.pointerDown(container.querySelector(".l8-cell")!);
+    fireEvent.pointerDown(container.querySelector(".hold-pane:not(.l8-usage) .hold-row")!);
+    await waitFor(() => expect(acts()).toEqual(["otherPane", "otherPane"]));
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
 test("Tab gives the keyboard to the quick view and Tab or Échap gives it back; the state is not asked", async () => {
   answers.get_snapshot = { ...fixture, preview: quickView };
   try {

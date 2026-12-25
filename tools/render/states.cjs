@@ -2046,13 +2046,45 @@ const USAGE = {
     {
       name: "target",
       items: [
-        { name: "debug", items: [{ name: "deps", size: 0.71 * GiB }, { name: "build", size: 0.24 * GiB }, { name: "incremental", size: 0.16 * GiB }] },
-        { name: "release", items: [{ name: "deps", size: 0.17 * GiB }, { name: "build", size: 0.05 * GiB }] },
+        {
+          name: "debug",
+          items: [
+            { name: "deps", size: 0.71 * GiB },
+            { name: "build", size: 0.24 * GiB },
+            { name: "incremental", size: 0.16 * GiB },
+          ],
+        },
+        {
+          name: "release",
+          items: [
+            { name: "deps", size: 0.17 * GiB },
+            { name: "build", size: 0.05 * GiB },
+          ],
+        },
       ],
     },
-    { name: "node_modules", items: [{ name: ".pnpm", size: 588 * MiB }, { name: "@tauri-apps", size: 21 * MiB }, { name: "typescript", size: 9 * MiB }] },
-    { name: ".git", items: [{ name: "objects", size: 231 * MiB }, { name: "lfs", size: 6 * MiB }] },
-    { name: "apps", items: [{ name: "hold", size: 71 * MiB }, { name: "berth", size: 25 * MiB }] },
+    {
+      name: "node_modules",
+      items: [
+        { name: ".pnpm", size: 588 * MiB },
+        { name: "@tauri-apps", size: 21 * MiB },
+        { name: "typescript", size: 9 * MiB },
+      ],
+    },
+    {
+      name: ".git",
+      items: [
+        { name: "objects", size: 231 * MiB },
+        { name: "lfs", size: 6 * MiB },
+      ],
+    },
+    {
+      name: "apps",
+      items: [
+        { name: "hold", size: 71 * MiB },
+        { name: "berth", size: 25 * MiB },
+      ],
+    },
     { name: "crates", size: 41 * MiB },
     { name: "docs", size: 18 * MiB },
     { name: "tools", size: 3.2 * MiB },
