@@ -4,6 +4,8 @@
 //! and date of its rows ([`WinFacts`]), the name index ([`search_start`]) and its folders
 //! ([`WindowsIndexDirs`]), and Alt F7's disk ([`WinFind`]).
 
+#[cfg(test)]
+pub(crate) mod bin_sweep;
 mod extract;
 mod finder;
 mod index;

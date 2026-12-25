@@ -26,9 +26,9 @@ pub use prefs::{
     color_rules_kept, columns_kept, default_columns, default_sections,
 };
 pub use schema::{
-    ADVANCED_NAMES, COMMAND_HISTORY, KeptSearch, Letters, PaneSession, RECENT_FOLDERS,
-    SEARCH_HISTORY, SETTINGS_VERSION, Session, Settings, SettingsError, TabSession, WindowPlace,
-    lenient_notes,
+    ADVANCED_NAMES, COMMAND_HISTORY, CompareOptions, KeptSearch, Letters, PaneSession,
+    RECENT_FOLDERS, SEARCH_HISTORY, SETTINGS_VERSION, Session, Settings, SettingsError, TabSession,
+    WindowPlace, lenient_notes,
 };
 pub use store::{
     LoadOutcome, Read, Unreadable, keep_copy, load, read, save, save_merged, write_atomic,
