@@ -4,6 +4,10 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 ## Unreleased
 
+### Changes
+
+- the import of Total Commander's settings (`wincmd.ini`), announced for lot 6, is dropped at the owner's request: it will not be made, not even later
+
 ### Fixes
 
 - a `settings.json` of an older version is now written once at launch at the current version, as the lot 6 spec says: until then it stayed at its version, and a `"letters": "commandLine"` put back by hand, as 0.6.0 told whoever wanted it, was taken away again at each launch. Only `version` and what the migration changes differ; the file as it was is kept beside it as `settings.json.v2` (or `.v1`)

@@ -17,7 +17,8 @@ const { columnLines, flipColumn, moveColumn } = await import("./columns");
 const { changeText, NO_DETAIL } = await import("./footer");
 const { resetList } = await import("./facts");
 
-const settings = fixture.settings as unknown as SettingsView;
+/** The fixture's settings, saved (the fixture pins a disk full in `notSaved`). */
+const settings = { ...(fixture.settings as unknown as SettingsView), notSaved: null };
 const theme = fixture.theme as unknown as ThemeView;
 const four: Column[] = [
   { id: "name", width: null },
