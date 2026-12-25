@@ -205,7 +205,8 @@ const TRIES: usize = 8;
 
 /// Tries a password on the first encrypted members of a zip: a damaged one refuses the right
 /// password, and with ZipCrypto one in 256 takes a wrong one. So one that takes it is enough, and
-/// it is known to be right when two do, or all that there are.
+/// it is known to be right when two do. One alone, even the only one, may be that one in 256:
+/// reading it decides (what then does not decrypt is a wrong password, see [`Decrypted`]).
 fn zip_verify(
     mut za: Zip,
     password: Option<&Secret>,
@@ -231,7 +232,7 @@ fn zip_verify(
     match (tried, taken) {
         (0, _) => Ok(false),
         (_, 0) => Err(ArchiveError::PasswordWrong),
-        (tried, taken) => Ok(taken == 2 || taken == tried),
+        (_, taken) => Ok(taken == 2),
     }
 }
 
