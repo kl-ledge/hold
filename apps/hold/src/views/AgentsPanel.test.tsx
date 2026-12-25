@@ -54,7 +54,7 @@ const press = (key: string, more = {}) => fireEvent.keyDown(document.activeEleme
 test("each agent has its section, and each line its title, state and detail", () => {
   render(panelOf(all));
   const panel = screen.getByRole("dialog", { name: "Agents" });
-  expect(panel.querySelector(".hold-copies-title")!.textContent).toBe("Agents · 2 questions");
+  expect(panel.querySelector(".hold-copies-title")!.textContent).toBe("Agents · 2 demandes");
   const claude = screen.getByRole("region", { name: "claude-code" });
   expect(claude.querySelector(".hold-agents-who")!.textContent).toBe("claude-codeconnecté");
   expect(screen.getByRole("region", { name: "codex" }).textContent).toContain("déconnecté");
