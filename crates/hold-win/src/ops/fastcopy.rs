@@ -1665,11 +1665,16 @@ fn finish(
     }
     for (d, fs) in by_dir {
         let t = leftover_tracker(tracker);
-        ok &= absorb_no_shell(
-            fileops::transfer_to_places(kind, &fs, d, t),
-            fs.len(),
-            &mut left,
-        )?;
+        let done = fileops::transfer_to_places(kind, &fs, d, t.clone());
+        // (the shell's engine may spell `d` otherwise: `RUNNER~1`, or another case)
+        let landed = std::mem::take(&mut *lock(&t.landed));
+        let there = |(p, m, id): (PathBuf, _, _)| Some((d.join(p.file_name()?), m, id));
+        lock(&tracker.landed).extend(landed.into_iter().filter_map(there));
+        ok &= absorb_no_shell(done, fs.len(), &mut left)?;
+    }
+    if kind == Transfer::Copy {
+        // (those the shell's engine made for the files in them)
+        out.unmade.iter().for_each(|(_, to, _)| tracker.lands(to));
     }
     // the checks: asked for, or a move about to delete its sources (size and time)
     let checked = check(&out.copied, tracker.verify, kind, tracker);

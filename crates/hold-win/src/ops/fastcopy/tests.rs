@@ -509,20 +509,18 @@ fn a_leftover_keeps_the_name_it_was_given() {
         }],
         ..Outcome::default()
     };
+    let t = Arc::new(tracker());
     // (yes to the shell's window, if it had to ask)
     fileops::SAYS_YES.set(windows::Win32::UI::Shell::FOF_NOCONFIRMATION.0);
-    let r = finish(
-        Transfer::Move,
-        std::slice::from_ref(&src),
-        &dst,
-        &Arc::new(tracker()),
-        out,
-    );
+    let r = finish(Transfer::Move, std::slice::from_ref(&src), &dst, &t, out);
     fileops::SAYS_YES.set(0);
     assert!(r.unwrap());
     let text = |n: &str| std::fs::read_to_string(dst.join(n)).unwrap_or_default();
     assert_eq!([text("a.txt"), text("a (2).txt")], ["un", "deux"]);
     assert!(!src.exists());
+    // (known as it came, for the undo of the folder it is in)
+    let landed: Vec<_> = lock(&t.landed).iter().map(|(p, ..)| p.clone()).collect();
+    assert_eq!(landed, [dst.join("a (2).txt")]);
 }
 
 #[test]
