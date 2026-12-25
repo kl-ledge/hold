@@ -1,0 +1,282 @@
+import { Fragment, useEffect, useRef, useState } from "react";
+import { compareClose, compareFilter, compareLines, compareRun, compareSet, compareStop, compareWay } from "../lib/ipc";
+import { send } from "../lib/send";
+import type { CompareChoices, CompareEndView, CompareFilters, CompareLineView, CompareSideView, CompareView, Sign } from "../lib/snapshot";
+import { keepFocus, modalKey, tabWithin } from "./modalKeys";
+
+/** How many lines a slice asks for; the next one comes when the list is scrolled near its end. */
+const SLICE = 200;
+
+/** What each sign shows. */
+const MARK: Record<Sign, string> = { right: "→", left: "←", differs: "≠", equal: "=", bin: "×", nothing: "·" };
+
+/** The options, in the mockup's order and words (`compareBHtml`). */
+const OPTIONS: readonly [keyof CompareChoices, string][] = [
+  ["subfolders", "Sous-dossiers"],
+  ["contents", "Par contenu (plus lent)"],
+  ["ignoreDate", "Ignorer la date"],
+  ["asymmetric", "Asymétrique : à droite, supprimer ce qui manque à gauche"],
+];
+
+/** The filters by sign: the sign, its count's key, its tip. */
+const SIGN_FILTERS: readonly [keyof CompareFilters & Sign, string][] = [
+  ["right", "Vers la droite"],
+  ["left", "Vers la gauche"],
+  ["differs", "Différents"],
+  ["equal", "Identiques"],
+  ["bin", "À supprimer"],
+];
+
+/**
+ * What a line's sign says, as its tip: the mockup's words; a fixed line (a click changes nothing) says why.
+ * @param line - The line.
+ * @returns The tip.
+ */
+function tip(line: CompareLineView): string {
+  if (line.fixed && line.way !== "equal" && line.why) return line.why;
+  switch (line.way) {
+    case "right":
+      return "Copier vers la droite";
+    case "left":
+      return line.held ? "Asymétrique : la gauche ne change pas" : "Copier vers la gauche";
+    case "differs":
+      return "Différents : cliquez pour choisir un sens";
+    case "equal":
+      return "Identiques";
+    case "bin":
+      return "Envoyer à la corbeille, à droite";
+    case "nothing":
+      return "Ignorer";
+  }
+}
+
+/** The class of a line's sign: a copy, a doubt, a deletion. */
+function signClass(line: CompareLineView): string {
+  if (line.way === "bin") return "hold-cmp-way is-delete";
+  if ((line.way === "right" || line.way === "left") && !line.held) return "hold-cmp-way is-copy";
+  if (line.way === "differs") return "hold-cmp-way is-doubt";
+  return "hold-cmp-way";
+}
+
+/** `1 dossier` / `2 dossiers`. */
+const many = (n: number, one: string, more: string) => `${n} ${n > 1 ? more : one}`;
+
+/**
+ * What the last comparison left aside, in words, after the bilan; empty when it saw everything.
+ * @param end - `CompareView.end`.
+ * @returns The sentences.
+ */
+function endWords(end: CompareEndView | null): string {
+  if (end === null) return "";
+  return [
+    end.stopped ? "Comparaison arrêtée : tout n’a pas été vu." : "",
+    end.unreadable ? `${many(end.unreadable, "emplacement illisible", "emplacements illisibles")}.` : "",
+    end.linksNotEntered ? `${many(end.linksNotEntered, "lien vers un dossier, non suivi", "liens vers des dossiers, non suivis")}.` : "",
+    end.tooDeep ? `${many(end.tooDeep, "dossier trop profond, non ouvert", "dossiers trop profonds, non ouverts")}.` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/** One side's name, size, date; a dash where the item is missing. */
+function Side({ side, line, at }: { side: CompareSideView | null; line: CompareLineView; at: "left" | "right" }) {
+  const cell = (cls: string, text: string | undefined) => (
+    <span key={cls} role="cell" className={text ? cls : `${cls} is-none`}>
+      {text || "—"}
+    </span>
+  );
+  const cells = side
+    ? [
+        <span
+          key="is-name"
+          role="cell"
+          className={`is-name${at === "right" && line.way === "bin" ? " is-gone" : ""}`}
+          title={line.folder ? `${line.folder}\\${side.name}` : side.name}
+        >
+          {side.dir ? `${side.name}\\` : side.name}
+          {line.why && (at === "left" || line.left === null) && <span className="hold-cmp-why">{line.why}</span>}
+        </span>,
+        cell("is-num", side.size),
+        cell("is-date", side.date),
+      ]
+    : [cell("is-name", undefined), cell("is-num", undefined), cell("is-date", undefined)];
+  // the right side is mirrored around the signs: date, size, name
+  return <>{at === "left" ? cells : cells.reverse()}</>;
+}
+
+/**
+ * « Comparer les dossiers » (lot 8, variant B, decision 18; mockup `docs/mockups/lot-8`, `compareBHtml`): the two folders
+ * face to face, the options, the filters with their counts; the list, each line's sign in the middle, a click on it turning
+ * its way; the bilan under it; « Marquer dans les volets », « Fermer », « Synchroniser… ». Every word and number comes from
+ * Rust, in the snapshot's head and by slices of lines.
+ * @param props - `view`, the snapshot's `compare`.
+ * @returns The window over the panes.
+ */
+export function CompareDialog({ view }: { view: CompareView }) {
+  const [lines, setLines] = useState<{ version: number; lines: CompareLineView[] }>({ version: -1, lines: [] });
+  const box = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const asking = useRef(false);
+
+  useEffect(() => {
+    list.current?.focus();
+  }, []);
+
+  /** Lines from `start`, of the snapshot's version; an older slice is asked again by the next version. */
+  const fetch = (start: number) => {
+    asking.current = true;
+    void compareLines(view.id, start, SLICE)
+      .then((slice) => {
+        if (slice === null || slice.version < view.version) return;
+        // (answers may come back out of order: one older than the lines on screen never replaces them)
+        setLines((had) =>
+          slice.version < had.version
+            ? had
+            : {
+                version: slice.version,
+                lines: start === 0 || had.version !== slice.version ? slice.lines : [...had.lines.slice(0, start), ...slice.lines],
+              },
+        );
+      })
+      .catch(() => {})
+      .finally(() => (asking.current = false));
+  };
+  useEffect(() => {
+    fetch(0);
+    // (each new version of the lines: from the first one again)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view.id, view.version]);
+
+  const close = () => send("compare_close", compareClose(view.id));
+  const option = (key: keyof CompareChoices, on: boolean) => send("compare_set", compareSet(view.id, { ...view.options, [key]: on }));
+  const filter = (key: keyof CompareFilters) => send("compare_filter", compareFilter(view.id, { ...view.filters, [key]: !view.filters[key] }));
+  const turn = (line: CompareLineView) => !line.fixed && send("compare_way", compareWay(view.id, line.index));
+
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    if (box.current && tabWithin(box.current, event)) return;
+    modalKey(event, close);
+  };
+  const onScroll = (event: React.UIEvent<HTMLDivElement>) => {
+    const el = event.currentTarget;
+    if (!asking.current && lines.lines.length < view.shown && el.scrollTop + el.clientHeight > el.scrollHeight - 120) fetch(lines.lines.length);
+  };
+
+  const filterButton = (key: keyof CompareFilters, label: string, title?: string) => (
+    <button type="button" key={key} className="hold-cmp-filter" aria-pressed={view.filters[key]} title={title} onClick={() => filter(key)}>
+      {label}
+    </button>
+  );
+  const end = endWords(view.end);
+  return (
+    <div className="hold-modal-backdrop" onMouseDown={keepFocus}>
+      <div ref={box} role="dialog" aria-modal="true" aria-labelledby="hold-cmp-title" className="hold-modal hold-cmp" onKeyDown={onKeyDown}>
+        <div className="hold-modal-title" id="hold-cmp-title">
+          Comparer les dossiers
+        </div>
+        <div className="hold-cmp-paths">
+          <input className="hold-modal-field" value={view.left} readOnly aria-label="Dossier de gauche" spellCheck={false} title={view.left} />
+          <i aria-hidden="true">↔</i>
+          <input className="hold-modal-field" value={view.right} readOnly aria-label="Dossier de droite" spellCheck={false} title={view.right} />
+          <button type="button" className="hold-modal-button" onClick={() => send("compare_run", compareRun(view.id))}>
+            Comparer
+          </button>
+        </div>
+        <div className="hold-cmp-opts">
+          {OPTIONS.map(([key, label]) => (
+            <label key={key} className="hold-cmp-check">
+              <input type="checkbox" checked={view.options[key]} onChange={(e) => option(key, e.target.checked)} />
+              {label}
+            </label>
+          ))}
+        </div>
+        <div className="hold-cmp-opts">
+          <span className="hold-modal-choice">Montrer</span>
+          <div className="hold-cmp-filters" role="group" aria-label="Lignes montrées">
+            {SIGN_FILTERS.filter(([key]) => key !== "bin" || view.options.asymmetric).map(([key, title]) =>
+              filterButton(key, `${MARK[key]} ${view.counts[key]}`, title),
+            )}
+            <span className="hold-cmp-sep" />
+            {filterButton("bothSides", "Des deux côtés")}
+            {filterButton("oneSide", "D’un seul côté")}
+          </div>
+        </div>
+        {view.alert && (
+          <div className="hold-cmp-alert" role="alert">
+            {view.alert}
+          </div>
+        )}
+        <div ref={list} className="hold-cmp-table" role="table" aria-label="Comparaison" tabIndex={0} onScroll={onScroll}>
+          <div className="hold-cmp-row is-head" role="row">
+            <span role="columnheader">Nom</span>
+            <span role="columnheader" className="is-num">
+              Taille
+            </span>
+            <span role="columnheader">Modifié</span>
+            <span role="columnheader" className="is-sign">
+              Sens
+            </span>
+            <span role="columnheader">Modifié</span>
+            <span role="columnheader" className="is-num">
+              Taille
+            </span>
+            <span role="columnheader">Nom</span>
+          </div>
+          {lines.lines.map((line, i) => {
+            const folderStarts = line.folder !== "" && lines.lines[i - 1]?.folder !== line.folder;
+            const off = line.way === "equal" || line.way === "nothing" || line.held;
+            return (
+              <Fragment key={line.index}>
+                {folderStarts && (
+                  <div className="hold-cmp-row is-dir" role="row">
+                    <span role="cell" className="is-name">{`${line.folder}\\`}</span>
+                    <span />
+                    <span />
+                    <span />
+                    <span />
+                    <span />
+                    <span role="cell" className="is-name">{`${line.folder}\\`}</span>
+                  </div>
+                )}
+                <div className={off ? "hold-cmp-row is-off" : "hold-cmp-row"} role="row">
+                  <Side side={line.left} line={line} at="left" />
+                  <span role="cell" className="is-sign">
+                    <button
+                      type="button"
+                      className={signClass(line)}
+                      title={tip(line)}
+                      aria-label={tip(line)}
+                      disabled={line.fixed}
+                      onClick={() => turn(line)}
+                    >
+                      {MARK[line.way]}
+                    </button>
+                  </span>
+                  <Side side={line.right} line={line} at="right" />
+                </div>
+              </Fragment>
+            );
+          })}
+        </div>
+        <div className="hold-cmp-note" role="status">
+          <span>{view.busy ?? [view.note, end].filter(Boolean).join(" ")}</span>
+          {view.busy !== null && (
+            <button type="button" className="hold-modal-button" onClick={() => send("compare_stop", compareStop(view.id))}>
+              Arrêter
+            </button>
+          )}
+        </div>
+        <div className="hold-modal-buttons">
+          <button type="button" className="hold-modal-button hold-cmp-mark">
+            Marquer dans les volets
+          </button>
+          <button type="button" className="hold-modal-button" onClick={close}>
+            Fermer
+          </button>
+          <button type="button" className="hold-modal-button is-primary" aria-disabled={!view.canSync || undefined}>
+            Synchroniser…
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

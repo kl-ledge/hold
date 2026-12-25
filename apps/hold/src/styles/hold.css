@@ -3795,3 +3795,194 @@ input:focus-visible {
 .hold-mrename-foot > .hold-mrename-sum.is-refused {
   color: var(--at-coral);
 }
+
+/* ---- Lot 8: « Comparer les dossiers » (docs/mockups/lot-8, variant B `.l8-cmp`): the two folders face to face around
+   the signs, the options and filters on top, the bilan under the list ---- */
+.hold-modal.hold-cmp {
+  width: min(1060px, calc(100vw - 32px));
+  max-height: min(700px, calc(100vh - 32px));
+  overflow-y: auto;
+}
+/* (only the list gives up height in a low window; the window scrolls when that is not enough) */
+.hold-cmp > * {
+  flex-shrink: 0;
+}
+.hold-cmp-paths {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 36px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+.hold-cmp-paths .hold-modal-field {
+  width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.hold-cmp-paths > i {
+  font-style: normal;
+  text-align: center;
+  color: var(--at-ink2);
+}
+.hold-cmp-opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  align-items: center;
+}
+.hold-cmp-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-sm);
+  color: var(--at-ink2);
+  white-space: nowrap;
+}
+.hold-cmp-check input {
+  accent-color: var(--at-coral);
+  margin: 0;
+}
+.hold-cmp-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+.hold-cmp-filter {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  background: var(--at-raise);
+  font-size: var(--text-sm);
+  color: var(--at-ink2);
+  font-variant-numeric: tabular-nums;
+}
+.hold-cmp-filter[aria-pressed="true"] {
+  background: var(--at-ink);
+  color: var(--at-pane);
+}
+.hold-cmp-sep {
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--at-line2);
+}
+.hold-cmp-alert {
+  font-size: var(--text-sm);
+  color: var(--danger-text);
+}
+.hold-cmp > .hold-cmp-table {
+  flex: 1 1 auto;
+  min-height: 92px;
+  max-height: 330px;
+  overflow: auto;
+  border: 1px solid var(--at-line);
+  border-radius: var(--radius-sm);
+  background: var(--at-pane);
+}
+/* (the list has the keyboard from the opening: the mockup draws no ring around it) */
+.hold-cmp-table:focus {
+  outline: none;
+}
+.hold-cmp-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 70px 116px 44px 116px 70px minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: var(--text-sm);
+}
+.hold-cmp-row + .hold-cmp-row {
+  border-top: 1px solid var(--at-line);
+}
+.hold-cmp-row.is-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  min-height: 28px;
+  background: var(--at-side);
+  font-size: var(--text-xs);
+  color: var(--at-ink2);
+}
+.hold-cmp-row.is-dir {
+  background: var(--at-side);
+  color: var(--at-ink2);
+  font-weight: 600;
+}
+.hold-cmp-row .is-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.hold-cmp-row .is-date {
+  color: var(--at-ink2);
+  font-variant-numeric: tabular-nums;
+}
+.hold-cmp-row .is-none {
+  color: var(--at-ink2);
+  opacity: 0.6;
+}
+.hold-cmp-row .is-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--hold-mono);
+}
+.hold-cmp-row .is-sign {
+  display: grid;
+  text-align: center;
+}
+.hold-cmp-row .is-gone {
+  text-decoration: line-through;
+  color: var(--danger-text);
+}
+.hold-cmp-row.is-off {
+  color: var(--at-ink2);
+}
+.hold-cmp-row.is-off .hold-cmp-way {
+  opacity: 0.45;
+}
+.hold-cmp-why {
+  margin-left: 6px;
+  font: 400 var(--text-xs) var(--hold-font);
+  color: var(--at-ink2);
+}
+.hold-cmp-way {
+  height: 24px;
+  border-radius: 6px;
+  background: var(--at-raise);
+  font: 600 14px var(--hold-mono);
+  color: var(--at-ink);
+}
+.hold-cmp-way.is-copy {
+  background: var(--at-wash);
+  color: var(--at-coral);
+}
+.hold-cmp-way.is-doubt {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--at-coral);
+  color: var(--at-coral);
+}
+.hold-cmp-way.is-delete {
+  background: var(--status-danger-soft);
+  box-shadow: inset 0 0 0 1px var(--destructive);
+  color: var(--danger-text);
+}
+.hold-cmp-note {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: var(--text-sm);
+  color: var(--at-ink2);
+}
+.hold-cmp-note > span {
+  flex: 1;
+  min-width: 0;
+}
+.hold-cmp-note .hold-modal-button {
+  height: 26px;
+  padding: 0 10px;
+  font-size: var(--text-sm);
+}
+.hold-modal-buttons > .hold-cmp-mark {
+  margin-right: auto;
+}
