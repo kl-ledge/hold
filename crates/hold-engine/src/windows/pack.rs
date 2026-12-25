@@ -2,7 +2,7 @@
 //! ([`Run::unpack`]) by the way F5 extracts what it is given (`extract`), or tested
 //! ([`Run::check`]). What goes wrong with one archive never stops the others, and names it.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use hold_archive::{ArchiveError, CompressOptions, Format, LINKS_NAMED, Table, Watcher};
 use hold_core::messages::{ARCHIVE_LOCKED, WRONG_PASSWORD};
-use hold_core::ops::{Done, Failure, OnConflict, Outcome, PackFormat, Progress, Source};
+use hold_core::ops::{Done, Failure, OnConflict, Outcome, PackFormat, Progress, Source, Stamp};
 use hold_core::path;
 use hold_core::settings::PackLevel;
 use hold_win::wide::verbatim;
@@ -162,18 +162,15 @@ impl Run<'_> {
     }
 
     /// Extracts all of each of `archives` to `dest`.
-    pub(super) fn unpack(
-        &mut self,
-        archives: &[PathBuf],
-        dest: &Path,
-        how: (OnConflict, &[Given]),
-    ) {
+    pub(super) fn unpack(&mut self, archives: &[PathBuf], dest: &Path, how: (OnConflict, &Given)) {
         let Some(opened) = self.open_all(archives) else {
             return;
         };
         let parts = |a: &PathBuf| hold_archive::volume_set(a);
         let kept: Vec<PathBuf> = archives.iter().flat_map(parts).collect();
         let mut used = Vec::new();
+        // (looked at by a redo only)
+        let mut wrote = HashMap::new();
         self.each(&opened, archives.len() > 1, |sub, archive, table| {
             // (gone since the last archive)
             if sub.ctl.quiet()
@@ -191,7 +188,12 @@ impl Run<'_> {
                 }
             };
             sub.kept = kept.clone();
+            sub.wrote = std::mem::take(&mut wrote);
             sub.extract_all(archive, table, &into, how);
+            if !how.1.is_empty() || how.0 == OnConflict::ReplaceSame {
+                wrote = std::mem::take(&mut sub.wrote);
+                wrote.extend(written(&sub.out));
+            }
         });
     }
 
@@ -348,6 +350,18 @@ fn archive_made(at: PathBuf, folders: &[PathBuf]) -> Done {
         path: top.clone(),
         made: made.collect(),
     }
+}
+
+/// The files and folders an extraction made, by [`path::key`], as it left them.
+fn written(out: &Outcome) -> impl Iterator<Item = (String, Stamp)> {
+    let made = out.done.iter().flat_map(|d| match d {
+        Done::Unpacked { path, made } => (made.iter())
+            .map(|(rel, stamp)| (path.join(rel), *stamp))
+            .collect(),
+        _ => Vec::new(),
+    });
+    let alone = out.seen.iter().cloned();
+    made.chain(alone).map(|(p, stamp)| (path::key(&p), stamp))
 }
 
 #[cfg(test)]

@@ -138,6 +138,12 @@ impl Fake {
                 folder: r"E:\y".into(),
                 new: facts,
                 existing: facts,
+                there: hold_core::ops::Stamp {
+                    dir: false,
+                    size: 1,
+                    modified_ms: 0,
+                    id: Some(7),
+                },
                 mismatched: false,
                 free_name: "a (2).txt".into(),
             }]);

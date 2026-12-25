@@ -733,7 +733,7 @@ fn not_allowed(work: &Work) -> Option<&'static str> {
             answers,
             ..
         } => {
-            let replaces = *on_conflict == OnConflict::Replace
+            let replaces = matches!(on_conflict, OnConflict::Replace | OnConflict::ReplaceSame)
                 || answers.iter().any(|(_, a)| *a == Resolve::Replace);
             replaces.then_some(messages::AGENT_NO_REPLACE)
         }
