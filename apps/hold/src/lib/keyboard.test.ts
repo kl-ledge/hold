@@ -569,21 +569,26 @@ function keydownIn(views: Partial<ViewKeys>, init: KeyboardEventInit, target: HT
   return { ran, event, line, views: all };
 }
 
-test("while the measure has the keyboard (Tab, decision 70), the keys of the table go to Rust and nothing is typed (decision 71)", () => {
+test("while the measure has the keyboard (Tab, decision 70), only its keys go to Rust, and nothing else acts or is typed (decision 71)", () => {
   const usage = { usage: true };
   for (const [init, action] of [
     [{ key: "ArrowDown", code: "ArrowDown" }, "down"],
     [{ key: "Tab", code: "Tab" }, "otherPane"],
-    // (Rust drops it while the measure has the keys: F8 never aims at a hidden cursor)
-    [{ key: "F8", code: "F8" }, "delete"],
+    [{ key: "Escape", code: "Escape" }, "searchStop"],
+    [{ key: "Enter", code: "Enter" }, "open"],
   ] as const) {
     const { ran, event } = keydownIn(usage, init);
     expect(ran, init.key).toEqual([action]);
     expect(event.defaultPrevented, init.key).toBe(true);
   }
+  // (F8 never aims at a hidden cursor; nor do the keys the window handles itself: Maj F10, Ctrl S, Alt F1)
   for (const init of [
     { key: "a", code: "KeyA" },
     { key: "é", code: "Digit2" },
+    { key: "F8", code: "F8" },
+    { key: "F10", code: "F10", shiftKey: true },
+    { key: "s", code: "KeyS", ctrlKey: true },
+    { key: "F1", code: "F1", altKey: true },
   ]) {
     const { ran, event, line } = keydownIn(usage, init);
     expect(ran, init.key).toEqual([]);
