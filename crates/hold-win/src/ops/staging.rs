@@ -17,8 +17,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use windows::Win32::Foundation::{
-    ERROR_ACCESS_DENIED, ERROR_INVALID_NAME, ERROR_NOT_SAME_DEVICE, ERROR_SHARING_VIOLATION,
-    WIN32_ERROR,
+    ERROR_ACCESS_DENIED, ERROR_DIR_NOT_EMPTY, ERROR_INVALID_NAME, ERROR_NOT_SAME_DEVICE,
+    ERROR_SHARING_VIOLATION, WIN32_ERROR,
 };
 
 use super::engine_guard as guard;
@@ -382,17 +382,21 @@ fn take_away(item: &Item, at: PathBuf, tracker: &Tracker) {
     let files = tree.files.iter().map(|(f, _)| f.clone());
     tracker.sources_go();
     let files_as_copied: Vec<_> = files.clone().zip(was.iter().copied()).collect();
-    let stay = remove_verified(&files_as_copied, &[]);
-    let whole = stay.changed.is_empty() && !stay.others;
-    if whole && !remove_verified(&[], &tree.dirs).others {
+    let mut stay = remove_verified(&files_as_copied, &[]);
+    if stay.is_empty() {
+        stay = remove_verified(&[], &tree.dirs);
+    }
+    if stay.is_empty() {
         lock(&tracker.results).push((src.clone(), at));
         return;
     }
-    if stay.changed.is_empty() || stay.others {
-        lock(&tracker.left).push((src.clone(), Left::SourceStays));
+    let mut named: Vec<_> = stay.named().collect();
+    if named.is_empty() {
+        // (something was added to it meanwhile)
+        let why = ERROR_DIR_NOT_EMPTY.to_hresult();
+        named.push((src.clone(), Left::SourceStays(why)));
     }
-    let changed = stay.changed.into_iter().map(|f| (f, Left::Changed));
-    lock(&tracker.left).extend(changed);
+    lock(&tracker.left).extend(named);
     let files = files.map(|f| {
         let copy = counterpart(&f, src, &at);
         (f, copy)
