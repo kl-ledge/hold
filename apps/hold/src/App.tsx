@@ -281,9 +281,9 @@ export function App() {
         case "open": {
           setJump(null);
           steer.current++;
-          const open = intents.act("open", layout.current.pageRows, layout.current.columns);
+          send("act", intents.act("open", layout.current.pageRows, layout.current.columns));
           // (the filter goes once the entry is opened: the intents keep their order)
-          send("act", filtering ? open.then(() => filterTo(now, "")) : open);
+          if (filtering) send("quick_filter", filterTo(now, ""));
           return;
         }
         case "mode": {
@@ -291,8 +291,8 @@ export function App() {
           setJump(next);
           steer.current++;
           if (filtering) {
-            const cleared = filterTo(now, "");
-            send("quick_filter", now.text ? cleared.then(() => intents.quickJump(now.tab, now.text, "first")) : cleared);
+            send("quick_filter", filterTo(now, ""));
+            if (now.text) send("quick_jump", intents.quickJump(now.tab, now.text, "first"));
           } else if (now.text) send("quick_filter", filterTo(now, now.text));
           return;
         }

@@ -18,7 +18,7 @@ use super::hub;
 /// sentence; a window that says something else since stays open; otherwise the operation
 /// starts.
 #[tauri::command]
-pub async fn dialog_submit(
+pub fn dialog_submit(
     app: AppHandle,
     text: String,
     on_conflict: OnConflict,
@@ -31,7 +31,7 @@ pub async fn dialog_submit(
 /// The text or the choice of the operation window drawn with `shown` changed since its main button
 /// was pressed: what that press asked does not start.
 #[tauri::command]
-pub async fn dialog_edited(app: AppHandle, shown: u64) {
+pub fn dialog_edited(app: AppHandle, shown: u64) {
     hub(&app).intent(move |core| {
         core.dialog_edited(shown);
         Effects::default()
@@ -41,7 +41,7 @@ pub async fn dialog_edited(app: AppHandle, shown: u64) {
 /// Another format chosen in the « Compresser » window drawn with `shown`, whose field holds `text`.
 /// Gives what the field is to hold: the same name, with the format's extension.
 #[tauri::command]
-pub async fn dialog_format(app: AppHandle, shown: u64, text: String, format: PackFormat) -> String {
+pub fn dialog_format(app: AppHandle, shown: u64, text: String, format: PackFormat) -> String {
     let named = with_format(&text, format);
     hub(&app).intent(move |core| {
         core.dialog_format(shown, &text, format);
@@ -53,21 +53,21 @@ pub async fn dialog_format(app: AppHandle, shown: u64, text: String, format: Pac
 /// Escape, « Annuler », « Continuer les copies »: the window closes, nothing is done; what waited
 /// for a password is given up. `shown`: the window it was pressed in.
 #[tauri::command]
-pub async fn dialog_cancel(app: AppHandle, shown: u64) {
+pub fn dialog_cancel(app: AppHandle, shown: u64) {
     hub(&app).intent(move |core| core.dialog_cancel(shown));
 }
 
 /// The main button of the password window (Enter), drawn with `shown`: `password` is tried on its
 /// archive. It is written nowhere: neither here, nor in the log, nor in what goes back to the view.
 #[tauri::command]
-pub async fn password_submit(app: AppHandle, shown: u64, password: Password) {
+pub fn password_submit(app: AppHandle, shown: u64, password: Password) {
     hub(&app).intent(move |core| core.password_submit(shown, password));
 }
 
 /// « Se connecter » in the account window (Enter), drawn with `shown`: Windows connects to the
 /// server as `user`, and keeps the password if `remember`. It is written nowhere here.
 #[tauri::command]
-pub async fn account_submit(
+pub fn account_submit(
     app: AppHandle,
     shown: u64,
     user: String,
@@ -79,13 +79,13 @@ pub async fn account_submit(
 
 /// Enter in tab `tab`'s rename field (`next`: Tab, which then renames the next row).
 #[tauri::command]
-pub async fn rename_commit(app: AppHandle, tab: TabId, text: String, next: bool) {
+pub fn rename_commit(app: AppHandle, tab: TabId, text: String, next: bool) {
     hub(&app).intent(move |core| core.rename_commit(tab, &text, next));
 }
 
 /// Escape, a click elsewhere: tab `tab`'s rename field closes, the name stays.
 #[tauri::command]
-pub async fn rename_cancel(app: AppHandle, tab: TabId) {
+pub fn rename_cancel(app: AppHandle, tab: TabId) {
     hub(&app).intent(move |core| {
         core.rename_cancel(tab);
         Effects::default()
@@ -94,26 +94,26 @@ pub async fn rename_cancel(app: AppHandle, tab: TabId) {
 
 /// « Pause » on operation `id`'s card.
 #[tauri::command]
-pub async fn op_pause(app: AppHandle, id: OpId) {
+pub fn op_pause(app: AppHandle, id: OpId) {
     hub(&app).intent(move |core| core.op_pause(id));
 }
 
 /// « Reprendre » on operation `id`'s card.
 #[tauri::command]
-pub async fn op_resume(app: AppHandle, id: OpId) {
+pub fn op_resume(app: AppHandle, id: OpId) {
     hub(&app).intent(move |core| core.op_resume(id));
 }
 
 /// « Annuler » on operation `id`'s card: a waiting one leaves the queue, one under way
 /// stops, what it did staying.
 #[tauri::command]
-pub async fn op_cancel(app: AppHandle, id: OpId) {
+pub fn op_cancel(app: AppHandle, id: OpId) {
     hub(&app).intent(move |core| core.op_cancel(id));
 }
 
 /// « Fermer » on operation `id`'s card in error.
 #[tauri::command]
-pub async fn op_dismiss(app: AppHandle, id: OpId) {
+pub fn op_dismiss(app: AppHandle, id: OpId) {
     hub(&app).intent(move |core| {
         core.op_dismiss(id);
         Effects::default()
@@ -123,7 +123,7 @@ pub async fn op_dismiss(app: AppHandle, id: OpId) {
 /// « Réduire dans la barre de titre » (`minimized`), Escape in the copies window, a click on
 /// the title bar's indicator (`open`).
 #[tauri::command]
-pub async fn ops_window(app: AppHandle, window: OpsWindow) {
+pub fn ops_window(app: AppHandle, window: OpsWindow) {
     hub(&app).intent(move |core| {
         core.ops_window(window);
         Effects::default()
@@ -133,19 +133,13 @@ pub async fn ops_window(app: AppHandle, window: OpsWindow) {
 /// A button of « Ce nom existe déjà » for the conflict shown, `at` in the list of operation `op`;
 /// `all` is the box « Faire de même pour les … autres conflits ».
 #[tauri::command]
-pub async fn answer_conflict(
-    app: AppHandle,
-    op: OpId,
-    at: usize,
-    choice: ConflictChoice,
-    all: bool,
-) {
+pub fn answer_conflict(app: AppHandle, op: OpId, at: usize, choice: ConflictChoice, all: bool) {
     hub(&app).intent(move |core| core.answer_conflict(op, at, choice, all));
 }
 
 /// A button of « Pas assez de place » for operation `op`: `None` is « Annuler la copie ».
 #[tauri::command]
-pub async fn answer_room(app: AppHandle, op: OpId, choice: Option<RoomChoice>) {
+pub fn answer_room(app: AppHandle, op: OpId, choice: Option<RoomChoice>) {
     hub(&app).intent(move |core| core.answer_room(op, choice));
 }
 
@@ -153,7 +147,7 @@ pub async fn answer_room(app: AppHandle, op: OpId, choice: Option<RoomChoice>) {
 /// Shift F10 and the menu key (`selection`), at `x`, `y` in the page's pixels: the menu opens
 /// there, in screen pixels (a row's or the pointer's place).
 #[tauri::command]
-pub async fn context_menu(
+pub fn context_menu(
     app: AppHandle,
     window: WebviewWindow,
     tab: TabId,

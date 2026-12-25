@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-fn registered() -> BTreeSet<String> {
+pub(super) fn registered() -> BTreeSet<String> {
     let main = include_str!("../main.rs");
     let start = main
         .find("generate_handler![")
