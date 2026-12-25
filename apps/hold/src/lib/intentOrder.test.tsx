@@ -9,7 +9,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(
 // (the real order, which `testSetup.ts` takes away)
 vi.unmock("./intentOrder");
 
-import { PATIENCE } from "./intentOrder";
+import { afterIntents, PATIENCE } from "./intentOrder";
 import { agentShow, dialogEdited, dialogSubmit, intents } from "./ipc";
 import { OpDialog } from "../views/OpDialog";
 
@@ -84,6 +84,43 @@ test("an answer that never comes holds the next intent for a time only, and a la
   answers[1]!.yes();
   await settle();
   expect(sent()).toEqual(["s", "se", "seu"]);
+});
+
+test("each intent has the page and its number, in headers that JSON keeps; what reads has none", async () => {
+  const headers = () => (JSON.parse(JSON.stringify(invoke.mock.lastCall![2])) as { headers: Record<string, string> }).headers["Hold-Intent"]!;
+  void intents.endMarkRun();
+  const [page, first] = headers().split(" ");
+  expect(page).toMatch(/^[0-9a-f-]{36}$/);
+  answers.shift()!.yes();
+  await settle();
+  void intents.quickFilter(1, "s");
+  expect(headers()).toBe(`${page} ${Number(first) + 1}`);
+  void intents.complete("type Ca");
+  expect(invoke.mock.lastCall).toEqual(["complete", { text: "type Ca" }]);
+});
+
+test("what ends the page waits for every intent sent, or for a time only", async () => {
+  const closed = vi.fn();
+  afterIntents(closed);
+  expect(closed).toHaveBeenCalledTimes(1);
+  void intents.quickFilter(1, "s");
+  void intents.quickFilter(1, "se");
+  afterIntents(closed);
+  answers[0]!.yes();
+  await settle();
+  expect(closed).toHaveBeenCalledTimes(1);
+  answers[1]!.yes();
+  await settle();
+  expect(closed).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(PATIENCE);
+  expect(closed).toHaveBeenCalledTimes(2);
+
+  for (const text of ["s", "se", "seu"]) void intents.quickFilter(1, text);
+  afterIntents(closed);
+  await vi.advanceTimersByTimeAsync(PATIENCE - 1);
+  expect(closed).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(closed).toHaveBeenCalledTimes(3);
 });
 
 test("what reads, or waits for the disk, neither waits for the intents nor holds them", async () => {

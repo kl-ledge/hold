@@ -4,8 +4,9 @@
 //! asks for on the workers, and a snapshot at the next frame.
 //!
 //! Lock rule (see `hold_engine::hub`): no listing, sort, file opening, folder watch,
-//! operation or settings write runs under the state's lock, and commands are `async` so
-//! that none runs on the window's thread.
+//! operation or settings write runs under the state's lock, nor on the window's
+//! thread: a command that only queues an intent runs there, every other one is `async` (see
+//! `commands`).
 //!
 //! Hold started for an agent does the same with its window hidden, and closes by itself when nobody
 //! needs it (`instance.rs`).
