@@ -63,6 +63,7 @@ test("the window opens on Général, with the sections at left and the bottom li
     "Général",
     "Affichage",
     "Volets et onglets",
+    "Barre latérale",
     "Favoris",
     "Raccourcis clavier",
     "Copies",
@@ -247,6 +248,7 @@ test("« Chercher un réglage » greys the sections without a match; Entrée ope
   expect([...nav.querySelectorAll("[data-unfound]")].map((b) => b.textContent)).toEqual([
     "Général",
     "Volets et onglets",
+    "Barre latérale",
     "Favoris",
     "Raccourcis clavier",
     "Copies",

@@ -2,46 +2,116 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { agentAnswer, agentShow, agentStop, agentUndo } from "../lib/ipc";
 import { keepRunOffPanes } from "../lib/secondPress";
 import { send } from "../lib/send";
-import type { AgentOpView, AgentsView } from "../lib/snapshot";
-import { GLYPHS } from "./agentGlyphs";
-import { questionsText } from "./AgentsIndicator";
+import type { AgentOpView, AgentRowState, AgentView, AgentsView } from "../lib/snapshot";
+import { BADGES } from "./agentGlyphs";
+import { AgentLogo, agentName } from "./agentLogos";
 import { tabWithin } from "./modalKeys";
 import { useSteady } from "./useSteady";
 
 /** A press in one of these is the person going back to the panes: it closes the panel. */
-const PANES = ".hold-body, .hold-fkeys, .hold-search, .hold-chip:not(.hold-agents-chip)";
+const PANES = ".hold-body, .hold-side, .hold-fkeys, .hold-search, .hold-chip:not(.hold-agents-chip)";
 
-/** The states of what has not ended: on a card, as the copies. */
-const LIVE: readonly unknown[] = ["approval", "asking", "running", "waiting"] satisfies AgentOpView["state"][];
+const ASKING: readonly AgentRowState[] = ["approval", "asking"];
+/** Under way, or waiting for its turn: « En cours ». */
+const LIVE: readonly AgentRowState[] = ["running", "waiting"];
+/** Ended without doing what it said: its action in the secondary ink. */
+const OFF: readonly AgentRowState[] = ["undone", "refused", "stopped"];
+
+/** An operation and the agent whose it is. */
+interface Line {
+  agent: AgentView;
+  op: AgentOpView;
+}
+
+/**
+ * When it ended, said from now: « à l’instant », « il y a 2 min », « il y a 3 h », « il y a 2 j ».
+ * @param endedAt - In milliseconds since 1970.
+ * @param now - Now, the same way.
+ * @returns The words.
+ */
+export function ago(endedAt: number, now: number): string {
+  const minutes = Math.floor((now - endedAt) / 60_000);
+  if (minutes < 1) return "à l’instant";
+  if (minutes < 60) return `il y a ${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `il y a ${hours} h` : `il y a ${Math.floor(hours / 24)} j`;
+}
+
+/**
+ * The three groups, in this order, every agent mixed: what waits for an answer, what is under way or waits for its
+ * turn, what has ended, the latest first. A group without a line is left out.
+ * @param agents - The snapshot's.
+ * @returns Each group's title and lines.
+ */
+export function byUrgency(agents: AgentView[]): [string, Line[]][] {
+  const lines = agents.flatMap((agent) => agent.ops.map((op) => ({ agent, op })));
+  const ended = lines.filter(({ op }) => !ASKING.includes(op.state) && !LIVE.includes(op.state));
+  // (stable: the snapshot's own order for those that ended together, or not yet told when)
+  ended.sort((a, b) => (b.op.endedAt ?? 0) - (a.op.endedAt ?? 0));
+  const groups: [string, Line[]][] = [
+    ["À vous de répondre", lines.filter(({ op }) => ASKING.includes(op.state))],
+    ["En cours", lines.filter(({ op }) => LIVE.includes(op.state))],
+    ["Terminé", ended],
+  ];
+  return groups.filter(([, group]) => group.length > 0);
+}
+
+const folderIcon = (
+  <svg aria-hidden="true" className="hold-agents-folder" viewBox="0 0 24 24">
+    <path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18z" />
+  </svg>
+);
+
+/**
+ * A folder of a line: its icon and its name, the whole path in the tooltip; the whole path in sight for `whole`.
+ * @param props - `path`; `className`; `whole`.
+ * @returns The folder.
+ */
+function Place({ path, className = "", whole = false }: { path: string; className?: string; whole?: boolean }) {
+  const name = path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+  return (
+    <span className={`hold-agents-place${className}`} title={path}>
+      {folderIcon}
+      <em>{whole ? path : name}</em>
+    </span>
+  );
+}
 
 /** A button of a line. */
 interface Act {
   label: string;
-  className?: string;
+  className: string;
   expanded?: boolean;
+  /** Drawn as an icon, this is its drawing: its label is then its tooltip and its name. */
+  icon?: React.ReactNode;
   /** It stops or undoes: only for a press on it, never for one on what was there before the lines moved. */
   careful?: boolean;
   run: () => void;
 }
 
+const showIcon = <path d="M3 18V6h6l2 2.5h7V11M3 18l3-7h15l-3 7z" />;
+
 /**
- * One operation (mockup, « Une opération, dans chacun de ses états »): what waits or works is on a card, with its bar
- * and its buttons; what has ended takes two lines. « Détails » unfolds what was not done.
- * @param props - `op`, the snapshot's; `cursor`, the keyboard is on it; `onAt`, it takes the keyboard; `onShow`,
+ * One line (mockup `agents-visuel`, version A, `op`): the agent's logo with the state's badge, the action in bold and
+ * under it where from and where to; at the right « Répondre », or the percent over a neutral bar with « Montrer » and
+ * « Arrêter », or once ended its time, « Montrer dans Hold » and « Annuler » as icons. « Détails » unfolds what was not done.
+ * @param props - `line`; `cursor`, the keyboard is on it; `now`, for the time; `onAt`, it takes the keyboard; `onShow`,
  * « Montrer » was pressed; `steady`, whether a click is meant for the button now under it; `onFold`, « Détails » was
  * folded or unfolded.
- * @returns The card or the line.
+ * @returns The line.
  */
 function Operation({
-  op,
+  line: { agent, op },
   cursor,
+  now,
   onAt,
   onShow,
   steady,
   onFold,
 }: {
-  op: AgentOpView;
+  line: Line;
   cursor: boolean;
+  now: number;
   onAt: (id: number) => void;
   onShow: () => void;
   steady: (click: React.MouseEvent) => boolean;
@@ -49,84 +119,102 @@ function Operation({
 }) {
   const [details, setDetails] = useState(false);
   useLayoutEffect(onFold, [details, onFold]);
+  const asking = ASKING.includes(op.state);
   const live = LIVE.includes(op.state);
-  const [kind, drawing] = GLYPHS[op.state];
+  const show = () => {
+    send("agent_show", agentShow(op.id));
+    onShow();
+  };
   const acts: Act[] = [];
-  if (op.state === "approval" || op.state === "asking") {
-    acts.push({ label: "Répondre", className: " is-answer", run: () => send("agent_answer", agentAnswer(op.id)) });
-  }
-  if (op.errors.length > 0) acts.push({ label: "Détails", expanded: details, run: () => setDetails(!details) });
-  if (op.canShow) {
-    acts.push({
-      label: "Montrer",
-      className: live ? " is-raised" : "",
-      run: () => {
-        send("agent_show", agentShow(op.id));
-        onShow();
-      },
-    });
-  }
-  if (op.state === "running" || op.state === "waiting")
-    acts.push({ label: "Arrêter", careful: true, run: () => send("agent_stop", agentStop(op.id)) });
-  if (op.canUndo) acts.push({ label: "Annuler", careful: true, run: () => send("agent_undo", agentUndo(op.id)) });
-  const buttons = acts.map(({ label, className = "", expanded, careful, run }) => (
+  if (asking) acts.push({ label: "Répondre", className: " is-answer", run: () => send("agent_answer", agentAnswer(op.id)) });
+  if (op.errors.length > 0) acts.push({ label: "Détails", className: "", expanded: details, run: () => setDetails(!details) });
+  if (op.canShow)
+    acts.push(live ? { label: "Montrer", className: "", run: show } : { label: "Montrer dans Hold", className: "", icon: showIcon, run: show });
+  if (live) acts.push({ label: "Arrêter", className: "", careful: true, run: () => send("agent_stop", agentStop(op.id)) });
+  if (op.canUndo)
+    acts.push({ label: "Annuler", className: "", icon: BADGES.undone[1], careful: true, run: () => send("agent_undo", agentUndo(op.id)) });
+  const buttons = acts.map(({ label, className, expanded, icon, careful, run }) => (
     <button
       key={label}
       type="button"
-      className={`hold-copy-button${className}`}
+      className={icon ? "hold-agents-icon" : `hold-copy-button${className}`}
       aria-expanded={expanded}
+      aria-label={icon ? label : undefined}
+      title={icon ? label : undefined}
       data-steady={careful}
       onClick={(click) => (!careful || steady(click)) && run()}
     >
-      {label}
+      {icon ? (
+        <svg aria-hidden="true" viewBox="0 0 24 24">
+          {icon}
+        </svg>
+      ) : (
+        label
+      )}
     </button>
   ));
-  const detail = (
-    <span className="hold-copy-detail" title={op.detailTip}>
-      {op.detail}
-    </span>
-  );
+  const kind = asking ? "is-ask" : live ? "is-live" : "is-ended";
   return (
     <div
       role="group"
-      aria-label={`${op.titleTip}, ${op.status}`}
+      aria-label={op.status === "" ? op.actionTip : `${op.actionTip}, ${op.status}`}
       tabIndex={-1}
       data-op={op.id}
-      className={`${live ? "hold-copy-card" : "hold-agents-row"} ${kind}${cursor ? " is-cursor" : ""}`}
+      className={`hold-agents-op ${kind}${OFF.includes(op.state) ? " is-off" : ""}${cursor ? " is-cursor" : ""}`}
       onFocus={() => onAt(op.id)}
     >
-      <div className="hold-copy-head">
-        <span className={`hold-agents-glyph ${kind}`}>
-          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24">
-            {drawing}
-          </svg>
-        </span>
-        <span className="hold-copy-title" title={op.titleTip}>
-          {op.title}
-        </span>
-        <span className={`hold-copy-status${op.state === "errors" ? " is-error" : ""}`}>{op.status}</span>
+      <AgentLogo agent={agent} state={op.state} />
+      <div className="hold-agents-body">
+        <div className="hold-agents-what" title={op.actionTip}>
+          {agent.harness === null && <span className="hold-agents-by">{`${agentName(agent)} · `}</span>}
+          {op.action}
+        </div>
+        <div className="hold-agents-flow">
+          {op.from !== null && <Place path={op.from} className={op.state === "approval" ? " is-to" : ""} whole={op.state === "approval"} />}
+          {op.from !== null && op.to !== null && (
+            <svg aria-hidden="true" className="hold-agents-arrow" viewBox="0 0 24 24">
+              <path d="M4 12h16M14 6l6 6-6 6" />
+            </svg>
+          )}
+          {op.to !== null && <Place path={op.to} className=" is-to" />}
+          {op.state === "done" && op.endedAt !== null && (
+            <time>{op.from === null && op.to === null ? ago(op.endedAt, now) : `· ${ago(op.endedAt, now)}`}</time>
+          )}
+        </div>
       </div>
-      {op.percent !== null && (
-        <span role="progressbar" aria-label={op.titleTip} aria-valuemin={0} aria-valuemax={100} aria-valuenow={op.percent} className="hold-copy-bar">
-          <span style={{ width: `${op.percent}%` }} />
-        </span>
-      )}
-      {live ? (
+      {op.state === "running" ? (
         <>
-          {detail}
-          <div className="hold-copy-buttons">{buttons}</div>
+          <span className="hold-agents-side">{op.status}</span>
+          {op.percent !== null && (
+            <span
+              role="progressbar"
+              aria-label={op.actionTip}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={op.percent}
+              className="hold-agents-bar"
+            >
+              <span style={{ width: `${op.percent}%` }} />
+            </span>
+          )}
+          <div className="hold-agents-foot">
+            <span className="hold-agents-detail" title={op.detailTip}>
+              {op.detail}
+            </span>
+            {buttons}
+          </div>
         </>
       ) : (
-        <div className="hold-agents-foot">
-          {detail}
-          <span className="hold-agents-acts">{buttons}</span>
+        <div className="hold-agents-acts">
+          {!asking && op.status !== "" && <span className={`hold-agents-word${op.state === "errors" ? " is-error" : ""}`}>{op.status}</span>}
+          {buttons}
         </div>
       )}
       {details && op.errors.length > 0 && (
-        <ul className="hold-copy-errors">
+        <ul className="hold-agents-why">
           {op.errors.map((e, i) => (
             <li key={i}>
-              <span className="hold-copy-error-name">{e.name}</span> {e.message}
+              <b>{e.name}</b> {e.message}
             </li>
           ))}
           {op.errorsMore > 0 && <li>{`et ${op.errorsMore} ${op.errorsMore > 1 ? "autres" : "autre"}`}</li>}
@@ -137,12 +225,14 @@ function Operation({
 }
 
 /**
- * The « Agents » panel (mockup `docs/mockups/agents`), under the title bar at the right: each agent with its operations,
- * those that wait for an answer first. It has the keyboard while it is open (the panes' keys do nothing): ↑ ↓ Début Fin
- * from an operation to the other, starting on the first question, else on the first line; Entrée presses the line's first
- * button, → ← reach the others; Échap and the key that opened it close it. It closes as soon as the person goes back to
- * a pane, and after « Montrer »; never because another application comes to the front. Its lines move by themselves as
- * operations start and end: « Arrêter » and « Annuler » do nothing for a press meant for what was in their place.
+ * The « Agents » panel (mockup `docs/mockups/agents-visuel`, version A, « par urgence »), under the title bar at the
+ * right: in its head the agents who came, a green dot for those connected; then « À vous de répondre », « En cours » and
+ * « Terminé », every agent mixed. It has the keyboard while it is open (the panes' keys do nothing): ↑ ↓ Début Fin from
+ * a line to the other in the order shown, starting on the first request, else on the first line; Entrée presses the
+ * line's first button, → ← reach the others; Échap and the key that opened it close it. It closes as soon as the person
+ * goes back to a pane, and after « Montrer »; never because another application comes to the front. Its lines move by
+ * themselves as operations start and end: « Arrêter » and « Annuler » do nothing for a press meant for what was in
+ * their place.
  * @param props - `view`, the snapshot's; `byKey`, it was opened by the keyboard; `covered`, a window is over it, which
  * has the keyboard; `closes`, whether a key is the one that opens and closes it; `onClose`, closes it.
  * @returns The panel.
@@ -161,12 +251,19 @@ export function AgentsPanel({
   onClose: () => void;
 }) {
   const panel = useRef<HTMLElement>(null);
-  const ops = view.agents.flatMap((agent) => agent.ops);
+  const groups = byUrgency(view.agents);
+  const ops = groups.flatMap(([, lines]) => lines.map(({ op }) => op));
   const [at, setAt] = useState<number | null>(null);
   const { steady, moved } = useSteady(panel, covered);
   // the line under the keyboard shows once a key is used
   const [keys, setKeys] = useState(byKey);
-  const first = ops.find((op) => op.state === "approval" || op.state === "asking") ?? ops[0];
+  // « il y a 2 min » moves on while the panel shows
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const minute = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(minute);
+  }, []);
+  const first = ops.find((op) => ASKING.includes(op.state)) ?? ops[0];
   const on = (ops.find((op) => op.id === at) ?? first)?.id ?? null;
   const focusOn = useCallback((id: number | null) => {
     const line = id === null ? null : panel.current?.querySelector<HTMLElement>(`[data-op="${id}"]`);
@@ -269,6 +366,14 @@ export function AgentsPanel({
     };
   }, [covered, onClose]);
 
+  const who = (
+    <span className="hold-agents-who">
+      {view.agents.map((agent) => (
+        <AgentLogo key={agent.name} agent={agent} size="head" dot />
+      ))}
+    </span>
+  );
+  const [only] = view.agents;
   return (
     <section
       ref={panel}
@@ -281,36 +386,51 @@ export function AgentsPanel({
       // (it closes, or a line that ends makes it shorter: the next presses would open the row behind)
       onClick={(click) => keepRunOffPanes(click, ".hold-agents, .hold-modal-backdrop")}
     >
-      <div className="hold-copies-head">
-        <span className="hold-copies-title">{view.asking > 0 ? `Agents · ${questionsText(view.asking)}` : "Agents"}</span>
+      <div className="hold-agents-head">
+        <span className="hold-agents-title">Agents</span>
+        {who}
         <button
           type="button"
-          className="hold-copies-tuck"
+          className="hold-agents-icon"
           aria-label="Réduire dans la barre de titre"
           title="Réduire dans la barre de titre"
           onClick={onClose}
         >
-          <svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10">
-            <path d="M0 5h10" />
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M5 12h14" />
           </svg>
         </button>
       </div>
-      {view.agents.map((agent) => (
-        <section key={agent.name} className="hold-agents-one" aria-label={agent.name}>
-          <div className="hold-agents-who">
-            <span className="hold-agents-name" title={agent.name}>
-              {agent.name}
-            </span>
-            <span className="hold-copy-status">{agent.connected ? "connecté" : "déconnecté"}</span>
-          </div>
-          {agent.ops.map((op) => (
-            <Operation key={op.id} op={op} cursor={keys && op.id === on} onAt={setAt} onShow={onClose} steady={steady} onFold={moved} />
+      {groups.map(([title, lines]) => (
+        <section key={title} className="hold-agents-group" aria-label={title}>
+          <h4>
+            {title} <i>{lines.length}</i>
+          </h4>
+          {lines.map((line) => (
+            <Operation
+              key={line.op.id}
+              line={line}
+              cursor={keys && line.op.id === on}
+              now={now}
+              onAt={setAt}
+              onShow={onClose}
+              steady={steady}
+              onFold={moved}
+            />
           ))}
-          {agent.ops.length === 0 && (
-            <p className="hold-agents-none">Rien pour l’instant. Ses copies, ses rangements et ses questions s’afficheront ici.</p>
-          )}
         </section>
       ))}
+      {ops.length === 0 && (
+        <div className="hold-agents-none">
+          <p>
+            Rien pour l’instant.
+            <br />
+            {view.agents.length === 1 && only
+              ? `Ce que ${agentName(only)} fera dans vos fichiers s’affichera ici.`
+              : "Ce que vos agents feront dans vos fichiers s’affichera ici."}
+          </p>
+        </div>
+      )}
     </section>
   );
 }

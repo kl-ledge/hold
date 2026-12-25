@@ -299,7 +299,8 @@ function Test-Agents([string]$Program, [string]$Work) {
         $before = Get-Place
         Start-Agent $Program 'agent de fumée'
         Assert-That ((Invoke-AgentTool 'status').panes.Count -eq 2) 'status does not give the two panes'
-        [void](Wait-Until 'the indicator is there' 5 { (Get-Text '.hold-agents-words') -eq 'Agents' })
+        # (no logo of Hold's for this name: the chip shows its initials, and only them)
+        [void](Wait-Until 'the indicator is there' 5 { (Read-Page "[...document.querySelectorAll('.hold-agents-chip .hold-agents-face')].map((e) => e.textContent).join('|')") -eq 'AD' })
         Save-Shot 'agents-indicator'
         Assert-That ((Get-State).agents.agents[0].name -eq 'agent de fumée') 'the panel does not have its name'
         Assert-That ((Get-Place) -eq $before) "the agent moved something: $before, then $(Get-Place)"
@@ -328,7 +329,7 @@ function Test-Agents([string]$Program, [string]$Work) {
     AgentStep 'a taken name waits for the person: nothing opens, nothing is replaced' {
         $before = Get-Place
         & $script:StartClash
-        [void](Wait-Until 'the indicator says it' 5 { (Get-Text '.hold-agents-words') -eq '1 question' })
+        [void](Wait-Until 'the indicator says it' 5 { (Get-Text '.hold-agents-words') -eq '1 demande' })
         Save-Shot 'agents-question-waits'
         Assert-That (-not (Get-State).ops.question) 'the question opened by itself'
         Assert-That ((Get-Place) -eq $before) "the question moved something: $before, then $(Get-Place)"
@@ -510,7 +511,7 @@ function Test-Agents([string]$Program, [string]$Work) {
     AgentStep 'the agent leaves: « déconnecté », its operations stay; Échap gives the pane back' {
         Open-Panel
         Stop-Agent
-        [void](Wait-Until 'the panel says « déconnecté »' 10 { (Get-Text '.hold-agents-who') -match 'déconnecté' })
+        [void](Wait-Until 'the panel says « déconnecté »' 10 { (Read-Page "[...document.querySelectorAll('.hold-agents-who [role=img]')].map((e) => e.getAttribute('aria-label')).join('\n')") -eq 'agent de fumée, déconnecté' })
         Assert-That (@((Get-State).agents.agents[0].ops).Count -ge 4) 'its operations went with it'
         Close-Panel
         Set-Cursor 'texte.txt'
