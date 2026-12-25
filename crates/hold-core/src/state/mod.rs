@@ -124,7 +124,9 @@ use crate::sort::SortSpec;
 use crate::update::UpdateView;
 
 pub use accounts::{AccountJob, ConnectError};
-pub use agent_panel::{AgentOpView, AgentRowState, AgentShow, AgentView, AgentsView, ApprovalView};
+pub use agent_panel::{
+    AgentOpView, AgentRowState, AgentShow, AgentView, AgentsView, ApprovalView, Harness,
+};
 pub use agents::{AGENT_OPS, AGENT_TOLD, AgentId, AgentOp, AgentOpState, ToDelete};
 pub use clip::{
     ClipJob, CopiedFrom, CopiedView, CopiedWhat, MenuAt, MenuChoice, MenuJob, MenuTarget,
