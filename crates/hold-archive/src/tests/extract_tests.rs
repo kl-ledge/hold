@@ -1073,8 +1073,15 @@ fn a_wrong_password_that_passes_the_first_check_is_still_wrong() {
         x.password = Some(&password);
         extract(&x, &table, &Told::new(&out))
     };
-    let passes = |p: &String| crate::check_password(&arch, &crate::Secret::new(p.as_str())).is_ok();
+    // (let through by one member only: one that two let through, 1 in 65536, is taken for the right
+    // one, and the archive for damaged)
+    let passes = |p: &String| {
+        let mut za = zip::ZipArchive::new(File::open(&arch).unwrap()).unwrap();
+        let taken = (0..3).filter(|&i| za.by_index_decrypt(i, p.as_bytes()).is_ok());
+        taken.count() == 1
+    };
     let wrong = (0..).map(|i| format!("faux{i}")).find(passes).unwrap();
+    assert!(crate::check_password(&arch, &crate::Secret::new(wrong.as_str())).is_ok());
     assert_eq!(with(&wrong).err(), Some(ArchiveError::PasswordWrong));
     assert_eq!(fs::read_dir(&dest).unwrap().count(), 0);
 
