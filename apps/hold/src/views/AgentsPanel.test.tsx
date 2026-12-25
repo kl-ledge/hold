@@ -261,8 +261,6 @@ test("a click aimed at « Montrer » is not « Annuler » of the line that took 
   clickAt(named("a", "Annuler"), 200, 170);
   expect(invoke).not.toHaveBeenCalled();
   vi.advanceTimersByTime(300);
-  clickAt(named("a", "Annuler"), 200, 170, 2);
-  expect(invoke).not.toHaveBeenCalled();
   clickAt(named("a", "Annuler"), 200, 170);
   expect(invoke).toHaveBeenCalledWith("agent_undo", { id: 0 });
 });
@@ -317,4 +315,77 @@ test("Entrée on a line whose first button just became « Arrêter » does nothi
   rerender(panelOf(lines(waiting("n"))));
   fireEvent.click(named("n", "Arrêter"), { detail: 0 });
   expect(invoke).toHaveBeenCalledWith("agent_stop", { id: 7 });
+});
+
+/** The mouse's press and release on `button`, the `detail`th in a row. */
+const pressAt = (button: HTMLElement, x: number, y: number, detail: number) => {
+  fireEvent(button, new MouseEvent("pointerdown", { bubbles: true }));
+  fireEvent(button, new MouseEvent("pointerup", { bubbles: true }));
+  clickAt(button, x, y, detail);
+};
+
+test("« Arrêter » clicked again and again in a hurry stops the operation, once", () => {
+  vi.useFakeTimers();
+  layOut({ "n Arrêter": [40, 100] });
+  render(panelOf(lines(waiting("n"))));
+  vi.advanceTimersToNextFrame();
+  for (const [detail, wait] of [
+    [1, 250],
+    [2, 300],
+    [3, 200],
+    [4, 0],
+  ] as const) {
+    pressAt(named("n", "Arrêter"), 60, 110, detail);
+    vi.advanceTimersByTime(wait);
+  }
+  expect(invoke.mock.calls).toEqual([["agent_stop", { id: 7 }]]);
+});
+
+test("the same hurry on « Montrer » never reaches « Annuler » or « Arrêter » of the line that takes its place", () => {
+  vi.useFakeTimers();
+  for (const [label, taking] of [
+    ["Annuler", { title: "n", id: 7, canUndo: true }],
+    ["Arrêter", waiting("n")],
+  ] as const) {
+    layOut({ "a Montrer": [100, 100] });
+    const { rerender, unmount } = render(panelOf(lines({ title: "a" })));
+    vi.advanceTimersByTime(600);
+    pressAt(named("a", "Montrer"), 120, 110, 1);
+    invoke.mockClear();
+    layOut({ "a Montrer": [100, 160], [`n ${label}`]: [100, 100] });
+    rerender(panelOf(lines({ title: "a" }, taking)));
+    vi.advanceTimersByTime(250);
+    pressAt(named("n", label), 120, 110, 2);
+    expect(invoke, label).not.toHaveBeenCalled();
+    unmount();
+    // (the page was busy: the second press, on the other line, comes after the 500 ms)
+    layOut({ "a Montrer": [100, 100], [`n ${label}`]: [100, 160] });
+    render(panelOf(lines({ title: "a" }, taking)));
+    vi.advanceTimersByTime(600);
+    pressAt(named("a", "Montrer"), 120, 110, 1);
+    invoke.mockClear();
+    pressAt(named("n", label), 120, 170, 2);
+    expect(invoke, label).not.toHaveBeenCalled();
+    cleanup();
+  }
+});
+
+test("« Annuler » clicked again and again undoes once, and not the line that moves up", () => {
+  vi.useFakeTimers();
+  const [a, b] = [
+    { title: "a", canUndo: true },
+    { title: "b", canUndo: true },
+  ];
+  layOut({ "a Annuler": [180, 100], "b Annuler": [180, 160] });
+  const { rerender } = render(panelOf(lines(a, b)));
+  vi.advanceTimersByTime(600);
+  pressAt(named("a", "Annuler"), 200, 110, 1);
+  pressAt(named("a", "Annuler"), 200, 110, 2);
+  layOut({ "b Annuler": [180, 100] });
+  rerender(panelOf(lines({ title: "a" }, b)));
+  for (const detail of [3, 4, 5]) {
+    vi.advanceTimersByTime(250);
+    pressAt(named("b", "Annuler"), 200, 110, detail);
+  }
+  expect(invoke.mock.calls).toEqual([["agent_undo", { id: 0 }]]);
 });
