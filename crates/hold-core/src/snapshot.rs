@@ -64,6 +64,9 @@ pub struct Snapshot {
     /// The quick view (Ctrl Q), while it is open: drawn in the place of the inactive pane, or
     /// at the right of the only one. `panes` and `split` stay those it hides.
     pub preview: Option<PreviewView>,
+    /// Utilisation du disque (Ctrl Maj U), while it is open: in the place of the inactive
+    /// pane, as the quick view, which it closes.
+    pub disk_usage: Option<DiskUsageView>,
     /// The viewer (F3), while it is open.
     pub viewer: Option<ViewerView>,
     /// « Rechercher partout » (Ctrl F), while it has the cursor or a text (lot 5).
@@ -152,6 +155,77 @@ pub struct SidebarRecentRow {
     pub name: String,
     /// Where it is.
     pub path: String,
+}
+
+/// Utilisation du disque (Ctrl Maj U), drawn in the place of the inactive pane as the quick
+/// view: the folder seen, its map and its list.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiskUsageView {
+    /// The folder seen: the one measured, or one below it.
+    pub path: String,
+    /// The walk goes on: « Mesure… N fichiers » and « Arrêter ».
+    pub running: bool,
+    /// Files found so far.
+    pub files_so_far: u64,
+    /// The folder seen: its total, files and folders below.
+    pub total: u64,
+    /// Files below the folder seen.
+    pub files: u64,
+    /// Folders below the folder seen, at every depth.
+    pub folders: u64,
+    /// Its entries, the biggest first ([`MAX_USAGE_ROWS`](crate::state::MAX_USAGE_ROWS) at most).
+    pub rows: Vec<UsageRowView>,
+    /// The map, in 0..1 both ways: one cell a row, the smallest in one last cell.
+    pub cells: Vec<UsageCellView>,
+    /// The row under the pane's cursor.
+    pub cursor: u32,
+    /// The pane has the keyboard (Tab).
+    pub keys: bool,
+    /// Retour arrière goes up: the folder seen is below the one measured.
+    pub can_go_up: bool,
+    /// Folders that could not be listed: « 3 dossiers illisibles : non comptés. »
+    pub unreadable: u32,
+    /// OneDrive files online only, counted by their size, never read.
+    pub online_only: u32,
+    /// The walk was stopped (Arrêter, or the drive went away): totals are what it found.
+    pub stopped: bool,
+    /// The drive went away during the walk.
+    pub gone: bool,
+}
+
+/// A line of the measure's list.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageRowView {
+    /// Its name.
+    pub name: String,
+    /// A file's size, a folder's total.
+    pub size: u64,
+    /// Its part of the folder seen, 0..1.
+    pub share: f32,
+    /// Files in it; 1 for a file.
+    pub files: u64,
+    /// A folder: Entrée goes into it.
+    pub dir: bool,
+}
+
+/// A cell of the measure's map.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageCellView {
+    /// The row it draws; `None` for the cell of the smallest entries.
+    pub row: Option<u32>,
+    /// How many entries the last cell holds (« 50 autres »); 0 for a row's cell.
+    pub rest: u32,
+    /// Left, 0..1.
+    pub x: f32,
+    /// Top, 0..1.
+    pub y: f32,
+    /// Width, 0..1.
+    pub w: f32,
+    /// Height, 0..1.
+    pub h: f32,
 }
 
 /// What the quick view or the viewer shows of an entry.
@@ -588,6 +662,7 @@ impl Core {
             agents: self.agents_view(),
             dialog: self.dialog_view(),
             preview: self.quick_view(),
+            disk_usage: self.disk_usage_view(),
             viewer: self.viewer_view(),
             search: self.search_view(),
             index_tip: self.index_tip(),

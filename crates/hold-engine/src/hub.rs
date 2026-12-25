@@ -64,6 +64,7 @@ use hold_core::terminal::Installed;
 
 use crate::archives::{ArchiveFinder, InArchive};
 use crate::clip::{ClipSink, ClipSource, Clipboard};
+use crate::disk_usage::{Measurer, UsageSink};
 use crate::drives::DrivesSink;
 use crate::finder::{self, FindSink, Finder, Found};
 use crate::icons::Icons;
@@ -202,6 +203,9 @@ pub struct HubConfig {
     pub facts: Option<Arc<dyn FactSource>>,
     /// Runs Alt F7's searches (lot 5); `None` runs none (a results tab stays « Recherche… »).
     pub finder: Option<Arc<Finder>>,
+    /// Measures Utilisation du disque (Ctrl Maj U, lot 8); `None` measures nothing (the pane
+    /// stays « Mesure… »).
+    pub measurer: Option<Arc<Measurer>>,
     /// Berth's settings file (`%APPDATA%\Berth\settings.json`), followed with Windows'
     /// accent colour and the terminals by the `hold-look` thread (lot 6); `None` starts no
     /// such thread.
@@ -297,6 +301,8 @@ struct Inner {
     facts_delivered: AtomicUsize,
     /// Alt F7's searches.
     finder: Option<Arc<Finder>>,
+    /// Utilisation du disque's walks.
+    measurer: Option<Arc<Measurer>>,
     /// The run each tab's search was started with last; a tab stopped is not here. What reads
     /// the facts of a search's results gives up when its run is no longer there.
     find_runs: Arc<Mutex<HashMap<TabId, u64>>>,
@@ -462,6 +468,7 @@ impl Hub {
                 facts: config.facts,
                 facts_delivered: AtomicUsize::new(0),
                 finder: config.finder,
+                measurer: config.measurer,
                 find_runs: Arc::default(),
                 dirs,
                 comparing: Mutex::default(),
@@ -947,6 +954,13 @@ impl Inner {
             let sink: Arc<dyn SizeSink> = Arc::new(SizesTo(self.me.clone()));
             self.sizer
                 .start(job.tab, job.epoch, job.walk, job.path, sink);
+        }
+        if let (Some(measurer), Some(token)) = (&self.measurer, fx.stop_disk_usage) {
+            measurer.stop(token);
+        }
+        if let (Some(measurer), Some(job)) = (&self.measurer, fx.disk_usage) {
+            let sink: Arc<dyn UsageSink> = Arc::new(UsageTo(self.me.clone()));
+            measurer.start(job.token, job.root, sink);
         }
         for job in fx.open {
             let me = self.me.clone();
@@ -2017,6 +2031,17 @@ impl SizeSink for SizesTo {
     fn size(&self, tab: TabId, epoch: u64, index: u32, size: FolderSize) {
         if let Some(inner) = self.0.upgrade() {
             inner.intent(move |core| core.on_size(tab, epoch, index, size));
+        }
+    }
+}
+
+/// Utilisation du disque's news, into the state: through the queue, as intents.
+struct UsageTo(Weak<Inner>);
+
+impl UsageSink for UsageTo {
+    fn news(&self, token: u64, news: hold_core::disk_tree::UsageNews) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.intent(move |core| core.on_disk_usage(token, news));
         }
     }
 }

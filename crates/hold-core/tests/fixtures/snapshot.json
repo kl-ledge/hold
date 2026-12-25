@@ -420,6 +420,11 @@
       "context": "viewer"
     },
     {
+      "keys": "Ctrl+Shift+U",
+      "action": "diskUsage",
+      "context": "list"
+    },
+    {
       "keys": "F3",
       "action": "view",
       "context": "list"
@@ -1148,6 +1153,7 @@
   "agents": null,
   "dialog": null,
   "preview": null,
+  "diskUsage": null,
   "viewer": null,
   "search": null,
   "indexTip": "",
