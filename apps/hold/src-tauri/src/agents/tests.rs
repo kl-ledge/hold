@@ -387,3 +387,36 @@ fn once_stopped_the_pipe_never_opens() {
     assert_eq!(to_the_end(r.client()), 0);
     assert_eq!(r.agents.count(), 0);
 }
+
+/// The person's Hold tries [`RELEASE`] to have the pipe: one that serves nobody is gone by then,
+/// also when a client comes at the last moment and says nothing.
+#[test]
+fn a_hold_that_serves_nobody_lets_the_pipe_go_in_time() {
+    let identifier = format!("hold-app-test-nobody-{}", std::process::id());
+    let name = pipe_name(&identifier);
+    let start = Instant::now();
+    let ends = thread::spawn(move || {
+        serve_nobody(&identifier, NotServing::Off);
+        start.elapsed()
+    });
+    let first = RefCell::new(None);
+    until("the pipe", || {
+        *first.borrow_mut() = PipeStream::connect(&name, LONG).ok();
+        first.borrow().is_some()
+    });
+    let mut asks = first.into_inner().unwrap();
+    let mut replies = BufReader::new(asks.try_clone().unwrap());
+    let hello = Hello {
+        protocol: PROTOCOL,
+        client: "test".into(),
+    };
+    write_frame(&mut asks, &hello).unwrap();
+    let told = soon(move || read_frame::<Welcome>(&mut replies)).unwrap();
+    let why = NotServing::Off;
+    assert_eq!(told, Some(Welcome::NotServing { why }));
+    drop(asks);
+    thread::sleep((SAYING - Duration::from_millis(200)).saturating_sub(start.elapsed()));
+    let _silent = PipeStream::connect(&name, LONG).expect("connected");
+    let took = soon(move || ends.join()).unwrap();
+    assert!(took < RELEASE + Duration::from_millis(400), "{took:?}");
+}

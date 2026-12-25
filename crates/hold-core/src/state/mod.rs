@@ -381,6 +381,9 @@ pub struct Effects {
     pub edit: Vec<EditJob>,
     /// Hold is to quit.
     pub quit: bool,
+    /// The update that is ready is to be installed, once every operation has ended
+    /// ([`Core::install_update`]).
+    pub install: bool,
     /// The search to run in the index (Ctrl F), in place of the one before.
     pub search: Option<SearchJob>,
     /// The search to run in the open folder (Ctrl F), in place of the one before.
@@ -475,6 +478,7 @@ impl Effects {
         }
         self.edit.extend(other.edit);
         self.quit |= other.quit;
+        self.install |= other.install;
         if other.search.is_some() {
             self.search = other.search;
         }
@@ -538,6 +542,7 @@ impl Effects {
             && self.preview.is_none()
             && self.edit.is_empty()
             && !self.quit
+            && !self.install
             && self.search.is_none()
             && self.here.is_none()
             && !self.here_stop
@@ -875,6 +880,11 @@ impl Core {
         true
     }
 
+    /// Whether the drives were read: they are a moment after the start.
+    pub fn drives_known(&self) -> bool {
+        !self.drives.is_empty()
+    }
+
     /// Where Hold's own update stands.
     pub fn update(&self) -> &UpdateView {
         &self.update
@@ -894,7 +904,7 @@ impl Core {
     /// Claims the install of the update that is ready: the state becomes
     /// [`UpdateView::Installing`] and it returns its version; `None`, and nothing changes,
     /// when no update is ready (a second click while it installs).
-    pub fn begin_update_install(&mut self) -> Option<String> {
+    pub(crate) fn begin_update_install(&mut self) -> Option<String> {
         let UpdateView::Ready { version } = &self.update else {
             return None;
         };
@@ -903,6 +913,11 @@ impl Core {
             version: version.clone(),
         };
         Some(version)
+    }
+
+    /// Whether Hold's update is being installed: nothing starts any more, and no agent comes in.
+    pub fn installing(&self) -> bool {
+        matches!(self.update, UpdateView::Installing { .. })
     }
 
     /// Stores where Hold's own update stands, to publish.
