@@ -1218,6 +1218,7 @@ fn a_redo_refused_can_be_asked_again() {
         done: vec![Done::Copied {
             from: r"E:\arch\z.txt".into(),
             to: r"E:\copies\z.txt".into(),
+            made: None,
         }],
         ..Outcome::default()
     };

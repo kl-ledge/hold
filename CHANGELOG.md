@@ -17,6 +17,7 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 ### Fixes
 
 - Ctrl Z after a copy or a move leaves a file changed while the others were still coming: it went to the Recycle Bin, or back, with the change
+- Ctrl Z after the copy of a folder leaves what was changed or added in it since: it went to the Recycle Bin with the folder
 - the temporary file of a copy that did not end, held by another program at that moment, is removed once the program lets it go, for 2 seconds after the copies
 
 ## 0.9.4 - 2026-12-25

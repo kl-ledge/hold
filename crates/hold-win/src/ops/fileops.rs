@@ -317,8 +317,8 @@ pub struct Tracker {
     /// (source, result) for every item done: the new copy or the moved item. Used to build
     /// the undo.
     pub results: Mutex<Vec<(PathBuf, PathBuf)>>,
-    /// Each file of `results` as it was once in place: its path there, what Windows says of it, and
-    /// its number ([`super::fastcopy::file_number`]). The others can take long after it, and the
+    /// Each file and folder of `results`, those in a folder that was copied too, as it was once in
+    /// place: its path there, what Windows says of it, and its number ([`super::fastcopy::file_number`]). The others can take long after it, and the
     /// person work on it meanwhile: the undo is not to take that for the copy.
     pub landed: Mutex<Vec<(PathBuf, std::fs::Metadata, Option<u128>)>>,
     /// The work waits while this is set: Hold's engine in its own loops, the shell's engine
@@ -464,13 +464,9 @@ impl Tracker {
         }
     }
 
-    /// Notes the file that just came at `at`, in [`Tracker::landed`]. (A folder is known by its
-    /// number alone.)
+    /// Notes the file or the folder that just came at `at`, in [`Tracker::landed`].
     pub(super) fn lands(&self, at: &Path) {
-        if let Ok(m) = std::fs::symlink_metadata(crate::wide::verbatim(at))
-            && !m.is_dir()
-        {
-            let number = super::fastcopy::file_number(at);
+        if let Some((m, number)) = super::fastcopy::look(at) {
             lock(&self.landed).push((at.to_path_buf(), m, number));
         }
     }
