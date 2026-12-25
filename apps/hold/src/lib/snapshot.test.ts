@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import agents from "../../../../crates/hold-core/tests/fixtures/agents.json";
 import previews from "../../../../crates/hold-core/tests/fixtures/previews.json";
 import rows from "../../../../crates/hold-core/tests/fixtures/rows.json";
+import link from "../../../../crates/hold-core/tests/fixtures/link.json";
 import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
 import { isAction, isRowsPage, isSnapshot } from "./snapshotGuards";
 
@@ -299,4 +300,12 @@ test("Ctrl Maj F5's window passes the guard, a kind it does not know does not", 
   expect(isSnapshot({ ...fixture, link })).toBe(true);
   expect(isSnapshot({ ...fixture, link: { ...link, kind: "lnk" } })).toBe(false);
   expect(isSnapshot({ ...fixture, link: { ...link, lines: [{ from: "a", to: "b", refusal: null }] } })).toBe(false);
+});
+
+test("Ctrl Maj F5's window as Rust writes it passes the guard (lot 8)", () => {
+  // (link.json: the four kinds, two greyed with their reason, a name taken, nothing can be made)
+  expect(isSnapshot({ ...fixture, link: link.link })).toBe(true);
+  expect(link.link.kinds.map((kind) => kind.kind)).toEqual(["shortcut", "symbolic", "junction", "hard"]);
+  expect(link.link.kinds.filter((kind) => kind.refusal !== null)).toHaveLength(2);
+  expect(link.link.lines.some((line) => line.refusal !== "")).toBe(true);
 });

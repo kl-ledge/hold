@@ -384,3 +384,73 @@ fn the_sort_in_the_fixture_is_the_default_one() {
         }
     );
 }
+
+/// Ctrl Maj F5's window as the front draws it (lot 8): `Photos` and `budget-2027.xlsx` marked on
+/// `D:\Documents`, the links going to `E:\Sauvegarde` (another volume, NTFS, symbolic links
+/// allowed): the junction and the hard link greyed with their reason, and a shortcut's name
+/// already taken there.
+#[test]
+fn link_matches_fixture() {
+    use hold_core::links::LinkFacts;
+
+    let pane = |path: &str| PaneSession {
+        tabs: vec![TabSession {
+            path: path.into(),
+            sort: SortSpec::default(),
+            view: View::Details,
+            locked: false,
+        }],
+        active: 0,
+    };
+    let settings = Settings {
+        session: Session {
+            panes: vec![pane(r"D:\Documents"), pane(r"E:\Sauvegarde")],
+            active_pane: 0,
+            split: true,
+        },
+        ..Settings::default()
+    };
+    let mut core = Core::new(settings, PathBuf::from(r"C:\Users\moi"), Env::plain());
+    let fx = core.start();
+    let at = 1_797_586_860_000;
+    for job in &fx.list {
+        let entries: Arc<[Entry]> = if job.dir == PathBuf::from(r"D:\Documents") {
+            vec![
+                Entry::new("Photos", EntryKind::Dir, 0, at, 0),
+                Entry::new("budget-2027.xlsx", EntryKind::File, 59_597, at, 0),
+            ]
+        } else {
+            vec![Entry::new(
+                "budget-2027 - Raccourci.lnk",
+                EntryKind::File,
+                1_024,
+                at,
+                0,
+            )]
+        }
+        .into();
+        let order: Arc<[u32]> = (0..entries.len() as u32).collect();
+        core.on_progress(job.tab, job.generation, entries, order, true);
+    }
+    core.act(Action::Down, 20, 1);
+    core.act(Action::MarkNoSize, 20, 1);
+    core.act(Action::MarkNoSize, 20, 1);
+    let job = core
+        .act(Action::CreateLink, 20, 1)
+        .link_checks
+        .pop()
+        .expect("the window asks what Windows allows");
+    core.on_link_check(
+        job.id,
+        LinkFacts {
+            dest_ntfs: true,
+            symlinks: true,
+            dest_volume: r"E:\".into(),
+            volumes: vec![r"D:\".into(), r"D:\".into()],
+            taken: vec!["budget-2027 - raccourci.lnk".into()],
+        },
+    );
+    let link = core.snapshot().link.expect("the window is open");
+    let got = serde_json::to_string_pretty(&serde_json::json!({ "link": link })).unwrap() + "\n";
+    check(&fixture("link.json"), &got);
+}
