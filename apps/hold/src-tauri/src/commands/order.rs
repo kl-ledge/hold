@@ -11,6 +11,31 @@ struct Command {
     body: String,
 }
 
+/// The sources of the page under `folder` that call Tauri's commands by themselves: only `ipc.ts`
+/// and `intentOrder.ts` may.
+fn direct_callers(folder: &Path, found: &mut Vec<String>) {
+    for entry in std::fs::read_dir(folder).expect("a folder of the page") {
+        let path = entry.expect("entry").path();
+        if path.is_dir() {
+            direct_callers(&path, found);
+            continue;
+        }
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let kept = ["ipc.ts", "intentOrder.ts", "testSetup.ts"].contains(&name.as_ref());
+        let read = name.ends_with(".ts") || name.ends_with(".tsx");
+        if kept || !read || name.contains(".test.") {
+            continue;
+        }
+        if calls_by_itself(&std::fs::read_to_string(&path).expect("source")) {
+            found.push(path.display().to_string());
+        }
+    }
+}
+
+fn calls_by_itself(source: &str) -> bool {
+    source.contains("@tauri-apps/api/core") || source.contains("__TAURI")
+}
+
 /// The commands of a source file.
 fn commands(source: &str) -> Vec<Command> {
     let source = source.replace("\r\n", "\n");
@@ -86,6 +111,16 @@ fn the_intents_keep_the_page_s_order_and_nothing_else_is_on_the_window_s_thread(
     assert_eq!(names, super::allow_list::registered());
     let faults: Vec<_> = found.iter().filter_map(|c| fault(c, page)).collect();
     assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+#[test]
+fn the_views_call_commands_through_ipc_alone() {
+    let mut found = Vec::new();
+    let page = Path::new(env!("CARGO_MANIFEST_DIR")).join("../src");
+    direct_callers(&page, &mut found);
+    assert!(found.is_empty(), "a call out of the order: {found:?}");
+    // (the reading sees one)
+    assert!(calls_by_itself(include_str!("../../../src/lib/ipc.ts")));
 }
 
 #[test]

@@ -12,7 +12,10 @@ import { vi } from "vitest";
 
 vi.mock("./lib/intentOrder", async () => {
   const { invoke } = await import("@tauri-apps/api/core");
-  return { intent: (command: string, ...args: [Record<string, unknown>?]) => invoke(command, ...args) };
+  return {
+    intent: (command: string, ...args: [Record<string, unknown>?]) => invoke(command, ...args),
+    afterIntents: (then: () => void) => then(),
+  };
 });
 
 if (typeof window !== "undefined" && typeof window.matchMedia !== "function") {

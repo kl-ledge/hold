@@ -12,6 +12,7 @@ mod app;
 mod commands;
 mod icons;
 mod instance;
+mod once;
 mod publish;
 mod settings_window;
 mod startup;
@@ -51,7 +52,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .register_asynchronous_uri_scheme_protocol(icons::SCHEME, icons::handle)
         .register_asynchronous_uri_scheme_protocol(view::SCHEME, view::handle)
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(once::once(tauri::generate_handler![
             commands::get_snapshot,
             commands::rows::rows,
             commands::act::act,
@@ -134,7 +135,7 @@ fn main() {
             commands::settings::settings_show_backup,
             commands::settings::settings_save_now,
             commands::settings::settings_show_file,
-        ])
+        ]))
         .setup(move |app| {
             app::setup(app, started, asked)?;
             Ok(())
