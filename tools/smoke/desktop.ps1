@@ -49,6 +49,22 @@ public static class Desk {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettingsW(string d, int m, ref DEVMODE v);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsW(ref DEVMODE v, uint flags);
 
+    [DllImport("user32.dll")] static extern IntPtr SendMessageTimeoutW(IntPtr w, uint m, IntPtr wp, IntPtr lp, uint how, uint ms, out IntPtr answer);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool ShutdownBlockReasonQuery(IntPtr w, StringBuilder s, ref uint n);
+
+    // What Windows sends each window as it shuts down. The answer; -1 without one in 10 s, or if its program ended.
+    public static long EndSession(IntPtr w, uint message, int ends) {
+        IntPtr answer;
+        return SendMessageTimeoutW(w, message, new IntPtr(ends), IntPtr.Zero, 0, 10000, out answer) == IntPtr.Zero ? -1 : answer.ToInt64();
+    }
+
+    // What the window gives Windows for not shutting down, or null.
+    public static string BlockReason(IntPtr w) {
+        uint n = 400;
+        var s = new StringBuilder((int)n);
+        return ShutdownBlockReasonQuery(w, s, ref n) ? s.ToString() : null;
+    }
+
     delegate bool OnWindow(IntPtr w, IntPtr l);
     [DllImport("user32.dll")] static extern bool EnumWindows(OnWindow f, IntPtr l);
 

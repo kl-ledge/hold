@@ -817,8 +817,8 @@ fn skip_and_keep_both_and_as() {
     assert!(dst.join("dossier (2)").is_dir());
 }
 
-/// What closing Hold and installing its update wait for: a big new file is written under its final
-/// name, and stopped midway it goes.
+/// What closing Hold, installing its update and the end of Windows wait for: a big new file stopped
+/// midway goes, and never had its name.
 #[test]
 fn a_big_file_cancelled_midway_leaves_nothing_under_its_name() {
     let b = Scratch::new("cancel-big");
@@ -831,10 +831,10 @@ fn a_big_file_cancelled_midway_leaves_nothing_under_its_name() {
         Arc::new(AtomicBool::new(false)),
         Arc::<AtomicBool>::default(),
     );
-    let (stop, there, at) = (cancel.clone(), seen.clone(), copy.clone());
+    let (stop, there, at) = (cancel.clone(), seen.clone(), dst.clone());
     let t = Tracker::new(
         Box::new(move |_, _, _| {
-            if at.exists() {
+            if parts_left(&at) > 0 {
                 there.store(true, Ordering::Relaxed);
                 stop.store(true, Ordering::Relaxed);
             }
@@ -846,7 +846,8 @@ fn a_big_file_cancelled_midway_leaves_nothing_under_its_name() {
     let sources = std::slice::from_ref(&src);
     assert!(!transfer(Transfer::Copy, sources, &dst, Arc::new(t)).unwrap());
     assert!(seen.load(Ordering::Relaxed), "stopped before it began");
-    assert!(!copy.exists(), "a part-written file stays");
+    assert!(!copy.exists(), "a part-written file has the name");
+    assert_eq!(parts_left(&dst), 0, "a part-written file stays");
     assert_eq!(std::fs::metadata(&src).unwrap().len(), long);
 }
 
@@ -1815,4 +1816,145 @@ fn a_file_of_200_mb_at_20_mb_s_takes_ten_seconds() {
         std::fs::metadata(dst.join("gros.bin")).unwrap().len(),
         200 << 20
     );
+}
+
+/// Set for the process that [`a_copy_cut_by_the_end_of_its_process_never_looks_whole`] starts: the
+/// folder it copies in.
+const CUT: &str = "HOLD_TEST_CUT_COPY";
+
+/// Not a test by itself: the copy that is cut, in a process of its own.
+#[test]
+fn copy_to_cut() {
+    let Some(dir) = std::env::var_os(CUT).map(PathBuf::from) else {
+        return;
+    };
+    let t = tracker();
+    t.limit.store(8 << 20, Ordering::Relaxed);
+    let _ = transfer(
+        Transfer::Copy,
+        &[dir.join("source")],
+        &dir.join("cible"),
+        Arc::new(t),
+    );
+}
+
+/// Windows shutting down, a power cut, the Task Manager: Hold ends in the middle of a file. What
+/// is there under the file's own name is whole, or is not there.
+#[test]
+fn a_copy_cut_by_the_end_of_its_process_never_looks_whole() {
+    let b = Scratch::new("cut");
+    let (src, dst) = (b.0.join("source"), b.0.join("cible"));
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::create_dir_all(&dst).unwrap();
+    let big: Vec<u8> = (0..48u32 << 20).map(|i| (i % 253) as u8 + 1).collect();
+    std::fs::write(src.join("gros.bin"), &big).unwrap();
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "ops::fastcopy::tests::copy_to_cut"])
+        .env(CUT, &b.0)
+        .spawn()
+        .unwrap();
+    // (6 s at its speed limit: cut once it is under way)
+    let begun =
+        || std::fs::read_dir(dst.join("source")).is_ok_and(|d| d.flatten().next().is_some());
+    let until = Instant::now() + Duration::from_secs(20);
+    while !begun() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(child.try_wait().unwrap().is_none(), "the copy is under way");
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let left: Vec<_> = std::fs::read_dir(dst.join("source"))
+        .unwrap()
+        .flatten()
+        .map(|e| {
+            let bytes = std::fs::read(e.path()).unwrap();
+            let good = bytes.iter().zip(&big).take_while(|(a, b)| a == b).count();
+            (e.file_name(), bytes.len(), good)
+        })
+        .collect();
+    assert!(!dst.join("source/gros.bin").exists(), "{left:?}");
+}
+
+/// A name that has no room for the temporary one's additions is copied all the same, in bytes too
+/// (three for each « 日 »).
+#[test]
+fn a_name_as_long_as_they_come_is_copied() {
+    let b = Scratch::new("long");
+    let (src, dst) = (b.0.join("source"), b.0.join("cible"));
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::create_dir_all(&dst).unwrap();
+    let names = [
+        format!("{}1.txt", "a".repeat(250)),
+        format!("{}2.txt", "a".repeat(250)),
+        format!("{}.txt", "日".repeat(251)),
+    ];
+    for n in &names {
+        let bytes = n.repeat(PART_MIN as usize / n.len() + 1);
+        std::fs::write(long_path_buf(&src.join(n)), bytes).unwrap();
+        let part = part_name(&dst.join(n), "4294967295-99999");
+        assert!(part.file_name().unwrap().len() <= NAME_MAX);
+    }
+    let sources: Vec<_> = names.iter().map(|n| src.join(n)).collect();
+    assert!(transfer(Transfer::Copy, &sources, &dst, Arc::new(tracker())).unwrap());
+    for n in &names {
+        let there = std::fs::read_to_string(long_path_buf(&dst.join(n))).unwrap();
+        assert!(there.starts_with(n) && there.len() as u64 >= PART_MIN);
+    }
+    assert_eq!(parts_left(&dst), 0);
+}
+
+/// `p` for the standard library, however long.
+fn long_path_buf(p: &Path) -> PathBuf {
+    PathBuf::from(format!(r"\\?\{}", p.display()))
+}
+
+/// A file that takes the name while the copy is under way stays, and the copy leaves nothing, be its
+/// source read-only.
+#[test]
+fn a_name_taken_during_the_copy_is_kept() {
+    let b = Scratch::new("taken");
+    let (src, dst) = (b.0.join("a.txt"), b.0.join("cible"));
+    std::fs::create_dir_all(&dst).unwrap();
+    std::fs::write(&src, vec![b'n'; PART_MIN as usize]).unwrap();
+    let mut perm = std::fs::metadata(&src).unwrap().permissions();
+    perm.set_readonly(true);
+    std::fs::set_permissions(&src, perm).unwrap();
+    std::fs::write(dst.join("a.txt"), b"d'un autre").unwrap();
+    let t = tracker();
+    let run = Run::new(&t, PART_MIN);
+    let job = Job {
+        src: src.clone(),
+        dst: dst.join("a.txt"),
+        size: PART_MIN,
+        op: Op::Copy,
+        replace: false,
+        only: None,
+    };
+    assert!(matches!(run_job(&job, &run), Err(NotReplaced::Refused(_))));
+    assert_eq!(std::fs::read(dst.join("a.txt")).unwrap(), b"d'un autre");
+    assert_eq!(parts_left(&dst), 0);
+}
+
+/// Another program has the new file open as it is whole: the copy waits for it, a little.
+#[test]
+fn a_file_looked_at_as_it_is_whole_gets_its_name() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let b = Scratch::new("looked");
+    let (tmp, dst) = (b.0.join(".a.txt.1-1.holdpart"), b.0.join("a.txt"));
+    std::fs::write(&tmp, b"neuf").unwrap();
+    // (reading shared, not deleting nor renaming)
+    let open = std::fs::File::options()
+        .read(true)
+        .share_mode(1)
+        .open(&tmp)
+        .unwrap();
+    assert!(move_into_place(&tmp, &dst, false).is_err(), "it is held");
+    let looks = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(60));
+        drop(open);
+    });
+    give_name(&tmp, &dst).unwrap();
+    looks.join().unwrap();
+    assert_eq!(std::fs::read(&dst).unwrap(), b"neuf");
 }
