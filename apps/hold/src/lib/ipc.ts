@@ -598,6 +598,17 @@ export const compareSet = (id: number, choices: CompareChoices) => intent<void>(
 export const compareRun = (id: number) => intent<void>("compare_run", { id });
 
 /**
+ * « Comparer » with the folders typed in the window's fields (`%NOM%` expanded, one not from a root read from the folder
+ * it replaces): compared from nothing. A path that cannot be a folder is refused in `alert`; a folder that does not exist
+ * is said there by the comparison. The window stays open either way.
+ * @param id - The window's number.
+ * @param left - What the « Dossier de gauche » field holds.
+ * @param right - What the « Dossier de droite » field holds.
+ * @returns The command's pending result.
+ */
+export const compareSetPaths = (id: number, left: string, right: string) => intent<void>("compare_set_paths", { id, left, right });
+
+/**
  * « Arrêter »: the comparison stops; what it found stays.
  * @param id - The window's number.
  * @returns The command's pending result.

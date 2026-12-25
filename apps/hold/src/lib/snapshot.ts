@@ -503,6 +503,8 @@ export interface CompareView {
   alert: string | null;
   /** How the last comparison ended; `null` while one runs. */
   end: CompareEndView | null;
+  /** What the last comparison left aside, in words, after the bilan (« Comparaison arrêtée : tout n’a pas été vu. 2 emplacements illisibles. »); `null` when it saw everything, or while one runs. */
+  endNote: string | null;
   /** « Synchroniser… »'s confirmation, while it is open. */
   confirm: SyncConfirmView | null;
 }
