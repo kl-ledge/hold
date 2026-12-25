@@ -184,6 +184,10 @@ pub struct LinkLine {
     pub refusal: String,
 }
 
+/// Windows refused a symbolic link while it was being made, though the window offered it
+/// (decision 85).
+pub const NO_SYMLINK: &str = "Windows refuse le lien symbolique sans le mode développeur.";
+
 /// What already has a name in the links' folder.
 pub const TAKEN: &str = "Ce nom existe déjà dans le dossier.";
 /// Two of the links would have one name.

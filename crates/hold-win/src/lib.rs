@@ -29,6 +29,7 @@ pub mod idle;
 pub mod index_dir;
 pub mod instance;
 pub mod launch;
+pub mod links;
 pub mod listing;
 pub mod menu_theme;
 pub mod netprobe;

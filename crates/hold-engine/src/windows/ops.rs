@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hold_archive::{LINKS_NAMED, Secret};
+use hold_core::links::{LinkKind, NO_SYMLINK};
 use hold_core::listing::ListError;
 use hold_core::multi_rename::{self, Stopped};
 use hold_core::ops::check::quoted;
@@ -99,6 +100,7 @@ impl OpSource for WinOps {
             Work::MultiRename { dir, names } => run.rename_all(dir, names),
             Work::NewFolder { path } => run.new_folder(path),
             Work::NewFile { path } => run.new_file(path),
+            Work::CreateLinks { kind, dest, links } => run.create_links(*kind, dest, links),
             Work::Extract {
                 archive,
                 members,
@@ -1373,6 +1375,34 @@ impl<'a> Run<'a> {
         match made {
             Ok(p) => self.out.done.push(Done::Created { path: p }),
             Err(e) => self.fail(name_of(at), self.why(&e)),
+        }
+    }
+
+    /// Ctrl Maj F5: each link in turn; a name taken meanwhile is not replaced, that link fails.
+    /// Each one made is undone by sending it to the recycle bin.
+    fn create_links(&mut self, kind: LinkKind, dest: &Path, links: &[(Source, String)]) {
+        let total = links.len() as u64;
+        for (i, (source, name)) in links.iter().enumerate() {
+            if self.ctl.cancelled() {
+                break;
+            }
+            self.ctl.progress(Progress {
+                items: i as u64,
+                total_items: total,
+                ..Progress::default()
+            });
+            let at = path::join(dest, name);
+            match hold_win::links::create(kind, &source.path, &at) {
+                Ok(()) => self.out.done.push(Done::Created { path: at }),
+                Err(e) => {
+                    let why = match e.raw_os_error() {
+                        Some(hold_win::links::PRIVILEGE_NOT_HELD) => NO_SYMLINK.to_string(),
+                        Some(code) => self.code(code),
+                        None => e.to_string(),
+                    };
+                    self.fail(name.clone(), why);
+                }
+            }
         }
     }
 

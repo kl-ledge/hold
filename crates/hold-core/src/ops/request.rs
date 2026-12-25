@@ -160,6 +160,16 @@ pub enum Work {
         /// Each entry's name and its new one; only names that change.
         names: Vec<(String, String)>,
     },
+    /// Ctrl Maj F5 (lot 8): links of one kind in `dest`, each to its original. A name taken
+    /// meanwhile is not replaced: that link fails. Ctrl Z sends the links to the recycle bin.
+    CreateLinks {
+        /// The kind.
+        kind: crate::links::LinkKind,
+        /// The folder of the links.
+        dest: PathBuf,
+        /// Each original and its link's name.
+        links: Vec<(Source, String)>,
+    },
     /// A new folder; with `\` in its name, the folders between made at once.
     NewFolder {
         /// The folder.
@@ -336,7 +346,8 @@ impl Work {
             Work::Rename { .. }
             | Work::MultiRename { .. }
             | Work::NewFolder { .. }
-            | Work::NewFile { .. } => true,
+            | Work::NewFile { .. }
+            | Work::CreateLinks { .. } => true,
             Work::Transfer {
                 mode: Mode::Move,
                 sources,
@@ -399,6 +410,7 @@ impl Work {
             | Work::Delete { sources, .. } => of(sources),
             Work::Rename { to, .. } => path::parent(to),
             Work::MultiRename { dir, .. } => Some(dir.clone()),
+            Work::CreateLinks { dest, .. } => Some(dest.clone()),
             Work::NewFolder { path } | Work::NewFile { path } => path::parent(path),
             Work::OpenMember { archive, .. } => path::parent(archive),
             Work::Check { archives } => path::parent(archives.first()?),
@@ -441,6 +453,10 @@ impl Work {
             Work::Check { archives } => archives.clone(),
             Work::Rename { from, to } => vec![from.clone(), to.clone()],
             Work::MultiRename { dir, names } => both_names(dir, names),
+            // (the originals, then the links)
+            Work::CreateLinks { dest, links, .. } => (links.iter().map(|(s, _)| s.path.clone()))
+                .chain(links.iter().map(|(_, name)| dest.join(name)))
+                .collect(),
             Work::NewFolder { path } | Work::NewFile { path } => vec![path.clone()],
             Work::Steps(steps) => steps
                 .iter()

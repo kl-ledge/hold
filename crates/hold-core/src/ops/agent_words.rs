@@ -296,6 +296,10 @@ fn title(work: &Work, undoable: bool, whole: bool) -> String {
                 folder(dir, whole)
             )
         }
+        Work::CreateLinks { kind, dest, links } => {
+            let made = crate::links::button(*kind, links.len());
+            format!("{made} dans {}", folder(dest, whole))
+        }
         Work::NewFolder { path } | Work::NewFile { path } => {
             let kind = match work {
                 Work::NewFolder { .. } => "dossier",
@@ -375,6 +379,8 @@ fn action(work: &Work, whole: bool) -> String {
         },
         // (its folder is the line's place: `Renommer 6 éléments`)
         Work::MultiRename { names, .. } => format!("Renommer {}", items(names.len())),
+        // (`Créer 2 raccourcis`, the folder is the line's place)
+        Work::CreateLinks { kind, links, .. } => crate::links::button(*kind, links.len()),
         Work::Duplicate { .. }
         | Work::Recycle { .. }
         | Work::Delete { .. }
@@ -422,6 +428,7 @@ fn from(work: &Work) -> Option<PathBuf> {
         | Work::MultiRename { .. }
         | Work::NewFolder { .. }
         | Work::NewFile { .. }
+        | Work::CreateLinks { .. }
         | Work::Steps(_) => work.place(),
     }
 }
@@ -540,6 +547,7 @@ fn place(work: &Work, whole: bool) -> String {
         | Work::MultiRename { .. }
         | Work::NewFolder { .. }
         | Work::NewFile { .. }
+        | Work::CreateLinks { .. }
         | Work::Compress { .. } => from(work.place().into_iter().collect(), "dans"),
         Work::OpenMember { .. } | Work::Check { .. } | Work::Steps(_) => String::new(),
     }
@@ -570,6 +578,10 @@ fn undone(work: &Work, whole: bool) -> String {
         }
         Work::Rename { .. } => "l’ancien nom est revenu".to_string(),
         Work::MultiRename { .. } => "les anciens noms sont revenus".to_string(),
+        Work::CreateLinks { links, .. } => match links.len() {
+            1 => "le lien est à la corbeille".to_string(),
+            _ => "les liens sont à la corbeille".to_string(),
+        },
         Work::Transfer { sources, .. } | Work::Duplicate { sources, .. } => match sources.len() {
             1 => "la copie est à la corbeille".to_string(),
             _ => "les copies sont à la corbeille".to_string(),
@@ -666,7 +678,9 @@ fn participles(work: &Work) -> [&'static str; 3] {
         }
         Work::Compress { .. } => ["compressé", "compressés", "compressée"],
         Work::Rename { .. } | Work::MultiRename { .. } => ["renommé", "renommés", "renommée"],
-        Work::NewFolder { .. } | Work::NewFile { .. } => ["créé", "créés", "créée"],
+        Work::NewFolder { .. } | Work::NewFile { .. } | Work::CreateLinks { .. } => {
+            ["créé", "créés", "créée"]
+        }
         Work::Steps(_) => ["annulé", "annulés", "annulée"],
         Work::Check { .. } => ["testé", "testés", "testée"],
     }

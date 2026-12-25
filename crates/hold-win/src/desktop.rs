@@ -140,7 +140,7 @@ fn judge(
     (session.is_none_or(|s| s == 0) || !shell).then_some(Apart::NoDesktop)
 }
 
-fn elevation() -> Option<TOKEN_ELEVATION_TYPE> {
+pub(crate) fn elevation() -> Option<TOKEN_ELEVATION_TYPE> {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     let mut token = HANDLE::default();
     // SAFETY: the process's own pseudo handle; `token` receives a handle, owned from here on.
