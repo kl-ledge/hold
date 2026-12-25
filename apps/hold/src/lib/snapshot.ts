@@ -467,6 +467,21 @@ export interface Snapshot {
   theme: ThemeView;
   /** Couleurs des fichiers: the rules' colours, in their order (`#C9A24A`), as a row's `color` index reads them; empty while the switch is off. */
   fileColors: string[];
+  /** The last paths or names the clipboard took (Ctrl Maj C, Ctrl Alt C, the menu): where they were taken lights up once. */
+  copied: Copied | null;
+}
+
+/** What of a tab was copied as text: a row, the marked entries, or the open folder. */
+export type CopiedWhat = { kind: "row"; row: number } | { kind: "marked" } | { kind: "folder" };
+
+/** A text the clipboard took. */
+export interface Copied {
+  /** Goes up with each copy. */
+  seq: number;
+  /** The tab it was taken from. */
+  tab: TabId;
+  /** What of it. */
+  what: CopiedWhat;
 }
 
 // ---- Lot 6: the Settings window ----
@@ -1336,7 +1351,7 @@ export type KeymapPreview =
   | { state: "unreadable"; path: string; reason: string }
   /** « Ce fichier n'est pas un fichier de raccourcis de Hold. » */
   | { state: "notKeymap"; path: string }
-  /** A `wincmd.ini`: « Importer depuis Total Commander » instead. */
+  /** A `wincmd.ini`, Total Commander's: Hold says so and refuses it as a keymap. */
   | { state: "totalCommander"; path: string }
   | {
       state: "ready";
