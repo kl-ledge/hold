@@ -50,8 +50,13 @@ impl Rig {
 
     /// Calls on a thread of its own.
     fn call(&self, request: Request) -> Receiver<Answer> {
-        let (link, (tell, answer)) = (self.link.clone(), mpsc::channel());
-        thread::spawn(move || tell.send(link.call(request)));
+        self.call_until(request, &GivenUp::default())
+    }
+
+    fn call_until(&self, request: Request, given_up: &GivenUp) -> Receiver<Answer> {
+        let (link, given_up) = (self.link.clone(), given_up.clone());
+        let (tell, answer) = mpsc::channel();
+        thread::spawn(move || tell.send(link.call(request, &given_up)));
         answer
     }
 }
@@ -63,9 +68,9 @@ fn rig(client: &str, limits: impl FnOnce(&mut WireLink)) -> Rig {
     let count = opened.clone();
     let shut = Arc::new(AtomicUsize::new(0));
     let closed = shut.clone();
-    let connect = move || {
+    let connect = move |_: &Wanted| {
         count.fetch_add(1, Ordering::SeqCst);
-        let ((from_hold, writer), (reader, to_hold)) = (pipe()?, pipe()?);
+        let ((from_hold, writer), (reader, to_hold)) = (pipe().unwrap(), pipe().unwrap());
         let reader = BufReader::new(reader);
         let _ = lock(&come).send(Hold { reader, writer });
         let (once, closed) = (AtomicBool::new(false), closed.clone());
@@ -293,16 +298,23 @@ fn a_request_too_long_fails_alone() {
 
 #[test]
 fn a_refusal_gives_its_message() {
-    let r = rig("a", |_| {});
-    let call = r.call(Request::Status);
-    let mut hold = r.hold();
-    let refused = Welcome::Refused {
-        protocol: 2,
-        message: "Mettez Hold à jour".into(),
-    };
-    write_frame(&mut hold.writer, &refused).unwrap();
-    let error = answer(&call).unwrap_err();
-    assert_eq!(error, "Hold refused the connection: Mettez Hold à jour");
+    for (protocol, update) in [
+        (PROTOCOL - 1, "update Hold."),
+        (PROTOCOL, "Pas maintenant"),
+        (PROTOCOL + 1, "update hold-mcp."),
+    ] {
+        let r = rig("a", |_| {});
+        let call = r.call(Request::Status);
+        let mut hold = r.hold();
+        let refused = Welcome::Refused {
+            protocol,
+            message: "Pas maintenant".into(),
+        };
+        write_frame(&mut hold.writer, &refused).unwrap();
+        let error = answer(&call).unwrap_err();
+        assert!(error.starts_with("Hold refused the connection: Pas maintenant"));
+        assert!(error.trim_end_matches(')').ends_with(update), "{error}");
+    }
 }
 
 #[test]
@@ -317,60 +329,388 @@ fn a_hold_that_does_not_greet_is_not_waited_for_by_each_call() {
     assert!(r.opened.load(Ordering::SeqCst) < calls.len());
 }
 
+/// A Hold that closes by itself as the call comes: the call goes to the next one.
 #[test]
-fn a_hold_that_leaves_before_greeting_is_said() {
+fn a_hold_that_leaves_before_greeting_is_followed_by_the_next() {
     let r = rig("a", |_| {});
-    let call = r.call(Request::Status);
+    let call = r.call(show("1"));
+    // (one that read the greeting, one that did not)
+    let mut first = r.hold();
+    let _: Hello = read_frame(&mut first.reader).unwrap().unwrap();
+    drop(first);
     drop(r.hold());
-    let error = answer(&call).unwrap_err();
-    assert!(error.contains("closed the connection"), "{error}");
+    let mut next = r.hold();
+    next.greet();
+    let frame = next.next();
+    assert_eq!(frame.body, show("1"));
+    next.reply(frame.id, Reply::Done);
+    assert_eq!(answer(&call), Ok(Reply::Done));
+}
+
+#[test]
+fn a_hold_that_always_leaves_before_greeting_is_said() {
+    let r = rig("a", |link| link.open = Duration::from_millis(250));
+    let call = r.call(Request::Status);
+    let mut turned_away = 0;
+    let said = loop {
+        if let Ok(hold) = r.holds.recv_timeout(Duration::from_millis(20)) {
+            turned_away += 1;
+            drop(hold);
+        }
+        if let Ok(said) = call.try_recv() {
+            break said;
+        }
+    };
+    assert_eq!(said, Err(TURNED_AWAY.into()));
+    assert!((2..=6).contains(&turned_away), "{turned_away}");
 }
 
 #[test]
 fn why_it_cannot_connect_is_said() {
-    let link =
-        |kind: ErrorKind| WireLink::new(Box::new(move || Err(kind.into())), ClientName::default());
-    let why = |kind| link(kind).call(Request::Status).unwrap_err();
-    assert_eq!(
-        why(ErrorKind::NotFound),
-        "Hold is not running. Start Hold, then try again."
-    );
-    assert_eq!(
-        why(ErrorKind::ConnectionRefused),
-        "Hold does not accept agents: \"agents\" is false in its settings.json, or this Hold is too old. It may also be starting, or its pipe could not be opened: try again in a moment."
-    );
-    assert!(why(ErrorKind::ConnectionAborted).contains("closing"));
+    let why = |kind: ErrorKind| unreachable(&kind.into());
     assert!(why(ErrorKind::PermissionDenied).contains("account"));
     assert!(why(ErrorKind::TimedOut).contains("busy"));
     assert!(why(ErrorKind::Other).contains("cannot be reached"));
+    let link = WireLink::new(Box::new(|_| Err("because".into())), ClientName::default());
+    assert_eq!(
+        link.call(Request::Status, &GivenUp::default()),
+        Err("because".into())
+    );
+}
+
+/// Every reason a Hold started for an agent has not to serve it, and what the person has to do.
+#[test]
+fn a_hold_that_serves_nobody_says_why() {
+    for (why, words, to_do) in [
+        (
+            NotServing::Off,
+            "\"agents\" is false",
+            "« Accès des agents »",
+        ),
+        (NotServing::Settings, "cannot be used", "must open Hold"),
+        (NotServing::Elevated, "administrator", "must open Hold"),
+        (NotServing::NoDesktop, "would not see it", "must open Hold"),
+    ] {
+        let r = rig("a", |_| {});
+        let call = r.call(Request::Status);
+        let mut hold = r.hold();
+        write_frame(&mut hold.writer, &Welcome::NotServing { why }).unwrap();
+        let error = answer(&call).unwrap_err();
+        assert!(error.contains(words) && error.contains(to_do), "{error}");
+    }
+}
+
+/// Given up while no Hold is there yet: the Hold that comes is asked nothing of it.
+#[test]
+fn a_call_given_up_while_it_connects_is_never_sent() {
+    let r = rig("a", |_| {});
+    let given_up = GivenUp::default();
+    let call = r.call_until(show("given up"), &given_up);
+    let mut hold = r.hold();
+    let waits = r.call(show("waits"));
+    given_up.give_up();
+    // (it connects all the same: another call may wait for it)
+    hold.greet();
+    assert_eq!(answer(&call), Err(CANCELLED.into()));
+    let frame = hold.next();
+    assert_eq!(frame.body, show("waits"));
+    hold.reply(frame.id, Reply::Done);
+    assert_eq!(answer(&waits), Ok(Reply::Done));
+}
+
+/// Given up before Hold is there, it stops looking for one, and the call behind it looks for itself.
+#[test]
+fn a_call_given_up_does_not_fail_the_one_behind_it() {
+    let given_up = GivenUp::default();
+    let (look, looked) = mpsc::channel();
+    let look = Mutex::new(look);
+    let connect = move |wanted: &Wanted| {
+        let _ = lock(&look).send(());
+        let ways = Ways::<()> {
+            connect: &|| Err(ErrorKind::NotFound.into()),
+            look: &|| Seen::Closing,
+            start: &|| panic!("not started"),
+        };
+        Err(reach(&ways, WAITS, wanted).unwrap_err())
+    };
+    let mut link = WireLink::new(Box::new(connect), ClientName::default());
+    link.open = Duration::from_secs(1);
+    let link = Arc::new(link);
+    let call = |given_up: &GivenUp| {
+        let (link, given_up) = (link.clone(), given_up.clone());
+        let (tell, answer) = mpsc::channel();
+        thread::spawn(move || tell.send(link.call(Request::Status, &given_up)));
+        answer
+    };
+    let first = call(&given_up);
+    looked.recv_timeout(LONG).unwrap();
+    let second = call(&GivenUp::default());
+    thread::sleep(Duration::from_millis(50));
+    given_up.give_up();
+    assert_eq!(answer(&first), Err(CANCELLED.into()));
+    assert_eq!(answer(&second), Err(STILL_CLOSING.into()));
+}
+
+/// Queued behind one that Hold does not read: given up, or too late, it does not leave.
+#[test]
+fn a_call_given_up_or_too_old_does_not_leave_the_queue() {
+    let r = rig("a", |link| link.send = Duration::from_millis(1500));
+    let given_up = GivenUp::default();
+    // (longer than a pipe in memory holds: the thread that writes is stuck on it)
+    let long = r.call(show(&"l".repeat(1 << 20)));
+    let mut hold = r.hold();
+    hold.greet();
+    let mut some = [0; 1];
+    hold.reader.read_exact(&mut some).unwrap();
+    let cancelled = r.call_until(show("cancelled"), &given_up);
+    let old = r.call(show("old"));
+    thread::sleep(Duration::from_millis(200));
+    given_up.give_up();
+    assert_eq!(answer(&cancelled), Err(CANCELLED.into()));
+    let error = answer(&old).unwrap_err();
+    assert!(error.contains("was not sent"), "{error}");
+    // Hold reads again: the first alone comes, and is still answered
+    let mut rest = Vec::new();
+    hold.reader.read_until(b'\n', &mut rest).unwrap();
+    hold.reply(1, Reply::Done);
+    assert_eq!(answer(&long), Ok(Reply::Done));
+    assert_eq!(hold.reader.read_until(b'\n', &mut rest).unwrap(), 0);
+}
+
+/// Sent, then given up: the others go on over the same connection.
+#[test]
+fn a_call_given_up_once_sent_leaves_the_connection_to_the_others() {
+    let r = rig("a", |_| {});
+    let given_up = GivenUp::default();
+    let call = r.call_until(show("1"), &given_up);
+    let mut hold = r.hold();
+    hold.greet();
+    let sent = hold.next();
+    given_up.give_up();
+    assert_eq!(answer(&call), Err(CANCELLED.into()));
+    hold.reply(sent.id, said("late"));
+    let next = r.call(show("2"));
+    let frame = hold.next();
+    hold.reply(frame.id, Reply::Done);
+    assert_eq!(answer(&next), Ok(Reply::Done));
+    assert_eq!(r.opened.load(Ordering::SeqCst), 1);
+}
+
+/// A client that stops waiting after a minute never sees done later what it asked.
+#[test]
+fn everything_before_the_sending_fits_in_a_minute() {
+    assert!(OPEN + GREETING * 3 <= SEND);
+    assert!(SEND < Duration::from_secs(60));
+}
+
+/// The Holds of a PC, as `hold-mcp` sees them.
+#[derive(Default)]
+struct Pc {
+    /// How many were started, and when the last was.
+    starts: AtomicUsize,
+    last: Mutex<Option<Instant>>,
+    /// From when on one closes, and until when.
+    closing: Option<(Instant, Instant)>,
+    /// One runs, that nobody started here.
+    runs: bool,
+    /// How long after its start the pipe of one is there; `None`: never.
+    opens: Option<Duration>,
+    /// How long one that was started runs; `None`: on and on.
+    stays: Option<Duration>,
+    /// `hold.exe` is not there.
+    missing: bool,
+}
+
+/// Longer than any test's Hold takes, much shorter than [`LONG`].
+const WAITS: Waits = Waits {
+    starting: Duration::from_millis(300),
+    started: Duration::from_millis(1500),
+};
+
+/// How long [`Pc::reach`] tries, more than what it does takes.
+const ENOUGH: Duration = Duration::from_millis(4000);
+
+impl Pc {
+    fn starts(&self) -> usize {
+        self.starts.load(Ordering::SeqCst)
+    }
+
+    fn lives(&self) -> bool {
+        let last = *lock(&self.last);
+        last.is_some_and(|last| self.stays.is_none_or(|stays| last.elapsed() < stays))
+    }
+
+    fn reach(&self) -> Result<(), String> {
+        let connect = || {
+            let last = *lock(&self.last);
+            match last.zip(self.opens) {
+                Some((last, opens)) if self.lives() && last.elapsed() >= opens => Ok(()),
+                _ => Err(ErrorKind::NotFound.into()),
+            }
+        };
+        let look = || {
+            let now = Instant::now();
+            match self.closing {
+                Some((from, until)) if (from..until).contains(&now) => Seen::Closing,
+                Some((from, _)) if now < from => Seen::Running,
+                _ if self.runs || self.lives() => Seen::Running,
+                _ => Seen::Absent,
+            }
+        };
+        let start = || {
+            if self.missing {
+                return Err("not there".into());
+            }
+            self.starts.fetch_add(1, Ordering::SeqCst);
+            *lock(&self.last) = Some(Instant::now());
+            Ok(())
+        };
+        let ways = Ways {
+            connect: &connect,
+            look: &look,
+            start: &start,
+        };
+        let wanted = Wanted {
+            until: Instant::now() + ENOUGH,
+            given_up: &GivenUp::default(),
+        };
+        reach(&ways, WAITS, &wanted)
+    }
+}
+
+const SOON: Option<Duration> = Some(Duration::from_millis(400));
+
+/// Two calls of one agent, together.
+#[test]
+fn starts_hold_once() {
+    let pc = Arc::new(Pc {
+        opens: SOON,
+        ..Pc::default()
+    });
+    let (come, holds) = mpsc::channel();
+    let come = Mutex::new(come);
+    let its = pc.clone();
+    let connect = move |_: &Wanted| {
+        its.reach()?;
+        let ((from_hold, writer), (reader, to_hold)) = (pipe().unwrap(), pipe().unwrap());
+        let reader = BufReader::new(reader);
+        lock(&come).send(Hold { reader, writer }).unwrap();
+        Ok(Wire {
+            reader: Box::new(from_hold),
+            writer: Box::new(to_hold),
+            shut: Box::new(|| {}),
+        })
+    };
+    let link = Arc::new(WireLink::new(Box::new(connect), ClientName::default()));
+    let calls: Vec<_> = (0..2)
+        .map(|_| {
+            let (link, (tell, answer)) = (link.clone(), mpsc::channel());
+            thread::spawn(move || tell.send(link.call(Request::Status, &GivenUp::default())));
+            answer
+        })
+        .collect();
+    let mut hold: Hold = holds.recv_timeout(LONG).unwrap();
+    hold.greet();
+    for _ in &calls {
+        let asked = hold.next();
+        hold.reply(asked.id, Reply::Done);
+    }
+    for call in &calls {
+        assert_eq!(answer(call), Ok(Reply::Done));
+    }
+    assert_eq!(pc.starts(), 1);
 }
 
 #[test]
-fn a_hold_that_starts_is_given_time_to_open_its_pipe() {
-    let missing = || Err::<(), _>(ErrorKind::NotFound.into());
-    // none runs, or it closes: said at once
-    for kind in [ErrorKind::NotFound, ErrorKind::ConnectionAborted] {
-        let start = Instant::now();
-        assert_eq!(reach(missing, || kind, LONG).unwrap_err().kind(), kind);
-        assert!(start.elapsed() < LONG / 2);
-    }
-    let running = || ErrorKind::ConnectionRefused;
-    let limit = Duration::from_millis(150);
+fn gives_up_and_says_so() {
+    // it starts, and never opens its pipe
+    let pc = Pc::default();
     let start = Instant::now();
-    let refused = reach(missing, running, limit).unwrap_err();
-    assert_eq!(refused.kind(), ErrorKind::ConnectionRefused);
-    assert!(start.elapsed() >= limit);
-
-    let tries = AtomicUsize::new(0);
-    let third = || match tries.fetch_add(1, Ordering::SeqCst) {
-        2 => Ok(()),
-        _ => missing(),
+    assert_eq!(pc.reach(), Err(NO_PIPE.into()));
+    assert!(start.elapsed() >= WAITS.started && start.elapsed() < LONG / 2);
+    assert_eq!(pc.starts(), 1);
+    // it ends as it starts, and says nothing
+    let pc = Pc {
+        stays: Some(Duration::ZERO),
+        ..Pc::default()
     };
-    assert!(reach(third, running, LONG).is_ok());
-    // another error is not about the pipe's absence
-    let busy = || Err::<(), _>(ErrorKind::TimedOut.into());
-    let error = reach(busy, running, LONG).unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::TimedOut);
+    assert_eq!(pc.reach(), Err(NO_ANSWER.into()));
+    assert_eq!(pc.starts(), 1);
+    // it cannot be started
+    let pc = Pc {
+        missing: true,
+        ..Pc::default()
+    };
+    assert_eq!(pc.reach(), Err("not there".into()));
+}
+
+/// One that handed over to another, which went: another is started, once.
+#[test]
+fn one_that_handed_over_to_a_hold_gone_since_is_started_again() {
+    let pc = Pc {
+        stays: Some(Duration::from_millis(400)),
+        ..Pc::default()
+    };
+    assert_eq!(pc.reach(), Err(NO_ANSWER.into()));
+    assert_eq!(pc.starts(), 2);
+}
+
+/// A Hold without its pipe: it starts, for the person or for another agent; or it takes no agent,
+/// and the one started then says why over the pipe.
+#[test]
+fn a_hold_without_its_pipe_is_given_time_then_asked_why() {
+    let pc = Pc {
+        runs: true,
+        opens: SOON,
+        ..Pc::default()
+    };
+    let start = Instant::now();
+    assert_eq!(pc.reach(), Ok(()));
+    assert!(start.elapsed() >= WAITS.starting);
+    for missing in [false, true] {
+        let pc = Pc {
+            runs: true,
+            missing,
+            ..Pc::default()
+        };
+        assert_eq!(pc.reach(), Err(NO_PIPE.into()));
+        assert_eq!(pc.starts(), usize::from(!missing));
+    }
+}
+
+#[test]
+fn a_hold_that_closes_is_waited_for_then_another_is_started() {
+    let now = Instant::now();
+    let ms = Duration::from_millis;
+    let closing = |from, until| Pc {
+        closing: Some((now + ms(from), now + ms(until))),
+        opens: SOON,
+        ..Pc::default()
+    };
+    // (it runs without its pipe for a moment, before it says it closes)
+    let pc = closing(150, 900);
+    assert_eq!(pc.reach(), Ok(()));
+    assert!(now.elapsed() >= ms(900 + 400));
+    assert_eq!(pc.starts(), 1);
+    // one that does not end
+    let pc = closing(0, 60_000);
+    assert_eq!(pc.reach(), Err(STILL_CLOSING.into()));
+    assert_eq!(pc.starts(), 0);
+}
+
+#[test]
+fn another_error_is_not_about_the_pipe_s_absence() {
+    let ways = Ways::<()> {
+        connect: &|| Err(ErrorKind::TimedOut.into()),
+        look: &|| panic!("not looked at"),
+        start: &|| panic!("not started"),
+    };
+    let wanted = Wanted {
+        until: Instant::now() + ENOUGH,
+        given_up: &GivenUp::default(),
+    };
+    let error = reach(&ways, WAITS, &wanted).unwrap_err();
+    assert!(error.contains("busy"), "{error}");
 }
 
 /// Over the real pipe: a Hold that is not there, then one that answers, then one that left.
@@ -380,9 +720,11 @@ fn the_pipe_of_windows_carries_the_calls() {
     use hold_win::pipe::{PipeServer, pipe_name};
 
     let id = format!("dev.hold.test.mcp-{}", std::process::id());
-    let link = to_hold(&id, ClientName::default());
-    let absent = "Hold is not running. Start Hold, then try again.";
-    assert_eq!(link.call(Request::Status), Err(absent.into()));
+    let link = to_hold(&id, None, ClientName::default());
+    assert_eq!(
+        link.call(Request::Status, &GivenUp::default()),
+        Err(ABSENT.into())
+    );
 
     let server = PipeServer::bind(&pipe_name(&id)).unwrap();
     let hold = thread::spawn(move || {
@@ -397,10 +739,40 @@ fn the_pipe_of_windows_carries_the_calls() {
         }
     });
     for _ in 0..2 {
-        assert_eq!(link.call(show(r"C:\a")), Ok(said("agent")));
+        assert_eq!(
+            link.call(show(r"C:\a"), &GivenUp::default()),
+            Ok(said("agent"))
+        );
     }
     hold.join().unwrap();
-    let gone = link.call(Request::Status).unwrap_err();
-    assert!([CUT, NOT_SENT, absent].contains(&&*gone), "{gone}");
-    assert_eq!(link.call(Request::Status), Err(absent.into()));
+    let gone = link.call(Request::Status, &GivenUp::default()).unwrap_err();
+    assert!([CUT, NOT_SENT, ABSENT].contains(&&*gone), "{gone}");
+    assert_eq!(
+        link.call(Request::Status, &GivenUp::default()),
+        Err(ABSENT.into())
+    );
+}
+
+/// Only the program given is started, and it is said where it was looked for.
+#[cfg(windows)]
+#[test]
+fn a_hold_that_is_not_beside_is_said() {
+    let id = format!("dev.hold.test.beside-{}", std::process::id());
+    let program = PathBuf::from(r"C:\nowhere\hold.exe");
+    let link = to_hold(&id, Some(program), ClientName::default());
+    let error = link.call(Request::Status, &GivenUp::default()).unwrap_err();
+    assert!(
+        error.contains(r"C:\nowhere\hold.exe is not there"),
+        "{error}"
+    );
+}
+
+/// This program's build and the identifier spoken to go together: `hold.exe` is only looked for
+/// beside this program.
+#[test]
+fn the_hold_started_is_the_one_beside_of_the_same_build() {
+    let beside = hold_beside(cfg!(debug_assertions)).unwrap();
+    assert_eq!(beside.parent(), std::env::current_exe().unwrap().parent());
+    assert_eq!(beside.file_name().unwrap(), "hold.exe");
+    assert_eq!(hold_beside(!cfg!(debug_assertions)), None);
 }

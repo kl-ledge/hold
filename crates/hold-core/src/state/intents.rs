@@ -35,8 +35,14 @@ impl Core {
     /// Lists the active tab of each pane shown, the first time the state runs; tabs of the
     /// session are listed when they are first shown. A folder of the session that no
     /// longer exists opens its first parent that exists.
+    ///
+    /// A Hold without its window does not run it before the window comes: a folder that is away
+    /// (a drive unplugged) would leave the session with nobody there to see it. Nothing the second
+    /// time.
     pub fn start(&mut self) -> Effects {
-        self.started = true;
+        if std::mem::replace(&mut self.started, true) {
+            return Effects::default();
+        }
         let mut fx = Effects::default();
         for p in 0..self.shown() {
             let t = self.panes[p].active;
@@ -383,6 +389,8 @@ impl Core {
             | Action::SearchAllToPane => {}
             // the results tab's (`state/results.rs`), taken before
             Action::AdvancedSearch | Action::AdvancedSearchContent | Action::SearchStop => {}
+            // the « Agents » panel is the view's
+            Action::ShowAgents => {}
             // announced, not done yet: never in the table the views match (lot 6, decision 15)
             Action::MultiRename
             | Action::CreateLink

@@ -240,11 +240,12 @@
   margin: 14px 0 0;
   color: var(--at-ink2);
 }
-/* Casse.dc.html: while settings.json does not read, the form is greyed and does nothing */
-.hold-set-form[data-locked] {
+/* Casse.dc.html: while settings.json does not read, the form is greyed and does nothing (but the agents' access) */
+.hold-set-row[aria-disabled="true"],
+.hold-set-form[data-locked] .hold-set-cap {
   opacity: 0.45;
 }
-/* (the form's 0.45 is the only grey: a control already greyed on its own does not add its own) */
+/* (the line's 0.45 is the only grey: a control already greyed on its own does not add its own) */
 .hold-settings .hold-set-form[data-locked] :disabled {
   opacity: 1;
 }

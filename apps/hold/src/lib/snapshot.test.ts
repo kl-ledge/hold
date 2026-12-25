@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import agents from "../../../../crates/hold-core/tests/fixtures/agents.json";
 import previews from "../../../../crates/hold-core/tests/fixtures/previews.json";
 import rows from "../../../../crates/hold-core/tests/fixtures/rows.json";
 import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
@@ -6,6 +7,21 @@ import { isAction, isRowsPage, isSnapshot } from "./snapshotGuards";
 
 test("the snapshot Rust publishes passes the check", () => {
   expect(isSnapshot(fixture)).toBe(true);
+});
+
+test("no agent, then a panel in every state and each question of an agent, pass the check", () => {
+  expect(fixture.agents).toBeNull();
+  for (const part of [agents.delete, agents.conflict]) expect(isSnapshot({ ...fixture, ...part })).toBe(true);
+  expect(agents.delete.ops.question.kind).toBe("delete");
+  const op = agents.conflict.agents.agents[0]!.ops[0]!;
+  const withOp = (more: object) => ({
+    ...fixture,
+    agents: { ...agents.conflict.agents, agents: [{ name: "a", connected: true, ops: [{ ...op, ...more }] }] },
+  });
+  expect(isSnapshot(withOp({}))).toBe(true);
+  expect(isSnapshot(withOp({ state: "gone" }))).toBe(false);
+  expect(isSnapshot(withOp({ percent: 120 }))).toBe(false);
+  expect(isSnapshot({ ...fixture, ops: { ...agents.delete.ops, question: { kind: "delete", op: 1, count: 1, paths: [1] } } })).toBe(false);
 });
 
 test("a page of rows Rust answers passes the check", () => {
