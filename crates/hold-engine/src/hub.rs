@@ -534,6 +534,12 @@ impl Hub {
         lock(&self.inner.core).agents_may_connect()
     }
 
+    /// Whether an operation is under way, so that quitting asks first
+    /// ([`Core::has_unfinished_ops`]).
+    pub fn has_unfinished_ops(&self) -> bool {
+        lock(&self.inner.core).has_unfinished_ops()
+    }
+
     /// Whether no operation nor question is under way ([`Core::at_rest`]).
     pub fn at_rest(&self) -> bool {
         lock(&self.inner.core).at_rest()

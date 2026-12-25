@@ -5,7 +5,8 @@
 //! the archive crate asks Windows, the mark of the web and the processes that live; and for the
 //! name index, folders listed with their file ids, the change journal, the idle time, and letting
 //! go of a drive about to be ejected; a Hold that closes, for the one that starts; the pipe its
-//! agents reach it through, and Hold started for them, apart from who starts it.
+//! agents reach it through, and Hold started for them by the
+//! desktop.
 //!
 //! All of Hold's `unsafe` lives here, each block with a `// SAFETY:` comment and a link to
 //! the API's documentation on Microsoft Learn. The crate is empty on other platforms, so
@@ -15,10 +16,10 @@
 #![warn(missing_docs)]
 
 pub mod accounts;
-pub mod apart;
 pub mod archive_sys;
 pub mod clipboard;
 pub mod ctxmenu;
+pub mod desktop;
 pub mod dirsize;
 pub mod disk;
 pub mod drives;

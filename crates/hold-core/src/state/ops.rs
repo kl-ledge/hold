@@ -549,8 +549,8 @@ impl Core {
         self.tick_ops();
     }
 
-    /// Whether an operation, whoever's, waits, runs or asks.
-    pub(super) fn has_unfinished_ops(&self) -> bool {
+    /// Whether an operation, whoever's, waits, runs or asks: quitting then asks first.
+    pub fn has_unfinished_ops(&self) -> bool {
         self.ops.list.iter().any(|o| !o.ended())
     }
 

@@ -15,6 +15,8 @@ mod instance;
 mod publish;
 mod settings_window;
 mod startup;
+#[cfg(debug_assertions)]
+mod test_env;
 mod update;
 mod view;
 mod window;
@@ -22,15 +24,22 @@ mod window;
 use hold_core::open_request::OpenRequest;
 
 fn main() {
+    #[cfg(debug_assertions)]
+    if test_env::start_again() {
+        return;
+    }
     let started = std::time::Instant::now();
     let mut context = tauri::generate_context!();
     let identifier = startup::identifier(&context.config().identifier, cfg!(debug_assertions));
-    instance::wait_for_previous_exit(&identifier);
     let asked = instance::asked();
-    if asked == OpenRequest::Background
-        && let Some(code) = app::no_use_for_agents(app::settings_file().as_deref())
-    {
-        std::process::exit(code);
+    let background = asked == OpenRequest::Background;
+    // (started for an agent where the person would not see it, or with rights they did not give)
+    if background && let Some(why) = agents::out_of_place() {
+        return agents::serve_nobody(&identifier, why);
+    }
+    instance::wait_for_previous_exit(&identifier);
+    if background && let Some(why) = app::no_use_for_agents(app::settings_file().as_deref()) {
+        return agents::serve_nobody(&identifier, why);
     }
     context.config_mut().identifier = identifier;
     tauri::Builder::default()
