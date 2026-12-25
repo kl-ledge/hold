@@ -16,6 +16,7 @@ use regex::{NoExpand, Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 
 use crate::format::LocalOffset;
+use crate::messages::count_fr;
 use crate::ops::names;
 
 /// The longest name Windows takes, in UTF-16 units.
@@ -505,12 +506,10 @@ pub fn refused(lines: &[Line]) -> usize {
     lines.iter().filter(|l| l.refusal.is_some()).count()
 }
 
-/// `1 fichier`, `3 fichiers`.
+/// `1 fichier`, `3 fichiers`, `1 248 fichiers`.
 fn files(n: usize) -> String {
-    match n {
-        1 => "1 fichier".to_string(),
-        _ => format!("{n} fichiers"),
-    }
+    let noun = if n <= 1 { "fichier" } else { "fichiers" };
+    format!("{} {noun}", count_fr(n as u64))
 }
 
 /// The window's title: `Renommer 6 fichiers`.
@@ -534,6 +533,7 @@ pub fn summary(lines: &[Line]) -> String {
             1 => ("nom", "refusé"),
             _ => ("noms", "refusés"),
         };
+        let bad = count_fr(bad as u64);
         return format!("{bad} {noun} {adj} : rien ne sera renommé tant qu’il en reste.");
     }
     let changing = lines.iter().filter(|l| l.changes()).count();
@@ -548,7 +548,7 @@ pub fn summary(lines: &[Line]) -> String {
     let kept = match same {
         0 => String::new(),
         1 => ", 1 garde le sien".to_string(),
-        n => format!(", {n} gardent le leur"),
+        n => format!(", {} gardent le leur", count_fr(n as u64)),
     };
     format!(
         "{} {verb} de nom{kept}. Ctrl Z défait le tout.",
