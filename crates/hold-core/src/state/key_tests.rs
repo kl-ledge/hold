@@ -142,7 +142,7 @@ fn the_snapshot_has_the_keys_while_the_window_is_open() {
         .map(|c| (c.label.clone(), c.count, c.not_yet))
         .collect();
     assert_eq!(counts[0], ("Navigation".into(), 20, 0));
-    assert_eq!(counts[10], ("Fenêtre et outils".into(), 9, 6));
+    assert_eq!(counts[10], ("Fenêtre et outils".into(), 9, 4));
     let row = |label: &str| keys.rows.iter().find(|r| r.label == label).unwrap().clone();
     let parent = row("Dossier parent");
     assert_eq!(parent.cells.len(), 2);

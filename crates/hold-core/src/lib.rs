@@ -10,6 +10,7 @@
 pub mod agents;
 pub mod archive;
 pub mod command;
+pub mod compare;
 pub mod ctxmenu;
 pub mod drive;
 pub mod entry;

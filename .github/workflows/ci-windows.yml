@@ -88,6 +88,27 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
+      # release.yml takes a pull request's run for main's when the merge on main has the very
+      # tree tested here (tools/release/pr-proof.mjs): the artifact's name says which tree.
+      - name: Name the tree tested
+        if: github.event_name == 'pull_request'
+        id: tree
+        shell: bash
+        run: |
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          echo "$tree" > tested-tree.txt
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the tree tested
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tested-tree-${{ steps.tree.outputs.tree }}
+          path: tested-tree.txt
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
   # Tests marked #[ignore] because they need the real network to stay silent (a VPN answers
   # every address); the runner has none. Built for hold-win alone, its features are not the
   # workspace's: the windows job's build cannot serve, so they run beside it, not after it.

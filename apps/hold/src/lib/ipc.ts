@@ -15,6 +15,9 @@ import type {
   Action,
   Advanced,
   ColumnId,
+  CompareChoices,
+  CompareFilters,
+  CompareLines,
   FavoriteEdit,
   JumpFrom,
   KeyResolve,
@@ -33,7 +36,7 @@ import type {
   SortKey,
   TabId,
 } from "./snapshot";
-import { isRowsPage } from "./snapshotGuards";
+import { isCompareLines, isRowsPage } from "./snapshotGuards";
 
 const REFUSALS: readonly unknown[] = ["stale", "unknownTab"] satisfies Refusal[];
 
@@ -574,6 +577,68 @@ export const multiRenameCancel = (id: number) => intent<void>("multi_rename_canc
  * @returns The slice.
  */
 export const multiRenameLines = (id: number, start: number, count: number) => invoke<RenameLines | null>("multi_rename_lines", { id, start, count });
+// ---- Lot 8: « Comparer les dossiers » ----
+// Maj F2 and Ctrl Maj S go through `intents.act`; these are the window's options, buttons, signs, filters and lines.
+
+/**
+ * The options changed: « Sous-dossiers », « Par contenu » and « Ignorer la date » compare again (and are kept for the next
+ * opening); « Asymétrique » only changes the signs.
+ * @param id - The window's number (`compare.id`).
+ * @param choices - The four options, all of them.
+ * @returns The command's pending result.
+ */
+export const compareSet = (id: number, choices: CompareChoices) => intent<void>("compare_set", { id, choices });
+
+/**
+ * « Comparer »: compares again, the ways chosen by hand forgotten.
+ * @param id - The window's number.
+ * @returns The command's pending result.
+ */
+export const compareRun = (id: number) => intent<void>("compare_run", { id });
+
+/**
+ * « Arrêter »: the comparison stops; what it found stays.
+ * @param id - The window's number.
+ * @returns The command's pending result.
+ */
+export const compareStop = (id: number) => intent<void>("compare_stop", { id });
+
+/**
+ * A click on a line's sign: its way turns (→ ← ·; a fixed line does not change).
+ * @param id - The window's number.
+ * @param index - The line's `index`, its place among all the lines.
+ * @returns The command's pending result.
+ */
+export const compareWay = (id: number, index: number) => intent<void>("compare_way", { id, index });
+
+/**
+ * The filters changed: they show or hide lines, they change nothing that will be done.
+ * @param id - The window's number.
+ * @param filters - The seven filters, all of them.
+ * @returns The command's pending result.
+ */
+export const compareFilter = (id: number, filters: CompareFilters) => intent<void>("compare_filter", { id, filters });
+
+/**
+ * « Fermer », Échap: the window closes, its comparison stops.
+ * @param id - The window's number.
+ * @returns The command's pending result.
+ */
+export const compareClose = (id: number) => intent<void>("compare_close", { id });
+
+/**
+ * Lines `start..start + count` of those the filters show; `null` once the window is closed. A slice whose `version` is
+ * older than the snapshot's `compare.version` is of an older state: ask again.
+ * @param id - The window's number.
+ * @param start - The first line, among those shown.
+ * @param count - How many.
+ * @returns The slice.
+ */
+export const compareLines = async (id: number, start: number, count: number): Promise<CompareLines | null> => {
+  const slice = await invoke<unknown>("compare_lines", { id, start, count });
+  if (slice !== null && !isCompareLines(slice)) throw new Error("invalid compare lines");
+  return slice;
+};
 
 /**
  * The address of a preview's image (the `hold-view` protocol, `apps/hold/src-tauri/src/view.rs`); a 404 once another content is shown.
