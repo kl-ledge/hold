@@ -369,8 +369,6 @@ impl Core {
                     self.disk_usage_close(&mut fx);
                 }
             }
-            // no key, menu or palette gives it until its pane comes (lot 8's PR 8: see
-            // `Action::is_coded`); the core opens it when told, for the engine and the PR 8
             Action::DiskUsage => fx = self.disk_usage_toggle(),
             Action::View => self.open_viewer(),
             Action::Edit => self.edit_cursor(&mut fx),
