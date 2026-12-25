@@ -346,7 +346,7 @@ impl Core {
             // one pane, both popups are that pane's)
             Action::DrivesLeft | Action::DrivesRight => {
                 if self.shown() == 2 {
-                    self.uncover(usize::from(action == Action::DrivesRight));
+                    self.uncover(usize::from(action == Action::DrivesRight), &mut fx);
                 }
             }
             // the view's popups, dialogs and command line
@@ -1010,7 +1010,7 @@ impl Core {
         if p >= self.shown() {
             return;
         }
-        self.uncover(p);
+        self.uncover(p, fx);
         self.active_pane = p;
         if self.panes[p].active != t || self.tab(p, t).list.state == ListState::Idle {
             self.show(p, t, fx);
@@ -1446,7 +1446,7 @@ impl Core {
     /// does (the menu's « Ouvrir dans l'autre volet »).
     pub(super) fn open_dir_in_pane(&mut self, to: usize, dir: PathBuf, fx: &mut Effects) {
         let (p, _) = self.active();
-        self.uncover(to);
+        self.uncover(to, fx);
         if to == 1 && self.shown() == 1 {
             if self.panes.len() < 2 {
                 // the first time: the right pane opens on the folder

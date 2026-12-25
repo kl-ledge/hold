@@ -323,6 +323,14 @@ fn the_files_keys_do_nothing_with_the_keyboard_in_the_measure() {
 }
 
 #[test]
+fn a_pane_shown_in_its_place_closes_the_measure_and_stops_the_walk() {
+    let (mut core, token) = opened();
+    let fx = act(&mut core, Action::OpenRight);
+    assert!(core.snapshot().disk_usage.is_none());
+    assert_eq!(fx.stop_disk_usage, Some(token));
+}
+
+#[test]
 fn no_measure_in_an_archive_nor_in_results() {
     let mut core = super::archive_tests::entered();
     let fx = core.disk_usage_toggle();
