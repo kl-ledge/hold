@@ -2118,6 +2118,9 @@ impl Core {
                 Done::Moved { from, to } | Done::Renamed { from, to } => {
                     vec![from.clone(), to.clone()]
                 }
+                Done::RenamedAll { dir, names } => (names.iter())
+                    .flat_map(|(from, to)| [path::join(dir, from), path::join(dir, to)])
+                    .collect(),
                 Done::Binned { from, .. } => vec![from.clone()],
                 Done::Created { path } | Done::Unpacked { path, .. } => vec![path.clone()],
             })
