@@ -64,6 +64,8 @@ pub struct Group {
     names: Vec<String>,
 }
 
+const NOT_WHOLE: &str = "Hold undid what it could of this operation, not all of it: some items were not put back. Tell the person, who can see it in Hold's Agents panel.";
+
 /// What a group takes, settled.
 struct Taken<'a> {
     group: &'a Group,
@@ -545,9 +547,18 @@ impl Server {
                             let stands = self.stands(op, &Names::No);
                             // (not when it left items as they are)
                             if stands.state == "done" {
-                                undone.push(operation);
                                 items += back;
-                                continue;
+                                // (an undo that only had a remainder to bring back ends well too:
+                                // what was lost before may still be in the folder of the next)
+                                let asked = OpId(operation);
+                                match self.followed(context, asked, Instant::now()).await {
+                                    Ok(op) if op.undone => {
+                                        undone.push(operation);
+                                        continue;
+                                    }
+                                    Ok(_) => why = Some(NOT_WHOLE.to_string()),
+                                    Err(_) => why = Some(LOST.to_string()),
+                                }
                             }
                             stopped_at = Some(stands);
                         }
