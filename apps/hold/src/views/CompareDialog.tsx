@@ -1,8 +1,33 @@
 import { Fragment, useEffect, useRef, useState } from "react";
-import { compareClose, compareFilter, compareLines, compareRun, compareSet, compareStop, compareWay } from "../lib/ipc";
+import {
+  compareClose,
+  compareFilter,
+  compareLines,
+  compareMark,
+  compareRun,
+  compareSet,
+  compareStop,
+  compareSync,
+  compareSyncBack,
+  compareSyncGo,
+  compareSyncSet,
+  compareView,
+  compareWay,
+} from "../lib/ipc";
 import { send } from "../lib/send";
-import type { CompareChoices, CompareEndView, CompareFilters, CompareLineView, CompareSideView, CompareView, Sign } from "../lib/snapshot";
-import { keepFocus, modalKey, tabWithin } from "./modalKeys";
+import type {
+  CompareChoices,
+  CompareEndView,
+  CompareFilters,
+  CompareLineView,
+  CompareSideView,
+  CompareView,
+  Sign,
+  SyncConfirmView,
+  SyncPart,
+  SyncPartView,
+} from "../lib/snapshot";
+import { keepFocus, keepRun, modalKey, tabWithin } from "./modalKeys";
 
 /** How many lines a slice asks for; the next one comes when the list is scrolled near its end. */
 const SLICE = 200;
@@ -105,22 +130,111 @@ function Side({ side, line, at }: { side: CompareSideView | null; line: CompareL
 }
 
 /**
+ * « Synchroniser… »'s confirmation (decisions 55 and 59; mockup `confirmHtml`), over the window: what is copied each way,
+ * and name by name what goes to the recycle bin, each part a box; the button says what it does. Every word is Rust's.
+ * @param props - `id`, the window's number; `confirm`, its `CompareView.confirm`.
+ * @returns The window over « Comparer les dossiers ».
+ */
+function SyncConfirm({ id, confirm }: { id: number; confirm: SyncConfirmView }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // (the first box that can be checked: Entrée on it does nothing, a deletion is never one key away)
+    box.current?.querySelector<HTMLElement>("input:not(:disabled), button")?.focus();
+  }, []);
+  const back = () => send("compare_sync_back", compareSyncBack(id));
+  const go = () => confirm.canGo && send("compare_sync_go", compareSyncGo(id));
+  const check = (part: SyncPart, view: SyncPartView, del = false) => (
+    <label className={view.enabled ? "hold-modal-check hold-cmp-part" : "hold-modal-check hold-cmp-part is-off"}>
+      <input
+        type="checkbox"
+        checked={view.on && view.enabled}
+        disabled={!view.enabled}
+        onChange={(e) => send("compare_sync_set", compareSyncSet(id, part, e.target.checked))}
+      />
+      <span className={del ? "is-del" : undefined}>{view.label}</span>
+      {view.extra && <small>{view.extra}</small>}
+    </label>
+  );
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    if (box.current && tabWithin(box.current, event)) return;
+    modalKey(event, back);
+  };
+  return (
+    <div className="hold-modal-backdrop" onMouseDown={keepFocus} onClick={keepRun}>
+      <div
+        ref={box}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="hold-cmp-confirm-title"
+        className="hold-modal hold-cmp-confirm"
+        onKeyDown={onKeyDown}
+      >
+        <div className="hold-modal-title" id="hold-cmp-confirm-title">
+          Synchroniser
+        </div>
+        {check("right", confirm.toRight)}
+        {check("left", confirm.toLeft)}
+        {confirm.bin && check("bin", confirm.bin, true)}
+        {confirm.bin && confirm.binPaths.length > 0 && (
+          <ul className="hold-cmp-dels" aria-label="Envoyés à la corbeille">
+            {confirm.binPaths.map((path) => (
+              <li key={path}>{path}</li>
+            ))}
+          </ul>
+        )}
+        <div className="hold-modal-note">
+          {confirm.notes.map((note) => (
+            <span key={note} className="is-del">
+              {note}
+            </span>
+          ))}
+          <span>Un nom déjà pris pose la question habituelle. Tout passe par la file des copies, et Ctrl Z défait la synchronisation entière.</span>
+        </div>
+        <div className="hold-modal-buttons">
+          <button type="button" className="hold-modal-button" onClick={back}>
+            Retour
+          </button>
+          <button
+            type="button"
+            className="hold-modal-button is-primary"
+            aria-disabled={!confirm.canGo || undefined}
+            aria-busy={confirm.checking || undefined}
+            onClick={go}
+          >
+            {confirm.button}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
  * « Comparer les dossiers » (lot 8, variant B, decision 18; mockup `docs/mockups/lot-8`, `compareBHtml`): the two folders
  * face to face, the options, the filters with their counts; the list, each line's sign in the middle, a click on it turning
  * its way; the bilan under it; « Marquer dans les volets », « Fermer », « Synchroniser… ». Every word and number comes from
  * Rust, in the snapshot's head and by slices of lines.
- * @param props - `view`, the snapshot's `compare`.
+ * The list has a cursor (↑ ↓ Début Fin, a click on a line): F3 opens its file in the viewer, above the window, which goes
+ * under it (`under`) and takes the keyboard back when it closes (decision 60).
+ * @param props - `view`, the snapshot's `compare`; `under`, the viewer is open over it.
  * @returns The window over the panes.
  */
-export function CompareDialog({ view }: { view: CompareView }) {
+export function CompareDialog({ view, under = false }: { view: CompareView; under?: boolean }) {
   const [lines, setLines] = useState<{ version: number; lines: CompareLineView[] }>({ version: -1, lines: [] });
+  const [cursor, setCursor] = useState(0);
   const box = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const asking = useRef(false);
 
+  // (at the start, and back from the confirmation or the viewer: the keyboard is the list's)
+  const confirming = view.confirm !== null;
   useEffect(() => {
-    list.current?.focus();
-  }, []);
+    if (!confirming && !under) list.current?.focus();
+  }, [confirming, under]);
+  const at = Math.min(cursor, Math.max(lines.lines.length - 1, 0));
+  useEffect(() => {
+    list.current?.querySelector(".hold-cmp-row.is-cursor")?.scrollIntoView?.({ block: "nearest" });
+  }, [at]);
 
   /** Lines from `start`, of the snapshot's version; an older slice is asked again by the next version. */
   const fetch = (start: number) => {
@@ -151,10 +265,25 @@ export function CompareDialog({ view }: { view: CompareView }) {
   const option = (key: keyof CompareChoices, on: boolean) => send("compare_set", compareSet(view.id, { ...view.options, [key]: on }));
   const filter = (key: keyof CompareFilters) => send("compare_filter", compareFilter(view.id, { ...view.filters, [key]: !view.filters[key] }));
   const turn = (line: CompareLineView) => !line.fixed && send("compare_way", compareWay(view.id, line.index));
+  const sync = () => view.canSync && send("compare_sync", compareSync(view.id));
 
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (box.current && tabWithin(box.current, event)) return;
     modalKey(event, close);
+  };
+  /** The list's keys: the cursor, F3. */
+  const onListKey = (event: React.KeyboardEvent) => {
+    if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+    const last = lines.lines.length - 1;
+    const move = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: last }[event.key];
+    if (move !== undefined) {
+      event.preventDefault();
+      setCursor(Math.max(0, Math.min(move, last)));
+    } else if (event.key === "F3") {
+      event.preventDefault();
+      const line = lines.lines[at];
+      if (line) send("compare_view", compareView(view.id, line.index));
+    }
   };
   const onScroll = (event: React.UIEvent<HTMLDivElement>) => {
     const el = event.currentTarget;
@@ -168,115 +297,123 @@ export function CompareDialog({ view }: { view: CompareView }) {
   );
   const end = endWords(view.end);
   return (
-    <div className="hold-modal-backdrop" onMouseDown={keepFocus}>
-      <div ref={box} role="dialog" aria-modal="true" aria-labelledby="hold-cmp-title" className="hold-modal hold-cmp" onKeyDown={onKeyDown}>
-        <div className="hold-modal-title" id="hold-cmp-title">
-          Comparer les dossiers
-        </div>
-        <div className="hold-cmp-paths">
-          <input className="hold-modal-field" value={view.left} readOnly aria-label="Dossier de gauche" spellCheck={false} title={view.left} />
-          <i aria-hidden="true">↔</i>
-          <input className="hold-modal-field" value={view.right} readOnly aria-label="Dossier de droite" spellCheck={false} title={view.right} />
-          <button type="button" className="hold-modal-button" onClick={() => send("compare_run", compareRun(view.id))}>
-            Comparer
-          </button>
-        </div>
-        <div className="hold-cmp-opts">
-          {OPTIONS.map(([key, label]) => (
-            <label key={key} className="hold-cmp-check">
-              <input type="checkbox" checked={view.options[key]} onChange={(e) => option(key, e.target.checked)} />
-              {label}
-            </label>
-          ))}
-        </div>
-        <div className="hold-cmp-opts">
-          <span className="hold-modal-choice">Montrer</span>
-          <div className="hold-cmp-filters" role="group" aria-label="Lignes montrées">
-            {SIGN_FILTERS.filter(([key]) => key !== "bin" || view.options.asymmetric).map(([key, title]) =>
-              filterButton(key, `${MARK[key]} ${view.counts[key]}`, title),
-            )}
-            <span className="hold-cmp-sep" />
-            {filterButton("bothSides", "Des deux côtés")}
-            {filterButton("oneSide", "D’un seul côté")}
+    <>
+      <div className={under ? "hold-modal-backdrop hold-cmp-under" : "hold-modal-backdrop"} onMouseDown={keepFocus}>
+        <div ref={box} role="dialog" aria-modal="true" aria-labelledby="hold-cmp-title" className="hold-modal hold-cmp" onKeyDown={onKeyDown}>
+          <div className="hold-modal-title" id="hold-cmp-title">
+            Comparer les dossiers
           </div>
-        </div>
-        {view.alert && (
-          <div className="hold-cmp-alert" role="alert">
-            {view.alert}
-          </div>
-        )}
-        <div ref={list} className="hold-cmp-table" role="table" aria-label="Comparaison" tabIndex={0} onScroll={onScroll}>
-          <div className="hold-cmp-row is-head" role="row">
-            <span role="columnheader">Nom</span>
-            <span role="columnheader" className="is-num">
-              Taille
-            </span>
-            <span role="columnheader">Modifié</span>
-            <span role="columnheader" className="is-sign">
-              Sens
-            </span>
-            <span role="columnheader">Modifié</span>
-            <span role="columnheader" className="is-num">
-              Taille
-            </span>
-            <span role="columnheader">Nom</span>
-          </div>
-          {lines.lines.map((line, i) => {
-            const folderStarts = line.folder !== "" && lines.lines[i - 1]?.folder !== line.folder;
-            const off = line.way === "equal" || line.way === "nothing" || line.held;
-            return (
-              <Fragment key={line.index}>
-                {folderStarts && (
-                  <div className="hold-cmp-row is-dir" role="row">
-                    <span role="cell" className="is-name">{`${line.folder}\\`}</span>
-                    <span />
-                    <span />
-                    <span />
-                    <span />
-                    <span />
-                    <span role="cell" className="is-name">{`${line.folder}\\`}</span>
-                  </div>
-                )}
-                <div className={off ? "hold-cmp-row is-off" : "hold-cmp-row"} role="row">
-                  <Side side={line.left} line={line} at="left" />
-                  <span role="cell" className="is-sign">
-                    <button
-                      type="button"
-                      className={signClass(line)}
-                      title={tip(line)}
-                      aria-label={tip(line)}
-                      disabled={line.fixed}
-                      onClick={() => turn(line)}
-                    >
-                      {MARK[line.way]}
-                    </button>
-                  </span>
-                  <Side side={line.right} line={line} at="right" />
-                </div>
-              </Fragment>
-            );
-          })}
-        </div>
-        <div className="hold-cmp-note" role="status">
-          <span>{view.busy ?? [view.note, end].filter(Boolean).join(" ")}</span>
-          {view.busy !== null && (
-            <button type="button" className="hold-modal-button" onClick={() => send("compare_stop", compareStop(view.id))}>
-              Arrêter
+          <div className="hold-cmp-paths">
+            <input className="hold-modal-field" value={view.left} readOnly aria-label="Dossier de gauche" spellCheck={false} title={view.left} />
+            <i aria-hidden="true">↔</i>
+            <input className="hold-modal-field" value={view.right} readOnly aria-label="Dossier de droite" spellCheck={false} title={view.right} />
+            <button type="button" className="hold-modal-button" onClick={() => send("compare_run", compareRun(view.id))}>
+              Comparer
             </button>
+          </div>
+          <div className="hold-cmp-opts">
+            {OPTIONS.map(([key, label]) => (
+              <label key={key} className="hold-cmp-check">
+                <input type="checkbox" checked={view.options[key]} onChange={(e) => option(key, e.target.checked)} />
+                {label}
+              </label>
+            ))}
+          </div>
+          <div className="hold-cmp-opts">
+            <span className="hold-modal-choice">Montrer</span>
+            <div className="hold-cmp-filters" role="group" aria-label="Lignes montrées">
+              {SIGN_FILTERS.filter(([key]) => key !== "bin" || view.options.asymmetric).map(([key, title]) =>
+                filterButton(key, `${MARK[key]} ${view.counts[key]}`, title),
+              )}
+              <span className="hold-cmp-sep" />
+              {filterButton("bothSides", "Des deux côtés")}
+              {filterButton("oneSide", "D’un seul côté")}
+            </div>
+          </div>
+          {view.alert && (
+            <div className="hold-cmp-alert" role="alert">
+              {view.alert}
+            </div>
           )}
-        </div>
-        <div className="hold-modal-buttons">
-          <button type="button" className="hold-modal-button hold-cmp-mark">
-            Marquer dans les volets
-          </button>
-          <button type="button" className="hold-modal-button" onClick={close}>
-            Fermer
-          </button>
-          <button type="button" className="hold-modal-button is-primary" aria-disabled={!view.canSync || undefined}>
-            Synchroniser…
-          </button>
+          <div ref={list} className="hold-cmp-table" role="table" aria-label="Comparaison" tabIndex={0} onScroll={onScroll} onKeyDown={onListKey}>
+            <div className="hold-cmp-row is-head" role="row">
+              <span role="columnheader">Nom</span>
+              <span role="columnheader" className="is-num">
+                Taille
+              </span>
+              <span role="columnheader">Modifié</span>
+              <span role="columnheader" className="is-sign">
+                Sens
+              </span>
+              <span role="columnheader">Modifié</span>
+              <span role="columnheader" className="is-num">
+                Taille
+              </span>
+              <span role="columnheader">Nom</span>
+            </div>
+            {lines.lines.map((line, i) => {
+              const folderStarts = line.folder !== "" && lines.lines[i - 1]?.folder !== line.folder;
+              const off = line.way === "equal" || line.way === "nothing" || line.held;
+              return (
+                <Fragment key={line.index}>
+                  {folderStarts && (
+                    <div className="hold-cmp-row is-dir" role="row">
+                      <span role="cell" className="is-name">{`${line.folder}\\`}</span>
+                      <span />
+                      <span />
+                      <span />
+                      <span />
+                      <span />
+                      <span role="cell" className="is-name">{`${line.folder}\\`}</span>
+                    </div>
+                  )}
+                  <div
+                    className={`hold-cmp-row${off ? " is-off" : ""}${i === at ? " is-cursor" : ""}`}
+                    role="row"
+                    aria-selected={i === at}
+                    onMouseDown={() => setCursor(i)}
+                  >
+                    <Side side={line.left} line={line} at="left" />
+                    <span role="cell" className="is-sign">
+                      <button
+                        type="button"
+                        className={signClass(line)}
+                        title={tip(line)}
+                        aria-label={tip(line)}
+                        disabled={line.fixed}
+                        onClick={() => turn(line)}
+                      >
+                        {MARK[line.way]}
+                      </button>
+                    </span>
+                    <Side side={line.right} line={line} at="right" />
+                  </div>
+                </Fragment>
+              );
+            })}
+          </div>
+          <div className="hold-cmp-note" role="status">
+            <span>{view.busy ?? [view.note, end].filter(Boolean).join(" ")}</span>
+            {view.busy !== null && (
+              <button type="button" className="hold-modal-button" onClick={() => send("compare_stop", compareStop(view.id))}>
+                Arrêter
+              </button>
+            )}
+          </div>
+          <div className="hold-modal-buttons">
+            <button type="button" className="hold-modal-button hold-cmp-mark" onClick={() => send("compare_mark", compareMark(view.id))}>
+              Marquer dans les volets
+            </button>
+            <button type="button" className="hold-modal-button" onClick={close}>
+              Fermer
+            </button>
+            <button type="button" className="hold-modal-button is-primary" aria-disabled={!view.canSync || undefined} onClick={sync}>
+              Synchroniser…
+            </button>
+          </div>
         </div>
       </div>
-    </div>
+      {view.confirm && <SyncConfirm id={view.id} confirm={view.confirm} />}
+    </>
   );
 }

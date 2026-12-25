@@ -135,7 +135,8 @@ export function App() {
       snapshot.ops.question !== null ||
       snapshot.advanced !== null ||
       snapshot.multiRename !== null ||
-      snapshot.compare !== null);
+      // (F3 in « Comparer les dossiers »: the viewer above it has the keyboard)
+      (snapshot.compare !== null && snapshot.viewer === null));
   // the mask dialog: « Marquer » (true) or « Démarquer » (false), on the active tab then
   const [maskOn, setMaskOn] = useState<{ mark: boolean; tab: number } | null>(null);
   // (at the commit, before the browser hands over a key: a key pressed as the first snapshot
@@ -656,7 +657,7 @@ export function App() {
       </div>
       {snapshot?.functionBar && <FunctionBar keys={snapshot.functionKeys} act={act} />}
       {snapshot?.multiRename && <MultiRenameDialog key={snapshot.multiRename.id} view={snapshot.multiRename} />}
-      {snapshot?.compare && <CompareDialog key={snapshot.compare.id} view={snapshot.compare} />}
+      {snapshot?.compare && <CompareDialog key={snapshot.compare.id} view={snapshot.compare} under={snapshot.viewer !== null} />}
       {maskOn && <MaskDialog key={`${maskOn.mark}`} tab={maskOn.tab} mark={maskOn.mark} onClose={closeMask} />}
       {snapshot && <CopiesWindow ops={snapshot.ops} />}
       {agents && agentsOn && (
