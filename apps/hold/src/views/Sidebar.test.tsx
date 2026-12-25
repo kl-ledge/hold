@@ -301,10 +301,26 @@ test("the edge: named, at the width; ← → by 10 px (mirrored at the right), O
   fireEvent.keyDown(edge, { key: "ArrowLeft" });
   fireEvent.keyDown(edge, { key: "Home" });
   fireEvent.doubleClick(edge);
-  rerender(<Sidebar view={filled({}, { width: 360, side: "right" })} {...props} />);
+  // (at the right, from between the bounds: ← widens, → narrows)
+  rerender(<Sidebar view={filled({}, { width: 240, side: "right" })} {...props} />);
   fireEvent.keyDown(edge, { key: "ArrowLeft" });
   fireEvent.keyDown(edge, { key: "ArrowRight" });
-  expect(sent("settings_apply").map((a) => (a as { change: { value: number } }).change.value)).toEqual([250, 230, 220, 220, 350]);
+  expect(sent("settings_apply").map((a) => (a as { change: { value: number } }).change.value)).toEqual([250, 230, 220, 220, 250, 230]);
+});
+
+test("the edge dragged at the right: pulled to the left, the bar widens", () => {
+  const { getByRole, container } = render(<Sidebar view={filled({}, { side: "right" })} {...props} />);
+  const edge = getByRole("separator");
+  const bar = container.querySelector<HTMLElement>(".hold-side")!;
+  fireEvent.pointerDown(edge, { button: 0, clientX: 1000, pointerId: 1 });
+  act(() => {
+    edge.onpointermove?.(new MouseEvent("pointermove", { clientX: 960 }) as PointerEvent);
+  });
+  expect(bar.style.getPropertyValue("--hold-side")).toBe("260px");
+  act(() => {
+    edge.onpointerup?.(new MouseEvent("pointerup") as PointerEvent);
+  });
+  expect(sent("settings_apply")).toEqual([{ change: { key: "sidebarWidth", value: 260 } }]);
 });
 
 test("the edge dragged: the width follows, and Rust has it once let go only", () => {
