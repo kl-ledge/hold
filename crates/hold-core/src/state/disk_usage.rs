@@ -1,0 +1,296 @@
+//! Utilisation du disque in the state (Ctrl Maj U, lot 8 PR 7). The measure opens in the place
+//! of the inactive pane, as the quick view, which it closes (decision 15). The walk is the
+//! engine's ([`DiskUsageJob`]); its news come back through [`Core::on_disk_usage`]. The tree
+//! is kept while the pane is open, for the duplicates to come, and dropped when it closes.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use super::{Core, Effects};
+use crate::disk_tree::{DiskTree, UsageNews, UsageProgress};
+use crate::snapshot::{DiskUsageView, UsageCellView, UsageRowView};
+use crate::sort::natural_cmp;
+use crate::treemap::{Rect, squarify};
+
+/// Where Ctrl Maj U measures nothing: in an archive, in search results, on a server.
+pub const NO_DISK_USAGE: &str = "Pas de mesure ici.";
+
+/// The most rows the list shows: past it, the smallest are left out of the list (the map's
+/// last cell still counts them).
+pub const MAX_USAGE_ROWS: usize = 500;
+
+/// Entries under this part of the folder seen share the map's last cell (« 50 autres »), as
+/// in the mockup: smaller cells could not be seen nor clicked.
+const SMALL_SHARE: f64 = 0.004;
+
+/// A walk to start: the engine measures `root` and answers as `token`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiskUsageJob {
+    /// The news of this walk carry it; others are dropped.
+    pub token: u64,
+    /// The folder measured.
+    pub root: PathBuf,
+}
+
+/// The measure open.
+#[derive(Debug)]
+pub(crate) struct Usage {
+    token: u64,
+    root: PathBuf,
+    progress: UsageProgress,
+    tree: Option<Arc<DiskTree>>,
+    gone: bool,
+    /// The folder seen, by its id in the tree (0, the one measured, while it is walked).
+    at: u32,
+    cursor: usize,
+    /// The pane has the keyboard (Tab, decision 70).
+    pub(crate) keys: bool,
+}
+
+/// A line, before the view.
+struct Line {
+    name: String,
+    size: u64,
+    files: u64,
+    dir: bool,
+    id: Option<u32>,
+}
+
+impl Usage {
+    fn running(&self) -> bool {
+        self.tree.is_none()
+    }
+
+    /// The folder seen's entries, the biggest first; same size: by name, as the list shows.
+    fn lines(&self) -> Vec<Line> {
+        let mut lines: Vec<Line> = match &self.tree {
+            Some(t) => t
+                .children(self.at)
+                .map(|i| Line {
+                    name: t.name(i).to_string(),
+                    size: t.size(i),
+                    files: u64::from(t.files(i)),
+                    dir: t.is_dir(i),
+                    id: Some(i),
+                })
+                .collect(),
+            None => self
+                .progress
+                .top
+                .iter()
+                .map(|e| Line {
+                    name: e.name.clone(),
+                    size: e.size,
+                    files: u64::from(e.files),
+                    dir: e.dir,
+                    id: None,
+                })
+                .collect(),
+        };
+        lines.sort_by(|a, b| {
+            b.size
+                .cmp(&a.size)
+                .then_with(|| natural_cmp(&a.name, &b.name))
+        });
+        lines
+    }
+}
+
+impl Core {
+    /// Ctrl Maj U: measures the folder under the cursor (the folder shown on `..` or a file),
+    /// or closes the measure open.
+    pub fn disk_usage_toggle(&mut self) -> Effects {
+        let mut fx = Effects::default();
+        if let Some(usage) = self.disk_usage.take() {
+            if usage.running() {
+                fx.stop_disk_usage = Some(usage.token);
+            }
+            return fx;
+        }
+        let (p, t) = self.active();
+        if self.on_server(p, t) {
+            self.refused_inside(p, t);
+            return fx;
+        }
+        let tab = self.tab(p, t);
+        if tab.shows_results() || self.in_archive(p, t) {
+            self.say(p, t, NO_DISK_USAGE);
+            return fx;
+        }
+        let tab = self.tab(p, t);
+        let here = tab.path().to_path_buf();
+        let root = match tab.list.entry_at(tab.cursor.row, tab.up()) {
+            Some(e) if e.is_dir() => here.join(&*e.name),
+            _ => here,
+        };
+        self.usage_token += 1;
+        let token = self.usage_token;
+        self.preview.quick = false;
+        self.disk_usage = Some(Usage {
+            token,
+            root: root.clone(),
+            progress: UsageProgress::default(),
+            tree: None,
+            gone: false,
+            at: 0,
+            cursor: 0,
+            keys: false,
+        });
+        fx.disk_usage = Some(DiskUsageJob { token, root });
+        fx
+    }
+
+    /// News of the walk `token`; those of a measure closed or replaced are dropped.
+    pub fn on_disk_usage(&mut self, token: u64, news: UsageNews) -> Effects {
+        if let Some(usage) = self.disk_usage.as_mut().filter(|u| u.token == token) {
+            match news {
+                UsageNews::Progress(p) => usage.progress = p,
+                UsageNews::Done { tree, gone } => {
+                    usage.progress.uncounted = tree.uncounted();
+                    usage.tree = Some(tree);
+                    usage.gone = gone;
+                }
+            }
+        }
+        Effects::default()
+    }
+
+    /// Arrêter: the walk ends with what it found.
+    pub fn disk_usage_stop(&mut self) -> Effects {
+        let mut fx = Effects::default();
+        if let Some(usage) = self.disk_usage.as_ref().filter(|u| u.running()) {
+            fx.stop_disk_usage = Some(usage.token);
+        }
+        fx
+    }
+
+    /// A click or Entrée on row `row`: into it when it is a folder of the finished tree.
+    pub fn disk_usage_enter(&mut self, row: u32) {
+        let Some(usage) = self.disk_usage.as_mut() else {
+            return;
+        };
+        let lines = usage.lines();
+        if let Some(Line {
+            dir: true,
+            id: Some(id),
+            ..
+        }) = lines.get(row as usize)
+        {
+            usage.at = *id;
+            usage.cursor = 0;
+        }
+    }
+
+    /// Retour arrière: up one folder, never above the one measured. The cursor goes back on
+    /// the folder left.
+    pub fn disk_usage_up(&mut self) {
+        let Some(usage) = self.disk_usage.as_mut() else {
+            return;
+        };
+        let Some(parent) = usage.tree.as_ref().and_then(|t| t.parent(usage.at)) else {
+            return;
+        };
+        let left = usage.at;
+        usage.at = parent;
+        usage.cursor = usage
+            .lines()
+            .iter()
+            .position(|l| l.id == Some(left))
+            .unwrap_or(0);
+    }
+
+    /// Moves the pane's cursor by `by` rows, within the list.
+    pub fn disk_usage_move(&mut self, by: i64) {
+        if let Some(usage) = self.disk_usage.as_mut() {
+            let n = usage.lines().len().min(MAX_USAGE_ROWS);
+            let to = (usage.cursor as i64 + by).clamp(0, n.saturating_sub(1) as i64);
+            usage.cursor = to as usize;
+        }
+    }
+
+    /// Closes the measure without a word: another view takes its place.
+    pub(super) fn disk_usage_close(&mut self, fx: &mut Effects) {
+        if let Some(usage) = self.disk_usage.take()
+            && usage.running()
+        {
+            fx.stop_disk_usage = Some(usage.token);
+        }
+    }
+
+    /// The measure, for the snapshot.
+    pub(crate) fn disk_usage_view(&self) -> Option<DiskUsageView> {
+        let usage = self.disk_usage.as_ref()?;
+        let lines = usage.lines();
+        let (total, files, folders, path) = match &usage.tree {
+            Some(t) => (
+                t.size(usage.at),
+                u64::from(t.files(usage.at)),
+                u64::from(t.folders(usage.at)),
+                t.path(usage.at),
+            ),
+            None => (
+                lines.iter().map(|l| l.size).sum(),
+                usage.progress.files,
+                0,
+                usage.root.clone(),
+            ),
+        };
+        let share = |size: u64| match total {
+            0 => 0.0,
+            _ => (size as f64 / total as f64) as f32,
+        };
+        let rows: Vec<UsageRowView> = lines
+            .iter()
+            .take(MAX_USAGE_ROWS)
+            .map(|l| UsageRowView {
+                name: l.name.clone(),
+                size: l.size,
+                share: share(l.size),
+                files: l.files,
+                dir: l.dir,
+            })
+            .collect();
+        let big = lines
+            .iter()
+            .take(MAX_USAGE_ROWS)
+            .take_while(|l| total > 0 && l.size as f64 / total as f64 >= SMALL_SHARE)
+            .count();
+        let rest: u64 = lines[big..].iter().map(|l| l.size).sum();
+        let mut weights: Vec<u64> = lines[..big].iter().map(|l| l.size).collect();
+        let others = lines.len() - big;
+        if others > 0 && rest > 0 {
+            weights.push(rest);
+        }
+        let rects = squarify(&weights, Rect::new(0.0, 0.0, 1.0, 1.0));
+        let cells = rects
+            .into_iter()
+            .enumerate()
+            .map(|(k, r)| UsageCellView {
+                row: (k < big).then_some(k as u32),
+                rest: if k < big { 0 } else { others as u32 },
+                x: r.x,
+                y: r.y,
+                w: r.w,
+                h: r.h,
+            })
+            .collect();
+        let uncounted = usage.progress.uncounted;
+        Some(DiskUsageView {
+            path: path.to_string_lossy().into_owned(),
+            running: usage.running(),
+            files_so_far: usage.progress.files,
+            total,
+            files,
+            folders,
+            rows,
+            cells,
+            cursor: usage.cursor as u32,
+            keys: usage.keys,
+            can_go_up: usage.at != 0,
+            unreadable: uncounted.unreadable,
+            online_only: uncounted.online_only,
+            stopped: usage.tree.as_ref().is_some_and(|t| t.stopped()),
+            gone: usage.gone,
+        })
+    }
+}

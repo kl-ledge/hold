@@ -361,7 +361,12 @@ impl Core {
             | Action::History
             | Action::QuickJump(_)
             | Action::QuickFilter => {}
-            Action::QuickView => self.preview.quick = !self.preview.quick,
+            Action::QuickView => {
+                self.preview.quick = !self.preview.quick;
+                if self.preview.quick {
+                    self.disk_usage_close(&mut fx);
+                }
+            }
             Action::View => self.open_viewer(),
             Action::Edit => self.edit_cursor(&mut fx),
             // the viewer's, closed; the zoom, the scroll and who has the keyboard are the view's
