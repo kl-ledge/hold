@@ -55,6 +55,7 @@ Seize outils :
 | `show` | Ouvre un dossier, un fichier ou le résultat d’une opération dans Hold, et met Hold devant. L’agent a pour consigne de ne le faire que si vous demandez à voir | non |
 | `copy` | Copie vers un dossier, depuis une archive aussi : des éléments nommés, ou par règle (« tous les `*.jpg` de ce dossier ») | si un nom est pris ou si la place manque |
 | `move` | Déplace vers un dossier, de la même façon | si un nom est pris ou si la place manque |
+| `organize` | Range les fichiers d’un dossier dans plusieurs dossiers en un appel, par règle (`*.jpg`) ou par nom ; crée les dossiers qui manquent, dit ce qui reste et comment tout annuler | si un nom est pris ou si la place manque |
 | `rename` | Renomme ; refusé si le nom est pris | non |
 | `create_folder` | Crée un dossier ; refusé si le nom est pris | non |
 | `compress` | Crée une archive .zip, .7z, .tar.gz ou .tar.zst ; un nom pris donne `photos (2).zip` | non |
@@ -63,7 +64,7 @@ Seize outils :
 | `delete_permanently` | Demande une suppression définitive | **toujours** |
 | `operation` | Dit où en est une de ses opérations | non |
 | `cancel` | Arrête une de ses opérations ; ce qui est fait reste | non |
-| `undo` | Annule une de ses opérations | non |
+| `undo` | Annule une ou plusieurs de ses opérations, dans l’ordre donné | non |
 
 Hold ne donne jamais le contenu d’un fichier. `search_files` dit en revanche quels fichiers contiennent un texte.
 

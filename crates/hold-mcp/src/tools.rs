@@ -18,7 +18,7 @@ use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::Offset;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolResult, ContentBlock};
+use rmcp::model::{CallToolResult, ContentBlock, MetaObject};
 use rmcp::schemars::{self, JsonSchema};
 use rmcp::service::RequestContext;
 use rmcp::{RoleServer, ServerHandler, tool, tool_handler, tool_router};
@@ -27,8 +27,10 @@ use serde::{Deserialize, Serialize};
 use crate::link::{ClientName, GivenUp, Link};
 use crate::paths::{Caller, child, in_words, item_name, to_caller, to_windows};
 
+mod organize;
 mod pick;
 
+use organize::OrganizeArgs;
 use pick::Told;
 
 /// The most items of a result, and how many without a `limit`.
@@ -328,6 +330,25 @@ struct OneOperationArgs {
     operation: u64,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct UndoArgs {
+    /// The number the tool that started it gave.
+    #[serde(default)]
+    operation: Option<u64>,
+    /// In the place of operation: several, undone in this order, such as undo of organize.
+    #[serde(default)]
+    operations: Vec<u64>,
+}
+
+/// Has Claude Code load the tool as it starts, not once searched for: the call it saves costs more
+/// than its words.
+fn upfront() -> MetaObject {
+    let mut meta = MetaObject::default();
+    meta.0.insert("anthropic/alwaysLoad".into(), true.into());
+    meta
+}
+
 fn most() -> u32 {
     MOST
 }
@@ -359,6 +380,7 @@ impl Server {
 
     #[tool(
         description = "Lists a folder or an archive, sorted, hidden entries included, 200 entries at most per call: the names of its folders, then of its files. With details, items gives each with its size and date. total is the number of entries of the folder; when next_offset is given, more follow: call again with it as offset. Sizes are in bytes, dates in UTC.",
+        meta = upfront(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_folder(
@@ -419,7 +441,7 @@ impl Server {
             None => self.ask(&context, request(None)).await,
         };
         result(match reply {
-            Ok(Reply::Names(names)) => Ok(self.names_text(names)),
+            Ok(Reply::Names(names)) => Ok(self.names_text(args.hidden, names)),
             other => Err(unexpected(other)),
         })
     }
@@ -530,6 +552,24 @@ impl Server {
             on_conflict,
         };
         self.transfer(&context, &args, request).await
+    }
+
+    #[tool(
+        description = "Sorts the files of a folder into folders: the whole job in one call. It makes the folders that are missing, moves the files and waits for the end. Each group sends to folder the files directly in from that match takes (without case; never folders nor hidden files) or that names gives. A file goes to the first group that matches; what no group takes stays. For a rule, do not list from first; for a choice by name, list_folder once, then this. Nothing is replaced. The answer says how many files each group moved, what is left in from, and what undo takes: no need to look again.",
+        meta = upfront(),
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn organize(
+        &self,
+        Parameters(args): Parameters<OrganizeArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        result(self.organized(&context, &args).await)
     }
 
     #[tool(
@@ -713,7 +753,8 @@ impl Server {
     }
 
     #[tool(
-        description = "Undoes an operation started by this connection that is over, when it said undoable, in the background: answers once it is over, or after 10 s, with the number of the undo, for operation to follow (32 unfinished at most, beyond it is refused). Items changed since are left as they are; nothing is replaced and the person is asked nothing.",
+        description = "Undoes operations started by this connection that are over and said undoable: one by operation, or several by operations, in the order given (as organize gives them in undo), each once the one before is over. It runs in the background: answers once it is over, or after 10 s (30 s for several), with what it did, and the number of an undo not over for operation to follow; no need to look again. Items changed since are left as they are, and said; nothing is replaced and the person is asked nothing.",
+        meta = upfront(),
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -723,10 +764,16 @@ impl Server {
     )]
     async fn undo(
         &self,
-        Parameters(args): Parameters<OneOperationArgs>,
+        Parameters(args): Parameters<UndoArgs>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
-        let id = OpId(args.operation);
+        let id = match (args.operation, args.operations.as_slice()) {
+            (Some(id), []) => OpId(id),
+            (None, several) if !several.is_empty() => {
+                return result(self.undone(&context, several).await);
+            }
+            _ => return result(Err("Give either operation or operations.".into())),
+        };
         let how = How::not_undoable(NO_REDO);
         self.start(&context, Ok(Request::Undo { id }), how).await
     }
@@ -1154,7 +1201,7 @@ impl Server {
         })
     }
 
-    fn names_text(&self, names: NamesReply) -> String {
+    fn names_text(&self, hidden: bool, names: NamesReply) -> String {
         let mut missing = Vec::new();
         if names.truncated {
             missing.push(more(names.items.len()));
@@ -1164,6 +1211,11 @@ impl Server {
                 "The drives in not_indexed were not searched: use search_files there.".into(),
             );
         }
+        // (said each time: an agent that doubts walks the whole disk to be sure)
+        missing.push(format!(
+            "The index leaves out AppData, node_modules, .git and the folders excluded in Hold's settings{}. The rest of its drives was searched whole: search_files is only worth it for these.",
+            if hidden { "" } else { ", and hidden entries need hidden" }
+        ));
         json(&Results {
             missing,
             not_indexed: names.not_indexed.iter().map(|d| self.path(d)).collect(),

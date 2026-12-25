@@ -7,9 +7,13 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 ### Features
 
 - agents: `copy` and `move` take the files of a folder by a rule (`*.jpg`), or by their names, without their whole paths; a rule leaves folders and hidden files, and says how many it took and left
+- agents: `organize` sorts a folder into several folders in one call, by rules or by names: it makes the missing folders, moves, and gives what is left and what undoes it all
+- agents: `undo` takes several operations, in turn
 
 ### Changes
 
+- agents: Claude Code loads `organize`, `list_folder` and `undo` as it starts, without searching for them
+- agents: `search_names` says what the index leaves out, so that the disk is not walked again
 - agents: a tool that acts answers once its operation is over, or after 10 s with its number, and gives counts rather than every path; `list_folder` gives names, the sizes and dates with `details`
 
 ## 0.9.3 - 2026-12-25
