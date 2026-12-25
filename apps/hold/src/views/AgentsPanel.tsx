@@ -85,13 +85,13 @@ function Place({ path, className = "", whole = false }: { path: string; classNam
 }
 
 /**
- * A permanent deletion, asked, refused, stopped or done: the request is one by its state (`AgentRowState::Approval`);
- * once answered, the snapshot marks it only by its words, which Rust writes so (`agent_words.rs`, `Work::Delete`).
+ * A permanent deletion, asked, refused, stopped or done: the request is one by its state (`AgentRowState::Approval`),
+ * every other by its kind (`AgentOpKind::DeletePermanently`), never by its words, which may change.
  * @param op - A line.
  * @returns Whether its path shows whole (spec `2026-12-25-hold-agents-visuel-design.md`, « Une suppression définitive
  * montre toujours le chemin entier »).
  */
-const deletesForGood = (op: AgentOpView): boolean => op.state === "approval" || op.actionTip.startsWith("Supprimer définitivement ");
+const deletesForGood = (op: AgentOpView): boolean => op.state === "approval" || op.kind === "deletePermanently";
 
 /** A button of a line. */
 interface Act {
