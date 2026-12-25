@@ -74,6 +74,15 @@ test("the map: one cell a row in the colour of its kind, the smallest in « N au
   expect(cells[0]!.style.getPropertyValue("--l8-mix")).toBe("70%");
 });
 
+test("the last cell counts its entries as the summary does: « 1 autre », « 1 500 autres »", () => {
+  const stopped = measure("stopped");
+  const rest = (n: number) => ({ ...stopped, cells: stopped.cells.map((c) => (c.row === null ? { ...c, rest: n } : c)) });
+  const { rerender } = render(<DiskUsagePane view={rest(1)} />);
+  expect(document.querySelector<HTMLElement>(".l8-cell.is-rest")!.title).toBe(nb("1 autre : 6 o"));
+  rerender(<DiskUsagePane view={rest(1500)} />);
+  expect(document.querySelector<HTMLElement>(".l8-cell.is-rest")!.title).toBe(nb("1 500 autres : 6 o"));
+});
+
 test("a click on a folder goes into it, on « .. » up; a file does nothing", async () => {
   render(<DiskUsagePane view={measure("stopped", { canGoUp: true })} />);
   const rows = [...document.querySelectorAll<HTMLElement>(".l8-urow")];
