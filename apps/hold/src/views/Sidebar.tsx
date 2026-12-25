@@ -275,7 +275,8 @@ export function Sidebar({
           free === null ? d.name : `${d.name}, ${free} libres`,
         );
       }),
-    recents: () => view.recents.map((r, i) => row(`recent:${i}`, r.path, r.name, <Folder />)),
+    recents: () =>
+      view.recents.length ? view.recents.map((r, i) => row(`recent:${i}`, r.path, r.name, <Folder />)) : empty("Aucun dossier récent."),
   };
 
   const openMenu = (x: number, y: number, more: { path: string } | { section: SectionId | null }) => setMenu({ x, y, ...more });
