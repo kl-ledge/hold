@@ -106,6 +106,10 @@ Start-Sleep -Seconds 600
     $reader
 }
 
+# How long another program keeps hold.exe, in seconds: still when a slow installer first looks, and less than
+# the 10 s it then waits (HOLD_CLOSE, installer/hooks.nsh).
+$HeldFor = 8
+
 # $Mcp and $Exe: those installed. Hold is closed at the start, and uninstalled at the end.
 function Test-Installer([string]$Installer, [string]$Mcp, [string]$Exe, [string]$Work) {
     $folder = Split-Path $Exe
@@ -214,7 +218,7 @@ function Test-Installer([string]$Installer, [string]$Mcp, [string]$Exe, [string]
         [void]$other.Handle
         $reader = $null
         try {
-            $reader = Start-Reader $Exe 3 $Work
+            $reader = Start-Reader $Exe $HeldFor $Work
             $code = Invoke-Setup $Installer '/P /UPDATE /R'
             Assert-That (-not $reader.HasExited) 'the installer ended the program that had hold.exe open'
             Assert-That (-not $other.HasExited) 'the installer ended a hold.exe of another folder'
@@ -247,7 +251,7 @@ function Test-Installer([string]$Installer, [string]$Mcp, [string]$Exe, [string]
         Assert-That (@(Get-Process hold).Count -eq 1) 'there is not one hold.exe'
     }
     Step 'uninstalled while an agent is connected and another program has hold.exe open: nothing is left, it lives' {
-        $reader = Start-Reader $Exe 3 $Work
+        $reader = Start-Reader $Exe $HeldFor $Work
         try {
             # (it runs from a copy of itself, and the first process ends at once)
             [void](Invoke-Setup (Join-Path $folder 'uninstall.exe') '/S')
