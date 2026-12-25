@@ -37,6 +37,7 @@ public static class Desk {
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr w);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int how);
+    [DllImport("user32.dll")] public static extern uint GetDoubleClickTime();
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, out RECT r);
     [DllImport("user32.dll", SetLastError = true)] static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr w, out RECT r);
@@ -80,18 +81,23 @@ public static class Desk {
     }
 
     // A left click at a point of the screen; the pointer then leaves for the corner, where it
-    // hovers nothing. Twice: a double click.
-    public static void Click(int x, int y, int times = 1) {
-        SetCursorPos(x, y);
-        System.Threading.Thread.Sleep(100);
-        for (int i = 0; i < times; i++) {
-            // (under Windows' 500 ms, and long enough for what the first click brings to be drawn)
-            if (i > 0) System.Threading.Thread.Sleep(250);
-            mouse_event(2, 0, 0, 0, IntPtr.Zero);
-            mouse_event(4, 0, 0, 0, IntPtr.Zero);
-        }
+    // hovers nothing.
+    public static void Click(int x, int y) {
+        Point(x, y);
+        Press();
         System.Threading.Thread.Sleep(100);
         SetCursorPos(0, 0);
+    }
+
+    public static void Point(int x, int y) {
+        SetCursorPos(x, y);
+        System.Threading.Thread.Sleep(100);
+    }
+
+    // A press and its release, where the pointer is.
+    public static void Press() {
+        mouse_event(2, 0, 0, 0, IntPtr.Zero);
+        mouse_event(4, 0, 0, 0, IntPtr.Zero);
     }
 
     // Windows gives the foreground to who had the last input: a lone Alt release is one.
