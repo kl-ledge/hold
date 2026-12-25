@@ -1,24 +1,25 @@
 import { useState, type KeyboardEvent } from "react";
-import type { SectionId, SidebarSection } from "../lib/snapshot";
+import type { SectionId, SectionMoveTo, SidebarSection } from "../lib/snapshot";
 import { knownSections, SIDEBAR_SECTIONS } from "./facts";
 import { GripDots } from "./favorites";
 import type { SectionContext } from "./sections";
 
 /**
- * The moves one place at a time that bring a section next to another (`sidebarMove` takes one place): up or down, as
- * many as the places between them; none when nothing would change.
+ * Where a dropped section goes, as one `sidebarMove` (mockup: a drag is one change, which Annuler takes back whole):
+ * before or after the section it fell on; none when the order would stay as it is.
  * @param order - The known sections, in their order.
  * @param id - The section moved.
  * @param target - The section it falls next to.
  * @param after - It falls after `target`, else before.
- * @returns The moves, in order.
+ * @returns The move, or `null`.
  */
-export function sidebarMoves(order: readonly SectionId[], id: SectionId, target: SectionId, after: boolean): ("up" | "down")[] {
+export function sidebarMoveTo(order: readonly SectionId[], id: SectionId, target: SectionId, after: boolean): SectionMoveTo | null {
   const from = order.indexOf(id);
-  if (from < 0 || id === target || !order.includes(target)) return [];
+  if (from < 0 || id === target || !order.includes(target)) return null;
   const rest = order.filter((x) => x !== id);
   const to = rest.indexOf(target) + (after ? 1 : 0);
-  return Array.from({ length: Math.abs(to - from) }, () => (to < from ? "up" : "down"));
+  if (to === from) return null;
+  return after ? { after: target } : { before: target };
 }
 
 /**
@@ -31,15 +32,15 @@ export function SidebarSections({ ctx }: { ctx: SectionContext }) {
   const sections: SidebarSection[] = knownSections(ctx.settings.values.sidebar.sections);
   const order = sections.map((s) => s.id);
   const [drag, setDrag] = useState<{ id: SectionId; over: SectionId | null; after: boolean } | null>(null);
-  const move = (id: SectionId, to: ("up" | "down")[]) => {
-    if (ctx.locked) return;
-    for (const t of to) ctx.apply({ key: "sidebarMove", value: { id, to: t } });
+  const move = (id: SectionId, to: SectionMoveTo | null) => {
+    if (ctx.locked || to === null) return;
+    ctx.apply({ key: "sidebarMove", value: { id, to } });
   };
   const onKeyDown = (e: KeyboardEvent, id: SectionId) => {
     if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
     e.preventDefault();
     const at = order.indexOf(id);
-    if (e.key === "ArrowUp" ? at > 0 : at < order.length - 1) move(id, [e.key === "ArrowUp" ? "up" : "down"]);
+    if (e.key === "ArrowUp" ? at > 0 : at < order.length - 1) move(id, e.key === "ArrowUp" ? "up" : "down");
   };
   return (
     <div className="hold-set-list hold-set-columns" role="group" aria-label="Sections" style={{ flex: 1 }}>
@@ -68,7 +69,7 @@ export function SidebarSections({ ctx }: { ctx: SectionContext }) {
             onDragEnd={() => setDrag(null)}
             onDrop={(e) => {
               e.preventDefault();
-              if (drag?.over) move(drag.id, sidebarMoves(order, drag.id, drag.over, drag.after));
+              if (drag?.over) move(drag.id, sidebarMoveTo(order, drag.id, drag.over, drag.after));
               setDrag(null);
             }}
           >
