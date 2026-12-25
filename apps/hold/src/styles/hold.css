@@ -1296,6 +1296,12 @@ input:focus-visible {
     0 0 0 1px var(--at-line2),
     0 16px 32px -12px rgba(0, 0, 0, 0.55);
 }
+/* the title bar's menu: under the bar, where the right click was (its left set by the view) */
+.hold-title-menu {
+  position: fixed;
+  top: 38px;
+  z-index: 20;
+}
 
 .hold-menu-item {
   display: flex;
@@ -2256,13 +2262,59 @@ input:focus-visible {
 
 /* ---- The « Agents » panel (docs/mockups/agents) ---- */
 
-/* The indicator: quiet at rest, the copies' chip at work, the update pill's coral edge for a question. */
+/* The indicator (docs/mockups/agents-visuel, version A, `chip`): the logos of the agents concerned, stacked, in
+   20 px squares; quiet at rest, the copies' chip at work, the update pill's coral edge for a request. */
 .hold-agents-chip {
-  gap: 6px;
+  padding: 0 10px 0 6px;
+  font-weight: 500;
 }
 
 .hold-agents-chip svg {
   stroke-linejoin: round;
+}
+
+.hold-agents-set {
+  display: flex;
+}
+
+.hold-agents-face {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--at-pane);
+  box-shadow: 0 0 0 1px var(--at-line2);
+}
+
+.hold-agents-face + .hold-agents-face {
+  margin-left: -4px;
+}
+
+/* (the chip's coral stroke is for its own drawings, not for the marks) */
+.hold-agents-face svg {
+  width: 13px;
+  height: 13px;
+  stroke: none;
+}
+
+.hold-agents-face .hold-agent-initials {
+  font-size: 9px;
+}
+
+.hold-agents-mini {
+  display: block;
+  width: 40px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--at-well);
+}
+
+.hold-agents-mini > span {
+  display: block;
+  height: 100%;
+  background: var(--at-ink);
 }
 
 .hold-agents-brief {
@@ -2271,25 +2323,140 @@ input:focus-visible {
   gap: 6px;
 }
 
+/* Under 800 px: the logos, a sign and the number, without the words nor the bar. */
 @media (width < 800px) {
   .hold-agents-brief {
     display: flex;
   }
+
+  .hold-agents-mini {
+    display: none;
+  }
 }
 
 .hold-agents-chip.is-rest {
+  padding: 0 6px;
   background: none;
-  color: var(--at-ink2);
-}
-
-.hold-agents-chip.is-rest svg {
-  stroke: currentColor;
 }
 
 .hold-agents-chip.is-rest:hover,
 .hold-agents-chip.is-rest[aria-expanded="true"] {
   background: var(--at-raise);
+}
+
+/* An agent's logo (docs/mockups/agents-visuel, `logo`): 36 px in the panel, 28 px in its head; its session's number at
+   the top left, the state's badge (17 px, a drawing for each state) or the connected dot at the bottom right. */
+.hold-agent-logo {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--at-pane);
+  box-shadow: inset 0 0 0 1px var(--at-line2);
   color: var(--at-ink);
+}
+
+.hold-agent-logo > svg {
+  width: 20px;
+  height: 20px;
+}
+
+.hold-agent-logo.is-head {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+
+.hold-agent-logo.is-head > svg {
+  width: 16px;
+  height: 16px;
+}
+
+.hold-agent-initials {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1;
+}
+
+.hold-agent-nth {
+  position: absolute;
+  top: -5px;
+  left: -5px;
+  box-sizing: border-box;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 8px;
+  background: var(--at-ink);
+  color: var(--at-card);
+  font: 600 10px/15px var(--hold-font);
+  text-align: center;
+}
+
+.hold-agent-on {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--success);
+  box-shadow: 0 0 0 2px var(--at-card);
+}
+
+.hold-agent-logo.is-gone {
+  background: none;
+}
+
+.hold-agent-logo.is-gone > svg,
+.hold-agent-logo.is-gone > .hold-agent-initials {
+  opacity: 0.45;
+  filter: grayscale(1);
+}
+
+.hold-agent-badge {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: var(--at-raise);
+  box-shadow: 0 0 0 2px var(--at-card);
+  color: var(--at-ink);
+}
+
+.hold-agent-badge svg {
+  width: 11px;
+  height: 11px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hold-agent-badge.is-ask {
+  background: var(--at-coral);
+  color: var(--at-coral-ink);
+}
+
+.hold-agent-badge.is-done {
+  color: var(--success);
+}
+
+.hold-agent-badge.is-err {
+  background: var(--warning);
+  color: var(--at-warning-ink);
+}
+
+:root[data-theme="light"] .hold-agent-badge.is-err {
+  color: #fff;
 }
 
 .hold-agents-chip.is-asking,
@@ -2319,65 +2486,47 @@ input:focus-visible {
   --hold-agents-ink2: #a09a93;
 }
 
-.hold-agents > .hold-copies-head {
+/* The panel by urgency (docs/mockups/agents-visuel, version A): its head, three groups, a line per operation. Coral
+   is only for what waits for an answer; the bar is neutral. */
+.hold-agents {
+  --hold-agents-soft: color-mix(in oklab, var(--at-ink) 18%, var(--hold-agents-ink2));
+}
+
+.hold-agents-head {
   position: sticky;
   top: 0;
-  z-index: 1;
-  padding: 12px 0 8px 22px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 12px 10px 16px;
   background: var(--at-card);
 }
 
-.hold-agents-one {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 0 0 12px 12px;
-}
-
-.hold-agents-one + .hold-agents-one {
-  padding-top: 12px;
-  border-top: 1px solid var(--at-line);
+.hold-agents-title {
+  font-size: var(--text-md);
+  font-weight: 600;
 }
 
 .hold-agents-who {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding: 0 10px;
+  gap: 6px;
+  margin-left: auto;
 }
 
-.hold-agents-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 600;
-}
-
-/* A title takes two lines at most, so that where things go is seen. */
-.hold-agents .hold-copy-title {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.hold-agents .hold-copy-detail {
-  overflow-wrap: anywhere;
-}
-
-.hold-agents-glyph {
+.hold-agents-icon {
   display: grid;
-  place-items: center;
   flex: none;
-  width: 14px;
-  height: 20px;
-  color: var(--at-ink2);
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--hold-agents-soft);
 }
 
-.hold-agents-glyph svg {
+.hold-agents-icon svg {
+  width: 16px;
+  height: 16px;
   fill: none;
   stroke: currentColor;
   stroke-width: 2;
@@ -2385,91 +2534,259 @@ input:focus-visible {
   stroke-linejoin: round;
 }
 
-.hold-agents-glyph.is-ask,
-.hold-agents-glyph.is-run {
-  color: var(--at-coral);
+.hold-agents-icon:hover {
+  background: var(--at-raise);
+  color: var(--at-ink);
 }
 
-/* On the raised card the light theme's secondary ink is 4.4:1: a little ink brings it over 4.5:1. */
-.hold-agents .hold-copy-card {
-  --at-ink2: color-mix(in oklab, var(--at-ink) 25%, var(--hold-agents-ink2));
+.hold-agents-icon:focus-visible {
+  outline: 2px solid var(--at-coral);
+  outline-offset: 1px;
 }
 
-.hold-agents .hold-copy-card > .hold-copy-detail,
-.hold-agents .hold-copy-card > .hold-copy-buttons,
-.hold-agents .hold-copy-card > .hold-copy-bar {
-  margin-left: 22px;
+.hold-agents-group {
+  padding: 0 8px 8px;
 }
 
-/* What has ended: no card, two lines. */
-.hold-agents-row {
+.hold-agents-group + .hold-agents-group {
+  border-top: 1px solid var(--at-line);
+}
+
+.hold-agents-group > h4 {
   display: flex;
-  flex-direction: column;
-  padding: 4px 10px 0;
-  border-radius: var(--radius-md);
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 8px 6px;
+  color: var(--hold-agents-soft);
+  font: 600 var(--text-sm) / 18px var(--hold-font);
 }
 
-.hold-agents-row,
-.hold-agents .hold-copy-card {
+.hold-agents-group > h4 i {
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
+.hold-agents-op {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 14px;
+  padding: 8px;
+  border-radius: 10px;
   outline: none;
-  scroll-margin: 44px 0 12px;
 }
 
-.hold-agents-row.is-cursor {
+.hold-agents-op + .hold-agents-op {
+  margin-top: 2px;
+}
+
+.hold-agents-op.is-ended:hover {
+  background: color-mix(in oklab, var(--at-raise) 60%, transparent);
+}
+
+.hold-agents-op.is-ask {
+  padding: 12px 10px;
+  background: color-mix(in oklab, var(--at-coral) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--at-coral) 45%, transparent);
+}
+
+.hold-agents-op.is-live {
+  padding: 10px 8px;
+}
+
+.hold-agents-op.is-cursor {
   background: var(--hold-cursor);
   box-shadow: var(--hold-cursor-ring);
 }
 
-.hold-agents .hold-copy-card.is-cursor {
-  box-shadow: var(--hold-cursor-ring);
+.hold-agents-body {
+  min-width: 0;
 }
 
-.hold-agents-row.is-cursor .hold-copy-detail,
-.hold-agents-row.is-cursor .hold-copy-status,
-.hold-agents-row.is-cursor .hold-copy-button {
+.hold-agents-what {
+  display: -webkit-box;
+  overflow: hidden;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.hold-agents-op.is-off .hold-agents-what,
+.hold-agents-by {
+  color: var(--hold-agents-soft);
+}
+
+.hold-agents-by {
+  font-weight: 400;
+}
+
+.hold-agents-flow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--hold-agents-soft);
+  font-size: var(--text-sm);
+}
+
+.hold-agents-place {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.hold-agents-place em {
+  overflow: hidden;
+  font-style: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hold-agents-place.is-to em {
   color: var(--at-ink);
 }
 
-.hold-agents-row.is-undone .hold-copy-title,
-.hold-agents-row.is-no .hold-copy-title {
-  color: var(--at-ink2);
+/* (a permanent deletion's whole path: too long, it loses its start, never the folder deleted from) */
+.hold-agents-place em.is-whole {
+  direction: rtl;
+  text-align: left;
+}
+
+.hold-agents-flow svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+
+.hold-agents-folder {
+  fill: var(--hold-folder);
+}
+
+.hold-agents-arrow {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hold-agents-flow time {
+  flex: none;
+  white-space: nowrap;
+}
+
+.hold-agents-side {
+  color: var(--at-ink);
+  font-size: var(--text-lg);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.hold-agents-bar {
+  grid-column: 2 / -1;
+  height: 6px;
+  margin-top: 8px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--at-well);
+}
+
+.hold-agents-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--at-ink);
+  transition: width 0.6s linear;
 }
 
 .hold-agents-foot {
   display: flex;
-  flex-wrap: wrap;
+  grid-column: 2 / -1;
   align-items: center;
-  column-gap: 8px;
-  margin-left: 22px;
+  gap: 6px;
+  margin-top: 8px;
+  color: var(--hold-agents-soft);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
 }
 
-.hold-agents-foot .hold-copy-detail {
+.hold-agents-detail {
+  flex: 1;
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .hold-agents-acts {
   display: flex;
-  margin: 0 -10px 0 auto;
+  align-items: center;
+  gap: 2px;
 }
 
-/* (its word at the row's right edge, its own margin not past the panel's: nothing scrolls sideways) */
-.hold-agents-acts > .hold-copy-button:last-child {
-  padding-right: 10px;
+.hold-agents-word {
+  margin-right: 4px;
+  color: var(--hold-agents-soft);
+  font-size: var(--text-sm);
+  white-space: nowrap;
 }
 
-.hold-agents-row .hold-copy-errors {
-  margin: 2px 0 8px 22px;
-}
-
-.hold-agents-row .is-error,
-.hold-agents-glyph.is-err {
+.hold-agents-word.is-error {
   color: color-mix(in oklab, var(--at-coral) 78%, var(--at-ink));
+}
+
+.hold-agents-op .hold-copy-button {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 8px;
+  background: var(--at-raise);
+  color: var(--at-ink);
+  font-size: var(--text-base);
+}
+
+/* « Répondre »: coral, full. */
+.hold-agents-op .hold-copy-button.is-answer {
+  background: var(--at-coral);
+  box-shadow: none;
+  color: var(--at-coral-ink);
+  font-weight: 600;
+}
+
+.hold-agents-why {
+  grid-column: 2 / -1;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--hold-agents-soft);
+  font-size: var(--text-sm);
+}
+
+.hold-agents-why b {
+  color: var(--at-ink);
+  font-weight: 500;
 }
 
 .hold-agents-none {
   margin: 0;
-  padding: 0 10px 4px;
-  color: var(--at-ink2);
+  padding: 20px 24px 28px;
+  color: var(--hold-agents-soft);
+  text-align: center;
+}
+
+.hold-agents-none p {
+  margin: 0;
+}
+
+/* The deletion's window: the logo beside its title. */
+.hold-agents-top {
+  display: flex;
+  align-items: center;
+  gap: 14px;
 }
 
 /* The questions. A path is shown whole, its spaces too. */

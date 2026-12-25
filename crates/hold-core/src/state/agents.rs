@@ -3,6 +3,8 @@
 //! out of the person's windows and history.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -45,8 +47,45 @@ pub struct AgentId(pub u64);
 #[derive(Debug)]
 pub(crate) struct Agent {
     pub id: AgentId,
-    /// Its client's name, numbered when others have it.
-    pub name: String,
+    pub who: Who,
+}
+
+/// Who an agent is: the name its MCP client gives, and its number among those of that name.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Who {
+    /// The name its client gives, as it gives it.
+    pub client: String,
+    /// From the second connection of a name on, while the first is still there: 2, 3…
+    pub nth: Option<u32>,
+}
+
+impl Who {
+    /// `claude-code`, `claude-code 2`: one agent of the panel.
+    pub fn name(&self) -> String {
+        match self.nth {
+            Some(n) => format!("{} {n}", self.client),
+            None => self.client.clone(),
+        }
+    }
+}
+
+/// The clock the end of an agent's operation is read on, in milliseconds since 1970; a test's own.
+#[derive(Clone)]
+pub(crate) struct Wall(pub Arc<dyn Fn() -> u64 + Send + Sync>);
+
+impl std::fmt::Debug for Wall {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Wall")
+    }
+}
+
+impl Default for Wall {
+    fn default() -> Self {
+        Self(Arc::new(|| {
+            let since = SystemTime::now().duration_since(UNIX_EPOCH);
+            since.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+        }))
+    }
 }
 
 /// Where an agent's operation stands.
@@ -132,6 +171,8 @@ pub(super) struct Kept {
     agent: AgentId,
     /// The agent's name, which its questions tell when it is gone too.
     pub name: String,
+    /// The same, as its client gives it and numbered apart.
+    pub who: Who,
     /// An undo the person asked for: the agent does not stop it.
     by_person: bool,
     title: String,
@@ -171,6 +212,10 @@ pub(super) struct End {
     /// The panel's « Détails », the first [`DETAILS`], and how many more there are.
     pub details: Vec<Failure>,
     pub details_more: u32,
+    /// When it ended, in milliseconds since 1970.
+    pub at: u64,
+    /// What its action adds to its verb once over: `2 non copiés`, `41 déplacés`.
+    pub count: Option<String>,
 }
 
 /// The end of an agent's operation, as the queue's side gives it.
@@ -195,6 +240,8 @@ pub(crate) struct Agents {
     last: u64,
     /// Their operations, the oldest first.
     pub(super) ops: Vec<Kept>,
+    /// When their operations end.
+    wall: Wall,
 }
 
 impl Agents {
@@ -243,16 +290,25 @@ impl Core {
     /// second on: `claude-code`, `claude-code 2`.
     pub fn agent_joined(&mut self, client: &str) -> AgentId {
         let agents = &mut self.agents;
-        let mut name = client.to_string();
+        let mut who = Who {
+            client: client.to_string(),
+            nth: None,
+        };
         let mut n = 1;
-        while agents.joined.iter().any(|a| a.name == name) {
+        while agents.joined.iter().any(|a| a.who.name() == who.name()) {
             n += 1;
-            name = format!("{client} {n}");
+            who.nth = Some(n);
         }
         agents.last += 1;
         let id = AgentId(agents.last);
-        agents.joined.push(Agent { id, name });
+        agents.joined.push(Agent { id, who });
         id
+    }
+
+    /// Sets the clock the end of the agents' operations is read on, in milliseconds since 1970 (a
+    /// test's own).
+    pub fn set_agents_wall_clock(&mut self, wall: Arc<dyn Fn() -> u64 + Send + Sync>) {
+        self.agents.wall = Wall(wall);
     }
 
     /// Whether `agent` is still connected.
@@ -438,10 +494,12 @@ impl Core {
     /// Keeps the operation `id` of `agent`, which does `work`.
     fn keep_agent_op(&mut self, id: OpId, agent: AgentId, work: &Work, undoable: bool) {
         let joined = self.agents.joined.iter().find(|a| a.id == agent);
+        let who = joined.map(|a| a.who.clone()).unwrap_or_default();
         self.agents.keep(Kept {
             id,
             agent,
-            name: joined.map(|a| a.name.clone()).unwrap_or_default(),
+            name: who.name(),
+            who,
             by_person: false,
             title: words::title(work),
             words: AgentWords::of(work, undoable),
@@ -561,7 +619,7 @@ impl Core {
         let (touched, elsewhere) = (work.touched(), op.elsewhere.clone());
         self.awaits_deletion(&[&touched, &elsewhere], by.is_none())?;
         let (agent, title) = (op.agent, words::undo_title(&op.title));
-        let (name, place) = (op.name.clone(), op.place.clone());
+        let (name, who, place) = (op.name.clone(), op.who.clone(), op.place.clone());
         let said = op.words.undo();
         let mut fx = Effects::default();
         let undo = self.next_op();
@@ -573,6 +631,7 @@ impl Core {
             id: undo,
             agent,
             name,
+            who,
             by_person: by.is_none(),
             title,
             words: said,
@@ -642,8 +701,20 @@ impl Core {
         };
         let said = said.and(Said::plain(agent_words::left_out(&left_out)));
         let (details, details_more) = details(&errors, &left_out);
+        let failed = match outcome.fatal {
+            Some(_) => 0,
+            None => errors.iter().filter(|e| !e.name.is_empty()).count(),
+        };
+        let stopped = state == AgentOpState::Cancelled;
+        let count = agent_words::ended_count(&work, failed, stopped, &outcome.done, deleted);
+        let at = (self.agents.wall.0)();
+        let Some(op) = self.agents.op_mut(id) else {
+            return;
+        };
         (op.deletes, op.touched) = (Vec::new(), Touched::default());
         op.end = Some(End {
+            at,
+            count,
             state,
             percent,
             errors,

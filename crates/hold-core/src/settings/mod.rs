@@ -15,7 +15,7 @@ mod schema;
 mod store;
 
 pub use document::merged;
-pub use migrate::migrate;
+pub use migrate::{migrate, upgraded};
 pub use prefs::{
     Accent, Archives, COLUMN_WIDTHS, ColorAttribute, ColorRule, ColorRules, Column, ColumnId,
     CommandLine, Copies, DEFAULT_EXCLUDED, Delete, DeleteTo, Display, DriveSpace, EnterOpens,
@@ -30,4 +30,6 @@ pub use schema::{
     SEARCH_HISTORY, SETTINGS_VERSION, Session, Settings, SettingsError, TabSession, WindowPlace,
     lenient_notes,
 };
-pub use store::{LoadOutcome, Read, Unreadable, load, read, save, save_merged, write_atomic};
+pub use store::{
+    LoadOutcome, Read, Unreadable, keep_copy, load, read, save, save_merged, write_atomic,
+};

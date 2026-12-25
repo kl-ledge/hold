@@ -185,3 +185,31 @@ test("another question in the same window waits its own 500 ms", () => {
   fireEvent.click(button("Supprimer définitivement"), { detail: 1 });
   expect(invoke).not.toHaveBeenCalled();
 });
+
+/** The logo comes beside the title; nothing that protects goes (coord's decision, 2026-12-25). */
+test("the agent's logo, with a request's badge, beside the title; « Plus tard » and the sentence stay", () => {
+  render(<AgentApproval approval={approval} items={items} face={{ harness: "claude", nth: null, display: "Claude Code", connected: true }} />);
+  const dialog = screen.getByRole("alertdialog");
+  expect(dialog.querySelector(".hold-agents-top [role=img]")!.getAttribute("aria-label")).toBe("Claude Code, connecté : attend votre réponse");
+  expect(dialog.querySelector(".hold-agent-badge.is-ask")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Plus tard" })).toBeTruthy();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Refuser" }));
+  expect(dialog.textContent).toContain("le demande.");
+});
+
+/** One name for one agent: the sentence says the logo's name (pilot-lead, 2026-12-25). */
+test("the sentence names the agent as its logo does, its number too", () => {
+  const face = { harness: "claude", nth: null, display: "Claude Code", connected: true } as const;
+  const { rerender } = render(<AgentApproval approval={approval} items={items} face={face} />);
+  const asker = () => document.querySelector(".hold-agents-asker")!.textContent;
+  expect(asker()).toBe("Claude Code");
+  rerender(<AgentApproval approval={approval} items={items} face={{ ...face, nth: 2 }} />);
+  expect(asker()).toBe("Claude Code 2");
+});
+
+test("without a known agent the window has no logo, and the rest", () => {
+  show();
+  expect(screen.getByRole("alertdialog").querySelector(".hold-agent-logo")).toBeNull();
+  // (the name the agent gave, as it came)
+  expect(document.querySelector(".hold-agents-asker")!.textContent).toBe("claude-code");
+});

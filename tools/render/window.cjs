@@ -29,6 +29,8 @@ const server = http.createServer((req, res) => {
  * @param name - The state's name.
  */
 async function act(page, name) {
+  // lot 6 spec, « La fenêtre »: the title bar's background, right clicked, offers Paramètres
+  if (name.startsWith("menu-barre-titre")) await page.click(".hold-titlebar-grip >> nth=0", { button: "right", position: { x: 120, y: 20 } });
   if (name === "favoris") {
     // the star, then « Projets » and its submenu on « hold », as the mockup draws it
     await page.click(".hold-star");
@@ -181,6 +183,8 @@ async function render(browser, base, shot) {
     await route.fulfill({ status: 200, contentType: "image/svg+xml", body: page ? views.page(Number(page[1])) : views.image() });
   });
   const page = await context.newPage();
+  // (a scene that dates its lines, « il y a 2 min », sets the clock the view reads)
+  if (six?.now) await page.clock.setFixedTime(six.now);
   // a snapshot or a page of rows the view refuses leaves an empty window: fail rather than take that picture
   const refused = [];
   page.on("console", (m) => /^(rows failed|invalid snapshot rejected)/.test(m.text()) && refused.push(m.text()));
