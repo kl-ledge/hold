@@ -1714,4 +1714,5 @@ STATES.push(
   { name: "agents-reglage-1180x760", state: "normal", ops6: "agents-repos", settingsSection: "Général", size: [1180, 760] },
   { name: "agents-reglage-683x384", state: "normal", ops6: "agents-repos", settingsSection: "Général", size: [683, 384] },
 );
-STATES.at(-1).settingsAct = { scrollEnd: ".hold-set-form" };
+// (under 560 px of height the section scrolls in .hold-set-scroll, not in its form: 0.8.1)
+STATES.at(-1).settingsAct = { scrollEnd: ".hold-set-scroll" };
