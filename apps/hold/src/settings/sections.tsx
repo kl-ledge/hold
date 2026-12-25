@@ -100,7 +100,7 @@ const general: Section = {
   id: "general",
   name: "Général",
   reset: true,
-  lead: "Le thème, l’import depuis Total Commander et ce que Hold ouvre au démarrage.",
+  lead: "Le thème, l’import depuis Total Commander, ce que Hold ouvre au démarrage et l’accès des agents.",
   blocks: ({ settings, theme, apply, locked }) => {
     const v = settings.values;
     const berth = settings.berth !== null;
@@ -185,6 +185,18 @@ const general: Section = {
                 onPick={(value) => apply({ key: "startupPanes", value })}
               />
             ),
+          },
+        ],
+      },
+      {
+        name: "Agents",
+        rows: [
+          {
+            id: "agents",
+            label: "Accès des agents",
+            sub: "Claude Code et les autres, WSL compris",
+            hint: "Les agents de ce PC copient, rangent et cherchent par Hold, sans toucher à vos volets. Une suppression définitive vous est toujours demandée.",
+            controls: <Toggle label="Accès des agents" on={v.agents} disabled={locked} onFlip={(value) => apply({ key: "agents", value })} />,
           },
         ],
       },

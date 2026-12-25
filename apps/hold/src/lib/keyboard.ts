@@ -304,7 +304,7 @@ const ARROWS: Readonly<Record<string, readonly [number, number]>> = {
 const REPEATED: readonly unknown[] = ["viewerPrevious", "viewerNext", "zoomIn", "zoomOut", "scrollPageUp", "scrollPageDown"] satisfies Action[];
 
 /** The actions a key held down never repeats, wherever the keyboard is: an editor or a terminal per repeat, the quick view on and off, Paramètres opened again. */
-const ONCE: readonly unknown[] = ["edit", "quickView", "openTerminal", "settings"] satisfies Action[];
+const ONCE: readonly unknown[] = ["edit", "quickView", "openTerminal", "settings", "showAgents"] satisfies Action[];
 
 /**
  * Whether `press` is Ctrl C or Ctrl Inser, the WebView's copy of the text selected.
@@ -338,7 +338,7 @@ function viewerKey(event: KeyboardEvent, press: KeyPress, keymap: readonly KeyBi
   const target = event.target instanceof Element ? event.target : null;
   if (views.viewer === "covered") {
     // (the window over it has its keys; from nowhere, Tab goes into it)
-    if (!target?.closest('[role="dialog"]:not(.hold-viewer)') && press.key !== "Tab") event.preventDefault();
+    if (!target?.closest('[role="dialog"]:not(.hold-viewer), [role="alertdialog"]') && press.key !== "Tab") event.preventDefault();
     return;
   }
   if (isCopy(press)) return;
@@ -497,7 +497,7 @@ export function handleKey(
     if (matchKey(keymap, press) === "searchEverywhere" && !event.target.closest('[role="dialog"]')) run("searchEverywhere");
     return;
   }
-  if (event.target instanceof Element && event.target.closest('[role="menu"], [role="dialog"]')) return;
+  if (event.target instanceof Element && event.target.closest('[role="menu"], [role="dialog"], [role="alertdialog"]')) return;
   if (views?.quick && !line?.jumping && quickViewKey(event, press, keymap, run, views)) return;
   const action = matchKey(keymap, press);
   if (line?.jumping) {

@@ -124,3 +124,35 @@ test("« Pas assez de place »: its text and three buttons", () => {
   fireEvent.keyDown(screen.getByRole("button", { name: "Réessayer" }), { key: "Escape", code: "Escape" });
   expect(invoke).toHaveBeenLastCalledWith("answer_room", { op: 4, choice: null });
 });
+
+const asker = { name: "claude-code", does: "copie 12 fichiers vers E:\\Sauvegarde" };
+
+test("an agent's conflict says who waits, and Échap puts it off instead of cancelling the copy", () => {
+  render(<ConflictDialog question={conflict()} agent={asker} />);
+  const dialog = screen.getByRole("dialog", { name: "Ce nom existe déjà" });
+  expect(dialog.querySelector(".hold-modal-text")!.textContent).toBe("claude-code copie 12 fichiers vers E:\\Sauvegarde et attend votre réponse.");
+  expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual([
+    "Plus tard",
+    "Annuler la copie",
+    "Remplacer",
+    "Ignorer",
+    "Garder les deux",
+    "Renommer…",
+  ]);
+  const skip = screen.getByRole("button", { name: "Ignorer" });
+  expect(document.activeElement).toBe(skip);
+  fireEvent.keyDown(skip, { key: "Enter", repeat: true });
+  expect(invoke).not.toHaveBeenCalled();
+  fireEvent.keyDown(skip, { key: "Escape" });
+  fireEvent.click(screen.getByRole("button", { name: "Plus tard" }));
+  expect(invoke.mock.calls).toEqual([["agent_later"], ["agent_later"]]);
+  fireEvent.click(screen.getByRole("button", { name: "Annuler la copie" }));
+  expect(invoke).toHaveBeenLastCalledWith("answer_conflict", { op: 7, choice: "cancel", all: false });
+});
+
+test("an agent's « Pas assez de place » is put off the same way", () => {
+  render(<RoomDialog question={{ kind: "room", op: 7, text: "Il faut 12,4 Go sur E: ; 3,1 Go sont libres." }} agent={asker} />);
+  expect(screen.getByRole("dialog").textContent).toContain("claude-code copie 12 fichiers vers E:\\Sauvegarde et attend votre réponse.");
+  fireEvent.keyDown(screen.getByRole("button", { name: "Réessayer" }), { key: "Escape" });
+  expect(invoke.mock.calls).toEqual([["agent_later"]]);
+});
