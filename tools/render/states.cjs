@@ -207,6 +207,7 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     advanced: null,
     // lot 8: Ctrl M's window closed
     multiRename: null,
+    link: null,
     // lot 8: « Comparer les dossiers » closed
     compare: null,
     // lot 6: the settings as Rust's fixture has them, and Hold's coral (the theme is the URL's)

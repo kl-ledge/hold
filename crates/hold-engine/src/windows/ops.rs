@@ -185,6 +185,16 @@ impl OpSource for WinOps {
     }
 
     /// NTFS finds a name without case: anything there is taken. Its name is given as typed.
+    fn link_facts(
+        &self,
+        sources: &[PathBuf],
+        dest: &Path,
+        names: &[String],
+    ) -> hold_core::links::LinkFacts {
+        let _no_box = NoErrorBox::enter();
+        hold_win::links::facts(sources, dest, names)
+    }
+
     fn name_taken(&self, path: &Path) -> Option<String> {
         std::fs::symlink_metadata(verbatim(path)).ok()?;
         Some(

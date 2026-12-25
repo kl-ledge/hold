@@ -277,3 +277,23 @@ test("what was just copied is checked", () => {
   expect(copied({ seq: 1, tab: 2, what: { kind: "autre" } })).toBe(false);
   expect(copied(undefined)).toBe(false);
 });
+
+test("Ctrl Maj F5's window passes the guard, a kind it does not know does not", () => {
+  const link = {
+    id: 3,
+    title: "Créer un lien vers 2 éléments",
+    dest: "E:\\Sauvegarde",
+    kind: "shortcut",
+    kinds: [
+      { kind: "shortcut", name: "Raccourci (.lnk)", says: "Un petit fichier…", refusal: null },
+      { kind: "junction", name: "Jonction", says: "Comme un lien…", refusal: "« budget-2027.xlsx » est un fichier." },
+    ],
+    lines: [{ from: "Photos", to: "Photos - Raccourci.lnk", refusal: "" }],
+    summary: "2 raccourcis dans E:\\Sauvegarde. Ctrl Z les retire.",
+    button: "Créer 2 raccourcis",
+    canCreate: true,
+  };
+  expect(isSnapshot({ ...fixture, link })).toBe(true);
+  expect(isSnapshot({ ...fixture, link: { ...link, kind: "lnk" } })).toBe(false);
+  expect(isSnapshot({ ...fixture, link: { ...link, lines: [{ from: "a", to: "b", refusal: null }] } })).toBe(false);
+});
