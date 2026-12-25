@@ -18,10 +18,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
+use windows::Win32::Foundation::{
+    ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION,
+};
 use windows::core::HRESULT;
 
-use super::fileops::{NoErrorBox, Tracker, hresult, lock};
+use super::fileops::{Left, NoErrorBox, Tracker, hresult, lock};
 use crate::disk::{DiskKind, disk_kind};
 use crate::trace::trace;
 
@@ -352,38 +354,70 @@ fn not_known(e: &std::io::Error) -> bool {
     )
 }
 
+/// Whether `e` says that a program has the file open in a way that keeps it.
+fn in_use(e: &std::io::Error) -> bool {
+    let codes = [ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION];
+    let code = e.raw_os_error();
+    code.is_some_and(|code| codes.iter().any(|c| c.0.cast_signed() == code))
+}
+
 /// Removes the file `p` if it is still as it `was`; `false`, and it stays, when it changed, when a
 /// program has it open to write, or when nothing says how it was. It is looked at and removed by one
-/// handle, which lets nobody open it to write between the two; a file system without that is given
-/// the look, then the removal.
+/// handle, which lets nobody open it to write between the two; where that fails, whatever the
+/// reason, it is given the look, then the removal by name, whose error is the one that counts. A
+/// file in use is no such failure: it stays.
 fn remove_unchanged(p: &Path, was: Option<&AsCopied>) -> std::io::Result<bool> {
+    remove_unchanged_by(p, was, &remove_open)
+}
+
+/// [`remove_unchanged`], with what removes a file by the handle it is open on.
+fn remove_unchanged_by(
+    p: &Path,
+    was: Option<&AsCopied>,
+    by_handle: &dyn Fn(&std::fs::File, &Path) -> std::io::Result<()>,
+) -> std::io::Result<bool> {
     const DELETE: u32 = 0x0001_0000;
     let Some(was) = was else { return Ok(false) };
-    let by_name = || match AsCopied::now(p)?.same(was) {
-        true => remove_file(p).map(|()| true),
-        false => Ok(false),
-    };
     let f = match open(p, DELETE, SHARE_READ | SHARE_DELETE) {
         Ok(f) => f,
-        Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION.0.cast_signed()) => {
-            // (it could be removed, but for one who writes)
-            return match open(p, DELETE, SHARE_ALL) {
-                Ok(_) => Ok(false),
-                Err(_) => Err(e),
-            };
-        }
-        Err(e) if not_known(&e) => return by_name(),
-        Err(e) => return Err(e),
+        Err(e) if in_use(&e) => return kept_by_a_writer(p, DELETE, e),
+        Err(_) => return remove_by_name(p, was),
     };
     if !AsCopied::of(&f)?.same(was) {
         return Ok(false);
     }
-    match remove_open(&f, p) {
-        Err(e) if not_known(&e) => {
+    match by_handle(&f, p) {
+        Ok(()) => Ok(true),
+        Err(e) if in_use(&e) => Err(e),
+        Err(e) => {
+            trace!("move: source {} by its name ({e})", p.display());
             drop(f);
-            by_name()
+            remove_by_name(p, was)
         }
-        done => done.map(|()| true),
+    }
+}
+
+/// [`remove_unchanged`] in two steps, for a file system that cannot do it in one.
+fn remove_by_name(p: &Path, was: &AsCopied) -> std::io::Result<bool> {
+    const FILE_READ_DATA: u32 = 1;
+    // (opened to read, which one who writes keeps it from; not merely to look at)
+    let now = match open(p, FILE_READ_DATA, SHARE_READ | SHARE_DELETE) {
+        Ok(f) => AsCopied::of(&f)?,
+        Err(e) if in_use(&e) => return kept_by_a_writer(p, FILE_READ_DATA, e),
+        Err(_) => AsCopied::now(p)?,
+    };
+    match now.same(was) {
+        true => remove_file(p).map(|()| true),
+        false => Ok(false),
+    }
+}
+
+/// The file `p` did not open with `rights`, being in use (`e`): `false` when that is only for one
+/// who writes it, who may change it; else the error.
+fn kept_by_a_writer(p: &Path, rights: u32, e: std::io::Error) -> std::io::Result<bool> {
+    match open(p, rights, SHARE_ALL) {
+        Ok(_) => Ok(false),
+        Err(_) => Err(e),
     }
 }
 
@@ -460,19 +494,35 @@ fn remove_open(f: &std::fs::File, p: &Path) -> std::io::Result<()> {
 pub struct Stay {
     /// The files that are no longer as they were copied, or that a program has open to write.
     pub changed: Vec<PathBuf>,
-    /// Something else would not go.
-    pub others: bool,
+    /// The files, and the empty folders, that Windows did not let go, with its code.
+    pub refused: Vec<(PathBuf, HRESULT)>,
+    /// A folder stays for what is in it: one of these, or something that is not of the list.
+    pub not_empty: bool,
+}
+
+impl Stay {
+    /// Whether all went.
+    pub fn is_empty(&self) -> bool {
+        self.changed.is_empty() && self.refused.is_empty() && !self.not_empty
+    }
+
+    /// Each file and folder named, with why, for [`Tracker::left`].
+    pub fn named(self) -> impl Iterator<Item = (PathBuf, Left)> {
+        let changed = self.changed.into_iter().map(|p| (p, Left::Changed));
+        let refused = self.refused.into_iter();
+        changed.chain(refused.map(|(p, why)| (p, Left::SourceStays(why))))
+    }
 }
 
 /// Removes the source of a finished move: exactly the `files` that were verified at the
 /// destination, each only if it is still as it was copied ([`AsCopied`]; looked at as it goes, for an
 /// edit saved since the check is in no copy), then `dirs` (parents before children in the list)
 /// deepest first, and only when empty. Something added to the source meanwhile is never touched; its
-/// folder then stays. Gives what stays of what is listed.
+/// folder then stays. Gives what stays of what is listed; what is no longer there does not.
 pub fn remove_verified(files: &[(PathBuf, Option<AsCopied>)], dirs: &[PathBuf]) -> Stay {
     let next = AtomicUsize::new(0);
-    let failed = AtomicUsize::new(0);
-    let changed = Mutex::new(Vec::new());
+    let stay = Mutex::new(Stay::default());
+    let absent = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
     let first = files.first().map(|(f, _)| f);
     let threads = threads_for(dirs.first().or(first).map_or(&[], std::slice::from_ref))
         .min(files.len().max(1));
@@ -486,29 +536,37 @@ pub fn remove_verified(files: &[(PathBuf, Option<AsCopied>)], dirs: &[PathBuf]) 
                         Ok(true) => {}
                         Ok(false) => {
                             trace!("move: source {} changed, kept", f.display());
-                            lock(&changed).push(f.clone());
+                            lock(&stay).changed.push(f.clone());
                         }
+                        Err(e) if absent(&e) => {}
                         Err(e) => {
                             trace!("move: source {} kept ({e})", f.display());
-                            failed.fetch_add(1, Ordering::Relaxed);
+                            lock(&stay).refused.push((f.clone(), hresult(&e)));
                         }
                     }
                 }
             });
         }
     });
+    let mut stay = std::mem::take(&mut *lock(&stay));
     for d in dirs.iter().rev() {
         // remove_dir refuses a folder that isn't empty: whatever appeared there stays
-        if remove_link_or_dir(d).is_err() {
-            failed.fetch_add(1, Ordering::Relaxed);
+        match remove_link_or_dir(d) {
+            Err(e) if !absent(&e) => {
+                let holds = std::fs::read_dir(d).is_ok_and(|mut in_it| in_it.next().is_some());
+                if holds {
+                    stay.not_empty = true;
+                } else {
+                    trace!("move: source folder {} kept ({e})", d.display());
+                    stay.refused.push((d.clone(), hresult(&e)));
+                }
+            }
+            _ => {}
         }
     }
-    let mut changed = std::mem::take(&mut *lock(&changed));
-    changed.sort_unstable();
-    Stay {
-        changed,
-        others: failed.load(Ordering::Relaxed) != 0,
-    }
+    stay.changed.sort_unstable();
+    stay.refused.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    stay
 }
 
 /// Tells a move whose source `from`, copied at `to`, did not all go: of its `files`, each with its
@@ -590,6 +648,59 @@ mod tests {
         assert!(!not_known(&of(ERROR_ACCESS_DENIED)));
         let denied = std::io::ErrorKind::PermissionDenied;
         assert_eq!(of(ERROR_ACCESS_DENIED).kind(), denied);
+    }
+
+    /// Whatever the removal by the handle answers, the former one is tried, on a file still as it was
+    /// copied; but for a file in use, which stays.
+    #[test]
+    fn a_removal_that_fails_is_tried_the_former_way() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let s = super::super::fastrecycle::testing::Scratch::new("as-copied-code");
+        let at = s.0.join("a.txt");
+        let new = || {
+            std::fs::write(&at, "un").unwrap();
+            AsCopied::now(&at).unwrap()
+        };
+        let fails = |code: i32| std::io::Error::from_raw_os_error(code);
+        // (ERROR_INVALID_LEVEL, which some servers answer, then one nobody expects)
+        for code in [124, 1359] {
+            let was = new();
+            let gone = remove_unchanged_by(&at, Some(&was), &|_, _| Err(fails(code)));
+            assert!(gone.unwrap() && !at.exists(), "{code}");
+        }
+        // changed as soon as the handle that kept others from it is closed
+        let was = new();
+        let time = std::fs::metadata(&at).unwrap().modified().unwrap();
+        let edited = remove_unchanged_by(&at, Some(&was), &|f, _| {
+            let later = time + std::time::Duration::from_secs(1);
+            let writable = std::fs::File::options()
+                .access_mode(0x100)
+                .open(&at)
+                .unwrap();
+            writable.set_modified(later).unwrap();
+            let _ = f;
+            Err(fails(124))
+        });
+        assert!(!edited.unwrap() && at.exists());
+        // in use
+        let was = new();
+        let used = remove_unchanged_by(&at, Some(&was), &|_, _| Err(fails(32)));
+        assert_eq!(used.unwrap_err().raw_os_error(), Some(32));
+        assert!(at.exists());
+        // a program opens it to write, and lets it be removed, before the former way
+        let was = new();
+        let writer = Mutex::new(None);
+        let open = std::fs::File::options()
+            .write(true)
+            .share_mode(SHARE_ALL)
+            .open(&at)
+            .unwrap();
+        *lock(&writer) = Some(open);
+        assert!(!remove_unchanged_by(&at, Some(&was), &|_, _| Err(fails(124))).unwrap());
+        assert!(!remove_by_name(&at, &was).unwrap());
+        assert!(at.exists());
+        drop(writer);
+        assert!(remove_by_name(&at, &was).unwrap());
     }
 
     #[test]
