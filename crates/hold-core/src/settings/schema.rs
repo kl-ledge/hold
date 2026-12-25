@@ -195,6 +195,11 @@ pub struct Settings {
     /// reset empties it. What is not a string is left out; not a list, none.
     #[serde(deserialize_with = "commands_or_none")]
     pub recent_folders: Vec<String>,
+    /// « Comparer les dossiers »'s options, as they were left (lot 8): « Asymétrique » is not
+    /// one of them, it comes back unchecked at every opening (decision 19). Absent, or not
+    /// such an object: the defaults.
+    #[serde(deserialize_with = "or_default")]
+    pub compare: CompareOptions,
     /// The settings lot 6 adds, at the top level of the file: theme, accent, startup,
     /// display, panes, command line.
     #[serde(flatten)]
@@ -209,6 +214,29 @@ pub const ADVANCED_NAMES: usize = 20;
 
 /// How many folders [`Settings::recent_folders`] keeps.
 pub const RECENT_FOLDERS: usize = 15;
+
+/// The options « Comparer les dossiers » keeps from one opening to the next (lot 8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CompareOptions {
+    /// « Sous-dossiers »: on by default.
+    pub subfolders: bool,
+    /// « Par contenu (plus lent) »: off by default.
+    pub contents: bool,
+    /// « Ignorer la date »: off by default.
+    pub ignore_date: bool,
+}
+
+impl Default for CompareOptions {
+    /// As the mockup opens: subfolders only.
+    fn default() -> Self {
+        Self {
+            subfolders: true,
+            contents: false,
+            ignore_date: false,
+        }
+    }
+}
 
 /// A search of « Rechercher partout » kept with the session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -246,6 +274,7 @@ impl Default for Settings {
             advanced_names: Vec::new(),
             settings_window: None,
             recent_folders: Vec::new(),
+            compare: CompareOptions::default(),
             prefs: super::prefs::Prefs::default(),
         }
     }
@@ -602,5 +631,45 @@ mod tests {
         assert_eq!(clamped.advanced_names[0], "n0");
         let written = serde_json::to_value(&clamped).unwrap();
         assert_eq!(written["advancedNames"][19], "n19");
+    }
+
+    #[test]
+    fn compare_s_options_default_in_an_older_file_and_read_leniently() {
+        let older: Settings = serde_json::from_value(serde_json::json!({"version": 3})).unwrap();
+        assert_eq!(older.compare, CompareOptions::default());
+        assert!(older.compare.subfolders);
+        assert!(!older.compare.contents && !older.compare.ignore_date);
+        let odd: Settings =
+            serde_json::from_value(serde_json::json!({"version": 3, "compare": "x"})).unwrap();
+        assert_eq!(odd.compare, CompareOptions::default());
+        // a key left out is its default, the others as written
+        let some: Settings = serde_json::from_value(
+            serde_json::json!({"version": 3, "compare": {"contents": true}}),
+        )
+        .unwrap();
+        assert_eq!(
+            some.compare,
+            CompareOptions {
+                subfolders: true,
+                contents: true,
+                ignore_date: false
+            }
+        );
+        let kept = CompareOptions {
+            subfolders: false,
+            contents: true,
+            ignore_date: true,
+        };
+        let written = serde_json::to_value(Settings {
+            compare: kept,
+            ..Settings::default()
+        })
+        .unwrap();
+        assert_eq!(
+            written["compare"],
+            serde_json::json!({"subfolders": false, "contents": true, "ignoreDate": true})
+        );
+        let read: Settings = serde_json::from_value(written).unwrap();
+        assert_eq!(read.compare, kept);
     }
 }
