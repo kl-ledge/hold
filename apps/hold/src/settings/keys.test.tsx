@@ -176,7 +176,7 @@ test("the section shows the real lines: categories, counts, changes, keys as cap
   fireEvent.click(screen.getByRole("button", { name: /^Fenêtre et outils/ }));
   expect(document.querySelectorAll(".hold-keys-row")).toHaveLength(9);
   expect(document.querySelector(".hold-set-foot-text")?.textContent).toBe(
-    "6 actions de cette catégorie ne sont pas encore dans Hold : leurs touches sont montrées, pas modifiables.",
+    "4 actions de cette catégorie ne sont pas encore dans Hold : leurs touches sont montrées, pas modifiables.",
   );
 });
 

@@ -17,6 +17,7 @@ mod agents;
 mod archives;
 mod clip;
 mod command;
+mod compare;
 mod favorites;
 mod filters;
 mod intents;
@@ -52,6 +53,8 @@ mod archive_tests;
 mod clip_tests;
 #[cfg(test)]
 mod command_tests;
+#[cfg(test)]
+mod compare_tests;
 #[cfg(test)]
 mod extract_tests;
 #[cfg(test)]
@@ -131,6 +134,10 @@ pub use agents::{AGENT_OPS, AGENT_TOLD, AgentId, AgentOp, AgentOpState, ToDelete
 pub use clip::{
     ClipJob, CopiedFrom, CopiedView, CopiedWhat, MenuAt, MenuChoice, MenuJob, MenuTarget,
     PropertiesJob,
+};
+pub use compare::{
+    CompareChoices, CompareCounts, CompareEnd, CompareEndView, CompareJob, CompareLineView,
+    CompareLines, CompareSideView, CompareView,
 };
 pub use keys::{
     FileFault, KEYMAP_FILE_MAX, KeyCategoryView, KeyCell, KeyDone, KeyLoser, KeyRow, KeymapFileJob,
@@ -398,6 +405,11 @@ pub struct Effects {
     pub here: Option<HereJob>,
     /// The search in the open folder is of no use any more: stop it. Before [`here`](Self::here).
     pub here_stop: bool,
+    /// The comparison to run for « Comparer les dossiers » (lot 8), in place of the one before.
+    pub compare: Option<CompareJob>,
+    /// The comparison under way is of no use any more (stopped, compared again, the window
+    /// closed): stop it. Before [`compare`](Self::compare).
+    pub compare_stop: bool,
     /// The entries of the search's rows shown whose size and date to read, 2 s each at most
     /// ([`Core::on_search_facts`]).
     pub search_facts: Vec<PathBuf>,
@@ -494,6 +506,10 @@ impl Effects {
             self.here = other.here;
         }
         self.here_stop |= other.here_stop;
+        if other.compare.is_some() {
+            self.compare = other.compare;
+        }
+        self.compare_stop |= other.compare_stop;
         self.search_facts.extend(other.search_facts);
         if other.index_roots.is_some() {
             self.index_roots = other.index_roots;
@@ -554,6 +570,8 @@ impl Effects {
             && self.search.is_none()
             && self.here.is_none()
             && !self.here_stop
+            && self.compare.is_none()
+            && !self.compare_stop
             && self.search_facts.is_empty()
             && self.index_roots.is_none()
             && self.index_excluded.is_none()
@@ -692,6 +710,10 @@ pub struct Core {
     pub(crate) advanced: Option<results::AdvancedWin>,
     /// The names Alt F7 searched for, the most recent first (« Rechercher »'s list).
     pub(crate) advanced_names: Vec<String>,
+    /// « Comparer les dossiers », while it is open (lot 8).
+    pub(crate) compare: Option<compare::CompareWin>,
+    /// Its options kept for the next opening (`compare`).
+    pub(crate) compare_kept: crate::settings::CompareOptions,
     /// The folders the tabs last went to, for the sidebar's Récents (`recentFolders`): kept
     /// as read and written back.
     pub(crate) recent_folders: Vec<String>,
@@ -761,6 +783,8 @@ impl Core {
             copied: None,
             search: search::Searches::new(&settings.search_history, &settings.index_drives),
             advanced: None,
+            compare: None,
+            compare_kept: settings.compare,
             advanced_names: settings
                 .advanced_names
                 .iter()
@@ -871,6 +895,7 @@ impl Core {
             advanced_names: self.advanced_names.clone(),
             settings_window: self.settings_window,
             recent_folders: self.recent_folders.clone(),
+            compare: self.compare_kept,
             prefs: self.prefs.clone(),
             ..Settings::default()
         }
