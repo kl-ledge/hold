@@ -361,9 +361,9 @@ pub enum Action {
     CommandPalette,
     /// Nouvelle fenêtre (Ctrl N), not yet.
     NewWindow,
-    /// Comparer les dossiers (Maj F2), not yet.
+    /// Comparer les dossiers (Maj F2): the window, its comparison started (lot 8).
     CompareFolders,
-    /// Synchroniser les dossiers (Ctrl Maj S), not yet.
+    /// Synchroniser les dossiers (Ctrl Maj S): the same window (lot 8).
     SyncFolders,
     /// Menu principal (F10), not yet.
     MainMenu,
@@ -461,8 +461,6 @@ impl Action {
                 | Action::FullScreen
                 | Action::CommandPalette
                 | Action::NewWindow
-                | Action::CompareFolders
-                | Action::SyncFolders
                 | Action::MainMenu
                 | Action::Help
         )
@@ -603,6 +601,8 @@ pub(crate) fn hold_pairs() -> Vec<(String, Action)> {
         ("Ctrl+/", CommandLine),
         ("Ctrl+,", Settings),
         ("Ctrl+Shift+B", ToggleSidebar),
+        ("Shift+F2", CompareFolders),
+        ("Ctrl+Shift+S", SyncFolders),
         ("Ctrl+Alt+T", OpenTerminal),
         ("Ctrl+=", UiScaleUp),
         ("Ctrl+-", UiScaleDown),
@@ -1324,6 +1324,8 @@ mod tests {
         ("Interface à 100 %", Action::UiScaleReset),
         ("Rechercher dans le contenu", Action::AdvancedSearchContent),
         ("Arrêter la recherche", Action::SearchStop),
+        ("Comparer les dossiers", Action::CompareFolders),
+        ("Synchroniser les dossiers", Action::SyncFolders),
     ];
 
     /// A key of `docs/shortcuts.md` (`Ctrl Maj F3`, `Retour arrière`) in the table's form.
