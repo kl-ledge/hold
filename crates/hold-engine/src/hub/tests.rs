@@ -26,6 +26,7 @@ use crate::watcher::{WatchEvent, WatchSource};
 mod archives;
 mod clip;
 mod compare;
+mod disk_usage;
 mod find;
 mod ops;
 mod preview;
@@ -392,6 +393,9 @@ fn rig_on(
             }),
             facts: Some(fake_facts.clone()),
             finder: Some(Arc::new(finder)),
+            measurer: Some(Arc::new(crate::disk_usage::Measurer::new(Arc::new(
+                find::SlowDisk,
+            )))),
             settings: start,
             trace: true,
             started: Instant::now(),
