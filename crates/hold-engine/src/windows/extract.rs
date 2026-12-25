@@ -127,6 +127,8 @@ pub(super) fn needs_password(table: &Table, members: &[Member], base: &str) -> b
 struct Replaced {
     /// The file's place, and where it waits.
     aside: Vec<(PathBuf, PathBuf)>,
+    /// For an agent, by the person's answer.
+    quiet: bool,
     /// Those that may go only if they are still the ones a question showed, by [`path::key`].
     only: HashMap<String, Seen>,
 }
@@ -147,7 +149,7 @@ impl Replaced {
     /// Moves `old` away; gives its place in the bin, if it is there.
     fn let_go(&mut self, old: &Path) -> io::Result<Option<Done>> {
         self.still(old)?;
-        let bin = recycle_replaced(old);
+        let bin = recycle_replaced(old, self.quiet);
         if !exists(&verbatim(old)) {
             return Ok(bin.map(|bin| Done::Binned {
                 from: old.to_path_buf(),
@@ -914,7 +916,10 @@ impl Run<'_> {
     /// Moves the new file `from` to `to`, in the place of the file there when it was asked to; a
     /// name taken since gives a free one. `stamp`: what it is.
     fn put(&mut self, from: &Path, to: &Path, over: Over, stamp: Option<Stamp>) {
-        let mut old = Replaced::default();
+        let mut old = Replaced {
+            quiet: self.ctl.quiet(),
+            ..Replaced::default()
+        };
         if let Over::Only(seen) = over {
             old.only.insert(path::key(to), seen);
         }

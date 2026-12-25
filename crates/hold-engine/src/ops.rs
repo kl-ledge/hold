@@ -37,6 +37,17 @@ pub struct Looked {
     pub real: PathBuf,
 }
 
+/// Why the recycle bin does not take an agent's item ([`OpSource::not_for_bin`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinRefusal {
+    /// It never does: no bin there, or the item is larger than all of it.
+    Never,
+    /// It has no room left: Windows would make some by deleting the oldest items for good.
+    NoRoom,
+    /// The size of the item, or what the bin holds, could not be read.
+    Unmeasured,
+}
+
 /// Where operations are carried out: the disk (`hold-win`), or a test's fake.
 pub trait OpSource: Send + Sync + 'static {
     /// The lanes the paths of an operation hold (their physical disks, the network). Blocks:
@@ -48,11 +59,18 @@ pub trait OpSource: Send + Sync + 'static {
     /// What the recycle bin refuses of `paths` (a network drive, a USB key, an item larger
     /// than the bin, the bin switched off). Blocks: called on a worker.
     fn bin_refused(&self, paths: &[PathBuf]) -> Vec<PathBuf>;
-    /// Those of `paths` the recycle bin is not sure to take, for an agent: more than
-    /// [`bin_refused`](Self::bin_refused) says (an item larger than what a bin takes by default, all
-    /// those that do not fit in it together). Blocks: called on a request's thread.
-    fn not_for_bin(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
-        self.bin_refused(paths)
+    /// Those of `paths` the recycle bin is not sure to take and to keep with all it holds, and why,
+    /// for an agent: more than [`bin_refused`](Self::bin_refused) says. Blocks, for as long as
+    /// reading the size of all that is in them takes: called on a request's thread. Once `stop` says
+    /// so, it ends, and what it gives is nothing to go by.
+    fn not_for_bin(
+        &self,
+        paths: &[PathBuf],
+        stop: &dyn Fn() -> bool,
+    ) -> Vec<(PathBuf, BinRefusal)> {
+        let _ = stop;
+        let refused = self.bin_refused(paths).into_iter();
+        refused.map(|p| (p, BinRefusal::Never)).collect()
     }
     /// What tells the item at `path` from another that takes its name later, for a deletion an agent
     /// asks ([`agent_ask_delete`](hold_core::state::Core::agent_ask_delete)); `None` when it is not
@@ -650,6 +668,19 @@ pub mod words {
     pub const STALLED: &str = "Windows ne répond pas.";
     /// An undo would delete for good what the recycle bin does not take: left as it is.
     pub const BIN_REFUSES: &str = "La corbeille ne prend pas cet élément : il est laissé.";
+    /// An agent's item for which the bin has no room left.
+    pub const BIN_FULL: &str = "La corbeille n'a plus assez de place pour cet élément : il est laissé tel quel. La vider, ou lui donner plus de place, le permettrait.";
+    /// An agent's item whose size, or the bin's, is not known: it could push out what the bin holds.
+    pub const BIN_UNMEASURED: &str = "Hold n'a pas pu vérifier que la corbeille a la place de cet élément : il est laissé tel quel.";
+    /// The shell's engine stopped before this item.
+    pub const NOT_DONE: &str = "Windows s'est arrêté avant cet élément : il est laissé tel quel.";
+    /// An agent's move to another volume of what is or holds a link.
+    pub const HAS_LINK: &str = "Cet élément est un lien ou en contient un, qui ne passe pas d'un disque à l'autre : il n'a pas été déplacé.";
+    /// An agent's move to another volume that could not copy everything.
+    pub const NOT_WHOLE: &str =
+        "Tout n'a pas pu être copié sur l'autre disque : rien de cet élément n'a été déplacé.";
+    /// An agent's move to another volume whose source did not all go.
+    pub const SOURCE_STAYS: &str = "Cet élément est copié en entier à destination, mais l'original n'a pas pu être supprimé en entier : ce qui en reste est à sa place.";
     /// Only the shell's engine can do it, and it would have to ask about a name taken.
     pub const TAKEN: &str = "Un élément porte déjà ce nom dans le dossier de destination, et celui-ci contient un lien ou n'est pas lisible en entier : il est laissé tel quel.";
     /// An agent's item that only the shell's engine can do, when there is no shell.

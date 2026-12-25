@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use hold_archive::Secret;
+use hold_archive::{LINKS_NAMED, Secret};
 use hold_core::listing::ListError;
 use hold_core::ops::check::quoted;
 use hold_core::ops::dest::{self, Found};
@@ -25,12 +25,13 @@ use hold_core::path;
 use hold_core::state::{Conflict, Facts, RoomChoice};
 use hold_win::ops::engine_guard::{EngineStalled, NoShellEngine, PartlyDone};
 use hold_win::ops::fastcopy::{self, NotVerified, Seen};
+use hold_win::ops::fastrecycle::NotForBin;
 use hold_win::ops::fileops::{self, IntoOwnFolder, Left, NoErrorBox, NoRoom, Tracker, Transfer};
 use hold_win::ops::{fastrecycle, recycle};
 use hold_win::wide::verbatim;
 
 use crate::archives::{Tables, io_error};
-use crate::ops::{Looked, OpCtl, OpSource, words};
+use crate::ops::{BinRefusal, Looked, OpCtl, OpSource, words};
 use crate::temp::TempDir;
 
 /// The disk, through `hold-win`, and the archives on it.
@@ -139,8 +140,20 @@ impl OpSource for WinOps {
         fastrecycle::bin_refused(paths)
     }
 
-    fn not_for_bin(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
-        fastrecycle::not_for_bin(paths)
+    fn not_for_bin(
+        &self,
+        paths: &[PathBuf],
+        stop: &dyn Fn() -> bool,
+    ) -> Vec<(PathBuf, BinRefusal)> {
+        // (an agent's request)
+        let _no_box = NoErrorBox::enter();
+        let refused = fastrecycle::not_for_bin(paths, stop).into_iter();
+        let why = |why| match why {
+            NotForBin::Never => BinRefusal::Never,
+            NotForBin::NoRoom => BinRefusal::NoRoom,
+            NotForBin::Unmeasured => BinRefusal::Unmeasured,
+        };
+        refused.map(|(p, refusal)| (p, why(refusal))).collect()
     }
 
     fn identity(&self, path: &Path) -> Option<Stamp> {
@@ -779,10 +792,23 @@ impl<'a> Run<'a> {
                     continue;
                 }
                 Left::Taken => words::TAKEN,
-                Left::BinRefuses => words::BIN_REFUSES,
+                Left::Bin(NotForBin::Never) => words::BIN_REFUSES,
+                Left::Bin(NotForBin::NoRoom) => words::BIN_FULL,
+                Left::Bin(NotForBin::Unmeasured) => words::BIN_UNMEASURED,
+                Left::NotDone => words::NOT_DONE,
+                Left::HasLink => words::HAS_LINK,
+                Left::NotWhole => words::NOT_WHOLE,
+                Left::SourceStays => words::SOURCE_STAYS,
                 Left::NoShell => words::NEEDS_EXPLORER,
             };
             self.fail(name_of(&p), why);
+        }
+        for link in std::mem::take(&mut *lock(&t.links)) {
+            self.out.links += 1;
+            if self.out.links_named.len() < LINKS_NAMED {
+                let link = link.to_string_lossy().into_owned();
+                self.out.links_named.push(link);
+            }
         }
         match result {
             Ok(true) => {}
@@ -2900,6 +2926,49 @@ mod tests {
             let out = quietly(work(&["avec-lien"], OnConflict::Skip));
             assert_eq!((out.skipped, out.failed.len(), out.done.len()), (1, 0, 0));
             assert!(names(&at("cible").join("avec-lien")).is_empty());
+        }
+
+        /// A folder with a link in it is the shell's to copy, which makes an empty folder of the
+        /// link: it is counted and named as left out, and the undo takes the copy away. Moved on one
+        /// volume it goes as it is, and comes back.
+        #[test]
+        fn a_quiet_transfer_of_a_link_tells_it_and_is_undone() {
+            let b = Scratch::new("quiet-lien");
+            let at = |n: &str| b.0.join(n);
+            for d in ["cible", "loin", "d"] {
+                std::fs::create_dir(at(d)).unwrap();
+                std::fs::write(at(d).join("dedans.txt"), "x").unwrap();
+            }
+            let mut mklink = std::process::Command::new("cmd");
+            let mklink = mklink.args(["/c", "mklink", "/J"]);
+            let made = mklink.arg(at("d").join("lien")).arg(at("loin"));
+            assert!(made.output().is_ok_and(|o| o.status.success()));
+            for mode in [Mode::Copy, Mode::Move] {
+                let out = quietly(Work::Transfer {
+                    mode,
+                    sources: vec![source(&at("d"))],
+                    dest: at("cible"),
+                    folder: true,
+                    on_conflict: OnConflict::Ask,
+                    answers: Vec::new(),
+                    asked: Vec::new(),
+                });
+                assert!(out.failed.is_empty() && out.fatal.is_none(), "{out:?}");
+                assert_eq!(out.done.len(), 1, "{out:?}");
+                let there = at("cible").join("d");
+                assert!(there.join("dedans.txt").exists());
+                let copied = mode == Mode::Copy;
+                let links = if copied { vec![r"d\lien"] } else { Vec::new() };
+                assert_eq!(out.links_named, links, "{mode:?}");
+                assert_eq!(out.links, links.len() as u64);
+                assert_eq!(there.join("lien").join("dedans.txt").exists(), !copied);
+                assert_eq!(at("d").exists(), copied);
+                let back = quietly(Work::Steps(inverse(&out.done, &out.seen)));
+                out_of_bin(&back);
+                assert!(back.failed.is_empty() && back.fatal.is_none(), "{back:?}");
+                assert_eq!(names(&at("cible")), ["dedans.txt"], "{mode:?}");
+                assert!(at("d").join("lien").join("dedans.txt").exists());
+            }
         }
 
         /// Deleted for good or to the bin: what Windows refuses stays, by its name.

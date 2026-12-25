@@ -1538,7 +1538,7 @@ fn refuse(out: &mut Outcome, tracker: &Tracker) {
 /// The tracker for the single files Hold's engine could not write, handed to the shell's
 /// engine. Its results stay its own (those files' undo is covered by their folder), but its
 /// progress goes to the operation's card and the card's Pause and Stop hold it.
-fn leftover_tracker(main: &Arc<Tracker>) -> Arc<Tracker> {
+pub(super) fn leftover_tracker(main: &Arc<Tracker>) -> Arc<Tracker> {
     let to = main.clone();
     let mut t = Tracker::new(
         Box::new(move |total, done, name| (to.on_progress)(total, done, name)),
@@ -1621,7 +1621,7 @@ fn walk_dirs(dir: &Path, out: &mut Vec<PathBuf>) {
 /// The copies that do not check out: same bytes, read back past the cache, when `full`;
 /// else (a move's own check) same size and time. Nothing is checked for a copy without
 /// `full`.
-fn check(
+pub(super) fn check(
     pairs: &[(PathBuf, PathBuf)],
     full: bool,
     kind: Transfer,

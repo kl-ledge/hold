@@ -565,7 +565,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Puts files and folders in the recycle bin, in the background: gives an operation number at once, for operation to follow (32 unfinished at most, beyond it is refused); undo brings them back. The person is asked nothing. When the bin cannot take one of them (network, WSL, too big for it, alone or with the others), nothing at all is done and the answer names it. One that Windows refuses at its turn (in use, no right to it) stays where it is and operation names it; it is never deleted for good instead.",
+        description = "Puts files and folders in the recycle bin, in the background: gives an operation number at once, for operation to follow (32 unfinished at most, beyond it is refused); undo brings them back. The person is asked nothing. When the bin cannot take one of them (network, WSL, too big), or has no room left for all of them with what it holds, nothing at all is done and the answer names it. One that cannot go at its turn (in use, no right to it, a bin filled since) stays where it is and operation names it; it is never deleted for good instead.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
