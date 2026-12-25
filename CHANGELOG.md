@@ -29,6 +29,8 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 - moving to another disk: a file changed after it was copied and before the original is removed, or that a program still has open to write, keeps its original and is named; the change was lost with the original
 - moving to another disk: an original that Windows does not let Hold delete (a read-only share, a write-protected stick) is named, with Windows' reason, and undo no longer takes it for moved; the move was told as done
 - from a results tab, copying files into the folder they are in makes copies beside them, and moving them there is refused with « Ces éléments sont déjà dans ce dossier. »: the move did nothing, without a word
+- Ctrl Y of a copy, a move or an extraction answered « Remplacer » asks again about a file that is no longer the one the answer was for (changed since, or another under its name); « Faire de même » follows the same rule file by file. The same goes for « remplacer » chosen beforehand in the window. It was replaced without a question. What did not change is replaced as before
+- copying or moving onto a cloned disk: a file or a folder that looks like the one of its name there (same number, as when the same place is reached by another path) is left where it is, and the copies' card now says so and names it, instead of « Copié »
 
 ## 0.8.2 - 2026-12-24
 

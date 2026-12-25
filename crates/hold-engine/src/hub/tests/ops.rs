@@ -11,7 +11,7 @@ use hold_core::keymap::Action;
 use hold_core::ops::queue::Lanes;
 use hold_core::ops::view::{CardState, DialogKind, OpsWindow, QuestionView};
 use hold_core::ops::{
-    Done, Mode, OnConflict, OpId, Outcome, Progress, Resolve, Source, Step, Work,
+    Done, Mode, OnConflict, OpId, Outcome, Progress, Resolve, Source, Stamp, Step, Work,
 };
 use hold_core::settings::Copies;
 use hold_core::snapshot::{ListingState, Snapshot};
@@ -21,6 +21,14 @@ use hold_core::update::UpdateView;
 use super::{Rig, rig};
 use crate::ops::{OpCtl, OpSource};
 use crate::watcher::WatchEvent;
+
+/// The file there, of a conflict.
+const THERE: Stamp = Stamp {
+    dir: false,
+    size: 10,
+    modified_ms: 0,
+    id: Some(7),
+};
 
 type Behave = dyn Fn(&Work, &OpCtl) -> Outcome + Send + Sync;
 
@@ -381,6 +389,7 @@ fn agent_asks(fake: &Arc<FakeOps>) -> Arc<Answered> {
                 folder: to,
                 new: facts,
                 existing: facts,
+                there: THERE,
                 mismatched: false,
                 free_name: "a (2).txt".into(),
             }]);
@@ -559,6 +568,7 @@ fn question_blocks_op_thread_not_hub() {
                 size: 12,
                 modified_ms: 0,
             },
+            there: THERE,
             mismatched: false,
             free_name: "a (2).txt".into(),
         };
@@ -1123,6 +1133,235 @@ mod on_disk {
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(left, ["f000.txt"], "the copies went to the bin");
         assert_eq!(old.as_deref(), Some("ancien"), "the old file came back");
+    }
+
+    /// Ctrl Y gives « Remplacer » again to the files the question showed, and to them only: one that
+    /// changed since is asked about, alone, though « Faire de même » had answered for it.
+    #[test]
+    fn a_redo_asks_about_a_file_that_changed_since_the_answer() {
+        const FILES: [&str; 3] = ["a.txt", "b.txt", "c.txt"];
+        for (action, changed) in [
+            (Action::CopyToOther, true),
+            (Action::CopyToOther, false),
+            (Action::MoveToOther, true),
+            (Action::MoveToOther, false),
+        ] {
+            let what = format!("{action:?} {changed}");
+            let root = std::env::temp_dir().join(format!("hold-ops-redo-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            let (src, dst) = (root.join("src"), root.join("dst"));
+            for (dir, text) in [(&src, "neuf"), (&dst, "ancien")] {
+                std::fs::create_dir_all(dir).unwrap();
+                for name in FILES {
+                    std::fs::write(dir.join(name), text).unwrap();
+                }
+            }
+            let there = || FILES.map(|n| std::fs::read_to_string(dst.join(n)).unwrap_or_default());
+            let real = Real::new(&src);
+            real.until("the listing", 30, |s| {
+                s.panes[0].tab.listing == ListingState::Ready && s.panes[0].tab.row_count == 4
+            });
+            let to = dst.to_string_lossy().into_owned();
+            real.hub.intent(move |core| {
+                let mut fx = core.act(Action::MarkAll, 10, 1);
+                fx.merge(core.act(action, 10, 1));
+                fx.merge(core.dialog_submit(&to, OnConflict::Ask, false, core.dialog_shown()));
+                fx
+            });
+            let s = real.until("the conflict", 60, |s| s.ops.question.is_some());
+            let Some(QuestionView::Conflict { op, .. }) = s.ops.question else {
+                panic!("{what}: a conflict");
+            };
+            real.hub
+                .intent(move |core| core.answer_conflict(op, 0, ConflictChoice::Replace, true));
+            real.until("the operation done", 60, |s| s.ops.can_undo);
+            assert_eq!(there(), ["neuf"; 3], "{what}");
+            if !real.noted.binned(&dst.join("b.txt")) {
+                eprintln!("NOT RUN: a_redo_asks_about_a_file_that_changed..., no recycle bin");
+                real.noted.take_out_of_bin();
+                let _ = std::fs::remove_dir_all(&root);
+                return;
+            }
+            real.hub.intent(|core| core.act(Action::Undo, 10, 1));
+            real.until("the undo done", 60, |s| s.ops.can_redo);
+            assert_eq!(there(), ["ancien"; 3], "{what}");
+            if changed {
+                std::fs::write(dst.join("b.txt"), "de la personne").unwrap();
+            }
+            real.hub.intent(|core| core.act(Action::Redo, 10, 1));
+            let s = real.until("the redo asks, or ends", 60, |s| {
+                s.ops.question.is_some() || s.ops.can_undo
+            });
+            let asked = match s.ops.question {
+                Some(QuestionView::Conflict {
+                    op,
+                    at,
+                    text,
+                    for_rest,
+                    ..
+                }) => {
+                    assert_eq!(for_rest, None, "{what}: one file");
+                    real.hub.intent(move |core| {
+                        core.answer_conflict(op, at, ConflictChoice::Skip, false)
+                    });
+                    real.until("the redo done", 60, |s| s.ops.can_undo);
+                    Some(text)
+                }
+                _ => None,
+            };
+            let there = there();
+            real.noted.take_out_of_bin();
+            drop(real);
+            let _ = std::fs::remove_dir_all(&root);
+            let b = if changed { "de la personne" } else { "neuf" };
+            assert_eq!(there, ["neuf", b, "neuf"], "{what}");
+            assert_eq!(asked.is_some(), changed, "{what}");
+            assert!(asked.is_none_or(|t| t.starts_with("« b.txt » existe déjà dans ")));
+        }
+    }
+
+    /// « Remplacer » chosen beforehand: a redo replaces again what the first time replaced, without a
+    /// question, and asks about a file changed since, or that came where there was none.
+    #[test]
+    fn a_redo_of_a_replace_chosen_beforehand_asks_about_what_changed() {
+        for (action, changed) in [
+            (Action::CopyToOther, true),
+            (Action::CopyToOther, false),
+            (Action::MoveToOther, true),
+            (Action::MoveToOther, false),
+        ] {
+            let what = format!("{action:?} {changed}");
+            let root = std::env::temp_dir().join(format!("hold-ops-rule-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            let (src, dst) = (root.join("src"), root.join("dst"));
+            // (a file against a folder is kept beside it, without a question)
+            std::fs::create_dir_all(&src).unwrap();
+            std::fs::create_dir_all(dst.join("mixte")).unwrap();
+            for name in ["a.txt", "b.txt", "c.txt", "mixte"] {
+                std::fs::write(src.join(name), "neuf").unwrap();
+            }
+            for name in ["a.txt", "b.txt"] {
+                std::fs::write(dst.join(name), "ancien").unwrap();
+            }
+            let read = |n: &str| std::fs::read_to_string(dst.join(n)).unwrap_or_default();
+            let there = || ["a.txt", "b.txt", "c.txt", "mixte (2)"].map(read);
+            let real = Real::new(&src);
+            real.until("the listing", 30, |s| {
+                s.panes[0].tab.listing == ListingState::Ready && s.panes[0].tab.row_count == 5
+            });
+            let to = format!("{}\\", dst.to_string_lossy());
+            real.hub.intent(move |core| {
+                let mut fx = core.act(Action::MarkAll, 10, 1);
+                fx.merge(core.act(action, 10, 1));
+                fx.merge(core.dialog_submit(&to, OnConflict::Replace, false, core.dialog_shown()));
+                fx
+            });
+            real.until("the operation done", 60, |s| s.ops.can_undo);
+            assert_eq!(there(), ["neuf"; 4], "{what}");
+            if !real.noted.binned(&dst.join("b.txt")) {
+                eprintln!("NOT RUN: a_redo_of_a_replace_chosen..., no recycle bin");
+                real.noted.take_out_of_bin();
+                let _ = std::fs::remove_dir_all(&root);
+                return;
+            }
+            let mut asked = Vec::new();
+            // (twice: the second undo and redo know what the first ones did)
+            for round in 0..2 {
+                real.hub.intent(|core| core.act(Action::Undo, 10, 1));
+                real.until("the undo done", 60, |s| s.ops.can_redo);
+                let kept = if changed && round == 1 {
+                    ["ancien", "de la personne", "aussi", ""]
+                } else {
+                    ["ancien", "ancien", "", ""]
+                };
+                assert_eq!(there(), kept, "{what} {round}");
+                if changed && round == 0 {
+                    std::fs::write(dst.join("b.txt"), "de la personne").unwrap();
+                    std::fs::write(dst.join("c.txt"), "aussi").unwrap();
+                }
+                real.hub.intent(|core| core.act(Action::Redo, 10, 1));
+                let mut seen = None;
+                loop {
+                    let s = real.until("the redo asks, or ends", 60, |s| {
+                        s.ops.can_undo
+                            || matches!(&s.ops.question, Some(QuestionView::Conflict { at, .. })
+                                if Some(*at) != seen)
+                    });
+                    let Some(QuestionView::Conflict { op, at, text, .. }) = s.ops.question else {
+                        break;
+                    };
+                    seen = Some(at);
+                    asked.push(text.split(" existe").next().unwrap().to_string());
+                    real.hub.intent(move |core| {
+                        core.answer_conflict(op, at, ConflictChoice::Skip, false)
+                    });
+                }
+                let kept = match changed {
+                    true => ["neuf", "de la personne", "aussi", "neuf"],
+                    false => ["neuf"; 4],
+                };
+                assert_eq!(there(), kept, "{what} {round}, redone");
+            }
+            real.noted.take_out_of_bin();
+            drop(real);
+            let _ = std::fs::remove_dir_all(&root);
+            // (once: the answer « Ignorer » is given again the second time)
+            let want: &[&str] = if changed {
+                &["« b.txt »", "« c.txt »"]
+            } else {
+                &[]
+            };
+            assert_eq!(asked, want, "{what}");
+        }
+    }
+
+    /// What is taken for the file of its name at the destination is left: the person's card says so,
+    /// and stays.
+    #[test]
+    fn a_file_that_looks_like_itself_is_told_to_the_person() {
+        for (action, detail) in [
+            (Action::CopyToOther, "1 élément non copié"),
+            (Action::MoveToOther, "1 élément non déplacé"),
+        ] {
+            let root = std::env::temp_dir().join(format!("hold-ops-same-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            let (src, dst) = (root.join("src"), root.join("dst"));
+            std::fs::create_dir_all(&src).unwrap();
+            std::fs::create_dir_all(&dst).unwrap();
+            std::fs::write(src.join("a.txt"), "un").unwrap();
+            std::fs::write(src.join("b.txt"), "deux").unwrap();
+            std::fs::hard_link(src.join("a.txt"), dst.join("a.txt")).unwrap();
+            let real = Real::new(&src);
+            real.until("the listing", 30, |s| {
+                s.panes[0].tab.listing == ListingState::Ready && s.panes[0].tab.row_count == 3
+            });
+            let to = format!("{}\\", dst.to_string_lossy());
+            real.hub.intent(move |core| {
+                let mut fx = core.act(Action::MarkAll, 10, 1);
+                fx.merge(core.act(action, 10, 1));
+                fx.merge(core.dialog_submit(&to, OnConflict::Ask, false, core.dialog_shown()));
+                fx
+            });
+            let s = real.until("the end", 60, |s| s.ops.can_undo);
+            let left = (names_in(&src), names_in(&dst));
+            drop(real);
+            let _ = std::fs::remove_dir_all(&root);
+            let [card] = &s.ops.cards[..] else {
+                panic!("one card: {:?}", s.ops.cards);
+            };
+            assert_eq!(
+                (card.state, card.detail.as_str()),
+                (CardState::Errors, detail)
+            );
+            assert!(card.close, "it stays until « Fermer »");
+            let [one] = &card.errors[..] else {
+                panic!("one error: {card:?}");
+            };
+            assert_eq!(one.name, "a.txt");
+            assert_eq!(one.message, crate::ops::words::LOOKS_THE_SAME);
+            assert!(left.0.contains(&"a.txt".to_string()), "{left:?}");
+            assert_eq!(left.1, ["a.txt", "b.txt"]);
+        }
     }
 
     /// By hand: Windows' window for the rights opens; say no, and the copy ends in error
