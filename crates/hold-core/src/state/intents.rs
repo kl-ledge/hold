@@ -64,9 +64,11 @@ impl Core {
     /// A key, a button or a menu, on the active pane. `page_rows` is how many rows the
     /// list shows, for PgUp and PgDn; `columns` how many tiles a line of the Icons view
     /// holds, for ↑ and ↓ there. While the viewer is open, only its own keys act; while Alt
-    /// F7's window is, none: it has its own (« Rechercher », « Annuler »).
+    /// F7's window is, none: it has its own (« Rechercher », « Annuler »). « Comparer les
+    /// dossiers » takes none either, but for the viewer F3 opens above it.
     pub fn act(&mut self, action: Action, page_rows: u32, columns: u32) -> Effects {
-        if self.advanced.is_some() || self.multi_rename.is_some() || self.compare.is_some() {
+        let compare = self.compare.is_some() && !self.viewing();
+        if self.advanced.is_some() || self.multi_rename.is_some() || compare {
             return Effects::default();
         }
         if let Some(fx) = self.search_action(action) {
@@ -590,6 +592,28 @@ impl Core {
     /// the active one (a locked tab opens it in a new tab).
     pub fn drive_open(&mut self, tab: TabId, root: &str) -> Effects {
         self.navigate(tab, root)
+    }
+
+    /// A folder of the sidebar opened in a new tab (Ctrl clic, clic du milieu, « Ouvrir dans
+    /// un nouvel onglet »): it opens in the pane whose active tab is `tab`, in the view and sort
+    /// of a new tab, where « Position » says, as Ctrl ↑ does; that pane becomes the active one,
+    /// and tab `tab` stays as it is, locked or not. The path is read as the path line reads it;
+    /// a folder that is gone gives « Ce dossier n'existe plus : … » in tab `tab`, the new tab
+    /// closed.
+    pub fn tab_open(&mut self, tab: TabId, text: &str) -> Effects {
+        let mut fx = Effects::default();
+        let Some((p, t)) = self.locate(tab) else {
+            return fx;
+        };
+        self.focus(p, t, &mut fx);
+        self.begin();
+        let expanded = self.env.vars.expand(text.trim());
+        match path::clean(&expanded) {
+            Some(dir) => self.open_dir_in_new_tab(p, t, dir, &mut fx),
+            None => self.tab_mut(p, t).alert = Some(messages::invalid_path(text)),
+        }
+        self.follow_preview(&mut fx);
+        fx
     }
 
     /// A click on a tab.

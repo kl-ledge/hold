@@ -161,6 +161,30 @@ pub fn item_name(name: &str, caller: &Caller) -> String {
     }
 }
 
+/// The path of `name`, as the agent writes it, in `folder`, as Hold does.
+///
+/// # Errors
+/// It is not the name of one item of the folder, or Windows paths cannot carry it.
+pub fn child(folder: &str, name: &str, caller: &Caller) -> Result<String, String> {
+    let windows = matches!(caller, Caller::Windows);
+    if ["", ".", ".."].contains(&name) || name.contains('/') || (windows && name.contains('\\')) {
+        return Err(format!(
+            "names are those of items directly in from, not paths: {name:?} is not one."
+        ));
+    }
+    let name = if windows {
+        name.to_string()
+    } else {
+        windows_name(name)?
+    };
+    let sep = if folder.ends_with(['\\', '/']) {
+        ""
+    } else {
+        "\\"
+    };
+    Ok(format!("{folder}{sep}{name}"))
+}
+
 /// Whether `path` is an absolute path of Windows: `C:\…`, `C:/…` or `\\server…`.
 fn is_windows(path: &str) -> bool {
     let unc = path.strip_prefix(r"\\");
@@ -223,6 +247,21 @@ mod tests {
     fn ubuntu() -> Caller {
         Caller::Wsl {
             distro: Some("Ubuntu".into()),
+        }
+    }
+
+    #[test]
+    fn a_name_is_one_item_of_its_folder() {
+        let at = |folder, name, caller: &Caller| child(folder, name, caller);
+        assert_eq!(at(r"C:\x", "a b.txt", &ubuntu()).unwrap(), r"C:\x\a b.txt");
+        assert_eq!(at(r"C:\", "a", &Caller::Windows).unwrap(), r"C:\a");
+        // (as in a whole path)
+        let own = to_windows("/h/a:b", &ubuntu()).unwrap();
+        let folder = to_windows("/h", &ubuntu()).unwrap();
+        assert_eq!(at(&folder, "a:b", &ubuntu()).unwrap(), own);
+        for name in ["", ".", "..", "../a", "/a", "a/b", r"a\b", r"..\a"] {
+            assert!(at(r"C:\x", name, &ubuntu()).is_err(), "{name}");
+            assert!(at(r"C:\x", name, &Caller::Windows).is_err(), "{name}");
         }
     }
 

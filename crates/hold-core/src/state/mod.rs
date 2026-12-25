@@ -140,7 +140,7 @@ pub use clip::{
 };
 pub use compare::{
     CompareChoices, CompareCounts, CompareEnd, CompareEndView, CompareJob, CompareLineView,
-    CompareLines, CompareSideView, CompareView,
+    CompareLines, CompareSideView, CompareView, SyncConfirmView, SyncPart, SyncPartView,
 };
 pub use keys::{
     FileFault, KEYMAP_FILE_MAX, KeyCategoryView, KeyCell, KeyDone, KeyLoser, KeyRow, KeymapFileJob,

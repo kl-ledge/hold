@@ -1061,13 +1061,18 @@ mod on_disk {
                 let s = self
                     .snapshots
                     .recv_timeout(left)
-                    .unwrap_or_else(|_| panic!("{what} in time"));
+                    .unwrap_or_else(|_| panic!("{what} in time ({secs} s at most)"));
                 if ok(&s) {
                     return s;
                 }
             }
         }
     }
+
+    /// How long a step that writes and sends to the Recycle Bin may take, in seconds. Hold sets no
+    /// limit there: on a loaded machine the shell's bin alone was seen to take over 60 s for three
+    /// files, while the same suite ended in 105 s.
+    const DISK: u64 = 180;
 
     fn names_in(dir: &Path) -> Vec<String> {
         let mut names: Vec<String> = std::fs::read_dir(dir)
@@ -1082,6 +1087,7 @@ mod on_disk {
     fn a_real_copy_of_200_files_with_a_conflict_answered_then_undone() {
         let root = std::env::temp_dir().join(format!("hold-ops-real-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
+        let _swept = crate::windows::bin_sweep::BinSweep::new(&root);
         let (src, dst) = (root.join("src"), root.join("dst"));
         std::fs::create_dir_all(&src).unwrap();
         std::fs::create_dir_all(&dst).unwrap();
@@ -1149,6 +1155,7 @@ mod on_disk {
             let what = format!("{action:?} {changed}");
             let root = std::env::temp_dir().join(format!("hold-ops-redo-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
+            let _swept = crate::windows::bin_sweep::BinSweep::new(&root);
             let (src, dst) = (root.join("src"), root.join("dst"));
             for (dir, text) in [(&src, "neuf"), (&dst, "ancien")] {
                 std::fs::create_dir_all(dir).unwrap();
@@ -1174,7 +1181,7 @@ mod on_disk {
             };
             real.hub
                 .intent(move |core| core.answer_conflict(op, 0, ConflictChoice::Replace, true));
-            real.until("the operation done", 60, |s| s.ops.can_undo);
+            real.until("the operation done", DISK, |s| s.ops.can_undo);
             assert_eq!(there(), ["neuf"; 3], "{what}");
             if !real.noted.binned(&dst.join("b.txt")) {
                 eprintln!("NOT RUN: a_redo_asks_about_a_file_that_changed..., no recycle bin");
@@ -1183,13 +1190,13 @@ mod on_disk {
                 return;
             }
             real.hub.intent(|core| core.act(Action::Undo, 10, 1));
-            real.until("the undo done", 60, |s| s.ops.can_redo);
+            real.until("the undo done", DISK, |s| s.ops.can_redo);
             assert_eq!(there(), ["ancien"; 3], "{what}");
             if changed {
                 std::fs::write(dst.join("b.txt"), "de la personne").unwrap();
             }
             real.hub.intent(|core| core.act(Action::Redo, 10, 1));
-            let s = real.until("the redo asks, or ends", 60, |s| {
+            let s = real.until("the redo asks, or ends", DISK, |s| {
                 s.ops.question.is_some() || s.ops.can_undo
             });
             let asked = match s.ops.question {
@@ -1204,7 +1211,7 @@ mod on_disk {
                     real.hub.intent(move |core| {
                         core.answer_conflict(op, at, ConflictChoice::Skip, false)
                     });
-                    real.until("the redo done", 60, |s| s.ops.can_undo);
+                    real.until("the redo done", DISK, |s| s.ops.can_undo);
                     Some(text)
                 }
                 _ => None,
@@ -1233,6 +1240,7 @@ mod on_disk {
             let what = format!("{action:?} {changed}");
             let root = std::env::temp_dir().join(format!("hold-ops-rule-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
+            let _swept = crate::windows::bin_sweep::BinSweep::new(&root);
             let (src, dst) = (root.join("src"), root.join("dst"));
             // (a file against a folder is kept beside it, without a question)
             std::fs::create_dir_all(&src).unwrap();
@@ -1256,7 +1264,7 @@ mod on_disk {
                 fx.merge(core.dialog_submit(&to, OnConflict::Replace, false, core.dialog_shown()));
                 fx
             });
-            real.until("the operation done", 60, |s| s.ops.can_undo);
+            real.until("the operation done", DISK, |s| s.ops.can_undo);
             assert_eq!(there(), ["neuf"; 4], "{what}");
             if !real.noted.binned(&dst.join("b.txt")) {
                 eprintln!("NOT RUN: a_redo_of_a_replace_chosen..., no recycle bin");
@@ -1268,7 +1276,7 @@ mod on_disk {
             // (twice: the second undo and redo know what the first ones did)
             for round in 0..2 {
                 real.hub.intent(|core| core.act(Action::Undo, 10, 1));
-                real.until("the undo done", 60, |s| s.ops.can_redo);
+                real.until("the undo done", DISK, |s| s.ops.can_redo);
                 let kept = if changed && round == 1 {
                     ["ancien", "de la personne", "aussi", ""]
                 } else {
@@ -1282,7 +1290,7 @@ mod on_disk {
                 real.hub.intent(|core| core.act(Action::Redo, 10, 1));
                 let mut seen = None;
                 loop {
-                    let s = real.until("the redo asks, or ends", 60, |s| {
+                    let s = real.until("the redo asks, or ends", DISK, |s| {
                         s.ops.can_undo
                             || matches!(&s.ops.question, Some(QuestionView::Conflict { at, .. })
                                 if Some(*at) != seen)
@@ -1325,6 +1333,7 @@ mod on_disk {
         ] {
             let root = std::env::temp_dir().join(format!("hold-ops-same-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
+            let _swept = crate::windows::bin_sweep::BinSweep::new(&root);
             let (src, dst) = (root.join("src"), root.join("dst"));
             std::fs::create_dir_all(&src).unwrap();
             std::fs::create_dir_all(&dst).unwrap();
@@ -1371,6 +1380,7 @@ mod on_disk {
     fn a_copy_into_program_files_declined_ends_in_access_denied() {
         let root = std::env::temp_dir().join(format!("hold-ops-elevate-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
+        let _swept = crate::windows::bin_sweep::BinSweep::new(&root);
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("hold-essai.txt"), "x").unwrap();
         let real = Real::new(&root);

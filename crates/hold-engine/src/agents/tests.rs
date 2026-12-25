@@ -45,6 +45,10 @@ mod on_disk;
 
 const LONG: Duration = Duration::from_secs(20);
 
+/// How long the start of a recycle may take: Hold reads all the bin first (`not_for_bin`), and a
+/// bin of thousands of items on a busy machine took more than [`LONG`].
+const BIN_READ: Duration = Duration::from_secs(120);
+
 #[track_caller]
 fn until(what: &str, ok: impl Fn() -> bool) {
     let end = Instant::now() + LONG;
@@ -284,6 +288,11 @@ impl DirSource for Fake {
     ) -> Result<usize, ListError> {
         let entries = match dir_path.to_string_lossy().as_ref() {
             r"D:\x" => vec![file("b.txt", 2), dir("sous"), file("a.txt", 1)],
+            r"D:\caché" => vec![
+                Entry::new("c.txt", EntryKind::File, 1, 0, 0x2),
+                Entry::new("s.txt", EntryKind::File, 1, 0, 0x4),
+                Entry::new("v.txt", EntryKind::File, 1, 0, 0x20),
+            ],
             r"D:\grand" => (0..250).map(|i| file(&format!("f{i:03}"), i)).collect(),
             r"D:\long" => (0..1000)
                 .map(|i| file(&format!("{i}{}", "l".repeat(200)), 0))
@@ -655,7 +664,13 @@ impl Client {
     /// The next line; an empty one once Hold closed the connection.
     #[track_caller]
     fn line(&self) -> Vec<u8> {
-        match self.lines.recv_timeout(LONG) {
+        self.line_within(LONG)
+    }
+
+    /// The same, waited for `patience`.
+    #[track_caller]
+    fn line_within(&self, patience: Duration) -> Vec<u8> {
+        match self.lines.recv_timeout(patience) {
             Ok(line) => line,
             Err(mpsc::RecvTimeoutError::Disconnected) => Vec::new(),
             Err(mpsc::RecvTimeoutError::Timeout) => panic!("no message came"),
@@ -678,8 +693,16 @@ impl Client {
 
     #[track_caller]
     fn ask(&mut self, body: Request) -> Reply {
+        self.ask_within(body, LONG)
+    }
+
+    /// As [`ask`](Self::ask), for a request Hold may answer only after `patience`: one that asks
+    /// it to wait.
+    #[track_caller]
+    fn ask_within(&mut self, body: Request, patience: Duration) -> Reply {
         self.send(7, body);
-        let frame = self.reply().expect("a reply");
+        let line = self.line_within(patience);
+        let frame: Frame<Reply> = read_frame(&mut line.as_slice()).unwrap().expect("a reply");
         assert_eq!(frame.id, 7);
         frame.body
     }
@@ -837,6 +860,7 @@ fn a_folder_comes_by_pages() {
             is_dir: false,
             size: Some(200),
             modified_ms: Some(1000),
+            hidden: Some(false),
         }
     );
     // the whole list is sorted, folders first; the path is tidied; the limits are brought in
@@ -849,6 +873,12 @@ fn a_folder_comes_by_pages() {
         panic!("no folder");
     };
     assert_eq!(found(&folder.items), ["a.txt", "b.txt"]);
+    // hidden, and of the system
+    let Reply::Folder(folder) = agent.ask(list(r"D:\caché", 0, 10)) else {
+        panic!("no folder");
+    };
+    let hidden: Vec<_> = folder.items.iter().map(|i| i.hidden).collect();
+    assert_eq!(hidden, [Some(true), Some(true), Some(false)]);
 }
 
 #[test]
