@@ -181,14 +181,16 @@ test("the empty states: no favourite, no folder checked, no section", () => {
   expect(text("Aucune section choisie. Un clic droit ici en ajoute.")).toBeTruthy();
 });
 
-test("Rust's empty arrays (before PR 3): Dossiers and Récents draw no row and no text", () => {
+test("Rust's empty arrays: Dossiers draws no row and no text, Récents says it has none", () => {
   const sections = [section("favorites"), section("folders"), section("drives"), section("recents")];
   const { getByRole } = render(<Sidebar view={{ ...filled({}, { sections }), folders: [], recents: [], lit: null }} {...props} />);
-  for (const name of ["Dossiers", "Récents"]) {
-    const region = getByRole("region", { name });
-    expect(names(region)).toEqual([]);
-    expect(region.querySelector(".hold-side-empty")).toBeNull();
-  }
+  const folders = getByRole("region", { name: "Dossiers" });
+  expect(names(folders)).toEqual([]);
+  expect(folders.querySelector(".hold-side-empty")).toBeNull();
+  // (decision 3 of the plan, accepted by coord: a title with nothing under it would read as a fault)
+  const recents = getByRole("region", { name: "Récents" });
+  expect(names(recents)).toEqual([]);
+  expect(recents.querySelector(".hold-side-empty")?.textContent).toBe("Aucun dossier récent.");
 });
 
 test("« + » adds the active pane's folder to the favourites", () => {
