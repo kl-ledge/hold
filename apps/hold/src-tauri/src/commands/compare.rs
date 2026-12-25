@@ -58,6 +58,13 @@ pub fn compare_sync_set(app: AppHandle, id: u64, part: SyncPart, on: bool) {
     hub(&app).intent(move |core| core.compare_sync_set(id, part, on));
 }
 
+/// « Comparer » with the folders typed in the window's fields: compared from nothing; a path
+/// that cannot be a folder is refused in the alert line, the window stays.
+#[tauri::command]
+pub fn compare_set_paths(app: AppHandle, id: u64, left: String, right: String) {
+    hub(&app).intent(move |core| core.compare_set_paths(id, &left, &right));
+}
+
 /// « Retour »: the confirmation closes, the window stays.
 #[tauri::command]
 pub fn compare_sync_back(app: AppHandle, id: u64) {

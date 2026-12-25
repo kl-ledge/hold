@@ -89,6 +89,7 @@
     "allow-compare-sync",
     "allow-compare-sync-set",
     "allow-compare-sync-back",
+    "allow-compare-set-paths",
     "allow-compare-sync-go",
     "allow-compare-mark",
     "allow-compare-view",

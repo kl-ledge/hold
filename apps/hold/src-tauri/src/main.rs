@@ -131,6 +131,7 @@ fn main() {
             commands::compare::compare_sync,
             commands::compare::compare_sync_set,
             commands::compare::compare_sync_back,
+            commands::compare::compare_set_paths,
             commands::compare::compare_sync_go,
             commands::compare::compare_mark,
             commands::compare::compare_view,
