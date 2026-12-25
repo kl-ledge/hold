@@ -103,22 +103,38 @@ function Get-AgentRow([string]$Title) {
     (Get-State).agents.agents | ForEach-Object ops | Where-Object { $_.title.StartsWith($Title) } | Select-Object -First 1
 }
 
-# Clicks the button $Label of the panel's row that begins with $Title, where the page has it.
-function Invoke-RowButton([string]$Title, [string]$Label) {
+# Clicks the button that the page's $Find gives, where the page has it. $Twice: a double click.
+function Invoke-Found([string]$Find, [string]$What, [switch]$Twice) {
     $r = Read-Page @"
 (() => {
-    const row = [...document.querySelectorAll('.hold-agents [data-op]')].find((c) => c.querySelector('.hold-copy-title').textContent.startsWith($(ConvertTo-Json $Title)));
-    const button = [...(row?.querySelectorAll('button') ?? [])].find((b) => b.textContent === $(ConvertTo-Json $Label));
+    const button = $Find;
     if (!button) return null;
     button.scrollIntoView({ block: 'nearest' });
     const r = button.getBoundingClientRect();
     return { x: r.x + r.width / 2, y: r.y + r.height / 2, s: devicePixelRatio };
 })()
 "@
-    if (-not $r) { throw "no button « $Label » on a row « $Title »" }
+    if (-not $r) { throw "no button $What" }
     Assert-Front
     $o = [Desk]::Client($script:Window)
-    [Desk]::Click([int]($o.X + $r.x * $r.s), [int]($o.Y + $r.y * $r.s))
+    $times = if ($Twice) { 2 } else { 1 }
+    [Desk]::Click([int]($o.X + $r.x * $r.s), [int]($o.Y + $r.y * $r.s), $times)
+}
+
+# Clicks the button $Label of the panel's row that begins with $Title.
+function Invoke-RowButton([string]$Title, [string]$Label, [switch]$Twice) {
+    $find = @"
+(() => {
+    const row = [...document.querySelectorAll('.hold-agents [data-op]')].find((c) => c.querySelector('.hold-copy-title').textContent.startsWith($(ConvertTo-Json $Title)));
+    return [...(row?.querySelectorAll('button') ?? [])].find((b) => b.textContent === $(ConvertTo-Json $Label));
+})()
+"@
+    Invoke-Found $find "« $Label » on a row « $Title »" -Twice:$Twice
+}
+
+# Clicks the button $Label of the window that asks.
+function Invoke-WindowButton([string]$Label) {
+    Invoke-Found "[...document.querySelectorAll('[aria-modal=true] button')].find((b) => b.innerText.trim() === $(ConvertTo-Json $Label))" "« $Label » in the window"
 }
 
 # The whole pass: $Work gets a folder of its own, neither pane shows it.
@@ -126,10 +142,11 @@ function Test-Agents([string]$Program, [string]$Work) {
     $A = Join-Path $Work 'agent'
     $To = Join-Path $A 'copies'
     New-Item -ItemType Directory -Force $A, $To | Out-Null
-    foreach ($name in 'un.txt', 'deux.txt', 'pris.txt', 'jeter-1.txt', 'jeter-2.txt') {
+    foreach ($name in 'un.txt', 'deux.txt', 'pris.txt', 'jeter-1.txt', 'jeter-2.txt', 'jeter-3.txt') {
         [System.IO.File]::WriteAllText((Join-Path $A $name), $name)
     }
     [System.IO.File]::WriteAllText((Join-Path $To 'pris.txt'), 'ancien')
+    $third = Join-Path $A 'jeter-3.txt'
     $doomed = @('jeter-1.txt', 'jeter-2.txt' | ForEach-Object { Join-Path $A $_ })
 
     Step 'no agent: no indicator' {
@@ -213,11 +230,57 @@ function Test-Agents([string]$Program, [string]$Work) {
         [void](Wait-Until '« Refuser » has the keyboard' 5 { (Get-Focused) -eq 'Refuser' })
         Send-Keys 'Tab'
         [void](Wait-Until 'Tab goes to « Supprimer définitivement »' 5 { (Get-Focused) -eq 'Supprimer définitivement' })
+        # (the red button waits 500 ms once its window is drawn)
+        Start-Sleep -Milliseconds 800
         Send-Keys 'Enter'
         [void](Wait-AgentOperation $op 'done')
         $left = @(Get-ChildItem -File $A | ForEach-Object Name | Sort-Object)
-        Assert-That (($left -join '|') -eq 'deux.txt|pris.txt|un.txt') "left in the folder: $($left -join ', ')"
+        Assert-That (($left -join '|') -eq 'deux.txt|jeter-3.txt|pris.txt|un.txt') "left in the folder: $($left -join ', ')"
         Close-Panel
+    }
+    Step 'a double click on « Répondre » deletes nothing; a click on the red button after its delay does' {
+        $op = (Invoke-AgentTool 'delete_permanently' @{ paths = @($third) }).operation
+        [void](Wait-AgentOperation $op 'waiting_for_the_person')
+        Open-Panel
+        Invoke-RowButton 'Supprimer définitivement jeter-3' 'Répondre' -Twice
+        [void](Wait-Until 'the question is there' 5 { (Get-State).ops.question.kind -eq 'delete' })
+        Start-Sleep -Milliseconds 800
+        Save-Shot 'agents-delete-one'
+        Assert-That ((Get-State).ops.question.kind -eq 'delete') 'the second click answered the question'
+        Assert-That (Test-Path $third) 'the second click deleted the file'
+        [void](Wait-AgentOperation $op 'waiting_for_the_person')
+        Invoke-WindowButton 'Supprimer définitivement'
+        [void](Wait-AgentOperation $op 'done')
+        Assert-That (-not (Test-Path $third)) 'the click on the red button did not delete the file'
+        Close-Panel
+    }
+    Step '« Arrêter » in the panel stops an operation under way' {
+        # (zeros that no disk holds: long to pack, nothing to read)
+        $big = Join-Path $A 'gros.bin'
+        $stream = [System.IO.File]::Create($big)
+        try { $stream.SetLength(4GB) } finally { $stream.Dispose() }
+        try {
+            $op = (Invoke-AgentTool 'compress' @{ sources = @($big); archive = (Join-Path $A 'gros.7z') }).operation
+            Open-Panel
+            [void](Wait-Until 'its row is under way' 10 { (Get-AgentRow 'Compresser').state -eq 'running' })
+            Invoke-RowButton 'Compresser' 'Arrêter'
+            [void](Wait-AgentOperation $op 'stopped')
+            [void](Wait-Until 'its row says « arrêté »' 10 { (Get-AgentRow 'Compresser').status -eq 'arrêté' })
+            Save-Shot 'agents-stopped'
+            Assert-That (-not (Test-Path (Join-Path $A 'gros.7z'))) 'half an archive stays'
+        }
+        finally { Remove-Item -ErrorAction Ignore $big }
+        Close-Panel
+    }
+    Step '« Montrer » opens the folder of the copies and closes the panel' {
+        Open-Panel
+        Invoke-RowButton 'Copier 2' 'Montrer'
+        [void](Wait-Until 'the active pane is on the folder' 10 { $s = Get-State; $s.panes[$s.activePane].tab.path -eq $To })
+        [void](Wait-Until 'the panel closes' 5 { -not (Test-Panel) })
+        Save-Shot 'agents-shown'
+        # (it came in a tab of its own)
+        Send-Keys 'Ctrl+W'
+        Reset-Panes
     }
     Step '« Annuler » in the panel takes the copies away' {
         $title = (Get-State).agents.agents[0].ops | Where-Object { $_.canUndo -and $_.title.StartsWith('Copier 2') } | Select-Object -First 1 -ExpandProperty title
