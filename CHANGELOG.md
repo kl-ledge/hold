@@ -6,20 +6,24 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 The « Agents » panel shows at a glance which agent does what, and where, and what waits for an answer: each agent is shown by its harness's logo instead of its name. A permanent deletion always shows its whole path.
 
+Agents can also copy or move the files of a folder by a rule, such as every `*.jpg`, and Hold's answers to them are shorter: counts rather than every path.
+
 Paramètres › Barre latérale sets the sidebar that comes in a later version: what is chosen there is kept, but nothing shows in the window yet.
 
-Tried with a real Claude Code on Windows, on a development build of Hold (`docs/recette/agents-visuel.md`): a copy, a permanent deletion refused then allowed, an undo, in dark and light, at 1180 and 720 px, the logos at 100, 125 and 150 % of the interface's size. The whole path of a finished deletion came after that try. Not tried yet: Codex, Cursor, Claude Desktop, a screen reader.
+Tried with a real Claude Code on Windows, on a development build of Hold (`docs/recette/agents-visuel.md`): a copy, a permanent deletion refused then allowed, an undo, in dark and light, at 1180 and 720 px, the logos at 100, 125 and 150 % of the interface's size. The whole path of a finished deletion, the rules and the shorter answers came after that try. Not tried yet: Codex, Cursor, Claude Desktop, a screen reader.
 
 ### Features
 
 - the « Agents » panel puts its lines in three groups, the most urgent first: « À vous de répondre », « En cours » and « Terminé », each with its count; what ended last comes first. Each line shows the agent's logo with a badge for its state, what it does, and from which folder to which (the whole path in its tooltip; a permanent deletion shows its whole path, cut at its start when too long). Ended lines say how long ago, with « Montrer dans Hold » and « Annuler ». At the top, the agents who came, with a dot for those connected
 - the indicator in the title bar shows the logos of the agents concerned: « 1 demande », « 62 % » with a small bar, « 2 en cours », the logos alone when nothing is under way; under 800 px, the logos, a sign and the number. An agent Hold has no logo for (Claude Code, Codex, Cursor and OMP have one) shows its initials; a second session of the same agent, its number
 - the windows of an agent's request (a permanent deletion, a name taken, not enough room) name the agent as its logo does, « Claude Code », not the raw name its client gave; the deletion window shows its logo
+- agents: `copy` and `move` take the files of a folder by a rule (`*.jpg`), or by their names, without their whole paths; a rule leaves folders and hidden files, and says how many it took and left
 
 ### Changes
 
 - the indicator, and what a screen reader says of it, read « demande » where they said « question »
 - Paramètres › Barre latérale, for the sidebar to come: whether it shows, on which side, its sections, which to show and in which order (drag a row, or Alt ↑ and Alt ↓; a drag is one change, that « Annuler » takes back whole). Nothing shows in the window yet
+- agents: a tool that acts answers once its operation is over, or after 10 s with its number, and gives counts rather than every path; `list_folder` gives names, the sizes and dates with `details`
 
 ## 0.9.3 - 2026-12-25
 

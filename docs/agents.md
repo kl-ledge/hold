@@ -49,12 +49,12 @@ Seize outils :
 | Outil | Ce qu’il fait | Votre réponse |
 |---|---|---|
 | `status` | Les lecteurs, le dossier de chaque volet et les éléments que vous avez marqués : « range les fichiers que j’ai marqués » fonctionne | non |
-| `list_folder` | Liste un dossier ou une archive | non |
+| `list_folder` | Liste les noms d’un dossier ou d’une archive ; les tailles et les dates sur demande | non |
 | `search_names` | Cherche par le nom, tout de suite, dans l’index de Hold | non |
 | `search_files` | Cherche sur le disque, par nom, contenu, taille ou date, et dans les archives par le nom | non |
 | `show` | Ouvre un dossier, un fichier ou le résultat d’une opération dans Hold, et met Hold devant. L’agent a pour consigne de ne le faire que si vous demandez à voir | non |
-| `copy` | Copie vers un dossier, depuis une archive aussi | si un nom est pris ou si la place manque |
-| `move` | Déplace vers un dossier | si un nom est pris ou si la place manque |
+| `copy` | Copie vers un dossier, depuis une archive aussi : des éléments nommés, ou par règle (« tous les `*.jpg` de ce dossier ») | si un nom est pris ou si la place manque |
+| `move` | Déplace vers un dossier, de la même façon | si un nom est pris ou si la place manque |
 | `rename` | Renomme ; refusé si le nom est pris | non |
 | `create_folder` | Crée un dossier ; refusé si le nom est pris | non |
 | `compress` | Crée une archive .zip, .7z, .tar.gz ou .tar.zst ; un nom pris donne `photos (2).zip` | non |
@@ -66,6 +66,10 @@ Seize outils :
 | `undo` | Annule une de ses opérations | non |
 
 Hold ne donne jamais le contenu d’un fichier. `search_files` dit en revanche quels fichiers contiennent un texte.
+
+**Une règle** ne prend que les fichiers posés directement dans le dossier : ni les sous-dossiers, ni ce qu’ils contiennent, ni les fichiers cachés. Hold dit à l’agent combien de fichiers elle a pris, combien d’autres restent, et combien de fichiers cachés elle a laissés, avec le nom des dix premiers. Si rien ne correspond, ou si le dossier change pendant qu’il est lu, rien n’est lancé.
+
+Un outil qui agit répond quand l’opération est finie, ou après 10 secondes avec son numéro ; l’agent la suit alors avec `operation`. Si vous l’interrompez pendant cette attente, l’opération continue : « Arrêter » ou « Annuler », dans le panneau, s’en occupe.
 
 Pour un nom pris, l’agent peut aussi choisir de passer l’élément ou de garder les deux. Il n’a aucun moyen de choisir « remplacer » : vous seul le pouvez.
 
@@ -129,6 +133,7 @@ L’agent reçoit la raison, le plus souvent en anglais ; demandez-la-lui.
 | « Hold was started, but does not answer » | Windows montre peut-être un message (SmartScreen, un antivirus) : répondez-y, ou ouvrez Hold vous-même, puis redemandez |
 | « start hold-mcp with --distro » | La distribution manque : refaites la déclaration de WSL |
 | Les outils ont disparu après une mise à jour de Hold | L’installateur a arrêté `hold-mcp.exe` pour le remplacer : `/mcp`, puis reconnectez `hold`, ou relancez Claude Code |
+| « This Hold is too old to tell hidden files apart » | Le Hold ouvert est plus ancien que `hold-mcp` : mettez-le à jour. D’ici là, l’agent peut donner les noms des fichiers |
 | « update Hold » ou « update hold-mcp » | Les deux ne sont pas de la même version : mettez Hold à jour, puis relancez l’agent |
 | « whether it carried out the request is not known » | La connexion a été coupée en route. `hold-mcp` ne renvoie jamais une demande déjà partie : regardez dans le panneau ou le dossier avant de redemander |
 | L’agent attend sans fin | Une question vous attend sans doute dans le panneau « Agents » |
