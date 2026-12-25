@@ -4,15 +4,20 @@
 //! [`crate::compare`]'s. The lines are taken by slices ([`Core::compare_lines`]): a snapshot,
 //! sent at each change, carries only the window's head.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::ops::{BinCheckJob, Origin};
 use super::{Core, Effects};
 use crate::compare::{self, Facts, Filters, Line, Side, Sign};
+use crate::entry::{Entry, EntryKind};
 use crate::format::{datetime_fr, size_fr};
 use crate::listing::ListError;
 use crate::messages;
+use crate::messages::count_fr;
+use crate::ops::{About, OnConflict, Resolve, Source, Stamp, SyncCopy, Work};
+use crate::path;
 use crate::settings::CompareOptions;
 
 /// Compares two folders for the window: its lines come back by batches through
@@ -122,6 +127,201 @@ pub(crate) struct CompareWin {
     pub seen: u64,
     /// How the last comparison ended; `None` while one runs.
     pub end: Option<CompareEnd>,
+    /// « Synchroniser… »'s confirmation, while it is open.
+    pub confirm: Option<SyncAsk>,
+}
+
+/// A part of the synchronisation its confirmation can leave out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SyncPart {
+    /// « Copier vers la droite ».
+    Right,
+    /// « Copier vers la gauche ».
+    Left,
+    /// « Envoyer à la corbeille, à droite ».
+    Bin,
+}
+
+/// « Synchroniser… »'s confirmation: its three boxes, and what the recycle bin refuses.
+#[derive(Debug)]
+pub(crate) struct SyncAsk {
+    /// « Copier vers la droite » is checked.
+    pub right: bool,
+    /// « Copier vers la gauche » is checked.
+    pub left: bool,
+    /// « Envoyer à la corbeille, à droite » is checked.
+    pub bin: bool,
+    /// The recycle bin's check asked at its opening ([`BinCheckJob`]).
+    pub check: u64,
+    /// What the recycle bin refuses, of the items to the bin and the files the copies replace;
+    /// `None` until it answers.
+    pub refused: Option<Vec<PathBuf>>,
+}
+
+/// One copy of the plan, with what the window says of it.
+#[derive(Debug, Clone)]
+struct Planned {
+    copy: SyncCopy,
+    /// The bytes copied (0 for a folder).
+    size: u64,
+    /// The file it replaces, as the comparison saw it.
+    replaces: Option<(PathBuf, Stamp)>,
+}
+
+/// What the lines and their ways ask for, before the confirmation's boxes.
+#[derive(Debug, Default)]
+struct Plan {
+    to_right: Vec<Planned>,
+    to_left: Vec<Planned>,
+    /// To the recycle bin on the right, with their bytes.
+    bin: Vec<(Source, Stamp)>,
+}
+
+impl Plan {
+    /// The files the copies would replace.
+    fn replaced(&self) -> impl Iterator<Item = &PathBuf> {
+        (self.to_right.iter().chain(&self.to_left))
+            .filter_map(|c| c.replaces.as_ref().map(|r| &r.0))
+    }
+}
+
+/// The plan with the confirmation's boxes and the recycle bin's answer.
+#[derive(Debug)]
+struct Chosen {
+    plan: Plan,
+    /// « Copier vers la droite » is checked, and has something to copy.
+    right_on: bool,
+    /// « Copier vers la gauche » is checked, has something to copy and is not greyed.
+    left_on: bool,
+    /// « Envoyer à la corbeille » is checked.
+    bin_on: bool,
+    /// The plan's items to the bin that the bin takes (or has not answered for).
+    bin: Vec<(Source, Stamp)>,
+    /// The plan's items to the bin that the bin refuses: they stay.
+    kept: Vec<PathBuf>,
+    /// The files the copies replace that the bin refuses: they will be deleted for good.
+    replaced_refused: Vec<PathBuf>,
+}
+
+impl Chosen {
+    fn copies(&self) -> impl Iterator<Item = &Planned> {
+        let right = self.plan.to_right.iter().filter(|_| self.right_on);
+        right.chain(self.plan.to_left.iter().filter(|_| self.left_on))
+    }
+
+    fn bins(&self) -> &[(Source, Stamp)] {
+        if self.bin_on { &self.bin } else { &[] }
+    }
+
+    fn has_work(&self) -> bool {
+        self.copies().next().is_some() || !self.bins().is_empty()
+    }
+
+    /// One sentence by drive for what the recycle bin refuses: the items to the bin, then the
+    /// files replaced.
+    fn notes(&self) -> Vec<String> {
+        let mut notes = Vec::new();
+        for (drive, n) in by_drive(&self.kept) {
+            notes.push(if n == 1 {
+                format!("1 fichier ne va pas dans la corbeille de {drive} : il reste.")
+            } else {
+                format!(
+                    "{} fichiers ne vont pas dans la corbeille de {drive} : ils restent.",
+                    count_fr(n as u64)
+                )
+            });
+        }
+        let copied: Vec<PathBuf> = (self.copies())
+            .filter_map(|c| c.replaces.as_ref().map(|r| r.0.clone()))
+            .filter(|p| self.replaced_refused.iter().any(|r| path::same(r, p)))
+            .collect();
+        for (drive, _) in by_drive(&copied) {
+            notes.push(format!(
+                "Sur {drive}, la corbeille ne prend pas les fichiers remplacés : ils seront \
+                 effacés, et Ctrl Z ne les rendra pas."
+            ));
+        }
+        notes
+    }
+
+    /// The operation: the copies and the items to the bin checked, the replaced files answered
+    /// « Remplacer » beforehand for what the comparison saw.
+    fn work(&self, left: &Path, right: &Path) -> Work {
+        let mut copies = Vec::new();
+        let (mut answers, mut asked) = (Vec::new(), Vec::new());
+        for c in self.copies() {
+            copies.push(c.copy.clone());
+            if let Some((place, there)) = &c.replaces {
+                answers.push((place.clone(), Resolve::Replace));
+                asked.push(About {
+                    source: place.clone(),
+                    there: *there,
+                });
+            }
+        }
+        Work::Sync {
+            left: left.to_path_buf(),
+            right: right.to_path_buf(),
+            copies,
+            bin: self.bins().to_vec(),
+            on_conflict: OnConflict::ReplaceSame,
+            answers,
+            asked,
+        }
+    }
+}
+
+/// The drives of `paths` (`E:`), in their first order, with how many paths each has.
+fn by_drive(paths: &[PathBuf]) -> Vec<(String, usize)> {
+    let mut out: Vec<(String, usize)> = Vec::new();
+    for p in paths {
+        let drive = path::drive_label(p);
+        match out.iter_mut().find(|(d, _)| d.eq_ignore_ascii_case(&drive)) {
+            Some((_, n)) => *n += 1,
+            None => out.push((drive, 1)),
+        }
+    }
+    out
+}
+
+/// The folder `folder` (a [`Line::folder`]) under `root`: the root itself for "".
+fn under(root: &Path, folder: &str) -> PathBuf {
+    if folder.is_empty() {
+        root.to_path_buf()
+    } else {
+        path::join(root, folder)
+    }
+}
+
+/// What the comparison saw of an item.
+fn stamp(f: &Facts) -> Stamp {
+    Stamp {
+        dir: f.dir,
+        size: f.size,
+        modified_ms: f.modified_ms,
+        id: None,
+    }
+}
+
+/// `1 fichier`, `12 fichiers`.
+fn files_fr(n: usize) -> String {
+    let s = if n > 1 { "s" } else { "" };
+    format!("{} fichier{s}", count_fr(n as u64))
+}
+
+/// `4 fichiers, 12,4 Mo`, or `aucun fichier`.
+fn what_fr(n: usize, bytes: u64) -> String {
+    if n == 0 {
+        "aucun fichier".to_string()
+    } else {
+        format!("{}, {}", files_fr(n), size_fr(bytes))
+    }
+}
+
+/// The name a line's top folder has in a pane: the first of [`Line::folder`]'s names.
+fn top_folder(folder: &str) -> &str {
+    folder.split('\\').next().unwrap_or(folder)
 }
 
 impl CompareWin {
@@ -140,6 +340,68 @@ impl CompareWin {
 
     fn refilter(&mut self) {
         self.shown = (0..self.lines.len()).filter(|&i| self.passes(i)).collect();
+    }
+
+    /// What the lines ask for, way by way, as [`compare::Tally`] counts it: → from the left
+    /// into the right's same folder, ← (not held) the other way, × to the bin on the right.
+    fn plan(&self) -> Plan {
+        let mut plan = Plan::default();
+        let copy = |from: &Path, to: &Path, line: &Line, src: &Facts, there: Option<&Facts>| {
+            let dest = under(to, &line.folder);
+            let replaces = there
+                .filter(|t| !t.dir && !src.dir)
+                .map(|t| (path::join(&dest, &t.name), stamp(t)));
+            Planned {
+                copy: SyncCopy {
+                    source: Source::new(&under(from, &line.folder), &src.name, src.dir),
+                    dest,
+                },
+                size: if src.dir { 0 } else { src.size },
+                replaces,
+            }
+        };
+        for (i, line) in self.lines.iter().enumerate() {
+            let way = self.way(i);
+            match (way, &line.left, &line.right) {
+                (Sign::Right, Some(l), r) => {
+                    let c = copy(&self.left, &self.right, line, l, r.as_ref());
+                    plan.to_right.push(c);
+                }
+                (Sign::Left, l, Some(r)) if !compare::held(way, self.choices.asymmetric) => {
+                    let c = copy(&self.right, &self.left, line, r, l.as_ref());
+                    plan.to_left.push(c);
+                }
+                (Sign::Bin, _, Some(r)) => {
+                    let source = Source::new(&under(&self.right, &line.folder), &r.name, r.dir);
+                    plan.bin.push((source, stamp(r)));
+                }
+                _ => {}
+            }
+        }
+        plan
+    }
+
+    /// What « Synchroniser » would do now: the plan, less the boxes unchecked or greyed and
+    /// the items the recycle bin refuses (they stay). `None` without the confirmation.
+    fn chosen(&self) -> Option<Chosen> {
+        let ask = self.confirm.as_ref()?;
+        let plan = self.plan();
+        let refused = ask.refused.as_deref().unwrap_or_default();
+        let is_refused = |p: &Path| refused.iter().any(|r| path::same(r, p));
+        let right_on = ask.right && !plan.to_right.is_empty();
+        let left_on = ask.left && !self.choices.asymmetric && !plan.to_left.is_empty();
+        let (bin, kept): (Vec<_>, Vec<_>) =
+            (plan.bin.iter().cloned()).partition(|(s, _)| !is_refused(&s.path));
+        let replaced_refused = plan.replaced().filter(|p| is_refused(p)).cloned().collect();
+        Some(Chosen {
+            right_on,
+            left_on,
+            bin_on: ask.bin,
+            bin,
+            kept: kept.into_iter().map(|(s, _)| s.path).collect(),
+            replaced_refused,
+            plan,
+        })
     }
 
     fn tally(&self) -> compare::Tally {
@@ -210,6 +472,45 @@ pub struct CompareView {
     pub alert: Option<String>,
     /// How the last comparison ended; `None` while one runs.
     pub end: Option<CompareEndView>,
+    /// « Synchroniser… »'s confirmation, while it is open.
+    pub confirm: Option<SyncConfirmView>,
+}
+
+/// One box of « Synchroniser… »'s confirmation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncPartView {
+    /// `Copier vers la droite : 4 fichiers, 12,4 Mo`.
+    pub label: String,
+    /// The small line under it (`Asymétrique : la gauche ne change pas.`).
+    pub extra: Option<String>,
+    /// Checked (never while it is greyed).
+    pub on: bool,
+    /// It can be checked: greyed when there is nothing to do there, or in « Asymétrique » for
+    /// the left.
+    pub enabled: bool,
+}
+
+/// « Synchroniser… »'s confirmation, as the snapshot carries it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncConfirmView {
+    /// « Copier vers la droite ».
+    pub to_right: SyncPartView,
+    /// « Copier vers la gauche ».
+    pub to_left: SyncPartView,
+    /// « Envoyer à la corbeille, à droite »; `None` when nothing goes there.
+    pub bin: Option<SyncPartView>,
+    /// The items sent to the recycle bin, name by name: their whole paths, on the right.
+    pub bin_paths: Vec<String>,
+    /// What the recycle bin refuses, one sentence by drive.
+    pub notes: Vec<String>,
+    /// The recycle bin has not answered yet: the button waits.
+    pub checking: bool,
+    /// « Synchroniser », or « Synchroniser et supprimer 2 fichiers ».
+    pub button: String,
+    /// The button can be pressed: something to do, and the recycle bin has answered.
+    pub can_go: bool,
 }
 
 /// One side of a line, as the window shows it.
@@ -302,6 +603,7 @@ impl Core {
             running: None,
             seen: 0,
             end: None,
+            confirm: None,
         });
         self.compare_start(&mut fx);
         fx
@@ -334,11 +636,16 @@ impl Core {
         self.compare.as_mut().filter(|w| w.id == id)
     }
 
+    /// The window `id`, while its confirmation is not open: what changes the lines waits.
+    fn compare_free(&mut self, id: u64) -> Option<&mut CompareWin> {
+        self.compare_win(id).filter(|w| w.confirm.is_none())
+    }
+
     /// The options changed. « Sous-dossiers », « Par contenu » and « Ignorer la date » compare
     /// again (and are kept for the next opening); « Asymétrique » only changes the signs.
     pub fn compare_set(&mut self, id: u64, choices: CompareChoices) -> Effects {
         let mut fx = Effects::default();
-        let Some(win) = self.compare_win(id) else {
+        let Some(win) = self.compare_free(id) else {
             return fx;
         };
         if win.choices == choices {
@@ -358,7 +665,7 @@ impl Core {
     /// « Comparer »: compares again, the ways chosen by hand forgotten.
     pub fn compare_run(&mut self, id: u64) -> Effects {
         let mut fx = Effects::default();
-        if self.compare_win(id).is_some() {
+        if self.compare_free(id).is_some() {
             self.compare_start(&mut fx);
         }
         fx
@@ -384,7 +691,7 @@ impl Core {
     /// A click on the sign of line `index` (among all the lines): its way turns
     /// ([`compare::next_way`]).
     pub fn compare_way(&mut self, id: u64, index: usize) -> Effects {
-        if let Some(win) = self.compare_win(id).filter(|w| index < w.lines.len()) {
+        if let Some(win) = self.compare_free(id).filter(|w| index < w.lines.len()) {
             let base = win.base(index);
             let next = compare::next_way(&win.lines[index], base, win.way(index));
             win.ways[index] = (next != base).then_some(next);
@@ -395,12 +702,204 @@ impl Core {
 
     /// The filters changed: they show or hide lines, they change nothing that will be done.
     pub fn compare_filter(&mut self, id: u64, filters: Filters) -> Effects {
-        if let Some(win) = self.compare_win(id).filter(|w| w.filters != filters) {
+        if let Some(win) = self.compare_free(id).filter(|w| w.filters != filters) {
             win.filters = filters;
             win.refilter();
             win.version += 1;
         }
         Effects::default()
+    }
+
+    /// « Synchroniser… »: its confirmation opens, and the recycle bin is asked what it refuses of
+    /// the items to the bin and of the files the copies replace (as Suppr does). Nothing while
+    /// the comparison runs, or with nothing to do.
+    pub fn compare_sync(&mut self, id: u64) -> Effects {
+        let mut fx = Effects::default();
+        let Some(win) = self.compare.as_ref().filter(|w| w.id == id) else {
+            return fx;
+        };
+        if win.running.is_some() || win.confirm.is_some() {
+            return fx;
+        }
+        let tally = win.tally();
+        if tally.to_right + tally.to_left + tally.bins == 0 {
+            return fx;
+        }
+        let plan = win.plan();
+        let mut paths: Vec<PathBuf> = plan.bin.iter().map(|(s, _)| s.path.clone()).collect();
+        paths.extend(plan.replaced().cloned());
+        let check = self.next_window();
+        let win = self.compare.as_mut().expect("the window is open");
+        win.confirm = Some(SyncAsk {
+            right: true,
+            left: true,
+            bin: true,
+            check,
+            refused: if paths.is_empty() {
+                Some(Vec::new())
+            } else {
+                None
+            },
+        });
+        win.version += 1;
+        if !paths.is_empty() {
+            fx.bin_checks.push(BinCheckJob { check, paths });
+        }
+        fx
+    }
+
+    /// A box of the confirmation is checked (`on`) or unchecked.
+    pub fn compare_sync_set(&mut self, id: u64, part: SyncPart, on: bool) -> Effects {
+        if let Some(win) = self.compare_win(id)
+            && let Some(ask) = &mut win.confirm
+        {
+            match part {
+                SyncPart::Right => ask.right = on,
+                SyncPart::Left => ask.left = on,
+                SyncPart::Bin => ask.bin = on,
+            }
+            win.version += 1;
+        }
+        Effects::default()
+    }
+
+    /// « Retour »: the confirmation closes, the window stays.
+    pub fn compare_sync_back(&mut self, id: u64) -> Effects {
+        if let Some(win) = self.compare_win(id)
+            && win.confirm.take().is_some()
+        {
+            win.version += 1;
+        }
+        Effects::default()
+    }
+
+    /// « Synchroniser »: one operation ([`Work::Sync`]) with what is checked, the items the bin
+    /// refuses left out, through the queue; one Ctrl Z undoes it. The window closes. Nothing
+    /// while the recycle bin has not answered, or with nothing to do.
+    pub fn compare_sync_go(&mut self, id: u64) -> Effects {
+        let mut fx = Effects::default();
+        let Some(win) = self.compare.as_ref().filter(|w| w.id == id) else {
+            return fx;
+        };
+        let Some(chosen) = win.chosen() else {
+            return fx;
+        };
+        let checking = win.confirm.as_ref().is_some_and(|a| a.refused.is_none());
+        if checking || !chosen.has_work() {
+            return fx;
+        }
+        let work = chosen.work(&win.left, &win.right);
+        self.compare = None;
+        let (p, t) = self.active();
+        let tab = self.tab(p, t).id;
+        self.start_op(work, tab, Origin::New, false, &mut fx);
+        self.follow_preview(&mut fx);
+        fx
+    }
+
+    /// What the recycle bin refuses, for the confirmation that asked with `check`; `false`: the
+    /// answer is for another window (Suppr's).
+    pub(super) fn on_sync_bin_check(&mut self, check: u64, refused: &[PathBuf]) -> bool {
+        let Some(ask) = (self.compare.as_mut())
+            .and_then(|w| w.confirm.as_mut().map(|a| (a, &mut w.version)))
+            .filter(|(a, _)| a.check == check)
+        else {
+            return false;
+        };
+        let (ask, version) = ask;
+        ask.refused = Some(refused.to_vec());
+        *version += 1;
+        true
+    }
+
+    /// « Marquer dans les volets »: the window closes, and each pane still on its folder marks
+    /// what would be copied to the other side: the left one its → items, the right one its ←
+    /// items (not held). A folder both sides have is marked as soon as a line under it would.
+    /// Neither ≠ without a way, nor ×, nor fixed lines.
+    pub fn compare_mark(&mut self, id: u64) -> Effects {
+        let mut fx = Effects::default();
+        let Some(win) = self.compare.as_ref().filter(|w| w.id == id) else {
+            return fx;
+        };
+        let mut names: [Vec<String>; 2] = [Vec::new(), Vec::new()];
+        for (i, line) in win.lines.iter().enumerate() {
+            let way = win.way(i);
+            if line.fixed() {
+                continue;
+            }
+            let side = match way {
+                Sign::Right if line.left.is_some() => 0,
+                Sign::Left
+                    if line.right.is_some() && !compare::held(way, win.choices.asymmetric) =>
+                {
+                    1
+                }
+                _ => continue,
+            };
+            let own = if side == 0 { &line.left } else { &line.right };
+            let name = if line.folder.is_empty() {
+                own.as_ref().expect("its side is there").name.clone()
+            } else {
+                top_folder(&line.folder).to_string()
+            };
+            let key = compare::name_key(&name);
+            if !names[side].iter().any(|n| compare::name_key(n) == key) {
+                names[side].push(name);
+            }
+        }
+        let roots = [win.left.clone(), win.right.clone()];
+        let win = self.compare.take().expect("the window is open");
+        fx.compare_stop = win.running.is_some();
+        for (p, names) in names.iter().enumerate() {
+            if p >= self.panes.len() || names.is_empty() {
+                continue;
+            }
+            let t = self.panes[p].active;
+            if !path::same(self.tab(p, t).path(), &roots[p]) {
+                continue;
+            }
+            let keys: Vec<String> = names.iter().map(|n| compare::name_key(n)).collect();
+            let tab = self.tab_mut(p, t);
+            let found: Vec<u32> = (tab.list.entries.iter().enumerate())
+                .filter(|(_, e)| keys.contains(&compare::name_key(&e.name)))
+                .map(|(i, _)| i as u32)
+                .collect();
+            for i in found {
+                tab.marks.set(i, true);
+            }
+            self.rows_changed(p, t);
+        }
+        self.follow_preview(&mut fx);
+        fx
+    }
+
+    /// F3 on line `index`: the viewer opens above the window on its left file, or on its right
+    /// one when the left is missing; « Précédent » and « Suivant » go to the other side. Closing
+    /// the viewer gives the window back. Nothing on a folder.
+    pub fn compare_view(&mut self, id: u64, index: usize) -> Effects {
+        let mut fx = Effects::default();
+        let Some(win) = self.compare.as_ref().filter(|w| w.id == id) else {
+            return fx;
+        };
+        let Some(line) = win.lines.get(index) else {
+            return fx;
+        };
+        let file = |root: &Path, f: &Option<Facts>| {
+            f.as_ref().filter(|f| !f.dir).map(|f| {
+                let entry = Entry::new(&f.name, EntryKind::File, f.size, f.modified_ms, 0);
+                (under(root, &line.folder), entry)
+            })
+        };
+        let first = line.left.as_ref().or(line.right.as_ref());
+        if first.is_none_or(|f| f.dir) {
+            return fx;
+        }
+        let files: Vec<_> = [file(&win.left, &line.left), file(&win.right, &line.right)]
+            .into_iter()
+            .flatten()
+            .collect();
+        self.open_viewer_on(files, &mut fx);
+        fx
     }
 
     /// « Fermer », Escape: the window closes, its comparison stops.
@@ -484,7 +983,7 @@ impl Core {
         })
     }
 
-    pub(crate) fn compare_view(&self) -> Option<CompareView> {
+    pub(crate) fn compare_window_view(&self) -> Option<CompareView> {
         let win = self.compare.as_ref()?;
         let mut counts = CompareCounts::default();
         for i in 0..win.lines.len() {
@@ -524,6 +1023,67 @@ impl Core {
                 links_not_entered: e.links_not_entered,
                 too_deep: e.too_deep,
             }),
+            confirm: win.chosen().map(|c| confirm_view(win, &c)),
         })
+    }
+}
+
+/// The confirmation as the window shows it, as the mockup writes it.
+fn confirm_view(win: &CompareWin, c: &Chosen) -> SyncConfirmView {
+    let ask = win.confirm.as_ref().expect("the confirmation is open");
+    let bytes = |xs: &[Planned]| xs.iter().map(|x| x.size).sum::<u64>();
+    let (right, left) = (&c.plan.to_right, &c.plan.to_left);
+    let right_enabled = !right.is_empty();
+    let left_enabled = !win.choices.asymmetric && !left.is_empty();
+    let to_right = SyncPartView {
+        label: format!(
+            "Copier vers la droite : {}",
+            what_fr(right.len(), bytes(right))
+        ),
+        extra: None,
+        on: ask.right && right_enabled,
+        enabled: right_enabled,
+    };
+    let to_left = SyncPartView {
+        label: format!(
+            "Copier vers la gauche : {}",
+            what_fr(left.len(), bytes(left))
+        ),
+        extra: (win.choices.asymmetric).then(|| "Asymétrique : la gauche ne change pas.".into()),
+        on: ask.left && left_enabled,
+        enabled: left_enabled,
+    };
+    let bin = (!c.bin.is_empty()).then(|| {
+        let size = (c.bin.iter())
+            .map(|(_, s)| if s.dir { 0 } else { s.size })
+            .sum();
+        SyncPartView {
+            label: format!(
+                "Envoyer à la corbeille, à droite : {}, {}",
+                files_fr(c.bin.len()),
+                size_fr(size)
+            ),
+            extra: Some("Ils n’existent qu’à droite. Ctrl Z les rend.".into()),
+            on: ask.bin,
+            enabled: true,
+        }
+    });
+    let checking = ask.refused.is_none();
+    let deleted = c.bins().len();
+    SyncConfirmView {
+        to_right,
+        to_left,
+        bin,
+        bin_paths: (c.bin.iter())
+            .map(|(s, _)| s.path.to_string_lossy().into_owned())
+            .collect(),
+        notes: c.notes(),
+        checking,
+        button: if deleted > 0 {
+            format!("Synchroniser et supprimer {}", files_fr(deleted))
+        } else {
+            "Synchroniser".to_string()
+        },
+        can_go: !checking && c.has_work(),
     }
 }

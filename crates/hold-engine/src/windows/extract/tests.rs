@@ -16,6 +16,7 @@ use hold_win::wide::verbatim;
 use hold_win::zone::{set_zone, zone_of};
 
 use super::super::WinDirs;
+use super::super::bin_sweep::BinSweep;
 use super::super::ops::{WinOps, stamp_of};
 use crate::archives::{ArchiveDirs, ArchiveFinder, Tables};
 use crate::lister::DirSource;
@@ -28,6 +29,8 @@ pub(in crate::windows) const ZONE: &[u8] = b"[ZoneTransfer]\r\nZoneId=3\r\n";
 pub(in crate::windows) struct Own {
     pub dir: PathBuf,
     pub ops: WinOps,
+    /// (what an undo sent to the bin goes, even when the test fails before taking it out)
+    _swept: BinSweep,
 }
 
 impl Own {
@@ -37,7 +40,8 @@ impl Own {
         fs::create_dir_all(dir.join("sortie")).unwrap();
         let temp = TempDir::new(dir.join("Hold"), 1, 2);
         let ops = WinOps::new(Tables::new(), temp);
-        Self { dir, ops }
+        let _swept = BinSweep::new(&dir);
+        Self { dir, ops, _swept }
     }
 
     pub fn out(&self) -> PathBuf {
