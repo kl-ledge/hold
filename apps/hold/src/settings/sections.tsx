@@ -35,6 +35,8 @@ export interface Row {
   /** The grey sentence under the controls, when the setting has a consequence that does not show. */
   hint?: string | undefined;
   controls: ReactNode;
+  /** It works while settings.json does not read, when the others are greyed. */
+  live?: boolean;
   /** A list under the controls (drives, folders, favourites), before the hint. */
   below?: ReactNode;
 }
@@ -101,7 +103,7 @@ const general: Section = {
   id: "general",
   name: "Général",
   reset: true,
-  lead: "Le thème, l’import depuis Total Commander et ce que Hold ouvre au démarrage.",
+  lead: "Le thème, l’import depuis Total Commander, ce que Hold ouvre au démarrage et l’accès des agents.",
   blocks: ({ settings, theme, apply, locked }) => {
     const v = settings.values;
     const berth = settings.berth !== null;
@@ -186,6 +188,24 @@ const general: Section = {
                 onPick={(value) => apply({ key: "startupPanes", value })}
               />
             ),
+          },
+        ],
+      },
+      {
+        name: "Agents",
+        rows: [
+          {
+            id: "agents",
+            label: "Accès des agents",
+            sub: "Claude Code et les autres, WSL compris",
+            // (nothing is written then: Rust keeps it for the run)
+            live: true,
+            hint: locked
+              ? "settings.json ne se lit plus : ce choix vaut jusqu’à la fermeture de Hold."
+              : settings.agentsForRun
+                ? `Ce choix vaut jusqu’à la fermeture de Hold : ensuite, settings.json ${v.agents ? "ne laisse pas" : "laisse"} entrer les agents.`
+                : "Les agents de ce PC copient, rangent et cherchent par Hold, sans toucher à vos volets. Une suppression définitive vous est toujours demandée.",
+            controls: <Toggle label="Accès des agents" on={v.agents} onFlip={(value) => apply({ key: "agents", value })} />,
           },
         ],
       },

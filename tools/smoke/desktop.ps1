@@ -37,7 +37,9 @@ public static class Desk {
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr w);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int how);
+    [DllImport("user32.dll")] public static extern uint GetDoubleClickTime();
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, out RECT r);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr w, out RECT r);
     [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr w, ref POINT p);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr w, out uint pid);
@@ -81,12 +83,21 @@ public static class Desk {
     // A left click at a point of the screen; the pointer then leaves for the corner, where it
     // hovers nothing.
     public static void Click(int x, int y) {
-        SetCursorPos(x, y);
-        System.Threading.Thread.Sleep(100);
-        mouse_event(2, 0, 0, 0, IntPtr.Zero);
-        mouse_event(4, 0, 0, 0, IntPtr.Zero);
+        Point(x, y);
+        Press();
         System.Threading.Thread.Sleep(100);
         SetCursorPos(0, 0);
+    }
+
+    public static void Point(int x, int y) {
+        SetCursorPos(x, y);
+        System.Threading.Thread.Sleep(100);
+    }
+
+    // A press and its release, where the pointer is.
+    public static void Press() {
+        mouse_event(2, 0, 0, 0, IntPtr.Zero);
+        mouse_event(4, 0, 0, 0, IntPtr.Zero);
     }
 
     // Windows gives the foreground to who had the last input: a lone Alt release is one.
@@ -123,6 +134,12 @@ public static class Desk {
         return new RECT { Left = p.X, Top = p.Y, Right = p.X + r.Right, Bottom = p.Y + r.Bottom };
     }
 
+    // Gives the window this place, its frame included.
+    public static void Place(IntPtr w, int x, int y, int width, int height) {
+        if (!SetWindowPos(w, IntPtr.Zero, x, y, width, height, 0x14))
+            throw new Exception("SetWindowPos was refused: " + Marshal.GetLastWin32Error());
+    }
+
     public static int[] Screen() { return new[] { GetSystemMetrics(0), GetSystemMetrics(1) }; }
 
     static DEVMODE Mode(int n, out bool there) {
@@ -153,7 +170,7 @@ public static class Desk {
 $KeyCodes = @{
     Ctrl = 0x11; Shift = 0x10; Alt = 0x12; Enter = 0x0D; Escape = 0x1B; Tab = 0x09; Back = 0x08; Space = 0x20
     PageUp = 0x21; PageDown = 0x22; End = 0x23; Home = 0x24; Left = 0x25; Up = 0x26; Right = 0x27; Down = 0x28
-    A = 0x41; F = 0x46; Q = 0x51; S = 0x53; W = 0x57; Z = 0x5A
+    A = 0x41; F = 0x46; J = 0x4A; Q = 0x51; S = 0x53; W = 0x57; Z = 0x5A
     F3 = 0x72; F4 = 0x73; F5 = 0x74; F8 = 0x77; F9 = 0x78; F11 = 0x7A
     # (the key of `/` on the runner's US keyboard)
     Slash = 0xBF

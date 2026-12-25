@@ -1,4 +1,7 @@
-//! Hold's main window, created by code with Hold's own frame.
+//! Hold's main window, created by code with Hold's own frame; shown at once, or later when Hold was
+//! started for an agent ([`Stage`]).
+
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use hold_core::settings::WindowPlace;
 use hold_engine::hub::Hub;
@@ -8,7 +11,9 @@ use tauri::{
     WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
-use hold_win::window::{flash, is_front, set_dark_frame, set_round_corners};
+use hold_win::window::{
+    flash, is_front, restore, set_dark_frame, set_round_corners, show_minimized,
+};
 
 /// Label of the files window; `capabilities/main.json` grants it Hold's commands.
 pub const MAIN: &str = "main";
@@ -25,14 +30,84 @@ pub(crate) fn pane_colour(theme: Theme) -> Color {
     }
 }
 
+/// How far the files window has come on the screen. It only goes forward, but from
+/// [`Closing`](Self::Closing) back to where it was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Stage {
+    /// It never showed: Hold runs for agents, and closes by itself.
+    Hidden,
+    /// An agent's question brought it, minimized; the person has not opened it.
+    Called,
+    /// The person has it.
+    Open,
+    /// Nobody opened it, and Hold closes by itself: it does not open any more.
+    Closing,
+}
+
+/// The one place where showing the window and closing by itself are decided: whoever changes it
+/// first has it.
+static STAGE: AtomicU8 = AtomicU8::new(Stage::Hidden as u8);
+
+fn at(stage: Stage) -> bool {
+    STAGE.load(Ordering::SeqCst) == stage as u8
+}
+
+/// From `from` to `to`; false when the window is not at `from` any more.
+fn moves(from: Stage, to: Stage) -> bool {
+    STAGE
+        .compare_exchange(from as u8, to as u8, Ordering::SeqCst, Ordering::SeqCst)
+        .is_ok()
+}
+
+/// Whether the person never had the window: hidden, or minimized by a question and left there.
+pub fn never_opened() -> bool {
+    !at(Stage::Open)
+}
+
+/// Hold is to close by itself: where the window was until then, for [`stays`]; `None` if the person
+/// has it. From then on it does not open.
+pub fn leaves() -> Option<Stage> {
+    [Stage::Hidden, Stage::Called]
+        .into_iter()
+        .find(|stage| moves(*stage, Stage::Closing))
+}
+
+/// Hold does not close by itself after all: the window is where it `was`; opened meanwhile from the
+/// taskbar, which nothing heard, it goes on from there.
+pub fn stays(app: &AppHandle, was: Stage) {
+    moves(Stage::Closing, was);
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(window) = handle.get_webview_window(MAIN)
+            && opened_from_taskbar(&window)
+        {
+            open_called(&window);
+        }
+    });
+}
+
+/// Whether the window a question called is on the screen, and Hold did not hear of it yet.
+fn opened_from_taskbar(window: &WebviewWindow) -> bool {
+    at(Stage::Called)
+        && window.is_visible().unwrap_or(false)
+        && !window.is_minimized().unwrap_or(true)
+}
+
 /// Creates the main window: opaque, without the system's frame (Hold draws its title bar),
 /// with Windows 11's corners and a frame that follows the theme.
 ///
-/// It opens where it was closed (`place`), whole on a screen ([`fitted`]).
+/// It opens where it was closed (`place`), whole on a screen ([`fitted`]). When it is not to be
+/// `shown`, nothing of it is on the screen nor in the taskbar and the keyboard stays where it is;
+/// [`to_front`] or [`call`] shows it later, where it was closed too.
 ///
 /// It wears the theme the state has now (a theme chosen in Paramètres); a later one comes with
 /// the snapshots (`publish.rs`, `wear`).
-pub fn create_main(app: &AppHandle, place: Option<WindowPlace>) -> tauri::Result<WebviewWindow> {
+pub fn create_main(
+    app: &AppHandle,
+    place: Option<WindowPlace>,
+    shown: bool,
+) -> tauri::Result<WebviewWindow> {
     let look = app.state::<Hub>().snapshot().theme;
     let theme = crate::publish::theme_of(look.theme);
     let window = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
@@ -44,6 +119,7 @@ pub fn create_main(app: &AppHandle, place: Option<WindowPlace>) -> tauri::Result
         .theme(theme)
         .background_color(pane_colour(theme.unwrap_or(Theme::Dark)))
         .visible(false)
+        .focused(shown)
         // WebView2's own keys (F5, Ctrl F, Ctrl P, Ctrl R…) and Ctrl +/−/wheel zoom never act:
         // `AreBrowserAcceleratorKeysEnabled` and `IsZoomControlEnabled` off. The page still gets
         // every key, and `keyboard.ts` turns it into Hold's actions.
@@ -53,33 +129,132 @@ pub fn create_main(app: &AppHandle, place: Option<WindowPlace>) -> tauri::Result
     // (« Taille de l'interface » before it shows; a later one comes with the snapshots)
     let _ = window.set_zoom(crate::publish::zoom_of(look.ui_scale));
     dress(&window);
-    put(&window, place, MIN_SIZE);
-    follow_scale(&window, MIN_SIZE, crate::publish::zoom_of(look.ui_scale));
-    window.show()?;
+    if shown {
+        STAGE.store(Stage::Open as u8, Ordering::SeqCst);
+        settle(&window, place);
+        window.show()?;
+    }
     let follower = window.clone();
-    window.on_window_event(move |event| {
-        if let WindowEvent::ThemeChanged(theme) = event {
-            follow_theme(&follower, *theme);
+    window.on_window_event(move |event| match event {
+        WindowEvent::ThemeChanged(theme) => follow_theme(&follower, *theme),
+        // (called by a question, then opened from the taskbar)
+        WindowEvent::Resized(_) | WindowEvent::Focused(true) if opened_from_taskbar(&follower) => {
+            open_called(&follower);
         }
+        _ => {}
     });
     Ok(window)
 }
 
-/// Brings the files window to the front, restored if it was minimized; if Windows refuses, its
-/// taskbar button flashes. Nothing once Hold is quitting: its window is hidden, or about to be.
-/// Returns at once: the window's thread does it. Not to be called inside a message of that
-/// thread, which would do it there and then.
+/// Puts the hidden window at `place`, at the interface's size, maximized if it was: it is seen so
+/// once shown.
+fn settle(window: &WebviewWindow, place: Option<WindowPlace>) {
+    let maximized = place.is_some_and(|p| p.maximized);
+    let normal = place.map(|p| WindowPlace {
+        maximized: false,
+        ..p
+    });
+    put(window, normal, MIN_SIZE);
+    let scale = window.state::<Hub>().snapshot().theme.ui_scale;
+    follow_scale(window, MIN_SIZE, crate::publish::zoom_of(scale));
+    // (last: a size given to the window ends its being maximized)
+    if maximized {
+        let _ = window.maximize();
+    }
+}
+
+/// Where the window was closed last.
+fn kept_place(window: &WebviewWindow) -> Option<WindowPlace> {
+    window.state::<Hub>().settings().window
+}
+
+/// What an ordinary start does and a start for an agent left out: the session's tabs are listed,
+/// and updates looked for. From here on Hold is the person's.
+fn begin(window: &WebviewWindow) {
+    let app = window.app_handle();
+    app.state::<Hub>().intent(|core| core.start());
+    crate::update::follow(app);
+}
+
+/// The window an agent's question called is opened, from the taskbar or by a launch: it goes on as
+/// one opened by the start does. On the window's thread.
+fn open_called(window: &WebviewWindow) {
+    if !moves(Stage::Called, Stage::Open) {
+        return;
+    }
+    // (Tauri did not show it itself, and would hide it at the first change of its style: it is told
+    // that the window shows, once it is not minimized any more)
+    if window.is_minimized().unwrap_or(false)
+        && let Ok(hwnd) = window.hwnd()
+    {
+        restore(hwnd.0 as isize);
+    }
+    let _ = window.show();
+    if kept_place(window).is_some_and(|p| p.maximized) {
+        let _ = window.maximize();
+    }
+    begin(window);
+}
+
+/// An agent asks something: the window's taskbar button flashes, unless the window is in front. One
+/// that never showed comes in the taskbar, minimized; the keyboard stays where it is. Returns at once.
+pub fn call(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(window) = handle.get_webview_window(MAIN) else {
+            return;
+        };
+        let Ok(hwnd) = window.hwnd().map(|h| h.0 as isize) else {
+            return;
+        };
+        if at(Stage::Hidden) {
+            // (its place first, while it is hidden; maximized once opened: minimized, it would
+            // forget it)
+            let normal = kept_place(&window).map(|p| WindowPlace {
+                maximized: false,
+                ..p
+            });
+            settle(&window, normal);
+            if moves(Stage::Hidden, Stage::Called) {
+                show_minimized(hwnd);
+            }
+        }
+        if !is_front(hwnd) {
+            flash(hwnd);
+        }
+    });
+}
+
+/// Brings the files window to the front, restored if it was minimized, shown if it never was; if
+/// Windows refuses, its taskbar button flashes. Nothing once Hold is quitting: its window is hidden,
+/// or about to be. Returns at once: the window's thread does it. Not to be called inside a message of
+/// that thread, which would do it there and then.
 pub fn to_front(app: &AppHandle) {
+    to_front_or(app, |_| {});
+}
+
+/// [`to_front`]; once Hold is quitting, `late` instead, on the window's thread.
+pub fn to_front_or(app: &AppHandle, late: impl FnOnce(&AppHandle) + Send + 'static) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         // (asked here: the window is hidden on this thread too)
-        if (handle.try_state::<Hub>()).is_some_and(|hub| hub.quitting()) {
-            return;
+        let quitting = (handle.try_state::<Hub>()).is_some_and(|hub| hub.quitting());
+        if quitting || at(Stage::Closing) {
+            return late(&handle);
         }
         let Some(main) = handle.get_webview_window(MAIN) else {
             return;
         };
-        if main.is_minimized().unwrap_or(false) {
+        if moves(Stage::Hidden, Stage::Open) {
+            settle(&main, kept_place(&main));
+            let _ = main.show();
+            begin(&main);
+        } else if at(Stage::Called) {
+            open_called(&main);
+        } else if at(Stage::Closing) {
+            // (decided since the look above)
+            return late(&handle);
+        } else if main.is_minimized().unwrap_or(false) {
             let _ = main.unminimize();
         }
         let _ = main.set_focus();
@@ -296,10 +471,10 @@ fn edge_above(window: &WebviewWindow) -> i32 {
     }
 }
 
-/// Where the window is now, to open there next time. A minimized window keeps `previous`;
-/// a maximized one keeps the rectangle it had before, when known.
+/// Where the window is now, to open there next time. A minimized window keeps `previous`, and so does
+/// one that never showed; a maximized one keeps the rectangle it had before, when known.
 pub fn place_of(window: &WebviewWindow, previous: Option<WindowPlace>) -> Option<WindowPlace> {
-    if window.is_minimized().unwrap_or(false) {
+    if window.is_minimized().unwrap_or(false) || !window.is_visible().unwrap_or(true) {
         return previous;
     }
     let maximized = window.is_maximized().unwrap_or(false);

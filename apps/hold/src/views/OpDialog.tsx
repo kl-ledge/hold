@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { answerRoom, dialogCancel, dialogEdited, dialogFormat, dialogSubmit, passwordSubmit, type RoomChoice } from "../lib/ipc";
+import { agentLater, answerRoom, dialogCancel, dialogEdited, dialogFormat, dialogSubmit, passwordSubmit, type RoomChoice } from "../lib/ipc";
 import { matchKey, pressOf } from "../lib/keyboard";
 import { formatOf } from "../lib/packFormats";
 import { send } from "../lib/send";
 import type { DialogView, KeyBinding, OnConflict, PackFormat, QuestionView } from "../lib/snapshot";
-import { focusField, modalKey } from "./modalKeys";
+import { AskerLine, type Asker } from "./AskerLine";
+import { focusField, keepFocus, keepRun, modalKey } from "./modalKeys";
 
 /** « Si un fichier existe : »'s choices, in the spec's order. */
 const ON_CONFLICT: readonly [OnConflict, string][] = [
@@ -179,7 +180,7 @@ export function OpDialog({ dialog, keymap, behind = false }: { dialog: DialogVie
     }
   };
   return (
-    <div className="hold-modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()}>
+    <div className="hold-modal-backdrop" onMouseDown={keepFocus}>
       <div role="dialog" aria-modal="true" aria-label={dialog.title} className="hold-modal" onKeyDown={onKeyDown}>
         <div className="hold-modal-title">{dialog.title}</div>
         <div className="hold-modal-text">{dialog.text}</div>
@@ -274,25 +275,37 @@ export function OpDialog({ dialog, keymap, behind = false }: { dialog: DialogVie
  * « Pas assez de place »: the room an operation needs and what is free, before it writes; the
  * same modal, with « Annuler la copie » (Échap), « Copier quand même » and « Réessayer » (the
  * focus, in coral).
- * @param props - `question`, the snapshot's room question.
+ * An agent's says who waits, and has « Plus tard » (Échap): nothing is decided.
+ * @param props - `question`, the snapshot's room question; `agent`, whose it is, `null` for the person's own.
  * @returns The window over the panes.
  */
-export function RoomDialog({ question }: { question: Extract<QuestionView, { kind: "room" }> }) {
+export function RoomDialog({ question, agent = null }: { question: Extract<QuestionView, { kind: "room" }>; agent?: Asker | null }) {
   const retry = useRef<HTMLButtonElement>(null);
   useEffect(() => retry.current?.focus(), []);
   const answer = (choice: RoomChoice | null) => send("answer_room", answerRoom(question.op, choice));
+  const later = () => send("agent_later", agentLater());
   return (
-    <div className="hold-modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()}>
+    <div className="hold-modal-backdrop" onMouseDown={keepFocus} onClick={keepRun}>
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Pas assez de place"
-        className="hold-modal"
-        onKeyDown={(event) => modalKey(event, () => answer(null))}
+        className={`hold-modal${agent ? " is-wide" : ""}`}
+        onKeyDown={(event) => {
+          // (held down since « Répondre », Entrée would answer unread)
+          if (agent && event.repeat && event.key === "Enter") event.preventDefault();
+          else modalKey(event, agent ? later : () => answer(null));
+        }}
       >
         <div className="hold-modal-title">Pas assez de place</div>
+        <AskerLine agent={agent} />
         <div className="hold-modal-text">{question.text}</div>
         <div className="hold-modal-buttons">
+          {agent && (
+            <button type="button" className="hold-modal-button" onClick={later}>
+              Plus tard
+            </button>
+          )}
           <button type="button" className="hold-modal-button is-left" onClick={() => answer(null)}>
             Annuler la copie
           </button>

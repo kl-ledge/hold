@@ -84,6 +84,8 @@ pub(crate) struct Member {
 pub(crate) struct Hidden {
     /// Its name as [`normal`] gives it.
     pub path: String,
+    /// A link's, as the archive has it.
+    pub name: Box<str>,
     /// A link; else a dangerous name.
     pub link: bool,
 }
@@ -394,7 +396,9 @@ impl Table {
             if link {
                 making.links.insert(&path);
             }
-            self.hidden.push(Hidden { path, link });
+            let name = if link { &*found.name } else { "" };
+            let name = plain_parts(name).collect::<Vec<_>>().join("/").into();
+            self.hidden.push(Hidden { path, name, link });
             return Ok(None);
         };
         let file = match found.what {

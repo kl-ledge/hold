@@ -1,7 +1,8 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { intents } from "../lib/ipc";
 import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type Ref } from "react";
-import type { Indicator, SearchView, UpdateView } from "../lib/snapshot";
+import type { AgentsView, Indicator, SearchView, UpdateView } from "../lib/snapshot";
+import { AgentsIndicator } from "./AgentsIndicator";
 import { CopiesIndicator } from "./CopiesIndicator";
 import { GEAR } from "../settings/gear";
 import { Logo } from "./Logo";
@@ -19,26 +20,39 @@ function send(name: string, call: Promise<unknown>): void {
 /**
  * Hold's own update in the title bar (ADR 0006, mockup `docs/mockups/lot-1/MiseAJour.dc.html`):
  * « Mise à jour prête · 0.2.0 » once it is downloaded, a click installs it; « Installation de
- * 0.2.0… » while Hold closes to install. Nothing in any other state.
+ * 0.2.0… » while Hold closes to install. Only the version under 800 px (`hold.css`). Nothing in any
+ * other state.
  * @param props - `update`, where the update stands.
  * @returns The pill, or nothing.
  */
 function UpdatePill({ update }: { update: UpdateView }) {
   if (update.state === "installing") {
-    return <span className="hold-update hold-update-installing">Installation de {update.version}…</span>;
+    return (
+      <span className="hold-update hold-update-installing">
+        {/* (one box, or the pill's gap would be added to the space) */}
+        <span>
+          <span className="hold-update-words">Installation de </span>
+          {update.version}…
+        </span>
+      </span>
+    );
   }
   if (update.state !== "ready") return null;
   return (
     <button
       type="button"
       className="hold-update hold-update-ready"
+      aria-label={`Mise à jour prête · ${update.version}`}
       title={`Installer Hold ${update.version} : Hold se ferme, s'installe et se rouvre`}
       onClick={() => send("installUpdate", intents.installUpdate())}
     >
       <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24">
         <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />
       </svg>
-      Mise à jour prête · {update.version}
+      <span>
+        <span className="hold-update-words">Mise à jour prête · </span>
+        {update.version}
+      </span>
     </button>
   );
 }
@@ -103,7 +117,7 @@ function TitleMenu({ left, onSettings, onClose }: { left: number; onSettings: ()
 /**
  * The 40 px title bar Hold draws: Hold's coral mark and « Fichiers » on the left, Ctrl F's field
  * (lot 5) in the middle of the window, and on the right the update's pill when there is one, the
- * copies' indicator while the copies window is tucked away, then « Deux volets » (Ctrl F11), the
+ * copies' indicator while the copies window is tucked away, the agents' once one came, then « Deux volets » (Ctrl F11), the
  * gear of Paramètres (Ctrl ,, lot 6, mockup `canvas/Main.dc.html`), Réduire, Agrandir and Fermer.
  * The active folder's path is not here: each pane's path line has it (the owner's choice,
  * 2026-12-24). The grips (all that is neither the field nor a button) drag the window and
@@ -111,7 +125,8 @@ function TitleMenu({ left, onSettings, onClose }: { left: number; onSettings: ()
  * @param props - `update`, where Hold's own update stands;
  * `split`, two panes shown; `onSplit`, shows or hides the second pane; `onSettings`, opens
  * Paramètres (or brings it to the front); `indicator`, the copies'
- * indicator or `null`; `search`, « Rechercher partout » or `null`; `indexTip`, its tooltip;
+ * indicator or `null`; `agents`, the agents' or `null`; `agentsOpen`, their panel shows; `onAgents`,
+ * opens or closes it; `search`, « Rechercher partout » or `null`; `indexTip`, its tooltip;
  * `searchRef`, its handle (Ctrl F).
  * @returns The title bar.
  */
@@ -121,6 +136,9 @@ export function TitleBar({
   onSplit,
   onSettings = () => {},
   indicator = null,
+  agents = null,
+  agentsOpen = false,
+  onAgents = () => {},
   search = null,
   indexTip = "",
   searchRef,
@@ -130,6 +148,9 @@ export function TitleBar({
   onSplit: () => void;
   onSettings?: () => void;
   indicator?: Indicator | null;
+  agents?: AgentsView | null;
+  agentsOpen?: boolean;
+  onAgents?: () => void;
   search?: SearchView | null;
   indexTip?: string;
   searchRef?: Ref<SearchFieldHandle>;
@@ -158,6 +179,7 @@ export function TitleBar({
         <div className="hold-titlebar-grip" data-tauri-drag-region />
         <UpdatePill update={update} />
         {indicator && <CopiesIndicator indicator={indicator} />}
+        {agents && <AgentsIndicator view={agents} open={agentsOpen} onToggle={onAgents} />}
         <button type="button" className="hold-titlebtn" aria-label="Deux volets" title="Deux volets" aria-pressed={split} onClick={onSplit}>
           <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24">
             <rect x="3" y="4" width="18" height="16" rx="2" />
