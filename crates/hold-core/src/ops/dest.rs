@@ -61,9 +61,8 @@ pub enum Dest {
     Duplicate,
 }
 
-/// Reads `typed` (its `%NOM%` already expanded) from `base`, the active pane's folder, and
-/// checks it against `sources`, all in `base`.
-pub fn read(typed: &str, base: &Path, sources: &[Source], mode: Mode) -> Result<Dest, DestRefusal> {
+/// Reads `typed` (its `%NOM%` already expanded) from `base`, the active pane's folder.
+pub fn read(typed: &str, base: &Path) -> Result<PathBuf, DestRefusal> {
     let typed = typed.trim();
     if typed.is_empty() {
         return Err(DestRefusal::Empty);
@@ -83,23 +82,35 @@ pub fn read(typed: &str, base: &Path, sources: &[Source], mode: Mode) -> Result<
     if bad {
         return Err(DestRefusal::Forbidden);
     }
-    let dest = command::resolve(base, typed).ok_or(DestRefusal::Forbidden)?;
-    if let Some(server) = path::server(&dest) {
-        return Err(DestRefusal::Server(server));
-    }
+    command::resolve(base, typed).ok_or(DestRefusal::Forbidden)
+}
+
+/// Checks the destination `dest` against `sources`.
+pub fn place(dest: PathBuf, sources: &[Source], mode: Mode) -> Result<Dest, DestRefusal> {
+    not_a_server(&dest)?;
     if let Some(s) = sources.iter().find(|s| s.is_dir && inside(&dest, &s.path)) {
         return Err(DestRefusal::IntoItself {
             name: s.name.clone(),
             mode,
         });
     }
-    if path::same(&dest, base) {
+    if !sources.is_empty() && sources.iter().all(|s| is_in(&s.path, &dest)) {
         return match mode {
             Mode::Copy => Ok(Dest::Duplicate),
             Mode::Move => Err(DestRefusal::MoveInPlace),
         };
     }
     Ok(Dest::To(dest))
+}
+
+/// Refuses a server alone, whose folders are its shares.
+pub fn not_a_server(dest: &Path) -> Result<(), DestRefusal> {
+    path::server(dest).map_or(Ok(()), |server| Err(DestRefusal::Server(server)))
+}
+
+/// Whether `path` is directly in `folder`, without case.
+pub fn is_in(path: &Path, folder: &Path) -> bool {
+    path::parent(path).is_some_and(|up| path::same(&up, folder))
 }
 
 /// Whether `path` is `folder` or under it, without case.
@@ -187,8 +198,17 @@ mod tests {
         vec![Source::new(Path::new(r"D:\Projets"), name, is_dir)]
     }
 
+    fn placed(
+        typed: &str,
+        base: &Path,
+        sources: &[Source],
+        mode: Mode,
+    ) -> Result<Dest, DestRefusal> {
+        place(read(typed, base)?, sources, mode)
+    }
+
     fn copy(typed: &str) -> Result<Dest, DestRefusal> {
-        read(
+        placed(
             typed,
             Path::new(r"D:\Projets"),
             &src("rapport.pdf", false),
@@ -225,7 +245,7 @@ mod tests {
             assert_eq!(copy(bad), Err(DestRefusal::Forbidden), "{bad}");
         }
         let into =
-            |typed: &str, mode| read(typed, Path::new(r"D:\Projets"), &src("src", true), mode);
+            |typed: &str, mode| placed(typed, Path::new(r"D:\Projets"), &src("src", true), mode);
         assert_eq!(
             into(r"D:\Projets\src", Mode::Copy).unwrap_err().text(),
             "Impossible de copier « src » dans lui-même."

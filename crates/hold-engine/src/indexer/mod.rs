@@ -38,8 +38,10 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use hold_core::drive::{Drive, DriveKind};
-use hold_core::search::{self as core_search, Hit, Query, Rank, RootState, fold, is_system};
-use hold_core::state::SearchJob;
+use hold_core::search::{
+    self as core_search, DriveIndex, Hit, Media, Query, Rank, RootState, fold, is_system,
+};
+use hold_core::state::{IndexRoots, SearchJob};
 
 pub use quota::{
     IDLE_BEFORE_WALK, MAX_FOLDERS, POSITION_EVERY, QUIET, REWALK_EVERY, WALK_LIMIT, WHOLE_EVERY,
@@ -166,6 +168,7 @@ fn to_core(h: index::Hit) -> Hit {
         },
         path: h.path,
         is_dir: h.is_dir,
+        attrs: h.attrs,
     }
 }
 
@@ -174,6 +177,9 @@ struct Slot {
     root: PathBuf,
     letter: Option<char>,
     index: RwLock<Option<Index>>,
+    /// Whether `index` holds the whole root: not during its first walk, nor after one given
+    /// up. A search in a folder must not take a part for the whole (it walks instead), nor is a part written.
+    whole: AtomicBool,
     /// The cancel flag of the walk under way, raised when the drive goes.
     walk_cancel: Mutex<Option<Arc<AtomicBool>>>,
 }
@@ -186,7 +192,8 @@ struct Shared {
 
 enum Command {
     Drives(Vec<Drive>),
-    Extra(Vec<char>),
+    Roots(IndexRoots),
+    Excluded(Excluded),
     Retry(char),
     Release(char, Sender<()>),
     Stop,
@@ -217,13 +224,13 @@ pub struct Indexer {
 
 impl Indexer {
     /// Starts the controller and the search thread; nothing is indexed until the drives come
-    /// ([`SearchService::drives`]). Indexes are kept in `dir`, one file per root; `extra` are
-    /// the letters added by hand.
+    /// ([`SearchService::drives`]). Indexes are kept in `dir`, one file per root; `roots` are
+    /// the letters added and left out.
     pub fn start(
         source: Arc<dyn IndexSource>,
         sink: Arc<dyn IndexSink>,
         dir: PathBuf,
-        extra: Vec<char>,
+        roots: IndexRoots,
         excluded: Excluded,
         timing: Timing,
     ) -> Indexer {
@@ -239,11 +246,12 @@ impl Indexer {
                 shared,
                 dir,
                 excluded: Arc::new(excluded),
-                extra,
+                asked: roots,
                 drives: Vec::new(),
                 facts: HashMap::new(),
                 roots: Vec::new(),
                 sent: None,
+                told_drives: None,
                 grown: Cell::new(false),
                 released: HashMap::new(),
                 timing,
@@ -330,8 +338,12 @@ impl SearchService for Indexer {
         self.mail.wake.notify_one();
     }
 
-    fn set_roots(&self, extra: Vec<char>) {
-        self.send(Command::Extra(extra));
+    fn set_roots(&self, roots: IndexRoots) {
+        self.send(Command::Roots(roots));
+    }
+
+    fn set_excluded(&self, excluded: Vec<String>) {
+        self.send(Command::Excluded(Excluded::from_list(&excluded)));
     }
 
     fn drives(&self, drives: Vec<Drive>) {
@@ -466,6 +478,10 @@ impl crate::finder::FindIndex for Indexer {
             let Some(ix) = guard.as_ref().and_then(|g| g.as_ref()) else {
                 continue;
             };
+            // (read under the index's lock: said before a part is put)
+            if under.is_some() && !slot.whole.load(Ordering::Acquire) {
+                continue;
+            }
             match ix.search(&m, under, hidden, max, cancel) {
                 Some(hits) => {
                     covered = true;
@@ -559,6 +575,27 @@ struct Dirty {
     lost: bool,
 }
 
+/// What drive `kind` with `facts` is on: USB when Windows calls it removable or external, else
+/// by its seek penalty; `None` for a share, a disc, a RAM disk, or a disk that did not say.
+fn media(kind: DriveKind, facts: Option<&VolumeFacts>) -> Option<Media> {
+    if kind == DriveKind::Removable || facts.is_some_and(|f| f.external) {
+        return Some(Media::Usb);
+    }
+    if kind != DriveKind::Fixed {
+        return None;
+    }
+    match facts?.spinning? {
+        true => Some(Media::Hdd),
+        false => Some(Media::Ssd),
+    }
+}
+
+/// Where what the walk of the index kept in `file` left out is written (`d.excluded` by
+/// `d.idx`).
+fn excluded_file(file: &Path) -> PathBuf {
+    file.with_extension("excluded")
+}
+
 /// A walk under way.
 struct Walk {
     handle: JoinHandle<Index>,
@@ -572,6 +609,8 @@ struct Walk {
     journal: Option<Journal>,
     /// Given up at the limit.
     given_up: bool,
+    /// What it leaves out, kept beside the index it makes.
+    excluded: Arc<Excluded>,
 }
 
 /// Changed folders listed again on their own thread (a new folder is walked, a share away
@@ -610,8 +649,6 @@ struct Root {
     watcher: Option<Box<dyn Send>>,
     /// Changed since written whole.
     changed: bool,
-    /// What is in the slot can be written (not what a walk given up found).
-    whole: bool,
     last_save: Instant,
     last_walk: Instant,
     unreadable: u32,
@@ -625,12 +662,15 @@ struct Controller {
     shared: Arc<Shared>,
     dir: PathBuf,
     excluded: Arc<Excluded>,
-    extra: Vec<char>,
+    /// The drives added and left out (`indexDrives`, `indexSkipped`).
+    asked: IndexRoots,
     drives: Vec<Drive>,
     /// Volume facts by root, read once while the drive stays.
     facts: HashMap<PathBuf, Option<VolumeFacts>>,
     roots: Vec<Root>,
     sent: Option<Vec<(PathBuf, RootState)>>,
+    /// What was last told of the drives.
+    told_drives: Option<Vec<DriveIndex>>,
     /// Drives Windows asked to eject, since then: left alone for [`RELEASE_GRACE`].
     released: HashMap<char, Instant>,
     /// A first walk published more of its index: told again even if no state changed (the
@@ -652,10 +692,11 @@ impl Controller {
                     self.drives = d;
                     self.place();
                 }
-                Ok(Command::Extra(e)) => {
-                    self.extra = e;
+                Ok(Command::Roots(roots)) => {
+                    self.asked = roots;
                     self.place();
                 }
+                Ok(Command::Excluded(e)) => self.exclude(e),
                 Ok(Command::Retry(letter)) => self.retry(letter),
                 Ok(Command::Release(letter, done)) => self.release(letter, &done),
                 Err(RecvTimeoutError::Timeout) => {
@@ -689,7 +730,7 @@ impl Controller {
                 (d.clone(), facts)
             })
             .collect();
-        let mut wanted = default_roots(&with_facts, &self.extra);
+        let mut wanted = default_roots(&with_facts, &self.asked);
         wanted.retain(|root| {
             !core_search::root_letter(root).is_some_and(|l| self.released.contains_key(&l))
         });
@@ -740,6 +781,9 @@ impl Controller {
         let journaled = facts.as_ref().is_some_and(|f| f.journaled);
         let file = file_for(&self.dir, &root);
         let loaded = Index::load(&file, &root).ok();
+        // (what its walk left out: an index from before Paramètres had the defaults)
+        let built = std::fs::read_to_string(excluded_file(&file))
+            .map_or_else(|_| Excluded::default(), |text| Excluded::read(&text));
         let known = loaded.as_ref().map(Index::live);
         let has_journal = loaded.as_ref().is_some_and(|ix| ix.journal().is_some());
         let found = loaded.is_some();
@@ -747,6 +791,7 @@ impl Controller {
             letter: core_search::root_letter(&root),
             root,
             index: RwLock::new(loaded),
+            whole: AtomicBool::new(true),
             walk_cancel: Mutex::new(None),
         });
         let mut r = Root {
@@ -766,7 +811,6 @@ impl Controller {
             dirty: Arc::new(Mutex::new(Dirty::default())),
             watcher: None,
             changed: false,
-            whole: true,
             last_save: now,
             last_walk: now,
             unreadable: 0,
@@ -782,6 +826,10 @@ impl Controller {
         } else if !has_journal {
             r.state = RootState::Redo;
             r.wanted = Some(true);
+        }
+        if found && r.wanted.is_none() && built.touches(&self.excluded, &r.slot.root) {
+            // (the folders left out changed while Hold was closed)
+            r.wanted = Some(r.spinning);
         }
         if !journaled {
             // (collected from the start: a walk under way misses nothing)
@@ -848,6 +896,26 @@ impl Controller {
         r.watcher = None;
         if r.changed {
             self.save(&mut r, Save::Whole);
+        }
+    }
+
+    /// The folders left out changed: each drive whose walk it changes is walked again (its
+    /// index answers meanwhile; one being walked starts over).
+    fn exclude(&mut self, excluded: Excluded) {
+        if self.excluded.same(&excluded) {
+            return;
+        }
+        let before = std::mem::replace(&mut self.excluded, Arc::new(excluded));
+        for r in &mut self.roots {
+            if !before.touches(&self.excluded, &r.slot.root) {
+                continue;
+            }
+            if let Some(w) = &r.walk {
+                // (ends at its next folder, unwritten: `end_walk` drops a cancelled walk)
+                w.cancel.store(true, Ordering::Relaxed);
+            }
+            r.given_up = None;
+            r.wanted = Some(r.spinning);
         }
     }
 
@@ -928,8 +996,9 @@ impl Controller {
         } else {
             None
         };
+        let excluded = self.excluded.clone();
         let handle = {
-            let (source, excluded) = (self.source.clone(), self.excluded.clone());
+            let (source, excluded) = (self.source.clone(), excluded.clone());
             let (root, cancel, progress, partial) = (
                 r.slot.root.clone(),
                 cancel.clone(),
@@ -968,6 +1037,7 @@ impl Controller {
             last_partial: now,
             journal,
             given_up: false,
+            excluded,
         });
     }
 
@@ -991,8 +1061,8 @@ impl Controller {
         {
             w.last_partial = now;
             let snapshot = p.snapshot(&r.slot.root);
+            r.slot.whole.store(false, Ordering::Release);
             put(&r.slot, Some(snapshot));
-            r.whole = false;
             self.grown.set(true);
         }
         if matches!(r.state, RootState::Building { .. }) {
@@ -1015,8 +1085,8 @@ impl Controller {
         if w.given_up {
             // what was walked answers when there was nothing else; nothing is written
             if w.partial.is_some() {
+                r.slot.whole.store(false, Ordering::Release);
                 put(&r.slot, Some(fresh));
-                r.whole = false;
             }
             r.state = RootState::GivenUp;
             r.wanted = Some(false);
@@ -1027,7 +1097,7 @@ impl Controller {
         }
         if fresh.live() <= 1 && self.source.list(&r.slot.root).is_none() {
             // the root does not list (a share away): what was there keeps answering
-            let old = read(&r.slot.index).is_some() && r.whole;
+            let old = read(&r.slot.index).is_some() && r.slot.whole.load(Ordering::Acquire);
             if !old {
                 put(&r.slot, None);
             }
@@ -1039,13 +1109,23 @@ impl Controller {
         }
         r.known = Some(fresh.live());
         put(&r.slot, Some(fresh));
-        r.whole = true;
+        r.slot.whole.store(true, Ordering::Release);
         r.given_up = None;
         r.unreadable = 0;
         r.state = RootState::Ready;
         r.changed = true;
         self.save(r, Save::Whole);
         r.last_save = now;
+        if !r.changed {
+            // (through a file of its own: one cut short would say another list)
+            let (file, part) = (
+                excluded_file(&r.file),
+                excluded_file(&r.file).with_extension("excluded-part"),
+            );
+            if std::fs::write(&part, w.excluded.written()).is_ok() {
+                let _ = std::fs::rename(&part, &file);
+            }
+        }
     }
 
     /// Lists again the folders the journal names since the index's position.
@@ -1211,7 +1291,7 @@ impl Controller {
     /// Writes a root's index: its position alone when nothing changed (or whole when the file
     /// is not this index's), else whole, compacted first when a fifth of it is removed.
     fn save(&self, r: &mut Root, what: Save) {
-        if !r.whole || what == Save::Nothing {
+        if !r.slot.whole.load(Ordering::Acquire) || what == Save::Nothing {
             return;
         }
         if what == Save::Position && !r.changed {
@@ -1271,5 +1351,33 @@ impl Controller {
             self.sent = Some(now.clone());
             self.sink.state(now);
         }
+        let drives = self.drive_index();
+        if self.told_drives.as_ref() != Some(&drives) {
+            self.told_drives = Some(drives.clone());
+            self.sink.drives(drives);
+        }
+    }
+
+    /// What the index knows of each drive Windows has: WSL's row and a reader without media
+    /// left out.
+    fn drive_index(&self) -> Vec<DriveIndex> {
+        self.drives
+            .iter()
+            .filter(|d| d.kind != DriveKind::Wsl && d.letter != ' ' && !d.no_media)
+            .map(|d| {
+                let facts = self.facts.get(&d.root).cloned().flatten();
+                let root = self.roots.iter().find(|r| r.slot.root == d.root);
+                DriveIndex {
+                    letter: d.letter.to_ascii_uppercase(),
+                    fs: facts.as_ref().map(|f| f.fs.clone()).unwrap_or_default(),
+                    by_default: d.kind == DriveKind::Fixed
+                        && facts.as_ref().is_some_and(indexed_by_default),
+                    removable: d.kind == DriveKind::Removable
+                        || facts.as_ref().is_some_and(|f| f.external),
+                    media: media(d.kind, facts.as_ref()),
+                    names: root.and_then(|r| r.known).map(|n| n as u64),
+                }
+            })
+            .collect()
     }
 }

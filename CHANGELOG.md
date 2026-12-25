@@ -2,6 +2,149 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
+## Unreleased
+
+### Features
+
+- an agent that calls while Hold is closed starts it, without its window: nothing shows, the keyboard stays where it is, and the person's tabs and window come back as they left them. Hold then closes by itself 5 minutes after the last agent left, never during an operation or a question. A question brings its button in the taskbar, which flashes, and Hold still closes by itself if the question goes and nobody opened the window; once the window is open, by the person or by an agent that shows a file, Hold stays. The desktop starts it, the `hold.exe` beside `hold-mcp.exe` and no other: Hold has the person's rights and environment, not the agent's. With « Accès des agents » off, a `settings.json` that cannot be used, or no desktop to start it on, the agent is told what the person has to do. A call that had not reached Hold when its client cancelled it, or within a minute, is never carried out later
+- the installer brings `hold-mcp.exe`, beside `hold.exe` in `%LOCALAPPDATA%\Hold`: an update from an earlier Hold adds it, with nothing to do by hand. Installing, updating and uninstalling end the `hold-mcp.exe` that agents have open, even if their client starts it again at once; the client then has to connect again. The installer first looks for a file it cannot replace and for a disk nearly full: it then stops before it changes anything and says why, and if that was an update, the old Hold opens again. What goes wrong later, while it writes its files, can leave the installation half done: run it again. How to declare it to Claude Code, on Windows or in WSL, and what agents can and cannot do: docs/agents.md
+- agents also act on files through Hold, with `hold-mcp.exe`: they copy (out of an archive too), move, rename, make folders, pack, extract and put in the recycle bin, in the same queue as the person's operations, then follow, stop and undo what they started. Nothing is ever replaced, nor deleted for good, without the person's answer in Hold, and Windows opens no window for them: what it refuses fails with its reason
+- the « Agents » panel: once an agent came, an indicator at the left of « Deux volets » says « Agents », « 1 en cours » or « 1 question », and opens the panel, as Ctrl Maj J does (« Afficher le panneau des agents » in Raccourcis clavier, where it can be changed). It lists what each agent did since Hold opened, with « Répondre », « Montrer », « Arrêter », « Annuler » and « Détails » (what was not done, and the links left out). It closes when the person goes back to a pane. Its lines move as operations start and end: « Arrêter » and « Annuler » ignore a press made within half a second of taking another button's place, and a double click on what closes the panel or an agent's question opens nothing in the pane behind
+- an agent's question (a name taken, not enough room, a permanent deletion) opens only from the panel, never over what the person does; « Plus tard » or Échap leaves it waiting, the indicator keeps showing it, and Hold's taskbar button flashes, when Hold is not in front, until the person comes to it. The deletion window names who asks and every path, characters that could disguise a name written out (`[U+202E]`), and says which are folders, that go with all they hold; Entrée refuses, and deleting takes a click or Tab to the red button, which waits half a second. Until the answer, no agent can write into, move or rename what the question names
+- Paramètres › Général: « Accès des agents », on by default. It applies at once, and turning it on also ends the « off » of a run whose settings file could not be used, and while `settings.json` does not read the switch holds for the run. « Rétablir cette rubrique » leaves it as it is
+- a copy of the person's that waits behind an agent's operation says so: « après une opération d'un agent »
+- the title bar takes less room under 800 px: the update's pill keeps the version alone, the copies' indicator loses its bar
+
+### Changes
+
+- the button « Supprimer définitivement » of Maj Suppr is a darker red, easier to read
+
+### Fixes
+
+- keys and clicks that follow each other closely act in the order they were made: two could be swapped on their way to Hold's state (0.8.2 and before), which left the quick filter without its last letter, or could have an action done on the row before the one just reached. And an answer lost on its way back no longer makes a key or a click act twice
+- updating, reinstalling or uninstalling ends Hold and `hold-mcp.exe` alone: every program that had `hold.exe` open was ended with it, up to the terminal it ran in or Explorer (0.8.2 and before). Such a program is now waited for, 10 s at most; if it keeps the file, the installer gives up and says so, and the old Hold stays
+- « Mise à jour prête » no longer cuts a copy in the middle, which left a part-written file under its final name: with operations under way, the person's or an agent's, « Des copies sont en cours » asks first (« Installer quand même », « Continuer les copies »), then the installer starts only once they have all stopped; if one does not within a minute, nothing is installed, the update stays offered and the alert line says why. An installer that does not start brings Hold back
+- after a `settings.json` that did not read and was set aside, « Accès des agents » is off until the person turns it on again, and Paramètres › Général says so: the defaults written in its place let agents in at the next start, even when the file said `"agents": false`
+- a name taken: « Remplacer » waits half a second once its window is drawn, so that the second click of a double click no longer replaces a file; the keyboard does not wait, but for an agent's question, and a key held down answers nothing
+- while a window waits for an answer, no key reaches the panes behind it, even after a click on the window's text
+- two archives of one name from two folders, extracted together (from search results, for example), are both extracted: the second was dropped without a word
+- moving to another disk: a file changed after it was copied and before the original is removed, or that a program still has open to write, keeps its original and is named; the change was lost with the original
+- moving to another disk: an original that Windows does not let Hold delete (a read-only share, a write-protected stick) is named, with Windows' reason, and undo no longer takes it for moved; the move was told as done
+- from a results tab, copying files into the folder they are in makes copies beside them, and moving them there is refused with « Ces éléments sont déjà dans ce dossier. »: the move did nothing, without a word
+- Ctrl Y of a copy, a move or an extraction answered « Remplacer » asks again about a file that is no longer the one the answer was for (changed since, or another under its name); « Faire de même » follows the same rule file by file. The same goes for « remplacer » chosen beforehand in the window. It was replaced without a question. What did not change is replaced as before
+- copying or moving onto a cloned disk: a file or a folder that looks like the one of its name there (same number, as when the same place is reached by another path) is left where it is, and the copies' card now says so and names it, instead of « Copié »
+
+## 0.8.2 - 2026-12-24
+
+Two subjects: the narrow layout that 0.8.1 announced and did not have, and agents that read through Hold, the first of three parts. The narrow layout: Hold in a narrow or low window, as on a small screen with the interface at 175 or 200 %, down to the window's least size (720 × 420 at 100 %). Tested on Linux, its renders at the spec's widths and heights included, and tried in a Windows window (WebView2) before its last two fixes to the dialogs (docs/specs/2026-12-24-hold-0.8.1-etroit-design.md). The agents: tested on Windows before the last merge of main, and driven over MCP from WSL on a debug build before the last fixes; not tried with Claude Code itself as the client (docs/specs/2026-12-24-hold-agents-design.md). Neither is tried by the owner yet.
+
+### Features
+
+- Paramètres in a narrow window: under 1040 px a row's label goes above its setting (a switch alone stays on its label's line), the lists take the page's width, and the bottom line's message wraps on two lines; under 840 px the sections' column and the page's margins tighten; a choice wider than its place, as « À l'ouverture », puts its options one per line. Nothing scrolls sideways any more, at 175 or 200 % either
+- Raccourcis clavier in a narrow window: the search takes its own line, the categories become a list (« Tout 130 ▾ »), and each action is on two lines, its name above, its combinations below (« ou » before the second)
+- the function-key bar: under 1080 px a short label, « F7 Dossier »; under 700 px the keys alone. The tooltip then gives the whole label, and a screen reader always reads it whole
+- two panes in a narrow window: Nom keeps at least 120 px, and Attr., Ext., Modifié then Taille step aside, in that order, behind « ⋯ n » at the end of the header, whose tooltip says which and how to get them back (a wider window, or one pane with Ctrl F11). They stay ticked in Affichage › Colonnes, and come back with their width as the room comes back; Ext. aside puts the extension back in the name. In a search's results Dossier never goes: it shrinks down to 96 px, its path cut in the middle
+- a low window: under 560 px of height the function-key bar folds (its keys still work) and the copies card follows the bottom; under 480 px the panes' status lines fold, and the active pane's shows at the right of the command line, giving way to what is typed
+- Paramètres under 560 px of height: the section's head scrolls with its page, the sections' column scrolls, and Raccourcis clavier opens scrolled to its search
+- dialogs are never taller than the window less 32 px (in Paramètres at every height, in the files window under 560 px): their content scrolls and their buttons stay in view. Couleurs des fichiers' rule dialog scrolls one body at every height, so its preview no longer loses its rows
+- agents (Claude Code and other MCP clients, on Windows or in WSL) read through the open Hold with `hold-mcp.exe` and its five tools: `status`, `list_folder`, `search_names`, `search_files` and `show`. They talk to Hold over a pipe kept to the Windows account; nothing moves on screen, except when an agent shows a folder or a file. `"agents": false` in `settings.json` turns it off at once, and ends the connections under way; written there, any value other than `true` turns it off
+
+### Known limits
+
+- the agents' access is on by default, and Paramètres has no switch for it yet (it comes with the agents' second part). While Hold is open, any program run under the same Windows account, in WSL too, can connect through `hold-mcp.exe` and read the names, sizes and dates of the files and folders that account can read, archives' content included, which files hold a given text, the drives, the folder of each pane and the entries marked, and bring Hold's window to the front; the content of a file is never given. No other account can connect. To turn it off, write `"agents": false` in `%APPDATA%\Hold\settings.json` (any value other than `true` turns it off): it takes effect at once, and ends the connections under way
+- the installer does not bring `hold-mcp.exe` yet
+- from a `/mnt/c` folder in WSL, `hold-mcp.exe` needs `--distro <name>`
+- `search_files` cannot take a least and a greatest size together, nor « modified before »: Alt F7's rules do not carry them
+- when `settings.json` cannot be used at launch, the agents stay off for that run
+- a move from two drives, when the second folder holds a junction: Windows moves it and may ask its own question about a file just moved. « Remplacer » there can lose that file
+
+## 0.8.1 - 2026-12-24
+
+A fix for files of one name moved or copied together, one of which could be lost, and lot 6, part two: the columns, the files' colours and the keyboard shortcuts. Tested on Linux and Windows; not yet tried by the owner.
+
+### Fixes
+
+- files of one name from several folders, copied or moved together (from search results, for example) onto a file of that name, each keep their own answer: the first one's answer served them all, so that « Ignorer » then « Remplacer » left the second file out without a word. The same with Ctrl Y, also for a move from two drives and for several archives extracted together: an answer serves the file it was given for and no other, and a file that had none is asked about again, or follows the rule chosen
+- a move that takes two files of one name from two drives, onto a drive one of them is on, no longer replaces the file it has just moved with the other: the second goes beside it, as « nom (2) », without a question (for a folder that holds a link, Windows may still ask its own). The first one ended in the recycle bin, or was lost where there is none (a network share, a USB key)
+- a change of the settings that cannot be written to `settings.json` (a file held by another program, a full disk) is kept and tried again each second; it was lost without a word
+
+### Features
+
+- Affichage › Colonnes: which columns the Details view shows, and their order; their width is pulled with the mouse in the list, and there is a new Attributs column. Nom always shows
+- Affichage › Couleurs des fichiers: rules, by name (`*.exe *.msi`) or by attribute, that give the files' names a colour in the list
+- Raccourcis clavier: the keys can be changed. Search by action or by key, the Hold and Explorateur schemes, « Tout rétablir », export to a file and import with a preview. The entries of `keymap` that Hold does not understand are named, and can be taken out
+- Ctrl =, Ctrl - and Ctrl 0 change the interface's size in Paramètres too
+
+### Known limits
+
+- the narrow layout announced for 0.8.1 is not in it: on a narrow screen with the interface at 175 or 200 %, some rows of Paramètres still scroll sideways, and at the window's least width the F7 key of the function-key bar is cut
+- a move from two drives, when the second folder holds a junction: Windows moves it and may ask its own question about a file just moved. « Remplacer » there can lose that file
+
+## 0.8.0 - 2026-12-24
+
+Lot 6, part one: the Paramètres window, the size of the interface, and the copies' speed and check. Tested on Linux and Windows; the interface's size tried on a real Windows at 100 to 200 %; not yet tried by the owner. The columns, the files' colours, the keyboard shortcuts and the import from Total Commander come with the next releases.
+
+### Features
+
+- a Paramètres window, opened by the gear of the title bar or Ctrl ,: Général, Affichage, Volets et onglets, Favoris, Copies, Recherche et index, Ligne de commande, Archives and Visionneuse. Each change is saved at once and applies without restarting Hold; the bottom line says the last one and undoes it, and « Rétablir cette rubrique » puts a section back to its defaults. « Chercher un réglage » filters the sections and their rows
+- Général: the theme (Comme Berth when Berth is installed, Comme Windows, Clair, Sombre) and the accent; what opens at start (the last tabs or one tab on the home folder) and one or two panes
+- « Taille de l'interface » from 100 to 200 % in steps of 25 % replaces « Taille du texte »: it scales the whole files window, its title bar included, and Paramètres; Ctrl =, Ctrl - and Ctrl 0 change it in the files window, and the windows' least size grows with it. An existing `textSize` is taken over (Petite and Normale 100 %, Grande 125 %)
+- Volets et onglets: the view, sort and place of a new tab, the function-key bar, and what a letter typed alone does
+- Favoris: groups and favourites in a tree, moved by dragging or with Alt and the arrows, renamed and removed, a folder added from Windows' picker or from the active pane
+- Copies: a speed limit in MB/s (of 1,048,576 bytes), which a copy under way follows at once; « Vérifier après la copie » reads each copied file again and compares it, and a file that differs is listed with the copy's other failures
+- Recherche et index: the indexed drives (a removable one too) and the folders left out of the index
+- Ligne de commande: the command line shown or not, and the terminal of Ctrl Alt T (Windows Terminal or the console; PowerShell 7, Windows PowerShell, the Command Prompt or a WSL distribution). One gone since opens the default, and Hold says so once a session
+- Archives and Visionneuse: what Entrée does on an archive, Alt F5's format and level, the archives' passwords, F3's wrap, line numbers and encoding, and F4's editor
+- `settings.json` edited by hand while Hold runs is read again and applied; Hold writes over the file as it was read, its unknown keys, order and layout kept, and writes nothing until it has read it. A file that no longer reads is never overwritten
+- the title bar no longer repeats the active folder's path, which the pane's path line shows; the search field is in the middle of the window
+
+### Fixes
+
+- with Ctrl, a digit is the main keys' one only: Ctrl and the keypad's 0 leave the interface's size alone
+- Ctrl Alt T and Ctrl , held down act once
+- a `;` in a path given to Windows Terminal is escaped
+
+### Known limits
+
+- on a narrow screen with the interface at 175 or 200 %, some rows of Paramètres (Taille de l'interface, Affichage) overflow and scroll sideways, and at the window's least width the F7 key of the function-key bar is cut; a narrow layout comes in 0.8.1
+- Ctrl =, Ctrl - and Ctrl 0 work in the files window only, not yet in Paramètres (0.8.1)
+
+## 0.7.0 - 2026-12-24
+
+One Hold window, that Berth and any other program can open on a folder or a file. Tested on Linux and Windows, and in the built app driven by a script on a CI runner; not yet tried by the owner (docs/recette/2026-12-24-lot-7.md).
+
+### Features
+
+- one Hold window: starting Hold again brings the open one to the front; started while Hold closes, it waits for its end, then opens (nothing shows meanwhile, a minute at most when a copy has to stop)
+- `hold.exe "<dossier>"` opens a tab in the active pane, or takes the one already on that folder
+- `hold.exe --select "<chemin>"` opens the folder with the cursor on the file, and says so when the file is gone or hidden
+- a folder or a file asked while a window waits for an answer (a copy, a password, Alt F7) opens once that window closes
+
+### Known limits
+
+- after an update, Hold starts again with its first command line: a folder or a file asked then is asked again
+- two Hold windows can no longer be open at once
+
+## 0.6.0 - 2026-12-24
+
+The keyboard: typing filters, Ctrl F starts with the open folder, Ctrl W closes a pane. Tested on Linux and Windows, and in the built app driven by a script on a CI runner; not yet tried by the owner, nor on a real share or USB key.
+
+### Features
+
+- letters typed in a pane filter it, as Ctrl S then these letters; Ctrl / goes to the command line. `letters` in `settings.json` still sends them to the command line (`"commandLine"`) or the quick jump. The change applies once to existing settings too: whoever chose `"commandLine"` on purpose writes it again
+- with two panes, closing the only tab of a pane closes the pane; Ctrl F11 brings it back on the right with its tab
+- Ctrl F searches the open folder and its subfolders first; Tab goes to every indexed drive and back, the text kept, and a pill in the field says which. Escape alone gives the keyboard back. A folder the index does not hold (a share, a USB key, `node_modules`) is walked, its results coming as they are found
+
+### Fixes
+
+- Alt F7 on a folder of a drive whose index is still being built walks the folder instead of answering from the part already indexed
+
+### Known limits
+
+- from an indexed folder, Ctrl F does not search the folders the index leaves out (`node_modules`, `AppData`, `.git`…); opened, they are searched
+- each letter starts the walk of a folder that is not indexed again: on a share that no longer answers, walks may pile up (not measured yet)
+- closing a pane whose only tab runs an Alt F7 search leaves the search running, hidden, as Ctrl F11 does
+
 ## 0.5.0 - 2026-12-23
 
 Lot 5, PR 3: the advanced search and the results tab. Tested on Linux with fake drives, the search's Windows tests run on a real PC; not yet tried in the window nor measured on Windows (docs/recette/2026-12-23-lot-5.md).

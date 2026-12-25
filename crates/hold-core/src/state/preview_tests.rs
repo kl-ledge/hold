@@ -650,7 +650,7 @@ fn no_pane_action_while_open() {
         Action::SearchEverywhere,
     ];
     let mut tried = 0;
-    for b in crate::keymap::default_keymap() {
+    for b in crate::keymap::default_keymap(crate::keymap::KeyScheme::Hold) {
         if own.contains(&b.action) {
             continue;
         }

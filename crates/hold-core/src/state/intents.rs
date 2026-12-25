@@ -6,7 +6,9 @@ use std::sync::Arc;
 use super::archives::folder_on_disk;
 use super::passwords::Waiting;
 use super::tab::{Cursor, DirSize, Fallback, ListState, Listing, Missing, Target};
-use super::{Core, Effects, ListJob, OpenJob, Pane, ResortJob, SizeJob, SortJob, Tab, View};
+use super::{
+    Core, Effects, ListJob, OpenJob, Pane, ResortJob, SizeJob, SortJob, Tab, TerminalJob, View,
+};
 use crate::archive::{ArchiveFault, ArchivePlace, Place, opens_on_enter};
 use crate::entry::Entry;
 use crate::history::{History, came_from};
@@ -33,48 +35,19 @@ impl Core {
     /// Lists the active tab of each pane shown, the first time the state runs; tabs of the
     /// session are listed when they are first shown. A folder of the session that no
     /// longer exists opens its first parent that exists.
+    ///
+    /// A Hold without its window does not run it before the window comes: a folder that is away
+    /// (a drive unplugged) would leave the session with nobody there to see it. Nothing the second
+    /// time.
     pub fn start(&mut self) -> Effects {
+        if std::mem::replace(&mut self.started, true) {
+            return Effects::default();
+        }
         let mut fx = Effects::default();
         for p in 0..self.shown() {
             let t = self.panes[p].active;
             self.show(p, t, &mut fx);
         }
-        fx
-    }
-
-    /// `hold.exe "<dossier>"`: the folder in a new tab, right of the session's tabs, active;
-    /// a tab of the session already on that very folder becomes the active one instead.
-    /// Call it before [`start`](Self::start), so that the tab it replaces is not listed.
-    pub fn open_arg(&mut self, text: &str) -> Effects {
-        let mut fx = Effects::default();
-        let p = self.active_pane;
-        let Some(dir) = path::clean(text) else {
-            let (p, t) = self.active();
-            self.tab_mut(p, t).alert = Some(messages::invalid_path(text));
-            return fx;
-        };
-        let open = self.panes[..self.shown()]
-            .iter()
-            .enumerate()
-            .find_map(|(p, pane)| {
-                pane.tabs
-                    .iter()
-                    .position(|t| path::same(t.path(), &dir))
-                    .map(|t| (p, t))
-            });
-        if let Some((p, t)) = open {
-            self.active_pane = p;
-            self.panes[p].active = t;
-            return fx;
-        }
-        let at = self.panes[p].tabs.len();
-        let (sort, view) = {
-            let (p, t) = self.active();
-            (self.tab(p, t).sort, self.tab(p, t).view)
-        };
-        self.open_tab(p, at, dir.clone(), sort, view, Target::Top, None, &mut fx);
-        // a folder that does not exist opens its first parent that exists, with the alert
-        self.tab_mut(p, at).missing = Missing::Climb { alert: Some(dir) };
         fx
     }
 
@@ -199,6 +172,39 @@ impl Core {
             }
             Action::ToggleHidden => self.toggle_hidden(&mut fx),
             Action::Quit => self.quit(&mut fx),
+            Action::Settings => fx.open_settings = true,
+            Action::UiScaleUp => fx.merge(self.ui_scale_step(super::UiScaleStep::Up)),
+            Action::UiScaleDown => fx.merge(self.ui_scale_step(super::UiScaleStep::Down)),
+            Action::UiScaleReset => fx.merge(self.ui_scale_step(super::UiScaleStep::Reset)),
+            Action::OpenTerminal => {
+                let at = self.tab(p, t);
+                let (tab, results) = (at.id, at.results_disk_folder());
+                // (a terminal cannot start inside an archive: beside it; nor in results)
+                let dir = results.unwrap_or_else(|| self.disk_folder(p, t));
+                let chosen = self.prefs.command_line.terminal.as_ref();
+                // (none chosen: the default that is there, without alert; not found yet:
+                // the one chosen as it is, or Windows Terminal and PowerShell 7)
+                let (terminal, fell_back, missing) = match (&self.terminals, chosen) {
+                    (Some(pc), Some(chosen)) => {
+                        let (opened, fell_back) = pc.resolve(chosen);
+                        (opened, fell_back, pc.missing(chosen))
+                    }
+                    (Some(pc), None) => (pc.default_terminal(), false, Vec::new()),
+                    (None, chosen) => (chosen.cloned().unwrap_or_default(), false, Vec::new()),
+                };
+                // (the alert line says it once a session)
+                if fell_back && !self.terminal_fell_back {
+                    self.terminal_fell_back = true;
+                    self.tab_mut(p, t).alert =
+                        Some(crate::messages::terminal_fell_back(&missing, &terminal));
+                }
+                fx.terminal = Some(TerminalJob {
+                    tab,
+                    dir,
+                    terminal,
+                    fell_back,
+                });
+            }
             Action::OtherPane => {
                 // (with the quick view open, Tab gives it the keyboard: the view's work)
                 if self.shown() == 2 && !self.preview.quick {
@@ -344,6 +350,7 @@ impl Core {
             | Action::InsertName
             | Action::InsertPath
             | Action::InsertPanePath
+            | Action::CommandLine
             | Action::CommandHistory
             | Action::Complete
             | Action::ClearLine
@@ -377,10 +384,26 @@ impl Core {
             | Action::SearchOpenOther
             | Action::SearchClose
             | Action::SearchLeave
+            | Action::SearchScope
             | Action::SearchForget
             | Action::SearchAllToPane => {}
             // the results tab's (`state/results.rs`), taken before
             Action::AdvancedSearch | Action::AdvancedSearchContent | Action::SearchStop => {}
+            // the « Agents » panel is the view's
+            Action::ShowAgents => {}
+            // announced, not done yet: never in the table the views match (lot 6, decision 15)
+            Action::MultiRename
+            | Action::CreateLink
+            | Action::CompareFiles
+            | Action::TreeView
+            | Action::FlatView
+            | Action::FullScreen
+            | Action::CommandPalette
+            | Action::NewWindow
+            | Action::CompareFolders
+            | Action::SyncFolders
+            | Action::MainMenu
+            | Action::Help => {}
             // lot 3's operations (`state/ops.rs`)
             Action::CopyToOther
             | Action::Compress
@@ -615,7 +638,9 @@ impl Core {
             return false;
         }
         let rows_generation = self.next_generation();
+        let show_hidden = self.show_hidden;
         let tab = self.tab_mut(p, t);
+        let read = tab.reading == Some(generation);
         let old = std::mem::replace(&mut tab.list, Listing::new(entries, order, done));
         tab.marks.follow(&old.entries, &tab.list.entries, done);
         tab.generation = rows_generation;
@@ -641,6 +666,9 @@ impl Core {
             tab.reading = None;
             tab.fallback = None;
             tab.missing = Missing::Alert;
+        }
+        if done && read {
+            tab.look_for_asked(show_hidden);
         }
         let up = tab.up();
         tab.cursor.resolve(&tab.list, up);
@@ -933,8 +961,9 @@ impl Core {
         self.panes[p].active = t;
         if self.tab(p, t).list.state == ListState::Idle {
             let tab = self.tab_mut(p, t);
-            if !tab.listed {
-                // a folder of the session: gone, it gives its first parent, silently
+            if !tab.listed && tab.missing == Missing::Alert {
+                // a folder of the session: gone, it gives its first parent, silently (but one
+                // the launch asked for)
                 tab.missing = Missing::Climb { alert: None };
             }
             self.list(p, t, fx);
@@ -1186,7 +1215,10 @@ impl Core {
         } else if tab.inside() {
             let entry = entry.clone();
             self.open_member(p, t, &entry, fx);
-        } else if opens_on_enter(&entry.name) {
+        } else if opens_on_enter(&entry.name)
+            && self.prefs.archives.enter_opens == crate::settings::EnterOpens::Folder
+        {
+            // (« L'ouvre avec son programme »: as any file; Ctrl PgSuiv still enters it)
             self.go(p, t, Step::Into(to), fx);
         } else {
             fx.open.push(OpenJob {
@@ -1466,7 +1498,7 @@ impl Core {
         }
     }
 
-    fn toggle_hidden(&mut self, fx: &mut Effects) {
+    pub(super) fn toggle_hidden(&mut self, fx: &mut Effects) {
         self.show_hidden = !self.show_hidden;
         for p in 0..self.panes.len() {
             for t in 0..self.panes[p].tabs.len() {
@@ -1479,7 +1511,7 @@ impl Core {
 
     /// Opens `dir` in a new tab at index `at` of pane `p`, and makes it active.
     #[allow(clippy::too_many_arguments)]
-    fn open_tab(
+    pub(super) fn open_tab(
         &mut self,
         p: usize,
         at: usize,
@@ -1501,8 +1533,35 @@ impl Core {
         self.list(p, at, fx);
     }
 
-    /// Ctrl T: the same folder in a new tab right of this one, with its sort, view and cursor.
+    /// Where a new tab opened from tab `t` of pane `p` goes (« Position », lot 6).
+    pub(super) fn new_tab_at(&self, p: usize, t: usize) -> usize {
+        match self.prefs.panes.new_tab_at {
+            crate::settings::NewTabAt::AfterActive => t + 1,
+            crate::settings::NewTabAt::End => self.panes[p].tabs.len(),
+        }
+    }
+
+    /// Ctrl T: a copy of this tab, its folder, sort, view and cursor; or, with « Sur le
+    /// dossier personnel », the personal folder in the view and sort of a new tab. Where
+    /// « Position » says.
     fn tab_new(&mut self, p: usize, t: usize, fx: &mut Effects) {
+        let at = self.new_tab_at(p, t);
+        if self.prefs.panes.new_tab_path == crate::settings::NewTabPath::Home {
+            let origin = self.tab(p, t).id;
+            let (sort, view) = self.new_tab_look();
+            let home = self.home.clone();
+            self.open_tab(
+                p,
+                at,
+                home,
+                sort,
+                view,
+                Target::Top,
+                Some(Fallback::Close { origin }),
+                fx,
+            );
+            return;
+        }
         let tab = self.tab(p, t);
         let origin = tab.id;
         let (dir, sort, view) = (tab.path().to_path_buf(), tab.sort, tab.view);
@@ -1511,7 +1570,7 @@ impl Core {
         let filter = tab.filter.clone();
         self.open_tab(
             p,
-            t + 1,
+            at,
             dir,
             sort,
             view,
@@ -1523,7 +1582,6 @@ impl Core {
             // a folder listed, no listing or sort under way: the new tab shows the same
             // entries, no listing (filtered the same way)
             fx.list.pop();
-            let at = t + 1;
             self.bump(p, at);
             let new = self.tab_mut(p, at);
             new.list = list;
@@ -1565,10 +1623,13 @@ impl Core {
     ) {
         let tab = self.tab(p, t);
         let target = came_from(tab.path(), &to).map_or(Target::Top, |n| Target::Entry(n.into()));
-        let (sort, view, origin) = (tab.sort, tab.view, tab.id);
+        let origin = tab.id;
+        // (not a copy: the view and sort of a new tab, where « Position » says)
+        let (sort, view) = self.new_tab_look();
+        let at = self.new_tab_at(p, t);
         self.open_tab(
             p,
-            t + 1,
+            at,
             to,
             sort,
             view,
@@ -1578,11 +1639,27 @@ impl Core {
         );
     }
 
-    /// Ctrl W: closes the tab, unless it is the last one or locked.
+    /// Ctrl W: closes the tab, unless it is locked. The only tab of a pane closes the pane when
+    /// two are shown, and stays when one is.
     fn close(&mut self, p: usize, t: usize, fx: &mut Effects) {
-        if self.panes[p].tabs.len() > 1 && !self.tab(p, t).locked {
-            self.remove(p, t, true, fx);
+        if self.tab(p, t).locked {
+            return;
         }
+        if self.panes[p].tabs.len() > 1 {
+            self.remove(p, t, true, fx);
+        } else if self.shown() == 2 && !self.preview.quick {
+            self.close_pane(p, fx);
+        }
+    }
+
+    /// Two panes shown, the only tab of pane `p` closes: the other pane stays, alone, with
+    /// the keyboard. Pane `p` hides with its tab, as Ctrl F11 hides the right one, and comes
+    /// back on the right.
+    fn close_pane(&mut self, p: usize, fx: &mut Effects) {
+        if p == 0 {
+            self.panes.swap(0, 1);
+        }
+        self.hide_right(fx);
     }
 
     /// Ctrl Shift W: closes every tab but the active one and the locked ones.

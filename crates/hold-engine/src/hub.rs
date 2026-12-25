@@ -49,14 +49,17 @@ use hold_core::ops::queue::Lanes;
 use hold_core::ops::{OpId, Outcome};
 use hold_core::path;
 use hold_core::rows::RowsPage;
-use hold_core::search::RootState;
-use hold_core::settings::{self, Settings};
+use hold_core::search::{Hit, Query, RootState, is_system, rank};
+use hold_core::settings::Settings;
+use hold_core::settings::Terminal;
 use hold_core::snapshot::Snapshot;
 use hold_core::state::{
     AccountJob, CommandJob, CommandKind, Conflict, ConnectError, Content, Core, DestRefused,
-    EditJob, Effects, FindJob, FindProgress, ListJob, LookJob, PasswordJob, Refusal, SearchJob,
-    SortJob, ViewToken, WatchJob,
+    EditJob, Effects, FavoriteCheckJob, FileFault, FindJob, FindProgress, HereEnd, HereJob,
+    IndexRoots, KEYMAP_FILE_MAX, KeymapFileJob, ListJob, LookJob, PasswordJob, Refusal, SearchJob,
+    SettingsFile, SortJob, TerminalJob, ViewToken, WatchJob,
 };
+use hold_core::terminal::Installed;
 
 use crate::archives::{ArchiveFinder, InArchive};
 use crate::clip::{ClipSink, ClipSource, Clipboard};
@@ -72,6 +75,7 @@ use crate::search::{
     FACT_LIMIT, FactSource, IndexSink, SearchService, SearchStart, StartSearch, read_facts,
     read_gone,
 };
+use crate::settings_file::{FileEvent, SettingsDisk, SettingsStart};
 use crate::sizes::{KeptWriter, SizeSink, SizeSource, Sizer};
 use crate::watcher::{WatchSink, WatchSource, Watcher};
 
@@ -99,6 +103,10 @@ pub trait Outside: Send + Sync + 'static {
     fn open(&self, path: &Path, from_archive: bool) -> Result<(), OpenFailure>;
     /// Quits Hold (the settings are written already).
     fn quit(&self);
+    /// The person agreed to install the update that is ready: once every operation has ended
+    /// ([`Hub::close_ops`]), the app starts the installer. Called on the `hold-intents` thread;
+    /// returns at once.
+    fn install_update(&self) {}
     /// Whether `path` is a folder (`cd`, a path typed alone in the command line). Blocks:
     /// called on a worker thread.
     fn is_dir(&self, path: &Path) -> bool;
@@ -128,12 +136,37 @@ pub trait Outside: Send + Sync + 'static {
     fn disconnect(&self);
     /// One line of the log: `HOLD_TRACE` timings, a settings file that could not be written.
     fn log(&self, line: &str);
+    /// Opens the Settings window, or brings it to the front (Ctrl ,, lot 6). Returns at once.
+    fn open_settings(&self) {}
+    /// Whether agents may connect changed ([`Hub::agents_may_connect`]): the app opens or closes their
+    /// pipe. Called on the `hold-intents` thread; returns at once.
+    fn agents_changed(&self) {}
+    /// Opens `terminal` in the folder `dir` (Ctrl Alt T, lot 6), without administrator
+    /// rights. Blocks: called on a worker thread.
+    ///
+    /// # Errors
+    ///
+    /// Windows' message, for the alert line.
+    fn terminal(&self, terminal: &Terminal, dir: &Path) -> Result<(), String> {
+        let _ = (terminal, dir);
+        Err("no terminal here".into())
+    }
+    /// The terminals and shells this PC has. Blocks: called on the `hold-look` thread.
+    fn terminals(&self) -> Installed {
+        Installed::default()
+    }
+    /// Windows' accent colour, `(light, dark)` as `#rrggbb`, as Berth takes it; `None` when
+    /// it cannot be read. Called on the `hold-look` thread.
+    fn windows_accent(&self) -> Option<(String, String)> {
+        None
+    }
 }
 
 /// How the hub is set up.
 pub struct HubConfig {
-    /// Where the settings are written; `None` never writes them (a newer Hold's file).
-    pub settings_path: Option<PathBuf>,
+    /// The settings file, read at launch: written over, and read again when it changes;
+    /// `None` never writes it (a newer Hold's file, no `%APPDATA%`).
+    pub settings: Option<SettingsStart>,
     /// Log the timings (`HOLD_TRACE=1`): start to the first rows, each listing's first rows
     /// and end, each intent to its snapshot.
     pub trace: bool,
@@ -168,6 +201,10 @@ pub struct HubConfig {
     pub facts: Option<Arc<dyn FactSource>>,
     /// Runs Alt F7's searches (lot 5); `None` runs none (a results tab stays « Recherche… »).
     pub finder: Option<Arc<Finder>>,
+    /// Berth's settings file (`%APPDATA%\Berth\settings.json`), followed with Windows'
+    /// accent colour and the terminals by the `hold-look` thread (lot 6); `None` starts no
+    /// such thread.
+    pub berth: Option<PathBuf>,
 }
 
 /// How the name index is started.
@@ -188,9 +225,11 @@ struct SearchSlot {
     asked: bool,
     /// Hold exits: nothing starts or goes to the service any more.
     stopped: bool,
-    /// Asked before the service ran: the last search, the drives added, the retries.
+    /// Asked before the service ran: the last search, the drives added and left out, the
+    /// folders left out, the retries.
     job: Option<SearchJob>,
-    extra: Option<Vec<char>>,
+    roots: Option<IndexRoots>,
+    excluded: Option<Vec<String>>,
     retry: Vec<char>,
     /// The drives last heard of.
     drives: Option<Vec<Drive>>,
@@ -223,6 +262,8 @@ struct Inner {
     clipboard: Option<Arc<Clipboard>>,
     /// The menus, when there is a source.
     menus: Option<Menus>,
+    /// The `hold-look` thread, when it runs.
+    look: Option<crate::look::LookWatch>,
     /// What the quick view and the viewer show, when there is a source.
     previews: Option<Previews>,
     /// The kept sizes' writer, and the table's revision last handed to it.
@@ -233,7 +274,7 @@ struct Inner {
     quitting: AtomicBool,
     out: Arc<dyn Outside>,
     pacer: Arc<Pacer>,
-    saver: Option<Saver>,
+    saver: Option<SettingsDisk>,
     trace: Option<Trace>,
     icons: Option<Arc<Icons>>,
     /// The folder each tab listed last: listing it again (a refresh, a sort) keeps the
@@ -324,9 +365,7 @@ impl Hub {
             state: Mutex::default(),
             wake: Condvar::new(),
         });
-        let saver = config
-            .settings_path
-            .map(|path| Saver::start(path, out.clone()));
+        let current = config.settings.is_some().then(|| core.settings());
         let (send, tasks) = mpsc::channel::<Task>();
         let kept_path = config.kept_sizes.clone();
         let kept = config.kept_sizes.map(|path| {
@@ -336,6 +375,7 @@ impl Hub {
         });
         // (the searches' results are listed as folders are: ADR 0005)
         let results = Arc::new(ResultsDirs::new(dirs));
+        let copies = core.prefs().copies;
         let inner = Arc::new_cyclic(|me| {
             let clipboard = config.clipboard.map(|source| {
                 let sink: Arc<dyn ClipSink> = Arc::new(ClipTo(me.clone()));
@@ -345,7 +385,37 @@ impl Hub {
                 let sink: Arc<dyn MenuSink> = Arc::new(MenusTo(me.clone()));
                 Menus::new(source, sink, clipboard.clone())
             });
+            let saver = config.settings.zip(current).map(|(start, current)| {
+                let me = me.clone();
+                SettingsDisk::start(
+                    start,
+                    current,
+                    out.clone(),
+                    Box::new(move |event| {
+                        if let Some(inner) = me.upgrade() {
+                            inner.settings_event(event);
+                        }
+                    }),
+                )
+            });
+            let look = config.berth.map(|berth| {
+                let me = me.clone();
+                crate::look::LookWatch::start(
+                    berth,
+                    out.clone(),
+                    // (heard only once the hub is built: before, `false`, and it is sent
+                    // again; taken as seen, the first look would be lost to the session)
+                    Box::new(move |event| match me.upgrade() {
+                        Some(inner) => {
+                            inner.look_event(event);
+                            true
+                        }
+                        None => false,
+                    }),
+                )
+            });
             Inner {
+                look,
                 core: Mutex::new(core),
                 lister: Lister::new(results.clone()),
                 results,
@@ -357,7 +427,9 @@ impl Hub {
                 }),
                 ops: config.ops.map(|source| {
                     let sink: Arc<dyn OpSink> = Arc::new(OpsTo(me.clone()));
-                    Operations::new(source, sink)
+                    let ops = Operations::new(source, sink);
+                    ops.set_copies(copies);
+                    ops
                 }),
                 clipboard,
                 menus,
@@ -435,6 +507,11 @@ impl Hub {
         let _ = applied.recv();
     }
 
+    /// The hub for a service that may outlive it ([`crate::agents::Agents`]).
+    pub fn handle(&self) -> HubHandle {
+        HubHandle(self.inner.me.clone())
+    }
+
     /// How many sorts ran since the hub started.
     pub fn sorts_run(&self) -> usize {
         self.inner.sorts_run.load(Ordering::SeqCst)
@@ -456,6 +533,24 @@ impl Hub {
         lock(&self.inner.core).settings()
     }
 
+    /// Whether agents may connect now ([`Core::agents_may_connect`]): never while an update of Hold is
+    /// being installed.
+    pub fn agents_may_connect(&self) -> bool {
+        let core = lock(&self.inner.core);
+        core.agents_may_connect() && !core.installing()
+    }
+
+    /// Whether an operation is under way, so that quitting asks first
+    /// ([`Core::has_unfinished_ops`]).
+    pub fn has_unfinished_ops(&self) -> bool {
+        lock(&self.inner.core).has_unfinished_ops()
+    }
+
+    /// Whether no operation nor question is under way ([`Core::at_rest`]).
+    pub fn at_rest(&self) -> bool {
+        lock(&self.inner.core).at_rest()
+    }
+
     /// A page of rows (see [`Core::rows`]); the files of its icon keys go to the icon
     /// service once the lock is released.
     ///
@@ -474,6 +569,17 @@ impl Hub {
             icons.learn(&page.paths);
         }
         Ok(page)
+    }
+
+    /// What a combination given to an action would do (Paramètres › Raccourcis clavier),
+    /// read under the lock: nothing changes, no disk.
+    pub fn keymap_try(
+        &self,
+        action: hold_core::keymap::Action,
+        slot: u8,
+        keys: &str,
+    ) -> hold_core::keymap::KeyTry {
+        lock(&self.inner.core).keymap_try(action, slot, keys)
     }
 
     /// Tab in the command line: the lines `text` completes to, read from the active tab's
@@ -498,14 +604,34 @@ impl Hub {
         self.inner.quitting.load(Ordering::SeqCst)
     }
 
+    /// « Montrer » in the « Agents » panel: a tab shows what operation `id` made, or the folder it
+    /// worked in; both gone, the alert line says so. Reads the disk: never on the window's thread
+    /// nor from an intent.
+    pub fn agent_show(&self, id: OpId) {
+        let shown = lock(&self.inner.core).agent_to_show(id);
+        let (Some(shown), Some(ops)) = (shown, &self.inner.ops) else {
+            return;
+        };
+        let request = ops.still_there(shown.made, shown.place);
+        self.intent(move |core| match request {
+            Some(request) => core.open_request(request),
+            None => core.agent_nothing_to_show(),
+        });
+    }
+
     /// Cancels every operation under way and waits for their threads, at most `limit`:
     /// before Hold exits, so that each ends between two chunks (a replace keeps the old
-    /// file). Returns whether all ended. Never on the window's thread.
+    /// file, a new one that is not whole goes). None starts from then on. Returns whether all ended.
+    /// Never on the window's thread.
     pub fn close_ops(&self, limit: Duration) -> bool {
-        self.inner.ops.as_ref().is_none_or(|ops| {
-            ops.cancel_all();
-            ops.wait_idle(limit)
-        })
+        self.inner.ops.as_ref().is_none_or(|ops| ops.close(limit))
+    }
+
+    /// Hold does not exit after all: operations start again.
+    pub fn reopen_ops(&self) {
+        if let Some(ops) = &self.inner.ops {
+            ops.reopen();
+        }
     }
 
     /// Stops the name index as Hold exits: it saves what changed (this may block on the
@@ -523,6 +649,19 @@ impl Hub {
         if let Some(service) = service {
             service.stop();
         }
+    }
+
+    /// Réessayer (« Les réglages ne peuvent pas être enregistrés »): the settings saved now,
+    /// on this thread, without waiting for the settings thread's next round. Blocks on the
+    /// disk: never on the window's thread. `true` when nothing waits any more (and when Hold
+    /// keeps no settings file).
+    pub fn settings_save_now(&self) -> bool {
+        self.inner.saver.as_ref().is_none_or(SettingsDisk::save_now)
+    }
+
+    /// The settings file, when Hold keeps one (« Ouvrir le dossier »).
+    pub fn settings_path(&self) -> Option<std::path::PathBuf> {
+        self.inner.saver.as_ref().map(|s| s.path().to_path_buf())
     }
 
     /// Writes the settings now if they changed since the last write, and waits for it:
@@ -550,6 +689,61 @@ impl Drop for Hub {
     }
 }
 
+/// The hub, held without keeping it alive: once it is gone, every call does nothing and gives
+/// `None`.
+#[derive(Clone)]
+pub struct HubHandle(Weak<Inner>);
+
+impl HubHandle {
+    /// Reads the state under its lock: `f` must be short, and touch neither disk nor network.
+    pub(crate) fn read<T>(&self, f: impl FnOnce(&Core) -> T) -> Option<T> {
+        let inner = self.0.upgrade()?;
+        let core = lock(&inner.core);
+        Some(f(&core))
+    }
+
+    /// Whether Hold was told to quit ([`Hub::quitting`]), or the hub is gone.
+    pub(crate) fn quitting(&self) -> bool {
+        let inner = self.0.upgrade();
+        inner.is_none_or(|inner| inner.quitting.load(Ordering::SeqCst))
+    }
+
+    /// Queues an intent, as [`Hub::intent`].
+    pub(crate) fn intent(&self, f: impl FnOnce(&mut Core) -> Effects + Send + 'static) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.intent(f);
+        }
+    }
+
+    /// Queues an intent and waits until it is applied, as [`Hub::intent_wait`]; gives what `f`
+    /// gives beside its effects.
+    pub(crate) fn intent_wait<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Core) -> (T, Effects) + Send + 'static,
+    ) -> Option<T> {
+        let (done, applied) = mpsc::channel();
+        // (the hub is let go before the wait: if it goes, `done` goes with the queue)
+        self.0.upgrade()?.enqueue(move |inner| {
+            let mut given = None;
+            inner.apply_intent(|core| {
+                let (value, fx) = f(core);
+                given = Some(value);
+                fx
+            });
+            if let Some(value) = given {
+                let _ = done.send(value);
+            }
+        });
+        applied.recv().ok()
+    }
+
+    /// Whether `path` is a folder ([`Outside::is_dir`]). Blocks on the disk.
+    pub(crate) fn is_dir(&self, path: &Path) -> Option<bool> {
+        let out = self.0.upgrade()?.out.clone();
+        Some(out.is_dir(path))
+    }
+}
+
 impl Inner {
     fn enqueue(&self, task: impl FnOnce(&Inner) + Send + 'static) {
         if let Some(queue) = lock(&self.queue).as_ref() {
@@ -561,12 +755,62 @@ impl Inner {
         self.enqueue(move |inner| inner.apply_intent(f));
     }
 
+    /// The settings file changed outside Hold: its settings go to the state as an intent,
+    /// in order with the window's changes.
+    fn settings_event(&self, event: FileEvent) {
+        match event {
+            FileEvent::Reloaded { before, read } => {
+                let read = *read;
+                // (the writer waits until the state has applied it and offered its settings
+                // with it: those offered before were made without the file's change)
+                self.enqueue(move |inner| {
+                    inner.apply_intent(move |core| {
+                        core.reload_settings(before.map(|b| *b), read.settings, read.notes)
+                    });
+                    if let Some(saver) = &inner.saver {
+                        saver.reload_applied();
+                    }
+                });
+            }
+            FileEvent::Broken(reason) => self.intent(move |core| {
+                core.settings_file_changed(SettingsFile::Broken { reason });
+                Effects::default()
+            }),
+            FileEvent::NotSaved(reason) => self.intent(move |core| {
+                core.settings_save_failed(reason);
+                Effects::default()
+            }),
+            FileEvent::Saved => self.intent(|core| {
+                core.settings_saved();
+                Effects::default()
+            }),
+        }
+    }
+
+    /// Berth's settings, Windows' accent or the terminals, found by `hold-look`.
+    fn look_event(&self, event: crate::look::LookEvent) {
+        match event {
+            crate::look::LookEvent::Look {
+                berth,
+                windows_accent,
+            } => self.intent(move |core| core.set_look(berth, windows_accent)),
+            crate::look::LookEvent::Terminals(installed) => {
+                self.intent(move |core| core.set_terminals(installed));
+            }
+        }
+    }
+
     /// An intent, on the `hold-intents` thread.
     fn apply_intent(&self, f: impl FnOnce(&mut Core) -> Effects) {
         let asked = Instant::now();
-        let (fx, watches, in_archives) = self.change(f);
+        let (fx, watches, in_archives, forget) = self.change(f);
         if let Some(archives) = &self.archives {
             archives.in_use(in_archives);
+            // (« Jamais retenus »: when nothing uses an archive any more; and at once when the
+            // setting turns to it with nothing in use)
+            if forget {
+                archives.forget_passwords();
+            }
         }
         // (the watches first: a change made as a listing starts is then not missed)
         self.watch(watches);
@@ -580,9 +824,12 @@ impl Inner {
     fn change(
         &self,
         f: impl FnOnce(&mut Core) -> Effects,
-    ) -> (Effects, Option<Vec<WatchJob>>, bool) {
+    ) -> (Effects, Option<Vec<WatchJob>>, bool, bool) {
         let mut core = lock(&self.core);
         let mut fx = f(&mut core);
+        core.agent_question_covered();
+        // (what launches of `hold.exe` asked while the window this closed was open)
+        fx.merge(core.take_waiting_requests());
         self.offer_preview(&mut fx);
         if let Some(saver) = &self.saver {
             saver.offer(core.settings());
@@ -595,7 +842,7 @@ impl Inner {
             }
         }
         let watches = self.watcher.is_some().then(|| core.watches());
-        (fx, watches, core.in_archives())
+        (fx, watches, core.in_archives(), core.forgets_passwords())
     }
 
     /// Hands the preview to read, or the stop, to its service, under the state's lock: a stop
@@ -628,7 +875,12 @@ impl Inner {
 
     fn apply(&self, fx: Effects) {
         self.operations(&fx);
-        self.searching(fx.search, fx.index_roots, fx.index_retry);
+        self.searching(
+            fx.search,
+            (fx.index_roots, fx.index_excluded),
+            fx.index_retry,
+        );
+        self.searching_here(fx.here_stop, fx.here);
         self.read_facts(fx.search_facts);
         self.finding(fx.find_stop, fx.find);
         for job in fx.result_facts {
@@ -705,6 +957,26 @@ impl Inner {
         for job in fx.edit {
             self.edit(job);
         }
+        if let Some(job) = fx.terminal {
+            self.terminal(job);
+        }
+        if fx.find_terminals
+            && let Some(look) = &self.look
+        {
+            look.find_terminals();
+        }
+        if fx.open_settings {
+            self.out.open_settings();
+        }
+        if fx.agents {
+            self.out.agents_changed();
+        }
+        if let Some(job) = fx.favorite_check {
+            self.check_favorites(job);
+        }
+        for job in fx.keymap_files {
+            self.keymap_file(job);
+        }
         if let Some(clipboard) = &self.clipboard {
             for job in fx.clip {
                 clipboard.run(job);
@@ -717,6 +989,9 @@ impl Inner {
             for job in fx.properties {
                 menus.properties(job);
             }
+        }
+        if fx.install {
+            self.out.install_update();
         }
         if fx.quit {
             self.quitting.store(true, Ordering::SeqCst);
@@ -740,6 +1015,9 @@ impl Inner {
         let Some(ops) = &self.ops else {
             return;
         };
+        if let Some(copies) = fx.copies {
+            ops.set_copies(copies);
+        }
         for job in &fx.ops {
             ops.start(job.clone());
         }
@@ -766,10 +1044,16 @@ impl Inner {
         }
     }
 
-    /// Hands a search, the drives added by hand and the retries to the name index; kept for
-    /// it while it has not started. On the `hold-intents` thread, the lock released.
-    fn searching(&self, job: Option<SearchJob>, extra: Option<Vec<char>>, retry: Vec<char>) {
-        if job.is_none() && extra.is_none() && retry.is_empty() {
+    /// Hands a search, the drives and folders the settings give and the retries to the name
+    /// index; kept for it while it has not started. On the `hold-intents` thread, the lock
+    /// released.
+    fn searching(
+        &self,
+        job: Option<SearchJob>,
+        (roots, excluded): (Option<IndexRoots>, Option<Vec<String>>),
+        retry: Vec<char>,
+    ) {
+        if job.is_none() && roots.is_none() && excluded.is_none() && retry.is_empty() {
             return;
         }
         let service = {
@@ -783,16 +1067,22 @@ impl Inner {
                     if job.is_some() {
                         slot.job = job;
                     }
-                    if extra.is_some() {
-                        slot.extra = extra;
+                    if roots.is_some() {
+                        slot.roots = roots;
+                    }
+                    if excluded.is_some() {
+                        slot.excluded = excluded;
                     }
                     slot.retry.extend(retry);
                     return;
                 }
             }
         };
-        if let Some(extra) = extra {
-            service.set_roots(extra);
+        if let Some(roots) = roots {
+            service.set_roots(roots);
+        }
+        if let Some(excluded) = excluded {
+            service.set_excluded(excluded);
         }
         for letter in retry {
             service.retry(letter);
@@ -802,8 +1092,27 @@ impl Inner {
         }
     }
 
+    /// Ctrl F's search in the open folder: the one before stopped, then `job` started. On the
+    /// `hold-intents` thread, the lock released.
+    fn searching_here(&self, stop: bool, job: Option<HereJob>) {
+        let Some(finder) = &self.finder else {
+            return;
+        };
+        if stop {
+            finder.stop(FIELD_TAB);
+        }
+        if let Some(job) = job {
+            let sink: Arc<dyn FindSink> = Arc::new(HereTo {
+                me: self.me.clone(),
+                query: job.rule.name.clone(),
+                pending: Mutex::default(),
+            });
+            finder.start(FIELD_TAB, job.token, job.rule, job.tz, sink);
+        }
+    }
+
     /// Where a search's answer goes: the state, through the queue.
-    fn answer(&self) -> Box<dyn FnOnce(u64, Vec<hold_core::search::Hit>) + Send> {
+    fn answer(&self) -> Box<dyn FnOnce(u64, Vec<Hit>) + Send> {
         let me = self.me.clone();
         Box::new(move |token, hits| {
             if let Some(inner) = me.upgrade() {
@@ -826,7 +1135,10 @@ impl Inner {
     /// Starts the name index with the drives added by hand, tells it the drives known and what
     /// was asked before. On the `hold-intents` thread, the state's lock released.
     fn start_search(&self) {
-        let extra = lock(&self.core).settings().index_drives;
+        let (roots, excluded) = {
+            let core = lock(&self.core);
+            (core.index_roots(), core.prefs().index_excluded.clone())
+        };
         let (service, job) = {
             let mut slot = lock(&self.search);
             let Some(config) = slot.start.take().filter(|_| !slot.stopped) else {
@@ -835,15 +1147,19 @@ impl Inner {
             let sink: Arc<dyn IndexSink> = Arc::new(IndexTo(self.me.clone()));
             let service = (config.start)(SearchStart {
                 dir: config.dir,
-                extra,
+                roots,
+                excluded,
                 sink,
             });
             // (under the slot's lock: a change of drives meanwhile comes after these)
             if let Some(drives) = slot.drives.clone() {
                 service.drives(drives);
             }
-            if let Some(extra) = slot.extra.take() {
-                service.set_roots(extra);
+            if let Some(roots) = slot.roots.take() {
+                service.set_roots(roots);
+            }
+            if let Some(excluded) = slot.excluded.take() {
+                service.set_excluded(excluded);
             }
             for letter in std::mem::take(&mut slot.retry) {
                 service.retry(letter);
@@ -1051,6 +1367,66 @@ impl Inner {
         }
     }
 
+    /// Writes or reads a keys file (« Exporter… », « Importer… ») on a thread of its own, never
+    /// the window's nor under the state's lock, and gives the state the answer.
+    fn keymap_file(&self, job: KeymapFileJob) {
+        fn fault(e: &std::io::Error) -> FileFault {
+            FileFault {
+                code: e.raw_os_error().and_then(|c| u32::try_from(c).ok()),
+                text: e.to_string(),
+            }
+        }
+        let me = self.me.clone();
+        let _ = std::thread::Builder::new()
+            .name("hold-keymap-file".into())
+            .spawn(move || match job {
+                KeymapFileJob::Write { path, text } => {
+                    let result = hold_core::settings::write_atomic(&path, text.as_bytes())
+                        .map_err(|e| fault(&e));
+                    if let Some(inner) = me.upgrade() {
+                        inner.intent(move |core| {
+                            core.on_keymap_written(&path, result);
+                            Effects::default()
+                        });
+                    }
+                }
+                KeymapFileJob::Read { path, seq, import } => {
+                    let result = std::fs::File::open(&path).and_then(|f| {
+                        use std::io::Read;
+                        let mut bytes = Vec::new();
+                        f.take(KEYMAP_FILE_MAX).read_to_end(&mut bytes)?;
+                        Ok(bytes)
+                    });
+                    let result = result.map_err(|e| fault(&e));
+                    if let Some(inner) = me.upgrade() {
+                        inner.intent(move |core| core.on_keymap_read(seq, &path, import, result));
+                    }
+                }
+            });
+    }
+
+    /// Looks at the favourites' folders on a thread of its own (a share away may take its
+    /// time): those that are not folders go to the state, « introuvable ».
+    fn check_favorites(&self, job: FavoriteCheckJob) {
+        let me = self.me.clone();
+        let _ = std::thread::Builder::new()
+            .name("hold-favorites".into())
+            .spawn(move || {
+                let missing = job
+                    .paths
+                    .into_iter()
+                    .filter(|(_, path)| !path.as_deref().is_some_and(Path::is_dir))
+                    .map(|(written, _)| written)
+                    .collect();
+                if let Some(inner) = me.upgrade() {
+                    inner.intent(move |core| {
+                        core.on_favorite_check(job.check, missing);
+                        Effects::default()
+                    });
+                }
+            });
+    }
+
     /// Tries a password on its archive on a `hold-password` thread, and tells the state whether it
     /// is the right one. An archive has one such thread: some tries cannot be stopped, and those
     /// asked meanwhile wait for its end. Nothing here prints a password.
@@ -1247,6 +1623,25 @@ impl Inner {
             });
     }
 
+    /// Opens a terminal on a `hold-terminal` thread; a failure goes back to the state.
+    fn terminal(&self, job: TerminalJob) {
+        let me = self.me.clone();
+        let out = self.out.clone();
+        let _ = std::thread::Builder::new()
+            .name("hold-terminal".into())
+            .spawn(move || {
+                if let Err(message) = out.terminal(&job.terminal, &job.dir)
+                    && let Some(inner) = me.upgrade()
+                {
+                    let program = hold_core::terminal::program(&job.terminal).to_string();
+                    inner.intent(move |core| {
+                        core.on_launch_failed(job.tab, &program, &message);
+                        Effects::default()
+                    });
+                }
+            });
+    }
+
     /// Sorts `job` on its tab's sort thread, started if none runs; a sort asked meanwhile
     /// for the same tab replaces it if it has not started.
     fn sort(&self, job: SortJob) {
@@ -1353,6 +1748,68 @@ impl Inner {
     /// A listing failed: through the queue, as an intent.
     fn failed(&self, tab: TabId, generation: u64, error: ListError) {
         self.intent(move |core| core.on_failed(tab, generation, error));
+    }
+}
+
+/// The tab under which the finder runs Ctrl F's search in the open folder: none has this id.
+const FIELD_TAB: TabId = TabId(u64::MAX);
+
+/// Ctrl F's search in the open folder, into the state, through the queue: one sink a search.
+struct HereTo {
+    me: Weak<Inner>,
+    query: Query,
+    /// The results not sent yet: an answer of the index goes whole at its end, a walk's at
+    /// each tick.
+    pending: Mutex<Vec<Hit>>,
+}
+
+/// The result `found` of `query`, ranked as the index ranks its own.
+fn here_hit(query: &Query, found: Found) -> Hit {
+    let is_dir = found.entry.is_dir();
+    let len = found.path.to_string_lossy().chars().count();
+    let name = path::file_name(&found.path).unwrap_or_default();
+    Hit {
+        rank: rank(query, name, is_dir, len, is_system(&found.path)),
+        attrs: found.entry.attrs,
+        path: found.path,
+        is_dir,
+    }
+}
+
+impl HereTo {
+    fn send(&self, token: u64) {
+        let batch = std::mem::take(&mut *lock(&self.pending));
+        if let Some(inner) = self.me.upgrade().filter(|_| !batch.is_empty()) {
+            inner.intent(move |core| core.on_here_found(token, batch));
+        }
+    }
+}
+
+impl FindSink for HereTo {
+    fn found(&self, _tab: TabId, _token: u64, batch: Vec<Found>) {
+        let hits = batch.into_iter().map(|f| here_hit(&self.query, f));
+        lock(&self.pending).extend(hits);
+    }
+
+    fn progress(&self, _tab: TabId, _token: u64, _: finder::Progress) {}
+
+    fn tick(&self, _tab: TabId, token: u64) {
+        self.send(token);
+    }
+
+    fn ended(&self, _tab: TabId, token: u64, end: finder::FindEnd) {
+        self.send(token);
+        if let Some(inner) = self.me.upgrade() {
+            let end = HereEnd {
+                by_index: end.by_index,
+                truncated: end.truncated,
+                unread: end.unread || end.stopped,
+            };
+            inner.intent(move |core| {
+                core.on_here_done(token, end);
+                Effects::default()
+            });
+        }
     }
 }
 
@@ -1511,17 +1968,11 @@ impl OpSink for OpsTo {
     }
 
     fn conflicts(&self, id: OpId, list: Vec<Conflict>) {
-        self.intent(move |core| {
-            core.on_op_conflicts(id, list);
-            Effects::default()
-        });
+        self.intent(move |core| core.on_op_conflicts(id, list));
     }
 
     fn room(&self, id: OpId, need: u64, free: u64, drive: String) {
-        self.intent(move |core| {
-            core.on_op_room(id, need, free, &drive);
-            Effects::default()
-        });
+        self.intent(move |core| core.on_op_room(id, need, free, &drive));
     }
 
     fn done(&self, id: OpId, outcome: Outcome) {
@@ -1529,10 +1980,7 @@ impl OpSink for OpsTo {
     }
 
     fn bin_check(&self, check: u64, refused: Vec<PathBuf>) {
-        self.intent(move |core| {
-            core.on_bin_check(check, refused);
-            Effects::default()
-        });
+        self.intent(move |core| core.on_bin_check(check, refused));
     }
 
     fn dest_check(&self, check: u64, refused: Option<DestRefused>) {
@@ -1622,6 +2070,15 @@ impl IndexSink for IndexTo {
             inner.intent(move |core| core.on_index_state(roots));
         }
     }
+
+    fn drives(&self, drives: Vec<hold_core::search::DriveIndex>) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.intent(move |core| {
+                core.on_index_drives(drives);
+                Effects::default()
+            });
+        }
+    }
 }
 
 // ---- publishing, a frame at a time ---------------------------------------------------
@@ -1694,97 +2151,6 @@ fn publish_loop(pacer: &Pacer, inner: &Weak<Inner>) {
         if let (Some(trace), Some(since)) = (&inner.trace, since) {
             trace.published(&*inner.out, since);
         }
-    }
-}
-
-// ---- writing the settings ------------------------------------------------------------
-
-/// Writes the settings on a thread of its own, the latest only, and only when they changed.
-struct Saver {
-    shared: Arc<SaverShared>,
-}
-
-struct SaverShared {
-    path: PathBuf,
-    out: Arc<dyn Outside>,
-    /// The settings waiting to be written.
-    pending: Mutex<Option<Settings>>,
-    wake: Condvar,
-    /// The settings last offered: equal ones are not offered again.
-    offered: Mutex<Option<Settings>>,
-    /// The settings on disk; held while writing.
-    written: Mutex<Option<Settings>>,
-}
-
-impl SaverShared {
-    /// Writes what waits, if it differs from what is on disk.
-    fn write_pending(&self) {
-        let mut written = lock(&self.written);
-        let Some(settings) = lock(&self.pending).take() else {
-            return;
-        };
-        if written.as_ref() == Some(&settings) {
-            return;
-        }
-        match settings::save(&self.path, &settings) {
-            Ok(()) => *written = Some(settings),
-            Err(e) => self.out.log(&format!("settings: save failed: {e}")),
-        }
-    }
-}
-
-impl Saver {
-    fn start(path: PathBuf, out: Arc<dyn Outside>) -> Self {
-        let shared = Arc::new(SaverShared {
-            path,
-            out,
-            pending: Mutex::new(None),
-            wake: Condvar::new(),
-            offered: Mutex::new(None),
-            written: Mutex::new(None),
-        });
-        let weak = Arc::downgrade(&shared);
-        let _ = std::thread::Builder::new()
-            .name("hold-settings".into())
-            .spawn(move || {
-                loop {
-                    let Some(shared) = weak.upgrade() else {
-                        return;
-                    };
-                    {
-                        let pending = lock(&shared.pending);
-                        if pending.is_none() {
-                            // (wakes up now and then to notice the hub has gone)
-                            drop(
-                                shared
-                                    .wake
-                                    .wait_timeout(pending, Duration::from_secs(1))
-                                    .unwrap_or_else(PoisonError::into_inner),
-                            );
-                        }
-                    }
-                    shared.write_pending();
-                }
-            });
-        Self { shared }
-    }
-
-    /// Hands `settings` to the writer, unless they are the ones offered last.
-    fn offer(&self, settings: Settings) {
-        {
-            let mut offered = lock(&self.shared.offered);
-            if offered.as_ref() == Some(&settings) {
-                return;
-            }
-            *offered = Some(settings.clone());
-        }
-        *lock(&self.shared.pending) = Some(settings);
-        self.shared.wake.notify_one();
-    }
-
-    /// Writes what waits now, on this thread, and waits for a write in progress.
-    fn flush(&self) {
-        self.shared.write_pending();
     }
 }
 

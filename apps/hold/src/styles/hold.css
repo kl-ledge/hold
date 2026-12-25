@@ -78,9 +78,14 @@ input:focus-visible {
 }
 
 /* Title bar, 40 px. */
-/* The mockup's 12 px gap: between the grip and Réduire, and between the three buttons. */
+/* The two sides are as wide as each other, so the search is in the middle of the window; when the
+   right one needs more (the update's pill, the copies' indicator), the search moves left, then
+   narrows: the window's buttons never leave the window. */
 .hold-titlebar {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, max-content) minmax(max-content, 1fr);
+  /* (what does not fit is cut on the left, never the window's buttons) */
+  justify-content: end;
   align-items: center;
   gap: 12px;
   flex: none;
@@ -96,7 +101,18 @@ input:focus-visible {
   flex: 1;
   min-width: 0;
   height: 100%;
+}
+
+.hold-titlebar > .hold-titlebar-grip:first-child {
   padding-left: 14px;
+}
+
+/* The mockup's 12 px gap: between the grip and Réduire, and between the three buttons. */
+.hold-titlebar-end {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 100%;
 }
 
 /* The press lands on the grip, whose drag region Tauri reads on the clicked element only. */
@@ -114,16 +130,25 @@ input:focus-visible {
   font-weight: 600;
 }
 
-.hold-titlebar-path {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  color: var(--at-ink2);
+/* Near the least width of the window, the search needs the name's room. */
+@media (max-width: 800px) {
+  .hold-titlebar-name {
+    display: none;
+  }
 }
 
-/* « Rechercher partout » (Ctrl F, lot 5, docs/mockups/lot-5/Recherche.dc.html): between
-   « Fichiers » and the path, 280 px, 480 with the cursor; 28 px high, radius 8; the list falls
+/* Under 800 px the right side gets compact too (owner's decision, 2026-12-24, docs/mockups/agents): the update's
+   pill keeps the version, the copies lose their bar, the agents have the icon, a sign and the number. */
+@media (width < 800px) {
+  .hold-update-words,
+  .hold-chip .hold-chip-bar,
+  .hold-agents-words {
+    display: none;
+  }
+}
+
+/* « Rechercher partout » (Ctrl F, lot 5, docs/mockups/lot-5/Recherche.dc.html): in the
+   middle of the window, 280 px, 480 with the cursor; 28 px high, radius 8; the list falls
    under it, over the panes and the viewer's veil. It takes the press the grip's children let through. */
 .hold-titlebar-grip > .hold-search,
 .hold-titlebar-grip > .hold-search-magnifier {
@@ -134,12 +159,15 @@ input:focus-visible {
   position: relative;
   flex: none;
   width: 280px;
+  max-width: 100%;
 }
 
 /* Open: over the viewer's veil (15), under the operations' windows (20). */
 .hold-search.is-open {
   z-index: 18;
   width: 480px;
+  /* (over the pill and the indicator rather than too narrow to type in) */
+  min-width: 320px;
 }
 
 .hold-search-field {
@@ -165,6 +193,27 @@ input:focus-visible {
   stroke: currentColor;
   stroke-width: 2;
   stroke-linecap: round;
+}
+
+/* Where it searches, while open: the folder's name, or « Partout ». */
+.hold-search-scope {
+  flex: none;
+  max-width: 140px;
+  height: 20px;
+  padding: 0 7px;
+  overflow: hidden;
+  border: 1px solid var(--at-line2);
+  border-radius: var(--radius-sm);
+  background: var(--at-raise);
+  font: inherit;
+  font-size: 11.5px;
+  color: var(--at-ink);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.hold-search-scope:hover {
+  border-color: var(--at-coral);
 }
 
 .hold-search-field input {
@@ -904,17 +953,13 @@ input:focus-visible {
 }
 
 /* Column headers and rows share their columns. */
+/* (their tracks follow `display.columns`, set on the pane by `tracksOf`; a search's results put « Dossier » after the
+   name, as the mockup's columns) */
 .hold-columns,
 .hold-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 64px 84px 128px;
+  grid-template-columns: var(--hold-tracks, minmax(0, 1fr) 64px 84px 128px);
   gap: 8px;
-}
-
-/* A search's results: « Dossier » after the name (the mockup's columns). */
-.hold-pane.is-results .hold-columns,
-.hold-pane.is-results .hold-row {
-  grid-template-columns: minmax(0, 1fr) 168px 32px 64px 116px;
 }
 
 .hold-row-folder {
@@ -935,8 +980,36 @@ input:focus-visible {
 }
 
 .hold-column {
+  position: relative;
   min-width: 0;
   white-space: nowrap;
+}
+
+/* « ⋯ n »: the columns stepped aside for lack of room (spec 0.8.1); its tooltip says which. */
+.hold-column-more {
+  text-align: right;
+  cursor: default;
+}
+
+/* The edge between two headers, pulled to change a width: 8 px over the gap. */
+.hold-column-edge {
+  position: absolute;
+  top: -6px;
+  bottom: -6px;
+  right: -8px;
+  width: 8px;
+  cursor: col-resize;
+  z-index: 1;
+  touch-action: none;
+}
+
+/* Attr.: the row's letters, as Ext. */
+.hold-row-attr {
+  white-space: nowrap;
+  overflow: hidden;
+  color: var(--at-ink2);
+  font-family: var(--hold-mono);
+  font-size: var(--text-sm);
 }
 
 .hold-column:hover,
@@ -1001,6 +1074,7 @@ input:focus-visible {
    cursor it keeps the cursor's wash and edge. */
 .hold-row.is-marked,
 .hold-row.is-marked .hold-row-ext,
+.hold-row.is-marked .hold-row-attr,
 .hold-row.is-marked .hold-row-date,
 .hold-tile.is-marked {
   color: var(--at-coral);
@@ -1118,6 +1192,13 @@ input:focus-visible {
 
 /* Scroll bars: a 6 px thumb in the line colour, 3 px from the edge (the mockup's reading state). */
 .hold-list::-webkit-scrollbar,
+.hold-set-form::-webkit-scrollbar,
+.hold-set-scroll::-webkit-scrollbar,
+.hold-keys-table::-webkit-scrollbar,
+.hold-set-dialog-items::-webkit-scrollbar,
+.hold-set-dialog-body::-webkit-scrollbar,
+.hold-set-nav::-webkit-scrollbar,
+.hold-modal::-webkit-scrollbar,
 .hold-copies::-webkit-scrollbar,
 .hold-copy-errors::-webkit-scrollbar,
 .hold-modal-names::-webkit-scrollbar,
@@ -1126,6 +1207,13 @@ input:focus-visible {
 }
 
 .hold-list::-webkit-scrollbar-thumb,
+.hold-set-form::-webkit-scrollbar-thumb,
+.hold-set-scroll::-webkit-scrollbar-thumb,
+.hold-keys-table::-webkit-scrollbar-thumb,
+.hold-set-dialog-items::-webkit-scrollbar-thumb,
+.hold-set-dialog-body::-webkit-scrollbar-thumb,
+.hold-set-nav::-webkit-scrollbar-thumb,
+.hold-modal::-webkit-scrollbar-thumb,
 .hold-copies::-webkit-scrollbar-thumb,
 .hold-copy-errors::-webkit-scrollbar-thumb,
 .hold-modal-names::-webkit-scrollbar-thumb,
@@ -1137,6 +1225,13 @@ input:focus-visible {
 }
 
 .hold-list::-webkit-scrollbar-track,
+.hold-set-form::-webkit-scrollbar-track,
+.hold-set-scroll::-webkit-scrollbar-track,
+.hold-keys-table::-webkit-scrollbar-track,
+.hold-set-dialog-items::-webkit-scrollbar-track,
+.hold-set-dialog-body::-webkit-scrollbar-track,
+.hold-set-nav::-webkit-scrollbar-track,
+.hold-modal::-webkit-scrollbar-track,
 .hold-copies::-webkit-scrollbar-track,
 .hold-copy-errors::-webkit-scrollbar-track,
 .hold-modal-names::-webkit-scrollbar-track,
@@ -1478,16 +1573,29 @@ input:focus-visible {
 
 .hold-cmdline {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  /* a second line, out of view, takes the status line when what is typed leaves it too little room (below) */
+  flex-wrap: wrap;
+  align-content: flex-start;
+  overflow: hidden;
   box-sizing: border-box;
   height: 32px;
-  padding: 0 12px;
   border-radius: 10px;
   background: var(--at-well);
   box-shadow: 0 0 0 1px var(--at-line);
   font-family: var(--hold-mono);
   font-size: 12px;
+}
+
+/* the prompt and the field: the whole line but the status line, clicked anywhere it focuses the field */
+.hold-cmdline-field {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 12px;
+  box-sizing: border-box;
 }
 
 .hold-cmdline.has-text {
@@ -1504,8 +1612,10 @@ input:focus-visible {
 }
 
 .hold-cmdline input {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
+  /* as wide as what is typed (the field's place in the line, against the status line) */
+  field-sizing: content;
   padding: 0;
   border: 0;
   background: none;
@@ -1567,6 +1677,32 @@ input:focus-visible {
   font-size: 11px;
   font-weight: 600;
   color: var(--at-coral);
+}
+
+/* 0.8.1, narrow (spec « La barre des touches F »): under 1080 px a short label (only F7 has one) with 4 px to its
+   key; under 700 px the key alone. The tooltip and the aria-label keep the whole label. */
+.hold-fkey-short {
+  display: none;
+}
+@media (width < 1080px) {
+  .hold-fkey {
+    gap: 4px;
+  }
+  .hold-fkey:has(.hold-fkey-short) .hold-fkey-label {
+    display: none;
+  }
+  .hold-fkey-short {
+    display: inline;
+  }
+}
+@media (width < 700px) {
+  .hold-fkey-label,
+  .hold-fkey-short {
+    display: none;
+  }
+  .hold-fkey:has(.hold-fkey-short) .hold-fkey-label {
+    display: none;
+  }
 }
 
 .hold-fkey[aria-disabled="true"],
@@ -1805,9 +1941,9 @@ input:focus-visible {
   margin-right: auto;
 }
 
-/* « Supprimer » for good: #d6543d, white ink (spec, F8 et Suppr). */
+/* « Supprimer » for good: white ink on a red it reads on, 5:1 (owner's decision, 2026-12-24, docs/mockups/agents). */
 .hold-modal-button.is-danger {
-  background: #d6543d;
+  background: #c4442e;
   color: #fff;
   font-weight: 600;
 }
@@ -2088,20 +2224,299 @@ input:focus-visible {
   color: color-mix(in oklab, var(--at-ink) 60%, var(--at-ink2));
 }
 
+/* ---- The « Agents » panel (docs/mockups/agents) ---- */
+
+/* The indicator: quiet at rest, the copies' chip at work, the update pill's coral edge for a question. */
+.hold-agents-chip {
+  gap: 6px;
+}
+
+.hold-agents-chip svg {
+  stroke-linejoin: round;
+}
+
+.hold-agents-brief {
+  display: none;
+  align-items: center;
+  gap: 6px;
+}
+
+@media (width < 800px) {
+  .hold-agents-brief {
+    display: flex;
+  }
+}
+
+.hold-agents-chip.is-rest {
+  background: none;
+  color: var(--at-ink2);
+}
+
+.hold-agents-chip.is-rest svg {
+  stroke: currentColor;
+}
+
+.hold-agents-chip.is-rest:hover,
+.hold-agents-chip.is-rest[aria-expanded="true"] {
+  background: var(--at-raise);
+  color: var(--at-ink);
+}
+
+.hold-agents-chip.is-asking,
+.hold-copy-button.is-answer {
+  background: color-mix(in oklab, var(--at-coral) 16%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--at-coral) 45%, transparent);
+  color: var(--at-ink);
+  font-weight: 500;
+}
+
+/* The panel: the copies window's card, under the title bar; the scroll bar's 12 px are its right margin. */
+.hold-copies.hold-agents {
+  --hold-agents-ink2: #70685c;
+  top: 52px;
+  bottom: auto;
+  z-index: 11;
+  gap: 0;
+  width: 440px;
+  max-width: calc(100% - 32px);
+  max-height: calc(100% - 148px);
+  padding: 0;
+  outline: none;
+  scrollbar-gutter: stable;
+}
+
+:root[data-theme="dark"] .hold-copies.hold-agents {
+  --hold-agents-ink2: #a09a93;
+}
+
+.hold-agents > .hold-copies-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 12px 0 8px 22px;
+  background: var(--at-card);
+}
+
+.hold-agents-one {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 0 12px 12px;
+}
+
+.hold-agents-one + .hold-agents-one {
+  padding-top: 12px;
+  border-top: 1px solid var(--at-line);
+}
+
+.hold-agents-who {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 0 10px;
+}
+
+.hold-agents-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+/* A title takes two lines at most, so that where things go is seen. */
+.hold-agents .hold-copy-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.hold-agents .hold-copy-detail {
+  overflow-wrap: anywhere;
+}
+
+.hold-agents-glyph {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 14px;
+  height: 20px;
+  color: var(--at-ink2);
+}
+
+.hold-agents-glyph svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hold-agents-glyph.is-ask,
+.hold-agents-glyph.is-run {
+  color: var(--at-coral);
+}
+
+/* On the raised card the light theme's secondary ink is 4.4:1: a little ink brings it over 4.5:1. */
+.hold-agents .hold-copy-card {
+  --at-ink2: color-mix(in oklab, var(--at-ink) 25%, var(--hold-agents-ink2));
+}
+
+.hold-agents .hold-copy-card > .hold-copy-detail,
+.hold-agents .hold-copy-card > .hold-copy-buttons,
+.hold-agents .hold-copy-card > .hold-copy-bar {
+  margin-left: 22px;
+}
+
+/* What has ended: no card, two lines. */
+.hold-agents-row {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 10px 0;
+  border-radius: var(--radius-md);
+}
+
+.hold-agents-row,
+.hold-agents .hold-copy-card {
+  outline: none;
+  scroll-margin: 44px 0 12px;
+}
+
+.hold-agents-row.is-cursor {
+  background: var(--hold-cursor);
+  box-shadow: var(--hold-cursor-ring);
+}
+
+.hold-agents .hold-copy-card.is-cursor {
+  box-shadow: var(--hold-cursor-ring);
+}
+
+.hold-agents-row.is-cursor .hold-copy-detail,
+.hold-agents-row.is-cursor .hold-copy-status,
+.hold-agents-row.is-cursor .hold-copy-button {
+  color: var(--at-ink);
+}
+
+.hold-agents-row.is-undone .hold-copy-title,
+.hold-agents-row.is-no .hold-copy-title {
+  color: var(--at-ink2);
+}
+
+.hold-agents-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 8px;
+  margin-left: 22px;
+}
+
+.hold-agents-foot .hold-copy-detail {
+  min-width: 0;
+}
+
+.hold-agents-acts {
+  display: flex;
+  margin: 0 -10px 0 auto;
+}
+
+/* (its word at the row's right edge, its own margin not past the panel's: nothing scrolls sideways) */
+.hold-agents-acts > .hold-copy-button:last-child {
+  padding-right: 10px;
+}
+
+.hold-agents-row .hold-copy-errors {
+  margin: 2px 0 8px 22px;
+}
+
+.hold-agents-row .is-error,
+.hold-agents-glyph.is-err {
+  color: color-mix(in oklab, var(--at-coral) 78%, var(--at-ink));
+}
+
+.hold-agents-none {
+  margin: 0;
+  padding: 0 10px 4px;
+  color: var(--at-ink2);
+}
+
+/* The questions. A path is shown whole, its spaces too. */
+.hold-agents-asker {
+  color: var(--at-ink);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.hold-agents-approval :is(.hold-modal-title, .hold-modal-text) {
+  overflow-wrap: anywhere;
+}
+
+.hold-agents-approval .hold-modal-title {
+  white-space: pre-wrap;
+}
+
+/* What an item is, after its path: no name can pass for it. */
+.hold-agents-kind {
+  color: var(--at-ink2);
+  font-family: var(--hold-font);
+}
+
+/* Read out, not drawn. */
+.hold-unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.hold-agents-paths {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-sm);
+  background: var(--at-field);
+  box-shadow: inset 0 0 0 1px var(--at-line2);
+}
+
+.hold-agents-paths .hold-modal-names {
+  max-height: min(300px, 100vh - 240px);
+  padding: 8px 10px;
+}
+
+.hold-agents-paths li {
+  padding-left: 14px;
+  text-indent: -14px;
+  white-space: pre-wrap;
+}
+
+.hold-agents-more {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 0 2px 10px;
+  border-top: 1px solid var(--at-line);
+}
+
+/* (six buttons: under each other rather than out of a narrow window) */
+.hold-modal.is-agent {
+  width: 700px;
+  max-width: calc(100vw - 32px);
+}
+
+.hold-modal.is-agent .hold-modal-buttons {
+  flex-wrap: wrap;
+}
+
 /* The rename field in the list (Maj F6): over Nom and Ext., on the well, with a coral edge; the
    refusal's bubble under it, over the next rows. */
 .hold-row.is-renaming {
   z-index: 2;
 }
 
-.hold-row-name.is-renaming {
-  grid-column: 1 / span 2;
-}
-
-/* (in a search's results, over Dossier too) */
-.hold-pane.is-results .hold-row-name.is-renaming {
-  grid-column: 1 / span 3;
-}
+/* (the rename field's cells: see `renameSpan`, set on the cell) */
 
 .hold-rename-place {
   position: relative;
@@ -2810,4 +3225,68 @@ input:focus-visible {
 
 .hold-adv .hold-modal-button.is-left {
   margin-right: auto;
+}
+
+/* ---- A low window (spec 0.8.1, « La hauteur de la fenêtre »): what folds, in this order; nothing in the settings ---- */
+
+/* A dialog never passes the window less 32 px: its content scrolls, its buttons stay in view. Only in a low window,
+   where a dialog can be taller than it: a scrolling dialog clips what it opens over its edge (Recherche avancée's lists),
+   so a high window keeps the dialogs as they were; down here an open list makes the dialog scroll further instead. */
+@media (height < 560px) {
+  .hold-modal {
+    max-height: calc(100vh - 32px);
+    overflow-y: auto;
+  }
+
+  .hold-modal-buttons {
+    position: sticky;
+    bottom: -18px;
+    margin-bottom: -18px;
+    padding-bottom: 18px;
+    background: var(--at-card);
+  }
+}
+
+/* The active pane's status line at the right of the command line, under 480 px (see App). What is typed comes first
+   (spec 0.8.1): the line takes the room the text leaves, up to its own width (it grows before the field), cut by its
+   end; once less than 80 px are left it goes to the line's second line, out of view, and comes back with the room. */
+.hold-cmdline-status {
+  flex: 1000 1 80px;
+  max-width: max-content;
+  min-width: 0;
+  height: 32px;
+  line-height: 32px;
+  /* (the field keeps its 12 px at right, for a status line gone out of view: 8 px between them) */
+  margin-left: -4px;
+  padding-right: 12px;
+  box-sizing: content-box;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--hold-font);
+  font-size: 12px;
+  color: var(--at-ink2);
+}
+
+/* 1. Under 560 px, the F bar's buttons fold (the keys still work); the copies card follows the bottom. */
+@media (height < 560px) {
+  .hold-fkeys {
+    display: none;
+  }
+
+  .hold-copies {
+    bottom: 53px;
+  }
+
+  .hold-copies.hold-agents {
+    max-height: calc(100% - 64px);
+  }
+}
+
+/* 2. Under 480 px, the panes' status lines fold: the active pane's goes into the command line. A hidden command line
+   (Paramètres › Ligne de commande) takes none: they stay. */
+@media (height < 480px) {
+  .hold-window:not(.no-cmdline) .hold-pane .hold-summary {
+    display: none;
+  }
 }

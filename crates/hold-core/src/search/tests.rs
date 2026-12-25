@@ -168,11 +168,13 @@ fn folders_first_on_ties_then_shorter_path() {
             path: r"D:\a\b\photos.zip".into(),
             is_dir: false,
             rank: long,
+            attrs: 0,
         },
         Hit {
             path: r"D:\photos.zip".into(),
             is_dir: false,
             rank: short,
+            attrs: 0,
         },
     ];
     hits.sort();
@@ -216,7 +218,7 @@ fn texts_of_the_header() {
         "Plus de 10\u{a0}000 résultats"
     );
     assert_eq!(
-        messages::no_name_contains("facture 2025"),
+        messages::no_name_contains("facture 2025", false),
         "Aucun nom ne contient « facture 2025 »."
     );
 }

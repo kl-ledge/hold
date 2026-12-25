@@ -96,6 +96,7 @@ fn collect(rx: &Receiver<Told>) -> Run {
             slow: Vec::new(),
             rule_error: None,
             truncated: false,
+            unread: false,
         },
         batches: Vec::new(),
     };
@@ -313,6 +314,7 @@ fn hit(path: &str, is_dir: bool) -> Hit {
         },
         path: PathBuf::from(path),
         is_dir,
+        attrs: 0,
     }
 }
 
@@ -417,6 +419,37 @@ fn real() -> Finder {
 }
 
 // ------------------------------------------------------------------ the tests
+
+#[test]
+fn index_results_keep_their_attributes() {
+    use hold_core::entry::attrs;
+    let with = |path: &str, is_dir: bool, a: u32| Hit {
+        attrs: a,
+        ..hit(path, is_dir)
+    };
+    let index = Arc::new(FakeIndex {
+        hits: vec![
+            with("/idx/caché.txt", false, attrs::HIDDEN | attrs::SYSTEM),
+            with("/idx/cachés", true, attrs::DIRECTORY | attrs::HIDDEN),
+            with("/idx/cassé.txt", false, attrs::COMPRESSED),
+        ],
+        ..FakeIndex::default()
+    });
+    let (finder, _) = finder_with(Fake::new(), index);
+    let run = search(&finder, Advanced::named("c", Places::Indexed));
+    assert!(run.end.by_index);
+    let attrs_of = |name: &str| {
+        run.found
+            .iter()
+            .find(|f| f.path.ends_with(name))
+            .unwrap_or_else(|| panic!("{name} found"))
+            .entry
+            .attrs
+    };
+    assert_eq!(attrs_of("caché.txt"), attrs::HIDDEN | attrs::SYSTEM);
+    assert_eq!(attrs_of("cachés"), attrs::DIRECTORY | attrs::HIDDEN);
+    assert_eq!(attrs_of("cassé.txt"), attrs::COMPRESSED);
+}
 
 #[test]
 fn name_alone_on_indexed_drives_uses_the_index() {
@@ -893,7 +926,14 @@ fn progress_never_more_than_10_a_second() {
     assert!(run.progress.windows(2).all(|w| w[0].0.read <= w[1].0.read));
     assert_eq!(run.end.read, 240);
     assert_eq!(run.found.len(), 120);
-    assert!(run.progress.iter().all(|(p, _)| p.at.starts_with("/d")));
+    // (on a busy machine, the first word may come before the walk has begun: nowhere, nothing read)
+    assert!(
+        run.progress
+            .iter()
+            .all(|(p, _)| p.at.starts_with("/d") || (p.at.as_os_str().is_empty() && p.read == 0)),
+        "{:?}",
+        run.progress
+    );
 }
 
 #[test]
@@ -1140,4 +1180,17 @@ fn an_unreadable_archive_is_counted_refused() {
     assert_eq!(run.end.refused, 1, "the damaged archive, not the text file");
     assert_eq!(run.found.len(), 2, "both still found by their names");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_folder_asked_for_that_cannot_be_listed_is_said_unread() {
+    let run = |fake: Fake| {
+        let finder = Finder::new(Arc::new(Disk(Arc::new(fake))), Arc::new(NoIndex));
+        let rule = Advanced::named("x", Places::Folders(vec![PathBuf::from("/d")]));
+        search(&finder, rule).end
+    };
+    assert!(run(Fake::new()).unread, "the folder itself");
+    assert!(!run(Fake::new().dir("/d", vec![])).unread, "empty is read");
+    let below = Fake::new().dir("/d", vec![folder("refusé")]);
+    assert!(!run(below).unread, "one under it is left out, as before");
 }

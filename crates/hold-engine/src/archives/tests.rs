@@ -915,6 +915,7 @@ mod refusals {
             folder,
             on_conflict: OnConflict::Ask,
             answers: Vec::new(),
+            asked: Vec::new(),
         }
     }
 
@@ -970,6 +971,7 @@ mod refusals {
             copy(std::slice::from_ref(&inside), dir.0.clone(), true),
             Work::Delete {
                 sources: vec![source(&inside)],
+                seen: Vec::new(),
             },
             Work::Recycle {
                 sources: vec![source(&inside)],
@@ -998,6 +1000,7 @@ mod refusals {
         // the archive itself is a file like another
         let delete = Work::Delete {
             sources: vec![source(&zip)],
+            seen: Vec::new(),
         };
         assert_eq!(refused(&delete), None);
     }

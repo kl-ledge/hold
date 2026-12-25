@@ -85,6 +85,8 @@ Le lot 2 fait de Hold un gestionnaire à la Total Commander : deux volets côte 
 
 ### La ligne de commande
 
+> **Modifié le 2026-12-24** par [`2026-12-24-hold-clavier-recherche-volets-design.md`](2026-12-24-hold-clavier-recherche-volets-design.md) : les lettres tapées filtrent le volet, `Ctrl /` va à la ligne de commande, `Ctrl W` sur le seul onglet d'un volet ferme ce volet. Vaut partout dans cette spec.
+
 - Sous les volets, de leur largeur seulement : une ligne de 32 px, marges 0 6 px 6 px, rayon 10 px, fond `--at-well`, Geist Mono 12 px. L'invite est le dossier du volet actif suivi de `>` (`D:\Projets\berth>`), en encre secondaire. Contour `--at-line`, corail à 60 % quand la ligne contient du texte. Nommée « Ligne de commande ». Sans texte d'aide **(R)**.
 - **Les lettres tapées dans un volet** (sans Ctrl ni Alt, hors des touches de la table) vont dans la ligne de commande, qui prend le clavier, comme Total Commander. Un réglage `letters` de `settings.json` les envoie au saut rapide à la place (`"commandLine"` par défaut, `"quickJump"`).
 - Entrée exécute la ligne ; une ligne vide ouvre l'entrée sous le curseur, comme Entrée dans la liste.
