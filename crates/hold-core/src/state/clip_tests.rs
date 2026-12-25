@@ -55,6 +55,22 @@ fn menu_of(fx: &Effects) -> &MenuJob {
     &fx.menus[0]
 }
 
+/// The text put on the clipboard.
+pub(super) fn text_of(fx: &Effects) -> &str {
+    match &fx.clip[..] {
+        [ClipJob::Text { text, .. }] => text,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The clipboard's answer to the text `fx` puts on it.
+fn answered(core: &mut Core, fx: &Effects, ok: bool) {
+    match &fx.clip[..] {
+        [ClipJob::Text { from, .. }] => core.on_copied(from, ok),
+        other => panic!("{other:?}"),
+    }
+}
+
 // ---- the clipboard ----------------------------------------------------------------------
 
 #[test]
@@ -216,15 +232,11 @@ fn ctrl_shift_c_paths_one_per_line_parent_is_folder() {
     mark(&mut core, "docs");
     mark(&mut core, "b.txt");
     let fx = act(&mut core, Action::CopyPath);
-    assert_eq!(fx.clip, [ClipJob::Text("D:\\x\\docs\nD:\\x\\b.txt".into())]);
+    assert_eq!(text_of(&fx), "D:\\x\\docs\nD:\\x\\b.txt");
     act(&mut core, Action::UnmarkAll);
     act(&mut core, Action::First);
     let fx = act(&mut core, Action::CopyPath);
-    assert_eq!(
-        fx.clip,
-        [ClipJob::Text(r"D:\x".into())],
-        "on `..`: the folder"
-    );
+    assert_eq!(text_of(&fx), r"D:\x", "on `..`: the folder");
 }
 
 #[test]
@@ -233,15 +245,72 @@ fn ctrl_alt_c_names() {
     mark(&mut core, "a.txt");
     mark(&mut core, "c.txt");
     let fx = act(&mut core, Action::CopyNames);
-    assert_eq!(fx.clip, [ClipJob::Text("a.txt\nc.txt".into())]);
+    assert_eq!(text_of(&fx), "a.txt\nc.txt");
     act(&mut core, Action::UnmarkAll);
     act(&mut core, Action::First);
     let fx = act(&mut core, Action::CopyNames);
-    assert_eq!(
-        fx.clip,
-        [ClipJob::Text("x".into())],
-        "on `..`: the folder's name"
-    );
+    assert_eq!(text_of(&fx), "x", "on `..`: the folder's name");
+}
+
+#[test]
+fn a_copied_text_lights_up_where_it_was_taken_once_the_clipboard_has_it() {
+    let mut core = sample();
+    let id = tab_view(&core).id;
+    let copied = |core: &Core| core.snapshot().copied.map(|c| (c.seq, c.tab, c.what));
+    cursor_on(&mut core, "b.txt");
+    let fx = act(&mut core, Action::CopyPath);
+    assert_eq!(copied(&core), None, "not before the clipboard has it");
+    answered(&mut core, &fx, true);
+    let of_b = CopiedWhat::Row { row: row("b.txt") };
+    assert_eq!(copied(&core), Some((1, id, of_b)));
+    // the same again: another number, to light up again
+    let fx = act(&mut core, Action::CopyNames);
+    answered(&mut core, &fx, true);
+    assert_eq!(copied(&core), Some((2, id, of_b)));
+    // on `..`: the folder
+    act(&mut core, Action::First);
+    let fx = act(&mut core, Action::CopyPath);
+    answered(&mut core, &fx, true);
+    assert_eq!(copied(&core), Some((3, id, CopiedWhat::Folder)));
+    // the marks; an unmarked row's menu, that row alone
+    mark(&mut core, "a.txt");
+    mark(&mut core, "docs");
+    let fx = act(&mut core, Action::CopyPath);
+    answered(&mut core, &fx, true);
+    assert_eq!(copied(&core), Some((4, id, CopiedWhat::Marked)));
+    let fx = choose(&mut core, MenuAt::Row(row("c.txt")), HoldAction::CopyPath);
+    answered(&mut core, &fx, true);
+    let of_c = CopiedWhat::Row { row: row("c.txt") };
+    assert_eq!(copied(&core), Some((5, id, of_c)));
+}
+
+#[test]
+fn a_text_the_clipboard_refuses_is_said_and_nothing_lights_up() {
+    let mut core = sample();
+    let said = |core: &Core| tab_view(core).alert.map(|a| a.text());
+    cursor_on(&mut core, "b.txt");
+    let fx = act(&mut core, Action::CopyPath);
+    answered(&mut core, &fx, false);
+    assert_eq!(core.snapshot().copied, None);
+    assert_eq!(said(&core).unwrap(), "Le chemin n'a pas pu être copié.");
+    mark(&mut core, "a.txt");
+    mark(&mut core, "c.txt");
+    let fx = act(&mut core, Action::CopyNames);
+    assert_eq!(said(&core), None, "until the next action");
+    answered(&mut core, &fx, false);
+    assert_eq!(said(&core).unwrap(), "Les noms n'ont pas pu être copiés.");
+}
+
+#[test]
+fn a_copy_answered_once_the_tab_shows_another_folder_lights_nothing_up() {
+    let mut core = sample();
+    cursor_on(&mut core, "b.txt");
+    let fx = act(&mut core, Action::CopyPath);
+    act(&mut core, Action::Parent);
+    answered(&mut core, &fx, true);
+    assert_eq!(core.snapshot().copied, None);
+    answered(&mut core, &fx, false);
+    assert_eq!(tab_view(&core).alert, None);
 }
 
 #[test]
@@ -362,7 +431,7 @@ fn hold_rows_do_hold_actions() {
     let fx = choose(&mut core, one(), HoldAction::Cut);
     assert!(matches!(&fx.clip[..], [ClipJob::Files { cut: true, .. }]));
     let fx = choose(&mut core, one(), HoldAction::CopyPath);
-    assert_eq!(fx.clip, [ClipJob::Text(r"D:\x\b.txt".into())]);
+    assert_eq!(text_of(&fx), r"D:\x\b.txt");
     let fx = choose(&mut core, MenuAt::Background, HoldAction::Paste);
     assert_eq!(fx.clip, [ClipJob::Paste { tab: id }]);
     // Supprimer: the window, for the menu's entries

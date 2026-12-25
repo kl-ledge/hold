@@ -8,6 +8,10 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 - the import of Total Commander's settings (`wincmd.ini`), announced for lot 6, is dropped at the owner's request: it will not be made, not even later
 
+### Fixes
+
+- copying a path (Ctrl Maj C, « Copier le chemin ») or names (Ctrl Alt C) lights the rows up in green for a moment, once the clipboard has them; the path line, when it is the open folder's. When the clipboard refuses, the alert line says so. Nothing showed either
+
 ## 0.9.0 - 2026-12-25
 
 AI agents (Claude Code and other MCP clients, on Windows or in WSL) can now act on files through Hold, with `hold-mcp.exe`, which the installer brings: copy, move, rename, pack, extract, put in the recycle bin, with Hold open or closed. Nothing is replaced or deleted for good without an answer in Hold, and the « Agents » panel shows, stops and undoes what they do. How to connect one: `docs/agents.md` (French).
