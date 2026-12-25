@@ -25,7 +25,7 @@
         "id": "files",
         "label": "Fichiers",
         "count": 25,
-        "notYet": 2
+        "notYet": 3
       },
       {
         "id": "archives",
@@ -929,7 +929,7 @@
         "action": "diskUsage",
         "label": "Utilisation du disque",
         "category": "files",
-        "notYet": false,
+        "notYet": true,
         "changed": false,
         "parametric": null,
         "cells": [
