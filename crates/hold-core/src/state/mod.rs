@@ -17,6 +17,7 @@ mod agents;
 mod archives;
 mod clip;
 mod command;
+mod compare;
 mod disk_usage;
 mod favorites;
 mod filters;
@@ -54,6 +55,8 @@ mod archive_tests;
 mod clip_tests;
 #[cfg(test)]
 mod command_tests;
+#[cfg(test)]
+mod compare_tests;
 #[cfg(test)]
 mod disk_usage_tests;
 #[cfg(test)]
@@ -99,6 +102,8 @@ mod server_tests;
 #[cfg(test)]
 mod settings_tests;
 #[cfg(test)]
+mod sidebar_sources_tests;
+#[cfg(test)]
 mod sidebar_tests;
 #[cfg(test)]
 mod size_tests;
@@ -119,7 +124,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::drive::Drive;
+use crate::drive::{Drive, KnownFolder};
 use crate::entry::{Entry, Filter};
 use crate::format::{FixedOffset, LocalOffset};
 use crate::keymap::KeyBinding;
@@ -137,6 +142,10 @@ pub use agents::{AGENT_OPS, AGENT_TOLD, AgentId, AgentOp, AgentOpState, ToDelete
 pub use clip::{
     ClipJob, CopiedFrom, CopiedView, CopiedWhat, MenuAt, MenuChoice, MenuJob, MenuTarget,
     PropertiesJob,
+};
+pub use compare::{
+    CompareChoices, CompareCounts, CompareEnd, CompareEndView, CompareJob, CompareLineView,
+    CompareLines, CompareSideView, CompareView,
 };
 pub use disk_usage::{DiskUsageJob, MAX_USAGE_ROWS, NO_DISK_USAGE};
 pub use keys::{
@@ -410,6 +419,11 @@ pub struct Effects {
     pub here: Option<HereJob>,
     /// The search in the open folder is of no use any more: stop it. Before [`here`](Self::here).
     pub here_stop: bool,
+    /// The comparison to run for « Comparer les dossiers » (lot 8), in place of the one before.
+    pub compare: Option<CompareJob>,
+    /// The comparison under way is of no use any more (stopped, compared again, the window
+    /// closed): stop it. Before [`compare`](Self::compare).
+    pub compare_stop: bool,
     /// The entries of the search's rows shown whose size and date to read, 2 s each at most
     /// ([`Core::on_search_facts`]).
     pub search_facts: Vec<PathBuf>,
@@ -506,6 +520,10 @@ impl Effects {
             self.here = other.here;
         }
         self.here_stop |= other.here_stop;
+        if other.compare.is_some() {
+            self.compare = other.compare;
+        }
+        self.compare_stop |= other.compare_stop;
         self.search_facts.extend(other.search_facts);
         if other.index_roots.is_some() {
             self.index_roots = other.index_roots;
@@ -566,6 +584,8 @@ impl Effects {
             && self.search.is_none()
             && self.here.is_none()
             && !self.here_stop
+            && self.compare.is_none()
+            && !self.compare_stop
             && self.search_facts.is_empty()
             && self.index_roots.is_none()
             && self.index_excluded.is_none()
@@ -704,9 +724,15 @@ pub struct Core {
     pub(crate) advanced: Option<results::AdvancedWin>,
     /// The names Alt F7 searched for, the most recent first (« Rechercher »'s list).
     pub(crate) advanced_names: Vec<String>,
-    /// The folders the tabs last went to, for the sidebar's Récents (`recentFolders`): kept
-    /// as read and written back.
+    /// « Comparer les dossiers », while it is open (lot 8).
+    pub(crate) compare: Option<compare::CompareWin>,
+    /// Its options kept for the next opening (`compare`).
+    pub(crate) compare_kept: crate::settings::CompareOptions,
+    /// The folders of the disk the tabs last arrived in, for the sidebar's Récents
+    /// (`recentFolders`): the most recent first, kept in the settings.
     pub(crate) recent_folders: Vec<String>,
+    /// Windows' folders found, as `hold-win` read them off the window's thread; empty until.
+    pub(crate) known_folders: Vec<KnownFolder>,
     /// Ctrl M's window, while it is open (lot 8).
     pub(crate) multi_rename: Option<multi_rename::MultiRenameWin>,
     /// Utilisation du disque, while it is open (lot 8).
@@ -780,6 +806,8 @@ impl Core {
             search: search::Searches::new(&settings.search_history, &settings.index_drives),
             advanced: None,
             multi_rename: None,
+            compare: None,
+            compare_kept: settings.compare,
             disk_usage: None,
             usage_token: 0,
             advanced_names: settings
@@ -792,6 +820,7 @@ impl Core {
                 .take(crate::settings::RECENT_FOLDERS)
                 .cloned()
                 .collect(),
+            known_folders: Vec::new(),
             started: false,
             waiting_requests: VecDeque::new(),
             settings_state: settings::SettingsState::default(),
@@ -845,6 +874,11 @@ impl Core {
             core.panes.push(Pane::new(vec![tab], 0));
         }
         core.active_pane = session.active_pane.min(core.shown() - 1);
+        // (the folders opened at launch are reached already: nobody opened them, they are no
+        // recent folders, and a Hold launched and closed leaves its file as it was)
+        for tab in core.panes.iter_mut().flat_map(|p| p.tabs.iter_mut()) {
+            tab.reached = Some(tab.path().to_path_buf());
+        }
         core
     }
 
@@ -892,6 +926,7 @@ impl Core {
             advanced_names: self.advanced_names.clone(),
             settings_window: self.settings_window,
             recent_folders: self.recent_folders.clone(),
+            compare: self.compare_kept,
             prefs: self.prefs.clone(),
             ..Settings::default()
         }
@@ -909,6 +944,16 @@ impl Core {
     /// Where the window is, kept with the settings.
     pub fn set_window(&mut self, place: WindowPlace) {
         self.window = Some(place);
+    }
+
+    /// Windows' folders found (Bureau, Documents…), read off the window's thread. Returns
+    /// whether they changed.
+    pub fn set_known_folders(&mut self, found: Vec<KnownFolder>) -> bool {
+        if self.known_folders == found {
+            return false;
+        }
+        self.known_folders = found;
+        true
     }
 
     /// The drives the sidebar shows. Returns whether they changed.

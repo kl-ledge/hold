@@ -69,7 +69,8 @@ Noms et descriptions en anglais, comme le code. Les messages venus de Hold reste
 | `recycle` | À la corbeille | non |
 | `delete_permanently` | Suppression définitive | **toujours** |
 | `operation` | État, avancement, résultat et erreurs ; peut attendre la fin, 60 s au plus par appel **(R)** | non |
-| `cancel`, `undo` | Seulement sur une opération du même agent | non |
+| `organize` | Plusieurs groupes « règle ou noms → dossier » d’un même dossier, en un appel : les dossiers manquants sont créés, puis chaque groupe est un déplacement ordinaire. Un fichier ne va que dans un groupe ; au moindre doute, rien n’est déplacé | si un nom est pris |
+| `cancel`, `undo` | Seulement sur une opération du même agent ; `undo` en prend plusieurs, dans l’ordre | non |
 | `show` | Montre un dossier, un fichier ou une opération dans Hold | non |
 
 - Un outil qui agit répond quand l'opération est finie, ou après 10 s avec son numéro (`wait_s` le change pour les opérations longues) ; avant le 2026-12-25, il répondait tout de suite avec le numéro.

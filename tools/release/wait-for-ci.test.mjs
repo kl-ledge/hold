@@ -74,8 +74,14 @@ function waitForCi(answers) {
   }
 }
 
-const proven = {
+const smokeProven = {
   [`repos/${REPO}/commits/${COMMIT}`]: commitAnswer,
+  [prRuns("build-windows.yml")]: { workflow_runs: [prRun(13)] },
+  [`repos/${REPO}/actions/runs/13/artifacts?per_page=100`]: { artifacts: [{ name: `tested-tree-${TREE}` }] },
+};
+
+const proven = {
+  ...smokeProven,
   [prRuns("ci.yml")]: { workflow_runs: [prRun(11)] },
   [prRuns("ci-windows.yml")]: { workflow_runs: [prRun(12)] },
   [`repos/${REPO}/actions/runs/11/artifacts?per_page=100`]: { artifacts: [{ name: `tested-tree-${TREE}` }] },
@@ -85,10 +91,45 @@ const proven = {
 test("pull request runs that tested the tagged tree are enough: main's runs are not waited for", () => {
   const r = waitForCi(proven);
   assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /build-windows\.yml: .*runs\/13/);
   assert.match(r.out, /ci\.yml: .*runs\/11/);
   assert.match(r.out, /ci-windows\.yml: .*runs\/12/);
   assert.deepEqual(
     r.asked.filter((p) => p.includes("event=push")),
+    [],
+  );
+});
+
+test("without the smoke test's proof nothing is published, even with CI and CI Windows proved", () => {
+  const r = waitForCi({
+    ...proven,
+    [`repos/${REPO}/actions/runs/13/artifacts?per_page=100`]: { artifacts: [] },
+    [pushState("build-windows.yml")]: "success",
+  });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /build-windows\.yml: no pull request run tested tree/);
+  assert.match(r.out, /run the smoke test on the release pull request/);
+  assert.match(r.out, /nothing is published/);
+});
+
+test("the smoke test is never waited for on main: a push run of build-windows is not asked for", () => {
+  const r = waitForCi({
+    ...proven,
+    [prRuns("build-windows.yml")]: { workflow_runs: [] },
+    [pushState("build-windows.yml")]: "success",
+  });
+  assert.equal(r.code, 1, r.out);
+  assert.deepEqual(
+    r.asked.filter((p) => p.includes("event=push")),
+    [],
+  );
+});
+
+test("the smoke test's proof comes first: CI's runs are not waited for when it is missing", () => {
+  const r = waitForCi({ ...proven, [prRuns("build-windows.yml")]: { workflow_runs: [] } });
+  assert.equal(r.code, 1, r.out);
+  assert.deepEqual(
+    r.asked.filter((p) => p.includes("/ci.yml/") || p.includes("/ci-windows.yml/")),
     [],
   );
 });
@@ -118,9 +159,16 @@ test("without that proof, a failed push run still publishes nothing", () => {
   assert.match(r.out, /nothing is published/);
 });
 
-test("GitHub not answering the proof's questions falls back to the push runs, never to a release", () => {
-  const r = waitForCi({ [pushState("ci.yml")]: "none", [pushState("ci-windows.yml")]: "none" });
+test("GitHub not answering CI's proof questions falls back to the push runs, never to a release", () => {
+  const r = waitForCi({ ...smokeProven, [pushState("ci.yml")]: "none", [pushState("ci-windows.yml")]: "none" });
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /ci\.yml: no proof/);
   assert.match(r.out, /still "none"/);
+});
+
+test("GitHub not answering at all publishes nothing", () => {
+  const r = waitForCi({});
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /build-windows\.yml: no proof/);
+  assert.match(r.out, /nothing is published/);
 });

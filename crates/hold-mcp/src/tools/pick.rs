@@ -15,7 +15,7 @@ pub const MOST: usize = 10_000;
 /// How many hidden files are named.
 const NAMED: usize = 10;
 
-const TOO_OLD: &str = "This Hold is too old to tell hidden files apart, so match cannot be used with it, and nothing was started. The person can update Hold; meanwhile, give names.";
+pub const TOO_OLD: &str = "This Hold is too old to tell hidden files apart, so match cannot be used with it, and nothing was started. The person can update Hold; meanwhile, give names.";
 
 /// What a rule took, for the agent.
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -56,7 +56,7 @@ pub fn check(patterns: &[String]) -> Result<(), String> {
 
 /// The names of `there` that `names` gives: without its case where nothing has it, as Windows
 /// finds it; in WSL, `A` and `a` can be two files.
-fn given<'a>(there: &'a [String], names: &[String]) -> HashSet<&'a str> {
+pub fn given<'a>(there: &'a [String], names: &[String]) -> HashSet<&'a str> {
     let exact: HashSet<&str> = there.iter().map(String::as_str).collect();
     let loose = names.iter().filter(|n| !exact.contains(n.as_str()));
     let loose: HashSet<String> = loose.map(|n| n.to_lowercase()).collect();
