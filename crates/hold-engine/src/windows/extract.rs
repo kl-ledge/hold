@@ -544,7 +544,7 @@ impl Run<'_> {
         members: &[Member],
         base: &str,
         dest: &Path,
-        (rule, answers): (OnConflict, &[Given]),
+        (rule, answers): (OnConflict, &Given),
     ) {
         if let Err(stop) = self.extract_to(archive, members, base, dest, (rule, answers)) {
             self.stopped(archive, stop, false);
@@ -557,7 +557,7 @@ impl Run<'_> {
         archive: &Path,
         table: &Table,
         dest: &Path,
-        how: (OnConflict, &[Given]),
+        how: (OnConflict, &Given),
     ) {
         if let Err(stop) = self.extract_table(archive, table, &[], "", dest, how) {
             self.stopped(archive, stop, false);
@@ -597,7 +597,7 @@ impl Run<'_> {
         members: &[Member],
         base: &str,
         dest: &Path,
-        how: (OnConflict, &[Given]),
+        how: (OnConflict, &Given),
     ) -> Result<(), Stop> {
         let ctl = self.ctl;
         let table = self.on.tables.table(archive, &|| ctl.cancelled())?;
@@ -611,7 +611,7 @@ impl Run<'_> {
         members: &[Member],
         base: &str,
         dest: &Path,
-        (rule, answers): (OnConflict, &[Given]),
+        (rule, answers): (OnConflict, &Given),
     ) -> Result<(), Stop> {
         let ctl = self.ctl;
         let password = self.password(archive);
@@ -718,7 +718,7 @@ impl Run<'_> {
         one: &Member,
         to: PathBuf,
         own: &Own,
-        (rule, answers): (OnConflict, &[Given]),
+        (rule, answers): (OnConflict, &Given),
     ) -> Result<Option<(PathBuf, Over)>, Stop> {
         let Ok(there) = fs::symlink_metadata(verbatim(&to)) else {
             return Ok(Some((to, Over::Nothing)));

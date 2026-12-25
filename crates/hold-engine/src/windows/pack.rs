@@ -162,12 +162,7 @@ impl Run<'_> {
     }
 
     /// Extracts all of each of `archives` to `dest`.
-    pub(super) fn unpack(
-        &mut self,
-        archives: &[PathBuf],
-        dest: &Path,
-        how: (OnConflict, &[Given]),
-    ) {
+    pub(super) fn unpack(&mut self, archives: &[PathBuf], dest: &Path, how: (OnConflict, &Given)) {
         let Some(opened) = self.open_all(archives) else {
             return;
         };
