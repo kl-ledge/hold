@@ -25,6 +25,8 @@ La feuille de route plaçait les mises à jour signées au lot 7, avec Berth. Ce
 
 **Mise à jour du 2026-12-23.** La release ne refait plus les vérifications de la CI (seize de ses vingt-six minutes) : un troisième job, `checks` (`actions: read`), attend que `CI` et `CI Windows` aient réussi pour le commit tagué (`tools/release/wait-for-ci.sh`) pendant que `build` travaille, et `publish` dépend des deux. Sur `main`, chaque commit garde sa propre CI, que la fusion suivante n'annule plus. Le tag se pose donc dès la fusion de la PR de release. Les tests JavaScript ne tournent plus sous Windows, où seule la release les lançait ; `CI` les lance sous Linux.
 
+**Mise à jour du 2026-12-25.** L'installateur apporte `hold-mcp.exe` : `release.yml` le construit d'abord, puis passe aussi `--config src-tauri/tauri.bundle.conf.json`. Un client MCP le garde ouvert et le relance dès qu'il s'arrête : `apps/hold/src-tauri/installer/hooks.nsh` le renomme avant d'arrêter ceux de la personne, si bien que plus rien ne peut le relancer, ni lancer l'ancien Hold, pendant l'installation. Si l'installation renonce, il reprend son nom. Un fichier qui ne peut pas être écrit ne se saute plus : on réessaie ou on renonce. Un Hold lancé pour un agent (`--background`), puis ouvert par la personne, revient avec sa fenêtre après la mise à jour.
+
 ## Conséquences
 
 - La clé privée ne quitte jamais les secrets du dépôt. Perdue, plus aucun Hold installé ne peut se mettre à jour : chacun devrait installer à la main un build signé par une nouvelle clé.
