@@ -3992,3 +3992,63 @@ input:focus-visible {
 .hold-modal-buttons > .hold-cmp-mark {
   margin-right: auto;
 }
+
+/* The list's cursor (F3 opens its file): the panes' cursor while the list has the keyboard, a plain line otherwise, as
+   the other pane's. */
+.hold-cmp-row.is-cursor {
+  border-radius: var(--radius-sm);
+  background: var(--at-card);
+}
+
+.hold-cmp-table:focus .hold-cmp-row.is-cursor {
+  background: var(--hold-cursor);
+  box-shadow: var(--hold-cursor-ring);
+}
+
+/* F3: the viewer (15) over the window, which waits under it; over the copies window (10). */
+.hold-modal-backdrop.hold-cmp-under {
+  z-index: 14;
+}
+
+/* « Synchroniser… »'s confirmation (mockup `confirmHtml`, `.l8-confirm`, `.l8-dels`): 560 px, a box per part with its
+   small line, a greyed one faded; the items to the recycle bin name by name, in the well, in red. */
+.hold-modal.hold-cmp-confirm {
+  width: min(560px, calc(100vw - 32px));
+}
+
+.hold-cmp-confirm .hold-cmp-part {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 1px 10px;
+  align-items: start;
+}
+
+.hold-cmp-confirm .hold-cmp-part input {
+  margin: 3px 0 0;
+}
+
+.hold-cmp-confirm .hold-cmp-part small {
+  grid-column: 2;
+  font-size: var(--text-xs);
+  color: var(--at-ink2);
+}
+
+.hold-cmp-confirm .hold-cmp-part.is-off > span,
+.hold-cmp-confirm .hold-cmp-part.is-off > small {
+  opacity: 0.55;
+}
+
+.hold-cmp-confirm .is-del {
+  color: var(--danger-text);
+}
+
+.hold-cmp-dels {
+  max-height: 96px;
+  margin: 0;
+  padding: 6px 10px 6px 28px;
+  overflow: auto;
+  border-radius: var(--radius-sm);
+  background: var(--at-well);
+  font: var(--text-sm) var(--hold-mono);
+  color: var(--danger-text);
+}
