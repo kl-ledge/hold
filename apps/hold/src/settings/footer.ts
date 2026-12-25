@@ -1,5 +1,5 @@
 import type { ColumnId, FavoriteDone, FavoriteRow, LastChange, SettingsSection } from "../lib/snapshot";
-import { COLUMN_NAMES, LABELS, SECTION_NAMES, valueText, type FactContext } from "./facts";
+import { COLUMN_NAMES, LABELS, SECTION_NAMES, SIDEBAR_FOLDERS, SIDEBAR_SECTIONS, valueText, type FactContext } from "./facts";
 import { keysDoneText } from "./keys";
 import { historyText } from "./sections";
 
@@ -69,6 +69,22 @@ export function changeText(last: LastChange, ctx: FactContext, detail: ChangeDet
       return keysDoneText(change.value, undone);
     case "favorite":
       return undone ? "Annulé : les favoris reviennent comme avant." : favoriteText(change.value, favorites, detail.movedWithin);
+    // Barre latérale (mockup `barre-laterale`): « Section Récents : affichée. », « Dossier Images : affiché. »
+    case "sidebarSectionShown":
+    case "sidebarFolder": {
+      const [what, name] =
+        change.key === "sidebarFolder"
+          ? ["Dossier", SIDEBAR_FOLDERS.find((f) => f.id === change.value.id)?.name ?? change.value.id]
+          : ["Section", SIDEBAR_SECTIONS[change.value.id].name];
+      const state = change.key === "sidebarFolder" ? (change.value.on ? "affiché" : "masqué") : change.value.on ? "affichée" : "masquée";
+      return undone ? `Annulé : ${what} ${name} revient à ${state}.` : `${what} ${name} : ${state}.`;
+    }
+    case "sidebarMove":
+      return undone ? "Annulé : les sections reviennent dans leur ordre." : `Section déplacée : ${SIDEBAR_SECTIONS[change.value.id].name}.`;
+    // (kept without a last change: never said)
+    case "sidebarWidth":
+    case "sidebarSectionFolded":
+      return "";
     default: {
       const label = LABELS[change.key];
       const value = valueText(change, ctx);

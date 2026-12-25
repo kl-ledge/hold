@@ -200,6 +200,8 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     // lot 5: « Rechercher partout » closed (the lot 5 states put theirs with `ops5`)
     search: null,
     agents: null,
+    // the sidebar (its PR 2): as Rust's fixture has it
+    sidebar: structuredClone(fixture.sidebar),
     indexTip: "Index à jour · 3 lecteurs",
     // lot 5 PR 3: Alt F7's window closed (the lot 5 states put theirs with `ops5`)
     advanced: null,
@@ -1788,3 +1790,12 @@ STATES.push(
 );
 // (under 560 px of height the section scrolls in .hold-set-scroll, not in its form: 0.8.1)
 STATES.at(-1).settingsAct = { scrollEnd: ".hold-set-scroll" };
+
+// Barre latérale, PR 5: Paramètres › Barre latérale (mockup barre-laterale, « Les réglages »), at rest and with Récents checked
+LOT6["barre-recents"] = (s) => {
+  s.settings.values.sidebar.sections = s.settings.values.sidebar.sections.map((x) => (x.id === "recents" ? { ...x, shown: true } : x));
+};
+STATES.push(
+  { name: "parametres-barre", state: "normal", settingsSection: "Barre latérale" },
+  { name: "parametres-barre-recents", state: "normal", ops6: "barre-recents", settingsSection: "Barre latérale" },
+);
