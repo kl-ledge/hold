@@ -1703,7 +1703,8 @@ const op = (state, title, status, detail, more = {}) => ({
   titleTip: title,
   action: actionOf(title),
   actionTip: actionOf(title),
-  from: null,
+  // (where it works: the folder the detail names, « dans D:\\Factures »)
+  from: /^(?:dans|depuis) ([^,]+)/.exec(detail)?.[1] ?? null,
   to: title.includes(" → ") && !title.startsWith("Renommer ") ? title.split(" → ")[1] : null,
   endedAt: ["done", "undone", "stopped", "refused", "errors"].includes(state) ? ENDED_AT : null,
   state,
@@ -1718,7 +1719,11 @@ const op = (state, title, status, detail, more = {}) => ({
   ...more,
 });
 const asks = (title, detail) => op("approval", title, "attend votre réponse", detail, { canShow: false });
-const moving = () => op("running", "Déplacer 12 fichiers → D:\\Factures", `62${NBSP}%`, "184 Mo/s · encore 0:41", { percent: 62 });
+const moving = () =>
+  op("running", "Déplacer 12 fichiers → D:\\Factures", `62${NBSP}%`, "184 Mo/s · encore 0:41", {
+    percent: 62,
+    from: "D:\\Téléchargements",
+  });
 const undoable = { canUndo: true };
 const renamed = () => op("done", "Renommer scan.pdf → facture-12.pdf", "", "dans D:\\Factures", undoable);
 /** codex, gone. */
@@ -1778,7 +1783,13 @@ const AGENT_SCENES = {
   deuxtravail: (s) =>
     (s.agents = agentsView(
       [moving()],
-      [{ ...codex(), connected: true, ops: [op("waiting", "Copier 48 fichiers → E:\\Sauvegarde", "attend son tour", "depuis D:\\photos")] }],
+      [
+        {
+          ...codex(),
+          connected: true,
+          ops: [op("waiting", "Copier 48 fichiers → E:\\Sauvegarde", "attend son tour", "depuis D:\\photos", { canShow: false })],
+        },
+      ],
     )),
   question: (s) => (s.agents = agentsView(usual(), [codex()])),
   vide: (s) => (s.agents = agentsView([])),
@@ -1837,6 +1848,8 @@ for (const [name, set] of Object.entries(AGENT_SCENES)) {
       a.nth ??= null;
       a.display ??= { claude: "Claude Code", codex: "Codex" }[a.harness] ?? a.client;
     }
+    // (the lines that ended, ended 2 minutes ago, as the mockup dates them)
+    return { now: ENDED_AT + 2 * 60_000 };
   };
   for (const size of [
     [1180, 760],
