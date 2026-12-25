@@ -592,7 +592,7 @@ function Test-Background([string]$Beside, [string]$Exe, [string]$AppData, [strin
         [void][Desk]::GetWindowRect($script:Window, [ref]$r)
         Assert-That ($r.Left -eq $place.x -and $r.Top -eq $place.y) "the window is at $($r.Left), $($r.Top), not at $($place.x), $($place.y)"
         Assert-That (Test-Path $doomed) 'the file went without an answer'
-        [void](Invoke-AgentTool 'cancel' @{ operation = $script:Asked })
+        [void](Invoke-AgentText 'cancel' @{ operation = $script:Asked })
     }
     Step 'once shown, Hold is the person''s: it does not close by itself' {
         Stop-Agent
