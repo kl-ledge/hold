@@ -16,7 +16,10 @@ test("no agent, then a panel in every state and each question of an agent, pass 
   const op = agents.conflict.agents.agents[0]!.ops[0]!;
   const withOp = (more: object) => ({
     ...fixture,
-    agents: { ...agents.conflict.agents, agents: [{ name: "a", connected: true, ops: [{ ...op, ...more }] }] },
+    agents: {
+      ...agents.conflict.agents,
+      agents: [{ name: "a", client: "a", harness: null, nth: null, display: "a", connected: true, ops: [{ ...op, ...more }] }],
+    },
   });
   expect(isSnapshot(withOp({}))).toBe(true);
   expect(isSnapshot(withOp({ state: "gone" }))).toBe(false);
