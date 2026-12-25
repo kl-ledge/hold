@@ -23,6 +23,7 @@ pub mod listing;
 pub mod look;
 pub mod mask;
 pub mod messages;
+pub mod multi_rename;
 pub mod open_request;
 pub mod ops;
 pub mod path;
