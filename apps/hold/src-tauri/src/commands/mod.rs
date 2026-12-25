@@ -14,6 +14,7 @@
 
 pub mod act;
 pub mod agents;
+pub mod disk_usage;
 pub mod drives;
 pub mod favorites;
 pub mod jumps;
