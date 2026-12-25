@@ -149,6 +149,8 @@ async function render(browser, base, shot) {
           if (cmd === "get_snapshot") return snap;
           if (cmd === "plugin:event|listen") return ((listening[args.event] ??= []).push(args.handler), args.handler);
           if (cmd === "preview_text") return text;
+          // the file a scene picks in Windows' open dialog (states.cjs `openPath`); none otherwise
+          if (cmd === "plugin:dialog|open") return snap.openPath ?? null;
           // Raccourcis clavier: what the scene's combination answers (states.cjs, lot 6)
           if (cmd === "keymap_try") return snap.keyTry ?? { kind: "free", keys: args.keys, shown: args.keys };
           if (cmd === "rows")

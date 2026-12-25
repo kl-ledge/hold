@@ -1336,7 +1336,7 @@ export type KeymapPreview =
   | { state: "unreadable"; path: string; reason: string }
   /** « Ce fichier n'est pas un fichier de raccourcis de Hold. » */
   | { state: "notKeymap"; path: string }
-  /** A `wincmd.ini`: « Importer depuis Total Commander » instead. */
+  /** A `wincmd.ini`, Total Commander's: Hold says so and refuses it as a keymap. */
   | { state: "totalCommander"; path: string }
   | {
       state: "ready";
