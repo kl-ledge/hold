@@ -9,9 +9,11 @@ import { clickRow } from "../lib/clickRow";
 import { rightClick } from "../lib/contextMenu";
 import { middle } from "../lib/middle";
 import type { RowCache } from "../lib/rowCache";
-import { ROW_HIDDEN, ROW_MARKED, type RenameView, type Row, type TabId, type TabView } from "../lib/snapshot";
+import { ROW_HIDDEN, ROW_MARKED, type RenameView, type Row, type Copied, type TabId, type TabView } from "../lib/snapshot";
+import { lights } from "../lib/copyFlash";
 import { useSettled } from "../lib/useSettled";
 import { useViewport } from "../lib/useViewport";
+import { CopiedLight } from "./CopiedLight";
 import { RenameField } from "./RenameField";
 import { RowIcon } from "./RowIcon";
 
@@ -39,6 +41,7 @@ export function FileList({
   extAside = false,
   colors = [],
   cache,
+  flash = null,
   onLayout,
   steer,
 }: {
@@ -49,6 +52,8 @@ export function FileList({
   /** Each colour rule's colour as drawn, at the index a row's 9th cell gives. */
   colors?: readonly string[];
   cache: RowCache;
+  /** What was just copied as text from this tab: its rows light up. */
+  flash?: Copied | null;
   onLayout: (pageRows: number, columns: number) => void;
   steer: Steer;
 }) {
@@ -106,6 +111,7 @@ export function FileList({
           rightClick(e, tab.id, generation, { row: i });
         }}
       >
+        {flash && lights(flash, i, marked) && <CopiedLight key={flash.seq} />}
         {drawn &&
           cells.map((c, at) =>
             cellOf(c, at, {
