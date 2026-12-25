@@ -1047,6 +1047,7 @@ mod on_disk {
                     search: None,
                     facts: None,
                     finder: None,
+                    measurer: None,
                 },
             );
             hub.intent(Core::start);

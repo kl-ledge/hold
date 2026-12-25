@@ -13,6 +13,8 @@ use crate::finder::{FindSkip, FindSource, Member, members_of};
 /// Windows' `ERROR_SHARING_VIOLATION` and `ERROR_LOCK_VIOLATION`.
 const SHARING_VIOLATION: i32 = 32;
 const LOCK_VIOLATION: i32 = 33;
+/// Windows' `ERROR_DEVICE_NOT_CONNECTED`: the drive was unplugged.
+const DEVICE_NOT_CONNECTED: u32 = 1167;
 
 /// How many entries a listing hands over at once.
 const LIST_BATCH: usize = 4096;
@@ -26,10 +28,7 @@ impl FindSource for WinFind {
         hold_win::listing::list_dir(dir, LIST_BATCH, &|| false, &mut |batch| {
             entries.extend(batch)
         })
-        .map_err(|e| match e {
-            ListError::NotFound | ListError::NoMedia | ListError::NotReady => FindSkip::Gone,
-            _ => FindSkip::Refused,
-        })?;
+        .map_err(|e| skip_of_listing(&e))?;
         Ok(entries)
     }
 
@@ -56,10 +55,22 @@ impl FindSource for WinFind {
     }
 }
 
+/// Why a folder could not be listed. A drive unplugged meanwhile is gone (decision 74): the
+/// measure asks its root and stops with what it found. Only the walks read it this way: a pane
+/// still lists `ListError::Os(1167)` as before.
+fn skip_of_listing(e: &ListError) -> FindSkip {
+    match e {
+        ListError::NotFound | ListError::NoMedia | ListError::NotReady => FindSkip::Gone,
+        ListError::Os(DEVICE_NOT_CONNECTED) => FindSkip::Gone,
+        _ => FindSkip::Refused,
+    }
+}
+
 /// Why a file could not be opened.
 fn skip_of(e: &io::Error) -> FindSkip {
     match e.raw_os_error() {
         Some(SHARING_VIOLATION | LOCK_VIOLATION) => FindSkip::Locked,
+        Some(e) if e == DEVICE_NOT_CONNECTED as i32 => FindSkip::Gone,
         _ if e.kind() == io::ErrorKind::NotFound => FindSkip::Gone,
         _ => FindSkip::Refused,
     }
@@ -126,6 +137,26 @@ mod tests {
         rule
     }
 
+    /// Decision 74: a drive unplugged meanwhile (`ERROR_DEVICE_NOT_CONNECTED`, 1167) is gone, not
+    /// refused, so the measure stops with what it found; a folder refused stays refused.
+    #[test]
+    fn a_drive_unplugged_is_gone_not_refused() {
+        for e in [
+            ListError::NotFound,
+            ListError::NoMedia,
+            ListError::NotReady,
+            ListError::Os(DEVICE_NOT_CONNECTED),
+        ] {
+            assert_eq!(skip_of_listing(&e), FindSkip::Gone, "{e:?}");
+        }
+        for e in [ListError::AccessDenied, ListError::Os(1117)] {
+            assert_eq!(skip_of_listing(&e), FindSkip::Refused, "{e:?}");
+        }
+        let unplugged = io::Error::from_raw_os_error(DEVICE_NOT_CONNECTED as i32);
+        assert_eq!(skip_of(&unplugged), FindSkip::Gone);
+        assert_eq!(skip_of(&io::Error::from_raw_os_error(5)), FindSkip::Refused);
+    }
+
     #[test]
     fn offline_attribute_is_online_only() {
         for bit in 0..32 {
@@ -156,6 +187,40 @@ mod tests {
             [dir.join("ici.txt")]
         );
         assert_eq!(end.online, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Utilisation du disque on a real folder: a junction is neither followed nor counted, a
+    /// file online only is counted by its size.
+    #[test]
+    fn the_measure_skips_junctions_and_counts_online_only_files() {
+        let dir = temp("usage");
+        std::fs::create_dir_all(dir.join("sous")).unwrap();
+        std::fs::write(dir.join("a.txt"), b"abc").unwrap();
+        std::fs::write(dir.join(r"sous\b.txt"), b"12345").unwrap();
+        let mut cloud = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .attributes(FILE_ATTRIBUTE_OFFLINE)
+            .open(dir.join("nuage.txt"))
+            .unwrap();
+        io::Write::write_all(&mut cloud, b"1234567").unwrap();
+        drop(cloud);
+        let made = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(dir.join("lien"))
+            .arg(dir.join("sous"))
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+
+        let (tree, gone) = crate::disk_usage::measure(&WinFind, &dir, &|| false, &mut |_| {});
+        assert!(!gone && !tree.stopped());
+        assert_eq!(tree.size(0), 3 + 5 + 7, "the junction counts for nothing");
+        assert_eq!((tree.files(0), tree.folders(0)), (3, 1));
+        assert_eq!(tree.uncounted().online_only, 1);
+        assert!(tree.find(&dir.join("lien")).is_none(), "nor is it an entry");
+        let _ = std::fs::remove_dir(dir.join("lien"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
