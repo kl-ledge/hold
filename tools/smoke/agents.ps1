@@ -253,7 +253,12 @@ function Reset-Agents([switch]$KeepWork) {
 # A check that leaves nothing behind (its failure's picture is taken before).
 function AgentStep([string]$Name, [scriptblock]$Body, [switch]$KeepWork) {
     Step $Name $Body
-    try { Reset-Agents -KeepWork:$KeepWork } catch { Add-Warning "after « $Name »: $_" }
+    # (a failed check of its own: the next ones do not start from where they should)
+    try { Reset-Agents -KeepWork:$KeepWork }
+    catch {
+        $why = $_
+        Step "put back after « $Name »" { throw $why }
+    }
 }
 
 # The whole pass: $Work gets a folder of its own, neither pane shows it.
