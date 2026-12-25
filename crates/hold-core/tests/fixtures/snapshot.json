@@ -480,6 +480,11 @@
       "context": "list"
     },
     {
+      "keys": "Ctrl+M",
+      "action": "multiRename",
+      "context": "list"
+    },
+    {
       "keys": "Shift+Delete",
       "action": "deletePermanent",
       "context": "list"
@@ -1147,6 +1152,7 @@
   "search": null,
   "indexTip": "",
   "advanced": null,
+  "multiRename": null,
   "settings": {
     "file": {
       "state": "ok"

@@ -23,6 +23,7 @@ mod intents;
 mod jumps;
 mod kept;
 mod keys;
+mod multi_rename;
 mod ops;
 mod outside;
 mod pane;
@@ -68,6 +69,8 @@ mod key_tests;
 mod list_tests;
 #[cfg(test)]
 mod mark_tests;
+#[cfg(test)]
+mod multi_rename_tests;
 #[cfg(test)]
 mod ops_tests;
 #[cfg(test)]
@@ -136,6 +139,7 @@ pub use keys::{
     FileFault, KEYMAP_FILE_MAX, KeyCategoryView, KeyCell, KeyDone, KeyLoser, KeyRow, KeymapFileJob,
     KeymapPreview, KeymapState, KeysView, SchemeDiffRow,
 };
+pub use multi_rename::{MultiRenameView, NO_MULTI_RENAME, RenameLineView, RenameLines};
 pub use ops::{
     Asker, BinCheckJob, Conflict, ConflictChoice, DestCheckJob, DestRefused, Facts, OpAnswer,
     OpControl, OpJob, RenameCheckJob, RoomChoice,
@@ -695,6 +699,8 @@ pub struct Core {
     /// The folders the tabs last went to, for the sidebar's Récents (`recentFolders`): kept
     /// as read and written back.
     pub(crate) recent_folders: Vec<String>,
+    /// Ctrl M's window, while it is open (lot 8).
+    pub(crate) multi_rename: Option<multi_rename::MultiRenameWin>,
     /// The session's tabs have been listed ([`start`](Self::start)).
     pub(crate) started: bool,
     /// What launches of `hold.exe` asked while a window waited for an answer, in order.
@@ -761,6 +767,7 @@ impl Core {
             copied: None,
             search: search::Searches::new(&settings.search_history, &settings.index_drives),
             advanced: None,
+            multi_rename: None,
             advanced_names: settings
                 .advanced_names
                 .iter()
