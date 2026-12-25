@@ -9,10 +9,13 @@ use std::time::{Duration, Instant};
 
 use hold_core::keymap::Action;
 use hold_core::ops::queue::Lanes;
-use hold_core::ops::view::{CardState, DialogKind, QuestionView};
-use hold_core::ops::{Done, OnConflict, OpId, Outcome, Progress, Resolve, Step, Work};
+use hold_core::ops::view::{CardState, DialogKind, OpsWindow, QuestionView};
+use hold_core::ops::{
+    Done, Mode, OnConflict, OpId, Outcome, Progress, Resolve, Source, Step, Work,
+};
+use hold_core::settings::Copies;
 use hold_core::snapshot::{ListingState, Snapshot};
-use hold_core::state::{Conflict, ConflictChoice, Effects, Facts, OpJob};
+use hold_core::state::{AgentOpState, Conflict, ConflictChoice, Core, Effects, Facts, OpJob};
 
 use super::{Rig, rig};
 use crate::ops::{OpCtl, OpSource};
@@ -271,6 +274,206 @@ fn runs_by_lanes_from_core_rule() {
     let _ = (e1, f);
 }
 
+/// An agent's copy goes through the service as the person's: its progress and its end come back,
+/// the check and the speed limit of the settings hold for it, and the copies window stays closed.
+#[test]
+fn an_agent_s_copy_runs_out_of_sight() {
+    let r = rig(None);
+    r.ready();
+    let seen = Arc::new(Mutex::new(None));
+    let (told, fake) = (seen.clone(), Arc::downgrade(&r.ops));
+    r.ops.behave(move |work, ctl| {
+        *told.lock().unwrap() = Some((ctl.verify(), ctl.limit_flag().load(Ordering::SeqCst)));
+        ctl.progress(Progress {
+            bytes: 40,
+            total_bytes: 100,
+            ..Progress::default()
+        });
+        let to = dest(work);
+        while (fake.upgrade()).is_some_and(|f| !f.released.lock().unwrap().contains(&to)) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Outcome {
+            done: vec![Done::Copied {
+                from: PathBuf::from(r"D:\y\a.txt"),
+                to: hold_core::path::join(&to, "a.txt"),
+            }],
+            ..Outcome::default()
+        }
+    });
+    r.start(|_| Effects {
+        copies: Some(Copies {
+            speed_limit: Some(20),
+            verify: true,
+        }),
+        ..Effects::default()
+    });
+    let ids = r.start(|core| {
+        let agent = core.agent_joined("claude-code");
+        let work = Work::Transfer {
+            mode: Mode::Copy,
+            sources: vec![Source::new(Path::new(r"D:\y"), "a.txt", false)],
+            dest: PathBuf::from(r"E:\un"),
+            folder: true,
+            on_conflict: OnConflict::Ask,
+            answers: Vec::new(),
+            asked: Vec::new(),
+        };
+        core.agent_start(agent, work, true).1
+    });
+    let hub = r.hub.handle();
+    let now = || hub.read(|core| core.agent_op(ids[0])).flatten().unwrap();
+    until("its progress", || now().percent == 40);
+    assert_eq!(*seen.lock().unwrap(), Some((true, 20 << 20)));
+    // (past the time a card takes to show)
+    std::thread::sleep(Duration::from_millis(800));
+    let shown = r.snap().ops;
+    assert_eq!(shown.window, OpsWindow::Closed);
+    assert!(shown.cards.is_empty());
+    r.ops
+        .released
+        .lock()
+        .unwrap()
+        .insert(PathBuf::from(r"E:\un"));
+    until("its end", || now().state == AgentOpState::Done);
+    assert!(now().undoable && !r.snap().ops.can_undo);
+}
+
+/// The copy an agent asks of `D:\y\a.txt` to `E:\agent`.
+fn agent_copy(r: &Rig) -> OpId {
+    let ids = r.start(|core| {
+        let agent = core.agent_joined("claude-code");
+        let work = Work::Transfer {
+            mode: Mode::Copy,
+            sources: vec![Source::new(Path::new(r"D:\y"), "a.txt", false)],
+            dest: PathBuf::from(r"E:\agent"),
+            folder: true,
+            on_conflict: OnConflict::Ask,
+            answers: Vec::new(),
+            asked: Vec::new(),
+        };
+        core.agent_start(agent, work, true).1
+    });
+    ids[0]
+}
+
+fn agent_state(r: &Rig, id: OpId) -> AgentOpState {
+    let now = r.hub.handle().read(move |core| core.agent_op(id));
+    now.flatten().expect("the operation is kept").state
+}
+
+/// The agent's copy asks about a name; the person's go on until their destination is released.
+/// Gives what the agent's copy got.
+fn agent_asks(fake: &Arc<FakeOps>) -> Arc<Answered> {
+    let answered = Arc::new(Mutex::new(None));
+    let (got, me) = (answered.clone(), Arc::downgrade(fake));
+    fake.behave(move |work, ctl| {
+        let to = dest(work);
+        if to == Path::new(r"E:\agent") {
+            let facts = Facts {
+                size: 10,
+                modified_ms: 0,
+            };
+            let answer = ctl.ask(vec![Conflict {
+                source: PathBuf::from(r"D:\a.txt"),
+                name: "a.txt".into(),
+                folder: to,
+                new: facts,
+                existing: facts,
+                mismatched: false,
+                free_name: "a (2).txt".into(),
+            }]);
+            let cancelled = answer.is_none();
+            *got.lock().unwrap() = Some(answer);
+            return Outcome {
+                cancelled,
+                ..Outcome::default()
+            };
+        }
+        let released = |f: Arc<FakeOps>| f.released.lock().unwrap().contains(&to);
+        while !ctl.cancelled() && me.upgrade().is_some_and(|f| !released(f)) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Outcome {
+            cancelled: ctl.cancelled(),
+            ..Outcome::default()
+        }
+    });
+    answered
+}
+
+/// An agent's conflict holds nobody back: the person's copy to the same disk runs while it waits,
+/// then ends before the answer reaches the agent's thread, which ends too.
+#[test]
+fn an_agent_s_conflict_waits_beside_the_person_s_copy() {
+    let r = rig(None);
+    r.ready();
+    let answered = agent_asks(&r.ops);
+    let id = agent_copy(&r);
+    let state = || agent_state(&r, id);
+    until("its question", || state() == AgentOpState::Asking);
+    assert!(r.snap().ops.question.is_none());
+    let mine = r.copy("a.txt", r"E:\un");
+    let runs = || {
+        let running = r.ops.running.lock().unwrap();
+        running.iter().any(|w| dest(w) == Path::new(r"E:\un"))
+    };
+    until("the person's copy under way", runs);
+    r.hub.intent_wait(move |core| {
+        core.agent_question_open(id);
+        core.answer_conflict(id, 0, ConflictChoice::Replace, false)
+    });
+    assert_eq!(state(), AgentOpState::Waiting);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(answered.lock().unwrap().is_none(), "the disk is taken");
+    assert!(runs(), "and the person's copy goes on");
+    let to = PathBuf::from(r"E:\un");
+    r.ops.released.lock().unwrap().insert(to);
+    until("its end", || state() == AgentOpState::Done);
+    let given = vec![(PathBuf::from(r"E:\agent\a.txt"), Resolve::Replace)];
+    assert_eq!(*answered.lock().unwrap(), Some(Some(given)));
+    assert_ne!(mine, id);
+}
+
+/// Stopped, or Hold closing, no thread is left waiting: neither for the answer, nor, answered, for
+/// the disk.
+#[test]
+fn an_agent_s_question_never_keeps_its_thread() {
+    for (answer, quit) in [(false, false), (true, false), (false, true), (true, true)] {
+        let r = rig(None);
+        r.ready();
+        let answered = agent_asks(&r.ops);
+        let id = agent_copy(&r);
+        let state = || agent_state(&r, id);
+        until("its question", || state() == AgentOpState::Asking);
+        r.copy("a.txt", r"E:\un");
+        if answer {
+            until("the person's copy under way", || {
+                r.ops.running.lock().unwrap().len() == 2
+            });
+            r.hub.intent_wait(move |core| {
+                core.agent_question_open(id);
+                core.answer_conflict(id, 0, ConflictChoice::Skip, false)
+            });
+            assert_eq!(state(), AgentOpState::Waiting);
+        }
+        if quit {
+            r.hub.intent_wait(|core| core.act(Action::Quit, 10, 1));
+            r.hub.intent_wait(|core| {
+                core.dialog_submit("", OnConflict::Ask, false, core.dialog_shown())
+            });
+            assert!(r.hub.close_ops(Duration::from_secs(20)));
+        } else {
+            r.hub
+                .intent_wait(move |core| core.agent_cancel(None, id).unwrap());
+            until("its end", || state() == AgentOpState::Cancelled);
+        }
+        assert_eq!(*answered.lock().unwrap(), Some(None));
+        let released = &r.ops.released;
+        released.lock().unwrap().insert(PathBuf::from(r"E:\un"));
+    }
+}
+
 #[test]
 fn progress_throttled_to_10_per_second() {
     let r = rig(None);
@@ -305,6 +508,35 @@ fn progress_throttled_to_10_per_second() {
         "{published} snapshots in {secs:.2} s"
     );
     let _ = id;
+}
+
+/// Each change is looked at: a window of the person that covers an agent's question sends it back to
+/// the indicator, though nobody drew it in between.
+#[test]
+fn a_window_of_the_person_sends_an_agent_s_question_back() {
+    let r = rig(None);
+    r.ready();
+    let _answered = agent_asks(&r.ops);
+    let id = agent_copy(&r);
+    until("its question", || {
+        agent_state(&r, id) == AgentOpState::Asking
+    });
+    let open = move |core: &mut Core| {
+        core.agent_question_open(id);
+        Effects::default()
+    };
+    r.hub.intent_wait(open);
+    assert!(r.snap().ops.question.is_some());
+    r.hub
+        .intent_wait(|core| core.act(Action::AdvancedSearch, 10, 1));
+    r.hub.intent_wait(|core| {
+        core.advanced_cancel();
+        Effects::default()
+    });
+    assert_eq!(r.snap().ops.question, None);
+    assert_eq!(agent_state(&r, id), AgentOpState::Asking);
+    r.hub.intent_wait(open);
+    assert!(r.snap().ops.question.is_some());
 }
 
 #[test]
@@ -351,7 +583,7 @@ fn question_blocks_op_thread_not_hub() {
 /// The answer reaches the waiting thread, which ends.
 fn answered_resumes(r: &Rig, id: OpId, answered: &Answered) {
     r.hub
-        .intent(move |core| core.answer_conflict(id, ConflictChoice::Skip, false));
+        .intent(move |core| core.answer_conflict(id, 0, ConflictChoice::Skip, false));
     until("the answer", || answered.lock().unwrap().is_some());
     assert_eq!(
         answered.lock().unwrap().clone().unwrap(),
@@ -807,7 +1039,7 @@ mod on_disk {
         };
         assert!(text.starts_with("« f000.txt » existe déjà dans "), "{text}");
         real.hub
-            .intent(move |core| core.answer_conflict(op, ConflictChoice::Replace, false));
+            .intent(move |core| core.answer_conflict(op, 0, ConflictChoice::Replace, false));
         real.until("the copy done", 120, |s| s.ops.can_undo);
         let mut expected: Vec<String> = (0..200).map(|i| format!("f{i:03}.txt")).collect();
         expected.sort();

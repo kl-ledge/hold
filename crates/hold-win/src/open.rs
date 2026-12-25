@@ -248,7 +248,7 @@ fn error_of(code: u32) -> OpenError {
 }
 
 /// The 8.3 form of `path`, without the `\\?\` prefix; `None` when Windows has none to give.
-fn short_path(path: &Path) -> Option<PathBuf> {
+pub fn short_path(path: &Path) -> Option<PathBuf> {
     let long = long_path(path);
     let mut buf = vec![0u16; 1024];
     loop {

@@ -8,15 +8,15 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use hold_archive::{ArchiveError, CompressOptions, Format, Table, Watcher};
-use hold_core::messages::WRONG_PASSWORD;
+use hold_archive::{ArchiveError, CompressOptions, Format, LINKS_NAMED, Table, Watcher};
+use hold_core::messages::{ARCHIVE_LOCKED, WRONG_PASSWORD};
 use hold_core::ops::{Done, Failure, OnConflict, Outcome, PackFormat, Progress, Source};
 use hold_core::path;
 use hold_core::settings::PackLevel;
 use hold_win::wide::verbatim;
 
 use super::extract::{PAUSED_TICK, Stop, needs_password};
-use super::ops::{Given, Run, free_path, name_of, stamp_of};
+use super::ops::{Given, Run, folder_there, free_path, name_of, stamp_of};
 use crate::ops::OpCtl;
 
 /// How hard a new archive is compressed, from 0 to 9 (`archives.level`): « Normale » is what
@@ -113,7 +113,7 @@ impl Run<'_> {
         );
         let failed = match made {
             Ok(stats) => {
-                self.out.links = stats.skipped_links;
+                self.left_out(stats.skipped_links, stats.links_named);
                 self.out.done.push(archive_made(stats.path, &stats.folders));
                 stats.failed
             }
@@ -141,7 +141,7 @@ impl Run<'_> {
         for archive in archives {
             let read = tables.table(archive, &|| ctl.cancelled());
             let read = read.map_err(Stop::from).and_then(|table| {
-                let known = tables.passwords().get(archive).is_some();
+                let known = self.password(archive).is_some();
                 match !known && needs_password(&table, &[], "") {
                     true => Err(Stop::Locked(false)),
                     false => Ok(table),
@@ -175,6 +175,13 @@ impl Run<'_> {
         let kept: Vec<PathBuf> = archives.iter().flat_map(parts).collect();
         let mut used = Vec::new();
         self.each(&opened, archives.len() > 1, |sub, archive, table| {
+            // (gone since the last archive)
+            if sub.ctl.quiet()
+                && let Err(gone) = folder_there(dest)
+            {
+                sub.out.fatal = Some(gone);
+                return;
+            }
             let into = match table.single_root() {
                 Some(_) => dest.to_path_buf(),
                 None => {
@@ -194,7 +201,7 @@ impl Run<'_> {
             return;
         };
         self.each(&opened, archives.len() > 1, |sub, archive, table| {
-            let password = sub.on.tables.passwords().get(archive);
+            let password = sub.password(archive);
             let tell = sub.tell(table.weight(""));
             let testing = Testing {
                 ctl: sub.ctl,
@@ -255,9 +262,11 @@ impl Run<'_> {
         }
         let mut fatal = out.fatal;
         if out.locked.is_some() {
-            // (it is asked for the next time)
-            self.on.tables.passwords().forget(archive);
-            fatal = Some(WRONG_PASSWORD.to_string());
+            self.forget_password(archive);
+            fatal = Some(match self.ctl.quiet() {
+                true => ARCHIVE_LOCKED.to_string(),
+                false => WRONG_PASSWORD.to_string(),
+            });
         }
         let name = name_of(archive);
         match fatal {
@@ -280,6 +289,13 @@ impl Run<'_> {
             }
         }
         self.out.links += out.links;
+        let named = out.links_named.into_iter().map(|link| match several {
+            true => format!("{}\\{link}", name_of(archive)),
+            false => link,
+        });
+        self.out.links_named.extend(named);
+        self.out.links_named.truncate(LINKS_NAMED);
+        self.out.skipped += out.skipped;
         self.out.files += out.files;
         self.out.unverified |= out.unverified;
         self.out.open_ended |= out.open_ended;

@@ -111,6 +111,7 @@ export type Action =
   | "undo"
   | "redo"
   | "showQueue"
+  | "showAgents"
   | "pauseAll"
   | "cancelCurrent"
   | "queue"
@@ -446,6 +447,8 @@ export interface Snapshot {
   favorites: FavoriteView[];
   /** The operations: the copies window, its indicator, the question asked, undo and redo. */
   ops: OpsView;
+  /** The « Agents » panel and its indicator, or `null` until an agent came: no indicator then. */
+  agents: AgentsView | null;
   /** The operation window open (Copier, Supprimer, Nouveau dossier…), or `null`. */
   dialog: DialogView | null;
   /** The quick view (Ctrl Q), or `null` while closed: in the place of the inactive pane, or at the right of the only one. `panes` keeps the pane it hides. */
@@ -473,6 +476,8 @@ export type SettingChange =
   | { key: "showHidden"; value: boolean }
   | { key: "letters"; value: Letters }
   | { key: "functionBar"; value: boolean }
+  /** Agents may connect; off, those connected are gone at once. */
+  | { key: "agents"; value: boolean }
   | { key: "editor"; value: string | null }
   | { key: "theme"; value: ThemeChoice }
   /** `null`: Berth's under « Comme Berth », else coral. */
@@ -774,6 +779,8 @@ export interface SettingsView {
   notSaved: SaveFailure | null;
   notes: SettingsNote[];
   last: LastChange | null;
+  /** The agents' access shown was chosen while the file was broken, for this run: the file says the contrary. */
+  agentsForRun: boolean;
   values: SettingsValues;
   /** Each setting's default, as `values` writes it (« Rétablir cette rubrique » lists « before → after »). */
   defaults: SettingsValues;
@@ -1003,11 +1010,13 @@ export interface Indicator {
   label: string;
 }
 
-/** The question asked: a name that exists, or not enough room. */
+/** The question asked: a name that exists, not enough room, or the permanent deletion an agent asks for. */
 export type QuestionView =
   | {
       kind: "conflict";
       op: number;
+      /** Its place among those the operation asked about: an answer gives it back. */
+      at: number;
       text: string;
       newLine: string;
       existingLine: string;
@@ -1017,7 +1026,17 @@ export type QuestionView =
       forRest: string | null;
       refusal: string | null;
     }
-  | { kind: "room"; op: number; text: string };
+  | { kind: "room"; op: number; text: string }
+  /** `items`: every one of them. */
+  | { kind: "delete"; op: number; count: number; items: ApprovalItem[] };
+
+/** An item of a permanent deletion. */
+export interface ApprovalItem {
+  /** Its whole path, what could disguise it written out. */
+  path: string;
+  /** A folder: all it holds goes too. */
+  folder: boolean;
+}
 
 /** The operations' part of the snapshot. */
 export interface OpsView {
@@ -1032,8 +1051,71 @@ export interface OpsView {
   indicator: Indicator | null;
   /** One window at a time, in order. */
   question: QuestionView | null;
+  /** The agent whose question it is; missing for the person's own. */
+  askedBy?: string;
+  /** What that agent does, after its name: `copie 12 fichiers vers E:\Sauvegarde`; missing for a permanent deletion. */
+  askedFor?: string;
   canUndo: boolean;
   canRedo: boolean;
+}
+
+/** Where a line of the « Agents » panel stands. */
+export type AgentRowState = "approval" | "asking" | "running" | "waiting" | "done" | "undone" | "stopped" | "refused" | "errors";
+
+/** An operation of an agent, as a line of the panel. */
+export interface AgentOpView {
+  /** Its number, for the buttons. */
+  id: number;
+  /** `Déplacer 12 fichiers → D:\Factures`. */
+  title: string;
+  /** The same, nothing cut: the tooltip. */
+  titleTip: string;
+  state: AgentRowState;
+  /** The state in words, at the right: `attend votre réponse`, `62 %`, `fini`. */
+  status: string;
+  /** The bar, 0 to 100, while it is under way. */
+  percent: number | null;
+  /** The line under the title. */
+  detail: string;
+  /** The same, nothing cut. */
+  detailTip: string;
+  /** « Détails »: what was not done, and the links left out. */
+  errors: Failure[];
+  /** How many more there are. */
+  errorsMore: number;
+  /** « Annuler » is offered. */
+  canUndo: boolean;
+  /** « Montrer » is offered. */
+  canShow: boolean;
+}
+
+/** An agent and its operations: the questions, what is under way, then the rest, the latest first. */
+export interface AgentView {
+  name: string;
+  connected: boolean;
+  ops: AgentOpView[];
+}
+
+/** The permanent deletion on screen: the first items (100 at most) and how many more there are. */
+export interface ApprovalView {
+  op: number;
+  agent: string;
+  /** `Supprimer définitivement 100 éléments`. */
+  title: string;
+  items: ApprovalItem[];
+  more: number;
+}
+
+/** What the « Agents » panel shows, and its indicator. */
+export interface AgentsView {
+  agents: AgentView[];
+  /** How many questions wait for an answer. */
+  asking: number;
+  /** How many operations are under way, or wait for their turn. */
+  running: number;
+  /** The indicator's label and tip: `Agents : 1 question, 1 opération en cours`. */
+  label: string;
+  approval: ApprovalView | null;
 }
 
 /** « Si un fichier existe ». */
@@ -1275,7 +1357,7 @@ export interface KeysView {
   /** Lines changed: « + 2 changements ». */
   changes: number;
   categories: KeyCategoryView[];
-  /** The 130 lines, in order. */
+  /** The 131 lines, in order. */
   rows: KeyRow[];
   schemeDiff: SchemeDiffRow[];
   /** From the last `keymapPreview`; `null` before one, after an import, once the window closes. */

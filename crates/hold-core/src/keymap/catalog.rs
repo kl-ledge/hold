@@ -706,6 +706,12 @@ pub static CATALOG: &[CatalogLine] = &[
         None,
     ),
     line(
+        "Afficher le panneau des agents",
+        KeyCategory::Copies,
+        Action::ShowAgents,
+        None,
+    ),
+    line(
         "Mettre en pause ou reprendre",
         KeyCategory::Copies,
         Action::PauseAll,

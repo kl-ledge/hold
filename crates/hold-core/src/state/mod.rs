@@ -12,6 +12,7 @@
 //! [`Core::on_password`].
 
 mod accounts;
+mod agent_panel;
 mod agents;
 mod archives;
 mod clip;
@@ -37,6 +38,12 @@ mod watch;
 mod account_tests;
 #[cfg(test)]
 mod advanced_tests;
+#[cfg(test)]
+mod agent_ops_tests;
+#[cfg(test)]
+mod agent_panel_tests;
+#[cfg(test)]
+mod agent_questions_tests;
 #[cfg(test)]
 mod agents_tests;
 #[cfg(test)]
@@ -115,15 +122,16 @@ use crate::sort::SortSpec;
 use crate::update::UpdateView;
 
 pub use accounts::{AccountJob, ConnectError};
-pub use agents::AgentId;
+pub use agent_panel::{AgentOpView, AgentRowState, AgentShow, AgentView, AgentsView, ApprovalView};
+pub use agents::{AGENT_OPS, AGENT_TOLD, AgentId, AgentOp, AgentOpState, ToDelete};
 pub use clip::{ClipJob, MenuAt, MenuChoice, MenuJob, MenuTarget, PropertiesJob};
 pub use keys::{
     FileFault, KEYMAP_FILE_MAX, KeyCategoryView, KeyCell, KeyDone, KeyLoser, KeyRow, KeymapFileJob,
     KeymapPreview, KeymapState, KeysView, SchemeDiffRow,
 };
 pub use ops::{
-    BinCheckJob, Conflict, ConflictChoice, DestCheckJob, DestRefused, Facts, OpAnswer, OpControl,
-    OpJob, RenameCheckJob, RoomChoice,
+    Asker, BinCheckJob, Conflict, ConflictChoice, DestCheckJob, DestRefused, Facts, OpAnswer,
+    OpControl, OpJob, RenameCheckJob, RoomChoice,
 };
 pub use pane::MAX_CLOSED;
 pub use passwords::PasswordJob;
@@ -653,9 +661,7 @@ pub struct Core {
     /// The agents connected.
     pub(crate) agents: agents::Agents,
     /// Agents may connect (`agents`).
-    pub(crate) agents_on: bool,
-    /// They may not for now, whatever `agents_on` says ([`Core::hold_agents`]).
-    pub(crate) agents_held: bool,
+    pub(crate) agents_access: settings::AgentsAccess,
     /// The quick view and the viewer.
     pub(crate) preview: preview::Previews,
     /// The clock the operations' times are read on.
@@ -728,8 +734,7 @@ impl Core {
             asks: passwords::Asks::default(),
             accounts: accounts::Accounts::default(),
             agents: agents::Agents::default(),
-            agents_on: settings.agents,
-            agents_held: false,
+            agents_access: settings::AgentsAccess::new(settings.agents),
             preview: preview::Previews::default(),
             clock: ops::Clock(Arc::new(std::time::Instant::now)),
             kept: crate::sizes_cache::KeptSizes::default(),
@@ -834,7 +839,7 @@ impl Core {
             keymap: self.keymap_overrides.clone(),
             letters: self.letters,
             function_bar: self.function_bar,
-            agents: self.agents_on,
+            agents: self.agents_access.on,
             editor: self.editor.clone(),
             command_history: self.command_history.clone(),
             favorites: self.favorites.clone(),
