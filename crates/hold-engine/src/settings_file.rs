@@ -9,7 +9,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use hold_core::settings::{self, Read, Settings, Unreadable};
 use hold_core::state::SaveFailure;
@@ -24,6 +24,19 @@ pub const CHECK_EVERY: Duration = Duration::from_secs(1);
 /// 5 s, so that a file held a moment by an antivirus or a sync says nothing (spec « Les
 /// réglages qui ne peuvent pas être enregistrés »).
 pub const FAILS_TOLD: u32 = 5;
+
+/// A navigation (the tabs' folders, the recent folders) is written once in this at most:
+/// going through ten folders writes the file once, not ten times (sidebar plan, decision 3).
+/// Any other change is written at once, with the navigation waiting; quitting writes it too.
+pub const NAVIGATION_EVERY: Duration = Duration::from_secs(2);
+
+/// Whether `next` differs from `before` only by where the tabs are and the recent folders.
+fn only_navigation(before: &Settings, next: &Settings) -> bool {
+    let mut moved = before.clone();
+    moved.session = next.session.clone();
+    moved.recent_folders = next.recent_folders.clone();
+    moved == *next
+}
 
 /// What the file did, for the state.
 #[derive(Debug)]
@@ -71,6 +84,10 @@ struct SettingsShared {
     on_change: Box<dyn Fn(FileEvent) + Send + Sync>,
     /// The settings waiting to be written.
     pending: Mutex<Option<Settings>>,
+    /// When what waits is only a navigation (the tabs' folders, the recent folders): it is
+    /// written then, not at once ([`NAVIGATION_EVERY`]). `None` for a change written at once.
+    /// Locked only while `pending` is.
+    due: Mutex<Option<Instant>>,
     wake: Condvar,
     /// The settings last offered: equal ones are not offered again.
     offered: Mutex<Option<Settings>>,
@@ -120,6 +137,13 @@ struct Disk {
 }
 
 impl SettingsShared {
+    /// Takes what waits, and with it the moment it was due.
+    fn take_pending(&self) -> Option<Settings> {
+        let mut pending = lock(&self.pending);
+        *lock(&self.due) = None;
+        pending.take()
+    }
+
     /// Writes what waits, if it differs from what is on disk. The file is looked at first:
     /// changed by hand, it is read and nothing is written over it, the settings read going
     /// to the state, which offers its own again with them; unreadable (broken, or held by
@@ -137,7 +161,7 @@ impl SettingsShared {
         if disk.broken || disk.unapplied > 0 {
             return lock(&self.pending).is_some();
         }
-        let Some(settings) = lock(&self.pending).take() else {
+        let Some(settings) = self.take_pending() else {
             return false;
         };
         if disk.settings.as_ref() == Some(&settings) {
@@ -252,7 +276,7 @@ impl SettingsShared {
                 // without the file's change, and so is anything offered until the state has
                 // applied it; the state offers its settings again then)
                 disk.unapplied += 1;
-                lock(&self.pending).take();
+                self.take_pending();
                 lock(&self.offered).take();
                 drop(disk);
                 self.out
@@ -304,6 +328,7 @@ impl SettingsDisk {
             out,
             on_change,
             pending: Mutex::new(None),
+            due: Mutex::new(None),
             wake: Condvar::new(),
             offered: Mutex::new(on_disk.clone().or(first)),
             disk: Mutex::new(Disk {
@@ -329,16 +354,32 @@ impl SettingsDisk {
         Self { shared }
     }
 
-    /// Hands `settings` to the writer, unless they are the ones offered last.
+    /// Hands `settings` to the writer, unless they are the ones offered last. Only a
+    /// navigation since then, it is written within [`NAVIGATION_EVERY`], not at once.
     pub fn offer(&self, settings: Settings) {
-        {
+        let navigation = {
             let mut offered = lock(&self.shared.offered);
             if offered.as_ref() == Some(&settings) {
                 return;
             }
+            let navigation = offered
+                .as_ref()
+                .is_some_and(|before| only_navigation(before, &settings));
             *offered = Some(settings.clone());
-        }
-        *lock(&self.shared.pending) = Some(settings);
+            navigation
+        };
+        let mut pending = lock(&self.shared.pending);
+        let mut due = lock(&self.shared.due);
+        // (a change waiting to be written at once stays so; a navigation already waiting
+        // keeps its moment, so that going on navigating does not put it off)
+        *due = match (navigation, pending.is_some(), *due) {
+            (true, false, _) => Some(Instant::now() + NAVIGATION_EVERY),
+            (true, true, Some(at)) => Some(at),
+            _ => None,
+        };
+        *pending = Some(settings);
+        drop(due);
+        drop(pending);
         self.shared.wake.notify_one();
     }
 
@@ -411,6 +452,8 @@ fn run(weak: &Weak<SettingsShared>) {
         };
         {
             let pending = lock(&shared.pending);
+            // (read, and its lock let go at once: it is taken again below)
+            let due = *lock(&shared.due);
             if pending.is_none() || waits {
                 let (pending, waited) = shared
                     .wake
@@ -427,7 +470,25 @@ fn run(weak: &Weak<SettingsShared>) {
                 }
                 #[cfg(not(test))]
                 let _ = waited;
+            } else if let Some(at) = due {
+                // (only a navigation waits: written at its moment, or at once when a change
+                // comes meanwhile; the file is looked at each round still)
+                let left = at.saturating_duration_since(Instant::now());
+                if !left.is_zero() {
+                    let _ = shared
+                        .wake
+                        .wait_timeout(pending, left.min(CHECK_EVERY))
+                        .unwrap_or_else(PoisonError::into_inner);
+                    if lock(&shared.due).is_some_and(|at| at > Instant::now()) {
+                        shared.check();
+                        continue;
+                    }
+                }
             }
+        }
+        // (woken by a navigation alone: it waits for its moment, above)
+        if !waits && lock(&shared.due).is_some_and(|at| at > Instant::now()) {
+            continue;
         }
         // (`write_pending` looks at the file first: an edit made by hand is never written
         // over with what Hold had before it)
