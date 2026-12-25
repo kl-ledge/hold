@@ -378,6 +378,7 @@ impl Core {
             | Work::Duplicate { .. }
             | Work::Recycle { .. }
             | Work::Rename { .. }
+            | Work::MultiRename { .. }
             | Work::NewFolder { .. }
             | Work::NewFile { .. }
             | Work::Extract { .. }
@@ -560,13 +561,10 @@ impl Core {
                 now.undoable &= op.undoing.is_none() && !left.is_empty();
                 now.errors = end.errors.iter().take(AGENT_TOLD).cloned().collect();
                 now.errors_total = end.errors.len();
-                let shown = left.iter().filter(|d| !matches!(d, Done::Binned { .. }));
+                let shown = left.iter().flat_map(|d| results_of(&end.record.work, d));
                 now.results_total = shown.clone().count();
                 now.left_out = end.left_out.clone();
-                now.results = shown
-                    .take(AGENT_TOLD)
-                    .filter_map(|d| result_of(&end.record.work, d))
-                    .collect();
+                now.results = shown.take(AGENT_TOLD).collect();
             }
             None => (now.state, now.percent) = self.agent_op_now(id)?,
         }
@@ -828,6 +826,7 @@ fn not_allowed(work: &Work) -> Option<&'static str> {
         Work::Duplicate { .. }
         | Work::Recycle { .. }
         | Work::Rename { .. }
+        | Work::MultiRename { .. }
         | Work::NewFolder { .. }
         | Work::NewFile { .. }
         | Work::OpenMember { .. }
@@ -901,6 +900,14 @@ fn details(errors: &[Failure], left_out: &LeftOut) -> (Vec<Failure>, u32) {
 }
 
 /// What `done`, of the operation `work`, left that can be shown.
+fn results_of(work: &Work, done: &Done) -> Vec<PathBuf> {
+    if let Done::RenamedAll { dir, names } = done {
+        return (names.iter()).map(|(_, to)| path::join(dir, to)).collect();
+    }
+    result_of(work, done).into_iter().collect()
+}
+
+/// What `done`, of the operation `work`, left that can be shown, when it is one thing.
 fn result_of(work: &Work, done: &Done) -> Option<PathBuf> {
     match done {
         Done::Copied { to, .. }
@@ -909,7 +916,7 @@ fn result_of(work: &Work, done: &Done) -> Option<PathBuf> {
         | Done::Renamed { to, .. }
         | Done::Restored { to, .. } => Some(to.clone()),
         Done::Created { path } => Some(path.clone()),
-        Done::Binned { .. } => None,
+        Done::Binned { .. } | Done::RenamedAll { .. } => None,
         // (the highest folder made: what was asked for is in it)
         Done::Unpacked { path, made } => Some(match work {
             Work::NewFolder { path: asked } => asked.clone(),

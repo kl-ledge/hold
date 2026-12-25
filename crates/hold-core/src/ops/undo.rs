@@ -6,6 +6,7 @@
 //! Hold writes this itself: rustyfiles' undo lives in its app, not copied (spec, « Ce que le
 //! lot reprend de rustyfiles »).
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -55,6 +56,15 @@ pub fn inverse(done: &[Done], seen: &[(PathBuf, Stamp)]) -> Vec<Step> {
                 from: to.clone(),
                 to: from.clone(),
                 seen: at(to),
+            },
+            Done::RenamedAll { dir, names } => Step::RenameAll {
+                dir: dir.clone(),
+                names: (names.iter())
+                    .map(|(f, t)| (t.clone(), f.clone()))
+                    .collect(),
+                seen: (names.iter())
+                    .map(|(_, t)| at(&path::join(dir, t)))
+                    .collect(),
             },
             Done::Binned { from, bin } => Step::Restore {
                 bin: bin.clone(),
@@ -110,7 +120,7 @@ struct Undone<'a> {
     /// What it sent to the bin.
     binned: Paths,
     /// Where it took items from, and where they are since.
-    gone: HashMap<String, &'a Path>,
+    gone: HashMap<String, Cow<'a, Path>>,
     left: Paths,
     /// Where each item it took out of the bin is, by its place there.
     restored: HashMap<String, &'a Path>,
@@ -142,9 +152,22 @@ impl<'a> Undone<'a> {
                     continue;
                 }
                 Done::Moved { from, to } | Done::Renamed { from, to } => {
-                    all.gone.insert(path::key(from), to);
+                    all.gone
+                        .insert(path::key(from), Cow::Borrowed(to.as_path()));
                     all.left.add(from);
                     to
+                }
+                Done::RenamedAll { dir, names } => {
+                    for (from, to) in names {
+                        let (from, to) = (path::join(dir, from), path::join(dir, to));
+                        all.left.add(&from);
+                        all.placed.add(&to);
+                        all.gone.insert(path::key(&from), Cow::Owned(to));
+                    }
+                    for folder in with_parents(dir) {
+                        all.around.add(&folder);
+                    }
+                    continue;
                 }
                 Done::Restored { bin, to } => {
                     all.restored.insert(path::key(bin), to);
@@ -233,6 +256,30 @@ pub fn left_to_undo(done: &[Done], seen: &[(PathBuf, Stamp)], undo: &Outcome) ->
                     },
                     None if undone.binned.hold(to) => Fate::Lost,
                     None => still(d, to),
+                }
+            }
+            // (all or nothing: what the undo did not bring back stays together, if all of it is
+            // still where the operation left it)
+            Done::RenamedAll { dir, names } => {
+                let back = |(from, to): &&(String, String)| {
+                    (undone.gone.get(&path::key(&path::join(dir, to))))
+                        .is_some_and(|now| path::same(now, &path::join(dir, from)))
+                };
+                let rest: Vec<(String, String)> =
+                    names.iter().filter(|n| !back(n)).cloned().collect();
+                let here = |(_, to): &(String, String)| {
+                    let to = path::join(dir, to);
+                    !undone.gone.contains_key(&path::key(&to))
+                        && !undone.binned.hold(&to)
+                        && matches!(still(d, &to), Fate::Left(_))
+                };
+                match rest.is_empty() {
+                    true => Fate::Undone,
+                    false if rest.iter().all(here) => Fate::Left(Done::RenamedAll {
+                        dir: dir.clone(),
+                        names: rest,
+                    }),
+                    false => Fate::Lost,
                 }
             }
             Done::Copied { to: path, .. }
@@ -562,14 +609,17 @@ mod tests {
     /// whole.
     fn left(done: &[Done], undo: &[Done]) -> (Vec<Done>, bool) {
         let seen: Vec<_> = (done.iter())
-            .filter_map(|d| match d {
-                Done::Binned { .. } => None,
+            .flat_map(|d| match d {
+                Done::Binned { .. } => vec![],
                 Done::Copied { to, .. }
                 | Done::Stayed { to, .. }
                 | Done::Moved { to, .. }
                 | Done::Renamed { to, .. }
-                | Done::Restored { to, .. } => Some(to.clone()),
-                Done::Created { path } | Done::Unpacked { path, .. } => Some(path.clone()),
+                | Done::Restored { to, .. } => vec![to.clone()],
+                Done::Created { path } | Done::Unpacked { path, .. } => vec![path.clone()],
+                Done::RenamedAll { dir, names } => {
+                    (names.iter()).map(|(_, to)| path::join(dir, to)).collect()
+                }
             })
             .map(|p| (p, stamp(false, 1, 1, None)))
             .collect();
@@ -580,6 +630,43 @@ mod tests {
         let left = left_to_undo(done, &seen, &undo);
         let whole = left.done.is_empty() && !left.lost;
         (left.done, whole)
+    }
+
+    fn all(dir: &str, names: &[(&str, &str)]) -> Done {
+        Done::RenamedAll {
+            dir: p(dir),
+            names: (names.iter())
+                .map(|(f, t)| (f.to_string(), t.to_string()))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_multi_rename_is_undone_together() {
+        let done = [all(r"E:\d", &[("a", "b"), ("b", "a"), ("c", "x")])];
+        let seen = [(p(r"E:\d\b"), stamp(false, 1, 1, None))];
+        // one step, the names back in the other way, each with what the operation left
+        let names = [("b", "a"), ("a", "b"), ("x", "c")];
+        assert_eq!(
+            inverse(&done, &seen),
+            vec![Step::RenameAll {
+                dir: p(r"E:\d"),
+                names: (names.iter())
+                    .map(|(f, t)| (f.to_string(), t.to_string()))
+                    .collect(),
+                seen: vec![Some(stamp(false, 1, 1, None)), None, None],
+            }]
+        );
+        // undone by its inverse; left whole when the undo did nothing
+        assert_eq!(left(&done, &[all(r"E:\d", &names)]), (vec![], true));
+        assert_eq!(left(&done, &[]), (done.to_vec(), false));
+        // a rollback that failed brought back a part only: the rest stays together
+        let part = [renamed(r"E:\d\x", r"E:\d\c")];
+        let rest = all(r"E:\d", &[("a", "b"), ("b", "a")]);
+        assert_eq!(left(&done, &part), (vec![rest], false));
+        // one of them moved since by another undo: the rest can no longer be brought back
+        let elsewhere = [moved(r"E:\d\b", r"E:\e\b")];
+        assert_eq!(left(&done, &elsewhere), (vec![], false));
     }
 
     #[test]
