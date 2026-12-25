@@ -8,6 +8,15 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 - Windows shutting down, restarting or logging off during a copy no longer leaves a file cut short that looks whole. Windows' own screen says « Des opérations sont en cours. Si vous arrêtez maintenant, elles resteront incomplètes. »; if the person goes on, or if Hold has no window, Hold stops its operations and removes what is not whole
 - a new file of 256 KB or more is copied as `.<name>.<number>.holdpart` and gets its name once whole: if Hold is ended in the middle, such a file may be left, to delete by hand
+
+## 0.9.2 - 2026-12-25
+
+Paramètres falls back on Berth's defaults when Berth's own file cannot be read, « Restaurer » counts and lists only what differs from the defaults shown, and Tab stays in the title bar's menu.
+
+Tested on Linux and on CI machines (Windows Server 2025), not yet tried by hand in the window on Windows.
+
+### Fixes
+
 - the Settings window: a Berth file that cannot be read keeps "Like Berth" with Berth's defaults; "Restore" counts and lists only what differs from what is shown by default; Tab stays in the title bar's menu
 
 ## 0.9.1 - 2026-12-25
