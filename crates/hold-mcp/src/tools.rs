@@ -555,7 +555,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Sorts the files of a folder into folders: the whole job in one call. It makes the folders that are missing, moves the files and waits for the end. Each group sends to folder the files directly in from that match takes (without case; never folders nor hidden files) or that names gives. A file goes to the first group that matches; what no group takes stays. For a rule, do not list from first; for a choice by name, list_folder once, then this. Nothing is replaced. The answer says how many files each group moved, what is left in from, and what undo takes: no need to look again.",
+        description = "Sorts the files of a folder into folders: the whole job in one call. It makes the folders that are missing, moves the files and waits for the end. Each group sends to folder the files directly in from that match takes (without case; never folders nor hidden files) or that names gives. A file goes to the first group that matches; what no group takes stays. For a rule, do not list from first; for a choice by name, list_folder once, then this. A taken name is never replaced without the person's answer. The answer says how many files each group moved, what is left in from, and what undo takes: no need to look again.",
         meta = upfront(),
         annotations(
             read_only_hint = false,
@@ -801,6 +801,15 @@ impl Server {
         context: &RequestContext<RoleServer>,
         request: Request,
     ) -> Result<Reply, String> {
+        self.told(context, request).await?
+    }
+
+    /// Hold's reply, or its refusal; an error when the link gave neither.
+    async fn told(
+        &self,
+        context: &RequestContext<RoleServer>,
+        request: Request,
+    ) -> Result<Result<Reply, String>, String> {
         if let Some(client) = context.client_info() {
             // (kept from the first call)
             let _ = self.client.set(client.name);
@@ -812,10 +821,10 @@ impl Server {
         let call = tokio::task::spawn_blocking(move || link.call(request, &given_up));
         let reply =
             (context.ct.run_until_cancelled(call).await).ok_or("The call was cancelled.")?;
-        match reply.map_err(|e| format!("hold-mcp failed: {e}"))?? {
+        Ok(match reply.map_err(|e| format!("hold-mcp failed: {e}"))?? {
             Reply::Failed { message } => Err(in_words(&message, &self.caller)),
             reply => Ok(reply),
-        }
+        })
     }
 
     /// Asks what `request` makes of `path`, given as the agent writes it.
@@ -1213,7 +1222,7 @@ impl Server {
         }
         // (said each time: an agent that doubts walks the whole disk to be sure)
         missing.push(format!(
-            "The index leaves out AppData, node_modules, .git and the folders excluded in Hold's settings{}. It has every other name of its drives: search_files is only worth it for what it leaves out.",
+            "The index leaves out AppData, node_modules, .git, the caches that programs mark as such (CACHEDIR.TAG, as Cargo's target) and the folders excluded in Hold's settings{}. search_files is only worth it for these.",
             if hidden { "" } else { ", and hidden entries need hidden" }
         ));
         json(&Results {
