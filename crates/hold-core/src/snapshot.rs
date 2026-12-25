@@ -20,8 +20,8 @@ use crate::path;
 use crate::settings::Letters;
 use crate::sort::SortSpec;
 use crate::state::{
-    AdvancedWindow, AgentsView, Content, Core, ListState, ResultsTab, SearchView, SettingsView,
-    Tab, View, ViewToken,
+    AdvancedWindow, AgentsView, Content, CopiedView, Core, ListState, ResultsTab, SearchView,
+    SettingsView, Tab, View, ViewToken,
 };
 use crate::update::UpdateView;
 
@@ -81,6 +81,8 @@ pub struct Snapshot {
     /// Couleurs des fichiers: the rules' colours, in their order, as a row's colour index
     /// reads them (`#C9A24A`); empty while the switch is off.
     pub file_colors: Vec<String>,
+    /// The last paths or names the clipboard took: where they were taken lights up once.
+    pub copied: Option<CopiedView>,
 }
 
 /// What the quick view or the viewer shows of an entry.
@@ -416,6 +418,7 @@ impl Core {
                 self.berth.as_ref(),
                 self.windows_accent.as_ref(),
             ),
+            copied: self.copied.clone(),
             file_colors: match self.prefs.display.color_rules.enabled {
                 true => (self.prefs.display.color_rules.rules.iter())
                     .map(|r| r.color.clone())
