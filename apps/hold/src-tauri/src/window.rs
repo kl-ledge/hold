@@ -73,9 +73,25 @@ pub fn leaves() -> Option<Stage> {
         .find(|stage| moves(*stage, Stage::Closing))
 }
 
-/// Hold does not close by itself after all: the window is where it `was`.
-pub fn stays(was: Stage) {
+/// Hold does not close by itself after all: the window is where it `was`; opened meanwhile from the
+/// taskbar, which nothing heard, it goes on from there.
+pub fn stays(app: &AppHandle, was: Stage) {
     moves(Stage::Closing, was);
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(window) = handle.get_webview_window(MAIN)
+            && opened_from_taskbar(&window)
+        {
+            open_called(&window);
+        }
+    });
+}
+
+/// Whether the window a question called is on the screen, and Hold did not hear of it yet.
+fn opened_from_taskbar(window: &WebviewWindow) -> bool {
+    at(Stage::Called)
+        && window.is_visible().unwrap_or(false)
+        && !window.is_minimized().unwrap_or(true)
 }
 
 /// Creates the main window: opaque, without the system's frame (Hold draws its title bar),
@@ -122,11 +138,7 @@ pub fn create_main(
     window.on_window_event(move |event| match event {
         WindowEvent::ThemeChanged(theme) => follow_theme(&follower, *theme),
         // (called by a question, then opened from the taskbar)
-        WindowEvent::Resized(_) | WindowEvent::Focused(true)
-            if at(Stage::Called)
-                && follower.is_visible().unwrap_or(false)
-                && !follower.is_minimized().unwrap_or(true) =>
-        {
+        WindowEvent::Resized(_) | WindowEvent::Focused(true) if opened_from_taskbar(&follower) => {
             open_called(&follower);
         }
         _ => {}

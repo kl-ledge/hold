@@ -14,7 +14,7 @@ use hold_core::open_request::OpenRequest;
 use hold_core::path;
 use hold_core::search::{Advanced, DateRule, Places, Query, messages as search_messages};
 use hold_core::sort::SortSpec;
-use hold_core::state::{Core, Env};
+use hold_core::state::{Core, Effects, Env};
 
 use super::ops;
 use super::session::{BROKEN, Session, failed};
@@ -319,10 +319,22 @@ fn show(session: &Session, given: &str) -> Answer {
 
 /// Does `request` in the window, as a launch of `hold.exe` does, then brings the window to the
 /// front.
+///
+/// Nothing the person sees moves once the agent left or its access was turned off, however long the
+/// disk took to say what is there.
 pub(super) fn open(session: &Session, request: OpenRequest) -> Answer {
-    let agents = &session.agents;
-    let opened = move |core: &mut Core| ((), core.open_request(request));
-    agents.hub.intent_wait(opened).ok_or(CLOSING)?;
+    let (agents, agent) = (&session.agents, session.agent.ok_or(CLOSING)?);
+    if session.is_over() {
+        return Err(STOPPED.into());
+    }
+    let opened = move |core: &mut Core| match core.agent_is_in(agent) {
+        true => (true, core.open_request(request)),
+        false => (false, Effects::default()),
+    };
+    let opened = agents.hub.intent_wait(opened).ok_or(CLOSING)?;
+    if !opened || session.is_over() {
+        return Err(STOPPED.into());
+    }
     (agents.sources.front)();
     Ok(Reply::Done)
 }

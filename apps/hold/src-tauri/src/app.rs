@@ -185,7 +185,12 @@ fn load_settings(log: &dyn Fn(&str), path: Option<PathBuf>) -> Loaded {
                     backup.display()
                 ));
                 Loaded {
-                    settings: Settings::default(),
+                    // (the person may have turned them off in it, by hand: these settings are
+                    // written, and on, agents would enter at the next start)
+                    settings: Settings {
+                        agents: false,
+                        ..Settings::default()
+                    },
                     notes: Vec::new(),
                     file: SettingsFile::SetAside {
                         backup: backup.to_string_lossy().into_owned(),
@@ -488,6 +493,34 @@ mod tests {
         std::fs::create_dir(&path).unwrap();
         let unreadable = load();
         assert!(unreadable.unusable && unreadable.file == SettingsFile::NotKept);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A comma forgotten beside `"agents": false`: the person's « off » holds at the next starts too.
+    /// Everything else is as at a first run.
+    #[test]
+    fn agents_stay_off_after_a_settings_file_set_aside() {
+        let dir = std::env::temp_dir().join(format!("hold-app-aside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        std::fs::write(&path, r#"{ "version": 3 "agents": false }"#).unwrap();
+        let load = || load_settings(&|_| {}, Some(path.clone()));
+
+        let first = load();
+        assert!(matches!(first.file, SettingsFile::SetAside { .. }));
+        // (a person's start writes at once the settings it runs with)
+        let start = first.start.expect("kept");
+        assert!(start.read.is_none() && !start.unwritten);
+        settings::save_merged(&path, &serde_json::Value::Null, &first.settings).unwrap();
+        let second = load();
+        assert!(!second.unusable && !second.settings.agents);
+        let agents = Settings::default().agents;
+        let but_the_agents = Settings {
+            agents,
+            ..second.settings
+        };
+        assert_eq!(but_the_agents, Settings::default());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
