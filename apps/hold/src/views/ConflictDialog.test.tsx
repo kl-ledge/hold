@@ -62,15 +62,16 @@ test("« Ce nom existe déjà »: the text, two lines in Geist Mono, the buttons
 });
 
 test("the focus is on « Ignorer », and Entrée takes the button that has it", () => {
-  render(<ConflictDialog question={conflict()} />);
+  const { rerender } = render(<ConflictDialog question={conflict()} />);
   const skip = screen.getByRole("button", { name: "Ignorer" });
   expect(document.activeElement).toBe(skip);
   fireEvent.keyDown(skip, { key: "Enter", code: "Enter" });
   expect(invoke).toHaveBeenCalledWith("answer_conflict", { op: 7, at: 0, choice: "skip", all: false });
+  rerender(<ConflictDialog question={conflict({ at: 1 })} />);
   const keep = screen.getByRole("button", { name: "Garder les deux" });
   keep.focus();
   fireEvent.keyDown(keep, { key: "Enter", code: "Enter" });
-  expect(invoke).toHaveBeenLastCalledWith("answer_conflict", { op: 7, at: 0, choice: "keepBoth", all: false });
+  expect(invoke).toHaveBeenLastCalledWith("answer_conflict", { op: 7, at: 1, choice: "keepBoth", all: false });
 });
 
 test("the box applies the answer to the rest", () => {
@@ -94,14 +95,60 @@ test("« Remplacer » does nothing for its first 500 ms, nor for a second click,
     rerender(<ConflictDialog question={conflict({ at: 1 })} agent={agent} />);
     click(1);
     expect(invoke).not.toHaveBeenCalled();
-    // (the others wait for nothing: they lose nothing)
-    fireEvent.click(screen.getByRole("button", { name: "Ignorer" }), { detail: 1 });
-    expect(invoke).toHaveBeenLastCalledWith("answer_conflict", { op: 7, at: 1, choice: "skip", all: false });
     drawnFor(500);
     click(1);
-    expect(invoke).toHaveBeenLastCalledWith("answer_conflict", { op: 7, at: 1, choice: "replace", all: false });
+    expect(invoke.mock.calls).toEqual([["answer_conflict", { op: 7, at: 1, choice: "replace", all: false }]]);
+    // (the others wait for nothing: they lose nothing)
+    rerender(<ConflictDialog question={conflict({ at: 2 })} agent={agent} />);
+    fireEvent.click(screen.getByRole("button", { name: "Ignorer" }), { detail: 1 });
+    expect(invoke).toHaveBeenLastCalledWith("answer_conflict", { op: 7, at: 2, choice: "skip", all: false });
     unmount();
   }
+});
+
+/** Entrée on what has the keyboard. */
+const enter = (repeat = false) => fireEvent.keyDown(document.activeElement!, { key: "Enter", code: "Enter", repeat });
+
+test("Maj Tab then Entrée on each of the person's conflicts replaces each, however fast", () => {
+  const { rerender } = render(<ConflictDialog key={0} question={conflict()} />);
+  for (const at of [0, 1]) {
+    rerender(<ConflictDialog key={at} question={conflict({ at })} />);
+    // (Maj Tab, from « Ignorer »)
+    screen.getByRole("button", { name: "Remplacer" }).focus();
+    enter();
+  }
+  expect(invoke.mock.calls).toEqual([0, 1].map((at) => ["answer_conflict", { op: 7, at, choice: "replace", all: false }]));
+});
+
+test("a second answer before the next conflict is drawn goes nowhere, on no button", () => {
+  const { rerender } = render(<ConflictDialog question={conflict()} />);
+  screen.getByRole("button", { name: "Remplacer" }).focus();
+  enter();
+  // Maj Tab lands on « Annuler la copie »: the drawing is already answered
+  screen.getByRole("button", { name: "Annuler la copie" }).focus();
+  enter();
+  fireEvent.keyDown(document.activeElement!, { key: "Escape", code: "Escape" });
+  expect(invoke.mock.calls).toEqual([["answer_conflict", { op: 7, at: 0, choice: "replace", all: false }]]);
+  // drawn again, it can be answered
+  rerender(<ConflictDialog question={conflict({ at: 1 })} />);
+  fireEvent.keyDown(document.activeElement!, { key: "Escape", code: "Escape" });
+  expect(invoke).toHaveBeenLastCalledWith("answer_conflict", { op: 7, at: 1, choice: "cancel", all: false });
+});
+
+test("a key held down answers nothing; an agent's conflict makes the keyboard wait too", () => {
+  const { unmount } = render(<ConflictDialog question={conflict()} />);
+  enter(true);
+  screen.getByRole("button", { name: "Remplacer" }).focus();
+  enter(true);
+  expect(invoke).not.toHaveBeenCalled();
+  unmount();
+  render(<ConflictDialog question={conflict()} agent={{ name: "claude-code", does: "copie a.txt" }} />);
+  screen.getByRole("button", { name: "Remplacer" }).focus();
+  enter();
+  expect(invoke).not.toHaveBeenCalled();
+  drawnFor(500);
+  enter();
+  expect(invoke).toHaveBeenCalledOnce();
 });
 
 test("the last conflict has no box", () => {
@@ -110,9 +157,10 @@ test("the last conflict has no box", () => {
 });
 
 test("Échap and « Annuler la copie » cancel the copy", () => {
-  render(<ConflictDialog question={conflict()} />);
+  const { rerender } = render(<ConflictDialog question={conflict()} />);
   fireEvent.keyDown(screen.getByRole("button", { name: "Ignorer" }), { key: "Escape", code: "Escape" });
   expect(invoke).toHaveBeenLastCalledWith("answer_conflict", { op: 7, at: 0, choice: "cancel", all: false });
+  rerender(<ConflictDialog question={conflict({ op: 8 })} />);
   fireEvent.click(screen.getByRole("button", { name: "Annuler la copie" }));
   expect(invoke).toHaveBeenCalledTimes(2);
 });

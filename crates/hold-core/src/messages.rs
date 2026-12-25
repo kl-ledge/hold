@@ -221,6 +221,13 @@ pub fn agent_awaits_deletion(item: &Path) -> String {
         quoted(item)
     )
 }
+/// The person undoing an agent's operation on what they are asked to delete for good.
+pub fn answer_deletion_first(item: &Path) -> String {
+    format!(
+        "{} attend une suppression définitive : répondez d'abord à cette demande dans le panneau des agents.",
+        quoted(item)
+    )
+}
 /// Asking to delete for good what an operation not over works on.
 pub fn agent_still_works(item: &Path) -> String {
     format!(

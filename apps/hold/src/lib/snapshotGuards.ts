@@ -677,6 +677,7 @@ function isSettings(value: unknown): boolean {
     value.notes.every((n) => isRecord(n) && typeof n.topic === "string" && typeof n.kind === "string" && typeof n.text === "string") &&
     (value.last === null ||
       (isRecord(value.last) && isRecord(value.last.change) && typeof value.last.seq === "number" && typeof value.last.undone === "boolean")) &&
+    typeof value.agentsForRun === "boolean" &&
     isRecord(value.values) &&
     typeof value.values.showHidden === "boolean" &&
     typeof value.values.functionBar === "boolean" &&

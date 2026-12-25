@@ -296,7 +296,7 @@ impl Core {
         let touched = work.touched();
         let refused = not_allowed(&work)
             .map(str::to_string)
-            .or_else(|| self.awaits_deletion(&[&touched, &elsewhere]).err());
+            .or_else(|| self.awaits_deletion(&[&touched, &elsewhere], false).err());
         if let Some(why) = refused {
             return (self.agent_op_refused(agent, work, why), fx);
         }
@@ -390,11 +390,18 @@ impl Core {
     }
 
     /// Refuses what touches an item that waits to be deleted for good, or is being: the person said
-    /// yes to it as it was shown.
-    fn awaits_deletion(&self, touched: &[&Touched]) -> Result<(), String> {
-        let awaited = Awaited::new(self.agents.ops.iter().flat_map(|o| &o.deletes));
-        match touched.iter().find_map(|t| t.hits(&awaited)) {
-            Some(item) => Err(messages::agent_awaits_deletion(item)),
+    /// yes to it as it was shown. The person (`by_person`) is told to answer first, when they can.
+    fn awaits_deletion(&self, touched: &[&Touched], by_person: bool) -> Result<(), String> {
+        let hit = |ops: &mut dyn Iterator<Item = &Kept>| {
+            let awaited = Awaited::new(ops.flat_map(|o| &o.deletes));
+            touched.iter().find_map(|t| t.hits(&awaited)).cloned()
+        };
+        let ops = &self.agents.ops;
+        if by_person && let Some(item) = hit(&mut ops.iter().filter(|o| self.asks(o.id))) {
+            return Err(messages::answer_deletion_first(&item));
+        }
+        match hit(&mut ops.iter()) {
+            Some(item) => Err(messages::agent_awaits_deletion(&item)),
             None => Ok(()),
         }
     }
@@ -535,7 +542,7 @@ impl Core {
         }
         let work = Work::Steps(inverse(&end.record.done, &end.record.seen));
         let (touched, elsewhere) = (work.touched(), op.elsewhere.clone());
-        self.awaits_deletion(&[&touched, &elsewhere])?;
+        self.awaits_deletion(&[&touched, &elsewhere], by.is_none())?;
         let (agent, title) = (op.agent, words::undo_title(&op.title));
         let (name, place) = (op.name.clone(), op.place.clone());
         let said = op.words.undo();
