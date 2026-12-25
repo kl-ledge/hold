@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use hold_core::agents::protocol::{Item, OperationReply, Reply, Request};
 use hold_core::archive;
 use hold_core::mask::Mask;
+use hold_core::messages;
 use hold_core::ops::{OpId, dest};
 use hold_core::path;
 use hold_core::sort::SortSpec;
@@ -23,8 +24,10 @@ use super::pick::{self, TOO_OLD, is_zero};
 use super::{Clash, LOST, Names, Operation, Server, bare_name, json, unexpected};
 use crate::paths::{Caller, child, item_name, to_windows};
 
-/// What Hold says of an operation whose undo is under way.
-pub const UNDOING: &str = hold_core::messages::AGENT_OP_UNDOING;
+/// What Hold says of an operation that has nothing it can undo: the only refusals that `undo` of
+/// several goes past. After any other (an undo under way, a remainder lost), a folder could be taken
+/// away with files still in it.
+const NOTHING_TO_UNDO: [&str; 2] = [messages::AGENT_OP_FINAL, messages::AGENT_OP_NOTHING];
 /// The most groups: with the folders they make, all can be undone before Hold, which keeps the last
 /// 100 operations, forgets the first.
 const MOST_GROUPS: usize = 25;
@@ -343,12 +346,15 @@ impl Server {
                 Ok(Ready::MadeForGood) => folders_that_stay.push(group.group.folder.as_str()),
                 Err(why) => {
                     undo.reverse();
-                    let made = match (undo.is_empty(), folders_that_stay.is_empty()) {
-                        (true, true) => String::new(),
-                        _ => format!(
-                            " Folders were made before that: undo takes {undo:?} away, unless the link with Hold was cut; these stay: {folders_that_stay:?}."
-                        ),
-                    };
+                    let mut made = String::new();
+                    if !undo.is_empty() {
+                        made += &format!(
+                            " Folders were made before that: undo takes {undo:?} away, unless the link with Hold was cut."
+                        );
+                    }
+                    if !folders_that_stay.is_empty() {
+                        made += &format!(" These were made and stay: {folders_that_stay:?}.");
+                    }
                     return Err(format!(
                         "No file was moved: {:?}: {why}{made}",
                         group.group.folder
@@ -551,8 +557,9 @@ impl Server {
                 Ok(refused) => {
                     let refused = unexpected(refused);
                     // (no reason to leave the others)
-                    // (but one whose undo is under way: the next must not overtake it)
-                    if refused != UNDOING && before.is_some_and(|op| did_nothing(&op)) {
+                    if NOTHING_TO_UNDO.contains(&refused.as_str())
+                        && before.is_some_and(|op| did_nothing(&op))
+                    {
                         passed_over.push(Refused {
                             operation,
                             why: refused,
