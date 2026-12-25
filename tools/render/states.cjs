@@ -203,6 +203,8 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     indexTip: "Index à jour · 3 lecteurs",
     // lot 5 PR 3: Alt F7's window closed (the lot 5 states put theirs with `ops5`)
     advanced: null,
+    // lot 8: Ctrl M's window closed
+    multiRename: null,
     // lot 6: the settings as Rust's fixture has them, and Hold's coral (the theme is the URL's)
     // (saved: the fixture pins a disk full in `notSaved`, the « non-enregistre » states put theirs with `ops6`)
     settings: { ...structuredClone(FIXTURE.settings), notSaved: null },
