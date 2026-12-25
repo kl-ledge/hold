@@ -3,12 +3,12 @@
 
 use std::path::{Path, PathBuf};
 
-use super::ops_tests::{THERE, asked_of, copy_to, ops, sample};
+use super::ops_tests::{THERE, asked_of, copy_to, looked, ops, sample};
 use super::tests::{dir, file, tab_view, under_cursor};
 use super::*;
 use crate::keymap::Action;
 use crate::listing::{Changed, Changes};
-use crate::ops::{Done, OnConflict, OpId, Outcome, Resolve, Step, Work};
+use crate::ops::{Done, OnConflict, OpId, Outcome, Resolve, Stamp, Step, Work};
 use crate::path;
 
 fn act(core: &mut Core, action: Action) -> Effects {
@@ -489,6 +489,77 @@ fn a_file_asked_twice_keeps_its_last_answer() {
     let (un, deux) = (p(r"d:\UN\c.txt"), p(r"D:\deux\c.txt"));
     let both = vec![deux.clone(), un.clone()];
     assert_eq!(kept(&work), (both, vec![Resolve::KeepBoth, Resolve::Skip]));
+}
+
+/// « Remplacer » chosen beforehand, undone: Ctrl Y is for the file that came back, known as the undo
+/// left it, and no longer for any file. Undone again, it is known once, as it is then.
+#[test]
+fn a_rule_that_replaces_is_done_again_for_what_it_replaced() {
+    let mut core = sample();
+    act(&mut core, Action::Last);
+    act(&mut core, Action::CopyToOther);
+    let shown = core.dialog_shown();
+    let fx = core.dialog_submit(r"E:\S", OnConflict::Replace, false, shown);
+    let mut fx = looked(&mut core, fx);
+    let mut job = fx.ops.remove(0);
+    let stamp = |id| Stamp {
+        id: Some(id),
+        ..THERE
+    };
+    let (at, bin) = (p(r"E:\S\c.txt"), p(r"E:\$R1.txt"));
+    for round in 0..2 {
+        let (copy, old) = (stamp(10 + round), stamp(20 + round));
+        core.on_op_done(
+            job.id,
+            Outcome {
+                done: vec![
+                    Done::Binned {
+                        from: at.clone(),
+                        bin: bin.clone(),
+                    },
+                    Done::Copied {
+                        from: p(r"D:\c.txt"),
+                        to: at.clone(),
+                    },
+                ],
+                seen: vec![(at.clone(), copy)],
+                ..Outcome::default()
+            },
+        );
+        let u = undo(&mut core);
+        core.on_op_done(
+            u.id,
+            Outcome {
+                done: vec![
+                    Done::Binned {
+                        from: at.clone(),
+                        bin: p(r"E:\$R2.txt"),
+                    },
+                    Done::Restored {
+                        bin: bin.clone(),
+                        to: at.clone(),
+                    },
+                ],
+                seen: vec![(at.clone(), old)],
+                ..Outcome::default()
+            },
+        );
+        job = act(&mut core, Action::Redo).ops.remove(0);
+        let Work::Transfer {
+            on_conflict,
+            answers,
+            asked,
+            ..
+        } = &job.work
+        else {
+            panic!("{job:?}");
+        };
+        assert_eq!(*on_conflict, OnConflict::ReplaceSame);
+        let there: Vec<Stamp> = asked.iter().map(|a| a.there).collect();
+        assert_eq!(there, [old, copy], "{round}");
+        assert!(asked.iter().all(|a| a.source == at));
+        assert_eq!(*answers, vec![(at.clone(), Resolve::Replace); 2]);
+    }
 }
 
 /// « Remplacer », then the file changed and is asked about again, and that question is cancelled:
