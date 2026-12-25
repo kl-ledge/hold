@@ -226,3 +226,86 @@ fn locking_from_the_tab_menu() {
     core.tab_select(b);
     assert_eq!(active(&core), 1);
 }
+
+fn paths(core: &Core) -> Vec<String> {
+    (core.panes[0].tabs.iter())
+        .map(|t| t.path().display().to_string())
+        .collect()
+}
+
+/// A folder of the sidebar opened in a new tab (`tab_open`): where « Position » says, after the
+/// active tab or at the end; the tab it came from stays as it was.
+#[test]
+fn tab_open_opens_the_folder_where_position_says() {
+    let mut core = tabs(&["a", "b"]);
+    core.act(Action::Down, 10, 1);
+    let a = tab_view(&core).id;
+    let mut fx = Feed::of(&core.tab_open(a, r" D:\x "));
+    assert_eq!(fx.job.dir, PathBuf::from(r"D:\x"));
+    fx.batch(&mut core, vec![dir("y")], true);
+    assert_eq!(
+        paths(&core),
+        [r"D:\a", r"D:\x", r"D:\b"],
+        "after the active tab"
+    );
+    assert_eq!(active(&core), 1);
+    assert_eq!(core.panes[0].tabs[0].id, a);
+    assert_eq!(paths(&core)[0], r"D:\a", "the tab it came from stays");
+    core.tab_select(a);
+    assert_eq!(under_cursor(&core), "sous", "its cursor too");
+    core.apply_setting(SettingChange::NewTabAt(crate::settings::NewTabAt::End));
+    core.tab_open(a, r"D:\z");
+    let last = paths(&core).last().cloned().unwrap();
+    assert!(last.ends_with(r"\z"), "at the end: {last}");
+    assert_eq!(active(&core), 3);
+    assert_eq!(paths(&core)[..3], [r"D:\a", r"D:\x", r"D:\b"]);
+}
+
+/// The pane given becomes the active one: the folder opens in that pane, not the other.
+#[test]
+fn tab_open_opens_in_the_pane_given() {
+    let mut core = listed(r"D:\a", vec![dir("sous")]);
+    core.act(Action::TwoPanes, 20, 1);
+    let right = core.snapshot().panes[1].tab.id;
+    core.tab_open(right, r"D:\x");
+    let s = core.snapshot();
+    assert_eq!(s.active_pane, 1);
+    assert_eq!(s.panes[1].tabs.len(), 2);
+    assert_eq!(s.panes[1].tab.path, r"D:\x");
+    assert_eq!(s.panes[0].tabs.len(), 1);
+}
+
+/// A locked tab: the new tab opens just the same, and the locked one stays, locked.
+#[test]
+fn tab_open_from_a_locked_tab() {
+    let mut core = tabs(&["a"]);
+    let a = tab_view(&core).id;
+    core.tab_lock(a);
+    core.tab_open(a, r"D:\x");
+    assert_eq!(titles(&core), ["🔒a", "x"]);
+    assert_eq!(active(&core), 1);
+}
+
+/// A folder that is gone: the new tab closes, and the tab it came from says so. Text that is
+/// no path gives the path line's alert, and no tab.
+#[test]
+fn tab_open_of_a_folder_gone_gives_the_alert() {
+    let mut core = tabs(&["a"]);
+    let a = tab_view(&core).id;
+    let fx = core.tab_open(a, r"D:\parti");
+    Feed::of(&fx).fail(&mut core, ListError::NotFound);
+    assert_eq!(titles(&core), ["a"]);
+    let alert = tab_view(&core).alert.map(|a| a.text());
+    assert_eq!(
+        alert.as_deref(),
+        Some(r"Ce dossier n'existe plus : D:\parti")
+    );
+    let fx = core.tab_open(a, "pas un chemin");
+    assert!(fx.list.is_empty());
+    assert_eq!(titles(&core), ["a"]);
+    let alert = tab_view(&core).alert.map(|a| a.text());
+    assert_eq!(
+        alert,
+        Some(crate::messages::invalid_path("pas un chemin").text())
+    );
+}
