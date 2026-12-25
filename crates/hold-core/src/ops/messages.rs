@@ -74,6 +74,7 @@ pub fn title(work: &Work) -> String {
         Work::Recycle { sources } => format!("Corbeille : {}", items_or_name(sources)),
         Work::Delete { sources, .. } => format!("Supprimer : {}", items_or_name(sources)),
         Work::Rename { from, .. } => format!("Renommer {}", name_of(from)),
+        Work::MultiRename { names, .. } => crate::multi_rename::title(names.len()),
         Work::NewFolder { path } | Work::NewFile { path } => format!("Créer {}", name_of(path)),
         Work::Extract { members, dest, .. } => {
             format!("{} → {}", what_members(members), dest.to_string_lossy())
@@ -135,7 +136,10 @@ pub fn done_detail(work: &Work, title: &str) -> String {
         // (with the number of files: `checked`)
         Work::Check { archives } => checked(archives.len(), 0, (false, false)),
         Work::Steps(_) => "Annulé".to_string(),
-        Work::Rename { .. } | Work::NewFolder { .. } | Work::NewFile { .. } => "fini".to_string(),
+        Work::Rename { .. }
+        | Work::MultiRename { .. }
+        | Work::NewFolder { .. }
+        | Work::NewFile { .. } => "fini".to_string(),
     }
 }
 

@@ -337,6 +337,40 @@ function isAdvanced(value: unknown): value is Advanced {
   );
 }
 
+/** Ctrl M's window (lot 8). */
+const CASINGS: readonly string[] = ["same", "lower", "upper", "first"];
+const isInteger = (value: unknown) => typeof value === "number" && Number.isInteger(value);
+function isRenameMask(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value.name === "string" &&
+    typeof value.ext === "string" &&
+    typeof value.find === "string" &&
+    typeof value.replace === "string" &&
+    isFlag(value.caseSensitive) &&
+    isFlag(value.regex) &&
+    typeof value.casing === "string" &&
+    CASINGS.includes(value.casing) &&
+    isInteger(value.start) &&
+    isInteger(value.step) &&
+    isCount(value.digits)
+  );
+}
+function isMultiRename(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isCount(value.id) &&
+    isCount(value.version) &&
+    isRenameMask(value.mask) &&
+    typeof value.title === "string" &&
+    isCount(value.count) &&
+    isCount(value.refused) &&
+    typeof value.summary === "string" &&
+    typeof value.button === "string" &&
+    isFlag(value.canRename)
+  );
+}
+
 /** Alt F7's window. */
 const PLACE_KINDS: readonly string[] = ["indexed", "drive", "otherPane", "selection"];
 const isPlaceChoice = (value: unknown) =>
@@ -663,6 +697,7 @@ export function isSnapshot(value: unknown): value is Snapshot {
     (value.search === null || isSearch(value.search)) &&
     typeof value.indexTip === "string" &&
     (value.advanced === null || isAdvancedWindow(value.advanced)) &&
+    (value.multiRename === null || isMultiRename(value.multiRename)) &&
     isSettings(value.settings) &&
     isTheme(value.theme) &&
     Array.isArray(value.fileColors) &&
