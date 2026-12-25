@@ -5,7 +5,7 @@ import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
 import type { SettingChange, SettingsView, SidebarPrefs, ThemeView } from "../lib/snapshot";
 import { resetList, type FactContext } from "./facts";
 import { changeText } from "./footer";
-import { sidebarMoves } from "./sidebar";
+import { sidebarMoveTo } from "./sidebar";
 
 const applied: SettingChange[] = [];
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ minimize: () => Promise.resolve(), close: () => Promise.resolve() }) }));
@@ -114,12 +114,27 @@ test("Alt ↑ and Alt ↓ move a section one place; nothing past the ends", () =
   ]);
 });
 
-test("a row dropped several places away goes there one place at a time", () => {
+test("a row dropped several places away goes there in one move; a drop that changes nothing sends none", () => {
   const order = ["favorites", "folders", "drives", "recents"] as const;
-  expect(sidebarMoves(order, "recents", "favorites", false)).toEqual(["up", "up", "up"]);
-  expect(sidebarMoves(order, "favorites", "drives", true)).toEqual(["down", "down"]);
-  expect(sidebarMoves(order, "folders", "favorites", true)).toEqual([]);
-  expect(sidebarMoves(order, "folders", "folders", false)).toEqual([]);
+  expect(sidebarMoveTo(order, "recents", "favorites", false)).toEqual({ before: "favorites" });
+  expect(sidebarMoveTo(order, "favorites", "drives", true)).toEqual({ after: "drives" });
+  expect(sidebarMoveTo(order, "folders", "favorites", true)).toBeNull();
+  expect(sidebarMoveTo(order, "folders", "drives", false)).toBeNull();
+  expect(sidebarMoveTo(order, "folders", "folders", false)).toBeNull();
+});
+
+test("a drag of several places is one change, as the mockup (Annuler then puts the whole order back)", () => {
+  open();
+  const row = (name: string) =>
+    within(screen.getByRole("group", { name: "Sections" }))
+      .getByText(name)
+      .closest(".hold-set-item")!;
+  const dataTransfer = { effectAllowed: "", setData: () => undefined };
+  fireEvent.dragStart(row("Lecteurs"), { dataTransfer });
+  // (jsdom's rows have no height: a pointer at 0 is over the upper half, before the row)
+  fireEvent.dragOver(row("Favoris"), { dataTransfer, clientY: 0 });
+  fireEvent.drop(row("Favoris"), { dataTransfer, clientY: 0 });
+  expect(applied).toEqual([{ key: "sidebarMove", value: { id: "drives", to: { before: "favorites" } } }]);
 });
 
 test("« Chercher un réglage » finds the sidebar's settings", () => {
