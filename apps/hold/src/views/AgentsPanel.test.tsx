@@ -123,6 +123,15 @@ test.each([
   expect(place.querySelector("em")!.className).toBe("is-whole");
 });
 
+test("the refused deletion Rust writes in the golden fixture shows its path whole: new words in Rust break this (review-qa2)", () => {
+  // (picked by its number and state, not by its words: those are what this test watches)
+  const refused = all.agents[0]!.ops.find((o) => o.id === 7 && o.state === "refused")!;
+  render(panelOf({ ...all, asking: 0, running: 0, agents: [agent("claude-code", [refused])] }));
+  const place = document.querySelector<HTMLElement>(".hold-agents-place")!;
+  expect(place.querySelector("em")!.className).toBe("is-whole");
+  expect(place.textContent).toBe(refused.from);
+});
+
 test("another action, ended, keeps the folder's name alone", () => {
   render(
     panelOf(
