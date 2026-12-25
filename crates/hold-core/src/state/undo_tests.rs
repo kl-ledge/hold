@@ -556,9 +556,9 @@ fn a_rule_that_replaces_is_done_again_for_what_it_replaced() {
         };
         assert_eq!(*on_conflict, OnConflict::ReplaceSame);
         let there: Vec<Stamp> = asked.iter().map(|a| a.there).collect();
-        assert_eq!(there, [old, copy], "{round}");
+        assert_eq!(there, [old], "{round}");
         assert!(asked.iter().all(|a| a.source == at));
-        assert_eq!(*answers, vec![(at.clone(), Resolve::Replace); 2]);
+        assert_eq!(*answers, [(at.clone(), Resolve::Replace)]);
     }
 }
 

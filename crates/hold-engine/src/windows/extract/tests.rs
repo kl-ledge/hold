@@ -397,7 +397,7 @@ fn a_redo_of_two_archives_that_replace_asks_only_what_changed() {
     let undone = |work: &mut Work, out: &Outcome| {
         let (undo, _, text) = run(&Work::Steps(inverse(&out.done, &out.seen)));
         out_of_bin(&undo);
-        work.undone(&out.seen, &undo);
+        work.undone(&undo);
         text
     };
     let (out, asked, text) = run(&work);
