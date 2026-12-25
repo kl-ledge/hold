@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { CompareLineView, CompareSideView, CompareView, Sign } from "../lib/snapshot";
+import type { CompareLineView, CompareSideView, CompareView, Sign, SyncConfirmView } from "../lib/snapshot";
 
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
@@ -248,4 +248,155 @@ test("the next slice comes when the list is scrolled near its end", async () => 
   await waitFor(() => expect(rows()).toHaveLength(401));
   expect(calls("compare_lines").at(-1)).toEqual({ id: 4, start: 200, count: 200 });
   expect(cells(rows()[201]!)[0]).toBe("f200.txt");
+});
+
+test("« Marquer dans les volets » marks and closes; « Synchroniser… » opens the confirmation, not when greyed", () => {
+  const { rerender } = render(<CompareDialog view={view()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Marquer dans les volets" }));
+  expect(calls("compare_mark")).toEqual([{ id: 4 }]);
+  fireEvent.click(screen.getByRole("button", { name: "Synchroniser…" }));
+  expect(calls("compare_sync")).toEqual([{ id: 4 }]);
+  rerender(<CompareDialog view={view({ canSync: false })} />);
+  fireEvent.click(screen.getByRole("button", { name: "Synchroniser…" }));
+  expect(calls("compare_sync")).toHaveLength(1);
+});
+
+test("the list's cursor: ↓ ↑ Début Fin and a click move it, F3 opens its line by its index", async () => {
+  render(<CompareDialog view={view()} />);
+  const list = screen.getByRole("table", { name: "Comparaison" });
+  await waitFor(() => expect(cells(rows()[1]!)[0]).toBe("f0.txt"));
+  const selected = () => rows().findIndex((row) => row.getAttribute("aria-selected") === "true");
+  // (rows: the head, f0, the left-only line 2, the heading « Photos\ », line 5)
+  expect(selected()).toBe(1);
+  expect(rows()[1]!.className).toContain("is-cursor");
+  fireEvent.keyDown(list, { key: "F3" });
+  fireEvent.keyDown(list, { key: "ArrowDown" });
+  expect(selected()).toBe(2);
+  fireEvent.keyDown(list, { key: "F3" });
+  fireEvent.keyDown(list, { key: "End" });
+  expect(selected()).toBe(4);
+  fireEvent.keyDown(list, { key: "ArrowDown" });
+  expect(selected()).toBe(4);
+  fireEvent.keyDown(list, { key: "F3" });
+  fireEvent.keyDown(list, { key: "Home" });
+  fireEvent.keyDown(list, { key: "ArrowUp" });
+  expect(selected()).toBe(1);
+  fireEvent.mouseDown(rows()[2]!);
+  expect(selected()).toBe(2);
+  // (a key with Ctrl, Maj or Alt is not the list's)
+  fireEvent.keyDown(list, { key: "F3", shiftKey: true });
+  expect(calls("compare_view")).toEqual([
+    { id: 4, index: 0 },
+    { id: 4, index: 2 },
+    { id: 4, index: 5 },
+  ]);
+  expect(calls("compare_close")).toEqual([]);
+});
+
+test("under the viewer (F3), the window waits below it; the list has the keyboard again when it closes", async () => {
+  const { rerender, container } = render(<CompareDialog view={view()} />);
+  const list = screen.getByRole("table", { name: "Comparaison" });
+  rerender(<CompareDialog view={view()} under />);
+  expect(container.querySelector(".hold-modal-backdrop")!.className).toContain("hold-cmp-under");
+  list.blur();
+  expect(document.activeElement).not.toBe(list);
+  rerender(<CompareDialog view={view()} />);
+  expect(container.querySelector(".hold-modal-backdrop")!.className).not.toContain("hold-cmp-under");
+  expect(document.activeElement).toBe(list);
+});
+
+/** A confirmation as Rust publishes it (`SyncConfirmView`). */
+const confirm = (over: Partial<SyncConfirmView> = {}): SyncConfirmView => ({
+  toRight: { label: "Copier vers la droite : 2 fichiers, 470 Ko", extra: null, on: true, enabled: true },
+  toLeft: { label: "Copier vers la gauche : aucun fichier", extra: "Asymétrique : la gauche ne change pas.", on: false, enabled: false },
+  bin: {
+    label: "Envoyer à la corbeille, à droite : 2 fichiers, 12 Ko",
+    extra: "Ils n’existent qu’à droite. Ctrl Z les rend.",
+    on: true,
+    enabled: true,
+  },
+  binPaths: ["E:\\Sauvegarde\\Association\\vieux.txt", "E:\\Sauvegarde\\Association\\Brouillons\\note.txt"],
+  notes: [],
+  checking: false,
+  button: "Synchroniser et supprimer 2 fichiers",
+  canGo: true,
+  ...over,
+});
+
+test("the confirmation: a box per part with its small line, the left greyed, the bin name by name, Rust's button", () => {
+  render(<CompareDialog view={view({ confirm: confirm() })} />);
+  const dialog = screen.getByRole("dialog", { name: "Synchroniser" });
+  const boxes = within(dialog).getAllByRole("checkbox") as HTMLInputElement[];
+  expect(boxes.map((b) => [b.closest("label")!.querySelector("span")!.textContent, b.checked, b.disabled])).toEqual([
+    ["Copier vers la droite : 2 fichiers, 470 Ko", true, false],
+    ["Copier vers la gauche : aucun fichier", false, true],
+    ["Envoyer à la corbeille, à droite : 2 fichiers, 12 Ko", true, false],
+  ]);
+  expect(boxes[1]!.closest("label")!.className).toContain("is-off");
+  expect(within(dialog).getByText("Asymétrique : la gauche ne change pas.").tagName).toBe("SMALL");
+  expect(within(dialog).getByText("Envoyer à la corbeille, à droite : 2 fichiers, 12 Ko").className).toBe("is-del");
+  const dels = within(dialog).getByRole("list", { name: "Envoyés à la corbeille" });
+  expect(
+    within(dels)
+      .getAllByRole("listitem")
+      .map((li) => li.textContent),
+  ).toEqual(["E:\\Sauvegarde\\Association\\vieux.txt", "E:\\Sauvegarde\\Association\\Brouillons\\note.txt"]);
+  expect(within(dialog).getByText(/Ctrl Z défait la synchronisation entière/)).toBeTruthy();
+  expect(within(dialog).getByRole("button", { name: "Synchroniser et supprimer 2 fichiers" }).getAttribute("aria-disabled")).toBeNull();
+  // (the keyboard on the first box: Entrée never deletes)
+  expect(document.activeElement).toBe(boxes[0]);
+  fireEvent.keyDown(boxes[0]!, { key: "Enter" });
+  expect(calls("compare_sync_go")).toEqual([]);
+});
+
+test("the confirmation's boxes, « Retour », Échap and the button send their commands; never the window's Échap", () => {
+  render(<CompareDialog view={view({ confirm: confirm() })} />);
+  const dialog = screen.getByRole("dialog", { name: "Synchroniser" });
+  const boxes = within(dialog).getAllByRole("checkbox");
+  fireEvent.click(boxes[0]!);
+  fireEvent.click(boxes[2]!);
+  expect(calls("compare_sync_set")).toEqual([
+    { id: 4, part: "right", on: false },
+    { id: 4, part: "bin", on: false },
+  ]);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Retour" }));
+  fireEvent.keyDown(boxes[0]!, { key: "Escape" });
+  expect(calls("compare_sync_back")).toEqual([{ id: 4 }, { id: 4 }]);
+  expect(calls("compare_close")).toEqual([]);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Synchroniser et supprimer 2 fichiers" }));
+  expect(calls("compare_sync_go")).toEqual([{ id: 4 }]);
+});
+
+test("the confirmation without the bin, the bin still asked, a note: the button waits", () => {
+  render(
+    <CompareDialog
+      view={view({
+        confirm: confirm({
+          bin: null,
+          binPaths: [],
+          checking: true,
+          canGo: false,
+          button: "Synchroniser",
+          notes: ["Le lecteur Z: n’a pas de corbeille."],
+        }),
+      })}
+    />,
+  );
+  const dialog = screen.getByRole("dialog", { name: "Synchroniser" });
+  expect(within(dialog).getAllByRole("checkbox")).toHaveLength(2);
+  expect(within(dialog).queryByRole("list")).toBeNull();
+  expect(within(dialog).getByText("Le lecteur Z: n’a pas de corbeille.").className).toBe("is-del");
+  const go = within(dialog).getByRole("button", { name: "Synchroniser" });
+  expect(go.getAttribute("aria-disabled")).toBe("true");
+  expect(go.getAttribute("aria-busy")).toBe("true");
+  fireEvent.click(go);
+  expect(calls("compare_sync_go")).toEqual([]);
+});
+
+test("back from the confirmation, the list has the keyboard again", () => {
+  const { rerender } = render(<CompareDialog view={view({ confirm: confirm() })} />);
+  expect(document.activeElement).not.toBe(screen.getByRole("table", { name: "Comparaison" }));
+  rerender(<CompareDialog view={view()} />);
+  expect(screen.queryByRole("dialog", { name: "Synchroniser" })).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("table", { name: "Comparaison" }));
 });
