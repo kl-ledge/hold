@@ -8,7 +8,7 @@ $script:AgentCall = 0
 $script:Clashing = $null
 $script:AgentPlace = $null
 
-# $Environment: variables that the Hold it starts gets too.
+# $Environment: variables of its own.
 function Start-Agent([string]$Program, [string]$Name, [hashtable]$Environment = @{}) {
     $utf8 = [System.Text.UTF8Encoding]::new($false)
     $start = [System.Diagnostics.ProcessStartInfo]::new($Program)
@@ -536,15 +536,22 @@ function Assert-OtherInFront([string]$When) {
 }
 
 # Hold closed, an agent calls: it starts without its window. $Beside: hold-mcp.exe beside the hold.exe installed.
-# $AppData: settings the person left, whose file must come out as it was.
+# $AppData: settings the person left, whose file must come out as it was. The desktop starts Hold, with its
+# own environment: they are put in the real %APPDATA%, and the variables given to the account.
 function Test-Background([string]$Beside, [string]$Exe, [string]$AppData, [string]$Work) {
-    $settings = Join-Path $AppData 'Hold\settings.json'
-    $script:TraceFile = Join-Path $AppData 'Hold\trace.log'
-    # (it closes 5 s after the last agent, not 5 minutes)
-    $environment = @{ APPDATA = $AppData; HOLD_TRACE = '1'; HOLD_IDLE_EXIT = '5' }
+    $folder = Join-Path $env:APPDATA 'Hold'
+    New-Item -ItemType Directory -Force $folder | Out-Null
+    $settings = Join-Path $folder 'settings.json'
+    Copy-Item (Join-Path $AppData 'Hold\settings.json') $settings
+    $script:TraceFile = Join-Path $folder 'trace.log'
+    # (the agent's own: Hold must not have it)
+    $environment = @{ APPDATA = (Join-Path $Work 'appdata-agent') }
     $doomed = Join-Path $Work 'jeter-fermé.txt'
     [System.IO.File]::WriteAllText($doomed, 'x')
-    $before = Get-Content $settings -Raw
+    # (not $before: Step has one of its own, which its body would see)
+    $asLeft = Get-Content $settings -Raw
+    $place = ($asLeft | ConvertFrom-Json).window
+    if (-not $place) { throw "no window's place in $settings to start from" }
 
     Step 'Hold closed, an agent calls: it answers, no window, the keyboard stays' {
         Assert-That (-not (Get-Process hold -ErrorAction Ignore)) 'a Hold runs already'
@@ -562,7 +569,7 @@ function Test-Background([string]$Beside, [string]$Exe, [string]$AppData, [strin
     Step 'the agent leaves: Hold closes by itself, the settings as they were' {
         Stop-Agent
         [void](Wait-Until 'Hold closes by itself' 30 { -not (Get-Process hold -ErrorAction Ignore) })
-        Assert-That ((Get-Content $settings -Raw) -eq $before) 'the settings changed'
+        Assert-That ((Get-Content $settings -Raw) -eq $asLeft) 'the settings changed'
         Assert-OtherInFront 'as it closed'
     }
     Step 'its question brings Hold in the taskbar alone; opened, it is the window as it was left' {
@@ -581,7 +588,6 @@ function Test-Background([string]$Beside, [string]$Exe, [string]$AppData, [strin
         Assert-Front
         Save-Shot 'background-opened'
         Assert-That ((Get-ColourCount) -gt 30) 'the window is blank'
-        $place = ($before | ConvertFrom-Json).window
         $r = [Desk+RECT]::new()
         [void][Desk]::GetWindowRect($script:Window, [ref]$r)
         Assert-That ($r.Left -eq $place.x -and $r.Top -eq $place.y) "the window is at $($r.Left), $($r.Top), not at $($place.x), $($place.y)"
@@ -601,7 +607,7 @@ function Test-Background([string]$Beside, [string]$Exe, [string]$AppData, [strin
         [void](Invoke-AgentTool 'status')
         $script:Window = Get-HoldWindow
         Assert-That (-not [Desk]::IsWindowVisible($script:Window)) "Hold's window shows"
-        $second = Start-Process $Exe -PassThru -Environment @{ APPDATA = $AppData }
+        $second = Start-Process $Exe -PassThru
         [void](Wait-Until 'the window shows' 10 { [Desk]::IsWindowVisible($script:Window) })
         [void](Wait-Until 'it is in front' 5 { [Desk]::GetForegroundWindow() -eq $script:Window })
         Assert-That ($second.WaitForExit(15000)) 'the second hold.exe still runs after 15 s'
