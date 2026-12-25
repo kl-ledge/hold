@@ -672,6 +672,7 @@ impl Link for Fake {
             is_dir,
             size: (!is_dir).then_some(5),
             modified_ms: Some(0),
+            hidden: Some(false),
         };
         Ok(Reply::Folder(FolderReply {
             items: vec![item("sub", true), item("a.txt", false)],
