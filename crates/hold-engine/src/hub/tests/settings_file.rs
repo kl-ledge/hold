@@ -27,6 +27,7 @@ fn started_from(text: &str) -> (PathBuf, Rig) {
     let start = SettingsStart {
         path: path.clone(),
         read: Some((read.document, bytes)),
+        unwritten: false,
     };
     let r = rig_on(read.settings, Some(start), FRAME, None);
     r.ready();
@@ -375,5 +376,31 @@ fn the_keys_are_exported_and_imported_off_the_window_s_thread() {
     r.hub.flush();
     assert_eq!(json(&path)["keymap"][0]["action"], "favorites");
     let _ = std::fs::remove_file(&file);
+    cleanup(&path);
+}
+
+/// « Les réglages ne peuvent pas être enregistrés »: saves that keep failing (a folder holds
+/// the temporary file's name) reach the snapshot after about 5 s, the file's own state
+/// unchanged; the first save that works takes it away.
+#[test]
+fn saves_that_keep_failing_reach_the_snapshot_and_go_when_one_works() {
+    let (path, r) = started_from(BY_HAND);
+    let tmp = path.with_file_name("settings.json.tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    r.hub
+        .intent_wait(|core| core.apply_setting(SettingChange::ShowHidden(true)));
+    until(|| {
+        r.hub.intent_wait(|_| Effects::default());
+        r.hub.snapshot().settings.not_saved.is_some()
+    });
+    let s = r.hub.snapshot().settings;
+    assert_eq!(s.file, SettingsFile::Ok);
+    assert_eq!(s.not_saved.unwrap().path, path.display().to_string());
+    std::fs::remove_dir(&tmp).unwrap();
+    until(|| {
+        r.hub.intent_wait(|_| Effects::default());
+        r.hub.snapshot().settings.not_saved.is_none()
+    });
+    assert_eq!(json(&path)["showHidden"], true);
     cleanup(&path);
 }

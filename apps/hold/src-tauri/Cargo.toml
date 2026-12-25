@@ -21,5 +21,9 @@ tauri-plugin-dialog = "2"
 # (generate_context! writes the plugins' config with serde_json)
 serde_json.workspace = true
 
+[dev-dependencies]
+# (the tests start this Hold as an agent's call does)
+hold-mcp = { path = "../../../crates/hold-mcp" }
+
 [lints]
 workspace = true

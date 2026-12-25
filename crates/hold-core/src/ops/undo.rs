@@ -6,10 +6,11 @@
 //! Hold writes this itself: rustyfiles' undo lives in its app, not copied (spec, « Ce que le
 //! lot reprend de rustyfiles »).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use super::request::{Done, Stamp, Step, Work};
+use super::request::{Done, Outcome, Stamp, Step, Work};
+use crate::path;
 
 /// How many operations the history keeps.
 pub const MAX_UNDO: usize = 100;
@@ -40,6 +41,11 @@ pub fn inverse(done: &[Done], seen: &[(PathBuf, Stamp)]) -> Vec<Step> {
         .rev()
         .map(|d| match d {
             Done::Copied { to, .. } => Step::Recycle(to.clone(), at(to)),
+            Done::Stayed { from, to } => Step::RecycleCopy {
+                path: to.clone(),
+                seen: at(to),
+                original: from.clone(),
+            },
             Done::Moved { from, to } => Step::Move {
                 from: to.clone(),
                 to: from.clone(),
@@ -63,6 +69,194 @@ pub fn inverse(done: &[Done], seen: &[(PathBuf, Stamp)]) -> Vec<Step> {
             },
         })
         .collect()
+}
+
+/// What an undo left to do of an operation: [`left_to_undo`].
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Left {
+    /// What another undo can still bring back, each thing where it is now.
+    pub done: Vec<Done>,
+    /// What is known of it there.
+    pub seen: Vec<(PathBuf, Stamp)>,
+    /// Something else is not back and cannot be any more: the operation will never be wholly
+    /// undone.
+    pub lost: bool,
+}
+
+/// Paths looked up as Windows compares them.
+#[derive(Default)]
+struct Paths(HashSet<String>);
+
+impl Paths {
+    fn add(&mut self, path: &Path) {
+        self.0.insert(path::key(path));
+    }
+
+    /// Whether `path` is one of them, or in one of them.
+    fn hold(&self, path: &Path) -> bool {
+        !self.0.is_empty() && with_parents(path).any(|p| self.0.contains(&path::key(&p)))
+    }
+}
+
+/// `path` and the folders above it.
+fn with_parents(path: &Path) -> impl Iterator<Item = PathBuf> {
+    std::iter::successors(Some(path.to_path_buf()), |p| {
+        path::parent(p).filter(|up| up != p)
+    })
+}
+
+/// What an undo did, to tell what it left.
+struct Undone<'a> {
+    /// What it sent to the bin.
+    binned: Paths,
+    /// Where it took items from, and where they are since.
+    gone: HashMap<String, &'a Path>,
+    left: Paths,
+    /// Where each item it took out of the bin is, by its place there.
+    restored: HashMap<String, &'a Path>,
+    /// Where it put something back, and the folders that hold it: all that is there is no longer
+    /// the operation's.
+    placed: Paths,
+    around: Paths,
+    /// What it left at each.
+    seen: HashMap<String, Stamp>,
+}
+
+impl<'a> Undone<'a> {
+    fn of(undo: &'a Outcome) -> Self {
+        let mut all = Self {
+            binned: Paths::default(),
+            gone: HashMap::new(),
+            left: Paths::default(),
+            restored: HashMap::new(),
+            placed: Paths::default(),
+            around: Paths::default(),
+            seen: (undo.seen.iter())
+                .map(|(p, stamp)| (path::key(p), *stamp))
+                .collect(),
+        };
+        for d in &undo.done {
+            let to = match d {
+                Done::Binned { from, .. } => {
+                    all.binned.add(from);
+                    continue;
+                }
+                Done::Moved { from, to } | Done::Renamed { from, to } => {
+                    all.gone.insert(path::key(from), to);
+                    all.left.add(from);
+                    to
+                }
+                Done::Restored { bin, to } => {
+                    all.restored.insert(path::key(bin), to);
+                    to
+                }
+                // (no step of an undo copies or creates)
+                Done::Copied { .. }
+                | Done::Stayed { .. }
+                | Done::Created { .. }
+                | Done::Unpacked { .. } => continue,
+            };
+            all.placed.add(to);
+            for folder in with_parents(to).skip(1) {
+                all.around.add(&folder);
+            }
+        }
+        all
+    }
+}
+
+/// What became of one thing done.
+enum Fate {
+    Undone,
+    /// Another undo can bring it back: as it was done, or as it is now.
+    Left(Done),
+    /// Nothing can be done of it without risk for something else.
+    Lost,
+}
+
+/// What is left to undo of `done`, which left `seen`, once its undo ended with `undo`. A thing is
+/// undone only if it is back where it was: one that stopped on its way is followed to where it is.
+/// Where the undo put something back, nothing is left to do: what is there now is not what the
+/// operation made. Nor is it where nothing says what the operation had left (it was gone by its
+/// end): what is there came since.
+pub fn left_to_undo(done: &[Done], seen: &[(PathBuf, Stamp)], undo: &Outcome) -> Left {
+    let mut left = Left {
+        done: Vec::new(),
+        seen: seen.to_vec(),
+        lost: false,
+    };
+    let stopped = undo.fatal.is_some() || undo.cancelled;
+    if stopped && undo.done.is_empty() && undo.failed.is_empty() && undo.changed == 0 {
+        // (it did not begin)
+        left.done = done.to_vec();
+        return left;
+    }
+    let undone = Undone::of(undo);
+    let known: HashSet<&Path> = seen.iter().map(|(p, _)| p.as_path()).collect();
+    // what is still at `path`, where the operation left it
+    let still = |d: &Done, path: &Path| {
+        if !known.contains(path) || undone.left.hold(path) || undone.placed.hold(path) {
+            return Fate::Lost;
+        }
+        if !undone.around.0.contains(&path::key(path)) {
+            return Fate::Left(d.clone());
+        }
+        match d {
+            // (only what it made there goes: not what the undo put back beside it)
+            Done::Unpacked { path, made } => Fate::Left(Done::Unpacked {
+                path: path.clone(),
+                made: (made.iter())
+                    .filter(|(rel, _)| {
+                        let at = path::join(path, &rel.to_string_lossy());
+                        !undone.placed.hold(&at)
+                    })
+                    .cloned()
+                    .collect(),
+            }),
+            _ => Fate::Lost,
+        }
+    };
+    for d in done {
+        let fate = match d {
+            Done::Moved { from, to } | Done::Renamed { from, to } => {
+                match undone.gone.get(&path::key(to)) {
+                    Some(now) if path::same(now, from) => Fate::Undone,
+                    Some(now) => match undone.seen.get(&path::key(now)) {
+                        Some(stamp) => {
+                            left.seen.push((now.to_path_buf(), *stamp));
+                            Fate::Left(Done::Moved {
+                                from: from.clone(),
+                                to: now.to_path_buf(),
+                            })
+                        }
+                        None => Fate::Lost,
+                    },
+                    None if undone.binned.hold(to) => Fate::Lost,
+                    None => still(d, to),
+                }
+            }
+            Done::Copied { to: path, .. }
+            | Done::Stayed { to: path, .. }
+            | Done::Restored { to: path, .. }
+            | Done::Created { path }
+            | Done::Unpacked { path, .. } => match undone.binned.hold(path) {
+                true => Fate::Undone,
+                false => still(d, path),
+            },
+            Done::Binned { from, bin } => match undone.restored.get(&path::key(bin)) {
+                Some(now) if path::same(now, from) => Fate::Undone,
+                Some(_) => Fate::Lost,
+                // (never put over what took its place)
+                None => Fate::Left(d.clone()),
+            },
+        };
+        match fate {
+            Fate::Undone => {}
+            Fate::Left(d) => left.done.push(d),
+            Fate::Lost => left.lost = true,
+        }
+    }
+    left
 }
 
 /// What the operations of the session can undo and redo.
@@ -259,6 +453,23 @@ mod tests {
         );
     }
 
+    /// The copy of what a move left where it was goes only while its original is there.
+    #[test]
+    fn a_copy_whose_original_stayed_knows_it() {
+        let done = [Done::Stayed {
+            from: p(r"D:\d\a.txt"),
+            to: p(r"E:\d\a.txt"),
+        }];
+        assert_eq!(
+            inv(&done),
+            [Step::RecycleCopy {
+                path: p(r"E:\d\a.txt"),
+                seen: None,
+                original: p(r"D:\d\a.txt"),
+            }]
+        );
+    }
+
     #[test]
     fn undo_never_permanent() {
         // every kind of thing done is undone by a step that keeps it (Step has no deletion)
@@ -302,6 +513,174 @@ mod tests {
                 "{step:?}"
             );
         }
+    }
+
+    fn bin(from: &str, bin: &str) -> Done {
+        Done::Binned {
+            from: p(from),
+            bin: p(bin),
+        }
+    }
+
+    fn copied(to: &str) -> Done {
+        Done::Copied {
+            from: p(r"D:\from"),
+            to: p(to),
+        }
+    }
+
+    fn moved(from: &str, to: &str) -> Done {
+        Done::Moved {
+            from: p(from),
+            to: p(to),
+        }
+    }
+
+    fn renamed(from: &str, to: &str) -> Done {
+        Done::Renamed {
+            from: p(from),
+            to: p(to),
+        }
+    }
+
+    fn restored(bin: &str, to: &str) -> Done {
+        Done::Restored {
+            bin: p(bin),
+            to: p(to),
+        }
+    }
+
+    fn unpacked(path: &str, made: &[&str]) -> Done {
+        let made = made.iter().map(|m| (p(m), stamp(false, 1, 1, None)));
+        Done::Unpacked {
+            path: p(path),
+            made: made.collect(),
+        }
+    }
+
+    /// What is left of `done` after an undo that did `undo`, every result known; whether it is
+    /// whole.
+    fn left(done: &[Done], undo: &[Done]) -> (Vec<Done>, bool) {
+        let seen: Vec<_> = (done.iter())
+            .filter_map(|d| match d {
+                Done::Binned { .. } => None,
+                Done::Copied { to, .. }
+                | Done::Stayed { to, .. }
+                | Done::Moved { to, .. }
+                | Done::Renamed { to, .. }
+                | Done::Restored { to, .. } => Some(to.clone()),
+                Done::Created { path } | Done::Unpacked { path, .. } => Some(path.clone()),
+            })
+            .map(|p| (p, stamp(false, 1, 1, None)))
+            .collect();
+        let undo = Outcome {
+            done: undo.to_vec(),
+            ..Outcome::default()
+        };
+        let left = left_to_undo(done, &seen, &undo);
+        let whole = left.done.is_empty() && !left.lost;
+        (left.done, whole)
+    }
+
+    #[test]
+    fn what_an_undo_did_not_bring_back_is_left() {
+        // a copy that replaced a file, a move, a rename, a folder made
+        let done = [
+            bin(r"E:\b", r"E:\$1"),
+            copied(r"E:\b"),
+            moved(r"D:\m", r"E:\n"),
+            renamed(r"E:\r", r"E:\s"),
+            unpacked(r"E:\u", &["x"]),
+        ];
+        assert_eq!(left(&done, &[]), (done.to_vec(), false));
+        // the copy gone, the file it replaced not back; a file of the folder gone, not the folder
+        let some = [
+            bin(r"E:\b", r"E:\$2"),
+            moved(r"E:\n", r"D:\m"),
+            bin(r"E:\u\x", r"E:\$3"),
+        ];
+        let rest = vec![done[0].clone(), done[3].clone(), done[4].clone()];
+        assert_eq!(left(&done, &some), (rest, false));
+        // all of it, in the case Windows gives
+        let all = [
+            bin(r"e:\U", r"E:\$4"),
+            renamed(r"E:\S", r"E:\R"),
+            moved(r"E:\N", r"D:\M"),
+            bin(r"E:\B", r"E:\$2"),
+            restored(r"E:\$1", r"E:\B"),
+        ];
+        assert_eq!(left(&done, &all), (vec![], true));
+    }
+
+    #[test]
+    fn an_undo_that_did_not_begin_leaves_all() {
+        let done = [copied(r"E:\b")];
+        let undo = Outcome {
+            cancelled: true,
+            ..Outcome::default()
+        };
+        let all = left_to_undo(&done, &[], &undo);
+        assert_eq!((all.done.as_slice(), all.lost), (&done[..], false));
+        // begun, nothing says what was at `E:\b`: what comes there since is not the copy
+        let undo = Outcome {
+            changed: 1,
+            ..Outcome::default()
+        };
+        let rest = left_to_undo(&done, &[], &undo);
+        assert_eq!((rest.done, rest.lost), (vec![], true));
+    }
+
+    /// The folders around what an undo put back, and what is in it.
+    #[test]
+    fn nothing_around_what_is_back_is_taken_away() {
+        let none = (vec![], false);
+        // a folder of the operation holds it
+        let old = r"E:\d\old";
+        let back = [restored(r"E:\$1", old)];
+        for d in [
+            copied(r"E:\d"),
+            moved(r"D:\d", r"E:\d"),
+            Done::Created { path: p(r"E:\D") },
+        ] {
+            let done = [bin(old, r"E:\$1"), d];
+            assert_eq!(left(&done, &back), none, "{done:?}");
+        }
+        // one made: what it made there goes still, but not what is back, nor what is in that
+        let done = [
+            bin(old, r"E:\$1"),
+            unpacked(r"E:\d", &["new", "Old", r"old\in"]),
+        ];
+        assert_eq!(
+            left(&done, &back),
+            (vec![unpacked(r"E:\d", &["new"])], false)
+        );
+        // a folder is back, where the operation had put files of its own
+        let done = [bin(r"E:\d", r"E:\$1"), copied(r"E:\d\f")];
+        assert_eq!(left(&done, &[restored(r"E:\$1", r"E:\d")]), none);
+        // one beside it is not concerned
+        let done = [bin(r"E:\d", r"E:\$1"), copied(r"E:\d2")];
+        assert_eq!(
+            left(&done, &[restored(r"E:\$1", r"E:\d")]),
+            (vec![copied(r"E:\d2")], false)
+        );
+    }
+
+    /// In a folder the undo took away: a copy went with it to the bin, a move did not go home,
+    /// and nothing is where it was.
+    #[test]
+    fn what_was_in_a_folder_taken_away_is_not_looked_for_there() {
+        let gone = [bin(r"E:\d", r"E:\$1")];
+        let made = unpacked(r"E:\d", &[]);
+        let done = [made.clone(), copied(r"E:\d\f")];
+        assert_eq!(left(&done, &gone), (vec![], true));
+        let done = [made, moved(r"D:\f", r"E:\d\f")];
+        assert_eq!(left(&done, &gone), (vec![], false));
+        let done = [moved(r"D:\d", r"E:\d"), copied(r"E:\d\f")];
+        assert_eq!(
+            left(&done, &[moved(r"E:\d", r"D:\d")]),
+            (vec![], false),
+            "it is in D:\\d now"
+        );
     }
 
     #[test]
@@ -419,5 +798,13 @@ mod tests {
         let dir = stamp(true, 0, 10, Some(2));
         assert!(dir.same_item(&stamp(true, 0, 99, Some(2))));
         assert!(!dir.same_item(&stamp(true, 0, 10, Some(3))));
+        // for good, nothing in doubt
+        assert!(file.surely(&file) && dir.surely(&stamp(true, 0, 99, Some(2))));
+        assert!(!file.surely(&stamp(false, 4, 10, None)) && !dir.surely(&stamp(true, 0, 10, None)));
+        assert!(!dir.surely(&stamp(true, 0, 10, Some(3))));
+        assert!(!file.surely(&stamp(false, 5, 10, Some(1))));
+        let (file, dir) = (stamp(false, 4, 10, None), stamp(true, 0, 10, None));
+        assert!(file.surely(&file) && !dir.surely(&dir));
+        assert!(!dir.surely(&stamp(true, 0, 10, Some(2))));
     }
 }

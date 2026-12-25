@@ -13,7 +13,23 @@ use crate::keymap::Action;
 use crate::listing::{Changed, Changes};
 use crate::ops::queue::Lanes;
 use crate::ops::view::{CardState, DialogKind, OpsView, OpsWindow, QuestionView};
-use crate::ops::{Done, Failure, Mode, OnConflict, OpId, Outcome, Progress, Resolve, Work};
+use crate::ops::{
+    About, Done, Failure, Mode, OnConflict, OpId, Outcome, Progress, Resolve, Stamp, Work,
+};
+
+/// The file there, of a conflict.
+pub(super) const THERE: Stamp = Stamp {
+    dir: false,
+    size: 1,
+    modified_ms: 0,
+    id: Some(7),
+};
+
+/// The files the answers were given for; what was there is [`THERE`].
+pub(super) fn asked_of(asked: &[About]) -> Vec<PathBuf> {
+    assert!(asked.iter().all(|a| a.there == THERE), "{asked:?}");
+    asked.iter().map(|a| a.source.clone()).collect()
+}
 
 fn act(core: &mut Core, action: Action) -> Effects {
     core.act(action, 10, 1)
@@ -57,7 +73,7 @@ fn sources_of(work: &Work) -> Vec<String> {
         Work::Transfer { sources, .. }
         | Work::Duplicate { sources, .. }
         | Work::Recycle { sources }
-        | Work::Delete { sources } => sources.iter().map(|s| s.name.clone()).collect(),
+        | Work::Delete { sources, .. } => sources.iter().map(|s| s.name.clone()).collect(),
         other => panic!("no sources: {other:?}"),
     }
 }
@@ -344,7 +360,8 @@ fn new_folder_and_new_file_windows() {
             work: Work::NewFolder {
                 path: PathBuf::from(r"D:\x\docs\b\c")
             },
-            short: true
+            short: true,
+            quiet: false
         },
         "made at once, outside the queue"
     );
@@ -399,7 +416,7 @@ fn delete_windows_and_what_the_bin_refuses() {
     let fx = core.dialog_submit("", OnConflict::Ask, false, core.dialog_shown());
     assert_eq!(fx.ops.len(), 2);
     assert!(matches!(&fx.ops[0].work, Work::Recycle { sources } if sources.len() == 3));
-    assert!(matches!(&fx.ops[1].work, Work::Delete { sources } if sources[0].name == "docs"));
+    assert!(matches!(&fx.ops[1].work, Work::Delete { sources, .. } if sources[0].name == "docs"));
     // a late check is dropped
     act(&mut core, Action::Last);
     act(&mut core, Action::Delete);
@@ -443,7 +460,7 @@ fn a_permanent_deletion_the_view_never_showed_is_not_done() {
     assert_ne!(now.shown, seen.shown);
     assert_eq!(now.names, ["docs"]);
     let fx = core.dialog_submit("", OnConflict::Ask, false, now.shown);
-    assert!(matches!(&fx.ops[1].work, Work::Delete { sources } if sources[0].name == "docs"));
+    assert!(matches!(&fx.ops[1].work, Work::Delete { sources, .. } if sources[0].name == "docs"));
     // a bin that refuses nothing changes nothing the window says
     act(&mut core, Action::MarkAll);
     let check = act(&mut core, Action::Delete).bin_checks[0].check;
@@ -991,6 +1008,7 @@ fn conflict(name: &str, mismatched: bool) -> Conflict {
             size: 1_153_434,
             modified_ms: 1_766_050_860_000,
         },
+        there: THERE,
         mismatched,
         free_name: format!("{name} (2)"),
     }
@@ -1039,7 +1057,7 @@ fn conflicts_one_by_one_apply_to_rest() {
         OpsWindow::Open,
         "a question shows at once"
     );
-    let fx = core.answer_conflict(id, ConflictChoice::Skip, false);
+    let fx = core.answer_conflict(id, 0, ConflictChoice::Skip, false);
     assert!(fx.op_answers.is_empty(), "two left");
     let Some(QuestionView::Conflict { text, for_rest, .. }) = ops(&core).question else {
         panic!();
@@ -1049,7 +1067,7 @@ fn conflicts_one_by_one_apply_to_rest() {
         for_rest.as_deref(),
         Some("Faire de même pour l'autre conflit")
     );
-    let fx = core.answer_conflict(id, ConflictChoice::KeepBoth, true);
+    let fx = core.answer_conflict(id, 1, ConflictChoice::KeepBoth, true);
     let e = |n: &str| PathBuf::from(format!(r"E:\Sauvegarde\{n}"));
     assert_eq!(
         fx.op_answers,
@@ -1071,7 +1089,7 @@ fn mismatched_cannot_replace() {
     act(&mut core, Action::Last);
     let id = running_copy(&mut core, r"E:\Sauvegarde", 1);
     core.on_op_conflicts(id, vec![conflict("a", false), conflict("b", true)]);
-    let fx = core.answer_conflict(id, ConflictChoice::Replace, true);
+    let fx = core.answer_conflict(id, 0, ConflictChoice::Replace, true);
     assert!(
         fx.op_answers.is_empty(),
         "« pour tous » does not replace a folder"
@@ -1090,16 +1108,16 @@ fn mismatched_cannot_replace() {
         Some("Un dossier et un fichier ne se remplacent pas")
     );
     assert!(
-        core.answer_conflict(id, ConflictChoice::Replace, false)
+        core.answer_conflict(id, 1, ConflictChoice::Replace, false)
             .op_answers
             .is_empty()
     );
-    core.answer_conflict(id, ConflictChoice::Rename("b?".into()), false);
+    core.answer_conflict(id, 1, ConflictChoice::Rename("b?".into()), false);
     let Some(QuestionView::Conflict { refusal, .. }) = ops(&core).question else {
         panic!();
     };
     assert!(refusal.is_some(), "« Renommer… » checks its name");
-    let fx = core.answer_conflict(id, ConflictChoice::Rename("b2".into()), false);
+    let fx = core.answer_conflict(id, 1, ConflictChoice::Rename("b2".into()), false);
     assert_eq!(fx.op_answers.len(), 1);
 }
 
@@ -1109,7 +1127,7 @@ fn escape_cancels_operation() {
     act(&mut core, Action::Last);
     let id = running_copy(&mut core, r"E:\Sauvegarde", 1);
     core.on_op_conflicts(id, vec![conflict("a", false)]);
-    let fx = core.answer_conflict(id, ConflictChoice::Cancel, false);
+    let fx = core.answer_conflict(id, 0, ConflictChoice::Cancel, false);
     assert_eq!(fx.op_control, [(id, OpControl::Cancel)]);
     assert!(ops(&core).question.is_none());
 }
@@ -1124,7 +1142,7 @@ fn questions_queued_in_order() {
     core.on_op_conflicts(a, vec![conflict("x", false)]);
     assert!(matches!(ops(&core).question, Some(QuestionView::Room { op, .. }) if op == b));
     assert!(
-        core.answer_conflict(a, ConflictChoice::Skip, false)
+        core.answer_conflict(a, 0, ConflictChoice::Skip, false)
             .op_answers
             .is_empty(),
         "one window at a time: a's turn has not come"
@@ -1221,6 +1239,116 @@ fn quit_with_running_ops_asks() {
         fx.op_control,
         [(a, OpControl::Cancel), (b, OpControl::Cancel)]
     );
+}
+
+/// The operations end while the window asks: it no longer says that they go on.
+#[test]
+fn the_quit_window_says_that_nothing_runs_any_more() {
+    let mut core = sample();
+    act(&mut core, Action::Last);
+    let id = running_copy(&mut core, r"E:\a", 1);
+    act(&mut core, Action::Quit);
+    core.on_op_done(id, Outcome::default());
+    let d = dialog(&core);
+    assert_eq!(d.title, "Plus rien n'est en cours");
+    assert_eq!(d.text, "Hold peut se fermer.");
+    assert_eq!(
+        (d.button.as_str(), d.cancel.as_str()),
+        ("Quitter", "Annuler")
+    );
+    let fx = core.dialog_submit("", OnConflict::Ask, false, d.shown);
+    assert!(fx.quit && fx.op_control.is_empty());
+}
+
+fn ready() -> UpdateView {
+    UpdateView::Ready {
+        version: "0.9.0".into(),
+    }
+}
+
+#[test]
+fn an_update_with_running_ops_asks() {
+    let mut core = sample();
+    core.set_update(ready());
+    act(&mut core, Action::Last);
+    let mine = running_copy(&mut core, r"E:\a", 1);
+    let agent = core.agent_joined("claude-code");
+    let folder = Work::NewFolder {
+        path: r"D:\x\neuf".into(),
+    };
+    let (theirs, _) = core.agent_start(agent, folder, true);
+    let fx = core.install_update();
+    assert!(!fx.install && fx.op_control.is_empty());
+    assert_eq!(core.update(), &ready());
+    let d = dialog(&core);
+    assert_eq!(
+        (d.kind, &*d.title),
+        (DialogKind::Quit, "Des copies sont en cours")
+    );
+    assert_eq!(
+        d.text,
+        "Installer arrête 2 opérations. Ce qui est déjà copié reste."
+    );
+    assert_eq!(
+        (d.button.as_str(), d.cancel.as_str()),
+        ("Installer quand même", "Continuer les copies")
+    );
+
+    // « Continuer les copies »: the update stays offered
+    let fx = core.dialog_cancel(d.shown);
+    assert!(fx.is_empty() && core.snapshot().dialog.is_none());
+    assert_eq!(core.update(), &ready());
+
+    core.install_update();
+    let fx = core.dialog_submit("", OnConflict::Ask, false, core.dialog_shown());
+    let cancel = OpControl::Cancel;
+    assert_eq!(fx.op_control, [(mine, cancel), (theirs, cancel)]);
+    assert!(
+        fx.install && !fx.quit,
+        "the installer ends Hold, not its window"
+    );
+    assert!(fx.agents && core.installing(), "no agent comes any more");
+    assert!(!core.install_update().install, "once");
+}
+
+#[test]
+fn an_update_with_nothing_under_way_does_not_ask() {
+    let mut core = sample();
+    assert!(core.install_update().is_empty(), "none is ready");
+    core.set_update(ready());
+    let fx = core.install_update();
+    assert!(fx.install && fx.agents && !fx.quit);
+    assert!(core.installing() && core.snapshot().dialog.is_none());
+}
+
+/// The operations end while the window asks: it offers the update, and starts nothing by itself.
+#[test]
+fn the_update_s_window_says_that_nothing_runs_any_more() {
+    let mut core = sample();
+    core.set_update(ready());
+    act(&mut core, Action::Last);
+    let id = running_copy(&mut core, r"E:\a", 1);
+    core.install_update();
+    assert!(!core.on_op_done(id, Outcome::default()).install);
+    let d = dialog(&core);
+    assert_eq!(d.text, "La mise à jour peut s'installer.");
+    assert_eq!(d.button, "Installer");
+    let fx = core.dialog_submit("", OnConflict::Ask, false, d.shown);
+    assert!(fx.install && !fx.quit);
+}
+
+/// An operation that does not stop: the update is offered again, and the person told.
+#[test]
+fn an_update_put_off_is_offered_again() {
+    let mut core = sample();
+    core.set_update(ready());
+    core.install_update();
+    let fx = core.update_put_off("0.9.0".into());
+    assert!(fx.agents && !core.installing(), "agents may come back");
+    assert_eq!(core.update(), &ready());
+    let alert = tab_view(&core).alert.expect("said");
+    let said = alert.text();
+    assert!(said.contains("une opération ne s'arrête pas"), "{said}");
 }
 
 #[test]

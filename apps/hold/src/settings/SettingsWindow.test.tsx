@@ -20,11 +20,17 @@ vi.mock("../lib/ipc", () => ({
   filesFocus: () => (calls.push("filesFocus"), Promise.resolve()),
   settingsOpenFile: () => (calls.push("openFile"), Promise.resolve()),
   settingsShowBackup: () => (calls.push("showBackup"), Promise.resolve()),
+  settingsShowFile: () => (calls.push("showFile"), Promise.resolve()),
+  // Réessayer's attempt: answered when the test says so
+  settingsSaveNow: () => (calls.push("saveNow"), new Promise<boolean>((resolve) => (saved.answer = resolve))),
 }));
+/** The answer to the attempt Réessayer asked for. */
+const saved: { answer: (worked: boolean) => void } = { answer: () => {} };
 
 const { SettingsWindow } = await import("./SettingsWindow");
 
-const settings = fixture.settings as unknown as SettingsView;
+/** The fixture's settings, saved (the fixture pins a disk full in `notSaved`). */
+const settings = { ...(fixture.settings as unknown as SettingsView), notSaved: null };
 const theme = fixture.theme as unknown as ThemeView;
 
 /**
@@ -76,6 +82,48 @@ test("a choice is sent at once", () => {
     { key: "theme", value: "dark" },
     { key: "startupPanes", value: "two" },
   ]);
+});
+
+test("Général has the switch of the agents' access", () => {
+  render(<SettingsWindow settings={settings} theme={theme} />);
+  const toggle = screen.getByRole("switch", { name: "Accès des agents" });
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  expect(screen.getByText("Claude Code et les autres, WSL compris")).toBeTruthy();
+  fireEvent.click(toggle);
+  expect(applied).toEqual([{ key: "agents", value: false }]);
+});
+
+test("while settings.json does not read, the agents' switch still works, for this run", () => {
+  const broken = { ...settings, file: { state: "broken", reason: "x" } as const };
+  const { rerender } = render(<SettingsWindow settings={broken} theme={theme} />);
+  const toggle = screen.getByRole<HTMLButtonElement>("switch", { name: "Accès des agents" });
+  expect(toggle.disabled).toBe(false);
+  expect(toggle.closest('[aria-disabled="true"]')).toBeNull();
+  expect(screen.getByText("settings.json ne se lit plus : ce choix vaut jusqu’à la fermeture de Hold.")).toBeTruthy();
+  fireEvent.click(toggle);
+  expect(applied).toEqual([{ key: "agents", value: false }]);
+  rerender(<SettingsWindow settings={settings} theme={theme} />);
+  expect(screen.queryByText(/jusqu’à la fermeture/)).toBeNull();
+});
+
+test("a choice for this run is said once settings.json is mended, as long as the file says otherwise", () => {
+  for (const [on, then] of [
+    [false, "Ce choix vaut jusqu’à la fermeture de Hold : ensuite, settings.json laisse entrer les agents."],
+    [true, "Ce choix vaut jusqu’à la fermeture de Hold : ensuite, settings.json ne laisse pas entrer les agents."],
+  ] as const) {
+    const { unmount } = render(<SettingsWindow settings={withValues({ agents: on }, { agentsForRun: true })} theme={theme} />);
+    expect(screen.getByText(then)).toBeTruthy();
+    unmount();
+  }
+});
+
+test("« Rétablir cette rubrique » says nothing of the agents: it leaves them", () => {
+  const changed = withValues({ theme: "dark", agents: false }, { notDefault: { ...settings.notDefault, general: 1 } });
+  render(<SettingsWindow settings={changed} theme={theme} />);
+  fireEvent.click(screen.getByRole("button", { name: "Rétablir cette rubrique" }));
+  const dialog = screen.getByRole("dialog", { name: "Rétablir la rubrique Général ?" });
+  expect(dialog.textContent).toContain("Thème");
+  expect(dialog.textContent).not.toContain("Accès des agents");
 });
 
 test("the chosen option is not sent again", () => {
@@ -288,7 +336,7 @@ test("while settings.json does not read: the red banner with the reader's reason
   expect(banner.textContent).toContain("expected `,` or `}` at line 14 column 3");
   expect((screen.getByRole("radio", { name: "Sombre" }) as HTMLButtonElement).disabled).toBe(true);
   expect((screen.getByRole("radio", { name: "Deux volets" }) as HTMLButtonElement).disabled).toBe(true);
-  expect(container.querySelector(".hold-set-form")?.getAttribute("aria-disabled")).toBe("true");
+  expect(container.querySelectorAll('.hold-set-row[aria-disabled="true"]').length).toBeGreaterThan(3);
   expect(screen.getByRole("status").textContent).toBe("settings.json ne se lit plus : rien n’est enregistré tant qu’il n’est pas réparé.");
   expect(screen.queryByRole("button", { name: "Rétablir cette rubrique" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Ouvrir settings.json" }));
@@ -303,11 +351,22 @@ test("a file set aside at launch: the amber banner in Général names it and ope
     />,
   );
   expect(screen.getByText("settings.json ne se lisait pas au lancement : Hold l’a mis de côté et a repris les réglages par défaut.")).toBeTruthy();
+  expect(screen.queryByText(/L’accès des agents est éteint/)).toBeNull();
   expect(screen.getByText("settings.json.bad-20261224")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Ouvrir le dossier" }));
   expect(calls).toEqual(["showBackup"]);
   fireEvent.click(screen.getByRole("button", { name: "Affichage" }));
   expect(screen.queryByText("Ouvrir le dossier")).toBeNull();
+});
+
+test("a file set aside at launch turned the agents off: its banner says so while they are", () => {
+  const file = { state: "setAside" as const, backup: "C:\\Hold\\settings.json.bad-20261224" };
+  render(<SettingsWindow settings={withValues({ agents: false }, { file })} theme={theme} />);
+  expect(
+    screen.getByText(
+      "settings.json ne se lisait pas au lancement : Hold l’a mis de côté et a repris les réglages par défaut. L’accès des agents est éteint.",
+    ),
+  ).toBeTruthy();
 });
 
 test("Rétablir: greyed with nothing to put back; its dialog lists « avant → après » and sends the reset", () => {
@@ -513,4 +572,91 @@ test("from Settings, a size key with Ctrl acts in a text field too; one without 
   expect(typed).toBe(true);
   fireEvent.keyDown(document.body, { key: "+", code: "Equal", shiftKey: true });
   expect(steps).toEqual(["up", "up"]);
+});
+
+/** The settings that cannot be saved: the fixture's disk full. */
+const notSaved = { ...settings, notSaved: (fixture.settings as unknown as SettingsView).notSaved };
+const NOT_SAVED_TITLE = "Les réglages ne peuvent pas être enregistrés : le disque est plein. Ils restent valables jusqu’à la fermeture de Hold.";
+
+test("settings not saved: the amber banner in every section, its reason and Windows' message, the bottom line says so", () => {
+  const { container } = render(<SettingsWindow settings={notSaved} theme={theme} />);
+  expect(screen.getByText(NOT_SAVED_TITLE)).toBeTruthy();
+  // (the text as it is, its no-break space included: getByText would make it a space)
+  expect(container.querySelector(".hold-set-banner-detail")?.textContent).toBe(
+    "C:\\Users\\jde\\AppData\\Roaming\\Hold\\settings.json · There is not enough space on the disk. (os error\u00a0112)",
+  );
+  expect(container.querySelector(".hold-set-banner")?.getAttribute("data-tone")).toBe("warn");
+  expect(container.querySelector(".hold-set-foot-text")?.textContent).toBe("Les changements valent jusqu’à la fermeture de Hold.");
+  for (const section of ["Affichage", "Raccourcis clavier", "Copies"]) {
+    fireEvent.click(screen.getByRole("button", { name: section }));
+    expect(screen.getByText(NOT_SAVED_TITLE)).toBeTruthy();
+    expect(container.querySelector(".hold-set-foot-text")?.textContent).toBe("Les changements valent jusqu’à la fermeture de Hold.");
+  }
+});
+
+test("settings not saved and a file set aside: this banner first, then the other", () => {
+  const { container } = render(
+    <SettingsWindow
+      settings={{ ...notSaved, file: { state: "setAside", backup: "C:\\Users\\jde\\AppData\\Roaming\\Hold\\settings.json.bad-20261224" } }}
+      theme={theme}
+    />,
+  );
+  const titles = [...container.querySelectorAll(".hold-set-banner-title")].map((t) => t.textContent);
+  expect(titles).toEqual([
+    NOT_SAVED_TITLE,
+    "settings.json ne se lisait pas au lancement : Hold l’a mis de côté et a repris les réglages par défaut.",
+  ]);
+  fireEvent.click(screen.getAllByRole("button", { name: "Ouvrir le dossier" })[0]!);
+  fireEvent.click(screen.getAllByRole("button", { name: "Ouvrir le dossier" })[1]!);
+  expect(calls).toEqual(["showFile", "showBackup"]);
+});
+
+test("a broken settings.json keeps the place: no banner for the settings not saved", () => {
+  render(<SettingsWindow settings={{ ...notSaved, file: { state: "broken", reason: "expected value at line 1 column 1" } }} theme={theme} />);
+  expect(screen.queryByText(NOT_SAVED_TITLE)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Réessayer" })).toBeNull();
+});
+
+test("Réessayer asks for a save at once, greyed until Rust answers; a failure leaves the banner", async () => {
+  render(<SettingsWindow settings={notSaved} theme={theme} />);
+  const retry = screen.getByRole("button", { name: "Réessayer" }) as HTMLButtonElement;
+  expect(retry.disabled).toBe(false);
+  fireEvent.click(retry);
+  expect(calls).toEqual(["saveNow"]);
+  expect(retry.disabled).toBe(true);
+  await act(async () => saved.answer(false));
+  expect(retry.disabled).toBe(false);
+  expect(screen.getByText(NOT_SAVED_TITLE)).toBeTruthy();
+});
+
+test("a change while not saved says « Pas encore enregistré. » with the tick amber; its undoing too, without Annuler", () => {
+  const { container, rerender } = render(<SettingsWindow settings={notSaved} theme={theme} />);
+  rerender(
+    <SettingsWindow
+      settings={{ ...notSaved, last: { change: { key: "theme", value: "dark" }, seq: 1, undoable: true, undone: false } }}
+      theme={theme}
+    />,
+  );
+  expect(container.querySelector(".hold-set-foot-text")?.textContent).toBe("Thème : Sombre. Pas encore enregistré.");
+  expect(container.querySelector(".hold-set-foot-ok")?.hasAttribute("data-warn")).toBe(true);
+  expect(screen.getByRole("button", { name: "Annuler" })).toBeTruthy();
+  rerender(
+    <SettingsWindow
+      settings={{ ...notSaved, last: { change: { key: "theme", value: "dark" }, seq: 2, undoable: false, undone: true } }}
+      theme={theme}
+    />,
+  );
+  expect(container.querySelector(".hold-set-foot-text")?.textContent).toBe("Annulé : Thème revient à Sombre. Pas encore enregistré.");
+  expect(container.querySelector(".hold-set-foot-ok")?.hasAttribute("data-warn")).toBe(true);
+  expect(screen.queryByRole("button", { name: "Annuler" })).toBeNull();
+  // saved again: the banner goes, the tick is green
+  rerender(
+    <SettingsWindow
+      settings={{ ...settings, last: { change: { key: "theme", value: "dark" }, seq: 3, undoable: true, undone: false } }}
+      theme={theme}
+    />,
+  );
+  expect(screen.queryByText(NOT_SAVED_TITLE)).toBeNull();
+  expect(container.querySelector(".hold-set-foot-text")?.textContent).toBe("Thème : Sombre.");
+  expect(container.querySelector(".hold-set-foot-ok")?.hasAttribute("data-warn")).toBe(false);
 });

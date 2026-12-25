@@ -4,9 +4,13 @@
 /**
  * The intents the views send to Rust, one method per command of
  * `apps/hold/src-tauri/src/commands/`. Each command's arguments keep the names Rust gives them.
+ *
+ * What changes Hold's state goes through `intent`, which keeps the order; what reads, or waits for
+ * the disk, through `invoke` (`commands/order.rs` checks it).
  */
 
 import { invoke } from "@tauri-apps/api/core";
+import { intent } from "./intentOrder";
 import type {
   Action,
   Advanced,
@@ -53,53 +57,53 @@ export const intents = {
    * An action of the key table, on the active pane; `pageRows` is how many rows the list shows
    * (PgUp, PgDn), `columns` how many tiles a line of the Icons view holds (↑, ↓ there).
    */
-  act: (action: Action, pageRows: number, columns: number) => invoke<void>("act", { action, pageRows, columns }),
+  act: (action: Action, pageRows: number, columns: number) => intent<void>("act", { action, pageRows, columns }),
   /** A click on row `row` of tab `tab`, drawn at `generation`; Rust drops it if the list changed since. */
-  cursorTo: (tab: TabId, generation: number, row: number) => invoke<void>("cursor_to", { tab, generation, row }),
+  cursorTo: (tab: TabId, generation: number, row: number) => intent<void>("cursor_to", { tab, generation, row }),
   /** A double click on row `row` of tab `tab`, drawn at `generation`; Rust drops it if the list changed since. */
-  openRow: (tab: TabId, generation: number, row: number) => invoke<void>("open_row", { tab, generation, row }),
+  openRow: (tab: TabId, generation: number, row: number) => intent<void>("open_row", { tab, generation, row }),
   /** A Ctrl click on row `row` of tab `tab`, drawn at `generation`: marks or unmarks it. */
-  markRow: (tab: TabId, generation: number, row: number) => invoke<void>("mark_row", { tab, generation, row }),
+  markRow: (tab: TabId, generation: number, row: number) => intent<void>("mark_row", { tab, generation, row }),
   /** A Shift click on row `row` of tab `tab`, drawn at `generation`: marks the rows from the cursor's to it. */
-  markRange: (tab: TabId, generation: number, row: number) => invoke<void>("mark_range", { tab, generation, row }),
+  markRange: (tab: TabId, generation: number, row: number) => intent<void>("mark_range", { tab, generation, row }),
   /** « Marquer » (`mark`) or « Démarquer » in the mask dialog, with the masks typed. */
-  markMask: (tab: TabId, mask: string, mark: boolean) => invoke<void>("mark_mask", { tab, mask, mark }),
+  markMask: (tab: TabId, mask: string, mark: boolean) => intent<void>("mark_mask", { tab, mask, mark }),
   /** Shift let go: the next Shift ↑ or ↓ starts a run of marks of its own. */
-  endMarkRun: () => invoke<void>("end_mark_run"),
+  endMarkRun: () => intent<void>("end_mark_run"),
   /** A click on a column header. */
-  sortBy: (tab: TabId, column: SortKey) => invoke<void>("sort_by", { tab, column }),
+  sortBy: (tab: TabId, column: SortKey) => intent<void>("sort_by", { tab, column }),
   /** A path typed in the path line, or a segment clicked. */
-  navigate: (tab: TabId, path: string) => invoke<void>("navigate", { tab, path }),
+  navigate: (tab: TabId, path: string) => intent<void>("navigate", { tab, path }),
   /** Entrée in the command line: `cd`, a drive, a folder or a program in the active pane; an empty line opens the entry under the cursor. */
-  runCommand: (text: string) => invoke<void>("run_command", { text }),
+  runCommand: (text: string) => intent<void>("run_command", { text }),
   /** Tab in the command line: the lines `text` completes to with the names of the active pane's folder, in the list's order. */
   complete: (text: string) => invoke<string[]>("complete", { text }),
   /** Ctrl E, Ctrl ↓: the commands run, the most recent first. */
   commandHistory: () => invoke<string[]>("command_history"),
   /** Escape in the path line. */
-  cancelEdit: (tab: TabId) => invoke<void>("cancel_edit", { tab }),
+  cancelEdit: (tab: TabId) => intent<void>("cancel_edit", { tab }),
   /** A click on a tab. */
-  tabSelect: (tab: TabId) => invoke<void>("tab_select", { tab }),
+  tabSelect: (tab: TabId) => intent<void>("tab_select", { tab }),
   /** A middle click on a tab, or « Fermer l'onglet ». */
-  tabClose: (tab: TabId) => invoke<void>("tab_close", { tab }),
+  tabClose: (tab: TabId) => intent<void>("tab_close", { tab }),
   /** « Verrouiller l'onglet » or « Déverrouiller l'onglet ». */
-  tabLock: (tab: TabId) => invoke<void>("tab_lock", { tab }),
+  tabLock: (tab: TabId) => intent<void>("tab_lock", { tab }),
   /** A drive of a pane's drives popup: its root in that pane's tab `tab`. */
-  driveOpen: (tab: TabId, root: string) => invoke<void>("drive_open", { tab, root }),
+  driveOpen: (tab: TabId, root: string) => intent<void>("drive_open", { tab, root }),
   /** A favourite chosen in the menu of the pane whose active tab is `tab`: its folder opens there. */
-  favoriteOpen: (tab: TabId, path: string) => invoke<void>("favorite_open", { tab, path }),
+  favoriteOpen: (tab: TabId, path: string) => intent<void>("favorite_open", { tab, path }),
   /** « Ajouter le dossier courant »: tab `tab`'s folder, last of the first level. */
-  favoriteAdd: (tab: TabId) => invoke<void>("favorite_add", { tab }),
+  favoriteAdd: (tab: TabId) => intent<void>("favorite_add", { tab }),
   /** « Retirer des favoris »: tab `tab`'s folder. */
-  favoriteRemove: (tab: TabId) => invoke<void>("favorite_remove", { tab }),
+  favoriteRemove: (tab: TabId) => intent<void>("favorite_remove", { tab }),
   /** A place of tab `tab`'s history popup, `step` places back (negative) or forward: the tab goes there as Alt ← or Alt → would. */
-  historyGo: (tab: TabId, step: number) => invoke<void>("history_go", { tab, step }),
+  historyGo: (tab: TabId, step: number) => intent<void>("history_go", { tab, step }),
   /** The quick jump's `text` in tab `tab`: the cursor goes to the first name that starts with it, or the next or previous one. */
-  quickJump: (tab: TabId, text: string, from: JumpFrom) => invoke<void>("quick_jump", { tab, text, from }),
+  quickJump: (tab: TabId, text: string, from: JumpFrom) => intent<void>("quick_jump", { tab, text, from }),
   /** The quick filter's `text` in tab `tab` (Ctrl S): its list shows only `..` and the names that contain it, the cursor on the first; `""` takes the filter away. */
-  quickFilter: (tab: TabId, text: string) => invoke<void>("quick_filter", { tab, text }),
+  quickFilter: (tab: TabId, text: string) => intent<void>("quick_filter", { tab, text }),
   /** A click on « Mise à jour prête »: Hold saves its settings, starts the installer and exits. */
-  installUpdate: () => invoke<void>("install_update"),
+  installUpdate: () => intent<void>("install_update"),
   /** Looks for an update now (« Rechercher », for a page Hold does not have yet); the snapshot shows what it finds. */
   checkForUpdate: () => invoke<void>("check_for_update"),
 };
@@ -123,7 +127,7 @@ export type RoomChoice = "anyway" | "retry";
  * @returns The command's pending result.
  */
 export const dialogSubmit = (text: string, onConflict: OnConflict, queued: boolean, shown: number) =>
-  invoke<void>("dialog_submit", { text, onConflict, queued, shown });
+  intent<void>("dialog_submit", { text, onConflict, queued, shown });
 
 /**
  * The operation window's text or choice changed since its main button: what that press asked does
@@ -131,7 +135,7 @@ export const dialogSubmit = (text: string, onConflict: OnConflict, queued: boole
  * @param shown - The window's `shown` as drawn.
  * @returns The command's pending result.
  */
-export const dialogEdited = (shown: number) => invoke<void>("dialog_edited", { shown });
+export const dialogEdited = (shown: number) => intent<void>("dialog_edited", { shown });
 
 /**
  * Another format chosen in the « Compresser » window.
@@ -140,13 +144,13 @@ export const dialogEdited = (shown: number) => invoke<void>("dialog_edited", { s
  * @param format - The format.
  * @returns What the field is to hold: the same name, with the format's extension.
  */
-export const dialogFormat = (shown: number, text: string, format: PackFormat) => invoke<string>("dialog_format", { shown, text, format });
+export const dialogFormat = (shown: number, text: string, format: PackFormat) => intent<string>("dialog_format", { shown, text, format });
 
 /**
  * Échap, « Annuler », « Continuer les copies »: the operation window closes.
  * @returns The command's pending result.
  */
-export const dialogCancel = (shown: number) => invoke<void>("dialog_cancel", { shown });
+export const dialogCancel = (shown: number) => intent<void>("dialog_cancel", { shown });
 
 /**
  * The password window's main button (Entrée). The view forgets the password once it is sent.
@@ -154,7 +158,7 @@ export const dialogCancel = (shown: number) => invoke<void>("dialog_cancel", { s
  * @param password - Its field.
  * @returns The command's pending result.
  */
-export const passwordSubmit = (shown: number, password: string) => invoke<void>("password_submit", { shown, password });
+export const passwordSubmit = (shown: number, password: string) => intent<void>("password_submit", { shown, password });
 
 /**
  * « Se connecter » in the account window (Entrée). The view forgets the password once it is sent.
@@ -165,7 +169,7 @@ export const passwordSubmit = (shown: number, password: string) => invoke<void>(
  * @returns The command's pending result.
  */
 export const accountSubmit = (shown: number, user: string, password: string, remember: boolean) =>
-  invoke<void>("account_submit", { shown, user, password, remember });
+  intent<void>("account_submit", { shown, user, password, remember });
 
 /**
  * Entrée (`next` false) or Tab (`next` true, the next row is renamed then) in the rename field.
@@ -174,23 +178,25 @@ export const accountSubmit = (shown: number, user: string, password: string, rem
  * @param next - Tab.
  * @returns The command's pending result.
  */
-export const renameCommit = (tab: TabId, text: string, next: boolean) => invoke<void>("rename_commit", { tab, text, next });
+export const renameCommit = (tab: TabId, text: string, next: boolean) => intent<void>("rename_commit", { tab, text, next });
 
 /**
  * Échap or a click elsewhere: the rename field closes.
  * @param tab - Its tab.
  * @returns The command's pending result.
  */
-export const renameCancel = (tab: TabId) => invoke<void>("rename_cancel", { tab });
+export const renameCancel = (tab: TabId) => intent<void>("rename_cancel", { tab });
 
 /**
  * A button of « Ce nom existe déjà ».
  * @param op - The operation asking.
+ * @param at - The place of the conflict drawn: an answer to one that is no longer on screen does nothing.
  * @param choice - The button.
  * @param all - « Faire de même pour les … autres conflits ».
  * @returns The command's pending result.
  */
-export const answerConflict = (op: number, choice: ConflictChoice, all: boolean) => invoke<void>("answer_conflict", { op, choice, all });
+export const answerConflict = (op: number, at: number, choice: ConflictChoice, all: boolean) =>
+  intent<void>("answer_conflict", { op, at, choice, all });
 
 /**
  * A button of « Pas assez de place ».
@@ -198,42 +204,86 @@ export const answerConflict = (op: number, choice: ConflictChoice, all: boolean)
  * @param choice - « Copier quand même », « Réessayer », or `null` for « Annuler la copie ».
  * @returns The command's pending result.
  */
-export const answerRoom = (op: number, choice: RoomChoice | null) => invoke<void>("answer_room", { op, choice });
+export const answerRoom = (op: number, choice: RoomChoice | null) => intent<void>("answer_room", { op, choice });
 
 /**
  * « Pause » on a card.
  * @param id - The operation.
  * @returns The command's pending result.
  */
-export const opPause = (id: number) => invoke<void>("op_pause", { id });
+export const opPause = (id: number) => intent<void>("op_pause", { id });
 
 /**
  * « Reprendre » on a card.
  * @param id - The operation.
  * @returns The command's pending result.
  */
-export const opResume = (id: number) => invoke<void>("op_resume", { id });
+export const opResume = (id: number) => intent<void>("op_resume", { id });
 
 /**
  * « Annuler » on a card, running or waiting.
  * @param id - The operation.
  * @returns The command's pending result.
  */
-export const opCancel = (id: number) => invoke<void>("op_cancel", { id });
+export const opCancel = (id: number) => intent<void>("op_cancel", { id });
 
 /**
  * « Fermer » on a card in error.
  * @param id - The operation.
  * @returns The command's pending result.
  */
-export const opDismiss = (id: number) => invoke<void>("op_dismiss", { id });
+export const opDismiss = (id: number) => intent<void>("op_dismiss", { id });
 
 /**
  * « Réduire dans la barre de titre » (`minimized`), a click on the indicator (`open`).
  * @param window - Where the copies window goes.
  * @returns The command's pending result.
  */
-export const opsWindow = (window: OpsWindow) => invoke<void>("ops_window", { window });
+export const opsWindow = (window: OpsWindow) => intent<void>("ops_window", { window });
+
+// ---- The « Agents » panel ----
+
+/**
+ * « Répondre »: an agent's question comes on screen (`ops.question`).
+ * @param id - Its operation.
+ * @returns The command's pending result.
+ */
+export const agentAnswer = (id: number) => intent<void>("agent_answer", { id });
+
+/**
+ * « Plus tard », Échap: the agent's question on screen goes back to waiting, nothing decided.
+ * @returns The command's pending result.
+ */
+export const agentLater = () => intent<void>("agent_later");
+
+/**
+ * « Supprimer définitivement » or « Refuser », on the deletion on screen.
+ * @param id - Its operation: nothing happens when another one took its place.
+ * @param allow - Deletes what the window shows; `false` refuses.
+ * @returns The command's pending result.
+ */
+export const agentApprove = (id: number, allow: boolean) => intent<void>("agent_approve", { id, allow });
+
+/**
+ * « Montrer »: a tab goes to what the operation made, or to its folder.
+ * @param id - The operation.
+ * @returns The command's pending result.
+ */
+export const agentShow = (id: number) => invoke<void>("agent_show", { id });
+
+/**
+ * « Annuler »: what the operation did is undone.
+ * @param id - The operation.
+ * @returns The command's pending result.
+ */
+export const agentUndo = (id: number) => intent<void>("agent_undo", { id });
+
+/**
+ * « Arrêter »: the operation stops; what it did stays.
+ * @param id - The operation.
+ * @returns The command's pending result.
+ */
+export const agentStop = (id: number) => intent<void>("agent_stop", { id });
 
 /**
  * A right-click on tab `tab`'s list drawn at `generation`, or Maj F10 and the menu key
@@ -246,7 +296,7 @@ export const opsWindow = (window: OpsWindow) => invoke<void>("ops_window", { win
  * @returns The command's pending result.
  */
 export const contextMenu = (tab: TabId, generation: number, at: MenuAt, x: number, y: number) =>
-  invoke<void>("context_menu", { tab, generation, at, x, y });
+  intent<void>("context_menu", { tab, generation, at, x, y });
 
 // ---- Lot 4: the quick view and the viewer ----
 // They open and close by their keys (`intents.act`); what they show is asked for with the
@@ -264,19 +314,19 @@ export const previewText = (token: number) => invoke<string | null>("preview_tex
  * @param delta - How many files down the list, up when negative.
  * @returns The command's pending result.
  */
-export const viewerStep = (delta: number) => invoke<void>("viewer_step", { delta });
+export const viewerStep = (delta: number) => intent<void>("viewer_step", { delta });
 
 /**
  * « Fermer », a click beside the viewer.
  * @returns The command's pending result.
  */
-export const viewerClose = () => invoke<void>("viewer_close");
+export const viewerClose = () => intent<void>("viewer_close");
 
 /**
  * « Ouvrir »: the viewer's file, with its default program.
  * @returns The command's pending result.
  */
-export const viewerOpen = () => invoke<void>("viewer_open");
+export const viewerOpen = () => intent<void>("viewer_open");
 
 // ---- Lot 5: « Rechercher partout » (Ctrl F) ----
 // Ctrl F and the list's keys go through `intents.act`; these come from the field and the mouse.
@@ -286,61 +336,61 @@ export const viewerOpen = () => invoke<void>("viewer_open");
  * @param text - The field's text.
  * @returns The command's pending result.
  */
-export const searchText = (text: string) => invoke<void>("search_text", { text });
+export const searchText = (text: string) => intent<void>("search_text", { text });
 
 /**
  * ↑ ↓ (±1), PgPréc PgSuiv (±12): another row chosen.
  * @param delta - How many rows down, up when negative.
  * @returns The command's pending result.
  */
-export const searchStep = (delta: number) => invoke<void>("search_step", { delta });
+export const searchStep = (delta: number) => intent<void>("search_step", { delta });
 
 /**
  * A click on a result: as Entrée on it.
  * @param index - The result's index among all the results (not among the rows shown).
  * @returns The command's pending result.
  */
-export const searchPick = (index: number) => invoke<void>("search_pick", { index });
+export const searchPick = (index: number) => intent<void>("search_pick", { index });
 
 /**
  * Entrée, Ctrl Entrée: the chosen result's folder, the cursor on it.
  * @param other - In the other pane (Ctrl Entrée).
  * @returns The command's pending result.
  */
-export const searchOpen = (other: boolean) => invoke<void>("search_open", { other });
+export const searchOpen = (other: boolean) => intent<void>("search_open", { other });
 
 /**
  * Échap: empties the field, then gives the keyboard back to the pane.
  * @returns The command's pending result.
  */
-export const searchClose = () => invoke<void>("search_close");
+export const searchClose = () => intent<void>("search_close");
 
 /**
  * Tab, a click outside the field: the keyboard back to the pane, the text kept.
  * @returns The command's pending result.
  */
-export const searchLeave = () => invoke<void>("search_leave");
+export const searchLeave = () => intent<void>("search_leave");
 
 /**
  * Takes a past search off the list (the field empty).
  * @param index - The past search's index in `search.history`.
  * @returns The command's pending result.
  */
-export const searchForget = (index: number) => invoke<void>("search_forget", { index });
+export const searchForget = (index: number) => intent<void>("search_forget", { index });
 
 /**
  * « Indexer E: »: the drive joins the index, kept in the settings.
  * @param letter - The drive's letter.
  * @returns The command's pending result.
  */
-export const indexAddDrive = (letter: string) => invoke<void>("index_add_drive", { letter });
+export const indexAddDrive = (letter: string) => intent<void>("index_add_drive", { letter });
 
 /**
  * « Réessayer »: the failed drive is walked again.
  * @param letter - The drive's letter.
  * @returns The command's pending result.
  */
-export const indexRetry = (letter: string) => invoke<void>("index_retry", { letter });
+export const indexRetry = (letter: string) => intent<void>("index_retry", { letter });
 
 // ---- Lot 6: the Settings window ----
 
@@ -349,13 +399,13 @@ export const indexRetry = (letter: string) => invoke<void>("index_retry", { lett
  * @param change - The setting and its new value, `{ key, value }`.
  * @returns The command's pending result.
  */
-export const settingsApply = (change: SettingChange) => invoke<void>("settings_apply", { change });
+export const settingsApply = (change: SettingChange) => intent<void>("settings_apply", { change });
 
 /**
  * « Annuler » in the bottom line: the last change undone.
  * @returns The command's pending result.
  */
-export const settingsUndo = () => invoke<void>("settings_undo");
+export const settingsUndo = () => intent<void>("settings_undo");
 
 /**
  * Ctrl =, Ctrl - and Ctrl 0 in the Settings window: « Taille de l'interface » one step from Hold's own value, so two quick
@@ -363,17 +413,17 @@ export const settingsUndo = () => invoke<void>("settings_undo");
  * @param step - `"up"`, `"down"` or `"reset"`.
  * @returns The command's pending result.
  */
-export const uiScaleStep = (step: "up" | "down" | "reset") => invoke<void>("ui_scale_step", { step });
+export const uiScaleStep = (step: "up" | "down" | "reset") => intent<void>("ui_scale_step", { step });
 
 /**
  * A change made in Paramètres › Favoris: saved at once; « Annuler » in the bottom line puts the list back.
  * @param edit - What to change, `{ op, … }`; rows by their address.
  * @returns The command's pending result.
  */
-export const favoriteEdit = (edit: FavoriteEdit) => invoke<void>("favorite_edit", { edit });
+export const favoriteEdit = (edit: FavoriteEdit) => intent<void>("favorite_edit", { edit });
 
 /** A column's width, pulled by its header in the pane: kept and saved, said nowhere. */
-export const columnWidth = (id: ColumnId, width: number) => invoke<void>("column_width", { id, width });
+export const columnWidth = (id: ColumnId, width: number) => intent<void>("column_width", { id, width });
 
 /**
  * Paramètres › Raccourcis clavier: what a combination given to a cell would do. Nothing changes.
@@ -393,21 +443,21 @@ export const keymapTry = (action: Action, slot: number, keys: string) => invoke<
  * @returns The command's pending result.
  */
 export const keymapSet = (action: Action, slot: number, keys: string | null, resolve: KeyResolve) =>
-  invoke<void>("keymap_set", { action, slot, keys, resolve });
+  intent<void>("keymap_set", { action, slot, keys, resolve });
 
 /**
  * A line's Rétablir (its `action`), or « Tout rétablir » (`null`, no dialog): the scheme stays.
  * @param action - The line's action, or `null` for all.
  * @returns The command's pending result.
  */
-export const keymapReset = (action: Action | null) => invoke<void>("keymap_reset", { action });
+export const keymapReset = (action: Action | null) => intent<void>("keymap_reset", { action });
 
 /**
  * « Retirer ces entrées » (Raccourcis clavier's amber banner): the entries of `keymap` Hold did not understand
  * taken out of settings.json, the rest kept as written; the snapshot's `last` says it (`{ kind: "dropped" }`).
  * @returns The command's pending result.
  */
-export const keymapDropUnread = () => invoke<void>("keymap_drop_unread");
+export const keymapDropUnread = () => intent<void>("keymap_drop_unread");
 
 /**
  * The scheme chosen: with changes, after the dialog, `keep` « Les garder » (they win over the scheme) or « Les abandonner ».
@@ -415,28 +465,28 @@ export const keymapDropUnread = () => invoke<void>("keymap_drop_unread");
  * @param keep - Keep the changes.
  * @returns The command's pending result.
  */
-export const keymapScheme = (scheme: KeyScheme, keep: boolean) => invoke<void>("keymap_scheme", { scheme, keep });
+export const keymapScheme = (scheme: KeyScheme, keep: boolean) => intent<void>("keymap_scheme", { scheme, keep });
 
 /**
  * « Exporter… », the path chosen in Windows' Save dialog: written off the window's thread; the bottom line says it (`exported` or `exportFailed`).
  * @param path - The file.
  * @returns The command's pending result.
  */
-export const keymapExport = (path: string) => invoke<void>("keymap_export", { path });
+export const keymapExport = (path: string) => intent<void>("keymap_export", { path });
 
 /**
  * « Importer… », the path chosen in Windows' Open dialog (« Autre fichier… » too): read off the window's thread, then `settings.keys.preview`.
  * @param path - The file.
  * @returns The command's pending result.
  */
-export const keymapPreview = (path: string) => invoke<void>("keymap_preview", { path });
+export const keymapPreview = (path: string) => intent<void>("keymap_preview", { path });
 
 /**
  * « Importer » in the preview: the file read again; its scheme and changes replace the user's (Annuler puts them back).
  * @param path - The file previewed.
  * @returns The command's pending result.
  */
-export const keymapImport = (path: string) => invoke<void>("keymap_import", { path });
+export const keymapImport = (path: string) => intent<void>("keymap_import", { path });
 
 /**
  * « Fichiers » in the Settings window's title bar: the files window to the front. (The gear button and Ctrl , open
@@ -459,6 +509,12 @@ export const settingsOpenFile = () => invoke<void>("settings_open_file");
  */
 export const settingsShowBackup = () => invoke<void>("settings_show_backup");
 
+/** Réessayer, on the banner of the settings not saved: saves now. `true` when saved (the banner goes with the next snapshot); `false` when it failed again (the banner stays, with the new reason). Grey the button until it answers. */
+export const settingsSaveNow = () => invoke<boolean>("settings_save_now");
+
+/** « Ouvrir le dossier », on the banner of the settings not saved: Explorer on settings.json, selected (its folder, or %APPDATA%, when gone). */
+export const settingsShowFile = () => invoke<void>("settings_show_file");
+
 // ---- Lot 5: Alt F7, the advanced search ----
 // Alt F7 and Échap (stopping a search) go through `intents.act`; these are the window's buttons.
 
@@ -468,13 +524,13 @@ export const settingsShowBackup = () => invoke<void>("settings_show_backup");
  * @param rule - The search, as the window filled it.
  * @returns The command's pending result.
  */
-export const advancedStart = (rule: Advanced) => invoke<void>("advanced_start", { rule });
+export const advancedStart = (rule: Advanced) => intent<void>("advanced_start", { rule });
 
 /**
  * « Annuler », Échap: the window closes.
  * @returns The command's pending result.
  */
-export const advancedStop = () => invoke<void>("advanced_stop");
+export const advancedStop = () => intent<void>("advanced_stop");
 
 /**
  * The address of a preview's image (the `hold-view` protocol, `apps/hold/src-tauri/src/view.rs`); a 404 once another content is shown.
