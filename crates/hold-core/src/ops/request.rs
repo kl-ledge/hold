@@ -114,9 +114,9 @@ pub enum Work {
         /// The conflicts answered, by the path of the file that existed: given again when
         /// the operation is redone (Ctrl Y), « avec les mêmes choix de conflit ».
         answers: Vec<(PathBuf, Resolve)>,
-        /// The file copied that each of `answers` was given for, in their order: several can go to
-        /// one place, and an answer serves no other file.
-        asked: Vec<PathBuf>,
+        /// What each of `answers` was given for, in their order: several files can go to one place,
+        /// and an answer serves no other.
+        asked: Vec<About>,
     },
     /// Copies of `sources` in their own folder, each under its free name (`nom (2).ext`), or
     /// `name` for a single one (Shift F5's window).
@@ -173,8 +173,8 @@ pub enum Work {
         on_conflict: OnConflict,
         /// The conflicts answered, by the path of the file that existed.
         answers: Vec<(PathBuf, Resolve)>,
-        /// The file each of `answers` was given for: its path in its archive, after the archive's.
-        asked: Vec<PathBuf>,
+        /// What each of `answers` was given for; the file's path in its archive is after the archive's.
+        asked: Vec<About>,
     },
     /// Extracts a file of an archive to a read-only temporary copy, which is then opened with its
     /// default program ([`Outcome::copy`]). Not undone: it leaves nothing of the person's.
@@ -209,8 +209,8 @@ pub enum Work {
         on_conflict: OnConflict,
         /// The conflicts answered, by the path of the file that existed.
         answers: Vec<(PathBuf, Resolve)>,
-        /// The file each of `answers` was given for: its path in its archive, after the archive's.
-        asked: Vec<PathBuf>,
+        /// What each of `answers` was given for; the file's path in its archive is after the archive's.
+        asked: Vec<About>,
     },
     /// Reads all of `archives` and compares it with what was packed, writing nothing (Alt Shift F9).
     /// Not undone: there is nothing to undo.
@@ -222,12 +222,21 @@ pub enum Work {
     Steps(Vec<Step>),
 }
 
+/// What the answer to a conflict was about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct About {
+    /// The file copied.
+    pub source: PathBuf,
+    /// What was there: « Remplacer » is for it, and a redo asks again about anything else.
+    pub there: Stamp,
+}
+
 /// Answers to conflicts, each with the path of the file that existed.
 type Answers = Vec<(PathBuf, Resolve)>;
 
 impl Work {
-    /// The answers kept for a redo, with the file each was given for; `None` for a work that has none.
-    fn kept(&mut self) -> Option<(&mut Vec<PathBuf>, &mut Answers)> {
+    /// The answers kept for a redo, with what each was given for; `None` for a work that has none.
+    fn kept(&mut self) -> Option<(&mut Vec<About>, &mut Answers)> {
         match self {
             Work::Transfer { answers, asked, .. }
             | Work::Extract { answers, asked, .. }
@@ -248,15 +257,15 @@ impl Work {
             .into_iter()
             .zip(std::mem::take(answers));
         (*asked, *answers) = before
-            .filter(|(src, (dst, _))| !about.contains(&pair(src, dst)))
+            .filter(|(it, (dst, _))| !about.contains(&pair(&it.source, dst)))
             .unzip();
     }
 
-    /// Keeps the answers of one question ([`Work::asking`]), for a redo: `sources` are the files
-    /// they were `given` for, in the same order.
-    pub fn answered(&mut self, given: &[(PathBuf, Resolve)], sources: Vec<PathBuf>) {
+    /// Keeps the answers of one question ([`Work::asking`]), for a redo: `about` is what they
+    /// were `given` for, in the same order.
+    pub fn answered(&mut self, given: &[(PathBuf, Resolve)], about: Vec<About>) {
         if let Some((asked, answers)) = self.kept() {
-            asked.extend(sources);
+            asked.extend(about);
             answers.extend(given.iter().cloned());
         }
     }
