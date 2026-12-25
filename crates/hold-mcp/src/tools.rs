@@ -17,6 +17,7 @@ use hold_core::state::AgentOpState;
 use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::Offset;
+use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock, MetaObject};
 use rmcp::schemars::{self, JsonSchema};
@@ -76,22 +77,21 @@ impl Server {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ListFolderArgs {
-    /// Absolute path of the folder, or of an archive (zip, 7z, rar…) or a folder in it.
+    /// The folder, the archive (zip, 7z, rar…) or a folder in it.
     path: String,
-    /// How many entries to skip: next_offset of the previous result.
+    /// next_offset of the previous result.
     #[serde(default)]
     offset: u32,
-    /// How many entries at most, 200 at most.
     #[serde(default = "most")]
     #[schemars(range(min = 1, max = 200))]
     limit: u32,
-    /// The order of the whole list; folders always come first.
+    /// Folders always come first.
     #[serde(default)]
     sort: Sort,
     /// Z to A, biggest or newest first.
     #[serde(default)]
     descending: bool,
-    /// Sizes and dates too, not only names. Without it, given when sorting by size or modified.
+    /// Given anyway when sorting by size or modified.
     #[serde(default)]
     details: Option<bool>,
 }
@@ -333,10 +333,8 @@ struct OneOperationArgs {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct UndoArgs {
-    /// The number the tool that started it gave.
     #[serde(default)]
     operation: Option<u64>,
-    /// In the place of operation: several, undone in this order, such as undo of organize.
     #[serde(default)]
     operations: Vec<u64>,
 }
@@ -365,7 +363,7 @@ fn yes() -> bool {
     true
 }
 
-#[tool_router]
+#[tool_router(router = all_tools)]
 impl Server {
     #[tool(
         description = "The drives of the PC (free and total bytes, whether search_names covers them), and what the person sees in Hold: the folder of each pane, which pane is active, and the entries they marked (\"the files I marked\" are these).",
@@ -379,7 +377,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Lists a folder or an archive, sorted, hidden entries included, 200 entries at most per call: the names of its folders, then of its files. With details, items gives each with its size and date. total is the number of entries of the folder; when next_offset is given, more follow: call again with it as offset. Sizes are in bytes, dates in UTC.",
+        description = "Lists a folder or an archive, hidden entries included: the names of its folders, then of its files; with details, the size (bytes) and date (UTC) of each. total counts them all; next_offset, when given, is the offset of the next call.",
         meta = upfront(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -555,7 +553,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Sorts the files of a folder into folders: the whole job in one call. It makes the folders that are missing, moves the files and waits for the end. Each group sends to folder the files directly in from that match takes (without case; never folders nor hidden files) or that names gives. A file goes to the first group that matches; what no group takes stays. For a rule, do not list from first; for a choice by name, list_folder once, then this. A taken name is never replaced without the person's answer. The answer says how many files each group moved, what is left in from, and what undo takes: no need to look again.",
+        description = "Sorts the files of a folder into folders, the whole job in one call: makes the missing folders, moves the files, waits for the end. Each group sends to folder the files directly in from that match takes (never folders nor hidden files) or that names gives; the first group that matches wins, the rest stays. For a rule, do not list from first; for a choice by name, list_folder once, then this. A taken name is never replaced without the person's answer. The answer gives how many files each group moved, what is left, and what undo takes: no need to look again.",
         meta = upfront(),
         annotations(
             read_only_hint = false,
@@ -753,7 +751,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Undoes operations started by this connection that are over and said undoable: one by operation, or several by operations, in the order given (as organize gives them in undo), each once the one before is over. It runs in the background: answers once it is over, or after 10 s (30 s for several), with what it did, and the number of an undo not over for operation to follow (32 unfinished at most, beyond it is refused); no need to look again. Items changed since are left as they are, and said; nothing is replaced and the person is asked nothing.",
+        description = "Undoes operations started by this connection that are over and said undoable: one by operation, or several by operations, in the order given (as organize gives them in undo). It runs in the background: answers once it is over, or after 10 s (30 s for several) with its number, for operation to follow (32 unfinished at most). Items changed since are left and said; nothing is replaced and the person is asked nothing: no need to look again.",
         meta = upfront(),
         annotations(
             read_only_hint = false,
@@ -779,9 +777,49 @@ impl Server {
     }
 }
 
+impl Server {
+    /// The tools, their schemas without what says nothing to an agent: every session pays for it.
+    fn tool_router() -> ToolRouter<Self> {
+        let mut tools = Self::all_tools();
+        for route in tools.map.values_mut() {
+            let schema = Arc::make_mut(&mut route.attr.input_schema);
+            plain(schema);
+        }
+        tools
+    }
+}
+
+/// Takes out of `schema`, and of all that is in it, what the arguments are read without: the
+/// schema's own version, the size of its numbers, and the defaults that are nothing. The names of
+/// the arguments are left alone.
+fn plain(schema: &mut serde_json::Map<String, serde_json::Value>) {
+    use serde_json::Value;
+    let nothing = |v: &Value| match v {
+        Value::Null | Value::Bool(false) => true,
+        Value::Array(all) => all.is_empty(),
+        Value::Number(n) => n.as_u64() == Some(0),
+        _ => false,
+    };
+    schema.retain(|key, v| match key.as_str() {
+        "$schema" | "format" => false,
+        "default" => !nothing(v),
+        _ => true,
+    });
+    if let Some(Value::Object(args)) = schema.get_mut("properties") {
+        for arg in args.values_mut().filter_map(Value::as_object_mut) {
+            plain(arg);
+        }
+    }
+    for key in ["items", "additionalProperties"] {
+        if let Some(Value::Object(inner)) = schema.get_mut(key) {
+            plain(inner);
+        }
+    }
+}
+
 #[tool_handler(
     name = "hold",
-    instructions = "Hold is the file manager of the person's Windows PC. Every path is absolute, and results write paths as you do: /mnt/c/… and /home/… from WSL, C:\\… from Windows. What changes files runs in the background as an operation, which only this connection can follow, cancel or undo; nothing is replaced, nor deleted for good, without the person's answer in Hold. A call that is interrupted does not stop its operation: the person can stop or undo it, in Hold's Agents panel."
+    instructions = "Hold is the file manager of the person's Windows PC. Paths are absolute, and results write them as you do: /mnt/c/… or /home/… from WSL, C:\\… from Windows. What changes files is an operation that runs in the background, even if the call is interrupted; only this connection can follow, cancel or undo it, and the person, in Hold's Agents panel. Nothing is replaced, nor deleted for good, without their answer in Hold."
 )]
 impl ServerHandler for Server {}
 
