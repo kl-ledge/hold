@@ -102,7 +102,7 @@ const general: Section = {
   id: "general",
   name: "Général",
   reset: true,
-  lead: "Le thème, l’import depuis Total Commander, ce que Hold ouvre au démarrage et l’accès des agents.",
+  lead: "Le thème, ce que Hold ouvre au démarrage et l’accès des agents.",
   blocks: ({ settings, theme, apply, locked }) => {
     const v = settings.values;
     const berth = settings.berth !== null;
