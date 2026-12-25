@@ -64,9 +64,11 @@ impl Core {
     /// A key, a button or a menu, on the active pane. `page_rows` is how many rows the
     /// list shows, for PgUp and PgDn; `columns` how many tiles a line of the Icons view
     /// holds, for ↑ and ↓ there. While the viewer is open, only its own keys act; while Alt
-    /// F7's window is, none: it has its own (« Rechercher », « Annuler »).
+    /// F7's window is, none: it has its own (« Rechercher », « Annuler »). « Comparer les
+    /// dossiers » takes none either, but for the viewer F3 opens above it.
     pub fn act(&mut self, action: Action, page_rows: u32, columns: u32) -> Effects {
-        if self.advanced.is_some() || self.multi_rename.is_some() || self.compare.is_some() {
+        let compare = self.compare.is_some() && !self.viewing();
+        if self.advanced.is_some() || self.multi_rename.is_some() || compare {
             return Effects::default();
         }
         if let Some(fx) = self.search_action(action) {
