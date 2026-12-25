@@ -987,3 +987,18 @@ fn ctrl_alt_t_that_does_not_start_gives_the_alert() {
     let text = s.panes[0].tab.alert.as_ref().unwrap().text();
     assert!(text.contains("wt.exe"), "{text}");
 }
+
+#[test]
+fn windows_folders_read_reach_the_sidebar() {
+    use hold_core::drive::KnownFolder;
+    use hold_core::settings::FolderId;
+    let r = rig(None);
+    r.ready();
+    r.hub.drives_sink().known_folders(vec![KnownFolder {
+        id: FolderId::Desktop,
+        path: r"C:\Users\me\Desktop".into(),
+    }]);
+    let s = r.until(|s| !s.sidebar.folders.is_empty());
+    assert_eq!(s.sidebar.folders[0].name, "Bureau");
+    assert_eq!(s.sidebar.folders[0].path, r"C:\Users\me\Desktop");
+}
