@@ -62,6 +62,16 @@ function TitleMenu({ left, onSettings, onClose }: { left: number; onSettings: ()
     document.addEventListener("mousedown", away);
     return () => document.removeEventListener("mousedown", away);
   }, [onClose]);
+  // as TabMenu's: the focus stays in the menu (Tab and the arrows go round its one choice) until Échap or a choice
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    const items = [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    if (event.key === "Escape") onClose();
+    else if (event.key === "ArrowDown") items[(at + 1) % items.length]?.focus();
+    else if (event.key === "ArrowUp") items[(at + items.length - 1) % items.length]?.focus();
+    else if (event.key !== "Enter" && event.key !== " " && event.key !== "Tab") return;
+    if (event.key !== "Enter" && event.key !== " ") event.preventDefault();
+  };
   return (
     <div
       ref={ref}
@@ -69,9 +79,7 @@ function TitleMenu({ left, onSettings, onClose }: { left: number; onSettings: ()
       aria-label="Barre de titre"
       className="hold-menu hold-title-menu"
       style={{ left: `${Math.max(8, Math.min(left, window.innerWidth - MENU_ROOM))}px` }}
-      onKeyDown={(event) => {
-        if (event.key === "Escape") onClose();
-      }}
+      onKeyDown={onKeyDown}
     >
       <button
         type="button"

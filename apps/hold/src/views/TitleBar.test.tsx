@@ -120,6 +120,20 @@ test("a right click on the bar's background opens its menu: « Paramètres » op
   expect(opened).toBe(1);
 });
 
+test("the bar's menu keeps the focus: Tab and the arrows stay on its choice, the menu stays reachable by Escape", () => {
+  const { container } = render(<TitleBar update={idle} split={false} onSplit={() => {}} onSettings={() => {}} />);
+  fireEvent.contextMenu(container.querySelector(".hold-titlebar-grip")!, { clientX: 300 });
+  const item = screen.getByRole("menuitem", { name: "Paramètres" });
+  expect(document.activeElement).toBe(item);
+  for (const key of ["Tab", "ArrowDown", "ArrowUp"]) {
+    // (fireEvent answers false when the handler prevented the browser's default: Tab does not leave the menu)
+    expect(fireEvent.keyDown(item, { key, shiftKey: false })).toBe(false);
+    expect(document.activeElement).toBe(item);
+  }
+  expect(fireEvent.keyDown(item, { key: "Tab", shiftKey: true })).toBe(false);
+  expect(screen.getByRole("menu", { name: "Barre de titre" })).toBeTruthy();
+});
+
 test("a right click on a button of the bar does not open the bar's menu", () => {
   render(<TitleBar update={idle} split={false} onSplit={() => {}} />);
   for (const name of ["Deux volets", "Paramètres", "Réduire", "Fermer"]) {
