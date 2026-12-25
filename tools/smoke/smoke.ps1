@@ -914,6 +914,62 @@ try {
     Stop-Leftover
     Save-Trace 'session'
 
+    # ---- a copy cut short (lot 8): Hold killed during a copy, started again, the copy resumed ----
+    $cutFrom = Join-Path $Work 'coupée'
+    New-Item -ItemType Directory $cutFrom | Out-Null
+    $stream = [System.IO.File]::Create((Join-Path $cutFrom 'coupe.bin'))
+    try { $stream.SetLength(200MB) } finally { $stream.Dispose() }
+    $cutTo = Join-Path $F.Right 'coupe.bin'
+    function Set-Limit($Limit) {
+        $json = Get-Content $settings -Raw | ConvertFrom-Json -AsHashtable
+        $json.copies = @{ speedLimit = $Limit; verify = $true }
+        ConvertTo-Json -Depth 40 $json | Set-Content -Encoding utf8NoBOM $settings
+    }
+    Set-Limit 5
+    Step 'Hold killed during a copy: started again, the copy waits on a card « coupée », and nothing starts by itself' {
+        Start-DrivenHold 'cut' $AppData
+        [void](Wait-Until 'Hold answers' 15 { (Get-State).panes.Count -eq 2 })
+        if ((Get-State).activePane -ne 0) { Send-Keys 'Tab' }
+        Invoke-SecondLaunch "`"$cutFrom`""
+        Wait-Listed $cutFrom
+        Set-Cursor 'coupe.bin'
+        Send-Keys 'F5'
+        [void](Wait-Until 'the copy window opens' 5 { (Get-State).dialog.kind -eq 'copy' })
+        Send-Keys 'Enter'
+        [void](Wait-Until 'the copy is under way, under a temporary name' 15 { Get-Part })
+        Disconnect-Page
+        Stop-Process -Force -Id $script:Hold.Id
+        Assert-That ($script:Hold.WaitForExit(10000)) 'Hold still runs after it was killed'
+        $part = (Get-Part | Select-Object -First 1).Length
+        # (the rest at full speed)
+        Set-Limit $null
+        Start-DrivenHold 'cut-again' $AppData
+        # (the copy Windows' shut down cut short above may wait on its own card)
+        $script:Cut = Wait-Until 'the cut copy is on a card' 30 { (Get-State).ops.cut | Where-Object { $_.title.StartsWith('coupe.bin') } | Select-Object -First 1 }
+        $ops = (Get-State).ops
+        Assert-That ($ops.window -eq 'open') "the copies window is « $($ops.window) »"
+        Assert-That ($script:Cut.status -eq 'coupée') "the card says « $($script:Cut.status) »"
+        Assert-That ($null -ne $ops.cutNote) 'no note above the cut copies'
+        Save-Shot 'cut-card'
+        Start-Sleep -Seconds 2
+        Assert-That (@((Get-State).ops.cards).Count -eq 0) 'a copy started by itself'
+        Assert-That (-not (Test-Path $cutTo)) 'the file has its name before the copy ended'
+        $now = (Get-Part | Select-Object -First 1).Length
+        Assert-That ($now -eq $part) "the temporary file grew by itself: $part, then $now"
+    }
+    Step '« Reprendre »: the copy goes on and ends, the file is whole' {
+        Invoke-CardButton $script:Cut.title 'Reprendre'
+        [void](Wait-Until 'the copy ends' 120 { (Test-Path $cutTo) -and -not (Get-Part) })
+        Assert-That ((Get-Item $cutTo).Length -eq 200MB) "the copy has $((Get-Item $cutTo).Length) bytes"
+        Assert-That ((Get-Item (Join-Path $cutFrom 'coupe.bin')).Length -eq 200MB) 'the original changed'
+        [void](Wait-Until 'the card « coupée » goes' 10 { -not ((Get-State).ops.cut | Where-Object id -EQ $script:Cut.id) })
+        Save-Shot 'cut-resumed'
+        Assert-NoPanic
+    }
+    Disconnect-Page
+    Stop-Leftover
+    Save-Trace 'cut'
+
     # ---- the account's own Hold: started by an agent's call, updated, uninstalled ----
     # (the desktop gives the Hold it starts the account's environment, %APPDATA% included)
     if ($env:GITHUB_ACTIONS -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
