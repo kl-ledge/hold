@@ -234,23 +234,41 @@ struct Plan {
 
 /// The volume serial and file index of `p` (a file or a folder; links are not followed).
 fn file_id(p: &Path) -> Option<(u32, u64)> {
+    crate::archive_sys::file_id(&look_at(p).ok()?).ok()
+}
+
+/// `p` (a file, a folder or a link itself) open for what Windows says of it, not for its bytes.
+fn look_at(p: &Path) -> std::io::Result<std::fs::File> {
     use std::os::windows::fs::OpenOptionsExt;
     // (std opens long paths and resolves `..`; no access rights needed, folders too)
     const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
     const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-    let f = std::fs::OpenOptions::new()
+    std::fs::OpenOptions::new()
         .access_mode(0)
         .share_mode(7)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(p)
-        .ok()?;
-    crate::archive_sys::file_id(&f).ok()
 }
 
 /// The volume serial and file index of `p` as one number (links are not followed): what
 /// tells an item from another that took its name. `None` where the file system gives none.
 pub fn file_number(p: &Path) -> Option<u128> {
-    let (volume, index) = file_id(p)?;
+    number(file_id(p)?)
+}
+
+/// What Windows says of `p`, and its [`file_number`], by opening it once.
+pub fn look(p: &Path) -> Option<(std::fs::Metadata, Option<u128>)> {
+    let p = crate::wide::verbatim(p);
+    if let Ok(f) = look_at(&p)
+        && let Ok(m) = f.metadata()
+    {
+        return Some((m, crate::archive_sys::file_id(&f).ok().and_then(number)));
+    }
+    // (one that does not open can still be listed)
+    Some((std::fs::symlink_metadata(&p).ok()?, None))
+}
+
+fn number((volume, index): (u32, u64)) -> Option<u128> {
     (index != 0 && index != u64::MAX).then_some((u128::from(volume) << 64) | u128::from(index))
 }
 
@@ -1345,11 +1363,13 @@ fn file_system(root: &str) -> String {
 fn run_jobs(mut p: Plan, tracker: &Tracker, threads: usize, moving: bool) -> Outcome {
     let mut unmade = Vec::new();
     for d in &p.dirs {
-        if let Err(e) = std::fs::create_dir(d)
-            && e.kind() != std::io::ErrorKind::AlreadyExists
-        {
-            trace!("fastcopy: mkdir {}: {e}", d.display());
-            unmade.push((d.clone(), fileops::hresult(&e)));
+        match std::fs::create_dir(d) {
+            Ok(()) if !moving => tracker.lands(d),
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+                trace!("fastcopy: mkdir {}: {e}", d.display());
+                unmade.push((d.clone(), fileops::hresult(&e)));
+            }
+            _ => {}
         }
     }
     let from: HashMap<&PathBuf, &PathBuf> = match unmade.is_empty() {
@@ -1364,7 +1384,7 @@ fn run_jobs(mut p: Plan, tracker: &Tracker, threads: usize, moving: bool) -> Out
     let next = AtomicUsize::new(0);
     let failed = Mutex::new(Vec::new());
     let done = Mutex::new(Vec::new());
-    // (what is in a folder that is copied is undone with it)
+    // (a folder that is only renamed is undone whole)
     let results: HashSet<&Path> = p.undo.iter().map(|(_, to)| to.as_path()).collect();
     std::thread::scope(|s| {
         for _ in 0..threads.clamp(1, jobs.len().max(1)) {
@@ -1382,8 +1402,7 @@ fn run_jobs(mut p: Plan, tracker: &Tracker, threads: usize, moving: bool) -> Out
                     let was = copies.then(|| AsCopied::now(&j.src).ok()).flatten();
                     match run_job(j, &run) {
                         Ok(()) => {
-                            // (a file whose source then stays is undone by itself)
-                            if copies || results.contains(j.dst.as_path()) {
+                            if j.op == Op::Copy || results.contains(j.dst.as_path()) {
                                 tracker.lands(&j.dst);
                             }
                             lock(&done).push((i, was));

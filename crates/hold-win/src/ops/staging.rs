@@ -267,6 +267,18 @@ pub(super) fn transfer_quietly(
         let at = dest_dir.join(&item.name);
         match put(&copy, &at) {
             Ok(()) if kind == Transfer::Move => take_away(item, at, tracker),
+            Ok(()) => {
+                // (looked at as each came in the staging folder: a rename changes none of it)
+                let landed = std::mem::take(&mut *lock(&staged.landed));
+                let (its, others) = (landed.into_iter()).partition(|(p, ..)| p.starts_with(&copy));
+                *lock(&staged.landed) = others;
+                let its: Vec<_> = its;
+                let placed = its
+                    .into_iter()
+                    .map(|(p, m, id)| (counterpart(&p, &copy, &at), m, id));
+                lock(&tracker.landed).extend(placed);
+                lock(&tracker.results).push((item.src.clone(), at));
+            }
             done => placed(done, &item.src, at),
         }
     }

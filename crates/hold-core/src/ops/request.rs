@@ -539,9 +539,9 @@ pub enum Step {
     RecycleMade {
         /// The folder.
         path: PathBuf,
-        /// What the extraction left there.
+        /// What the operation left there.
         seen: Option<Stamp>,
-        /// What it made in it ([`Done::Unpacked`]).
+        /// What it made in it ([`Done::Unpacked`], [`Done::Copied`]).
         made: Made,
     },
     /// Back from the recycle bin: `bin` is where it lies there, `to` where it goes.
@@ -591,6 +591,8 @@ pub enum Done {
         from: PathBuf,
         /// The copy.
         to: PathBuf,
+        /// All that was made in it, for a folder.
+        made: Option<Made>,
     },
     /// An item moved.
     Moved {
@@ -650,8 +652,8 @@ pub enum Done {
     },
 }
 
-/// The files and the folders an extraction made in a folder: their path from it, and what they
-/// were as they were made. An archive can hold a great many: they are never copied.
+/// The files and the folders an extraction, or a copy, made in a folder: their path from it, and
+/// what they were as they were made. There can be a great many: they are never copied.
 pub type Made = Arc<[(PathBuf, Stamp)]>;
 
 /// An item an operation could not do, for the card's « Détails ».
