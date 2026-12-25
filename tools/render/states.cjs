@@ -1536,3 +1536,26 @@ for (const [rule, ops6, nth] of [
     });
   }
 }
+
+// Owner's decision A (2026-12-24): Paramètres › Ligne de commande hidden, the files window has no command line (the
+// panes take its height; under 480 px the status lines stay); with letters « Va dans la ligne de commande », Volets et
+// onglets says where letters go
+LOT6["ligne-cachee"] = (s) => {
+  s.settings.values.commandLine.visible = false;
+  s.settings.values.letters = "commandLine";
+  s.letters = "commandLine";
+};
+LOT6["ligne-lettres"] = (s) => {
+  s.settings.values.letters = "commandLine";
+  s.letters = "commandLine";
+};
+for (const [suffix, ops6] of [
+  ["affichee", "ligne-lettres"],
+  ["cachee", "ligne-cachee"],
+]) {
+  STATES.push(
+    { name: `ligne-${suffix}`, state: "normal", ops6, split: true },
+    { name: `ligne-${suffix}-683x384`, state: "normal", ops6, split: true, size: [683, 384] },
+    { name: `ligne-${suffix}-parametres`, state: "normal", ops6, settingsSection: "Volets et onglets" },
+  );
+}

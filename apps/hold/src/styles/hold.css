@@ -2983,9 +2983,10 @@ input:focus-visible {
   }
 }
 
-/* 2. Under 480 px, the panes' status lines fold: the active pane's goes into the command line. */
+/* 2. Under 480 px, the panes' status lines fold: the active pane's goes into the command line. A hidden command line
+   (Paramètres › Ligne de commande) takes none: they stay. */
 @media (height < 480px) {
-  .hold-pane .hold-summary {
+  .hold-window:not(.no-cmdline) .hold-pane .hold-summary {
     display: none;
   }
 }

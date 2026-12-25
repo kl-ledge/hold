@@ -44,8 +44,21 @@ test("compareVersions follows semver precedence", () => {
 });
 
 test("the version spots are Hold's", () => {
-  assert.deepEqual(CRATES, ["hold", "hold-archive", "hold-core", "hold-engine", "hold-win"]);
+  assert.deepEqual(CRATES, ["hold", "hold-archive", "hold-core", "hold-engine", "hold-mcp", "hold-win"]);
   assert.deepEqual(Object.values(FILES), ["Cargo.toml", "Cargo.lock", "apps/hold/src-tauri/tauri.conf.json", "apps/hold/package.json"]);
+});
+
+test("every crate of the repo is a version spot", () => {
+  // (a crate of the repo has no `source` in Cargo.lock; one left out of CRATES keeps its old
+  // version there, and --check would not see it)
+  const lock = readFileSync(join(REPO, FILES.cargoLock), "utf8");
+  const local = lock
+    .split("[[package]]")
+    .slice(1)
+    .filter((p) => !/^source = /m.test(p))
+    .map((p) => /^name = "([^"]+)"/m.exec(p)[1])
+    .sort();
+  assert.deepEqual(local, [...CRATES].sort());
 });
 
 test("the repo's own spots agree", () => {
