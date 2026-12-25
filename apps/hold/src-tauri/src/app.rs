@@ -93,7 +93,7 @@ fn index_dir() -> Option<PathBuf> {
 pub(crate) const OPS_STOP: Duration = Duration::from_secs(3);
 /// How much longer it waits, its window hidden, for an operation that has not stopped by
 /// then (a slow share, the shell's engine): a copy stopped by the exit itself would leave a
-/// part-written file under its final name, which a copy that stops on its own removes.
+/// part-written file, which a copy that stops on its own removes.
 pub(crate) const OPS_STOP_MORE: Duration = Duration::from_secs(60);
 
 /// Cancels the operations and waits for them to stop through `close` ([`Hub::close_ops`]):
@@ -114,8 +114,9 @@ const OPS_STOP_SESSION: Duration = Duration::from_secs(4);
 
 /// Hold's last word, on the window's thread: the process ends as soon as this returns. Closed as
 /// usual, its operations are over already. When Windows shuts down, restarts or logs off, nothing
-/// else ran: tao ends the process on `WM_ENDSESSION`, and a copy cut there would leave a file that
-/// looks whole; stopped here, it removes it.
+/// else ran: tao ends the process on `WM_ENDSESSION`, and a copy cut there leaves a part-written
+/// file; stopped here, it removes it. (Messages wait meanwhile: another window told of the same end
+/// would end the process at once.)
 pub(crate) fn ending(app: &AppHandle) {
     if let Some(hub) = app.try_state::<Hub>()
         && !hub.close_ops(OPS_STOP_SESSION)

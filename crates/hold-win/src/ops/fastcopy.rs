@@ -73,7 +73,8 @@ const RENAME_WEIGHT: u64 = 64 << 10;
 const HOLD_MIN: u64 = 1 << 20;
 /// New files at least this big are written under a temporary name ([`part_name`]). A smaller one is
 /// written in one go: the rename added half again to the time of a copy of 4 KB files (4.4 s, then
-/// 6.9 s for 4,000), against a cut that would have to fall within a millisecond or so.
+/// 6.9 s for 4,000), against a cut that would have to fall during that one write (short, but for a
+/// slow share).
 const PART_MIN: u64 = 256 << 10;
 
 /// A name that already exists at the destination.
@@ -709,8 +710,9 @@ fn order(jobs: Vec<Job>) -> Vec<Job> {
 /// Progress, pause, speed limit and cancel, shared by the copy threads.
 struct Run<'a> {
     tracker: &'a Tracker,
-    /// In temporary names (".name.<tag>.holdpart"): this process and this run.
-    tag: String,
+    /// The folders where a new file could not be given its name: they take files, and let none be
+    /// renamed. Files are written there under their own name.
+    no_rename: Mutex<HashSet<PathBuf>>,
     total: u64,
     done: AtomicU64,
     /// Turned non-zero to stop CopyFile2 (it removes the partial file).
@@ -723,14 +725,9 @@ struct Run<'a> {
 
 impl Run<'_> {
     fn new<'a>(tracker: &'a Tracker, total: u64) -> Run<'a> {
-        static N: AtomicUsize = AtomicUsize::new(0);
         Run {
             tracker,
-            tag: format!(
-                "{}-{}",
-                std::process::id(),
-                N.fetch_add(1, Ordering::Relaxed)
-            ),
+            no_rename: Mutex::default(),
             total: total.max(1),
             done: AtomicU64::new(0),
             cancel: AtomicI32::new(0),
@@ -1022,20 +1019,27 @@ fn put_back(to: &Path, tracker: &Tracker) {
     }
 }
 
-/// The longest name a disk takes, in bytes: NTFS counts 255 UTF-16 units, never more than the
-/// bytes; the ext4 of WSL counts these.
-const NAME_MAX: usize = 255;
+/// The longest temporary name, in bytes: NTFS takes 255 UTF-16 units and the ext4 of WSL 255 bytes,
+/// but an encrypted share of a NAS some 143 bytes.
+const PART_NAME_MAX: usize = 140;
 
-/// The temporary name next to `dst` of a file until it is whole. A name too long to be lengthened
-/// is told by its hash.
-fn part_name(dst: &Path, tag: &str) -> PathBuf {
+/// The temporary name next to `dst` of a file until it is whole (`.name.<process>-<number>.holdpart`),
+/// another at each call: two files of a run may have names that a disk takes for one. A name too
+/// long to be lengthened is told by its hash.
+fn part_name(dst: &Path) -> PathBuf {
     use std::hash::{DefaultHasher, Hash, Hasher};
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let tag = format!(
+        "{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    );
     let name = dst
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let mut part = format!(".{name}.{tag}.holdpart");
-    if part.len() > NAME_MAX {
+    if part.len() > PART_NAME_MAX {
         let mut h = DefaultHasher::new();
         dst.file_name().hash(&mut h);
         part = format!(".{:016x}.{tag}.holdpart", h.finish());
@@ -1052,8 +1056,41 @@ fn drop_part(tmp: &Path) {
         #[allow(clippy::permissions_set_readonly_false)]
         perm.set_readonly(false);
         let _ = std::fs::set_permissions(tmp, perm);
-        let _ = std::fs::remove_file(tmp);
+        if let Err(e) = std::fs::remove_file(tmp) {
+            trace!("fastcopy: {} is left: {e}", tmp.display());
+        }
     }
+}
+
+/// Copies the file of `j` whole to a temporary name beside its place, which it returns. (One left
+/// there by an older process of the same number goes first.)
+fn copy_to_part(j: &Job, run: &Run) -> windows::core::Result<PathBuf> {
+    let tmp = part_name(&j.dst);
+    drop_part(&tmp);
+    copy_file(&j.src, &tmp, j.size, run).inspect_err(|_| drop_part(&tmp))?;
+    Ok(tmp)
+}
+
+/// Copies the file of `j`, new there. Hold can end in the middle, with Windows: a file under its
+/// temporary name does not pass for a whole one. (After a power cut, what Windows had not yet
+/// written to the disk is missing all the same: nothing is flushed.)
+fn copy_new(j: &Job, run: &Run) -> windows::core::Result<()> {
+    let folder = j.dst.parent().unwrap_or(Path::new(""));
+    if j.size < PART_MIN || lock(&run.no_rename).contains(folder) {
+        return copy_file(&j.src, &j.dst, j.size, run);
+    }
+    let tmp = copy_to_part(j, run)?;
+    let Err(e) = give_name(&tmp, &j.dst) else {
+        return Ok(());
+    };
+    drop_part(&tmp);
+    if e.code() != ERROR_ACCESS_DENIED.to_hresult() || std::fs::symlink_metadata(&j.dst).is_ok() {
+        return Err(e);
+    }
+    // a folder one may write in and not rename in
+    trace!("fastcopy: no rename in {}: {e}", folder.display());
+    lock(&run.no_rename).insert(folder.to_path_buf());
+    copy_file(&j.src, &j.dst, j.size, run)
 }
 
 /// How often, and how long apart, a new file is offered its name again when another program (an
@@ -1094,20 +1131,11 @@ fn run_job(j: &Job, run: &Run) -> Result<(), NotReplaced> {
             r
         }
         Op::Copy if j.replace => {
-            let tmp = part_name(&j.dst, &run.tag);
-            drop_part(&tmp);
-            copy_file(&j.src, &tmp, j.size, run)?;
+            let tmp = copy_to_part(j, run)?;
             // the new content is whole beside it: only now is the old one let go
             replace_into(&tmp, &j.dst, j.only, run.tracker).inspect_err(|_| drop_part(&tmp))
         }
-        Op::Copy if j.size < PART_MIN => Ok(copy_file(&j.src, &j.dst, j.size, run)?),
-        Op::Copy => {
-            // (Hold can end in the middle, with Windows or the power: what has the file's name is
-            // whole)
-            let tmp = part_name(&j.dst, &run.tag);
-            copy_file(&j.src, &tmp, j.size, run)?;
-            Ok(give_name(&tmp, &j.dst).inspect_err(|_| drop_part(&tmp))?)
-        }
+        Op::Copy => Ok(copy_new(j, run)?),
     }
 }
 

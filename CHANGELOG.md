@@ -6,8 +6,8 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 ### Fixes
 
-- Windows shutting down, restarting or logging off during a copy no longer leaves a file cut short that looks whole. Windows' own screen says « Des opérations sont en cours. Si vous arrêtez maintenant, elles resteront incomplètes. »; if the person goes on, or if Hold has no window, Hold stops its operations and removes what is not whole
-- a new file of 256 KB or more is copied as `.<name>.<number>.holdpart` and gets its name once whole: if Hold is ended in the middle, such a file may be left, to delete by hand
+- Windows shutting down, restarting or logging off during a copy left a file cut short that looked whole. Windows' own screen now says « Des opérations sont en cours. Si vous arrêtez maintenant, elles resteront incomplètes. »; if the person goes on, or if Hold has no window, Hold has 4 s to stop its operations and to remove what is not whole
+- a new file of 256 KB or more is copied as `.<name>.<number>.holdpart` and gets its name once whole: if Hold is ended before it could remove it, such a file is left, to delete by hand. Not so for smaller files, nor for those that Windows' own engine copies (links, special folders, files that Hold was refused): one of these cut in the middle keeps its name
 
 ## 0.9.2 - 2026-12-25
 
