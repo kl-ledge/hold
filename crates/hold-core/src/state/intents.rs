@@ -594,6 +594,28 @@ impl Core {
         self.navigate(tab, root)
     }
 
+    /// A folder of the sidebar opened in a new tab (Ctrl clic, clic du milieu, « Ouvrir dans
+    /// un nouvel onglet »): it opens in the pane whose active tab is `tab`, in the view and sort
+    /// of a new tab, where « Position » says, as Ctrl ↑ does; that pane becomes the active one,
+    /// and tab `tab` stays as it is, locked or not. The path is read as the path line reads it;
+    /// a folder that is gone gives « Ce dossier n'existe plus : … » in tab `tab`, the new tab
+    /// closed.
+    pub fn tab_open(&mut self, tab: TabId, text: &str) -> Effects {
+        let mut fx = Effects::default();
+        let Some((p, t)) = self.locate(tab) else {
+            return fx;
+        };
+        self.focus(p, t, &mut fx);
+        self.begin();
+        let expanded = self.env.vars.expand(text.trim());
+        match path::clean(&expanded) {
+            Some(dir) => self.open_dir_in_new_tab(p, t, dir, &mut fx),
+            None => self.tab_mut(p, t).alert = Some(messages::invalid_path(text)),
+        }
+        self.follow_preview(&mut fx);
+        fx
+    }
+
     /// A click on a tab.
     pub fn tab_select(&mut self, tab: TabId) -> Effects {
         let mut fx = Effects::default();
