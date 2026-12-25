@@ -74,6 +74,8 @@ impl Core {
         }
         let mut fx = if self.viewing() {
             self.viewer_action(action)
+        } else if let Some(fx) = self.disk_usage_key(action, page_rows) {
+            fx
         } else {
             self.pane_action(action, page_rows, columns)
         };
@@ -367,6 +369,7 @@ impl Core {
                     self.disk_usage_close(&mut fx);
                 }
             }
+            Action::DiskUsage => fx = self.disk_usage_toggle(),
             Action::View => self.open_viewer(),
             Action::Edit => self.edit_cursor(&mut fx),
             // the viewer's, closed; the zoom, the scroll and who has the keyboard are the view's
