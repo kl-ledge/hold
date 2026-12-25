@@ -14,6 +14,8 @@
 //!   cancelled copy never costs the file that was there. Just before the swap the old file
 //!   is offered to [`Tracker::on_replaced`], which keeps it in the Recycle Bin
 //!   ([`Tracker::keeping_replaced_in_bin`]).
+//! * A new file of 256 KB or more too is written under a temporary name (added for Hold): cut by the end of Windows,
+//!   it never passes for a whole one. What is left then is a `.holdpart`.
 //! * A "Replace" that was answered about one file ([`Resolve::ReplaceOnly`]) replaces no other
 //!   (added for Hold): the file is looked at again just before the swap.
 //! * A copy into the items' own folder names each copy `name (2).ext` (rustyfiles left this
@@ -45,7 +47,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicI32, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
-use windows::Win32::Foundation::E_FAIL;
+use windows::Win32::Foundation::{E_FAIL, ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
 use windows::Win32::Storage::FileSystem::{
     COPY_FILE_FAIL_IF_EXISTS, COPYFILE_FLAGS, COPYFILE2_CALLBACK_CHUNK_FINISHED,
     COPYFILE2_EXTENDED_PARAMETERS, COPYFILE2_MESSAGE, COPYFILE2_MESSAGE_ACTION,
@@ -69,6 +71,11 @@ const BIG: u64 = 8 << 20;
 const RENAME_WEIGHT: u64 = 64 << 10;
 /// Sources at least this big are held while they are copied ([`hold_source`]).
 const HOLD_MIN: u64 = 1 << 20;
+/// New files at least this big are written under a temporary name ([`part_name`]). A smaller one is
+/// written in one go: the rename added half again to the time of a copy of 4 KB files (4.4 s, then
+/// 6.9 s for 4,000), against a cut that would have to fall during that one write (short, but for a
+/// slow share).
+const PART_MIN: u64 = 256 << 10;
 
 /// A name that already exists at the destination.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -703,8 +710,9 @@ fn order(jobs: Vec<Job>) -> Vec<Job> {
 /// Progress, pause, speed limit and cancel, shared by the copy threads.
 struct Run<'a> {
     tracker: &'a Tracker,
-    /// In temporary names (".name.<tag>.holdpart"): this process and this run.
-    tag: String,
+    /// The folders where a new file could not be given its name: they take files, and let none be
+    /// renamed. Files are written there under their own name.
+    no_rename: Mutex<HashSet<PathBuf>>,
     total: u64,
     done: AtomicU64,
     /// Turned non-zero to stop CopyFile2 (it removes the partial file).
@@ -717,14 +725,9 @@ struct Run<'a> {
 
 impl Run<'_> {
     fn new<'a>(tracker: &'a Tracker, total: u64) -> Run<'a> {
-        static N: AtomicUsize = AtomicUsize::new(0);
         Run {
             tracker,
-            tag: format!(
-                "{}-{}",
-                std::process::id(),
-                N.fetch_add(1, Ordering::Relaxed)
-            ),
+            no_rename: Mutex::default(),
             total: total.max(1),
             done: AtomicU64::new(0),
             cancel: AtomicI32::new(0),
@@ -1016,13 +1019,110 @@ fn put_back(to: &Path, tracker: &Tracker) {
     }
 }
 
-/// A temporary name next to `dst` for a copy that replaces it.
-fn part_name(dst: &Path, tag: &str) -> PathBuf {
+/// The longest temporary name, in bytes: NTFS takes 255 UTF-16 units and the ext4 of WSL 255 bytes,
+/// but an encrypted share of a NAS some 143 bytes.
+const PART_NAME_MAX: usize = 140;
+
+/// The temporary name next to `dst` of a file until it is whole (`.name.<process>-<number>.holdpart`),
+/// another at each call: two files of a run may have names that a disk takes for one. A name too
+/// long to be lengthened is told by its hash.
+fn part_name(dst: &Path) -> PathBuf {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let tag = format!(
+        "{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    );
     let name = dst
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    dst.with_file_name(format!(".{name}.{tag}.holdpart"))
+    let mut part = format!(".{name}.{tag}.holdpart");
+    if part.len() > PART_NAME_MAX {
+        let mut h = DefaultHasher::new();
+        dst.file_name().hash(&mut h);
+        part = format!(".{:016x}.{tag}.holdpart", h.finish());
+    }
+    dst.with_file_name(part)
+}
+
+/// Removes the temporary file of a copy that did not get its place, read-only as its source or not.
+fn drop_part(tmp: &Path) {
+    if std::fs::remove_file(tmp).is_err()
+        && let Ok(m) = std::fs::symlink_metadata(tmp)
+    {
+        let mut perm = m.permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        perm.set_readonly(false);
+        let _ = std::fs::set_permissions(tmp, perm);
+        if let Err(e) = std::fs::remove_file(tmp) {
+            trace!("fastcopy: {} is left: {e}", tmp.display());
+        }
+    }
+}
+
+/// Copies the file of `j` whole to a temporary name beside its place, which it returns. (One left
+/// there by an older process of the same number goes first.)
+fn copy_to_part(j: &Job, run: &Run) -> windows::core::Result<PathBuf> {
+    let tmp = part_name(&j.dst);
+    drop_part(&tmp);
+    copy_file(&j.src, &tmp, j.size, run).inspect_err(|_| drop_part(&tmp))?;
+    Ok(tmp)
+}
+
+/// Copies the file of `j`, new there. Hold can end in the middle, with Windows: a file under its
+/// temporary name does not pass for a whole one. (After a power cut, what Windows had not yet
+/// written to the disk is missing all the same: nothing is flushed.)
+fn copy_new(j: &Job, run: &Run) -> windows::core::Result<()> {
+    let folder = j.dst.parent().unwrap_or(Path::new(""));
+    if j.size < PART_MIN || lock(&run.no_rename).contains(folder) {
+        return copy_file(&j.src, &j.dst, j.size, run);
+    }
+    let tmp = copy_to_part(j, run)?;
+    let Err(e) = give_name(&tmp, &j.dst, &|| run.cancelled()) else {
+        return Ok(());
+    };
+    drop_part(&tmp);
+    let denied = e.code() == ERROR_ACCESS_DENIED.to_hresult();
+    let held = e.code() == ERROR_SHARING_VIOLATION.to_hresult();
+    if !(denied || held) || run.cancelled() || std::fs::symlink_metadata(&j.dst).is_ok() {
+        return Err(e);
+    }
+    trace!("fastcopy: {} written under its name: {e}", j.dst.display());
+    if denied {
+        // a folder one may write in and not rename in
+        lock(&run.no_rename).insert(folder.to_path_buf());
+    }
+    // (counted once)
+    run.done.fetch_sub(j.size.max(1), Ordering::Relaxed);
+    copy_file(&j.src, &j.dst, j.size, run)
+}
+
+/// How long a new file is offered its name while another program (an antivirus, a backup) has it
+/// open; and how long when Windows says « access denied », which can be the same, or a folder where
+/// nothing may be renamed.
+const HELD_WAIT: Duration = Duration::from_secs(5);
+const DENIED_WAIT: Duration = Duration::from_millis(300);
+
+/// Gives `tmp`, whole, its name `dst`, which nothing has: a file that came there meanwhile stays.
+/// `stop` ends the wait.
+fn give_name(tmp: &Path, dst: &Path, stop: &dyn Fn() -> bool) -> windows::core::Result<()> {
+    let since = Instant::now();
+    loop {
+        let Err(e) = move_into_place(tmp, dst, false) else {
+            return Ok(());
+        };
+        let wait = match e.code() {
+            c if c == ERROR_SHARING_VIOLATION.to_hresult() => HELD_WAIT,
+            c if c == ERROR_ACCESS_DENIED.to_hresult() => DENIED_WAIT,
+            _ => return Err(e),
+        };
+        if since.elapsed() >= wait || std::fs::symlink_metadata(dst).is_ok() || stop() {
+            return Err(e);
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
 }
 
 /// One job; refused by Windows = leave it to the shell.
@@ -1038,15 +1138,11 @@ fn run_job(j: &Job, run: &Run) -> Result<(), NotReplaced> {
             r
         }
         Op::Copy if j.replace => {
-            let tmp = part_name(&j.dst, &run.tag);
-            let _ = std::fs::remove_file(&tmp);
-            copy_file(&j.src, &tmp, j.size, run)?;
+            let tmp = copy_to_part(j, run)?;
             // the new content is whole beside it: only now is the old one let go
-            replace_into(&tmp, &j.dst, j.only, run.tracker).inspect_err(|_| {
-                let _ = std::fs::remove_file(&tmp);
-            })
+            replace_into(&tmp, &j.dst, j.only, run.tracker).inspect_err(|_| drop_part(&tmp))
         }
-        Op::Copy => Ok(copy_file(&j.src, &j.dst, j.size, run)?),
+        Op::Copy => Ok(copy_new(j, run)?),
     }
 }
 
