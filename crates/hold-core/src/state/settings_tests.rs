@@ -287,11 +287,62 @@ fn agents_are_turned_off_for_this_run_while_the_file_is_broken() {
     core.settings_file_changed(SettingsFile::Ok);
     core.reload_settings(Some(read.clone()), read, Vec::new());
     assert!(!core.agents_may_connect(), "still off");
+    let for_run = |core: &Core| core.snapshot().settings.agents_for_run;
+    assert!(for_run(&core), "they come back at the next launch: said");
     assert!(core.undo_setting().agents && core.agents_may_connect());
+    assert!(!for_run(&core));
     core.apply_setting(SettingChange::Agents(false));
     assert!(!core.settings().agents, "written again");
     core.apply_setting(SettingChange::Agents(true));
     assert!(core.agents_may_connect());
+}
+
+/// Turned on while settings.json is broken, they are for this run: the file mended still says no.
+#[test]
+fn agents_are_turned_on_for_this_run_while_the_file_is_broken() {
+    let mut core = listed(r"D:\x", vec![]);
+    core.apply_setting(SettingChange::Agents(false));
+    core.settings_file_changed(SettingsFile::Broken {
+        reason: "ligne 3".into(),
+    });
+    assert!(core.apply_setting(SettingChange::Agents(true)).agents);
+    assert!(core.agents_may_connect());
+    assert!(!core.settings().agents, "not for good");
+    let read = core.settings();
+    core.settings_file_changed(SettingsFile::Ok);
+    core.reload_settings(Some(read.clone()), read.clone(), Vec::new());
+    assert!(core.agents_may_connect() && !core.settings().agents);
+    assert!(core.snapshot().settings.agents_for_run);
+    // the switch, the file mended, writes again
+    core.apply_setting(SettingChange::Agents(false));
+    assert!(!core.agents_may_connect() && !core.snapshot().settings.agents_for_run);
+    core.apply_setting(SettingChange::Agents(true));
+    assert!(core.settings().agents && !core.snapshot().settings.agents_for_run);
+}
+
+/// The same when nothing of the file was read at launch; and `false` written by hand since then
+/// turns them off at once.
+#[test]
+fn a_file_read_at_last_leaves_the_choice_of_the_run() {
+    let mut core = listed(r"D:\x", vec![]);
+    core.settings_file_changed(SettingsFile::Broken {
+        reason: "ligne 3".into(),
+    });
+    core.hold_agents();
+    core.apply_setting(SettingChange::Agents(true));
+    core.settings_file_changed(SettingsFile::Ok);
+    let with = |core: &Core, agents| Settings {
+        agents,
+        ..core.settings()
+    };
+    let off = with(&core, false);
+    core.reload_settings(None, off.clone(), Vec::new());
+    assert!(core.agents_may_connect() && !core.settings().agents);
+    assert!(core.snapshot().settings.agents_for_run);
+    let on = with(&core, true);
+    core.reload_settings(Some(off.clone()), on.clone(), Vec::new());
+    assert!(core.reload_settings(Some(on), off, Vec::new()).agents);
+    assert!(!core.agents_may_connect() && !core.snapshot().settings.agents_for_run);
 }
 
 /// A file that appears (none before) is read whole.

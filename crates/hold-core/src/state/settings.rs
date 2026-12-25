@@ -159,8 +159,8 @@ pub struct AgentsAccess {
     pub(crate) on: bool,
     /// They may not for now, whatever `on` says ([`Core::hold_agents`]).
     pub(crate) held: bool,
-    /// The person turned them off while the file was broken: for this run.
-    pub(crate) off_now: bool,
+    /// What the person chose while the file was broken, for this run: it goes before the others.
+    pub(crate) for_run: Option<bool>,
 }
 
 impl AgentsAccess {
@@ -169,12 +169,17 @@ impl AgentsAccess {
         Self {
             on,
             held: false,
-            off_now: false,
+            for_run: None,
         }
     }
 
     fn may_connect(self) -> bool {
-        self.on && !self.held && !self.off_now
+        self.for_run.unwrap_or(self.on && !self.held)
+    }
+
+    /// The choice of this run is not what is written.
+    fn only_for_run(self) -> bool {
+        self.for_run.is_some_and(|on| on != self.on)
     }
 }
 
@@ -557,6 +562,9 @@ pub struct SettingsView {
     pub notes: Vec<SettingsNote>,
     /// The last change, for the bottom line.
     pub last: Option<LastChange>,
+    /// The agents' access shown was chosen while the file was broken, for this run: the file
+    /// says the contrary.
+    pub agents_for_run: bool,
     /// The values.
     pub values: SettingsValues,
     /// Each setting's default, as `values` writes it: « Rétablir cette rubrique » lists
@@ -953,11 +961,12 @@ impl Core {
                 let access = &mut self.agents_access;
                 let before = *access;
                 let broken = matches!(self.settings_state.file, SettingsFile::Broken { .. });
-                match (on, broken) {
+                if broken {
+                    // (nothing is written: the file mended says again what holds)
+                    access.for_run = Some(on);
+                } else {
                     // (the person says it: no need to wait for the file)
-                    (true, _) => *access = AgentsAccess::new(true),
-                    (false, true) => access.off_now = true,
-                    (false, false) => access.on = false,
+                    *access = AgentsAccess::new(on);
                 }
                 fx.agents = true;
                 SettingChange::AgentsBack(before)
@@ -1185,6 +1194,10 @@ impl Core {
         if changed!(agents) {
             touched.push("agents");
             self.agents_access.on = read.agents;
+            // (turned off by hand since the last reading: at once, whatever was chosen for the run)
+            if !read.agents && before.is_some() {
+                self.agents_access.for_run = None;
+            }
             fx.agents = true;
         }
         // (a file is read at last: what it says holds)
@@ -1452,6 +1465,7 @@ impl Core {
             not_saved: s.not_saved.clone(),
             notes,
             last: s.last.clone(),
+            agents_for_run: self.agents_access.only_for_run(),
             values: SettingsValues {
                 show_hidden: self.show_hidden,
                 letters: self.letters,
