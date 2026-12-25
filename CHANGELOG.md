@@ -14,6 +14,11 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 - agents: Claude Code loads `organize`, `list_folder` and `undo` as it starts, without searching for them
 - agents: `search_names` says what the index leaves out, so that the disk is not walked again
 
+### Fixes
+
+- Ctrl Z after a copy or a move leaves a file changed while the others were still coming: it went to the Recycle Bin, or back, with the change
+- the temporary file of a copy that did not end, held by another program at that moment, is removed once the program lets it go, for 2 seconds after the copies
+
 ## 0.9.4 - 2026-12-25
 
 The « Agents » panel shows at a glance which agent does what, and where, and what waits for an answer: each agent is shown by its harness's logo instead of its name. A permanent deletion always shows its whole path.

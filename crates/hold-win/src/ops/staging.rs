@@ -126,7 +126,10 @@ pub(super) fn transfer_quietly(
     let leave = |why: Left, src: &Path| lock(&tracker.left).push((src.to_path_buf(), why));
     // (a rename to the item's place)
     let placed = |done: std::io::Result<()>, src: &Path, at: PathBuf| match done {
-        Ok(()) => lock(&tracker.results).push((src.to_path_buf(), at)),
+        Ok(()) => {
+            tracker.lands(&at);
+            lock(&tracker.results).push((src.to_path_buf(), at));
+        }
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => leave(Left::Taken, src),
         Err(e) => refuse(&e, src),
     };

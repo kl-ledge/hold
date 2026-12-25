@@ -860,7 +860,16 @@ impl<'a> Run<'a> {
             });
         }
         self.take_copies(t);
+        self.take_landed(t);
         self.result(t, result, sources);
+    }
+
+    /// The files as they were once in place, those that are still there: what was done to them
+    /// since, while the others came, is not the operation's.
+    fn take_landed(&mut self, t: &Tracker) {
+        let landed = std::mem::take(&mut *lock(&t.landed));
+        let there = landed.into_iter().filter(|(p, ..)| exists(p));
+        (self.out.seen).extend(there.map(|(p, m, id)| (p, stamp_from(&m, id))));
     }
 
     /// The copies a move made of what then stayed where it was: what they are, for its undo too.
@@ -3420,6 +3429,42 @@ mod tests {
                 std::fs::remove_file(dst.join("a.txt")).unwrap();
                 let _ = std::fs::remove_file(src.join("a.txt"));
             }
+        }
+
+        /// A file already copied that the person changes while the others are still to come stays,
+        /// with its change; the others go.
+        #[test]
+        fn an_undo_leaves_a_file_changed_while_the_others_came() {
+            let b = Scratch::new("changed-meanwhile");
+            let (src, dst) = (b.0.join("source"), b.0.join("cible"));
+            for d in [&src, &dst] {
+                std::fs::create_dir_all(d).unwrap();
+            }
+            std::fs::write(src.join("a.txt"), "copie").unwrap();
+            let big = std::fs::File::create(src.join("gros.bin")).unwrap();
+            big.set_len(96 << 20).unwrap();
+            drop(big);
+            let from = ["a.txt", "gros.bin"].map(|n| source(&src.join(n))).to_vec();
+            let ctl = OpCtl::answering(|list| panic!("asked: {list:?}"));
+            let meanwhile = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let (told, at) = (meanwhile.clone(), dst.clone());
+            ctl.watch(move |_| {
+                let copied = std::fs::read(at.join("a.txt")).is_ok_and(|t| t == b"copie");
+                if copied && !exists(&at.join("gros.bin")) {
+                    std::fs::write(at.join("a.txt"), "de la personne").unwrap();
+                    told.store(true, Ordering::SeqCst);
+                }
+            });
+            let out = engine().run(&asking(Mode::Copy, from, &dst), &ctl);
+            assert_eq!(out.done.len(), 2, "{out:?}");
+            assert!(meanwhile.load(Ordering::SeqCst), "nothing was changed");
+            let undo = Work::Steps(inverse(&out.done, &out.seen));
+            let back = engine().run(&undo, &OpCtl::answering(|_| Vec::new()));
+            out_of_bin(&back);
+            assert!(!exists(&dst.join("gros.bin")), "{back:?}");
+            assert_eq!(back.changed, 1, "{back:?}");
+            let kept = std::fs::read_to_string(dst.join("a.txt")).unwrap();
+            assert_eq!(kept, "de la personne");
         }
 
         /// An undo in part, then another for the rest: what the first brought back stays, though
