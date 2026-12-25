@@ -118,6 +118,9 @@ impl AgentOpKind {
             Work::Extract { .. } | Work::Unpack { .. } | Work::OpenMember { .. } => Self::Extract,
             Work::Compress { .. } => Self::Compress,
             Work::Check { .. } => Self::Check,
+            // (« Synchroniser » of « Comparer les dossiers »: copies both ways; its recycle bin, with
+            // « Asymétrique » only, sends nothing away for good)
+            Work::Sync { .. } => Self::Copy,
             Work::Steps(_) => Self::Undo,
         }
     }
