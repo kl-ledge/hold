@@ -82,6 +82,10 @@ Guide : [`../agents.md`](../agents.md) · Spec : [`2026-12-24-hold-agents-design
 - Agir, le panneau « Agents », les questions et l'interrupteur de Paramètres : pas encore sorti.
 - Hold démarré par un agent quand il est fermé, `hold-mcp.exe` installé avec Hold, le guide : pas encore sorti.
 
+## Barre latérale
+
+Spec : [`2026-12-25-hold-barre-laterale-design.md`](../specs/2026-12-25-hold-barre-laterale-design.md) · Maquette : [`docs/mockups/barre-laterale/`](../mockups/barre-laterale/). Demandée et validée par le propriétaire le 2026-12-25 : affichée par défaut, réglable, à masquer. Sa section Connexions arrive avec les sources distantes.
+
 ## Sources distantes (après le lot 7)
 
 Spec : [`2026-12-23-hold-sources-distantes-design.md`](../specs/2026-12-23-hold-sources-distantes-design.md) · Maquettes : [`docs/mockups/sources-distantes/`](../mockups/sources-distantes/). Décidé par le propriétaire le 2026-12-23 : un lot à part, sans renuméroter les autres ; d'abord prévu juste après le lot 4, il passe après les lots 5, 6 et 7 (décision du 2026-12-23, 12:41). Quatre PR, SMB d'abord.

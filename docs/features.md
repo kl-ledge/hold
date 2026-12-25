@@ -22,7 +22,8 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 | Onglets glissés hors de la fenêtre pour en faire une nouvelle ; sessions d'onglets enregistrées | RF | 8 | — |
 | Ligne du chemin au-dessus de chaque liste (`D:\Projets\berth\*.*`), avec la navigation, l'espace libre et la vue du volet | TC | 1 | proto |
 | Segments du chemin cliquables dans la ligne du chemin, Ctrl L pour taper un chemin | RF | 1 | proto |
-| Pas de barre latérale : lecteurs dans une fenêtre sous la puce du lecteur, avec leur espace libre (lot 1) ; favoris sous un bouton étoile de la ligne du chemin, en groupes et sous-menus (lot 2) | Hold, TC | 1–2 | écran |
+| Lecteurs dans une fenêtre sous la puce du lecteur, avec leur espace libre (lot 1) ; favoris sous un bouton étoile de la ligne du chemin, en groupes et sous-menus (lot 2) | Hold, TC | 1–2 | écran |
+| Barre latérale, affichée par défaut, à masquer et à régler : favoris, dossiers de Windows, lecteurs, récents, puis connexions avec les sources distantes ([spec](specs/2026-12-25-hold-barre-laterale-design.md)) | Hold | après 7 | proto |
 | Barre des touches de fonction en bas (F3 à F8, Alt F4) : elle montre les touches en vigueur, seul endroit hors de Paramètres où des touches s'affichent ; elle peut être masquée | TC | 2 | proto |
 | Ligne de commande sous les volets, limitée à leur largeur ; Ctrl / y va, ou les lettres tapées avec le réglage `letters` | TC | 2 | proto |
 | Bouton Paramètres (engrenage) dans la barre de titre, Ctrl , | Hold | 6 | proto |
