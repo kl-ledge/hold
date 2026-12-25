@@ -28,6 +28,7 @@ fn started_from(text: &str) -> (PathBuf, Rig) {
     let start = SettingsStart {
         path: path.clone(),
         read: Some((read.document, bytes)),
+        unwritten: false,
     };
     let r = rig_on(read.settings, Some(start), FRAME, None);
     r.ready();

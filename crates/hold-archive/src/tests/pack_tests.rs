@@ -253,6 +253,9 @@ fn links_are_left_out_and_counted() {
         let to = out.join(format!("x.{}", format.extension()));
         let made = pack(&[from.clone(), out.join("top")], &to, format).unwrap();
         assert_eq!((made.skipped_links, &made.failed), (3, &Vec::new()));
+        let mut named = made.links_named;
+        named.sort_unstable();
+        assert_eq!(named, ["d/e/in", "d/round", "top"]);
         assert_eq!(held(&to), ["d", "d/a.txt", "d/e"], "{format:?}");
         let e = pack(&[out.join("top")], &out.join("y.zip"), format).unwrap_err();
         assert_eq!(e.to_string(), "Rien à compresser : les liens sont ignorés.");
