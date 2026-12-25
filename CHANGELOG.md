@@ -8,8 +8,8 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 - agents also act on files through the open Hold, with `hold-mcp.exe`: they copy (out of an archive too), move, rename, make folders, pack, extract and put in the recycle bin, in the same queue as the person's operations, then follow, stop and undo what they started. Nothing is ever replaced, nor deleted for good, without the person's answer in Hold, and Windows opens no window for them: what it refuses fails with its reason
 - the « Agents » panel: once an agent came, an indicator at the left of « Deux volets » says « Agents », « 1 en cours » or « 1 question », and opens the panel, as Ctrl Maj J does (« Afficher le panneau des agents » in Raccourcis clavier, where it can be changed). It lists what each agent did since Hold opened, with « Répondre », « Montrer », « Arrêter », « Annuler » and « Détails » (what was not done, and the links left out). It closes when the person goes back to a pane
-- an agent's question (a name taken, not enough room, a permanent deletion) opens only from the panel, never over what the person does; « Plus tard » or Échap leaves it waiting, the indicator keeps showing it, and Hold's taskbar button flashes once when Hold is not in front. The deletion window names who asks and every path, characters that could disguise a name written out (`[U+202E]`); Entrée refuses, and deleting takes a click or Tab to the red button
-- Paramètres › Général: « Accès des agents », on by default. It applies at once, and turning it on also ends the « off » of a run whose settings file could not be used
+- an agent's question (a name taken, not enough room, a permanent deletion) opens only from the panel, never over what the person does; « Plus tard » or Échap leaves it waiting, the indicator keeps showing it, and Hold's taskbar button flashes once when Hold is not in front. The deletion window names who asks and every path, characters that could disguise a name written out (`[U+202E]`), and says which are folders, that go with all they hold; Entrée refuses, and deleting takes a click or Tab to the red button, which waits half a second. Until the answer, no agent can write into, move or rename what the question names
+- Paramètres › Général: « Accès des agents », on by default. It applies at once, and turning it on also ends the « off » of a run whose settings file could not be used, and while `settings.json` does not read the switch holds for the run. « Rétablir cette rubrique » leaves it as it is
 - a copy of the person's that waits behind an agent's operation says so: « après une opération d'un agent »
 - the title bar takes less room under 800 px: the update's pill keeps the version alone, the copies' indicator loses its bar
 
@@ -19,6 +19,8 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 ### Fixes
 
+- a name taken: « Remplacer » waits half a second once its window is drawn, so that the second click of a double click no longer replaces a file
+- while a window waits for an answer, no key reaches the panes behind it, even after a click on the window's text
 - two archives of one name from two folders, extracted together (from search results, for example), are both extracted: the second was dropped without a word
 - moving to another disk: a file changed after it was copied and before the original is removed, or that a program still has open to write, keeps its original and is named; the change was lost with the original
 - moving to another disk: an original that Windows does not let Hold delete (a read-only share, a write-protected stick) is named, with Windows' reason, and undo no longer takes it for moved; the move was told as done
