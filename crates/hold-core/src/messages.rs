@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::archive::ArchiveFault;
 use crate::format::{NBSP, size_fr};
 use crate::listing::ListError;
+use crate::ops::check::quoted;
 use crate::path;
 use crate::state::ConnectError;
 
@@ -213,6 +214,20 @@ pub const AGENT_PLACE_GONE: &str = "Le dossier de cette opération n'existe plus
 pub const AGENT_OP_OVER: &str = "Cette opération est terminée.";
 /// An agent stopping the undo the person asked for.
 pub const AGENT_OP_NOT_ITS: &str = "Cette annulation a été demandée dans Hold.";
+/// An agent acting on what waits to be deleted for good.
+pub fn agent_awaits_deletion(item: &Path) -> String {
+    format!(
+        "{} attend une suppression définitive : rien n'y est écrit, déplacé ni renommé avant la fin de cette demande.",
+        quoted(item)
+    )
+}
+/// Asking to delete for good what an operation not over works on.
+pub fn agent_still_works(item: &Path) -> String {
+    format!(
+        "Une opération pas encore finie écrit dans {} ou le déplace : attendez sa fin pour en demander la suppression.",
+        quoted(item)
+    )
+}
 /// Undoing one that is not over.
 pub const AGENT_OP_UNDER_WAY: &str = "Cette opération n'est pas terminée.";
 /// Undoing one a second time.

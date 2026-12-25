@@ -1013,6 +1013,8 @@ export type QuestionView =
   | {
       kind: "conflict";
       op: number;
+      /** Its place among those the operation asked about: an answer gives it back. */
+      at: number;
       text: string;
       newLine: string;
       existingLine: string;
@@ -1023,8 +1025,16 @@ export type QuestionView =
       refusal: string | null;
     }
   | { kind: "room"; op: number; text: string }
-  /** `paths`: every item, its whole path. */
-  | { kind: "delete"; op: number; count: number; paths: string[] };
+  /** `items`: every one of them. */
+  | { kind: "delete"; op: number; count: number; items: ApprovalItem[] };
+
+/** An item of a permanent deletion. */
+export interface ApprovalItem {
+  /** Its whole path, what could disguise it written out. */
+  path: string;
+  /** A folder: all it holds goes too. */
+  folder: boolean;
+}
 
 /** The operations' part of the snapshot. */
 export interface OpsView {
@@ -1084,13 +1094,13 @@ export interface AgentView {
   ops: AgentOpView[];
 }
 
-/** The permanent deletion on screen: the first paths (100 at most) and how many more there are. */
+/** The permanent deletion on screen: the first items (100 at most) and how many more there are. */
 export interface ApprovalView {
   op: number;
   agent: string;
   /** `Supprimer définitivement 100 éléments`. */
   title: string;
-  items: string[];
+  items: ApprovalItem[];
   more: number;
 }
 

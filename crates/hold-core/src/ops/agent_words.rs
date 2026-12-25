@@ -121,16 +121,41 @@ fn cut(name: &str) -> String {
 /// A name in a title: between « » when it has a space.
 fn name(name: &str, whole: bool) -> String {
     let shown = plain::shown(name);
-    let shown = if whole { shown } else { cut(&shown) };
+    in_title(if whole { shown } else { cut(&shown) })
+}
+
+/// A name already written as it is shown, in a title.
+fn in_title(shown: String) -> String {
+    let drawn = plain::in_order(&shown);
     match shown.contains(' ') {
-        true => format!("« {shown} »"),
-        false => shown,
+        true => format!("« {drawn} »"),
+        false => drawn,
+    }
+}
+
+/// The question of a permanent deletion, nothing cut: `Supprimer définitivement le dossier 2019`.
+pub fn deletion(sources: &[Source]) -> String {
+    let named = |one: &Source| in_title(plain::exact(&one.name));
+    format!("Supprimer définitivement {}", deleted(sources, named))
+}
+
+/// `scan.pdf`, `le dossier 2019`, `3 dossiers`, `102 éléments`.
+fn deleted(sources: &[Source], named: impl Fn(&Source) -> String) -> String {
+    match sources {
+        [one] if one.is_dir => format!("le dossier {}", named(one)),
+        [one] => named(one),
+        all if all.iter().all(|s| s.is_dir) => counted(all.len(), "dossier", "dossiers"),
+        all => items(all.len()),
     }
 }
 
 /// The path of a folder: `D:\Projets\…\Comptes rendus`, or `C:\…\Téléchargements` when that is
 /// still long.
 pub(crate) fn folder(at: &Path, whole: bool) -> String {
+    plain::in_order(&folder_in_words(at, whole))
+}
+
+fn folder_in_words(at: &Path, whole: bool) -> String {
     let text = plain::shown(&at.to_string_lossy());
     if whole || text.chars().count() <= PATH {
         return text;
@@ -243,7 +268,8 @@ fn title(work: &Work, undoable: bool, whole: bool) -> String {
             format!("Mettre {} à la corbeille", some_items(sources, whole))
         }
         Work::Delete { sources, .. } => {
-            format!("Supprimer définitivement {}", some_items(sources, whole))
+            let named = |one: &Source| name(&one.name, whole);
+            format!("Supprimer définitivement {}", deleted(sources, named))
         }
         Work::Rename { from, to } => {
             format!("Renommer {} → {}", name_at(from, whole), name_at(to, whole))
@@ -255,7 +281,7 @@ fn title(work: &Work, undoable: bool, whole: bool) -> String {
             };
             let made = path::file_name(path).unwrap_or_default();
             let made = plain::shown(made);
-            let made = if whole { made } else { cut(&made) };
+            let made = plain::in_order(&if whole { made } else { cut(&made) });
             // (the line under it says why it is not undone, and no longer where it is)
             match path::parent(path).filter(|_| !undoable) {
                 Some(at) => format!("Créer le {kind} {made} → {}", folder(&at, whole)),

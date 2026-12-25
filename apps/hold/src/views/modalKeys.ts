@@ -29,6 +29,18 @@ export function modalKey(event: React.KeyboardEvent, escape: () => void, enter?:
   return false;
 }
 
+/** What takes the focus for itself under a click. */
+const TAKES_FOCUS = "button, input, select, textarea, label, a, [tabindex]";
+
+/**
+ * A press of the mouse in a window over the panes, on its backdrop or on a text: the focus stays on what has it in the
+ * window, where the keys are then still its own. Nothing for a press on a button, a field or a list.
+ * @param event - The `mousedown`.
+ */
+export function keepFocus(event: React.MouseEvent): void {
+  if (!(event.target instanceof Element && event.target.closest(TAKES_FOCUS))) event.preventDefault();
+}
+
 /**
  * Puts the keyboard in `field` with `select` selected (UTF-16 units, as the snapshot gives them).
  * @param field - The field, once drawn.

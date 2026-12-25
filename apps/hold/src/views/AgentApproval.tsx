@@ -1,8 +1,9 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { agentApprove, agentLater } from "../lib/ipc";
 import { send } from "../lib/send";
-import type { ApprovalView } from "../lib/snapshot";
-import { modalKey, tabWithin } from "./modalKeys";
+import type { ApprovalItem, ApprovalView } from "../lib/snapshot";
+import { keepFocus, modalKey, tabWithin } from "./modalKeys";
+import { useArmed } from "./useArmed";
 
 /** How many paths show before « Tout montrer ». */
 const FIRST = 12;
@@ -10,18 +11,19 @@ const FIRST = 12;
 const SCROLL: Readonly<Record<string, number>> = { ArrowDown: 20, ArrowUp: -20, PageDown: 240, PageUp: -240 };
 
 /**
- * A path as it is: each of its names keeps its place whatever letters it has (names written from right to left would
- * otherwise change places, and `\\` with them).
- * @param props - `path`, whole.
- * @returns The path.
+ * What becomes of the items: a folder goes with all it holds.
+ * @param items - Them.
+ * @returns The sentence, after who asks.
  */
-function Path({ path }: { path: string }) {
-  return path.split("\\").map((name, i) => (
-    <Fragment key={i}>
-      {i > 0 && "\\"}
-      <bdi dir="ltr">{name}</bdi>
-    </Fragment>
-  ));
+function fate(items: readonly ApprovalItem[]): string {
+  const folder = items.some((item) => item.folder);
+  if (items.length === 1) {
+    return folder
+      ? "Il partira avec tout ce qu’il contient, sans aller à la corbeille, et ne pourra pas être récupéré."
+      : "Il n’ira pas à la corbeille et ne pourra pas être récupéré.";
+  }
+  const all = "Ils n’iront pas à la corbeille et ne pourront pas être récupérés.";
+  return folder ? `${all} Un dossier part avec tout ce qu’il contient.` : all;
 }
 
 /**
@@ -29,42 +31,51 @@ function Path({ path }: { path: string }) {
  * who asks, the first paths and « Tout montrer » for the others, then « Plus tard » (Échap: nothing is decided, the
  * question stays in the panel), « Refuser », which has the keyboard, and « Supprimer définitivement ». Entrée refuses; a
  * click, or Tab to the red button, is needed to delete. A key held down presses nothing: the one that opened the window
- * does not answer it.
- * @param props - `approval`, the snapshot's; `paths`, every item, whole.
+ * does not answer it, nor does the second click of the double click that did: the red button waits 500 ms.
+ * @param props - `approval`, the snapshot's; `items`, every one, its path whole.
  * @returns The window over everything.
  */
-export function AgentApproval({ approval, paths }: { approval: ApprovalView; paths: readonly string[] }) {
+export function AgentApproval({ approval, items }: { approval: ApprovalView; items: readonly ApprovalItem[] }) {
   const [all, setAll] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const refuse = useRef<HTMLButtonElement>(null);
   useEffect(() => refuse.current?.focus(), []);
   const title = `${approval.title} ?`;
-  const more = all ? 0 : Math.max(0, paths.length - FIRST);
+  const more = all ? 0 : Math.max(0, items.length - FIRST);
   const later = () => send("agent_later", agentLater());
+  const refused = () => send("agent_approve", agentApprove(approval.op, false));
+  const armed = useArmed(String(approval.op));
+  const sentence = useId();
   const onKeyDown = (event: React.KeyboardEvent) => {
     const by = SCROLL[event.key];
     if (by !== undefined) {
       event.preventDefault();
       if (list.current) list.current.scrollTop += by;
     } else if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
-    else if (!box.current || !tabWithin(box.current, event)) modalKey(event, later);
+    else if (!box.current || !tabWithin(box.current, event)) modalKey(event, later, refused);
   };
   return (
-    <div className="hold-modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()}>
-      <div ref={box} role="alertdialog" aria-modal="true" aria-label={title} className="hold-modal is-wide" onKeyDown={onKeyDown}>
+    <div className="hold-modal-backdrop" onMouseDown={keepFocus}>
+      <div
+        ref={box}
+        role="alertdialog"
+        aria-modal="true"
+        aria-label={title}
+        aria-describedby={sentence}
+        className="hold-modal is-wide hold-agents-approval"
+        onKeyDown={onKeyDown}
+      >
         <div className="hold-modal-title">{title}</div>
-        <div className="hold-modal-text">
-          <b className="hold-agents-asker">{approval.agent}</b> le demande.{" "}
-          {paths.length === 1
-            ? "Il n’ira pas à la corbeille et ne pourra pas être récupéré."
-            : "Ils n’iront pas à la corbeille et ne pourront pas être récupérés."}
+        <div id={sentence} className="hold-modal-text">
+          <b className="hold-agents-asker">{approval.agent}</b> le demande. {fate(items)}
         </div>
         <div className="hold-agents-paths">
           <ul ref={list} aria-label="Éléments à supprimer" className="hold-modal-names" tabIndex={-1}>
-            {(all ? paths : paths.slice(0, FIRST)).map((path, i) => (
+            {(all ? items : items.slice(0, FIRST)).map(({ path, folder }, i) => (
               <li key={i}>
-                <Path path={path} />
+                {path}
+                {folder && <span className="hold-agents-kind"> · dossier, avec tout ce qu’il contient</span>}
               </li>
             ))}
           </ul>
@@ -89,10 +100,14 @@ export function AgentApproval({ approval, paths }: { approval: ApprovalView; pat
           <button type="button" className="hold-modal-button is-left" onClick={later}>
             Plus tard
           </button>
-          <button ref={refuse} type="button" className="hold-modal-button" onClick={() => send("agent_approve", agentApprove(approval.op, false))}>
+          <button ref={refuse} type="button" className="hold-modal-button" onClick={refused}>
             Refuser
           </button>
-          <button type="button" className="hold-modal-button is-danger" onClick={() => send("agent_approve", agentApprove(approval.op, true))}>
+          <button
+            type="button"
+            className="hold-modal-button is-danger"
+            onClick={(click) => armed(click) && send("agent_approve", agentApprove(approval.op, true))}
+          >
             Supprimer définitivement
           </button>
         </div>

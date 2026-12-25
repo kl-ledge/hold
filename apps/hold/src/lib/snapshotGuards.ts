@@ -11,6 +11,7 @@ import type {
   AdvancedWindow,
   Action,
   AgentsView,
+  ApprovalItem,
   Alert,
   Content,
   Crumb,
@@ -401,13 +402,18 @@ function isIndicator(value: unknown): value is Indicator {
   );
 }
 
+function isApprovalItems(value: unknown): value is ApprovalItem[] {
+  return Array.isArray(value) && value.every((item) => isRecord(item) && typeof item.path === "string" && typeof item.folder === "boolean");
+}
+
 function isQuestion(value: unknown): value is QuestionView {
   if (!isRecord(value) || !isCount(value.op)) return false;
-  if (value.kind === "delete") return isCount(value.count) && isStrings(value.paths);
+  if (value.kind === "delete") return isCount(value.count) && isApprovalItems(value.items);
   if (typeof value.text !== "string") return false;
   if (value.kind === "room") return true;
   return (
     value.kind === "conflict" &&
+    isCount(value.at) &&
     typeof value.newLine === "string" &&
     typeof value.existingLine === "string" &&
     typeof value.canReplace === "boolean" &&
@@ -473,7 +479,7 @@ function isAgents(value: unknown): value is AgentsView {
         isCount(value.approval.op) &&
         typeof value.approval.agent === "string" &&
         typeof value.approval.title === "string" &&
-        isStrings(value.approval.items) &&
+        isApprovalItems(value.approval.items) &&
         isCount(value.approval.more)))
   );
 }

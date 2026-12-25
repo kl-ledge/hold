@@ -35,6 +35,8 @@ export interface Row {
   /** The grey sentence under the controls, when the setting has a consequence that does not show. */
   hint?: string | undefined;
   controls: ReactNode;
+  /** It works while settings.json does not read, when the others are greyed. */
+  live?: boolean;
   /** A list under the controls (drives, folders, favourites), before the hint. */
   below?: ReactNode;
 }
@@ -195,8 +197,12 @@ const general: Section = {
             id: "agents",
             label: "Accès des agents",
             sub: "Claude Code et les autres, WSL compris",
-            hint: "Les agents de ce PC copient, rangent et cherchent par Hold, sans toucher à vos volets. Une suppression définitive vous est toujours demandée.",
-            controls: <Toggle label="Accès des agents" on={v.agents} disabled={locked} onFlip={(value) => apply({ key: "agents", value })} />,
+            // (nothing is written then: Rust keeps it for the run)
+            live: true,
+            hint: locked
+              ? "settings.json ne se lit plus : ce choix vaut jusqu’à la fermeture de Hold."
+              : "Les agents de ce PC copient, rangent et cherchent par Hold, sans toucher à vos volets. Une suppression définitive vous est toujours demandée.",
+            controls: <Toggle label="Accès des agents" on={v.agents} onFlip={(value) => apply({ key: "agents", value })} />,
           },
         ],
       },

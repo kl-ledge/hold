@@ -186,11 +186,13 @@ export const renameCancel = (tab: TabId) => invoke<void>("rename_cancel", { tab 
 /**
  * A button of « Ce nom existe déjà ».
  * @param op - The operation asking.
+ * @param at - The place of the conflict drawn: an answer to one that is no longer on screen does nothing.
  * @param choice - The button.
  * @param all - « Faire de même pour les … autres conflits ».
  * @returns The command's pending result.
  */
-export const answerConflict = (op: number, choice: ConflictChoice, all: boolean) => invoke<void>("answer_conflict", { op, choice, all });
+export const answerConflict = (op: number, at: number, choice: ConflictChoice, all: boolean) =>
+  invoke<void>("answer_conflict", { op, at, choice, all });
 
 /**
  * A button of « Pas assez de place ».

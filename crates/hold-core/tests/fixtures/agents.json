@@ -193,106 +193,406 @@
         "agent": "claude-code",
         "title": "Supprimer définitivement 102 éléments",
         "items": [
-          "D:\\Factures\\2019\\facture-001.pdf",
-          "D:\\Factures\\2019\\facture-002.pdf",
-          "D:\\Factures\\2019\\facture-003.pdf",
-          "D:\\Factures\\2019\\facture-004.pdf",
-          "D:\\Factures\\2019\\facture-005.pdf",
-          "D:\\Factures\\2019\\facture-006.pdf",
-          "D:\\Factures\\2019\\facture-007.pdf",
-          "D:\\Factures\\2019\\facture-008.pdf",
-          "D:\\Factures\\2019\\facture-009.pdf",
-          "D:\\Factures\\2019\\facture-010.pdf",
-          "D:\\Factures\\2019\\facture-011.pdf",
-          "D:\\Factures\\2019\\facture-012.pdf",
-          "D:\\Factures\\2019\\facture-013.pdf",
-          "D:\\Factures\\2019\\facture-014.pdf",
-          "D:\\Factures\\2019\\facture-015.pdf",
-          "D:\\Factures\\2019\\facture-016.pdf",
-          "D:\\Factures\\2019\\facture-017.pdf",
-          "D:\\Factures\\2019\\facture-018.pdf",
-          "D:\\Factures\\2019\\facture-019.pdf",
-          "D:\\Factures\\2019\\facture-020.pdf",
-          "D:\\Factures\\2019\\facture-021.pdf",
-          "D:\\Factures\\2019\\facture-022.pdf",
-          "D:\\Factures\\2019\\facture-023.pdf",
-          "D:\\Factures\\2019\\facture-024.pdf",
-          "D:\\Factures\\2019\\facture-025.pdf",
-          "D:\\Factures\\2019\\facture-026.pdf",
-          "D:\\Factures\\2019\\facture-027.pdf",
-          "D:\\Factures\\2019\\facture-028.pdf",
-          "D:\\Factures\\2019\\facture-029.pdf",
-          "D:\\Factures\\2019\\facture-030.pdf",
-          "D:\\Factures\\2019\\facture-031.pdf",
-          "D:\\Factures\\2019\\facture-032.pdf",
-          "D:\\Factures\\2019\\facture-033.pdf",
-          "D:\\Factures\\2019\\facture-034.pdf",
-          "D:\\Factures\\2019\\facture-035.pdf",
-          "D:\\Factures\\2019\\facture-036.pdf",
-          "D:\\Factures\\2019\\facture-037.pdf",
-          "D:\\Factures\\2019\\facture-038.pdf",
-          "D:\\Factures\\2019\\facture-039.pdf",
-          "D:\\Factures\\2019\\facture-040.pdf",
-          "D:\\Factures\\2019\\facture-041.pdf",
-          "D:\\Factures\\2019\\facture-042.pdf",
-          "D:\\Factures\\2019\\facture-043.pdf",
-          "D:\\Factures\\2019\\facture-044.pdf",
-          "D:\\Factures\\2019\\facture-045.pdf",
-          "D:\\Factures\\2019\\facture-046.pdf",
-          "D:\\Factures\\2019\\facture-047.pdf",
-          "D:\\Factures\\2019\\facture-048.pdf",
-          "D:\\Factures\\2019\\facture-049.pdf",
-          "D:\\Factures\\2019\\facture-050.pdf",
-          "D:\\Factures\\2019\\facture-051.pdf",
-          "D:\\Factures\\2019\\facture-052.pdf",
-          "D:\\Factures\\2019\\facture-053.pdf",
-          "D:\\Factures\\2019\\facture-054.pdf",
-          "D:\\Factures\\2019\\facture-055.pdf",
-          "D:\\Factures\\2019\\facture-056.pdf",
-          "D:\\Factures\\2019\\facture-057.pdf",
-          "D:\\Factures\\2019\\facture-058.pdf",
-          "D:\\Factures\\2019\\facture-059.pdf",
-          "D:\\Factures\\2019\\facture-060.pdf",
-          "D:\\Factures\\2019\\facture-061.pdf",
-          "D:\\Factures\\2019\\facture-062.pdf",
-          "D:\\Factures\\2019\\facture-063.pdf",
-          "D:\\Factures\\2019\\facture-064.pdf",
-          "D:\\Factures\\2019\\facture-065.pdf",
-          "D:\\Factures\\2019\\facture-066.pdf",
-          "D:\\Factures\\2019\\facture-067.pdf",
-          "D:\\Factures\\2019\\facture-068.pdf",
-          "D:\\Factures\\2019\\facture-069.pdf",
-          "D:\\Factures\\2019\\facture-070.pdf",
-          "D:\\Factures\\2019\\facture-071.pdf",
-          "D:\\Factures\\2019\\facture-072.pdf",
-          "D:\\Factures\\2019\\facture-073.pdf",
-          "D:\\Factures\\2019\\facture-074.pdf",
-          "D:\\Factures\\2019\\facture-075.pdf",
-          "D:\\Factures\\2019\\facture-076.pdf",
-          "D:\\Factures\\2019\\facture-077.pdf",
-          "D:\\Factures\\2019\\facture-078.pdf",
-          "D:\\Factures\\2019\\facture-079.pdf",
-          "D:\\Factures\\2019\\facture-080.pdf",
-          "D:\\Factures\\2019\\facture-081.pdf",
-          "D:\\Factures\\2019\\facture-082.pdf",
-          "D:\\Factures\\2019\\facture-083.pdf",
-          "D:\\Factures\\2019\\facture-084.pdf",
-          "D:\\Factures\\2019\\facture-085.pdf",
-          "D:\\Factures\\2019\\facture-086.pdf",
-          "D:\\Factures\\2019\\facture-087.pdf",
-          "D:\\Factures\\2019\\facture-088.pdf",
-          "D:\\Factures\\2019\\facture-089.pdf",
-          "D:\\Factures\\2019\\facture-090.pdf",
-          "D:\\Factures\\2019\\facture-091.pdf",
-          "D:\\Factures\\2019\\facture-092.pdf",
-          "D:\\Factures\\2019\\facture-093.pdf",
-          "D:\\Factures\\2019\\facture-094.pdf",
-          "D:\\Factures\\2019\\facture-095.pdf",
-          "D:\\Factures\\2019\\facture-096.pdf",
-          "D:\\Factures\\2019\\facture-097.pdf",
-          "D:\\Factures\\2019\\facture-098.pdf",
-          "D:\\Factures\\2019\\facture-099.pdf",
-          "D:\\Factures\\2019\\facture-100.pdf"
+          {
+            "path": "D:\\Factures\\2019\\facture-001.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-002.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-003.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-004.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-005.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-006.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-007.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-008.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-009.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-010.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-011.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-012.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-013.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-014.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-015.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-016.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-017.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-018.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-019.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-020.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-021.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-022.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-023.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-024.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-025.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-026.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-027.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-028.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-029.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-030.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-031.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-032.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-033.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-034.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-035.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-036.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-037.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-038.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-039.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-040.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-041.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-042.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-043.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-044.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-045.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-046.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-047.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-048.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-049.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-050.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-051.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-052.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-053.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-054.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-055.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-056.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-057.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-058.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-059.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-060.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-061.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-062.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-063.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-064.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-065.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-066.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-067.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-068.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-069.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-070.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-071.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-072.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-073.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-074.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-075.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-076.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-077.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-078.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-079.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-080.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-081.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-082.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-083.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-084.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-085.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-086.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-087.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-088.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-089.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-090.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-091.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-092.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-093.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-094.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-095.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-096.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-097.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-098.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-099.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-100.pdf",
+            "folder": false
+          }
         ],
         "more": 2
       }
@@ -308,109 +608,415 @@
         "kind": "delete",
         "op": 12,
         "count": 102,
-        "paths": [
-          "D:\\Factures\\2019\\facture-001.pdf",
-          "D:\\Factures\\2019\\facture-002.pdf",
-          "D:\\Factures\\2019\\facture-003.pdf",
-          "D:\\Factures\\2019\\facture-004.pdf",
-          "D:\\Factures\\2019\\facture-005.pdf",
-          "D:\\Factures\\2019\\facture-006.pdf",
-          "D:\\Factures\\2019\\facture-007.pdf",
-          "D:\\Factures\\2019\\facture-008.pdf",
-          "D:\\Factures\\2019\\facture-009.pdf",
-          "D:\\Factures\\2019\\facture-010.pdf",
-          "D:\\Factures\\2019\\facture-011.pdf",
-          "D:\\Factures\\2019\\facture-012.pdf",
-          "D:\\Factures\\2019\\facture-013.pdf",
-          "D:\\Factures\\2019\\facture-014.pdf",
-          "D:\\Factures\\2019\\facture-015.pdf",
-          "D:\\Factures\\2019\\facture-016.pdf",
-          "D:\\Factures\\2019\\facture-017.pdf",
-          "D:\\Factures\\2019\\facture-018.pdf",
-          "D:\\Factures\\2019\\facture-019.pdf",
-          "D:\\Factures\\2019\\facture-020.pdf",
-          "D:\\Factures\\2019\\facture-021.pdf",
-          "D:\\Factures\\2019\\facture-022.pdf",
-          "D:\\Factures\\2019\\facture-023.pdf",
-          "D:\\Factures\\2019\\facture-024.pdf",
-          "D:\\Factures\\2019\\facture-025.pdf",
-          "D:\\Factures\\2019\\facture-026.pdf",
-          "D:\\Factures\\2019\\facture-027.pdf",
-          "D:\\Factures\\2019\\facture-028.pdf",
-          "D:\\Factures\\2019\\facture-029.pdf",
-          "D:\\Factures\\2019\\facture-030.pdf",
-          "D:\\Factures\\2019\\facture-031.pdf",
-          "D:\\Factures\\2019\\facture-032.pdf",
-          "D:\\Factures\\2019\\facture-033.pdf",
-          "D:\\Factures\\2019\\facture-034.pdf",
-          "D:\\Factures\\2019\\facture-035.pdf",
-          "D:\\Factures\\2019\\facture-036.pdf",
-          "D:\\Factures\\2019\\facture-037.pdf",
-          "D:\\Factures\\2019\\facture-038.pdf",
-          "D:\\Factures\\2019\\facture-039.pdf",
-          "D:\\Factures\\2019\\facture-040.pdf",
-          "D:\\Factures\\2019\\facture-041.pdf",
-          "D:\\Factures\\2019\\facture-042.pdf",
-          "D:\\Factures\\2019\\facture-043.pdf",
-          "D:\\Factures\\2019\\facture-044.pdf",
-          "D:\\Factures\\2019\\facture-045.pdf",
-          "D:\\Factures\\2019\\facture-046.pdf",
-          "D:\\Factures\\2019\\facture-047.pdf",
-          "D:\\Factures\\2019\\facture-048.pdf",
-          "D:\\Factures\\2019\\facture-049.pdf",
-          "D:\\Factures\\2019\\facture-050.pdf",
-          "D:\\Factures\\2019\\facture-051.pdf",
-          "D:\\Factures\\2019\\facture-052.pdf",
-          "D:\\Factures\\2019\\facture-053.pdf",
-          "D:\\Factures\\2019\\facture-054.pdf",
-          "D:\\Factures\\2019\\facture-055.pdf",
-          "D:\\Factures\\2019\\facture-056.pdf",
-          "D:\\Factures\\2019\\facture-057.pdf",
-          "D:\\Factures\\2019\\facture-058.pdf",
-          "D:\\Factures\\2019\\facture-059.pdf",
-          "D:\\Factures\\2019\\facture-060.pdf",
-          "D:\\Factures\\2019\\facture-061.pdf",
-          "D:\\Factures\\2019\\facture-062.pdf",
-          "D:\\Factures\\2019\\facture-063.pdf",
-          "D:\\Factures\\2019\\facture-064.pdf",
-          "D:\\Factures\\2019\\facture-065.pdf",
-          "D:\\Factures\\2019\\facture-066.pdf",
-          "D:\\Factures\\2019\\facture-067.pdf",
-          "D:\\Factures\\2019\\facture-068.pdf",
-          "D:\\Factures\\2019\\facture-069.pdf",
-          "D:\\Factures\\2019\\facture-070.pdf",
-          "D:\\Factures\\2019\\facture-071.pdf",
-          "D:\\Factures\\2019\\facture-072.pdf",
-          "D:\\Factures\\2019\\facture-073.pdf",
-          "D:\\Factures\\2019\\facture-074.pdf",
-          "D:\\Factures\\2019\\facture-075.pdf",
-          "D:\\Factures\\2019\\facture-076.pdf",
-          "D:\\Factures\\2019\\facture-077.pdf",
-          "D:\\Factures\\2019\\facture-078.pdf",
-          "D:\\Factures\\2019\\facture-079.pdf",
-          "D:\\Factures\\2019\\facture-080.pdf",
-          "D:\\Factures\\2019\\facture-081.pdf",
-          "D:\\Factures\\2019\\facture-082.pdf",
-          "D:\\Factures\\2019\\facture-083.pdf",
-          "D:\\Factures\\2019\\facture-084.pdf",
-          "D:\\Factures\\2019\\facture-085.pdf",
-          "D:\\Factures\\2019\\facture-086.pdf",
-          "D:\\Factures\\2019\\facture-087.pdf",
-          "D:\\Factures\\2019\\facture-088.pdf",
-          "D:\\Factures\\2019\\facture-089.pdf",
-          "D:\\Factures\\2019\\facture-090.pdf",
-          "D:\\Factures\\2019\\facture-091.pdf",
-          "D:\\Factures\\2019\\facture-092.pdf",
-          "D:\\Factures\\2019\\facture-093.pdf",
-          "D:\\Factures\\2019\\facture-094.pdf",
-          "D:\\Factures\\2019\\facture-095.pdf",
-          "D:\\Factures\\2019\\facture-096.pdf",
-          "D:\\Factures\\2019\\facture-097.pdf",
-          "D:\\Factures\\2019\\facture-098.pdf",
-          "D:\\Factures\\2019\\facture-099.pdf",
-          "D:\\Factures\\2019\\facture-100.pdf",
-          "D:\\Factures\\2019\\facture-101.pdf",
-          "D:\\Factures\\2019\\facture-102.pdf"
+        "items": [
+          {
+            "path": "D:\\Factures\\2019\\facture-001.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-002.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-003.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-004.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-005.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-006.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-007.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-008.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-009.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-010.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-011.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-012.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-013.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-014.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-015.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-016.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-017.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-018.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-019.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-020.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-021.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-022.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-023.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-024.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-025.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-026.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-027.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-028.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-029.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-030.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-031.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-032.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-033.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-034.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-035.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-036.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-037.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-038.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-039.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-040.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-041.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-042.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-043.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-044.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-045.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-046.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-047.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-048.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-049.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-050.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-051.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-052.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-053.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-054.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-055.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-056.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-057.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-058.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-059.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-060.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-061.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-062.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-063.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-064.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-065.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-066.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-067.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-068.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-069.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-070.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-071.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-072.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-073.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-074.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-075.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-076.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-077.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-078.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-079.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-080.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-081.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-082.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-083.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-084.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-085.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-086.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-087.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-088.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-089.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-090.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-091.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-092.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-093.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-094.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-095.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-096.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-097.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-098.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-099.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-100.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-101.pdf",
+            "folder": false
+          },
+          {
+            "path": "D:\\Factures\\2019\\facture-102.pdf",
+            "folder": false
+          }
         ]
       },
       "askedBy": "claude-code",
@@ -619,6 +1225,7 @@
       "question": {
         "kind": "conflict",
         "op": 11,
+        "at": 0,
         "text": "« rapport.pdf » existe déjà dans E:\\Sauvegarde.",
         "newLine": "Nouveau : 1,2 Mo · 20/12/2026 15:33 · plus récent",
         "existingLine": "Existant : 1,1 Mo · 18/12/2026 09:41",

@@ -117,13 +117,16 @@ export function App() {
   // the quick view and the viewer; an operation's window may be over the viewer
   const quickView = useRef<PreviewPaneHandle>(null);
   const viewer = useRef<ViewerHandle>(null);
-  const viewing = useRef<ViewKeys["viewer"]>(null);
+  const viewing = useRef(false);
+  const coveredNow = useRef(false);
   // « Rechercher partout » (Ctrl F)
   const searchField = useRef<SearchFieldHandle>(null);
   // Paramètres › Ligne de commande: hidden, the line is neither drawn nor reached by its keys
   const lineShown = snapshot?.settings.values.commandLine.visible ?? true;
   const lineOn = useRef(true);
   const covered = snapshot !== null && (snapshot.dialog !== null || snapshot.ops.question !== null || snapshot.advanced !== null);
+  // the mask dialog: « Marquer » (true) or « Démarquer » (false), on the active tab then
+  const [maskOn, setMaskOn] = useState<{ mark: boolean; tab: number } | null>(null);
   // (at the commit, before the browser hands over a key: a key pressed as the first snapshot
   // shows is read with its table)
   useLayoutEffect(() => {
@@ -133,8 +136,9 @@ export function App() {
     letters.current = lettersFor(snapshot?.letters ?? "quickFilter", lineShown);
     lineOn.current = lineShown;
     activeView.current = snapshot ? (snapshot.panes[snapshot.activePane]?.tab ?? null) : null;
-    viewing.current = !snapshot?.viewer ? null : covered ? "covered" : "open";
-  }, [snapshot, covered, lineShown]);
+    viewing.current = !!snapshot?.viewer;
+    coveredNow.current = covered || maskOn !== null;
+  }, [snapshot, covered, maskOn, lineShown]);
   // (a window over everything, a question of the copies, keeps its keys: the field lets go)
   useLayoutEffect(() => {
     if (covered) searchField.current?.leave();
@@ -202,8 +206,6 @@ export function App() {
     if (has instanceof HTMLElement && has.closest(".hold-agents, .hold-agents-chip")) has.blur();
   }, []);
   const closesAgents = useCallback((event: KeyboardEvent) => matchKey(keymap.current, pressOf(event)) === "showAgents", []);
-  // the mask dialog: « Marquer » (true) or « Démarquer » (false), on the active tab then
-  const [maskOn, setMaskOn] = useState<{ mark: boolean; tab: number } | null>(null);
 
   // ---- the quick jump ----
   // (the ref answers the keys pressed before the next render)
@@ -530,11 +532,12 @@ export function App() {
   }, []);
   const released = useCallback(() => {
     // (nothing for the panes from the viewer, whose + is typed with Shift)
-    if (viewing.current === null) send("end_mark_run", intents.endMarkRun());
+    if (!viewing.current) send("end_mark_run", intents.endMarkRun());
   }, []);
   useEffect(() => {
     const views = (): ViewKeys => ({
       viewer: viewing.current,
+      covered: coveredNow.current,
       quick: quickView.current?.hasKeyboard() ?? false,
       tab: (back) => viewer.current?.tab(back),
       scroll: (dx, dy) => quickView.current?.scroll(dx, dy),
@@ -659,11 +662,11 @@ export function App() {
         <OpDialog key={snapshot.dialog.id} dialog={snapshot.dialog} keymap={snapshot.keymap} behind={snapshot.ops.question !== null} />
       )}
       {snapshot?.ops.question?.kind === "conflict" && (
-        <ConflictDialog key={`${snapshot.ops.question.op}:${snapshot.ops.question.text}`} question={snapshot.ops.question} agent={asker} />
+        <ConflictDialog key={`${snapshot.ops.question.op}:${snapshot.ops.question.at}`} question={snapshot.ops.question} agent={asker} />
       )}
       {snapshot?.ops.question?.kind === "room" && <RoomDialog key={snapshot.ops.question.op} question={snapshot.ops.question} agent={asker} />}
       {snapshot?.ops.question?.kind === "delete" && agents?.approval?.op === snapshot.ops.question.op && (
-        <AgentApproval key={agents.approval.op} approval={agents.approval} paths={snapshot.ops.question.paths} />
+        <AgentApproval key={agents.approval.op} approval={agents.approval} items={snapshot.ops.question.items} />
       )}
     </div>
   );

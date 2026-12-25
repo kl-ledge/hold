@@ -388,18 +388,12 @@ export function SettingsWindow({
                 }}
               />
             )}
-            <div
-              ref={mainRef}
-              hidden={section === "keys"}
-              className="hold-set-form"
-              aria-disabled={broken ? true : undefined}
-              data-locked={broken ? true : undefined}
-            >
+            <div ref={mainRef} hidden={section === "keys"} className="hold-set-form" data-locked={broken ? true : undefined}>
               {shown.blocks.map((block) => (
                 <section key={block.name || "_"} className="hold-set-block">
                   {block.name && <h2 className="hold-set-cap">{block.name}</h2>}
                   {block.rows.map((row) => (
-                    <SettingRow key={row.id} row={row} found={searching} />
+                    <SettingRow key={row.id} row={row} found={searching} locked={broken !== null} />
                   ))}
                 </section>
               ))}
@@ -624,12 +618,13 @@ function ConfirmDialog({
 /**
  * A form's line: its label (and sub-text) at left, its controls at right, the hint under them; found by « Chercher un
  * réglage », it wears the accent's wash.
- * @param props - `row`; `found`, shown as a search's result.
+ * @param props - `row`; `found`, shown as a search's result; `locked`, settings.json does not read: greyed, but for a
+ * line that works all the same.
  * @returns The line.
  */
-function SettingRow({ row, found }: { row: Row; found: boolean }) {
+function SettingRow({ row, found, locked }: { row: Row; found: boolean; locked: boolean }) {
   return (
-    <div className="hold-set-row" data-row={row.id} data-found={found || undefined}>
+    <div className="hold-set-row" data-row={row.id} data-found={found || undefined} aria-disabled={(locked && !row.live) || undefined}>
       <span className="hold-set-label">
         <span>{row.label}</span>
         {row.sub && <span className="hold-set-sub">{row.sub}</span>}

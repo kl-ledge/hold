@@ -16,7 +16,7 @@ use hold_core::keymap::Action;
 use hold_core::listing::ListError;
 use hold_core::settings::{PaneSession, Session, Settings, TabSession};
 use hold_core::sort::{SortDir, SortKey, SortSpec};
-use hold_core::state::{Content, Core, Env, View};
+use hold_core::state::{Content, Core, Env, ToDelete, View};
 use hold_core::update::UpdateView;
 
 fn fixture(name: &str) -> PathBuf {
@@ -289,14 +289,19 @@ fn agents_match_fixture() {
         ..did(moved(r"D:\Factures", 4))
     };
     core.on_op_done(id, outcome);
-    let deletion = |dir: &str, n| -> Vec<(Source, Stamp)> {
+    let deletion = |dir: &str, n| -> Vec<ToDelete> {
         let seen = Stamp {
             dir: false,
             size: 1,
             modified_ms: 0,
             id: None,
         };
-        sources(dir, n).into_iter().map(|s| (s, seen)).collect()
+        let one = |source: Source| ToDelete {
+            real: source.path.clone(),
+            source,
+            seen,
+        };
+        sources(dir, n).into_iter().map(one).collect()
     };
     let id = core.agent_ask_delete(agent, deletion(r"D:\Factures\2019", 3));
     core.agent_question_open(id);

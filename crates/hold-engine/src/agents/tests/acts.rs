@@ -797,6 +797,43 @@ fn delete_waits_for_the_person() {
     assert_eq!(agent.operation(id, 60).state, AgentOpState::Refused);
 }
 
+/// By its own name, a junction, a `subst` drive: nothing is put in it, and it stays where it is.
+#[test]
+fn what_waits_to_be_deleted_is_left_alone_whatever_the_way() {
+    let r = rig();
+    let (mut agent, mut other) = (r.agent(), r.agent());
+    let (id, _) = agent.started(delete(&[r"D:\vers\sous"]));
+    let made = |path: &str| Request::CreateFolder { path: path.into() };
+    for x in [r"D:\x", r"D:\vers", r"S:"] {
+        let sous = format!(r"{x}\sous");
+        for body in [
+            copy(&[r"E:\y\neuf.txt"], &sous),
+            move_to(&[r"E:\y\neuf.txt"], &format!(r"{sous}\fond")),
+            move_to(&[&sous], r"E:\y"),
+            rename(&sous, "autre"),
+            recycle(&[&format!(r"{sous}\c.txt")]),
+            compress(&[r"E:\y\neuf.txt"], &format!(r"{sous}\a.zip")),
+            extract(&[r"E:\y\photos.zip"], &sous),
+            made(&format!(r"{sous}\neuf\encore")),
+        ] {
+            let why = other.refused(body.clone());
+            assert!(
+                why.contains("attend une suppression définitive"),
+                "{body:?}: {why}"
+            );
+        }
+    }
+    assert!(r.fake.works().is_empty());
+    // it is read, and what is beside it is free
+    other.done(&r, copy(&[r"D:\x\sous"], r"E:\y"));
+    other.done(&r, copy(&[r"E:\y\neuf.txt"], r"D:\x"));
+    r.hub().intent_wait(move |core| {
+        core.agent_question_open(id);
+        core.agent_approve(id, false)
+    });
+    other.done(&r, copy(&[r"E:\y\neuf.txt"], r"D:\x\sous"));
+}
+
 #[test]
 fn waiting_ends_on_a_question() {
     let r = rig();

@@ -39,18 +39,14 @@ pub async fn agent_show(app: AppHandle, id: OpId) {
     let _ = shown.await;
 }
 
-/// « Annuler »: operation `id` is undone, in the queue. Nothing if it no longer can be.
+/// « Annuler »: operation `id` is undone, in the queue. The alert line says why it no longer can be.
 #[tauri::command]
 pub async fn agent_undo(app: AppHandle, id: OpId) {
-    hub(&app).intent(move |core| {
-        core.agent_undo(None, id)
-            .map(|(_, fx)| fx)
-            .unwrap_or_default()
-    });
+    hub(&app).intent(move |core| core.agent_undo_pressed(id));
 }
 
-/// « Arrêter »: operation `id` stops, or never starts. Nothing if it is over.
+/// « Arrêter »: operation `id` stops, or never starts. The alert line says so when it is over.
 #[tauri::command]
 pub async fn agent_stop(app: AppHandle, id: OpId) {
-    hub(&app).intent(move |core| core.agent_cancel(None, id).unwrap_or_default());
+    hub(&app).intent(move |core| core.agent_stop_pressed(id));
 }

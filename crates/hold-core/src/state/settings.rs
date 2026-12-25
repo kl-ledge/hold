@@ -26,8 +26,13 @@ pub enum SettingChange {
     Letters(Letters),
     /// The function key bar shown (`functionBar`).
     FunctionBar(bool),
-    /// Agents may connect (`agents`). On, it also ends [`Core::hold_agents`].
+    /// Agents may connect (`agents`). On, it also ends [`Core::hold_agents`]; off while the file is
+    /// broken, it is for this run.
     Agents(bool),
+    /// The agents' access as it was, with what kept them out for this run: what Annuler puts back,
+    /// and nothing written off for good that was not. Kept by the state only.
+    #[serde(skip)]
+    AgentsBack(AgentsAccess),
     /// The program F4 opens files in (`editor`); `None` for Windows' own.
     Editor(Option<String>),
     /// Thème (`theme`).
@@ -147,6 +152,32 @@ pub struct DriveChoice {
     pub on: bool,
 }
 
+/// Whether agents may connect, and why not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentsAccess {
+    /// `agents`, which is written.
+    pub(crate) on: bool,
+    /// They may not for now, whatever `on` says ([`Core::hold_agents`]).
+    pub(crate) held: bool,
+    /// The person turned them off while the file was broken: for this run.
+    pub(crate) off_now: bool,
+}
+
+impl AgentsAccess {
+    /// They follow the setting `on`.
+    pub(crate) fn new(on: bool) -> Self {
+        Self {
+            on,
+            held: false,
+            off_now: false,
+        }
+    }
+
+    fn may_connect(self) -> bool {
+        self.on && !self.held && !self.off_now
+    }
+}
+
 /// The searches Hold keeps: Ctrl F's and Alt F7's names.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchHistory {
@@ -161,7 +192,7 @@ pub struct SearchHistory {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SettingsSection {
-    /// Général: theme, accent, startup tabs and panes, the agents' access.
+    /// Général: theme, accent, startup tabs and panes (not the agents' access: a reset gives none).
     General,
     /// Affichage: the interface's size, hidden files.
     Display,
@@ -191,7 +222,6 @@ impl SettingsSection {
                 SettingChange::Accent(p.accent),
                 SettingChange::StartupTabs(p.startup.tabs),
                 SettingChange::StartupPanes(p.startup.panes),
-                SettingChange::Agents(d.agents),
             ],
             Self::Display => vec![
                 SettingChange::UiScale(p.display.ui_scale),
@@ -624,7 +654,7 @@ impl SettingChange {
             Self::ShowHidden(_) => "showHidden",
             Self::Letters(_) => "letters",
             Self::FunctionBar(_) => "functionBar",
-            Self::Agents(_) => "agents",
+            Self::Agents(_) | Self::AgentsBack(_) => "agents",
             Self::Editor(_) => "editor",
             Self::Theme(_) => "theme",
             Self::Accent(_) => "accent",
@@ -729,12 +759,12 @@ impl Core {
     /// or the person turns them on ([`SettingChange::Agents`]). The setting itself, which is written,
     /// does not change.
     pub fn hold_agents(&mut self) {
-        self.agents_held = true;
+        self.agents_access.held = true;
     }
 
     /// Whether agents may connect now.
     pub fn agents_may_connect(&self) -> bool {
-        self.agents_on && !self.agents_held
+        self.agents_access.may_connect()
     }
 
     /// Applies one setting changed in the Settings window; the hub then saves the settings
@@ -762,7 +792,10 @@ impl Core {
         let Some(undo) = self.settings_state.undo.take() else {
             return fx;
         };
-        let put_back = undo.clone();
+        let put_back = match &undo {
+            SettingChange::AgentsBack(access) => SettingChange::Agents(access.may_connect()),
+            other => other.clone(),
+        };
         // (`Several` cannot be sent to the views: a drive's box put back says the box)
         let several = matches!(put_back, SettingChange::Several(_));
         let reset = (self.settings_state.last.as_ref())
@@ -847,7 +880,8 @@ impl Core {
             }),
             SettingChange::Favorites(_) => SettingChange::Favorites(self.favorites.clone()),
             SettingChange::Keymap(_) => SettingChange::Keymap(self.keymap_state()),
-            other @ (SettingChange::Reset(_)
+            other @ (SettingChange::AgentsBack(_)
+            | SettingChange::Reset(_)
             | SettingChange::Several(_)
             | SettingChange::IndexDrive(_)
             | SettingChange::Favorite(_)
@@ -916,12 +950,21 @@ impl Core {
                 SettingChange::FunctionBar(std::mem::replace(&mut self.function_bar, on))
             }
             SettingChange::Agents(on) => {
-                let before = SettingChange::Agents(self.agents_may_connect());
-                self.agents_on = on;
-                // (the person says it: no need to wait for the file)
-                self.agents_held &= !on;
+                let access = &mut self.agents_access;
+                let before = *access;
+                let broken = matches!(self.settings_state.file, SettingsFile::Broken { .. });
+                match (on, broken) {
+                    // (the person says it: no need to wait for the file)
+                    (true, _) => *access = AgentsAccess::new(true),
+                    (false, true) => access.off_now = true,
+                    (false, false) => access.on = false,
+                }
                 fx.agents = true;
-                before
+                SettingChange::AgentsBack(before)
+            }
+            SettingChange::AgentsBack(access) => {
+                fx.agents = true;
+                SettingChange::AgentsBack(std::mem::replace(&mut self.agents_access, access))
             }
             SettingChange::Editor(e) => {
                 SettingChange::Editor(std::mem::replace(&mut self.editor, e))
@@ -1141,11 +1184,11 @@ impl Core {
         }
         if changed!(agents) {
             touched.push("agents");
-            self.agents_on = read.agents;
+            self.agents_access.on = read.agents;
             fx.agents = true;
         }
         // (a file is read at last: what it says holds)
-        fx.agents |= std::mem::take(&mut self.agents_held);
+        fx.agents |= std::mem::take(&mut self.agents_access.held);
         if changed!(editor) {
             touched.push("editor");
             self.editor = read.editor.clone();

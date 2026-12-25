@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import agentsFixture from "../../../crates/hold-core/tests/fixtures/agents.json";
 import rows from "../../../crates/hold-core/tests/fixtures/rows.json";
@@ -1102,6 +1102,82 @@ test("the panel opens and closes by keyboard, and by its indicator; a press in a
     fireEvent.click(chip);
     fireEvent.mouseDown(getByRole("listbox"));
     expect(panel()).toBeNull();
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+/** The snapshot with the agents' part `name` of their fixture. */
+const withAgents = (name: "delete" | "conflict"): Snapshot => ({ ...fixture, ...agentsFixture[name] }) as unknown as Snapshot;
+/** The same conflict, the person's own. */
+const ownConflict = (): Snapshot => {
+  const view = structuredClone(withAgents("conflict"));
+  delete view.ops.askedBy;
+  delete view.ops.askedFor;
+  return view;
+};
+
+/** Rust publishes `snapshot`. */
+const push = (snapshot: Snapshot) => listeners["hold://snapshot"]!({ payload: snapshot });
+
+/** The second click of a double click on « Répondre » lands on what the first brought, under the pointer. */
+test("a double click on « Répondre » deletes nothing, drawn again or not", async () => {
+  try {
+    const deletion = withAgents("delete");
+    answers.get_snapshot = { ...deletion, ops: { ...deletion.ops, question: null }, agents: { ...deletion.agents!, approval: null } };
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: deletion.agents!.label }));
+    const calls = (name: string) => invoke.mock.calls.filter(([command]) => command === name).map(([, args]) => args as unknown);
+    const answer = screen.getAllByRole("button", { name: "Répondre" })[0]!;
+    invoke.mockClear();
+    fireEvent.click(answer, { detail: 1 });
+    expect(calls("agent_answer")).toHaveLength(1);
+    const red = () => screen.getByRole("button", { name: "Supprimer définitivement" });
+    act(() => push(deletion));
+    fireEvent.click(red(), { detail: 2 });
+    fireEvent.click(red(), { detail: 1 });
+    // the person's own conflict takes its place, then goes: the same question is drawn anew
+    act(() => push(ownConflict()));
+    fireEvent.click(screen.getByRole("button", { name: "Remplacer" }), { detail: 1 });
+    act(() => push(deletion));
+    fireEvent.click(red(), { detail: 1 });
+    expect(calls("agent_approve")).toEqual([]);
+    expect(calls("answer_conflict")).toEqual([]);
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+/** The click on a sentence takes the focus out of the buttons: what is typed then is still the window's. */
+test("behind a window no key reaches the panes, wherever the focus is", async () => {
+  const deletion = withAgents("delete");
+  const room = { kind: "room", op: 4, text: "Il faut 12,4 Go." } as const;
+  const windows: [string, Snapshot][] = [
+    ["alertdialog", deletion],
+    ["dialog", ownConflict()],
+    ["dialog", { ...deletion, agents: null, ops: { ...ownConflict().ops, question: room } }],
+  ];
+  try {
+    for (const [role, shown] of windows) {
+      answers.get_snapshot = shown;
+      const app = render(<App />);
+      const box = await app.findByRole(role);
+      const text = box.querySelector(".hold-modal-text")!;
+      // the focus stays where it was
+      const had = document.activeElement;
+      expect(box.contains(had)).toBe(true);
+      expect(fireEvent.mouseDown(text)).toBe(false);
+      (had as HTMLElement).blur();
+      expect(document.activeElement).toBe(document.body);
+      invoke.mockClear();
+      for (const key of ["Enter", "Escape", "F8", "Delete", "ArrowDown", "x"]) {
+        expect(fireEvent.keyDown(document.body, { key, code: key })).toBe(false);
+      }
+      expect(invoke).not.toHaveBeenCalled();
+      // (Tab goes back into the window)
+      expect(fireEvent.keyDown(document.body, { key: "Tab", code: "Tab" })).toBe(true);
+      app.unmount();
+    }
   } finally {
     answers.get_snapshot = fixture;
   }

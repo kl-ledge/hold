@@ -14,6 +14,7 @@ use crate::messages;
 use crate::ops::agent_words::{self, AgentWords, Said};
 use crate::ops::messages as words;
 use crate::ops::pace;
+use crate::ops::touched::{Awaited, Touched};
 use crate::ops::undo::{Record, inverse, left_to_undo};
 use crate::ops::{Done, Failure, LeftOut, OnConflict, OpId, Outcome, Resolve, Source, Stamp, Work};
 use crate::path;
@@ -113,6 +114,17 @@ pub struct AgentOp {
     pub place: Option<PathBuf>,
 }
 
+/// An item an agent asks to delete for good, as its caller found it: the state reads no disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToDelete {
+    /// The item.
+    pub source: Source,
+    /// What it is now: one that takes its name before the yes is not deleted.
+    pub seen: Stamp,
+    /// Where it really is, by another path than the source's or not.
+    pub real: PathBuf,
+}
+
 /// An agent's operation, kept.
 #[derive(Debug)]
 pub(super) struct Kept {
@@ -133,6 +145,12 @@ pub(super) struct Kept {
     /// Its undo, not over.
     pub undoing: Option<OpId>,
     pub undone: bool,
+    /// What it deletes for good, by the path given and by where it is; empty once it is over.
+    deletes: Vec<PathBuf>,
+    /// What it writes or moves, by the paths given; empty once it is over.
+    touched: Touched,
+    /// The same where it really is, when that is another path: its undo touches it too.
+    elsewhere: Touched,
     /// `None` while the queue has it.
     pub end: Option<End>,
 }
@@ -260,18 +278,27 @@ impl Core {
     /// Ctrl Z know of it. `undoable`: its undo is possible where it works (its places have a recycle
     /// bin, when that takes one). What deletes for good, or replaces without the person's answer, is
     /// not started: it has failed at once ([`agent_ask_delete`](Self::agent_ask_delete) asks for a
-    /// deletion).
+    /// deletion). So has what would act on an item that waits to be deleted for good.
     pub fn agent_start(&mut self, agent: AgentId, work: Work, undoable: bool) -> (OpId, Effects) {
+        self.agent_start_at(agent, work, undoable, Touched::default())
+    }
+
+    /// As [`agent_start`](Self::agent_start), with what `work` touches where that really is, when it
+    /// is by another path ([`Touched::elsewhere`]).
+    pub fn agent_start_at(
+        &mut self,
+        agent: AgentId,
+        work: Work,
+        undoable: bool,
+        elsewhere: Touched,
+    ) -> (OpId, Effects) {
         let mut fx = Effects::default();
-        if let Some(why) = not_allowed(&work) {
-            let id = self.next_op();
-            self.keep_agent_op(id, agent, &work, false);
-            let outcome = Outcome {
-                fatal: Some(why.to_string()),
-                ..Outcome::default()
-            };
-            self.agent_op_unstarted(id, work, AgentOpState::Failed, outcome);
-            return (id, fx);
+        let touched = work.touched();
+        let refused = not_allowed(&work)
+            .map(str::to_string)
+            .or_else(|| self.awaits_deletion(&[&touched, &elsewhere]).err());
+        if let Some(why) = refused {
+            return (self.agent_op_refused(agent, work, why), fx);
         }
         let leaves_something = match &work {
             Work::Transfer { .. }
@@ -289,6 +316,9 @@ impl Core {
         };
         let id = self.next_op();
         self.keep_agent_op(id, agent, &work, undoable && leaves_something);
+        if let Some(op) = self.agents.op_mut(id) {
+            (op.touched, op.elsewhere) = (touched, elsewhere);
+        }
         if !self.agents.joined.iter().any(|a| a.id == agent) {
             // (it left meanwhile: nobody follows it any more)
             self.agent_op_unstarted(id, work, AgentOpState::Cancelled, Outcome::default());
@@ -303,17 +333,34 @@ impl Core {
     /// out of sight until the person opens it ([`agent_question_open`](Self::agent_question_open)),
     /// and only their yes ([`agent_approve`](Self::agent_approve)) deletes, those items and no other.
     ///
-    /// Each item comes with what it is now, taken by the caller, since the state reads no disk: one
-    /// that takes its name before the yes is not deleted. An item that nothing tells from another
-    /// cannot be asked about.
-    pub fn agent_ask_delete(&mut self, agent: AgentId, items: Vec<(Source, Stamp)>) -> OpId {
-        let id = self.next_op();
-        let seen = (items.iter()).map(|(s, seen)| (s.path.clone(), *seen));
+    /// An item that nothing tells from another cannot be asked about. Whether it is a folder is said
+    /// from what it is now, as the rest of its identity. Refused at once while an operation of an
+    /// agent, not over, works on one of them.
+    pub fn agent_ask_delete(&mut self, agent: AgentId, items: Vec<ToDelete>) -> OpId {
+        let places = items.iter().flat_map(|i| [&i.source.path, &i.real]);
+        let deletes: Vec<PathBuf> = places.cloned().collect();
+        let seen = (items.iter()).map(|i| (i.source.path.clone(), i.seen));
         let work = Work::Delete {
             seen: seen.collect(),
-            sources: items.into_iter().map(|(s, _)| s).collect(),
+            sources: (items.into_iter())
+                .map(|i| Source {
+                    is_dir: i.seen.dir,
+                    ..i.source
+                })
+                .collect(),
         };
+        let awaited = Awaited::new(&deletes);
+        let busy = (self.agents.ops.iter().filter(|o| o.end.is_none()))
+            .flat_map(|o| [&o.touched, &o.elsewhere])
+            .find_map(|t| t.hits(&awaited));
+        if let Some(item) = busy {
+            return self.agent_op_refused(agent, work, messages::agent_still_works(item));
+        }
+        let id = self.next_op();
         self.keep_agent_op(id, agent, &work, false);
+        if let Some(op) = self.agents.op_mut(id) {
+            op.deletes = deletes;
+        }
         if self.agents.joined.iter().any(|a| a.id == agent) {
             self.ask_approval(id, work);
         } else {
@@ -342,6 +389,28 @@ impl Core {
         fx
     }
 
+    /// Refuses what touches an item that waits to be deleted for good, or is being: the person said
+    /// yes to it as it was shown.
+    fn awaits_deletion(&self, touched: &[&Touched]) -> Result<(), String> {
+        let awaited = Awaited::new(self.agents.ops.iter().flat_map(|o| &o.deletes));
+        match touched.iter().find_map(|t| t.hits(&awaited)) {
+            Some(item) => Err(messages::agent_awaits_deletion(item)),
+            None => Ok(()),
+        }
+    }
+
+    /// Keeps `work`, refused to `agent` before it began.
+    fn agent_op_refused(&mut self, agent: AgentId, work: Work, why: String) -> OpId {
+        let id = self.next_op();
+        self.keep_agent_op(id, agent, &work, false);
+        let outcome = Outcome {
+            fatal: Some(why),
+            ..Outcome::default()
+        };
+        self.agent_op_unstarted(id, work, AgentOpState::Failed, outcome);
+        id
+    }
+
     /// Keeps the operation `id` of `agent`, which does `work`.
     fn keep_agent_op(&mut self, id: OpId, agent: AgentId, work: &Work, undoable: bool) {
         let joined = self.agents.joined.iter().find(|a| a.id == agent);
@@ -357,6 +426,9 @@ impl Core {
             undoes: false,
             undoing: None,
             undone: false,
+            deletes: Vec::new(),
+            touched: Touched::default(),
+            elsewhere: Touched::default(),
             end: None,
         });
     }
@@ -462,6 +534,8 @@ impl Core {
             self.agent_room(agent)?;
         }
         let work = Work::Steps(inverse(&end.record.done, &end.record.seen));
+        let (touched, elsewhere) = (work.touched(), op.elsewhere.clone());
+        self.awaits_deletion(&[&touched, &elsewhere])?;
         let (agent, title) = (op.agent, words::undo_title(&op.title));
         let (name, place) = (op.name.clone(), op.place.clone());
         let said = op.words.undo();
@@ -483,6 +557,9 @@ impl Core {
             undoes: true,
             undoing: None,
             undone: false,
+            deletes: Vec::new(),
+            touched,
+            elsewhere,
             end: None,
         });
         Ok((undo, fx))
@@ -541,6 +618,7 @@ impl Core {
         };
         let said = said.and(Said::plain(agent_words::left_out(&left_out)));
         let (details, details_more) = details(&errors, &left_out);
+        (op.deletes, op.touched) = (Vec::new(), Touched::default());
         op.end = Some(End {
             state,
             percent,

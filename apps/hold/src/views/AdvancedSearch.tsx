@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type 
 import { advancedStart, advancedStop } from "../lib/ipc";
 import { send } from "../lib/send";
 import type { Advanced, AdvancedWindow, DateRule, PlaceChoice, SizeRule } from "../lib/snapshot";
-import { modalKey } from "./modalKeys";
+import { keepFocus, modalKey } from "./modalKeys";
 
 /** « Dans » set to all the indexed drives: the name alone, through the index. */
 export const INDEXED = "Tous les lecteurs indexés";
@@ -267,6 +267,16 @@ function Combo({
       setAt(null);
     }
   };
+  // (a press on a text of the window leaves the focus here: the list closes all the same)
+  const open = at !== null;
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: MouseEvent) => {
+      if (!field.current?.parentElement?.contains(event.target as Node)) setAt(null);
+    };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [open]);
   return (
     <span className="hold-adv-combo">
       <input
@@ -543,7 +553,7 @@ export function AdvancedSearch({ window: win }: { window: AdvancedWindow }) {
     </label>
   );
   return (
-    <div className="hold-modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()}>
+    <div className="hold-modal-backdrop" onMouseDown={keepFocus}>
       <div
         ref={dialog}
         role="dialog"

@@ -19,7 +19,7 @@ use hold_core::ops::names::{self, NameRefusal};
 use hold_core::ops::pack::PackFormat;
 use hold_core::ops::{Member, Mode, OnConflict, OpId, Source, Work};
 use hold_core::path;
-use hold_core::state::{AgentId, AgentOp, AgentOpState, Core, Effects, Env};
+use hold_core::state::{AgentId, AgentOp, AgentOpState, Core, Effects, Env, ToDelete};
 
 use super::read::{Answer, CLOSING, STOPPED, absolute, open};
 use super::session::Session;
@@ -334,15 +334,15 @@ fn bin_refusal(refused: &[(PathBuf, BinRefusal)]) -> Option<String> {
 /// its name before the answer is deleted.
 fn delete_permanently(mut asked: Asked, paths: &[String]) -> Answer {
     let given = items(paths, MOST_DELETED)?;
-    let sources = sources_of(asked.all_on_disk(given)?);
+    let all = asked.all_on_disk(given)?;
     let session = asked.session;
-    let mut items = Vec::with_capacity(sources.len());
+    let mut items = Vec::with_capacity(all.len());
     let mut unknown = Vec::new();
-    for s in sources {
+    for Here { source, real } in all {
         asked.goes_on()?;
-        match session.agents.sources.ops.identity(&s.path) {
-            Some(seen) => items.push((s, seen)),
-            None => unknown.push(s.path),
+        match session.agents.sources.ops.identity(&source.path) {
+            Some(seen) => items.push(ToDelete { source, seen, real }),
+            None => unknown.push(source.path),
         }
     }
     if !unknown.is_empty() {
@@ -670,9 +670,33 @@ impl<'a> Asked<'a> {
             });
         }
         let agent = agent(self.session)?;
+        // (by a link or another share it may act on what waits to be deleted for good)
+        let mut folders = HashMap::new();
+        let elsewhere = work
+            .touched()
+            .elsewhere(|p, through| self.real(p, through, &mut folders));
         self.started(undoable, move |core| {
-            core.agent_start(agent, work, undoable)
+            core.agent_start_at(agent, work, undoable, elsewhere)
         })
+    }
+
+    /// Where `path` really is, there or not yet: the folders above are gone through, and itself with
+    /// `through`. `folders` has those already looked for.
+    fn real(&self, path: &Path, through: bool, folders: &mut HashMap<PathBuf, PathBuf>) -> PathBuf {
+        let ops = &self.session.agents.sources.ops;
+        if let Some(real) = through.then(|| ops.settled(path)).flatten() {
+            return path::one_wsl(real);
+        }
+        let (Some(up), Some(name)) = (path::parent(path), path::file_name(path)) else {
+            return self.settled(path);
+        };
+        if let Some(up) = folders.get(&up) {
+            return path::join(up, name);
+        }
+        let real = self.real(&up, true, folders);
+        let at = path::join(&real, name);
+        folders.insert(up, real);
+        at
     }
 
     /// Applies `ask`, which gives an operation its number, and says how it began: one that is over

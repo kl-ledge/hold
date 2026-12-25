@@ -12,6 +12,7 @@ use super::agents::{AgentOpState, Kept};
 use super::{Core, Effects};
 use crate::messages;
 use crate::ops::agent_words::{self as words, Said};
+use crate::ops::view::ApprovalItem;
 use crate::ops::{Failure, OpId};
 use crate::plain;
 
@@ -19,8 +20,8 @@ use crate::plain;
 /// ([`QuestionView::Delete`](crate::ops::view::QuestionView::Delete)) has them all.
 const APPROVAL_ITEMS: usize = 100;
 
-/// The most lines of an operation's « Détails ».
-pub(super) const DETAILS: usize = 50;
+/// The most lines of an operation's « Détails »: every line of the panel goes with each snapshot.
+pub(super) const DETAILS: usize = 5;
 
 /// What the « Agents » panel shows, and its indicator.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,8 +116,8 @@ pub struct ApprovalView {
     pub agent: String,
     /// `Supprimer définitivement 100 éléments`.
     pub title: String,
-    /// The whole path of the first [`APPROVAL_ITEMS`].
-    pub items: Vec<String>,
+    /// The first [`APPROVAL_ITEMS`].
+    pub items: Vec<ApprovalItem>,
     /// How many more there are.
     pub more: u32,
 }
@@ -146,6 +147,26 @@ impl Core {
         let (p, t) = self.active();
         self.say(p, t, messages::AGENT_PLACE_GONE);
         Effects::default()
+    }
+
+    /// « Annuler » in the panel; the alert line says why it cannot be.
+    pub fn agent_undo_pressed(&mut self, id: OpId) -> Effects {
+        let undone = self.agent_undo(None, id).map(|(_, fx)| fx);
+        self.or_said(undone)
+    }
+
+    /// « Arrêter » in the panel; the alert line says why it cannot be.
+    pub fn agent_stop_pressed(&mut self, id: OpId) -> Effects {
+        let stopped = self.agent_cancel(None, id);
+        self.or_said(stopped)
+    }
+
+    fn or_said(&mut self, done: Result<Effects, String>) -> Effects {
+        done.unwrap_or_else(|why| {
+            let (p, t) = self.active();
+            self.say(p, t, &plain::shown(&why));
+            Effects::default()
+        })
     }
 
     /// The panel and the indicator; `None` while no agent is connected nor has worked.
@@ -209,15 +230,14 @@ impl Core {
     }
 
     fn approval_view(&self) -> Option<ApprovalView> {
-        let (op, sources) = self.approval_shown()?;
+        let (op, title, items) = self.approval_shown()?;
         let kept = self.agents.op(op)?;
-        let items = sources.iter().take(APPROVAL_ITEMS);
         Some(ApprovalView {
             op,
             agent: kept.name.clone(),
-            title: kept.words.title.text.clone(),
-            items: (items.map(|s| plain::shown(&s.path.to_string_lossy()))).collect(),
-            more: sources.len().saturating_sub(APPROVAL_ITEMS) as u32,
+            title: title.to_string(),
+            items: items.iter().take(APPROVAL_ITEMS).cloned().collect(),
+            more: items.len().saturating_sub(APPROVAL_ITEMS) as u32,
         })
     }
 

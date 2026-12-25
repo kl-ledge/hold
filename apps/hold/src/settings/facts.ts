@@ -14,9 +14,9 @@ export interface FactContext {
 /** A simple setting: a variant of `SettingChange` but « Rétablir ». */
 export type SettingKey = Exclude<SettingChange["key"], "reset">;
 
-/** The settings « Rétablir cette rubrique » puts back, by section (dev-back's contract, 38dd9af). */
+/** The settings « Rétablir cette rubrique » puts back, by section (dev-back's contract, 38dd9af); not the agents' access. */
 export const SECTION_KEYS: Record<SettingsSection, readonly SettingKey[]> = {
-  general: ["theme", "accent", "startupTabs", "startupPanes", "agents"],
+  general: ["theme", "accent", "startupTabs", "startupPanes"],
   display: ["uiScale", "showHidden", "columns", "colorRules"],
   panes: ["newTabView", "newTabSort", "newTabPath", "newTabAt", "functionBar", "letters"],
   commandLine: ["commandLine", "terminal"],

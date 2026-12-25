@@ -87,6 +87,28 @@ test("Général has the switch of the agents' access", () => {
   expect(applied).toEqual([{ key: "agents", value: false }]);
 });
 
+test("while settings.json does not read, the agents' switch still works, for this run", () => {
+  const broken = { ...settings, file: { state: "broken", reason: "x" } as const };
+  const { rerender } = render(<SettingsWindow settings={broken} theme={theme} />);
+  const toggle = screen.getByRole<HTMLButtonElement>("switch", { name: "Accès des agents" });
+  expect(toggle.disabled).toBe(false);
+  expect(toggle.closest('[aria-disabled="true"]')).toBeNull();
+  expect(screen.getByText("settings.json ne se lit plus : ce choix vaut jusqu’à la fermeture de Hold.")).toBeTruthy();
+  fireEvent.click(toggle);
+  expect(applied).toEqual([{ key: "agents", value: false }]);
+  rerender(<SettingsWindow settings={settings} theme={theme} />);
+  expect(screen.queryByText(/jusqu’à la fermeture/)).toBeNull();
+});
+
+test("« Rétablir cette rubrique » says nothing of the agents: it leaves them", () => {
+  const changed = withValues({ theme: "dark", agents: false }, { notDefault: { ...settings.notDefault, general: 1 } });
+  render(<SettingsWindow settings={changed} theme={theme} />);
+  fireEvent.click(screen.getByRole("button", { name: "Rétablir cette rubrique" }));
+  const dialog = screen.getByRole("dialog", { name: "Rétablir la rubrique Général ?" });
+  expect(dialog.textContent).toContain("Thème");
+  expect(dialog.textContent).not.toContain("Accès des agents");
+});
+
 test("the chosen option is not sent again", () => {
   render(<SettingsWindow settings={settings} theme={theme} />);
   fireEvent.click(screen.getByRole("radio", { name: "Comme la dernière fois" }));
@@ -297,7 +319,7 @@ test("while settings.json does not read: the red banner with the reader's reason
   expect(banner.textContent).toContain("expected `,` or `}` at line 14 column 3");
   expect((screen.getByRole("radio", { name: "Sombre" }) as HTMLButtonElement).disabled).toBe(true);
   expect((screen.getByRole("radio", { name: "Deux volets" }) as HTMLButtonElement).disabled).toBe(true);
-  expect(container.querySelector(".hold-set-form")?.getAttribute("aria-disabled")).toBe("true");
+  expect(container.querySelectorAll('.hold-set-row[aria-disabled="true"]').length).toBeGreaterThan(3);
   expect(screen.getByRole("status").textContent).toBe("settings.json ne se lit plus : rien n’est enregistré tant qu’il n’est pas réparé.");
   expect(screen.queryByRole("button", { name: "Rétablir cette rubrique" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Ouvrir settings.json" }));
