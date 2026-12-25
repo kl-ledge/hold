@@ -366,7 +366,7 @@ pub struct Tracker {
     /// folder of one: each from the folder its source is in.
     pub links: Mutex<Vec<PathBuf>>,
     /// The copies a move made of what did not then go from its old place ([`Left::Changed`], and
-    /// [`Left::SourceStays`] of a quiet one): each source, still there, and its copy.
+    /// [`Left::SourceStays`]): each source, still there, and its copy.
     pub copies: Mutex<Vec<(PathBuf, PathBuf)>>,
     /// A test's: a quiet move goes as onto another volume.
     #[cfg(test)]
@@ -399,8 +399,9 @@ pub enum Left {
     HasLink,
     /// Something in it could not be copied to the other volume: nothing of it was moved.
     NotWhole,
-    /// It is at its new place, whole, and some of it could not be taken away from the old one.
-    SourceStays,
+    /// It is at its new place, whole, and could not be taken away from the old one, by Windows' code:
+    /// it is at both ([`Tracker::copies`]). The person's moves have it too.
+    SourceStays(HRESULT),
     /// Only the shell's engine can do it, and no shell runs.
     NoShell,
 }
