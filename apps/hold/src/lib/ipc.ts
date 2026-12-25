@@ -90,6 +90,11 @@ export const intents = {
   tabClose: (tab: TabId) => intent<void>("tab_close", { tab }),
   /** « Verrouiller l'onglet » or « Déverrouiller l'onglet ». */
   tabLock: (tab: TabId) => intent<void>("tab_lock", { tab }),
+  /**
+   * The sidebar's Ctrl click, middle click and « Ouvrir dans un nouvel onglet »: `path` in a new tab of the pane whose
+   * active tab is `tab`, where « Position » puts it. Rust's `tab_open` comes with the sidebar's back end (not yet there).
+   */
+  tabOpen: (tab: TabId, path: string) => intent<void>("tab_open", { tab, path }),
   /** A drive of a pane's drives popup: its root in that pane's tab `tab`. */
   driveOpen: (tab: TabId, root: string) => intent<void>("drive_open", { tab, root }),
   /** A favourite chosen in the menu of the pane whose active tab is `tab`: its folder opens there. */

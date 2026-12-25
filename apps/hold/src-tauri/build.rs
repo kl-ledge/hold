@@ -19,6 +19,7 @@ fn main() {
             "command_history",
             "tab_select",
             "tab_close",
+            "tab_open",
             "tab_lock",
             "drive_open",
             "favorite_open",
