@@ -5,6 +5,7 @@ import type { AgentOpView, AgentsView } from "../lib/snapshot";
 import { GLYPHS } from "./agentGlyphs";
 import { questionsText } from "./AgentsIndicator";
 import { tabWithin } from "./modalKeys";
+import { useSteady } from "./useSteady";
 
 /** A press in one of these is the person going back to the panes: it closes the panel. */
 const PANES = ".hold-body, .hold-fkeys, .hold-search, .hold-chip:not(.hold-agents-chip)";
@@ -17,6 +18,8 @@ interface Act {
   label: string;
   className?: string;
   expanded?: boolean;
+  /** It stops or undoes: only for a press on it, never for one on what was there before the lines moved. */
+  careful?: boolean;
   run: () => void;
 }
 
@@ -24,11 +27,27 @@ interface Act {
  * One operation (mockup, « Une opération, dans chacun de ses états »): what waits or works is on a card, with its bar
  * and its buttons; what has ended takes two lines. « Détails » unfolds what was not done.
  * @param props - `op`, the snapshot's; `cursor`, the keyboard is on it; `onAt`, it takes the keyboard; `onShow`,
- * « Montrer » was pressed.
+ * « Montrer » was pressed; `steady`, whether a click is meant for the button now under it; `onFold`, « Détails » was
+ * folded or unfolded.
  * @returns The card or the line.
  */
-function Operation({ op, cursor, onAt, onShow }: { op: AgentOpView; cursor: boolean; onAt: (id: number) => void; onShow: () => void }) {
+function Operation({
+  op,
+  cursor,
+  onAt,
+  onShow,
+  steady,
+  onFold,
+}: {
+  op: AgentOpView;
+  cursor: boolean;
+  onAt: (id: number) => void;
+  onShow: () => void;
+  steady: (click: React.MouseEvent) => boolean;
+  onFold: () => void;
+}) {
   const [details, setDetails] = useState(false);
+  useLayoutEffect(onFold, [details, onFold]);
   const live = LIVE.includes(op.state);
   const [kind, drawing] = GLYPHS[op.state];
   const acts: Act[] = [];
@@ -46,10 +65,18 @@ function Operation({ op, cursor, onAt, onShow }: { op: AgentOpView; cursor: bool
       },
     });
   }
-  if (op.state === "running" || op.state === "waiting") acts.push({ label: "Arrêter", run: () => send("agent_stop", agentStop(op.id)) });
-  if (op.canUndo) acts.push({ label: "Annuler", run: () => send("agent_undo", agentUndo(op.id)) });
-  const buttons = acts.map(({ label, className = "", expanded, run }) => (
-    <button key={label} type="button" className={`hold-copy-button${className}`} aria-expanded={expanded} onClick={run}>
+  if (op.state === "running" || op.state === "waiting")
+    acts.push({ label: "Arrêter", careful: true, run: () => send("agent_stop", agentStop(op.id)) });
+  if (op.canUndo) acts.push({ label: "Annuler", careful: true, run: () => send("agent_undo", agentUndo(op.id)) });
+  const buttons = acts.map(({ label, className = "", expanded, careful, run }) => (
+    <button
+      key={label}
+      type="button"
+      className={`hold-copy-button${className}`}
+      aria-expanded={expanded}
+      data-steady={careful}
+      onClick={(click) => (!careful || steady(click)) && run()}
+    >
       {label}
     </button>
   ));
@@ -113,7 +140,8 @@ function Operation({ op, cursor, onAt, onShow }: { op: AgentOpView; cursor: bool
  * those that wait for an answer first. It has the keyboard while it is open (the panes' keys do nothing): ↑ ↓ Début Fin
  * from an operation to the other, starting on the first question, else on the first line; Entrée presses the line's first
  * button, → ← reach the others; Échap and the key that opened it close it. It closes as soon as the person goes back to
- * a pane, and after « Montrer »; never because another application comes to the front.
+ * a pane, and after « Montrer »; never because another application comes to the front. Its lines move by themselves as
+ * operations start and end: « Arrêter » and « Annuler » do nothing for a press meant for what was in their place.
  * @param props - `view`, the snapshot's; `byKey`, it was opened by the keyboard; `covered`, a window is over it, which
  * has the keyboard; `closes`, whether a key is the one that opens and closes it; `onClose`, closes it.
  * @returns The panel.
@@ -134,6 +162,7 @@ export function AgentsPanel({
   const panel = useRef<HTMLElement>(null);
   const ops = view.agents.flatMap((agent) => agent.ops);
   const [at, setAt] = useState<number | null>(null);
+  const { steady, moved } = useSteady(panel, covered);
   // the line under the keyboard shows once a key is used
   const [keys, setKeys] = useState(byKey);
   const first = ops.find((op) => op.state === "approval" || op.state === "asking") ?? ops[0];
@@ -272,7 +301,7 @@ export function AgentsPanel({
             <span className="hold-copy-status">{agent.connected ? "connecté" : "déconnecté"}</span>
           </div>
           {agent.ops.map((op) => (
-            <Operation key={op.id} op={op} cursor={keys && op.id === on} onAt={setAt} onShow={onClose} />
+            <Operation key={op.id} op={op} cursor={keys && op.id === on} onAt={setAt} onShow={onClose} steady={steady} onFold={moved} />
           ))}
           {agent.ops.length === 0 && (
             <p className="hold-agents-none">Rien pour l’instant. Ses copies, ses rangements et ses questions s’afficheront ici.</p>
