@@ -84,7 +84,8 @@ pub struct ImportIgnored {
 pub enum ImportPreview {
     /// Not a keys file of Hold's: « Ce fichier n'est pas un fichier de raccourcis de Hold. »
     NotKeymap,
-    /// Total Commander's `wincmd.ini`: not read here, « Importer depuis Total Commander ».
+    /// Total Commander's `wincmd.ini`: recognised so it is not read as a keys file; Hold does
+    /// not read it.
     TotalCommander,
     /// A keys file.
     Ready {

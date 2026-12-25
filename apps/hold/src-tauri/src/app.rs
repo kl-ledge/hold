@@ -37,7 +37,7 @@ use hold_engine::windows::{
     ShellPainter, WinClip, WinDirs, WinDrives, WinFacts, WinFind, WinMenu, WinOps, WinPreview,
     WinSizes, WinWatch, search_start, sweep_temp, temp_dir,
 };
-use tauri::{App, Manager, WindowEvent};
+use tauri::{App, AppHandle, Manager, WindowEvent};
 
 use crate::agents;
 use crate::instance;
@@ -93,13 +93,36 @@ fn index_dir() -> Option<PathBuf> {
 pub(crate) const OPS_STOP: Duration = Duration::from_secs(3);
 /// How much longer it waits, its window hidden, for an operation that has not stopped by
 /// then (a slow share, the shell's engine): a copy stopped by the exit itself would leave a
-/// part-written file under its final name, which a copy that stops on its own removes.
+/// part-written file, which a copy that stops on its own removes.
 pub(crate) const OPS_STOP_MORE: Duration = Duration::from_secs(60);
 
 /// Cancels the operations and waits for them to stop through `close` ([`Hub::close_ops`]):
 /// [`OPS_STOP`], then [`OPS_STOP_MORE`] if they have not. Whether they all stopped.
 pub(crate) fn stop_ops(close: impl Fn(Duration) -> bool) -> bool {
     close(OPS_STOP) || close(OPS_STOP_MORE)
+}
+
+/// What Windows says of Hold, on its own screen, when it is asked to shut down, restart or log off with
+/// operations under way (the owner's words, 2026-12-25).
+const ENDS_WITH_OPS: &str =
+    "Des opérations sont en cours. Si vous arrêtez maintenant, elles resteront incomplètes.";
+
+/// How long the operations have to stop when Windows ends the session: it ends a program that has
+/// not answered `WM_ENDSESSION` in 5 seconds.
+/// https://learn.microsoft.com/windows/win32/shutdown/shutdown-changes-for-windows-vista
+const OPS_STOP_SESSION: Duration = Duration::from_secs(4);
+
+/// Hold's last word, on the window's thread: the process ends as soon as this returns. Closed as
+/// usual, its operations are over already. When Windows shuts down, restarts or logs off, nothing
+/// else ran: a hidden window of tao's ends the process on `WM_ENDSESSION`, and a copy cut there
+/// leaves a part-written file; stopped here, it removes it. (Messages wait meanwhile: another
+/// window told of the same end would end the process at once.)
+pub(crate) fn ending(app: &AppHandle) {
+    if let Some(hub) = app.try_state::<Hub>()
+        && !hub.close_ops(OPS_STOP_SESSION)
+    {
+        eprintln!("hold: ends with an operation that has not stopped");
+    }
 }
 
 /// The personal folder, opened at the first launch.
@@ -363,6 +386,11 @@ pub fn setup(app: &mut App, started: Instant, asked: OpenRequest) -> tauri::Resu
     // belong to Hold's: in front of it, never behind)
     if let Ok(hwnd) = main.hwnd() {
         hold_win::ops::fileops::set_dialog_owner(hwnd.0 as isize);
+        let app = app.handle().clone();
+        let busy = move || app.state::<Hub>().has_unfinished_ops();
+        if !hold_win::session::ask_while(hwnd.0 as isize, busy, ENDS_WITH_OPS) {
+            eprintln!("hold: Windows will shut down without asking about the operations");
+        }
     }
     let handle = app.handle().clone();
     let front = {
