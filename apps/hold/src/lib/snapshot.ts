@@ -673,6 +673,11 @@ export interface SidebarView {
   lit: string | null;
 }
 /**
+ * Where a section moves: one place up or down, past the known section beside it (the keyboard), or
+ * just before or after another section (a drag dropped on its upper or lower half).
+ */
+export type SectionMoveTo = "up" | "down" | { before: SectionId } | { after: SectionId };
+/**
  * What `settings_apply` takes for the sidebar, as a `SettingChange` does (`{ key, value }`).
  * Apart from `SettingChange` until Paramètres › Barre latérale has its rows (`facts.ts`); only
  * Paramètres sends them, so `last.change` is one of these (or `{ key: "reset", value: "sidebar" }`)
@@ -687,8 +692,8 @@ export type SidebarChange =
   | { key: "sidebarWidth"; value: number }
   | { key: "sidebarSectionShown"; value: { id: SectionId; on: boolean } }
   | { key: "sidebarSectionFolded"; value: { id: SectionId; on: boolean } }
-  /** One place, past the known section beside it. */
-  | { key: "sidebarMove"; value: { id: SectionId; to: "up" | "down" } }
+  /** One change, which Annuler undoes at once. A move that leaves the order as it is changes nothing. */
+  | { key: "sidebarMove"; value: { id: SectionId; to: SectionMoveTo } }
   | { key: "sidebarFolder"; value: { id: FolderId; on: boolean } }
   | { key: "sidebarDriveSpace"; value: DriveSpace }
   /** 5, 10 or 15; another changes nothing. */
