@@ -9,7 +9,7 @@ use super::tests::{file, listed, tab_view};
 use super::*;
 use crate::compare::{self, Facts, Filters, Line, Side, Sign, Why};
 use crate::format::NBSP;
-use crate::keymap::Action;
+use crate::keymap::{Action, KeyPress, match_key};
 use crate::listing::ListError;
 use crate::search::{Advanced, Places};
 use crate::settings::{CompareOptions, PaneSession, Session, Settings, TabSession};
@@ -122,9 +122,32 @@ fn ko(n: &str) -> String {
 }
 
 #[test]
-fn shift_f2_and_ctrl_shift_s_are_coded() {
-    assert!(Action::CompareFolders.is_coded());
-    assert!(Action::SyncFolders.is_coded());
+fn shift_f2_and_ctrl_shift_s_do_nothing_until_the_window_comes() {
+    assert!(!Action::CompareFolders.is_coded());
+    assert!(!Action::SyncFolders.is_coded());
+    let core = two();
+    let keymap = core.snapshot().keymap;
+    let shift_f2 = KeyPress {
+        key: "F2".into(),
+        code: "F2".into(),
+        shift: true,
+        ..KeyPress::default()
+    };
+    let ctrl_shift_s = KeyPress {
+        key: "S".into(),
+        code: "KeyS".into(),
+        ctrl: true,
+        shift: true,
+        ..KeyPress::default()
+    };
+    assert_eq!(match_key(&keymap, &shift_f2), None);
+    assert_eq!(match_key(&keymap, &ctrl_shift_s), None);
+    // no key of the table gives them, whatever its scheme: nothing the person can press opens
+    // the window (the core still opens it when told, for the engine and the PR 6)
+    assert!(
+        (keymap.iter()).all(|b| !matches!(b.action, Action::CompareFolders | Action::SyncFolders))
+    );
+    assert!(core.snapshot().compare.is_none());
 }
 
 #[test]
