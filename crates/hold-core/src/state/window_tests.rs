@@ -529,6 +529,64 @@ fn a_typo_in_a_new_setting_is_a_note_not_a_lost_file() {
     assert!(read.notes.iter().any(|n| n.starts_with("panes.newTabAt:")));
 }
 
+/// A value the Settings window shows as the default does not count as changed (m1 of the
+/// PR 3 review), as Rétablir's list does (`facts.ts`): « Comme Windows » without Berth,
+/// Corail when Berth is not followed, the terminal shown by default.
+#[test]
+fn a_value_shown_as_the_default_is_not_counted_changed() {
+    use crate::settings::{Shell, Terminal, TerminalHost};
+    use crate::terminal::Installed;
+    let mut core = listed(r"D:\x", vec![]);
+    let counts = |core: &mut Core| {
+        let s = core.snapshot().settings.not_default;
+        (s.general, s.command_line)
+    };
+    // no Berth: « Comme Windows » and Corail are what the defaults show
+    core.apply_setting(SettingChange::Theme(ThemeChoice::System));
+    core.apply_setting(SettingChange::Accent(Some(Accent::Coral)));
+    assert_eq!(counts(&mut core), (0, 0));
+    // the terminals unknown: the console and Windows PowerShell, as the view
+    let terminal = |host, shell| Terminal {
+        host,
+        shell,
+        distro: None,
+    };
+    core.apply_setting(SettingChange::Terminal(Some(terminal(
+        TerminalHost::Console,
+        Shell::Powershell,
+    ))));
+    assert_eq!(counts(&mut core), (0, 0));
+    core.set_terminals(Installed {
+        wt: true,
+        pwsh: true,
+        ..Installed::default()
+    });
+    assert_eq!(
+        counts(&mut core),
+        (0, 1),
+        "the default is Terminal and pwsh now"
+    );
+    core.apply_setting(SettingChange::Terminal(Some(terminal(
+        TerminalHost::Wt,
+        Shell::Pwsh,
+    ))));
+    assert_eq!(counts(&mut core), (0, 0));
+    // Berth there: « Comme Windows » is a choice; under « Comme Berth », Corail is too
+    core.set_look(
+        Some(BerthLook {
+            theme: BerthTheme::Dark,
+            accent: BerthAccent::Sage,
+            custom: None,
+        }),
+        None,
+    );
+    assert_eq!(counts(&mut core), (1, 0), "Comme Windows, Berth there");
+    core.apply_setting(SettingChange::Theme(ThemeChoice::Berth));
+    assert_eq!(counts(&mut core), (1, 0), "Corail, Berth followed");
+    core.apply_setting(SettingChange::Accent(None));
+    assert_eq!(counts(&mut core), (0, 0));
+}
+
 #[test]
 fn a_section_reset_is_one_change_annuler_undoes() {
     let mut core = listed(r"D:\x", vec![]);
