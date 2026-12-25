@@ -12,6 +12,7 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 - Paramètres › Général: « Accès des agents », on by default. It applies at once, and turning it on also ends the « off » of a run whose settings file could not be used, and while `settings.json` does not read the switch holds for the run. « Rétablir cette rubrique » leaves it as it is
 - a copy of the person's that waits behind an agent's operation says so: « après une opération d'un agent »
 - the title bar takes less room under 800 px: the update's pill keeps the version alone, the copies' indicator loses its bar
+- copying a path (Ctrl Maj C, « Copier le chemin ») or names (Ctrl Alt C) lights the rows up in green for a moment, once the clipboard has them; the path line, when it is the open folder's. When the clipboard refuses, the alert line says so: nothing did
 
 ### Changes
 

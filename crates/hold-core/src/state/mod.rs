@@ -124,7 +124,10 @@ use crate::update::UpdateView;
 pub use accounts::{AccountJob, ConnectError};
 pub use agent_panel::{AgentOpView, AgentRowState, AgentShow, AgentView, AgentsView, ApprovalView};
 pub use agents::{AGENT_OPS, AGENT_TOLD, AgentId, AgentOp, AgentOpState, ToDelete};
-pub use clip::{ClipJob, MenuAt, MenuChoice, MenuJob, MenuTarget, PropertiesJob};
+pub use clip::{
+    ClipJob, CopiedFrom, CopiedView, CopiedWhat, MenuAt, MenuChoice, MenuJob, MenuTarget,
+    PropertiesJob,
+};
 pub use keys::{
     FileFault, KEYMAP_FILE_MAX, KeyCategoryView, KeyCell, KeyDone, KeyLoser, KeyRow, KeymapFileJob,
     KeymapPreview, KeymapState, KeysView, SchemeDiffRow,
@@ -671,6 +674,8 @@ pub struct Core {
     /// The right-click menu open, and the last menu number given out.
     pub(crate) menu: Option<clip::OpenMenu>,
     next_menu: u64,
+    /// The last text the clipboard took (Ctrl Shift C, Ctrl Alt C).
+    pub(crate) copied: Option<CopiedView>,
     /// « Rechercher partout » (lot 5).
     pub(crate) search: search::Searches,
     /// Alt F7's window, while it is open.
@@ -740,6 +745,7 @@ impl Core {
             kept: crate::sizes_cache::KeptSizes::default(),
             menu: None,
             next_menu: 0,
+            copied: None,
             search: search::Searches::new(&settings.search_history, &settings.index_drives),
             advanced: None,
             advanced_names: settings
