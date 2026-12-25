@@ -436,8 +436,8 @@ impl SearchService for CtrlF {
     fn stop(&self) {}
 }
 
-/// The app: `D:\x` and `D:\grand` are folders.
-struct App;
+/// The app: `D:\x` and `D:\grand` are folders; `D:\lent` too, once the gate opens.
+struct App(Arc<Fake>);
 
 impl Outside for App {
     fn publish(&self, _: &Snapshot) {}
@@ -450,6 +450,10 @@ impl Outside for App {
 
     fn is_dir(&self, path: &Path) -> bool {
         assert_eq!(std::thread::current().name(), Some("hold-agent-ask"));
+        if path == Path::new(r"D:\lent") {
+            self.0.gate.pass();
+            return true;
+        }
         [r"D:\x", r"D:\grand"].iter().any(|d| Path::new(d) == path)
     }
 
@@ -521,7 +525,7 @@ fn rig_starting(index: impl FnOnce(Arc<Fake>) -> Arc<dyn FindIndex>) -> Rig {
     let hub = Hub::new(
         core,
         fake.clone(),
-        Arc::new(App),
+        Arc::new(App(fake.clone())),
         HubConfig {
             settings: None,
             trace: false,
@@ -1105,6 +1109,24 @@ fn show_opens_the_folder_and_comes_to_the_front() {
         let s = r.hub().snapshot();
         s.panes[0].tab.cursor_name.as_deref() == Some("b.txt")
     });
+}
+
+/// The share answers once the agent has left, or its access was turned off: nothing moves.
+#[test]
+fn a_show_whose_agent_left_shows_nothing() {
+    let r = rig();
+    let mut agent = r.agent();
+    let path = r"D:\lent".into();
+    agent.send(1, Request::Show { path });
+    until("the look", || r.fake.gate.waiting() == 1);
+    drop(agent);
+    r.gone();
+    let before = r.hub().snapshot();
+    r.fake.gate.open();
+    until("its threads' end", || Arc::strong_count(&r.agents) == 1);
+    r.hub().intent_wait(|_| Effects::default());
+    assert_eq!(r.hub().snapshot(), before);
+    assert!(r.fronts.try_recv().is_err(), "nothing came to the front");
 }
 
 #[test]

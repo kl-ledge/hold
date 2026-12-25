@@ -68,7 +68,7 @@ const NO_PIPE: &str = "Hold is open but does not take agents: \"agents\" may be 
 #[cfg(any(windows, test))]
 const STILL_CLOSING: &str = "Hold is closing, and still waits for an operation to stop. Nothing was sent. Try again in a moment.";
 #[cfg(any(windows, test))]
-const NO_ANSWER: &str = "Hold was started, but does not answer. Nothing was sent. Try again in a moment, or ask the person to open Hold.";
+const NO_ANSWER: &str = "Hold was started, but does not answer. Nothing was sent. Windows may be showing the person a message about it (SmartScreen, an antivirus): ask them to look, or to open Hold; then try again.";
 const SILENT: &str = "Hold took the connection but does not answer. Try again in a moment.";
 
 /// The way to Hold.

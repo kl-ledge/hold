@@ -137,6 +137,7 @@ impl OpSource for WinOps {
     }
 
     fn bin_refused(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
+        let _no_box = NoErrorBox::enter();
         fastrecycle::bin_refused(paths)
     }
 
@@ -157,6 +158,7 @@ impl OpSource for WinOps {
     }
 
     fn identity(&self, path: &Path) -> Option<Stamp> {
+        let _no_box = NoErrorBox::enter();
         // (all that tells a folder from another is its number)
         stamp_of(path).filter(|s| !s.dir || s.id.is_some())
     }
@@ -174,6 +176,7 @@ impl OpSource for WinOps {
     }
 
     fn settled(&self, path: &Path) -> Option<PathBuf> {
+        let _no_box = NoErrorBox::enter();
         settled(path)
     }
 

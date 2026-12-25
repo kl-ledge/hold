@@ -91,14 +91,17 @@ pub fn out_of_place() -> Option<NotServing> {
     })
 }
 
-/// How long a Hold that serves nobody lives, to say why. Those who wait for it look every 100 ms; and the
-/// person's own Hold, started meanwhile, tries [`RELEASE`] to have the pipe.
+/// How long a Hold that serves nobody takes clients, to say why. Those who wait for it look every 100 ms.
 const SAYING: Duration = Duration::from_millis(1500);
+/// When the last of them has greeted and read, or is let go. The person's own Hold, started meanwhile,
+/// tries [`RELEASE`] to have the pipe: past that, it would take no agent for [`AGAIN`].
+const SAID: Duration = Duration::from_millis(1800);
 
 /// Tells the agents that wait for this Hold `why` it serves none, then returns, for it to end. When
 /// another Hold has the pipe, that one answers them.
 pub fn serve_nobody(identifier: &str, why: NotServing) {
     let start = Instant::now();
+    let until = start + SAID;
     let name = pipe_name(identifier);
     let server = loop {
         match PipeServer::bind(&name) {
@@ -112,7 +115,7 @@ pub fn serve_nobody(identifier: &str, why: NotServing) {
     let accepted = thread::spawn(move || {
         let mut told = Vec::new();
         while let Ok(client) = accepting.accept() {
-            told.push(thread::spawn(move || tell(client, why)));
+            told.push(thread::spawn(move || tell(client, why, until)));
         }
         for client in told {
             let _ = client.join();
@@ -123,9 +126,9 @@ pub fn serve_nobody(identifier: &str, why: NotServing) {
     let _ = accepted.join();
 }
 
-/// Tells one client, once it has greeted.
-fn tell(mut client: PipeStream, why: NotServing) -> io::Result<()> {
-    client.read_until(Some(Instant::now() + SAYING));
+/// Tells one client, once it has greeted; all of it before `until`.
+fn tell(mut client: PipeStream, why: NotServing, until: Instant) -> io::Result<()> {
+    client.read_until(Some(until));
     let mut writer = client.try_clone()?;
     let mut reader = BufReader::new(client);
     read_frame::<Hello>(&mut reader)?;

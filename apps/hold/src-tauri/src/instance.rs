@@ -175,7 +175,7 @@ fn leave(app: &AppHandle) -> bool {
         log(app, "idle: nobody needs this Hold any more, it closes");
         return true;
     }
-    window::stays(stage);
+    window::stays(app, stage);
     agents.open_again();
     false
 }
