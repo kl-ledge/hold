@@ -542,6 +542,28 @@ export const advancedStart = (rule: Advanced) => intent<void>("advanced_start", 
  */
 export const advancedStop = () => intent<void>("advanced_stop");
 
+// ---- Lot 8: Ctrl Maj U, Utilisation du disque ----
+// Ctrl Maj U and the pane's keys (Tab, decision 70) go through `intents.act`; these are its clicks.
+
+/**
+ * A click on a row of the measure's list or on its cell of the map: into it when it is a folder of the finished measure.
+ * @param row - The row (`diskUsage.rows` index, `cells[i].row`).
+ * @returns The command's pending result.
+ */
+export const diskUsageEnter = (row: number) => intent<void>("disk_usage_enter", { row });
+
+/**
+ * The pane's « remonter »: up one folder, never above the one measured (`diskUsage.canGoUp`).
+ * @returns The command's pending result.
+ */
+export const diskUsageUp = () => intent<void>("disk_usage_up");
+
+/**
+ * « Arrêter »: the walk ends with what it found (`diskUsage.stopped`).
+ * @returns The command's pending result.
+ */
+export const diskUsageStop = () => intent<void>("disk_usage_stop");
+
 // ---- Lot 8: Ctrl M, the multi-rename ----
 // Ctrl M goes through `intents.act`; these are the window's fields, buttons and lines.
 
