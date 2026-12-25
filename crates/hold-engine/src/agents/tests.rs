@@ -834,6 +834,7 @@ fn a_folder_comes_by_pages() {
             is_dir: false,
             size: Some(200),
             modified_ms: Some(1000),
+            hidden: Some(false),
         }
     );
     // the whole list is sorted, folders first; the path is tidied; the limits are brought in
