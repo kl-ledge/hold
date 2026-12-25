@@ -41,7 +41,7 @@ use std::time::{Duration, Instant};
 use hold_core::archive::ArchiveFault;
 use hold_core::archive::{ArchivePlace, Place, opens_on_enter};
 use hold_core::command::{file_url_paths, program_path};
-use hold_core::drive::Drive;
+use hold_core::drive::{Drive, KnownFolder};
 use hold_core::entry::Entry;
 use hold_core::listing::{FolderSize, ListError, TabId};
 use hold_core::messages::{self, OpenFailure};
@@ -54,10 +54,11 @@ use hold_core::settings::Settings;
 use hold_core::settings::Terminal;
 use hold_core::snapshot::Snapshot;
 use hold_core::state::{
-    AccountJob, CommandJob, CommandKind, Conflict, ConnectError, Content, CopiedFrom, Core,
-    DestRefused, EditJob, Effects, FavoriteCheckJob, FileFault, FindJob, FindProgress, HereEnd,
-    HereJob, IndexRoots, KEYMAP_FILE_MAX, KeymapFileJob, ListJob, LookJob, PasswordJob, Refusal,
-    SearchJob, SettingsFile, SortJob, TerminalJob, ViewToken, WatchJob,
+    AccountJob, CommandJob, CommandKind, CompareEnd, CompareJob, CompareLines, Conflict,
+    ConnectError, Content, CopiedFrom, Core, DestRefused, EditJob, Effects, FavoriteCheckJob,
+    FileFault, FindJob, FindProgress, HereEnd, HereJob, IndexRoots, KEYMAP_FILE_MAX, KeymapFileJob,
+    ListJob, LookJob, PasswordJob, Refusal, SearchJob, SettingsFile, SortJob, TerminalJob,
+    ViewToken, WatchJob,
 };
 use hold_core::terminal::Installed;
 
@@ -305,6 +306,10 @@ struct Inner {
     /// The run each tab's search was started with last; a tab stopped is not here. What reads
     /// the facts of a search's results gives up when its run is no longer there.
     find_runs: Arc<Mutex<HashMap<TabId, u64>>>,
+    /// The disk as the hub was given it, for « Comparer les dossiers » (lot 8).
+    dirs: Arc<dyn DirSource>,
+    /// What stops the comparison under way, if one runs: one at a time.
+    comparing: Mutex<Option<Arc<AtomicBool>>>,
     me: Weak<Inner>,
 }
 
@@ -380,7 +385,7 @@ impl Hub {
             (writer, Mutex::new(0))
         });
         // (the searches' results are listed as folders are: ADR 0005)
-        let results = Arc::new(ResultsDirs::new(dirs));
+        let results = Arc::new(ResultsDirs::new(dirs.clone()));
         let copies = core.prefs().copies;
         let inner = Arc::new_cyclic(|me| {
             let clipboard = config.clipboard.map(|source| {
@@ -465,6 +470,8 @@ impl Hub {
                 finder: config.finder,
                 measurer: config.measurer,
                 find_runs: Arc::default(),
+                dirs,
+                comparing: Mutex::default(),
                 me: me.clone(),
             }
         });
@@ -599,6 +606,12 @@ impl Hub {
         lock(&self.inner.core).multi_rename_lines(id, start, count)
     }
 
+    /// Lines of « Comparer les dossiers » `id` (lot 8), read under the lock: nothing changes,
+    /// no disk.
+    pub fn compare_lines(&self, id: u64, start: usize, count: usize) -> Option<CompareLines> {
+        lock(&self.inner.core).compare_lines(id, start, count)
+    }
+
     /// Tab in the command line: the lines `text` completes to, read from the active tab's
     /// listing under the lock (no disk).
     pub fn complete(&self, text: &str) -> Vec<String> {
@@ -702,6 +715,7 @@ impl Drop for Hub {
             ops.cancel_all();
         }
         self.inner.pacer.stop();
+        self.inner.stop_comparing();
         lock(&self.inner.queue).take();
     }
 }
@@ -898,6 +912,7 @@ impl Inner {
             fx.index_retry,
         );
         self.searching_here(fx.here_stop, fx.here);
+        self.comparing(fx.compare_stop, fx.compare);
         self.read_facts(fx.search_facts);
         self.finding(fx.find_stop, fx.find);
         for job in fx.result_facts {
@@ -1132,6 +1147,64 @@ impl Inner {
                 pending: Mutex::default(),
             });
             finder.start(FIELD_TAB, job.token, job.rule, job.tz, sink);
+        }
+    }
+
+    /// The comparison under way, if any, stops.
+    fn stop_comparing(&self) {
+        if let Some(cancel) = lock(&self.comparing).take() {
+            cancel.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// « Comparer les dossiers » (lot 8): the comparison before stopped, then `job` started on
+    /// a `hold-compare` thread; its batches and its end go to the state through the queue. On
+    /// the `hold-intents` thread, the lock released.
+    fn comparing(&self, stop: bool, job: Option<CompareJob>) {
+        // (a new job takes the place of the one before, which the state no longer hears)
+        if stop || job.is_some() {
+            self.stop_comparing();
+        }
+        let Some(job) = job else {
+            return;
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        *lock(&self.comparing) = Some(cancel.clone());
+        let token = job.token;
+        let me = self.me.clone();
+        let dirs = self.dirs.clone();
+        let spawned = std::thread::Builder::new()
+            .name("hold-compare".into())
+            .spawn(move || {
+                crate::compare::run(&*dirs, &job, &cancel, &mut |event| {
+                    // (the hub gone, nobody hears: the comparison stops)
+                    let Some(inner) = me.upgrade() else {
+                        cancel.store(true, Ordering::SeqCst);
+                        return;
+                    };
+                    match event {
+                        crate::compare::Event::Found { lines, seen } => {
+                            inner.intent(move |core| core.on_compare_found(token, lines, seen));
+                        }
+                        crate::compare::Event::Done(end) => inner.intent(move |core| {
+                            core.on_compare_done(token, end);
+                            Effects::default()
+                        }),
+                    }
+                });
+            });
+        if spawned.is_err() {
+            // (else the window would say « Comparaison… » for ever)
+            self.intent(move |core| {
+                core.on_compare_done(
+                    token,
+                    CompareEnd {
+                        cancelled: true,
+                        ..CompareEnd::default()
+                    },
+                );
+                Effects::default()
+            });
         }
     }
 
@@ -2100,6 +2173,15 @@ impl DrivesSink for DrivesTo {
         // (the lock released: a drive gone leaves the index's results)
         inner.search_drives(drives);
         if changed {
+            inner.pacer.request(Instant::now());
+        }
+    }
+
+    fn known_folders(&self, folders: Vec<KnownFolder>) {
+        let Some(inner) = self.0.upgrade() else {
+            return;
+        };
+        if lock(&inner.core).set_known_folders(folders) {
             inner.pacer.request(Instant::now());
         }
     }

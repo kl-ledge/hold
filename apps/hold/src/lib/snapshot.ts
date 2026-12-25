@@ -422,6 +422,135 @@ export interface RenameLines {
   lines: RenameLineView[];
 }
 
+/** What a line's sign of « Comparer les dossiers » says is done about it: `→`, `←`, `≠`, `=`, `×` (to the recycle bin on the right), `·` (nothing, only ever a way chosen). */
+export type Sign = "right" | "left" | "differs" | "equal" | "bin" | "nothing";
+
+/** The options of « Comparer les dossiers » (lot 8), sent whole when one changes (`compareSet`). */
+export interface CompareChoices {
+  /** « Sous-dossiers ». */
+  subfolders: boolean;
+  /** « Par contenu (plus lent) ». */
+  contents: boolean;
+  /** « Ignorer la date ». */
+  ignoreDate: boolean;
+  /** « Asymétrique : à droite, supprimer ce qui manque à gauche »: unchecked at every opening. */
+  asymmetric: boolean;
+}
+
+/** Which lines the list shows, by their starting sign (`compareFilter`): they never change what will be done. */
+export interface CompareFilters {
+  /** `→`. */
+  right: boolean;
+  /** `←`. */
+  left: boolean;
+  /** `≠`. */
+  differs: boolean;
+  /** `=`: hidden when the window opens. */
+  equal: boolean;
+  /** `×`. */
+  bin: boolean;
+  /** « Des deux côtés ». */
+  bothSides: boolean;
+  /** « D'un seul côté ». */
+  oneSide: boolean;
+}
+
+/** How many lines start with each sign, « Asymétrique » counted (the filters' counts). */
+export interface CompareCounts {
+  right: number;
+  left: number;
+  differs: number;
+  equal: number;
+  bin: number;
+}
+
+/** How the last comparison ended. */
+export interface CompareEndView {
+  /** It was stopped (« Arrêter »): not everything was seen. */
+  stopped: boolean;
+  /** Places that could not be read. */
+  unreadable: number;
+  /** Pairs of folders not entered, being links. */
+  linksNotEntered: number;
+  /** Pairs of folders not entered for their depth. */
+  tooDeep: number;
+}
+
+/** « Comparer les dossiers », while it is open (lot 8): its head; the lines come by slices (`compareLines`). */
+export interface CompareView {
+  /** The window's number, given back by its commands. */
+  id: number;
+  /** The state the lines are of: a slice of an older version is asked again. */
+  version: number;
+  /** The left folder. */
+  left: string;
+  /** The right folder. */
+  right: string;
+  /** The options. */
+  options: CompareChoices;
+  /** The filters. */
+  filters: CompareFilters;
+  /** How many lines start with each sign. */
+  counts: CompareCounts;
+  /** How many lines the filters show. */
+  shown: number;
+  /** The bilan under the list, over every line with its way. */
+  note: string;
+  /** `Comparaison… 1 240 fichiers lus` while the comparison runs. */
+  busy: string | null;
+  /** « Synchroniser… » can be pressed: something is copied or sent to the recycle bin. */
+  canSync: boolean;
+  /** A starting folder that could not be listed, in the alert line's words (`Accès refusé : E:\b`). */
+  alert: string | null;
+  /** How the last comparison ended; `null` while one runs. */
+  end: CompareEndView | null;
+}
+
+/** One side of a line of « Comparer les dossiers ». */
+export interface CompareSideView {
+  /** The name on that side. */
+  name: string;
+  /** A folder. */
+  dir: boolean;
+  /** `58,2 Ko`; empty for a folder (not measured). */
+  size: string;
+  /** `24/12/2026 16:40`; empty when unknown. */
+  date: string;
+}
+
+/** One line of « Comparer les dossiers ». */
+export interface CompareLineView {
+  /** Its place among all the lines, filtered or not: what `compareWay` takes. */
+  index: number;
+  /** The folder it is in, under the two folders compared (`Photos`, `""` for them). */
+  folder: string;
+  /** The left item. */
+  left: CompareSideView | null;
+  /** The right item. */
+  right: CompareSideView | null;
+  /** Its starting sign, « Asymétrique » counted. */
+  base: Sign;
+  /** Its way: the one chosen, else `base`. */
+  way: Sign;
+  /** A `←` held by « Asymétrique »: dimmed, not counted. */
+  held: boolean;
+  /** Why, in words. */
+  why: string | null;
+  /** A click on its sign changes nothing. */
+  fixed: boolean;
+}
+
+/** A slice of the lines the filters show. */
+export interface CompareLines {
+  /** The state they are of (`CompareView.version`). */
+  version: number;
+  /** The first one's place among the lines shown. */
+  start: number;
+  /** How many lines are shown. */
+  total: number;
+  lines: CompareLineView[];
+}
+
 /** A line of « Dans »'s list: choosing it puts its `text` in the field. */
 export interface PlaceChoice {
   kind: "indexed" | "drive" | "otherPane" | "selection";
@@ -538,6 +667,8 @@ export interface Snapshot {
   advanced: AdvancedWindow | null;
   /** Ctrl M's window, while it is open (lot 8): its lines come by slices (`multiRenameLines`). */
   multiRename: MultiRenameView | null;
+  /** « Comparer les dossiers », while it is open (lot 8): its lines come by slices (`compareLines`). */
+  compare: CompareView | null;
   /** The settings as the Settings window shows them (lot 6). */
   settings: SettingsView;
   /** The theme, accent and text size both windows wear (lot 6). */
@@ -742,11 +873,11 @@ export interface SidebarRecentRow {
 /** `Snapshot.sidebar`. */
 export interface SidebarView {
   settings: SidebarSettings;
-  /** Windows' folders found and checked, in the spec's order (empty until the sidebar's PR 3). */
+  /** Windows' folders found and checked, in the spec's order, by their French names; empty until Windows has been read. */
   folders: SidebarFolderRow[];
-  /** The recent folders, the most recent first, as many as `settings.recents` (empty until the sidebar's PR 3). */
+  /** The recent folders, the most recent first, as many as `settings.recents`: the folders a tab arrived in, not those opened at launch. */
   recents: SidebarRecentRow[];
-  /** The row lit: `favorite:<tree path>`, `folder:<id>`, `drive:<root>`, `recent:<index>`; `null` while none is (always until the sidebar's PR 3). */
+  /** The row lit: `favorite:<tree path>`, `folder:<id>`, `drive:<root>`, `recent:<index>`; the first whose folder is the active pane's, in the order of the sections shown and unfolded, else its drive; `null` when no row of it is shown. A favourite inside a group the view keeps folded lights the group's title (the front's business). */
   lit: string | null;
 }
 /**
@@ -1302,10 +1433,16 @@ export interface OpsView {
 /** Where a line of the « Agents » panel stands. */
 export type AgentRowState = "approval" | "asking" | "running" | "waiting" | "done" | "undone" | "stopped" | "refused" | "errors";
 
+/** What an agent's operation does; the panel tells a permanent deletion by it, never by its words. */
+export type AgentOpKind =
+  "copy" | "move" | "duplicate" | "recycle" | "deletePermanently" | "rename" | "newFolder" | "newFile" | "extract" | "compress" | "check" | "undo";
+
 /** An operation of an agent, as a line of the panel. */
 export interface AgentOpView {
   /** Its number, for the buttons. */
   id: number;
+  /** What it does. */
+  kind: AgentOpKind;
   /** `Déplacer 12 fichiers → D:\Factures`. */
   title: string;
   /** The same, nothing cut: the tooltip. */
