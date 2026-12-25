@@ -66,7 +66,7 @@
       {
         "id": "windowTools",
         "label": "Fenêtre et outils",
-        "count": 8,
+        "count": 9,
         "notYet": 6
       }
     ],
@@ -2818,6 +2818,28 @@
         ]
       },
       {
+        "action": "toggleSidebar",
+        "label": "Afficher ou masquer la barre latérale",
+        "category": "windowTools",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "toggleSidebar",
+            "slot": 0,
+            "keys": "Ctrl+Shift+B",
+            "shown": "Ctrl Maj B"
+          },
+          {
+            "action": "toggleSidebar",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
         "action": "newWindow",
         "label": "Nouvelle fenêtre",
         "category": "windowTools",
@@ -3030,7 +3052,8 @@
     "search": 0,
     "archives": 0,
     "viewer": 0,
-    "keys": 4
+    "keys": 4,
+    "sidebar": 0
   },
   "tryTaken": {
     "kind": "taken",

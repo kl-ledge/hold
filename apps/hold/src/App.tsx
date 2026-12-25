@@ -13,6 +13,7 @@ import { useRootTheme } from "./lib/theme";
 import { CommandLine } from "./views/CommandLine";
 import { AdvancedSearch } from "./views/AdvancedSearch";
 import { AgentApproval } from "./views/AgentApproval";
+import { shownName } from "./views/agentLogos";
 import { AgentsPanel } from "./views/AgentsPanel";
 import { AccountDialog } from "./views/AccountDialog";
 import { ConflictDialog } from "./views/ConflictDialog";
@@ -579,7 +580,7 @@ export function App() {
   const low = useMedia(LOW);
   // the agent whose question is on screen
   const askedBy = snapshot?.ops.askedBy;
-  const asker = askedBy === undefined ? null : { name: askedBy, does: snapshot?.ops.askedFor ?? "" };
+  const asker = askedBy === undefined ? null : { name: shownName(agents?.agents, askedBy), does: snapshot?.ops.askedFor ?? "" };
   // (one key: the same view when it changes side)
   const quick = snapshot?.preview ? <PreviewPane key="preview" ref={quickView} preview={snapshot.preview} paused={snapshot.viewer !== null} /> : null;
   return (
@@ -672,7 +673,12 @@ export function App() {
       )}
       {snapshot?.ops.question?.kind === "room" && <RoomDialog key={snapshot.ops.question.op} question={snapshot.ops.question} agent={asker} />}
       {snapshot?.ops.question?.kind === "delete" && agents?.approval?.op === snapshot.ops.question.op && (
-        <AgentApproval key={agents.approval.op} approval={agents.approval} items={snapshot.ops.question.items} />
+        <AgentApproval
+          key={agents.approval.op}
+          approval={agents.approval}
+          items={snapshot.ops.question.items}
+          face={agents.agents.find((a) => a.name === agents.approval?.agent)}
+        />
       )}
     </div>
   );

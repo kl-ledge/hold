@@ -147,5 +147,9 @@ fn main() {
         .build(context)
         .expect("failed to build Hold")
         // (the settings are written as the window closes, off its thread: see `app::setup`)
-        .run(|_, _| {});
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                app::ending(app);
+            }
+        });
 }

@@ -86,6 +86,68 @@ pub struct Snapshot {
     pub file_colors: Vec<String>,
     /// The last paths or names the clipboard took: where they were taken lights up once.
     pub copied: Option<CopiedView>,
+    /// The sidebar: its settings, Windows' folders, the recent folders and the row lit.
+    pub sidebar: SidebarView,
+}
+
+/// The sidebar as the files window draws it (`Snapshot.sidebar`). The favourites and the
+/// drives are the snapshot's own (`favorites`, `drives`): the bar does not copy them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SidebarView {
+    /// What `settings.json` says of it.
+    pub settings: SidebarSettings,
+    /// Windows' folders found and checked, in the spec's order (filled by the PR 3; empty
+    /// until then).
+    pub folders: Vec<SidebarFolderRow>,
+    /// The recent folders, the most recent first, as many as `settings.recents` (PR 3; empty
+    /// until then).
+    pub recents: Vec<SidebarRecentRow>,
+    /// The row lit (`favorite:<tree path>`, `folder:<id>`, `drive:<root>`, `recent:<index>`);
+    /// `None` while none is (PR 3).
+    pub lit: Option<String>,
+}
+
+/// The sidebar's settings, as the bar uses them: the known sections only, in their order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SidebarSettings {
+    /// Shown (Ctrl Maj B).
+    pub visible: bool,
+    /// Left or right.
+    pub side: crate::settings::SidebarSide,
+    /// In pixels at 100 %, 160 to 360.
+    pub width: u16,
+    /// The sections Hold knows, in their order: shown (Paramètres' box) and folded.
+    pub sections: Vec<crate::settings::SidebarSection>,
+    /// Windows' folders checked.
+    pub folders: crate::settings::SidebarFolders,
+    /// How a drive's room shows.
+    pub drive_space: crate::settings::DriveSpace,
+    /// How many recent folders show: 5, 10 or 15.
+    pub recents: u8,
+}
+
+/// One of Windows' folders in the sidebar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SidebarFolderRow {
+    /// Which.
+    pub id: crate::settings::FolderId,
+    /// As Windows names it (« Documents »).
+    pub name: String,
+    /// Where it is.
+    pub path: String,
+}
+
+/// A recent folder in the sidebar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SidebarRecentRow {
+    /// Its name (the last part of the path).
+    pub name: String,
+    /// Where it is.
+    pub path: String,
 }
 
 /// What the quick view or the viewer shows of an entry.
@@ -334,6 +396,25 @@ pub enum DriveIcon {
 }
 
 impl Core {
+    /// The sidebar: its settings now; its folders, recents and row lit come with its PR 3.
+    fn sidebar_view(&self) -> SidebarView {
+        let s = &self.prefs.sidebar;
+        SidebarView {
+            settings: SidebarSettings {
+                visible: s.visible,
+                side: s.side,
+                width: s.width,
+                sections: s.known_sections(),
+                folders: s.folders,
+                drive_space: s.drive_space,
+                recents: s.recents,
+            },
+            folders: Vec::new(),
+            recents: Vec::new(),
+            lit: None,
+        }
+    }
+
     /// What the views render now.
     pub fn snapshot(&self) -> Snapshot {
         let (ap, at) = self.active();
@@ -423,6 +504,7 @@ impl Core {
                 self.windows_accent.as_ref(),
             ),
             copied: self.copied.clone(),
+            sidebar: self.sidebar_view(),
             file_colors: match self.prefs.display.color_rules.enabled {
                 true => (self.prefs.display.color_rules.rules.iter())
                     .map(|r| r.color.clone())
