@@ -251,6 +251,20 @@ export const opDismiss = (id: number) => intent<void>("op_dismiss", { id });
  */
 export const opsWindow = (window: OpsWindow) => intent<void>("ops_window", { window });
 
+/**
+ * « Reprendre » on a copy Hold stopped in the middle of: it goes on with the choices already made.
+ * @param id - The cut copy (`CutCard.id`).
+ * @returns The command's pending result.
+ */
+export const cutResume = (id: number) => intent<void>("cut_resume", { id });
+
+/**
+ * « Abandonner » on a cut copy: what is copied stays, its temporary files go.
+ * @param id - The cut copy (`CutCard.id`).
+ * @returns The command's pending result.
+ */
+export const cutDiscard = (id: number) => intent<void>("cut_discard", { id });
+
 // ---- The « Agents » panel ----
 
 /**
