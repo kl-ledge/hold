@@ -79,12 +79,15 @@ public static class Desk {
     }
 
     // A left click at a point of the screen; the pointer then leaves for the corner, where it
-    // hovers nothing.
-    public static void Click(int x, int y) {
+    // hovers nothing. Twice: a double click.
+    public static void Click(int x, int y, int times = 1) {
         SetCursorPos(x, y);
         System.Threading.Thread.Sleep(100);
-        mouse_event(2, 0, 0, 0, IntPtr.Zero);
-        mouse_event(4, 0, 0, 0, IntPtr.Zero);
+        for (int i = 0; i < times; i++) {
+            if (i > 0) System.Threading.Thread.Sleep(120);
+            mouse_event(2, 0, 0, 0, IntPtr.Zero);
+            mouse_event(4, 0, 0, 0, IntPtr.Zero);
+        }
         System.Threading.Thread.Sleep(100);
         SetCursorPos(0, 0);
     }
