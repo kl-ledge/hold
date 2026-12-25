@@ -17,6 +17,7 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 ### Changes
 
+- the import of Total Commander's settings (`wincmd.ini`), announced for lot 6, is dropped at the owner's request: it will not be made, not even later
 - the button « Supprimer définitivement » of Maj Suppr is a darker red, easier to read
 
 ### Fixes
