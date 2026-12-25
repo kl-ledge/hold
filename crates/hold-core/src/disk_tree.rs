@@ -91,6 +91,47 @@ pub struct Uncounted {
     pub online_only: u32,
 }
 
+/// An entry of the folder measured, while the walk goes on: the map fills as they finish.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TopEntry {
+    /// Its name.
+    pub name: String,
+    /// What was found in it so far; a file's size.
+    pub size: u64,
+    /// Files found in it so far; 1 for a file.
+    pub files: u32,
+    /// A folder.
+    pub dir: bool,
+    /// Walked to its end (a file always is).
+    pub done: bool,
+}
+
+/// Where the walk stands, at most ten times a second.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UsageProgress {
+    /// Files found so far: « Mesure… 4 200 fichiers ».
+    pub files: u64,
+    /// What could not be counted so far.
+    pub uncounted: Uncounted,
+    /// The folder's own entries, in the listing's order.
+    pub top: Vec<TopEntry>,
+}
+
+/// What the walk tells the state.
+#[derive(Debug, Clone)]
+pub enum UsageNews {
+    /// It goes on.
+    Progress(UsageProgress),
+    /// It ended, finished or stopped ([`DiskTree::stopped`]). `gone`: the drive went away
+    /// (« F: a été débranché. »), and the tree holds what was found before.
+    Done {
+        /// The tree, kept while the pane is open.
+        tree: std::sync::Arc<DiskTree>,
+        /// The drive was unplugged during the walk.
+        gone: bool,
+    },
+}
+
 /// The measured tree. Id 0 is the folder measured.
 #[derive(Debug, Clone)]
 pub struct DiskTree {
