@@ -16,7 +16,7 @@ export type SettingKey = Exclude<SettingChange["key"], "reset">;
 
 /** The settings « Rétablir cette rubrique » puts back, by section (dev-back's contract, 38dd9af). */
 export const SECTION_KEYS: Record<SettingsSection, readonly SettingKey[]> = {
-  general: ["theme", "accent", "startupTabs", "startupPanes"],
+  general: ["theme", "accent", "startupTabs", "startupPanes", "agents"],
   display: ["uiScale", "showHidden", "columns", "colorRules"],
   panes: ["newTabView", "newTabSort", "newTabPath", "newTabAt", "functionBar", "letters"],
   commandLine: ["commandLine", "terminal"],
@@ -66,6 +66,7 @@ export const LABELS: Record<SettingKey, string> = {
   accent: "Accent",
   startupTabs: "À l’ouverture",
   startupPanes: "Volets",
+  agents: "Accès des agents",
   uiScale: "Taille de l’interface",
   showHidden: "Fichiers cachés et système",
   columns: "Colonnes",
@@ -209,6 +210,8 @@ export function changeOf(key: SettingKey, v: SettingsValues): SettingChange {
       return { key, value: v.panes.newTabAt };
     case "functionBar":
       return { key, value: v.functionBar };
+    case "agents":
+      return { key, value: v.agents };
     case "letters":
       return { key, value: v.letters };
     case "commandLine":
@@ -309,6 +312,7 @@ export function valueText(change: SettingChange, ctx: FactContext): string {
       return change.value === null ? "sans limite" : `limitée à ${change.value}\u00a0Mo/s`;
     case "verify":
     case "confirmRecycle":
+    case "agents":
     case "deleteAfter":
     case "viewerWrap":
     case "lineNumbers":
