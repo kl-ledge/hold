@@ -1241,6 +1241,116 @@ fn quit_with_running_ops_asks() {
     );
 }
 
+/// The operations end while the window asks: it no longer says that they go on.
+#[test]
+fn the_quit_window_says_that_nothing_runs_any_more() {
+    let mut core = sample();
+    act(&mut core, Action::Last);
+    let id = running_copy(&mut core, r"E:\a", 1);
+    act(&mut core, Action::Quit);
+    core.on_op_done(id, Outcome::default());
+    let d = dialog(&core);
+    assert_eq!(d.title, "Plus rien n'est en cours");
+    assert_eq!(d.text, "Hold peut se fermer.");
+    assert_eq!(
+        (d.button.as_str(), d.cancel.as_str()),
+        ("Quitter", "Annuler")
+    );
+    let fx = core.dialog_submit("", OnConflict::Ask, false, d.shown);
+    assert!(fx.quit && fx.op_control.is_empty());
+}
+
+fn ready() -> UpdateView {
+    UpdateView::Ready {
+        version: "0.9.0".into(),
+    }
+}
+
+#[test]
+fn an_update_with_running_ops_asks() {
+    let mut core = sample();
+    core.set_update(ready());
+    act(&mut core, Action::Last);
+    let mine = running_copy(&mut core, r"E:\a", 1);
+    let agent = core.agent_joined("claude-code");
+    let folder = Work::NewFolder {
+        path: r"D:\x\neuf".into(),
+    };
+    let (theirs, _) = core.agent_start(agent, folder, true);
+    let fx = core.install_update();
+    assert!(!fx.install && fx.op_control.is_empty());
+    assert_eq!(core.update(), &ready());
+    let d = dialog(&core);
+    assert_eq!(
+        (d.kind, &*d.title),
+        (DialogKind::Quit, "Des copies sont en cours")
+    );
+    assert_eq!(
+        d.text,
+        "Installer arrête 2 opérations. Ce qui est déjà copié reste."
+    );
+    assert_eq!(
+        (d.button.as_str(), d.cancel.as_str()),
+        ("Installer quand même", "Continuer les copies")
+    );
+
+    // « Continuer les copies »: the update stays offered
+    let fx = core.dialog_cancel(d.shown);
+    assert!(fx.is_empty() && core.snapshot().dialog.is_none());
+    assert_eq!(core.update(), &ready());
+
+    core.install_update();
+    let fx = core.dialog_submit("", OnConflict::Ask, false, core.dialog_shown());
+    let cancel = OpControl::Cancel;
+    assert_eq!(fx.op_control, [(mine, cancel), (theirs, cancel)]);
+    assert!(
+        fx.install && !fx.quit,
+        "the installer ends Hold, not its window"
+    );
+    assert!(fx.agents && core.installing(), "no agent comes any more");
+    assert!(!core.install_update().install, "once");
+}
+
+#[test]
+fn an_update_with_nothing_under_way_does_not_ask() {
+    let mut core = sample();
+    assert!(core.install_update().is_empty(), "none is ready");
+    core.set_update(ready());
+    let fx = core.install_update();
+    assert!(fx.install && fx.agents && !fx.quit);
+    assert!(core.installing() && core.snapshot().dialog.is_none());
+}
+
+/// The operations end while the window asks: it offers the update, and starts nothing by itself.
+#[test]
+fn the_update_s_window_says_that_nothing_runs_any_more() {
+    let mut core = sample();
+    core.set_update(ready());
+    act(&mut core, Action::Last);
+    let id = running_copy(&mut core, r"E:\a", 1);
+    core.install_update();
+    assert!(!core.on_op_done(id, Outcome::default()).install);
+    let d = dialog(&core);
+    assert_eq!(d.text, "La mise à jour peut s'installer.");
+    assert_eq!(d.button, "Installer");
+    let fx = core.dialog_submit("", OnConflict::Ask, false, d.shown);
+    assert!(fx.install && !fx.quit);
+}
+
+/// An operation that does not stop: the update is offered again, and the person told.
+#[test]
+fn an_update_put_off_is_offered_again() {
+    let mut core = sample();
+    core.set_update(ready());
+    core.install_update();
+    let fx = core.update_put_off("0.9.0".into());
+    assert!(fx.agents && !core.installing(), "agents may come back");
+    assert_eq!(core.update(), &ready());
+    let alert = tab_view(&core).alert.expect("said");
+    let said = alert.text();
+    assert!(said.contains("une opération ne s'arrête pas"), "{said}");
+}
+
 #[test]
 fn function_bar_enables_f3_f4() {
     let core = sample();

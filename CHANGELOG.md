@@ -4,23 +4,47 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 ## Unreleased
 
+### Fixes
+
+- copying a path (Ctrl Maj C, « Copier le chemin ») or names (Ctrl Alt C) lights the rows up in green for a moment, once the clipboard has them; the path line, when it is the open folder's. When the clipboard refuses, the alert line says so. Nothing showed either
+
+## 0.9.0 - 2026-12-25
+
+AI agents (Claude Code and other MCP clients, on Windows or in WSL) can now act on files through Hold, with `hold-mcp.exe`, which the installer brings: copy, move, rename, pack, extract, put in the recycle bin, with Hold open or closed. Nothing is replaced or deleted for good without an answer in Hold, and the « Agents » panel shows, stops and undoes what they do. How to connect one: `docs/agents.md` (French).
+
+**The agents' access is on by default.** Paramètres › Général › « Accès des agents » turns it off at once. With no agent connected, it changes nothing.
+
+Known limits: the answers asked in Hold protect from an agent's mistakes, not from a malicious one, which can delete with its own shell; WSL folders, network shares and USB drives have no recycle bin, so every deletion there asks, and undoing a copy there fails; an agent over SSH or in a Windows service cannot start Hold; an agent never gets administrator rights.
+
+Before updating to this version, let the copies under way end: the Hold already installed (0.8.2 and before) starts the update, and does not ask. From this version on, Hold asks. Shutting Windows down still cuts a copy without asking.
+
+Driven by a script on CI machines (Windows Server 2025), installing, updating and uninstalling with an agent connected included; a build of it was tried by the owner. Not tried yet: a real update from the title bar.
+
 ### Features
 
-- agents also act on files through the open Hold, with `hold-mcp.exe`: they copy (out of an archive too), move, rename, make folders, pack, extract and put in the recycle bin, in the same queue as the person's operations, then follow, stop and undo what they started. Nothing is ever replaced, nor deleted for good, without the person's answer in Hold, and Windows opens no window for them: what it refuses fails with its reason
+- an agent that calls while Hold is closed starts it, without its window: nothing shows, the keyboard stays where it is, and the person's tabs and window come back as they left them. Hold then closes by itself 5 minutes after the last agent left, never during an operation or a question. A question brings its button in the taskbar, which flashes, and Hold still closes by itself if the question goes and nobody opened the window; once the window is open, by the person or by an agent that shows a file, Hold stays. The desktop starts it, the `hold.exe` beside `hold-mcp.exe` and no other: Hold has the person's rights and environment, not the agent's. With « Accès des agents » off, a `settings.json` that cannot be used, or no desktop to start it on, the agent is told what the person has to do. A call that had not reached Hold when its client cancelled it, or within a minute, is never carried out later
+- the installer brings `hold-mcp.exe`, beside `hold.exe` in `%LOCALAPPDATA%\Hold`: an update from an earlier Hold adds it, with nothing to do by hand. Installing, updating and uninstalling end the `hold-mcp.exe` that agents have open, even if their client starts it again at once; the client then has to connect again. The installer first looks for a file it cannot replace and for a disk nearly full: it then stops before it changes anything and says why, and if that was an update, the old Hold opens again. What goes wrong later, while it writes its files, can leave the installation half done: run it again. How to declare it to Claude Code, on Windows or in WSL, and what agents can and cannot do: docs/agents.md
+- agents also act on files through Hold, with `hold-mcp.exe`: they copy (out of an archive too), move, rename, make folders, pack, extract and put in the recycle bin, in the same queue as the person's operations, then follow, stop and undo what they started. Nothing is ever replaced, nor deleted for good, without the person's answer in Hold, and Windows opens no window for them: what it refuses fails with its reason
 - the « Agents » panel: once an agent came, an indicator at the left of « Deux volets » says « Agents », « 1 en cours » or « 1 question », and opens the panel, as Ctrl Maj J does (« Afficher le panneau des agents » in Raccourcis clavier, where it can be changed). It lists what each agent did since Hold opened, with « Répondre », « Montrer », « Arrêter », « Annuler » and « Détails » (what was not done, and the links left out). It closes when the person goes back to a pane. Its lines move as operations start and end: « Arrêter » and « Annuler » ignore a press made within half a second of taking another button's place, and a double click on what closes the panel or an agent's question opens nothing in the pane behind
-- an agent's question (a name taken, not enough room, a permanent deletion) opens only from the panel, never over what the person does; « Plus tard » or Échap leaves it waiting, the indicator keeps showing it, and Hold's taskbar button flashes once when Hold is not in front. The deletion window names who asks and every path, characters that could disguise a name written out (`[U+202E]`), and says which are folders, that go with all they hold; Entrée refuses, and deleting takes a click or Tab to the red button, which waits half a second. Until the answer, no agent can write into, move or rename what the question names
+- an agent's question (a name taken, not enough room, a permanent deletion) opens only from the panel, never over what the person does; « Plus tard » or Échap leaves it waiting, the indicator keeps showing it, and Hold's taskbar button flashes, when Hold is not in front, until the person comes to it. The deletion window names who asks and every path, characters that could disguise a name written out (`[U+202E]`), and says which are folders, that go with all they hold; Entrée refuses, and deleting takes a click or Tab to the red button, which waits half a second. Until the answer, no agent can write into, move or rename what the question names
 - Paramètres › Général: « Accès des agents », on by default. It applies at once, and turning it on also ends the « off » of a run whose settings file could not be used, and while `settings.json` does not read the switch holds for the run. « Rétablir cette rubrique » leaves it as it is
 - a copy of the person's that waits behind an agent's operation says so: « après une opération d'un agent »
 - the title bar takes less room under 800 px: the update's pill keeps the version alone, the copies' indicator loses its bar
-- copying a path (Ctrl Maj C, « Copier le chemin ») or names (Ctrl Alt C) lights the rows up in green for a moment, once the clipboard has them; the path line, when it is the open folder's. When the clipboard refuses, the alert line says so: nothing did
+- Paramètres says when the settings cannot be saved, after about 5 s of failures: why, which file, with « Réessayer » and « Ouvrir le dossier »; they hold until Hold closes. The banner goes at the first save that works
+- Paramètres › Ligne de commande hidden: the files window no longer draws the command line, and the letters meant for it filter the pane; what was typed is kept for when the line comes back
 
 ### Changes
 
+- Raccourcis clavier in a narrow window: an empty second combination reads « ou — », where to click to add one
 - the button « Supprimer définitivement » of Maj Suppr is a darker red, easier to read
 
 ### Fixes
 
-- a name taken: « Remplacer » waits half a second once its window is drawn, so that the second click of a double click no longer replaces a file; the keyboard does not wait, and a key held down answers nothing
+- keys and clicks that follow each other closely act in the order they were made: two could be swapped on their way to Hold's state (0.8.2 and before), which left the quick filter without its last letter, or could have an action done on the row before the one just reached. And an answer lost on its way back no longer makes a key or a click act twice
+- updating, reinstalling or uninstalling ends Hold and `hold-mcp.exe` alone: every program that had `hold.exe` open was ended with it, up to the terminal it ran in or Explorer (0.8.2 and before). Such a program is now waited for, 10 s at most; if it keeps the file, the installer gives up and says so, and the old Hold stays
+- « Mise à jour prête » no longer cuts a copy in the middle, which left a part-written file under its final name: with operations under way, the person's or an agent's, « Des copies sont en cours » asks first (« Installer quand même », « Continuer les copies »), then the installer starts only once they have all stopped; if one does not within a minute, nothing is installed, the update stays offered and the alert line says why. An installer that does not start brings Hold back
+- after a `settings.json` that did not read and was set aside, « Accès des agents » is off until the person turns it on again, and Paramètres › Général says so: the defaults written in its place let agents in at the next start, even when the file said `"agents": false`
+- a name taken: « Remplacer » waits half a second once its window is drawn, so that the second click of a double click no longer replaces a file; the keyboard does not wait, but for an agent's question, and a key held down answers nothing
 - while a window waits for an answer, no key reaches the panes behind it, even after a click on the window's text
 - two archives of one name from two folders, extracted together (from search results, for example), are both extracted: the second was dropped without a word
 - moving to another disk: a file changed after it was copied and before the original is removed, or that a program still has open to write, keeps its original and is named; the change was lost with the original

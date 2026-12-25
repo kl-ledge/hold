@@ -498,7 +498,8 @@ test("Ctrl S reopens the tab's filter; another key closes the badge and keeps it
     down({ key: "Enter", code: "Enter" });
     expect(queryByRole("status", { name: "Filtre" })).toBeNull();
     expect(lastOf("act")).toEqual({ action: "open", pageRows: expect.any(Number), columns: 1 });
-    await waitFor(() => expect(lastOf("quick_filter")).toEqual({ tab: 2, text: "" }));
+    // (at once: a key pressed next goes after it)
+    expect(lastOf("quick_filter")).toEqual({ tab: 2, text: "" });
     const order = invoke.mock.calls.map(([c]) => c).filter((c) => c === "act" || c === "quick_filter");
     expect(order).toEqual(["act", "quick_filter"]);
   } finally {

@@ -2,12 +2,14 @@
 # the way Claude Code launches it. Dot-sourced by smoke.ps1.
 
 $script:Agent = $null
+$script:OtherWindow = $null
 $script:AgentCall = 0
 # the copy that waits on a taken name, and the window's place: the checks put both back
 $script:Clashing = $null
 $script:AgentPlace = $null
 
-function Start-Agent([string]$Program, [string]$Name) {
+# $Environment: variables of its own.
+function Start-Agent([string]$Program, [string]$Name, [hashtable]$Environment = @{}) {
     $utf8 = [System.Text.UTF8Encoding]::new($false)
     $start = [System.Diagnostics.ProcessStartInfo]::new($Program)
     $start.UseShellExecute = $false
@@ -16,6 +18,7 @@ function Start-Agent([string]$Program, [string]$Name) {
     $start.RedirectStandardOutput = $true
     $start.StandardInputEncoding = $utf8
     $start.StandardOutputEncoding = $utf8
+    foreach ($e in $Environment.GetEnumerator()) { $start.Environment[$e.Key] = $e.Value }
     $script:Agent = [System.Diagnostics.Process]::Start($start)
     $client = @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = $Name; version = '1' } }
     [void](Invoke-Agent 'initialize' $client)
@@ -37,8 +40,8 @@ function Stop-Agent {
 
 function Invoke-Agent([string]$Method, $Params) {
     $id = ++$script:AgentCall
-    $script:Agent.StandardInput.WriteLine((@{ jsonrpc = '2.0'; id = $id; method = $Method; params = $Params } | ConvertTo-Json -Depth 8 -Compress))
-    $script:Agent.StandardInput.Flush()
+    $ask = @{ jsonrpc = '2.0'; id = $id; method = $Method; params = $Params } | ConvertTo-Json -Depth 8 -Compress
+    if (-not $script:Agent.StandardInput.WriteLineAsync($ask).Wait(30000)) { throw "hold-mcp does not read $Method within 30 s" }
     while ($true) {
         $line = $script:Agent.StandardOutput.ReadLineAsync()
         if (-not $line.Wait(30000)) { throw "hold-mcp does not answer $Method within 30 s" }
@@ -498,5 +501,129 @@ function Test-Agents([string]$Program, [string]$Work) {
         Assert-That (@((Get-State).agents.agents[0].ops).Count -ge 4) 'its operations went with it'
         Close-Panel
         Set-Cursor 'texte.txt'
+    }
+}
+
+# The files window of the Hold that runs, hidden or not; nothing without a Hold.
+function Get-HoldWindow {
+    $hold = Get-Process hold -ErrorAction Ignore | Select-Object -First 1
+    if (-not $hold) { return }
+    [Desk]::Windows($hold.Id) | Where-Object { $_[4] -eq 'Hold' } | Select-Object -First 1 | ForEach-Object { $_[0] }
+}
+
+# Starts another program and puts its window in front, as the person's work: $script:OtherWindow.
+function Start-Other {
+    Start-Process notepad.exe
+    $script:OtherWindow = Wait-Until 'another program has a window' 20 {
+        Get-Process | Where-Object { $_.ProcessName -match 'notepad' -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1 -ExpandProperty MainWindowHandle
+    }
+    [Desk]::Raise($script:OtherWindow)
+    [void](Wait-Until 'the other program is in front' 5 { [Desk]::GetForegroundWindow() -eq $script:OtherWindow })
+}
+
+function Stop-Other {
+    if (-not $script:OtherWindow) { return }
+    # (its window's process: the one started may have handed over to another)
+    $id = [uint32]0
+    [void][Desk]::GetWindowThreadProcessId($script:OtherWindow, [ref]$id)
+    if ($id) { Stop-Process -Id $id }
+    $script:OtherWindow = $null
+}
+
+function Assert-OtherInFront([string]$When) {
+    $front = [Desk]::GetForegroundWindow()
+    Assert-That ($front -eq $script:OtherWindow) "$When, « $([Desk]::Title($front)) » came to the front"
+}
+
+# Hold closed, an agent calls: it starts without its window. $Beside: hold-mcp.exe beside the hold.exe installed.
+# $AppData: settings the person left, whose file must come out as it was. The desktop starts Hold, with its
+# own environment: they are put in the real %APPDATA%, and the variables given to the account.
+function Test-Background([string]$Beside, [string]$Exe, [string]$AppData, [string]$Work) {
+    $folder = Join-Path $env:APPDATA 'Hold'
+    New-Item -ItemType Directory -Force $folder | Out-Null
+    $settings = Join-Path $folder 'settings.json'
+    Copy-Item (Join-Path $AppData 'Hold\settings.json') $settings
+    $script:TraceFile = Join-Path $folder 'trace.log'
+    # (the agent's own: Hold must not have it)
+    $environment = @{ APPDATA = (Join-Path $Work 'appdata-agent') }
+    $doomed = Join-Path $Work 'jeter-fermé.txt'
+    [System.IO.File]::WriteAllText($doomed, 'x')
+    # (not $before: Step has one of its own, which its body would see)
+    $asLeft = Get-Content $settings -Raw
+    $place = ($asLeft | ConvertFrom-Json).window
+    if (-not $place) { throw "no window's place in $settings to start from" }
+
+    Step 'Hold closed, an agent calls: it answers, no window, the keyboard stays' {
+        Assert-That (-not (Get-Process hold -ErrorAction Ignore)) 'a Hold runs already'
+        Start-Other
+        Start-Agent $Beside 'agent de fond' $environment
+        Assert-That ((Invoke-AgentTool 'status').panes.Count -ge 1) 'status gives no pane'
+        Start-Sleep -Seconds 2
+        $window = Get-HoldWindow
+        Assert-That ([bool]$window) 'Hold has no window to show later'
+        Assert-That (-not [Desk]::IsWindowVisible($window)) "Hold's window shows"
+        Assert-OtherInFront 'after a start for an agent'
+        Assert-That (@(Get-Process hold).Count -eq 1) 'there is not one hold.exe'
+        Save-Shot 'background-start'
+    }
+    Step 'the agent leaves: Hold closes by itself, the settings as they were' {
+        Stop-Agent
+        [void](Wait-Until 'Hold closes by itself' 30 { -not (Get-Process hold -ErrorAction Ignore) })
+        Assert-That ((Get-Content $settings -Raw) -eq $asLeft) 'the settings changed'
+        Assert-OtherInFront 'as it closed'
+    }
+    Step 'its question brings Hold in the taskbar alone; opened, it is the window as it was left' {
+        Start-Agent $Beside 'agent de fond' $environment
+        $script:Asked = (Invoke-AgentTool 'delete_permanently' @{ paths = @($doomed) }).operation
+        $script:Window = Get-HoldWindow
+        [void](Wait-Until 'its button is in the taskbar' 10 { [Desk]::IsWindowVisible($script:Window) })
+        Assert-That ([Desk]::IsIconic($script:Window)) 'the window opened by itself'
+        Assert-OtherInFront 'after a question'
+        Save-Shot 'background-question'
+        # (restored, as a click on its button does)
+        [void][Desk]::ShowWindow($script:Window, 9)
+        [void](Wait-Until 'the window opens' 10 { -not [Desk]::IsIconic($script:Window) })
+        Start-Sleep -Seconds 2
+        Assert-That ([Desk]::IsWindowVisible($script:Window)) 'the window went away again'
+        Assert-Front
+        Save-Shot 'background-opened'
+        Assert-That ((Get-ColourCount) -gt 30) 'the window is blank'
+        $r = [Desk+RECT]::new()
+        [void][Desk]::GetWindowRect($script:Window, [ref]$r)
+        Assert-That ($r.Left -eq $place.x -and $r.Top -eq $place.y) "the window is at $($r.Left), $($r.Top), not at $($place.x), $($place.y)"
+        Assert-That (Test-Path $doomed) 'the file went without an answer'
+        [void](Invoke-AgentText 'cancel' @{ operation = $script:Asked })
+    }
+    Step 'once shown, Hold is the person''s: it does not close by itself' {
+        Stop-Agent
+        Start-Sleep -Seconds 9
+        Assert-That ([bool](Get-Process hold -ErrorAction Ignore)) 'Hold closed by itself under the person'
+        Send-Keys 'Alt+F4'
+        [void](Wait-Until 'Alt F4 closes it' 15 { -not (Get-Process hold -ErrorAction Ignore) })
+    }
+    Step 'a person starts Hold while it runs for an agent: its window comes at once, with the keyboard' {
+        [Desk]::Raise($script:OtherWindow)
+        Start-Agent $Beside 'agent de fond' $environment
+        [void](Invoke-AgentTool 'status')
+        $script:Window = Get-HoldWindow
+        Assert-That (-not [Desk]::IsWindowVisible($script:Window)) "Hold's window shows"
+        $second = Start-Process $Exe -PassThru
+        [void](Wait-Until 'the window shows' 10 { [Desk]::IsWindowVisible($script:Window) })
+        [void](Wait-Until 'it is in front' 5 { [Desk]::GetForegroundWindow() -eq $script:Window })
+        Assert-That ($second.WaitForExit(15000)) 'the second hold.exe still runs after 15 s'
+        Start-Sleep -Seconds 2
+        Save-Shot 'background-person'
+        Assert-That ((Get-ColourCount) -gt 30) 'the window is blank'
+        Send-Keys 'Alt+F4'
+        [void](Wait-Until 'Alt F4 closes it' 15 { -not (Get-Process hold -ErrorAction Ignore) })
+    }
+    Step 'its Hold closed by the person, the same agent calls again: another starts' {
+        [Desk]::Raise($script:OtherWindow)
+        Assert-That ((Invoke-AgentTool 'status').panes.Count -ge 1) 'status gives no pane'
+        Assert-That (-not [Desk]::IsWindowVisible((Get-HoldWindow))) "Hold's window shows"
+        Assert-OtherInFront 'after a second start'
+        Stop-Agent
+        [void](Wait-Until 'Hold closes by itself' 30 { -not (Get-Process hold -ErrorAction Ignore) })
+        Assert-NoPanic
     }
 }

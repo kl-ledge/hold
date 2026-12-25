@@ -817,6 +817,39 @@ fn skip_and_keep_both_and_as() {
     assert!(dst.join("dossier (2)").is_dir());
 }
 
+/// What closing Hold and installing its update wait for: a big new file is written under its final
+/// name, and stopped midway it goes.
+#[test]
+fn a_big_file_cancelled_midway_leaves_nothing_under_its_name() {
+    let b = Scratch::new("cancel-big");
+    let (src, dst) = (b.0.join("gros.bin"), b.0.join("cible"));
+    let long = 128 << 20;
+    std::fs::File::create(&src).unwrap().set_len(long).unwrap();
+    std::fs::create_dir_all(&dst).unwrap();
+    let copy = dst.join("gros.bin");
+    let (cancel, seen) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::<AtomicBool>::default(),
+    );
+    let (stop, there, at) = (cancel.clone(), seen.clone(), copy.clone());
+    let t = Tracker::new(
+        Box::new(move |_, _, _| {
+            if at.exists() {
+                there.store(true, Ordering::Relaxed);
+                stop.store(true, Ordering::Relaxed);
+            }
+        }),
+        cancel,
+    );
+    // (slow enough to be stopped midway)
+    t.limit.store(32 << 20, Ordering::Relaxed);
+    let sources = std::slice::from_ref(&src);
+    assert!(!transfer(Transfer::Copy, sources, &dst, Arc::new(t)).unwrap());
+    assert!(seen.load(Ordering::Relaxed), "stopped before it began");
+    assert!(!copy.exists(), "a part-written file stays");
+    assert_eq!(std::fs::metadata(&src).unwrap().len(), long);
+}
+
 #[test]
 fn cancel_keeps_what_is_done() {
     let b = Scratch::new("cancel");

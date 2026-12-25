@@ -53,7 +53,7 @@ impl Real {
         let hub = Hub::new(
             Core::new(Settings::default(), root.0.clone(), Env::plain()),
             dirs.clone(),
-            Arc::new(App),
+            Arc::new(App(fake.clone())),
             HubConfig {
                 settings: None,
                 trace: false,

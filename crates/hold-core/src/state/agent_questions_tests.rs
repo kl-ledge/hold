@@ -782,3 +782,21 @@ fn an_agent_gone_leaves_the_person_s_undo() {
     core.agent_question_open(undo);
     assert_eq!(shown(&core), Some(undo));
 }
+
+/// What a Hold without its window looks at before it closes by itself.
+#[test]
+fn it_is_at_rest_once_nothing_runs_nor_asks() {
+    let (mut core, agent) = with_agent();
+    assert!(core.at_rest());
+    let doomed = core.agent_ask_delete(agent, seen(&["a.txt"]));
+    assert!(!core.at_rest(), "a deletion that waits for a yes");
+    let _ = core.agent_cancel(Some(agent), doomed);
+    assert!(core.at_rest());
+    let (copy, _) = asking(&mut core, agent);
+    assert!(!core.at_rest(), "a conflict");
+    // (stopped, it is over once its thread says so)
+    core.agent_left(agent);
+    assert!(!core.at_rest());
+    core.on_op_done(copy, Outcome::default());
+    assert!(core.at_rest());
+}

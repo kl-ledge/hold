@@ -7,6 +7,6 @@ use super::hub;
 
 /// A drive of a pane's drives popup: its root in that pane's tab `tab`.
 #[tauri::command]
-pub async fn drive_open(app: AppHandle, tab: TabId, root: String) {
+pub fn drive_open(app: AppHandle, tab: TabId, root: String) {
     hub(&app).intent(move |core| core.drive_open(tab, &root));
 }
