@@ -1761,7 +1761,7 @@ fn several_operations_are_undone_in_turn() {
     let json = undone(vec![partly]).1.unwrap();
     assert_eq!(
         (&json["state"], &json["items"]),
-        (&json!("not_all_undone"), &json!(0))
+        (&json!("not_all_undone"), &Value::Null)
     );
     assert_eq!(json["stopped_at"]["state"], "done_with_items_left_out");
     for args in [json!({}), json!({"operation": 1, "operations": [2]})] {
@@ -1770,24 +1770,62 @@ fn several_operations_are_undone_in_turn() {
     }
 }
 
-/// One that did nothing, or was undone since, does not keep the others from being undone.
+/// One that was undone since, or has nothing to undo, does not keep the others from being undone:
+/// but what Hold cannot undo is never said undone.
 #[test]
-fn what_has_nothing_to_undo_is_passed_over() {
-    let nothing = operation(AgentOpState::Done);
-    let undone = OperationReply {
-        undone: true,
-        results_total: 3,
-        ..operation(AgentOpState::Done)
+fn what_cannot_be_undone_is_passed_over_and_told() {
+    let done = |undoable: bool, undone: bool, results_total: u32| {
+        Reply::Operation(OperationReply {
+            undoable,
+            undone,
+            results_total,
+            ..operation(AgentOpState::Done)
+        })
     };
-    let args = json!({"operations": [2, 1]});
-    let answers = vec![Reply::Operation(nothing), Reply::Operation(undone)];
+    let refusal = || Reply::Failed {
+        message: "Définitif.".into(),
+    };
+    let start = || Reply::Started {
+        id: OpId(9),
+        undoable: false,
+    };
+    // undone since; a permanent deletion; a recycling, that has no results but can be undone
+    let args = json!({"operations": [3, 2, 1]});
+    let answers = vec![
+        done(true, true, 3),
+        done(false, false, 0),
+        refusal(),
+        done(true, false, 0),
+        start(),
+        done(false, false, 1),
+    ];
     let (asked, json) = talked("undo", args, answers);
-    assert!(!asked.iter().any(|r| matches!(r, Request::Undo { .. })));
-    assert_eq!(json.unwrap()["state"], "done");
+    let undos = asked.iter().filter_map(|r| match r {
+        Request::Undo { id } => Some(id.0),
+        _ => None,
+    });
+    assert_eq!(undos.collect::<Vec<_>>(), [2, 1]);
+    assert_eq!(
+        json.unwrap(),
+        json!({
+            "state": "not_all_undone",
+            "undone": [3, 1],
+            "items": 1,
+            "passed_over": [{"operation": 2, "why": "Définitif."}],
+        })
+    );
+    // a refusal of one that did something stops there
+    let args = json!({"operations": [2, 1]});
+    let json = talked("undo", args, vec![done(true, false, 0), refusal()])
+        .1
+        .unwrap();
+    assert_eq!(
+        (&json["undone"], &json["not_undone"]),
+        (&json!([]), &json!([2, 1]))
+    );
 
     // and organize does not give it
     let skipped = OperationReply {
-        undoable: true,
         left_out: LeftOut {
             skipped: 1,
             ..LeftOut::default()
@@ -1922,4 +1960,30 @@ fn a_cut_is_not_a_refusal() {
             assert_eq!(json["undo"], json!([2]));
         }
     }
+}
+
+#[test]
+fn a_real_folder_of_any_name_is_taken() {
+    let mut items = listed();
+    items.push(folder(r"C:\x\photos.zip"));
+    let groups = json!([{"folder": "photos.zip", "match": ["*.jpg"]}, {"folder": "/mnt/c/x/../y", "names": ["c.txt"]}]);
+    let (asked, json) = sorted(items, vec![], groups);
+    assert_eq!(json.unwrap()["state"], "done");
+    assert_eq!(asked[1], moved(&[r"C:\x\a.jpg"], r"C:\x\photos.zip"));
+    assert_eq!(asked[2], moved(&[r"C:\x\c.txt"], r"C:\y"));
+
+    // from Windows, however it is written
+    let server = Server::new(
+        Caller::Windows,
+        Arc::new(Sorting {
+            items: listed(),
+            there: vec![],
+            ends: vec![],
+            asked: Arc::default(),
+        }),
+        ClientName::default(),
+    );
+    let args = json!({"from": "C:/x", "groups": [{"folder": "C:/b.zip/x", "match": ["*.jpg"]}]});
+    let answer = talk(server, "test", &[call("organize", args)]).remove(0);
+    assert_eq!(answer["result"]["isError"], true, "{answer}");
 }
