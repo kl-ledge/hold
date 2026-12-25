@@ -79,7 +79,7 @@ test("a ready update shows the mockup's pill, and a click installs it", () => {
 
 test("while it installs, the pill says so and no longer acts", () => {
   render(<TitleBar update={{ state: "installing", version: "0.2.0" }} split={false} onSplit={() => {}} />);
-  expect(screen.getByText("Installation de 0.2.0…")).toBeTruthy();
+  expect(document.querySelector(".hold-update-installing")!.textContent).toBe("Installation de 0.2.0…");
   expect(screen.queryByRole("button", { name: /Mise à jour/ })).toBeNull();
 });
 

@@ -23,7 +23,8 @@ const { driveState, driveText, keptText } = await import("./more");
 const { changeText, NO_DETAIL } = await import("./footer");
 const { moveOf, flatten, moveIsIdle, afterRemoval } = await import("./favorites");
 
-const base = fixture.settings as unknown as SettingsView;
+/** The fixture's settings, saved (the fixture pins a disk full in `notSaved`). */
+const base = { ...(fixture.settings as unknown as SettingsView), notSaved: null };
 const theme = fixture.theme as unknown as ThemeView;
 
 const fav = (at: number[], name: string, path: string | null, items: FavoriteRow[] | null = null): FavoriteRow => ({

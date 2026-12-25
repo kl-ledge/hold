@@ -213,6 +213,138 @@ fn agents_held_at_launch_wait_for_a_file() {
     }
 }
 
+/// Paramètres › Général's switch: written, told at once, and Annuler puts it back.
+#[test]
+fn the_switch_of_the_agents_applies_at_once() {
+    let mut core = listed(r"D:\x", vec![]);
+    let shown = |core: &Core| core.snapshot().settings.values.agents;
+    assert!(shown(&core));
+    let fx = core.apply_setting(SettingChange::Agents(false));
+    assert!(fx.agents, "the pipe follows");
+    assert!(!core.agents_may_connect() && !shown(&core));
+    assert!(!core.settings().agents, "written");
+    let last = core.snapshot().settings.last.expect("said");
+    assert_eq!(last.change, SettingChange::Agents(false));
+    assert!(core.undo_setting().agents);
+    assert!(core.agents_may_connect() && core.settings().agents);
+}
+
+/// « Rétablir cette rubrique » gives agents no access that the person took away.
+#[test]
+fn a_reset_leaves_the_agents_as_they_are() {
+    let mut core = listed(r"D:\x", vec![]);
+    core.apply_setting(SettingChange::Agents(false));
+    assert_eq!(core.snapshot().settings.not_default.general, 0);
+    let fx = core.apply_setting(SettingChange::Reset(SettingsSection::General));
+    assert!(!fx.agents && !core.agents_may_connect() && !core.settings().agents);
+}
+
+/// Held for want of a file read at launch, the switch is off, as what it says; turned on, agents
+/// come back without the file.
+#[test]
+fn turning_the_agents_on_lifts_what_held_them() {
+    let mut core = listed(r"D:\x", vec![]);
+    core.hold_agents();
+    assert!(!core.snapshot().settings.values.agents);
+    assert!(core.settings().agents);
+    // turned off meanwhile, they stay off, and that is written
+    assert!(core.apply_setting(SettingChange::Agents(false)).agents);
+    assert!(!core.agents_may_connect() && !core.settings().agents);
+    assert!(core.apply_setting(SettingChange::Agents(true)).agents);
+    assert!(core.agents_may_connect() && core.settings().agents);
+    assert!(core.snapshot().settings.values.agents);
+}
+
+/// Annuler after turning them on puts back what held them, for this run: nothing is written off.
+#[test]
+fn undoing_the_switch_holds_the_agents_again() {
+    let mut core = listed(r"D:\x", vec![]);
+    core.hold_agents();
+    core.apply_setting(SettingChange::Agents(true));
+    assert!(core.undo_setting().agents);
+    assert!(!core.agents_may_connect());
+    assert!(core.settings().agents, "not written");
+    let last = core.snapshot().settings.last.expect("said");
+    assert_eq!(last.change, SettingChange::Agents(false));
+    let read = core.settings();
+    core.reload_settings(Some(read.clone()), read, Vec::new());
+    assert!(core.agents_may_connect(), "a file is read at last");
+}
+
+/// While settings.json is broken nothing is written: turned off, they are for this run, whatever the
+/// file says once mended.
+#[test]
+fn agents_are_turned_off_for_this_run_while_the_file_is_broken() {
+    let mut core = listed(r"D:\x", vec![]);
+    let broken = SettingsFile::Broken {
+        reason: "ligne 3".into(),
+    };
+    core.settings_file_changed(broken);
+    assert!(core.apply_setting(SettingChange::Agents(false)).agents);
+    assert!(!core.agents_may_connect());
+    assert!(core.settings().agents, "not for good");
+    let read = core.settings();
+    core.settings_file_changed(SettingsFile::Ok);
+    core.reload_settings(Some(read.clone()), read, Vec::new());
+    assert!(!core.agents_may_connect(), "still off");
+    let for_run = |core: &Core| core.snapshot().settings.agents_for_run;
+    assert!(for_run(&core), "they come back at the next launch: said");
+    assert!(core.undo_setting().agents && core.agents_may_connect());
+    assert!(!for_run(&core));
+    core.apply_setting(SettingChange::Agents(false));
+    assert!(!core.settings().agents, "written again");
+    core.apply_setting(SettingChange::Agents(true));
+    assert!(core.agents_may_connect());
+}
+
+/// Turned on while settings.json is broken, they are for this run: the file mended still says no.
+#[test]
+fn agents_are_turned_on_for_this_run_while_the_file_is_broken() {
+    let mut core = listed(r"D:\x", vec![]);
+    core.apply_setting(SettingChange::Agents(false));
+    core.settings_file_changed(SettingsFile::Broken {
+        reason: "ligne 3".into(),
+    });
+    assert!(core.apply_setting(SettingChange::Agents(true)).agents);
+    assert!(core.agents_may_connect());
+    assert!(!core.settings().agents, "not for good");
+    let read = core.settings();
+    core.settings_file_changed(SettingsFile::Ok);
+    core.reload_settings(Some(read.clone()), read.clone(), Vec::new());
+    assert!(core.agents_may_connect() && !core.settings().agents);
+    assert!(core.snapshot().settings.agents_for_run);
+    // the switch, the file mended, writes again
+    core.apply_setting(SettingChange::Agents(false));
+    assert!(!core.agents_may_connect() && !core.snapshot().settings.agents_for_run);
+    core.apply_setting(SettingChange::Agents(true));
+    assert!(core.settings().agents && !core.snapshot().settings.agents_for_run);
+}
+
+/// The same when nothing of the file was read at launch; and `false` written by hand since then
+/// turns them off at once.
+#[test]
+fn a_file_read_at_last_leaves_the_choice_of_the_run() {
+    let mut core = listed(r"D:\x", vec![]);
+    core.settings_file_changed(SettingsFile::Broken {
+        reason: "ligne 3".into(),
+    });
+    core.hold_agents();
+    core.apply_setting(SettingChange::Agents(true));
+    core.settings_file_changed(SettingsFile::Ok);
+    let with = |core: &Core, agents| Settings {
+        agents,
+        ..core.settings()
+    };
+    let off = with(&core, false);
+    core.reload_settings(None, off.clone(), Vec::new());
+    assert!(core.agents_may_connect() && !core.settings().agents);
+    assert!(core.snapshot().settings.agents_for_run);
+    let on = with(&core, true);
+    core.reload_settings(Some(off.clone()), on.clone(), Vec::new());
+    assert!(core.reload_settings(Some(on), off, Vec::new()).agents);
+    assert!(!core.agents_may_connect() && !core.snapshot().settings.agents_for_run);
+}
+
 /// A file that appears (none before) is read whole.
 #[test]
 fn a_file_with_nothing_before_is_read_whole() {
@@ -278,4 +410,96 @@ fn a_change_is_written_key_and_value() {
         serde_json::from_value::<SettingChange>(json!({ "key": "editor", "value": null })).unwrap(),
         SettingChange::Editor(None)
     );
+}
+
+fn failure(kind: SaveFailKind, code: Option<i32>) -> SaveFailure {
+    SaveFailure {
+        kind,
+        code,
+        message: "There is not enough space on the disk. (os error 112)".into(),
+        path: r"C:\Users\moi\AppData\Roaming\Hold\settings.json".into(),
+    }
+}
+
+/// « Les réglages ne peuvent pas être enregistrés » (spec 2026-12-24): the state says it as
+/// the file's thread tells it, and forgets it at the first save that works; it stands beside
+/// the file's own state (a file set aside, read again), whose banners it goes above.
+#[test]
+fn a_lasting_failed_save_is_said_until_a_save_works() {
+    let mut core = listed(r"D:\x", vec![]);
+    assert_eq!(core.snapshot().settings.not_saved, None);
+    core.set_settings_file(
+        SettingsFile::SetAside {
+            backup: r"C:\h\settings.json.bad".into(),
+        },
+        Vec::new(),
+    );
+    let full = failure(SaveFailKind::DiskFull, Some(112));
+    core.settings_save_failed(full.clone());
+    let view = core.snapshot().settings;
+    assert_eq!(view.not_saved, Some(full));
+    assert!(
+        matches!(view.file, SettingsFile::SetAside { .. }),
+        "kept beside it"
+    );
+    // a newer failure replaces it
+    let held = failure(SaveFailKind::InUse, Some(32));
+    core.settings_save_failed(held.clone());
+    assert_eq!(core.snapshot().settings.not_saved, Some(held));
+    core.settings_saved();
+    let view = core.snapshot().settings;
+    assert_eq!(view.not_saved, None);
+    assert!(matches!(view.file, SettingsFile::SetAside { .. }));
+}
+
+/// The broken file's red banner keeps the place: Hold writes nothing then, and the two
+/// banners never show together.
+#[test]
+fn a_broken_file_takes_the_place_of_a_failed_save() {
+    let mut core = listed(r"D:\x", vec![]);
+    core.settings_save_failed(failure(SaveFailKind::AccessDenied, Some(5)));
+    core.settings_file_changed(SettingsFile::Broken { reason: "x".into() });
+    assert_eq!(core.snapshot().settings.not_saved, None);
+    core.settings_save_failed(failure(SaveFailKind::AccessDenied, Some(5)));
+    assert_eq!(core.snapshot().settings.not_saved, None, "not while broken");
+}
+
+/// The reason's sort, as the spec's table has it: Windows' code first, then the error's kind.
+#[test]
+fn a_failed_save_is_sorted_as_the_spec_writes_its_reason() {
+    use std::io::ErrorKind as K;
+    let of = SaveFailKind::of;
+    assert_eq!(of(K::Other, Some(112)), SaveFailKind::DiskFull);
+    assert_eq!(of(K::Other, Some(39)), SaveFailKind::DiskFull);
+    assert_eq!(of(K::StorageFull, None), SaveFailKind::DiskFull);
+    assert_eq!(of(K::Other, Some(19)), SaveFailKind::ReadOnlyMedia);
+    assert_eq!(of(K::ReadOnlyFilesystem, None), SaveFailKind::ReadOnlyMedia);
+    assert_eq!(of(K::PermissionDenied, Some(5)), SaveFailKind::AccessDenied);
+    assert_eq!(of(K::PermissionDenied, None), SaveFailKind::AccessDenied);
+    assert_eq!(of(K::Other, Some(32)), SaveFailKind::InUse);
+    assert_eq!(of(K::Other, Some(33)), SaveFailKind::InUse);
+    assert_eq!(of(K::NotFound, Some(3)), SaveFailKind::FolderMissing);
+    assert_eq!(of(K::NotFound, None), SaveFailKind::FolderMissing);
+    assert_eq!(of(K::Other, Some(1392)), SaveFailKind::Other);
+    assert_eq!(of(K::Other, None), SaveFailKind::Other);
+    // (a code Windows gives wins over a kind that says less)
+    assert_eq!(of(K::PermissionDenied, Some(32)), SaveFailKind::InUse);
+}
+
+/// What the view gets: `{ kind, code, message, path }`, `notSaved` null when all is saved.
+#[test]
+fn a_failed_save_is_written_for_the_view() {
+    let v = serde_json::to_value(failure(SaveFailKind::DiskFull, Some(112))).unwrap();
+    assert_eq!(
+        v,
+        json!({
+            "kind": "diskFull",
+            "code": 112,
+            "message": "There is not enough space on the disk. (os error 112)",
+            "path": r"C:\Users\moi\AppData\Roaming\Hold\settings.json",
+        })
+    );
+    let core = listed(r"D:\x", vec![]);
+    let view = serde_json::to_value(core.snapshot().settings).unwrap();
+    assert_eq!(view["notSaved"], serde_json::Value::Null);
 }

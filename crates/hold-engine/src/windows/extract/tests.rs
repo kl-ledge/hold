@@ -9,14 +9,14 @@ use std::time::{Duration, Instant};
 use hold_core::archive::Password;
 use hold_core::ops::undo::inverse;
 use hold_core::ops::{
-    Done, Member, Mode, OnConflict, Outcome, Progress, Resolve, Source, Step, Work,
+    About, Done, Member, Mode, OnConflict, Outcome, Progress, Resolve, Source, Step, Work,
 };
 use hold_core::path;
 use hold_win::wide::verbatim;
 use hold_win::zone::{set_zone, zone_of};
 
 use super::super::WinDirs;
-use super::super::ops::WinOps;
+use super::super::ops::{WinOps, stamp_of};
 use crate::archives::{ArchiveDirs, ArchiveFinder, Tables};
 use crate::lister::DirSource;
 use crate::ops::{OpCtl, OpSource};
@@ -293,7 +293,12 @@ fn a_redo_of_two_archives_gives_each_its_answer() {
             dest: own.out(),
             on_conflict: OnConflict::Ask,
             answers: again.take(given).collect(),
-            asked: zips[..given].iter().map(|z| z.join("x/a.txt")).collect(),
+            asked: (zips[..given].iter())
+                .map(|z| About {
+                    source: z.join("x/a.txt"),
+                    there: stamp_of(&at).unwrap(),
+                })
+                .collect(),
         };
         let left = Arc::new(std::sync::Mutex::new(answers[given..].to_vec()));
         let to_ask = left.clone();
@@ -311,6 +316,106 @@ fn a_redo_of_two_archives_gives_each_its_answer() {
         );
         assert_eq!(fs::read_to_string(&at).unwrap(), "deux", "{given}: {out:?}");
     }
+}
+
+/// « Remplacer » for both of two archives of one folder: the second's was about what the first wrote.
+/// A redo writes that again, and asks nothing; the file there changed since, it asks about it.
+#[test]
+fn a_redo_of_two_archives_knows_what_it_wrote() {
+    let own = Own::new("two-replace");
+    let zips = ["un", "deux"].map(|n| own.zip(&format!("{n}.zip"), &[("x/a.txt", n.as_bytes())]));
+    let at = own.out().join("x").join("a.txt");
+    let kept = own.out().with_file_name("kept.txt");
+    let mut work = Work::Unpack {
+        archives: zips.to_vec(),
+        dest: own.out(),
+        on_conflict: OnConflict::Ask,
+        answers: Vec::new(),
+        asked: Vec::new(),
+    };
+    fs::create_dir_all(own.out().join("x")).unwrap();
+    fs::write(&at, "ancien").unwrap();
+    // (the file itself, for the undo to bring back)
+    fs::hard_link(&at, &kept).unwrap();
+    let run = |work: &Work, answer: Resolve| {
+        let told = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let list = told.clone();
+        let ctl = OpCtl::answering(move |conflicts| {
+            list.lock().unwrap().extend(conflicts.iter().map(|c| About {
+                source: c.source.clone(),
+                there: c.there,
+            }));
+            (conflicts.iter())
+                .map(|c| (path::join(&c.folder, &c.name), answer.clone()))
+                .collect()
+        });
+        out_of_bin(&own.ops.run(work, &ctl));
+        let told = told.lock().unwrap().clone();
+        (told, fs::read_to_string(&at).unwrap())
+    };
+    let (about, text) = run(&work, Resolve::Replace);
+    assert_eq!((about.len(), text.as_str()), (2, "deux"));
+    let given = vec![(at.clone(), Resolve::Replace); 2];
+    work.answered(&given, about);
+    fs::rename(&kept, &at).unwrap();
+    assert_eq!(run(&work, Resolve::Skip), (Vec::new(), "deux".into()));
+    fs::write(&at, "de la personne").unwrap();
+    let (about, text) = run(&work, Resolve::Skip);
+    assert_eq!((about.len(), text.as_str()), (2, "de la personne"));
+}
+
+/// « Remplacer » chosen beforehand for two archives of one folder, done, undone and done again: the
+/// second replaces what the first wrote, as the first time, and nothing is asked; the file there
+/// changed since, it is asked about.
+#[test]
+fn a_redo_of_two_archives_that_replace_asks_only_what_changed() {
+    let own = Own::new("two-rule");
+    let zips = ["un", "deux"].map(|n| own.zip(&format!("{n}.zip"), &[("x/a.txt", n.as_bytes())]));
+    let at = own.out().join("x").join("a.txt");
+    fs::create_dir_all(own.out().join("x")).unwrap();
+    fs::write(&at, "ancien").unwrap();
+    let mut work = Work::Unpack {
+        archives: zips.to_vec(),
+        dest: own.out(),
+        on_conflict: OnConflict::Replace,
+        answers: Vec::new(),
+        asked: Vec::new(),
+    };
+    let run = |work: &Work| {
+        let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let told = count.clone();
+        let ctl = OpCtl::answering(move |list| {
+            told.fetch_add(list.len(), Ordering::SeqCst);
+            (list.iter())
+                .map(|c| (path::join(&c.folder, &c.name), Resolve::Skip))
+                .collect()
+        });
+        let out = own.ops.run(work, &ctl);
+        let asked = count.load(Ordering::SeqCst);
+        (out, asked, fs::read_to_string(&at).unwrap())
+    };
+    let undone = |work: &mut Work, out: &Outcome| {
+        let (undo, _, text) = run(&Work::Steps(inverse(&out.done, &out.seen)));
+        out_of_bin(&undo);
+        work.undone(&undo);
+        text
+    };
+    let (out, asked, text) = run(&work);
+    assert_eq!((asked, text.as_str()), (0, "deux"), "{out:?}");
+    if !out.done.iter().any(|d| matches!(d, Done::Binned { .. })) {
+        eprintln!("NOT RUN: a_redo_of_two_archives_that_replace..., no recycle bin");
+        return;
+    }
+    assert_eq!(undone(&mut work, &out), "ancien");
+    out_of_bin(&out);
+    let (out, asked, text) = run(&work);
+    assert_eq!((asked, text.as_str()), (0, "deux"), "{out:?}");
+    assert_eq!(undone(&mut work, &out), "ancien");
+    out_of_bin(&out);
+    fs::write(&at, "de la personne").unwrap();
+    let (out, asked, text) = run(&work);
+    out_of_bin(&out);
+    assert_eq!((asked, text.as_str()), (2, "de la personne"), "{out:?}");
 }
 
 /// Every answer of the conflict window, on a file that is there.
@@ -341,6 +446,154 @@ fn each_answer_to_a_conflict() {
         assert_eq!(out.done.is_empty(), answer == Resolve::Skip);
         out_of_bin(&out);
     }
+}
+
+/// « Remplacer » is for the file shown, in an extraction too, under its name or another: one
+/// changed while the question waited is asked about again, one changed after the answer stays.
+#[test]
+fn a_file_changed_since_the_question_is_not_replaced() {
+    let own = Own::new("changed");
+    let zip = own.zip("a.zip", &[("a.txt", b"neuf"), ("b.txt", b"neuf")]);
+    let all = [member("a.txt", false), member("b.txt", false)];
+    let into = extract(&zip, &all, "", &own.out());
+    let named = extract(&zip, &all[..1], "", &own.out().join("b.txt"));
+    for (work, during, after) in [
+        (&into, true, false),
+        (&named, true, false),
+        (&into, false, false),
+        (&named, false, false),
+        (&into, false, true),
+        (&named, false, true),
+    ] {
+        let _ = fs::remove_dir_all(own.out());
+        fs::create_dir(own.out()).unwrap();
+        for name in ["a.txt", "b.txt"] {
+            fs::write(own.out().join(name), "ancien").unwrap();
+        }
+        let b = own.out().join("b.txt");
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (told, at) = (asked.clone(), b.clone());
+        let ctl = OpCtl::answering(move |list| {
+            let mut told = told.lock().unwrap();
+            if told.is_empty() && during {
+                fs::write(&at, "un autre").unwrap();
+            }
+            told.push(list.len());
+            let replace = |c: &hold_core::state::Conflict| path::join(&c.folder, &c.name);
+            list.iter()
+                .map(|c| (replace(c), Resolve::Replace))
+                .collect()
+        });
+        // (once one file is extracted, the other changes: whichever comes first)
+        let late = Arc::new(std::sync::Mutex::new(None));
+        if after {
+            let (late, dir) = (late.clone(), own.out());
+            TOLD_OF.set(Some(Box::new(move |at: &Path| {
+                let mut late = late.lock().unwrap();
+                if late.is_none() {
+                    let other = if at.ends_with("a.txt") {
+                        "b.txt"
+                    } else {
+                        "a.txt"
+                    };
+                    fs::write(dir.join(other), "un autre").unwrap();
+                    *late = Some(other);
+                }
+            })));
+        }
+        let out = own.ops.run(work, &ctl);
+        TOLD_OF.set(None);
+        out_of_bin(&out);
+        let first = asked.lock().unwrap()[0];
+        let want = if during { vec![first, 1] } else { vec![first] };
+        assert_eq!(*asked.lock().unwrap(), want, "{work:?}");
+        let late = *late.lock().unwrap();
+        assert_eq!(late.is_some(), after);
+        let there = fs::read_to_string(own.out().join(late.unwrap_or("b.txt"))).unwrap();
+        assert_eq!(there, if after { "un autre" } else { "neuf" }, "{work:?}");
+        let failed: Vec<_> = (out.failed.iter())
+            .map(|f| (f.name.as_str(), f.message.as_str()))
+            .collect();
+        let want: Vec<_> = (late.iter())
+            .map(|name| (*name, crate::ops::words::NOT_REPLACED))
+            .collect();
+        assert_eq!(failed, want, "{work:?}");
+        let names = tree(&own.out()).len();
+        assert_eq!(names, 2, "nothing left aside");
+    }
+}
+
+/// Two files of one name, in one archive or in two: each gets its own answer, and one without an
+/// answer is named.
+#[test]
+fn members_of_one_name_each_get_their_answer() {
+    let own = Own::new("one-name");
+    let one = own.zip("un.zip", &[("x/a.txt", b"un"), ("x/A.txt", b"UN")]);
+    let two = own.zip("deux.zip", &[("x/a.txt", b"deux")]);
+    let inside = extract(&one, &[member("x", true)], "", &own.out());
+    let both = Work::Unpack {
+        archives: vec![one.clone(), two],
+        dest: own.out(),
+        on_conflict: OnConflict::Ask,
+        answers: Vec::new(),
+        asked: Vec::new(),
+    };
+    let (skip, replace) = (Some(Resolve::Skip), Some(Resolve::Replace));
+    for (work, answers, want, failed) in [
+        (
+            &inside,
+            vec![skip.clone(), replace.clone()],
+            ["ancien", "UN"],
+            0,
+        ),
+        (
+            &inside,
+            vec![replace.clone(), skip.clone()],
+            ["un", "ancien"],
+            0,
+        ),
+        (&inside, vec![None, replace.clone()], ["ancien", "UN"], 1),
+        (
+            &both,
+            vec![replace.clone(), skip.clone(), skip.clone()],
+            ["un", "ancien"],
+            0,
+        ),
+        (
+            &both,
+            vec![skip.clone(), skip.clone(), replace.clone()],
+            ["deux", "ancien"],
+            0,
+        ),
+    ] {
+        let _ = fs::remove_dir_all(own.out());
+        fs::create_dir_all(own.out().join("x")).unwrap();
+        for name in ["a.txt", "A (2).txt"] {
+            fs::write(own.out().join("x").join(name), "ancien").unwrap();
+        }
+        let left = std::sync::Mutex::new(answers.clone().into_iter());
+        let ctl = OpCtl::answering(move |list| {
+            let mut left = left.lock().unwrap();
+            (list.iter().zip(&mut *left))
+                .filter_map(|(c, r)| Some((path::join(&c.folder, &c.name), r?)))
+                .collect()
+        });
+        let out = own.ops.run(work, &ctl);
+        out_of_bin(&out);
+        let text = |n: &str| fs::read_to_string(own.out().join("x").join(n)).unwrap();
+        assert_eq!([text("a.txt"), text("A (2).txt")], want, "{answers:?}");
+        assert_eq!(out.failed.len(), failed, "{answers:?}: {out:?}");
+    }
+    // (one member under another name)
+    fs::write(own.out().join("b.txt"), "ancien").unwrap();
+    let work = extract(
+        &one,
+        &[member("x/a.txt", false)],
+        "x",
+        &own.out().join("b.txt"),
+    );
+    let out = own.ops.run(&work, &OpCtl::answering(|_| Vec::new()));
+    assert_eq!(out.failed.len(), 1, "{out:?}");
 }
 
 /// Extracted where it is, an archive that holds a file of its own name is not replaced by it.
@@ -414,7 +667,10 @@ fn skipped_links_are_counted_and_a_dangerous_name_stops_all() {
     let zip = own.zip("a.zip", &[("d/a.txt", b"a"), ("d/lien->", b"C:\\Windows")]);
     let all = |zip: &Path| extract(zip, &[member("d", true)], "", &own.out());
     let out = own.run(&all(&zip));
-    assert_eq!(out.links, 1);
+    assert_eq!(
+        (out.links, &out.links_named[..]),
+        (1, &[r"d\lien".to_string()][..])
+    );
     has(&own.out(), &[(r"d\", ""), (r"d\a.txt", "a")]);
     fs::remove_dir_all(own.out().join("d")).unwrap();
     let zip = own.zip("b.zip", &[("d/a.txt", b"a"), ("d/../../x.txt", b"x")]);
@@ -425,6 +681,98 @@ fn skipped_links_are_counted_and_a_dangerous_name_stops_all() {
     );
     has(&own.out(), &[]);
     assert!(out.done.is_empty() && !own.dir.join("x.txt").exists());
+}
+
+/// What « Ignorer », or the rule, left out is counted: without an error, it would seem done.
+#[test]
+fn files_ignored_are_counted() {
+    let own = Own::new("ignored");
+    let zip = own.zip(
+        "a.zip",
+        &[("a.txt", b"neuf"), ("b.txt", b"b"), ("c.txt", b"c")],
+    );
+    for name in ["a.txt", "b.txt"] {
+        fs::write(own.out().join(name), "ancien").unwrap();
+    }
+    let all = ["a.txt", "b.txt", "c.txt"].map(|n| member(n, false));
+    let out = own.answering(&extract(&zip, &all, "", &own.out()), Resolve::Skip);
+    assert_eq!((out.skipped, out.failed.len()), (2, 0));
+    let whole = Work::Unpack {
+        archives: vec![zip.clone()],
+        dest: own.dir.join("autre"),
+        on_conflict: OnConflict::Skip,
+        answers: Vec::new(),
+        asked: Vec::new(),
+    };
+    fs::create_dir_all(own.dir.join("autre")).unwrap();
+    assert_eq!(own.run(&whole).skipped, 0);
+    // copied from the disk
+    let one = own.dir.join("a.txt");
+    fs::write(&one, "neuf").unwrap();
+    for (rule, answer) in [
+        (OnConflict::Ask, Resolve::Skip),
+        (OnConflict::Skip, Resolve::Replace),
+    ] {
+        let copy = Work::Transfer {
+            mode: Mode::Copy,
+            sources: vec![Source::new(&own.dir, "a.txt", false)],
+            dest: own.out(),
+            folder: true,
+            on_conflict: rule,
+            answers: Vec::new(),
+            asked: Vec::new(),
+        };
+        assert_eq!(own.answering(&copy, answer).skipped, 1);
+    }
+}
+
+/// An agent's destination that is gone is no new name, and no folder to make; what the person typed
+/// is.
+#[test]
+fn a_folder_gone_is_no_name_for_an_agent() {
+    let own = Own::new("gone");
+    let zip = own.zip("a.zip", &[("a.txt", b"neuf")]);
+    let gone = own.dir.join("Factures");
+    let moved = own.dir.join("a.txt");
+    fs::write(&moved, "x").unwrap();
+    let transfer = |mode| Work::Transfer {
+        mode,
+        sources: vec![Source::new(&own.dir, "a.txt", false)],
+        dest: gone.clone(),
+        folder: true,
+        on_conflict: OnConflict::Ask,
+        answers: Vec::new(),
+        asked: Vec::new(),
+    };
+    let unpack = Work::Unpack {
+        archives: vec![zip.clone()],
+        dest: gone.clone(),
+        on_conflict: OnConflict::Ask,
+        answers: Vec::new(),
+        asked: Vec::new(),
+    };
+    let one = extract(&zip, &[member("a.txt", false)], "", &gone);
+    let pack = Work::Compress {
+        sources: vec![Source::new(&own.dir, "a.txt", false)],
+        dest: gone.join("b.zip"),
+        format: hold_core::ops::PackFormat::Zip,
+        level: Default::default(),
+        delete_after: false,
+    };
+    let (copy, move_) = (transfer(Mode::Copy), transfer(Mode::Move));
+    for work in [copy, move_, one.clone(), unpack, pack] {
+        let out = own
+            .ops
+            .run(&work, &OpCtl::answering_as(true, |_| Vec::new()));
+        let why = out.fatal.as_deref().unwrap_or_default();
+        assert!(why.contains("n'existe plus"), "{work:?}: {out:?}");
+        assert!(!gone.exists() && moved.exists() && out.done.is_empty());
+    }
+    own.run(&one);
+    assert_eq!(fs::read_to_string(&gone).unwrap(), "neuf");
+    fs::remove_file(&gone).unwrap();
+    own.run(&transfer(Mode::Move));
+    assert_eq!(fs::read_to_string(&gone).unwrap(), "x");
 }
 
 /// Both know the same sentence.
@@ -1051,6 +1399,7 @@ fn an_old_file_set_aside_goes_last_or_comes_back() {
     };
     let mut r = Replaced {
         aside: vec![set_aside("a.txt"), set_aside("b.txt"), set_aside("c.txt")],
+        ..super::Replaced::default()
     };
     // a: replaced. b: the new one took another name. c: someone took the place meanwhile
     fs::write(own.out().join("a.txt"), "neuf").unwrap();
