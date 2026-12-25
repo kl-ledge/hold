@@ -655,7 +655,13 @@ impl Client {
     /// The next line; an empty one once Hold closed the connection.
     #[track_caller]
     fn line(&self) -> Vec<u8> {
-        match self.lines.recv_timeout(LONG) {
+        self.line_within(LONG)
+    }
+
+    /// The same, waited for `patience`.
+    #[track_caller]
+    fn line_within(&self, patience: Duration) -> Vec<u8> {
+        match self.lines.recv_timeout(patience) {
             Ok(line) => line,
             Err(mpsc::RecvTimeoutError::Disconnected) => Vec::new(),
             Err(mpsc::RecvTimeoutError::Timeout) => panic!("no message came"),
@@ -678,8 +684,16 @@ impl Client {
 
     #[track_caller]
     fn ask(&mut self, body: Request) -> Reply {
+        self.ask_within(body, LONG)
+    }
+
+    /// As [`ask`](Self::ask), for a request Hold may answer only after `patience`: one that asks
+    /// it to wait.
+    #[track_caller]
+    fn ask_within(&mut self, body: Request, patience: Duration) -> Reply {
         self.send(7, body);
-        let frame = self.reply().expect("a reply");
+        let line = self.line_within(patience);
+        let frame: Frame<Reply> = read_frame(&mut line.as_slice()).unwrap().expect("a reply");
         assert_eq!(frame.id, 7);
         frame.body
     }

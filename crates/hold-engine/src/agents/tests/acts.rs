@@ -84,9 +84,12 @@ impl Client {
         }
     }
 
+    /// Operation `id`, which Hold waits for `wait_s` seconds at most: the answer may come that
+    /// late, and the client waits for it longer still.
     #[track_caller]
     pub(super) fn operation(&mut self, id: OpId, wait_s: u32) -> OperationReply {
-        match self.ask(Request::Operation { id, wait_s }) {
+        let patience = Duration::from_secs(wait_s.into()) + LONG;
+        match self.ask_within(Request::Operation { id, wait_s }, patience) {
             Reply::Operation(op) => op,
             other => panic!("no operation: {other:?}"),
         }
