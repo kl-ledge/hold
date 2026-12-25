@@ -440,11 +440,44 @@ function Test-Agents([string]$Program, [string]$Work) {
     }
     AgentStep '« Montrer » opens the folder of the copies and closes the panel' {
         & $script:MakeCopies
-        Open-Panel
-        Invoke-RowButton 'Copier 2' 'Montrer'
-        [void](Wait-Until 'the active pane is on the folder' 10 { $s = Get-State; $s.panes[$s.activePane].tab.path -eq $To })
-        [void](Wait-Until 'the panel closes' 5 { -not (Test-Panel) })
-        Save-Shot 'agents-shown'
+        # (programs in the pane behind the panel: the one that the second click would start writes its marker)
+        $behind = (Get-State).panes[1].tab.path
+        $programs = @(1..40 | ForEach-Object { Join-Path $behind ('derriere-{0:D2}.exe' -f $_) })
+        try {
+            foreach ($program in $programs) { Copy-Item (Join-Path $F.Originals 'programme.exe') $program }
+            [void](Wait-Until 'the pane behind lists the programs' 10 { (Get-State).panes[1].tab.rowCount -ge $programs.Count })
+            # what each click falls on, as the page has it before anything stops it
+            [void](Read-Page "(() => { addEventListener('click', (e) => window.smokeShown?.push((e.target.closest('.hold-row') ?? e.target).innerText.trim()), true); return true; })()")
+            $button = Get-RowButton 'Copier 2' 'Montrer'
+            for ($try = 0; $try -lt 5; $try++) {
+                Open-Panel
+                [void](Read-Page '(() => { window.smokeShown = []; return true; })()')
+                $between = Invoke-DoubleClick $button '« Montrer »' "({ contains: (e) => !!e?.closest('.hold-row') })"
+                if ($null -ne $between) { break }
+            }
+            Assert-That ($null -ne $between) 'no row was behind « Montrer » in time for the second click of a double click'
+            Write-Host "between the two clicks: $between ms"
+            [void](Wait-Until 'the active pane is on the folder' 10 { $s = Get-State; $s.panes[$s.activePane].tab.path -eq $To })
+            [void](Wait-Until 'the panel closes' 5 { -not (Test-Panel) })
+            # (the time for a program to start)
+            Start-Sleep -Seconds 3
+            Save-Shot 'agents-shown'
+            $clicks = (Read-Page "smokeShown.join('|')") -replace '\s+', ' '
+            Assert-That ($clicks -match '^Montrer\|.*derriere-') "the second click did not fall on a program, but: $clicks"
+            Assert-That (-not (Test-Path $F.Marker)) 'the second click started the program behind the panel'
+            $front = [Desk]::GetForegroundWindow()
+            Assert-That ($front -eq $script:Window) "« $([Desk]::Title($front)) » came to the front"
+            $s = Get-State
+            Assert-That ($s.panes[$s.activePane].tab.path -eq $To) 'the second click left the folder'
+            Assert-That ($s.panes[1].tab.path -eq $behind) 'the second click changed the pane behind'
+            Assert-That (-not ($s.viewer -or $s.dialog)) 'the second click opened something in Hold'
+        }
+        finally {
+            # (a program just started holds its file a moment)
+            try { [void](Wait-Until 'the programs are taken away' 10 { Remove-Item -ErrorAction Ignore $programs; -not @($programs | Where-Object { Test-Path $_ }) }) }
+            catch { Add-Warning "$_" }
+            Remove-Item -ErrorAction Ignore $F.Marker
+        }
     }
     AgentStep '« Annuler » in the panel takes the copies away' {
         & $script:MakeCopies
