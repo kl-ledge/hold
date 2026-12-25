@@ -9,7 +9,7 @@ afterEach(cleanup);
 const view = (asking: number, running: number, label: string): AgentsView => ({ agents: [], asking, running, label, approval: null });
 
 test("a question shows on the indicator, before what is under way", () => {
-  const label = "Agents : 1 question, 2 opérations en cours";
+  const label = "Agents : 1 demande, 2 opérations en cours";
   render(<AgentsIndicator view={view(1, 2, label)} open={false} onToggle={() => {}} />);
   const chip = screen.getByRole("button", { name: label });
   expect(chip.title).toBe(label);
