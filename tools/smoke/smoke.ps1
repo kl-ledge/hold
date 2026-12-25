@@ -852,6 +852,18 @@ try {
         Assert-NoPanic
     }
     Stop-Leftover
+
+    # ---- Hold closed, started by an agent's call ----
+    # (hold-mcp.exe starts the hold.exe beside it, and the installer does not bring it yet)
+    $Beside = Join-Path (Split-Path $Exe) 'hold-mcp.exe'
+    Copy-Item $Mcp $Beside
+    try { Test-Background $Beside $Exe $AppData $Work }
+    finally {
+        try { Stop-Agent } catch { Write-Host "the agent: $_" }
+        try { Stop-Other } catch { Write-Host "the other program: $_" }
+        Get-Process hold -ErrorAction Ignore | Stop-Process -Force
+        Remove-Item $Beside
+    }
 }
 catch {
     # (the run itself broke, outside a check)
