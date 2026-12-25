@@ -206,10 +206,16 @@ impl Agents {
         self.ops.iter_mut().find(|o| o.id == id)
     }
 
-    /// Operation `id` if `by` may act on it: the person (`None`) on any, an agent on its own.
+    /// Whether `agent` is still connected. What it asked before it left may come after.
+    pub fn is_in(&self, agent: AgentId) -> bool {
+        self.joined.iter().any(|a| a.id == agent)
+    }
+
+    /// Operation `id` if `by` may act on it: the person (`None`) on any, an agent on its own while it
+    /// is connected.
     fn of(&self, by: Option<AgentId>, id: OpId) -> Result<&Kept, String> {
         self.op(id)
-            .filter(|o| by.is_none_or(|agent| o.agent == agent))
+            .filter(|o| by.is_none_or(|agent| o.agent == agent && self.is_in(agent)))
             .ok_or_else(|| messages::AGENT_OP_UNKNOWN.to_string())
     }
 
@@ -249,6 +255,11 @@ impl Core {
         id
     }
 
+    /// Whether `agent` is still connected.
+    pub fn agent_is_in(&self, agent: AgentId) -> bool {
+        self.agents.is_in(agent)
+    }
+
     /// The agent's connection ended: the deletions it asks for are withdrawn, and its operations
     /// stopped on a question are cancelled. The others go to their end, those answered and an undo
     /// the person asked for too.
@@ -261,6 +272,12 @@ impl Core {
             self.stop_agent_op(id, &mut fx);
         }
         fx
+    }
+
+    /// Whether nothing is under way, waiting or asked: no operation, undo or extraction, the
+    /// person's or an agent's, and no deletion that waits for the person's yes.
+    pub fn at_rest(&self) -> bool {
+        !self.has_unfinished_ops() && self.agents.ops.iter().all(|o| o.end.is_some())
     }
 
     /// Whether `agent` may have one more operation ([`AGENT_OPS`]); the error is for it. For the
@@ -319,7 +336,7 @@ impl Core {
         if let Some(op) = self.agents.op_mut(id) {
             (op.touched, op.elsewhere) = (touched, elsewhere);
         }
-        if !self.agents.joined.iter().any(|a| a.id == agent) {
+        if !self.agents.is_in(agent) {
             // (it left meanwhile: nobody follows it any more)
             self.agent_op_unstarted(id, work, AgentOpState::Cancelled, Outcome::default());
             return (id, fx);
@@ -361,7 +378,7 @@ impl Core {
         if let Some(op) = self.agents.op_mut(id) {
             op.deletes = deletes;
         }
-        if self.agents.joined.iter().any(|a| a.id == agent) {
+        if self.agents.is_in(agent) {
             self.ask_approval(id, work);
         } else {
             // (it left meanwhile: its requests are withdrawn)

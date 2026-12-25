@@ -19,7 +19,7 @@ impl Core {
     /// are not listed: the start does it, for those shown.
     pub fn open_request(&mut self, request: OpenRequest) -> Effects {
         let (dir, name) = match &request {
-            OpenRequest::Front => return Effects::default(),
+            OpenRequest::Front | OpenRequest::Background => return Effects::default(),
             OpenRequest::Folder(text) => (path::clean(text), None),
             OpenRequest::Select(text) => match path::clean(text) {
                 Some(whole) => match (path::parent(&whole), path::file_name(&whole)) {
@@ -45,7 +45,7 @@ impl Core {
                 let (p, t) = self.active();
                 self.tab_mut(p, t).alert = Some(messages::invalid_path(&text));
             }
-            (None, OpenRequest::Front) => {}
+            (None, OpenRequest::Front | OpenRequest::Background) => {}
         }
         if self.started {
             self.follow_preview(&mut fx);

@@ -98,13 +98,20 @@ struct Connected<'a> {
 }
 
 impl<'a> Connected<'a> {
-    fn new(agents: &'a Agents, client: String) -> Self {
-        agents.count.fetch_add(1, Ordering::SeqCst);
+    /// `None` when Hold takes no more agents ([`Agents::shut_if_none`]).
+    fn new(agents: &'a Agents, client: String) -> Option<Self> {
+        {
+            let mut door = agents.door();
+            if door.shut {
+                return None;
+            }
+            door.count += 1;
+        }
         let joined = move |core: &mut hold_core::state::Core| {
             (core.agent_joined(&client), Default::default())
         };
         let id = agents.hub.intent_wait(joined);
-        Self { agents, id }
+        Some(Self { agents, id })
     }
 }
 
@@ -113,7 +120,7 @@ impl Drop for Connected<'_> {
         if let Some(id) = self.id {
             self.agents.hub.intent(move |core| core.agent_left(id));
         }
-        self.agents.count.fetch_sub(1, Ordering::SeqCst);
+        self.agents.door().count -= 1;
     }
 }
 
@@ -142,7 +149,9 @@ pub(super) fn run(agents: &Arc<Agents>, wire: Box<dyn Wire>) {
         let _ = write_frame(&mut writer, &refused);
         return;
     }
-    let connected = Connected::new(agents, client_name(&hello.client));
+    let Some(connected) = Connected::new(agents, client_name(&hello.client)) else {
+        return;
+    };
     if write_frame(&mut writer, &Welcome::Ready { protocol: PROTOCOL }).is_err() {
         return;
     }

@@ -22,7 +22,7 @@ struct Told {
 }
 
 impl Link for Told {
-    fn call(&self, request: Request) -> Result<Reply, String> {
+    fn call(&self, request: Request, _: &GivenUp) -> Result<Reply, String> {
         self.asked.lock().unwrap().send(request).unwrap();
         self.answers.lock().unwrap().remove(0)
     }
@@ -929,4 +929,65 @@ fn a_tool_takes_no_word_to_replace() {
     let (server, asked) = server(ubuntu(), Ok(Reply::Done));
     talk(server, "test", &[call("copy", args)]);
     assert!(asked.try_recv().is_err(), "Hold was asked");
+}
+
+/// A client that cancels a call: the link is told at once, whatever it is waiting for.
+#[test]
+fn a_cancelled_call_is_given_up() {
+    struct Waits(Mutex<Sender<&'static str>>);
+    impl Link for Waits {
+        fn call(&self, _: Request, given_up: &GivenUp) -> Result<Reply, String> {
+            let tell = self.0.lock().unwrap();
+            tell.send("called").unwrap();
+            let end = std::time::Instant::now() + LONG;
+            while !given_up.is() && std::time::Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let said = if given_up.is() { "given up" } else { "waited" };
+            tell.send(said).unwrap();
+            Err(String::new())
+        }
+    }
+    let (tell, told) = mpsc::channel();
+    let link = Arc::new(Waits(Mutex::new(tell)));
+    let server = Server::new(ubuntu(), link, ClientName::default());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let talk = async {
+        let (ours, theirs) = tokio::io::duplex(1 << 20);
+        tokio::spawn(async move {
+            let running = server.serve(theirs).await.unwrap();
+            running.waiting().await.unwrap();
+        });
+        let (reader, mut writer) = tokio::io::split(ours);
+        let mut lines = BufReader::new(reader).lines();
+        let ready = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+        let cancel = json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
+            "params": {"requestId": 1}});
+        let folder = call("create_folder", json!({"path": "/mnt/c/a"}));
+        let mut send = async |message: Value| {
+            let line = format!("{message}\n");
+            writer.write_all(line.as_bytes()).await.unwrap();
+        };
+        // (the server's thread is this one: it is let run between two looks)
+        let next = async || {
+            loop {
+                match told.try_recv() {
+                    Ok(said) => return said,
+                    Err(_) => tokio::time::sleep(Duration::from_millis(5)).await,
+                }
+            }
+        };
+        send(initialize("test")).await;
+        lines.next_line().await.unwrap().unwrap();
+        send(ready).await;
+        send(folder).await;
+        assert_eq!(next().await, "called");
+        send(cancel).await;
+        assert_eq!(next().await, "given up");
+    };
+    let talked = runtime.block_on(async { tokio::time::timeout(LONG, talk).await });
+    talked.expect("the link was not told");
 }

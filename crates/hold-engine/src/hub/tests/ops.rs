@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -16,6 +16,7 @@ use hold_core::ops::{
 use hold_core::settings::Copies;
 use hold_core::snapshot::{ListingState, Snapshot};
 use hold_core::state::{AgentOpState, Conflict, ConflictChoice, Core, Effects, Facts, OpJob};
+use hold_core::update::UpdateView;
 
 use super::{Rig, rig};
 use crate::ops::{OpCtl, OpSource};
@@ -642,6 +643,61 @@ fn closing_during_question_cancels() {
     );
 }
 
+/// The pill during a copy: the person is asked, then the copy is seen ended before anything is
+/// installed, and nothing starts behind it.
+#[test]
+fn an_update_waits_for_what_is_being_written() {
+    let r = rig(None);
+    r.ready();
+    let version = || "0.9.0".to_string();
+    r.hub.intent_wait(move |core| {
+        core.set_update(UpdateView::Ready { version: version() });
+        Effects::default()
+    });
+    // (a slow share: it stops a while after it was told to)
+    let stops = Arc::new(AtomicBool::new(false));
+    let now = stops.clone();
+    r.ops.behave(move |_, ctl| {
+        while !(ctl.cancelled() && now.load(Ordering::SeqCst)) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        Outcome {
+            cancelled: true,
+            ..Outcome::default()
+        }
+    });
+    r.copy("a.txt", r"E:\un");
+    until("the copy", || r.ops.runs.lock().unwrap().len() == 1);
+    let installs = || r.app.installs.load(Ordering::SeqCst);
+
+    r.hub.intent_wait(|core| core.install_update());
+    assert_eq!(r.snap().dialog.map(|d| d.kind), Some(DialogKind::Quit));
+    assert_eq!(installs(), 0);
+    r.hub
+        .intent_wait(|core| core.dialog_submit("", OnConflict::Ask, false, core.dialog_shown()));
+    assert_eq!(installs(), 1);
+    assert!(!r.hub.quitting(), "its window does not close by itself");
+    assert!(!r.hub.agents_may_connect());
+    let short = Duration::from_millis(50);
+    assert!(!r.hub.close_ops(short), "still writing");
+    stops.store(true, Ordering::SeqCst);
+    assert!(r.hub.close_ops(Duration::from_secs(20)));
+
+    // what is asked from then on is not started
+    r.ops.behave(|_, _| Outcome::default());
+    r.copy("b.txt", r"E:\deux");
+    assert!(r.hub.close_ops(Duration::from_secs(20)));
+    assert_eq!(r.ops.runs.lock().unwrap().len(), 1);
+
+    // not installed after all
+    r.hub.reopen_ops();
+    r.hub
+        .intent_wait(move |core| core.update_put_off(version()));
+    assert!(r.hub.agents_may_connect());
+    r.copy("c.txt", r"E:\trois");
+    until("the copy", || r.ops.runs.lock().unwrap().len() == 2);
+}
+
 #[test]
 fn a_hub_dropped_during_a_question_lets_its_thread_go() {
     let r = rig(None);
@@ -957,7 +1013,8 @@ mod on_disk {
                 snapshots: Mutex::new(tx),
                 published: std::sync::atomic::AtomicUsize::new(0),
                 opened: Mutex::new(Vec::new()),
-                quit: std::sync::atomic::AtomicBool::new(false),
+                quit: AtomicBool::new(false),
+                installs: std::sync::atomic::AtomicUsize::new(0),
                 agents: std::sync::atomic::AtomicUsize::new(0),
                 logs: Mutex::new(Vec::new()),
                 launched: Mutex::new(Vec::new()),

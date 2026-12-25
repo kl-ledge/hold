@@ -15,18 +15,18 @@ pub async fn preview_text(app: AppHandle, token: ViewToken) -> Option<String> {
 /// « Précédent » (-1), « Suivant » (1): the viewer goes `delta` files down the list, the
 /// pane's cursor with it.
 #[tauri::command]
-pub async fn viewer_step(app: AppHandle, delta: i32) {
+pub fn viewer_step(app: AppHandle, delta: i32) {
     hub(&app).intent(move |core| core.viewer_step(delta));
 }
 
 /// « Fermer », a click beside the viewer.
 #[tauri::command]
-pub async fn viewer_close(app: AppHandle) {
+pub fn viewer_close(app: AppHandle) {
     hub(&app).intent(|core| core.viewer_close());
 }
 
 /// « Ouvrir »: the file the viewer is on, with its default program.
 #[tauri::command]
-pub async fn viewer_open(app: AppHandle) {
+pub fn viewer_open(app: AppHandle) {
     hub(&app).intent(|core| core.viewer_open_file());
 }

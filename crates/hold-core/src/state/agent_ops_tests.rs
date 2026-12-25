@@ -470,6 +470,21 @@ fn the_person_undoes_any() {
     }
 }
 
+/// What it asked before it left, and comes after: nothing starts.
+#[test]
+fn an_agent_that_left_undoes_and_stops_nothing() {
+    let mut core = sample();
+    let agent = core.agent_joined("claude-code");
+    let (id, _) = core.agent_start(agent, copy("a.txt", r"E:\S"), true);
+    core.on_op_lanes(id, disk(1));
+    core.on_op_done(id, did(vec![copied("a.txt", r"E:\S")]));
+    let (goes_on, _) = core.agent_start(agent, copy("b.txt", r"E:\S"), true);
+    core.agent_left(agent);
+    assert!(core.agent_undo(Some(agent), id).is_err());
+    assert!(core.agent_cancel(Some(agent), goes_on).is_err());
+    assert!(core.agent_undo(None, id).is_ok(), "the person can");
+}
+
 /// The undo the person asked for is not the agent's to stop.
 #[test]
 fn an_agent_does_not_stop_the_person_s_undo() {

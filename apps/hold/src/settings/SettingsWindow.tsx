@@ -1,5 +1,6 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { afterIntents } from "../lib/intentOrder";
 import { matchKey, pressOf } from "../lib/keyboard";
 import { useMedia } from "../lib/useNarrow";
 import { favoriteEdit, filesFocus, keymapReset, settingsApply, settingsOpenFile, settingsShowBackup, settingsUndo, uiScaleStep } from "../lib/ipc";
@@ -19,6 +20,9 @@ import { rowMatches, SECTIONS, type Row, type SectionContext, type SectionId } f
 function send(name: string, call: Promise<unknown>): void {
   call.catch((error: unknown) => console.error(`${name} failed`, error));
 }
+
+/** Closes the window, once the changes just made have left it. */
+const closeWindow = () => afterIntents(() => send("close", getCurrentWindow().close()));
 
 /** What the bottom line shows for a while: a change, with Annuler when it can be undone, or the file read again. */
 type Toast = { kind: "change"; text: string; undoable: boolean } | { kind: "reloaded" };
@@ -238,7 +242,7 @@ export function SettingsWindow({
         searchRef.current?.select();
       } else if (e.key === "Escape" && !e.defaultPrevented) {
         e.preventDefault();
-        send("close", getCurrentWindow().close());
+        closeWindow();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -352,7 +356,7 @@ export function SettingsWindow({
             {section === "general" && settings.file.state === "setAside" && (
               <Banner
                 tone="warn"
-                title="settings.json ne se lisait pas au lancement : Hold l’a mis de côté et a repris les réglages par défaut."
+                title={`settings.json ne se lisait pas au lancement : Hold l’a mis de côté et a repris les réglages par défaut.${settings.values.agents ? "" : " L’accès des agents est éteint."}`}
                 detail={settings.file.backup.split(/[\\/]/).pop() ?? settings.file.backup}
               >
                 <button type="button" className="hold-set-banner-button" onClick={() => send("settings_show_backup", settingsShowBackup())}>
@@ -663,7 +667,7 @@ function SettingsTitleBar() {
           <path d="M0 5h10" />
         </svg>
       </button>
-      <button type="button" className="hold-winbtn hold-winbtn-close" aria-label="Fermer" onClick={() => send("close", win.close())}>
+      <button type="button" className="hold-winbtn hold-winbtn-close" aria-label="Fermer" onClick={closeWindow}>
         <svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10">
           <path d="M0 0l10 10M10 0L0 10" />
         </svg>

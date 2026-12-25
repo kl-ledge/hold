@@ -1,6 +1,12 @@
 //! Tauri commands: each hands an intent to the hub ([`Hub::intent`]) or reads from it, and
-//! returns. All are `async`, so that they run off the window's thread: an intent may wait
-//! for a listing's hand-over to end (see `hold_engine::lister::Lister`).
+//! returns.
+//!
+//! One that queues an intent is a plain `fn`: Tauri runs it on the window's thread, as it
+//! arrives, and the hub only queues it. As an `async fn` it would be a task of its own, and two
+//! tasks may run in the other order. The page sends these one at a time (`intent` in
+//! `src/lib/intentOrder.ts`), since WebView2 may also swap two requests on their way. Every other
+//! command is `async`, off the window's thread: it reads the state, whose lock an intent may hold
+//! for long, or waits for the disk. `order.rs` checks both.
 //!
 //! A new command is written in five places: its function here, `generate_handler!` in
 //! `main.rs`, the list of `build.rs`, its `allow-…` line in `capabilities/main.json`, and
@@ -23,6 +29,8 @@ pub mod update;
 
 #[cfg(test)]
 mod allow_list;
+#[cfg(test)]
+mod order;
 
 use hold_core::snapshot::Snapshot;
 use hold_engine::hub::Hub;

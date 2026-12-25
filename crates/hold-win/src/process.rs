@@ -1,10 +1,15 @@
 //! Which processes live, and since when: a number alone is given again to another process.
 
+use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt;
+use std::path::PathBuf;
+
 use windows::Win32::Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, FILETIME, WAIT_TIMEOUT};
 use windows::Win32::System::Threading::{
-    GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
-    WaitForSingleObject,
+    GetProcessTimes, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW, WaitForSingleObject,
 };
+use windows::core::PWSTR;
 
 /// What is known of a process by its number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +61,30 @@ pub fn process(pid: u32) -> Process {
     }
 }
 
+/// The program process `pid` runs, its full path; `None` when it is gone or Windows does not say.
+pub fn program_of(pid: u32) -> Option<PathBuf> {
+    let mut path = vec![0u16; 32 * 1024];
+    let mut long = path.len() as u32;
+    // SAFETY: plain values; the handle given is closed below.
+    // https://learn.microsoft.com/windows/win32/api/processthreadsapi/nf-processthreadsapi-openprocess
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    // SAFETY: the live handle opened above; `path` is writable for the `long` characters told.
+    // https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-queryfullprocessimagenamew
+    let told = unsafe {
+        QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            PWSTR(path.as_mut_ptr()),
+            &mut long,
+        )
+    };
+    // SAFETY: the handle opened above, closed once.
+    // https://learn.microsoft.com/windows/win32/api/handleapi/nf-handleapi-closehandle
+    let _ = unsafe { CloseHandle(handle) };
+    told.ok()?;
+    Some(OsString::from_wide(&path[..long as usize]).into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,5 +106,12 @@ mod tests {
         other.wait().unwrap();
         // (its handle is still open here)
         assert_eq!(process(other.id()), Process::Gone);
+    }
+
+    #[test]
+    fn a_program_is_known_by_its_process() {
+        let me = std::env::current_exe().unwrap();
+        assert_eq!(program_of(std::process::id()), Some(me));
+        assert_eq!(program_of(0), None);
     }
 }

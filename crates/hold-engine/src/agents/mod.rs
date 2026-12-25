@@ -7,6 +7,7 @@
 //! The state is reached through a [`HubHandle`], its lock held only to read memory; the disk is
 //! read on the requests' threads.
 
+pub mod idle;
 mod ops;
 mod read;
 mod session;
@@ -16,8 +17,8 @@ mod tests;
 pub(crate) use ops::still_there;
 
 use std::io::{self, BufRead, Write};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use hold_core::listing::TabId;
 
@@ -54,6 +55,15 @@ pub struct AgentSources {
     pub front: Arc<dyn Fn() + Send + Sync>,
 }
 
+/// Who is in, and whether others may come: one lock for both, so that no agent comes between the
+/// look that finds nobody and the door that shuts.
+#[derive(Default)]
+struct Door {
+    /// How many agents are connected.
+    count: usize,
+    shut: bool,
+}
+
 /// The agents' service.
 pub struct Agents {
     hub: HubHandle,
@@ -62,7 +72,7 @@ pub struct Agents {
     finder: Finder,
     /// The next search's number in `finder`, where a search belongs to a tab.
     next_search: AtomicU64,
-    count: AtomicUsize,
+    door: Mutex<Door>,
     /// A test's: looking at an operation panics.
     #[cfg(test)]
     breaks: std::sync::atomic::AtomicBool,
@@ -76,7 +86,7 @@ impl Agents {
             finder: Finder::new(sources.find.clone(), sources.index.clone()),
             sources,
             next_search: AtomicU64::new(u64::MAX / 2),
-            count: AtomicUsize::new(0),
+            door: Mutex::default(),
             #[cfg(test)]
             breaks: Default::default(),
         })
@@ -93,7 +103,25 @@ impl Agents {
 
     /// How many agents are connected.
     pub fn count(&self) -> usize {
-        self.count.load(Ordering::SeqCst)
+        self.door().count
+    }
+
+    /// Shuts the door if no agent is connected, and says whether it did. From then on a client that
+    /// greets is turned away without a welcome: none of its requests was sent, and it can call the
+    /// next Hold.
+    pub fn shut_if_none(&self) -> bool {
+        let mut door = self.door();
+        door.shut |= door.count == 0;
+        door.shut
+    }
+
+    /// Lets agents in again after [`shut_if_none`](Self::shut_if_none).
+    pub fn open_again(&self) {
+        self.door().shut = false;
+    }
+
+    fn door(&self) -> MutexGuard<'_, Door> {
+        self.door.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn new_search(&self) -> TabId {
