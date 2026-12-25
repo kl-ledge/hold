@@ -16,6 +16,7 @@ use crate::format::{datetime_fr, size_fr};
 use crate::listing::ListError;
 use crate::messages;
 use crate::messages::count_fr;
+use crate::ops::dest::{self, DestRefusal};
 use crate::ops::{About, OnConflict, Resolve, Source, Stamp, SyncCopy, Work};
 use crate::path;
 use crate::settings::CompareOptions;
@@ -129,6 +130,8 @@ pub(crate) struct CompareWin {
     pub end: Option<CompareEnd>,
     /// « Synchroniser… »'s confirmation, while it is open.
     pub confirm: Option<SyncAsk>,
+    /// Why the paths typed in the fields were refused, until the window compares again.
+    pub refused: Option<String>,
 }
 
 /// A part of the synchronisation its confirmation can leave out.
@@ -442,6 +445,40 @@ pub struct CompareEndView {
     pub too_deep: usize,
 }
 
+impl CompareEndView {
+    /// What the comparison left aside, in words: « Comparaison arrêtée : tout n’a pas été vu.
+    /// 2 emplacements illisibles. 1 lien vers un dossier, non suivi. 3 dossiers trop profonds,
+    /// non ouverts. »; `None` when it saw everything.
+    pub fn note(&self) -> Option<String> {
+        let many = |n: usize, one: &str, more: &str| {
+            (n > 0).then(|| format!("{} {}.", count_fr(n as u64), if n > 1 { more } else { one }))
+        };
+        let words: Vec<String> = [
+            self.stopped
+                .then(|| "Comparaison arrêtée : tout n’a pas été vu.".to_string()),
+            many(
+                self.unreadable,
+                "emplacement illisible",
+                "emplacements illisibles",
+            ),
+            many(
+                self.links_not_entered,
+                "lien vers un dossier, non suivi",
+                "liens vers des dossiers, non suivis",
+            ),
+            many(
+                self.too_deep,
+                "dossier trop profond, non ouvert",
+                "dossiers trop profonds, non ouverts",
+            ),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        (!words.is_empty()).then(|| words.join(" "))
+    }
+}
+
 /// « Comparer les dossiers », as the snapshot carries it (without its lines).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -472,6 +509,9 @@ pub struct CompareView {
     pub alert: Option<String>,
     /// How the last comparison ended; `None` while one runs.
     pub end: Option<CompareEndView>,
+    /// What the last comparison left aside, in words, after the bilan
+    /// ([`CompareEndView::note`]); `None` when it saw everything, or while one runs.
+    pub end_note: Option<String>,
     /// « Synchroniser… »'s confirmation, while it is open.
     pub confirm: Option<SyncConfirmView>,
 }
@@ -604,6 +644,7 @@ impl Core {
             seen: 0,
             end: None,
             confirm: None,
+            refused: None,
         });
         self.compare_start(&mut fx);
         fx
@@ -623,6 +664,7 @@ impl Core {
         win.shown.clear();
         win.seen = 0;
         win.end = None;
+        win.refused = None;
         win.version += 1;
         fx.compare = Some(CompareJob {
             token,
@@ -667,6 +709,47 @@ impl Core {
         let mut fx = Effects::default();
         if self.compare_free(id).is_some() {
             self.compare_start(&mut fx);
+        }
+        fx
+    }
+
+    /// « Comparer » with the folders typed in the window's fields (`%NOM%` expanded; one not
+    /// from a root is read from the folder it takes the place of): the window compares them from
+    /// nothing, the ways chosen by hand forgotten. A path that cannot be a folder (empty, a
+    /// forbidden character, a server alone) is refused in the alert line, and nothing else
+    /// changes. A folder that does not exist or cannot be listed is said there by the
+    /// comparison, as the panes say it (decision 45). The window stays open either way.
+    pub fn compare_set_paths(&mut self, id: u64, left: &str, right: &str) -> Effects {
+        let mut fx = Effects::default();
+        let Some(win) = (self.compare.as_ref()).filter(|w| w.id == id && w.confirm.is_none())
+        else {
+            return fx;
+        };
+        let read = |typed: &str, base: &Path| -> Result<PathBuf, String> {
+            let typed = self.env.vars.expand(typed);
+            let folder = dest::read(&typed, base).and_then(|p| {
+                dest::not_a_server(&p)?;
+                Ok(p)
+            });
+            folder.map_err(|e| match e {
+                DestRefusal::Empty => compare::TWO_FOLDERS_TYPED.to_string(),
+                e => e.text(),
+            })
+        };
+        let (l, r) = (read(left, &win.left), read(right, &win.right));
+        let Some(win) = self.compare_free(id) else {
+            return fx;
+        };
+        match (l, r) {
+            (Ok(l), Ok(r)) => {
+                win.left = l;
+                win.right = r;
+                self.compare_start(&mut fx);
+            }
+            (Err(why), _) | (_, Err(why)) => {
+                win.refused = Some(why);
+                win.version += 1;
+            }
         }
         fx
     }
@@ -1004,6 +1087,13 @@ impl Core {
             };
             messages::list_failed(e, root, &*self.env.os_message).map(|a| a.text())
         });
+        let alert = win.refused.clone().or(alert);
+        let end = win.end.map(|e| CompareEndView {
+            stopped: e.cancelled,
+            unreadable: e.unreadable_count,
+            links_not_entered: e.links_not_entered,
+            too_deep: e.too_deep,
+        });
         Some(CompareView {
             id: win.id,
             version: win.version,
@@ -1017,12 +1107,8 @@ impl Core {
             busy: win.running.map(|_| compare::busy_text(win.seen)),
             can_sync: tally.to_right + tally.to_left + tally.bins > 0,
             alert,
-            end: win.end.map(|e| CompareEndView {
-                stopped: e.cancelled,
-                unreadable: e.unreadable_count,
-                links_not_entered: e.links_not_entered,
-                too_deep: e.too_deep,
-            }),
+            end_note: end.and_then(|e| e.note()),
+            end,
             confirm: win.chosen().map(|c| confirm_view(win, &c)),
         })
     }

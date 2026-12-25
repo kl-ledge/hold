@@ -1121,3 +1121,121 @@ fn f3_does_nothing_on_a_folder() {
     assert!(core.compare_view(id + 1, 0).preview.is_none());
     assert!(core.compare_view(id, 9).preview.is_none());
 }
+
+#[test]
+fn typed_folders_are_compared_from_nothing() {
+    let (mut core, first) = opened();
+    let id = view(&core).id;
+    core.on_compare_found(first.token, five(), 10);
+    let fx = core.compare_set_paths(id, r" F:\x ", "sous");
+    let job = fx.compare.expect("compared again");
+    assert!(fx.compare_stop, "the first one stopped");
+    assert_eq!(job.left, PathBuf::from(r"F:\x"));
+    assert_eq!(
+        job.right,
+        PathBuf::from(r"E:\b\sous"),
+        "read from the folder it replaces"
+    );
+    let v = view(&core);
+    assert_eq!((v.left.as_str(), v.right.as_str()), (r"F:\x", r"E:\b\sous"));
+    assert_eq!(v.shown, 0, "the old lines are gone");
+    assert!(v.alert.is_none());
+}
+
+#[test]
+fn a_typed_path_that_cannot_be_a_folder_is_refused_in_the_window() {
+    let (mut core, _) = opened();
+    let id = view(&core).id;
+    for (left, right, why) in [
+        ("", r"E:\b", compare::TWO_FOLDERS_TYPED),
+        (
+            r"D:\a",
+            r"\\serveur",
+            r"Indiquez un dossier de ce serveur : \\serveur\partage.",
+        ),
+        (
+            r"D:\a|b",
+            r"E:\b",
+            r#"Un nom ne peut pas contenir \ / : * ? " < > |"#,
+        ),
+    ] {
+        let fx = core.compare_set_paths(id, left, right);
+        assert!(fx.compare.is_none(), "{left:?} {right:?}");
+        let v = view(&core);
+        assert_eq!(v.alert.as_deref(), Some(why));
+        assert_eq!(
+            (v.left.as_str(), v.right.as_str()),
+            (r"D:\a", r"E:\b"),
+            "unchanged"
+        );
+    }
+    // compared again, the refusal goes
+    assert!(core.compare_run(id).compare.is_some());
+    assert!(view(&core).alert.is_none());
+}
+
+#[test]
+fn a_typed_folder_that_does_not_exist_is_said_as_the_panes_say_it() {
+    let (mut core, _) = opened();
+    let id = view(&core).id;
+    let job = core
+        .compare_set_paths(id, r"F:\nulle-part", r"E:\b")
+        .compare
+        .unwrap();
+    core.on_compare_done(
+        job.token,
+        CompareEnd {
+            unreadable_root: Some((Side::Left, ListError::NotFound)),
+            unreadable_count: 1,
+            ..CompareEnd::default()
+        },
+    );
+    let v = view(&core);
+    assert_eq!(
+        v.alert.as_deref(),
+        Some(r"Ce dossier n'existe plus : F:\nulle-part")
+    );
+    assert_eq!(
+        v.left, r"F:\nulle-part",
+        "the window stays on what was typed"
+    );
+}
+
+#[test]
+fn the_end_note_says_what_was_left_aside() {
+    let end = |stopped, unreadable, links_not_entered, too_deep| CompareEndView {
+        stopped,
+        unreadable,
+        links_not_entered,
+        too_deep,
+    };
+    assert_eq!(end(false, 0, 0, 0).note(), None);
+    assert_eq!(
+        end(true, 2, 1, 3).note().as_deref(),
+        Some(
+            "Comparaison arrêtée : tout n’a pas été vu. 2 emplacements illisibles. \
+             1 lien vers un dossier, non suivi. 3 dossiers trop profonds, non ouverts."
+        )
+    );
+    assert_eq!(
+        end(false, 1, 2, 1).note().as_deref(),
+        Some(
+            "1 emplacement illisible. 2 liens vers des dossiers, non suivis. \
+             1 dossier trop profond, non ouvert."
+        )
+    );
+    // in the view: none while it runs, the note once it ended
+    let (mut core, job) = opened();
+    assert_eq!(view(&core).end_note, None);
+    core.on_compare_done(
+        job.token,
+        CompareEnd {
+            too_deep: 3,
+            ..CompareEnd::default()
+        },
+    );
+    assert_eq!(
+        view(&core).end_note.as_deref(),
+        Some("3 dossiers trop profonds, non ouverts.")
+    );
+}
