@@ -109,12 +109,8 @@ impl Core {
             return fx;
         }
         let (p, t) = self.active();
-        if self.on_server(p, t) {
-            self.refused_inside(p, t);
-            return fx;
-        }
         let tab = self.tab(p, t);
-        if tab.shows_results() || self.in_archive(p, t) {
+        if self.on_server(p, t) || tab.shows_results() || self.in_archive(p, t) {
             self.say(p, t, NO_DISK_USAGE);
             return fx;
         }

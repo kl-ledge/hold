@@ -230,8 +230,8 @@ impl Core {
                     self.show_right(None, &mut fx);
                 }
             }
-            // (nothing to swap while the quick view hides a pane)
-            Action::SwapPanes if self.preview.quick => {}
+            // (nothing to swap while the quick view or the measure hides a pane: lot 8, decision 15)
+            Action::SwapPanes if self.preview.quick || self.disk_usage.is_some() => {}
             Action::SwapPanes => {
                 if self.shown() == 1 {
                     self.show_right(None, &mut fx);
@@ -369,6 +369,8 @@ impl Core {
                     self.disk_usage_close(&mut fx);
                 }
             }
+            // no key, menu or palette gives it until its pane comes (lot 8's PR 8: see
+            // `Action::is_coded`); the core opens it when told, for the engine and the PR 8
             Action::DiskUsage => fx = self.disk_usage_toggle(),
             Action::View => self.open_viewer(),
             Action::Edit => self.edit_cursor(&mut fx),
