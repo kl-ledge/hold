@@ -1207,10 +1207,13 @@ fn zip_zipcrypto_read() {
     assert!(needs_password(&arch).unwrap());
     let e = extract(&arch, &out.join("d"), &mut |_| {}, &|| false).unwrap_err();
     assert!(e == ArchiveError::PasswordNeeded);
+    // (1 wrong password in 256 passes the check of the only member, which then looks damaged)
+    let refused = |p: &String| check_password(&arch, &pw_opts(p)).is_err();
+    let wrong = (0..).map(|i| format!("nope{i}")).find(refused).unwrap();
     let e = extract_with(
         &arch,
         &out.join("d"),
-        &pw_opts("nope"),
+        &pw_opts(&wrong),
         &mut |_| {},
         &|| false,
     )
