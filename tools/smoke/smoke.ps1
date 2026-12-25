@@ -74,6 +74,7 @@ function Step([string]$Name, [scriptblock]$Body) {
 . (Join-Path $PSScriptRoot 'page.ps1')
 . (Join-Path $PSScriptRoot 'fixtures.ps1')
 . (Join-Path $PSScriptRoot 'agents.ps1')
+. (Join-Path $PSScriptRoot 'links.ps1')
 . (Join-Path $PSScriptRoot 'installer.ps1')
 . (Join-Path $PSScriptRoot 'limit.ps1')
 
@@ -176,7 +177,7 @@ function Reset-Panes {
     for ($i = 0; $i -lt 12; $i++) {
         $s = Get-State
         $t = $s.panes[$s.activePane].tab
-        if ($s.viewer -or $s.dialog -or $s.ops.question -or (Test-Panel)) { Send-Keys 'Escape' }
+        if ($s.viewer -or $s.dialog -or $s.ops.question -or $s.link -or (Test-Panel)) { Send-Keys 'Escape' }
         elseif ($s.preview) { Send-Keys 'Ctrl+Q' }
         elseif ($s.activePane -ne 0) { Send-Keys 'Tab' }
         # (a tab that « Montrer » or a second launch opened: going up from it would never come to the folder)
@@ -762,6 +763,9 @@ try {
         Assert-That ((Read-File (Join-Path $F.Left 'conflit.txt')) -eq 'nouveau') 'the file copied changed'
     }
     Remove-Item -ErrorAction Ignore $Clash
+
+    # ---- « Créer un lien » (lot 8): Ctrl Maj F5, two shortcuts ----
+    Test-Links $Work
 
     # ---- an agent, over hold-mcp.exe ----
     try { Test-Agents $Mcp $Work }
