@@ -135,12 +135,12 @@ fn questions_come_first_then_what_works_then_the_latest() {
     let ids: Vec<OpId> = now.agents[0].ops.iter().map(|o| o.id).collect();
     assert_eq!(ids, [ask, work, wait, old]);
     assert_eq!((now.asking, now.running), (1, 2));
-    assert_eq!(now.label, "Agents : 1 question, 2 opérations en cours");
+    assert_eq!(now.label, "Agents : 1 demande, 2 opérations en cours");
     assert_eq!(
         told(&row(&core, wait)),
         (
             AgentRowState::Waiting,
-            "en attente",
+            "attend son tour",
             "après la copie en cours",
             false,
             false
@@ -221,7 +221,7 @@ fn done_then_undone() {
     core.on_op_done(id, did(moved(2)));
     assert_eq!(
         told(&row(&core, id)),
-        (AgentRowState::Done, "fini", r"depuis C:\Scans", true, true)
+        (AgentRowState::Done, "", r"depuis C:\Scans", true, true)
     );
     let (undo, _) = core.agent_undo(None, id).expect("undone");
     let it = row(&core, id);
@@ -331,7 +331,10 @@ fn errors_have_their_details() {
     };
     core.on_op_done(id, outcome);
     let it = row(&core, id);
-    assert_eq!((it.state, &*it.status), (AgentRowState::Errors, "erreurs"));
+    assert_eq!(
+        (it.state, &*it.status),
+        (AgentRowState::Errors, "des erreurs")
+    );
     assert_eq!(it.detail, "60 éléments non copiés");
     assert_eq!((it.errors.len(), it.errors_more), (5, 55));
     assert_eq!(it.errors[0].name, "f0[U+202E]");
@@ -586,4 +589,161 @@ fn what_montrer_shows() {
     let first = crate::path::join(Path::new(r"D:\Factures"), "f0000.pdf");
     assert_eq!((shown.made, shown.place), (Some(first), place));
     assert_eq!(core.agent_to_show(OpId(999)), None);
+}
+
+#[test]
+fn the_harness_is_told_by_the_client_s_name() {
+    let mut core = sample();
+    let clients = [
+        "claude-code",
+        "Claude Code",
+        "codex-mcp-client",
+        "cursor-vscode",
+        "OMP",
+        "compose-bot",
+        "zed-agent",
+    ];
+    for client in clients {
+        core.agent_joined(client);
+    }
+    let now = view(&core);
+    let got: Vec<_> = (now.agents.iter())
+        .map(|a| (&*a.client, a.harness, &*a.display, a.nth))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("claude-code", Some(Harness::Claude), "Claude Code", None),
+            ("Claude Code", Some(Harness::Claude), "Claude Code", None),
+            ("codex-mcp-client", Some(Harness::Codex), "Codex", None),
+            ("cursor-vscode", Some(Harness::Cursor), "Cursor", None),
+            ("OMP", Some(Harness::Omp), "OMP", None),
+            // (a word that has « omp » in it but does not start with it is not OMP)
+            ("compose-bot", None, "compose-bot", None),
+            ("zed-agent", None, "zed-agent", None),
+        ]
+    );
+}
+
+#[test]
+fn a_second_session_has_its_number_apart_from_its_name() {
+    let (mut core, first) = with_agent();
+    let second = core.agent_joined("claude-code");
+    let (id, _) = core.agent_start(second, rename(r"D:\y\a", r"D:\y\b"), true);
+    let now = view(&core);
+    let two = now.agents.iter().find(|a| a.ops.iter().any(|o| o.id == id));
+    let two = two.expect("the second session has its operation");
+    assert_eq!(
+        (&*two.name, &*two.client, two.nth, two.harness),
+        (
+            "claude-code 2",
+            "claude-code",
+            Some(2),
+            Some(Harness::Claude)
+        )
+    );
+    assert_eq!(two.display, "Claude Code");
+    // gone, it keeps its number with what it did; the first stays the first
+    core.agent_left(second);
+    core.agent_left(first);
+    let now = view(&core);
+    assert_eq!(now.agents.len(), 1);
+    assert_eq!(
+        (now.agents[0].nth, now.agents[0].connected),
+        (Some(2), false)
+    );
+}
+
+#[test]
+fn a_line_gives_its_action_its_folders_and_when_it_ended() {
+    let (mut core, agent) = with_agent();
+    core.set_agents_wall_clock(std::sync::Arc::new(|| 1_797_780_780_000));
+    let (id, _) = core.agent_start(agent, moving(12), true);
+    let it = row(&core, id);
+    assert_eq!(
+        (&*it.action, &*it.action_tip),
+        ("Déplacer 12 fichiers", "Déplacer 12 fichiers")
+    );
+    assert_eq!(it.from.as_deref(), Some(r"C:\Scans"));
+    assert_eq!(it.to.as_deref(), Some(r"D:\Factures"));
+    assert_eq!(it.ended_at, None);
+    core.on_op_done(id, did(moved(12)));
+    let it = row(&core, id);
+    assert_eq!(it.ended_at, Some(1_797_780_780_000));
+    assert_eq!(it.action, "Déplacer 12 fichiers");
+    // its undo acts on the same folders
+    let (undo, _) = core.agent_undo(None, id).expect("undone");
+    let it = row(&core, undo);
+    assert_eq!(it.action, "Annuler : Déplacer 12 fichiers");
+    assert_eq!(it.from.as_deref(), Some(r"C:\Scans"));
+    assert_eq!(it.to.as_deref(), Some(r"D:\Factures"));
+    // a rename has one folder
+    let (id, _) = core.agent_start(
+        agent,
+        rename(r"D:\y\scan.pdf", r"D:\y\facture-12.pdf"),
+        true,
+    );
+    let it = row(&core, id);
+    assert_eq!(it.action, "Renommer scan.pdf en facture-12.pdf");
+    assert_eq!(
+        (it.from.as_deref(), it.to.as_deref()),
+        (Some(r"D:\y"), None)
+    );
+}
+
+#[test]
+fn the_action_counts_what_failed_or_what_was_done_before_a_stop() {
+    let (mut core, agent) = with_agent();
+    let (id, _) = core.agent_start(agent, moving(300), true);
+    core.on_op_lanes(id, disk(1));
+    core.agent_cancel(None, id).expect("the person may");
+    let stopped = Outcome {
+        cancelled: true,
+        ..did(moved(41))
+    };
+    core.on_op_done(id, stopped);
+    let it = row(&core, id);
+    assert_eq!(it.state, AgentRowState::Stopped);
+    assert_eq!(it.action, "Déplacer 300 fichiers, 41 déplacés");
+    // undone, it counts nothing any more: all of it is back
+    let (undo, _) = core.agent_undo(None, id).expect("undone");
+    let back = moved(41).into_iter().map(|d| match d {
+        Done::Moved { from, to } => Done::Moved { from: to, to: from },
+        other => other,
+    });
+    core.on_op_done(undo, did(back.collect()));
+    let it = row(&core, id);
+    assert_eq!(it.state, AgentRowState::Undone);
+    assert_eq!(
+        (&*it.action, &*it.action_tip),
+        ("Déplacer 300 fichiers", "Déplacer 300 fichiers")
+    );
+
+    let copy12 = Work::Transfer {
+        mode: Mode::Copy,
+        sources: sources(r"D:\Projets", 12),
+        dest: p(r"E:\Sauvegarde"),
+        folder: true,
+        on_conflict: OnConflict::Ask,
+        answers: Vec::new(),
+        asked: Vec::new(),
+    };
+    let (id, _) = core.agent_start(agent, copy12, true);
+    let failed = |name: &str| Failure {
+        name: name.into(),
+        message: "Accès refusé.".into(),
+        check: None,
+    };
+    let outcome = Outcome {
+        failed: vec![failed("base.lock"), failed("secrets.db")],
+        ..Outcome::default()
+    };
+    core.on_op_done(id, outcome);
+    let it = row(&core, id);
+    assert_eq!(
+        (it.state, &*it.status),
+        (AgentRowState::Errors, "des erreurs")
+    );
+    assert_eq!(it.action, "Copier 12 fichiers, 2 non copiés");
+    assert_eq!(it.action_tip, "Copier 12 fichiers, 2 non copiés");
 }
