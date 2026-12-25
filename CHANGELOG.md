@@ -2,7 +2,11 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
-## Unreleased
+## 0.9.2 - 2026-12-25
+
+Paramètres falls back on Berth's defaults when Berth's own file cannot be read, « Restaurer » counts and lists only what differs from the defaults shown, and Tab stays in the title bar's menu.
+
+Tested on Linux and on CI machines (Windows Server 2025), not yet tried by hand in the window on Windows.
 
 ### Fixes
 
