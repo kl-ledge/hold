@@ -134,6 +134,18 @@ pub fn is_wsl(path: &Path) -> bool {
     })
 }
 
+/// `path` with one of the two names of Windows' server for WSL, `\\\\wsl.localhost`, for both: they
+/// lead to the same distributions.
+pub fn one_wsl(path: PathBuf) -> PathBuf {
+    let text = path.to_string_lossy();
+    match text.get(..7) {
+        Some(server) if server.eq_ignore_ascii_case(r"\\wsl$\") => {
+            PathBuf::from(format!(r"\\wsl.localhost\{}", &text[7..]))
+        }
+        _ => path,
+    }
+}
+
 /// Where going up from `path` leads: its [`parent`], or for a share its server's list. Only for
 /// moving about: an operation on files stops at the share, which is its volume.
 pub fn up(path: &Path) -> Option<PathBuf> {
@@ -217,11 +229,19 @@ pub fn title(path: &Path) -> String {
 
 /// Whether two paths name the same folder, without case, as Windows compares them.
 pub fn same(a: &Path, b: &Path) -> bool {
-    let key = |p: &Path| parts(p).map(|p| p.render(p.names.len()).to_string_lossy().to_lowercase());
-    match (key(a), key(b)) {
+    match (folded(a), folded(b)) {
         (Some(a), Some(b)) => a == b,
         _ => a == b,
     }
+}
+
+fn folded(path: &Path) -> Option<String> {
+    parts(path).map(|p| p.render(p.names.len()).to_string_lossy().to_lowercase())
+}
+
+/// What two paths have in common when they are the [`same`]: to look one up among many.
+pub fn key(path: &Path) -> String {
+    folded(path).unwrap_or_else(|| path.to_string_lossy().into_owned())
 }
 
 /// Where `path` is under `top`, its names joined with `/`: `""` for `top` itself. `None` when it
@@ -422,6 +442,19 @@ mod tests {
         assert_eq!(star_path(&p(r"D:\Projets\berth")), r"D:\Projets\berth\*.*");
         assert_eq!(star_path(&p(r"D:\")), r"D:\*.*");
         assert_eq!(star_path(&p(r"\\nas\partage")), r"\\nas\partage\*.*");
+    }
+
+    #[test]
+    fn wsl_has_one_name() {
+        for (given, one) in [
+            (r"\\wsl$\Ubuntu\home", r"\\wsl.localhost\Ubuntu\home"),
+            (r"\\WSL$\Ubuntu", r"\\wsl.localhost\Ubuntu"),
+            (r"\\wsl.localhost\Ubuntu", r"\\wsl.localhost\Ubuntu"),
+            (r"\\wsl$x\a", r"\\wsl$x\a"),
+            (r"C:\été", r"C:\été"),
+        ] {
+            assert_eq!(one_wsl(p(given)), p(one));
+        }
     }
 
     #[test]

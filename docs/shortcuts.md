@@ -2,100 +2,102 @@
 
 La liste de départ des actions de Hold et de leurs touches par défaut, reprise de l’écran « Paramètres › Raccourcis clavier » de la maquette ([`docs/mockups/canvas/Raccourcis.dc.html`](mockups/canvas/Raccourcis.dc.html)).
 
-Le schéma par défaut suit **Total Commander**. Chaque action reçoit jusqu’à deux combinaisons, toutes modifiables dans Paramètres ; deux autres schémas sont prévus : « Explorateur » (les touches de l’Explorateur de Windows) et un import depuis le `wincmd.ini` de Total Commander (voir [features.md](features.md)).
+Le schéma par défaut, « Hold », suit **Total Commander**. Chaque action reçoit jusqu’à deux combinaisons, toutes modifiables dans Paramètres › Raccourcis clavier. Le schéma « Explorateur » reprend la table Hold, plus les touches de l’Explorateur de Windows qui ne prennent la place d’aucune touche de Hold : c’est la colonne « Explorateur » des tableaux (vide = comme Hold, `—` = sans touche). Une action n’a que deux combinaisons : pour le dossier parent, `Alt ↑` prend la place de `Ctrl PgPréc`. L’import du `wincmd.ini` de Total Commander n’est pas un schéma : il pose des changements sur le schéma Hold (voir [features.md](features.md)).
 
 Une case vide veut dire « pas de touche par défaut » : l’action existe, à attribuer dans Paramètres.
 
 ## Navigation
 
-| Action | Raccourci | Autre combinaison |
-|---|---|---|
-| Ouvrir le fichier ou entrer dans le dossier | `Entrée` |  |
-| Dossier parent | `Retour arrière` | `Ctrl PgPréc` |
-| Précédent dans l’historique | `Alt ←` |  |
-| Suivant dans l’historique | `Alt →` |  |
-| Racine du lecteur | `Ctrl \` |  |
-| Passer à l’autre volet | `Tab` |  |
-| Choisir le lecteur, volet gauche | `Alt F1` |  |
-| Choisir le lecteur, volet droit | `Alt F2` |  |
-| Aller à la barre d’adresse | `Ctrl L` | `Alt D` |
-| Historique des dossiers | `Alt ↓` |  |
-| Dossiers favoris | `Ctrl D` |  |
-| Ouvrir le dossier sous le curseur dans le volet gauche | `Ctrl ←` |  |
-| Ouvrir le dossier sous le curseur dans le volet droit | `Ctrl →` |  |
-| Échanger les volets | `Ctrl U` |  |
-| Première entrée | `Début` |  |
-| Dernière entrée | `Fin` |  |
-| Page précédente / suivante | `PgPréc` | `PgSuiv` |
-| Entrée au-dessus / en dessous | `↑` | `↓` |
-| Entrée à gauche / à droite (vue Icônes) | `←` | `→` |
-| Saut rapide par nom | `Ctrl Alt lettre` |  |
+| Action | Raccourci | Autre combinaison | Explorateur |
+|---|---|---|---|
+| Ouvrir le fichier ou entrer dans le dossier | `Entrée` |  |  |
+| Dossier parent | `Retour arrière` | `Ctrl PgPréc` | `Retour arrière`, `Alt ↑` |
+| Précédent dans l’historique | `Alt ←` |  |  |
+| Suivant dans l’historique | `Alt →` |  |  |
+| Racine du lecteur | `Ctrl \` |  |  |
+| Passer à l’autre volet | `Tab` |  |  |
+| Choisir le lecteur, volet gauche | `Alt F1` |  |  |
+| Choisir le lecteur, volet droit | `Alt F2` |  |  |
+| Aller à la barre d’adresse | `Ctrl L` | `Alt D` |  |
+| Historique des dossiers | `Alt ↓` |  |  |
+| Dossiers favoris | `Ctrl D` |  |  |
+| Ouvrir le dossier sous le curseur dans le volet gauche | `Ctrl ←` |  |  |
+| Ouvrir le dossier sous le curseur dans le volet droit | `Ctrl →` |  |  |
+| Échanger les volets | `Ctrl U` |  |  |
+| Première entrée | `Début` |  |  |
+| Dernière entrée | `Fin` |  |  |
+| Page précédente / suivante | `PgPréc` | `PgSuiv` |  |
+| Entrée au-dessus / en dessous | `↑` | `↓` |  |
+| Entrée à gauche / à droite (vue Icônes) | `←` | `→` |  |
+| Saut rapide par nom | `Ctrl Alt lettre` |  |  |
 
 ## Onglets
 
-| Action | Raccourci | Autre combinaison |
-|---|---|---|
-| Nouvel onglet | `Ctrl T` |  |
-| Ouvrir le dossier sous le curseur dans un onglet | `Ctrl ↑` |  |
-| Fermer l’onglet | `Ctrl W` |  |
-| Fermer les autres onglets | `Ctrl Maj W` |  |
-| Rouvrir l’onglet fermé | `Ctrl Maj T` |  |
-| Onglet suivant | `Ctrl Tab` |  |
-| Onglet précédent | `Ctrl Maj Tab` |  |
-| Aller à l’onglet 1 à 9 | `Alt 1…9` |  |
-| Verrouiller l’onglet |  |  |
+| Action | Raccourci | Autre combinaison | Explorateur |
+|---|---|---|---|
+| Nouvel onglet | `Ctrl T` |  |  |
+| Ouvrir le dossier sous le curseur dans un onglet | `Ctrl ↑` |  |  |
+| Fermer l’onglet | `Ctrl W` |  |  |
+| Fermer les autres onglets | `Ctrl Maj W` |  |  |
+| Rouvrir l’onglet fermé | `Ctrl Maj T` |  |  |
+| Onglet suivant | `Ctrl Tab` |  |  |
+| Onglet précédent | `Ctrl Maj Tab` |  |  |
+| Aller à l’onglet 1 à 9 | `Alt 1…9` |  |  |
+| Verrouiller l’onglet |  |  |  |
+
+À deux volets, fermer le seul onglet d’un volet ferme ce volet ; l’autre reste seul et prend le clavier. `Ctrl F11` le rouvre à droite, avec son onglet. Un onglet verrouillé ne se ferme pas.
 
 ## Sélection
 
-| Action | Raccourci | Autre combinaison |
-|---|---|---|
-| Marquer le fichier sous le curseur | `Espace` | `Insert` |
-| Étendre la sélection | `Maj ↑` | `Maj ↓` |
-| Tout sélectionner | `Ctrl A` | `Ctrl Num+` |
-| Tout désélectionner | `Ctrl Maj A` | `Ctrl Num-` |
-| Sélectionner par masque | `Num+` |  |
-| Désélectionner par masque | `Num-` |  |
-| Inverser la sélection | `Num*` |  |
-| Sélectionner la même extension | `Alt Num+` |  |
-| Restaurer la sélection précédente | `Num/` |  |
+| Action | Raccourci | Autre combinaison | Explorateur |
+|---|---|---|---|
+| Marquer le fichier sous le curseur | `Espace` | `Insert` |  |
+| Étendre la sélection | `Maj ↑` | `Maj ↓` |  |
+| Tout sélectionner | `Ctrl A` | `Ctrl Num+` |  |
+| Tout désélectionner | `Ctrl Maj A` | `Ctrl Num-` |  |
+| Sélectionner par masque | `Num+` |  |  |
+| Désélectionner par masque | `Num-` |  |  |
+| Inverser la sélection | `Num*` |  |  |
+| Sélectionner la même extension | `Alt Num+` |  |  |
+| Restaurer la sélection précédente | `Num/` |  |  |
 
 ## Fichiers
 
-| Action | Raccourci | Autre combinaison |
-|---|---|---|
-| Aperçu rapide | `Ctrl Q` |  |
-| Voir | `F3` |  |
-| Modifier | `F4` |  |
-| Nouveau fichier texte | `Maj F4` |  |
-| Copier vers l’autre volet | `F5` |  |
-| Dupliquer sur place | `Maj F5` |  |
-| Déplacer vers l’autre volet | `F6` |  |
-| Renommer sur place | `Maj F6` | `F2` |
-| Renommage multiple | `Ctrl M` |  |
-| Nouveau dossier | `F7` |  |
-| Supprimer (corbeille) | `F8` | `Suppr` |
-| Supprimer définitivement | `Maj Suppr` |  |
-| Copier dans le presse-papiers | `Ctrl C` |  |
-| Couper | `Ctrl X` |  |
-| Coller | `Ctrl V` |  |
-| Copier le chemin complet | `Ctrl Maj C` |  |
-| Copier les noms seuls | `Ctrl Alt C` |  |
-| Créer un lien | `Ctrl Maj F5` |  |
-| Annuler | `Ctrl Z` |  |
-| Rétablir | `Ctrl Y` |  |
-| Menu contextuel | `Maj F10` | `Menu` |
-| Propriétés | `Alt Entrée` |  |
-| Calculer la taille des dossiers | `Alt Maj Entrée` |  |
-| Comparer deux fichiers par contenu |  |  |
+| Action | Raccourci | Autre combinaison | Explorateur |
+|---|---|---|---|
+| Aperçu rapide | `Ctrl Q` |  |  |
+| Voir | `F3` |  |  |
+| Modifier | `F4` |  |  |
+| Nouveau fichier texte | `Maj F4` |  |  |
+| Copier vers l’autre volet | `F5` |  |  |
+| Dupliquer sur place | `Maj F5` |  |  |
+| Déplacer vers l’autre volet | `F6` |  |  |
+| Renommer sur place | `Maj F6` | `F2` |  |
+| Renommage multiple | `Ctrl M` |  |  |
+| Nouveau dossier | `F7` |  | `F7`, `Ctrl Maj N` |
+| Supprimer (corbeille) | `F8` | `Suppr` |  |
+| Supprimer définitivement | `Maj Suppr` |  |  |
+| Copier dans le presse-papiers | `Ctrl C` |  |  |
+| Couper | `Ctrl X` |  |  |
+| Coller | `Ctrl V` |  |  |
+| Copier le chemin complet | `Ctrl Maj C` |  |  |
+| Copier les noms seuls | `Ctrl Alt C` |  |  |
+| Créer un lien | `Ctrl Maj F5` |  |  |
+| Annuler | `Ctrl Z` |  |  |
+| Rétablir | `Ctrl Y` |  |  |
+| Menu contextuel | `Maj F10` | `Menu` |  |
+| Propriétés | `Alt Entrée` |  |  |
+| Calculer la taille des dossiers | `Alt Maj Entrée` |  |  |
+| Comparer deux fichiers par contenu |  |  |  |
 
 ## Archives
 
-| Action | Raccourci | Autre combinaison |
-|---|---|---|
-| Compresser la sélection | `Alt F5` |  |
-| Extraire | `Alt F9` |  |
-| Tester l’archive | `Alt Maj F9` |  |
-| Entrer dans l’archive ou le dossier | `Ctrl PgSuiv` |  |
+| Action | Raccourci | Autre combinaison | Explorateur |
+|---|---|---|---|
+| Compresser la sélection | `Alt F5` |  |  |
+| Extraire | `Alt F9` |  |  |
+| Tester l’archive | `Alt Maj F9` |  |  |
+| Entrer dans l’archive ou le dossier | `Ctrl PgSuiv` |  |  |
 
 `Entrée` entre aussi dans une archive, d’après son nom (zip, 7z, rar, tar, gz, xz, zst, bz2, iso, `.001`). `Ctrl PgSuiv` reconnaît le contenu : il entre dans un docx, un jar, un epub ou un cbz, que `Entrée` ouvre avec leur programme ; sur un autre fichier, il ne fait rien.
 
@@ -105,134 +107,139 @@ Dans une archive, `Entrée` ouvre une copie temporaire du fichier, en lecture se
 
 ## Affichage
 
-| Action | Raccourci | Autre combinaison |
-|---|---|---|
-| Vue détails | `Ctrl F2` |  |
-| Vue icônes | `Ctrl F1` |  |
-| Un volet / deux volets | `Ctrl F11` |  |
-| Arborescence | `Ctrl F8` |  |
-| Trier par nom | `Ctrl F3` |  |
-| Trier par extension | `Ctrl F4` |  |
-| Trier par date | `Ctrl F5` |  |
-| Trier par taille | `Ctrl F6` |  |
-| Sans tri | `Ctrl F7` |  |
-| Inverser l’ordre du tri | `Ctrl Maj F3` |  |
-| Afficher les fichiers cachés | `Ctrl H` |  |
-| Vue à plat, sous-dossiers compris | `Ctrl B` |  |
-| Actualiser | `Ctrl R` |  |
-| Agrandir le texte | `Ctrl =` |  |
-| Réduire le texte | `Ctrl -` |  |
-| Taille normale | `Ctrl 0` |  |
-| Plein écran | `F11` |  |
+| Action | Raccourci | Autre combinaison | Explorateur |
+|---|---|---|---|
+| Vue détails | `Ctrl F2` |  | `Ctrl F2`, `Ctrl Maj 6` |
+| Vue icônes | `Ctrl F1` |  | `Ctrl F1`, `Ctrl Maj 2` |
+| Un volet / deux volets | `Ctrl F11` |  |  |
+| Arborescence | `Ctrl F8` |  |  |
+| Trier par nom | `Ctrl F3` |  |  |
+| Trier par extension | `Ctrl F4` |  |  |
+| Trier par date | `Ctrl F5` |  |  |
+| Trier par taille | `Ctrl F6` |  |  |
+| Sans tri | `Ctrl F7` |  |  |
+| Inverser l’ordre du tri | `Ctrl Maj F3` |  |  |
+| Afficher les fichiers cachés | `Ctrl H` |  |  |
+| Vue à plat, sous-dossiers compris | `Ctrl B` |  |  |
+| Actualiser | `Ctrl R` |  |  |
+| Agrandir l’interface | `Ctrl =` |  |  |
+| Réduire l’interface | `Ctrl -` |  |  |
+| Interface à 100 % | `Ctrl 0` |  |  |
+| Plein écran | `F11` |  |  |
+
+`Ctrl =`, `Ctrl -` et `Ctrl 0` changent la taille de l’interface des deux fenêtres : dans la fenêtre des fichiers, depuis la liste ; dans Paramètres, partout, y compris depuis « Chercher un réglage ». Une touche choisie sans `Ctrl` (par exemple `+`) n’agit pas quand un champ de saisie a le clavier : le caractère s’y écrit. Sur un clavier AZERTY, ce sont le `=` à droite de `)`, le `-` du 6 et le `0` de la rangée des chiffres ; le pavé numérique ne sert pas (`Ctrl Num-` reste « Tout désélectionner »).
 
 ## Recherche
 
-| Action | Raccourci | Autre combinaison |
-|---|---|---|
-| Rechercher partout (index) | `Ctrl F` |  |
-| Recherche avancée | `Alt F7` |  |
-| Rechercher dans le contenu | `Alt Maj F7` |  |
-| Filtrer le volet | `Ctrl S` |  |
+| Action | Raccourci | Autre combinaison | Explorateur |
+|---|---|---|---|
+| Rechercher dans le dossier ou partout | `Ctrl F` |  |  |
+| Recherche avancée | `Alt F7` |  |  |
+| Rechercher dans le contenu | `Alt Maj F7` |  |  |
+| Filtrer le volet | `Ctrl S` |  |  |
 
-Dans la liste de « Rechercher partout », tant que le champ a le curseur (aucune autre touche n’y agit) :
+Dans la liste de `Ctrl F`, tant que le champ a le curseur (aucune autre touche n’y agit) :
 
-| Action | Raccourci | Autre combinaison |
-|---|---|---|
-| Résultat précédent | `↑` |  |
-| Résultat suivant | `↓` |  |
-| Page de résultats précédente | `PgPréc` |  |
-| Page de résultats suivante | `PgSuiv` |  |
-| Ouvrir le dossier du résultat | `Entrée` |  |
-| Ouvrir le dossier du résultat dans l’autre volet | `Ctrl Entrée` |  |
-| Vider le champ, puis rendre le clavier au volet | `Échap` |  |
-| Rendre le clavier au volet | `Tab` |  |
-| Retirer une recherche de l’historique | `Suppr` |  |
-| Mettre tous les résultats dans un onglet | `Maj Entrée` |  |
+| Action | Raccourci | Autre combinaison | Explorateur |
+|---|---|---|---|
+| Résultat précédent | `↑` |  |  |
+| Résultat suivant | `↓` |  |  |
+| Page de résultats précédente | `PgPréc` |  |  |
+| Page de résultats suivante | `PgSuiv` |  |  |
+| Ouvrir le dossier du résultat | `Entrée` |  |  |
+| Ouvrir le dossier du résultat dans l’autre volet | `Ctrl Entrée` |  |  |
+| Vider le champ, puis rendre le clavier au volet | `Échap` |  |  |
+| Passer du dossier à partout, et retour | `Tab` |  |  |
+| Rendre le clavier au volet |  |  |  |
+| Retirer une recherche de l’historique | `Suppr` |  |  |
+| Mettre tous les résultats dans un onglet | `Maj Entrée` |  |  |
 
-`Ctrl F` vaut dans les volets, la ligne de commande, l’aperçu rapide et la visionneuse ; une fenêtre modale garde ses touches. Le champ vide montre les dernières recherches ouvertes : `↑` `↓` les choisissent, `Entrée` en reprend une, `Suppr` la retire. `Maj Entrée` met tous les résultats, 10 000 au plus, dans un onglet de résultats du volet actif.
+`Ctrl F` cherche les noms dans le dossier ouvert et ses sous-dossiers ; `Tab` passe à « Partout », tous les lecteurs indexés, et revient. Il vaut dans les volets, la ligne de commande, l’aperçu rapide et la visionneuse ; une fenêtre modale garde ses touches. Le champ vide montre les dernières recherches ouvertes : `↑` `↓` les choisissent, `Entrée` en reprend une, `Suppr` la retire. `Maj Entrée` met tous les résultats, 10 000 au plus, dans un onglet de résultats du volet actif.
 
 Dans la fenêtre `Alt F7`, `Alt` et la lettre soulignée vont à chaque champ, cochent une case, ouvrent le choix d’un dossier (`Alt P`, « Parcourir… ») ou effacent tout (`Alt E`). Dans « Rechercher » et « Dans », `↓` ouvre la liste (derniers noms, lieux) et la parcourt avec `↑`, `Entrée` prend la ligne, `Échap` ferme la liste sans fermer la fenêtre. `Tab` et `Maj Tab` tournent dans la fenêtre, `Entrée` recherche, `Échap` annule.
 
 Dans l’onglet de résultats d’une recherche (`Alt F7`, ou `Maj Entrée` dans la liste de « Rechercher partout ») :
 
-| Action | Raccourci | Autre combinaison |
-|---|---|---|
-| Arrêter la recherche | `Échap` |  |
+| Action | Raccourci | Autre combinaison | Explorateur |
+|---|---|---|---|
+| Arrêter la recherche | `Échap` |  |  |
 
 Les autres touches y gardent leur action, à leur façon : `Entrée` ouvre le résultat comme partout ; `Ctrl PgPréc` va au dossier du résultat, le curseur dessus (`Retour arrière`, la même action, aussi) ; `Ctrl ←` et `Ctrl →` ouvrent le dossier du résultat dans le volet gauche ou droit ; dans le dossier atteint, `Retour arrière` ou `Ctrl PgPréc` revient aux résultats tant qu’on ne l’a pas quitté ; `Ctrl R` relance la recherche ; `Alt F7` rouvre sa fenêtre remplie. `F7` et `Maj F4` y sont refusés dans la ligne d’alerte.
 
 ## Ligne de commande
 
-| Action | Raccourci | Autre combinaison |
-|---|---|---|
-| Insérer le nom sous le curseur | `Ctrl Entrée` |  |
-| Insérer le chemin complet | `Ctrl Maj Entrée` |  |
-| Insérer le chemin du volet | `Ctrl P` |  |
-| Historique des commandes | `Ctrl E` | `Ctrl ↓` |
-| Compléter (dans la ligne de commande) | `Tab` |  |
-| Vider la ligne | `Échap` |  |
-| Ouvrir un terminal ici | `Ctrl Alt T` |  |
+| Action | Raccourci | Autre combinaison | Explorateur |
+|---|---|---|---|
+| Aller à la ligne de commande | `Ctrl /` |  |  |
+| Insérer le nom sous le curseur | `Ctrl Entrée` |  |  |
+| Insérer le chemin complet | `Ctrl Maj Entrée` |  |  |
+| Insérer le chemin du volet | `Ctrl P` |  |  |
+| Historique des commandes | `Ctrl E` | `Ctrl ↓` |  |
+| Compléter (dans la ligne de commande) | `Tab` |  |  |
+| Vider la ligne | `Échap` |  |  |
+| Ouvrir un terminal ici | `Ctrl Alt T` |  |  |
 
 ## Copies
 
-| Action | Raccourci | Autre combinaison |
-|---|---|---|
-| Mettre en file d’attente (fenêtre de copie) | `F2` |  |
-| Afficher la file d’attente | `Ctrl J` |  |
-| Mettre en pause ou reprendre | `Ctrl Alt P` |  |
-| Annuler la copie en cours |  |  |
+| Action | Raccourci | Autre combinaison | Explorateur |
+|---|---|---|---|
+| Mettre en file d’attente (fenêtre de copie) | `F2` |  |  |
+| Afficher la file d’attente | `Ctrl J` |  |  |
+| Afficher le panneau des agents | `Ctrl Maj J` |  |  |
+| Mettre en pause ou reprendre | `Ctrl Alt P` |  |  |
+| Annuler la copie en cours |  |  |  |
 
 ## Aperçu
 
-| Action | Raccourci | Autre combinaison |
-|---|---|---|
-| Donner le clavier à l’aperçu rapide, le rendre à la liste | `Tab` | `Échap` |
-| Fermer la visionneuse | `F3` | `Échap` |
-| Fichier précédent | `←` | `↑` |
-| Fichier suivant | `→` | `↓` |
-| Ouvrir le fichier montré | `Entrée` |  |
-| Zoom avant / arrière | `+` | `-` |
-| Taille réelle | `0` |  |
-| Page du contenu précédente | `PgPréc` |  |
-| Page du contenu suivante | `PgSuiv` | `Espace` |
-| Début du contenu | `Début` |  |
-| Fin du contenu | `Fin` |  |
+| Action | Raccourci | Autre combinaison | Explorateur |
+|---|---|---|---|
+| Donner le clavier à l’aperçu rapide, le rendre à la liste | `Tab` | `Échap` |  |
+| Fermer la visionneuse | `F3` | `Échap` |  |
+| Fichier précédent | `←` | `↑` |  |
+| Fichier suivant | `→` | `↓` |  |
+| Ouvrir le fichier montré | `Entrée` |  |  |
+| Zoom avant / arrière | `+` | `-` |  |
+| Taille réelle | `0` |  |  |
+| Page du contenu précédente | `PgPréc` |  |  |
+| Page du contenu suivante | `PgSuiv` | `Espace` |  |
+| Début du contenu | `Début` |  |  |
+| Fin du contenu | `Fin` |  |  |
 
 `Ctrl Q` ouvre et ferme l’aperçu rapide ; dans la visionneuse, il la ferme. `F4` y ouvre l’éditeur et `Alt F4` quitte Hold ; aucune autre touche des volets n’y agit. Le défilement (`PgPréc`, `PgSuiv`, `Espace`, `Début`, `Fin`) vaut dans la visionneuse et dans l’aperçu rapide qui a le clavier ; les voisins, l’ouverture et le zoom, dans la visionneuse seulement.
 
 ## Fenêtre et outils
 
-| Action | Raccourci | Autre combinaison |
-|---|---|---|
-| Palette de commandes | `Ctrl K` | `Ctrl Maj P` |
-| Paramètres | `Ctrl ,` |  |
-| Nouvelle fenêtre | `Ctrl N` |  |
-| Comparer les dossiers | `Maj F2` |  |
-| Synchroniser les dossiers | `Ctrl Maj S` |  |
-| Menu principal | `F10` |  |
-| Aide | `F1` |  |
-| Quitter | `Alt F4` |  |
+| Action | Raccourci | Autre combinaison | Explorateur |
+|---|---|---|---|
+| Palette de commandes | `Ctrl K` | `Ctrl Maj P` |  |
+| Paramètres | `Ctrl ,` |  |  |
+| Nouvelle fenêtre | `Ctrl N` |  |  |
+| Comparer les dossiers | `Maj F2` |  |  |
+| Synchroniser les dossiers | `Ctrl Maj S` |  |  |
+| Menu principal | `F10` |  |  |
+| Aide | `F1` |  |  |
+| Quitter | `Alt F4` |  |  |
 
 ## Règles
 
 - Une combinaison déjà prise est signalée à la saisie : la garder ailleurs, l’échanger, ou annuler.
 - Les touches propres à un contexte (aperçu, ligne de commande, fenêtre de copie) peuvent reprendre une combinaison des volets : elles ne s’appliquent que là.
-- Les lettres tapées seules vont dans la ligne de commande, comme dans Total Commander. Un réglage les envoie au saut rapide par nom à la place.
+- Les lettres tapées seules filtrent le volet, comme `Ctrl S` suivi de ces lettres ; sur un onglet déjà filtré, elles s’ajoutent au filtre. `Ctrl /` va à la ligne de commande. Le réglage `letters` envoie les lettres à la ligne de commande, comme dans Total Commander, ou au saut rapide par nom.
 - `Ctrl S` ouvre le badge du saut rapide en mode « Filtre » : la liste ne montre que les noms qui contiennent le texte tapé. Dans le badge, `Ctrl S` passe de « Filtre » à « Saut rapide » et retour, le texte gardé ; `Échap` enlève le filtre, `Entrée` ouvre l’entrée et l’enlève.
-- AltGr tape son caractère : une touche qui donne avec AltGr autre chose que sa simple lettre (`\` et `@` sur AZERTY, `€`) écrit ce caractère dans la ligne de commande, sans raccourci (AltGr 8 n’est pas `Ctrl \`). Une lettre seule avec AltGr vaut `Ctrl Alt lettre` : le saut rapide, jamais `Ctrl A`.
-- `Ctrl Alt C` (copier les noms seuls) et `Ctrl Alt P` (mettre les copies en pause) ne font pas le saut rapide.
+- AltGr tape son caractère : une touche qui donne avec AltGr autre chose que sa simple lettre (`\` et `@` sur AZERTY, `€`) écrit ce caractère là où vont les lettres, sans raccourci (AltGr 8 n’est pas `Ctrl \`). Une lettre seule avec AltGr vaut `Ctrl Alt lettre` : le saut rapide, jamais `Ctrl A`.
+- `Ctrl Alt C` (copier les noms seuls), `Ctrl Alt P` (mettre les copies en pause) et `Ctrl Alt T` (ouvrir un terminal ici) ne font pas le saut rapide.
 - `Menu` est la touche Menu du clavier (à droite de la barre d’espace).
-- Les touches du pavé numérique (`Num+`, `Num-`, `Num*`, `Num/`) ne servent qu’avec Verr Num ; `+` et `*` du clavier principal tapent dans la ligne de commande.
+- Les touches du pavé numérique (`Num+`, `Num-`, `Num*`, `Num/`) ne servent qu’avec Verr Num ; `+` et `*` du clavier principal se tapent comme des lettres. `Ctrl /` vaut avec le `/` de l’un ou de l’autre.
 
-128 actions au total.
+131 actions au total.
 
 ## Changer les touches dans `settings.json`
 
-En attendant l’écran Paramètres (lot 6), les touches se changent à la main dans `%APPDATA%\Hold\settings.json` (`%APPDATA%\Hold-dev` pour une version de développement), Hold fermé. La clé `keymap` est une liste d’entrées `{ "action": …, "keys": [...] }` :
+Les touches se changent dans Paramètres › Raccourcis clavier (`Ctrl ,`). Elles se changent aussi à la main dans `%APPDATA%\Hold\settings.json` (`%APPDATA%\Hold-dev` pour une version de développement). Hold relit le fichier dans la seconde où il change, et ce qu’il ne connaît pas (clés, ordre) reste dans le fichier quand il l’enregistre ; un fichier qui ne se lit plus n’est pas écrasé, Hold n’y écrit plus rien tant qu’il n’est pas réparé. La clé `keymap` est une liste d’entrées `{ "action": …, "keys": [...] }` :
 
 ```json
 {
-  "version": 2,
+  "version": 3,
   "keymap": [
     { "action": "tabNew", "keys": ["Ctrl+N"] },
     { "action": "editPath", "keys": [] },
@@ -243,24 +250,26 @@ En attendant l’écran Paramètres (lot 6), les touches se changent à la main 
 
 - Une entrée remplace **toutes** les touches par défaut de son action. `"keys": []` laisse l’action sans touche.
 - Une touche prise par une entrée est retirée de l’action qui l’avait par défaut : avec `F2` donné à `tabNew`, Renommer sur place garde seulement `Maj F6`.
-- L’écriture d’une combinaison : les modificateurs `Ctrl`, `Alt`, `Shift` joints par `+`, puis la touche. La touche est une lettre ou un caractère (`Ctrl+\`), un chiffre par sa place sur le clavier (`Alt+Digit1`), `F1` à `F24`, ou l’un des noms `Enter`, `Backspace`, `Tab`, `Escape`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Space`, `ContextMenu` (la touche Menu). Les touches `+`, `-`, `*` et `/` du pavé numérique s’écrivent `NumpadAdd`, `NumpadSubtract`, `NumpadMultiply` et `NumpadDivide` : ce ne sont pas celles du clavier principal. L’ordre des modificateurs et la casse ne comptent pas. `Maj` tenu pour taper un signe ne s’écrit pas : `+` est aussi `Maj =`.
+- L’écriture d’une combinaison : les modificateurs `Ctrl`, `Alt`, `Shift` joints par `+`, puis la touche. La touche est une lettre ou un caractère (`Ctrl+\`), un chiffre par sa place sur le clavier (`Alt+Digit1`), `F1` à `F24`, ou l’un des noms `Enter`, `Backspace`, `Tab`, `Escape`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Space`, `ContextMenu` (la touche Menu). Les touches `+`, `-`, `*` et `/` du pavé numérique s’écrivent `NumpadAdd`, `NumpadSubtract`, `NumpadMultiply` et `NumpadDivide` : ce ne sont pas celles du clavier principal. Un chiffre `DigitN` vaut aussi pour le chiffre du pavé numérique avec Verr Num, sauf avec `Ctrl` : `Ctrl+Digit1` est le 1 du clavier principal seulement. L’ordre des modificateurs et la casse ne comptent pas. `Maj` tenu pour taper un signe ne s’écrit pas : `+` est aussi `Maj =`.
 - Les actions du lot 1 : `open`, `parent`, `back`, `forward`, `driveRoot`, `drivesLeft`, `drivesRight`, `editPath`, `refresh`, `first`, `last`, `pageUp`, `pageDown`, `up`, `down`, `left`, `right`, `tabNew`, `tabOpenUnderCursor`, `tabClose`, `tabCloseOthers`, `tabReopen`, `tabNext`, `tabPrev`, `{ "tabGo": 1 }` à `{ "tabGo": 9 }`, `tabLock`, `viewDetails`, `viewIcons`, `sortName`, `sortExt`, `sortDate`, `sortSize`, `sortNone`, `sortReverse`, `toggleHidden`, `quit`.
-- Les actions du lot 2 : `otherPane`, `twoPanes`, `swapPanes`, `openLeft`, `openRight`, `mark`, `markNoSize`, `markUp`, `markDown`, `markAll`, `unmarkAll`, `markMask`, `unmarkMask`, `invertMarks`, `markSameExt`, `restoreMarks`, `folderSizes`, `favorites`, `history`, `{ "quickJump": "A" }` à `{ "quickJump": "Z" }`, `quickFilter` ; pour la ligne de commande, `insertName`, `insertPath`, `insertPanePath`, `commandHistory`, `complete`, `clearLine` ; et les touches de la barre : `view`, `edit` (qui agissent depuis le lot 4), `copyToOther`, `moveToOther`, `newFolder`, `delete`.
-- Les actions du lot 3 : `newFile`, `duplicate`, `renameInPlace`, `deletePermanent`, `clipCopy`, `clipCut`, `clipPaste`, `copyPath`, `copyNames`, `properties`, `contextMenu`, `undo`, `redo`, `showQueue`, `pauseAll`, `cancelCurrent` (sans touche) ; et `queue`, qui n’agit que dans les fenêtres Copier et Déplacer (sa touche `F2` y reste libre de celle de Renommer sur place).
+- Les actions du lot 2 : `otherPane`, `twoPanes`, `swapPanes`, `openLeft`, `openRight`, `mark`, `markNoSize`, `markUp`, `markDown`, `markAll`, `unmarkAll`, `markMask`, `unmarkMask`, `invertMarks`, `markSameExt`, `restoreMarks`, `folderSizes`, `favorites`, `history`, `{ "quickJump": "A" }` à `{ "quickJump": "Z" }`, `quickFilter` ; pour la ligne de commande, `commandLine`, `insertName`, `insertPath`, `insertPanePath`, `commandHistory`, `complete`, `clearLine` ; et les touches de la barre : `view`, `edit` (qui agissent depuis le lot 4), `copyToOther`, `moveToOther`, `newFolder`, `delete`.
+- Les actions du lot 3 : `newFile`, `duplicate`, `renameInPlace`, `deletePermanent`, `clipCopy`, `clipCut`, `clipPaste`, `copyPath`, `copyNames`, `properties`, `contextMenu`, `undo`, `redo`, `showQueue`, `showAgents`, `pauseAll`, `cancelCurrent` (sans touche) ; et `queue`, qui n’agit que dans les fenêtres Copier et Déplacer (sa touche `F2` y reste libre de celle de Renommer sur place).
 - Les actions du lot 4 : `quickView`, `enterArchive`, `compress`, `unpack`, `checkArchive` ; pour l’aperçu rapide, `focusPreview` ; pour la visionneuse, `viewerPrevious`, `viewerNext`, `viewerOpen`, `viewerClose`, `zoomIn`, `zoomOut`, `zoomReset` ; pour les deux, `scrollPageUp`, `scrollPageDown`, `scrollTop`, `scrollBottom`.
-- Où une touche agit dépend de son action, pas du fichier : `complete` et `clearLine` n’agissent que dans la ligne de commande ; `insertName`, `insertPath`, `insertPanePath` et `commandHistory` dans la liste comme dans la ligne ; `queue` et les actions du lot 4 où il est dit plus haut ; `quickView`, `edit` et `quit` dans la liste et dans la visionneuse ; toutes les autres dans la liste (tapées dans la ligne, elles rendent le clavier à la liste et y agissent). Une même combinaison peut donc servir une fois dans la liste et une fois dans la ligne : `Tab` passe à l’autre volet dans la liste et complète dans la ligne. Deux actions qui agissent au même endroit ne partagent pas une touche.
-- Une action inconnue, une combinaison mal écrite ou une touche déjà prise par une entrée précédente sont ignorées et notées dans le journal (`trace.log` avec `HOLD_TRACE=1`). Hold démarre quand même, et l’entrée reste dans le fichier telle qu’elle est écrite.
-- Deux autres clés touchent au clavier, sans attendre Paramètres : `"letters"` dit où vont les lettres tapées dans un volet, `"commandLine"` (la ligne de commande, par défaut) ou `"quickJump"` (le saut rapide par nom, lot 2) ; `"functionBar"` montre (`true`, par défaut) ou cache (`false`) la barre des touches de fonction.
+- Où une touche agit dépend de son action, pas du fichier : `complete` et `clearLine` n’agissent que dans la ligne de commande ; `insertName`, `insertPath`, `insertPanePath`, `commandLine` et `commandHistory` dans la liste comme dans la ligne ; `queue` et les actions du lot 4 où il est dit plus haut ; `quickView`, `edit` et `quit` dans la liste et dans la visionneuse ; toutes les autres dans la liste (tapées dans la ligne, elles rendent le clavier à la liste et y agissent). Une même combinaison peut donc servir une fois dans la liste et une fois dans la ligne : `Tab` passe à l’autre volet dans la liste et complète dans la ligne. Deux actions qui agissent au même endroit ne partagent pas une touche.
+- La clé `"keyScheme"` choisit le schéma sur lequel se posent les entrées : `"hold"` (par défaut) ou `"explorer"`.
+- Une action a deux combinaisons au plus. Une troisième, une combinaison que Windows garde (`Alt Tab`, `Ctrl Échap`, `Alt Échap`, `Ctrl Maj Échap`, `Ctrl Alt Suppr`), `Alt F4` donnée à une autre action que Quitter, ou une touche seule qui écrit un caractère là où vont les lettres (`"A"`, `"Digit1"`) sont ignorées et notées comme ci-dessous.
+- Une action inconnue, une combinaison mal écrite ou une touche déjà prise par une entrée précédente sont ignorées et notées dans le journal (`trace.log` avec `HOLD_TRACE=1`) et dans l’instantané (`settings.notes`) ; Paramètres › Raccourcis clavier les montre dans un bandeau ambre. Hold démarre quand même, et l’entrée reste dans le fichier telle qu’elle est écrite.
+- Deux autres clés touchent au clavier, réglables aussi dans Paramètres › Volets et onglets (« Une lettre seule », « Barre des touches de fonction ») : `"letters"` dit où vont les lettres tapées dans un volet, `"quickFilter"` (le filtre du volet, par défaut), `"commandLine"` (la ligne de commande) ou `"quickJump"` (le saut rapide par nom, lot 2) ; un fichier d’avant la version 3 qui dit `"commandLine"` passe une fois au filtre ; `"functionBar"` montre (`true`, par défaut) ou cache (`false`) la barre des touches de fonction.
 - La clé `"editor"` donne le programme de `F4` et de `Maj F4` : son chemin, par exemple `"C:\\Program Files\\Notepad++\\notepad++.exe"`. Sans elle, le Bloc-notes.
-- Aucune touche n’est écrite dans l’interface (info-bulles, menus) : seules la barre des touches de fonction (lot 2), qui montre les touches en vigueur, et Paramètres › Raccourcis (lot 6) en affichent.
+- Aucune touche n’est écrite dans l’interface (info-bulles, menus) : seules la barre des touches de fonction (lot 2), qui montre les touches en vigueur, et Paramètres › Raccourcis clavier en affichent.
 
 ## Écrire ses favoris dans `settings.json`
 
-Le menu des favoris (`Ctrl D`, l’étoile de la ligne du chemin) ajoute et retire le dossier ouvert ; les groupes s’écrivent à la main en attendant Paramètres (lot 6), dans le même fichier et de la même façon que `keymap`, Hold fermé. La clé `favorites` est une liste d’articles `{ "name", "path"?, "items"? }` : un favori a un chemin, un groupe a des articles (un sous-menu), une ligne peut avoir les deux ; les groupes s’emboîtent sur autant de niveaux qu’on veut.
+Le menu des favoris (`Ctrl D`, l’étoile de la ligne du chemin) ajoute et retire le dossier ouvert ; les groupes se rangent dans Paramètres › Favoris, ou à la main dans le même fichier, de la même façon que `keymap`. La clé `favorites` est une liste d’articles `{ "name", "path"?, "items"? }` : un favori a un chemin, un groupe a des articles (un sous-menu), une ligne peut avoir les deux ; les groupes s’emboîtent sur autant de niveaux qu’on veut.
 
 ```json
 {
-  "version": 2,
+  "version": 3,
   "favorites": [
     {
       "name": "Projets",

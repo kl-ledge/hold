@@ -11,8 +11,10 @@
  * with AltGr a character of its own (`\`, `€`, `@`) is typed text, while a key that types its
  * plain letter is Ctrl Alt and the letter.
  *
- * The command line: a character typed in a pane (no key of the table) goes into it, and it takes
- * the keyboard (or to the quick jump, with `letters: "quickJump"`). In the line, its own keys
+ * A character typed in a pane (no key of the table) goes to the quick filter, or with `letters`
+ * to the command line, which then takes the keyboard, or to the quick jump.
+ *
+ * The command line takes the keyboard with Ctrl / too. In the line, its own keys
  * (the table's keys of context `line` or `both`, and Entrée) stay there, the field's editing keys
  * are the field's (Ctrl C, X, V, Z and Y only while it holds text), and ↑ ↓ PgPréc PgSuiv, the
  * function keys and Ctrl or Alt keys give the keyboard back to the list, where they act.
@@ -98,7 +100,10 @@ function matches(keys: string, press: KeyPress): boolean {
   const shift = has("Shift") === press.shift || (sign && press.shift);
   if (has("Ctrl") !== press.ctrl || has("Alt") !== press.alt || !shift) return false;
   const digit = /^Digit([0-9])$/.exec(token);
-  if (digit) return press.code === token || (press.code === `Numpad${digit[1]}` && press.key === digit[1]);
+  // (with Ctrl, the main keys only: the keypad does not serve there, spec l. 398)
+  if (digit) {
+    return press.code === token || (!press.ctrl && press.code === `Numpad${digit[1]}` && press.key === digit[1]);
+  }
   if (KEYPAD_KEYS.includes(token)) return press.code === token;
   if (token === "Space") return press.key === " ";
   if (charCount(token) === 1) return press.key.toUpperCase() === token.toUpperCase();
@@ -222,6 +227,8 @@ export interface CommandLineKeys {
   type: (text: string) => void;
   /** A letter for the quick jump (`letters: "quickJump"`, or typed while it shows): it opens with it, or adds it. */
   quickJump: (letter: string) => void;
+  /** A character typed in a pane (`letters: "quickFilter"`): the quick filter opens with it, after the text of the tab's filter. */
+  quickFilter: (letter: string) => void;
   /** The quick jump's badge shows: its keys come first. */
   jumping: boolean;
   /** A key of the quick jump while it shows. */
@@ -234,8 +241,10 @@ export interface CommandLineKeys {
 
 /** The quick view and the viewer, as the keyboard sees them. */
 export interface ViewKeys {
-  /** The viewer is open, or open with a window over it (« Quitter ? », a conflict); `null` when closed. */
-  viewer: "open" | "covered" | null;
+  /** The viewer is open. */
+  viewer: boolean;
+  /** A window that waits for an answer is over everything (Copier, a conflict, « Quitter ? »): it alone has the keys. */
+  covered: boolean;
   /** The quick view has the keyboard. */
   quick: boolean;
   /** Tab in the viewer: the next of its buttons, or the previous one. */
@@ -279,7 +288,8 @@ function searchKey(
     field.select();
     return;
   }
-  if (webViewKeyInField(press)) event.preventDefault();
+  // (Maj Tab would take the cursor out of the field)
+  if (webViewKeyInField(press) || press.key === "Tab") event.preventDefault();
 }
 
 /** What an arrow scrolls the quick view by, in pixels. */
@@ -295,8 +305,8 @@ const ARROWS: Readonly<Record<string, readonly [number, number]>> = {
 /** The viewer's actions a key held down repeats; the others open or close something, once. */
 const REPEATED: readonly unknown[] = ["viewerPrevious", "viewerNext", "zoomIn", "zoomOut", "scrollPageUp", "scrollPageDown"] satisfies Action[];
 
-/** The actions a key held down never repeats, wherever the keyboard is: an editor per repeat, the quick view on and off. */
-const ONCE: readonly unknown[] = ["edit", "quickView"] satisfies Action[];
+/** The actions a key held down never repeats, wherever the keyboard is: an editor or a terminal per repeat, the quick view on and off, Paramètres opened again. */
+const ONCE: readonly unknown[] = ["edit", "quickView", "openTerminal", "settings", "showAgents"] satisfies Action[];
 
 /**
  * Whether `press` is Ctrl C or Ctrl Inser, the WebView's copy of the text selected.
@@ -328,11 +338,6 @@ function inText(): boolean {
  */
 function viewerKey(event: KeyboardEvent, press: KeyPress, keymap: readonly KeyBinding[], run: (action: Action) => void, views: ViewKeys): void {
   const target = event.target instanceof Element ? event.target : null;
-  if (views.viewer === "covered") {
-    // (the window over it has its keys; from nowhere, Tab goes into it)
-    if (!target?.closest('[role="dialog"]:not(.hold-viewer)') && press.key !== "Tab") event.preventDefault();
-    return;
-  }
   if (isCopy(press)) return;
   if ((press.key === "Enter" || press.key === " ") && target?.closest("button") && !event.repeat) return;
   event.preventDefault();
@@ -429,12 +434,21 @@ function isField(target: EventTarget | null): target is HTMLInputElement | HTMLT
 }
 
 /**
+ * Whether `target` is in a window that waits for an answer, over the panes and the viewer.
+ * @param target - Where the key was pressed.
+ * @returns `false` for the viewer and for what lets the panes work (the copies, the agents).
+ */
+function inWindow(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('[aria-modal="true"]:not(.hold-viewer)') !== null;
+}
+
+/**
  * What a `keydown` does: in the command line, its own keys run, Entrée runs the line, and the
  * list's keys give the keyboard back to the list and act there; in another text field, the
  * field's editing keys work and the WebView's are swallowed; in a menu or a dialog, it handles
  * its keys; anywhere else every key is swallowed but Tab (the focus moves), a key of the table
  * runs its action, and a character goes to the command line (or the quick jump). While the quick
- * jump shows, its keys go to it first. The viewer, open, takes every key; the quick view its own
+ * jump shows, its keys go to it first. While a window waits for an answer, a key pressed out of it does nothing. The viewer, open, takes every key; the quick view its own
  * while it has the keyboard. A key held down opens the editor or the quick view once. The field
  * of « Rechercher partout » takes its keys before all of them.
  * @param event - The `keydown`.
@@ -453,6 +467,11 @@ export function handleKey(
   search?: SearchKeys,
 ): void {
   if (event.isComposing) return;
+  if (views?.covered && !inWindow(event.target)) {
+    // (from nowhere, Tab goes into it)
+    if (event.key !== "Tab") event.preventDefault();
+    return;
+  }
   const run = (action: Action) => {
     if (!event.repeat || !ONCE.includes(action)) act(action);
   };
@@ -461,7 +480,7 @@ export function handleKey(
     searchKey(event, press, keymap, run, search.field);
     return;
   }
-  if (views && views.viewer !== null) {
+  if (views?.viewer && !views.covered) {
     viewerKey(event, press, keymap, run, views);
     return;
   }
@@ -489,7 +508,7 @@ export function handleKey(
     if (matchKey(keymap, press) === "searchEverywhere" && !event.target.closest('[role="dialog"]')) run("searchEverywhere");
     return;
   }
-  if (event.target instanceof Element && event.target.closest('[role="menu"], [role="dialog"]')) return;
+  if (event.target instanceof Element && event.target.closest('[role="menu"], [role="dialog"], [role="alertdialog"]')) return;
   if (views?.quick && !line?.jumping && quickViewKey(event, press, keymap, run, views)) return;
   const action = matchKey(keymap, press);
   if (line?.jumping) {
@@ -504,7 +523,8 @@ export function handleKey(
   event.preventDefault();
   if (action !== null) run(action);
   else if (line && typesCharacter(press)) {
-    if (line.letters === "quickJump") line.quickJump(press.key);
+    if (line.letters === "quickFilter") line.quickFilter(press.key);
+    else if (line.letters === "quickJump") line.quickJump(press.key);
     else line.type(press.key);
   }
 }
@@ -512,7 +532,8 @@ export function handleKey(
 /**
  * Listens to the window's keys, and swallows the native context menu and the middle button's
  * scroll. Shift let go is told to `released`: it ends a run of Shift ↑ ↓. A key pressed in the
- * viewer and still held once it has closed does nothing more: F3 would open it again.
+ * viewer or in a window, and still held once it has closed, does nothing more: F3 would open the viewer
+ * again, Entrée the folder under the cursor.
  * @param target - The window.
  * @param current - The key table, the action runner, what to do when Shift is let go, the command line and the views, of the moment.
  * @returns A function that stops listening.
@@ -528,12 +549,12 @@ export function installKeyboard(
     search?: SearchKeys;
   },
 ): () => void {
-  // the keys pressed in the viewer, until they are let go
+  // the keys pressed in the viewer or a window, until they are let go
   const held = new Set<string>();
   const onKey = (event: KeyboardEvent) => {
     const { keymap, run, line, views, search } = current();
     if (!event.repeat) held.delete(event.code);
-    if (views && views.viewer !== null) held.add(event.code);
+    if (views && (views.viewer || views.covered)) held.add(event.code);
     else if (held.has(event.code)) {
       event.preventDefault();
       return;

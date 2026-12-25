@@ -1,25 +1,31 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { intents } from "./lib/ipc";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { readableColor, useWornTheme } from "./lib/fileColors";
+import { intents, opsWindow } from "./lib/ipc";
 import { installKeyboard, matchKey, pressOf, type CommandLineKeys, type JumpKey, type ViewKeys } from "./lib/keyboard";
 import type { Steer } from "./lib/followCursor";
 import { menuKey } from "./lib/contextMenu";
 import { send } from "./lib/send";
 import type { Action, Letters, TabId, TabView } from "./lib/snapshot";
 import { useSnapshot } from "./lib/useSnapshot";
+import { useRootAccent } from "./lib/accent";
 import { useRootTheme } from "./lib/theme";
 import { CommandLine } from "./views/CommandLine";
 import { AdvancedSearch } from "./views/AdvancedSearch";
+import { AgentApproval } from "./views/AgentApproval";
+import { AgentsPanel } from "./views/AgentsPanel";
 import { AccountDialog } from "./views/AccountDialog";
 import { ConflictDialog } from "./views/ConflictDialog";
 import { CopiesWindow } from "./views/CopiesWindow";
 import { FunctionBar } from "./views/FunctionBar";
+import { Summary } from "./views/Summary";
+import { useMedia } from "./lib/useNarrow";
 import { MaskDialog } from "./views/MaskDialog";
 import { OpDialog, RoomDialog } from "./views/OpDialog";
 import { Pane } from "./views/Pane";
 import { PreviewPane, type PreviewPaneHandle } from "./views/PreviewPane";
 import type { JumpMode } from "./views/QuickJump";
 import type { SearchFieldHandle } from "./views/SearchField";
-import { TitleBar, titlePath } from "./views/TitleBar";
+import { TitleBar } from "./views/TitleBar";
 import { Viewer, type ViewerHandle } from "./views/Viewer";
 
 /**
@@ -46,12 +52,36 @@ interface Jump {
   mode: JumpMode;
 }
 
+/** The window's height under which the panes' status lines fold into the command line (spec 0.8.1). */
+const LOW = "(height < 480px)";
+/** The actions of the command line: none while it is hidden. */
+const LINE_ACTIONS: readonly unknown[] = [
+  "commandLine",
+  "insertName",
+  "insertPath",
+  "insertPanePath",
+  "commandHistory",
+  "complete",
+  "clearLine",
+] satisfies Action[];
+
+/**
+ * Where the letters typed in a pane go. Sent to the command line while it is hidden, they go to the quick filter, as
+ * by default (owner's decision A, 2026-12-24); they go to the line again as it comes back.
+ * @param letters - The setting.
+ * @param lineShown - Whether the command line is shown.
+ * @returns The letters' place.
+ */
+export function lettersFor(letters: Letters, lineShown: boolean): Letters {
+  return letters === "commandLine" && !lineShown ? "quickFilter" : letters;
+}
+
 /**
  * Root view of Hold's window: the title bar; the bench with its one or two panes, side by side
  * in equal parts (the drives are a popup of a pane, Alt F1 and Alt F2, and so are the favourites,
  * Ctrl D), and the command line under
- * them; the function key bar; the mask dialog over them (Num+, Num-). The theme follows Windows'
- * (the Theme setting arrives with Paramètres, lot 6). Keys go through the snapshot's key table to
+ * them; the function key bar; the mask dialog over them (Num+, Num-). The theme is the snapshot's
+ * (`Snapshot.theme`, set in Paramètres, lot 6). Keys go through the snapshot's key table to
  * Rust; the WebView's own keys never act. The command line's text stays here until Entrée
  * (`run_command`), Tab (`complete`) or a command of its history. The history popup (Alt ↓) hangs
  * under a pane's path line; the text of the quick jump and of the quick filter (one badge, two
@@ -62,11 +92,18 @@ interface Jump {
  * and its indicator in the title bar (`ops`). The quick view (Ctrl Q) is drawn in the place of the
  * inactive pane, or at the right of the only one, and Tab gives it the keyboard; the viewer (F3)
  * is over everything but the operations' windows, and nothing reaches the panes while it is open.
+ * The « Agents » panel (its indicator, Ctrl Maj J) is open or closed here alone; its questions are
+ * among the operations' ones.
  * @returns The window's content.
  */
 export function App() {
-  useRootTheme(undefined);
   const snapshot = useSnapshot();
+  // the colour rules' colours, darkened in the light theme until they read on the pane (spec, « Couleurs »)
+  const worn = useWornTheme();
+  const fileColors = snapshot?.fileColors;
+  const colors = useMemo(() => (fileColors ?? []).map((c) => readableColor(c, worn)), [fileColors, worn]);
+  useRootTheme(snapshot?.theme.theme);
+  useRootAccent(snapshot?.theme.accent);
   // the active list's page and the grid's line, for PgUp, PgDn, ↑ and ↓
   const layout = useRef({ pageRows: 1, columns: 1 });
   // every key or click sent: the list scrolls to the cursor after one (useFollowCursor)
@@ -74,26 +111,34 @@ export function App() {
   const keymap = useRef(snapshot?.keymap ?? []);
   const paneCount = useRef(1);
   const activePane = useRef(0);
-  const letters = useRef<Letters>("commandLine");
+  const letters = useRef<Letters>("quickFilter");
   // the active pane's tab, for the mask dialog and the command line's insertions
   const activeView = useRef<TabView | null>(null);
   // the quick view and the viewer; an operation's window may be over the viewer
   const quickView = useRef<PreviewPaneHandle>(null);
   const viewer = useRef<ViewerHandle>(null);
-  const viewing = useRef<ViewKeys["viewer"]>(null);
+  const viewing = useRef(false);
+  const coveredNow = useRef(false);
   // « Rechercher partout » (Ctrl F)
   const searchField = useRef<SearchFieldHandle>(null);
+  // Paramètres › Ligne de commande: hidden, the line is neither drawn nor reached by its keys
+  const lineShown = snapshot?.settings.values.commandLine.visible ?? true;
+  const lineOn = useRef(true);
   const covered = snapshot !== null && (snapshot.dialog !== null || snapshot.ops.question !== null || snapshot.advanced !== null);
+  // the mask dialog: « Marquer » (true) or « Démarquer » (false), on the active tab then
+  const [maskOn, setMaskOn] = useState<{ mark: boolean; tab: number } | null>(null);
   // (at the commit, before the browser hands over a key: a key pressed as the first snapshot
   // shows is read with its table)
   useLayoutEffect(() => {
     keymap.current = snapshot?.keymap ?? [];
     paneCount.current = snapshot?.panes.length ?? 1;
     activePane.current = snapshot?.activePane ?? 0;
-    letters.current = snapshot?.letters ?? "commandLine";
+    letters.current = lettersFor(snapshot?.letters ?? "quickFilter", lineShown);
+    lineOn.current = lineShown;
     activeView.current = snapshot ? (snapshot.panes[snapshot.activePane]?.tab ?? null) : null;
-    viewing.current = !snapshot?.viewer ? null : covered ? "covered" : "open";
-  }, [snapshot, covered]);
+    viewing.current = !!snapshot?.viewer;
+    coveredNow.current = covered || maskOn !== null;
+  }, [snapshot, covered, maskOn, lineShown]);
   // (a window over everything, a question of the copies, keeps its keys: the field lets go)
   useLayoutEffect(() => {
     if (covered) searchField.current?.leave();
@@ -135,8 +180,32 @@ export function App() {
   const closesFolders = useCallback((event: KeyboardEvent) => matchKey(keymap.current, pressOf(event)) === "history", []);
   // the key that opens the favourites closes them (Ctrl D by default)
   const closesFavorites = useCallback((event: KeyboardEvent) => matchKey(keymap.current, pressOf(event)) === "favorites", []);
-  // the mask dialog: « Marquer » (true) or « Démarquer » (false), on the active tab then
-  const [maskOn, setMaskOn] = useState<{ mark: boolean; tab: number } | null>(null);
+  // the « Agents » panel, and whether a key opened it; none until an agent came
+  const [agentsOn, setAgentsOn] = useState<{ byKey: boolean } | null>(null);
+  const agents = snapshot?.agents ?? null;
+  if (agentsOn && !agents) setAgentsOn(null);
+  const canOpenAgents = useRef(false);
+  const copiesOpen = useRef(false);
+  useLayoutEffect(() => {
+    canOpenAgents.current = agents !== null;
+    copiesOpen.current = snapshot?.ops.window === "open";
+  }, [agents, snapshot]);
+  const openAgents = useCallback((byKey: boolean) => {
+    if (!canOpenAgents.current) return;
+    setDrivesOn(null);
+    setFavoritesOn(null);
+    setFoldersOn(null);
+    setAgentsOn({ byKey });
+    // (both windows are at the right: one at a time)
+    if (copiesOpen.current) send("ops_window", opsWindow("minimized"));
+  }, []);
+  // (the keyboard goes back to the panes with what had it; the indicator lets it go)
+  const closeAgents = useCallback(() => {
+    setAgentsOn(null);
+    const has = document.activeElement;
+    if (has instanceof HTMLElement && has.closest(".hold-agents, .hold-agents-chip")) has.blur();
+  }, []);
+  const closesAgents = useCallback((event: KeyboardEvent) => matchKey(keymap.current, pressOf(event)) === "showAgents", []);
 
   // ---- the quick jump ----
   // (the ref answers the keys pressed before the next render)
@@ -146,15 +215,21 @@ export function App() {
     jumpNow.current = next;
     setJumpShown(next);
   }, []);
+  // the filter sent that no snapshot shows yet: the next letter goes after it, not after an older one
+  const filterSent = useRef<{ tab: number; path: string; text: string } | null>(null);
+  const filterTo = useCallback((on: Jump, text: string) => {
+    filterSent.current = { tab: on.tab, path: on.path, text };
+    return intents.quickFilter(on.tab, text);
+  }, []);
   // the text of the badge in its mode: the cursor to the first name that starts with it, or the list filtered
   const sendText = useCallback(
     (now: Jump, text: string) => {
       if (now.mode === "filter") {
         steer.current++;
-        send("quick_filter", intents.quickFilter(now.tab, text));
+        send("quick_filter", filterTo(now, text));
       } else if (text) send("quick_jump", intents.quickJump(now.tab, text, "first"));
     },
-    [steer],
+    [filterTo, steer],
   );
   // a letter: it opens on the active pane's tab with it (the quick jump), or adds it
   const typeJump = useCallback(
@@ -171,7 +246,10 @@ export function App() {
   // Ctrl S from the list: the badge in the quick filter's mode, on the tab's filter if it has one
   const openFilter = useCallback(() => {
     const tab = activeView.current;
-    if (tab) setJump({ pane: activePane.current, tab: tab.id, path: tab.path, text: tab.filter ?? "", mode: "filter" });
+    if (!tab) return;
+    const sent = filterSent.current;
+    const text = sent?.tab === tab.id && sent.path === tab.path ? sent.text : (tab.filter ?? "");
+    setJump({ pane: activePane.current, tab: tab.id, path: tab.path, text, mode: "filter" });
   }, [setJump]);
   const jumpKey = useCallback(
     (key: JumpKey) => {
@@ -195,7 +273,7 @@ export function App() {
           return;
         case "escape":
           setJump(null);
-          if (filtering) send("quick_filter", intents.quickFilter(now.tab, ""));
+          if (filtering) send("quick_filter", filterTo(now, ""));
           return;
         case "close":
           setJump(null);
@@ -203,9 +281,9 @@ export function App() {
         case "open": {
           setJump(null);
           steer.current++;
-          const open = intents.act("open", layout.current.pageRows, layout.current.columns);
+          send("act", intents.act("open", layout.current.pageRows, layout.current.columns));
           // (the filter goes once the entry is opened: the intents keep their order)
-          send("act", filtering ? open.then(() => intents.quickFilter(now.tab, "")) : open);
+          if (filtering) send("quick_filter", filterTo(now, ""));
           return;
         }
         case "mode": {
@@ -213,15 +291,22 @@ export function App() {
           setJump(next);
           steer.current++;
           if (filtering) {
-            const cleared = intents.quickFilter(now.tab, "");
-            send("quick_filter", now.text ? cleared.then(() => intents.quickJump(now.tab, now.text, "first")) : cleared);
-          } else if (now.text) send("quick_filter", intents.quickFilter(now.tab, now.text));
+            send("quick_filter", filterTo(now, ""));
+            if (now.text) send("quick_jump", intents.quickJump(now.tab, now.text, "first"));
+          } else if (now.text) send("quick_filter", filterTo(now, now.text));
           return;
         }
       }
     },
-    [sendText, setJump, steer],
+    [filterTo, sendText, setJump, steer],
   );
+  // (Rust shows the filter sent, or the tab is elsewhere)
+  useEffect(() => {
+    const sent = filterSent.current;
+    if (!sent) return;
+    const tab = snapshot?.panes.map((pane) => pane.tab).find((t) => t.id === sent.tab);
+    if (!tab || tab.path !== sent.path || (tab.filter ?? "") === sent.text) filterSent.current = null;
+  }, [snapshot]);
   // another folder, tab or pane closes it
   useEffect(() => {
     const now = jumpNow.current;
@@ -246,6 +331,12 @@ export function App() {
   const caret = useRef<number | null>(null);
   // « COMMANDES », open with its commands
   const [history, setHistory] = useState<string[] | null>(null);
+  // a hidden line closes « COMMANDES »: it does not come back open with the line (review-qa C1)
+  const [historyLine, setHistoryLine] = useState(lineShown);
+  if (historyLine !== lineShown) {
+    setHistoryLine(lineShown);
+    if (!lineShown) setHistory(null);
+  }
   // Tab's lines, and the one shown
   const cycle = useRef<{ lines: string[]; at: number } | null>(null);
   const setText = useCallback((text: string, at: number | null = text.length) => {
@@ -300,9 +391,10 @@ export function App() {
   }, [leave, setText]);
   const lineKeys = useRef<CommandLineKeys>({
     field: null,
-    letters: "commandLine",
+    letters: "quickFilter",
     type: () => {},
     quickJump: () => {},
+    quickFilter: () => {},
     jumping: false,
     jump: () => {},
     submit: () => {},
@@ -317,6 +409,10 @@ export function App() {
         setText(lineText.current + text);
       },
       quickJump: typeJump,
+      quickFilter: (letter) => {
+        openFilter();
+        typeJump(letter);
+      },
       // (read when the key comes, not when the line was drawn)
       get jumping() {
         return jumpNow.current !== null;
@@ -329,6 +425,7 @@ export function App() {
 
   const act = useCallback(
     (action: Action) => {
+      if (!lineOn.current && LINE_ACTIONS.includes(action)) return;
       if (action === "drivesLeft" || action === "drivesRight") {
         // with one pane, both open on it
         showDrives(action === "drivesRight" && paneCount.current > 1 ? 1 : 0);
@@ -350,6 +447,10 @@ export function App() {
         searchField.current?.leave();
         return;
       }
+      if (action === "showAgents") {
+        openAgents(true);
+        return;
+      }
       if (action === "favorites") {
         showFavorites(activePane.current);
         return;
@@ -360,6 +461,10 @@ export function App() {
       }
       if (typeof action === "object" && "quickJump" in action) {
         typeJump(action.quickJump.toLowerCase());
+        return;
+      }
+      if (action === "commandLine") {
+        takeKeyboard();
         return;
       }
       if (action === "quickFilter") {
@@ -383,7 +488,8 @@ export function App() {
           intents
             .commandHistory()
             .then((commands) => {
-              if (commands.length > 0) setHistory(commands);
+              // (an answer that comes while the line is hidden opens nothing)
+              if (commands.length > 0 && lineOn.current) setHistory(commands);
             })
             .catch((error: unknown) => console.error("command_history failed", error));
           return;
@@ -419,18 +525,19 @@ export function App() {
       steer.current++;
       send("act", intents.act(action, layout.current.pageRows, layout.current.columns));
     },
-    [complete, insert, leave, openFilter, setText, showDrives, showFavorites, showFolders, steer, typeJump],
+    [complete, insert, leave, openAgents, openFilter, setText, showDrives, showFavorites, showFolders, steer, takeKeyboard, typeJump],
   );
   const onLayout = useCallback((pageRows: number, columns: number) => {
     layout.current = { pageRows, columns };
   }, []);
   const released = useCallback(() => {
     // (nothing for the panes from the viewer, whose + is typed with Shift)
-    if (viewing.current === null) send("end_mark_run", intents.endMarkRun());
+    if (!viewing.current) send("end_mark_run", intents.endMarkRun());
   }, []);
   useEffect(() => {
     const views = (): ViewKeys => ({
       viewer: viewing.current,
+      covered: coveredNow.current,
       quick: quickView.current?.hasKeyboard() ?? false,
       tab: (back) => viewer.current?.tab(back),
       scroll: (dx, dy) => quickView.current?.scroll(dx, dy),
@@ -464,16 +571,24 @@ export function App() {
     setLine(text);
   }, []);
   const active = snapshot?.panes[snapshot.activePane];
+  // under 480 px of height the panes' status lines fold into the command line (spec 0.8.1, « La hauteur »)
+  const low = useMedia(LOW);
+  // the agent whose question is on screen
+  const askedBy = snapshot?.ops.askedBy;
+  const asker = askedBy === undefined ? null : { name: askedBy, does: snapshot?.ops.askedFor ?? "" };
   // (one key: the same view when it changes side)
   const quick = snapshot?.preview ? <PreviewPane key="preview" ref={quickView} preview={snapshot.preview} paused={snapshot.viewer !== null} /> : null;
   return (
-    <div className="hold-window">
+    <div className={lineShown ? "hold-window" : "hold-window no-cmdline"}>
       <TitleBar
-        path={active ? titlePath(active.tab) : ""}
         update={snapshot?.update ?? { state: "idle" }}
         split={snapshot?.split ?? false}
         onSplit={() => act("twoPanes")}
+        onSettings={() => act("settings")}
         indicator={snapshot?.ops.indicator ?? null}
+        agents={agents}
+        agentsOpen={agentsOn !== null}
+        onAgents={() => (agentsOn ? closeAgents() : openAgents(false))}
         search={snapshot?.search ?? null}
         indexTip={snapshot?.indexTip ?? ""}
         searchRef={searchField}
@@ -490,6 +605,7 @@ export function App() {
                 name={i === 0 ? "Volet gauche" : "Volet droit"}
                 active={i === snapshot.activePane}
                 split={snapshot.split || quick !== null}
+                twoPanes={snapshot.split && quick === null}
                 drives={snapshot.drives}
                 index={i}
                 drivesOpen={drivesOn === i}
@@ -503,6 +619,8 @@ export function App() {
                 closesFolders={closesFolders}
                 quietAlert={snapshot.viewer !== null && i === snapshot.activePane}
                 jump={jump?.pane === i ? { text: jump.text, mode: jump.mode } : null}
+                columns={snapshot.settings.values.display.columns}
+                colors={colors}
                 act={act}
                 onLayout={onLayout}
                 steer={steer}
@@ -511,7 +629,7 @@ export function App() {
           )}
           {snapshot?.panes.length === 1 && quick}
         </main>
-        {snapshot && (
+        {snapshot && lineShown && (
           <CommandLine
             prompt={snapshot.prompt}
             value={line}
@@ -520,12 +638,16 @@ export function App() {
             history={history}
             onPick={pick}
             onHistoryClose={closeHistory}
+            status={low && active ? <Summary tab={active.tab} className="hold-cmdline-status" /> : undefined}
           />
         )}
       </div>
       {snapshot?.functionBar && <FunctionBar keys={snapshot.functionKeys} act={act} />}
       {maskOn && <MaskDialog key={`${maskOn.mark}`} tab={maskOn.tab} mark={maskOn.mark} onClose={closeMask} />}
       {snapshot && <CopiesWindow ops={snapshot.ops} />}
+      {agents && agentsOn && (
+        <AgentsPanel view={agents} byKey={agentsOn.byKey} covered={covered || maskOn !== null} closes={closesAgents} onClose={closeAgents} />
+      )}
       {snapshot?.viewer && <Viewer ref={viewer} viewer={snapshot.viewer} alert={active?.tab.alert ?? null} covered={covered} />}
       {/* (another window starts from its own field; the same one keeps it when it says something else) */}
       {snapshot?.dialog?.account && (
@@ -540,9 +662,12 @@ export function App() {
         <OpDialog key={snapshot.dialog.id} dialog={snapshot.dialog} keymap={snapshot.keymap} behind={snapshot.ops.question !== null} />
       )}
       {snapshot?.ops.question?.kind === "conflict" && (
-        <ConflictDialog key={`${snapshot.ops.question.op}:${snapshot.ops.question.text}`} question={snapshot.ops.question} />
+        <ConflictDialog key={`${snapshot.ops.question.op}:${snapshot.ops.question.at}`} question={snapshot.ops.question} agent={asker} />
       )}
-      {snapshot?.ops.question?.kind === "room" && <RoomDialog key={snapshot.ops.question.op} question={snapshot.ops.question} />}
+      {snapshot?.ops.question?.kind === "room" && <RoomDialog key={snapshot.ops.question.op} question={snapshot.ops.question} agent={asker} />}
+      {snapshot?.ops.question?.kind === "delete" && agents?.approval?.op === snapshot.ops.question.op && (
+        <AgentApproval key={agents.approval.op} approval={agents.approval} items={snapshot.ops.question.items} />
+      )}
     </div>
   );
 }

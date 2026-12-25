@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/hold-archive", "crates/hold-core", "crates/hold-engine", "crates/hold-win", "apps/hold/src-tauri"]
+members = ["crates/hold-archive", "crates/hold-core", "crates/hold-engine", "crates/hold-mcp", "crates/hold-win", "apps/hold/src-tauri"]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.8.2"
 edition = "2024"
 license = "Apache-2.0"
 publish = false
@@ -16,6 +16,11 @@ hold-archive = { path = "crates/hold-archive" }
 hold-core = { path = "crates/hold-core" }
 hold-engine = { path = "crates/hold-engine" }
 hold-win = { path = "crates/hold-win" }
+# (hold-mcp: the dates agents give and read; rmcp has it already)
+jiff = { version = "1", default-features = false, features = ["std"] }
+# (hold-mcp: the MCP server, on stdin and stdout, and the runtime it needs)
+rmcp = { version = "3", default-features = false, features = ["base64", "macros", "server", "transport-io"] }
+tokio = { version = "1", default-features = false }
 windows = "0.62"
 # (`#[implement]` of the shell engine's progress sink names `windows_core` itself)
 windows-core = "0.62"
@@ -28,11 +33,14 @@ crossbeam-channel = "0.5"
 rayon = "1"
 # (hold-core: the content rule of Alt F7, size-limited)
 regex = "1"
+# (hold-core: the names of an agent's question, told from their look-alikes)
+unicode-normalization = "0.1"
 # (hold-win's folder watch, as rustyfiles)
 notify = { version = "8", default-features = false }
 proptest = { version = "1", default-features = false, features = ["std"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# (preserve_order: settings.json keeps the order the user wrote its keys in, lot 6)
+serde_json = { version = "1", features = ["preserve_order"] }
 # (hold-archive: rustyfiles' choices, with only the features the formats read and written need)
 bzip2 = "0.6"
 chrono = "0.4"

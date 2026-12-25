@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::archive::ArchiveFault;
 use crate::format::{NBSP, size_fr};
 use crate::listing::ListError;
+use crate::ops::check::quoted;
 use crate::path;
 use crate::state::ConnectError;
 
@@ -189,6 +190,64 @@ pub const PROGRAM_IN_ARCHIVE: &str = "ce programme est dans une archive.";
 pub const PROGRAM_NOT_RUN: &str =
     "Ce programme est dans une archive : extrayez-le d'abord pour le lancer.";
 
+/// An agent's operation on an archive whose password is not known: nobody is asked for it.
+pub const ARCHIVE_LOCKED: &str = "Archive protégée par un mot de passe";
+
+/// Stopping or undoing an agent's operation that is none of its own, or no longer kept.
+pub const AGENT_OP_UNKNOWN: &str = "Opération inconnue.";
+/// An agent starting one operation more than the `most` it may have unfinished.
+pub fn agent_ops_full(most: usize) -> String {
+    format!(
+        "{most} opérations de cet agent ne sont pas terminées, c'est le maximum : rien n'a été commencé. Attendez-en la fin, ou arrêtez-en une."
+    )
+}
+
+/// An agent starting a permanent deletion without asking for it.
+pub const AGENT_DELETE_ASKS: &str =
+    "Une suppression définitive demande un accord donné dans Hold : rien n'a été supprimé.";
+/// An agent starting what replaces files.
+pub const AGENT_NO_REPLACE: &str =
+    "Un fichier ne se remplace que par une réponse donnée dans Hold : rien n'a été fait.";
+/// Showing one whose folder is gone.
+pub const AGENT_PLACE_GONE: &str = "Le dossier de cette opération n'existe plus.";
+/// Stopping one that is over.
+pub const AGENT_OP_OVER: &str = "Cette opération est terminée.";
+/// An agent stopping the undo the person asked for.
+pub const AGENT_OP_NOT_ITS: &str = "Cette annulation a été demandée dans Hold.";
+/// An agent acting on what waits to be deleted for good.
+pub fn agent_awaits_deletion(item: &Path) -> String {
+    format!(
+        "{} attend une suppression définitive : rien n'y est écrit, déplacé ni renommé avant la fin de cette demande.",
+        quoted(item)
+    )
+}
+/// The person undoing an agent's operation on what they are asked to delete for good.
+pub fn answer_deletion_first(item: &Path) -> String {
+    format!(
+        "{} attend une suppression définitive : répondez d'abord à cette demande dans le panneau des agents.",
+        quoted(item)
+    )
+}
+/// Asking to delete for good what an operation not over works on.
+pub fn agent_still_works(item: &Path) -> String {
+    format!(
+        "Une opération pas encore finie écrit dans {} ou le déplace : attendez sa fin pour en demander la suppression.",
+        quoted(item)
+    )
+}
+/// Undoing one that is not over.
+pub const AGENT_OP_UNDER_WAY: &str = "Cette opération n'est pas terminée.";
+/// Undoing one a second time.
+pub const AGENT_OP_UNDONE: &str = "Cette opération est déjà annulée.";
+/// Undoing one whose undo is not over.
+pub const AGENT_OP_UNDOING: &str = "Cette opération est en cours d'annulation.";
+/// Undoing one that has no undo.
+pub const AGENT_OP_FINAL: &str = "Cette opération ne peut pas être annulée.";
+/// Undoing again one undone in part, when nothing more can be brought back without risk.
+pub const AGENT_OP_REST_LOST: &str = "Ce qui reste de cette opération ne peut plus être annulé.";
+/// Undoing one that did nothing.
+pub const AGENT_OP_NOTHING: &str = "Cette opération n'a rien fait : il n'y a rien à annuler.";
+
 /// What the quick view says of a file it cannot read without a password.
 pub const MEMBER_LOCKED: &str = "Protégé par un mot de passe.";
 
@@ -245,6 +304,20 @@ pub fn open_failed(name: &str, failure: &OpenFailure) -> Alert {
     }
 }
 
+/// `Ce fichier n'existe plus : D:\a\f.txt`.
+pub fn file_gone(path: &str) -> Alert {
+    Alert::new("Ce fichier n'existe plus : ", path, "")
+}
+
+/// `f.txt est caché : affichez les fichiers cachés pour le voir.`
+pub fn file_hidden(name: &str) -> Alert {
+    Alert::new(
+        "",
+        name,
+        " est caché : affichez les fichiers cachés pour le voir.",
+    )
+}
+
 /// The alert for `cd` (or a folder typed alone) to a folder that is not there:
 /// `Dossier introuvable : D:\Projets\nulle-part`.
 pub fn folder_not_found(path: &str) -> Alert {
@@ -258,6 +331,32 @@ pub fn launch_failed(program: &str, message: &str) -> Alert {
         "Impossible de lancer « ",
         program,
         &format!(" » : {message}"),
+    )
+}
+
+/// The alert Ctrl Alt T gives, once a session, when the terminal chosen in Ligne de commande
+/// is not there and another opens (spec lot 6, approved by the owner 2026-12-24):
+/// `Terminal Windows est introuvable : PowerShell 7 s'ouvre dans la console Windows.
+/// Paramètres › Ligne de commande pour choisir.` `missing` names what is not there, as the
+/// lists do; `opened` is what opens.
+pub fn terminal_fell_back(missing: &[String], opened: &crate::settings::Terminal) -> Alert {
+    use crate::settings::TerminalHost;
+    let (subject, verb) = match missing {
+        [one] => (one.clone(), "est introuvable"),
+        // (the host and the shell both gone)
+        many => (many.join(" et "), "sont introuvables"),
+    };
+    let host = match opened.host {
+        TerminalHost::Wt => "Terminal Windows",
+        TerminalHost::Console => "la console Windows",
+    };
+    Alert::new(
+        "",
+        subject,
+        &format!(
+            " {verb} : {} s'ouvre dans {host}. Paramètres › Ligne de commande pour choisir.",
+            crate::terminal::shell_name(opened)
+        ),
     )
 }
 

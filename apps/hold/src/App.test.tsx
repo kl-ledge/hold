@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import agentsFixture from "../../../crates/hold-core/tests/fixtures/agents.json";
 import rows from "../../../crates/hold-core/tests/fixtures/rows.json";
 import fixture from "../../../crates/hold-core/tests/fixtures/snapshot.json";
+import type { Snapshot } from "./lib/snapshot";
 
 const answers: Record<string, unknown> = { get_snapshot: fixture, rows };
 /** The fixture in two panes: the right one a copy of the left, on another tab id. */
@@ -37,7 +39,7 @@ test("the window shows the snapshot: tabs, path, rows, alert and summary; no sid
   const { container, getByText, getByRole, queryByRole } = render(<App />);
   await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
   expect(queryByRole("navigation", { name: "Lecteurs" })).toBeNull();
-  expect(container.querySelector(".hold-titlebar-path")?.textContent).toBe("D:\\Projets\\berth");
+  expect(container.querySelector("header")?.textContent).not.toContain("D:\\Projets");
   expect([...container.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(["moi", "berth"]);
   expect(getByRole("alert").textContent).toBe("Accès refusé : D:\\System Volume Information");
   await waitFor(() => expect(getByText("README")).toBeTruthy());
@@ -126,24 +128,114 @@ test("letting Shift go tells Rust the run of Shift ↑ ↓ is over", async () =>
   expect(invoke).toHaveBeenCalledWith("end_mark_run", undefined);
 });
 
-test("a letter typed in the list goes to the command line; Entrée runs it, empties it and gives the keyboard back", async () => {
-  const { getByRole } = render(<App />);
-  await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
-  const field = getByRole("textbox", { name: "Ligne de commande" }) as HTMLInputElement;
-  expect(document.querySelector(".hold-cmdline-prompt")?.textContent).toBe("D:\\Projets\\berth>");
-  invoke.mockClear();
-  act(() => {
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "n", code: "KeyN", cancelable: true }));
-  });
-  expect(field.value).toBe("n");
-  expect(document.activeElement).toBe(field);
-  expect(invoke).not.toHaveBeenCalledWith("act", expect.anything());
-  act(() => {
-    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
-  });
-  expect(invoke).toHaveBeenCalledWith("run_command", { text: "n" });
-  expect(field.value).toBe("");
-  expect(document.activeElement).not.toBe(field);
+test("with letters: commandLine, a letter typed in the list goes to the command line; Entrée runs it, empties it and gives the keyboard back", async () => {
+  answers.get_snapshot = { ...fixture, letters: "commandLine" };
+  try {
+    const { getByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+    const field = getByRole("textbox", { name: "Ligne de commande" }) as HTMLInputElement;
+    expect(document.querySelector(".hold-cmdline-prompt")?.textContent).toBe("D:\\Projets\\berth>");
+    invoke.mockClear();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "n", code: "KeyN", cancelable: true }));
+    });
+    expect(field.value).toBe("n");
+    expect(document.activeElement).toBe(field);
+    expect(invoke).not.toHaveBeenCalledWith("act", expect.anything());
+    act(() => {
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(invoke).toHaveBeenCalledWith("run_command", { text: "n" });
+    expect(field.value).toBe("");
+    expect(document.activeElement).not.toBe(field);
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+/** The fixture with the command line shown or hidden (Paramètres › Ligne de commande). */
+const withLine = (visible: boolean, more: object = {}) => {
+  const snapshot = structuredClone(fixture);
+  snapshot.settings.values.commandLine.visible = visible;
+  return { ...snapshot, ...more };
+};
+
+test("a hidden command line is not drawn; its keys do nothing; with letters: commandLine, letters filter the pane", async () => {
+  answers.get_snapshot = withLine(false, { letters: "commandLine" });
+  answers.command_history = ["git status"];
+  try {
+    const { container, queryByRole } = render(<App />);
+    await waitFor(() => expect(queryByRole("tab", { name: "berth" })).toBeTruthy());
+    expect(queryByRole("textbox", { name: "Ligne de commande" })).toBeNull();
+    expect(container.querySelector(".hold-window")?.classList.contains("no-cmdline")).toBe(true);
+    invoke.mockClear();
+    // Ctrl / (go to the line), Ctrl Entrée (insert the name), Ctrl E (its history): nothing, not even to Rust
+    down({ key: "/", code: "Slash", ctrlKey: true });
+    down({ key: "Enter", code: "Enter", ctrlKey: true });
+    down({ key: "e", code: "KeyE", ctrlKey: true });
+    await act(async () => {});
+    expect(invoke).not.toHaveBeenCalled();
+    expect(queryByRole("menu", { name: /commandes/i })).toBeNull();
+    // a letter goes to the quick filter, as with letters: quickFilter
+    down({ key: "r", code: "KeyR" });
+    expect(queryByRole("status", { name: "Filtre" })).not.toBeNull();
+    expect(lastOf("quick_filter")).toEqual({ tab: 2, text: "r" });
+  } finally {
+    answers.get_snapshot = fixture;
+    delete answers.command_history;
+  }
+});
+
+test("the command line hidden then shown again, without a restart: what was typed is still there, letters go to it again", async () => {
+  answers.get_snapshot = withLine(true, { letters: "commandLine" });
+  try {
+    const { queryByRole, getByRole } = render(<App />);
+    await waitFor(() => expect(queryByRole("tab", { name: "berth" })).toBeTruthy());
+    down({ key: "n", code: "KeyN" });
+    expect((getByRole("textbox", { name: "Ligne de commande" }) as HTMLInputElement).value).toBe("n");
+    act(() => listeners["hold://snapshot"]!({ payload: withLine(false, { letters: "commandLine" }) }));
+    expect(queryByRole("textbox", { name: "Ligne de commande" })).toBeNull();
+    act(() => listeners["hold://snapshot"]!({ payload: withLine(true, { letters: "commandLine" }) }));
+    const field = getByRole("textbox", { name: "Ligne de commande" }) as HTMLInputElement;
+    expect(field.value).toBe("n");
+    act(() => {
+      (document.activeElement as HTMLElement | null)?.blur();
+    });
+    down({ key: "o", code: "KeyO" });
+    expect(field.value).toBe("no");
+    expect(queryByRole("status", { name: "Filtre" })).toBeNull();
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+test("« COMMANDES » open as the line is hidden does not come back with it; an answer while hidden opens nothing (review-qa C1)", async () => {
+  answers.get_snapshot = withLine(true);
+  answers.command_history = ["git status", "cd .."];
+  try {
+    const { getByRole, findByRole, queryByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+    await act(async () => {
+      down({ key: "e", code: "KeyE", ctrlKey: true });
+      await Promise.resolve();
+    });
+    await findByRole("menu", { name: "Commandes" });
+    act(() => listeners["hold://snapshot"]!({ payload: withLine(false) }));
+    expect(queryByRole("menu", { name: "Commandes" })).toBeNull();
+    act(() => listeners["hold://snapshot"]!({ payload: withLine(true) }));
+    expect(queryByRole("menu", { name: "Commandes" })).toBeNull();
+    // Ctrl E asked, the line hidden before Rust answers: the answer opens nothing, then or once the line is back
+    let answer: (commands: string[]) => void = () => {};
+    answers.command_history = new Promise<string[]>((resolve) => (answer = resolve));
+    down({ key: "e", code: "KeyE", ctrlKey: true });
+    act(() => listeners["hold://snapshot"]!({ payload: withLine(false) }));
+    await act(async () => answer(["git status"]));
+    act(() => listeners["hold://snapshot"]!({ payload: withLine(true) }));
+    expect(queryByRole("menu", { name: "Commandes" })).toBeNull();
+  } finally {
+    answers.get_snapshot = fixture;
+    delete answers.command_history;
+  }
 });
 
 test("Ctrl Entrée from the list inserts the name under the cursor; Échap empties the line", async () => {
@@ -173,19 +265,24 @@ test("Ctrl Entrée from the list inserts the name under the cursor; Échap empti
 });
 
 test("↓ in the line gives the keyboard back to the list and moves the cursor", async () => {
-  const { getByRole } = render(<App />);
-  await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
-  const field = getByRole("textbox", { name: "Ligne de commande" }) as HTMLInputElement;
-  act(() => {
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "x", code: "KeyX", cancelable: true }));
-  });
-  invoke.mockClear();
-  act(() => {
-    field.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", bubbles: true, cancelable: true }));
-  });
-  expect(document.activeElement).not.toBe(field);
-  expect(field.value).toBe("x");
-  expect(invoke).toHaveBeenCalledWith("act", { action: "down", pageRows: expect.any(Number), columns: 1 });
+  answers.get_snapshot = { ...fixture, letters: "commandLine" };
+  try {
+    const { getByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+    const field = getByRole("textbox", { name: "Ligne de commande" }) as HTMLInputElement;
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "x", code: "KeyX", cancelable: true }));
+    });
+    invoke.mockClear();
+    act(() => {
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).not.toBe(field);
+    expect(field.value).toBe("x");
+    expect(invoke).toHaveBeenCalledWith("act", { action: "down", pageRows: expect.any(Number), columns: 1 });
+  } finally {
+    answers.get_snapshot = fixture;
+  }
 });
 
 test("Tab completes from Rust's names, Tab again gives the next one", async () => {
@@ -401,9 +498,77 @@ test("Ctrl S reopens the tab's filter; another key closes the badge and keeps it
     down({ key: "Enter", code: "Enter" });
     expect(queryByRole("status", { name: "Filtre" })).toBeNull();
     expect(lastOf("act")).toEqual({ action: "open", pageRows: expect.any(Number), columns: 1 });
-    await waitFor(() => expect(lastOf("quick_filter")).toEqual({ tab: 2, text: "" }));
+    // (at once: a key pressed next goes after it)
+    expect(lastOf("quick_filter")).toEqual({ tab: 2, text: "" });
     const order = invoke.mock.calls.map(([c]) => c).filter((c) => c === "act" || c === "quick_filter");
     expect(order).toEqual(["act", "quick_filter"]);
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+/** `panes` with the active tab's filter `filter`. */
+function withFilter<P extends { tab: { filter: string | null } }>(panes: readonly P[], filter: string): P[] {
+  return panes.map((p, n) => (n === 0 ? { ...p, tab: { ...p.tab, filter } } : p));
+}
+
+test("a letter typed in a pane filters it; Ctrl / closes the badge, keeps the filter and goes to the command line", async () => {
+  const { getByRole, queryByRole } = render(<App />);
+  await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+  invoke.mockClear();
+  down({ key: "r", code: "KeyR" });
+  expect(queryByRole("status", { name: "Filtre" })).not.toBeNull();
+  expect(lastOf("quick_filter")).toEqual({ tab: 2, text: "r" });
+  down({ key: "a", code: "KeyA" });
+  expect(jumpText()).toBe("ra");
+  expect(lastOf("quick_filter")).toEqual({ tab: 2, text: "ra" });
+  down({ key: "ArrowRight", code: "ArrowRight" });
+  expect(lastOf("act")).toMatchObject({ action: "right" });
+  down({ key: "b", code: "KeyB" });
+  invoke.mockClear();
+  down({ key: "/", code: "Slash", ctrlKey: true });
+  expect(queryByRole("status", { name: "Filtre" })).toBeNull();
+  expect(document.activeElement).toBe(document.querySelector(".hold-cmdline input"));
+  expect(lastOf("quick_filter")).toBeUndefined();
+});
+
+test("a letter typed on a filtered tab adds to its filter", async () => {
+  const filtered = structuredClone(fixture) as unknown as { panes: { tab: { filter: string | null } }[] };
+  filtered.panes[0]!.tab.filter = "ra";
+  answers.get_snapshot = filtered;
+  try {
+    const { getByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+    invoke.mockClear();
+    down({ key: "p", code: "KeyP" });
+    // (no snapshot in between)
+    down({ key: "p", code: "KeyP" });
+    expect(invoke.mock.calls.filter(([c]) => c === "quick_filter").map(([, a]) => a)).toEqual([
+      { tab: 2, text: "rap" },
+      { tab: 2, text: "rapp" },
+    ]);
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+test("Échap, then a letter before Rust answers: the filter starts again with that letter", async () => {
+  const filtered = structuredClone(fixture) as unknown as { panes: { tab: { filter: string | null } }[] };
+  filtered.panes[0]!.tab.filter = "ra";
+  answers.get_snapshot = filtered;
+  try {
+    const { getByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+    down({ key: "s", code: "KeyS", ctrlKey: true });
+    down({ key: "Escape", code: "Escape" });
+    down({ key: "b", code: "KeyB" });
+    expect(lastOf("quick_filter")).toEqual({ tab: 2, text: "b" });
+    // once Rust has answered, its filter counts again
+    act(() => listeners["hold://snapshot"]!({ payload: { ...structuredClone(filtered), panes: withFilter(filtered.panes, "b") } }));
+    act(() => listeners["hold://snapshot"]!({ payload: { ...structuredClone(filtered), panes: withFilter(filtered.panes, "xy") } }));
+    down({ key: "End", code: "End" });
+    down({ key: "z", code: "KeyZ" });
+    expect(lastOf("quick_filter")).toEqual({ tab: 2, text: "xyz" });
   } finally {
     answers.get_snapshot = fixture;
   }
@@ -737,6 +902,7 @@ const searching = (more: object = {}) => ({
       ["Ctrl Entrée", "dans l'autre volet"],
     ],
     contentToo: null,
+    scope: { everywhere: false, label: "berth", path: "D:\\Projets\\berth" },
     ...more,
   },
   indexTip: "Index à jour · 3 lecteurs",
@@ -806,7 +972,7 @@ test("Ctrl F from the command line and the path's field too", async () => {
   expect(document.activeElement).toBe(searchbox());
 });
 
-test("in the field: the list's keys go to Rust, Suppr only while empty, Tab gives the keyboard back", async () => {
+test("in the field: the list's keys go to Rust, Suppr only while empty", async () => {
   answers.get_snapshot = searching();
   try {
     const { getByRole } = render(<App />);
@@ -839,12 +1005,6 @@ test("in the field: the list's keys go to Rust, Suppr only while empty, Tab give
     expect(searchbox().value).toBe("");
     pressHere({ key: "Delete", code: "Delete" });
     expect(lastOf("act")).toMatchObject({ action: "searchForget" });
-    // Tab: the keyboard back to the pane, the list closed by Rust
-    invoke.mockClear();
-    pressHere({ key: "Tab", code: "Tab" });
-    expect(document.activeElement).not.toBe(searchbox());
-    expect(invoke).toHaveBeenCalledWith("search_leave", undefined);
-    expect(invoke).not.toHaveBeenCalledWith("act", expect.anything());
   } finally {
     answers.get_snapshot = fixture;
   }
@@ -886,4 +1046,290 @@ test("typing in the field sends the text; the title bar's path is cut while it i
   act(() => listeners["hold://snapshot"]!({ payload: searching({ text: "fac" }) }));
   expect(document.querySelector(".hold-search")!.classList.contains("is-open")).toBe(true);
   expect(getByRole("listbox", { name: "Résultats de la recherche" })).toBeTruthy();
+});
+
+test("Tab in the field changes its scope and keeps the cursor there; Maj Tab does not leave it", async () => {
+  const { getByRole } = render(<App />);
+  await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+  down(ctrlF);
+  act(() => listeners["hold://snapshot"]!({ payload: searching() }));
+  invoke.mockClear();
+  pressHere({ key: "Tab", code: "Tab" });
+  expect(lastOf("act")).toMatchObject({ action: "searchScope" });
+  expect(document.activeElement).toBe(searchbox());
+  const event = new KeyboardEvent("keydown", { key: "Tab", code: "Tab", shiftKey: true, bubbles: true, cancelable: true });
+  act(() => void searchbox().dispatchEvent(event));
+  expect(event.defaultPrevented).toBe(true);
+  expect(invoke).not.toHaveBeenCalledWith("search_leave", undefined);
+});
+
+/** Ctrl Maj J, pressed where the keyboard is. */
+const pressAgentsKey = () => fireEvent.keyDown(document.activeElement ?? document.body, { key: "J", code: "KeyJ", ctrlKey: true, shiftKey: true });
+
+test("no agent, no indicator, and Ctrl Maj J opens nothing", async () => {
+  const { getByRole, queryByRole } = render(<App />);
+  await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+  expect(document.querySelector(".hold-agents-chip")).toBeNull();
+  pressAgentsKey();
+  expect(queryByRole("dialog", { name: "Agents" })).toBeNull();
+});
+
+test("the panel opens and closes by keyboard, and by its indicator; a press in a pane closes it", async () => {
+  const agents = agentsFixture.conflict.agents as Snapshot["agents"];
+  answers.get_snapshot = { ...fixture, agents };
+  try {
+    const { getByRole, queryByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("button", { name: agents!.label })).toBeTruthy());
+    const panel = () => queryByRole("dialog", { name: "Agents" });
+    pressAgentsKey();
+    expect(panel()!.contains(document.activeElement)).toBe(true);
+    pressAgentsKey();
+    expect(panel()).toBeNull();
+    pressAgentsKey();
+    invoke.mockClear();
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown", code: "ArrowDown" });
+    expect(invoke).not.toHaveBeenCalled();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape", code: "Escape" });
+    expect(panel()).toBeNull();
+    // the keyboard is the pane's again
+    expect(document.activeElement).toBe(document.body);
+    fireEvent.keyDown(document.body, { key: "ArrowDown", code: "ArrowDown" });
+    expect(invoke).toHaveBeenCalledWith("act", expect.objectContaining({ action: "down" }));
+    const chip = getByRole("button", { name: agents!.label });
+    fireEvent.click(chip);
+    expect(panel()).toBeTruthy();
+    fireEvent.click(chip);
+    expect(panel()).toBeNull();
+    fireEvent.click(chip);
+    fireEvent.mouseDown(getByRole("listbox"));
+    expect(panel()).toBeNull();
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+/** The snapshot with the agents' part `name` of their fixture. */
+const withAgents = (name: "delete" | "conflict"): Snapshot => ({ ...fixture, ...agentsFixture[name] }) as unknown as Snapshot;
+/** The same conflict, the person's own. */
+const ownConflict = (): Snapshot => {
+  const view = structuredClone(withAgents("conflict"));
+  delete view.ops.askedBy;
+  delete view.ops.askedFor;
+  return view;
+};
+
+/** Rust publishes `snapshot`. */
+const push = (snapshot: Snapshot) => listeners["hold://snapshot"]!({ payload: snapshot });
+
+/** The second click of a double click on « Répondre » lands on what the first brought, under the pointer. */
+test("a double click on « Répondre » deletes nothing, drawn again or not", async () => {
+  try {
+    const deletion = withAgents("delete");
+    answers.get_snapshot = { ...deletion, ops: { ...deletion.ops, question: null }, agents: { ...deletion.agents!, approval: null } };
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: deletion.agents!.label }));
+    const calls = (name: string) => invoke.mock.calls.filter(([command]) => command === name).map(([, args]) => args as unknown);
+    const answer = screen.getAllByRole("button", { name: "Répondre" })[0]!;
+    invoke.mockClear();
+    fireEvent.click(answer, { detail: 1 });
+    expect(calls("agent_answer")).toHaveLength(1);
+    const red = () => screen.getByRole("button", { name: "Supprimer définitivement" });
+    act(() => push(deletion));
+    fireEvent.click(red(), { detail: 2 });
+    fireEvent.click(red(), { detail: 1 });
+    // the person's own conflict takes its place, then goes: the same question is drawn anew
+    act(() => push(ownConflict()));
+    fireEvent.click(screen.getByRole("button", { name: "Remplacer" }), { detail: 1 });
+    act(() => push(deletion));
+    fireEvent.click(red(), { detail: 1 });
+    expect(calls("agent_approve")).toEqual([]);
+    expect(calls("answer_conflict")).toEqual([]);
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+/** The click on a sentence takes the focus out of the buttons: what is typed then is still the window's. */
+test("behind a window no key reaches the panes, wherever the focus is", async () => {
+  const deletion = withAgents("delete");
+  const room = { kind: "room", op: 4, text: "Il faut 12,4 Go." } as const;
+  const windows: [string, Snapshot][] = [
+    ["alertdialog", deletion],
+    ["dialog", ownConflict()],
+    ["dialog", { ...deletion, agents: null, ops: { ...ownConflict().ops, question: room } }],
+  ];
+  try {
+    for (const [role, shown] of windows) {
+      answers.get_snapshot = shown;
+      const app = render(<App />);
+      const box = await app.findByRole(role);
+      const text = box.querySelector(".hold-modal-text")!;
+      // the focus stays where it was
+      const had = document.activeElement;
+      expect(box.contains(had)).toBe(true);
+      expect(fireEvent.mouseDown(text)).toBe(false);
+      (had as HTMLElement).blur();
+      expect(document.activeElement).toBe(document.body);
+      invoke.mockClear();
+      for (const key of ["Enter", "Escape", "F8", "Delete", "ArrowDown", "x"]) {
+        expect(fireEvent.keyDown(document.body, { key, code: key })).toBe(false);
+      }
+      expect(invoke).not.toHaveBeenCalled();
+      // (Tab goes back into the window)
+      expect(fireEvent.keyDown(document.body, { key: "Tab", code: "Tab" })).toBe(true);
+      app.unmount();
+    }
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+test("an agent's deletion and its conflict come on screen with its name", async () => {
+  try {
+    answers.get_snapshot = { ...fixture, ...(agentsFixture.delete as unknown as Pick<Snapshot, "agents" | "ops">) };
+    const first = render(<App />);
+    await waitFor(() => expect(first.getByRole("alertdialog", { name: "Supprimer définitivement 102 éléments ?" })).toBeTruthy());
+    // nothing goes to the panes from there
+    invoke.mockClear();
+    fireEvent.keyDown(document.activeElement!, { key: "F8", code: "F8" });
+    expect(invoke).not.toHaveBeenCalledWith("act", expect.anything());
+    first.unmount();
+    answers.get_snapshot = { ...fixture, ...(agentsFixture.conflict as unknown as Pick<Snapshot, "agents" | "ops">) };
+    const second = render(<App />);
+    await waitFor(() => expect(second.getByRole("dialog", { name: "Ce nom existe déjà" }).textContent).toContain("claude-code copie 12 fichiers"));
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+/** One press of the mouse on `on`, the `detail`th in a row at that place, as the WebView sends it. */
+const mousePress = (on: Element, detail: number, more: object = {}) => {
+  const where = { clientX: 300, clientY: 200, detail, ...more };
+  fireEvent.mouseDown(on, where);
+  fireEvent.mouseUp(on, where);
+  fireEvent.click(on, where);
+  if (detail === 2) fireEvent.dblClick(on, where);
+};
+const sent = (name: string) => invoke.mock.calls.filter(([command]) => command === name);
+const row = () => screen.getAllByRole("option")[0]!;
+
+/** After the click that closed something: the rest of the double click, then of a hurry, then a click that is meant. */
+const nothingReachesTheRow = (what: string) => {
+  for (const detail of [2, 3, 4]) {
+    vi.advanceTimersByTime(200);
+    mousePress(row(), detail);
+    // (Windows may count again from one)
+    fireEvent.dblClick(row(), { clientX: 300, clientY: 200, detail });
+  }
+  expect(sent("open_row"), what).toEqual([]);
+  expect(sent("cursor_to"), what).toEqual([]);
+  // slower than 500 ms, still a double click where Windows is set so
+  vi.advanceTimersByTime(700);
+  mousePress(row(), 2);
+  expect(sent("open_row"), what).toEqual([]);
+  vi.advanceTimersByTime(501);
+  mousePress(row(), 1);
+  expect(sent("cursor_to"), what).toHaveLength(1);
+  mousePress(row(), 2);
+  expect(sent("open_row"), what).toHaveLength(1);
+};
+
+test("a double click on what closes the « Agents » panel opens no row behind it", async () => {
+  const agents = structuredClone(agentsFixture.conflict.agents) as unknown as NonNullable<Snapshot["agents"]>;
+  Object.assign(agents.agents[0]!.ops[0]!, { canShow: true });
+  answers.get_snapshot = { ...fixture, agents };
+  try {
+    for (const name of ["Montrer", "Réduire dans la barre de titre"]) {
+      const app = render(<App />);
+      fireEvent.click(await screen.findByRole("button", { name: agents.label }));
+      await screen.findAllByRole("option");
+      vi.useFakeTimers();
+      invoke.mockClear();
+      mousePress(screen.getAllByRole("button", { name })[0]!, 1);
+      expect(screen.queryByRole("dialog", { name: "Agents" })).toBeNull();
+      nothingReachesTheRow(name);
+      vi.useRealTimers();
+      app.unmount();
+    }
+  } finally {
+    vi.useRealTimers();
+    answers.get_snapshot = fixture;
+  }
+});
+
+test("a hurry on « Annuler », then on « Montrer » that takes its place, opens no row; nor when the panel gets shorter", async () => {
+  const agents = structuredClone(agentsFixture.conflict.agents) as unknown as NonNullable<Snapshot["agents"]>;
+  Object.assign(agents.agents[0]!.ops[0]!, { state: "done", canShow: true, canUndo: true });
+  answers.get_snapshot = { ...fixture, agents };
+  try {
+    for (const shorter of [false, true]) {
+      const app = render(<App />);
+      fireEvent.click(await screen.findByRole("button", { name: agents.label }));
+      await screen.findAllByRole("option");
+      vi.useFakeTimers();
+      invoke.mockClear();
+      mousePress(screen.getAllByRole("button", { name: "Annuler" })[0]!, 1);
+      vi.advanceTimersByTime(200);
+      if (!shorter) mousePress(screen.getAllByRole("button", { name: "Montrer" })[0]!, 2);
+      nothingReachesTheRow(shorter ? "shorter" : "Montrer");
+      vi.useRealTimers();
+      app.unmount();
+    }
+  } finally {
+    vi.useRealTimers();
+    answers.get_snapshot = fixture;
+  }
+});
+
+/** A button that answers: what the test is called, its name, what shows it. */
+type Answer = [string, string, () => Snapshot];
+
+const agentRoom = (): Snapshot => {
+  const conflict = withAgents("conflict");
+  return { ...conflict, ops: { ...conflict.ops, question: { kind: "room", op: 4, text: "Il faut 12,4 Go." } } };
+};
+
+test.each<Answer>([
+  ...["Plus tard", "Refuser", "Supprimer définitivement"].map((name) => [`${name} (deletion)`, name, () => withAgents("delete")] as Answer),
+  ...["Plus tard", "Annuler la copie", "Remplacer", "Ignorer", "Garder les deux"].map(
+    (name) => [`${name} (conflict)`, name, () => withAgents("conflict")] as Answer,
+  ),
+  ...["Plus tard", "Annuler la copie", "Copier quand même", "Réessayer"].map((name) => [`${name} (room)`, name, agentRoom] as Answer),
+])("a double click on an answer to an agent opens no row behind its window: %s", async (_, name, view) => {
+  const shown = view();
+  answers.get_snapshot = shown;
+  try {
+    render(<App />);
+    const button = await screen.findByRole("button", { name });
+    await screen.findAllByRole("option");
+    vi.useFakeTimers();
+    // (past the 500 ms of the red button, drawn on the real clock)
+    vi.advanceTimersByTime(600_000);
+    invoke.mockClear();
+    mousePress(button, 1);
+    expect(invoke).toHaveBeenCalledTimes(1);
+    act(() => push({ ...shown, ops: { ...shown.ops, question: null }, agents: { ...shown.agents!, approval: null } }));
+    nothingReachesTheRow(name);
+  } finally {
+    vi.useRealTimers();
+    answers.get_snapshot = fixture;
+  }
+});
+
+test("after a click in a window, the next one's buttons are still heard", async () => {
+  try {
+    const conflict = ownConflict();
+    answers.get_snapshot = conflict;
+    render(<App />);
+    const skip = () => screen.getByRole("button", { name: "Ignorer" });
+    await screen.findByRole("button", { name: "Ignorer" });
+    invoke.mockClear();
+    mousePress(skip(), 1);
+    const question = conflict.ops.question as Extract<Snapshot["ops"]["question"], { kind: "conflict" }>;
+    act(() => push({ ...conflict, ops: { ...conflict.ops, question: { ...question, at: question.at + 1 } } }));
+    mousePress(skip(), 2);
+    expect(sent("answer_conflict")).toHaveLength(2);
+  } finally {
+    answers.get_snapshot = fixture;
+  }
 });

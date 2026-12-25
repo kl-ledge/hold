@@ -28,19 +28,19 @@
 //!
 //! Blocking: call from a worker thread.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use windows::Win32::Foundation::{HLOCAL, LocalFree};
+use windows::Win32::Foundation::{ERROR_FILE_EXISTS, HLOCAL, LocalFree};
 use windows::Win32::Storage::FileSystem::{
     GetDiskFreeSpaceExW, GetDriveTypeW, GetVolumeInformationW, GetVolumeNameForVolumeMountPointW,
     MOVE_FILE_FLAGS, MoveFileExW,
 };
-use windows::core::{PCWSTR, PWSTR};
+use windows::core::{HRESULT, PCWSTR, PWSTR};
 
-use super::fileops::{Tracker, lock, plain_key};
+use super::fileops::{Tracker, hresult, lock, plain_key};
 use crate::read::is_online_only;
 use crate::trace::trace;
 use crate::wide::{from_wide, long_path, wide};
@@ -340,7 +340,7 @@ fn owned_by_user_or_system(owner: Option<&str>, user: &str) -> bool {
 /// # Safety
 ///
 /// `sid` points to a valid SID for the length of the call.
-unsafe fn sid_string(sid: windows::Win32::Security::PSID) -> Option<String> {
+pub(crate) unsafe fn sid_string(sid: windows::Win32::Security::PSID) -> Option<String> {
     use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
     let mut text = PWSTR::null();
     // SAFETY: `sid` is valid (the caller's promise); the text Windows allocates is read, then
@@ -527,7 +527,7 @@ pub fn recycle(paths: &[PathBuf], tracker: &Arc<Tracker>) -> Vec<PathBuf> {
     let seed = deleted ^ u64::from(std::process::id()).rotate_left(32);
     let count = u32::try_from(paths.len()).unwrap_or(u32::MAX);
     let (next, over) = (AtomicUsize::new(0), AtomicU32::new(0));
-    let ends: Mutex<Vec<End>> = Mutex::new(paths.iter().map(|_| End::Left).collect());
+    let ends: Mutex<Vec<End>> = Mutex::new(paths.iter().map(|_| End::Untried).collect());
     // (the `try`th look at item `i`: its own names in the bin each time)
     let attempt = |i: usize, p: &Path, size: u64, try_: u64| {
         let original = p.to_string_lossy();
@@ -575,7 +575,7 @@ pub fn recycle(paths: &[PathBuf], tracker: &Arc<Tracker>) -> Vec<PathBuf> {
     // is the batch's, never a file's.
     for (round, wait) in (1..).zip(AGAIN_AFTER) {
         let again: Vec<usize> = (lock(&ends).iter().enumerate())
-            .filter(|(i, end)| matches!(end, End::Left) && sizes.get(*i).is_some_and(|s| !s.1))
+            .filter(|(i, end)| matches!(end, End::Left(_)) && sizes.get(*i).is_some_and(|s| !s.1))
             .map(|(i, _)| i)
             // (one gone is not held: no wait for it)
             .filter(|i| std::fs::symlink_metadata(&paths[*i]).is_ok())
@@ -600,7 +600,11 @@ pub fn recycle(paths: &[PathBuf], tracker: &Arc<Tracker>) -> Vec<PathBuf> {
                 lock(&tracker.results).push((p.clone(), path));
             }
             End::Changed => {}
-            End::Left => rest.push(p.clone()),
+            // (the engine could only do it with the rights it would ask for)
+            End::Left(why) if tracker.quiet => {
+                lock(&tracker.failures).push((why, Some(p.clone())));
+            }
+            End::Left(_) | End::Untried => rest.push(p.clone()),
         }
     }
     (tracker.on_progress)(
@@ -652,6 +656,187 @@ pub fn bin_refused(paths: &[PathBuf]) -> Vec<PathBuf> {
     paths.iter().filter(|p| refuses(p)).cloned().collect()
 }
 
+/// Why an agent's item does not go to the bin ([`not_for_bin`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotForBin {
+    /// The bin never takes it: no bin there, or the item is larger than all of it.
+    Never,
+    /// With what the bin holds and what goes with it, it does not fit: Windows would make room by
+    /// deleting the oldest items for good.
+    NoRoom,
+    /// Its size, the bin's, or what the bin holds could not be read.
+    Unmeasured,
+}
+
+/// Items that do not go to the bin, and why.
+pub type Refused = Vec<(PathBuf, NotForBin)>;
+
+/// An item for a drive's bin, as [`verdicts`] judges it.
+#[derive(Debug, Clone)]
+struct ForBin {
+    root: String,
+    /// The most the bin holds.
+    room: Option<u64>,
+    /// What it holds now.
+    held: Option<u64>,
+    size: Option<u64>,
+}
+
+/// Those of `paths` the bin is not sure to take and to keep with all it holds, and why, in their
+/// order: for an agent, who is to have nothing deleted for good, neither one of them nor what the
+/// person put there before. More than [`bin_refused`] says: what each drive's bin holds and all the
+/// items of that drive count together, against the size the bin really has ([`agent_room`]), and what
+/// is not known refuses. An item that is gone is not told: nothing of it goes there.
+///
+/// Reads the size of everything in `paths`: not for the window's thread. Once `stop` says so, it
+/// ends, and what it gives is nothing to go by.
+pub fn not_for_bin(paths: &[PathBuf], stop: &dyn Fn() -> bool) -> Refused {
+    // (its room, and what it holds)
+    type Bin = Result<(Option<u64>, Option<u64>), NotForBin>;
+    let mut drives: HashMap<String, Bin> = HashMap::new();
+    let mut look = |p: &PathBuf| {
+        let root = drive_root(p).ok_or(NotForBin::Never)?;
+        let bin = drives.entry(root.clone()).or_insert_with(|| {
+            let settings = match on_fixed_drive(p) {
+                true => bin_settings(p),
+                false => return Err(NotForBin::Never),
+            };
+            if settings.disabled {
+                return Err(NotForBin::Never);
+            }
+            Ok((agent_room(settings, policy_room()), held(&root)))
+        });
+        let (room, held) = (*bin)?;
+        let size = measure(p, stop);
+        Ok(ForBin {
+            root,
+            room,
+            held,
+            size,
+        })
+    };
+    let looked: Vec<_> = paths.iter().map(&mut look).collect();
+    (paths.iter().zip(verdicts(&looked)))
+        .filter_map(|(p, why)| Some((p.clone(), why?)))
+        .collect()
+}
+
+/// Which of the items `looked` at do not go to the bin, and why.
+fn verdicts(looked: &[Result<ForBin, NotForBin>]) -> Vec<Option<NotForBin>> {
+    let mut asked: HashMap<&str, u64> = HashMap::new();
+    for item in looked.iter().flatten() {
+        let all = asked.entry(&item.root).or_default();
+        *all = all.saturating_add(item.size.unwrap_or(0));
+    }
+    let why = |item: &Result<ForBin, NotForBin>| {
+        let item = match item {
+            Ok(item) => item,
+            Err(why) => return Some(*why),
+        };
+        let (Some(room), Some(held), Some(size)) = (item.room, item.held, item.size) else {
+            return Some(NotForBin::Unmeasured);
+        };
+        if size > room {
+            return Some(NotForBin::Never);
+        }
+        let all = held.saturating_add(asked[item.root.as_str()]);
+        (all > room).then_some(NotForBin::NoRoom)
+    };
+    looked.iter().map(why).collect()
+}
+
+/// The most the bin with these settings holds, for an agent; `None` when nothing tells. Without a
+/// set size it is Windows' own: a tenth of the first 40 GB of the drive, a twentieth of the rest,
+/// in whole MB. (Not documented; it is to the MB the `MaxCapacity` Windows wrote by itself for two
+/// drives, of 487,109 MB and about 2.9 million.) `policy`: the percentage of the drive a group
+/// policy gives, when it is less.
+fn agent_room(settings: BinSettings, policy: Option<u32>) -> Option<u64> {
+    const MB: u64 = 1024 * 1024;
+    const FIRST: u64 = 40 * 1024;
+    let drive = (settings.drive_bytes > 0).then_some(settings.drive_bytes / MB);
+    let room = match settings.max_bytes {
+        Some(max) => max,
+        None => {
+            let drive = drive?;
+            (drive.min(FIRST) / 10 + drive.saturating_sub(FIRST) / 20) * MB
+        }
+    };
+    match policy {
+        Some(percent) => Some(room.min(drive? * u64::from(percent) / 100 * MB)),
+        None => Some(room),
+    }
+}
+
+/// The percentage of a drive the group policy « Maximum allowed Recycle Bin size » gives its bin.
+fn policy_room() -> Option<u32> {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    const POLICY: &str = r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer";
+    let read = |root| crate::drives::registry_dword(root, POLICY, "RecycleBinSize");
+    let both = [read(HKEY_CURRENT_USER), read(HKEY_LOCAL_MACHINE)];
+    both.into_iter().flatten().min()
+}
+
+/// Bytes this user's bin on the drive `root` holds, by Windows' count or by the records, whichever
+/// is more; 0 when it was never made. `None` when Windows does not say.
+fn held(root: &str) -> Option<u64> {
+    let bin = PathBuf::from(format!(r"{root}$Recycle.Bin\{}", current_sid()?));
+    match std::fs::symlink_metadata(&bin) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(0),
+        _ => Some(bin_size(root)?.max(held_in(&bin)?)),
+    }
+}
+
+/// Bytes in a file or a folder, links not followed; 0 for nothing there. `None` when a part of it
+/// cannot be read or is only in the cloud (listing it would fetch it), or once `stop` says so.
+fn measure(p: &Path, stop: &dyn Fn() -> bool) -> Option<u64> {
+    let top = match std::fs::symlink_metadata(p) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(0),
+        top => top.ok()?,
+    };
+    let folder = |m: &std::fs::Metadata| m.is_dir() && !m.file_type().is_symlink();
+    if !folder(&top) {
+        return Some(top.len());
+    }
+    if is_online_only(attrs_of(&top)) {
+        return None;
+    }
+    let mut total = 0u64;
+    let mut stack = vec![p.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for (n, e) in std::fs::read_dir(&dir).ok()?.enumerate() {
+            if n % 256 == 0 && stop() {
+                return None;
+            }
+            let e = e.ok()?;
+            let m = e.metadata().ok()?;
+            if !folder(&m) {
+                total = total.saturating_add(m.len());
+            } else if is_online_only(attrs_of(&m)) {
+                return None;
+            } else {
+                stack.push(e.path());
+            }
+        }
+    }
+    (!stop()).then_some(total)
+}
+
+/// `paths` as [`recycle`] is asked for them: at once, or, when `apart`, those of each drive.
+pub(crate) fn by_drive(paths: &[PathBuf], apart: bool) -> Vec<Vec<PathBuf>> {
+    if !apart {
+        return vec![paths.to_vec()];
+    }
+    let mut groups: Vec<(Option<String>, Vec<PathBuf>)> = Vec::new();
+    for p in paths {
+        let root = drive_root(p);
+        match groups.iter_mut().find(|(r, _)| *r == root) {
+            Some((_, some)) => some.push(p.clone()),
+            None => groups.push((root, vec![p.clone()])),
+        }
+    }
+    groups.into_iter().map(|(_, some)| some).collect()
+}
+
 /// Whether Windows will not recycle a path, asked for several: the settings of a drive's bin are
 /// read once, for they take milliseconds.
 fn refusals() -> impl FnMut(&Path) -> bool {
@@ -688,8 +873,10 @@ enum End {
     Binned { path: PathBuf, is_dir: bool },
     /// No longer what the asker saw: left where it is, not for the engine either.
     Changed,
-    /// Not renamed: the engine is to try.
-    Left,
+    /// Not renamed, with Windows' code: the engine is to try, but for a quiet operation.
+    Left(HRESULT),
+    /// Not for this way: the engine's.
+    Untried,
 }
 
 /// One item: its `$I` written first, then the item, if it is still the one meant
@@ -703,12 +890,10 @@ fn recycle_one(
     seed: &mut u64,
     tracker: &Tracker,
 ) -> End {
-    let Ok(is_dir) = std::fs::symlink_metadata(p).map(|m| m.is_dir()) else {
-        return if tracker.no_longer(p) {
-            End::Changed
-        } else {
-            End::Left
-        };
+    let is_dir = match std::fs::symlink_metadata(p) {
+        Ok(m) => m.is_dir(),
+        Err(_) if tracker.no_longer(p) => return End::Changed,
+        Err(e) => return End::Left(hresult(&e)),
     };
     for _ in 0..20 {
         *seed = seed
@@ -720,33 +905,35 @@ fn recycle_one(
             continue;
         }
         // (create_new: never over another item's record)
-        let Ok(mut f) = std::fs::OpenOptions::new()
+        let made = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&i)
-        else {
-            return End::Left;
+            .open(&i);
+        let mut f = match made {
+            Ok(f) => f,
+            Err(e) => return End::Left(hresult(&e)),
         };
         let written = std::io::Write::write_all(&mut f, &info_bytes(size, deleted, original));
         drop(f);
         // (the last look: writing the record can wait on an antivirus)
-        let end = if written.is_err() {
-            End::Left
+        let end = if let Err(e) = written {
+            End::Left(hresult(&e))
         } else if tracker.no_longer(p) {
             End::Changed
-        } else if rename_into_bin(p, &r) {
-            return End::Binned { path: r, is_dir };
         } else {
-            End::Left
+            match rename_into_bin(p, &r) {
+                Ok(()) => return End::Binned { path: r, is_dir },
+                Err(e) => End::Left(e.code()),
+            }
         };
         let _ = std::fs::remove_file(&i);
         return end;
     }
-    End::Left
+    End::Left(ERROR_FILE_EXISTS.to_hresult())
 }
 
-/// Renames `p` to `r`; whether it went.
-fn rename_into_bin(p: &Path, r: &Path) -> bool {
+/// Renames `p` to `r`.
+fn rename_into_bin(p: &Path, r: &Path) -> windows::core::Result<()> {
     let (from, to) = (long_path(p), long_path(r));
     // SAFETY: both are NUL-terminated paths read during the call. No flags: a rename on
     // the same drive, never over something, never a copy.
@@ -758,7 +945,6 @@ fn rename_into_bin(p: &Path, r: &Path) -> bool {
             MOVE_FILE_FLAGS(0),
         )
     }
-    .is_ok()
 }
 
 /// `SHUpdateRecycleBinIcon`: Windows looks at the bins again and sets the bin's full / empty
@@ -958,6 +1144,87 @@ mod tests {
             size_of(&tree),
             (7 + (100 + 101 + 102 + 103 + 104) + 5 * 10, false)
         );
+    }
+
+    /// For an agent: what the bin holds counts, and the items of one request together, for each drive;
+    /// what is not known refuses.
+    #[test]
+    fn a_full_bin_takes_nothing_of_an_agent() {
+        use NotForBin::*;
+        let of = |root: &str, held, size| {
+            Ok(ForBin {
+                root: root.into(),
+                room: Some(100),
+                held: Some(held),
+                size: Some(size),
+            })
+        };
+        // (the older items would go)
+        assert_eq!(verdicts(&[of("C", 95, 10)]), [Some(NoRoom)]);
+        assert_eq!(verdicts(&[of("C", 90, 10)]), [None]);
+        assert_eq!(verdicts(&[of("C", 0, 101)]), [Some(Never)]);
+        let looked = [of("C", 0, 60), of("D", 0, 60), of("C", 0, 60), Err(Never)];
+        let want = [Some(NoRoom), None, Some(NoRoom), Some(Never)];
+        assert_eq!(verdicts(&looked), want);
+        let but = |change: fn(&mut ForBin)| {
+            let mut item = of("C", 0, 1).unwrap();
+            change(&mut item);
+            verdicts(&[Ok(item)])
+        };
+        assert_eq!(but(|i| i.room = None), [Some(Unmeasured)]);
+        assert_eq!(but(|i| i.held = None), [Some(Unmeasured)]);
+        assert_eq!(but(|i| i.size = None), [Some(Unmeasured)]);
+        assert_eq!(but(|i| i.held = Some(u64::MAX)), [Some(NoRoom)]);
+        // what is on a share has no bin
+        let share = PathBuf::from(r"\\nas\part\a.txt");
+        let told = not_for_bin(std::slice::from_ref(&share), &|| false);
+        assert_eq!(told, [(share, Never)]);
+    }
+
+    /// The size of a bin nobody set, as Windows wrote it for a drive of this size.
+    #[test]
+    fn a_bin_without_a_set_size_has_windows_own() {
+        let mb = 1024 * 1024;
+        let of = |drive_bytes| BinSettings {
+            drive_bytes,
+            ..BinSettings::default()
+        };
+        assert_eq!(agent_room(of(510_770_802_688), None), Some(26403 * mb));
+        assert_eq!(agent_room(of(20_480 * mb), None), Some(2048 * mb));
+        assert_eq!(agent_room(of(0), None), None);
+        let set = BinSettings {
+            max_bytes: Some(7 * mb),
+            ..of(0)
+        };
+        assert_eq!(agent_room(set, None), Some(7 * mb));
+        // a policy's percentage, when it is less
+        assert_eq!(agent_room(of(1000 * mb), Some(5)), Some(50 * mb));
+        assert_eq!(agent_room(of(1000 * mb), Some(90)), Some(100 * mb));
+        assert_eq!(agent_room(set, Some(5)), None);
+    }
+
+    #[test]
+    fn what_cannot_be_measured_has_no_size() {
+        let s = testing::Scratch::new("measure");
+        let shut = s.0.join(r"d\ferme");
+        std::fs::create_dir_all(&shut).unwrap();
+        std::fs::write(s.0.join(r"d\a.txt"), b"12345").unwrap();
+        let d = s.0.join("d");
+        assert_eq!(measure(&d, &|| false), Some(5));
+        assert_eq!(measure(&s.0.join("absent"), &|| false), Some(0));
+        let icacls = |args: &[&str]| {
+            let mut icacls = std::process::Command::new("icacls");
+            let ran = icacls.arg(&shut).args(args).output();
+            ran.is_ok_and(|o| o.status.success())
+        };
+        if icacls(&["/deny", "*S-1-1-0:(RD)"]) {
+            let size = measure(&d, &|| false);
+            icacls(&["/remove:d", "*S-1-1-0"]);
+            assert_eq!(size, None);
+        } else {
+            eprintln!("NOT RUN: icacls did not run here");
+        }
+        assert_eq!(measure(&d, &|| true), None, "stopped");
     }
 
     /// The bin's refusals Hold says before it asks (spec, F8): a drive with no bin, a bin
@@ -1227,7 +1494,7 @@ mod tests {
             }
         });
         let mut t = Tracker::new(edit, Arc::new(AtomicBool::new(false)));
-        t.still = Some(Box::new(|_, now| now.len() == 1));
+        t.still = Some(Box::new(|_, now| now.is_none_or(|m| m.len() == 1)));
         let t = Arc::new(t);
         let whole = crate::ops::fileops::delete_tracked(&files, false, t.clone());
         let pairs = lock(&t.results).clone();

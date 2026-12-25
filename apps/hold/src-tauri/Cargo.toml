@@ -13,11 +13,17 @@ tauri = { version = "2", features = [] }
 hold-core.workspace = true
 hold-engine.workspace = true
 hold-win.workspace = true
+# (one Hold: a second launch hands its folder over, see `instance`)
+tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
 # (« Parcourir… » of Alt F7: the view opens Windows's folder picker)
 tauri-plugin-dialog = "2"
 # (generate_context! writes the plugins' config with serde_json)
 serde_json.workspace = true
+
+[dev-dependencies]
+# (the tests start this Hold as an agent's call does)
+hold-mcp = { path = "../../../crates/hold-mcp" }
 
 [lints]
 workspace = true

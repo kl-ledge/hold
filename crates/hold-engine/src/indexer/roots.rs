@@ -2,11 +2,13 @@
 // From rustyfiles crates/rf-win/src/indexer.rs at 00303a5, adapted for Hold.
 
 //! Which drives are indexed: the internal fixed NTFS or ReFS disks that are not hard drives,
-//! plus the letters added by hand (« Indexer E: »), whatever they are.
+//! less those unchecked in Paramètres (`indexSkipped`), plus the letters added by hand
+//! (« Indexer E: », or checked in Paramètres: `indexDrives`), whatever they are.
 
 use std::path::{Path, PathBuf};
 
 use hold_core::drive::{Drive, DriveKind};
+use hold_core::state::IndexRoots;
 
 /// What the index needs to know of a volume (read by `hold-win` on Windows).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,17 +57,20 @@ pub fn rewalked(kind: DriveKind, facts: &VolumeFacts) -> bool {
 }
 
 /// The roots to index among `drives` (each with its volume's facts, `None` when it did not
-/// answer): the defaults ([`indexed_by_default`]), then every letter of `extra` that is
-/// there now, whatever its kind; a letter that is not there is left out, and comes back with
-/// its drive. WSL's row and a reader without media never are.
-pub fn default_roots(drives: &[(Drive, Option<VolumeFacts>)], extra: &[char]) -> Vec<PathBuf> {
-    let asked = |letter: char| extra.iter().any(|e| e.eq_ignore_ascii_case(&letter));
+/// answer): the defaults ([`indexed_by_default`]) but those of `roots.skipped`, then every
+/// letter of `roots.added` that is there now, whatever its kind (one in both is taken); a
+/// letter that is not there is left out, and comes back with its drive. WSL's row and a
+/// reader without media never are.
+pub fn default_roots(drives: &[(Drive, Option<VolumeFacts>)], roots: &IndexRoots) -> Vec<PathBuf> {
+    let among = |list: &[char], letter: char| list.iter().any(|e| e.eq_ignore_ascii_case(&letter));
     drives
         .iter()
         .filter(|(d, _)| d.kind != DriveKind::Wsl && d.letter != ' ' && !d.no_media)
         .filter(|(d, facts)| {
-            asked(d.letter)
-                || (d.kind == DriveKind::Fixed && facts.as_ref().is_some_and(indexed_by_default))
+            among(&roots.added, d.letter)
+                || (d.kind == DriveKind::Fixed
+                    && facts.as_ref().is_some_and(indexed_by_default)
+                    && !among(&roots.skipped, d.letter))
         })
         .map(|(d, _)| d.root.clone())
         .collect()
@@ -114,7 +119,11 @@ mod tests {
     }
 
     fn roots(drives: &[(Drive, Option<VolumeFacts>)], extra: &[char]) -> Vec<String> {
-        default_roots(drives, extra)
+        let roots = IndexRoots {
+            added: extra.to_vec(),
+            skipped: Vec::new(),
+        };
+        default_roots(drives, &roots)
             .iter()
             .map(|p| p.to_string_lossy().into_owned())
             .collect()
@@ -197,5 +206,31 @@ mod tests {
             file_for(dir, Path::new(r"C:\")),
             file_for(dir, Path::new(r"D:\"))
         );
+    }
+
+    #[test]
+    fn a_default_skipped_is_left_out_unless_added() {
+        let c = (
+            drive('C', DriveKind::Fixed),
+            facts("NTFS", false, Some(false)),
+        );
+        let e = (drive('E', DriveKind::Removable), facts("exFAT", true, None));
+        let drives = [c, e];
+        let roots = |added: &[char], skipped: &[char]| -> Vec<String> {
+            default_roots(
+                &drives,
+                &IndexRoots {
+                    added: added.to_vec(),
+                    skipped: skipped.to_vec(),
+                },
+            )
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect()
+        };
+        assert_eq!(roots(&[], &[]), [r"C:\"]);
+        assert!(roots(&[], &['c']).is_empty());
+        assert_eq!(roots(&['E'], &['C']), [r"E:\"]);
+        assert_eq!(roots(&['C'], &['C']), [r"C:\"], "in both: taken");
     }
 }

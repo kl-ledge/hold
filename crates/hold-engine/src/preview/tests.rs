@@ -161,6 +161,7 @@ fn job(token: u64, name: &str) -> PreviewJob {
         entry: Entry::new(name, EntryKind::File, 1, 0, 0),
         member: None,
         limit: u64::MAX,
+        encoding: None,
     }
 }
 

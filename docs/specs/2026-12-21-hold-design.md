@@ -54,7 +54,7 @@ Berth le lance depuis la case « Fichiers » de son dock (spec de Berth `2026-12
 
 De haut en bas (écran « Fichiers », `Main.dc.html`) :
 
-1. **Barre de titre** : icône et nom « Fichiers », chemin du volet actif, puis à droite l'indicateur de copies (quand il y en a), le bouton Paramètres (engrenage, Ctrl ,) et les boutons de Windows.
+1. **Barre de titre** : icône et nom « Fichiers », chemin du volet actif, puis à droite l'indicateur de copies (quand il y en a), le bouton Paramètres (engrenage, Ctrl ,) et les boutons de Windows. *(Le chemin ne figure plus dans la barre de titre : retiré par décision du propriétaire du 2026-12-24 (qitem-20261224140221-245b869ac1a4d7ba) ; il reste dans la ligne du chemin du volet et dans l'en-tête des résultats de recherche. La recherche est au milieu de la fenêtre.)*
 2. **Pas de barre latérale** (décision du 2026-12-21) : les lecteurs s'ouvrent dans une fenêtre sous la puce du lecteur de la ligne du chemin (Alt F1, Alt F2), les favoris sous un bouton étoile de la même ligne (Ctrl D, lot 2).
 3. **Volets** : un, ou deux côte à côte. Chacun a ses onglets, sa ligne du chemin, ses en-têtes de colonnes, sa liste et son résumé. La ligne du chemin porte la navigation du volet (Précédent, Suivant, Parent), le chemin (`D:\Projets\berth\*.*`) dont chaque segment se clique et que Ctrl L change en champ, l'espace libre, et le sélecteur de vue Détails ou Icônes : chaque volet a sa navigation et sa vue.
 4. **Ligne de commande**, sous les volets et de leur largeur seulement.
@@ -96,7 +96,18 @@ Ctrl F place le curseur dans le champ de recherche. L'index des noms (repris de 
 
 ### Ligne de commande
 
+> **Modifié le 2026-12-24** par [`2026-12-24-hold-clavier-recherche-volets-design.md`](2026-12-24-hold-clavier-recherche-volets-design.md) : les lettres tapées filtrent le volet, `Ctrl /` va à la ligne de commande.
+
 Les lettres tapées dans un volet vont dans la ligne de commande, comme dans Total Commander. Elle comprend `cd`, `md`, une lettre de lecteur et un chemin ; un autre mot est lancé comme programme dans le dossier ouvert, sans droits administrateur, comme la boîte Exécuter. Échap la vide et rend le clavier à la liste.
+
+**L'interrupteur « Ligne de commande »** (Paramètres › Ligne de commande, `commandLine.visible`), décidé par le propriétaire le 2026-12-24 (réponse A, a692c7b2 Q1) ; le détail a été retenu par pilot-lead le 2026-12-24 à 22:20Z, sur le choix B de dev-front :
+- **Affichée** (par défaut) : la ligne est toujours sous les volets.
+- **Masquée :** la fenêtre des fichiers n'a plus de ligne de commande, et les volets prennent sa hauteur (38 px).
+  - **Les lettres tapées :** quand `letters` vaut `"commandLine"`, elles vont au filtre rapide du volet tant que la ligne est masquée, comme avec `"quickFilter"`. Avec `"quickFilter"` (par défaut) ou `"quickJump"`, rien ne change.
+  - **Les touches qui visent la ligne** ne font rien : `Ctrl /`, `Ctrl Entrée`, `Ctrl P`, `Ctrl E`, `Ctrl ↓`.
+  - **Le texte en cours** dans la ligne au moment où on la masque est gardé. On le retrouve quand on la réaffiche.
+  - **Dans Paramètres**, sous le choix « Une lettre seule », une note dit où vont les lettres quand ce choix est « Va dans la ligne de commande » et que la ligne est masquée. Le texte, validé par le propriétaire le 2026-12-24 à 22:22Z (transmis par pilot-lead), est : « La ligne de commande est masquée : les lettres filtrent le volet. »
+- **Fenêtre basse :** une ligne masquée ne peut pas recevoir les lignes d'état des volets. Sous 480 px, elles restent donc à leur place (spec de la disposition étroite, « La hauteur de la fenêtre »).
 
 ### Favoris
 
@@ -107,7 +118,7 @@ Sous le bouton étoile et sous Ctrl D : une arborescence. Un favori est un dossi
 Écran « Paramètres › Raccourcis clavier » (`Raccourcis.dc.html`).
 
 - Une fenêtre à part, avec ses rubriques à gauche : Général, Affichage, Volets et onglets, Raccourcis clavier, Copies, Recherche et index, Ligne de commande, Archives, Visionneuse.
-- **Raccourcis clavier** : 106 actions en 11 catégories ([`docs/shortcuts.md`](../shortcuts.md)), deux combinaisons par action, saisie au clic (« Appuyez sur la combinaison… »), conflit signalé sur place. Schémas : Hold (Total Commander), Explorateur. Importer, exporter, tout rétablir.
+- **Raccourcis clavier** : 131 actions en 11 catégories ([`docs/shortcuts.md`](../shortcuts.md)), deux combinaisons par action, saisie au clic (« Appuyez sur la combinaison… »), conflit signalé sur place. Schémas : Hold (Total Commander), Explorateur. Importer, exporter, tout rétablir.
 - **Importer depuis Total Commander** : Hold cherche `wincmd.ini` (dossier de Total Commander, puis `%APPDATA%\GHISLER`), dit ce qu'il a trouvé, et reprend au choix les raccourcis, les favoris et leurs sous-menus, les onglets ouverts, les colonnes et les couleurs. Rien n'est écrit dans les fichiers de Total Commander.
 
 ### Avec Berth

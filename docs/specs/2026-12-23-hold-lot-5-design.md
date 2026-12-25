@@ -44,9 +44,13 @@ Décidé par le propriétaire le 2026-12-23 : le lot 5 est le prochain lot ; les
 
 ### Le champ
 
-- Dans la barre de titre, entre « Fichiers » et le chemin du volet actif : un champ de 280 px, 28 px de haut, rayon 8, loupe à gauche, texte d'attente « Rechercher partout », et à droite la touche `Ctrl F` en Geist Mono 11 px, grise. Il passe à 480 px quand il a le curseur. Le chemin du volet se raccourcit par le milieu pour lui laisser la place ; sous 960 px de large, le champ devient une loupe de 32 px, qui l'ouvre.
+> **Modifié le 2026-12-24** par [`2026-12-24-hold-clavier-recherche-volets-design.md`](2026-12-24-hold-clavier-recherche-volets-design.md) : Ctrl F s'ouvre sur le dossier ouvert et ses sous-dossiers, Tab passe à « Partout » et retour, une pastille dit la portée. Ce qui suit vaut pour « Partout ».
+>
+> **Modifié le 2026-12-24** à la demande du propriétaire : la barre de titre ne montre plus le chemin du volet actif, que la ligne du chemin dit déjà, et le champ est au milieu de la fenêtre. Quand la pastille de mise à jour et l'indicateur de copies prennent trop de place à droite, il se décale vers la gauche, puis rétrécit.
+
+- Dans la barre de titre, entre « Fichiers » et le chemin du volet actif : un champ de 280 px, 28 px de haut, rayon 8, loupe à gauche, texte d'attente « Rechercher partout », et à droite la touche `Ctrl F` en Geist Mono 11 px, grise. Il passe à 480 px quand il a le curseur. Le chemin du volet se raccourcit par le milieu pour lui laisser la place ; sous 960 px de large, le champ devient une loupe de 32 px, qui l'ouvre. *(Le chemin ne figure plus dans la barre de titre : retiré par décision du propriétaire du 2026-12-24 (qitem-20261224140221-245b869ac1a4d7ba) ; il reste dans la ligne du chemin du volet et dans l'en-tête des résultats de recherche. Le raccourcissement du chemin par le milieu, à côté du champ ouvert, n'a donc plus d'objet.)*
 - **Ctrl F**, partout dans la fenêtre (volet, aperçu, visionneuse), y met le curseur et sélectionne ce qui y est déjà. Une fenêtre modale ouverte (Alt F7, copie, confirmation) garde ses touches : Ctrl F n'y fait rien. Dans Paramètres (lot 6), Ctrl F reste une touche de contexte de la rubrique (« Filtrer » dans Paramètres › Connexions). Aujourd'hui Ctrl F est avalé comme touche du WebView (`apps/hold/src/lib/keyboard.ts`, `webViewKeyInField`) : il devient une touche de Hold, dans `keymap` comme les autres.
-- Échap vide le champ s'il a du texte, puis rend le curseur au volet. Tab aussi rend le curseur au volet.
+- Échap vide le champ s'il a du texte, puis rend le curseur au volet. Tab change la portée (2026-12-24).
 
 ### Les résultats
 
@@ -125,7 +129,7 @@ Une fenêtre modale de 640 px (rayon 16, fond `--card`, voile), « Recherche ava
 | Dans la liste de Ctrl F : ouvrir, dans l'autre volet, tout dans un volet | `Entrée`, `Ctrl Entrée`, `Maj Entrée` | touches de contexte |
 | Recherche avancée | `Alt F7` | déjà dans `docs/shortcuts.md` |
 | Recherche avancée, sur le contenu | `Alt Maj F7` | déjà dans `docs/shortcuts.md` |
-| Dans la liste de Ctrl F : choisir, par page, revenir au volet | `↑` `↓`, `PgPréc` `PgSuiv`, `Tab` | touches de contexte |
+| Dans la liste de Ctrl F : choisir, par page, changer de portée | `↑` `↓`, `PgPréc` `PgSuiv`, `Tab` | touches de contexte |
 | Dans l'historique de Ctrl F : retirer une recherche | `Suppr` | touche de contexte |
 | Dans l'onglet de résultats : ouvrir, aller au dossier du résultat, l'ouvrir dans le volet gauche ou droit, revenir aux résultats | `Entrée`, `Ctrl PgPréc`, `Ctrl ←` `Ctrl →`, `Retour arrière` | touches de contexte |
 | Arrêter une recherche | `Échap` | dans l'onglet de résultats |

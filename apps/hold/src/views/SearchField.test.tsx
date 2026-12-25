@@ -23,7 +23,7 @@ vi.mock("../lib/ipc", () => ({
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({}) }));
 
 const { SearchField } = await import("./SearchField");
-const { TitleBar, pathBesideSearch } = await import("./TitleBar");
+const { TitleBar } = await import("./TitleBar");
 
 const view = (more: Partial<SearchView> = {}): SearchView => ({
   open: true,
@@ -41,6 +41,7 @@ const view = (more: Partial<SearchView> = {}): SearchView => ({
   history: [],
   footer: null,
   contentToo: null,
+  scope: { everywhere: true, label: "Partout", path: null },
   ...more,
 });
 
@@ -53,49 +54,30 @@ afterEach(() => {
   window.innerWidth = width;
 });
 
-const box = () => screen.getByRole("searchbox", { name: "Rechercher partout" }) as HTMLInputElement;
+const box = () => screen.getByRole("searchbox", { name: "Rechercher" }) as HTMLInputElement;
 const idle = { state: "idle" } as const;
-const LONG = "C:\\Users\\jdupont\\Documents\\Comptabilité\\2025\\Relevés bancaires\\Banque postale\\Trimestre 4";
 
 test("the field: its placeholder, Ctrl F in gray, the index's state in its tooltip", () => {
   render(<SearchField view={null} tip="Index à jour · 3 lecteurs" />);
-  expect(box().placeholder).toBe("Rechercher partout");
+  expect(box().placeholder).toBe("Rechercher dans ce dossier");
+  expect(document.querySelector(".hold-search-scope")).toBeNull();
   expect(document.querySelector(".hold-search-kbd")!.textContent).toBe("Ctrl F");
   expect(document.querySelector(".hold-search-field")!.getAttribute("title")).toBe("Index à jour · 3 lecteurs");
   expect(screen.queryByRole("listbox")).toBeNull();
 });
 
-test("field_grows_to_480_and_path_shortens: open, it is wide and the path is cut by the middle", () => {
-  window.innerWidth = 1280;
-  const { rerender } = render(<TitleBar path={LONG} update={idle} split={false} onSplit={() => {}} search={null} />);
+test("field_grows_to_480: with the cursor, the field is wide", () => {
+  const { rerender } = render(<TitleBar update={idle} split={false} onSplit={() => {}} search={null} />);
   expect(document.querySelector(".hold-search")!.classList.contains("is-open")).toBe(false);
-  expect(document.querySelector(".hold-titlebar-path")!.textContent).toBe(LONG);
-  rerender(<TitleBar path={LONG} update={idle} split={false} onSplit={() => {}} search={view({ text: "facture" })} />);
+  rerender(<TitleBar update={idle} split={false} onSplit={() => {}} search={view({ text: "facture" })} />);
   expect(document.querySelector(".hold-search")!.classList.contains("is-open")).toBe(true);
-  const path = document.querySelector(".hold-titlebar-path")!.textContent!;
-  expect([...path].length).toBe(56);
-  expect(path.startsWith("C:\\Users\\")).toBe(true);
-  expect(path.endsWith("\\Trimestre 4")).toBe(true);
-  expect(path).toContain("…");
-});
-
-test("beside the open field the path is as long as the window lets it: shorter under 1280 px, never under 12", () => {
-  expect(pathBesideSearch(1280)).toBe(56);
-  expect(pathBesideSearch(1100)).toBe(30);
-  expect(pathBesideSearch(960)).toBe(12);
-  expect(pathBesideSearch(1600)).toBe(101);
-  window.innerWidth = 1100;
-  render(<TitleBar path={LONG} update={idle} split={false} onSplit={() => {}} search={view({ text: "facture" })} />);
-  const path = document.querySelector(".hold-titlebar-path")!.textContent!;
-  expect([...path].length).toBe(30);
-  expect(path.endsWith("\\Trimestre 4")).toBe(true);
 });
 
 test("below_960_px_it_is_a_magnifier, which opens the field with the cursor in it", () => {
   window.innerWidth = 900;
   render(<SearchField view={null} tip="Index à jour · 3 lecteurs" />);
   expect(screen.queryByRole("searchbox")).toBeNull();
-  const glass = screen.getByRole("button", { name: "Rechercher partout" });
+  const glass = screen.getByRole("button", { name: "Rechercher" });
   expect(glass.classList.contains("hold-search-magnifier")).toBe(true);
   fireEvent.click(glass);
   expect(document.activeElement).toBe(box());
@@ -110,7 +92,7 @@ test("the window narrowed below 960 px turns the closed field into the magnifier
     window.dispatchEvent(new Event("resize"));
   });
   expect(screen.queryByRole("searchbox")).toBeNull();
-  expect(screen.getByRole("button", { name: "Rechercher partout" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Rechercher" })).toBeTruthy();
 });
 
 test("focus() puts the cursor in the field and selects its text; Rust is told once", () => {
@@ -207,4 +189,48 @@ test("the list shows while open with a text or past searches; its buttons and ro
   expect(screen.queryByRole("button", { name: "Ne plus proposer pour E:" })).toBeNull();
   rerender(<SearchField view={view({ open: false, text: "x" })} tip="" />);
   expect(screen.queryByRole("listbox")).toBeNull();
+});
+
+test("the scope shows before the text while open: the folder or « Partout »; a click changes it and leaves the cursor in the field", () => {
+  const scope = { everywhere: false, label: "Projets", path: "D:\\Projets" };
+  const { rerender } = render(<SearchField view={view({ scope })} tip="Index à jour · 3 lecteurs" />);
+  act(() => box().focus());
+  calls.length = 0;
+  const pill = () => document.querySelector<HTMLElement>(".hold-search-scope")!;
+  expect(pill().textContent).toBe("Projets");
+  expect(pill().getAttribute("title")).toBe("D:\\Projets");
+  expect(box().placeholder).toBe("Rechercher dans ce dossier");
+  // (a press on it does not take the cursor from the field)
+  expect(fireEvent.mouseDown(pill())).toBe(false);
+  fireEvent.click(pill());
+  expect(calls).toEqual([["act", "searchScope", 1, 1]]);
+  expect(document.activeElement).toBe(box());
+  rerender(<SearchField view={view()} tip="Index à jour · 3 lecteurs" />);
+  expect(pill().textContent).toBe("Partout");
+  expect(pill().getAttribute("title")).toBe("Index à jour · 3 lecteurs");
+  expect(box().placeholder).toBe("Rechercher partout");
+  rerender(<SearchField view={view({ open: false, text: "x" })} tip="" />);
+  act(() => box().blur());
+  expect(document.querySelector(".hold-search-scope")).toBeNull();
+});
+
+test("a long folder name is cut by the middle in the scope", () => {
+  render(<SearchField view={view({ scope: { everywhere: false, label: "Relevés bancaires 2025 trimestre 4", path: "C:\\x" } })} tip="" />);
+  const pill = document.querySelector(".hold-search-scope")!.textContent!;
+  expect([...pill].length).toBe(18);
+  expect(pill).toContain("…");
+});
+
+test("a press on the magnifier or « Ctrl F » keeps the cursor in the field, or puts it there", () => {
+  render(<SearchField view={view()} tip="" />);
+  for (const part of [".hold-search-glass", ".hold-search-kbd"]) {
+    act(() => box().blur());
+    expect(fireEvent.mouseDown(document.querySelector(part)!), part).toBe(false);
+    expect(document.activeElement, part).toBe(box());
+  }
+  calls.length = 0;
+  fireEvent.click(document.querySelector(".hold-search-glass")!);
+  expect(calls).toEqual([]);
+  // (in the text, the press places the caret)
+  expect(fireEvent.mouseDown(box())).toBe(true);
 });

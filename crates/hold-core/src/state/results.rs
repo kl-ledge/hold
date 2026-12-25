@@ -931,25 +931,26 @@ impl Core {
     // ---- Ctrl F's Shift Enter ------------------------------------------------------------
 
     /// Shift Enter in Ctrl F's list: all its results in a results tab of the active pane,
-    /// [`MAX_HITS`] at most (the status line says so past them). The field closes.
+    /// [`MAX_HITS`] at most (the status line says so past them), with the attributes the
+    /// index read. The field closes.
     pub(super) fn search_all_to_pane(
         &mut self,
         text: &str,
-        hits: Vec<(PathBuf, bool)>,
+        hits: Vec<(PathBuf, bool, u32)>,
         capped: bool,
     ) -> Effects {
         let mut fx = Effects::default();
         let entries: Vec<Entry> = hits
             .iter()
             .take(MAX_HITS)
-            .map(|(path, is_dir)| {
+            .map(|(path, is_dir, attrs)| {
                 let whole = path.to_string_lossy();
                 let kind = if *is_dir {
                     EntryKind::Dir
                 } else {
                     EntryKind::File
                 };
-                result_entry(&whole, &Entry::new(shown_name(&whole), kind, 0, 0, 0))
+                result_entry(&whole, &Entry::new(shown_name(&whole), kind, 0, 0, *attrs))
             })
             .collect();
         let rule = Advanced::named(text, Places::Indexed);
@@ -1038,7 +1039,7 @@ impl Core {
         // name alone, and results of the same name are common (README.md in many folders):
         // whole, all its sources are gone; otherwise the disk tells which, path by path
         let mut unsure: Vec<PathBuf> = Vec::new();
-        if let Work::Delete { sources } = work {
+        if let Work::Delete { sources, .. } = work {
             let paths = sources.iter().map(|s| s.path.clone());
             if outcome.fatal.is_none() && !outcome.cancelled && outcome.failed.is_empty() {
                 gone.extend(paths);

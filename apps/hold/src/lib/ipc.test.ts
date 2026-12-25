@@ -106,7 +106,7 @@ test("the operations' intents (lot 3) name the Core method in snake_case, with i
     [() => ipc.passwordSubmit(4, "sésame"), "password_submit", { shown: 4, password: "sésame" }],
     [() => ipc.renameCommit(3, "a.txt", true), "rename_commit", { tab: 3, text: "a.txt", next: true }],
     [() => ipc.renameCancel(3), "rename_cancel", { tab: 3 }],
-    [() => ipc.answerConflict(7, { rename: "b.txt" }, false), "answer_conflict", { op: 7, choice: { rename: "b.txt" }, all: false }],
+    [() => ipc.answerConflict(7, 2, { rename: "b.txt" }, false), "answer_conflict", { op: 7, at: 2, choice: { rename: "b.txt" }, all: false }],
     [() => ipc.answerRoom(7, null), "answer_room", { op: 7, choice: null }],
     [() => ipc.opPause(7), "op_pause", { id: 7 }],
     [() => ipc.opResume(7), "op_resume", { id: 7 }],
@@ -117,6 +117,14 @@ test("the operations' intents (lot 3) name the Core method in snake_case, with i
     [() => ipc.contextMenu(3, 12, "background", 1, 2), "context_menu", { tab: 3, generation: 12, at: "background", x: 1, y: 2 }],
     [() => ipc.advancedStart(RULE), "advanced_start", { rule: RULE }],
     [() => ipc.advancedStop(), "advanced_stop", undefined],
+    [() => ipc.settingsApply({ key: "letters", value: "quickJump" }), "settings_apply", { change: { key: "letters", value: "quickJump" } }],
+    [() => ipc.settingsUndo(), "settings_undo", undefined],
+    [() => ipc.uiScaleStep("up"), "ui_scale_step", { step: "up" }],
+    [() => ipc.keymapDropUnread(), "keymap_drop_unread", undefined],
+    [() => ipc.settingsSaveNow(), "settings_save_now", undefined],
+    [() => ipc.settingsShowFile(), "settings_show_file", undefined],
+    [() => ipc.settingsApply({ key: "newTabAt", value: "end" }), "settings_apply", { change: { key: "newTabAt", value: "end" } }],
+    [() => ipc.filesFocus(), "files_focus", undefined],
   ];
   for (const [call, command, args] of calls) {
     invoke.mockClear();
