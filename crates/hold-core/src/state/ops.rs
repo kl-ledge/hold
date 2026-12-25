@@ -2090,6 +2090,8 @@ impl Core {
                 path::file_name(from).unwrap_or_default(),
                 &message,
             )),
+            // (the sentence says it all: « « x » est ouvert dans un autre programme : … »)
+            (Work::MultiRename { .. }, Some(message)) => Some(alerts::sentence(&message)),
             (Work::NewFolder { path: at } | Work::NewFile { path: at }, Some(message)) => Some(
                 alerts::create_failed(path::file_name(at).unwrap_or_default(), &message),
             ),
@@ -2118,6 +2120,9 @@ impl Core {
                 Done::Moved { from, to } | Done::Renamed { from, to } => {
                     vec![from.clone(), to.clone()]
                 }
+                Done::RenamedAll { dir, names } => (names.iter())
+                    .flat_map(|(from, to)| [path::join(dir, from), path::join(dir, to)])
+                    .collect(),
                 Done::Binned { from, .. } => vec![from.clone()],
                 Done::Created { path } | Done::Unpacked { path, .. } => vec![path.clone()],
             })

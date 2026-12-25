@@ -14,10 +14,12 @@
 
 pub mod act;
 pub mod agents;
+pub mod compare;
 pub mod drives;
 pub mod favorites;
 pub mod jumps;
 pub mod line;
+pub mod multi_rename;
 pub mod navigate;
 pub mod ops;
 pub mod preview;

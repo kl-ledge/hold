@@ -6,6 +6,7 @@ use hold_core::path;
 use super::*;
 use crate::archives::{ArchiveDirs, Tables};
 use crate::temp::TempDir;
+use crate::windows::bin_sweep::BinSweep;
 use crate::windows::{WinDirs, WinOps};
 
 struct Scratch(PathBuf);
@@ -36,6 +37,8 @@ struct Real {
     _hub: Hub,
     _agents: Arc<Agents>,
     root: Scratch,
+    /// (what a test put in the bin and did not bring back goes, even when it failed)
+    _swept: BinSweep,
 }
 
 impl Real {
@@ -44,6 +47,7 @@ impl Real {
         let root = std::env::temp_dir().join(name);
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
+        let _swept = BinSweep::new(&root);
         let root = Scratch(root);
         let tables = Tables::new();
         let temp = TempDir::new(root.0.join("temp"), 0, 0);
@@ -95,6 +99,7 @@ impl Real {
             _hub: hub,
             _agents: agents,
             root,
+            _swept,
         }
     }
 

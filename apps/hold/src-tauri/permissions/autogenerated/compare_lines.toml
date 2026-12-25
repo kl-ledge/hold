@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-compare-lines"
+description = "Enables the compare_lines command without any pre-configured scope."
+commands.allow = ["compare_lines"]
+
+[[permission]]
+identifier = "deny-compare-lines"
+description = "Denies the compare_lines command without any pre-configured scope."
+commands.deny = ["compare_lines"]

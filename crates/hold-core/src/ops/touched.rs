@@ -106,8 +106,14 @@ impl Touched {
             Step::Move { from, to, .. } | Step::Rename { from, to, .. } => {
                 self.moved.extend([from.clone(), to.clone()]);
             }
+            Step::RenameAll { dir, names, .. } => self.moved.extend(renamed(dir, names)),
         }
     }
+}
+
+/// The paths of `names`' old and new names in `dir`.
+fn renamed<'a>(dir: &'a Path, names: &'a [(String, String)]) -> impl Iterator<Item = PathBuf> + 'a {
+    (names.iter()).flat_map(move |(from, to)| [path::join(dir, from), path::join(dir, to)])
 }
 
 impl Work {
@@ -136,6 +142,7 @@ impl Work {
             }
             Work::Recycle { sources } => t.moved = paths(sources),
             Work::Rename { from, to } => t.moved = vec![from.clone(), to.clone()],
+            Work::MultiRename { dir, names } => t.moved = renamed(dir, names).collect(),
             Work::NewFolder { path } | Work::NewFile { path } => t.written.push(path.clone()),
             Work::Extract { members, dest, .. } => {
                 t.written.push(dest.clone());
