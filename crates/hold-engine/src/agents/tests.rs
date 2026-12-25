@@ -9,26 +9,39 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use hold_core::agents::protocol::{
-    FilesReply, FolderReply, Frame, Hello, Item, MAX_FRAME, NamesReply, PROTOCOL, Reply, Request,
-    Welcome, read_frame, write_frame,
+    FilesReply, FolderReply, Frame, Hello, Item, MAX_FRAME, NamesReply, OnClash, OperationReply,
+    PROTOCOL, Reply, Request, Welcome, read_frame, write_frame,
 };
+use hold_core::archive::{ArchiveFault, ArchivePlace, Place};
 use hold_core::drive::{Drive, DriveKind};
 use hold_core::entry::{Entry, EntryKind, attrs};
 use hold_core::keymap::Action;
 use hold_core::listing::{FolderSize, ListError};
 use hold_core::messages::OpenFailure;
+use hold_core::ops::queue::Lanes;
+use hold_core::ops::{
+    Done, Failure, Member as Packed, Mode, OnConflict, OpId, Outcome, Source, Stamp, Work,
+};
 use hold_core::search::{Advanced, ContentRule, DateRule, Hit, Places, Query, Rank, RootState};
 use hold_core::settings::Settings;
 use hold_core::snapshot::{ListingState, Snapshot};
 use hold_core::sort::{SortDir, SortKey, SortSpec};
-use hold_core::state::{AccountJob, ConnectError, Core, Effects, Env, IndexRoots, SearchJob};
+use hold_core::state::{
+    AccountJob, AgentOpState, Conflict, ConnectError, Core, Effects, Env, Facts, IndexRoots,
+    SearchJob,
+};
 
 use super::{AgentSources, Agents, Wire, session};
 use crate::finder::{FindIndex, FindSkip, FindSource, LateIndex, Member};
 use crate::hub::{FRAME, Hub, HubConfig, HubHandle, Outside, SearchConfig};
 use crate::lister::DirSource;
+use crate::ops::{BinRefusal, Looked, OpCtl, OpSource};
 use crate::search::{SearchService, SearchStart};
 use crate::sizes::SizeSource;
+
+mod acts;
+#[cfg(windows)]
+mod on_disk;
 
 const LONG: Duration = Duration::from_secs(20);
 
@@ -70,12 +83,185 @@ impl Gate {
     }
 }
 
-/// The folders, the index and the disk the searches walk.
+/// [`by_way`], in lower case, a clone's as its original's: what the numbers are made of.
+fn numbered(path: &Path) -> String {
+    let real = by_way(&path.to_string_lossy()).to_lowercase();
+    match real.strip_prefix(r"f:\") {
+        Some(inner) => format!(r"d:\{inner}"),
+        None => real,
+    }
+}
+
+type Behave = dyn Fn(&Work, &OpCtl) -> Outcome + Send + Sync;
+
+/// The folders, the index, the disk the searches walk, and what carries the operations out.
 #[derive(Default)]
 struct Fake {
     gate: Gate,
     /// How many searches of the index saw their session end.
     cancelled: AtomicUsize,
+    /// The operations carried out, in the order they began.
+    works: Mutex<Vec<Work>>,
+    /// What carrying one out does; nothing without it.
+    behave: Mutex<Option<Arc<Behave>>>,
+}
+
+/// What is on the disk for the operations, by its path in lower case; true for a folder.
+const DISK: &[(&str, bool)] = &[
+    (r"d:\", true),
+    (r"d:\x", true),
+    (r"d:\x\a.txt", false),
+    (r"d:\x\b.txt", false),
+    (r"d:\x\gros.bin", false),
+    (r"d:\x\sous", true),
+    (r"d:\x\sous\c.txt", false),
+    (r"d:\x\sans-numero", true),
+    (r"d:\x\docs.zip", false),
+    (r"d:\x\secret.zip", false),
+    (r"d:\x\sous\fond", true),
+    (r"d:\x\rapport long.txt", false),
+    (r"d:\x\lien", true),
+    (r"d:\grand", true),
+    (r"e:\", true),
+    (r"e:\y", true),
+    (r"e:\y\photos.zip", false),
+    (r"e:\y\neuf.txt", false),
+    (r"\\nas\part", true),
+    (r"\\nas\part\y", true),
+    (r"\\nas\part\y\f.txt", false),
+    (r"\\wsl.localhost\ubuntu\h", true),
+    (r"\\wsl.localhost\ubuntu\h\a", false),
+    (r"\\wsl.localhost\ubuntu\h\b", false),
+    (r"\\wsl.localhost\ubuntu\mnt", true),
+    (r"\\wsl.localhost\ubuntu\mnt\c", true),
+    (r"\\wsl.localhost\ubuntu\mnt\c\f.txt", false),
+];
+
+/// Other ways to the same folders: `subst S: D:\X`, the junction `D:\Vers` to it and
+/// `D:\x\lien` to `D:\grand`, a drive on a distribution, a share of this PC, a short name.
+const WAYS: &[(&str, &str)] = &[
+    (r"s:\", r"D:\X\"),
+    (r"d:\vers\", r"D:\X\"),
+    (r"d:\x\lien\", r"D:\grand\"),
+    (r"u:\", r"\\wsl$\Ubuntu\"),
+    (r"\\wsl$\ubuntu\", r"\\wsl$\Ubuntu\"),
+    (r"\\pc\d$\", r"D:\"),
+    (r"d:\x\rappor~1.txt\", r"D:\x\Rapport long.txt\"),
+];
+
+/// `path` once gone through [`WAYS`].
+///
+/// `F:` is a clone of `D:`, sector by sector: other files, under the same numbers.
+fn by_way(path: &str) -> String {
+    let mut at = format!("{}\\", path.trim_end_matches('\\'));
+    for (way, to) in WAYS {
+        let lower = at.to_lowercase();
+        if lower.starts_with(way) {
+            at = format!("{to}{}", &at[way.len()..]);
+        }
+    }
+    match at.len() {
+        3 => at,
+        n => at[..n - 1].to_string(),
+    }
+}
+
+/// The recycle bin takes neither what is on the network nor `gros.bin`; nothing tells
+/// `sans-numero` from another folder; `D:\x\interdit` cannot be looked at.
+impl OpSource for Fake {
+    fn lanes(&self, _: &[PathBuf]) -> Lanes {
+        Lanes::default()
+    }
+
+    fn run(&self, work: &Work, ctl: &OpCtl) -> Outcome {
+        self.works.lock().unwrap().push(work.clone());
+        let behave = self.behave.lock().unwrap().clone();
+        behave.map_or_else(Outcome::default, |behave| behave(work, ctl))
+    }
+
+    fn bin_refused(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
+        let refuses = |p: &&PathBuf| {
+            let p = p.to_string_lossy();
+            p.starts_with(r"\\") || p.ends_with("gros.bin")
+        };
+        paths.iter().filter(refuses).cloned().collect()
+    }
+
+    /// `D:\grand` and `E:\y` hold, each, more than half of the room left in the bin; `D:\x\sous`
+    /// does not read, and `D:\x\sous\fond` is measured until the gate opens.
+    fn not_for_bin(
+        &self,
+        paths: &[PathBuf],
+        stop: &dyn Fn() -> bool,
+    ) -> Vec<(PathBuf, BinRefusal)> {
+        let is = |p: &Path, names: &[&str]| names.iter().any(|n| p == Path::new(n));
+        if paths.iter().any(|p| is(p, &[r"D:\x\sous\fond"])) {
+            self.gate.waiting.fetch_add(1, Ordering::SeqCst);
+            let begun = Instant::now();
+            while !stop() && !*self.gate.open.lock().unwrap() && begun.elapsed() < LONG {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            self.gate.waiting.fetch_sub(1, Ordering::SeqCst);
+        }
+        let big = |p: &&PathBuf| is(p, &[r"D:\grand", r"E:\y"]);
+        let full = paths.iter().filter(big).count() > 1;
+        let why = |p: &PathBuf| match () {
+            () if !self.bin_refused(std::slice::from_ref(p)).is_empty() => Some(BinRefusal::Never),
+            () if full && big(&p) => Some(BinRefusal::NoRoom),
+            () if is(p, &[r"D:\x\sous"]) => Some(BinRefusal::Unmeasured),
+            () => None,
+        };
+        (paths.iter())
+            .filter_map(|p| Some((p.clone(), why(p)?)))
+            .collect()
+    }
+
+    fn identity(&self, path: &Path) -> Option<Stamp> {
+        let dir = self.look(path).ok()?.is_dir;
+        let real = numbered(path);
+        let number = real
+            .bytes()
+            .fold(7, |n, b| (n * 31 + u128::from(b)) & 0xFFFF_FFFF);
+        (!real.ends_with("sans-numero")).then_some(Stamp {
+            dir,
+            size: 1,
+            modified_ms: 1,
+            id: Some(number),
+        })
+    }
+
+    fn settled(&self, path: &Path) -> Option<PathBuf> {
+        let real = by_way(&path.to_string_lossy());
+        // (the disk does not say it for a share: only its number tells)
+        let share = path.starts_with(r"\\pc") || path.to_string_lossy().starts_with(r"\\pc");
+        (!share).then(|| real.into())
+    }
+
+    fn look(&self, path: &Path) -> Result<Looked, ListError> {
+        // (neither the window's thread nor the state's)
+        assert_eq!(std::thread::current().name(), Some("hold-agent-ask"));
+        if path == Path::new(r"D:\x\interdit") {
+            return Err(ListError::AccessDenied);
+        }
+        let real = by_way(&path.to_string_lossy());
+        let known = numbered(path).replace("wsl$", "wsl.localhost");
+        let there = DISK.iter().find(|(p, _)| *p == known);
+        let (_, is_dir) = *there.ok_or(ListError::NotFound)?;
+        // (the link itself, by the way that leads to it)
+        let up = hold_core::path::parent(path).and_then(|up| self.settled(&up));
+        let name = hold_core::path::file_name(path).unwrap_or_default();
+        let real = match up {
+            None => path.to_path_buf(),
+            Some(_) if name.contains('~') => real.into(),
+            Some(up) => hold_core::path::join(&up, name),
+        };
+        Ok(Looked { is_dir, real })
+    }
+
+    fn name_taken(&self, path: &Path) -> Option<String> {
+        let name = hold_core::path::file_name(path)?.to_string();
+        self.look(path).ok().map(|_| name)
+    }
 }
 
 fn file(name: &str, size: u64) -> Entry {
@@ -103,7 +289,12 @@ impl DirSource for Fake {
                 .map(|i| file(&format!("{i}{}", "l".repeat(200)), 0))
                 .collect(),
             r"D:\enorme" => vec![file(&"l".repeat(MAX_FRAME), 0)],
-            r"D:\x\docs.zip\2024" => vec![file("facture.pdf", 42)],
+            r"D:\x\docs.zip" => vec![dir("2024"), file("lisez.txt", 3)],
+            r"D:\x\docs.zip\2024" => vec![file("facture.pdf", 42), file("reçu.pdf", 7)],
+            r"D:\x\secret.zip" => {
+                return Err(ListError::Archive(ArchiveFault::PasswordNeeded));
+            }
+            r"\\wsl.localhost\Ubuntu\h" => vec![file("a", 1), file("A", 1), file("b", 1)],
             r"D:\panique" => panic!("on purpose"),
             _ => return Err(ListError::NotFound),
         };
@@ -112,6 +303,26 @@ impl DirSource for Fake {
             on_batch(some.to_vec());
         }
         Ok(n)
+    }
+
+    fn list_placed(
+        &self,
+        dir_path: &Path,
+        batch: usize,
+        cancelled: &dyn Fn() -> bool,
+        on_place: &mut dyn FnMut(Place),
+        on_batch: &mut dyn FnMut(Vec<Entry>),
+    ) -> Result<usize, ListError> {
+        for archive in [r"D:\x\docs.zip", r"D:\x\secret.zip"] {
+            if let Some(inner) = hold_core::path::below(Path::new(archive), dir_path) {
+                on_place(Place::Archive(ArchivePlace {
+                    file: archive.into(),
+                    inner,
+                    kind: "zip".into(),
+                }));
+            }
+        }
+        DirSource::list(self, dir_path, batch, cancelled, on_batch)
     }
 }
 
@@ -320,7 +531,7 @@ fn rig_starting(index: impl FnOnce(Arc<Fake>) -> Arc<dyn FindIndex>) -> Rig {
             archives: None,
             sizes: fake.clone(),
             watch: None,
-            ops: None,
+            ops: Some(fake.clone()),
             clipboard: None,
             menus: None,
             previews: None,
@@ -341,6 +552,7 @@ fn rig_starting(index: impl FnOnce(Arc<Fake>) -> Arc<dyn FindIndex>) -> Rig {
         dirs: fake.clone(),
         index: index(fake.clone()),
         find: fake.clone(),
+        ops: fake.clone(),
         front: Arc::new(move || {
             let thread = std::thread::current().name().map(String::from);
             let shown = handle.read(shown).unwrap();
@@ -365,6 +577,14 @@ impl Wire for Pipes {
     }
 }
 
+/// The client's end of a new connection to `agents`, nothing sent.
+fn wire_to(agents: &Arc<Agents>) -> (PipeReader, PipeWriter) {
+    let (theirs, asks) = pipe().unwrap();
+    let (replies, ours) = pipe().unwrap();
+    agents.serve(Box::new(Pipes(theirs, ours)));
+    (replies, asks)
+}
+
 impl Rig {
     fn hub(&self) -> &Hub {
         self.hub.as_ref().unwrap()
@@ -372,10 +592,7 @@ impl Rig {
 
     /// The client's end of a new connection, nothing sent.
     fn wire(&self) -> (PipeReader, PipeWriter) {
-        let (theirs, asks) = pipe().unwrap();
-        let (replies, ours) = pipe().unwrap();
-        self.agents.serve(Box::new(Pipes(theirs, ours)));
-        (replies, asks)
+        wire_to(&self.agents)
     }
 
     /// The client's end of a new connection, the greeting sent in version `protocol`.
@@ -507,14 +724,20 @@ fn found(items: &[Item]) -> Vec<&str> {
 #[test]
 fn another_protocol_is_refused_and_said() {
     let r = rig();
-    let (replies, asks) = r.connect(PROTOCOL + 1);
-    let client = Client::new(replies, asks);
-    let Some(Welcome::Refused { protocol, message }) = client.welcome() else {
-        panic!("not refused");
-    };
-    assert_eq!(protocol, PROTOCOL);
-    assert!(message.contains("pas de la même version"), "{message}");
-    assert_eq!(client.welcome(), None, "the session is over");
+    for (theirs, older) in [(PROTOCOL + 1, "Hold"), (PROTOCOL - 1, "hold-mcp")] {
+        let (replies, asks) = r.connect(theirs);
+        let client = Client::new(replies, asks);
+        let Some(Welcome::Refused { protocol, message }) = client.welcome() else {
+            panic!("not refused");
+        };
+        assert_eq!(protocol, PROTOCOL);
+        assert!(message.contains("pas de la même version"), "{message}");
+        assert!(
+            message.contains(&format!("mettez {older} à jour")),
+            "{message}"
+        );
+        assert_eq!(client.welcome(), None, "the session is over");
+    }
     assert_eq!(r.agents.count(), 0);
 }
 
@@ -526,6 +749,9 @@ fn a_client_s_name_is_cleaned() {
         ("  Claude\u{1b}[31m\n Code \t", "Claude[31m Code"),
         (" \r\n\u{0}", "agent"),
         ("", "agent"),
+        ("Hold\u{202E}edoc\u{2066}\u{200B}", "Holdedoc"),
+        ("\u{FEFF}\u{202A}", "agent"),
+        ("Claude\u{2003}Code\u{A0}", "Claude Code"),
         (&"é".repeat(100), &"é".repeat(64)),
         (&format!("{} b", "a".repeat(63)), &"a".repeat(63)),
     ] {

@@ -186,11 +186,13 @@ export const renameCancel = (tab: TabId) => invoke<void>("rename_cancel", { tab 
 /**
  * A button of « Ce nom existe déjà ».
  * @param op - The operation asking.
+ * @param at - The place of the conflict drawn: an answer to one that is no longer on screen does nothing.
  * @param choice - The button.
  * @param all - « Faire de même pour les … autres conflits ».
  * @returns The command's pending result.
  */
-export const answerConflict = (op: number, choice: ConflictChoice, all: boolean) => invoke<void>("answer_conflict", { op, choice, all });
+export const answerConflict = (op: number, at: number, choice: ConflictChoice, all: boolean) =>
+  invoke<void>("answer_conflict", { op, at, choice, all });
 
 /**
  * A button of « Pas assez de place ».
@@ -234,6 +236,50 @@ export const opDismiss = (id: number) => invoke<void>("op_dismiss", { id });
  * @returns The command's pending result.
  */
 export const opsWindow = (window: OpsWindow) => invoke<void>("ops_window", { window });
+
+// ---- The « Agents » panel ----
+
+/**
+ * « Répondre »: an agent's question comes on screen (`ops.question`).
+ * @param id - Its operation.
+ * @returns The command's pending result.
+ */
+export const agentAnswer = (id: number) => invoke<void>("agent_answer", { id });
+
+/**
+ * « Plus tard », Échap: the agent's question on screen goes back to waiting, nothing decided.
+ * @returns The command's pending result.
+ */
+export const agentLater = () => invoke<void>("agent_later");
+
+/**
+ * « Supprimer définitivement » or « Refuser », on the deletion on screen.
+ * @param id - Its operation: nothing happens when another one took its place.
+ * @param allow - Deletes what the window shows; `false` refuses.
+ * @returns The command's pending result.
+ */
+export const agentApprove = (id: number, allow: boolean) => invoke<void>("agent_approve", { id, allow });
+
+/**
+ * « Montrer »: a tab goes to what the operation made, or to its folder.
+ * @param id - The operation.
+ * @returns The command's pending result.
+ */
+export const agentShow = (id: number) => invoke<void>("agent_show", { id });
+
+/**
+ * « Annuler »: what the operation did is undone.
+ * @param id - The operation.
+ * @returns The command's pending result.
+ */
+export const agentUndo = (id: number) => invoke<void>("agent_undo", { id });
+
+/**
+ * « Arrêter »: the operation stops; what it did stays.
+ * @param id - The operation.
+ * @returns The command's pending result.
+ */
+export const agentStop = (id: number) => invoke<void>("agent_stop", { id });
 
 /**
  * A right-click on tab `tab`'s list drawn at `generation`, or Maj F10 and the menu key

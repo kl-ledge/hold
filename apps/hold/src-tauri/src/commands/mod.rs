@@ -7,6 +7,7 @@
 //! the method of `intents` (or, from lot 3, an exported function) in `src/lib/ipc.ts`.
 
 pub mod act;
+pub mod agents;
 pub mod drives;
 pub mod favorites;
 pub mod jumps;

@@ -662,7 +662,7 @@ fn a_conflict_s_answer_is_kept_for_a_redo() {
         free_name: "a (2).txt".into(),
     };
     core.on_op_conflicts(id, vec![conflict]);
-    core.answer_conflict(id, ConflictChoice::Replace, false);
+    core.answer_conflict(id, 0, ConflictChoice::Replace, false);
     let done = |path: &str| Outcome {
         done: vec![Done::Created { path: path.into() }],
         ..Outcome::default()

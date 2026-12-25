@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::SystemTime;
 
 use crate::error::{ArchiveError, At, Result, guarded};
+use crate::extract::LINKS_NAMED;
 use crate::format::{Kind, split_name};
 use crate::list::{CHUNK, End, What, scan};
 use crate::names_on_disk::unique_path;
@@ -55,6 +56,8 @@ pub(crate) struct Collected {
     pub(crate) items: Vec<Item>,
     /// Links and junctions, which are not followed.
     pub(crate) links: u64,
+    /// The names of the first of them.
+    pub(crate) links_named: Vec<String>,
     /// What could not be looked at.
     pub(crate) failed: Vec<Failure>,
 }
@@ -184,6 +187,9 @@ pub(crate) fn collect(
         // (a link or a junction only: a OneDrive file is a reparse point too, and is no link)
         if m.file_type().is_symlink() {
             found.links += 1;
+            if found.links_named.len() < LINKS_NAMED {
+                found.links_named.push(name);
+            }
             continue;
         }
         if is_skipped(&path) || !(m.is_dir() || m.is_file()) {
@@ -593,6 +599,7 @@ fn write_archive(
                     bytes: total,
                     archive_bytes,
                     skipped_links: found.links,
+                    links_named: found.links_named,
                     failed,
                     folders: Vec::new(),
                 });
