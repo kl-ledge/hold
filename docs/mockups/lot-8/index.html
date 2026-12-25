@@ -5168,6 +5168,111 @@ input:focus-visible {
 .l8-cut-say { font-size: var(--text-sm); color: var(--at-ink2); }
 .hold-copy-button[aria-disabled="true"], .hold-copy-button[aria-disabled="true"]:hover { opacity: .45; cursor: default; color: var(--at-ink2); }
 
+/* Third batch. A video in the quick view: its first image, paused; the controls under it; the facts card under them. */
+.l8-media, .l8-dups { flex: 1 1 0; }
+.l8-media .l8-screen { flex: 1; min-height: 0; display: grid; place-items: center; padding: 16px; background: var(--at-well); }
+.l8-frame { position: relative; width: 100%; max-width: 540px; aspect-ratio: 16 / 9; border-radius: 6px; overflow: hidden; background: linear-gradient(180deg, #2b3442 0%, #1b2029 55%, #3a2e25 100%); box-shadow: 0 0 0 1px var(--at-line); }
+.l8-frame-light { position: absolute; left: 28%; top: -24%; width: 44%; height: 96%; background: radial-gradient(ellipse at top, rgba(255, 236, 200, .4), transparent 70%); }
+.l8-frame-stage { position: absolute; left: 6%; right: 6%; bottom: 0; height: 32%; background: linear-gradient(180deg, #6b5440, #3d2f24); clip-path: polygon(6% 0, 94% 0, 100% 100%, 0 100%); }
+.l8-frame-people { position: absolute; left: 20%; right: 20%; bottom: 30%; display: flex; justify-content: space-around; align-items: flex-end; }
+.l8-frame-people i { width: 6%; aspect-ratio: 1 / 2.6; border-radius: 45% 45% 12% 12%; background: #17130f; box-shadow: 0 -1px 0 rgba(255, 236, 200, .3); }
+.l8-frame-people i:nth-child(2n) { aspect-ratio: 1 / 2.3; }
+.l8-frame-play { position: absolute; left: 50%; top: 50%; translate: -50% -50%; display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: rgba(0, 0, 0, .45); }
+.l8-frame-play svg { fill: #fff; stroke: none; margin-left: 3px; }
+.l8-controls { flex: none; display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 12px; border-top: 1px solid var(--at-line); background: var(--at-side); }
+.l8-ctl { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; color: var(--at-ink); }
+.l8-ctl:hover { background: var(--at-raise); }
+.l8-ctl svg { fill: currentColor; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+.l8-ctl svg.is-line { fill: none; }
+.l8-time { flex: none; font-size: var(--text-sm); color: var(--at-ink2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.l8-seek { position: relative; flex: 1; height: 6px; padding: 0; border-radius: 3px; background: var(--at-well); box-shadow: inset 0 0 0 1px var(--at-line2); cursor: pointer; }
+.l8-seek > span { display: block; height: 100%; border-radius: 3px; background: var(--at-coral); }
+.l8-seek > i { position: absolute; top: 50%; width: 12px; height: 12px; border-radius: 50%; translate: -50% -50%; background: var(--at-card); box-shadow: 0 0 0 1px var(--at-line3); }
+.l8-vol { flex: none; width: 64px; height: 4px; border-radius: 2px; overflow: hidden; background: var(--at-well); box-shadow: inset 0 0 0 1px var(--at-line2); }
+.l8-vol > span { display: block; height: 100%; background: var(--at-ink2); }
+.l8-vol.is-muted { opacity: .35; }
+.l8-screen.is-none { display: flex; flex-direction: column; gap: 6px; align-items: center; justify-content: center; font: 500 var(--text-sm) var(--hold-mono); color: var(--at-ink2); }
+.l8-usage .l8-screen.is-none svg { fill: none; stroke: var(--at-ink2); stroke-width: 1; }
+.l8-media .hold-view-note { flex: none; color: var(--at-ink); }
+
+/* Tab sets: the tab bar's menu, and its submenu of named sets. */
+.win .hold-menu.l8-pop { top: auto; z-index: 20; }
+.l8-pop .hold-menu-item.is-open { background: var(--at-raise); }
+.l8-more { margin-left: auto; padding-left: 12px; color: var(--at-ink2); }
+.win .hold-menu.l8-sub { left: calc(100% + 4px); top: 0; width: 168px; }
+
+/* Several windows: a second files window; the dragged tab leaves a gap in its bar, a coral line where it would land. */
+.l8-win2 { position: absolute; left: 560px; top: 236px; z-index: 15; width: 580px; height: 430px; display: flex; flex-direction: column; border-radius: 10px; overflow: hidden; background: var(--at-pane); box-shadow: 0 0 0 1px var(--at-line3), 0 28px 56px -18px rgba(0, 0, 0, .65); }
+.l8-win2 > .hold-bench { flex: 1; min-height: 0; }
+.l8-win2 .hold-titlebar { grid-template-columns: minmax(max-content, 1fr) max-content; }
+.l8-win2 .hold-titlebar-end { justify-content: flex-end; }
+.hold-tab.l8-tab-gap { color: transparent; background: none; outline: 1px dashed var(--at-line3); outline-offset: -2px; }
+.l8-insert { flex: none; width: 3px; height: 24px; border-radius: 2px; background: var(--at-coral); }
+.l8-ghost { pointer-events: none; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.l8-ghost .hold-tab { background: var(--at-card); color: var(--at-ink); font-weight: 500; box-shadow: 0 0 0 1px var(--at-line2), 0 10px 24px -10px rgba(0, 0, 0, .55); transform: rotate(-2deg); }
+
+/* Duplicates, in the disk usage pane: one group per content, its copies with folder and date. */
+.l8-dtools { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 0 12px 8px; }
+.l8-dtools .hold-modal-button { height: 28px; padding: 0 10px; font-size: var(--text-sm); }
+.l8-dtools .hold-modal-button[aria-pressed="true"] { background: var(--at-ink); color: var(--at-pane); }
+.l8-dtools .l8-check .hold-modal-field { width: 64px; height: 28px; text-align: right; }
+.l8-dsum { margin-left: auto; font-size: var(--text-sm); color: var(--at-ink2); font-variant-numeric: tabular-nums; }
+.l8-dsum b { color: var(--at-ink); font-weight: 600; }
+.l8-usage .hold-alert { margin: 0 12px 8px; font-size: var(--text-sm); }
+.l8-dlist { margin-top: 0; }
+.l8-dgroup { position: sticky; top: 0; z-index: 1; padding: 5px 12px; background: var(--at-side); border-bottom: 1px solid var(--at-line); font-size: var(--text-sm); color: var(--at-ink2); font-variant-numeric: tabular-nums; }
+.l8-dgroup b { color: var(--at-ink); font-weight: 600; }
+.l8-dup { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; gap: 2px 10px; align-items: center; width: 100%; min-height: 28px; padding: 4px 12px 4px 16px; box-sizing: border-box; text-align: left; font-size: var(--text-sm); }
+.l8-dup:hover { background: var(--at-card); }
+.l8-dup.is-cursor { background: var(--hold-cursor); box-shadow: var(--hold-cursor-ring); }
+.l8-dmark { width: 12px; height: 12px; box-sizing: border-box; border-radius: 3px; box-shadow: inset 0 0 0 1.5px var(--at-line3); }
+.l8-dpath { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--hold-mono); }
+.l8-ddate { color: var(--at-ink2); font-variant-numeric: tabular-nums; }
+.l8-dup.is-marked { color: var(--at-coral); font-weight: 600; }
+.l8-dup.is-marked .l8-ddate { color: inherit; }
+.l8-dup.is-marked .l8-dmark { background: var(--at-coral); box-shadow: none; }
+.l8-dup.is-off { cursor: default; }
+.l8-dup.is-off .l8-dpath, .l8-dup.is-off .l8-ddate, .l8-dup.is-off .l8-dmark { opacity: .5; }
+.l8-dwhy { grid-column: 2 / -1; font-size: var(--text-xs); line-height: 16px; color: var(--at-ink2); }
+.l8-dfoot { flex: none; padding: 6px 12px; border-top: 1px solid var(--at-line); font-size: var(--text-sm); color: var(--at-ink2); font-variant-numeric: tabular-nums; }
+
+/* Convert: the families, the output format, its options, the destination, the names it will write. */
+.l8-conv { width: 680px; }
+.l8-fams { display: flex; gap: 10px; align-items: baseline; font-size: var(--text-sm); color: var(--at-ink2); }
+.l8-fam { padding: 1px 10px; border-radius: 6px; background: var(--at-raise); color: var(--at-ink); font-weight: 600; }
+.l8-conv .l8-filters { margin-left: 0; }
+.l8-copts { display: grid; grid-template-columns: 96px 170px minmax(0, 1fr); gap: 10px 18px; align-items: end; }
+.l8-copts .hold-modal-select { width: 100%; }
+.l8-copts .l8-row { height: 32px; gap: 16px; }
+.l8-field.is-off { opacity: .45; }
+.l8-conv .l8-names { max-height: 200px; }
+
+/* Git, tags, grouping: the « Git » column, coloured dots before the names, group headers that fold. */
+.l8-grp { position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px; box-sizing: border-box; border-bottom: 1px solid var(--at-line); text-align: left; font-size: var(--text-sm); color: var(--at-ink2); font-variant-numeric: tabular-nums; }
+.l8-grp:hover { background: var(--at-card); }
+.l8-grp b { color: var(--at-ink); font-weight: 600; }
+.l8-grp svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.l8-grp[aria-expanded="false"] svg { rotate: -90deg; }
+.l8-git { white-space: nowrap; font-size: var(--text-sm); color: var(--at-ink2); }
+.l8-git.is-strong { color: var(--at-ink); }
+.l8-git.is-conflict { color: var(--at-coral); font-weight: 600; }
+.l8-git.is-ignored { opacity: .6; }
+.l8-dots { flex: none; display: inline-flex; gap: 3px; }
+.l8-dot { flex: none; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--l8-tag); box-shadow: 0 0 0 1px color-mix(in oklab, var(--l8-tag) 70%, var(--at-ink)); }
+.l8-dot.is-rouge { --l8-tag: #d64a3a; }
+.l8-dot.is-orange { --l8-tag: #e0862a; }
+.l8-dot.is-jaune { --l8-tag: #d9b22e; }
+.l8-dot.is-vert { --l8-tag: #4e9a5b; }
+.l8-dot.is-bleu { --l8-tag: #3f7cc6; }
+.l8-dot.is-violet { --l8-tag: #8c5ac2; }
+:root[data-theme="dark"] .l8-dot.is-rouge { --l8-tag: #f06e5c; }
+:root[data-theme="dark"] .l8-dot.is-orange { --l8-tag: #f2a04a; }
+:root[data-theme="dark"] .l8-dot.is-jaune { --l8-tag: #ecc94e; }
+:root[data-theme="dark"] .l8-dot.is-vert { --l8-tag: #6cbc78; }
+:root[data-theme="dark"] .l8-dot.is-bleu { --l8-tag: #6aa2e6; }
+:root[data-theme="dark"] .l8-dot.is-violet { --l8-tag: #ad83e0; }
+.l8-branch { color: var(--at-ink); font-weight: 500; }
+
 /* 4. The page around the drawing. */
 html, body { height: auto; }
 body { overflow: auto; overflow-x: clip; user-select: auto; background: var(--at-bench); color: var(--at-ink); font-size: 16px; line-height: 1.55; }
@@ -5197,7 +5302,7 @@ kbd { font: 500 .88em var(--hold-mono); padding: 1px 5px; border-radius: 4px; ba
 <body>
 <main class="page">
 <h1>Lot 8 : renommer, comparer, mesurer, glisser, lier, coller, reprendre</h1>
-<p>Première fournée : le renommage multiple, la comparaison des deux volets, leur synchronisation et l’utilisation du disque. Deuxième fournée : le glisser-déposer, créer un lien, coller une image ou un texte comme fichier, et la reprise d’une copie coupée. Ces écrans reprennent les fenêtres et les volets de Hold. Tout se clique ; les fichiers sont inventés. La barre latérale n’est pas dessinée, pour laisser la place.</p>
+<p>Première fournée : le renommage multiple, la comparaison des deux volets, leur synchronisation et l’utilisation du disque. Deuxième fournée : le glisser-déposer, créer un lien, coller une image ou un texte comme fichier, et la reprise d’une copie coupée. Troisième fournée : la vidéo dans l’aperçu, les ensembles d’onglets, les doublons, plusieurs fenêtres, la conversion, et la colonne Git avec les étiquettes et le regroupement. Ces écrans reprennent les fenêtres et les volets de Hold. Tout se clique ; les fichiers sont inventés. La barre latérale n’est pas dessinée, pour laisser la place.</p>
 <div class="bar">
 <div class="pick" id="cases" role="group" aria-label="Écrans"></div>
 <div class="pick" id="theme" role="group" aria-label="Thème"><button type="button" data-theme-set="dark">Sombre</button><button type="button" data-theme-set="light">Clair</button></div>
@@ -5227,6 +5332,12 @@ kbd { font: 500 .88em var(--hold-mono); padding: 1px 5px; border-radius: 4px; ba
 <div><dt>Créer un lien</dt><dd><kbd>Ctrl Maj F5</kbd> crée, dans le dossier de l’autre volet, un lien vers chaque élément marqué, sinon vers celui du curseur. Par défaut, c’est un raccourci (<kbd>.lnk</kbd>), qui marche partout. Les liens symboliques, les jonctions et les liens physiques sont proposés quand Windows les permet ; sinon leur ligne est grisée et dit pourquoi.</dd></div>
 <div><dt>Coller une image ou un texte</dt><dd>Quand le presse-papiers n’a pas de fichiers mais une image ou un texte, <kbd>Ctrl V</kbd> les écrit dans un nouveau fichier : une image en PNG, un texte en <kbd>.txt</kbd>. Le nom proposé est prêt à être changé ; <kbd>Entrée</kbd> le garde. Le menu dit « Coller l’image » ou « Coller le texte » au lieu de « Coller ».</dd></div>
 <div><dt>Reprendre une copie coupée</dt><dd>Si Hold s’arrête pendant une copie (plantage, coupure de courant), la fenêtre des copies s’ouvre au démarrage suivant. Elle montre ce qui reste à faire. Rien ne repart tout seul : « Reprendre » continue avec les mêmes choix, sans reposer les questions, et « Abandonner » garde ce qui est déjà copié.</dd></div>
+<div><dt>La vidéo et le son dans l’aperçu</dt><dd><kbd>Ctrl Q</kbd> sur une vidéo ou un son l’ouvre en pause, sur la première image : rien ne démarre seul. <kbd>Espace</kbd> lit et met en pause, <kbd>←</kbd> et <kbd>→</kbd> reculent et avancent de 5 secondes, <kbd>M</kbd> coupe le son. Un format que l’aperçu ne lit pas montre la carte des détails ; <kbd>Entrée</kbd> l’ouvre avec le programme de Windows.</dd></div>
+<div><dt>Les ensembles d’onglets</dt><dd>Clic droit sur la barre d’onglets : « Enregistrer les onglets… » garde les deux volets sous un nom ; « Ouvrir un ensemble d’onglets » les remet. Les onglets remplacés vont sous « Avant l’ouverture » : rien n’est perdu.</dd></div>
+<div><dt>Les doublons</dt><dd>Dans l’utilisation du disque, « Chercher les doublons » groupe les fichiers de même contenu, le plus gaspilleur d’abord. <kbd>Espace</kbd> marque un exemplaire, <kbd>F8</kbd> envoie les marques à la corbeille. Hold refuse de marquer tous les exemplaires d’un groupe, et les fichiers de Windows ou des programmes.</dd></div>
+<div><dt>Plusieurs fenêtres</dt><dd><kbd>Ctrl N</kbd> ouvre une nouvelle fenêtre de fichiers. Un onglet glissé hors de sa barre devient une fenêtre ; sur la barre d’une autre fenêtre, il s’y range. Chaque fenêtre a ses volets et ses onglets ; la file des copies et les réglages sont communs.</dd></div>
+<div><dt>Convertir</dt><dd>Clic droit › « Convertir… » sur les fichiers marqués : le format de sortie, ses options, la destination (le dossier de l’autre volet). La conversion passe par la file des copies ; les refus sont dits ligne à ligne.</dd></div>
+<div><dt>Git, étiquettes, regroupement (provisoire)</dt><dd>Dans un dépôt Git, une colonne « Git » dit l’état de chaque fichier, et la ligne d’état du volet la branche. Clic droit › « Étiquette » met une pastille de couleur devant le nom. « Regrouper par » range la liste sous des en-têtes qu’un clic replie.</dd></div>
 <div><dt>Rien n’est écrit dans Windows</dt><dd>Aucun de ces écrans ne touche au registre ni au shell de Windows. Le glisser-déposer passe par les fonctions de Windows (OLE), qui n’écrivent rien. Les raccourcis et les liens sont des fichiers comme les autres.</dd></div>
 </dl>
 
@@ -5242,6 +5353,12 @@ kbd { font: 500 .88em var(--hold-mono); padding: 1px 5px; border-radius: 4px; ba
 <li>Le glisser-déposer suit la règle de l’Explorateur et part sans fenêtre. <span>Même lecteur : déplacer ; autre lecteur : copier. Les conflits de noms posent la question habituelle, et <kbd>Ctrl Z</kbd> annule.</span></li>
 <li>Créer un lien fait un raccourci par défaut. <span>C’est ce que fait <kbd>Ctrl Maj F5</kbd> dans Total Commander, et il marche sans droits. Les liens symboliques, jonctions et liens physiques sont dans la même fenêtre, grisés quand Windows les refuse.</span></li>
 <li>Une image collée devient un PNG, un texte un <kbd>.txt</kbd>. <span>Le texte passe avant l’image, car Word et Excel mettent les deux : des cellules collées dans un dossier sont voulues en texte. Le nom proposé est « Image collée » ou « Texte collé », avec la date et l’heure.</span></li>
+<li>L’aperçu d’une vidéo s’ouvre en pause et passe par la WebView. <span>Un curseur qui descend la liste ne lance jamais de son. Les formats sont ceux que la WebView lit sans rien installer (MP4, WebM, MP3, M4A, WAV, Ogg, FLAC) ; pour les autres, la carte des détails.</span></li>
+<li>Les onglets enregistrés s’appellent des « ensembles d’onglets ». <span>« Session » désigne déjà ce qui rouvre au démarrage. Ouvrir un ensemble garde les onglets d’avant sous « Avant l’ouverture », réécrit à chaque fois.</span></li>
+<li>Les doublons se cherchent dans l’utilisation du disque. <span>La mesure est déjà faite. Hold ne propose jamais de supprimer tous les exemplaires d’un groupe, ni un fichier de Windows ou d’un programme.</span></li>
+<li>Un onglet détaché devient une vraie fenêtre. <span>Chaque fenêtre a ses volets et ses onglets ; Hold reste un seul programme, avec une file des copies commune.</span></li>
+<li>La conversion ne remplace jamais un fichier. <span>Le résultat va dans le dossier de l’autre volet ; un nom pris reçoit « (2) ». Ctrl Z envoie les fichiers produits à la corbeille.</span></li>
+<li>Provisoire, en attente de la réponse du propriétaire : la colonne Git, les étiquettes et le regroupement. <span>La colonne « Git » est masquée au départ. Hold garde les étiquettes dans son propre fichier et n’écrit rien dans les fichiers. Le regroupement est gardé par onglet.</span></li>
 <li>Une copie coupée ne reprend jamais toute seule. <span>Au démarrage, la fenêtre des copies la montre ; on choisit « Reprendre » ou « Abandonner ». Un disque débranché grise « Reprendre » et dit lequel brancher.</span></li>
 </ol>
 </main>
@@ -5316,6 +5433,7 @@ const defaultMask = () => ({ name: "[P] [A]-[M]-[J] [C]", ext: "[E]", find: "", 
 
 /* ---- files of the panes ---- */
 function rowsOf(p) {
+  if (B3() && ROWS3[PATH_OF()[p]]) return [...(PATH_OF()[p].length > 3 ? [{ up: true, name: "..", size: "<HAUT>", ext: "", date: "" }] : []), ...ROWS3[PATH_OF()[p]]];
   if (scene <= 1) {
     if (p === 0) return [{ up: true, name: "..", size: "<HAUT>", ext: "", date: "" }, ...PHOTOS.map((n, i) => ({ name: n, ext: "jpg", size: `${(3.1 + (day(n) % 17) / 10).toFixed(1).replace(".", ",")} Mo`, date: PHOTO_DATES[i] })), { name: "Noël 2026 001", ext: "jpg", size: "3,9 Mo", date: "26/12/2026 10:00" }];
     return [{ up: true, name: "..", size: "<HAUT>", ext: "", date: "" }, { dir: true, name: "2025", size: "<DOSSIER>", ext: "", date: "02/01/2026 10:12" }, { dir: true, name: "2026", size: "<DOSSIER>", ext: "", date: "25/12/2026 09:31" }];
@@ -5332,13 +5450,13 @@ function rowsOf(p) {
   }
   return [{ up: true, name: "..", size: "<HAUT>", ext: "", date: "" }, ...["berth", "hold", "ledge", "notes"].map((n) => ({ dir: true, name: n, size: n === "berth" ? "2,32 Go" : "<DOSSIER>", ext: "", date: `1${day(n) % 9}/12/2026 1${day(n) % 9}:0${day(n) % 9}` }))];
 }
-const PATH_OF = () => (scene <= 1 ? [NOEL, "E:\\Photos"] : scene <= 3 || scene >= 10 ? [LEFT_SYNC, RIGHT_SYNC] : scene === 4 ? ["D:\\Projets", ""] : [LEFT_SYNC, SAVE_PATH]);
-const CURSOR = () => (scene <= 1 ? 1 : scene <= 3 || scene >= 10 ? 2 : scene === 8 ? rowsOf(0).findIndex((r) => r.key === "pasted") : scene >= 5 && scene <= 7 ? rowsOf(0).findIndex((r) => r.key === "budget-2027.xlsx") : 1);
+const PATH_OF = () => (B3() ? paths3() : scene <= 1 ? [NOEL, "E:\\Photos"] : scene <= 3 || scene >= 10 ? [LEFT_SYNC, RIGHT_SYNC] : scene === 4 ? ["D:\\Projets", ""] : [LEFT_SYNC, SAVE_PATH]);
+const CURSOR = () => (B3() ? cursor3() : scene <= 1 ? 1 : scene <= 3 || scene >= 10 ? 2 : scene === 8 ? rowsOf(0).findIndex((r) => r.key === "pasted") : scene >= 5 && scene <= 7 ? rowsOf(0).findIndex((r) => r.key === "budget-2027.xlsx") : 1);
 
 /* ---- the window ---- */
 function paneHtml(p) {
   const path = PATH_OF()[p], rows = rowsOf(p);
-  const root = path.slice(0, 2), parts = path.slice(3).split("\\");
+  const root = path.slice(0, 2), parts = path.slice(3).split("\\").filter(Boolean);
   const crumbs = parts.map((n, i) => `<button type="button" class="hold-crumb${i === parts.length - 1 ? " is-last" : ""}">${esc(n)}</button><span class="hold-crumb-sep">\\</span>`).join("");
   const nav = (label, d, on = true) => `<button type="button" class="hold-nav" aria-label="${label}" title="${label}"${on ? "" : " disabled"}>${svg(d, 14, "")}</button>`;
   const files = rows.filter((r) => !r.dir && !r.up).length, dirs = rows.filter((r) => r.dir).length;
@@ -5349,23 +5467,24 @@ function paneHtml(p) {
     if (!marks[p].has(r.key)) return "";
     return `<span class="l8-tag">${!x.r || !x.l ? "absent en face" : w === "?" ? "même date, autre taille" : "plus récent"}</span>`;
   };
-  return `<section class="hold-pane ${p === active ? "is-active" : "is-inactive"}" data-pane="${p}" aria-label="${p ? "Volet droit" : "Volet gauche"}">
-<div role="tablist" aria-label="Onglets" class="hold-tabbar"><button type="button" role="tab" aria-selected="true" class="hold-tab is-active"><span class="hold-ellipsis">${esc(parts.at(-1))}</span></button><button type="button" class="hold-tab-new" aria-label="Nouvel onglet" title="Nouvel onglet">+</button></div>
+  const git = scene === 18 && p === 0;
+  return `<section class="hold-pane ${p === active ? "is-active" : "is-inactive"}" data-pane="${p}" aria-label="${p ? "Volet droit" : "Volet gauche"}"${git ? ' style="--hold-tracks:minmax(0,1fr) 36px 80px 124px 72px"' : ""}>
+<div role="tablist" aria-label="Onglets" class="hold-tabbar">${tabsOf(p, parts.at(-1) ?? root)}<button type="button" class="hold-tab-new" aria-label="Nouvel onglet" title="Nouvel onglet">+</button></div>
 <div class="hold-pathline"><div role="group" aria-label="Navigation" class="hold-navs">${nav("Précédent", '<path d="M15 18l-6-6 6-6"/>', false)}${nav("Suivant", '<path d="M9 18l6-6-6-6"/>', false)}${nav("Dossier parent", '<path d="M12 19V5M5 12l7-7 7 7"/>')}</div>
 <button type="button" class="hold-nav hold-star" aria-label="Ajouter aux favoris" title="Favoris">${svg('<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>', 14, "")}</button>
 <span class="hold-crumbs"><button type="button" class="hold-crumb is-root" style="min-width:calc(2ch + 11px)" title="Lecteurs"><span class="hold-crumb-name">${root}</span>${svg(CHEVRON, 8, "hold-crumb-chevron", 10)}</button><span class="hold-crumb-sep">\\</span>${crumbs}<span class="hold-crumb-sep hold-crumb-tail">*.*</span></span><span class="hold-free">${root === "E:" ? "21,4 Go" : "612 Go"} libres</span></div>
-<div class="hold-columns"><span class="hold-column is-sorted">Nom ↑</span><span class="hold-column">Ext.</span><span class="hold-column" style="text-align:right">Taille</span><span class="hold-column">Modifié</span></div>
+${git ? gitBodyHtml() : `<div class="hold-columns"><span class="hold-column is-sorted">Nom ↑</span><span class="hold-column">Ext.</span><span class="hold-column" style="text-align:right">Taille</span><span class="hold-column">Modifié</span></div>
 <div role="listbox" aria-label="Fichiers" class="hold-list" aria-multiselectable="true"><div class="hold-list-body" style="height:${rows.length * 28}px">${rows.map((r, i) => `<div role="option" aria-selected="${marks[p].has(r.key ?? i)}" data-row="${i}" class="hold-row${i === CURSOR() && p === active ? " is-cursor" : ""}${marks[p].has(r.key ?? i) ? " is-marked" : ""}${r.renaming ? " is-renaming" : ""}${(scene === 5 || scene === 6) && !closed && p === 1 && r.name === "Association" ? " l8-drop" : ""}" style="top:${i * 28}px">${r.renaming
     ? `<span class="hold-row-name is-renaming" style="grid-column:1 / span 2"><span class="hold-pic" style="width:16px;height:16px">${svg(FILE, 16, "hold-icon-file")}</span><span class="hold-rename-place"><input class="hold-rename" id="paste-name" aria-label="Nom du fichier collé" spellcheck="false" value="${esc(r.name)}.${r.ext}"></span></span>`
     : `<span class="hold-row-name"><span class="hold-pic" style="width:16px;height:16px">${r.dir || r.up ? svg(FOLDER, 16, "hold-icon-folder") : svg(FILE, 16, "hold-icon-file")}</span><span class="hold-ellipsis">${esc(r.name)}</span>${tag(r)}</span><span class="hold-row-ext">${esc(r.ext)}</span>`}<span class="hold-row-size">${esc(r.size)}</span><span class="hold-row-date">${r.date}</span></div>`).join("")}</div></div>
-<div class="hold-summary">${marked.length ? `${marked.length} marqué${marked.length > 1 ? "s" : ""} sur ${files} fichier${files > 1 ? "s" : ""}` : `${dirs} dossier${dirs > 1 ? "s" : ""} · ${files} fichier${files > 1 ? "s" : ""}`}</div></section>`;
+<div class="hold-summary">${marked.length ? `${marked.length} marqué${marked.length > 1 ? "s" : ""} sur ${files} fichier${files > 1 ? "s" : ""}` : `${dirs} dossier${dirs > 1 ? "s" : ""} · ${files} fichier${files > 1 ? "s" : ""}`}</div>`}</section>`;
 }
 function windowHtml() {
-  const right = scene === 4 ? usageHtml() : paneHtml(1);
+  const right = scene === 4 ? usageHtml() : scene === 12 || scene === 13 ? mediaHtml() : scene === 15 ? dupHtml() : paneHtml(1);
   const compare = scene === 2 ? compareLine() : "";
   return `<div class="hold-window">${PARTS.titlebar.replace("%SIDE%", "").replace("%TWO%", "true")}
 <div class="hold-main"><div class="hold-body"><div class="hold-bench">${paneHtml(0)}${right}</div>${compare}<div class="hold-cmdline-place"><label class="hold-cmdline"><span class="hold-cmdline-field"><span class="hold-cmdline-prompt">${esc(PATH_OF()[0])}&gt;</span><input aria-label="Ligne de commande" spellcheck="false" autocomplete="off"></span></label></div></div></div>
-${PARTS.fkeys}${scene <= 1 ? renameHtml() : scene === 3 ? syncHtml() : closed ? "" : scene === 5 ? dragHtml() : scene === 6 ? dropMenuHtml() : scene === 7 ? linkHtml() : scene === 9 ? cutHtml() : scene >= 10 ? compareBHtml() + (confirmOpen ? confirmHtml() : "") : ""}</div>`;
+${PARTS.fkeys}${scene <= 1 ? renameHtml() : scene === 3 ? syncHtml() : B3() ? overlay3() : closed ? "" : scene === 5 ? dragHtml() : scene === 6 ? dropMenuHtml() : scene === 7 ? linkHtml() : scene === 9 ? cutHtml() : scene >= 10 ? compareBHtml() + (confirmOpen ? confirmHtml() : "") : ""}</div>`;
 }
 
 /* ---- multi-rename ---- */
@@ -5650,12 +5769,207 @@ ${waiting ? `<span class="l8-cut-say">Hold s’est arrêté pendant ces copies. 
 ${left.map(card).join("")}</section>`;
 }
 
+/* ---- third batch: video in the quick view, tab sets, duplicates, several windows, convert, Git and tags ---- */
+const B3 = () => scene >= 12;
+const f3 = (full, size, date, more = {}) => { const dot = full.lastIndexOf("."); return { name: full.slice(0, dot), ext: full.slice(dot + 1), size, date, key: full, ...more }; };
+const d3 = (name, date, more = {}) => ({ dir: true, name, size: "<DOSSIER>", ext: "", date, key: name, ...more });
+const VIDEOS = "D:\\Vidéos\\Association", PHONE = "D:\\Images\\Téléphone", SAVE_PHOTOS = "E:\\Sauvegarde\\Photos", DOWNLOADS = "D:\\Téléchargements", REPO = "D:\\Projets\\hold";
+const CONV = ["IMG_2041.heic", "IMG_2042.heic", "IMG_2043.heic", "IMG_4821.jpg", "IMG_4822.jpg", "IMG_4825.jpg"];
+const ROWS3 = {
+  [VIDEOS]: [d3("Rushes", "14/12/2026 16:02"), f3("affiche-ag.png", "1,2 Mo", "18/12/2026 11:47"), f3("assemblee-2026.mp4", "486 Mo", "14/12/2026 17:20"), f3("concert-noel.mkv", "3,8 Go", "21/12/2026 23:10"), f3("discours.m4a", "11,4 Mo", "14/12/2026 15:02"), f3("generique.mp3", "4,2 Mo", "02/12/2026 10:31")],
+  "C:\\": [d3("Program Files", "20/12/2026 16:05"), d3("Program Files (x86)", "15/06/2025 09:00"), d3("Users", "02/03/2026 08:14"), d3("Windows", "11/12/2026 03:12")],
+  "D:\\Projets\\berth": [d3("apps", "23/12/2026 17:40"), d3("crates", "24/12/2026 10:02"), d3("docs", "22/12/2026 09:15"), d3("target", "25/12/2026 08:58"), f3("Cargo.toml", "2 Ko", "24/12/2026 10:02"), f3("README.md", "5 Ko", "12/12/2026 14:20")],
+  "D:\\Projets\\berth\\target": [d3("debug", "25/12/2026 08:58"), d3("release", "20/12/2026 18:11")],
+  "D:\\Documents\\Compta 2026": [d3("Factures", "22/12/2026 09:40"), f3("budget-2026.xlsx", "48,1 Ko", "20/12/2026 21:05"), f3("impots-2026.pdf", "212 Ko", "15/05/2026 10:30"), f3("notes-de-frais.ods", "18,6 Ko", "19/12/2026 18:12")],
+  "D:\\Documents\\Banque": [f3("releve-2026-11.pdf", "88 Ko", "02/12/2026 08:00"), f3("releve-2026-12.pdf", "91 Ko", "24/12/2026 08:00")],
+  "D:\\Musique": [d3("Albums", "10/11/2026 20:00"), f3("playlist-noel.m3u", "1 Ko", "20/12/2026 19:45")],
+  [DOWNLOADS]: [f3("facture-electricite.pdf", "96 Ko", "20/12/2026 16:05"), f3("hold-setup-0.2.0.exe", "8,4 Mo", "24/12/2026 09:12"), f3("photos-noel.zip", "212 Mo", "25/12/2026 10:31")],
+  [PHONE]: [...CONV.map((n, i) => f3(n, ["2,1 Mo", "2,4 Mo", "1,9 Mo", "3,6 Mo", "3,9 Mo", "4,1 Mo"][i], ["12/08/2026 14:03", "12/08/2026 14:05", "13/08/2026 09:20", "24/12/2026 18:02", "24/12/2026 18:05", "24/12/2026 19:41"][i])), f3("VID_2044.mp4", "64,2 Mo", "13/08/2026 09:31")],
+  [SAVE_PHOTOS]: [d3("2025", "03/01/2026 09:12"), f3("affiche.png", "1,2 Mo", "18/12/2026 11:47"), f3("IMG_4821.jpg", "3,6 Mo", "24/12/2026 18:02")],
+  [`${REPO}\\docs`]: [d3("adr", "21/12/2026 10:00"), d3("mockups", "25/12/2026 11:40"), d3("specs", "25/12/2026 11:38"), f3("shortcuts.md", "9 Ko", "24/12/2026 18:30")],
+};
+const TABSETS = {
+  now: { l: [["Association", LEFT_SYNC], ["Photos", `${LEFT_SYNC}\\Photos`], ["Noël", NOEL]], r: [["Association", RIGHT_SYNC], ["Téléchargements", DOWNLOADS]] },
+  "Projet Berth": { l: [["berth", "D:\\Projets\\berth"], ["hold", REPO], ["docs", `${REPO}\\docs`]], r: [["target", "D:\\Projets\\berth\\target"]] },
+  "Compta 2026": { l: [["Compta 2026", "D:\\Documents\\Compta 2026"], ["Factures", "D:\\Documents\\Compta 2026\\Factures"]], r: [["Banque", "D:\\Documents\\Banque"]] },
+  before: { l: [["Téléchargements", DOWNLOADS]], r: [["Musique", "D:\\Musique"]] },
+};
+let media = {}, tset = {}, menuOpen = false, dupMarks = new Set(), dupCursor = "", dupSay = "", fmt = "jpg", conv = {}, folded = new Set(), tags = {};
+function paths3() {
+  if (scene === 14) return [tset.cur.l[0][1], tset.cur.r[0][1]];
+  return { 12: [VIDEOS, ""], 13: [VIDEOS, ""], 15: ["C:\\", ""], 16: [LEFT_SYNC, RIGHT_SYNC, DOWNLOADS], 17: [PHONE, SAVE_PHOTOS], 18: [REPO, `${REPO}\\docs`] }[scene];
+}
+function cursor3() {
+  const key = { 12: "assemblee-2026.mp4", 13: "concert-noel.mkv", 17: "IMG_2041.heic" }[scene];
+  return scene === 15 ? -1 : key ? rowsOf(0).findIndex((r) => r.key === key) : scene === 16 ? 2 : 1;
+}
+function tabsOf(p, name) {
+  const tab = (n, on, cls = "") => `<button type="button" role="tab" aria-selected="${on}" class="hold-tab${on ? " is-active" : ""}${cls}"><span class="hold-ellipsis">${esc(n)}</span></button>`;
+  if (scene === 14) return (p ? tset.cur.r : tset.cur.l).map(([n], i) => tab(n, i === 0)).join("");
+  if (scene === 16) return [[tab("Association", true), tab("Photos", false), tab("Compta 2026", false, " l8-tab-gap")], [tab("Association", true)], [tab("Téléchargements", true), '<span class="l8-insert"></span>', tab("Musique", false)]][p].join("");
+  return tab(name, true);
+}
+const menuItem = (label, attrs = "", cls = "") => `<button type="button" role="menuitem" class="hold-menu-item${cls}"${attrs}>${label}</button>`;
+function overlay3() {
+  if (scene === 14) return menuOpen ? `<div class="hold-menu l8-pop" role="menu" aria-label="Onglets">${menuItem("Enregistrer les onglets…", ' data-act="tsave"')}${menuItem('Ouvrir un ensemble d’onglets<span class="l8-more">›</span>', "", " is-open")}<div class="hold-menu l8-sub" role="menu" aria-label="Ensembles d’onglets">${menuItem("Projet Berth", ' data-tset="Projet Berth"')}${menuItem("Compta 2026", ' data-tset="Compta 2026"')}<div class="hold-menu-sep"></div>${menuItem("Avant l’ouverture", ' data-tset="before"')}</div></div>` : "";
+  if (scene === 18) return menuOpen ? tagMenuHtml() : "";
+  if (scene === 16) return win2Html();
+  if (scene === 17) return conv.done ? convCardHtml() : conv.closed ? "" : convertHtml();
+  return "";
+}
+
+/* the quick view of a video (Ctrl Q): paused on the first image */
+const VIDEO_LENGTH = 727;
+const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const factsHtml = (xs) => `<dl class="hold-facts">${xs.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>`;
+function mediaHtml() {
+  const mkv = scene === 13;
+  const head = `<div class="hold-preview-head">${svg('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5v5l4.5-2.5z"/>', 16, "")}<span class="hold-preview-name">${mkv ? "concert-noel.mkv" : "assemblee-2026.mp4"}</span><span class="hold-preview-what">Aperçu rapide</span></div>`;
+  const open = `<section class="l8-usage hold-preview l8-media" aria-label="Aperçu rapide" tabindex="-1">${head}`;
+  if (mkv) return `${open}<div class="l8-screen is-none">${svg(`${FILE}<path d="M10.5 12v5l4-2.5z"/>`, 72)}<span>MKV · HEVC</span></div>${factsHtml([["Durée", "1:42:15"], ["Dimensions", "3840 × 2160"], ["Vidéo", "HEVC (H.265)"], ["Son", "E-AC-3, 5.1"], ["Taille", "3,8 Go"], ["Modifié", "21/12/2026 23:10"]])}<div class="hold-view-note">Cet aperçu ne lit pas ce format. Entrée l’ouvre avec le programme de Windows.</div></section>`;
+  const pct = (media.t / VIDEO_LENGTH) * 100;
+  const play = media.playing ? '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>' : '<path d="M7 4.5v15l12-7.5z"/>';
+  const sound = media.muted ? '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9.5l5 5M22 9.5l-5 5"/>' : '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/>';
+  return `${open}<div class="l8-screen"><div class="l8-frame" role="img" aria-label="${media.playing ? "La vidéo" : "La première image de la vidéo, en pause"}"><span class="l8-frame-light"></span><span class="l8-frame-stage"></span><span class="l8-frame-people"><i></i><i></i><i></i><i></i><i></i></span>${media.playing ? "" : `<span class="l8-frame-play">${svg('<path d="M8 5v14l11-7z"/>', 26, "")}</span>`}</div></div>
+<div class="l8-controls" role="group" aria-label="Lecture"><button type="button" class="l8-ctl" data-media="play" aria-label="${media.playing ? "Pause" : "Lecture"}" title="${media.playing ? "Pause" : "Lecture"} (Espace)">${svg(play, 16, "")}</button><span class="l8-time">${clock(media.t)} / ${clock(VIDEO_LENGTH)}</span><button type="button" class="l8-seek" data-media="seek" aria-label="Position : ${clock(media.t)}"><span style="width:${pct}%"></span><i style="left:${pct}%"></i></button><button type="button" class="l8-ctl" data-media="mute" aria-pressed="${!!media.muted}" aria-label="Muet" title="Muet (M)">${svg(sound, 16, "is-line")}</button><span class="l8-vol${media.muted ? " is-muted" : ""}"><span style="width:70%"></span></span></div>
+${factsHtml([["Durée", "12:07"], ["Dimensions", "1920 × 1080"], ["Vidéo", "H.264, 25 images/s"], ["Son", "AAC, stéréo, 48 kHz"], ["Taille", "486 Mo"], ["Modifié", "14/12/2026 17:20"]])}</section>`;
+}
+
+/* duplicates, in the disk usage pane */
+const USERS = "C:\\Users\\Moi";
+const DUPS = [
+  { name: "demo-berth.mp4", size: "412 Mo", copies: [[`${USERS}\\Videos`, "03/11/2026 18:40"], [`${USERS}\\Downloads`, "05/11/2026 09:12"]] },
+  { name: "IMG_2041.jpg", size: "3,8 Mo", copies: [[`${USERS}\\Pictures\\Téléphone`, "12/08/2026 14:03"], [`${USERS}\\Pictures\\Vacances 2026`, "20/08/2026 21:15"], [`${USERS}\\Desktop\\à trier`, "02/09/2026 10:44"], [`${USERS}\\Downloads`, "14/11/2026 08:30"]] },
+  { name: "ffmpeg.dll", size: "2,8 Mo", copies: [["C:\\Program Files\\Berth", "01/10/2026 12:00", true], ["C:\\Program Files (x86)\\Lecteur", "15/06/2025 09:00", true], [`${USERS}\\Downloads`, "20/12/2026 16:05"]] },
+];
+const stamp = (d) => d.replace(/(\d\d)\/(\d\d)\/(\d{4}) (\d\d:\d\d)/, "$3$2$1$4");
+const wasted = (g) => bytesOf(g.size) * (g.copies.length - 1 - Math.max(0, g.copies.filter((c) => c[2]).length - 1));
+function toggleDup(key) {
+  const [g, c] = key.split(":").map(Number), grp = DUPS[g];
+  dupCursor = key;
+  if (grp.copies[c][2]) { dupSay = "Fichier de Windows ou d’un programme : à laisser."; return; }
+  if (dupMarks.has(key)) { dupMarks.delete(key); dupSay = ""; return; }
+  const kept = grp.copies.filter((x, i) => i !== c && (x[2] || !dupMarks.has(`${g}:${i}`))).length;
+  if (!kept) { dupSay = `Gardez au moins un exemplaire de ${grp.name}.`; return; }
+  dupMarks.add(key); dupSay = "";
+}
+function markAllBut(which) {
+  dupMarks = new Set(); dupSay = "";
+  DUPS.forEach((grp, g) => {
+    const order = grp.copies.map((x, i) => i).sort((a, b) => stamp(grp.copies[a][1]).localeCompare(stamp(grp.copies[b][1])));
+    const keep = which === "old" ? order[0] : order.at(-1);
+    grp.copies.forEach((x, i) => { if (i !== keep && !x[2]) dupMarks.add(`${g}:${i}`); });
+  });
+}
+function dupHtml() {
+  const total = DUPS.reduce((s, g) => s + wasted(g), 0);
+  const marked = [...dupMarks].map((k) => DUPS[+k.split(":")[0]]), freed = marked.reduce((s, g) => s + bytesOf(g.size), 0);
+  const copy = (g, gi) => ([folder, date, prot], ci) => { const k = `${gi}:${ci}`; return `<button type="button" class="l8-dup${dupMarks.has(k) ? " is-marked" : ""}${prot ? " is-off" : ""}${dupCursor === k ? " is-cursor" : ""}" data-dup="${k}" aria-pressed="${dupMarks.has(k)}"><span class="l8-dmark"></span><span class="l8-dpath" title="${esc(`${folder}\\${g.name}`)}">${esc(folder)}</span><span class="l8-ddate">${date}</span>${prot ? '<span class="l8-dwhy">Fichier de Windows ou d’un programme : à laisser.</span>' : ""}</button>`; };
+  const group = (g, gi) => `<div role="group" aria-label="${esc(g.name)}"><div class="l8-dgroup"><b>${g.copies.length} exemplaires de ${esc(g.name)}</b>, ${g.size} chacun · ${human(wasted(g))} à gagner</div>${g.copies.map(copy(g, gi)).join("")}</div>`;
+  return `<section class="l8-usage l8-dups hold-preview" aria-label="Utilisation du disque" tabindex="-1">
+<div class="hold-preview-head">${svg('<rect x="3" y="3" width="10" height="18" rx="1"/><rect x="15" y="3" width="6" height="8" rx="1"/><rect x="15" y="13" width="6" height="8" rx="1"/>', 16, "")}<span class="hold-preview-name">C:\\</span><span class="hold-preview-what">Utilisation du disque</span></div>
+<div class="l8-usage-sum"><b>212 Go</b><span>486 320 fichiers</span></div>
+<div class="l8-dtools"><button type="button" class="hold-modal-button" aria-pressed="true">Chercher les doublons</button><label class="l8-check">Taille minimale <input class="hold-modal-field" value="1 Mo" aria-label="Taille minimale" spellcheck="false"></label><span class="l8-dsum">${DUPS.length} groupes · <b>${human(total)}</b> à gagner</span></div>
+<div class="l8-dtools"><button type="button" class="hold-modal-button" data-dupall="old">Marquer tous sauf le plus ancien</button><button type="button" class="hold-modal-button" data-dupall="new">… sauf le plus récent</button></div>
+${dupSay ? `<div class="hold-alert" role="alert">${svg('<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.01"/>', 16, "")}<span>${esc(dupSay)}</span></div>` : ""}
+<div class="l8-ulist l8-dlist">${DUPS.map(group).join("")}</div>
+<div class="l8-dfoot" role="status">${marked.length ? `${marked.length} exemplaire${marked.length > 1 ? "s" : ""} marqué${marked.length > 1 ? "s" : ""} · ${human(freed)} · F8 les envoie à la corbeille` : "Espace marque un exemplaire."}</div>
+</section>`;
+}
+
+/* several windows: a second files window, a tab dragged onto its bar */
+function win2Html() {
+  const t = PARTS.titlebar, grip = t.slice(0, t.indexOf("</div>") + 6), buttons = t.slice(t.indexOf('<button type="button" class="hold-winbtn"'));
+  return `<div class="l8-win2" role="group" aria-label="Deuxième fenêtre de fichiers">${grip}<div class="hold-titlebar-end">${buttons}<div class="hold-bench">${paneHtml(2)}</div></div>
+<div class="l8-float l8-ghost" aria-hidden="true">${svg('<path d="M4 2v16l4.5-4 3 6.5 2.6-1.2-3-6.3 6-.2z"/>', 22, "l8-pointer")}<span class="hold-tab is-active"><span class="hold-ellipsis">Compta 2026</span></span><span class="l8-drag-say">${svg('<path d="M5 12h14M13 6l6 6-6 6"/>', 14)}<b>Déplacer</b> dans cette fenêtre</span></div>`;
+}
+
+/* convert */
+const FORMATS = [["png", "PNG"], ["jpg", "JPEG"], ["webp", "WebP"], ["avif", "AVIF"], ["ico", "ICO"]];
+function convNames() {
+  const taken = new Set(ROWS3[SAVE_PHOTOS].map((r) => r.key.toLowerCase()));
+  return CONV.map((n) => { const base = n.slice(0, n.lastIndexOf(".")), to = `${base}.${fmt}`; return { from: n, to: taken.has(to.toLowerCase()) ? `${base} (2).${fmt}` : to }; });
+}
+function convertHtml() {
+  const label = FORMATS.find((f) => f[0] === fmt)[1], q = fmt === "jpg" || fmt === "webp" || fmt === "avif";
+  const fbtn = ([id, l]) => `<button type="button" class="l8-filter" role="radio" data-fmt="${id}" aria-checked="${id === fmt}" aria-pressed="${id === fmt}">${l}</button>`;
+  const radio = (v, l) => `<label class="l8-check"><input type="radio" name="l8-meta" data-meta="${v}"${conv.meta === v ? " checked" : ""}>${l}</label>`;
+  const side = (v) => `<option${conv.side === v ? " selected" : ""}>${v}</option>`;
+  const line = (x) => `<div class="l8-name"><span class="is-same">${esc(x.from)}</span><span class="l8-arrow">→</span><span class="is-new">${esc(x.to)}</span></div>`;
+  return `<div class="hold-modal-backdrop"><div class="hold-modal l8-conv" role="dialog" aria-modal="true" aria-labelledby="l8-conv-title">
+<div class="hold-modal-title" id="l8-conv-title">Convertir</div>
+<div class="l8-fams"><span class="l8-fam">6 images</span><span>3 HEIC, 3 JPEG</span></div>
+<div class="l8-opts"><span class="hold-modal-choice">Format</span><div class="l8-filters" role="radiogroup" aria-label="Format de sortie">${FORMATS.map(fbtn).join("")}</div></div>
+<div class="l8-copts"><label class="l8-field${q ? "" : " is-off"}"><span>Qualité</span><input class="hold-modal-field" value="90" inputmode="numeric"${q ? "" : " disabled"}></label><label class="l8-field"><span>Plus grand côté</span><select class="hold-modal-select">${side("Inchangé")}${side("3840 px")}${side("1920 px")}${side("1280 px")}</select></label><div class="l8-field"><span>Métadonnées (EXIF)</span><div class="l8-row">${radio("keep", "Garder")}${radio("drop", "Retirer")}</div></div></div>
+<label class="l8-field"><span>Dans</span><input class="hold-modal-field" value="${SAVE_PHOTOS}" spellcheck="false"></label>
+<div class="l8-names" role="table" aria-label="Fichiers écrits"><div class="l8-names-head" role="row"><span>Original</span><span></span><span>Converti</span></div>${convNames().map(line).join("")}</div>
+<div class="l8-note">Les originaux ne sont jamais remplacés : un nom pris reçoit « (2) ».</div>
+<div class="l8-foot"><span class="l8-sum" role="status">6 images en ${label} dans ${SAVE_PHOTOS}. Ctrl Z les envoie à la corbeille.</span><button type="button" class="hold-modal-button" data-act="cvcancel">Annuler</button><button type="button" class="hold-modal-button is-primary" data-act="convert">Convertir</button></div>
+</div></div>`;
+}
+function convCardHtml() {
+  const err = (n) => `<li><span class="hold-copy-error-name">${n}</span> : Windows ne sait pas lire ce HEIC (extension HEIF absente).</li>`;
+  return `<section role="dialog" aria-modal="false" aria-label="Copies" class="hold-copies"><div class="hold-copies-head"><span class="hold-copies-title">Copies · 1 en cours</span><button type="button" class="hold-copies-tuck" aria-label="Réduire dans la barre de titre" title="Réduire dans la barre de titre">${svg('<path d="M7 12h10"/>', 14, "")}</button></div>
+<div role="group" aria-label="Conversion" class="hold-copy-card"><div class="hold-copy-head"><span class="hold-copy-title">Conversion · 6 images → ${SAVE_PHOTOS}</span><span class="hold-copy-status">67 %</span></div>
+<span class="hold-copy-bar"><span style="width:67%"></span></span>
+<span class="hold-copy-detail">4 sur 6 images · 3 refusées</span>
+<ul class="hold-copy-errors">${["IMG_2041.heic", "IMG_2042.heic", "IMG_2043.heic"].map(err).join("")}</ul>
+<div class="hold-copy-buttons"><button type="button" class="hold-copy-button" data-act="cvstop">Arrêter</button></div></div></section>`;
+}
+
+/* Git column, colour tags, grouping by type */
+const TAGS = [["rouge", "Rouge"], ["orange", "Orange"], ["jaune", "Jaune"], ["vert", "Vert"], ["bleu", "Bleu"], ["violet", "Violet"]];
+const GIT = [
+  { g: "Dossiers", rows: [d3("crates", "24/12/2026 22:10", { git: "modifié" }), d3("docs", "25/12/2026 11:40", { git: "nouveau" }), d3("target", "25/12/2026 09:02", { git: "ignoré" })] },
+  { g: "Fichiers JSON", rows: [f3("package.json", "2 Ko", "19/12/2026 15:20"), f3("tsconfig.json", "1 Ko", "02/11/2026 09:00")] },
+  { g: "Fichiers LOCK", rows: [f3("Cargo.lock", "96 Ko", "25/12/2026 10:55", { git: "en conflit" })] },
+  { g: "Fichiers LOG", rows: [f3("build.log", "148 Ko", "25/12/2026 09:02", { git: "ignoré" })] },
+  { g: "Fichiers MD", rows: [f3("AGENTS.md", "4 Ko", "20/12/2026 10:12"), f3("CHANGELOG.md", "3 Ko", "25/12/2026 11:02", { git: "ajouté" }), f3("notes-lot-8.md", "2 Ko", "25/12/2026 11:41", { git: "nouveau" }), f3("README.md", "6 Ko", "24/12/2026 18:30", { git: "modifié" })] },
+  { g: "Fichiers TOML", rows: [f3("Cargo.toml", "2 Ko", "24/12/2026 18:31", { git: "modifié" })] },
+];
+const TAG_TARGET = "AGENTS.md";
+function gitBodyHtml() {
+  const out = [];
+  let top = 0;
+  const gitCls = (w) => (w === "en conflit" ? " is-conflict" : w === "ignoré" ? " is-ignored" : w ? " is-strong" : "");
+  for (const grp of GIT) {
+    const shut = folded.has(grp.g);
+    out.push(`<button type="button" class="l8-grp" data-grp="${esc(grp.g)}" aria-expanded="${!shut}" style="top:${top}px">${svg(CHEVRON, 10, "", 10)}<b>${grp.g}</b><span>${grp.rows.length}</span></button>`);
+    top += 28;
+    if (shut) continue;
+    for (const r of grp.rows) {
+      const dots = (tags[r.key] ?? []).map((c) => `<span class="l8-dot is-${c}" title="${TAGS.find((t) => t[0] === c)[1]}"></span>`).join("");
+      out.push(`<div role="option" aria-selected="false" class="hold-row${r.key === TAG_TARGET ? " is-cursor l8-anchor" : ""}" style="top:${top}px"><span class="hold-row-name"><span class="hold-pic" style="width:16px;height:16px">${r.dir ? svg(FOLDER, 16, "hold-icon-folder") : svg(FILE, 16, "hold-icon-file")}</span>${dots ? `<span class="l8-dots">${dots}</span>` : ""}<span class="hold-ellipsis">${esc(r.name)}</span></span><span class="hold-row-ext">${esc(r.ext)}</span><span class="hold-row-size">${esc(r.size)}</span><span class="hold-row-date">${r.date}</span><span class="l8-git${gitCls(r.git)}">${r.git ?? ""}</span></div>`);
+      top += 28;
+    }
+  }
+  return `<div class="hold-columns"><span class="hold-column is-sorted">Nom ↑</span><span class="hold-column">Ext.</span><span class="hold-column" style="text-align:right">Taille</span><span class="hold-column">Modifié</span><span class="hold-column">Git</span></div>
+<div role="listbox" aria-label="Fichiers, regroupés par type" class="hold-list"><div class="hold-list-body" style="height:${top}px">${out.join("")}</div></div>
+<div class="hold-summary"><span class="l8-branch">main · 2 ↑ 1 ↓</span> · 3 dossiers · 9 fichiers</div>`;
+}
+function tagMenuHtml() {
+  const on = tags[TAG_TARGET] ?? [];
+  return `<div class="hold-menu l8-pop" role="menu" aria-label="${TAG_TARGET}">${menuItem("Ouvrir")}${menuItem("Renommer")}<div class="hold-menu-sep"></div>${menuItem('Étiquette<span class="l8-more">›</span>', "", " is-open")}<div class="hold-menu-sep"></div>${menuItem("Propriétés")}<div class="hold-menu l8-sub" role="menu" aria-label="Étiquette">${TAGS.map(([c, l]) => menuItem(`<span class="l8-dot is-${c}"></span>${l}${on.includes(c) ? '<span class="l8-more">✓</span>' : ""}`, ` data-tag="${c}" role="menuitemcheckbox" aria-checked="${on.includes(c)}"`)).join("")}<div class="hold-menu-sep"></div>${menuItem("Sans étiquette", ' data-tag="none"')}</div></div>`;
+}
+function placePop() {
+  const w = win.getBoundingClientRect(), m = win.querySelector(".l8-pop");
+  if (m) {
+    const a = win.querySelector(scene === 14 ? '[data-pane="0"] .hold-tab-new' : ".l8-anchor .hold-ellipsis");
+    if (a) { const r = a.getBoundingClientRect(); m.style.left = `${r.left - w.left + (scene === 14 ? 4 : 20)}px`; m.style.top = `${r.top - w.top + (scene === 14 ? r.height + 6 : 18)}px`; }
+    const o = m.querySelector(".is-open"), s = m.querySelector(".l8-sub");
+    if (o && s) { const room = w.height - 52 - (m.offsetTop + o.offsetTop - 4); s.style.top = `${s.offsetHeight > room ? o.offsetTop + o.offsetHeight + 4 - s.offsetHeight : o.offsetTop - 4}px`; }
+  }
+  const g = win.querySelector(".l8-ghost"), at = win.querySelector(".l8-insert");
+  if (g && at) { const r = at.getBoundingClientRect(); g.style.left = `${r.left - w.left + 4}px`; g.style.top = `${r.top - w.top + 20}px`; }
+}
+
 /* ---- drawing ---- */
 const win = $("#win"), say = $("#say");
 function draw() {
   const was = document.activeElement, id = was?.id, at = was?.selectionStart;
   win.innerHTML = windowHtml();
   placeFloat();
+  placePop();
   if (id && document.getElementById(id)) { const el = document.getElementById(id); el.focus({ preventScroll: true }); try { el.setSelectionRange(at, at); } catch { /* not a text field */ } }
   for (const b of document.querySelectorAll("[data-theme-set]")) b.setAttribute("aria-pressed", b.dataset.themeSet === document.documentElement.dataset.theme);
 }
@@ -5674,8 +5988,15 @@ const CASES = [
   ["Reprendre une copie", "Au démarrage, après un arrêt brutal de Hold : les copies coupées attendent, avec ce qui est déjà fait. Rien ne repart tout seul.", () => { }],
   ["Comparer (B, retenue)", "B, retenue le 2026-12-25, sur le modèle de Total Commander. Maj F2 ouvre une seule fenêtre : les deux côtés face à face, le sens au milieu, des filtres. Un clic sur un signe le change ; on synchronise d’ici.", () => { }],
   ["Comparer (B) : supprimer", "B avec « Asymétrique » coché : ce qui n’existe qu’à droite est marqué en rouge pour la corbeille. Avant d’agir, la confirmation liste chaque suppression.", () => { bopts.asym = true; confirmOpen = true; }],
+  ["Aperçu vidéo", "Ctrl Q sur une vidéo MP4 : l’aperçu s’ouvre en pause, sur la première image. Espace lance la lecture, ← et → reculent et avancent de 5 secondes, M coupe le son.", () => { }],
+  ["Aperçu : format non lu", "Ctrl Q sur une vidéo MKV en HEVC, que la WebView ne lit pas : la carte des détails seule. Entrée l’ouvre avec le programme de Windows.", () => { }],
+  ["Ensembles d’onglets", "Clic droit sur la barre d’onglets : enregistrer les onglets sous un nom, ou ouvrir un ensemble. Les onglets remplacés sont gardés sous « Avant l’ouverture ». Cliquez sur un ensemble pour l’ouvrir.", () => { }],
+  ["Doublons", "Dans l’utilisation du disque, « Chercher les doublons » : un groupe par contenu, le plus gaspilleur d’abord. Espace marque un exemplaire ; marquer le dernier d’un groupe est refusé.", () => { }],
+  ["Plusieurs fenêtres", "Ctrl N a ouvert une deuxième fenêtre. L’onglet « Compta 2026 » est glissé hors de la première : lâché sur la barre de l’autre fenêtre, il s’y range ; lâché ailleurs, il devient une nouvelle fenêtre.", () => { }],
+  ["Convertir", "Clic droit › « Convertir… » sur six photos marquées : le format de sortie, ses options, et le dossier de l’autre volet. Les originaux ne sont jamais remplacés. « Convertir » montre la carte de la file des copies.", () => { }],
+  ["Git, étiquettes, regroupement", "Provisoire, en attente du propriétaire. Un dépôt Git en vue Détails : la colonne « Git », des pastilles d’étiquette devant les noms, la liste regroupée par type. Un clic sur un en-tête de groupe le replie.", () => { }],
 ];
-const ORDER = [0, 1, 2, 3, 10, 11, 4, 5, 6, 7, 8, 9];
+const ORDER = [0, 1, 2, 3, 10, 11, 4, 5, 6, 7, 8, 9, 12, 13, 14, 15, 16, 17, 18];
 $("#cases").innerHTML = ORDER.map((i) => `<button type="button" data-case="${i}">${CASES[i][0]}</button>`).join("");
 function show(i) {
   scene = i; active = 0; mask = defaultMask(); sync = {}; filters = { "→": true, "←": true, "?": true, "=": false };
@@ -5683,6 +6004,11 @@ function show(i) {
   bopts = { subdirs: true, content: false, nodate: false, asym: false }; bfilters = { "→": true, "←": true, "≠": true, "=": false, "×": true, both: true, single: true }; cf = { r: true, l: true, d: true }; confirmOpen = false;
   closed = false; dragMode = "copy"; linkType = "lnk"; pasted = { name: "Image collée 2026-12-25 114205", editing: true }; cut = {};
   marks[0] = new Set(i <= 1 ? [1, 2, 3, 4, 5, 6] : i === 5 || i === 6 ? DRAGGED : i === 7 ? [1, "budget-2027.xlsx"] : []); marks[1] = new Set();
+  media = { playing: false, t: 0, muted: false }; tset = { cur: TABSETS.now, before: TABSETS.before }; menuOpen = i === 14 || i === 18; marks[2] = new Set();
+  dupMarks = new Set(["0:1", "1:1", "1:2", "1:3"]); dupCursor = "1:0"; dupSay = "Gardez au moins un exemplaire de IMG_2041.jpg.";
+  fmt = "jpg"; conv = { meta: "keep", side: "1920 px", done: false, closed: false }; folded = new Set(["Fichiers LOG"]); tags = { "AGENTS.md": ["vert"], "notes-lot-8.md": ["rouge", "jaune"], "README.md": ["bleu"] };
+  if (i === 17) marks[0] = new Set(CONV);
+  if (i === 15) active = 1;
   CASES[i][2]();
   say.textContent = CASES[i][1];
   for (const b of $("#cases").children) b.setAttribute("aria-pressed", b.dataset.case === String(i));
@@ -5731,6 +6057,18 @@ document.addEventListener("click", (e) => {
   else if (d.filter) filters[d.filter] = !filters[d.filter];
   else if (d.into !== undefined && scene === 4) { usagePath.push(+d.into); usageCursor = 0; }
   else if (d.up) { usagePath.pop(); usageCursor = 0; }
+  else if (d.media) { if (d.media === "play") media.playing = !media.playing; else if (d.media === "mute") media.muted = !media.muted; else { const r = el.getBoundingClientRect(); media.t = Math.max(0, Math.min(VIDEO_LENGTH, Math.round(((e.clientX - r.left) / r.width) * VIDEO_LENGTH))); } }
+  else if (d.tset) { const name = d.tset === "before" ? "Avant l’ouverture" : d.tset, to = d.tset === "before" ? tset.before : TABSETS[d.tset]; tset.before = tset.cur; tset.cur = to; menuOpen = false; say.textContent = `« ${name} » remplace les onglets de la fenêtre. Ceux d’avant sont gardés sous « Avant l’ouverture ».`; }
+  else if (d.act === "tsave") { menuOpen = false; say.textContent = "Enregistrer demande un nom, par exemple « Projet Berth ». Un nom déjà pris : « Remplacer l’ensemble « Projet Berth » ? »"; }
+  else if (d.dup) toggleDup(d.dup);
+  else if (d.dupall) markAllBut(d.dupall);
+  else if (d.fmt) fmt = d.fmt;
+  else if (d.act === "convert") { conv.done = true; marks[0] = new Set(); say.textContent = "La conversion passe par la file des copies, dans une carte « Conversion ». Les refus sont dits ligne à ligne ; Ctrl Z envoie les fichiers produits à la corbeille."; }
+  else if (d.act === "cvcancel") { conv.closed = true; say.textContent = "La fenêtre est fermée. Choisissez un écran pour la rouvrir."; }
+  else if (d.act === "cvstop") { conv.done = false; conv.closed = true; say.textContent = "Conversion arrêtée : les images déjà converties restent."; }
+  else if (d.grp) { if (folded.has(d.grp)) folded.delete(d.grp); else folded.add(d.grp); }
+  else if (d.tag) { const t = tags[TAG_TARGET] ?? []; tags[TAG_TARGET] = d.tag === "none" ? [] : t.includes(d.tag) ? t.filter((x) => x !== d.tag) : [...t, d.tag]; menuOpen = false; }
+  else if (menuOpen && !e.target.closest(".l8-pop")) { menuOpen = false; }
   else if (d.row && scene >= 0 && scene <= 2) { /* clicks on the rows only move the eye in this mockup */ return; }
   else return;
   draw();
@@ -5741,6 +6079,7 @@ document.addEventListener("change", (e) => {
   else if (t.dataset.mask === "casing") { mask.casing = t.value; draw(); }
   else if (t.dataset.ltype) { linkType = t.dataset.ltype; draw(); }
   else if (t.dataset.bopt) { bopts[t.dataset.bopt] = t.checked; sync = {}; draw(); }
+  else if (t.dataset.meta) { conv.meta = t.dataset.meta; draw(); }
   else if (t.dataset.cf) { cf[t.dataset.cf] = t.checked; draw(); }
   else if (t.dataset.off) { const i = +t.dataset.off; if (t.checked) { delete sync[`off${i}`]; if ((sync[i] ?? wayOf(SYNC[i])) === "?") sync[i] = "→"; } else sync[`off${i}`] = true; draw(); }
 });
@@ -5753,14 +6092,27 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && scene >= 0 && (scene <= 1 || scene === 3)) { scene = scene === 3 ? 2 : -1; if (scene === 2) compareMarks(); draw(); }
   else if (scene === 4 && e.key === "Backspace" && usagePath.length && !e.target.closest("input")) { usagePath.pop(); usageCursor = 0; draw(); }
   else if (scene === 5 && !closed && (e.key === "Shift" || e.key === "Alt" || e.key === "Control")) { e.preventDefault(); dragMode = e.key === "Shift" ? "move" : e.key === "Alt" ? "link" : "copy"; draw(); }
-  else if (scene >= 10 && !closed && e.key === "Escape") { if (confirmOpen) confirmOpen = false; else closed = true; draw(); }
+  else if (scene >= 10 && scene <= 11 && !closed && e.key === "Escape") { if (confirmOpen) confirmOpen = false; else closed = true; draw(); }
   else if ((scene === 6 || scene === 7) && !closed && e.key === "Escape") { closed = true; say.textContent = "Rien n’est fait."; draw(); }
+  else if (scene === 12 && !e.target.closest("input") && [" ", "ArrowLeft", "ArrowRight", "m", "M"].includes(e.key)) {
+    e.preventDefault();
+    if (e.key === " ") media.playing = !media.playing;
+    else if (e.key === "ArrowLeft" || e.key === "ArrowRight") media.t = Math.max(0, Math.min(VIDEO_LENGTH, media.t + (e.key === "ArrowLeft" ? -5 : 5)));
+    else media.muted = !media.muted;
+    draw();
+  }
+  else if (scene === 15 && e.key === " " && !e.target.closest("input")) { e.preventDefault(); toggleDup(dupCursor); draw(); }
+  else if ((scene === 14 || scene === 18) && menuOpen && e.key === "Escape") { menuOpen = false; draw(); }
+  else if (scene === 17 && e.key === "Escape" && !conv.done && !conv.closed) { conv.closed = true; draw(); }
   else if (scene === 8 && e.target.id === "paste-name" && (e.key === "Enter" || e.key === "Escape")) {
     if (e.key === "Enter") pasted.name = e.target.value.replace(/\.png$/i, "").trim() || pasted.name;
     pasted.editing = false;
     say.textContent = `Le fichier s’appelle « ${pasted.name}.png ». Ctrl Z l’envoie à la corbeille.`;
     draw();
   }
+});
+document.addEventListener("contextmenu", (e) => {
+  if ((scene === 14 && e.target.closest('[data-pane="0"] .hold-tabbar')) || (scene === 18 && e.target.closest('[data-pane="0"] .hold-row'))) { e.preventDefault(); menuOpen = true; draw(); }
 });
 document.addEventListener("keyup", (e) => {
   if (scene === 5 && !closed && (e.key === "Shift" || e.key === "Alt" || e.key === "Control")) { dragMode = "copy"; draw(); }
