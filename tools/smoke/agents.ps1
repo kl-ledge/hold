@@ -123,18 +123,64 @@ function Invoke-Found([string]$Find, [string]$What, [switch]$Twice) {
 
 # Clicks the button $Label of the panel's row that begins with $Title.
 function Invoke-RowButton([string]$Title, [string]$Label, [switch]$Twice) {
-    $find = @"
+    Invoke-Found (Get-RowButton $Title $Label) "« $Label » on a row « $Title »" -Twice:$Twice
+}
+
+# What finds it in the page.
+function Get-RowButton([string]$Title, [string]$Label) {
+    @"
 (() => {
     const row = [...document.querySelectorAll('.hold-agents [data-op]')].find((c) => c.querySelector('.hold-copy-title').textContent.startsWith($(ConvertTo-Json $Title)));
     return [...(row?.querySelectorAll('button') ?? [])].find((b) => b.textContent === $(ConvertTo-Json $Label));
 })()
 "@
-    Invoke-Found $find "« $Label » on a row « $Title »" -Twice:$Twice
 }
 
 # Clicks the button $Label of the window that asks.
-function Invoke-WindowButton([string]$Label) {
-    Invoke-Found "[...document.querySelectorAll('[aria-modal=true] button')].find((b) => b.innerText.trim() === $(ConvertTo-Json $Label))" "« $Label » in the window"
+function Invoke-WindowButton([string]$Label) { Invoke-Found (Get-WindowButton $Label) "« $Label » in the window" }
+
+# What finds it in the page.
+function Get-WindowButton([string]$Label) {
+    "[...document.querySelectorAll('[aria-modal=true] button')].find((b) => b.innerText.trim() === $(ConvertTo-Json $Label))"
+}
+
+# The middle of the button that the page's $Find gives, and its edges, in the page's pixels; `h` is the page's height.
+function Get-Button([string]$Find, [string]$What) {
+    $r = Read-Page @"
+(() => {
+    const r = $($Find)?.getBoundingClientRect();
+    return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2, left: r.left, right: r.right, top: r.top, bottom: r.bottom, h: innerHeight, s: devicePixelRatio } : null;
+})()
+"@
+    if (-not $r) { throw "no button $What" }
+    $r
+}
+
+# Gives the window the height at which the red button of the question of the row $Title is drawn where the row has
+# « Répondre »: the second click of a double click falls on it. Fails if none does.
+function Set-RedUnderAnswer([string]$Title) {
+    $answer = Get-RowButton $Title 'Répondre'
+    $red = Get-WindowButton 'Supprimer définitivement'
+    for ($try = 0; $try -lt 4; $try++) {
+        Open-Panel
+        $row = Get-Button $answer '« Répondre »'
+        Invoke-RowButton $Title 'Répondre'
+        [void](Wait-Until 'the question opens' 5 { (Get-State).ops.question.kind -eq 'delete' })
+        [void](Wait-Until 'its red button is drawn' 5 { Read-Page "!!$red" })
+        $button = Get-Button $red 'red'
+        Send-Keys 'Escape'
+        [void](Wait-Until 'Échap leaves the question' 5 { -not (Get-State).ops.question })
+        # (some pixels inside, for a click rounded to the pixel)
+        if ($row.x -gt $button.left + 4 -and $row.x -lt $button.right - 4 -and $row.y -gt $button.top + 4 -and $row.y -lt $button.bottom - 4) { return }
+        # the row keeps its place from the top, the question is in the middle: it moves by half
+        $by = [int](2 * ($row.y - $button.y) * $row.s)
+        $r = [Desk+RECT]::new()
+        [void][Desk]::GetWindowRect($script:Window, [ref]$r)
+        [Desk]::Place($script:Window, $r.Left, $r.Top, $r.Right - $r.Left, $r.Bottom - $r.Top + $by)
+        [void](Wait-Until 'the page has another height' 5 { (Read-Page 'innerHeight') -ne $row.h })
+        Start-Sleep -Milliseconds 300
+    }
+    throw "the red button cannot be put under « Répondre »: $($row | ConvertTo-Json -Compress) and $($button | ConvertTo-Json -Compress)"
 }
 
 # The whole pass: $Work gets a folder of its own, neither pane shows it.
@@ -241,17 +287,34 @@ function Test-Agents([string]$Program, [string]$Work) {
     Step 'a double click on « Répondre » deletes nothing; a click on the red button after its delay does' {
         $op = (Invoke-AgentTool 'delete_permanently' @{ paths = @($third) }).operation
         [void](Wait-AgentOperation $op 'waiting_for_the_person')
+        # (a second request above its row: the first row is too high for the red button in the smallest window)
+        $fourth = Join-Path $A 'jeter-4.txt'
+        [System.IO.File]::WriteAllText($fourth, 'jeter-4.txt')
+        $above = (Invoke-AgentTool 'delete_permanently' @{ paths = @($fourth) }).operation
+        [void](Wait-AgentOperation $above 'waiting_for_the_person')
+        $title = 'Supprimer définitivement jeter-3'
+        $place = [Desk+RECT]::new()
+        [void][Desk]::GetWindowRect($script:Window, [ref]$place)
+        Set-RedUnderAnswer $title
+        # what each click falls on, as the page has it
+        [void](Read-Page "(() => { window.smokeClicks = []; addEventListener('click', (e) => smokeClicks.push(e.target.innerText?.trim()), true); return true; })()")
         Open-Panel
-        Invoke-RowButton 'Supprimer définitivement jeter-3' 'Répondre' -Twice
+        Invoke-RowButton $title 'Répondre' -Twice
         [void](Wait-Until 'the question is there' 5 { (Get-State).ops.question.kind -eq 'delete' })
         Start-Sleep -Milliseconds 800
         Save-Shot 'agents-delete-one'
+        $clicks = Read-Page "smokeClicks.join('|')"
+        Assert-That ($clicks -eq 'Répondre|Supprimer définitivement') "the double click did not try the red button, but: $clicks"
         Assert-That ((Get-State).ops.question.kind -eq 'delete') 'the second click answered the question'
         Assert-That (Test-Path $third) 'the second click deleted the file'
         [void](Wait-AgentOperation $op 'waiting_for_the_person')
         Invoke-WindowButton 'Supprimer définitivement'
         [void](Wait-AgentOperation $op 'done')
         Assert-That (-not (Test-Path $third)) 'the click on the red button did not delete the file'
+        Assert-That (Test-Path $fourth) 'the other file went too'
+        [void](Invoke-AgentTool 'cancel' @{ operation = $above })
+        [void](Wait-Until 'the other request is withdrawn' 5 { (Get-State).agents.asking -eq 0 })
+        [Desk]::Place($script:Window, $place.Left, $place.Top, $place.Right - $place.Left, $place.Bottom - $place.Top)
         Close-Panel
     }
     Step '« Arrêter » in the panel stops an operation under way' {
