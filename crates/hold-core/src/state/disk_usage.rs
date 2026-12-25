@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use super::{Core, Effects};
 use crate::disk_tree::{DiskTree, UsageNews, UsageProgress};
+use crate::keymap::Action;
 use crate::snapshot::{DiskUsageView, UsageCellView, UsageRowView};
 use crate::sort::natural_cmp;
 use crate::treemap::{Rect, squarify};
@@ -206,6 +207,39 @@ impl Core {
             let to = (usage.cursor as i64 + by).clamp(0, n.saturating_sub(1) as i64);
             usage.cursor = to as usize;
         }
+    }
+
+    /// The keys of decision 70, before the panes': Tab (to the other pane, where the measure
+    /// stands) puts the keyboard in the measure and gives it back; there, ↑ ↓ (PgUp, PgDn,
+    /// Début, Fin) move its cursor, Entrée goes in, Retour arrière goes up, Échap or Ctrl Maj U
+    /// close it, and every other key does nothing, as in the viewer. `None`: the pane's.
+    pub(super) fn disk_usage_key(&mut self, action: Action, page_rows: u32) -> Option<Effects> {
+        let usage = self.disk_usage.as_mut()?;
+        if !usage.keys {
+            if action != Action::OtherPane {
+                return None;
+            }
+            usage.keys = true;
+            return Some(Effects::default());
+        }
+        let page = i64::from(page_rows.max(1));
+        match action {
+            Action::OtherPane => usage.keys = false,
+            Action::Up => self.disk_usage_move(-1),
+            Action::Down => self.disk_usage_move(1),
+            Action::PageUp => self.disk_usage_move(-page),
+            Action::PageDown => self.disk_usage_move(page),
+            Action::First => self.disk_usage_move(i64::MIN / 2),
+            Action::Last => self.disk_usage_move(i64::MAX / 2),
+            Action::Open => {
+                let row = usage.cursor as u32;
+                self.disk_usage_enter(row);
+            }
+            Action::Parent => self.disk_usage_up(),
+            Action::SearchStop | Action::DiskUsage => return Some(self.disk_usage_toggle()),
+            _ => {}
+        }
+        Some(Effects::default())
     }
 
     /// Closes the measure without a word: another view takes its place.

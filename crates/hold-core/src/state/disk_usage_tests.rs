@@ -225,6 +225,104 @@ fn unreadable_online_only_and_gone_are_said() {
 }
 
 #[test]
+fn ctrl_shift_u_opens_and_closes() {
+    let mut core = listed(r"D:\x", vec![dir("a"), file("b.txt", 10)]);
+    let fx = act(&mut core, Action::DiskUsage);
+    assert!(fx.disk_usage.is_some());
+    assert!(core.snapshot().disk_usage.is_some());
+    let fx = act(&mut core, Action::DiskUsage);
+    assert!(fx.stop_disk_usage.is_some());
+    assert!(core.snapshot().disk_usage.is_none());
+}
+
+/// Decision 70: Tab, as Total Commander's to the other pane, puts the keyboard in the measure,
+/// which stands in that pane's place; Tab gives it back.
+#[test]
+fn tab_gives_the_keyboard_to_the_measure_and_back() {
+    let (mut core, token) = opened();
+    finished(&mut core, token);
+    let pane = core.snapshot().active_pane;
+    assert!(!view(&core).keys);
+    act(&mut core, Action::OtherPane);
+    assert!(view(&core).keys);
+    assert_eq!(
+        core.snapshot().active_pane,
+        pane,
+        "no other pane: the measure"
+    );
+    act(&mut core, Action::Down);
+    assert_eq!(view(&core).cursor, 1);
+    assert_eq!(tab_view(&core).cursor, 0, "the list does not move");
+    act(&mut core, Action::Up);
+    assert_eq!(view(&core).cursor, 0);
+    act(&mut core, Action::Last);
+    assert_eq!(view(&core).cursor, 1);
+    act(&mut core, Action::OtherPane);
+    assert!(!view(&core).keys);
+    act(&mut core, Action::Down);
+    assert_eq!(tab_view(&core).cursor, 1, "the list has its keys back");
+    assert_eq!(view(&core).cursor, 1);
+}
+
+#[test]
+fn enter_and_backspace_walk_the_measure() {
+    let (mut core, token) = opened();
+    finished(&mut core, token);
+    act(&mut core, Action::OtherPane);
+    act(&mut core, Action::Open);
+    assert_eq!(
+        view(&core).path,
+        PathBuf::from(r"D:\x").join("a").to_string_lossy()
+    );
+    act(&mut core, Action::Down);
+    act(&mut core, Action::Parent);
+    let v = view(&core);
+    assert_eq!(v.path, r"D:\x");
+    assert_eq!(v.cursor, 0, "on the folder left");
+    act(&mut core, Action::Parent);
+    assert_eq!(view(&core).path, r"D:\x", "never above");
+    assert_eq!(tab_view(&core).path, r"D:\x", "the list stays");
+}
+
+#[test]
+fn escape_closes_the_measure_only_when_it_has_the_keyboard() {
+    let (mut core, token) = opened();
+    act(&mut core, Action::SearchStop);
+    assert!(core.snapshot().disk_usage.is_some(), "the list keeps Échap");
+    act(&mut core, Action::OtherPane);
+    let fx = act(&mut core, Action::SearchStop);
+    assert_eq!(fx.stop_disk_usage, Some(token));
+    assert!(core.snapshot().disk_usage.is_none());
+}
+
+#[test]
+fn ctrl_shift_u_closes_with_the_keyboard_in_the_measure() {
+    let (mut core, _) = opened();
+    act(&mut core, Action::OtherPane);
+    act(&mut core, Action::DiskUsage);
+    assert!(core.snapshot().disk_usage.is_none());
+    act(&mut core, Action::Down);
+    assert_eq!(
+        tab_view(&core).cursor,
+        1,
+        "the keyboard is the list's again"
+    );
+}
+
+#[test]
+fn the_files_keys_do_nothing_with_the_keyboard_in_the_measure() {
+    let mut core = listed(r"D:\x", vec![dir("a"), file("b.txt", 10)]);
+    act(&mut core, Action::Last);
+    core.disk_usage_toggle();
+    act(&mut core, Action::OtherPane);
+    act(&mut core, Action::Delete);
+    assert!(core.snapshot().dialog.is_none(), "nothing is deleted");
+    act(&mut core, Action::NewFolder);
+    assert!(core.snapshot().dialog.is_none());
+    assert!(core.snapshot().disk_usage.is_some());
+}
+
+#[test]
 fn no_measure_in_an_archive_nor_in_results() {
     let mut core = super::archive_tests::entered();
     let fx = core.disk_usage_toggle();

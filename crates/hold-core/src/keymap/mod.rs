@@ -204,6 +204,10 @@ pub enum Action {
     /// Ctrl Q: the quick view in the place of the inactive pane, or that pane back; in the
     /// viewer, closes it.
     QuickView,
+    /// Ctrl Maj U: Utilisation du disque, the folder under the cursor measured in the place of
+    /// the inactive pane, or that pane back (lot 8). With the keyboard in the measure (Tab),
+    /// the state takes ↑ ↓, Entrée, Retour arrière, Échap there.
+    DiskUsage,
     /// F3: the viewer on the entry under the cursor; nothing on `..`.
     View,
     /// F4: the file under the cursor in the editor; in the viewer, its file.
@@ -570,6 +574,7 @@ pub(crate) fn hold_pairs() -> Vec<(String, Action)> {
         ("Alt+ArrowDown", History),
         ("Ctrl+S", QuickFilter),
         ("Ctrl+Q", QuickView),
+        ("Ctrl+Shift+U", DiskUsage),
         ("F3", View),
         ("F4", Edit),
         ("F5", CopyToOther),
@@ -1237,6 +1242,7 @@ mod tests {
         ("Saut rapide par nom", Action::QuickJump('A')),
         ("Filtrer le volet", Action::QuickFilter),
         ("Aperçu rapide", Action::QuickView),
+        ("Utilisation du disque", Action::DiskUsage),
         ("Voir", Action::View),
         ("Modifier", Action::Edit),
         ("Copier vers l’autre volet", Action::CopyToOther),
@@ -1398,8 +1404,8 @@ mod tests {
     #[test]
     fn shortcuts_md_counts_its_actions() {
         let text = include_str!("../../../../docs/shortcuts.md");
-        assert!(text.contains("132 actions au total."));
-        assert_eq!(shortcuts_md().len(), 132, "one line per action");
+        assert!(text.contains("133 actions au total."));
+        assert_eq!(shortcuts_md().len(), 133, "one line per action");
         for label in ["Annuler", "Rétablir", "Menu contextuel"] {
             assert!(shortcuts_md().contains_key(label), "{label}");
         }

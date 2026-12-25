@@ -24,7 +24,7 @@
       {
         "id": "files",
         "label": "Fichiers",
-        "count": 24,
+        "count": 25,
         "notYet": 2
       },
       {
@@ -919,6 +919,28 @@
           },
           {
             "action": "quickView",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "diskUsage",
+        "label": "Utilisation du disque",
+        "category": "files",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "diskUsage",
+            "slot": 0,
+            "keys": "Ctrl+Shift+U",
+            "shown": "Ctrl Maj U"
+          },
+          {
+            "action": "diskUsage",
             "slot": 1,
             "keys": null,
             "shown": null
