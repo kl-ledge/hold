@@ -99,7 +99,7 @@ Quand un agent part, ses questions sont retirées et ses autres opérations vont
 
 ## Couper l’accès
 
-- **Pour tous les agents** : Paramètres › Général, « Accès des agents ». Il est allumé au départ ; éteint, les agents connectés sont coupés aussitôt. Dans `%APPDATA%\Hold\settings.json`, c’est `"agents": false`.
+- **Pour tous les agents** : Paramètres › Général, « Accès des agents ». Il est allumé au départ ; éteint, les agents connectés sont coupés aussitôt. Ce qu’ils avaient lancé va à sa fin : « Arrêter », dans le panneau, l’interrompt. Dans `%APPDATA%\Hold\settings.json`, c’est `"agents": false`.
 - **Pour Claude Code seulement** : `claude mcp remove --scope user hold`.
 
 ## Limites
@@ -126,10 +126,11 @@ L’agent reçoit la raison, le plus souvent en anglais ; demandez-la-lui.
 | « Hold does not accept agents » | Rallumez « Accès des agents », dans Paramètres › Général |
 | « its settings.json cannot be used » | Ouvrez Hold : il dit ce qui ne va pas dans le fichier. Rallumez-y « Accès des agents » |
 | « The person must open Hold » | Ouvrez Hold, puis redemandez |
+| « Hold was started, but does not answer » | Windows montre peut-être un message (SmartScreen, un antivirus) : répondez-y, ou ouvrez Hold vous-même, puis redemandez |
 | « start hold-mcp with --distro » | La distribution manque : refaites la déclaration de WSL |
 | Les outils ont disparu après une mise à jour de Hold | L’installateur a arrêté `hold-mcp.exe` pour le remplacer : `/mcp`, puis reconnectez `hold`, ou relancez Claude Code |
 | « update Hold » ou « update hold-mcp » | Les deux ne sont pas de la même version : mettez Hold à jour, puis relancez l’agent |
 | « whether it carried out the request is not known » | La connexion a été coupée en route. `hold-mcp` ne renvoie jamais une demande déjà partie : regardez dans le panneau ou le dossier avant de redemander |
 | L’agent attend sans fin | Une question vous attend sans doute dans le panneau « Agents » |
 
-Avant d’installer une mise à jour de Hold, laissez finir les opérations en cours, les vôtres et celles des agents : l’installation ferme Hold sans attendre.
+Avant de passer à cette version, laissez finir les copies en cours : c’est encore l’ancien Hold qui l’installe, et il n’attend pas. Ensuite, « Mise à jour prête » vous demande d’abord si des opérations sont en cours, les vôtres ou celles des agents, et ne s’installe qu’une fois tout arrêté.
