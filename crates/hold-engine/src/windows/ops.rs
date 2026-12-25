@@ -285,6 +285,26 @@ pub(super) fn stamp_of(p: &Path) -> Option<Stamp> {
     Some(stamp_from(&m, id))
 }
 
+/// [`stamp_of`] each of `all`, several at once: most of the time goes in waiting for the disk.
+fn stamps_of(all: &[PathBuf]) -> Vec<Option<Stamp>> {
+    const THREADS: usize = 8;
+    /// Fewer are looked at before a thread begins.
+    const EACH: usize = 16;
+    let each = all.len().div_ceil(THREADS).max(EACH);
+    std::thread::scope(|s| {
+        let parts: Vec<_> = (all.chunks(each).skip(1))
+            .map(|some| s.spawn(move || some.iter().map(|p| stamp_of(p)).collect::<Vec<_>>()))
+            .collect();
+        let first = all.iter().take(each).map(|p| stamp_of(p));
+        let mut stamps: Vec<_> = first.collect();
+        for (part, some) in parts.into_iter().zip(all.chunks(each).skip(1)) {
+            // (what could not be looked at is not known: it stays)
+            stamps.extend(part.join().unwrap_or_else(|_| vec![None; some.len()]));
+        }
+        stamps
+    })
+}
+
 fn stamp_from(m: &std::fs::Metadata, id: Option<u128>) -> Stamp {
     Stamp {
         dir: m.is_dir(),
@@ -292,6 +312,11 @@ fn stamp_from(m: &std::fs::Metadata, id: Option<u128>) -> Stamp {
         modified_ms: ms(m.modified().ok()),
         id,
     }
+}
+
+/// Whether `p` is a folder itself, not a link to one.
+fn is_folder(p: &Path) -> bool {
+    std::fs::symlink_metadata(verbatim(p)).is_ok_and(|m| m.is_dir())
 }
 
 /// Whether `p` is still the item an operation left there (no stamp: nothing to compare).
@@ -328,13 +353,15 @@ fn untouched(
             let mut other = 0;
             match std::fs::read_dir(verbatim(&top.join(&rel))) {
                 Ok(inside) => {
+                    let mut there = Vec::new();
                     for e in inside {
-                        let Ok(e) = e else {
-                            other += 1;
-                            continue;
-                        };
-                        let rel = rel.join(e.file_name());
-                        let now = stamp_of(&e.path());
+                        match e {
+                            Ok(e) => there.push(e.path()),
+                            Err(_) => other += 1,
+                        }
+                    }
+                    for (p, now) in there.iter().zip(stamps_of(&there)) {
+                        let rel = rel.join(p.file_name().unwrap_or_default());
                         match (made.get(rel.as_path()), now) {
                             (Some(then), Some(now)) if then.same_item(&now) => items.push(Item {
                                 rel,
@@ -876,7 +903,7 @@ impl<'a> Run<'a> {
         // (the shell's engine tells each item of a folder: they are undone with it)
         let whole: HashSet<PathBuf> = (self.out.done.iter())
             .filter_map(|d| match d {
-                Done::Copied { to, .. } if to.is_dir() => Some(to.clone()),
+                Done::Copied { to, .. } if is_folder(to) => Some(to.clone()),
                 _ => None,
             })
             .collect();
@@ -886,7 +913,7 @@ impl<'a> Run<'a> {
         });
         let mut folders: HashMap<PathBuf, Vec<(PathBuf, Stamp)>> = (self.out.done.iter())
             .filter_map(|d| match d {
-                Done::Copied { to, made: None, .. } if to.is_dir() => {
+                Done::Copied { to, made: None, .. } if is_folder(to) => {
                     Some((to.clone(), Vec::new()))
                 }
                 _ => None,
@@ -1194,15 +1221,7 @@ impl<'a> Run<'a> {
         } else if placed {
             self.out.done.push(match mode {
                 Mode::Copy => {
-                    // (looked at as each came in the staging folder: a rename changes none of it)
-                    for (p, ..) in lock(&t.landed).iter_mut() {
-                        if let Ok(rel) = p.strip_prefix(&staged) {
-                            *p = match rel.as_os_str().is_empty() {
-                                true => to.clone(),
-                                false => to.join(rel),
-                            };
-                        }
-                    }
+                    fileops::unstage(&mut lock(&t.landed), &staged, &to);
                     Done::Copied {
                         from: src.path.clone(),
                         to,
@@ -3609,6 +3628,8 @@ mod tests {
                 std::fs::create_dir_all(&to).unwrap();
                 folder_to_copy(&d, link);
                 let one = vec![source(&d)];
+                // (the shell's engine tells the name the disk has, not the one it was given)
+                let to = if link { b.0.join("CIBLE") } else { to };
                 let work = match case {
                     "copie" => asking(Mode::Copy, one, &to),
                     "nom" => asking(Mode::Copy, one, &to.join("autre")),

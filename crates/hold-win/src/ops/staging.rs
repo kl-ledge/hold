@@ -25,8 +25,8 @@ use super::engine_guard as guard;
 use super::fastcopy::{check, leftover_tracker};
 use super::fastdelete::{AsCopied, remove_verified, tell_what_stays};
 use super::fileops::{
-    Left, Tracker, Transfer, hresult, lock, new_staging, path_key, rename_no_replace, told_apart,
-    transfer_through_engine, unique_name,
+    Landed, Left, Tracker, Transfer, hresult, lock, new_staging, path_key, rename_no_replace,
+    told_apart, transfer_through_engine, unique_name, unstage,
 };
 use crate::trace::trace;
 
@@ -268,15 +268,11 @@ pub(super) fn transfer_quietly(
         match put(&copy, &at) {
             Ok(()) if kind == Transfer::Move => take_away(item, at, tracker),
             Ok(()) => {
-                // (looked at as each came in the staging folder: a rename changes none of it)
+                unstage(&mut lock(&staged.landed), &copy, &at);
                 let landed = std::mem::take(&mut *lock(&staged.landed));
-                let (its, others) = (landed.into_iter()).partition(|(p, ..)| p.starts_with(&copy));
+                let (its, others) = (landed.into_iter()).partition(|(p, ..)| p.starts_with(&at));
                 *lock(&staged.landed) = others;
-                let its: Vec<_> = its;
-                let placed = its
-                    .into_iter()
-                    .map(|(p, m, id)| (counterpart(&p, &copy, &at), m, id));
-                lock(&tracker.landed).extend(placed);
+                lock(&tracker.landed).extend::<Vec<Landed>>(its);
                 lock(&tracker.results).push((item.src.clone(), at));
             }
             done => placed(done, &item.src, at),
