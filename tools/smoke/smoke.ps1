@@ -177,6 +177,8 @@ function Reset-Panes {
         if ($s.viewer -or $s.dialog -or $s.ops.question -or (Test-Panel)) { Send-Keys 'Escape' }
         elseif ($s.preview) { Send-Keys 'Ctrl+Q' }
         elseif ($s.activePane -ne 0) { Send-Keys 'Tab' }
+        # (a tab that « Montrer » or a second launch opened: going up from it would never come to the folder)
+        elseif ($t.path -ne $F.Left -and @($s.panes[0].tabs).Count -gt 1) { Send-Keys 'Ctrl+W' }
         elseif ($t.path -ne $F.Left) { Send-Keys 'Back' }
         else { return }
         Start-Sleep -Milliseconds 400
