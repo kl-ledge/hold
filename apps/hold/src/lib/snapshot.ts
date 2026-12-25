@@ -421,6 +421,51 @@ export interface RenameLines {
   lines: RenameLineView[];
 }
 
+/** A kind of link of Ctrl Maj F5 (lot 8). */
+export type LinkKind = "shortcut" | "symbolic" | "junction" | "hard";
+
+/** A kind, as Ctrl Maj F5's window offers it. */
+export interface LinkKindView {
+  kind: LinkKind;
+  /** `Raccourci (.lnk)`. */
+  name: string;
+  /** Its sentence. */
+  says: string;
+  /** Why it is greyed out; `null` when it can be chosen. Empty while what Windows allows is not known yet. */
+  refusal: string | null;
+}
+
+/** An original and its link's name. */
+export interface LinkLine {
+  /** The original's name. */
+  from: string;
+  /** The link's name: `budget-2027 - Raccourci.lnk`. */
+  to: string;
+  /** « Ce nom existe déjà dans le dossier. », or another link of the list has the name; empty otherwise. */
+  refusal: string;
+}
+
+/** Ctrl Maj F5's window, « Créer un lien », while it is open (lot 8). */
+export interface LinkView {
+  /** The window's number, given back by its commands. */
+  id: number;
+  /** `Créer un lien vers 2 éléments`. */
+  title: string;
+  /** « Dans »: the other pane's folder, shown, not to be typed in (decision 86). */
+  dest: string;
+  /** The kind chosen. */
+  kind: LinkKind;
+  /** The four kinds, in order. */
+  kinds: LinkKindView[];
+  lines: LinkLine[];
+  /** The line at the bottom: `2 raccourcis dans E:\Sauvegarde. Ctrl Z les retire.`, or the names taken. */
+  summary: string;
+  /** `Créer 2 raccourcis`. */
+  button: string;
+  /** The button can be pressed: what Windows allows is known, the kind is allowed, no name is refused. */
+  canCreate: boolean;
+}
+
 /** What a line's sign of « Comparer les dossiers » says is done about it: `→`, `←`, `≠`, `=`, `×` (to the recycle bin on the right), `·` (nothing, only ever a way chosen). */
 export type Sign = "right" | "left" | "differs" | "equal" | "bin" | "nothing";
 
@@ -664,6 +709,8 @@ export interface Snapshot {
   advanced: AdvancedWindow | null;
   /** Ctrl M's window, while it is open (lot 8): its lines come by slices (`multiRenameLines`). */
   multiRename: MultiRenameView | null;
+  /** Ctrl Maj F5's window, while it is open (lot 8). */
+  link: LinkView | null;
   /** « Comparer les dossiers », while it is open (lot 8): its lines come by slices (`compareLines`). */
   compare: CompareView | null;
   /** The settings as the Settings window shows them (lot 6). */
