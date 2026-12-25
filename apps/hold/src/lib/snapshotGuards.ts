@@ -31,6 +31,9 @@ import type {
   OpsView,
   PaneView,
   PreviewView,
+  DiskUsageView,
+  UsageRowView,
+  UsageCellView,
   QuestionView,
   RenameView,
   ResultsTab,
@@ -151,6 +154,7 @@ const UNIT_ACTIONS: readonly string[] = [
   "complete",
   "clearLine",
   "quickView",
+  "diskUsage",
   "viewerPrevious",
   "viewerNext",
   "viewerOpen",
@@ -702,6 +706,49 @@ function isContent(value: unknown): value is Content {
   }
 }
 
+function isDiskUsage(value: unknown): value is DiskUsageView {
+  return (
+    isRecord(value) &&
+    typeof value.path === "string" &&
+    typeof value.running === "boolean" &&
+    isCount(value.filesSoFar) &&
+    isCount(value.total) &&
+    isCount(value.files) &&
+    isCount(value.folders) &&
+    Array.isArray(value.rows) &&
+    value.rows.every(isUsageRow) &&
+    Array.isArray(value.cells) &&
+    value.cells.every(isUsageCell) &&
+    isCount(value.cursor) &&
+    typeof value.keys === "boolean" &&
+    typeof value.canGoUp === "boolean" &&
+    isCount(value.unreadable) &&
+    isCount(value.onlineOnly) &&
+    typeof value.stopped === "boolean" &&
+    typeof value.gone === "boolean"
+  );
+}
+
+function isUsageRow(value: unknown): value is UsageRowView {
+  return (
+    isRecord(value) &&
+    typeof value.name === "string" &&
+    isCount(value.size) &&
+    typeof value.share === "number" &&
+    isCount(value.files) &&
+    typeof value.dir === "boolean"
+  );
+}
+
+function isUsageCell(value: unknown): value is UsageCellView {
+  return (
+    isRecord(value) &&
+    (value.row === null || isCount(value.row)) &&
+    isCount(value.rest) &&
+    [value.x, value.y, value.w, value.h].every((n) => typeof n === "number")
+  );
+}
+
 function isPreview(value: unknown): value is PreviewView {
   return (
     isRecord(value) &&
@@ -791,6 +838,7 @@ export function isSnapshot(value: unknown): value is Snapshot {
     (value.agents === null || isAgents(value.agents)) &&
     (value.dialog === null || isDialog(value.dialog)) &&
     (value.preview === null || isPreview(value.preview)) &&
+    (value.diskUsage === null || isDiskUsage(value.diskUsage)) &&
     (value.viewer === null || isViewer(value.viewer)) &&
     (value.search === null || isSearch(value.search)) &&
     typeof value.indexTip === "string" &&

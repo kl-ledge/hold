@@ -9,6 +9,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use hold_core::disk_tree::{
+    Chunk, DiskTree, Listed, TopEntry, Uncounted, UsageNews, UsageProgress,
+};
 use hold_core::drive::{Drive, DriveKind};
 use hold_core::entry::{Entry, EntryKind, attrs};
 use hold_core::favorites::{Favorite, written};
@@ -196,6 +199,67 @@ fn previews_match_fixture() {
     let all = serde_json::json!({ "previews": previews, "viewer": viewer });
     let got = serde_json::to_string_pretty(&all).unwrap() + "\n";
     check(&fixture("previews.json"), &got);
+}
+
+/// Utilisation du disque while it walks and once stopped, with the cell of the smallest entries,
+/// folders unreadable and files online only: their own fixture, `snapshot.json` keeping it closed.
+#[test]
+fn disk_usage_matches_fixture() {
+    let mut core = state();
+    // (on `..`: the folder shown, a path the same on Linux and Windows)
+    core.act(Action::First, 20, 1);
+    let job = core.disk_usage_toggle().disk_usage.unwrap();
+    let top = |name: &str, size, dir, done| TopEntry {
+        name: name.into(),
+        size,
+        files: 3,
+        dir,
+        done,
+    };
+    let progress = UsageProgress {
+        files: 1234,
+        uncounted: Uncounted::default(),
+        top: vec![
+            top("target", 900, true, false),
+            top("Cargo.toml", 1, false, true),
+        ],
+    };
+    core.on_disk_usage(job.token, UsageNews::Progress(progress));
+    let running = core.snapshot().disk_usage.unwrap();
+    let listed = |name: &str, size, dir| Listed {
+        name: name.into(),
+        size,
+        dir,
+    };
+    let mut entries = vec![
+        listed("target", 0, true),
+        listed("Cargo.toml", 4_000, false),
+    ];
+    entries.extend((0..3).map(|i| listed(&format!("note{i}.md"), 2, false)));
+    let n = entries.len();
+    let chunks = vec![
+        Chunk::new(1, 0, &entries),
+        Chunk::new(
+            n as u32 + 1,
+            1,
+            &[listed("debug", 0, true), listed("app.exe", 96_000, false)],
+        ),
+    ];
+    let uncounted = Uncounted {
+        unreadable: 3,
+        online_only: 2,
+    };
+    let tree = DiskTree::assemble(&job.root, n + 3, chunks, uncounted, true);
+    let done = UsageNews::Done {
+        tree: Arc::new(tree),
+        gone: false,
+    };
+    core.on_disk_usage(job.token, done);
+    core.act(Action::OtherPane, 20, 1);
+    let stopped = core.snapshot().disk_usage.unwrap();
+    let all = serde_json::json!({ "running": running, "stopped": stopped });
+    let got = serde_json::to_string_pretty(&all).unwrap() + "\n";
+    check(&fixture("disk_usage.json"), &got);
 }
 
 /// The « Agents » panel with a line in each state, and each question of an agent on screen: their

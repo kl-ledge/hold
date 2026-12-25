@@ -4,6 +4,7 @@
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use hold_archive::ArchiveError;
 use hold_core::archive::{ArchiveFault, opens_on_enter};
@@ -36,6 +37,12 @@ const JPEG_HEAD: u64 = 1 << 20;
 const SHELL_SIDE: u32 = 2048;
 /// How many entries of a folder are counted before asking whether it is still wanted.
 const BATCH: usize = 256;
+/// How long a PDF may take to open. (Longer in the tests: other than Hold, they run by dozens at
+/// once, and Windows' reader then takes over ten seconds on a small machine.)
+const PDF_OPENING: Duration = match cfg!(test) {
+    true => Duration::from_secs(120),
+    false => pdf::OPENING,
+};
 
 /// Files and folders of the disk.
 pub struct WinPreview {
@@ -132,7 +139,11 @@ impl WinPreview {
                     modified_ms: entry.modified_ms,
                 };
                 let path = job.path.clone();
-                return self.pdf(file, || Document::open(&path), cancelled);
+                return self.pdf(
+                    file,
+                    || Document::open_within(&path, PDF_OPENING),
+                    cancelled,
+                );
             }
             Kind::Other if opens_on_enter(&entry.name) => {
                 return self.archive(&job.path, cancelled);
@@ -295,7 +306,7 @@ impl WinPreview {
                     size: len,
                     modified_ms: job.entry.modified_ms,
                 };
-                let open = || Document::from_bytes(bytes);
+                let open = || Document::from_bytes_within(bytes, PDF_OPENING);
                 return self.pdf(file, open, cancelled).map_err(Stop::Because);
             }
             Kind::Other => Loaded::info(None),
@@ -813,7 +824,7 @@ mod tests {
     use hold_core::ops::Member;
     use hold_core::preview::MEMBER_VIEWER_MAX;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     /// An archive of files made here, and a source whose temporary copies are beside it.
     struct Packed {
@@ -917,7 +928,7 @@ mod tests {
         assert!(mime == "image/bmp" && bytes[..] == picture[..]);
         assert_eq!(got.facts, [messages::dimensions_fact(2_000, 1_000)]);
         let got = quick("c.pdf");
-        assert_eq!(got.facts, [messages::pages_fact(3)]);
+        assert_eq!(got.facts, [messages::pages_fact(3)], "{:?}", got.content);
         assert_eq!(png_size(&p.source.page(&got, 2, 800).unwrap()), (800, 600));
         assert_eq!(quick("d.pdf").content, info(Some(messages::PDF_PROTECTED)));
         let got = quick("e.log");
