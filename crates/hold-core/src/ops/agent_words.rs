@@ -289,6 +289,13 @@ fn title(work: &Work, undoable: bool, whole: bool) -> String {
         Work::Rename { from, to } => {
             format!("Renommer {} → {}", name_at(from, whole), name_at(to, whole))
         }
+        Work::MultiRename { dir, names } => {
+            format!(
+                "Renommer {} dans {}",
+                items(names.len()),
+                folder(dir, whole)
+            )
+        }
         Work::NewFolder { path } | Work::NewFile { path } => {
             let kind = match work {
                 Work::NewFolder { .. } => "dossier",
@@ -366,6 +373,8 @@ fn action(work: &Work, whole: bool) -> String {
             Some(ext) => format!("Compresser {} en .{ext}", what(sources, whole)),
             None => format!("Compresser {}", what(sources, whole)),
         },
+        // (its folder is the line's place: `Renommer 6 éléments`)
+        Work::MultiRename { names, .. } => format!("Renommer {}", items(names.len())),
         Work::Duplicate { .. }
         | Work::Recycle { .. }
         | Work::Delete { .. }
@@ -409,9 +418,11 @@ fn from(work: &Work) -> Option<PathBuf> {
         | Work::Compress { sources, .. } => of(sources),
         Work::Extract { archive, .. } | Work::OpenMember { archive, .. } => path::parent(archive),
         Work::Unpack { archives, .. } | Work::Check { archives } => one_folder(archives.iter()),
-        Work::Rename { .. } | Work::NewFolder { .. } | Work::NewFile { .. } | Work::Steps(_) => {
-            work.place()
-        }
+        Work::Rename { .. }
+        | Work::MultiRename { .. }
+        | Work::NewFolder { .. }
+        | Work::NewFile { .. }
+        | Work::Steps(_) => work.place(),
     }
 }
 
@@ -526,6 +537,7 @@ fn place(work: &Work, whole: bool) -> String {
         Work::Extract { archive, .. } => format!("depuis {}", name_at(archive, whole)),
         Work::Unpack { archives, .. } => from(folders(archives.iter()), "depuis"),
         Work::Rename { .. }
+        | Work::MultiRename { .. }
         | Work::NewFolder { .. }
         | Work::NewFile { .. }
         | Work::Compress { .. } => from(work.place().into_iter().collect(), "dans"),
@@ -557,6 +569,7 @@ fn undone(work: &Work, whole: bool) -> String {
             }
         }
         Work::Rename { .. } => "l’ancien nom est revenu".to_string(),
+        Work::MultiRename { .. } => "les anciens noms sont revenus".to_string(),
         Work::Transfer { sources, .. } | Work::Duplicate { sources, .. } => match sources.len() {
             1 => "la copie est à la corbeille".to_string(),
             _ => "les copies sont à la corbeille".to_string(),
@@ -652,7 +665,7 @@ fn participles(work: &Work) -> [&'static str; 3] {
             ["extrait", "extraits", "extraite"]
         }
         Work::Compress { .. } => ["compressé", "compressés", "compressée"],
-        Work::Rename { .. } => ["renommé", "renommés", "renommée"],
+        Work::Rename { .. } | Work::MultiRename { .. } => ["renommé", "renommés", "renommée"],
         Work::NewFolder { .. } | Work::NewFile { .. } => ["créé", "créés", "créée"],
         Work::Steps(_) => ["annulé", "annulés", "annulée"],
         Work::Check { .. } => ["testé", "testés", "testée"],
@@ -1021,5 +1034,16 @@ mod tests {
         let words = AgentWords::of(&recycle, true);
         assert_eq!(words.action.text, "Mettre 3 éléments à la corbeille");
         assert_eq!((words.from, words.to), (None, None));
+        // Ctrl M: how many, its folder apart
+        let names = (1..=6)
+            .map(|i| (format!("IMG_{i}.jpg"), format!("Noël {i}.jpg")))
+            .collect();
+        let renamed = Work::MultiRename {
+            dir: p(r"E:\Photos\Noël"),
+            names,
+        };
+        let words = AgentWords::of(&renamed, true);
+        assert_eq!(words.action.text, "Renommer 6 éléments");
+        assert_eq!((words.from, words.to), (Some(p(r"E:\Photos\Noël")), None));
     }
 }
