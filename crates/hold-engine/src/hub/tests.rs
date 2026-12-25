@@ -331,7 +331,11 @@ fn rig_with(settings_path: Option<PathBuf>, frame: Duration) -> Rig {
 
 /// A rig whose folder sizes are kept in `kept_sizes`.
 fn rig_full(settings_path: Option<PathBuf>, frame: Duration, kept_sizes: Option<PathBuf>) -> Rig {
-    let start = settings_path.map(|path| crate::settings_file::SettingsStart { path, read: None });
+    let start = settings_path.map(|path| crate::settings_file::SettingsStart {
+        path,
+        read: None,
+        unwritten: false,
+    });
     rig_on(Settings::default(), start, frame, kept_sizes)
 }
 

@@ -31,17 +31,17 @@ pub(crate) fn pane_colour(theme: Theme) -> Color {
 }
 
 /// How far the files window has come on the screen. It only goes forward, but from
-/// [`Closing`](Self::Closing) back to [`Hidden`](Self::Hidden).
+/// [`Closing`](Self::Closing) back to where it was.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
-enum Stage {
+pub enum Stage {
     /// It never showed: Hold runs for agents, and closes by itself.
     Hidden,
     /// An agent's question brought it, minimized; the person has not opened it.
     Called,
     /// The person has it.
     Open,
-    /// It never showed, and Hold closes by itself: it does not show any more.
+    /// Nobody opened it, and Hold closes by itself: it does not open any more.
     Closing,
 }
 
@@ -60,20 +60,22 @@ fn moves(from: Stage, to: Stage) -> bool {
         .is_ok()
 }
 
-/// Whether the window never showed, minimized or not.
-pub fn never_shown() -> bool {
-    at(Stage::Hidden)
+/// Whether the person never had the window: hidden, or minimized by a question and left there.
+pub fn never_opened() -> bool {
+    !at(Stage::Open)
 }
 
-/// Hold is to close by itself: false if the window showed. From then on it does not, until
-/// [`stays`].
-pub fn leaves() -> bool {
-    moves(Stage::Hidden, Stage::Closing)
+/// Hold is to close by itself: where the window was until then, for [`stays`]; `None` if the person
+/// has it. From then on it does not open.
+pub fn leaves() -> Option<Stage> {
+    [Stage::Hidden, Stage::Called]
+        .into_iter()
+        .find(|stage| moves(*stage, Stage::Closing))
 }
 
-/// Hold does not close by itself after all.
-pub fn stays() {
-    moves(Stage::Closing, Stage::Hidden);
+/// Hold does not close by itself after all: the window is where it `was`.
+pub fn stays(was: Stage) {
+    moves(Stage::Closing, was);
 }
 
 /// Creates the main window: opaque, without the system's frame (Hold draws its title bar),

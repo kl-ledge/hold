@@ -6,8 +6,8 @@
 //! One started for an agent (`--background`) runs without its window; when nobody needs it any more
 //! it closes by itself ([`close_at_rest`]).
 
-use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::process::Command;
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -17,7 +17,6 @@ use hold_core::open_request::{self, OpenRequest};
 use hold_core::state::Effects;
 use hold_engine::agents::idle::{IDLE_EXIT, IdleExit};
 use hold_engine::hub::Hub;
-use hold_win::apart::start_apart;
 use hold_win::instance::{PreviousExit, announce_exit, wait_for_exit};
 use tauri::{AppHandle, Manager};
 
@@ -86,11 +85,14 @@ fn again(app: &AppHandle, args: Vec<String>, cwd: PathBuf) {
             if app.state::<Hub>().quitting() {
                 announce(&app);
             }
-            let args: Vec<&OsStr> = args.iter().skip(1).map(OsStr::new).collect();
-            let started =
-                std::env::current_exe().and_then(|me| start_apart(&me, &args, Path::new(&cwd)));
+            let started = std::env::current_exe().and_then(|me| {
+                Command::new(me)
+                    .args(args.iter().skip(1))
+                    .current_dir(cwd)
+                    .spawn()
+            });
             match started {
-                Ok(started) => started.may_take_the_front(),
+                Ok(started) => hold_win::window::let_to_the_front(started.id()),
                 Err(e) => log(&app, &format!("second launch: Hold not started again: {e}")),
             }
         });
@@ -111,14 +113,15 @@ fn idle_limit() -> Duration {
 
 /// Follows a Hold started without its window: it closes by itself [`IDLE_EXIT`] after the last agent
 /// left, or at once when agents may not connect any more; never with an operation, a question or an
-/// agent, nor once its window showed.
+/// agent, nor once the person opened its window. A window that a question put in the taskbar, and
+/// that nobody opened, does not keep it.
 pub fn close_at_rest(app: &AppHandle) {
     let handle = app.clone();
     let followed = thread::Builder::new()
         .name("hold-idle".into())
         .spawn(move || {
             let mut idle = IdleExit::new(idle_limit());
-            while window::never_shown() {
+            while window::never_opened() {
                 let hub = handle.state::<Hub>();
                 let agents = crate::agents::service(&handle).map_or(0, |a| a.count());
                 let busy = agents > 0 || !hub.at_rest();
@@ -144,10 +147,10 @@ fn leave(app: &AppHandle) -> bool {
     if !agents.shut_if_none() {
         return false;
     }
-    if !window::leaves() {
+    let Some(stage) = window::leaves() else {
         agents.open_again();
         return false;
-    }
+    };
     let (tell, told) = mpsc::channel();
     app.state::<Hub>().intent_wait(move |core| {
         let rest = core.at_rest();
@@ -161,7 +164,7 @@ fn leave(app: &AppHandle) -> bool {
         log(app, "idle: nobody needs this Hold any more, it closes");
         return true;
     }
-    window::stays();
+    window::stays(stage);
     agents.open_again();
     false
 }

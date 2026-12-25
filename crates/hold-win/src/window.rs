@@ -7,15 +7,15 @@
 //!
 //! From rustyfiles: `set_dark_mode` and `set_round_corners`, here returning their errors.
 
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
     DWMWINDOWATTRIBUTE, DwmGetWindowAttribute, DwmSetWindowAttribute,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FLASHW_TIMERNOFG, FLASHW_TRAY, FLASHWINFO, FlashWindowEx, GetClassNameW,
-    GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-    PostMessageW, SW_RESTORE, SW_SHOWMINNOACTIVE, ShowWindow, WM_CLOSE,
+    AllowSetForegroundWindow, EnumWindows, FLASHW_TIMERNOFG, FLASHW_TRAY, FLASHWINFO,
+    FlashWindowEx, GetClassNameW, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
+    IsIconic, IsWindowVisible, SW_RESTORE, SW_SHOWMINNOACTIVE, ShowWindow,
 };
 use windows::core::BOOL;
 
@@ -133,11 +133,11 @@ fn seen(hwnd: HWND) -> Seen {
     }
 }
 
-/// Asks a window to close, as its button in the taskbar does; for tests.
-pub fn ask_to_close(hwnd: isize) -> windows::core::Result<()> {
-    // SAFETY: the message carries nothing; a window that is gone is an error.
-    // https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-postmessagew
-    unsafe { PostMessageW(Some(HWND(hwnd as *mut _)), WM_CLOSE, WPARAM(0), LPARAM(0)) }
+/// Lets process `pid` put its window in front, if this process may itself.
+pub fn let_to_the_front(pid: u32) {
+    // SAFETY: a plain number. Refused when this process has not the right: nothing changes.
+    // https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-allowsetforegroundwindow
+    let _ = unsafe { AllowSetForegroundWindow(pid) };
 }
 
 /// Flashes the window's taskbar button until the window comes to the front.

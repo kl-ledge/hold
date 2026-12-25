@@ -1,4 +1,4 @@
-//! Hold started for real by an agent's call, as `hold-mcp` does it: nothing on the screen, the
+//! Hold started for real by an agent's call, as `hold-mcp` does it, through the desktop: nothing on the screen, the
 //! keyboard left where it is, one Hold for all, and its end by itself.
 //!
 //! A debug build alone, which runs beside the installed Hold under its own name, with settings of the
@@ -14,9 +14,10 @@ use std::time::{Duration, Instant};
 
 use hold_core::agents::protocol::{Reply, Request};
 use hold_core::state::AgentOpState;
-use hold_mcp::link::{ClientName, Link, WireLink, to_hold};
+use hold_mcp::link::{ClientName, GivenUp, Link, WireLink, to_hold};
 use hold_win::instance::{Presence, presence};
-use hold_win::window::{Seen, ask_to_close, is_front, top_windows};
+use hold_win::process::program_of;
+use hold_win::window::{Seen, is_front, top_windows};
 
 /// A debug build's identifier (`startup.rs`).
 const HOLD_DEV: &str = "dev.hold.app.dev";
@@ -26,14 +27,22 @@ const LONG: Duration = Duration::from_secs(30);
 const SCENE: &str = "HOLD_TEST_SCENE";
 const FOLDER: &str = "HOLD_TEST_FOLDER";
 
-/// Runs the scene `name`, a test of this file, in a process of its own: the Holds it starts get the
-/// environment given here, their settings in a folder of the test's and no index (there is no
-/// `%LOCALAPPDATA%`), and close by themselves after `idle` seconds.
-fn play(name: &str, idle: u32, settings: Option<&str>) {
+/// Variables of the scenes' Holds: one that logs, and closes by itself 1 or 2 seconds after the last
+/// agent.
+const SOON: &[(&str, &str)] = &[("HOLD_TRACE", "1"), ("HOLD_IDLE_EXIT", "1")];
+const LATER: &[(&str, &str)] = &[("HOLD_TRACE", "1"), ("HOLD_IDLE_EXIT", "2")];
+
+/// Runs the scene `name`, a test of this file, in a process of its own, whose environment is the
+/// agent's. Its Holds, which the desktop starts, are a copy of this build's in a folder of the test's;
+/// they get the variables `vars` there (`test_env.rs`), their settings beside, and no index (there is
+/// no `%LOCALAPPDATA%`).
+fn play(name: &str, vars: &[(&str, &str)], settings: Option<&str>) {
     static ALONE: Mutex<()> = Mutex::new(());
     let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
     if presence(HOLD_DEV) != Presence::Absent {
-        eprintln!("a development Hold is open: {name} is not played");
+        let open = format!("a development Hold is open: {name} is not played");
+        assert!(std::env::var_os("CI").is_none(), "{open}");
+        eprintln!("{open}");
         return;
     }
     let folder =
@@ -43,28 +52,51 @@ fn play(name: &str, idle: u32, settings: Option<&str>) {
     if let Some(settings) = settings {
         std::fs::write(settings_in(&folder), settings).unwrap();
     }
+    std::fs::write(hold_in(&folder), without_console()).unwrap();
+    let mut env = format!("APPDATA={}\nLOCALAPPDATA=\n", folder.display());
+    for (name, value) in vars {
+        env += &format!("{name}={value}\n");
+    }
+    std::fs::write(folder.join("hold-test.env"), env).unwrap();
+
     let played = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", name, "--nocapture"])
         .env(SCENE, name)
         .env(FOLDER, &folder)
-        .env("APPDATA", &folder)
-        .env_remove("LOCALAPPDATA")
+        // (the agent's own: were it the Hold's, it would log)
         .env("HOLD_TRACE", "1")
-        .env("HOLD_IDLE_EXIT", idle.to_string())
         .output()
         .unwrap();
-    // (a scene that failed half way leaves its Hold: none ran before)
-    for left in holds() {
+    let trace = std::fs::read_to_string(trace_in(&folder)).unwrap_or_default();
+    // (one that a scene leaves, by its end or its failure: a program of the test's folder, so of
+    // the test)
+    for left in holds(&folder) {
         let pid = left.pid.to_string();
         let _ = Command::new("taskkill").args(["/F", "/PID", &pid]).output();
     }
+    // (one that serves nobody still says why for a moment: not to the next scene. A program that
+    // runs cannot be removed)
+    let program = hold_in(&folder);
+    let removed = || std::fs::remove_file(&program).is_ok() || !program.exists();
+    let gone = || (presence(HOLD_DEV) == Presence::Absent && removed()).then_some(());
+    until("the scene's Hold ends", gone);
     let said = String::from_utf8_lossy(&played.stdout);
-    let trace = std::fs::read_to_string(folder.join("Hold-dev").join("trace.log"));
-    let trace = trace.unwrap_or_default();
     let errors = String::from_utf8_lossy(&played.stderr);
     assert!(said.contains(" 1 passed"), "{said}\n{errors}\n{trace}");
     assert!(!trace.contains("panicked"), "{trace}");
     let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// This build's `hold.exe`, as a program without a console, as a release build is: the desktop would
+/// open one for it.
+fn without_console() -> Vec<u8> {
+    let mut program = std::fs::read(env!("CARGO_BIN_EXE_hold")).unwrap();
+    // (the PE header's place, then the subsystem in its optional header: 3 is a console's)
+    let header = u32::from_le_bytes(program[0x3C..0x40].try_into().unwrap()) as usize;
+    assert_eq!(program[header..header + 4], *b"PE\0\0");
+    assert_eq!(program[header + 0x5C], 3);
+    program[header + 0x5C] = 2;
+    program
 }
 
 /// The folder of the scene `name`, when this program is run for it.
@@ -77,9 +109,20 @@ fn settings_in(folder: &Path) -> PathBuf {
     folder.join("Hold-dev").join("settings.json")
 }
 
-fn agent() -> WireLink {
-    let hold = PathBuf::from(env!("CARGO_BIN_EXE_hold"));
-    to_hold(HOLD_DEV, Some(hold), ClientName::default())
+fn trace_in(folder: &Path) -> PathBuf {
+    folder.join("Hold-dev").join("trace.log")
+}
+
+fn hold_in(folder: &Path) -> PathBuf {
+    folder.join("hold.exe")
+}
+
+fn agent(folder: &Path) -> WireLink {
+    to_hold(HOLD_DEV, Some(hold_in(folder)), ClientName::default())
+}
+
+fn ask(link: &WireLink, request: Request) -> Result<Reply, String> {
+    link.call(request, &GivenUp::default())
 }
 
 #[track_caller]
@@ -95,11 +138,14 @@ fn until<T>(what: &str, look: impl Fn() -> Option<T>) -> T {
 }
 
 /// The Holds of the test: the window each keeps for the launches that hand over to it.
-fn holds() -> Vec<Seen> {
+fn holds(folder: &Path) -> Vec<Seen> {
     let name = format!("{HOLD_DEV}-siw");
+    // (a temporary folder may be given by its short name)
+    let whole = |path: PathBuf| std::fs::canonicalize(path).ok();
+    let program = whole(hold_in(folder));
     top_windows()
         .into_iter()
-        .filter(|w| w.title == name)
+        .filter(|w| w.title == name && program_of(w.pid).and_then(whole) == program)
         .collect()
 }
 
@@ -117,13 +163,14 @@ fn windows(pid: u32) -> Vec<Seen> {
 struct Watch(Arc<AtomicBool>, thread::JoinHandle<Vec<Seen>>);
 
 impl Watch {
-    fn new() -> Self {
+    fn new(folder: &Path) -> Self {
         let over = Arc::new(AtomicBool::new(false));
         let ends = over.clone();
+        let folder = folder.to_owned();
         let look = move || {
             let mut shown = Vec::new();
             while !ends.load(Ordering::SeqCst) {
-                for hold in holds() {
+                for hold in holds(&folder) {
                     let on = |w: &Seen| w.visible || is_front(w.hwnd);
                     shown.extend(windows(hold.pid).into_iter().filter(on));
                 }
@@ -163,13 +210,14 @@ const SESSION: &str = r#"{
 fn two_agents_start_one_hold_that_nobody_sees() {
     let name = "two_agents_start_one_hold_that_nobody_sees";
     let Some(folder) = scene(name) else {
-        return play(name, 2, Some(SESSION));
+        return play(name, LATER, Some(SESSION));
     };
-    let watch = Watch::new();
+    let watch = Watch::new(&folder);
     let calls = [(); 2].map(|()| {
-        thread::spawn(|| {
-            let link = agent();
-            (link.call(Request::Status), link)
+        let folder = folder.clone();
+        thread::spawn(move || {
+            let link = agent(&folder);
+            (ask(&link, Request::Status), link)
         })
     });
     let [one, two] = calls.map(|c| c.join().unwrap());
@@ -180,7 +228,7 @@ fn two_agents_start_one_hold_that_nobody_sees() {
         assert!(!status.drives.is_empty(), "the drives are known at once");
         assert_eq!(status.panes[0].folder, r"B:\pas branché");
     }
-    let hold = holds();
+    let hold = holds(&folder);
     assert_eq!(hold.len(), 1, "{hold:?}");
     let main = |w: &Seen| w.title == "Hold" && !w.visible;
     assert!(windows(hold[0].pid).iter().any(main), "its hidden window");
@@ -188,20 +236,20 @@ fn two_agents_start_one_hold_that_nobody_sees() {
     // it works, and one more launch for an agent shows nothing and ends
     let made = folder.join("fait par l'agent");
     let path = made.to_string_lossy().into_owned();
-    let Ok(Reply::Started { id, .. }) = one.1.call(Request::CreateFolder { path }) else {
+    let Ok(Reply::Started { id, .. }) = ask(&one.1, Request::CreateFolder { path }) else {
         panic!("not started");
     };
-    let done = one.1.call(Request::Operation { id, wait_s: 20 });
+    let done = ask(&one.1, Request::Operation { id, wait_s: 20 });
     assert!(matches!(done, Ok(Reply::Operation(o)) if o.state == AgentOpState::Done));
     assert!(made.is_dir());
-    let mut again = Command::new(env!("CARGO_BIN_EXE_hold"));
+    let mut again = Command::new(hold_in(&folder));
     assert!(again.arg("--background").status().unwrap().success());
-    assert_eq!(holds(), hold);
+    assert_eq!(holds(&folder), hold);
 
     // it stays while an agent is there, longer than it stays alone
     drop(one.1);
     thread::sleep(Duration::from_secs(5));
-    assert!(matches!(two.1.call(Request::Status), Ok(Reply::Status(_))));
+    assert!(matches!(ask(&two.1, Request::Status), Ok(Reply::Status(_))));
     drop(two.1);
     closes_by_itself();
     watch.saw_nothing();
@@ -214,19 +262,19 @@ fn two_agents_start_one_hold_that_nobody_sees() {
 #[test]
 fn an_agent_that_comes_as_hold_closes_is_served() {
     let name = "an_agent_that_comes_as_hold_closes_is_served";
-    if scene(name).is_none() {
-        return play(name, 1, None);
-    }
-    let watch = Watch::new();
+    let Some(folder) = scene(name) else {
+        return play(name, SOON, None);
+    };
+    let watch = Watch::new(&folder);
     let mut pids = Vec::new();
     for wait in (800..2300).step_by(150) {
-        let link = agent();
-        let status = link.call(Request::Status);
+        let link = agent(&folder);
+        let status = ask(&link, Request::Status);
         assert!(
             matches!(status, Ok(Reply::Status(_))),
             "{wait} ms: {status:?}"
         );
-        pids.extend(holds().first().map(|h| h.pid));
+        pids.extend(holds(&folder).first().map(|h| h.pid));
         drop(link);
         thread::sleep(Duration::from_millis(wait));
     }
@@ -235,20 +283,27 @@ fn an_agent_that_comes_as_hold_closes_is_served() {
     pids.dedup();
     println!("{} Holds one after the other", pids.len());
     assert!(pids.len() > 1, "none closed: the test proves nothing");
+    // a first run: it is still the person's to make
+    assert!(!settings_in(&folder).exists(), "a settings file was made");
 }
 
-fn kept_out(folder: &Path, settings: &str, why: &str) {
+/// Two agents at once: both are told `why`, no Hold stays, and the settings are as they were.
+fn kept_out(folder: &Path, settings: Option<&str>, why: &str) {
     let start = Instant::now();
-    let error = agent().call(Request::Status).unwrap_err();
-    assert!(error.contains(why), "{error}");
-    assert!(start.elapsed() < Duration::from_secs(10));
+    let calls = [(); 2].map(|()| {
+        let folder = folder.to_owned();
+        thread::spawn(move || ask(&agent(&folder), Request::Status))
+    });
+    for call in calls {
+        let error = call.join().unwrap().unwrap_err();
+        assert!(error.contains(why), "{error}");
+    }
+    assert!(start.elapsed() < Duration::from_secs(15));
     assert_eq!(presence(HOLD_DEV), Presence::Absent, "none stays");
     let file = settings_in(folder);
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), settings);
-    assert_eq!(
-        std::fs::read_dir(file.parent().unwrap()).unwrap().count(),
-        1
-    );
+    assert_eq!(std::fs::read_to_string(&file).ok().as_deref(), settings);
+    let beside = std::fs::read_dir(file.parent().unwrap()).unwrap().count();
+    assert_eq!(beside, usize::from(settings.is_some()));
 }
 
 const OFF: &str = r#"{ "version": 3, "agents": false }"#;
@@ -258,8 +313,8 @@ const BROKEN: &str = r#"{ "agents": true, "#;
 fn agents_turned_off_leave_no_hold_behind() {
     let name = "agents_turned_off_leave_no_hold_behind";
     match scene(name) {
-        Some(folder) => kept_out(&folder, OFF, "\"agents\" is false"),
-        None => play(name, 2, Some(OFF)),
+        Some(folder) => kept_out(&folder, Some(OFF), "\"agents\" is false"),
+        None => play(name, LATER, Some(OFF)),
     }
 }
 
@@ -267,43 +322,61 @@ fn agents_turned_off_leave_no_hold_behind() {
 fn settings_that_cannot_be_used_leave_no_hold_behind_and_stay() {
     let name = "settings_that_cannot_be_used_leave_no_hold_behind_and_stay";
     match scene(name) {
-        Some(folder) => kept_out(&folder, BROKEN, "cannot be used"),
-        None => play(name, 2, Some(BROKEN)),
+        Some(folder) => kept_out(&folder, Some(BROKEN), "cannot be used"),
+        None => play(name, LATER, Some(BROKEN)),
     }
 }
 
+/// Without `%APPDATA%` the person's choice is not known: never the defaults, where agents are on.
 #[test]
-fn a_question_comes_in_the_taskbar_and_hold_stays() {
-    let name = "a_question_comes_in_the_taskbar_and_hold_stays";
+fn without_a_settings_folder_no_hold_stays() {
+    let name = "without_a_settings_folder_no_hold_stays";
+    match scene(name) {
+        Some(folder) => kept_out(&folder, None, "cannot be used"),
+        None => play(name, &[("APPDATA", "")], None),
+    }
+}
+
+/// The agent's has a variable that would make Hold log; the desktop's has not.
+#[test]
+fn hold_has_the_desktop_s_environment_not_the_agent_s() {
+    let name = "hold_has_the_desktop_s_environment_not_the_agent_s";
     let Some(folder) = scene(name) else {
-        return play(name, 1, Some(SESSION));
+        return play(name, &[], Some(SESSION));
+    };
+    assert_eq!(std::env::var("HOLD_TRACE").as_deref(), Ok("1"));
+    let status = ask(&agent(&folder), Request::Status);
+    assert!(matches!(status, Ok(Reply::Status(_))), "{status:?}");
+    assert_eq!(holds(&folder).len(), 1);
+    assert!(!trace_in(&folder).exists(), "it has the agent's variables");
+    // (it would stay five minutes: `play` ends it)
+}
+
+#[test]
+fn a_question_comes_in_the_taskbar_and_does_not_keep_hold() {
+    let name = "a_question_comes_in_the_taskbar_and_does_not_keep_hold";
+    let Some(folder) = scene(name) else {
+        return play(name, SOON, Some(SESSION));
     };
     let doomed = folder.join("à jeter.txt");
     std::fs::write(&doomed, "x").unwrap();
-    let link = agent();
+    let link = agent(&folder);
     let paths = vec![doomed.to_string_lossy().into_owned()];
-    let asked = link.call(Request::DeletePermanently { paths });
-    let Ok(Reply::Started { id, .. }) = asked else {
-        panic!("{asked:?}");
-    };
-    let hold = holds()[0].pid;
-    let main = until("its window in the taskbar", || {
-        windows(hold).into_iter().find(|w| w.visible)
-    });
+    let asked = ask(&link, Request::DeletePermanently { paths });
+    assert!(matches!(asked, Ok(Reply::Started { .. })), "{asked:?}");
+    let hold = holds(&folder)[0].pid;
+    let shown = || windows(hold).into_iter().find(|w| w.visible);
+    let main = until("its window in the taskbar", shown);
     assert_eq!((main.title.as_str(), main.minimized), ("Hold", true));
     assert!(!is_front(main.hwnd));
+    thread::sleep(Duration::from_secs(3));
+    assert!(shown().is_some_and(|w| w.minimized && !is_front(w.hwnd)));
 
-    // the agent takes its question back and leaves: the person was called, Hold is theirs from now on
-    assert_eq!(link.call(Request::Cancel { id }), Ok(Reply::Done));
+    // the agent leaves, its question with it, and nobody opened the window: Hold closes by itself,
+    // the session and the window's place as they were
     drop(link);
-    thread::sleep(Duration::from_secs(4));
-    let main = windows(hold).into_iter().find(|w| w.visible).unwrap();
-    assert!(main.minimized && !is_front(main.hwnd));
-    assert!(doomed.is_file());
-
-    // closed from the taskbar, never opened: the session and the window's place are as they were
-    ask_to_close(main.hwnd).unwrap();
     closes_by_itself();
+    assert!(doomed.is_file());
     let kept = std::fs::read_to_string(settings_in(&folder)).unwrap();
     assert_eq!(kept, SESSION);
 }

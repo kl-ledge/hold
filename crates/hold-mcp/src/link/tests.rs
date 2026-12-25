@@ -50,8 +50,13 @@ impl Rig {
 
     /// Calls on a thread of its own.
     fn call(&self, request: Request) -> Receiver<Answer> {
-        let (link, (tell, answer)) = (self.link.clone(), mpsc::channel());
-        thread::spawn(move || tell.send(link.call(request)));
+        self.call_until(request, &GivenUp::default())
+    }
+
+    fn call_until(&self, request: Request, given_up: &GivenUp) -> Receiver<Answer> {
+        let (link, given_up) = (self.link.clone(), given_up.clone());
+        let (tell, answer) = mpsc::channel();
+        thread::spawn(move || tell.send(link.call(request, &given_up)));
         answer
     }
 }
@@ -63,7 +68,7 @@ fn rig(client: &str, limits: impl FnOnce(&mut WireLink)) -> Rig {
     let count = opened.clone();
     let shut = Arc::new(AtomicUsize::new(0));
     let closed = shut.clone();
-    let connect = move || {
+    let connect = move |_: &Wanted| {
         count.fetch_add(1, Ordering::SeqCst);
         let ((from_hold, writer), (reader, to_hold)) = (pipe().unwrap(), pipe().unwrap());
         let reader = BufReader::new(reader);
@@ -344,7 +349,7 @@ fn a_hold_that_leaves_before_greeting_is_followed_by_the_next() {
 
 #[test]
 fn a_hold_that_always_leaves_before_greeting_is_said() {
-    let r = rig("a", |link| link.again = Duration::from_millis(250));
+    let r = rig("a", |link| link.open = Duration::from_millis(250));
     let call = r.call(Request::Status);
     let mut turned_away = 0;
     let said = loop {
@@ -366,8 +371,136 @@ fn why_it_cannot_connect_is_said() {
     assert!(why(ErrorKind::PermissionDenied).contains("account"));
     assert!(why(ErrorKind::TimedOut).contains("busy"));
     assert!(why(ErrorKind::Other).contains("cannot be reached"));
-    let link = WireLink::new(Box::new(|| Err("because".into())), ClientName::default());
-    assert_eq!(link.call(Request::Status), Err("because".into()));
+    let link = WireLink::new(Box::new(|_| Err("because".into())), ClientName::default());
+    assert_eq!(
+        link.call(Request::Status, &GivenUp::default()),
+        Err("because".into())
+    );
+}
+
+/// Every reason a Hold started for an agent has not to serve it, and what the person has to do.
+#[test]
+fn a_hold_that_serves_nobody_says_why() {
+    for (why, words, to_do) in [
+        (
+            NotServing::Off,
+            "\"agents\" is false",
+            "« Accès des agents »",
+        ),
+        (NotServing::Settings, "cannot be used", "must open Hold"),
+        (NotServing::Elevated, "administrator", "must open Hold"),
+        (NotServing::NoDesktop, "would not see it", "must open Hold"),
+    ] {
+        let r = rig("a", |_| {});
+        let call = r.call(Request::Status);
+        let mut hold = r.hold();
+        write_frame(&mut hold.writer, &Welcome::NotServing { why }).unwrap();
+        let error = answer(&call).unwrap_err();
+        assert!(error.contains(words) && error.contains(to_do), "{error}");
+    }
+}
+
+/// Given up while no Hold is there yet: the Hold that comes is asked nothing of it.
+#[test]
+fn a_call_given_up_while_it_connects_is_never_sent() {
+    let r = rig("a", |_| {});
+    let given_up = GivenUp::default();
+    let call = r.call_until(show("given up"), &given_up);
+    let mut hold = r.hold();
+    let waits = r.call(show("waits"));
+    given_up.give_up();
+    // (it connects all the same: another call may wait for it)
+    hold.greet();
+    assert_eq!(answer(&call), Err(CANCELLED.into()));
+    let frame = hold.next();
+    assert_eq!(frame.body, show("waits"));
+    hold.reply(frame.id, Reply::Done);
+    assert_eq!(answer(&waits), Ok(Reply::Done));
+}
+
+/// Given up before Hold is there, it stops looking for one, and the call behind it looks for itself.
+#[test]
+fn a_call_given_up_does_not_fail_the_one_behind_it() {
+    let given_up = GivenUp::default();
+    let (look, looked) = mpsc::channel();
+    let look = Mutex::new(look);
+    let connect = move |wanted: &Wanted| {
+        let _ = lock(&look).send(());
+        let ways = Ways::<()> {
+            connect: &|| Err(ErrorKind::NotFound.into()),
+            look: &|| Seen::Closing,
+            start: &|| panic!("not started"),
+        };
+        Err(reach(&ways, WAITS, wanted).unwrap_err())
+    };
+    let mut link = WireLink::new(Box::new(connect), ClientName::default());
+    link.open = Duration::from_secs(1);
+    let link = Arc::new(link);
+    let call = |given_up: &GivenUp| {
+        let (link, given_up) = (link.clone(), given_up.clone());
+        let (tell, answer) = mpsc::channel();
+        thread::spawn(move || tell.send(link.call(Request::Status, &given_up)));
+        answer
+    };
+    let first = call(&given_up);
+    looked.recv_timeout(LONG).unwrap();
+    let second = call(&GivenUp::default());
+    thread::sleep(Duration::from_millis(50));
+    given_up.give_up();
+    assert_eq!(answer(&first), Err(CANCELLED.into()));
+    assert_eq!(answer(&second), Err(STILL_CLOSING.into()));
+}
+
+/// Queued behind one that Hold does not read: given up, or too late, it does not leave.
+#[test]
+fn a_call_given_up_or_too_old_does_not_leave_the_queue() {
+    let r = rig("a", |link| link.send = Duration::from_millis(1500));
+    let given_up = GivenUp::default();
+    // (longer than a pipe in memory holds: the thread that writes is stuck on it)
+    let long = r.call(show(&"l".repeat(1 << 20)));
+    let mut hold = r.hold();
+    hold.greet();
+    let mut some = [0; 1];
+    hold.reader.read_exact(&mut some).unwrap();
+    let cancelled = r.call_until(show("cancelled"), &given_up);
+    let old = r.call(show("old"));
+    thread::sleep(Duration::from_millis(200));
+    given_up.give_up();
+    assert_eq!(answer(&cancelled), Err(CANCELLED.into()));
+    let error = answer(&old).unwrap_err();
+    assert!(error.contains("was not sent"), "{error}");
+    // Hold reads again: the first alone comes, and is still answered
+    let mut rest = Vec::new();
+    hold.reader.read_until(b'\n', &mut rest).unwrap();
+    hold.reply(1, Reply::Done);
+    assert_eq!(answer(&long), Ok(Reply::Done));
+    assert_eq!(hold.reader.read_until(b'\n', &mut rest).unwrap(), 0);
+}
+
+/// Sent, then given up: the others go on over the same connection.
+#[test]
+fn a_call_given_up_once_sent_leaves_the_connection_to_the_others() {
+    let r = rig("a", |_| {});
+    let given_up = GivenUp::default();
+    let call = r.call_until(show("1"), &given_up);
+    let mut hold = r.hold();
+    hold.greet();
+    let sent = hold.next();
+    given_up.give_up();
+    assert_eq!(answer(&call), Err(CANCELLED.into()));
+    hold.reply(sent.id, said("late"));
+    let next = r.call(show("2"));
+    let frame = hold.next();
+    hold.reply(frame.id, Reply::Done);
+    assert_eq!(answer(&next), Ok(Reply::Done));
+    assert_eq!(r.opened.load(Ordering::SeqCst), 1);
+}
+
+/// A client that stops waiting after a minute never sees done later what it asked.
+#[test]
+fn everything_before_the_sending_fits_in_a_minute() {
+    assert!(OPEN + GREETING * 3 <= SEND);
+    assert!(SEND < Duration::from_secs(60));
 }
 
 /// The Holds of a PC, as `hold-mcp` sees them.
@@ -382,8 +515,8 @@ struct Pc {
     runs: bool,
     /// How long after its start the pipe of one is there; `None`: never.
     opens: Option<Duration>,
-    /// What one that was started ends with at once.
-    code: Option<i32>,
+    /// How long one that was started runs; `None`: on and on.
+    stays: Option<Duration>,
     /// `hold.exe` is not there.
     missing: bool,
 }
@@ -392,8 +525,10 @@ struct Pc {
 const WAITS: Waits = Waits {
     starting: Duration::from_millis(300),
     started: Duration::from_millis(1500),
-    closing: Duration::from_millis(1500),
 };
+
+/// How long [`Pc::reach`] tries, more than what it does takes.
+const ENOUGH: Duration = Duration::from_millis(4000);
 
 impl Pc {
     fn starts(&self) -> usize {
@@ -401,13 +536,17 @@ impl Pc {
     }
 
     fn lives(&self) -> bool {
-        self.starts() > 0 && self.code.is_none()
+        let last = *lock(&self.last);
+        last.is_some_and(|last| self.stays.is_none_or(|stays| last.elapsed() < stays))
     }
 
     fn reach(&self) -> Result<(), String> {
-        let connect = || match (*lock(&self.last)).zip(self.opens) {
-            Some((last, opens)) if self.lives() && last.elapsed() >= opens => Ok(()),
-            _ => Err(ErrorKind::NotFound.into()),
+        let connect = || {
+            let last = *lock(&self.last);
+            match last.zip(self.opens) {
+                Some((last, opens)) if self.lives() && last.elapsed() >= opens => Ok(()),
+                _ => Err(ErrorKind::NotFound.into()),
+            }
         };
         let look = || {
             let now = Instant::now();
@@ -418,21 +557,24 @@ impl Pc {
                 _ => Seen::Absent,
             }
         };
-        let start = || -> Result<Ended, String> {
+        let start = || {
             if self.missing {
                 return Err("not there".into());
             }
             self.starts.fetch_add(1, Ordering::SeqCst);
             *lock(&self.last) = Some(Instant::now());
-            let code = self.code;
-            Ok(Box::new(move || code))
+            Ok(())
         };
         let ways = Ways {
             connect: &connect,
             look: &look,
             start: &start,
         };
-        reach(&ways, WAITS)
+        let wanted = Wanted {
+            until: Instant::now() + ENOUGH,
+            given_up: &GivenUp::default(),
+        };
+        reach(&ways, WAITS, &wanted)
     }
 }
 
@@ -448,7 +590,7 @@ fn starts_hold_once() {
     let (come, holds) = mpsc::channel();
     let come = Mutex::new(come);
     let its = pc.clone();
-    let connect = move || {
+    let connect = move |_: &Wanted| {
         its.reach()?;
         let ((from_hold, writer), (reader, to_hold)) = (pipe().unwrap(), pipe().unwrap());
         let reader = BufReader::new(reader);
@@ -463,7 +605,7 @@ fn starts_hold_once() {
     let calls: Vec<_> = (0..2)
         .map(|_| {
             let (link, (tell, answer)) = (link.clone(), mpsc::channel());
-            thread::spawn(move || tell.send(link.call(Request::Status)));
+            thread::spawn(move || tell.send(link.call(Request::Status, &GivenUp::default())));
             answer
         })
         .collect();
@@ -487,23 +629,13 @@ fn gives_up_and_says_so() {
     assert_eq!(pc.reach(), Err(NO_PIPE.into()));
     assert!(start.elapsed() >= WAITS.started && start.elapsed() < LONG / 2);
     assert_eq!(pc.starts(), 1);
-    // it ends as it starts
-    let ends = |code| Pc {
-        code: Some(code),
+    // it ends as it starts, and says nothing
+    let pc = Pc {
+        stays: Some(Duration::ZERO),
         ..Pc::default()
     };
-    for (code, why) in [
-        (EXIT_AGENTS_OFF, "\"agents\" is false"),
-        (EXIT_SETTINGS_UNUSABLE, "cannot be used"),
-        (101, "code 101"),
-    ] {
-        let pc = ends(code);
-        let start = Instant::now();
-        let error = pc.reach().unwrap_err();
-        assert!(error.contains(why), "{error}");
-        assert!(start.elapsed() < WAITS.started, "said at once");
-        assert_eq!(pc.starts(), 1);
-    }
+    assert_eq!(pc.reach(), Err(NO_ANSWER.into()));
+    assert_eq!(pc.starts(), 1);
     // it cannot be started
     let pc = Pc {
         missing: true,
@@ -512,45 +644,38 @@ fn gives_up_and_says_so() {
     assert_eq!(pc.reach(), Err("not there".into()));
 }
 
-/// One that ends well handed over to another, which closed: another is started, for a time.
+/// One that handed over to another, which went: another is started, once.
 #[test]
 fn one_that_handed_over_to_a_hold_gone_since_is_started_again() {
     let pc = Pc {
-        code: Some(0),
+        stays: Some(Duration::from_millis(400)),
         ..Pc::default()
     };
-    let error = pc.reach().unwrap_err();
-    assert!(error.contains("does not answer"), "{error}");
-    assert!(pc.starts() > 1);
+    assert_eq!(pc.reach(), Err(NO_ANSWER.into()));
+    assert_eq!(pc.starts(), 2);
 }
 
-/// A Hold without its pipe: it starts, for the person or for another agent, or agents are off.
+/// A Hold without its pipe: it starts, for the person or for another agent; or it takes no agent,
+/// and the one started then says why over the pipe.
 #[test]
 fn a_hold_without_its_pipe_is_given_time_then_asked_why() {
-    let runs = |pc: Pc| Pc { runs: true, ..pc };
-    let pc = runs(Pc {
+    let pc = Pc {
+        runs: true,
         opens: SOON,
         ..Pc::default()
-    });
-    assert_eq!(pc.reach(), Ok(()));
-    let pc = runs(Pc {
-        code: Some(EXIT_AGENTS_OFF),
-        ..Pc::default()
-    });
+    };
     let start = Instant::now();
-    assert_eq!(pc.reach(), Err(AGENTS_OFF.into()));
-    assert!(start.elapsed() >= WAITS.starting && start.elapsed() < WAITS.started);
-    let pc = runs(Pc {
-        code: Some(0),
-        ..Pc::default()
-    });
-    assert_eq!(pc.reach(), Err(NO_PIPE.into()));
-    assert_eq!(pc.starts(), 1);
-    let pc = runs(Pc {
-        missing: true,
-        ..Pc::default()
-    });
-    assert_eq!(pc.reach(), Err(NO_PIPE.into()));
+    assert_eq!(pc.reach(), Ok(()));
+    assert!(start.elapsed() >= WAITS.starting);
+    for missing in [false, true] {
+        let pc = Pc {
+            runs: true,
+            missing,
+            ..Pc::default()
+        };
+        assert_eq!(pc.reach(), Err(NO_PIPE.into()));
+        assert_eq!(pc.starts(), usize::from(!missing));
+    }
 }
 
 #[test]
@@ -580,7 +705,12 @@ fn another_error_is_not_about_the_pipe_s_absence() {
         look: &|| panic!("not looked at"),
         start: &|| panic!("not started"),
     };
-    assert!(reach(&ways, WAITS).unwrap_err().contains("busy"));
+    let wanted = Wanted {
+        until: Instant::now() + ENOUGH,
+        given_up: &GivenUp::default(),
+    };
+    let error = reach(&ways, WAITS, &wanted).unwrap_err();
+    assert!(error.contains("busy"), "{error}");
 }
 
 /// Over the real pipe: a Hold that is not there, then one that answers, then one that left.
@@ -591,7 +721,10 @@ fn the_pipe_of_windows_carries_the_calls() {
 
     let id = format!("dev.hold.test.mcp-{}", std::process::id());
     let link = to_hold(&id, None, ClientName::default());
-    assert_eq!(link.call(Request::Status), Err(ABSENT.into()));
+    assert_eq!(
+        link.call(Request::Status, &GivenUp::default()),
+        Err(ABSENT.into())
+    );
 
     let server = PipeServer::bind(&pipe_name(&id)).unwrap();
     let hold = thread::spawn(move || {
@@ -606,12 +739,18 @@ fn the_pipe_of_windows_carries_the_calls() {
         }
     });
     for _ in 0..2 {
-        assert_eq!(link.call(show(r"C:\a")), Ok(said("agent")));
+        assert_eq!(
+            link.call(show(r"C:\a"), &GivenUp::default()),
+            Ok(said("agent"))
+        );
     }
     hold.join().unwrap();
-    let gone = link.call(Request::Status).unwrap_err();
+    let gone = link.call(Request::Status, &GivenUp::default()).unwrap_err();
     assert!([CUT, NOT_SENT, ABSENT].contains(&&*gone), "{gone}");
-    assert_eq!(link.call(Request::Status), Err(ABSENT.into()));
+    assert_eq!(
+        link.call(Request::Status, &GivenUp::default()),
+        Err(ABSENT.into())
+    );
 }
 
 /// Only the program given is started, and it is said where it was looked for.
@@ -621,7 +760,7 @@ fn a_hold_that_is_not_beside_is_said() {
     let id = format!("dev.hold.test.beside-{}", std::process::id());
     let program = PathBuf::from(r"C:\nowhere\hold.exe");
     let link = to_hold(&id, Some(program), ClientName::default());
-    let error = link.call(Request::Status).unwrap_err();
+    let error = link.call(Request::Status, &GivenUp::default()).unwrap_err();
     assert!(
         error.contains(r"C:\nowhere\hold.exe is not there"),
         "{error}"
