@@ -352,7 +352,7 @@ export function SettingsWindow({
             {section === "general" && settings.file.state === "setAside" && (
               <Banner
                 tone="warn"
-                title="settings.json ne se lisait pas au lancement : Hold l’a mis de côté et a repris les réglages par défaut."
+                title={`settings.json ne se lisait pas au lancement : Hold l’a mis de côté et a repris les réglages par défaut.${settings.values.agents ? "" : " L’accès des agents est éteint."}`}
                 detail={settings.file.backup.split(/[\\/]/).pop() ?? settings.file.backup}
               >
                 <button type="button" className="hold-set-banner-button" onClick={() => send("settings_show_backup", settingsShowBackup())}>
