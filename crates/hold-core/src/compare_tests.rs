@@ -466,9 +466,11 @@ fn names_meet_whatever_their_case_and_each_side_keeps_its_own_names() {
 }
 
 #[test]
-fn links_and_junctions_are_never_entered_and_make_one_equal_line() {
+fn links_and_junctions_are_never_entered() {
     // "loop" stands for a junction back to the root on both sides, "out" for a link to another
-    // drive against a real folder: walking either would compare what is not in the trees
+    // drive against a real folder: walking either would compare what is not in the trees. Two
+    // links are one = line; a link against a real folder is one fixed ≠ line, never hidden as
+    // equal (review of PR 4)
     let left = [("loop\\", LINK, T), ("out\\", LINK, T), ("a.txt", 1, T)];
     let right = [
         ("loop\\", LINK, T),
@@ -478,7 +480,14 @@ fn links_and_junctions_are_never_entered_and_make_one_equal_line() {
     let mut src = Mem::new(&left, &right);
     let (lines, out) = run(&mut src, &Options::default(), NEVER);
     assert_eq!(paths(&lines), ["a.txt", "loop", "out"]);
-    assert!(lines.iter().all(|l| l.base == Sign::Equal));
+    assert_eq!(base(&lines, "a.txt"), Some((Sign::Equal, None)));
+    assert_eq!(base(&lines, "loop"), Some((Sign::Equal, None)));
+    assert_eq!(
+        base(&lines, "out"),
+        Some((Sign::Differs, Some(Why::LinkDiffers)))
+    );
+    assert!(Why::LinkDiffers.fixed());
+    assert_eq!(Why::LinkDiffers.text(), Some(LINK_DIFFERS));
     assert_eq!(out.links_not_entered, 2);
     assert_eq!(
         src.listed,
