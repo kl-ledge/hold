@@ -616,8 +616,11 @@ impl Rig {
         client
     }
 
+    /// The sessions ended, and the hub applied their leaving: a session sends `agent_left`
+    /// without waiting for it, then counts itself out, so the count alone comes too early.
     fn gone(&self) {
         until("the sessions' end", || self.agents.count() == 0);
+        self.hub().intent_wait(|_| Effects::default());
     }
 
     /// Whether the state has an agent, once the intents sent are applied.
