@@ -5207,10 +5207,10 @@ kbd { font: 500 .88em var(--hold-mono); padding: 1px 5px; border-radius: 4px; ba
 </div>
 
 <h2>Comparer : A ou B</h2>
-<p>Le propriétaire a demandé une autre maquette de Comparer, sur le modèle de Total Commander, avec la suppression. Les deux sont dans la liste des écrans ci-dessus.</p>
+<p>Le propriétaire a demandé une autre maquette de Comparer, sur le modèle de Total Commander, avec la suppression. Les deux sont dans la liste des écrans ci-dessus. B est retenue le 2026-12-25 ; A ne reste que pour mémoire.</p>
 <div class="l8-ab">
-<div><h3>A : marquer dans les volets</h3><p><kbd>Maj F2</kbd> marque les différences dans les deux volets ; <kbd>Ctrl Maj S</kbd> ouvre une fenêtre à part pour synchroniser, qui ne supprime jamais rien. On reste dans ses volets, et <kbd>F5</kbd> copie les marques.</p></div>
-<div><h3>B : une seule fenêtre, comme Total Commander</h3><p><kbd>Maj F2</kbd> ouvre « Comparer les dossiers » : les deux côtés face à face, un signe au milieu (→ ← ≠ =), des filtres, puis « Synchroniser… ». La case « Asymétrique », décochée au départ, envoie à la corbeille, à droite, ce qui manque à gauche : signe rouge, comptée à part dans le bilan, listée dans la confirmation, défaite par <kbd>Ctrl Z</kbd>. <kbd>Ctrl Maj S</kbd> ouvre la même fenêtre ; « Marquer dans les volets » garde le geste de A.</p></div>
+<div><h3>Écartée, A : marquer dans les volets</h3><p><kbd>Maj F2</kbd> marque les différences dans les deux volets ; <kbd>Ctrl Maj S</kbd> ouvre une fenêtre à part pour synchroniser, qui ne supprime jamais rien. On reste dans ses volets, et <kbd>F5</kbd> copie les marques.</p></div>
+<div><h3>Retenue, B : une seule fenêtre, comme Total Commander</h3><p><kbd>Maj F2</kbd> ouvre « Comparer les dossiers » : les deux côtés face à face, un signe au milieu (→ ← ≠ =), des filtres, puis « Synchroniser… ». La case « Asymétrique », décochée au départ, envoie à la corbeille, à droite, ce qui manque à gauche : signe rouge, comptée à part dans le bilan, listée dans la confirmation, défaite par <kbd>Ctrl Z</kbd>. <kbd>Ctrl Maj S</kbd> ouvre la même fenêtre ; « Marquer dans les volets » garde le geste de A.</p></div>
 <div><h3>Comparer deux fichiers par leur contenu</h3><p>Reporté. Côte à côte, ligne à ligne, c’est une visionneuse de différences à part entière, absente du lot 8. B garde « Par contenu », qui compare les octets et marque ≠ « contenu différent » ; <kbd>F3</kbd> ouvre chaque fichier.</p></div>
 </div>
 
@@ -5218,8 +5218,8 @@ kbd { font: 500 .88em var(--hold-mono); padding: 1px 5px; border-radius: 4px; ba
 <dl class="rules">
 <div><dt>Renommer plusieurs fichiers</dt><dd><kbd>Ctrl M</kbd> prend les fichiers marqués, sinon celui du curseur. Les masques suivent Total Commander : <kbd>[N]</kbd> le nom, <kbd>[E]</kbd> l’extension, <kbd>[C]</kbd> un compteur. Les nouveaux noms s’affichent en tapant ; un seul refus et rien n’est renommé. <kbd>Ctrl Z</kbd> défait tout le renommage d’un coup.</dd></div>
 <div><dt>F2 et Maj F6 ne changent pas</dt><dd>Ils renomment toujours l’entrée du curseur, même s’il y a des marques. Le renommage de plusieurs fichiers a sa propre touche.</dd></div>
-<div><dt>Comparer les deux volets</dt><dd><kbd>Maj F2</kbd> marque, de chaque côté, ce qui manque en face ou y est plus ancien, par taille et date. La ligne sous les volets dit ce que veulent dire les marques. On copie les marques avec <kbd>F5</kbd>, comme d’habitude.</dd></div>
-<div><dt>Synchroniser</dt><dd><kbd>Ctrl Maj S</kbd> montre chaque différence et ce qui sera copié, dans quel sens. Un clic sur la flèche change le sens ou ignore la ligne. La synchronisation copie et ne supprime jamais rien. Les copies passent par la file des copies, avec ses questions habituelles.</dd></div>
+<div><dt>Comparer les deux volets (A, écartée)</dt><dd><kbd>Maj F2</kbd> marque, de chaque côté, ce qui manque en face ou y est plus ancien, par taille et date. La ligne sous les volets dit ce que veulent dire les marques. On copie les marques avec <kbd>F5</kbd>, comme d’habitude.</dd></div>
+<div><dt>Synchroniser (A, écartée)</dt><dd><kbd>Ctrl Maj S</kbd> montre chaque différence et ce qui sera copié, dans quel sens. Un clic sur la flèche change le sens ou ignore la ligne. La synchronisation copie et ne supprime jamais rien. Les copies passent par la file des copies, avec ses questions habituelles.</dd></div>
 <div><dt>L’utilisation du disque</dt><dd><kbd>Ctrl Maj U</kbd> ouvre, dans l’autre volet, la place prise par le dossier du curseur : une carte et une liste triée. Un clic entre dans un dossier, <kbd>Retour arrière</kbd> remonte. Le calcul se fait à part : les volets restent libres.</dd></div>
 <div><dt>Glisser-déposer</dt><dd>On glisse entre les volets, vers l’Explorateur, le Bureau ou un autre programme, et depuis eux. La règle est celle de l’Explorateur : sur le même lecteur, on déplace ; vers un autre, on copie. <kbd>Ctrl</kbd> force la copie, <kbd>Maj</kbd> le déplacement, <kbd>Alt</kbd> crée des raccourcis. Le lâcher part dans la file des copies, sans fenêtre ; <kbd>Ctrl Z</kbd> l’annule.</dd></div>
 <div><dt>Déposer avec le bouton droit</dt><dd>Au lâcher, un menu demande : copier, déplacer, créer des raccourcis ou annuler. Le choix en gras est celui qu’aurait fait le bouton gauche.</dd></div>
@@ -5235,8 +5235,8 @@ kbd { font: 500 .88em var(--hold-mono); padding: 1px 5px; border-radius: 4px; ba
 <li>Le renommage multiple est une fenêtre et non un mode de la liste. <span>On y voit tous les nouveaux noms avant de valider, et les refus ligne à ligne.</span></li>
 <li>Les masques sont ceux de Total Commander. <span><kbd>[N]</kbd>, <kbd>[N1-3]</kbd>, <kbd>[E]</kbd>, <kbd>[C]</kbd>, <kbd>[P]</kbd> (le dossier), <kbd>[A]</kbd>, <kbd>[M]</kbd>, <kbd>[J]</kbd> (la date du fichier). Les boutons sous les champs les insèrent.</span></li>
 <li>Un nom refusé bloque tout le renommage. <span>Rien n’est fait à moitié : on corrige le masque, puis on renomme.</span></li>
-<li>Comparer marque, synchroniser copie. <span>La comparaison ne fait que marquer, comme dans Total Commander ; la synchronisation est une fenêtre à part qui ne supprime jamais rien.</span></li>
-<li>Un fichier de même date mais de taille différente n’est jamais copié tout seul. <span>Sa ligne demande un choix (« ? »), le reste se synchronise.</span></li>
+<li><s>Comparer marque, synchroniser copie.</s> Remplacé par B, retenue le 2026-12-25. <span>La comparaison ne fait que marquer, comme dans Total Commander ; la synchronisation est une fenêtre à part qui ne supprime jamais rien.</span></li>
+<li>Un fichier de même date mais de taille différente n’est jamais copié tout seul. <span>Sa ligne demande un choix (« ? » en A, « ≠ » en B), le reste se synchronise.</span></li>
 <li>L’utilisation du disque s’ouvre dans l’autre volet, comme l’aperçu rapide. <span>Une carte des tailles, puis la liste triée de la plus grosse à la plus petite. <kbd>Ctrl Maj U</kbd> est une touche nouvelle : Total Commander n’en a pas pour cela.</span></li>
 <li>Le glisser-déposer suit la règle de l’Explorateur et part sans fenêtre. <span>Même lecteur : déplacer ; autre lecteur : copier. Les conflits de noms posent la question habituelle, et <kbd>Ctrl Z</kbd> annule.</span></li>
 <li>Créer un lien fait un raccourci par défaut. <span>C’est ce que fait <kbd>Ctrl Maj F5</kbd> dans Total Commander, et il marche sans droits. Les liens symboliques, jonctions et liens physiques sont dans la même fenêtre, grisés quand Windows les refuse.</span></li>
@@ -5663,15 +5663,15 @@ function draw() {
 const CASES = [
   ["Renommage multiple", "Ctrl M sur six photos marquées : les masques à gauche, les nouveaux noms dessous, en tapant.", () => { }],
   ["Renommage refusé", "Un masque sans compteur : tous auraient le même nom. Les refus sont dits ligne à ligne, et rien n’est renommé.", () => { mask.name = "[P] [A]-[M]-[J]"; }],
-  ["Comparer (A)", "A, la première maquette. Maj F2 : de chaque côté, ce qui manque en face ou y est plus ancien est marqué. La ligne du bas dit ce que veulent dire les marques.", () => { compareMarks(); }],
-  ["Synchroniser (A)", "A. Ctrl Maj S : chaque différence et le sens de la copie. Un clic sur la flèche change le sens. Rien n’est supprimé.", () => { }],
+  ["Comparer (A, écartée)", "A, écartée. Maj F2 : de chaque côté, ce qui manque en face ou y est plus ancien est marqué. La ligne du bas dit ce que veulent dire les marques.", () => { compareMarks(); }],
+  ["Synchroniser (A, écartée)", "A, écartée. Ctrl Maj S : chaque différence et le sens de la copie. Un clic sur la flèche change le sens. Rien n’est supprimé.", () => { }],
   ["Utilisation du disque", "Ctrl Maj U sur « berth » : dans l’autre volet, la carte des tailles et la liste triée. Un clic entre dans un dossier.", () => { usageBusy = false; }],
   ["Glisser-déposer", "Trois fichiers glissés sur le dossier « Association » du volet droit. C’est un autre lecteur, donc une copie. Maintenez Maj pour déplacer, Alt pour créer des raccourcis.", () => { }],
   ["Déposer avec le bouton droit", "Le même geste avec le bouton droit : au lâcher, un menu demande quoi faire. Le choix en gras est celui du bouton gauche.", () => { }],
   ["Créer un lien", "Ctrl Maj F5 sur un dossier et un fichier : un raccourci dans le dossier de l’autre volet. Les sortes de lien que Windows refuse ici sont grisées, avec la raison.", () => { }],
   ["Coller une image", "Ctrl V avec une capture d’écran dans le presse-papiers : un fichier PNG est créé, son nom prêt à être changé. Entrée garde le nom.", () => { }],
   ["Reprendre une copie", "Au démarrage, après un arrêt brutal de Hold : les copies coupées attendent, avec ce qui est déjà fait. Rien ne repart tout seul.", () => { }],
-  ["Comparer (B)", "B, sur le modèle de Total Commander. Maj F2 ouvre une seule fenêtre : les deux côtés face à face, le sens au milieu, des filtres. Un clic sur un signe le change ; on synchronise d’ici.", () => { }],
+  ["Comparer (B, retenue)", "B, retenue le 2026-12-25, sur le modèle de Total Commander. Maj F2 ouvre une seule fenêtre : les deux côtés face à face, le sens au milieu, des filtres. Un clic sur un signe le change ; on synchronise d’ici.", () => { }],
   ["Comparer (B) : supprimer", "B avec « Asymétrique » coché : ce qui n’existe qu’à droite est marqué en rouge pour la corbeille. Avant d’agir, la confirmation liste chaque suppression.", () => { bopts.asym = true; confirmOpen = true; }],
 ];
 const ORDER = [0, 1, 2, 3, 10, 11, 4, 5, 6, 7, 8, 9];
