@@ -649,6 +649,7 @@ mod tests {
             SettingsStart {
                 path: path.clone(),
                 read: Some((read.document, before.as_bytes().to_vec())),
+                unwritten: false,
             },
             read.settings,
             Arc::new(Quiet),
@@ -695,6 +696,7 @@ mod tests {
                 SettingsStart {
                     path: path.clone(),
                     read: Some((read.document, before.as_bytes().to_vec())),
+                    unwritten: false,
                 },
                 read.settings,
                 out,
@@ -757,6 +759,7 @@ mod tests {
             SettingsStart {
                 path: path.clone(),
                 read: Some((read.document, before.as_bytes().to_vec())),
+                unwritten: false,
             },
             read.settings,
             Arc::new(Quiet),
@@ -802,6 +805,7 @@ mod tests {
                 SettingsStart {
                     path: path.clone(),
                     read: Some((read.document, before.as_bytes().to_vec())),
+                    unwritten: false,
                 },
                 read.settings,
                 Arc::new(Quiet),
