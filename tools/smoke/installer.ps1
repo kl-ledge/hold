@@ -87,6 +87,25 @@ function Get-Installed([string]$Folder) {
     (Get-ChildItem -File $Folder | Sort-Object Name | ForEach-Object { "$($_.Name) $((Get-FileHash $_.FullName).Hash)" }) -join "`n"
 }
 
+# A PowerShell in a console of its own that has $File open, as one that reads it has: nobody writes the
+# file meanwhile. It lets go after $Seconds, then goes on living.
+function Start-Reader([string]$File, [double]$Seconds, [string]$Work) {
+    $ready = Join-Path $Work "reader-$([guid]::NewGuid())"
+    $text = @"
+`$held = [System.IO.File]::Open('$File', 'Open', 'Read', 'Read')
+[System.IO.File]::WriteAllText('$ready', '')
+Start-Sleep -Milliseconds $([int]($Seconds * 1000))
+`$held.Dispose()
+Start-Sleep -Seconds 600
+"@
+    $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($text))
+    # (its own console: what ends it by Ctrl C must not reach the job's)
+    $reader = Start-Process powershell.exe "-NoProfile -EncodedCommand $encoded" -WindowStyle Minimized -PassThru
+    [void]$reader.Handle
+    [void](Wait-Until 'the other program has the file open' 30 { Test-Path $ready })
+    $reader
+}
+
 # $Mcp and $Exe: those installed. Hold is closed at the start, and uninstalled at the end.
 function Test-Installer([string]$Installer, [string]$Mcp, [string]$Exe, [string]$Work) {
     $folder = Split-Path $Exe
@@ -132,7 +151,7 @@ function Test-Installer([string]$Installer, [string]$Mcp, [string]$Exe, [string]
         . $older
         $old = Get-Installed $folder
         Start-Agent $Mcp 'agent de mise à jour' $environment
-        # (refused by its rights: no program holds it, that Tauri's check would close)
+        # (refused by its rights: no program holds it)
         $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
         icacls $Exe /deny "*${me}:(WD)" | Out-Null
         Assert-That ($LASTEXITCODE -eq 0) 'icacls did not refuse the writing'
@@ -183,16 +202,59 @@ function Test-Installer([string]$Installer, [string]$Mcp, [string]$Exe, [string]
         Assert-That ((Get-Installed $folder) -eq $new) 'the files are not all the new ones'
         [void](Wait-Until 'the new Hold shows its window' 30 $windowShows)
     }
+    Step 'updated while other programs have hold.exe open, or its name: they live, Hold is replaced' {
+        . $older
+        [void](Start-Process $Exe -PassThru)
+        [void](Wait-Until 'Hold shows its window' 30 $windowShows)
+        $old = Get-Process hold
+        $elsewhere = Join-Path $Work 'ailleurs'
+        New-Item -ItemType Directory -Force $elsewhere | Out-Null
+        Copy-Item "$env:SystemRoot\System32\cmd.exe" (Join-Path $elsewhere 'hold.exe')
+        $other = Start-Process (Join-Path $elsewhere 'hold.exe') '/k' -WindowStyle Minimized -PassThru
+        [void]$other.Handle
+        $reader = $null
+        try {
+            $reader = Start-Reader $Exe 3 $Work
+            $code = Invoke-Setup $Installer '/P /UPDATE /R'
+            Assert-That (-not $reader.HasExited) 'the installer ended the program that had hold.exe open'
+            Assert-That (-not $other.HasExited) 'the installer ended a hold.exe of another folder'
+        }
+        finally { $reader, $other | Where-Object { $_ -and -not $_.HasExited } | Stop-Process -Force }
+        Assert-That ($code -eq 0) "the installer's exit code is $code"
+        Assert-That ($old.HasExited) 'the old Hold still runs'
+        Assert-That ((Get-Installed $folder) -eq $new) 'the files are not all the new ones'
+        [void](Wait-Until 'the new Hold shows its window' 30 $windowShows)
+    }
+    Step 'hold.exe kept by another program: the installer gives up, it lives, the old Hold opens again' {
+        . $older
+        $old = Get-Installed $folder
+        [void](Start-Process $Exe -PassThru)
+        [void](Wait-Until 'Hold shows its window' 30 $windowShows)
+        $reader = Start-Reader $Exe 300 $Work
+        try {
+            $code = Invoke-Setup $Installer '/S /UPDATE /R'
+            Assert-That (-not $reader.HasExited) 'the installer ended the program that had hold.exe open'
+        }
+        finally { if (-not $reader.HasExited) { Stop-Process -Force -Id $reader.Id } }
+        Assert-That ($code -eq 2) "the installer's exit code is $code, not 2"
+        Assert-That ((Get-Installed $folder) -eq $old) 'a file changed'
+        [void](Wait-Until 'the old Hold shows its window' 30 $windowShows)
+    }
     try { Stop-Agent } catch { Write-Host "the agent: $_" }
     Step 'the agent connects again, to the new Hold' {
         Start-Agent $Mcp 'agent de mise à jour' $environment
         Assert-That ((Invoke-AgentTool 'status').panes.Count -ge 1) 'status gives no pane'
         Assert-That (@(Get-Process hold).Count -eq 1) 'there is not one hold.exe'
     }
-    Step 'uninstalled while an agent is connected: nothing is left' {
-        # (it runs from a copy of itself, and the first process ends at once)
-        [void](Invoke-Setup (Join-Path $folder 'uninstall.exe') '/S')
-        [void](Wait-Until "$folder is gone" 60 { -not (Test-Path $folder) })
+    Step 'uninstalled while an agent is connected and another program has hold.exe open: nothing is left, it lives' {
+        $reader = Start-Reader $Exe 3 $Work
+        try {
+            # (it runs from a copy of itself, and the first process ends at once)
+            [void](Invoke-Setup (Join-Path $folder 'uninstall.exe') '/S')
+            [void](Wait-Until "$folder is gone" 60 { -not (Test-Path $folder) })
+            Assert-That (-not $reader.HasExited) 'the uninstaller ended the program that had hold.exe open'
+        }
+        finally { if (-not $reader.HasExited) { Stop-Process -Force -Id $reader.Id } }
         Assert-That (-not (Get-Process hold, hold-mcp -ErrorAction Ignore)) 'a hold.exe or a hold-mcp.exe still runs'
     }
 }
