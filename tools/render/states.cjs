@@ -1799,3 +1799,75 @@ STATES.push(
   { name: "parametres-barre", state: "normal", settingsSection: "Barre latérale" },
   { name: "parametres-barre-recents", state: "normal", ops6: "barre-recents", settingsSection: "Barre latérale" },
 );
+
+// ---- Barre latérale, PR 4: the bar in the window (mockup barre-laterale, its cases but Connexions and Les réglages) ----
+// The other states draw the window without it (window.cjs), as their mockups do; these draw it with the mockup's data:
+// its favourites, Windows' folders and drives, the favourite berth lit (the active pane's folder).
+
+const CAMILLE = "C:\\Users\\camille";
+/** A favourite of the bar, as `Snapshot.favorites` gives it. */
+const barFav = (name, path, items = null) => ({
+  name,
+  accel: null,
+  path,
+  drive: path && /^[A-Z]:/.test(path) ? path.slice(0, 2) : null,
+  tip: path ?? `${name} : ${items.length} favoris`,
+  panes: [],
+  items,
+});
+/** A drive of the bar: the mockup's room and use. */
+const barDrive = (root, name, room, total, used, kind = "disk") => ({
+  root,
+  name,
+  free: room && `${sz(room)} libres sur ${sz(total)}`,
+  kind,
+  used,
+  current: root === "D:\\",
+});
+/** The mockup's sidebar, by default: Favoris, Dossiers and Lecteurs. */
+function bar(s, settings = {}, more = {}) {
+  s.favorites = [
+    barFav("berth", "D:\\Projets\\berth"),
+    barFav("Factures 2026", "D:\\Factures\\2026"),
+    barFav("Photos", null, [barFav("Clé USB", "E:\\Photos"), barFav("Images", `${CAMILLE}\\Images`)]),
+    barFav("Médias du partage", "Z:\\Médias"),
+  ];
+  s.drives = [
+    barDrive("C:\\", "Windows (C:)", "84,2 Go", "476,0 Go", 0.82),
+    barDrive("D:\\", "Données (D:)", "612 Go", "1,0 To", 0.39),
+    barDrive("E:\\", "Clé USB (E:)", "21,4 Go", "32,0 Go", 0.32, "usb"),
+    barDrive("Z:\\", "partage (Z:)", "3,1 To", "4,0 To", 0.22, "net"),
+    barDrive("\\\\wsl.localhost\\Ubuntu", "Ubuntu", null, null, 0, "wsl"),
+  ];
+  s.sidebar = {
+    settings: { ...structuredClone(fixture.sidebar.settings), ...settings },
+    folders: [
+      { id: "desktop", name: "Bureau", path: `${CAMILLE}\\Bureau` },
+      { id: "documents", name: "Documents", path: `${CAMILLE}\\Documents` },
+      { id: "downloads", name: "Téléchargements", path: `${CAMILLE}\\Téléchargements` },
+    ],
+    recents: [],
+    lit: "favorite:0",
+    ...more,
+  };
+}
+const shownOnly = (...ids) => fixture.sidebar.settings.sections.map((x) => ({ ...x, shown: ids.includes(x.id) }));
+const BARRE = {
+  barre: (s) => bar(s),
+  barreMasquee: (s) => bar(s, { visible: false }),
+  barreLecteurs: (s) => bar(s, { width: 200, sections: shownOnly("drives") }, { lit: "drive:D:\\" }),
+  barreDroite: (s) => bar(s, { side: "right", driveSpace: "number" }),
+  barreUnVolet: (s) => bar(s),
+  barreEtroite: (s) => bar(s),
+  // no favourite, Récents checked and still empty (a first launch)
+  barreVide: (s) => {
+    bar(s, { sections: shownOnly("favorites", "folders", "drives", "recents") }, { lit: "folder:documents" });
+    s.favorites = [];
+  },
+  barreSansSection: (s) => bar(s, { sections: shownOnly() }, { lit: null }),
+};
+for (const name of Object.keys(BARRE)) {
+  // (the mockup's stage: 1180 × 760, the narrow window 720 px wide)
+  STATES.push({ name, state: "normal", split: name !== "barreUnVolet", barre: name, size: [name === "barreEtroite" ? 720 : 1180, 760] });
+}
+module.exports.BARRE = BARRE;

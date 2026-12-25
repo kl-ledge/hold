@@ -35,10 +35,11 @@ test("the window's root renders its title bar", () => {
   expect(container.querySelector("header")).not.toBeNull();
 });
 
-test("the window shows the snapshot: tabs, path, rows, alert and summary; no sidebar", async () => {
-  const { container, getByText, getByRole, queryByRole } = render(<App />);
+test("the window shows the snapshot: tabs, path, rows, alert and summary; the sidebar by default", async () => {
+  const { container, getByText, getByRole } = render(<App />);
   await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
-  expect(queryByRole("navigation", { name: "Lecteurs" })).toBeNull();
+  expect(getByRole("complementary", { name: "Barre latérale" })).toBeTruthy();
+  expect(getByRole("button", { name: "Barre latérale" }).getAttribute("aria-pressed")).toBe("true");
   expect(container.querySelector("header")?.textContent).not.toContain("D:\\Projets");
   expect([...container.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(["moi", "berth"]);
   expect(getByRole("alert").textContent).toBe("Accès refusé : D:\\System Volume Information");
@@ -369,7 +370,8 @@ test("Ctrl D opens the favourites on the active pane and closes them; the star o
     });
     expect(queryByRole("menu")).toBeNull();
     expect(invoke).not.toHaveBeenCalledWith("act", expect.anything());
-    const stars = getAllByRole("button", { name: "Favoris" });
+    // (the panes' stars: the sidebar's title « Favoris » is a button too)
+    const stars = getAllByRole("button", { name: "Favoris" }).filter((b) => !b.closest(".hold-side"));
     act(() => {
       stars[0]!.click();
     });
@@ -1332,4 +1334,117 @@ test("after a click in a window, the next one's buttons are still heard", async 
   } finally {
     answers.get_snapshot = fixture;
   }
+});
+
+// ---- the sidebar (PR 4) ----
+
+/** The fixture with the sidebar's settings changed. */
+const withBar = (settings: Partial<Snapshot["sidebar"]["settings"]>) => ({
+  ...fixture,
+  sidebar: { ...fixture.sidebar, settings: { ...fixture.sidebar.settings, ...settings } },
+});
+/** A window under 800 px for `test`. */
+async function narrow(test: () => Promise<void>) {
+  const before = window.matchMedia;
+  window.matchMedia = (query: string) =>
+    ({ matches: query.includes("800px"), media: query, addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList;
+  try {
+    await test();
+  } finally {
+    window.matchMedia = before;
+  }
+}
+
+test("the sidebar hidden: not drawn, its button not pressed; the button and Ctrl Maj B ask Rust", async () => {
+  answers.get_snapshot = withBar({ visible: false });
+  try {
+    const { getByRole, queryByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+    expect(queryByRole("complementary", { name: "Barre latérale" })).toBeNull();
+    const button = getByRole("button", { name: "Barre latérale" });
+    expect(button.getAttribute("aria-pressed")).toBe("false");
+    invoke.mockClear();
+    fireEvent.click(button);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "B", code: "KeyB", ctrlKey: true, shiftKey: true, cancelable: true }));
+    expect(sent("act").map(([, args]) => (args as { action: string }).action)).toEqual(["toggleSidebar", "toggleSidebar"]);
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+test("the sidebar at the right: after the panes, its button drawn so", async () => {
+  answers.get_snapshot = withBar({ side: "right" });
+  try {
+    const { container, getByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("complementary", { name: "Barre latérale" })).toBeTruthy());
+    expect(container.querySelector(".hold-main")?.classList.contains("is-right")).toBe(true);
+    expect(getByRole("button", { name: "Barre latérale" }).querySelector("path")?.getAttribute("d")).toBe("M15 4v16");
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+test("under 800 px: the bar leaves the panes, its setting unchanged; the button opens it over them, Échap closes it", async () => {
+  await narrow(async () => {
+    const { container, getByRole, queryByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+    expect(queryByRole("complementary", { name: "Barre latérale" })).toBeNull();
+    const button = getByRole("button", { name: "Barre latérale" });
+    expect(button.getAttribute("aria-pressed")).toBe("false");
+    invoke.mockClear();
+    fireEvent.click(button);
+    expect(getByRole("complementary", { name: "Barre latérale" })).toBeTruthy();
+    expect(container.querySelector(".hold-main")?.classList.contains("is-over")).toBe(true);
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", cancelable: true }));
+    });
+    expect(queryByRole("complementary", { name: "Barre latérale" })).toBeNull();
+    // (Rust's setting is not touched, and Échap went no further)
+    expect(sent("act")).toEqual([]);
+  });
+});
+
+test("under 800 px: the bar over the panes closes after a choice, and after a press in a pane", async () => {
+  await narrow(async () => {
+    const { container, getByRole, queryByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+    const button = getByRole("button", { name: "Barre latérale" });
+    fireEvent.click(button);
+    fireEvent.click(getByRole("button", { name: "Disque local (D:), 612,0\u00a0Go libres" }));
+    expect(sent("navigate").at(-1)?.[1]).toEqual({ tab: 2, path: "D:\\" });
+    expect(queryByRole("complementary", { name: "Barre latérale" })).toBeNull();
+    fireEvent.click(button);
+    expect(getByRole("complementary", { name: "Barre latérale" })).toBeTruthy();
+    fireEvent.mouseDown(container.querySelector(".hold-pane")!);
+    expect(queryByRole("complementary", { name: "Barre latérale" })).toBeNull();
+  });
+});
+
+test("under 800 px with the bar hidden: the button shows it (Rust's setting) and opens it over the panes", async () => {
+  answers.get_snapshot = withBar({ visible: false });
+  try {
+    await narrow(async () => {
+      const { getByRole } = render(<App />);
+      await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+      invoke.mockClear();
+      fireEvent.click(getByRole("button", { name: "Barre latérale" }));
+      expect(sent("act").map(([, args]) => (args as { action: string }).action)).toEqual(["toggleSidebar"]);
+      act(() => push(withBar({ visible: true }) as unknown as Snapshot));
+      expect(getByRole("complementary", { name: "Barre latérale" })).toBeTruthy();
+    });
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+test("« Masquer la barre latérale » asks Rust as the button does; « Tous les réglages… » opens Paramètres", async () => {
+  const { getByRole } = render(<App />);
+  await waitFor(() => expect(getByRole("complementary", { name: "Barre latérale" })).toBeTruthy());
+  invoke.mockClear();
+  fireEvent.click(getByRole("button", { name: "Régler la section Lecteurs" }));
+  fireEvent.click(getByRole("menuitem", { name: "Masquer la barre latérale" }));
+  fireEvent.click(getByRole("button", { name: "Régler la section Lecteurs" }));
+  fireEvent.click(getByRole("menuitem", { name: "Tous les réglages…" }));
+  expect(sent("act").map(([, args]) => (args as { action: string }).action)).toEqual(["toggleSidebar", "settings"]);
 });

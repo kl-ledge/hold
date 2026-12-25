@@ -77,6 +77,274 @@ input:focus-visible {
   background: var(--at-bench);
 }
 
+/* The sidebar (mockup barre-laterale): the whole height between the title bar and the function keys, at the left or
+   the right of the panes and their command line; 220 px, 160 to 360 by its edge. Under 800 px, over the panes. */
+.hold-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  position: relative;
+  background: var(--at-bench);
+}
+
+.hold-main.is-right {
+  flex-direction: row-reverse;
+}
+
+.hold-main > .hold-body {
+  min-width: 0;
+}
+
+.hold-side {
+  position: relative;
+  flex: none;
+  width: var(--hold-side, 220px);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  background: var(--at-side);
+  border-right: 1px solid var(--at-line);
+}
+
+.is-right > .hold-side {
+  border-right: 0;
+  border-left: 1px solid var(--at-line);
+}
+
+.hold-side-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  padding: 6px 6px 12px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--at-line2) transparent;
+}
+
+.hold-side-section + .hold-side-section {
+  margin-top: 10px;
+}
+
+.hold-side-head {
+  display: flex;
+  align-items: center;
+  height: 28px;
+  border-radius: 6px;
+  color: var(--at-ink2);
+}
+
+.hold-side-fold {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 6px;
+  text-align: left;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.hold-side-fold svg,
+.hold-side-chevron {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hold-side [aria-expanded="false"] > .hold-side-chevron {
+  transform: rotate(-90deg);
+}
+
+.hold-side-act {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  opacity: 0;
+}
+
+.hold-side-act svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.hold-side-head:hover .hold-side-act,
+.hold-side-act:focus-visible,
+.hold-side-act[aria-expanded="true"] {
+  opacity: 1;
+}
+
+.hold-side-act:hover,
+.hold-side-act[aria-expanded="true"] {
+  background: var(--at-raise);
+  color: var(--at-ink);
+}
+
+.hold-side-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  text-align: left;
+  box-sizing: border-box;
+}
+
+.hold-side-row:hover {
+  background: var(--at-card);
+}
+
+.hold-side-row.is-current {
+  background: var(--at-raise);
+  font-weight: 500;
+}
+
+.hold-side-row > svg {
+  flex: none;
+}
+
+.hold-side-row .is-line {
+  fill: none;
+  stroke: var(--at-ink2);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hold-side-row .is-folder {
+  fill: var(--hold-folder);
+  fill-opacity: 0.85;
+}
+
+.hold-side-row .hold-side-chevron {
+  stroke: var(--at-ink2);
+  margin: 0 2px;
+}
+
+.hold-side-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.hold-side-free {
+  flex: none;
+  font-size: var(--text-xs);
+  font-weight: 400;
+  color: var(--at-ink2);
+  font-variant-numeric: tabular-nums;
+}
+
+.hold-side-drive {
+  flex-wrap: wrap;
+  padding-top: 4px;
+  padding-bottom: 4px;
+  row-gap: 3px;
+}
+
+.hold-side-drive .hold-gauge {
+  width: calc(100% - 24px);
+  margin-left: 24px;
+}
+
+.hold-side-row.is-current .hold-gauge,
+.hold-side-row:hover .hold-gauge {
+  background: var(--at-line2);
+}
+
+.hold-side-empty {
+  margin: 0;
+  padding: 4px 8px;
+  font-size: var(--text-sm);
+  line-height: 16px;
+  color: var(--at-ink2);
+}
+
+.hold-side-edge {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: -4px;
+  width: 8px;
+  z-index: 2;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.is-right > .hold-side .hold-side-edge {
+  right: auto;
+  left: -4px;
+}
+
+.hold-side-edge::after {
+  content: "";
+  position: absolute;
+  inset: 0 3px;
+}
+
+.hold-side-edge:hover::after,
+.hold-side-edge.is-dragged::after,
+.hold-side-edge:focus-visible::after {
+  background: var(--at-coral);
+}
+
+.hold-side-edge:focus-visible {
+  outline: 0;
+}
+
+.hold-main.is-over > .hold-side {
+  position: absolute;
+  z-index: 5;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  box-shadow:
+    0 0 0 1px var(--at-line2),
+    16px 0 32px -12px rgba(0, 0, 0, 0.55);
+}
+
+.hold-main.is-over.is-right > .hold-side {
+  left: auto;
+  right: 0;
+}
+
+.hold-main.is-over .hold-side-edge {
+  display: none;
+}
+
+.hold-titlebtn .is-fill {
+  fill: currentColor;
+  stroke: none;
+  opacity: 0.55;
+}
+
+.hold-side-menu {
+  width: 240px;
+  z-index: 20;
+}
+
+.hold-side-tick {
+  visibility: hidden;
+}
+
+[aria-checked="true"] > .hold-side-tick {
+  visibility: visible;
+}
+
 /* Title bar, 40 px. */
 /* The two sides are as wide as each other, so the search is in the middle of the window; when the
    right one needs more (the update's pill, the copies' indicator), the search moves left, then
