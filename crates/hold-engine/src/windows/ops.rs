@@ -293,7 +293,12 @@ fn stamps_of(all: &[PathBuf]) -> Vec<Option<Stamp>> {
     let each = all.len().div_ceil(THREADS).max(EACH);
     std::thread::scope(|s| {
         let parts: Vec<_> = (all.chunks(each).skip(1))
-            .map(|some| s.spawn(move || some.iter().map(|p| stamp_of(p)).collect::<Vec<_>>()))
+            .map(|some| {
+                s.spawn(move || {
+                    let _no_box = NoErrorBox::enter();
+                    some.iter().map(|p| stamp_of(p)).collect::<Vec<_>>()
+                })
+            })
             .collect();
         let first = all.iter().take(each).map(|p| stamp_of(p));
         let mut stamps: Vec<_> = first.collect();
@@ -1614,7 +1619,8 @@ impl<'a> Run<'a> {
     }
 
     fn undo_recycle(&mut self, p: &Path, seen: Option<&Stamp>) {
-        if !exists(p) || !unchanged(p, seen) {
+        // (by its very name: Windows takes `photos.` for `photos`, which is another)
+        if !exists(&verbatim(p)) || !unchanged(p, seen) {
             self.out.changed += 1;
             return;
         }
@@ -3671,6 +3677,28 @@ mod tests {
                     assert_eq!(names(&d).len(), 4 + usize::from(link), "{case}");
                 }
             }
+        }
+
+        /// Windows drops the dot a plain name ends with: the undo of a copy `photos.` that is not there
+        /// leaves the folder `photos`, which is another.
+        #[test]
+        fn an_undo_does_not_take_another_name_for_the_copy() {
+            let b = Scratch::new("folder-dot");
+            let other = b.0.join("photos");
+            std::fs::create_dir_all(&other).unwrap();
+            std::fs::write(other.join("a.txt"), "de la personne").unwrap();
+            let copy = Done::Copied {
+                from: b.0.join("ailleurs").join("photos."),
+                to: b.0.join("photos."),
+                made: None,
+            };
+            let back = engine().run(
+                &Work::Steps(inverse(&[copy], &[])),
+                &OpCtl::answering(|_| Vec::new()),
+            );
+            out_of_bin(&back);
+            assert_eq!((back.changed, back.done.len()), (1, 0), "{back:?}");
+            assert!(other.join("a.txt").exists());
         }
 
         /// An undo that is stopped on its way leaves the rest to another; what was changed stays, and
