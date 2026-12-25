@@ -15,9 +15,11 @@
 //! - It never enters a link (a symbolic link, a junction or a mount point:
 //!   [`TreeItem::link`]). A link can point out of the tree or back above itself, and the walk
 //!   would then compare what is not in the folders the person chose, or circle until the path
-//!   is too long. Two same-named folders where one or both are links make one [`Sign::Equal`]
-//!   line, not entered, as two folders were equal in a comparison without subfolders; they are
-//!   counted in [`Outcome::links_not_entered`].
+//!   is too long. Two same-named folders that are both links make one [`Sign::Equal`] line,
+//!   not entered, as two folders were equal in a comparison without subfolders. A link on one
+//!   side against a real folder on the other is one fixed [`Why::LinkDiffers`] line: called
+//!   equal, it would be hidden and left out of a sync. Both are counted in
+//!   [`Outcome::links_not_entered`].
 //! - It does not enter a folder that only one side has: it is one line, to be copied whole,
 //!   nor a folder that is a file on the other side (one [`Why::KindDiffers`] line).
 //! - It stops going deeper at [`Options::max_depth`]: with links not followed no loop is
@@ -57,6 +59,10 @@ pub const UNREADABLE: &str = "Accès refusé : comparé sans son contenu.";
 
 /// The tag of a line with a file on one side and a folder of the same name on the other.
 pub const KIND_DIFFERS: &str = "un fichier d’un côté, un dossier de l’autre";
+
+/// The tag of a line with a link (symbolic link, junction) on one side and a real folder of
+/// the same name on the other: the link is not entered, so what it holds is not compared.
+pub const LINK_DIFFERS: &str = "un lien d’un côté, un dossier de l’autre";
 
 /// What tells two same-named items apart, from the left one's view. Two items that nothing
 /// tells apart get no mark.
@@ -405,6 +411,9 @@ pub enum Why {
     /// A file on one side, a folder of the same name on the other: neither can replace the
     /// other, so the line's way never changes.
     KindDiffers,
+    /// A link on one side, a real folder of the same name on the other: the link is never
+    /// entered, so nothing says they hold the same; the line's way never changes.
+    LinkDiffers,
     /// The folder could not be listed on one side (or the file read for a contents check): it
     /// is compared by its name only, and its way never changes.
     Unreadable,
@@ -418,13 +427,14 @@ impl Why {
         match self {
             Why::ContentDiffers => Some("contenu différent"),
             Why::KindDiffers => Some(KIND_DIFFERS),
+            Why::LinkDiffers => Some(LINK_DIFFERS),
             Why::Unreadable => Some(UNREADABLE),
         }
     }
 
     /// Whether a line with this reason keeps its sign whatever is clicked.
     pub fn fixed(self) -> bool {
-        matches!(self, Why::KindDiffers | Why::Unreadable)
+        matches!(self, Why::KindDiffers | Why::LinkDiffers | Why::Unreadable)
     }
 }
 
@@ -979,12 +989,17 @@ fn level(
                 }
                 if t.link || o.link {
                     out.links_not_entered += 1;
+                    let one_sided = t.link != o.link;
                     let line = Line {
                         folder: frame.left.clone(),
                         left: Some(t.facts()),
                         right: Some(o.facts()),
-                        base: Sign::Equal,
-                        why: None,
+                        base: if one_sided {
+                            Sign::Differs
+                        } else {
+                            Sign::Equal
+                        },
+                        why: one_sided.then_some(Why::LinkDiffers),
                     };
                     emit(out, line);
                 } else {
