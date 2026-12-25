@@ -75,18 +75,27 @@ fn file_at(dir: &str, name: &str) -> Source {
 }
 
 impl Client {
-    /// The operation `body` started, and whether it can be undone.
+    /// The operation `body` started, and whether it can be undone. Before a recycle starts, Hold
+    /// reads all the bin of the drive holds, to be sure nothing goes for good: with a full bin and
+    /// a busy machine, that takes longer than any other answer.
     #[track_caller]
     pub(super) fn started(&mut self, body: Request) -> (OpId, bool) {
-        match self.ask(body) {
+        let patience = match body {
+            Request::Recycle { .. } => BIN_READ,
+            _ => LONG,
+        };
+        match self.ask_within(body, patience) {
             Reply::Started { id, undoable } => (id, undoable),
             other => panic!("not started: {other:?}"),
         }
     }
 
+    /// Operation `id`, which Hold waits for `wait_s` seconds at most: the answer may come that
+    /// late, and the client waits for it longer still.
     #[track_caller]
     pub(super) fn operation(&mut self, id: OpId, wait_s: u32) -> OperationReply {
-        match self.ask(Request::Operation { id, wait_s }) {
+        let patience = Duration::from_secs(wait_s.into()) + LONG;
+        match self.ask_within(Request::Operation { id, wait_s }, patience) {
             Reply::Operation(op) => op,
             other => panic!("no operation: {other:?}"),
         }

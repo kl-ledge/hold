@@ -16,6 +16,8 @@ import type {
   CompareLines,
   CompareLineView,
   CompareView,
+  SyncConfirmView,
+  SyncPartView,
   Content,
   Crumb,
   DialogView,
@@ -419,6 +421,18 @@ const isCompareCounts = (value: unknown) =>
   isRecord(value) && isCount(value.right) && isCount(value.left) && isCount(value.differs) && isCount(value.equal) && isCount(value.bin);
 const isCompareEnd = (value: unknown) =>
   isRecord(value) && isFlag(value.stopped) && isCount(value.unreadable) && isCount(value.linksNotEntered) && isCount(value.tooDeep);
+const isSyncPart = (value: unknown): value is SyncPartView =>
+  isRecord(value) && typeof value.label === "string" && isNullableString(value.extra) && isFlag(value.on) && isFlag(value.enabled);
+const isSyncConfirm = (value: unknown): value is SyncConfirmView =>
+  isRecord(value) &&
+  isSyncPart(value.toRight) &&
+  isSyncPart(value.toLeft) &&
+  (value.bin === null || isSyncPart(value.bin)) &&
+  isStrings(value.binPaths) &&
+  isStrings(value.notes) &&
+  isFlag(value.checking) &&
+  typeof value.button === "string" &&
+  isFlag(value.canGo);
 export function isCompareView(value: unknown): value is CompareView {
   return (
     isRecord(value) &&
@@ -434,7 +448,8 @@ export function isCompareView(value: unknown): value is CompareView {
     isNullableString(value.busy) &&
     isFlag(value.canSync) &&
     isNullableString(value.alert) &&
-    (value.end === null || isCompareEnd(value.end))
+    (value.end === null || isCompareEnd(value.end)) &&
+    (value.confirm === null || isSyncConfirm(value.confirm))
   );
 }
 const isCompareSide = (value: unknown) =>

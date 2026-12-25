@@ -22,6 +22,7 @@ const view = (over: Partial<CompareView> = {}): CompareView => ({
   canSync: true,
   alert: null,
   end: { stopped: false, unreadable: 0, linksNotEntered: 0, tooDeep: 0 },
+  confirm: null,
   ...over,
 });
 const side = (name: string, size: string, date = "24/12/2026 16:40"): CompareSideView => ({ name, dir: false, size, date });
