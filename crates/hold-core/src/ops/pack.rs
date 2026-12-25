@@ -1,7 +1,7 @@
 //! Whole archives: the name a new one is proposed under (Alt F5), its format and its extension, and
 //! which of the files marked are archives of their own (Alt F9, Alt Shift F9).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -115,15 +115,17 @@ pub fn with_format(path: &str, format: PackFormat) -> String {
 }
 
 /// `archives` without the other parts of a set several of them are (`x.part1.rar`, `x.part2.rar`):
-/// its first part stands for it.
+/// its first part stands for it. Those of two folders are two archives, whatever their names.
 pub fn one_of_each(archives: &[Source]) -> Vec<&Source> {
     let first = |s: &Source| {
         let name = s.name.to_lowercase();
         (!name.ends_with(".rar"), name.len(), name)
     };
+    let folder = |s: &Source| path::parent(&s.path).map(|up| path::key(&up));
+    let same = |a: &Source, b: &Source| same_archive(&a.name, &b.name) && folder(a) == folder(b);
     let mut kept: Vec<&Source> = Vec::new();
     for a in archives {
-        match kept.iter_mut().find(|k| same_archive(&k.name, &a.name)) {
+        match kept.iter_mut().find(|k| same(k, a)) {
             Some(k) if first(a) < first(k) => *k = a,
             Some(_) => {}
             None => kept.push(a),
@@ -132,9 +134,22 @@ pub fn one_of_each(archives: &[Source]) -> Vec<&Source> {
     kept
 }
 
+/// The paths of `archives`, a set in several parts once.
+pub fn paths_of_each(archives: &[Source]) -> Vec<PathBuf> {
+    let each = one_of_each(archives).into_iter();
+    each.map(|a| a.path.clone()).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_archives_of_one_name_are_both_kept() {
+        let mut both = src(r"D:\un", &[("x.zip", false)]);
+        both.extend(src(r"D:\deux", &[("x.zip", false)]));
+        assert_eq!(paths_of_each(&both).len(), 2);
+    }
 
     fn src(dir: &str, names: &[(&str, bool)]) -> Vec<Source> {
         let of = |(name, dir_): &(&str, bool)| Source::new(Path::new(dir), name, *dir_);

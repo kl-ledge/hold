@@ -13,9 +13,11 @@ use hold_core::settings::Settings;
 use hold_core::snapshot::Snapshot;
 use hold_core::sort::SortSpec;
 use hold_core::state::{AccountJob, ConnectError, Core, Env};
+use hold_engine::archives::Tables;
 use hold_engine::finder::NoIndex;
 use hold_engine::hub::{FRAME, HubConfig, Outside};
-use hold_engine::windows::{WinDirs, WinFind, WinSizes};
+use hold_engine::temp::TempDir;
+use hold_engine::windows::{WinDirs, WinFind, WinOps, WinSizes};
 
 use super::*;
 
@@ -115,6 +117,10 @@ fn rig(tag: &str) -> Rig {
         dirs: Arc::new(WinDirs),
         index: Arc::new(NoIndex),
         find: Arc::new(WinFind),
+        ops: Arc::new(WinOps::new(
+            Tables::new(),
+            TempDir::new(std::env::temp_dir().join("hold-app-nowhere"), 0, 0),
+        )),
         front: Arc::new(|| {}),
     };
     Rig {
@@ -380,4 +386,37 @@ fn once_stopped_the_pipe_never_opens() {
     stopped.store(true, Ordering::SeqCst);
     assert_eq!(to_the_end(r.client()), 0);
     assert_eq!(r.agents.count(), 0);
+}
+
+/// The person's Hold tries [`RELEASE`] to have the pipe: one that serves nobody is gone by then,
+/// also when a client comes at the last moment and says nothing.
+#[test]
+fn a_hold_that_serves_nobody_lets_the_pipe_go_in_time() {
+    let identifier = format!("hold-app-test-nobody-{}", std::process::id());
+    let name = pipe_name(&identifier);
+    let start = Instant::now();
+    let ends = thread::spawn(move || {
+        serve_nobody(&identifier, NotServing::Off);
+        start.elapsed()
+    });
+    let first = RefCell::new(None);
+    until("the pipe", || {
+        *first.borrow_mut() = PipeStream::connect(&name, LONG).ok();
+        first.borrow().is_some()
+    });
+    let mut asks = first.into_inner().unwrap();
+    let mut replies = BufReader::new(asks.try_clone().unwrap());
+    let hello = Hello {
+        protocol: PROTOCOL,
+        client: "test".into(),
+    };
+    write_frame(&mut asks, &hello).unwrap();
+    let told = soon(move || read_frame::<Welcome>(&mut replies)).unwrap();
+    let why = NotServing::Off;
+    assert_eq!(told, Some(Welcome::NotServing { why }));
+    drop(asks);
+    thread::sleep((SAYING - Duration::from_millis(200)).saturating_sub(start.elapsed()));
+    let _silent = PipeStream::connect(&name, LONG).expect("connected");
+    let took = soon(move || ends.join()).unwrap();
+    assert!(took < RELEASE + Duration::from_millis(400), "{took:?}");
 }

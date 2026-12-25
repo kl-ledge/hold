@@ -103,6 +103,10 @@ pub trait Outside: Send + Sync + 'static {
     fn open(&self, path: &Path, from_archive: bool) -> Result<(), OpenFailure>;
     /// Quits Hold (the settings are written already).
     fn quit(&self);
+    /// The person agreed to install the update that is ready: once every operation has ended
+    /// ([`Hub::close_ops`]), the app starts the installer. Called on the `hold-intents` thread;
+    /// returns at once.
+    fn install_update(&self) {}
     /// Whether `path` is a folder (`cd`, a path typed alone in the command line). Blocks:
     /// called on a worker thread.
     fn is_dir(&self, path: &Path) -> bool;
@@ -529,9 +533,22 @@ impl Hub {
         lock(&self.inner.core).settings()
     }
 
-    /// Whether agents may connect now ([`Core::agents_may_connect`]).
+    /// Whether agents may connect now ([`Core::agents_may_connect`]): never while an update of Hold is
+    /// being installed.
     pub fn agents_may_connect(&self) -> bool {
-        lock(&self.inner.core).agents_may_connect()
+        let core = lock(&self.inner.core);
+        core.agents_may_connect() && !core.installing()
+    }
+
+    /// Whether an operation is under way, so that quitting asks first
+    /// ([`Core::has_unfinished_ops`]).
+    pub fn has_unfinished_ops(&self) -> bool {
+        lock(&self.inner.core).has_unfinished_ops()
+    }
+
+    /// Whether no operation nor question is under way ([`Core::at_rest`]).
+    pub fn at_rest(&self) -> bool {
+        lock(&self.inner.core).at_rest()
     }
 
     /// A page of rows (see [`Core::rows`]); the files of its icon keys go to the icon
@@ -587,14 +604,34 @@ impl Hub {
         self.inner.quitting.load(Ordering::SeqCst)
     }
 
+    /// « Montrer » in the « Agents » panel: a tab shows what operation `id` made, or the folder it
+    /// worked in; both gone, the alert line says so. Reads the disk: never on the window's thread
+    /// nor from an intent.
+    pub fn agent_show(&self, id: OpId) {
+        let shown = lock(&self.inner.core).agent_to_show(id);
+        let (Some(shown), Some(ops)) = (shown, &self.inner.ops) else {
+            return;
+        };
+        let request = ops.still_there(shown.made, shown.place);
+        self.intent(move |core| match request {
+            Some(request) => core.open_request(request),
+            None => core.agent_nothing_to_show(),
+        });
+    }
+
     /// Cancels every operation under way and waits for their threads, at most `limit`:
     /// before Hold exits, so that each ends between two chunks (a replace keeps the old
-    /// file). Returns whether all ended. Never on the window's thread.
+    /// file, a new one that is not whole goes). None starts from then on. Returns whether all ended.
+    /// Never on the window's thread.
     pub fn close_ops(&self, limit: Duration) -> bool {
-        self.inner.ops.as_ref().is_none_or(|ops| {
-            ops.cancel_all();
-            ops.wait_idle(limit)
-        })
+        self.inner.ops.as_ref().is_none_or(|ops| ops.close(limit))
+    }
+
+    /// Hold does not exit after all: operations start again.
+    pub fn reopen_ops(&self) {
+        if let Some(ops) = &self.inner.ops {
+            ops.reopen();
+        }
     }
 
     /// Stops the name index as Hold exits: it saves what changed (this may block on the
@@ -612,6 +649,19 @@ impl Hub {
         if let Some(service) = service {
             service.stop();
         }
+    }
+
+    /// Réessayer (« Les réglages ne peuvent pas être enregistrés »): the settings saved now,
+    /// on this thread, without waiting for the settings thread's next round. Blocks on the
+    /// disk: never on the window's thread. `true` when nothing waits any more (and when Hold
+    /// keeps no settings file).
+    pub fn settings_save_now(&self) -> bool {
+        self.inner.saver.as_ref().is_none_or(SettingsDisk::save_now)
+    }
+
+    /// The settings file, when Hold keeps one (« Ouvrir le dossier »).
+    pub fn settings_path(&self) -> Option<std::path::PathBuf> {
+        self.inner.saver.as_ref().map(|s| s.path().to_path_buf())
     }
 
     /// Writes the settings now if they changed since the last write, and waits for it:
@@ -650,6 +700,12 @@ impl HubHandle {
         let inner = self.0.upgrade()?;
         let core = lock(&inner.core);
         Some(f(&core))
+    }
+
+    /// Whether Hold was told to quit ([`Hub::quitting`]), or the hub is gone.
+    pub(crate) fn quitting(&self) -> bool {
+        let inner = self.0.upgrade();
+        inner.is_none_or(|inner| inner.quitting.load(Ordering::SeqCst))
     }
 
     /// Queues an intent, as [`Hub::intent`].
@@ -720,6 +776,14 @@ impl Inner {
                 core.settings_file_changed(SettingsFile::Broken { reason });
                 Effects::default()
             }),
+            FileEvent::NotSaved(reason) => self.intent(move |core| {
+                core.settings_save_failed(reason);
+                Effects::default()
+            }),
+            FileEvent::Saved => self.intent(|core| {
+                core.settings_saved();
+                Effects::default()
+            }),
         }
     }
 
@@ -763,6 +827,7 @@ impl Inner {
     ) -> (Effects, Option<Vec<WatchJob>>, bool, bool) {
         let mut core = lock(&self.core);
         let mut fx = f(&mut core);
+        core.agent_question_covered();
         // (what launches of `hold.exe` asked while the window this closed was open)
         fx.merge(core.take_waiting_requests());
         self.offer_preview(&mut fx);
@@ -924,6 +989,9 @@ impl Inner {
             for job in fx.properties {
                 menus.properties(job);
             }
+        }
+        if fx.install {
+            self.out.install_update();
         }
         if fx.quit {
             self.quitting.store(true, Ordering::SeqCst);
@@ -1900,17 +1968,11 @@ impl OpSink for OpsTo {
     }
 
     fn conflicts(&self, id: OpId, list: Vec<Conflict>) {
-        self.intent(move |core| {
-            core.on_op_conflicts(id, list);
-            Effects::default()
-        });
+        self.intent(move |core| core.on_op_conflicts(id, list));
     }
 
     fn room(&self, id: OpId, need: u64, free: u64, drive: String) {
-        self.intent(move |core| {
-            core.on_op_room(id, need, free, &drive);
-            Effects::default()
-        });
+        self.intent(move |core| core.on_op_room(id, need, free, &drive));
     }
 
     fn done(&self, id: OpId, outcome: Outcome) {

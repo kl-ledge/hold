@@ -16,7 +16,7 @@ use hold_core::keymap::Action;
 use hold_core::listing::ListError;
 use hold_core::settings::{PaneSession, Session, Settings, TabSession};
 use hold_core::sort::{SortDir, SortKey, SortSpec};
-use hold_core::state::{Content, Core, Env, View};
+use hold_core::state::{Content, Core, Env, ToDelete, View};
 use hold_core::update::UpdateView;
 
 fn fixture(name: &str) -> PathBuf {
@@ -131,6 +131,13 @@ fn state() -> Core {
         pwsh: false,
         distros: vec!["Ubuntu".into()],
     });
+    // (the settings not saved, five times running: the disk full)
+    core.settings_save_failed(hold_core::state::SaveFailure {
+        kind: hold_core::state::SaveFailKind::DiskFull,
+        code: Some(112),
+        message: "There is not enough space on the disk. (os error 112)".into(),
+        path: r"C:\Users\jde\AppData\Roaming\Hold\settings.json".into(),
+    });
     core
 }
 
@@ -189,6 +196,170 @@ fn previews_match_fixture() {
     let all = serde_json::json!({ "previews": previews, "viewer": viewer });
     let got = serde_json::to_string_pretty(&all).unwrap() + "\n";
     check(&fixture("previews.json"), &got);
+}
+
+/// The « Agents » panel with a line in each state, and each question of an agent on screen: their
+/// own fixture, `snapshot.json` having no agent.
+#[test]
+fn agents_match_fixture() {
+    use hold_core::ops::queue::Lanes;
+    use hold_core::ops::{
+        Done, Failure, Mode, OnConflict, OpId, Outcome, Progress, Source, Stamp, Work,
+    };
+    use hold_core::path::join;
+    use hold_core::state::{Conflict, Facts};
+
+    let mut core = state();
+    let codex = core.agent_joined("codex");
+    let agent = core.agent_joined("claude-code");
+    let sources = |dir: &str, n: usize| -> Vec<Source> {
+        let one = |i| Source::new(Path::new(dir), &format!("facture-{i:03}.pdf"), false);
+        (1..=n).map(one).collect()
+    };
+    let transfer = |mode, sources, dest: &str| Work::Transfer {
+        mode,
+        sources,
+        dest: dest.into(),
+        folder: true,
+        on_conflict: OnConflict::Ask,
+        answers: Vec::new(),
+        asked: Vec::new(),
+    };
+    let disk = |n| Lanes {
+        disks: vec![n],
+        network: false,
+    };
+    let made = |path: &str| Done::Created { path: path.into() };
+    let did = |done| Outcome {
+        done,
+        ..Outcome::default()
+    };
+    let moved = |dest: &str, n| -> Vec<Done> {
+        let done = |s: Source| Done::Moved {
+            to: join(Path::new(dest), &s.name),
+            from: s.path,
+        };
+        sources(r"C:\Scans", n).into_iter().map(done).collect()
+    };
+    let over = |core: &mut Core, id: OpId, outcome| {
+        core.on_op_lanes(id, disk(9));
+        core.on_op_done(id, outcome);
+    };
+
+    let folder = r"E:\Sauvegarde\2026-12";
+    let new = Work::NewFolder {
+        path: folder.into(),
+    };
+    let (id, _) = core.agent_start(codex, new, true);
+    over(&mut core, id, did(vec![made(folder)]));
+    core.agent_left(codex);
+
+    // done, without a way back; done with errors; undone; stopped; refused
+    let wsl = r"\\wsl.localhost\Ubuntu\home\projets";
+    let work = transfer(Mode::Copy, sources(r"D:\Projets", 8), wsl);
+    let (id, _) = core.agent_start(agent, work, false);
+    let copy = made(r"\\wsl.localhost\Ubuntu\home\projets\facture-001.pdf");
+    over(&mut core, id, did(vec![copy]));
+    let work = transfer(Mode::Copy, sources(r"D:\Projets", 1248), r"E:\Sauvegarde");
+    let (id, _) = core.agent_start(agent, work, true);
+    let failed = |name: &str| Failure {
+        name: name.into(),
+        message: "Accès refusé.".into(),
+        check: None,
+    };
+    let outcome = Outcome {
+        failed: vec![failed("notes.db"), failed("cles.pem")],
+        links: 1,
+        links_named: vec!["raccourci".into()],
+        ..did(vec![made(r"E:\Sauvegarde\facture-001.pdf")])
+    };
+    over(&mut core, id, outcome);
+    let work = transfer(Mode::Move, sources(r"C:\Scans", 12), r"D:\Factures");
+    let (id, _) = core.agent_start(agent, work.clone(), true);
+    over(&mut core, id, did(moved(r"D:\Factures", 12)));
+    let (undo, _) = core.agent_undo(None, id).unwrap();
+    let back = moved(r"D:\Factures", 12).into_iter().map(|d| match d {
+        Done::Moved { from, to } => Done::Moved { from: to, to: from },
+        other => other,
+    });
+    core.on_op_done(undo, did(back.collect()));
+    let (id, _) = core.agent_start(agent, work.clone(), true);
+    core.on_op_lanes(id, disk(9));
+    core.agent_cancel(None, id).unwrap();
+    let outcome = Outcome {
+        cancelled: true,
+        ..did(moved(r"D:\Factures", 4))
+    };
+    core.on_op_done(id, outcome);
+    let deletion = |dir: &str, n| -> Vec<ToDelete> {
+        let seen = Stamp {
+            dir: false,
+            size: 1,
+            modified_ms: 0,
+            id: None,
+        };
+        let one = |source: Source| ToDelete {
+            real: source.path.clone(),
+            source,
+            seen,
+        };
+        sources(dir, n).into_iter().map(one).collect()
+    };
+    let id = core.agent_ask_delete(agent, deletion(r"D:\Factures\2019", 3));
+    core.agent_question_open(id);
+    core.agent_approve(id, false);
+    // done, and can be undone
+    let rename = Work::Rename {
+        from: r"D:\Factures\scan.pdf".into(),
+        to: r"D:\Factures\facture-12.pdf".into(),
+    };
+    let (id, _) = core.agent_start(agent, rename, true);
+    let renamed = Done::Renamed {
+        from: r"D:\Factures\scan.pdf".into(),
+        to: r"D:\Factures\facture-12.pdf".into(),
+    };
+    core.on_op_done(id, did(vec![renamed]));
+    // under way, waiting behind it, and the two questions
+    let (id, _) = core.agent_start(agent, work.clone(), true);
+    core.on_op_lanes(id, disk(1));
+    let progress = Progress {
+        bytes: 62,
+        total_bytes: 100,
+        ..Progress::default()
+    };
+    core.on_op_progress(id, progress);
+    let (id, _) = core.agent_start(agent, work, true);
+    core.on_op_lanes(id, disk(1));
+    let work = transfer(Mode::Copy, sources(r"D:\Projets", 12), r"E:\Sauvegarde");
+    let (copy, _) = core.agent_start(agent, work, true);
+    core.on_op_lanes(copy, disk(2));
+    let facts = |size, modified_ms| Facts { size, modified_ms };
+    let conflict = |name: &str| Conflict {
+        source: join(Path::new(r"D:\Projets"), name),
+        name: name.into(),
+        folder: r"E:\Sauvegarde".into(),
+        new: facts(1_258_291, 1_797_780_780_000),
+        existing: facts(1_153_434, 1_797_586_860_000),
+        there: hold_core::ops::Stamp {
+            dir: false,
+            size: 1_153_434,
+            modified_ms: 1_797_586_860_000,
+            id: Some(7),
+        },
+        mismatched: false,
+        free_name: "rapport (2).pdf".into(),
+    };
+    core.on_op_conflicts(copy, vec![conflict("rapport.pdf"), conflict("b.pdf")]);
+    let delete = core.agent_ask_delete(agent, deletion(r"D:\Factures\2019", 102));
+
+    let mut shown = |id: OpId| {
+        core.agent_question_open(id);
+        let now = core.snapshot();
+        serde_json::json!({ "agents": now.agents, "ops": now.ops })
+    };
+    let all = serde_json::json!({ "delete": shown(delete), "conflict": shown(copy) });
+    let got = serde_json::to_string_pretty(&all).unwrap() + "\n";
+    check(&fixture("agents.json"), &got);
 }
 
 #[test]

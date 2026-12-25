@@ -360,3 +360,34 @@ fn a_folder_in_both_panes_stays_in_the_active_one() {
     folder(&mut core, r"E:\photos");
     assert_eq!(core.active_pane, first);
 }
+
+#[test]
+fn background_on_an_open_hold_does_nothing() {
+    let mut core = open();
+    folder(&mut core, r"E:\photos");
+    let before = (tabs(&core), core.active_pane, core.settings());
+    let fx = core.open_request(OpenRequest::Background);
+    assert!(fx.list.is_empty() && fx.cancel.is_empty() && !fx.quit);
+    assert_eq!((tabs(&core), core.active_pane, core.settings()), before);
+}
+
+/// The window comes late, asked for with a folder or not: the session is as it was left until
+/// then, and is listed once.
+#[test]
+fn a_hold_without_its_window_leaves_the_session_alone_until_it_comes() {
+    let settings = Settings::default();
+    let mut core = Core::new(settings, PathBuf::from(r"E:\debranche"), Env::plain());
+    let kept = core.settings();
+    assert!(core.open_request(OpenRequest::Background).list.is_empty());
+    let agent = core.agent_joined("claude-code");
+    let _ = core.agent_status();
+    core.agent_left(agent);
+    assert_eq!(core.settings(), kept);
+
+    // (the tab left aside is listed when it shows, as after any start)
+    let mut fx = folder(&mut core, r"E:\photos");
+    fx.merge(core.start());
+    assert_eq!(fx.list.len(), 1);
+    assert_eq!(fx.list[0].dir, PathBuf::from(r"E:\photos"));
+    assert!(core.start().list.is_empty(), "once");
+}

@@ -12,12 +12,18 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use hold_core::settings::{self, Read, Settings, Unreadable};
+use hold_core::state::SaveFailure;
 use serde_json::Value;
 
 use crate::hub::Outside;
 
 /// How often the file is looked at, and the writer wakes to notice the hub has gone.
 pub const CHECK_EVERY: Duration = Duration::from_secs(1);
+
+/// How many saves fail running before the state is told the settings are not saved: about
+/// 5 s, so that a file held a moment by an antivirus or a sync says nothing (spec « Les
+/// réglages qui ne peuvent pas être enregistrés »).
+pub const FAILS_TOLD: u32 = 5;
 
 /// What the file did, for the state.
 #[derive(Debug)]
@@ -32,6 +38,11 @@ pub enum FileEvent {
     },
     /// Changed outside Hold into something unreadable: nothing is written until it reads.
     Broken(String),
+    /// The settings could not be saved, [`FAILS_TOLD`] times running: why, the last time.
+    /// Told again when the reason changes.
+    NotSaved(SaveFailure),
+    /// A save worked after the state was told [`FileEvent::NotSaved`].
+    Saved,
 }
 
 /// The settings file at launch.
@@ -40,8 +51,12 @@ pub struct SettingsStart {
     /// Where it is.
     pub path: PathBuf,
     /// The document as read, and its bytes; `None` when there was no file to keep (a first
-    /// run, a file moved aside): the first settings offered are then written.
+    /// run, a file moved aside): the first settings offered are then written, unless
+    /// `unwritten`.
     pub read: Option<(Value, Vec<u8>)>,
+    /// Without a file, one is made only for settings that changed since: a Hold that nobody sees
+    /// leaves the first run to the person.
+    pub unwritten: bool,
 }
 
 /// Writes the settings and watches the file.
@@ -96,6 +111,12 @@ struct Disk {
     /// nothing is written meanwhile. The settings offered until then were made without the
     /// file's change, and would write over it.
     unapplied: u32,
+    /// Saves that failed running; back to 0 at the first that works.
+    failures: u32,
+    /// The failure the state was told of ([`FileEvent::NotSaved`]), until a save works.
+    told: Option<SaveFailure>,
+    /// The last failure said in the log: said once, not every second.
+    said_failed: Option<String>,
 }
 
 impl SettingsShared {
@@ -120,6 +141,8 @@ impl SettingsShared {
             return false;
         };
         if disk.settings.as_ref() == Some(&settings) {
+            // (nothing to save: what the file holds is what waited)
+            self.saved(disk);
             return false;
         }
         match settings::save_merged(&self.path, &disk.document, &settings) {
@@ -127,16 +150,55 @@ impl SettingsShared {
                 disk.document = document;
                 disk.bytes = Some(bytes);
                 disk.settings = Some(settings);
+                self.saved(disk);
                 false
             }
             Err(e) => {
                 // (under Windows, another program holding the file a moment: the change
                 // waits, unless a newer one came meanwhile, and is tried again a moment
                 // later, not at once)
-                self.out.log(&format!("settings: save failed: {e}"));
                 lock(&self.pending).get_or_insert(settings);
+                let failure = match &e {
+                    settings::SettingsError::Io(io) => SaveFailure::new(io, &self.path),
+                    other => {
+                        SaveFailure::new(&std::io::Error::other(other.to_string()), &self.path)
+                    }
+                };
+                if disk.said_failed.as_deref() != Some(&failure.message) {
+                    self.out.log(&format!("settings: save failed: {e}"));
+                    disk.said_failed = Some(failure.message.clone());
+                }
+                disk.failures = disk.failures.saturating_add(1);
+                // (told after FAILS_TOLD running, and again when the reason changes)
+                let tell = disk.failures >= FAILS_TOLD && disk.told.as_ref() != Some(&failure);
+                if tell {
+                    disk.told = Some(failure.clone());
+                }
+                drop(disk);
+                if tell {
+                    (self.on_change)(FileEvent::NotSaved(failure));
+                }
                 true
             }
+        }
+    }
+
+    /// The settings are on disk: the failures before end, and the state hears of it if it was
+    /// told they were not saved.
+    fn saved(&self, mut disk: std::sync::MutexGuard<'_, Disk>) {
+        if disk.failures == 0 {
+            return;
+        }
+        self.out.log(&format!(
+            "settings: saved again after {} failed saves",
+            disk.failures
+        ));
+        disk.failures = 0;
+        disk.said_failed = None;
+        let told = disk.told.take().is_some();
+        drop(disk);
+        if told {
+            (self.on_change)(FileEvent::Saved);
         }
     }
 
@@ -203,6 +265,9 @@ impl SettingsShared {
             }
             Err(why) => {
                 disk.broken = true;
+                // (the state drops what it was told of a failed save: its banner gives way to
+                // the broken file's, and a failure that goes on is told again once it reads)
+                disk.told = None;
                 drop(disk);
                 let why = match why {
                     Unreadable::Newer { found } => {
@@ -229,6 +294,7 @@ impl SettingsDisk {
         out: Arc<dyn Outside>,
         on_change: Box<dyn Fn(FileEvent) + Send + Sync>,
     ) -> Self {
+        let first = start.unwritten.then(|| current.clone());
         let (document, bytes, on_disk) = match start.read {
             Some((document, bytes)) => (document, Some(bytes), Some(current)),
             None => (Value::Null, None, None),
@@ -239,7 +305,7 @@ impl SettingsDisk {
             on_change,
             pending: Mutex::new(None),
             wake: Condvar::new(),
-            offered: Mutex::new(on_disk.clone()),
+            offered: Mutex::new(on_disk.clone().or(first)),
             disk: Mutex::new(Disk {
                 settings: on_disk,
                 document,
@@ -247,6 +313,9 @@ impl SettingsDisk {
                 broken: false,
                 said: None,
                 unapplied: 0,
+                failures: 0,
+                told: None,
+                said_failed: None,
             }),
             #[cfg(test)]
             reads: std::sync::atomic::AtomicUsize::new(0),
@@ -292,6 +361,23 @@ impl SettingsDisk {
                 .out
                 .log("settings: the last change not written (settings.json unreadable, read again just now, or the save failed)");
         }
+    }
+
+    /// Réessayer: writes what waits now, on this thread, without waiting for the thread's
+    /// next round. `true` when nothing waits any more: saved, or nothing to save.
+    pub fn save_now(&self) -> bool {
+        !self.shared.write_pending()
+    }
+
+    /// The settings file.
+    pub fn path(&self) -> &std::path::Path {
+        &self.shared.path
+    }
+
+    /// How many saves failed running (the tests).
+    #[cfg(test)]
+    pub fn failures(&self) -> u32 {
+        lock(&self.shared.disk).failures
     }
 
     /// How many times the file was read (the tests).
@@ -433,6 +519,7 @@ mod tests {
             SettingsStart {
                 path: path.clone(),
                 read: Some((document, bytes)),
+                unwritten: false,
             },
             start.clone(),
             logged.clone(),
@@ -477,6 +564,167 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// A settings file whose saves fail (a folder holds the temporary file's name), its
+    /// thread, what it logs and what it tells the state.
+    fn failing(
+        tag: &str,
+    ) -> (
+        PathBuf,
+        SettingsDisk,
+        Arc<Logged>,
+        mpsc::Receiver<FileEvent>,
+    ) {
+        let dir = std::env::temp_dir().join(format!("hold-settings-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("settings.json.tmp")).unwrap();
+        let path = dir.join("settings.json");
+        let start = Settings::default();
+        let (document, bytes) = {
+            // (written once without the temporary file: straight)
+            let bytes = serde_json::to_vec_pretty(&settings::merged(&Value::Null, &start)).unwrap();
+            fs::write(&path, &bytes).unwrap();
+            (settings::read(&bytes).unwrap().document, bytes)
+        };
+        let logged = Arc::new(Logged::default());
+        let (told, heard) = mpsc::channel();
+        let told = Mutex::new(told);
+        let disk = SettingsDisk::start(
+            SettingsStart {
+                path: path.clone(),
+                read: Some((document, bytes)),
+                unwritten: false,
+            },
+            start,
+            logged.clone(),
+            Box::new(move |event| {
+                let _ = told.lock().unwrap().send(event);
+            }),
+        );
+        (path, disk, logged, heard)
+    }
+
+    /// A Hold that nobody sees, on a first run: the settings it starts with make no file, a setting
+    /// that changes does.
+    #[test]
+    fn a_first_run_unwritten_makes_a_file_only_for_a_change() {
+        let name = format!("hold-settings-unwritten-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let disk = SettingsDisk::start(
+            SettingsStart {
+                path: path.clone(),
+                read: None,
+                unwritten: true,
+            },
+            Settings::default(),
+            Arc::new(Quiet),
+            Box::new(|_| {}),
+        );
+        disk.offer(Settings::default());
+        disk.flush();
+        assert!(!path.exists(), "nothing changed");
+        disk.offer(quick_jump());
+        disk.flush();
+        assert_eq!(letters_on_disk(&path), Letters::QuickJump);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn quick_jump() -> Settings {
+        Settings {
+            letters: Letters::QuickJump,
+            ..Settings::default()
+        }
+    }
+
+    fn said(logged: &Logged, what: &str) -> usize {
+        logged
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|l| l.contains(what))
+            .count()
+    }
+
+    /// Five failed saves running (about 5 s) tell the state that the settings are not saved,
+    /// with why; not before. The log says the failure once, not every second. The first save
+    /// that works (Réessayer, `save_now`) tells the state they are saved, and the log says it.
+    #[test]
+    fn five_failed_saves_are_told_once_and_a_save_that_works_ends_them() {
+        let (path, disk, logged, heard) = failing("not-saved");
+        disk.offer(quick_jump());
+        assert!(!disk.save_now(), "the save fails");
+        assert!(disk.failures() < FAILS_TOLD);
+        assert!(
+            !matches!(heard.try_recv(), Ok(FileEvent::NotSaved(_))),
+            "not told after one failure"
+        );
+        while disk.failures() < FAILS_TOLD {
+            assert!(!disk.save_now());
+        }
+        let told = heard
+            .recv_timeout(Duration::from_secs(5))
+            .expect("told after five");
+        let FileEvent::NotSaved(reason) = told else {
+            panic!("{told:?}");
+        };
+        assert_eq!(reason.path, path.display().to_string());
+        assert!(!reason.message.is_empty());
+        // failing on, the same way: told no more, logged no more
+        for _ in 0..3 {
+            assert!(!disk.save_now());
+        }
+        assert!(heard.try_recv().is_err(), "told once");
+        assert_eq!(
+            said(&logged, "save failed"),
+            1,
+            "{:?}",
+            logged.0.lock().unwrap()
+        );
+        // the save works again
+        fs::remove_dir(path.with_file_name("settings.json.tmp")).unwrap();
+        assert!(disk.save_now(), "saved");
+        assert_eq!(letters_on_disk(&path), Letters::QuickJump);
+        assert!(matches!(
+            heard.recv_timeout(Duration::from_secs(5)),
+            Ok(FileEvent::Saved)
+        ));
+        assert_eq!(disk.failures(), 0);
+        assert_eq!(
+            said(&logged, "saved again"),
+            1,
+            "{:?}",
+            logged.0.lock().unwrap()
+        );
+        drop(disk);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// A change put back to what the file holds, while the saves fail, leaves nothing to
+    /// save: the settings are on disk, and the state is told so.
+    #[test]
+    fn nothing_left_to_save_ends_a_failed_save() {
+        let (path, disk, _logged, heard) = failing("put-back");
+        disk.offer(quick_jump());
+        while disk.failures() < FAILS_TOLD {
+            assert!(!disk.save_now());
+        }
+        assert!(matches!(
+            heard.recv_timeout(Duration::from_secs(5)),
+            Ok(FileEvent::NotSaved(_))
+        ));
+        disk.offer(Settings::default());
+        assert!(disk.save_now(), "nothing waits");
+        assert!(matches!(
+            heard.recv_timeout(Duration::from_secs(5)),
+            Ok(FileEvent::Saved)
+        ));
+        drop(disk);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
     fn letters_on_disk(path: &Path) -> Letters {
         settings::read(&fs::read(path).unwrap())
             .unwrap()
@@ -503,6 +751,7 @@ mod tests {
             SettingsStart {
                 path: path.clone(),
                 read: Some((document, bytes)),
+                unwritten: false,
             },
             start.clone(),
             Arc::new(Quiet),

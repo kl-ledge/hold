@@ -14,8 +14,9 @@ use hold_core::open_request::OpenRequest;
 use hold_core::path;
 use hold_core::search::{Advanced, DateRule, Places, Query, messages as search_messages};
 use hold_core::sort::SortSpec;
-use hold_core::state::{Core, Env};
+use hold_core::state::{Core, Effects, Env};
 
+use super::ops;
 use super::session::{BROKEN, Session, failed};
 use crate::finder::{FindEnd, FindSink, Found, Progress};
 use crate::lister::BATCH;
@@ -29,12 +30,19 @@ const LONGEST: u32 = 60;
 /// How long a search told to stop has to say what it found.
 const STOPPING: Duration = Duration::from_secs(2);
 
-const CLOSING: &str = "Hold se ferme.";
+/// How long a request waits for the drives to be known: a Hold started for it reads them as it
+/// starts.
+#[cfg(not(test))]
+const DRIVES: Duration = Duration::from_secs(5);
+#[cfg(test)]
+const DRIVES: Duration = Duration::from_millis(50);
+
+pub(super) const CLOSING: &str = "Hold se ferme.";
 const STARTING: &str = "Hold démarre : les lecteurs ne sont pas encore connus, réessayez.";
-const STOPPED: &str = "La demande a été arrêtée.";
+pub(super) const STOPPED: &str = "La demande a été arrêtée.";
 const NOT_STARTED: &str = "La recherche n'a pas pu démarrer.";
 
-type Answer = Result<Reply, String>;
+pub(super) type Answer = Result<Reply, String>;
 
 /// The reply to `request`; what was not carried out says why, in French.
 pub(super) fn answer(session: &Session, request: Request) -> Reply {
@@ -60,19 +68,33 @@ pub(super) fn answer(session: &Session, request: Request) -> Reply {
                 timeout_s,
             } => search_files(session, env, rule, max, timeout_s),
             Request::Show { path } => show(session, &path),
+            acts => ops::answer(session, &env, acts),
         },
     };
     answer.unwrap_or_else(failed)
 }
 
 /// The path an agent gave, tidied.
-fn absolute(given: &str) -> Result<PathBuf, String> {
+pub(super) fn absolute(given: &str) -> Result<PathBuf, String> {
     path::clean(given).ok_or_else(|| {
         format!(r"Il faut un chemin complet, comme C:\Projets : « {given} » n'en est pas un.")
     })
 }
 
+/// Waits until the drives are known, [`DRIVES`] at most.
+fn wait_for_drives(session: &Session) {
+    let until = Instant::now() + DRIVES;
+    let unknown = |core: &Core| !core.drives_known();
+    while session.agents.hub.read(unknown) == Some(true)
+        && !session.is_over()
+        && Instant::now() < until
+    {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 fn status(session: &Session) -> Answer {
+    wait_for_drives(session);
     let status = session.agents.hub.read(Core::agent_status);
     status.map(Reply::Status).ok_or_else(|| CLOSING.into())
 }
@@ -130,6 +152,7 @@ fn search_names(
 ) -> Answer {
     let agents = &session.agents;
     let under = under.map(absolute).transpose()?;
+    wait_for_drives(session);
     // (before the search: a drive ready meanwhile is said left out rather than whole)
     let not_indexed = left_out(session, under.as_deref())?;
     let max = max.clamp(1, MOST) as usize;
@@ -282,8 +305,6 @@ fn search_files(
     }))
 }
 
-/// Opens `given` in the window, as a launch of `hold.exe` does, then brings the window to the
-/// front.
 fn show(session: &Session, given: &str) -> Answer {
     let agents = &session.agents;
     let path = absolute(given)?;
@@ -293,8 +314,27 @@ fn show(session: &Session, given: &str) -> Answer {
     } else {
         OpenRequest::Select(text)
     };
-    let opened = move |core: &mut Core| ((), core.open_request(request));
-    agents.hub.intent_wait(opened).ok_or(CLOSING)?;
+    open(session, request)
+}
+
+/// Does `request` in the window, as a launch of `hold.exe` does, then brings the window to the
+/// front.
+///
+/// Nothing the person sees moves once the agent left or its access was turned off, however long the
+/// disk took to say what is there.
+pub(super) fn open(session: &Session, request: OpenRequest) -> Answer {
+    let (agents, agent) = (&session.agents, session.agent.ok_or(CLOSING)?);
+    if session.is_over() {
+        return Err(STOPPED.into());
+    }
+    let opened = move |core: &mut Core| match core.agent_is_in(agent) {
+        true => (true, core.open_request(request)),
+        false => (false, Effects::default()),
+    };
+    let opened = agents.hub.intent_wait(opened).ok_or(CLOSING)?;
+    if !opened || session.is_over() {
+        return Err(STOPPED.into());
+    }
     (agents.sources.front)();
     Ok(Reply::Done)
 }

@@ -26,6 +26,13 @@ pub enum SettingChange {
     Letters(Letters),
     /// The function key bar shown (`functionBar`).
     FunctionBar(bool),
+    /// Agents may connect (`agents`). On, it also ends [`Core::hold_agents`]; off while the file is
+    /// broken, it is for this run.
+    Agents(bool),
+    /// The agents' access as it was, with what kept them out for this run: what Annuler puts back,
+    /// and nothing written off for good that was not. Kept by the state only.
+    #[serde(skip)]
+    AgentsBack(AgentsAccess),
     /// The program F4 opens files in (`editor`); `None` for Windows' own.
     Editor(Option<String>),
     /// Thème (`theme`).
@@ -145,6 +152,37 @@ pub struct DriveChoice {
     pub on: bool,
 }
 
+/// Whether agents may connect, and why not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentsAccess {
+    /// `agents`, which is written.
+    pub(crate) on: bool,
+    /// They may not for now, whatever `on` says ([`Core::hold_agents`]).
+    pub(crate) held: bool,
+    /// What the person chose while the file was broken, for this run: it goes before the others.
+    pub(crate) for_run: Option<bool>,
+}
+
+impl AgentsAccess {
+    /// They follow the setting `on`.
+    pub(crate) fn new(on: bool) -> Self {
+        Self {
+            on,
+            held: false,
+            for_run: None,
+        }
+    }
+
+    fn may_connect(self) -> bool {
+        self.for_run.unwrap_or(self.on && !self.held)
+    }
+
+    /// The choice of this run is not what is written.
+    fn only_for_run(self) -> bool {
+        self.for_run.is_some_and(|on| on != self.on)
+    }
+}
+
 /// The searches Hold keeps: Ctrl F's and Alt F7's names.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchHistory {
@@ -159,7 +197,7 @@ pub struct SearchHistory {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SettingsSection {
-    /// Général: theme, accent, startup tabs and panes.
+    /// Général: theme, accent, startup tabs and panes (not the agents' access: a reset gives none).
     General,
     /// Affichage: the interface's size, hidden files.
     Display,
@@ -316,6 +354,84 @@ pub enum SettingsFile {
     NotKept,
 }
 
+/// Why the settings could not be saved, five times running (spec « Les réglages qui ne
+/// peuvent pas être enregistrés »): what Windows said, and its sort, from which the view words
+/// the reason in French.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveFailure {
+    /// The sort of the failure, for the reason the banner's title gives.
+    pub kind: SaveFailKind,
+    /// Windows' error code, when Windows gave one (`None` elsewhere).
+    pub code: Option<i32>,
+    /// The error as Windows wrote it, its code included: the banner's detail line.
+    pub message: String,
+    /// The settings file.
+    pub path: String,
+}
+
+/// The sort of a failed save: one per line of the spec's table « Comment s'écrit la raison ».
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SaveFailKind {
+    /// « le disque est plein ».
+    DiskFull,
+    /// « le support est protégé en écriture ».
+    ReadOnlyMedia,
+    /// « Windows refuse l'écriture du fichier ».
+    AccessDenied,
+    /// « un autre programme utilise le fichier ».
+    InUse,
+    /// « le dossier des réglages est introuvable ».
+    FolderMissing,
+    /// « erreur de Windows <code> », or « erreur inconnue » without a code.
+    Other,
+}
+
+impl SaveFailKind {
+    /// The sort of an error of `kind`, with Windows' error `code` when there is one.
+    #[must_use]
+    pub fn of(kind: std::io::ErrorKind, code: Option<i32>) -> Self {
+        use std::io::ErrorKind as K;
+        // (Windows' code first: it says more than the kind, as 32, a file in use, whose kind
+        // is only « other »)
+        match code {
+            Some(112 | 39) => return SaveFailKind::DiskFull,
+            Some(19) => return SaveFailKind::ReadOnlyMedia,
+            Some(5) => return SaveFailKind::AccessDenied,
+            Some(32 | 33) => return SaveFailKind::InUse,
+            Some(3) => return SaveFailKind::FolderMissing,
+            _ => {}
+        }
+        match kind {
+            K::StorageFull => SaveFailKind::DiskFull,
+            K::ReadOnlyFilesystem => SaveFailKind::ReadOnlyMedia,
+            K::PermissionDenied => SaveFailKind::AccessDenied,
+            K::NotFound => SaveFailKind::FolderMissing,
+            _ => SaveFailKind::Other,
+        }
+    }
+}
+
+impl SaveFailure {
+    /// The failure of a save of `path` that failed with `error`. Windows' code is kept under
+    /// Windows only: elsewhere the same numbers mean other errors.
+    #[must_use]
+    pub fn new(error: &std::io::Error, path: &std::path::Path) -> Self {
+        let code = if cfg!(windows) {
+            error.raw_os_error()
+        } else {
+            None
+        };
+        SaveFailure {
+            kind: SaveFailKind::of(error.kind(), code),
+            code,
+            message: error.to_string(),
+            path: path.display().to_string(),
+        }
+    }
+}
+
 /// What a note is about: the section of the Settings window that shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -415,7 +531,7 @@ pub struct SettingsValues {
     pub letters: Letters,
     /// `functionBar`.
     pub function_bar: bool,
-    /// `agents`.
+    /// `agents`, but off while [`Core::hold_agents`] lasts: what the switch shows is what holds.
     pub agents: bool,
     /// `editor`.
     pub editor: Option<String>,
@@ -439,10 +555,16 @@ pub struct SettingsValues {
 pub struct SettingsView {
     /// Where the file stands.
     pub file: SettingsFile,
+    /// The settings could not be saved, five times running: why, the last time. `None` once
+    /// a save works, and while the file no longer reads (its own banner keeps the place).
+    pub not_saved: Option<SaveFailure>,
     /// The entries written by hand that Hold could not read.
     pub notes: Vec<SettingsNote>,
     /// The last change, for the bottom line.
     pub last: Option<LastChange>,
+    /// The agents' access shown was chosen while the file was broken, for this run: the file
+    /// says the contrary.
+    pub agents_for_run: bool,
     /// The values.
     pub values: SettingsValues,
     /// Each setting's default, as `values` writes it: « Rétablir cette rubrique » lists
@@ -515,6 +637,8 @@ pub struct DriveRow {
 #[derive(Debug, Default)]
 pub(crate) struct SettingsState {
     pub(crate) file: SettingsFile,
+    /// The settings could not be saved, five times running ([`SettingsView::not_saved`]).
+    pub(crate) not_saved: Option<SaveFailure>,
     /// Notes on settings that took their default when the file was read last.
     pub(crate) read_notes: Vec<String>,
     /// Notes on `keymap`, kept from the last time it was read.
@@ -538,6 +662,7 @@ impl SettingChange {
             Self::ShowHidden(_) => "showHidden",
             Self::Letters(_) => "letters",
             Self::FunctionBar(_) => "functionBar",
+            Self::Agents(_) | Self::AgentsBack(_) => "agents",
             Self::Editor(_) => "editor",
             Self::Theme(_) => "theme",
             Self::Accent(_) => "accent",
@@ -638,15 +763,16 @@ impl Core {
     }
 
     /// The settings file there at launch could not be used: the person may have turned `agents`
-    /// off in it, so none connects until a file is read ([`reload_settings`](Self::reload_settings)).
-    /// The setting itself, which is written, does not change.
+    /// off in it, so none connects until a file is read ([`reload_settings`](Self::reload_settings))
+    /// or the person turns them on ([`SettingChange::Agents`]). The setting itself, which is written,
+    /// does not change.
     pub fn hold_agents(&mut self) {
-        self.agents_held = true;
+        self.agents_access.held = true;
     }
 
     /// Whether agents may connect now.
     pub fn agents_may_connect(&self) -> bool {
-        self.agents_on && !self.agents_held
+        self.agents_access.may_connect()
     }
 
     /// Applies one setting changed in the Settings window; the hub then saves the settings
@@ -674,7 +800,10 @@ impl Core {
         let Some(undo) = self.settings_state.undo.take() else {
             return fx;
         };
-        let put_back = undo.clone();
+        let put_back = match &undo {
+            SettingChange::AgentsBack(access) => SettingChange::Agents(access.may_connect()),
+            other => other.clone(),
+        };
         // (`Several` cannot be sent to the views: a drive's box put back says the box)
         let several = matches!(put_back, SettingChange::Several(_));
         let reset = (self.settings_state.last.as_ref())
@@ -709,6 +838,8 @@ impl Core {
             SettingChange::ShowHidden(_) => SettingChange::ShowHidden(self.show_hidden),
             SettingChange::Letters(_) => SettingChange::Letters(self.letters),
             SettingChange::FunctionBar(_) => SettingChange::FunctionBar(self.function_bar),
+            // (what holds now, which the switch shows)
+            SettingChange::Agents(_) => SettingChange::Agents(self.agents_may_connect()),
             SettingChange::Editor(_) => SettingChange::Editor(self.editor.clone()),
             SettingChange::CommandHistory(_) => {
                 SettingChange::CommandHistory(self.command_history.clone())
@@ -757,7 +888,8 @@ impl Core {
             }),
             SettingChange::Favorites(_) => SettingChange::Favorites(self.favorites.clone()),
             SettingChange::Keymap(_) => SettingChange::Keymap(self.keymap_state()),
-            other @ (SettingChange::Reset(_)
+            other @ (SettingChange::AgentsBack(_)
+            | SettingChange::Reset(_)
             | SettingChange::Several(_)
             | SettingChange::IndexDrive(_)
             | SettingChange::Favorite(_)
@@ -849,6 +981,24 @@ impl Core {
             }
             SettingChange::FunctionBar(on) => {
                 SettingChange::FunctionBar(std::mem::replace(&mut self.function_bar, on))
+            }
+            SettingChange::Agents(on) => {
+                let access = &mut self.agents_access;
+                let before = *access;
+                let broken = matches!(self.settings_state.file, SettingsFile::Broken { .. });
+                if broken {
+                    // (nothing is written: the file mended says again what holds)
+                    access.for_run = Some(on);
+                } else {
+                    // (the person says it: no need to wait for the file)
+                    *access = AgentsAccess::new(on);
+                }
+                fx.agents = true;
+                SettingChange::AgentsBack(before)
+            }
+            SettingChange::AgentsBack(access) => {
+                fx.agents = true;
+                SettingChange::AgentsBack(std::mem::replace(&mut self.agents_access, access))
             }
             SettingChange::Editor(e) => {
                 SettingChange::Editor(std::mem::replace(&mut self.editor, e))
@@ -1068,11 +1218,15 @@ impl Core {
         }
         if changed!(agents) {
             touched.push("agents");
-            self.agents_on = read.agents;
+            self.agents_access.on = read.agents;
+            // (turned off by hand since the last reading: at once, whatever was chosen for the run)
+            if !read.agents && before.is_some() {
+                self.agents_access.for_run = None;
+            }
             fx.agents = true;
         }
         // (a file is read at last: what it says holds)
-        fx.agents |= std::mem::take(&mut self.agents_held);
+        fx.agents |= std::mem::take(&mut self.agents_access.held);
         if changed!(editor) {
             touched.push("editor");
             self.editor = read.editor.clone();
@@ -1283,7 +1437,24 @@ impl Core {
 
     /// The settings file no longer reads (`Broken`), or reads again after it was (`Ok`).
     pub fn settings_file_changed(&mut self, file: SettingsFile) {
+        // (the broken file's banner keeps the place: Hold writes nothing then)
+        if matches!(file, SettingsFile::Broken { .. }) {
+            self.settings_state.not_saved = None;
+        }
         self.settings_state.file = file;
+    }
+
+    /// The settings could not be saved, five times running, the last time for `reason`; a
+    /// newer reason replaces the one said.
+    pub fn settings_save_failed(&mut self, reason: SaveFailure) {
+        if !matches!(self.settings_state.file, SettingsFile::Broken { .. }) {
+            self.settings_state.not_saved = Some(reason);
+        }
+    }
+
+    /// A save worked: the settings are on disk again.
+    pub fn settings_saved(&mut self) {
+        self.settings_state.not_saved = None;
     }
 
     /// The keys changed from the defaults, as written; the table follows at once.
@@ -1316,13 +1487,15 @@ impl Core {
         }
         SettingsView {
             file: s.file.clone(),
+            not_saved: s.not_saved.clone(),
             notes,
             last: s.last.clone(),
+            agents_for_run: self.agents_access.only_for_run(),
             values: SettingsValues {
                 show_hidden: self.show_hidden,
                 letters: self.letters,
                 function_bar: self.function_bar,
-                agents: self.agents_on,
+                agents: self.agents_may_connect(),
                 editor: self.editor.clone(),
                 command_history: self.command_history.len(),
                 index_drives: self.search.index_drives.clone(),

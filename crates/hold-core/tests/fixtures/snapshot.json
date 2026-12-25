@@ -540,6 +540,11 @@
       "context": "list"
     },
     {
+      "keys": "Ctrl+Shift+J",
+      "action": "showAgents",
+      "context": "list"
+    },
+    {
       "keys": "Ctrl+Alt+P",
       "action": "pauseAll",
       "context": "list"
@@ -1130,6 +1135,7 @@
     "canUndo": false,
     "canRedo": false
   },
+  "agents": null,
   "dialog": null,
   "preview": null,
   "viewer": null,
@@ -1140,8 +1146,15 @@
     "file": {
       "state": "ok"
     },
+    "notSaved": {
+      "kind": "diskFull",
+      "code": 112,
+      "message": "There is not enough space on the disk. (os error 112)",
+      "path": "C:\\Users\\jde\\AppData\\Roaming\\Hold\\settings.json"
+    },
     "notes": [],
     "last": null,
+    "agentsForRun": false,
     "values": {
       "showHidden": false,
       "letters": "quickFilter",

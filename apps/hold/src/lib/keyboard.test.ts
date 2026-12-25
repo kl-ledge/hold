@@ -559,7 +559,7 @@ test("the viewer and the quick view have their own keys, and + is typed with Shi
 function keydownIn(views: Partial<ViewKeys>, init: KeyboardEventInit, target: HTMLElement = document.body) {
   const ran: unknown[] = [];
   const line = lineKeys();
-  const all: ViewKeys = { viewer: null, quick: false, tab: vi.fn(), scroll: vi.fn(), selectAll: vi.fn(), ...views };
+  const all: ViewKeys = { viewer: false, covered: false, quick: false, tab: vi.fn(), scroll: vi.fn(), selectAll: vi.fn(), ...views };
   const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
   const on = (e: Event) => handleKey(e as KeyboardEvent, keymap, (a) => ran.push(a), line, all);
   document.body.append(target === document.body ? "" : target);
@@ -570,7 +570,7 @@ function keydownIn(views: Partial<ViewKeys>, init: KeyboardEventInit, target: HT
 }
 
 test("while the viewer is open only its keys act, and nothing reaches the panes or the command line", () => {
-  const viewer = { viewer: "open" } as const;
+  const viewer = { viewer: true };
   for (const [init, action] of [
     [{ key: "ArrowDown", code: "ArrowDown" }, "viewerNext"],
     [{ key: "ArrowLeft", code: "ArrowLeft" }, "viewerPrevious"],
@@ -603,14 +603,14 @@ test("while the viewer is open only its keys act, and nothing reaches the panes 
 });
 
 test("a key held in the viewer goes from file to file, but opens and closes once", () => {
-  const viewer = { viewer: "open" } as const;
+  const viewer = { viewer: true };
   expect(keydownIn(viewer, { key: "ArrowDown", code: "ArrowDown", repeat: true }).ran).toEqual(["viewerNext"]);
   expect(keydownIn(viewer, { key: "PageDown", code: "PageDown", repeat: true }).ran).toEqual(["scrollPageDown"]);
   for (const key of ["Enter", "F3", "F4", "Escape"]) expect(keydownIn(viewer, { key, code: key, repeat: true }).ran, key).toEqual([]);
 });
 
 test("in the viewer Tab stays among its buttons, Ctrl C is the text's, a button keeps Entrée and Espace", () => {
-  const viewer = { viewer: "open" } as const;
+  const viewer = { viewer: true };
   const back = keydownIn(viewer, { key: "Tab", code: "Tab", shiftKey: true });
   expect(back.views.tab).toHaveBeenCalledWith(true);
   expect(back.event.defaultPrevented).toBe(true);
@@ -623,17 +623,26 @@ test("in the viewer Tab stays among its buttons, Ctrl C is the text's, a button 
   expect(keydownIn(viewer, { key: "ArrowDown", code: "ArrowDown" }, document.createElement("button")).ran).toEqual(["viewerNext"]);
 });
 
-test("a window over the viewer has the keys: none reaches the viewer behind it", () => {
-  const { ran, event } = keydownIn({ viewer: "covered" }, { key: "Escape", code: "Escape" });
-  expect([ran, event.defaultPrevented]).toEqual([[], true]);
+test("a window has the keys: none reaches the panes nor the viewer behind it", () => {
+  for (const viewer of [true, false]) {
+    for (const key of ["Escape", "Enter", "F8", "x", "ArrowDown"]) {
+      const { ran, event, line } = keydownIn({ viewer, covered: true }, { key, code: key });
+      expect([ran, event.defaultPrevented], key).toEqual([[], true]);
+      expect(line.type).not.toHaveBeenCalled();
+    }
+    // (Tab goes into the window)
+    expect(keydownIn({ viewer, covered: true }, { key: "Tab", code: "Tab" }).event.defaultPrevented).toBe(false);
+  }
   // from the viewer behind (F5 would reload the WebView)
   const behind = document.createElement("div");
   behind.setAttribute("role", "dialog");
+  behind.setAttribute("aria-modal", "true");
   behind.className = "hold-viewer";
-  expect(keydownIn({ viewer: "covered" }, { key: "F5", code: "F5" }, behind).event.defaultPrevented).toBe(true);
+  expect(keydownIn({ viewer: true, covered: true }, { key: "F5", code: "F5" }, behind).event.defaultPrevented).toBe(true);
   const over = document.createElement("div");
   over.setAttribute("role", "dialog");
-  expect(keydownIn({ viewer: "covered" }, { key: "Escape", code: "Escape" }, over).event.defaultPrevented).toBe(false);
+  over.setAttribute("aria-modal", "true");
+  expect(keydownIn({ viewer: true, covered: true }, { key: "Escape", code: "Escape" }, over).event.defaultPrevented).toBe(false);
 });
 
 test("the quick view with the keyboard: arrows and pages scroll it, Tab and Échap leave it, the other keys are the list's", () => {
@@ -692,7 +701,7 @@ test("F4 and Ctrl Q held down act once, wherever the keyboard is; the cursor's k
     { key: "q", code: "KeyA", ctrlKey: true, repeat: true },
   ];
   for (const init of held) {
-    for (const views of [{}, { quick: true }, { viewer: "open" }] as const) {
+    for (const views of [{}, { quick: true }, { viewer: true }]) {
       const { ran, event } = keydownIn(views, init);
       expect(ran, init.key).toEqual([]);
       expect(event.defaultPrevented, init.key).toBe(true);
@@ -718,8 +727,9 @@ test("Ctrl Alt T and Ctrl , held down act once: one terminal, one Paramètres", 
 
 test("a key held as the viewer closes does nothing in the list until it is let go", () => {
   const ran: unknown[] = [];
-  let viewer: ViewKeys["viewer"] = "open";
-  const views = (): ViewKeys => ({ viewer, quick: false, tab: () => {}, scroll: () => {}, selectAll: () => {} });
+  let viewer = true;
+  let covered = false;
+  const views = (): ViewKeys => ({ viewer, covered, quick: false, tab: () => {}, scroll: () => {}, selectAll: () => {} });
   const stop = installKeyboard(window, () => ({ keymap, run: (a) => ran.push(a), views: views() }));
   const send = (type: string, key: string, repeat = false) => {
     const event = new KeyboardEvent(type, { key, code: key, repeat, bubbles: true, cancelable: true });
@@ -728,7 +738,7 @@ test("a key held as the viewer closes does nothing in the list until it is let g
   };
   try {
     send("keydown", "F3");
-    viewer = null;
+    viewer = false;
     expect(send("keydown", "F3", true).defaultPrevented).toBe(true);
     expect(ran).toEqual(["viewerClose"]);
     // another key, held from the list, repeats there
@@ -737,6 +747,13 @@ test("a key held as the viewer closes does nothing in the list until it is let g
     send("keyup", "F3");
     send("keydown", "F3");
     expect(ran).toEqual(["viewerClose", "down", "view"]);
+    // nor the Entrée that answered a window
+    covered = true;
+    send("keydown", "Enter");
+    covered = false;
+    expect(send("keydown", "Enter", true).defaultPrevented).toBe(true);
+    send("keyup", "Enter");
+    expect(ran).toHaveLength(3);
   } finally {
     stop();
   }

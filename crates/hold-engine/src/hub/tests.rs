@@ -192,6 +192,8 @@ struct App {
     published: AtomicUsize,
     opened: Mutex<Vec<PathBuf>>,
     quit: AtomicBool,
+    /// How many times the installer was asked for.
+    installs: AtomicUsize,
     /// How many times `agents` was said to have changed.
     agents: AtomicUsize,
     logs: Mutex<Vec<String>>,
@@ -224,6 +226,10 @@ impl Outside for App {
 
     fn quit(&self) {
         self.quit.store(true, Ordering::SeqCst);
+    }
+
+    fn install_update(&self) {
+        self.installs.fetch_add(1, Ordering::SeqCst);
     }
 
     fn agents_changed(&self) {
@@ -331,7 +337,11 @@ fn rig_with(settings_path: Option<PathBuf>, frame: Duration) -> Rig {
 
 /// A rig whose folder sizes are kept in `kept_sizes`.
 fn rig_full(settings_path: Option<PathBuf>, frame: Duration, kept_sizes: Option<PathBuf>) -> Rig {
-    let start = settings_path.map(|path| crate::settings_file::SettingsStart { path, read: None });
+    let start = settings_path.map(|path| crate::settings_file::SettingsStart {
+        path,
+        read: None,
+        unwritten: false,
+    });
     rig_on(Settings::default(), start, frame, kept_sizes)
 }
 
@@ -349,6 +359,7 @@ fn rig_on(
         published: AtomicUsize::new(0),
         opened: Mutex::new(Vec::new()),
         quit: AtomicBool::new(false),
+        installs: AtomicUsize::new(0),
         agents: AtomicUsize::new(0),
         logs: Mutex::new(Vec::new()),
         launched: Mutex::new(Vec::new()),
