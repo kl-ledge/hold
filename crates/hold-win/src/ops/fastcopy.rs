@@ -1081,8 +1081,10 @@ fn drop_part(tmp: &Path, run: &Run) {
     }
 }
 
-/// How long, in all, the temporary files left are tried again.
+/// How long, in all, the temporary files left are tried again; and once the copies are cancelled,
+/// which Hold's end does too, and does not wait for long.
 const PARTS_WAIT: Duration = Duration::from_secs(2);
+const PARTS_WAIT_CANCELLED: Duration = Duration::from_millis(500);
 
 /// The end of a run: removes the temporary files that could not go when their copy ended.
 fn drop_parts_left(run: &Run) {
@@ -1093,7 +1095,11 @@ fn drop_parts_left(run: &Run) {
         if left.is_empty() {
             return;
         }
-        if since.elapsed() >= PARTS_WAIT {
+        let wait = match run.cancelled() {
+            true => PARTS_WAIT_CANCELLED,
+            false => PARTS_WAIT,
+        };
+        if since.elapsed() >= wait {
             break;
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -1370,7 +1376,8 @@ fn run_jobs(mut p: Plan, tracker: &Tracker, threads: usize, moving: bool) -> Out
                     let was = copies.then(|| AsCopied::now(&j.src).ok()).flatten();
                     match run_job(j, &run) {
                         Ok(()) => {
-                            if results.contains(j.dst.as_path()) {
+                            // (a file whose source then stays is undone by itself)
+                            if copies || results.contains(j.dst.as_path()) {
                                 tracker.lands(&j.dst);
                             }
                             lock(&done).push((i, was));
