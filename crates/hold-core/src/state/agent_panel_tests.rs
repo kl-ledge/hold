@@ -705,6 +705,19 @@ fn the_action_counts_what_failed_or_what_was_done_before_a_stop() {
     let it = row(&core, id);
     assert_eq!(it.state, AgentRowState::Stopped);
     assert_eq!(it.action, "Déplacer 300 fichiers, 41 déplacés");
+    // undone, it counts nothing any more: all of it is back
+    let (undo, _) = core.agent_undo(None, id).expect("undone");
+    let back = moved(41).into_iter().map(|d| match d {
+        Done::Moved { from, to } => Done::Moved { from: to, to: from },
+        other => other,
+    });
+    core.on_op_done(undo, did(back.collect()));
+    let it = row(&core, id);
+    assert_eq!(it.state, AgentRowState::Undone);
+    assert_eq!(
+        (&*it.action, &*it.action_tip),
+        ("Déplacer 300 fichiers", "Déplacer 300 fichiers")
+    );
 
     let copy12 = Work::Transfer {
         mode: Mode::Copy,

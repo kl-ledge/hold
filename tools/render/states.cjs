@@ -1690,11 +1690,20 @@ for (const scene of ["wsl-introuvable", "wsl-casse"]) {
 /** The panel in every state, as Rust gives it (crates/hold-core/tests/fixtures/agents.json). */
 const AGENTS = JSON.parse(fs.readFileSync(path.join(root, "crates/hold-core/tests/fixtures/agents.json"), "utf8"));
 let agentOp = 0;
+/** When the lines that ended ended, as the fixture has it. */
+const ENDED_AT = 1797780780000;
+/** What a line does, without where: `Déplacer 12 fichiers`, `Renommer a en b`. */
+const actionOf = (title) => (title.startsWith("Renommer ") ? title.replace(" → ", " en ") : title.split(" → ")[0]);
 /** A line of the panel. */
 const op = (state, title, status, detail, more = {}) => ({
   id: ++agentOp,
   title,
   titleTip: title,
+  action: actionOf(title),
+  actionTip: actionOf(title),
+  from: null,
+  to: title.includes(" → ") && !title.startsWith("Renommer ") ? title.split(" → ")[1] : null,
+  endedAt: ["done", "undone", "stopped", "refused", "errors"].includes(state) ? ENDED_AT : null,
   state,
   status,
   percent: null,
@@ -1709,7 +1718,7 @@ const op = (state, title, status, detail, more = {}) => ({
 const asks = (title, detail) => op("approval", title, "attend votre réponse", detail, { canShow: false });
 const moving = () => op("running", "Déplacer 12 fichiers → D:\\Factures", `62${NBSP}%`, "184 Mo/s · encore 0:41", { percent: 62 });
 const undoable = { canUndo: true };
-const renamed = () => op("done", "Renommer scan.pdf → facture-12.pdf", "fini", "dans D:\\Factures", undoable);
+const renamed = () => op("done", "Renommer scan.pdf → facture-12.pdf", "", "dans D:\\Factures", undoable);
 /** codex, gone. */
 const codex = () => ({
   name: "codex",
@@ -1719,8 +1728,8 @@ const codex = () => ({
   display: "Codex",
   connected: false,
   ops: [
-    op("done", "Compresser photos-noel → photos-noel.zip", "fini", "dans E:\\Sauvegarde, 214 Mo", undoable),
-    op("done", "Créer le dossier 2026-12", "fini", "dans E:\\Sauvegarde", undoable),
+    op("done", "Compresser photos-noel → photos-noel.zip", "", "dans E:\\Sauvegarde, 214 Mo", undoable),
+    op("done", "Créer le dossier 2026-12", "", "dans E:\\Sauvegarde", undoable),
   ],
 });
 /** The panel with claude-code's `ops`, then `others`. */
@@ -1778,7 +1787,7 @@ const AGENT_SCENES = {
       op(
         "done",
         "Déplacer « Compte rendu de la réuni…version finale.docx » → D:\\Projets\\…\\Comptes rendus",
-        "fini",
+        "",
         "depuis C:\\Users\\moi\\…\\Téléchargements",
         undoable,
       ),
@@ -1819,6 +1828,13 @@ for (const [name, set] of Object.entries(AGENT_SCENES)) {
   LOT6[`agents-${name}`] = (s) => {
     s.ops = structuredClone(s.ops);
     set(s);
+    // (each agent as Rust names it, where a scene gives its name only)
+    for (const a of s.agents?.agents ?? []) {
+      a.client ??= a.name;
+      a.harness ??= a.client === "claude-code" ? "claude" : a.client === "codex" ? "codex" : null;
+      a.nth ??= null;
+      a.display ??= { claude: "Claude Code", codex: "Codex" }[a.harness] ?? a.client;
+    }
   };
   for (const size of [
     [1180, 760],
