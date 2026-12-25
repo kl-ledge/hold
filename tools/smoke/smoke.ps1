@@ -2,18 +2,17 @@
 # of the cards, which only a click reaches) and checks what
 # comes out: on the disk, in its trace, in its page and in the pixels of the screen.
 #
-#   pwsh tools/smoke/smoke.ps1 -Installer <Hold_x.y.z_x64-setup.exe> -Mcp <hold-mcp.exe> -Out <folder>
+#   pwsh tools/smoke/smoke.ps1 -Installer <Hold_x.y.z_x64-setup.exe> -Out <folder>
 #
 # For a throwaway Windows (.github/workflows/build-windows.yml): it installs Hold for the
 # current user, changes the screen's size and takes the keyboard. Refused elsewhere unless
-# -Anywhere is given. Every check runs even after another failed; the exit code is 1 if one
+# -Anywhere is given, and then without the checks that use the account's own settings, or that
+# update and uninstall Hold. Every check runs even after another failed; the exit code is 1 if one
 # did. <folder> gets a numbered picture of the screen for each gesture, Hold's trace, what it
 # wrote to stderr, what its page logged, and results.json.
 
 param(
     [Parameter(Mandatory)][string]$Installer,
-    # (built beside the installer, which does not bring it yet)
-    [Parameter(Mandatory)][string]$Mcp,
     [Parameter(Mandatory)][string]$Out,
     [switch]$Anywhere
 )
@@ -25,7 +24,6 @@ if (-not $env:GITHUB_ACTIONS -and -not $Anywhere) {
 
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
-$Mcp = (Resolve-Path $Mcp).Path
 $Repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $Work = Join-Path ($env:RUNNER_TEMP ?? $env:TEMP) 'hold-smoke'
 $HoldTemp = Join-Path ([System.IO.Path]::GetTempPath()) 'Hold'
@@ -58,6 +56,8 @@ function Add-Warning([string]$Message) {
 
 function Step([string]$Name, [scriptblock]$Body) {
     $before = $script:Shots.Count
+    $script:Run.Since = [datetime]::UtcNow
+    $script:Run.Check = $Name
     $script:Warnings.Clear()
     $failure = $null
     try { & $Body | Out-Host }
@@ -74,6 +74,8 @@ function Step([string]$Name, [scriptblock]$Body) {
 . (Join-Path $PSScriptRoot 'page.ps1')
 . (Join-Path $PSScriptRoot 'fixtures.ps1')
 . (Join-Path $PSScriptRoot 'agents.ps1')
+. (Join-Path $PSScriptRoot 'installer.ps1')
+. (Join-Path $PSScriptRoot 'limit.ps1')
 
 # ---- starting and closing ------------------------------------------------------------
 
@@ -141,7 +143,7 @@ function Assert-Closed {
 }
 
 function Stop-Leftover {
-    if ($script:Hold -and -not $script:Hold.HasExited) { $script:Hold.Kill($true); $script:Hold.WaitForExit() }
+    if ($script:Hold -and -not $script:Hold.HasExited) { $script:Hold.Kill($true); [void]$script:Hold.WaitForExit(15000) }
 }
 
 function Save-Trace([string]$Name) {
@@ -383,6 +385,8 @@ function Wait-Answered {
 
 # ======================================================================================
 
+# (the job has 20 min: enough is left to keep the pictures and the traces. A whole run takes about 5)
+[void](Start-Limit 15 $script:Results $Out)
 try {
     if (Test-Path $Work) { Remove-Item -Recurse -Force $Work }
     New-Item -ItemType Directory $Work | Out-Null
@@ -395,10 +399,13 @@ try {
     Write-Host "Windows: $([Environment]::OSVersion.Version), $((Get-Culture).Name)"
 
     $Exe = Join-Path $env:LOCALAPPDATA 'Hold\hold.exe'
+    # (what agents launch, and what starts the hold.exe beside it)
+    $Mcp = Join-Path (Split-Path $Exe) 'hold-mcp.exe'
     Step 'the installer installs silently' {
-        $setup = Start-Process $Installer '/S' -PassThru -Wait
-        Assert-That ($setup.ExitCode -eq 0) "the installer's exit code is $($setup.ExitCode)"
+        $code = Invoke-Setup $Installer '/S'
+        Assert-That ($code -eq 0) "the installer's exit code is $code"
         Assert-That (Test-Path $Exe) "$Exe is not there"
+        Assert-That (Test-Path $Mcp) "$Mcp is not there"
     }
     Step 'the licence and the notices are beside the program' {
         foreach ($name in 'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES.txt') {
@@ -671,9 +678,16 @@ try {
     # ---- the keyboard: letters, Ctrl /, Ctrl F, Ctrl W ----
     Step 'letters filter the pane, Ctrl / goes to the command line and keeps the filter' {
         Reset-Panes
-        Send-Text 'seul'
-        # (`..` is a row)
-        [void](Wait-Until 'the pane shows seul.txt alone' 5 { (Get-Tab).filter -eq 'seul' -and (Get-Tab).rowCount -eq 2 })
+        # (several times: two letters swapped on their way to Hold leave another filter, and only now and then)
+        foreach ($turn in 1..5) {
+            if ($turn -gt 1) {
+                Send-Keys 'Escape'
+                [void](Wait-Until 'Escape takes the filter away' 5 { -not (Get-Tab).filter })
+            }
+            Send-Text 'seul'
+            # (`..` is a row)
+            [void](Wait-Until "the pane shows seul.txt alone, time $turn" 5 { (Get-Tab).filter -eq 'seul' -and (Get-Tab).rowCount -eq 2 })
+        }
         Save-Shot 'letters-filter'
         Send-Keys 'Ctrl+Slash'
         [void](Wait-Until 'the command line has the keyboard' 5 { Read-Page "!!document.activeElement?.closest('.hold-cmdline')" })
@@ -854,6 +868,37 @@ try {
         Assert-NoPanic
     }
     Stop-Leftover
+
+    # ---- the account's own Hold: started by an agent's call, updated, uninstalled ----
+    # (the desktop gives the Hold it starts the account's environment, %APPDATA% included)
+    if ($env:GITHUB_ACTIONS -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
+        $own = Join-Path $env:APPDATA 'Hold\settings.json'
+        $kept = "$own.before-smoke"
+        New-Item -ItemType Directory -Force (Split-Path $own) | Out-Null
+        # (one already there is from a run cut short: it is the account's)
+        if ((Test-Path $own) -and -not (Test-Path $kept)) { Copy-Item $own $kept }
+        # (the desktop reads them again as they change: Hold logs, and closes 5 s after the last agent)
+        [Environment]::SetEnvironmentVariable('HOLD_TRACE', '1', 'User')
+        [Environment]::SetEnvironmentVariable('HOLD_IDLE_EXIT', '5', 'User')
+        Start-Sleep -Seconds 2
+        try {
+            Test-Background $Mcp $Exe $AppData $Work
+            Test-Installer $Installer $Mcp $Exe $Work
+        }
+        finally {
+            foreach ($name in 'HOLD_TRACE', 'HOLD_IDLE_EXIT') { [Environment]::SetEnvironmentVariable($name, $null, 'User') }
+            try { Stop-Agent } catch { Write-Host "the agent: $_" }
+            try { Stop-Other } catch { Write-Host "the other program: $_" }
+            Get-Process hold -ErrorAction Ignore | Stop-Process -Force
+            if (Test-Path $kept) { Move-Item -Force $kept $own }
+            else { Remove-Item $own -ErrorAction Ignore }
+        }
+    }
+    else {
+        Step 'left out: Hold closed, updated, uninstalled' {
+            Add-Warning "not a runner of GitHub's: these checks replace the account's settings and uninstall its Hold"
+        }
+    }
 }
 catch {
     # (the run itself broke, outside a check)
@@ -863,12 +908,8 @@ catch {
 finally {
     Stop-Leftover
     if ($script:TraceFile) { Save-Trace 'last' }
-    ConvertTo-Json -Depth 5 -InputObject $script:Results | Set-Content -Encoding utf8NoBOM (Join-Path $Out 'results.json')
-    $table = @('| | Check | Pictures |', '|---|---|---|') + @($script:Results | ForEach-Object {
-            "| $($_.passed ? 'ok' : '**FAILED**') | $($_.check)$($_.failure ? " : $($_.failure -replace '\|', '/' -replace '\s+', ' ')" : '')$($_.warnings | ForEach-Object { "<br>warning: $($_ -replace '\|', '/')" }) | $($_.shots -join ', ') |"
-        })
-    $table | Out-Host
-    if ($env:GITHUB_STEP_SUMMARY) { $table | Add-Content -Encoding utf8NoBOM $env:GITHUB_STEP_SUMMARY }
+    $script:Run.Over = $true
+    Write-Results $script:Results $Out
 }
 
 $failed = @($script:Results | Where-Object { -not $_.passed }).Count

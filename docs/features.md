@@ -133,7 +133,7 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 
 ## Agents
 
-Spec : [`2026-12-24-hold-agents-design.md`](specs/2026-12-24-hold-agents-design.md). Maquette : [`mockups/agents/`](mockups/agents/index.html).
+Guide : [`agents.md`](agents.md). Spec : [`2026-12-24-hold-agents-design.md`](specs/2026-12-24-hold-agents-design.md). Maquette : [`mockups/agents/`](mockups/agents/index.html).
 
 | Fonctionnalité | Source | Lot | Maquette |
 |---|---|---|---|

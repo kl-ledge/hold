@@ -4,7 +4,7 @@
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use hold_mcp::link::{ClientName, Link, to_hold};
+use hold_mcp::link::{ClientName, Link, hold_beside, to_hold};
 use hold_mcp::paths::caller;
 use hold_mcp::tools::Server;
 use rmcp::ServiceExt;
@@ -44,7 +44,8 @@ fn link(options: &Options, client: &ClientName) -> Arc<dyn Link> {
         return Arc::new(hold_mcp::link::Fake);
     }
     let identifier = if options.dev { HOLD_DEV } else { HOLD };
-    Arc::new(to_hold(identifier, client.clone()))
+    let program = hold_beside(options.dev);
+    Arc::new(to_hold(identifier, program, client.clone()))
 }
 
 fn main() -> ExitCode {

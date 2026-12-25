@@ -21,7 +21,7 @@ use rmcp::service::RequestContext;
 use rmcp::{RoleServer, ServerHandler, tool, tool_handler, tool_router};
 use serde::{Deserialize, Serialize};
 
-use crate::link::{ClientName, Link};
+use crate::link::{ClientName, GivenUp, Link};
 use crate::paths::{Caller, in_words, item_name, to_caller, to_windows};
 
 /// The most items of a result, and how many without a `limit`.
@@ -672,6 +672,15 @@ impl Server {
 )]
 impl ServerHandler for Server {}
 
+/// Gives its call up as it goes; one that is over does not mind.
+struct Leaving(GivenUp);
+
+impl Drop for Leaving {
+    fn drop(&mut self) {
+        self.0.give_up();
+    }
+}
+
 impl Server {
     /// Hold's reply; what it did not carry out is an error.
     async fn ask(
@@ -684,7 +693,12 @@ impl Server {
             let _ = self.client.set(client.name);
         }
         let link = self.link.clone();
-        let reply = tokio::task::spawn_blocking(move || link.call(request)).await;
+        // (the client cancels, or this future goes with its connection: the call must not act later)
+        let leaving = Leaving(GivenUp::default());
+        let given_up = leaving.0.clone();
+        let call = tokio::task::spawn_blocking(move || link.call(request, &given_up));
+        let reply =
+            (context.ct.run_until_cancelled(call).await).ok_or("The call was cancelled.")?;
         match reply.map_err(|e| format!("hold-mcp failed: {e}"))?? {
             Reply::Failed { message } => Err(in_words(&message, &self.caller)),
             reply => Ok(reply),
