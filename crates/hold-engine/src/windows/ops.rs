@@ -12,6 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use hold_archive::{LINKS_NAMED, Secret};
 use hold_core::listing::ListError;
+use hold_core::multi_rename::{self, Stopped};
 use hold_core::ops::check::quoted;
 use hold_core::ops::dest::{self, Found};
 use hold_core::ops::messages;
@@ -95,6 +96,7 @@ impl OpSource for WinOps {
             Work::Recycle { sources } => run.recycle(sources),
             Work::Delete { sources, seen } => run.delete(sources, seen),
             Work::Rename { from, to } => run.rename(from, to),
+            Work::MultiRename { dir, names } => run.rename_all(dir, names),
             Work::NewFolder { path } => run.new_folder(path),
             Work::NewFile { path } => run.new_file(path),
             Work::Extract {
@@ -620,6 +622,7 @@ impl Part {
 fn items_of(step: &Step) -> u64 {
     match step {
         Step::RecycleMade { made, .. } => made.len().max(1) as u64,
+        Step::RenameAll { names, .. } => names.len().max(1) as u64,
         _ => 1,
     }
 }
@@ -703,14 +706,17 @@ impl<'a> Run<'a> {
             .out
             .done
             .iter()
-            .filter_map(|d| match d {
+            .flat_map(|d| match d {
                 Done::Copied { to, .. }
                 | Done::Stayed { to, .. }
                 | Done::Moved { to, .. }
-                | Done::Renamed { to, .. } => Some(to.clone()),
-                Done::Created { path } | Done::Unpacked { path, .. } => Some(path.clone()),
+                | Done::Renamed { to, .. } => vec![to.clone()],
+                Done::Created { path } | Done::Unpacked { path, .. } => vec![path.clone()],
+                Done::RenamedAll { dir, names } => {
+                    (names.iter()).map(|(_, to)| path::join(dir, to)).collect()
+                }
                 // (what came back was looked at then: it may have changed since)
-                Done::Restored { .. } | Done::Binned { .. } => None,
+                Done::Restored { .. } | Done::Binned { .. } => vec![],
             })
             .filter(|p| !seen.contains(p.as_path()))
             .collect();
@@ -1289,6 +1295,63 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// A multi-rename: all of it or nothing ([`rename_all`](crate::multi_rename::rename_all)),
+    /// never through the shell (no elevation is asked) and never over an item. What could not
+    /// be put back is said as single renames, for the undo.
+    fn rename_all(&mut self, dir: &Path, names: &[(String, String)]) {
+        let at = |name: &str| path::join(dir, name);
+        let ran = crate::multi_rename::rename_all(
+            names,
+            |name| exists(&at(name)),
+            |from, to| fileops::rename_quietly(&at(from), to),
+        );
+        let stuck = match ran {
+            Ok(()) => {
+                self.out.done.push(Done::RenamedAll {
+                    dir: dir.to_path_buf(),
+                    names: names.to_vec(),
+                });
+                return;
+            }
+            Err(stuck) => stuck,
+        };
+        let why = match stuck.error.raw_os_error() {
+            // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
+            Some(32 | 33) => Stopped::InUse,
+            // ERROR_ACCESS_DENIED
+            Some(5) => Stopped::Denied,
+            Some(code) => Stopped::Other(self.code(code)),
+            None => Stopped::Other(stuck.error.to_string()),
+        };
+        let message = multi_rename::stopped(&stuck.name, &why);
+        self.fail(stuck.name, message);
+        for (was, now) in stuck.left {
+            self.out.done.push(Done::Renamed {
+                from: at(&was),
+                to: at(&now),
+            });
+        }
+    }
+
+    /// The undo of a multi-rename: nothing is done when one of its items changed since, or when
+    /// an old name is taken by something that is not of it.
+    fn undo_rename_all(&mut self, dir: &Path, names: &[(String, String)], seen: &[Option<Stamp>]) {
+        let at = |name: &str| path::join(dir, name);
+        let ours: HashSet<String> = names.iter().map(|(now, _)| now.to_lowercase()).collect();
+        let still = (names
+            .iter()
+            .zip(seen.iter().chain(std::iter::repeat(&None))))
+        .all(|((now, _), seen)| exists(&at(now)) && unchanged(&at(now), seen.as_ref()));
+        let free = names
+            .iter()
+            .all(|(_, old)| ours.contains(&old.to_lowercase()) || !exists(&at(old)));
+        if !still || !free {
+            self.out.changed += u32::try_from(names.len()).unwrap_or(u32::MAX);
+            return;
+        }
+        self.rename_all(dir, names);
+    }
+
     fn new_folder(&mut self, at: &Path) {
         let (dir, names) = split_existing(at);
         let made = match self.ctl.quiet() {
@@ -1373,6 +1436,7 @@ impl<'a> Run<'a> {
                     }
                 }
                 Step::Move { from, to, seen } => self.undo_move(from, to, seen.as_ref()),
+                Step::RenameAll { dir, names, seen } => self.undo_rename_all(dir, names, seen),
                 Step::Rename { from, to, seen } => {
                     let case_only = path::same(from, to);
                     if !exists(from)

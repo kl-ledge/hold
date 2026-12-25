@@ -10,6 +10,7 @@
 pub mod agents;
 pub mod archive;
 pub mod command;
+pub mod compare;
 pub mod ctxmenu;
 pub mod drive;
 pub mod entry;
@@ -23,6 +24,7 @@ pub mod listing;
 pub mod look;
 pub mod mask;
 pub mod messages;
+pub mod multi_rename;
 pub mod open_request;
 pub mod ops;
 pub mod path;

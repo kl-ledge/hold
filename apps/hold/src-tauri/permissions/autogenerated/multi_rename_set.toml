@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-multi-rename-set"
+description = "Enables the multi_rename_set command without any pre-configured scope."
+commands.allow = ["multi_rename_set"]
+
+[[permission]]
+identifier = "deny-multi-rename-set"
+description = "Denies the multi_rename_set command without any pre-configured scope."
+commands.deny = ["multi_rename_set"]

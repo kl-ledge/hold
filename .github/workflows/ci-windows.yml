@@ -7,6 +7,9 @@
 name: CI Windows
 
 on:
+  # A branch is tested by its pull request; main by its push, which release.yml waits for.
+  # A branch without a pull request can still be run by hand.
+  workflow_dispatch:
   pull_request:
     paths:
       - "crates/**"
@@ -68,7 +71,7 @@ jobs:
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, 2026-12
         with:
           toolchain: stable
-          components: rustfmt, clippy
+          components: rustfmt
 
       - name: Cache Rust builds
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -83,13 +86,90 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-
       - name: Test
         run: cargo test --workspace --locked
 
-      # Tests marked #[ignore] because they need the real network to stay silent (a VPN
-      # answers every address); the runner has none.
+      # release.yml takes a pull request's run for main's when the merge on main has the very
+      # tree tested here (tools/release/pr-proof.mjs): the artifact's name says which tree.
+      - name: Name the tree tested
+        if: github.event_name == 'pull_request'
+        id: tree
+        shell: bash
+        run: |
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          echo "$tree" > tested-tree.txt
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the tree tested
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tested-tree-${{ steps.tree.outputs.tree }}
+          path: tested-tree.txt
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  # Tests marked #[ignore] because they need the real network to stay silent (a VPN answers
+  # every address); the runner has none. Built for hold-win alone, its features are not the
+  # workspace's: the windows job's build cannot serve, so they run beside it, not after it.
+  network:
+    name: network
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, 2026-12
+        with:
+          toolchain: stable
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
       - name: Network tests
         run: cargo test -p hold-win --lib --locked -- --ignored
+
+  # Clippy only checks: it builds nothing the tests can use, so it runs beside them, not
+  # before them.
+  clippy:
+    name: clippy
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Install Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, 2026-12
+        with:
+          toolchain: stable
+          components: clippy
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Install JavaScript dependencies
+        run: pnpm install --frozen-lockfile
+
+      # tauri::generate_context! needs frontendDist (apps/hold/dist) to exist.
+      - name: Build the views
+        run: pnpm --filter @hold/app build
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
