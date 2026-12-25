@@ -11,6 +11,7 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 ### Fixes
 
 - copying a path (Ctrl Maj C, « Copier le chemin ») or names (Ctrl Alt C) lights the rows up in green for a moment, once the clipboard has them; the path line, when it is the open folder's. When the clipboard refuses, the alert line says so. Nothing showed either
+- a `settings.json` of an older version is now written once at launch at the current version, as the lot 6 spec says: until then it stayed at its version, and a `"letters": "commandLine"` put back by hand, as 0.6.0 told whoever wanted it, was taken away again at each launch. Only `version` and what the migration changes differ; the file as it was is kept beside it as `settings.json.v2` (or `.v1`)
 
 ## 0.9.0 - 2026-12-25
 
