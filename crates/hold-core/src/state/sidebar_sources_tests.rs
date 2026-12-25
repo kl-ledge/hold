@@ -81,7 +81,10 @@ fn a_folder_reached_goes_first_in_the_recent_folders() {
     assert!(reach(&mut core, t, r"d:\X"));
     let r = recents(&core);
     assert_eq!(r.len(), 2, "{r:?}");
-    assert!(crate::path::same(Path::new(&r[0]), Path::new(r"D:\x")), "{r:?}");
+    assert!(
+        crate::path::same(Path::new(&r[0]), Path::new(r"D:\x")),
+        "{r:?}"
+    );
     assert_eq!(r[1], r"E:\y");
 }
 
