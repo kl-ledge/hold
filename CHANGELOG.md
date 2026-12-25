@@ -2,7 +2,19 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
-## Unreleased
+## 0.9.3 - 2026-12-25
+
+Windows shutting down, restarting or logging off during a copy no longer cuts Hold's own copies into files that look whole: Windows' screen says that operations are under way, and if the person goes on, Hold stops them and removes what is not whole.
+
+Known limits: a file under 256 KB, or one that Windows' own engine copies (links, special folders, files that Hold was refused), can still be cut and keep its name if Hold is killed or does not stop within 4 s; a power cut can damage a file copied in the last seconds; a `.holdpart` may be left beside a copy, to delete by hand. When Hold has no window, at work for an agent, Windows does not let it ask: the operations stop.
+
+Before updating to this version from 0.8.2 or older, let the copies under way end: these versions do not ask before they update.
+
+Tested on a Windows 11 PC and on CI machines (Windows Server 2025), where Hold was sent the messages of a shutdown. Not tried yet: a real shutdown of Windows.
+
+### Changes
+
+- the settings of a sidebar to come are read and kept, with a key to show or hide it (Ctrl Maj B): nothing changes on screen yet, the sidebar itself comes in a later version
 
 ### Fixes
 

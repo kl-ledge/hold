@@ -1198,7 +1198,35 @@ test("an agent's deletion and its conflict come on screen with its name", async 
     first.unmount();
     answers.get_snapshot = { ...fixture, ...(agentsFixture.conflict as unknown as Pick<Snapshot, "agents" | "ops">) };
     const second = render(<App />);
-    await waitFor(() => expect(second.getByRole("dialog", { name: "Ce nom existe déjà" }).textContent).toContain("claude-code copie 12 fichiers"));
+    await waitFor(() => expect(second.getByRole("dialog", { name: "Ce nom existe déjà" }).textContent).toContain("Claude Code copie 12 fichiers"));
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+/** One name for one agent: the copy's questions say the logo's name, not the one the agent gave (pilot-lead, 2026-12-25). */
+test("the copy's questions name the agent as its logo does; an agent the panel does not know, as it gave its name", async () => {
+  const conflict = withAgents("conflict");
+  try {
+    answers.get_snapshot = conflict;
+    const first = render(<App />);
+    const asker = async (name: string) => {
+      await waitFor(() => expect(screen.getByRole("dialog", { name })).toBeTruthy());
+      return screen.getByRole("dialog", { name }).querySelector(".hold-agents-asker")!.textContent;
+    };
+    expect(await asker("Ce nom existe déjà")).toBe("Claude Code");
+    first.unmount();
+    const room = structuredClone(conflict);
+    room.ops.question = { kind: "room", op: 11, text: "Il faut 12,4 Go sur E: ; 3,1 Go sont libres." };
+    answers.get_snapshot = room;
+    const second = render(<App />);
+    expect(await asker("Pas assez de place")).toBe("Claude Code");
+    second.unmount();
+    const unknown = structuredClone(room);
+    unknown.ops.askedBy = "mon-script";
+    answers.get_snapshot = unknown;
+    render(<App />);
+    expect(await asker("Pas assez de place")).toBe("mon-script");
   } finally {
     answers.get_snapshot = fixture;
   }

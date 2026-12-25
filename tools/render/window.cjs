@@ -192,6 +192,8 @@ async function render(browser, base, shot) {
     await route.fulfill({ status: 200, contentType: "image/svg+xml", body: page ? views.page(Number(page[1])) : views.image() });
   });
   const page = await context.newPage();
+  // (a scene that dates its lines, « il y a 2 min », sets the clock the view reads)
+  if (six?.now) await page.clock.setFixedTime(six.now);
   // a snapshot or a page of rows the view refuses leaves an empty window: fail rather than take that picture
   const refused = [];
   page.on("console", (m) => /^(rows failed|invalid snapshot rejected)/.test(m.text()) && refused.push(m.text()));

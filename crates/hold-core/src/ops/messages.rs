@@ -184,7 +184,7 @@ pub fn checked(archives: usize, files: u64, (unverified, open_ended): (bool, boo
 }
 
 /// The participle of an operation's items not done: `non copiés`.
-fn not_done_word(work: &Work, plural: bool) -> &'static str {
+pub(crate) fn not_done_word(work: &Work, plural: bool) -> &'static str {
     match (work, plural) {
         (
             Work::Transfer {

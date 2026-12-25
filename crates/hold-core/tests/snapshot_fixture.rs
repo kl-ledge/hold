@@ -210,6 +210,8 @@ fn agents_match_fixture() {
     use hold_core::state::{Conflict, Facts};
 
     let mut core = state();
+    // (the operations' end, in milliseconds since 1970: 2026-12-21 11:33 UTC)
+    core.set_agents_wall_clock(Arc::new(|| 1_797_780_780_000));
     let codex = core.agent_joined("codex");
     let agent = core.agent_joined("claude-code");
     let sources = |dir: &str, n: usize| -> Vec<Source> {
