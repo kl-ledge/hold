@@ -21,12 +21,14 @@
 use std::sync::mpsc;
 use std::sync::{Mutex, PoisonError};
 
+use hold_core::open_request::OpenRequest;
 use hold_core::state::Effects;
 use hold_core::update::{FIRST_CHECK_DELAY, REQUEST_TIMEOUT, UpdateView, next_check_delay};
 use hold_engine::hub::{Hub, Outside};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
+use crate::instance;
 use crate::publish::TauriOut;
 use crate::window::{self, MAIN};
 
@@ -115,12 +117,16 @@ fn check_once(app: &AppHandle) -> bool {
 }
 
 async fn check_and_download(app: &AppHandle) -> bool {
-    let built = app
+    let mut builder = app
         .updater_builder()
         .timeout(REQUEST_TIMEOUT)
-        .on_before_exit(stop_hook(app))
-        .build();
-    let found = match built {
+        .on_before_exit(stop_hook(app));
+    // (the installer starts Hold with the arguments this one had: started for an agent, it would come
+    // back without its window, for a person who had it open. `/R` alone starts it without any)
+    if instance::asked() == OpenRequest::Background {
+        builder = builder.restart_after_install(false).installer_arg("/R");
+    }
+    let found = match builder.build() {
         Ok(updater) => updater.check().await,
         Err(e) => Err(e),
     };
