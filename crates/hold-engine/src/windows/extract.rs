@@ -20,14 +20,16 @@ use hold_core::ops::messages::DANGEROUS_NAME;
 use hold_core::ops::{Done, Failure, Member, OnConflict, Progress, Stamp};
 use hold_core::path;
 use hold_core::state::RoomChoice;
-use hold_win::ops::fastcopy;
+use hold_win::ops::fastcopy::{self, Seen};
 use hold_win::ops::fileops::{recycle_replaced, rename_no_replace};
 use hold_win::wide::verbatim;
 use hold_win::{drives, open, zone};
 
 use super::ops::{
-    Given, Run, ask, code_text, drive_of, existing, exists, free_path, name_of, stamp_of, target_at,
+    Arriving, Given, Run, ask, code_text, drive_of, existing, exists, free_path, name_of, stamp_of,
+    target_at,
 };
+use crate::ops::words;
 use crate::temp::{TempDir, TempFolder};
 
 /// What stays free on a disk where a file of an unknown size is written (spec, « Sécurité », 4).
@@ -125,18 +127,37 @@ pub(super) fn needs_password(table: &Table, members: &[Member], base: &str) -> b
 struct Replaced {
     /// The file's place, and where it waits.
     aside: Vec<(PathBuf, PathBuf)>,
+    /// For an agent, by the person's answer.
+    quiet: bool,
+    /// Those that may go only if they are still the ones a question showed, by [`path::key`].
+    only: HashMap<String, Seen>,
 }
 
 impl Replaced {
+    /// An error when `old` is another file than the one that may go.
+    fn still(&self, old: &Path) -> io::Result<()> {
+        match self.only.get(&path::key(old)) {
+            Some(only) if !Seen::now(old)?.is_none_or(|now| now.same(only)) => {
+                // (in the archive's own error: its sentence is told as it is)
+                let why = ArchiveError::Io(words::NOT_REPLACED.into());
+                Err(io::Error::other(why))
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Moves `old` away; gives its place in the bin, if it is there.
     fn let_go(&mut self, old: &Path) -> io::Result<Option<Done>> {
-        let bin = recycle_replaced(old);
+        self.still(old)?;
+        let bin = recycle_replaced(old, self.quiet);
         if !exists(&verbatim(old)) {
             return Ok(bin.map(|bin| Done::Binned {
                 from: old.to_path_buf(),
                 bin,
             }));
         }
+        // (the bin that would not take it may have been long to say so)
+        self.still(old)?;
         let aside = beside(old, "old");
         rename_no_replace(old, &aside)?;
         self.aside.push((old.to_path_buf(), aside));
@@ -281,6 +302,12 @@ impl<'a> Follow<'a> {
         }
     }
 
+    /// Of the files it replaces, those of `only` go only if they are still as given there.
+    fn replacing_only(self, only: HashMap<String, Seen>) -> Self {
+        self.did().replaced.only = only;
+        self
+    }
+
     fn did(&self) -> MutexGuard<'_, Did> {
         super::ops::lock(&self.did)
     }
@@ -393,6 +420,16 @@ impl Watcher for Follow<'_> {
         did.seen
             .extend(stamp.map(|stamp| (at.to_path_buf(), stamp)));
     }
+}
+
+/// What one file extracted under another name replaces.
+#[derive(Clone, Copy, PartialEq)]
+enum Over {
+    Nothing,
+    /// Whatever is there.
+    Any,
+    /// This file, that a question showed, and no other.
+    Only(Seen),
 }
 
 /// What an extraction may take of the disk.
@@ -538,9 +575,9 @@ impl Run<'_> {
                 self.out.locked = Some(wrong);
                 return;
             }
+            Stop::Locked(_) if self.ctl.quiet() => messages::ARCHIVE_LOCKED.to_string(),
             Stop::Locked(_) => {
-                // (it is asked for the next time)
-                self.on.tables.passwords().forget(archive);
+                self.forget_password(archive);
                 messages::WRONG_PASSWORD.to_string()
             }
             Stop::TooBig => ArchiveError::TooBig.to_string(),
@@ -577,7 +614,7 @@ impl Run<'_> {
         (rule, answers): (OnConflict, &[Given]),
     ) -> Result<(), Stop> {
         let ctl = self.ctl;
-        let password = self.on.tables.passwords().get(archive);
+        let password = self.password(archive);
         self.kept.extend(hold_archive::volume_set(archive));
         let own = Own::of(&self.kept);
         if password.is_none() && needs_password(table, members, base) {
@@ -587,7 +624,11 @@ impl Run<'_> {
             [] => table.weight(base),
             some => some.iter().map(|m| table.weight(&m.path)).sum(),
         };
-        let target = target_at(dest, members.len() == 1);
+        // (all of an archive goes in a folder that `unpack` looked for, or made up)
+        let target = match members {
+            [] => target_at(dest, false),
+            some => self.target(dest, some.len() == 1).map_err(Stop::Because)?,
+        };
         let mut only: Vec<String> = members.iter().map(|m| m.path.clone()).collect();
         let mut strip = base.to_string();
         let mut into = target.folder;
@@ -619,18 +660,30 @@ impl Run<'_> {
             anyway: false,
         };
         let mut taken = HashMap::new();
+        let mut shown = HashMap::new();
         if place.is_none() {
             let clashes = hold_archive::clashes(&x, table);
             let (read, clashes): (Vec<_>, Vec<_>) =
                 clashes.into_iter().partition(|c| own.has(&c.there));
             taken.extend(read.into_iter().map(|c| (c.there, Taken::KeepBoth)));
             let list: Vec<_> = clashes.iter().map(|c| conflict(archive, c)).collect();
-            let given = match list.is_empty() {
-                true => Vec::new(),
-                false => ask(ctl, rule, answers, &list).ok_or(Stop::Cancelled)?,
+            let given = if list.is_empty() {
+                Vec::new()
+            } else {
+                let asked = ask(ctl, rule, answers, &list, Arriving::InArchive);
+                let asked = asked.ok_or(Stop::Cancelled)?;
+                self.not_answered(&asked.unanswered);
+                self.out.skipped += asked.skipped;
+                asked.answers
             };
             for (clash, answer) in clashes.into_iter().zip(given) {
                 let answer = match answer {
+                    // (a folder took the name: nothing of it goes)
+                    fastcopy::Resolve::ReplaceOnly(seen) if seen.dir => Taken::KeepBoth,
+                    fastcopy::Resolve::ReplaceOnly(seen) => {
+                        shown.insert(path::key(&clash.there), seen);
+                        Taken::Replace
+                    }
                     fastcopy::Resolve::Replace => Taken::Replace,
                     fastcopy::Resolve::Skip => Taken::Skip,
                     fastcopy::Resolve::KeepBoth => Taken::KeepBoth,
@@ -646,8 +699,8 @@ impl Run<'_> {
         let room = self.room(table, need, &into)?;
         (x.keep_free, x.anyway) = (room.keep_free, room.anyway);
         match place {
-            None => self.write(archive, table, &x, need)?,
-            Some((to, replace)) => self.write_as(archive, table, &x, need, &to, replace)?,
+            None => self.write(archive, table, &x, need, shown)?,
+            Some((to, over)) => self.write_as(archive, table, &x, need, (&to, over))?,
         }
         // (files asked for by name are there: only of a folder, or of all, may some be missing)
         let by_name = !members.is_empty() && members.iter().all(|m| !m.is_dir);
@@ -657,21 +710,21 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// Where the member `one` goes when it is given the new name `to`, and whether it replaces the
-    /// file that is there: a name taken asks, as a copy's does. `None`: ignored.
+    /// Where the member `one` goes when it is given the new name `to`, and what it replaces of what
+    /// is there: a name taken asks, as a copy's does. `None`: ignored.
     fn place_for(
-        &self,
+        &mut self,
         (archive, table): (&Path, &Table),
         one: &Member,
         to: PathBuf,
         own: &Own,
         (rule, answers): (OnConflict, &[Given]),
-    ) -> Result<Option<(PathBuf, bool)>, Stop> {
+    ) -> Result<Option<(PathBuf, Over)>, Stop> {
         let Ok(there) = fs::symlink_metadata(verbatim(&to)) else {
-            return Ok(Some((to, false)));
+            return Ok(Some((to, Over::Nothing)));
         };
         let folder = path::parent(&to).unwrap_or_default();
-        let free = |name: &str| (free_path(&folder, name, one.is_dir), false);
+        let free = |name: &str| (free_path(&folder, name, one.is_dir), Over::Nothing);
         if own.has(&to) {
             return Ok(Some(free(&name_of(&to))));
         }
@@ -686,15 +739,21 @@ impl Run<'_> {
             dst_time: there.modified().ok(),
         };
         let mismatched = asked.mismatched();
-        let given = ask(self.ctl, rule, answers, &[asked]).ok_or(Stop::Cancelled)?;
-        Ok(match given.into_iter().next() {
+        let given = ask(self.ctl, rule, answers, &[asked], Arriving::InArchive);
+        let given = given.ok_or(Stop::Cancelled)?;
+        self.not_answered(&given.unanswered);
+        self.out.skipped += given.skipped;
+        Ok(match given.answers.into_iter().next() {
             None | Some(fastcopy::Resolve::Skip) => None,
-            Some(fastcopy::Resolve::Replace) if !mismatched => Some((to, true)),
+            Some(fastcopy::Resolve::Replace) if !mismatched => Some((to, Over::Any)),
+            Some(fastcopy::Resolve::ReplaceOnly(seen)) if !mismatched && seen.dir == one.is_dir => {
+                Some((to, Over::Only(seen)))
+            }
             Some(fastcopy::Resolve::As(other)) => {
                 let other_at = path::join(&folder, &other);
                 Some(match exists(&verbatim(&other_at)) {
                     true => free(&other),
-                    false => (other_at, false),
+                    false => (other_at, Over::Nothing),
                 })
             }
             Some(_) => Some(free(&name_of(&to))),
@@ -746,10 +805,18 @@ impl Run<'_> {
         }
     }
 
-    fn write(&mut self, archive: &Path, table: &Table, x: &Extract, need: u64) -> Result<(), Stop> {
+    /// `shown`: the files a question showed, by [`path::key`]; no other is replaced in their place.
+    fn write(
+        &mut self,
+        archive: &Path,
+        table: &Table,
+        x: &Extract,
+        need: u64,
+        shown: HashMap<String, Seen>,
+    ) -> Result<(), Stop> {
         let ctl = self.ctl;
         let (stop, paused, tell) = (|| ctl.cancelled(), || ctl.paused(), self.tell(need));
-        let follow = Follow::new(archive, &stop, &paused, &tell);
+        let follow = Follow::new(archive, &stop, &paused, &tell).replacing_only(shown);
         let ended = hold_archive::extract(x, table, &follow);
         let did = follow.finish();
         // (a folder made and nothing in it is no extraction; an old file gone to the bin is one to
@@ -772,7 +839,7 @@ impl Run<'_> {
     ) {
         match ended {
             Ok(stats) => {
-                self.out.links = stats.skipped_links;
+                self.left_out(stats.skipped_links, stats.links_named);
                 self.note_failed(stats.failed, partly);
             }
             Err(e) => {
@@ -816,8 +883,7 @@ impl Run<'_> {
         table: &Table,
         x: &Extract,
         need: u64,
-        to: &Path,
-        replace: bool,
+        (to, over): (&Path, Over),
     ) -> Result<(), Stop> {
         let ctl = self.ctl;
         let stage = beside(to, "part");
@@ -834,11 +900,11 @@ impl Run<'_> {
                 // (what is told of a file without its mark)
                 self.out.failed.extend(did.failed);
                 let stamp = did.seen.into_iter().next().map(|(_, stamp)| stamp);
-                self.put(&file, to, replace, stamp);
+                self.put(&file, to, over, stamp);
                 Ok(())
             }
             (Ok(stats), _) => {
-                self.out.links = stats.skipped_links;
+                self.left_out(stats.skipped_links, stats.links_named);
                 self.note_failed(stats.failed, false);
                 Ok(())
             }
@@ -849,10 +915,16 @@ impl Run<'_> {
 
     /// Moves the new file `from` to `to`, in the place of the file there when it was asked to; a
     /// name taken since gives a free one. `stamp`: what it is.
-    fn put(&mut self, from: &Path, to: &Path, replace: bool, stamp: Option<Stamp>) {
-        let mut old = Replaced::default();
+    fn put(&mut self, from: &Path, to: &Path, over: Over, stamp: Option<Stamp>) {
+        let mut old = Replaced {
+            quiet: self.ctl.quiet(),
+            ..Replaced::default()
+        };
+        if let Over::Only(seen) = over {
+            old.only.insert(path::key(to), seen);
+        }
         let moved = (|| {
-            if replace && exists(&verbatim(to)) {
+            if over != Over::Nothing && exists(&verbatim(to)) {
                 self.out.done.extend(old.let_go(to)?);
             }
             let mut at = to.to_path_buf();
@@ -906,7 +978,7 @@ impl Run<'_> {
         let ctl = self.ctl;
         let tables = &self.on.tables;
         let table = tables.table(archive, &|| ctl.cancelled())?;
-        let password = tables.passwords().get(archive);
+        let password = self.password(archive);
         if password.is_none() && needs_password(&table, std::slice::from_ref(member), "") {
             return Err(Stop::Locked(false));
         }

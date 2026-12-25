@@ -8,6 +8,7 @@
 //! A connection on which a call waited in vain takes no new one: it closes once the calls that
 //! still wait on it are over, and the next call opens another.
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::io::{self, BufReader, ErrorKind, Read, Write};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -148,8 +149,13 @@ impl WireLink {
         }
         let why = match greeted.recv_timeout(self.greeting) {
             Ok(Welcome::Ready { .. }) => return Ok(session),
-            Ok(Welcome::Refused { message, .. }) => {
-                format!("Hold refused the connection: {message}")
+            Ok(Welcome::Refused { protocol, message }) => {
+                let update = match protocol.cmp(&PROTOCOL) {
+                    Ordering::Less => " (This Hold is older than hold-mcp: update Hold.)",
+                    Ordering::Greater => " (This hold-mcp is older than Hold: update hold-mcp.)",
+                    Ordering::Equal => "",
+                };
+                format!("Hold refused the connection: {message}{update}")
             }
             Err(RecvTimeoutError::Timeout) => SILENT.into(),
             Err(RecvTimeoutError::Disconnected) => {

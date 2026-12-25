@@ -6,6 +6,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use hold_core::agents::protocol::{DriveInfo, PaneInfo};
+use hold_core::ops::{Failure, LeftOut};
 use rmcp::ServiceExt;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -147,7 +148,7 @@ fn folder(path: &str) -> Item {
 }
 
 #[test]
-fn five_tools_are_listed_with_their_words() {
+fn the_tools_are_listed_with_their_words() {
     let (server, _asked) = server(Caller::Windows, Ok(Reply::Done));
     let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
     let listed = talk(server, "test", &[list]).remove(0);
@@ -156,12 +157,105 @@ fn five_tools_are_listed_with_their_words() {
         let found = tools.iter().find(|t| t["name"] == name);
         found.unwrap_or_else(|| panic!("no {name}: {listed}"))
     };
-    assert_eq!(tools.len(), 5, "{listed}");
+    let mut names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "cancel",
+            "compress",
+            "copy",
+            "create_folder",
+            "delete_permanently",
+            "extract",
+            "list_folder",
+            "move",
+            "operation",
+            "recycle",
+            "rename",
+            "search_files",
+            "search_names",
+            "show",
+            "status",
+            "undo",
+        ]
+    );
+    // no agent is offered to replace
+    for t in tools {
+        let schema = t["inputSchema"].to_string().to_lowercase();
+        assert!(!schema.contains("replace"), "{schema}");
+    }
+    for name in ["copy", "move", "extract"] {
+        let rule = &tool(name)["inputSchema"]["properties"]["on_conflict"];
+        assert_eq!(rule["enum"], json!(["ask", "skip", "keep_both"]), "{rule}");
+        assert_eq!(rule["default"], "ask");
+        let words = tool(name)["description"].as_str().unwrap();
+        assert!(words.contains("Nothing is ever replaced unless the person"));
+    }
+    // (true: it does more than add)
+    for (name, destructive) in [
+        ("copy", false),
+        ("extract", false),
+        ("compress", false),
+        ("create_folder", false),
+        ("cancel", false),
+        ("move", true),
+        ("rename", true),
+        ("recycle", true),
+        ("delete_permanently", true),
+        ("undo", true),
+    ] {
+        let hints = &tool(name)["annotations"];
+        assert_eq!(hints["readOnlyHint"], false, "{name}");
+        assert_eq!(hints["destructiveHint"], destructive, "{name}");
+        assert_eq!(hints["idempotentHint"], name == "cancel", "{name}");
+    }
+    for name in [
+        "copy",
+        "move",
+        "rename",
+        "create_folder",
+        "compress",
+        "extract",
+        "recycle",
+        "undo",
+    ] {
+        let words = tool(name)["description"].as_str().unwrap();
+        assert!(words.contains("in the background"), "{name}");
+        assert!(words.contains("for operation to follow"), "{name}");
+    }
+    // (every tool that starts one, and what hold-core refuses past)
+    let limit = format!("{} unfinished", hold_core::state::AGENT_OPS);
+    for name in [
+        "copy",
+        "move",
+        "rename",
+        "create_folder",
+        "compress",
+        "extract",
+        "recycle",
+        "delete_permanently",
+        "undo",
+    ] {
+        let words = tool(name)["description"].as_str().unwrap();
+        assert!(words.contains(&limit), "{name}");
+    }
+    let wait = &tool("operation")["inputSchema"]["properties"]["wait_s"];
+    assert_eq!(
+        (&wait["maximum"], &wait["default"]),
+        (&json!(60), &json!(30))
+    );
     assert_eq!(
         tool("show")["description"],
         "Only when the person asks to see it: this brings Hold's window to the front."
     );
-    for name in ["status", "list_folder", "search_names", "search_files"] {
+    for name in [
+        "status",
+        "list_folder",
+        "search_names",
+        "search_files",
+        "operation",
+    ] {
         assert_eq!(tool(name)["annotations"]["readOnlyHint"], true, "{name}");
     }
     let names = tool("search_names")["description"].as_str().unwrap();
@@ -549,6 +643,14 @@ fn a_path_that_cannot_be_given_never_reaches_hold() {
         ("search_names", json!({"query": "a", "path": "a"})),
         ("search_files", json!({"path": "a"})),
         ("show", json!({"path": "a"})),
+        ("copy", json!({"sources": ["/a", "a"], "folder": "/b"})),
+        ("move", json!({"sources": ["/a"], "folder": "a"})),
+        ("rename", json!({"path": "a", "name": "b"})),
+        ("create_folder", json!({"path": "a"})),
+        ("compress", json!({"sources": ["/a"], "archive": "a.zip"})),
+        ("extract", json!({"archives": ["a.zip"], "folder": "/b"})),
+        ("recycle", json!({"paths": ["/a", "a"]})),
+        ("delete_permanently", json!({"paths": ["a"]})),
     ] {
         let c = called(tool, args, Reply::Done);
         assert!(c.error, "{tool}");
@@ -566,4 +668,265 @@ fn windows_paths_stay_for_a_windows_caller() {
     let args = json!({"path": r"C:\x"});
     let c = called_by(Caller::Windows, "list_folder", args, Ok(reply));
     assert_eq!(c.json()["items"][0]["path"], r"C:\x\a.txt");
+}
+
+#[test]
+fn each_tool_asks_in_hold_s_paths() {
+    let own = |rest: &str| format!(r"\\wsl.localhost\Ubuntu\{rest}");
+    let id = OpId(7);
+    for (tool, args, asked) in [
+        (
+            "copy",
+            json!({"sources": ["/mnt/c/a", "/home/b"], "folder": "/mnt/d"}),
+            Request::Copy {
+                sources: vec![r"C:\a".into(), own(r"home\b")],
+                folder: r"D:\".into(),
+                on_conflict: OnClash::Ask,
+            },
+        ),
+        (
+            "move",
+            json!({"sources": ["/mnt/c/a"], "folder": "/mnt/d", "on_conflict": "skip"}),
+            Request::Move {
+                sources: vec![r"C:\a".into()],
+                folder: r"D:\".into(),
+                on_conflict: OnClash::Skip,
+            },
+        ),
+        (
+            "rename",
+            json!({"path": "/mnt/c/a", "name": "b"}),
+            Request::Rename {
+                path: r"C:\a".into(),
+                name: "b".into(),
+            },
+        ),
+        (
+            "create_folder",
+            json!({"path": "/home/b"}),
+            Request::CreateFolder {
+                path: own(r"home\b"),
+            },
+        ),
+        (
+            "compress",
+            json!({"sources": ["/mnt/c/a"], "archive": "/mnt/c/a.7z"}),
+            Request::Compress {
+                sources: vec![r"C:\a".into()],
+                archive: r"C:\a.7z".into(),
+            },
+        ),
+        (
+            "extract",
+            json!({"archives": ["/mnt/c/a.zip"], "folder": "/mnt/d", "on_conflict": "keep_both"}),
+            Request::Extract {
+                archives: vec![r"C:\a.zip".into()],
+                folder: r"D:\".into(),
+                on_conflict: OnClash::KeepBoth,
+            },
+        ),
+        (
+            "recycle",
+            json!({"paths": ["/mnt/c/a"]}),
+            Request::Recycle {
+                paths: vec![r"C:\a".into()],
+            },
+        ),
+        ("undo", json!({"operation": 7}), Request::Undo { id }),
+    ] {
+        let started = Reply::Started { id, undoable: true };
+        let c = called(tool, args, started);
+        assert_eq!(c.asked.as_ref(), Some(&asked));
+        assert_eq!(c.json(), json!({"operation": 7, "undoable": true}));
+    }
+    let c = called("cancel", json!({"operation": 7}), Reply::Done);
+    assert_eq!(c.asked, Some(Request::Cancel { id }));
+    assert!(!c.error);
+    let c = called("show", json!({"operation": 7}), Reply::Done);
+    assert_eq!(c.asked, Some(Request::ShowOperation { id }));
+    for args in [json!({}), json!({"path": "/a", "operation": 7})] {
+        let c = called("show", args, Reply::Done);
+        assert!(c.error && c.asked.is_none());
+    }
+}
+
+#[test]
+fn why_it_cannot_be_undone_is_said() {
+    let note = |tool: &str, args: Value| {
+        let (id, undoable) = (OpId(7), false);
+        let json = called(tool, args, Reply::Started { id, undoable }).json();
+        assert_eq!(json["undoable"], false);
+        json["note"].as_str().unwrap().to_string()
+    };
+    let copy = note("copy", json!({"sources": ["/a"], "folder": "/b"}));
+    assert!(copy.contains("no recycle bin"), "{copy}");
+    let delete = note("delete_permanently", json!({"paths": ["/a"]}));
+    assert!(delete.contains("waits for the person"), "{delete}");
+    assert!(note("undo", json!({"operation": 1})).contains("undo cannot"));
+}
+
+fn operation(state: AgentOpState) -> OperationReply {
+    OperationReply {
+        id: OpId(7),
+        state,
+        percent: 50,
+        undoable: false,
+        undone: false,
+        errors: Vec::new(),
+        errors_total: 0,
+        results: Vec::new(),
+        results_total: 0,
+        left_out: LeftOut::default(),
+    }
+}
+
+fn not_done(name: &str, message: &str) -> Failure {
+    Failure {
+        name: name.into(),
+        message: message.into(),
+        check: None,
+    }
+}
+
+#[test]
+fn an_operation_says_where_it_stands() {
+    let told = |op: OperationReply| {
+        let args = json!({"operation": 7, "wait_s": 500});
+        let c = called("operation", args, Reply::Operation(op));
+        let (id, wait_s) = (OpId(7), 60);
+        assert_eq!(c.asked, Some(Request::Operation { id, wait_s }));
+        c.json()
+    };
+    for (state, word, meaning) in [
+        (
+            AgentOpState::Approval,
+            "waiting_for_the_person",
+            "must allow it",
+        ),
+        (
+            AgentOpState::Asking,
+            "waiting_for_the_person",
+            "only the person",
+        ),
+        (AgentOpState::Refused, "refused", "said no"),
+        (AgentOpState::Waiting, "queued", "disks"),
+        (AgentOpState::Running, "running", "under way"),
+        (AgentOpState::Cancelled, "stopped", "stays"),
+        (AgentOpState::Done, "done", "without error"),
+    ] {
+        let json = told(operation(state));
+        assert_eq!(json["state"], word);
+        assert!(json["meaning"].as_str().unwrap().contains(meaning));
+    }
+    let undone = OperationReply {
+        undone: true,
+        ..operation(AgentOpState::Done)
+    };
+    assert!(told(undone)["meaning"].as_str().unwrap().contains("undone"));
+
+    let whole = OperationReply {
+        errors: vec![not_done("", r"« C:\x » : Accès refusé.")],
+        errors_total: 1,
+        ..operation(AgentOpState::Failed)
+    };
+    let json = told(whole);
+    assert_eq!(json["state"], "failed");
+    assert_eq!(
+        json["errors"],
+        json!([{"why": "« /mnt/c/x » : Accès refusé."}])
+    );
+
+    let partly = OperationReply {
+        undoable: true,
+        errors: vec![not_done(r"a.zip\sous\b", "Accès refusé."); 300],
+        errors_total: 1500,
+        results: vec![r"C:\x\a".into(), r"\\wsl.localhost\Ubuntu\h\a".into()],
+        results_total: 2,
+        ..operation(AgentOpState::Failed)
+    };
+    let json = told(partly);
+    assert_eq!(json["state"], "done_with_errors");
+    assert_eq!(json["errors"].as_array().unwrap().len(), 200);
+    assert_eq!(
+        json["errors"][0],
+        json!({"item": "a.zip/sous/b", "why": "Accès refusé."})
+    );
+    assert_eq!(json["results"], json!(["/mnt/c/x/a", "/h/a"]));
+    assert_eq!(
+        json["missing"],
+        json!(["Only the first 200 of 1500 errors are given."])
+    );
+}
+
+/// An agent that packs, then recycles the original, must see what is not in the archive.
+#[test]
+fn what_was_left_out_is_said() {
+    let told = |state, links: u64, named: &[&str], skipped| {
+        let op = OperationReply {
+            left_out: LeftOut {
+                links,
+                links_named: named.iter().map(|n| n.to_string()).collect(),
+                skipped,
+            },
+            ..operation(state)
+        };
+        called("operation", json!({"operation": 7}), Reply::Operation(op)).json()
+    };
+    let json = told(AgentOpState::Done, 2, &[r"d\lien", "rond"], 0);
+    assert_eq!(json["state"], "done_with_items_left_out");
+    let meaning = json["meaning"].as_str().unwrap();
+    assert!(!meaning.contains("without error"), "{meaning}");
+    assert!(
+        meaning.contains("left_out") && meaning.contains("results"),
+        "{meaning}"
+    );
+    let left = json["left_out"].as_array().unwrap();
+    assert_eq!(left.len(), 1);
+    let links = left[0].as_str().unwrap();
+    assert!(
+        links.starts_with("2 links") && links.ends_with(": d/lien, rond."),
+        "{links}"
+    );
+
+    let json = told(AgentOpState::Done, 30, &["un"], 1);
+    let left = json["left_out"].as_array().unwrap();
+    assert!(left[0].as_str().unwrap().contains("30 links"));
+    assert!(left[0].as_str().unwrap().contains("the first: un"));
+    assert!(left[1].as_str().unwrap().starts_with("1 item was skipped"));
+
+    // said beside the errors too, and not when there is nothing to say
+    let json = told(AgentOpState::Failed, 0, &[], 4);
+    assert!(
+        json["left_out"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("4 items were skipped")
+    );
+    assert_eq!(told(AgentOpState::Done, 0, &[], 0)["left_out"], Value::Null);
+}
+
+/// Hold tidies the paths, and may name several, or a folder above.
+#[test]
+fn every_path_hold_refuses_is_the_agent_s() {
+    let message = r"La corbeille ne prend pas « \\wsl.localhost\Ubuntu\h\a », « C:\x\b » : rien.";
+    let c = called(
+        "recycle",
+        json!({"paths": ["/h/./a", "/mnt/c/x/y/../b"]}),
+        Reply::Failed {
+            message: message.into(),
+        },
+    );
+    assert!(c.error);
+    assert_eq!(
+        c.text,
+        "La corbeille ne prend pas « /h/a », « /mnt/c/x/b » : rien."
+    );
+}
+
+#[test]
+fn a_tool_takes_no_word_to_replace() {
+    let args = json!({"sources": ["/a"], "folder": "/b", "on_conflict": "replace"});
+    let (server, asked) = server(ubuntu(), Ok(Reply::Done));
+    talk(server, "test", &[call("copy", args)]);
+    assert!(asked.try_recv().is_err(), "Hold was asked");
 }

@@ -16,6 +16,7 @@ use hold_core::search::{Advanced, DateRule, Places, Query, messages as search_me
 use hold_core::sort::SortSpec;
 use hold_core::state::{Core, Env};
 
+use super::ops;
 use super::session::{BROKEN, Session, failed};
 use crate::finder::{FindEnd, FindSink, Found, Progress};
 use crate::lister::BATCH;
@@ -29,12 +30,12 @@ const LONGEST: u32 = 60;
 /// How long a search told to stop has to say what it found.
 const STOPPING: Duration = Duration::from_secs(2);
 
-const CLOSING: &str = "Hold se ferme.";
+pub(super) const CLOSING: &str = "Hold se ferme.";
 const STARTING: &str = "Hold démarre : les lecteurs ne sont pas encore connus, réessayez.";
-const STOPPED: &str = "La demande a été arrêtée.";
+pub(super) const STOPPED: &str = "La demande a été arrêtée.";
 const NOT_STARTED: &str = "La recherche n'a pas pu démarrer.";
 
-type Answer = Result<Reply, String>;
+pub(super) type Answer = Result<Reply, String>;
 
 /// The reply to `request`; what was not carried out says why, in French.
 pub(super) fn answer(session: &Session, request: Request) -> Reply {
@@ -60,13 +61,14 @@ pub(super) fn answer(session: &Session, request: Request) -> Reply {
                 timeout_s,
             } => search_files(session, env, rule, max, timeout_s),
             Request::Show { path } => show(session, &path),
+            acts => ops::answer(session, &env, acts),
         },
     };
     answer.unwrap_or_else(failed)
 }
 
 /// The path an agent gave, tidied.
-fn absolute(given: &str) -> Result<PathBuf, String> {
+pub(super) fn absolute(given: &str) -> Result<PathBuf, String> {
     path::clean(given).ok_or_else(|| {
         format!(r"Il faut un chemin complet, comme C:\Projets : « {given} » n'en est pas un.")
     })
@@ -282,8 +284,6 @@ fn search_files(
     }))
 }
 
-/// Opens `given` in the window, as a launch of `hold.exe` does, then brings the window to the
-/// front.
 fn show(session: &Session, given: &str) -> Answer {
     let agents = &session.agents;
     let path = absolute(given)?;
@@ -293,6 +293,13 @@ fn show(session: &Session, given: &str) -> Answer {
     } else {
         OpenRequest::Select(text)
     };
+    open(session, request)
+}
+
+/// Does `request` in the window, as a launch of `hold.exe` does, then brings the window to the
+/// front.
+pub(super) fn open(session: &Session, request: OpenRequest) -> Answer {
+    let agents = &session.agents;
     let opened = move |core: &mut Core| ((), core.open_request(request));
     agents.hub.intent_wait(opened).ok_or(CLOSING)?;
     (agents.sources.front)();

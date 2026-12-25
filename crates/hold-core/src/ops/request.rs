@@ -2,6 +2,7 @@
 //! [`Done`]), and the choices around it (the rule when a file exists, the answers to a
 //! conflict). Plain data: the engine (`hold-engine`, `hold-win`) carries it out.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -134,6 +135,9 @@ pub enum Work {
     Delete {
         /// The entries.
         sources: Vec<Source>,
+        /// What each was when an agent asked for it: another item under its name since is left.
+        /// Empty when the person deletes: what is there goes.
+        seen: Vec<(PathBuf, Stamp)>,
     },
     /// A new name in the same folder.
     Rename {
@@ -218,7 +222,45 @@ pub enum Work {
     Steps(Vec<Step>),
 }
 
+/// Answers to conflicts, each with the path of the file that existed.
+type Answers = Vec<(PathBuf, Resolve)>;
+
 impl Work {
+    /// The answers kept for a redo, with the file each was given for; `None` for a work that has none.
+    fn kept(&mut self) -> Option<(&mut Vec<PathBuf>, &mut Answers)> {
+        match self {
+            Work::Transfer { answers, asked, .. }
+            | Work::Extract { answers, asked, .. }
+            | Work::Unpack { answers, asked, .. } => Some((asked, answers)),
+            _ => None,
+        }
+    }
+
+    /// These (file, place) are asked about: the answers they had, if the files changed since, count
+    /// no more, whatever becomes of the question (cancelled, a redo asks it).
+    pub fn asking(&mut self, about: &[(PathBuf, PathBuf)]) {
+        let Some((asked, answers)) = self.kept() else {
+            return;
+        };
+        let pair = |src: &Path, dst: &Path| (path::key(src), path::key(dst));
+        let about: HashSet<(String, String)> = about.iter().map(|(s, d)| pair(s, d)).collect();
+        let before = std::mem::take(asked)
+            .into_iter()
+            .zip(std::mem::take(answers));
+        (*asked, *answers) = before
+            .filter(|(src, (dst, _))| !about.contains(&pair(src, dst)))
+            .unzip();
+    }
+
+    /// Keeps the answers of one question ([`Work::asking`]), for a redo: `sources` are the files
+    /// they were `given` for, in the same order.
+    pub fn answered(&mut self, given: &[(PathBuf, Resolve)], sources: Vec<PathBuf>) {
+        if let Some((asked, answers)) = self.kept() {
+            asked.extend(sources);
+            answers.extend(given.iter().cloned());
+        }
+    }
+
     /// Whether it starts at once on a worker, outside the queue: a rename, a creation, a move
     /// on the same volume (a rename too), and an undo made of those only.
     pub fn is_short(&self) -> bool {
@@ -268,6 +310,35 @@ impl Work {
         }
     }
 
+    /// The folder it is about: its destination, else the one it acts in.
+    pub fn place(&self) -> Option<PathBuf> {
+        let of = |sources: &[Source]| path::parent(&sources.first()?.path);
+        match self {
+            // (without `folder`, it may be the copy's own path)
+            Work::Transfer { dest, folder, .. } | Work::Extract { dest, folder, .. } => {
+                match folder {
+                    true => Some(dest.clone()),
+                    false => path::parent(dest),
+                }
+            }
+            Work::Unpack { dest, .. } => Some(dest.clone()),
+            Work::Compress { dest, .. } => path::parent(dest),
+            Work::Duplicate { sources, .. }
+            | Work::Recycle { sources }
+            | Work::Delete { sources, .. } => of(sources),
+            Work::Rename { to, .. } => path::parent(to),
+            Work::NewFolder { path } | Work::NewFile { path } => path::parent(path),
+            Work::OpenMember { archive, .. } => path::parent(archive),
+            Work::Check { archives } => path::parent(archives.first()?),
+            Work::Steps(steps) => path::parent(match steps.first()? {
+                Step::Recycle(path, _)
+                | Step::RecycleCopy { path, .. }
+                | Step::RecycleMade { path, .. } => path,
+                Step::Restore { to, .. } | Step::Move { to, .. } | Step::Rename { to, .. } => to,
+            }),
+        }
+    }
+
     /// The paths an operation reads or writes, for the queue's lanes: the sources, then the
     /// destination.
     pub fn paths(&self) -> Vec<PathBuf> {
@@ -280,7 +351,7 @@ impl Work {
             }
             Work::Duplicate { sources, .. }
             | Work::Recycle { sources }
-            | Work::Delete { sources } => of(sources),
+            | Work::Delete { sources, .. } => of(sources),
             // (the members are no paths of the disk)
             Work::Extract { archive, dest, .. } => vec![archive.clone(), dest.clone()],
             Work::OpenMember { archive, .. } => vec![archive.clone()],
@@ -301,6 +372,9 @@ impl Work {
                 .iter()
                 .flat_map(|s| match s {
                     Step::Recycle(path, _) | Step::RecycleMade { path, .. } => vec![path.clone()],
+                    Step::RecycleCopy { path, original, .. } => {
+                        vec![path.clone(), original.clone()]
+                    }
                     Step::Restore { bin, to } => vec![bin.clone(), to.clone()],
                     Step::Move { from, to, .. } | Step::Rename { from, to, .. } => {
                         vec![from.clone(), to.clone()]
@@ -349,6 +423,16 @@ impl Stamp {
         }
         self.dir || (self.size == now.size && self.modified_ms == now.modified_ms)
     }
+
+    /// [`same_item`](Self::same_item) with no doubt left, for what is deleted for good: a number
+    /// known then is known now, and a folder, which nothing else tells, has one.
+    pub fn surely(&self, now: &Stamp) -> bool {
+        let known = match self.id {
+            Some(_) => now.id.is_some(),
+            None => !self.dir,
+        };
+        known && self.same_item(now)
+    }
 }
 
 /// One step of an undo. None deletes for good: what an undo takes away goes to the recycle
@@ -358,6 +442,16 @@ pub enum Step {
     /// To the recycle bin (a copy made, a folder created, an item restored), unless the item
     /// is no longer the one stamped.
     Recycle(PathBuf, Option<Stamp>),
+    /// To the recycle bin, a copy a move made of what then stayed where it was: only while that is
+    /// still there and reads, for the copy may be all that is left of it.
+    RecycleCopy {
+        /// The copy.
+        path: PathBuf,
+        /// What the move left there.
+        seen: Option<Stamp>,
+        /// What it is a copy of.
+        original: PathBuf,
+    },
     /// To the recycle bin, a folder an operation made: only what it put in it and that has not
     /// changed since. A folder that holds anything else stays, with it.
     RecycleMade {
@@ -410,6 +504,14 @@ pub enum Done {
         /// Where it was.
         from: PathBuf,
         /// Where it is.
+        to: PathBuf,
+    },
+    /// A copy a move made of what then stayed where it was (changed meanwhile, or that Windows
+    /// would not remove).
+    Stayed {
+        /// Where it was, and still is.
+        from: PathBuf,
+        /// The copy.
         to: PathBuf,
     },
     /// An item renamed.
@@ -504,12 +606,38 @@ pub struct Outcome {
     pub unverified: bool,
     /// One of the archives tested does not say where it ends: files may be missing after the last.
     pub open_ended: bool,
-    /// Links of the archive left out.
+    /// Links of the archive left out, or that a new archive has not.
     pub links: u64,
+    /// The names of the first of them.
+    pub links_named: Vec<String>,
+    /// Items left where they were, their name being taken: « Ignorer », or the rule.
+    pub skipped: u64,
     /// The temporary copy to open ([`Work::OpenMember`]).
     pub copy: Option<PathBuf>,
     /// Refused: what it would open is a program, by Windows' own word.
     pub program: bool,
+}
+
+/// What an operation left out without an error, for who would take it for whole.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeftOut {
+    /// Links that are not in the archive made, or that did not come out of one.
+    pub links: u64,
+    /// The names of the first of them.
+    pub links_named: Vec<String>,
+    /// Items skipped, their name being taken.
+    pub skipped: u64,
+}
+
+impl From<&Outcome> for LeftOut {
+    fn from(outcome: &Outcome) -> Self {
+        Self {
+            links: outcome.links,
+            links_named: outcome.links_named.clone(),
+            skipped: outcome.skipped,
+        }
+    }
 }
 
 /// Where an operation stands, as the engine reports it while it runs.

@@ -587,6 +587,21 @@ impl Hub {
         self.inner.quitting.load(Ordering::SeqCst)
     }
 
+    /// « Montrer » in the « Agents » panel: a tab shows what operation `id` made, or the folder it
+    /// worked in; both gone, the alert line says so. Reads the disk: never on the window's thread
+    /// nor from an intent.
+    pub fn agent_show(&self, id: OpId) {
+        let shown = lock(&self.inner.core).agent_to_show(id);
+        let (Some(shown), Some(ops)) = (shown, &self.inner.ops) else {
+            return;
+        };
+        let request = ops.still_there(shown.made, shown.place);
+        self.intent(move |core| match request {
+            Some(request) => core.open_request(request),
+            None => core.agent_nothing_to_show(),
+        });
+    }
+
     /// Cancels every operation under way and waits for their threads, at most `limit`:
     /// before Hold exits, so that each ends between two chunks (a replace keeps the old
     /// file). Returns whether all ended. Never on the window's thread.
@@ -663,6 +678,12 @@ impl HubHandle {
         let inner = self.0.upgrade()?;
         let core = lock(&inner.core);
         Some(f(&core))
+    }
+
+    /// Whether Hold was told to quit ([`Hub::quitting`]), or the hub is gone.
+    pub(crate) fn quitting(&self) -> bool {
+        let inner = self.0.upgrade();
+        inner.is_none_or(|inner| inner.quitting.load(Ordering::SeqCst))
     }
 
     /// Queues an intent, as [`Hub::intent`].
@@ -784,6 +805,7 @@ impl Inner {
     ) -> (Effects, Option<Vec<WatchJob>>, bool, bool) {
         let mut core = lock(&self.core);
         let mut fx = f(&mut core);
+        core.agent_question_covered();
         // (what launches of `hold.exe` asked while the window this closed was open)
         fx.merge(core.take_waiting_requests());
         self.offer_preview(&mut fx);
@@ -1921,17 +1943,11 @@ impl OpSink for OpsTo {
     }
 
     fn conflicts(&self, id: OpId, list: Vec<Conflict>) {
-        self.intent(move |core| {
-            core.on_op_conflicts(id, list);
-            Effects::default()
-        });
+        self.intent(move |core| core.on_op_conflicts(id, list));
     }
 
     fn room(&self, id: OpId, need: u64, free: u64, drive: String) {
-        self.intent(move |core| {
-            core.on_op_room(id, need, free, &drive);
-            Effects::default()
-        });
+        self.intent(move |core| core.on_op_room(id, need, free, &drive));
     }
 
     fn done(&self, id: OpId, outcome: Outcome) {

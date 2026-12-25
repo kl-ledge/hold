@@ -57,7 +57,7 @@ fn sources_of(work: &Work) -> Vec<String> {
         Work::Transfer { sources, .. }
         | Work::Duplicate { sources, .. }
         | Work::Recycle { sources }
-        | Work::Delete { sources } => sources.iter().map(|s| s.name.clone()).collect(),
+        | Work::Delete { sources, .. } => sources.iter().map(|s| s.name.clone()).collect(),
         other => panic!("no sources: {other:?}"),
     }
 }
@@ -344,7 +344,8 @@ fn new_folder_and_new_file_windows() {
             work: Work::NewFolder {
                 path: PathBuf::from(r"D:\x\docs\b\c")
             },
-            short: true
+            short: true,
+            quiet: false
         },
         "made at once, outside the queue"
     );
@@ -399,7 +400,7 @@ fn delete_windows_and_what_the_bin_refuses() {
     let fx = core.dialog_submit("", OnConflict::Ask, false, core.dialog_shown());
     assert_eq!(fx.ops.len(), 2);
     assert!(matches!(&fx.ops[0].work, Work::Recycle { sources } if sources.len() == 3));
-    assert!(matches!(&fx.ops[1].work, Work::Delete { sources } if sources[0].name == "docs"));
+    assert!(matches!(&fx.ops[1].work, Work::Delete { sources, .. } if sources[0].name == "docs"));
     // a late check is dropped
     act(&mut core, Action::Last);
     act(&mut core, Action::Delete);
@@ -443,7 +444,7 @@ fn a_permanent_deletion_the_view_never_showed_is_not_done() {
     assert_ne!(now.shown, seen.shown);
     assert_eq!(now.names, ["docs"]);
     let fx = core.dialog_submit("", OnConflict::Ask, false, now.shown);
-    assert!(matches!(&fx.ops[1].work, Work::Delete { sources } if sources[0].name == "docs"));
+    assert!(matches!(&fx.ops[1].work, Work::Delete { sources, .. } if sources[0].name == "docs"));
     // a bin that refuses nothing changes nothing the window says
     act(&mut core, Action::MarkAll);
     let check = act(&mut core, Action::Delete).bin_checks[0].check;
@@ -1039,7 +1040,7 @@ fn conflicts_one_by_one_apply_to_rest() {
         OpsWindow::Open,
         "a question shows at once"
     );
-    let fx = core.answer_conflict(id, ConflictChoice::Skip, false);
+    let fx = core.answer_conflict(id, 0, ConflictChoice::Skip, false);
     assert!(fx.op_answers.is_empty(), "two left");
     let Some(QuestionView::Conflict { text, for_rest, .. }) = ops(&core).question else {
         panic!();
@@ -1049,7 +1050,7 @@ fn conflicts_one_by_one_apply_to_rest() {
         for_rest.as_deref(),
         Some("Faire de même pour l'autre conflit")
     );
-    let fx = core.answer_conflict(id, ConflictChoice::KeepBoth, true);
+    let fx = core.answer_conflict(id, 1, ConflictChoice::KeepBoth, true);
     let e = |n: &str| PathBuf::from(format!(r"E:\Sauvegarde\{n}"));
     assert_eq!(
         fx.op_answers,
@@ -1071,7 +1072,7 @@ fn mismatched_cannot_replace() {
     act(&mut core, Action::Last);
     let id = running_copy(&mut core, r"E:\Sauvegarde", 1);
     core.on_op_conflicts(id, vec![conflict("a", false), conflict("b", true)]);
-    let fx = core.answer_conflict(id, ConflictChoice::Replace, true);
+    let fx = core.answer_conflict(id, 0, ConflictChoice::Replace, true);
     assert!(
         fx.op_answers.is_empty(),
         "« pour tous » does not replace a folder"
@@ -1090,16 +1091,16 @@ fn mismatched_cannot_replace() {
         Some("Un dossier et un fichier ne se remplacent pas")
     );
     assert!(
-        core.answer_conflict(id, ConflictChoice::Replace, false)
+        core.answer_conflict(id, 1, ConflictChoice::Replace, false)
             .op_answers
             .is_empty()
     );
-    core.answer_conflict(id, ConflictChoice::Rename("b?".into()), false);
+    core.answer_conflict(id, 1, ConflictChoice::Rename("b?".into()), false);
     let Some(QuestionView::Conflict { refusal, .. }) = ops(&core).question else {
         panic!();
     };
     assert!(refusal.is_some(), "« Renommer… » checks its name");
-    let fx = core.answer_conflict(id, ConflictChoice::Rename("b2".into()), false);
+    let fx = core.answer_conflict(id, 1, ConflictChoice::Rename("b2".into()), false);
     assert_eq!(fx.op_answers.len(), 1);
 }
 
@@ -1109,7 +1110,7 @@ fn escape_cancels_operation() {
     act(&mut core, Action::Last);
     let id = running_copy(&mut core, r"E:\Sauvegarde", 1);
     core.on_op_conflicts(id, vec![conflict("a", false)]);
-    let fx = core.answer_conflict(id, ConflictChoice::Cancel, false);
+    let fx = core.answer_conflict(id, 0, ConflictChoice::Cancel, false);
     assert_eq!(fx.op_control, [(id, OpControl::Cancel)]);
     assert!(ops(&core).question.is_none());
 }
@@ -1124,7 +1125,7 @@ fn questions_queued_in_order() {
     core.on_op_conflicts(a, vec![conflict("x", false)]);
     assert!(matches!(ops(&core).question, Some(QuestionView::Room { op, .. }) if op == b));
     assert!(
-        core.answer_conflict(a, ConflictChoice::Skip, false)
+        core.answer_conflict(a, 0, ConflictChoice::Skip, false)
             .op_answers
             .is_empty(),
         "one window at a time: a's turn has not come"

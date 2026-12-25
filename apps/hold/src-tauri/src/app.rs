@@ -263,6 +263,7 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
     };
     let finder = Arc::new(Finder::new(Arc::new(WinFind), find_index.clone()));
     let dirs = Arc::new(ArchiveDirs::new(Arc::new(WinDirs), tables.clone()));
+    let ops = Arc::new(WinOps::new(tables.clone(), temp.clone()));
     let hub = Hub::new(
         core,
         dirs.clone(),
@@ -276,7 +277,7 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
             sizes: Arc::new(ArchiveSizes::new(Arc::new(WinSizes), tables.clone())),
             archives: Some(tables.clone()),
             watch: Some(Arc::new(WinWatch)),
-            ops: Some(Arc::new(WinOps::new(tables.clone(), temp.clone()))),
+            ops: Some(ops.clone()),
             clipboard: Some(Arc::new(WinClip)),
             menus: Some(Arc::new(WinMenu)),
             previews: Some(Arc::new(WinPreview::new(tables, temp.clone()))),
@@ -318,6 +319,7 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
         dirs,
         index: find_index,
         find: Arc::new(WinFind),
+        ops,
         front,
     };
     agents::start(app.handle(), hub_handle, sources);

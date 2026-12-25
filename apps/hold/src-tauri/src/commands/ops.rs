@@ -130,11 +130,17 @@ pub async fn ops_window(app: AppHandle, window: OpsWindow) {
     });
 }
 
-/// A button of « Ce nom existe déjà » for the conflict shown of operation `op`; `all` is the
-/// box « Faire de même pour les … autres conflits ».
+/// A button of « Ce nom existe déjà » for the conflict shown, `at` in the list of operation `op`;
+/// `all` is the box « Faire de même pour les … autres conflits ».
 #[tauri::command]
-pub async fn answer_conflict(app: AppHandle, op: OpId, choice: ConflictChoice, all: bool) {
-    hub(&app).intent(move |core| core.answer_conflict(op, choice, all));
+pub async fn answer_conflict(
+    app: AppHandle,
+    op: OpId,
+    at: usize,
+    choice: ConflictChoice,
+    all: bool,
+) {
+    hub(&app).intent(move |core| core.answer_conflict(op, at, choice, all));
 }
 
 /// A button of « Pas assez de place » for operation `op`: `None` is « Annuler la copie ».

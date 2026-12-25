@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { intents } from "../lib/ipc";
 import { send } from "../lib/send";
 import type { TabId } from "../lib/snapshot";
+import { keepFocus } from "./modalKeys";
 
 /**
  * The mask dialog (Num+, Num-): the prototype's 460 px modal, titled « Marquer » or « Démarquer »,
@@ -30,7 +31,7 @@ export function MaskDialog({ tab, mark, onClose }: { tab: TabId; mark: boolean; 
     event.preventDefault();
   };
   return (
-    <div className="hold-modal-backdrop">
+    <div className="hold-modal-backdrop" onMouseDown={keepFocus}>
       <div role="dialog" aria-modal="true" aria-label={title} className="hold-modal" onKeyDown={onKeyDown}>
         <div className="hold-modal-title">{title}</div>
         <div className="hold-modal-text">Fichiers dont le nom correspond à :</div>

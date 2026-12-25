@@ -1,15 +1,19 @@
 //! What agents ask of Hold, answered beside the window: each connection ([`Wire`]) is a session
 //! with threads of its own, and what it reads goes through none of the services the panes, Ctrl F
-//! and Alt F7 use, so that nothing the person started is stopped or replaced. Only
-//! [`Request::Show`](hold_core::agents::protocol::Request::Show) changes what the window shows.
+//! and Alt F7 use, so that nothing the person started is stopped or replaced. Its operations go in
+//! the person's queue. Only [`Request::Show`](hold_core::agents::protocol::Request::Show) and
+//! `ShowOperation` change what the window shows.
 //!
 //! The state is reached through a [`HubHandle`], its lock held only to read memory; the disk is
 //! read on the requests' threads.
 
+mod ops;
 mod read;
 mod session;
 #[cfg(test)]
 mod tests;
+
+pub(crate) use ops::still_there;
 
 use std::io::{self, BufRead, Write};
 use std::sync::Arc;
@@ -20,6 +24,7 @@ use hold_core::listing::TabId;
 use crate::finder::{FindIndex, FindSource, Finder};
 use crate::hub::HubHandle;
 use crate::lister::DirSource;
+use crate::ops::OpSource;
 
 /// A client's connection.
 pub trait Wire: Send + 'static {
@@ -42,6 +47,9 @@ pub struct AgentSources {
     pub index: Arc<dyn FindIndex>,
     /// Where the advanced searches read the disk.
     pub find: Arc<dyn FindSource>,
+    /// What carries the operations out, the hub's own: asked here what is on the disk and what the
+    /// recycle bin takes.
+    pub ops: Arc<dyn OpSource>,
     /// Brings the window to the front. Called on a request's thread.
     pub front: Arc<dyn Fn() + Send + Sync>,
 }
@@ -55,6 +63,9 @@ pub struct Agents {
     /// The next search's number in `finder`, where a search belongs to a tab.
     next_search: AtomicU64,
     count: AtomicUsize,
+    /// A test's: looking at an operation panics.
+    #[cfg(test)]
+    breaks: std::sync::atomic::AtomicBool,
 }
 
 impl Agents {
@@ -66,6 +77,8 @@ impl Agents {
             sources,
             next_search: AtomicU64::new(u64::MAX / 2),
             count: AtomicUsize::new(0),
+            #[cfg(test)]
+            breaks: Default::default(),
         })
     }
 
