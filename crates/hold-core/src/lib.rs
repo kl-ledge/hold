@@ -10,6 +10,7 @@
 pub mod agents;
 pub mod archive;
 pub mod command;
+pub mod compare;
 pub mod ctxmenu;
 pub mod disk_tree;
 pub mod drive;
@@ -31,6 +32,7 @@ pub mod path;
 pub mod plain;
 pub mod preview;
 pub mod programs;
+pub mod recents;
 pub mod rows;
 pub mod search;
 pub mod settings;

@@ -29,8 +29,6 @@ const NOT_YET: &[(&str, Action)] = &[
     ("Ctrl+K", Action::CommandPalette),
     ("Ctrl+Shift+P", Action::CommandPalette),
     ("Ctrl+N", Action::NewWindow),
-    ("Shift+F2", Action::CompareFolders),
-    ("Ctrl+Shift+S", Action::SyncFolders),
     ("F10", Action::MainMenu),
     ("F1", Action::Help),
 ];

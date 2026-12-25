@@ -715,6 +715,30 @@ impl FolderId {
         Self::Music,
         Self::Videos,
     ];
+
+    /// Its name in the sidebar: the spec's, in French, not Windows' display name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Desktop => "Bureau",
+            Self::Documents => "Documents",
+            Self::Downloads => "Téléchargements",
+            Self::Pictures => "Images",
+            Self::Music => "Musique",
+            Self::Videos => "Vidéos",
+        }
+    }
+
+    /// As `settings.json` writes it (`desktop`): the sidebar's row lit says `folder:<key>`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Desktop => "desktop",
+            Self::Documents => "documents",
+            Self::Downloads => "downloads",
+            Self::Pictures => "pictures",
+            Self::Music => "music",
+            Self::Videos => "videos",
+        }
+    }
 }
 
 impl SidebarFolders {
