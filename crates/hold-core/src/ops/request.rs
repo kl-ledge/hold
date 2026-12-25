@@ -150,6 +150,16 @@ pub enum Work {
         /// Its new path.
         to: PathBuf,
     },
+    /// Several entries of one folder renamed at once (Ctrl M): all of them, or none. The
+    /// engine orders them so that names can be swapped
+    /// ([`plan`](crate::multi_rename::plan)), and puts back what it renamed if Windows refuses
+    /// one on the way.
+    MultiRename {
+        /// The folder.
+        dir: PathBuf,
+        /// Each entry's name and its new one; only names that change.
+        names: Vec<(String, String)>,
+    },
     /// A new folder; with `\` in its name, the folders between made at once.
     NewFolder {
         /// The folder.
@@ -323,7 +333,10 @@ impl Work {
     /// on the same volume (a rename too), and an undo made of those only.
     pub fn is_short(&self) -> bool {
         match self {
-            Work::Rename { .. } | Work::NewFolder { .. } | Work::NewFile { .. } => true,
+            Work::Rename { .. }
+            | Work::MultiRename { .. }
+            | Work::NewFolder { .. }
+            | Work::NewFile { .. } => true,
             Work::Transfer {
                 mode: Mode::Move,
                 sources,
@@ -331,7 +344,7 @@ impl Work {
                 ..
             } => sources.iter().all(|s| same_volume(&s.path, dest)),
             Work::Steps(steps) => steps.iter().all(|s| match s {
-                Step::Rename { .. } => true,
+                Step::Rename { .. } | Step::RenameAll { .. } => true,
                 Step::Move { from, to, .. } => same_volume(from, to),
                 _ => false,
             }),
@@ -385,6 +398,7 @@ impl Work {
             | Work::Recycle { sources }
             | Work::Delete { sources, .. } => of(sources),
             Work::Rename { to, .. } => path::parent(to),
+            Work::MultiRename { dir, .. } => Some(dir.clone()),
             Work::NewFolder { path } | Work::NewFile { path } => path::parent(path),
             Work::OpenMember { archive, .. } => path::parent(archive),
             Work::Check { archives } => path::parent(archives.first()?),
@@ -393,6 +407,7 @@ impl Work {
                 | Step::RecycleCopy { path, .. }
                 | Step::RecycleMade { path, .. } => path,
                 Step::Restore { to, .. } | Step::Move { to, .. } | Step::Rename { to, .. } => to,
+                Step::RenameAll { dir, .. } => return Some(dir.clone()),
             }),
         }
     }
@@ -425,6 +440,7 @@ impl Work {
             }
             Work::Check { archives } => archives.clone(),
             Work::Rename { from, to } => vec![from.clone(), to.clone()],
+            Work::MultiRename { dir, names } => both_names(dir, names),
             Work::NewFolder { path } | Work::NewFile { path } => vec![path.clone()],
             Work::Steps(steps) => steps
                 .iter()
@@ -437,10 +453,18 @@ impl Work {
                     Step::Move { from, to, .. } | Step::Rename { from, to, .. } => {
                         vec![from.clone(), to.clone()]
                     }
+                    Step::RenameAll { dir, names, .. } => both_names(dir, names),
                 })
                 .collect(),
         }
     }
+}
+
+/// The paths of `names`' old and new names in `dir`.
+fn both_names(dir: &Path, names: &[(String, String)]) -> Vec<PathBuf> {
+    (names.iter())
+        .flat_map(|(from, to)| [path::join(dir, from), path::join(dir, to)])
+        .collect()
 }
 
 /// Whether two paths are on the same volume, as far as their text tells: the same drive or
@@ -545,6 +569,17 @@ pub enum Step {
         /// What the rename left at `from`.
         seen: Option<Stamp>,
     },
+    /// The old names of a multi-rename back, all of them or none, in the order that lets
+    /// names be swapped. Nothing is done when one of them changed since, or another item took
+    /// an old name.
+    RenameAll {
+        /// The folder.
+        dir: PathBuf,
+        /// Each name now and its old one.
+        names: Vec<(String, String)>,
+        /// What the multi-rename left at each name now, in the same order.
+        seen: Vec<Option<Stamp>>,
+    },
 }
 
 /// One thing an operation did, in the order it happened: what the undo is built on.
@@ -578,6 +613,13 @@ pub enum Done {
         from: PathBuf,
         /// Its new one.
         to: PathBuf,
+    },
+    /// Entries of one folder renamed together (a multi-rename, or its undo): undone together.
+    RenamedAll {
+        /// The folder.
+        dir: PathBuf,
+        /// Each old name and its new one.
+        names: Vec<(String, String)>,
     },
     /// An item sent to the recycle bin; also a file a copy replaced (it went there first).
     Binned {
