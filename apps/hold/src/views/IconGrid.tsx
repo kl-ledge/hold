@@ -6,9 +6,11 @@ import type { RowCache } from "../lib/rowCache";
 import { send } from "../lib/send";
 import { clickRow } from "../lib/clickRow";
 import { rightClick } from "../lib/contextMenu";
-import { ROW_HIDDEN, ROW_MARKED, type Row, type TabView } from "../lib/snapshot";
+import { ROW_HIDDEN, ROW_MARKED, type Row, type Copied, type TabView } from "../lib/snapshot";
+import { lights } from "../lib/copyFlash";
 import { useSettled } from "../lib/useSettled";
 import { useViewport } from "../lib/useViewport";
+import { CopiedLight } from "./CopiedLight";
 import { RenameField } from "./RenameField";
 import { RowIcon } from "./RowIcon";
 
@@ -47,12 +49,15 @@ export function IconGrid({
   tab,
   colors = [],
   cache,
+  flash = null,
   onLayout,
   steer,
 }: {
   tab: TabView;
   colors?: readonly string[];
   cache: RowCache;
+  /** What was just copied as text from this tab: its rows light up. */
+  flash?: Copied | null;
   onLayout: (pageRows: number, columns: number) => void;
   steer: Steer;
 }) {
@@ -111,6 +116,7 @@ export function IconGrid({
           rightClick(e, tab.id, generation, { row: i });
         }}
       >
+        {flash && lights(flash, i, marked) && <CopiedLight key={flash.seq} />}
         {drawn && (
           <>
             <span className="hold-tile-art">

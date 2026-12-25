@@ -795,6 +795,7 @@ input:focus-visible {
 }
 
 .hold-crumbs {
+  position: relative;
   flex: 1;
   /* (the drive and some of the last name, even beside a long note in a narrow pane) */
   min-width: 140px;
@@ -1079,6 +1080,35 @@ input:focus-visible {
 .hold-tile.is-marked {
   color: var(--at-coral);
   font-weight: 600;
+}
+
+/* What was just copied as text (its path, its name), lit once in green, over the row's own background; under the
+   pointer's clicks. The view takes it away (FLASH_MS), which is all that ends it without motion. */
+.hold-copied {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: color-mix(in oklab, var(--success) 38%, transparent);
+  pointer-events: none;
+  animation: hold-copied-fade 600ms var(--ease-in-soft) both;
+}
+
+/* (the path line: as tall as the drive's chip) */
+.hold-crumbs > .hold-copied {
+  inset: 8px 0;
+  border-radius: 6px;
+}
+
+@keyframes hold-copied-fade {
+  to {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hold-copied {
+    animation: none;
+  }
 }
 
 .hold-row-name {
