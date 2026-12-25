@@ -45,6 +45,10 @@ mod on_disk;
 
 const LONG: Duration = Duration::from_secs(20);
 
+/// How long the start of a recycle may take: Hold reads all the bin first (`not_for_bin`), and a
+/// bin of thousands of items on a busy machine took more than [`LONG`].
+const BIN_READ: Duration = Duration::from_secs(120);
+
 #[track_caller]
 fn until(what: &str, ok: impl Fn() -> bool) {
     let end = Instant::now() + LONG;
