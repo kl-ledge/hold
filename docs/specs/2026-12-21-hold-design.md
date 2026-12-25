@@ -100,6 +100,15 @@ Ctrl F place le curseur dans le champ de recherche. L'index des noms (repris de 
 
 Les lettres tapées dans un volet vont dans la ligne de commande, comme dans Total Commander. Elle comprend `cd`, `md`, une lettre de lecteur et un chemin ; un autre mot est lancé comme programme dans le dossier ouvert, sans droits administrateur, comme la boîte Exécuter. Échap la vide et rend le clavier à la liste.
 
+**L'interrupteur « Ligne de commande »** (Paramètres › Ligne de commande, `commandLine.visible`), décidé par le propriétaire le 2026-12-24 (réponse A, a692c7b2 Q1) ; le détail a été retenu par pilot-lead le 2026-12-24 à 22:20Z, sur le choix B de dev-front :
+- **Affichée** (par défaut) : la ligne est toujours sous les volets.
+- **Masquée :** la fenêtre des fichiers n'a plus de ligne de commande, et les volets prennent sa hauteur (38 px).
+  - **Les lettres tapées :** quand `letters` vaut `"commandLine"`, elles vont au filtre rapide du volet tant que la ligne est masquée, comme avec `"quickFilter"`. Avec `"quickFilter"` (par défaut) ou `"quickJump"`, rien ne change.
+  - **Les touches qui visent la ligne** ne font rien : `Ctrl /`, `Ctrl Entrée`, `Ctrl P`, `Ctrl E`, `Ctrl ↓`.
+  - **Le texte en cours** dans la ligne au moment où on la masque est gardé. On le retrouve quand on la réaffiche.
+  - **Dans Paramètres**, sous le choix « Une lettre seule », une note dit où vont les lettres quand ce choix est « Va dans la ligne de commande » et que la ligne est masquée. Le texte, validé par le propriétaire le 2026-12-24 à 22:22Z (transmis par pilot-lead), est : « La ligne de commande est masquée : les lettres filtrent le volet. »
+- **Fenêtre basse :** une ligne masquée ne peut pas recevoir les lignes d'état des volets. Sous 480 px, elles restent donc à leur place (spec de la disposition étroite, « La hauteur de la fenêtre »).
+
 ### Favoris
 
 Sous le bouton étoile et sous Ctrl D : une arborescence. Un favori est un dossier ; un groupe contient des favoris et d'autres groupes (les sous-menus de Total Commander), sur plusieurs niveaux. Un groupe ouvre son sous-menu à droite ; un import de `wincmd.ini` les reprend avec leurs sous-menus.

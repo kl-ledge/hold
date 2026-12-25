@@ -93,6 +93,9 @@ export function terminalMissing(terminal: Terminal, installed: Installed | null)
   return { host, shell };
 }
 
+/** Under « Une lettre seule » sent to the command line while it is hidden (owner's decision A, 2026-12-24). */
+export const LINE_HIDDEN_HINT = "La ligne de commande est masquée : les lettres filtrent le volet.";
+
 const general: Section = {
   id: "general",
   name: "Général",
@@ -369,7 +372,10 @@ const panes: Section = {
           {
             id: "letters",
             label: "Une lettre seule",
-            hint: "La lettre ouvre le badge Filtre. Comme Total Commander, elle peut aller dans la ligne de commande ; Ctrl\u00a0Alt\u00a0lettre saute au nom.",
+            hint:
+              "La lettre ouvre le badge Filtre. Comme Total Commander, elle peut aller dans la ligne de commande ; Ctrl\u00a0Alt\u00a0lettre saute au nom." +
+              // (a hidden line takes no letter: they go to the quick filter, App.tsx `lettersFor`)
+              (settings.values.letters === "commandLine" && !settings.values.commandLine.visible ? ` ${LINE_HIDDEN_HINT}` : ""),
             controls: (
               <Segmented
                 label="Une lettre seule"

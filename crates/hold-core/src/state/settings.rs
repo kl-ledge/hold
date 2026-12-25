@@ -316,6 +316,84 @@ pub enum SettingsFile {
     NotKept,
 }
 
+/// Why the settings could not be saved, five times running (spec « Les réglages qui ne
+/// peuvent pas être enregistrés »): what Windows said, and its sort, from which the view words
+/// the reason in French.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveFailure {
+    /// The sort of the failure, for the reason the banner's title gives.
+    pub kind: SaveFailKind,
+    /// Windows' error code, when Windows gave one (`None` elsewhere).
+    pub code: Option<i32>,
+    /// The error as Windows wrote it, its code included: the banner's detail line.
+    pub message: String,
+    /// The settings file.
+    pub path: String,
+}
+
+/// The sort of a failed save: one per line of the spec's table « Comment s'écrit la raison ».
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SaveFailKind {
+    /// « le disque est plein ».
+    DiskFull,
+    /// « le support est protégé en écriture ».
+    ReadOnlyMedia,
+    /// « Windows refuse l'écriture du fichier ».
+    AccessDenied,
+    /// « un autre programme utilise le fichier ».
+    InUse,
+    /// « le dossier des réglages est introuvable ».
+    FolderMissing,
+    /// « erreur de Windows <code> », or « erreur inconnue » without a code.
+    Other,
+}
+
+impl SaveFailKind {
+    /// The sort of an error of `kind`, with Windows' error `code` when there is one.
+    #[must_use]
+    pub fn of(kind: std::io::ErrorKind, code: Option<i32>) -> Self {
+        use std::io::ErrorKind as K;
+        // (Windows' code first: it says more than the kind, as 32, a file in use, whose kind
+        // is only « other »)
+        match code {
+            Some(112 | 39) => return SaveFailKind::DiskFull,
+            Some(19) => return SaveFailKind::ReadOnlyMedia,
+            Some(5) => return SaveFailKind::AccessDenied,
+            Some(32 | 33) => return SaveFailKind::InUse,
+            Some(3) => return SaveFailKind::FolderMissing,
+            _ => {}
+        }
+        match kind {
+            K::StorageFull => SaveFailKind::DiskFull,
+            K::ReadOnlyFilesystem => SaveFailKind::ReadOnlyMedia,
+            K::PermissionDenied => SaveFailKind::AccessDenied,
+            K::NotFound => SaveFailKind::FolderMissing,
+            _ => SaveFailKind::Other,
+        }
+    }
+}
+
+impl SaveFailure {
+    /// The failure of a save of `path` that failed with `error`. Windows' code is kept under
+    /// Windows only: elsewhere the same numbers mean other errors.
+    #[must_use]
+    pub fn new(error: &std::io::Error, path: &std::path::Path) -> Self {
+        let code = if cfg!(windows) {
+            error.raw_os_error()
+        } else {
+            None
+        };
+        SaveFailure {
+            kind: SaveFailKind::of(error.kind(), code),
+            code,
+            message: error.to_string(),
+            path: path.display().to_string(),
+        }
+    }
+}
+
 /// What a note is about: the section of the Settings window that shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -439,6 +517,9 @@ pub struct SettingsValues {
 pub struct SettingsView {
     /// Where the file stands.
     pub file: SettingsFile,
+    /// The settings could not be saved, five times running: why, the last time. `None` once
+    /// a save works, and while the file no longer reads (its own banner keeps the place).
+    pub not_saved: Option<SaveFailure>,
     /// The entries written by hand that Hold could not read.
     pub notes: Vec<SettingsNote>,
     /// The last change, for the bottom line.
@@ -515,6 +596,8 @@ pub struct DriveRow {
 #[derive(Debug, Default)]
 pub(crate) struct SettingsState {
     pub(crate) file: SettingsFile,
+    /// The settings could not be saved, five times running ([`SettingsView::not_saved`]).
+    pub(crate) not_saved: Option<SaveFailure>,
     /// Notes on settings that took their default when the file was read last.
     pub(crate) read_notes: Vec<String>,
     /// Notes on `keymap`, kept from the last time it was read.
@@ -1258,7 +1341,24 @@ impl Core {
 
     /// The settings file no longer reads (`Broken`), or reads again after it was (`Ok`).
     pub fn settings_file_changed(&mut self, file: SettingsFile) {
+        // (the broken file's banner keeps the place: Hold writes nothing then)
+        if matches!(file, SettingsFile::Broken { .. }) {
+            self.settings_state.not_saved = None;
+        }
         self.settings_state.file = file;
+    }
+
+    /// The settings could not be saved, five times running, the last time for `reason`; a
+    /// newer reason replaces the one said.
+    pub fn settings_save_failed(&mut self, reason: SaveFailure) {
+        if !matches!(self.settings_state.file, SettingsFile::Broken { .. }) {
+            self.settings_state.not_saved = Some(reason);
+        }
+    }
+
+    /// A save worked: the settings are on disk again.
+    pub fn settings_saved(&mut self) {
+        self.settings_state.not_saved = None;
     }
 
     /// The keys changed from the defaults, as written; the table follows at once.
@@ -1291,6 +1391,7 @@ impl Core {
         }
         SettingsView {
             file: s.file.clone(),
+            not_saved: s.not_saved.clone(),
             notes,
             last: s.last.clone(),
             values: SettingsValues {
