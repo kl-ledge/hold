@@ -8,7 +8,7 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use hold_core::listing::TabId;
-use hold_core::state::ClipJob;
+use hold_core::state::{ClipJob, CopiedFrom};
 
 /// Where the clipboard is: Windows' on Windows (`hold-win`), a fake in tests. Each call may
 /// block a while: it is made on the service's thread.
@@ -44,6 +44,8 @@ pub trait ClipSource: Send + Sync + 'static {
 pub trait ClipSink: Send + Sync {
     /// The files read for Ctrl V in tab `tab`.
     fn pasted(&self, tab: TabId, items: Vec<(PathBuf, bool)>, cut: bool);
+    /// The clipboard took the text taken `from` a tab, or (`ok` false) refused it.
+    fn copied(&self, from: CopiedFrom, ok: bool);
     /// A line for the log: what the clipboard refused.
     fn log(&self, line: &str);
 }
@@ -103,7 +105,11 @@ impl Drop for Clipboard {
 fn run(source: &dyn ClipSource, sink: &dyn ClipSink, job: ClipJob) {
     let failed = match job {
         ClipJob::Files { paths, cut } => source.set_files(&paths, cut).err(),
-        ClipJob::Text(text) => source.set_text(&text).err(),
+        ClipJob::Text { text, from } => {
+            let failed = source.set_text(&text).err();
+            sink.copied(from, failed.is_none());
+            failed
+        }
         ClipJob::Clear => source.clear().err(),
         ClipJob::Paste { tab } => {
             if let Some((items, cut)) = source.files() {

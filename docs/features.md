@@ -75,7 +75,7 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 | Maj F5 dupliquer sur place, Maj F6 ou F2 (lot 5) renommer sur place, F7 nouveau dossier, Maj F4 nouveau fichier texte | TC | 3 | proto |
 | F8 et Suppr vers la corbeille, Maj Suppr définitivement ; Ctrl Z annule, Ctrl Y rétablit | TC, RF | 3 | proto |
 | Annuler et rétablir les renommages, copies, déplacements et suppressions | RF | 3 | proto (suppression) |
-| Ctrl C, X, V entre Hold et les autres programmes ; copier le chemin (Ctrl Maj C), les noms (Ctrl Alt C) | TC, RF | 3 | proto |
+| Ctrl C, X, V entre Hold et les autres programmes ; copier le chemin (Ctrl Maj C), les noms (Ctrl Alt C), avec un éclat vert sur ce qui vient d'être copié | TC, RF | 3 | proto |
 | Élévation pour une seule opération dans un dossier protégé, par la fenêtre de Windows (moteur du shell) | RF | 3 | — |
 | Renommage multiple (Ctrl M) | TC, RF | 8 | — |
 | Comparer les deux volets et sélectionner ce qui diffère ; synchroniser | TC, RF | 8 | — |
