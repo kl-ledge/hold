@@ -749,6 +749,9 @@ fn a_client_s_name_is_cleaned() {
         ("  Claude\u{1b}[31m\n Code \t", "Claude[31m Code"),
         (" \r\n\u{0}", "agent"),
         ("", "agent"),
+        ("Hold\u{202E}edoc\u{2066}\u{200B}", "Holdedoc"),
+        ("\u{FEFF}\u{202A}", "agent"),
+        ("Claude\u{2003}Code\u{A0}", "Claude Code"),
         (&"é".repeat(100), &"é".repeat(64)),
         (&format!("{} b", "a".repeat(63)), &"a".repeat(63)),
     ] {

@@ -16,6 +16,7 @@ use hold_core::agents::protocol::{
 };
 use hold_core::listing::TabId;
 use hold_core::ops::OpId;
+use hold_core::plain;
 use hold_core::state::AgentId;
 
 use super::{Agents, Wire, ops, read};
@@ -161,9 +162,12 @@ pub(super) fn run(agents: &Arc<Agents>, wire: Box<dyn Wire>) {
 }
 
 /// The name a client gives itself, fit to be shown to the person: on one line, [`NAME`]
-/// characters at most, never empty.
+/// characters at most, never empty, without the characters that do not show or turn the text around.
 fn client_name(given: &str) -> String {
-    let shown: String = given.chars().filter(|c| !c.is_control()).collect();
+    let shown: String = (given.chars())
+        .filter(|c| !plain::is_hidden(*c))
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .collect();
     let name: String = shown.trim().chars().take(NAME).collect();
     match name.trim_end() {
         "" => "agent".into(),

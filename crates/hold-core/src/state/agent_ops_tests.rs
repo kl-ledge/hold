@@ -12,6 +12,7 @@ use crate::ops::view::{DialogKind, OpsWindow, QuestionView};
 use crate::ops::{Done, Failure, Mode, OnConflict, OpId, Outcome, Progress, Source, Stamp, Step};
 use crate::ops::{Resolve, Work};
 use crate::path;
+use crate::snapshot::Snapshot;
 
 pub(super) fn act(core: &mut Core, action: Action) -> Effects {
     core.act(action, 10, 1)
@@ -274,9 +275,14 @@ fn the_cursor_and_the_marks_stay() {
     act(&mut core, Action::First);
     let agent = core.agent_joined("claude-code");
     let (cursor, marks) = (under_cursor(&core), marked(&core));
-    let shown = core.snapshot();
+    // (all but the panel and its indicator, which are for it)
+    let but_agents = |core: &Core| Snapshot {
+        agents: None,
+        ..core.snapshot()
+    };
+    let shown = but_agents(&core);
     let same = |core: &Core, what: &str| {
-        assert_eq!(core.snapshot(), shown, "{what}");
+        assert_eq!(but_agents(core), shown, "{what}");
     };
     rename_done(&mut core, agent, r"D:\x\b.txt", r"D:\x\z.txt");
     same(&core, "a rename");

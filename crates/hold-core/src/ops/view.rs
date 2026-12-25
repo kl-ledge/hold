@@ -148,6 +148,10 @@ pub struct OpsView {
     /// The name of the agent whose question it is; `None` for the person's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asked_by: Option<String>,
+    /// What that agent does and stopped on it, after its name: `copie 12 fichiers vers
+    /// E:\Sauvegarde`; `None` for a permanent deletion, which has not begun.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_for: Option<String>,
     /// Ctrl Z does something.
     pub can_undo: bool,
     /// Ctrl Y does something.

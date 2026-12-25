@@ -246,6 +246,8 @@ pub enum Action {
     Redo,
     /// Ctrl J: shows or tucks away the copies window.
     ShowQueue,
+    /// Ctrl Shift J: opens or closes the « Agents » panel, once an agent came. The view's.
+    ShowAgents,
     /// Ctrl Alt P: pauses every operation under way, or resumes them all when all are paused.
     PauseAll,
     /// Cancels the first operation under way (no key).
@@ -589,6 +591,7 @@ pub(crate) fn hold_pairs() -> Vec<(String, Action)> {
         ("Ctrl+Z", Undo),
         ("Ctrl+Y", Redo),
         ("Ctrl+J", ShowQueue),
+        ("Ctrl+Shift+J", ShowAgents),
         ("Ctrl+Alt+P", PauseAll),
         ("F2", Queue),
         ("Ctrl+Enter", InsertName),
@@ -1251,6 +1254,7 @@ mod tests {
         ("Rétablir", Action::Redo),
         ("Mettre en file d’attente (fenêtre de copie)", Action::Queue),
         ("Afficher la file d’attente", Action::ShowQueue),
+        ("Afficher le panneau des agents", Action::ShowAgents),
         ("Mettre en pause ou reprendre", Action::PauseAll),
         ("Annuler la copie en cours", Action::CancelCurrent),
         ("Aller à la ligne de commande", Action::CommandLine),
@@ -1385,8 +1389,8 @@ mod tests {
     #[test]
     fn shortcuts_md_counts_its_actions() {
         let text = include_str!("../../../../docs/shortcuts.md");
-        assert!(text.contains("130 actions au total."));
-        assert_eq!(shortcuts_md().len(), 130, "one line per action");
+        assert!(text.contains("131 actions au total."));
+        assert_eq!(shortcuts_md().len(), 131, "one line per action");
         for label in ["Annuler", "Rétablir", "Menu contextuel"] {
             assert!(shortcuts_md().contains_key(label), "{label}");
         }
