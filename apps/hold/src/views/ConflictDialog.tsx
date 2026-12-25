@@ -3,7 +3,7 @@ import { agentLater, answerConflict, type ConflictChoice } from "../lib/ipc";
 import { send } from "../lib/send";
 import type { QuestionView } from "../lib/snapshot";
 import { AskerLine, type Asker } from "./AskerLine";
-import { keepFocus, modalKey } from "./modalKeys";
+import { keepFocus, keepRun, modalKey } from "./modalKeys";
 import { useArmed } from "./useArmed";
 
 /**
@@ -51,7 +51,7 @@ export function ConflictDialog({ question, agent = null }: { question: Extract<Q
     else answer({ rename: naming });
   };
   return (
-    <div className="hold-modal-backdrop" onMouseDown={keepFocus}>
+    <div className="hold-modal-backdrop" onMouseDown={keepFocus} onClick={keepRun}>
       <div
         role="dialog"
         aria-modal="true"

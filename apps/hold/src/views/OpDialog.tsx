@@ -5,7 +5,7 @@ import { formatOf } from "../lib/packFormats";
 import { send } from "../lib/send";
 import type { DialogView, KeyBinding, OnConflict, PackFormat, QuestionView } from "../lib/snapshot";
 import { AskerLine, type Asker } from "./AskerLine";
-import { focusField, keepFocus, modalKey } from "./modalKeys";
+import { focusField, keepFocus, keepRun, modalKey } from "./modalKeys";
 
 /** « Si un fichier existe : »'s choices, in the spec's order. */
 const ON_CONFLICT: readonly [OnConflict, string][] = [
@@ -285,7 +285,7 @@ export function RoomDialog({ question, agent = null }: { question: Extract<Quest
   const answer = (choice: RoomChoice | null) => send("answer_room", answerRoom(question.op, choice));
   const later = () => send("agent_later", agentLater());
   return (
-    <div className="hold-modal-backdrop" onMouseDown={keepFocus}>
+    <div className="hold-modal-backdrop" onMouseDown={keepFocus} onClick={keepRun}>
       <div
         role="dialog"
         aria-modal="true"
