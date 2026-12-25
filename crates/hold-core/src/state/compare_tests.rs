@@ -14,13 +14,8 @@ use crate::listing::ListError;
 use crate::search::{Advanced, Places};
 use crate::settings::{CompareOptions, PaneSession, Session, Settings, TabSession};
 
-/// The keys open no window until it comes (lot 8's PR 6: `Action::is_coded`): the tests
-/// open it the way the PR 6's keys will.
 fn act(core: &mut Core, action: Action) -> Effects {
-    match action {
-        Action::CompareFolders | Action::SyncFolders => core.compare_open(),
-        _ => core.act(action, 10, 1),
-    }
+    core.act(action, 10, 1)
 }
 
 fn pane(path: &str) -> PaneSession {
@@ -130,7 +125,7 @@ fn ko(n: &str) -> String {
 fn shift_f2_and_ctrl_shift_s_do_nothing_until_the_window_comes() {
     assert!(!Action::CompareFolders.is_coded());
     assert!(!Action::SyncFolders.is_coded());
-    let mut core = two();
+    let core = two();
     let keymap = core.snapshot().keymap;
     let shift_f2 = KeyPress {
         key: "F2".into(),
@@ -147,12 +142,12 @@ fn shift_f2_and_ctrl_shift_s_do_nothing_until_the_window_comes() {
     };
     assert_eq!(match_key(&keymap, &shift_f2), None);
     assert_eq!(match_key(&keymap, &ctrl_shift_s), None);
-    // nor the actions themselves, if a front sent them
-    for action in [Action::CompareFolders, Action::SyncFolders] {
-        let fx = core.act(action, 10, 1);
-        assert!(fx.compare.is_none());
-        assert!(core.snapshot().compare.is_none());
-    }
+    // no key of the table gives them, whatever its scheme: nothing the person can press opens
+    // the window (the core still opens it when told, for the engine and the PR 6)
+    assert!(
+        (keymap.iter()).all(|b| !matches!(b.action, Action::CompareFolders | Action::SyncFolders))
+    );
+    assert!(core.snapshot().compare.is_none());
 }
 
 #[test]
