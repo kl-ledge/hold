@@ -1712,10 +1712,18 @@ fn a_group_that_is_not_whole_is_told() {
 
 #[test]
 fn several_operations_are_undone_in_turn() {
-    let undone = |ends: Vec<OperationReply>| {
+    // (each asked before its undo, and again after one that ended well: `whole` is what it says)
+    let undone_or_not = |ends: Vec<OperationReply>, whole: bool| {
         let answers = ends.into_iter().zip(20..).flat_map(|(end, id)| {
             let id = OpId(id);
-            [
+            let well = end.state == AgentOpState::Done && end.left_out.skipped == 0;
+            let after = well.then(|| {
+                Reply::Operation(OperationReply {
+                    undone: whole,
+                    ..operation(AgentOpState::Done)
+                })
+            });
+            let replies = [
                 Reply::Operation(OperationReply {
                     undoable: true,
                     results_total: 2,
@@ -1726,10 +1734,12 @@ fn several_operations_are_undone_in_turn() {
                     undoable: false,
                 },
                 Reply::Operation(OperationReply { id, ..end }),
-            ]
+            ];
+            replies.into_iter().chain(after)
         });
         talked("undo", json!({"operations": [4, 3, 1]}), answers.collect())
     };
+    let undone = |ends| undone_or_not(ends, true);
     let done = || OperationReply {
         results_total: 2,
         ..operation(AgentOpState::Done)
@@ -1747,13 +1757,22 @@ fn several_operations_are_undone_in_turn() {
 
     // (the folder is not taken away before what it holds has left it)
     let (asked, json) = undone(vec![done(), operation(AgentOpState::Running)]);
-    assert_eq!(asked.len(), 6);
+    assert_eq!(asked.len(), 7);
     let json = json.unwrap();
     assert_eq!(
         (&json["state"], &json["undone"], &json["not_undone"]),
         (&json!("not_all_undone"), &json!([4]), &json!([3, 1]))
     );
     assert_eq!(json["stopped_at"]["operation"], 21);
+
+    // an undo that ends well, of an operation that lost some before: the folder must not follow
+    let (asked, json) = undone_or_not(vec![done()], false);
+    let json = json.unwrap();
+    assert_eq!(
+        (asked.len(), &json["state"], &json["not_undone"]),
+        (4, &json!("not_all_undone"), &json!([4, 3, 1]))
+    );
+    assert!(json["why"].as_str().unwrap().contains("not all of it"));
 
     // what was changed since stays: that is not a whole undo
     let mut partly = done();
@@ -1798,6 +1817,7 @@ fn what_cannot_be_undone_is_passed_over_and_told() {
         done(true, false, 0),
         start(),
         done(false, false, 1),
+        done(true, true, 0),
     ];
     let (asked, json) = talked("undo", args, answers);
     let undos = asked.iter().filter_map(|r| match r {
