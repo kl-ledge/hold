@@ -173,17 +173,30 @@ function Invoke-DoubleClick([string]$Find, [string]$What, [string]$Then) {
     $between
 }
 
-# Clicks the button $Label of the panel's row that begins with $Title.
+# Clicks the button $Label of the panel's row whose operation's title, in the snapshot, begins with $Title.
 function Invoke-RowButton([string]$Title, [string]$Label) {
     Invoke-Found (Get-RowButton $Title $Label) "« $Label » on a row « $Title »"
 }
 
-# What finds it in the page.
+# What finds it in the page: the row of that operation (its `data-op`), its button by its name. The row shows the
+# operation's `action`, after the agent's name, not its `title`: the snapshot says which row it is.
 function Get-RowButton([string]$Title, [string]$Label) {
+    $ids = @((Get-State).agents.agents | ForEach-Object ops | Where-Object { $_.title.StartsWith($Title) } | ForEach-Object id)
+    if ($ids.Count -eq 0) { throw "no operation « $Title » in the snapshot" }
+    Get-OpButton $ids $Label
+}
+
+# The button $Label of the first panel's row, of the operations $Ids, that has one: its text, or, for a button drawn as
+# an icon (« Montrer dans Hold », « Annuler » once ended), its accessible name.
+function Get-OpButton([int[]]$Ids, [string]$Label) {
     @"
 (() => {
-    const row = [...document.querySelectorAll('.hold-agents [data-op]')].find((c) => c.querySelector('.hold-copy-title').textContent.startsWith($(ConvertTo-Json $Title)));
-    return [...(row?.querySelectorAll('button') ?? [])].find((b) => b.textContent === $(ConvertTo-Json $Label));
+    const named = (b) => (b.getAttribute('aria-label') ?? b.textContent) === $(ConvertTo-Json $Label);
+    for (const id of $(ConvertTo-Json -Compress @($Ids))) {
+        const button = [...(document.querySelector('.hold-agents [data-op="' + id + '"]')?.querySelectorAll('button') ?? [])].find(named);
+        if (button) return button;
+    }
+    return undefined;
 })()
 "@
 }
@@ -451,8 +464,10 @@ function Test-Agents([string]$Program, [string]$Work) {
             foreach ($program in $programs) { Copy-Item (Join-Path $F.Originals 'programme.exe') $program }
             [void](Wait-Until 'the pane behind lists the programs' 10 { (Get-State).panes[1].tab.rowCount -ge $programs.Count })
             # what each click falls on, as the page has it before anything stops it
-            [void](Read-Page "(() => { addEventListener('click', (e) => window.smokeShown?.push((e.target.closest('.hold-row') ?? e.target).innerText.trim()), true); return true; })()")
-            $button = Get-RowButton 'Copier 2' 'Montrer'
+            # (a button drawn as an icon, its picture under the pointer, says its accessible name)
+            [void](Read-Page "(() => { addEventListener('click', (e) => { const b = e.target.closest('button'); window.smokeShown?.push((e.target.closest('.hold-row')?.innerText ?? b?.getAttribute('aria-label') ?? b?.innerText ?? '').trim()); }, true); return true; })()")
+            # (the copies ended: « Montrer » is the icon « Montrer dans Hold » of the row)
+            $button = Get-RowButton 'Copier 2' 'Montrer dans Hold'
             for ($try = 0; $try -lt 5; $try++) {
                 Open-Panel
                 [void](Read-Page '(() => { window.smokeShown = []; return true; })()')
@@ -467,7 +482,7 @@ function Test-Agents([string]$Program, [string]$Work) {
             Start-Sleep -Seconds 3
             Save-Shot 'agents-shown'
             $clicks = (Read-Page "smokeShown.join('|')") -replace '\s+', ' '
-            Assert-That ($clicks -match '^Montrer\|.*derriere-') "the second click did not fall on a program, but: $clicks"
+            Assert-That ($clicks -match '^Montrer dans Hold\|.*derriere-') "the second click did not fall on a program, but: $clicks"
             Assert-That (-not (Test-Path $F.Marker)) 'the second click started the program behind the panel'
             $front = [Desk]::GetForegroundWindow()
             Assert-That ($front -eq $script:Window) "« $([Desk]::Title($front)) » came to the front"
