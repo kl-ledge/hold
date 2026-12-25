@@ -2093,7 +2093,12 @@ function confirming(s) {
   s.compare.confirm = {
     toRight: { label: "Copier vers la droite : 4 fichiers, 8,3 Mo", extra: null, on: true, enabled: true },
     toLeft: { label: "Copier vers la gauche : aucun fichier", extra: "Asymétrique : la gauche ne change pas.", on: false, enabled: false },
-    bin: { label: "Envoyer à la corbeille, à droite : 2 fichiers, 1,2 Mo", extra: "Ils n’existent qu’à droite. Ctrl Z les rend.", on: true, enabled: true },
+    bin: {
+      label: "Envoyer à la corbeille, à droite : 2 fichiers, 1,2 Mo",
+      extra: "Ils n’existent qu’à droite. Ctrl Z les rend.",
+      on: true,
+      enabled: true,
+    },
     binPaths: ["E:\\Sauvegarde\\Association\\brouillon-ag.docx", "E:\\Sauvegarde\\Association\\Photos\\affiche.png"],
     notes: [],
     checking: false,
