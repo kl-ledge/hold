@@ -306,7 +306,7 @@ const ARROWS: Readonly<Record<string, readonly [number, number]>> = {
 const REPEATED: readonly unknown[] = ["viewerPrevious", "viewerNext", "zoomIn", "zoomOut", "scrollPageUp", "scrollPageDown"] satisfies Action[];
 
 /** The actions a key held down never repeats, wherever the keyboard is: an editor or a terminal per repeat, the quick view or the sidebar on and off, Paramètres opened again. */
-const ONCE: readonly unknown[] = ["edit", "quickView", "openTerminal", "settings", "showAgents", "toggleSidebar"] satisfies Action[];
+const ONCE: readonly unknown[] = ["edit", "quickView", "diskUsage", "openTerminal", "settings", "showAgents", "toggleSidebar"] satisfies Action[];
 
 /**
  * Whether `press` is Ctrl C or Ctrl Inser, the WebView's copy of the text selected.
