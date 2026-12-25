@@ -249,6 +249,36 @@ fn the_first_row_of_the_active_folder_is_lit() {
     assert_eq!(lit(&core), None, "no row of it shown");
 }
 
+/// The first row lit is the first in the order the sections were put in, not a fixed one.
+#[test]
+fn the_row_lit_follows_the_order_of_the_sections() {
+    let mut core = on_x();
+    let t = tab(&core);
+    reach(&mut core, t, r"E:\y");
+    reach(&mut core, t, r"D:\x");
+    core.set_known_folders(vec![known(FolderId::Documents, r"D:\X")]);
+    let mut s = core.settings();
+    s.favorites = serde_json::json!([{ "name": "x", "path": r"D:\x" }]);
+    core.reload_settings(Some(core.settings()), s, Vec::new());
+    set(&mut core, shown(SectionId::Recents, true));
+    assert_eq!(lit(&core).as_deref(), Some("favorite:0"));
+    let move_to = |id, to| SettingChange::SidebarMove(SectionMove { id, to });
+    set(
+        &mut core,
+        move_to(SectionId::Recents, MoveTo::Before(SectionId::Favorites)),
+    );
+    assert_eq!(lit(&core).as_deref(), Some("recent:0"), "Récents first");
+    set(
+        &mut core,
+        move_to(SectionId::Folders, MoveTo::Before(SectionId::Recents)),
+    );
+    assert_eq!(
+        lit(&core).as_deref(),
+        Some("folder:documents"),
+        "then Dossiers first"
+    );
+}
+
 /// Inside an archive, no recent and no folder: the drive is lit.
 #[test]
 fn inside_an_archive_the_drive_is_lit() {
