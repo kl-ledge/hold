@@ -613,6 +613,12 @@ function isSettings(value: unknown): boolean {
     isRecord(value) &&
     isRecord(value.file) &&
     typeof value.file.state === "string" &&
+    (value.notSaved === null ||
+      (isRecord(value.notSaved) &&
+        typeof value.notSaved.kind === "string" &&
+        (value.notSaved.code === null || typeof value.notSaved.code === "number") &&
+        typeof value.notSaved.message === "string" &&
+        typeof value.notSaved.path === "string")) &&
     Array.isArray(value.notes) &&
     value.notes.every((n) => isRecord(n) && typeof n.topic === "string" && typeof n.kind === "string" && typeof n.text === "string") &&
     (value.last === null ||
