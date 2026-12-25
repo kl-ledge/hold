@@ -450,8 +450,7 @@ impl Action {
     pub fn is_coded(self) -> bool {
         !matches!(
             self,
-            Action::MultiRename
-                | Action::CreateLink
+            Action::CreateLink
                 | Action::CompareFiles
                 | Action::TreeView
                 | Action::FlatView
@@ -579,6 +578,7 @@ pub(crate) fn hold_pairs() -> Vec<(String, Action)> {
         ("Shift+F5", Duplicate),
         ("Shift+F6", RenameInPlace),
         ("F2", RenameInPlace),
+        ("Ctrl+M", MultiRename),
         ("Shift+Delete", DeletePermanent),
         ("Ctrl+C", ClipCopy),
         ("Ctrl+X", ClipCut),
@@ -1242,6 +1242,7 @@ mod tests {
         ("Nouveau fichier texte", Action::NewFile),
         ("Dupliquer sur place", Action::Duplicate),
         ("Renommer sur place", Action::RenameInPlace),
+        ("Renommage multiple", Action::MultiRename),
         ("Supprimer définitivement", Action::DeletePermanent),
         ("Copier dans le presse-papiers", Action::ClipCopy),
         ("Couper", Action::ClipCut),
