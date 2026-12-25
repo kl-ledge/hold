@@ -24,7 +24,11 @@ struct Told {
 impl Link for Told {
     fn call(&self, request: Request, _: &GivenUp) -> Result<Reply, String> {
         self.asked.lock().unwrap().send(request).unwrap();
-        self.answers.lock().unwrap().remove(0)
+        let mut answers = self.answers.lock().unwrap();
+        match answers.is_empty() {
+            true => Err("nothing more to say".into()),
+            false => answers.remove(0),
+        }
     }
 }
 
@@ -128,13 +132,33 @@ fn called(tool: &str, arguments: Value, answer: Reply) -> Called {
     called_by(ubuntu(), tool, arguments, Ok(answer))
 }
 
+/// Calls `tool` from WSL, on Ubuntu; Hold gives `answers` in turn. What it was asked, and the
+/// result, or the error.
+fn talked(tool: &str, args: Value, answers: Vec<Reply>) -> (Vec<Request>, Result<Value, String>) {
+    let (tell, asked) = mpsc::channel();
+    let link = Told {
+        asked: Mutex::new(tell),
+        answers: Mutex::new(answers.into_iter().map(Ok).collect()),
+    };
+    let server = Server::new(ubuntu(), Arc::new(link), ClientName::default());
+    let answer = talk(server, "test", &[call(tool, args)]).remove(0);
+    let result = &answer["result"];
+    let text = result["content"][0]["text"].as_str().unwrap_or_default();
+    let said = match result["isError"] == true {
+        true => Err(text.to_string()),
+        false => Ok(serde_json::from_str(text).unwrap()),
+    };
+    (asked.try_iter().collect(), said)
+}
+
 fn file(path: &str) -> Item {
     Item {
         path: path.into(),
-        name: "unused".into(),
+        name: path.rsplit('\\').next().unwrap().into(),
         is_dir: false,
         size: Some(5),
         modified_ms: Some(1_766_570_400_500),
+        hidden: Some(false),
     }
 }
 
@@ -355,11 +379,34 @@ fn a_folder_is_listed_by_parts() {
             "total": 13,
             "next_offset": 12,
             "items": [
-                {"path": "/mnt/c/x/sous", "type": "folder"},
-                {"path": "/mnt/c/x/a.txt", "type": "file", "size": 5, "modified": "2025-12-24T10:00:00Z"},
+                {"name": "sous", "type": "folder"},
+                {"name": "a.txt", "type": "file", "size": 5, "modified": "2025-12-24T10:00:00Z"},
             ],
         })
     );
+
+    // names alone, unless asked otherwise; as Linux writes them
+    let own = r"\\wsl.localhost\Ubuntu\h\";
+    let some = || {
+        let odd = format!("{own}a\u{f03a}b");
+        page(vec![folder(&format!("{own}sous")), file(&odd)], 2)
+    };
+    let c = called("list_folder", json!({"path": "/h"}), some());
+    assert_eq!(
+        c.json(),
+        json!({"total": 2, "folders": ["sous"], "files": ["a:b"]})
+    );
+    for (args, detailed) in [
+        (json!({"path": "/h", "details": true}), true),
+        (json!({"path": "/h", "sort": "size"}), true),
+        (
+            json!({"path": "/h", "sort": "size", "details": false}),
+            false,
+        ),
+    ] {
+        let json = called("list_folder", args, some()).json();
+        assert_eq!(json.get("items").is_some(), detailed, "{json}");
+    }
 
     // the last part, and one past the end
     for (offset, items) in [(0, vec![file(r"C:\x\a")]), (9, Vec::new())] {
@@ -661,12 +708,9 @@ fn a_path_that_cannot_be_given_never_reaches_hold() {
 
 #[test]
 fn windows_paths_stay_for_a_windows_caller() {
-    let reply = Reply::Folder(FolderReply {
-        items: vec![file(r"C:\x\a.txt")],
-        total: 1,
-    });
     let args = json!({"path": r"C:\x"});
-    let c = called_by(Caller::Windows, "list_folder", args, Ok(reply));
+    let reply = files(false, false, false);
+    let c = called_by(Caller::Windows, "search_files", args, Ok(reply));
     assert_eq!(c.json()["items"][0]["path"], r"C:\x\a.txt");
 }
 
@@ -734,10 +778,21 @@ fn each_tool_asks_in_hold_s_paths() {
         ),
         ("undo", json!({"operation": 7}), Request::Undo { id }),
     ] {
+        let done = OperationReply {
+            undoable: true,
+            ..operation(AgentOpState::Done)
+        };
         let started = Reply::Started { id, undoable: true };
-        let c = called(tool, args, started);
-        assert_eq!(c.asked.as_ref(), Some(&asked));
-        assert_eq!(c.json(), json!({"operation": 7, "undoable": true}));
+        let (requests, json) = talked(tool, args, vec![started, Reply::Operation(done)]);
+        // (it waits for the end, a moment)
+        assert_eq!(requests, [asked, Request::Operation { id, wait_s: 10 }]);
+        let json = json.unwrap();
+        assert_eq!(json["operation"], 7);
+        assert_eq!(
+            (&json["state"], &json["undoable"]),
+            (&json!("done"), &json!(true))
+        );
+        assert_eq!((json.get("meaning"), json.get("percent")), (None, None));
     }
     let c = called("cancel", json!({"operation": 7}), Reply::Done);
     assert_eq!(c.asked, Some(Request::Cancel { id }));
@@ -754,14 +809,26 @@ fn each_tool_asks_in_hold_s_paths() {
 fn why_it_cannot_be_undone_is_said() {
     let note = |tool: &str, args: Value| {
         let (id, undoable) = (OpId(7), false);
-        let json = called(tool, args, Reply::Started { id, undoable }).json();
+        let state = match tool {
+            "delete_permanently" => AgentOpState::Approval,
+            _ => AgentOpState::Done,
+        };
+        let answers = vec![
+            Reply::Started { id, undoable },
+            Reply::Operation(operation(state)),
+        ];
+        let json = talked(tool, args, answers).1.unwrap();
+        if tool == "delete_permanently" {
+            assert_eq!(json["state"], "waiting_for_the_person");
+            assert!(json["meaning"].as_str().unwrap().contains("must allow it"));
+        }
         assert_eq!(json["undoable"], false);
         json["note"].as_str().unwrap().to_string()
     };
     let copy = note("copy", json!({"sources": ["/a"], "folder": "/b"}));
     assert!(copy.contains("no recycle bin"), "{copy}");
     let delete = note("delete_permanently", json!({"paths": ["/a"]}));
-    assert!(delete.contains("waits for the person"), "{delete}");
+    assert!(delete.contains("cannot be undone"), "{delete}");
     assert!(note("undo", json!({"operation": 1})).contains("undo cannot"));
 }
 
@@ -812,12 +879,17 @@ fn an_operation_says_where_it_stands() {
         (AgentOpState::Waiting, "queued", "disks"),
         (AgentOpState::Running, "running", "under way"),
         (AgentOpState::Cancelled, "stopped", "stays"),
-        (AgentOpState::Done, "done", "without error"),
     ] {
         let json = told(operation(state));
         assert_eq!(json["state"], word);
         assert!(json["meaning"].as_str().unwrap().contains(meaning));
     }
+    // (nothing to say of what went well)
+    assert_eq!(
+        told(operation(AgentOpState::Done)),
+        json!({"operation": 7, "state": "done", "undoable": false})
+    );
+    assert_eq!(told(operation(AgentOpState::Running))["percent"], 50);
     let undone = OperationReply {
         undone: true,
         ..operation(AgentOpState::Done)
@@ -844,7 +916,9 @@ fn an_operation_says_where_it_stands() {
         results_total: 2,
         ..operation(AgentOpState::Failed)
     };
-    let json = told(partly);
+    let args = json!({"operation": 7, "names": true});
+    let json = called("operation", args, Reply::Operation(partly)).json();
+    assert_eq!(json["made"], 2);
     assert_eq!(json["state"], "done_with_errors");
     assert_eq!(json["errors"].as_array().unwrap().len(), 200);
     assert_eq!(
@@ -877,7 +951,7 @@ fn what_was_left_out_is_said() {
     let meaning = json["meaning"].as_str().unwrap();
     assert!(!meaning.contains("without error"), "{meaning}");
     assert!(
-        meaning.contains("left_out") && meaning.contains("results"),
+        meaning.contains("left_out") && meaning.contains("original"),
         "{meaning}"
     );
     let left = json["left_out"].as_array().unwrap();
@@ -990,4 +1064,343 @@ fn a_cancelled_call_is_given_up() {
     };
     let talked = runtime.block_on(async { tokio::time::timeout(LONG, talk).await });
     talked.expect("the link was not told");
+}
+
+fn done(results: &[&str]) -> Vec<Reply> {
+    let (id, undoable) = (OpId(7), true);
+    let op = OperationReply {
+        undoable,
+        results: results.iter().map(|r| r.to_string()).collect(),
+        results_total: results.len() as u32,
+        ..operation(AgentOpState::Done)
+    };
+    vec![Reply::Started { id, undoable }, Reply::Operation(op)]
+}
+
+fn hidden(path: &str) -> Item {
+    Item {
+        hidden: Some(true),
+        ..file(path)
+    }
+}
+
+fn page(items: Vec<Item>, total: u32) -> Reply {
+    Reply::Folder(FolderReply { items, total })
+}
+
+/// The sources a copy or a move sent.
+fn sent(asked: &[Request]) -> &[String] {
+    let sent = asked.iter().find_map(|r| match r {
+        Request::Move { sources, .. } | Request::Copy { sources, .. } => Some(sources),
+        _ => None,
+    });
+    sent.map_or(&[], Vec::as_slice)
+}
+
+#[test]
+fn a_rule_takes_the_files_that_match_and_says_what_it_left() {
+    let list = || {
+        vec![
+            folder(r"C:\x\Images"),
+            folder(r"C:\x\faux.jpg"),
+            file(r"C:\x\a.jpg"),
+            file(r"C:\x\B.JPG"),
+            file(r"C:\x\c.png"),
+            file(r"C:\x\d.txt"),
+            file(r"C:\x\.e.jpg"),
+            hidden(r"C:\x\f.jpg"),
+        ]
+    };
+    let args = json!({"from": "/mnt/c/x", "match": ["*.jpg", "*.png", "*.gif"], "folder": "/mnt/c/x/Images", "on_conflict": "keep_both"});
+    let mut answers = vec![page(list(), 8)];
+    answers.extend(done(&[
+        r"C:\x\Images\a (2).jpg",
+        r"C:\x\Images\B.JPG",
+        r"C:\x\Images\c.png",
+    ]));
+    let (asked, json) = talked("move", args, answers);
+    assert_eq!(
+        asked,
+        [
+            Request::ListFolder {
+                path: r"C:\x".into(),
+                offset: 0,
+                limit: 1000,
+                sort: SortSpec::default(),
+            },
+            Request::Move {
+                sources: [r"C:\x\a.jpg", r"C:\x\B.JPG", r"C:\x\c.png"]
+                    .map(Into::into)
+                    .into(),
+                folder: r"C:\x\Images".into(),
+                on_conflict: OnClash::KeepBoth,
+            },
+            Request::Operation {
+                id: OpId(7),
+                wait_s: 10
+            },
+        ]
+    );
+    assert_eq!(
+        json.unwrap(),
+        json!({
+            "match": {
+                "taken": 3, "other_files": 3, "other_folders": 2,
+                "hidden_left": 2, "hidden_names": [".e.jpg", "f.jpg"],
+                "without_match": ["*.gif"],
+            },
+            "operation": 7, "state": "done", "undoable": true, "made": 3,
+            "new_names": ["a (2).jpg"],
+        })
+    );
+
+    // with names, a folder and a hidden file among them; one that matches too is sent once
+    let args = json!({"from": "/mnt/c/x", "match": ["*.png"], "names": ["faux.jpg", "f.jpg", "c.png"], "folder": "/mnt/d"});
+    let mut answers = vec![page(list(), 8)];
+    answers.extend(done(&[]));
+    let (asked, json) = talked("copy", args, answers);
+    assert_eq!(
+        sent(&asked),
+        [r"C:\x\faux.jpg", r"C:\x\f.jpg", r"C:\x\c.png"]
+    );
+    let told = &json.unwrap()["match"];
+    assert_eq!(
+        (&told["taken"], &told["other_folders"]),
+        (&json!(3), &json!(1))
+    );
+}
+
+#[test]
+fn names_are_joined_to_their_folder() {
+    let args = json!({"from": "/h", "names": ["a b.txt", "c:d"], "folder": "/mnt/c", "wait_s": 0});
+    let (asked, json) = talked("copy", args, done(&[]));
+    // (no list is asked)
+    assert_eq!(asked.len(), 2);
+    let own = r"\\wsl.localhost\Ubuntu\h";
+    assert_eq!(
+        sent(&asked),
+        [format!(r"{own}\a b.txt"), format!("{own}\\c\u{f03a}d")]
+    );
+    assert_eq!(
+        asked[1],
+        Request::Operation {
+            id: OpId(7),
+            wait_s: 0
+        }
+    );
+    assert_eq!(json.unwrap().get("match"), None);
+}
+
+/// Whatever is wrong with what is taken, nothing is started.
+#[test]
+fn a_rule_in_doubt_starts_nothing() {
+    let refused = |args: Value, answers: Vec<Reply>, word: &str| {
+        let mut all = json!({"folder": "/mnt/d"});
+        all.as_object_mut()
+            .unwrap()
+            .extend(args.as_object().unwrap().clone());
+        for tool in ["copy", "move"] {
+            let (asked, said) = talked(tool, all.clone(), answers.clone());
+            let why = said.unwrap_err();
+            assert!(why.contains(word), "{why}");
+            let only_lists = asked
+                .iter()
+                .all(|r| matches!(r, Request::ListFolder { .. }));
+            assert!(only_lists, "{asked:?}");
+        }
+    };
+    let either = "Give either";
+    refused(json!({}), vec![], either);
+    refused(json!({"from": "/a"}), vec![], either);
+    refused(json!({"match": ["*"]}), vec![], either);
+    refused(json!({"names": ["a"], "sources": ["/b"]}), vec![], either);
+    refused(json!({"from": "/a", "sources": ["/b"]}), vec![], either);
+    refused(
+        json!({"from": "/a", "names": ["a"], "sources": ["/b"]}),
+        vec![],
+        either,
+    );
+    refused(
+        json!({"from": "a", "names": ["a"]}),
+        vec![],
+        "must be absolute",
+    );
+    refused(
+        json!({"from": "/a", "names": ["../b"]}),
+        vec![],
+        "not paths",
+    );
+    for bad in ["", " *.a", "*.a;*.b", "x/*.a", r"x\", r"x\*"] {
+        refused(
+            json!({"from": "/a", "match": [bad]}),
+            vec![],
+            "one per entry",
+        );
+    }
+
+    let rule = || json!({"from": "/mnt/c/x", "match": ["*.jpg"]});
+    let a = || file(r"C:\x\a.jpg");
+    let list = vec![page(vec![file(r"C:\x\a.txt"), hidden(r"C:\x\h.jpg")], 2)];
+    refused(
+        rule(),
+        list,
+        "1 hidden match, which only names can give: h.jpg",
+    );
+    // changed between two parts: shorter, or the same entry twice
+    refused(
+        rule(),
+        vec![page(vec![a()], 2), page(vec![], 1)],
+        "changed while",
+    );
+    refused(
+        rule(),
+        vec![page(vec![a()], 2), page(vec![a()], 2)],
+        "changed while",
+    );
+    let old = Item {
+        hidden: None,
+        ..a()
+    };
+    refused(rule(), vec![page(vec![old], 1)], "too old");
+    let many = (0..10_001)
+        .map(|i| file(&format!(r"C:\x\{i}.jpg")))
+        .collect();
+    refused(rule(), vec![page(many, 10_001)], "10001 items match");
+    let gone = Reply::Failed {
+        message: "Dossier introuvable".into(),
+    };
+    refused(rule(), vec![gone], "introuvable");
+}
+
+#[test]
+fn a_long_folder_is_read_whole() {
+    let part = |from: u32, to: u32| {
+        let items = (from..to).map(|i| file(&format!(r"C:\x\{i}.jpg")));
+        page(items.collect(), 1500)
+    };
+    let mut answers = vec![part(0, 1000), part(999, 1500)];
+    answers.extend(done(&[]));
+    let args = json!({"from": "/mnt/c/x", "match": ["*"], "folder": "/mnt/d"});
+    let (asked, json) = talked("copy", args, answers);
+    let offsets = asked.iter().filter_map(|r| match r {
+        Request::ListFolder { offset, .. } => Some(*offset),
+        _ => None,
+    });
+    assert_eq!(offsets.collect::<Vec<_>>(), [0, 999]);
+    assert_eq!(sent(&asked).len(), 1500);
+    assert_eq!(json.unwrap()["match"]["taken"], 1500);
+
+    // one gone from the first part and one come at the end: the total is the same
+    let args = json!({"from": "/mnt/c/x", "match": ["*"], "folder": "/mnt/d"});
+    let (asked, said) = talked("move", args, vec![part(0, 1000), part(1000, 1501)]);
+    assert!(said.unwrap_err().contains("changed while"));
+    assert!(sent(&asked).is_empty());
+}
+
+#[test]
+fn a_start_that_is_not_over_says_so() {
+    let (id, undoable) = (OpId(7), true);
+    let args = || json!({"sources": ["/a"], "folder": "/b"});
+    for (state, word) in [
+        (AgentOpState::Asking, "waiting_for_the_person"),
+        (AgentOpState::Running, "running"),
+    ] {
+        let answers = vec![
+            Reply::Started { id, undoable },
+            Reply::Operation(operation(state)),
+        ];
+        let json = talked("copy", args(), answers).1.unwrap();
+        assert_eq!(json["state"], word);
+        assert!(
+            json["meaning"].is_string() && json.get("made").is_none(),
+            "{json}"
+        );
+    }
+    // cut after the start: no error, which would have it asked again
+    let started = vec![Reply::Started { id, undoable }];
+    let json = talked("copy", args(), started).1.unwrap();
+    assert_eq!(json["operation"], 7);
+    // (nor is it sent to `operation`, which knows no number of a connection before)
+    let said = json["unknown"].as_str().unwrap();
+    assert!(
+        said.contains("Do not start it again") && said.contains("Agents panel"),
+        "{said}"
+    );
+}
+
+#[test]
+fn what_is_made_is_named_once_by_its_folder() {
+    let args = json!({"sources": ["/mnt/c/a"], "archive": "/mnt/c/x/a.zip"});
+    let json = talked("compress", args, done(&[r"C:\x\a (2).zip"]))
+        .1
+        .unwrap();
+    assert_eq!(
+        (&json["folder"], &json["names"], &json["made"]),
+        (&json!("/mnt/c/x/"), &json!(["a (2).zip"]), &json!(1))
+    );
+    let many: Vec<String> = (0..30).map(|i| format!(r"C:\x\{i}")).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    let args = json!({"archives": ["/mnt/c/a.zip"], "folder": "/mnt/c/x"});
+    let json = talked("extract", args, done(&many)).1.unwrap();
+    assert_eq!(json["names"].as_array().unwrap().len(), 20);
+    assert_eq!(json["made"], 30);
+    assert_eq!(
+        json["missing"],
+        json!(["Only the first 20 of 30 names are given."])
+    );
+}
+
+/// A folder copied onto one of its name fills it: Hold gives what went in, whose names are not new.
+#[test]
+fn what_fills_a_folder_already_there_is_no_new_name() {
+    let args = json!({"from": "/mnt/c/a", "names": ["Photos", "b.txt"], "folder": "/mnt/c/b/"});
+    let made = [
+        r"C:\b\Photos\1.jpg",
+        r"C:\b\Photos\2.jpg",
+        r"C:\b\b (2).txt",
+    ];
+    let json = talked("copy", args, done(&made)).1.unwrap();
+    assert_eq!(
+        (&json["made"], &json["merged"], &json["new_names"]),
+        (&json!(3), &json!(2), &json!(["b (2).txt"]))
+    );
+}
+
+#[test]
+fn a_source_spelled_otherwise_is_no_new_name() {
+    let args = json!({"sources": ["/mnt/c/x/PHOTO.JPG", r"C:\x\sub\"], "folder": "/mnt/d"});
+    let json = talked("copy", args, done(&[r"D:\photo.jpg", r"D:\sub"]))
+        .1
+        .unwrap();
+    assert_eq!((&json["made"], json.get("new_names")), (&json!(2), None));
+}
+
+#[test]
+fn a_name_given_is_counted_once_whatever_its_case() {
+    let told = |names: Value, items: Vec<Item>| {
+        let total = items.len() as u32;
+        let mut answers = vec![page(items, total)];
+        answers.extend(done(&[]));
+        let args =
+            json!({"from": "/mnt/c/x", "match": ["*.jpg"], "names": names, "folder": "/mnt/d"});
+        let (asked, json) = talked("move", args, answers);
+        (sent(&asked).to_vec(), json.unwrap()["match"].clone())
+    };
+    let (sent, json) = told(
+        json!(["A.JPG", "Notes.TXT"]),
+        vec![
+            file(r"C:\x\a.jpg"),
+            file(r"C:\x\b.jpg"),
+            file(r"C:\x\notes.txt"),
+        ],
+    );
+    assert_eq!(sent, [r"C:\x\A.JPG", r"C:\x\Notes.TXT", r"C:\x\b.jpg"]);
+    assert_eq!(
+        (&json["taken"], &json["other_files"]),
+        (&json!(3), &json!(0))
+    );
+    // (two files, in WSL)
+    let two = vec![file(r"C:\x\A.jpg"), file(r"C:\x\a.jpg")];
+    let (sent, _) = told(json!(["A.jpg"]), two);
+    assert_eq!(sent, [r"C:\x\A.jpg", r"C:\x\a.jpg"]);
 }
