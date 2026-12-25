@@ -669,7 +669,12 @@ export function App() {
       )}
       {snapshot?.ops.question?.kind === "room" && <RoomDialog key={snapshot.ops.question.op} question={snapshot.ops.question} agent={asker} />}
       {snapshot?.ops.question?.kind === "delete" && agents?.approval?.op === snapshot.ops.question.op && (
-        <AgentApproval key={agents.approval.op} approval={agents.approval} items={snapshot.ops.question.items} />
+        <AgentApproval
+          key={agents.approval.op}
+          approval={agents.approval}
+          items={snapshot.ops.question.items}
+          face={agents.agents.find((a) => a.name === agents.approval?.agent)}
+        />
       )}
     </div>
   );

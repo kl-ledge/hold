@@ -185,3 +185,19 @@ test("another question in the same window waits its own 500 ms", () => {
   fireEvent.click(button("Supprimer définitivement"), { detail: 1 });
   expect(invoke).not.toHaveBeenCalled();
 });
+
+/** The logo comes beside the title; nothing that protects goes (coord's decision, 2026-12-25). */
+test("the agent's logo, with a request's badge, beside the title; « Plus tard » and the sentence stay", () => {
+  render(<AgentApproval approval={approval} items={items} face={{ harness: "claude", nth: null, display: "Claude Code", connected: true }} />);
+  const dialog = screen.getByRole("alertdialog");
+  expect(dialog.querySelector(".hold-agents-top [role=img]")!.getAttribute("aria-label")).toBe("Claude Code, connecté : attend votre réponse");
+  expect(dialog.querySelector(".hold-agent-badge.is-ask")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Plus tard" })).toBeTruthy();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Refuser" }));
+  expect(dialog.textContent).toContain("le demande.");
+});
+
+test("without a known agent the window has no logo, and the rest", () => {
+  show();
+  expect(screen.getByRole("alertdialog").querySelector(".hold-agent-logo")).toBeNull();
+});
