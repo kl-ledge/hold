@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use super::agent_ops_tests::{act, conflict, copied, copy, did, disk, op, p, rename};
-use super::ops_tests::{copy_to, ops, running_copy, sample};
+use super::ops_tests::{asked_of, copy_to, ops, running_copy, sample};
 use super::*;
 use crate::keymap::Action;
 use crate::ops::view::{ApprovalItem, DialogKind, QuestionView};
@@ -620,9 +620,9 @@ fn every_answer_for_a_name_is_kept() {
     let Work::Transfer { answers, asked, .. } = redo.work else {
         panic!("{redo:?}");
     };
-    let mut sources = ["a.txt", "b.txt"].map(|n| conflict(n).source).to_vec();
-    sources.push(p(r"D:\autre\A.TXT"));
-    assert_eq!(asked, sources);
+    let mut from = ["a.txt", "b.txt"].map(|n| conflict(n).source).to_vec();
+    from.push(p(r"D:\autre\A.TXT"));
+    assert_eq!(asked_of(&asked), from);
     let want = [
         (p(r"E:\S\a.txt"), Resolve::Replace),
         (p(r"E:\S\b.txt"), Resolve::Replace),
