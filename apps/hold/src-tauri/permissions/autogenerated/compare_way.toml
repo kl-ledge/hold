@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-compare-way"
+description = "Enables the compare_way command without any pre-configured scope."
+commands.allow = ["compare_way"]
+
+[[permission]]
+identifier = "deny-compare-way"
+description = "Denies the compare_way command without any pre-configured scope."
+commands.deny = ["compare_way"]
