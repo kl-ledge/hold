@@ -42,7 +42,8 @@ const { capsOf, exportPath, keyMatches, keymapNotes, keysDoneText, pressedKeys, 
 
 const keys = keysFixture.keys as unknown as KeysView;
 const notes = keysFixture.notes as unknown as SettingsNote[];
-const base = fixture.settings as unknown as SettingsView;
+/** The fixture's settings, saved (the fixture pins a disk full in `notSaved`). */
+const base = { ...(fixture.settings as unknown as SettingsView), notSaved: null };
 const theme = fixture.theme as unknown as ThemeView;
 const settings: SettingsView = { ...base, keys, notes, notDefault: { ...base.notDefault, keys: keys.changes } };
 

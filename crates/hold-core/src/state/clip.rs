@@ -30,8 +30,14 @@ pub enum ClipJob {
         /// Ctrl X: « Preferred DropEffect » says move.
         cut: bool,
     },
-    /// Ctrl Shift C, Ctrl Alt C: this text, a line each.
-    Text(String),
+    /// Ctrl Shift C, Ctrl Alt C: this text, a line each. What came of it goes to
+    /// [`Core::on_copied`].
+    Text {
+        /// The paths or the names.
+        text: String,
+        /// Where they were taken.
+        from: CopiedFrom,
+    },
     /// Ctrl V in tab `tab`: the files on the clipboard are read and handed to
     /// [`Core::on_paste`].
     Paste {
@@ -40,6 +46,48 @@ pub enum ClipJob {
     },
     /// The paste of a cut is done: the clipboard is emptied, as Explorer does.
     Clear,
+}
+
+/// Where a text put on the clipboard was taken: what lights up once it is there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopiedFrom {
+    /// The tab.
+    pub tab: TabId,
+    /// The folder it showed: another one shown since does not light up.
+    pub dir: PathBuf,
+    /// What was copied of it.
+    pub what: CopiedWhat,
+    /// Ctrl Alt C: the names, not the paths.
+    pub names: bool,
+    /// How many.
+    pub count: usize,
+}
+
+/// What of a tab was copied as text (`{"kind": "row", "row": 3}`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum CopiedWhat {
+    /// The entry of that row.
+    Row {
+        /// The row.
+        row: u32,
+    },
+    /// The marked entries.
+    Marked,
+    /// The open folder (on `..`, or from the menu under the rows).
+    Folder,
+}
+
+/// The last text the clipboard took, for the view to light up where it was taken.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CopiedView {
+    /// Goes up with each copy: a new number is a new copy, to light up once.
+    pub seq: u64,
+    /// The tab.
+    pub tab: TabId,
+    /// What of it.
+    pub what: CopiedWhat,
 }
 
 /// What a right-click menu or the properties are for, as the shell reads it.
@@ -132,8 +180,10 @@ impl Core {
             Action::ClipPaste => fx.clip.push(ClipJob::Paste {
                 tab: self.tab(p, t).id,
             }),
-            Action::CopyPath => fx.clip.push(ClipJob::Text(paths_text(&sources, &dir))),
-            Action::CopyNames => fx.clip.push(ClipJob::Text(names_text(&sources, &dir))),
+            Action::CopyPath | Action::CopyNames => {
+                let names = action == Action::CopyNames;
+                fx.clip.push(self.copy_text(p, t, &sources, names));
+            }
             Action::Properties => fx.properties.push(PropertiesJob {
                 target: if sources.is_empty() {
                     MenuTarget::One(dir)
@@ -293,7 +343,6 @@ impl Core {
         };
         self.focus(p, t, &mut fx);
         self.begin();
-        let dir = self.tab(p, t).path().to_path_buf();
         let sources = open.sources;
         let paths = || sources.iter().map(|s| s.path.clone()).collect::<Vec<_>>();
         let folder = match sources.as_slice() {
@@ -309,7 +358,7 @@ impl Core {
             }
             HoldAction::Cut | HoldAction::Copy => {}
             HoldAction::Paste => fx.clip.push(ClipJob::Paste { tab: open.tab }),
-            HoldAction::CopyPath => fx.clip.push(ClipJob::Text(paths_text(&sources, &dir))),
+            HoldAction::CopyPath => fx.clip.push(self.copy_text(p, t, &sources, false)),
             HoldAction::Rename => {
                 if let [one] = sources.as_slice() {
                     self.cursor_on_name(p, t, &one.name);
@@ -359,6 +408,58 @@ impl Core {
         }
         self.follow_preview(&mut fx);
         fx
+    }
+
+    /// The paths, or the `names`, of `sources` of tab `t` (none: the open folder's), for the
+    /// clipboard.
+    fn copy_text(&self, p: usize, t: usize, sources: &[Source], names: bool) -> ClipJob {
+        let tab = self.tab(p, t);
+        let dir = tab.path().to_path_buf();
+        let row_of = |name: &str| {
+            let list = &tab.list;
+            let at = (list.order.iter())
+                .position(|&i| (list.entries.get(i as usize)).is_some_and(|e| *e.name == *name))?;
+            u32::try_from(at).ok().map(|n| n + u32::from(tab.up()))
+        };
+        let what = match sources {
+            [] => CopiedWhat::Folder,
+            [one] => row_of(&one.name).map_or(CopiedWhat::Marked, |row| CopiedWhat::Row { row }),
+            _ => CopiedWhat::Marked,
+        };
+        ClipJob::Text {
+            text: if names {
+                names_text(sources, &dir)
+            } else {
+                paths_text(sources, &dir)
+            },
+            from: CopiedFrom {
+                tab: tab.id,
+                dir,
+                what,
+                names,
+                count: sources.len().max(1),
+            },
+        }
+    }
+
+    /// The clipboard took the text taken `from` a tab (`ok`), which then lights up, or it did
+    /// not, which the alert line says. Nothing once the tab shows another folder.
+    pub fn on_copied(&mut self, from: &CopiedFrom, ok: bool) {
+        let Some((p, t)) = self.locate(from.tab) else {
+            return;
+        };
+        if !path::same(&from.dir, self.tab(p, t).path()) {
+            return;
+        }
+        if ok {
+            self.copied = Some(CopiedView {
+                seq: self.copied.as_ref().map_or(1, |c| c.seq + 1),
+                tab: from.tab,
+                what: from.what,
+            });
+        } else {
+            self.tab_mut(p, t).alert = Some(messages::copy_text_failed(from.names, from.count));
+        }
     }
 
     /// The files on the clipboard, read for Ctrl V in tab `tab` (`cut`: Ctrl X put them

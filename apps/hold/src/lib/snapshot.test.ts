@@ -259,3 +259,11 @@ test("the quick view and the viewer are checked", () => {
   expect(isSnapshot({ ...fixture, preview: { ...preview, facts: [["Type"]] } })).toBe(false);
   for (const action of ["quickView", "focusPreview", "viewerNext", "zoomReset", "scrollBottom"]) expect(isAction(action)).toBe(true);
 });
+
+test("what was just copied is checked", () => {
+  const copied = (value: unknown) => isSnapshot({ ...fixture, copied: value });
+  for (const what of [{ kind: "row", row: 3 }, { kind: "marked" }, { kind: "folder" }]) expect(copied({ seq: 1, tab: 2, what })).toBe(true);
+  expect(copied({ seq: 1, tab: 2, what: { kind: "row" } })).toBe(false);
+  expect(copied({ seq: 1, tab: 2, what: { kind: "autre" } })).toBe(false);
+  expect(copied(undefined)).toBe(false);
+});

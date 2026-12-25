@@ -187,6 +187,8 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     showHidden: hidden,
     // lot 6 PR 8: no colour rule
     fileColors: [],
+    // nothing just copied as text
+    copied: null,
     keymap: fixture.keymap,
     update: UPDATES[update],
     // lot 3: no operation, no window (the lot 3 states put theirs with `ops3`)
@@ -202,7 +204,8 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     // lot 5 PR 3: Alt F7's window closed (the lot 5 states put theirs with `ops5`)
     advanced: null,
     // lot 6: the settings as Rust's fixture has them, and Hold's coral (the theme is the URL's)
-    settings: structuredClone(FIXTURE.settings),
+    // (saved: the fixture pins a disk full in `notSaved`, the « non-enregistre » states put theirs with `ops6`)
+    settings: { ...structuredClone(FIXTURE.settings), notSaved: null },
     theme: { theme: "auto", accent: { kind: "hold", name: "coral" }, uiScale: 100 },
   };
   return { snapshot, rows, rowCount, generation };
@@ -1388,6 +1391,20 @@ for (const [scene, [ops, act]] of Object.entries(KEY_SCENES)) {
   });
 }
 
+// The import's dialog on a Total Commander wincmd.ini (the import from Total Commander withdrawn on 25/12: Hold
+// still knows the file and refuses it as a keymap, Importer greyed); « Importer… » picks it (`openPath`)
+LOT6["keys-wincmd"] = keysScene((s) => {
+  s.openPath = "C:\\Users\\moi\\AppData\\Roaming\\GHISLER\\wincmd.ini";
+  s.settings.keys.preview = { state: "totalCommander", path: s.openPath };
+});
+STATES.push({
+  name: "parametres-wincmd",
+  state: "normal",
+  ops6: "keys-wincmd",
+  settingsSection: "Raccourcis clavier",
+  settingsAct: { click: '.hold-keys-head-button >> text="Importer…"' },
+});
+
 // 0.8.1, Raccourcis narrow (spec « Raccourcis clavier », under 1040) and low (« Raccourcis s'ouvre défilé jusqu'à sa
 // recherche »), next to the mockups etroit/Raccourcis760, Raccourcis680, Conflit680 and Raccourcis683x384
 for (const [name, scene, size] of [
@@ -1539,6 +1556,45 @@ for (const [rule, ops6, nth] of [
   }
 }
 
+// ---- The settings not saved (docs/mockups/non-enregistre/, 1280 × 800): the amber banner above the others ----
+const SAVED_PATH = "C:\\Users\\moi\\AppData\\Roaming\\Hold\\settings.json";
+const NOT_SAVED = {
+  "disque-plein": { kind: "diskFull", code: 112, message: "There is not enough space on the disk. (os error 112)", path: SAVED_PATH },
+  autre: { kind: "other", code: 1392, message: "The file or directory is corrupted and unreadable. (os error 1392)", path: SAVED_PATH },
+};
+for (const [scene, failure] of Object.entries(NOT_SAVED)) {
+  LOT6[`non-enregistre-${scene}`] = (s) => {
+    s.settings.notSaved = failure;
+  };
+}
+// with the file set aside at launch too: the two banners, this one first
+LOT6["non-enregistre-mis-de-cote"] = (s) => {
+  s.settings.notSaved = NOT_SAVED["disque-plein"];
+  s.settings.file = { state: "setAside", backup: "C:\\Users\\moi\\AppData\\Roaming\\Hold\\settings.json.bad-20261224" };
+};
+/** The mockup's change: the hidden files masked, just now, with Annuler. */
+const HIDDEN_MASKED = { change: { key: "showHidden", value: false }, seq: 1, undoable: true, undone: false };
+STATES.push(
+  // the mockup's scenes: Affichage, a change not saved yet
+  ...Object.keys(NOT_SAVED).map((scene) => ({
+    name: `non-enregistre-${scene}`,
+    state: "normal",
+    ops6: `non-enregistre-${scene}`,
+    settingsSection: "Affichage",
+    settingsAct: { last: HIDDEN_MASKED },
+  })),
+  // no recent change: the bottom line's rest, the tick gone
+  { name: "non-enregistre-repos", state: "normal", ops6: "non-enregistre-disque-plein", settingsSection: "Affichage" },
+  { name: "non-enregistre-mis-de-cote", state: "normal", ops6: "non-enregistre-mis-de-cote", settingsSection: "Général" },
+  {
+    name: "non-enregistre-disque-plein-683x384",
+    state: "normal",
+    ops6: "non-enregistre-disque-plein",
+    settingsSection: "Affichage",
+    settingsAct: { last: HIDDEN_MASKED },
+    size: [683, 384],
+  },
+);
 // Owner's decision A (2026-12-24): Paramètres › Ligne de commande hidden, the files window has no command line (the
 // panes take its height; under 480 px the status lines stay); with letters « Va dans la ligne de commande », Volets et
 // onglets says where letters go
@@ -1559,6 +1615,36 @@ for (const [suffix, ops6] of [
     { name: `ligne-${suffix}`, state: "normal", ops6, split: true },
     { name: `ligne-${suffix}-683x384`, state: "normal", ops6, split: true, size: [683, 384] },
     { name: `ligne-${suffix}-parametres`, state: "normal", ops6, settingsSection: "Volets et onglets" },
+  );
+}
+
+// ---- Every banner in a narrow window (C1 of review-qa, 3420577): the buttons go under the text, as the 0.8.1 rule says ----
+// two notes on Général: settings written by hand that Hold could not read
+LOT6["notes-general"] = (s) => {
+  s.settings.notes = [
+    { topic: "general", kind: "unread", text: "theme: unknown variant `sepia`, expected one of `berth`, `system`, `light`, `dark`" },
+    { topic: "general", kind: "unread", text: "startup.tabs: invalid type: integer `2`, expected a string" },
+  ];
+};
+for (const size of [
+  [680, 800],
+  [683, 384],
+]) {
+  STATES.push(
+    ...[
+      ["non-enregistre", "non-enregistre-disque-plein", "Affichage", { last: HIDDEN_MASKED }],
+      ["non-enregistre-mis-de-cote", "non-enregistre-mis-de-cote", "Général"],
+      ["casse", "casse", "Général"],
+      ["notes-general", "notes-general", "Général"],
+      ["keys-notes", "keys-notes", "Raccourcis clavier"],
+    ].map(([scene, ops6, settingsSection, settingsAct]) => ({
+      name: `etroit-${scene}-${size[0]}x${size[1]}`,
+      state: "normal",
+      ops6,
+      settingsSection,
+      settingsAct,
+      size,
+    })),
   );
 }
 
@@ -1700,4 +1786,5 @@ STATES.push(
   { name: "agents-reglage-1180x760", state: "normal", ops6: "agents-repos", settingsSection: "Général", size: [1180, 760] },
   { name: "agents-reglage-683x384", state: "normal", ops6: "agents-repos", settingsSection: "Général", size: [683, 384] },
 );
-STATES.at(-1).settingsAct = { scrollEnd: ".hold-set-form" };
+// (under 560 px of height the section scrolls in .hold-set-scroll, not in its form: 0.8.1)
+STATES.at(-1).settingsAct = { scrollEnd: ".hold-set-scroll" };
