@@ -187,6 +187,8 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     showHidden: hidden,
     // lot 6 PR 8: no colour rule
     fileColors: [],
+    // nothing just copied as text
+    copied: null,
     keymap: fixture.keymap,
     update: UPDATES[update],
     // lot 3: no operation, no window (the lot 3 states put theirs with `ops3`)
