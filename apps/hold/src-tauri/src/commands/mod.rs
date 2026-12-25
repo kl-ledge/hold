@@ -19,6 +19,7 @@ pub mod drives;
 pub mod favorites;
 pub mod jumps;
 pub mod line;
+pub mod links;
 pub mod multi_rename;
 pub mod navigate;
 pub mod ops;

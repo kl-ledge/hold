@@ -25,7 +25,7 @@
         "id": "files",
         "label": "Fichiers",
         "count": 24,
-        "notYet": 2
+        "notYet": 1
       },
       {
         "id": "archives",
@@ -1281,7 +1281,7 @@
         "action": "createLink",
         "label": "Créer un lien",
         "category": "files",
-        "notYet": true,
+        "notYet": false,
         "changed": false,
         "parametric": null,
         "cells": [
