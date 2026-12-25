@@ -8,7 +8,7 @@ import { intents } from "../lib/ipc";
 import { send } from "../lib/send";
 import type { Steer } from "../lib/followCursor";
 import { RowCache, listKeyOf } from "../lib/rowCache";
-import type { Action, Column, ColumnId, DriveView, FavoriteView, PaneView, TabView } from "../lib/snapshot";
+import type { Action, Column, ColumnId, Copied, DriveView, FavoriteView, PaneView, TabView } from "../lib/snapshot";
 import { AlertLine } from "./AlertLine";
 import { ColumnHeaders } from "./ColumnHeaders";
 import { DrivesMenu } from "./DrivesMenu";
@@ -74,6 +74,7 @@ export function Pane({
   jump = null,
   columns = DEFAULT_COLUMNS,
   colors = NO_COLORS,
+  flash = null,
   act,
   onLayout,
   steer,
@@ -99,6 +100,8 @@ export function Pane({
   columns?: readonly Column[];
   /** Each colour rule's colour as drawn (`fileColors`, darkened in the light theme), at the index a row's 9th cell gives. */
   colors?: readonly string[];
+  /** What was just copied as text from this pane's tab: it lights up. */
+  flash?: Copied | null;
   act: (action: Action) => void;
   onLayout: (pageRows: number, columns: number) => void;
   steer: Steer;
@@ -153,6 +156,7 @@ export function Pane({
         favoritesOpen={favoritesOpen}
         onFavorites={() => onFavorites(!favoritesOpen)}
         starRef={star}
+        flash={flash}
       />
       {drivesOpen && <DrivesMenu drives={drives} current={tab.drive} tab={tab.id} pane={name} left={left} onClose={close} />}
       {favoritesOpen && (
@@ -182,12 +186,13 @@ export function Pane({
             extAside={aside.some((c) => c.id === "ext")}
             colors={colors}
             cache={cache}
+            flash={flash}
             onLayout={onLayout}
             steer={steer}
           />
         </>
       ) : (
-        <IconGrid tab={tab} colors={colors} cache={cache} onLayout={onLayout} steer={steer} />
+        <IconGrid tab={tab} colors={colors} cache={cache} flash={flash} onLayout={onLayout} steer={steer} />
       )}
       {jump !== null && <QuickJump text={jump.text} mode={jump.mode} />}
       <Summary tab={tab} />
