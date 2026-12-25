@@ -4,11 +4,11 @@
 //! operation starts and when it ends: nothing here goes through its items.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::agents::{AgentOpState, Kept};
+use super::agents::{AgentOpState, Kept, Who};
 use super::{Core, Effects};
 use crate::messages;
 use crate::ops::agent_words::{self as words, Said};
@@ -30,11 +30,11 @@ pub struct AgentsView {
     /// Those connected, and those that worked since Hold opened: first who asks, then who works,
     /// then the latest.
     pub agents: Vec<AgentView>,
-    /// How many questions wait for an answer.
+    /// How many requests wait for an answer.
     pub asking: u32,
     /// How many operations are under way, or wait for their turn.
     pub running: u32,
-    /// The indicator's label and tip: `Agents : 1 question, 1 opération en cours`.
+    /// The indicator's label and tip: `Agents : 1 demande, 1 opération en cours`.
     pub label: String,
     /// The permanent deletion on screen; `None` without one.
     pub approval: Option<ApprovalView>,
@@ -44,12 +44,62 @@ pub struct AgentsView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentView {
-    /// Its name.
+    /// Its name: [`client`](Self::client), and its number from the second session on.
     pub name: String,
+    /// The name its MCP client gives, as it gives it: `claude-code`.
+    pub client: String,
+    /// The harness recognised in that name, whose logo the panel draws; `None` for another.
+    pub harness: Option<Harness>,
+    /// Its number from the second session of one name on: 2, 3…
+    pub nth: Option<u32>,
+    /// What the panel calls it: `Claude Code`, or [`client`](Self::client) for another.
+    pub display: String,
     /// It is connected.
     pub connected: bool,
     /// Its operations: the questions, then what is under way, then the rest, the latest first.
     pub ops: Vec<AgentOpView>,
+}
+
+/// A harness whose logo Hold draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Harness {
+    /// Claude Code.
+    Claude,
+    /// Codex.
+    Codex,
+    /// Cursor.
+    Cursor,
+    /// OMP.
+    Omp,
+}
+
+impl Harness {
+    /// The harness a client's name tells: one of its words, whatever its case, starts with
+    /// `claude`, `codex`, `cursor` or `omp`. `claude-code`, `Claude Code`, `codex-mcp-client`,
+    /// `cursor-vscode`.
+    pub fn of(client: &str) -> Option<Self> {
+        let lower = client.to_lowercase();
+        let words = lower.split(|c: char| !c.is_alphanumeric());
+        let known = [
+            ("claude", Harness::Claude),
+            ("codex", Harness::Codex),
+            ("cursor", Harness::Cursor),
+            ("omp", Harness::Omp),
+        ];
+        let mut found = words.filter_map(|w| known.iter().find(|(k, _)| w.starts_with(k)));
+        found.next().map(|(_, h)| *h)
+    }
+
+    /// Its name in the panel.
+    pub fn display(self) -> &'static str {
+        match self {
+            Harness::Claude => "Claude Code",
+            Harness::Codex => "Codex",
+            Harness::Cursor => "Cursor",
+            Harness::Omp => "OMP",
+        }
+    }
 }
 
 /// Where a line of the panel stands: [`AgentOpState`], with what became of the operation since.
@@ -64,7 +114,7 @@ pub enum AgentRowState {
     Running,
     /// In the queue.
     Waiting,
-    /// « fini ».
+    /// Done: no word, its time says it.
     Done,
     /// « annulé »: all it did was undone.
     Undone,
@@ -72,7 +122,7 @@ pub enum AgentRowState {
     Stopped,
     /// « refusé »: nothing was deleted.
     Refused,
-    /// « erreurs ».
+    /// « des erreurs ».
     Errors,
 }
 
@@ -86,9 +136,21 @@ pub struct AgentOpView {
     pub title: String,
     /// The same, nothing cut: the tooltip.
     pub title_tip: String,
+    /// What it does, without where, with how many were not done or were before it stopped:
+    /// `Déplacer 12 fichiers`, `Copier 12 fichiers, 2 non copiés`.
+    pub action: String,
+    /// The same, nothing cut.
+    pub action_tip: String,
+    /// The folder it acts in or takes from, whole; `None` when that is several.
+    pub from: Option<String>,
+    /// The folder it puts things in, whole, when that is another.
+    pub to: Option<String>,
+    /// When it ended, in milliseconds since 1970; `None` before.
+    pub ended_at: Option<u64>,
     /// Where it stands.
     pub state: AgentRowState,
-    /// The same in words, at the right: `attend votre réponse`, `62 %`, `fini`.
+    /// The same in words, at the right: `attend votre réponse`, `62 %`, `attend son tour`; empty
+    /// once done.
     pub status: String,
     /// The bar, 0 to 100, while it is under way.
     pub percent: Option<u8>,
@@ -176,14 +238,13 @@ impl Core {
         }
         let mut agents: Vec<(AgentView, Rank)> = Vec::new();
         let mut at: HashMap<&str, usize> = HashMap::new();
+        let mut names = Vec::new();
         for a in &self.agents.joined {
-            at.insert(&a.name, agents.len());
-            let view = AgentView {
-                name: a.name.clone(),
-                connected: true,
-                ops: Vec::new(),
-            };
-            agents.push((view, Rank::default()));
+            names.push(a.who.name());
+            agents.push((agent_view(&a.who, true), Rank::default()));
+        }
+        for (i, name) in names.iter().enumerate() {
+            at.insert(name, i);
         }
         let (mut asking, mut running) = (0, 0);
         // (the latest first)
@@ -192,12 +253,7 @@ impl Core {
                 continue;
             };
             let i = *at.entry(&kept.name).or_insert_with(|| {
-                let view = AgentView {
-                    name: kept.name.clone(),
-                    connected: false,
-                    ops: Vec::new(),
-                };
-                agents.push((view, Rank::default()));
+                agents.push((agent_view(&kept.who, false), Rank::default()));
                 agents.len() - 1
             });
             let (view, rank) = &mut agents[i];
@@ -247,6 +303,11 @@ impl Core {
             id: op.id,
             title: op.words.title.text.clone(),
             title_tip: op.words.title.tip.clone(),
+            action: op.words.action.text.clone(),
+            action_tip: op.words.action.tip.clone(),
+            from: op.words.from.as_deref().map(whole),
+            to: op.words.to.as_deref().map(whole),
+            ended_at: None,
             state: AgentRowState::Done,
             status: String::new(),
             percent: None,
@@ -263,6 +324,11 @@ impl Core {
                     return None;
                 }
                 let left = !end.record.done.is_empty();
+                row.ended_at = Some(end.at);
+                if let Some(count) = end.count.as_deref().filter(|_| !op.undone) {
+                    row.action = format!("{}, {count}", row.action);
+                    row.action_tip = format!("{}, {count}", row.action_tip);
+                }
                 row.can_undo = op.undoable && op.undoing.is_none() && left;
                 row.errors.clone_from(&end.details);
                 row.errors_more = end.details_more;
@@ -270,8 +336,8 @@ impl Core {
                     _ if op.undone => (AgentRowState::Undone, "annulé".into()),
                     AgentOpState::Refused => (AgentRowState::Refused, "refusé".into()),
                     AgentOpState::Cancelled => (AgentRowState::Stopped, "arrêté".into()),
-                    AgentOpState::Failed => (AgentRowState::Errors, "erreurs".into()),
-                    _ => (AgentRowState::Done, "fini".into()),
+                    AgentOpState::Failed => (AgentRowState::Errors, words::ERRORS.into()),
+                    _ => (AgentRowState::Done, String::new()),
                 };
                 if op.undone {
                     row.errors.clear();
@@ -298,7 +364,10 @@ impl Core {
                     AgentOpState::Waiting => AgentRowState::Waiting,
                     _ => AgentRowState::Running,
                 };
-                row.status = status;
+                row.status = match row.state {
+                    AgentRowState::Waiting => words::WAITS.to_string(),
+                    _ => status,
+                };
                 match row.state {
                     AgentRowState::Running => row.percent = Some(percent),
                     _ => row.can_show = false,
@@ -312,6 +381,25 @@ impl Core {
         (row.detail, row.detail_tip) = (detail.text, detail.tip);
         Some(row)
     }
+}
+
+/// `agent` in the panel, without its operations.
+fn agent_view(agent: &Who, connected: bool) -> AgentView {
+    let harness = Harness::of(&agent.client);
+    AgentView {
+        name: agent.name(),
+        client: agent.client.clone(),
+        harness,
+        nth: agent.nth,
+        display: harness.map_or_else(|| agent.client.clone(), |h| h.display().to_string()),
+        connected,
+        ops: Vec::new(),
+    }
+}
+
+/// A folder of a line, whole, as the panel writes it.
+fn whole(at: &Path) -> String {
+    plain::shown(&at.to_string_lossy())
 }
 
 /// The order of the agents, the greatest first.

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { AgentHarness, AgentOpView, AgentRowState, AgentView, AgentsView } from "../lib/snapshot";
+import type { Harness, AgentOpView, AgentRowState, AgentView, AgentsView } from "../lib/snapshot";
 import { AgentsIndicator } from "./AgentsIndicator";
 
 afterEach(cleanup);
@@ -10,6 +10,11 @@ const op = (id: number, state: AgentRowState, percent: number | null = null): Ag
   id,
   title: "Copier 12 fichiers",
   titleTip: "Copier 12 fichiers",
+  action: "Copier 12 fichiers",
+  actionTip: "Copier 12 fichiers",
+  from: null,
+  to: null,
+  endedAt: null,
   state,
   status: "",
   percent,
@@ -21,7 +26,7 @@ const op = (id: number, state: AgentRowState, percent: number | null = null): Ag
   canShow: false,
 });
 
-const agent = (harness: AgentHarness | null, display: string, ops: AgentOpView[], connected = true): AgentView => ({
+const agent = (harness: Harness | null, display: string, ops: AgentOpView[], connected = true): AgentView => ({
   name: display.toLowerCase(),
   client: display.toLowerCase(),
   harness,
