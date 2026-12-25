@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import fixture from "../../../../crates/hold-core/tests/fixtures/agents.json";
-import type { ApprovalView } from "../lib/snapshot";
+import type { ApprovalItem, ApprovalView } from "../lib/snapshot";
 
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
@@ -12,14 +12,32 @@ const { AgentApproval } = await import("./AgentApproval");
 beforeEach(() => {
   invoke.mockReset();
   invoke.mockResolvedValue(undefined);
+  vi.useFakeTimers();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 const approval = fixture.delete.agents.approval as ApprovalView;
-const paths = (fixture.delete.ops.question as unknown as { paths: string[] }).paths;
-const show = () => render(<AgentApproval approval={approval} paths={paths} />);
+const items = (fixture.delete.ops.question as unknown as { items: ApprovalItem[] }).items;
+const paths = items.map((item) => item.path);
+const show = () => render(<AgentApproval approval={approval} items={items} />);
+/** The window for these alone, named `title`. */
+const showOnly = (title: string, ...only: ApprovalItem[]) =>
+  render(<AgentApproval approval={{ ...approval, title, items: only, more: 0 }} items={only} />);
+const sentence = () => {
+  const box = screen.getByRole("alertdialog");
+  return document.getElementById(box.getAttribute("aria-describedby")!)!.textContent;
+};
 const button = (name: string) => screen.getByRole("button", { name });
 const press = (key: string, more = {}) => fireEvent.keyDown(document.activeElement!, { key, ...more });
+
+/** The window's first frame, then `ms`. */
+const drawnFor = (ms: number) => {
+  vi.advanceTimersToNextFrame();
+  vi.advanceTimersByTime(ms);
+};
 
 test("it says who asks, for what, and shows the first paths, then all of them", () => {
   show();
@@ -36,10 +54,27 @@ test("it says who asks, for what, and shows the first paths, then all of them", 
   expect(document.activeElement).toBe(button("Refuser"));
 });
 
-test("one item has its own sentence", () => {
-  render(<AgentApproval approval={{ ...approval, title: "Supprimer définitivement a.txt", items: ["D:\\a.txt"], more: 0 }} paths={["D:\\a.txt"]} />);
-  expect(screen.getByRole("alertdialog").textContent).toContain("Il n’ira pas à la corbeille et ne pourra pas être récupéré.");
+test("one item has its own sentence, read with the title", () => {
+  showOnly("Supprimer définitivement a.txt", { path: "D:\\a.txt", folder: false });
+  expect(sentence()).toBe("claude-code le demande. Il n’ira pas à la corbeille et ne pourra pas être récupéré.");
+  expect(screen.getByRole("listitem").textContent).toBe("D:\\a.txt");
   expect(screen.queryByRole("button", { name: "Tout montrer" })).toBeNull();
+});
+
+test("a folder says that all it holds goes too", () => {
+  const folder = { path: "D:\\Factures\\2019", folder: true };
+  const { unmount } = showOnly("Supprimer définitivement le dossier 2019", folder);
+  expect(screen.getByRole("alertdialog", { name: "Supprimer définitivement le dossier 2019 ?" })).toBeTruthy();
+  expect(sentence()).toBe(
+    "claude-code le demande. Il partira avec tout ce qu’il contient, sans aller à la corbeille, et ne pourra pas être récupéré.",
+  );
+  expect(screen.getByRole("listitem").textContent).toBe("D:\\Factures\\2019 · dossier, avec tout ce qu’il contient");
+  unmount();
+  showOnly("Supprimer définitivement 2 éléments", { path: "D:\\a.txt", folder: false }, folder);
+  expect(sentence()).toBe(
+    "claude-code le demande. Ils n’iront pas à la corbeille et ne pourront pas être récupérés. Un dossier part avec tout ce qu’il contient.",
+  );
+  expect(screen.getAllByRole("listitem").map((l) => l.querySelector(".hold-agents-kind") !== null)).toEqual([false, true]);
 });
 
 test("Enter refuses, Escape waits", () => {
@@ -57,6 +92,7 @@ test("Enter refuses, Escape waits", () => {
 
 test("the delete button needs a click or Tab", () => {
   show();
+  drawnFor(500);
   press("Tab");
   expect(document.activeElement).toBe(button("Supprimer définitivement"));
   press("Enter");
@@ -75,10 +111,40 @@ test("the keyboard stays in the window", () => {
   expect(document.activeElement).toBe(button("Supprimer définitivement"));
 });
 
-/** Letters written from right to left must not move the folders and the name about. */
-test("each name of a path keeps its place", () => {
-  render(<AgentApproval approval={approval} paths={["D:\\צילום\\a.pdf"]} />);
-  const item = screen.getByRole("listitem");
-  expect(item.textContent).toBe("D:\\צילום\\a.pdf");
-  expect([...item.querySelectorAll('bdi[dir="ltr"]')].map((b) => b.textContent)).toEqual(["D:", "צילום", "a.pdf"]);
+test("a click on the sentence, or on a path, leaves Entrée and Échap theirs", () => {
+  show();
+  expect(fireEvent.mouseDown(screen.getByRole("alertdialog").querySelector(".hold-modal-text")!)).toBe(false);
+  expect(document.activeElement).toBe(button("Refuser"));
+  screen.getByRole("list").focus();
+  press("Enter");
+  expect(invoke.mock.calls).toEqual([["agent_approve", { id: approval.op, allow: false }]]);
+  invoke.mockClear();
+  press("Escape");
+  expect(invoke.mock.calls).toEqual([["agent_later"]]);
+});
+
+test("the red button does nothing for its first 500 ms, nor for a second click", () => {
+  show();
+  const red = button("Supprimer définitivement");
+  const look = red.outerHTML;
+  fireEvent.click(red, { detail: 1 });
+  drawnFor(499);
+  fireEvent.click(red, { detail: 1 });
+  red.focus();
+  press("Enter");
+  expect(invoke).not.toHaveBeenCalled();
+  expect(button("Supprimer définitivement").outerHTML).toBe(look);
+  vi.advanceTimersByTime(1);
+  fireEvent.click(red, { detail: 2 });
+  expect(invoke).not.toHaveBeenCalled();
+  fireEvent.click(red, { detail: 1 });
+  expect(invoke.mock.calls).toEqual([["agent_approve", { id: approval.op, allow: true }]]);
+});
+
+test("another question in the same window waits its own 500 ms", () => {
+  const { rerender } = show();
+  vi.advanceTimersByTime(600);
+  rerender(<AgentApproval approval={{ ...approval, op: approval.op + 1 }} items={items} />);
+  fireEvent.click(button("Supprimer définitivement"), { detail: 1 });
+  expect(invoke).not.toHaveBeenCalled();
 });

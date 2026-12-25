@@ -805,6 +805,7 @@ impl Inner {
     ) -> (Effects, Option<Vec<WatchJob>>, bool, bool) {
         let mut core = lock(&self.core);
         let mut fx = f(&mut core);
+        core.agent_question_covered();
         // (what launches of `hold.exe` asked while the window this closed was open)
         fx.merge(core.take_waiting_requests());
         self.offer_preview(&mut fx);

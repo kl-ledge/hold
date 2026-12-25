@@ -7,7 +7,7 @@ use super::agent_ops_tests::{act, conflict, copied, copy, did, disk, p, rename};
 use super::ops_tests::{copy_to, ops, sample};
 use super::*;
 use crate::keymap::Action;
-use crate::ops::view::QuestionView;
+use crate::ops::view::{ApprovalItem, QuestionView};
 use crate::ops::{Done, Failure, Mode, OnConflict, OpId, Outcome, Progress, Source, Stamp, Work};
 
 fn with_agent() -> (Core, AgentId) {
@@ -36,14 +36,20 @@ fn sources(dir: &str, n: usize) -> Vec<Source> {
     (0..n).map(one).collect()
 }
 
-fn items(dir: &str, n: usize) -> Vec<(Source, Stamp)> {
+fn items(dir: &str, n: usize) -> Vec<ToDelete> {
     let stamp = |size| Stamp {
         dir: false,
         size,
         modified_ms: 0,
         id: None,
     };
-    sources(dir, n).into_iter().zip((0..).map(stamp)).collect()
+    let seen = |(source, seen): (Source, Stamp)| ToDelete {
+        real: source.path.clone(),
+        source,
+        seen,
+    };
+    let all = sources(dir, n).into_iter().zip((0..).map(stamp));
+    all.map(seen).collect()
 }
 
 /// A move of `n` files of `C:\Scans` to `D:\Factures`.
@@ -327,7 +333,7 @@ fn errors_have_their_details() {
     let it = row(&core, id);
     assert_eq!((it.state, &*it.status), (AgentRowState::Errors, "erreurs"));
     assert_eq!(it.detail, "60 éléments non copiés");
-    assert_eq!((it.errors.len(), it.errors_more), (50, 10));
+    assert_eq!((it.errors.len(), it.errors_more), (5, 55));
     assert_eq!(it.errors[0].name, "f0[U+202E]");
     assert!(it.can_undo);
     // nothing could be done: said in the line
@@ -418,34 +424,124 @@ fn the_deletion_shows_only_once_opened_and_names_its_items() {
     assert_eq!((asked.op, &*asked.agent), (id, "claude-code"));
     assert_eq!(asked.title, "Supprimer définitivement 102 éléments");
     assert_eq!((asked.items.len(), asked.more), (100, 2));
-    assert_eq!(asked.items[0], r"D:\Factures\f0000.pdf");
+    assert_eq!(asked.items[0], item(r"D:\Factures\f0000.pdf", false));
     // all of them are there to be read
-    let Some(QuestionView::Delete { paths, count, .. }) = ops(&core).question else {
+    let Some(QuestionView::Delete { items, count, .. }) = ops(&core).question else {
         panic!("the deletion");
     };
-    assert_eq!((paths.len(), count), (102, 102));
+    assert_eq!((items.len(), count), (102, 102));
     core.agent_question_close();
     assert_eq!(view(&core).approval, None);
     assert_eq!(view(&core).asking, 1, "it still waits");
 }
 
-#[test]
-fn a_name_does_not_disguise_what_is_deleted() {
+fn item(path: &str, folder: bool) -> ApprovalItem {
+    ApprovalItem {
+        path: path.into(),
+        folder,
+    }
+}
+
+/// The question for one item `name` of `D:\F`, a folder or not: its title and its only line.
+fn asked_for(name: &str, dir: bool) -> (String, ApprovalItem) {
     let (mut core, agent) = with_agent();
-    let mut all = items(r"D:\Factures", 1);
-    all[0].0 = Source::new(Path::new(r"D:\Factures"), "facture\u{202E}fdp.exe", false);
+    let mut all = items(r"D:\F", 1);
+    // (the kind is the disk's, taken with the identity, not the caller's)
+    all[0].source = Source::new(Path::new(r"D:\F"), name, !dir);
+    all[0].seen.dir = dir;
     let id = core.agent_ask_delete(agent, all);
     core.agent_question_open(id);
     let asked = view(&core).approval.expect("on screen");
-    assert_eq!(asked.items, [r"D:\Factures\facture[U+202E]fdp.exe"]);
-    assert_eq!(
-        asked.title,
-        "Supprimer définitivement facture[U+202E]fdp.exe"
-    );
-    let Some(QuestionView::Delete { paths, .. }) = ops(&core).question else {
+    let Some(QuestionView::Delete { items, .. }) = ops(&core).question else {
         panic!("the deletion");
     };
-    assert_eq!(paths, asked.items);
+    assert_eq!(items, asked.items);
+    (asked.title, items.into_iter().next().unwrap())
+}
+
+#[test]
+fn a_name_does_not_disguise_what_is_deleted() {
+    for (name, shown) in [
+        ("facture\u{202E}fdp.exe", "facture[U+202E]fdp.exe"),
+        ("a\u{A0}b.txt", "a[U+00A0]b.txt"),
+        ("Temp\u{FF3C}a.pdf", "Temp[U+FF3C]a.pdf"),
+        ("e\u{301}te.txt", "e[U+0301]te.txt"),
+        ("a\u{E000}", "a[U+E000]"),
+        ("צילום.7z", "\u{2066}צילום\u{2069}.7z"),
+    ] {
+        let (title, line) = asked_for(name, false);
+        assert_eq!(title, format!("Supprimer définitivement {shown}"));
+        assert_eq!(line, item(&format!(r"D:\F\{shown}"), false));
+    }
+}
+
+/// The panel's lines keep French no-break spaces as they are, and the title of a line is cut.
+#[test]
+fn a_line_of_the_panel_leaves_french_spaces() {
+    let (mut core, agent) = with_agent();
+    let (id, _) = core.agent_start(agent, copy("prix\u{A0}: 3\u{202F}€.txt", r"E:\S"), true);
+    let title = "Copier « prix\u{A0}: 3\u{202F}€.txt » → E:\\S";
+    assert_eq!(row(&core, id).title, title);
+}
+
+#[test]
+fn a_folder_is_said_to_be_one() {
+    let (title, line) = asked_for("2019", true);
+    assert_eq!(title, "Supprimer définitivement le dossier 2019");
+    assert_eq!(line, item(r"D:\F\2019", true));
+    let (mut core, agent) = with_agent();
+    let mut all = items(r"D:\F", 3);
+    all.iter_mut().for_each(|i| i.seen.dir = true);
+    let id = core.agent_ask_delete(agent, all.clone());
+    core.agent_question_open(id);
+    let title = |core: &Core| view(core).approval.expect("on screen").title;
+    assert_eq!(title(&core), "Supprimer définitivement 3 dossiers");
+    all[0].seen.dir = false;
+    let id = core.agent_ask_delete(agent, all);
+    core.agent_question_open(id);
+    assert_eq!(title(&core), "Supprimer définitivement 3 éléments");
+}
+
+/// What the agent may have called what it copies: the field too, whose name can be given as it is.
+#[test]
+fn a_conflict_of_an_agent_writes_out_its_names() {
+    let (mut core, agent) = with_agent();
+    let (id, _) = core.agent_start(agent, copy("a.txt", r"E:\S"), true);
+    core.on_op_lanes(id, disk(1));
+    let mut clash = conflict("a.txt");
+    clash.name = "a\u{FF0F}b\u{A0}c.txt".into();
+    clash.free_name = "e\u{301}te\u{202E}\u{A0}(2).txt".into();
+    core.on_op_conflicts(id, vec![clash]);
+    core.agent_question_open(id);
+    let Some(QuestionView::Conflict {
+        text, free_name, ..
+    }) = ops(&core).question
+    else {
+        panic!("the conflict");
+    };
+    assert!(text.contains("« a[U+FF0F]b\u{A0}c.txt »"), "{text}");
+    assert_eq!(free_name, "éte[U+202E]\u{A0}(2).txt");
+}
+
+/// « Annuler » and « Arrêter » pressed too late: the alert line says why.
+#[test]
+fn a_button_that_can_no_longer_act_says_why() {
+    let (mut core, agent) = with_agent();
+    let (id, _) = core.agent_start(agent, rename(r"D:\y\a", r"D:\y\b"), true);
+    let alert = |core: &Core| {
+        let now = core.snapshot();
+        now.panes[now.active_pane]
+            .tab
+            .alert
+            .clone()
+            .map(|a| a.text())
+    };
+    assert_eq!(alert(&core), None);
+    assert!(core.agent_undo_pressed(id).is_empty());
+    assert!(alert(&core).is_some_and(|a| a.contains("pas terminée")));
+    core.on_op_done(id, Outcome::default());
+    assert!(core.agent_stop_pressed(id).is_empty());
+    assert!(alert(&core).is_some_and(|a| a.contains("est terminée")));
 }
 
 /// A question that comes while the person fills in a window changes nothing of it.

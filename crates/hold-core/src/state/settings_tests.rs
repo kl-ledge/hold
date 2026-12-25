@@ -223,15 +223,20 @@ fn the_switch_of_the_agents_applies_at_once() {
     assert!(fx.agents, "the pipe follows");
     assert!(!core.agents_may_connect() && !shown(&core));
     assert!(!core.settings().agents, "written");
-    assert_eq!(core.snapshot().settings.not_default.general, 1);
     let last = core.snapshot().settings.last.expect("said");
     assert_eq!(last.change, SettingChange::Agents(false));
     assert!(core.undo_setting().agents);
     assert!(core.agents_may_connect() && core.settings().agents);
-    // « Rétablir cette rubrique »
+}
+
+/// « Rétablir cette rubrique » gives agents no access that the person took away.
+#[test]
+fn a_reset_leaves_the_agents_as_they_are() {
+    let mut core = listed(r"D:\x", vec![]);
     core.apply_setting(SettingChange::Agents(false));
+    assert_eq!(core.snapshot().settings.not_default.general, 0);
     let fx = core.apply_setting(SettingChange::Reset(SettingsSection::General));
-    assert!(fx.agents && core.agents_may_connect());
+    assert!(!fx.agents && !core.agents_may_connect() && !core.settings().agents);
 }
 
 /// Held for want of a file read at launch, the switch is off, as what it says; turned on, agents
@@ -248,6 +253,45 @@ fn turning_the_agents_on_lifts_what_held_them() {
     assert!(core.apply_setting(SettingChange::Agents(true)).agents);
     assert!(core.agents_may_connect() && core.settings().agents);
     assert!(core.snapshot().settings.values.agents);
+}
+
+/// Annuler after turning them on puts back what held them, for this run: nothing is written off.
+#[test]
+fn undoing_the_switch_holds_the_agents_again() {
+    let mut core = listed(r"D:\x", vec![]);
+    core.hold_agents();
+    core.apply_setting(SettingChange::Agents(true));
+    assert!(core.undo_setting().agents);
+    assert!(!core.agents_may_connect());
+    assert!(core.settings().agents, "not written");
+    let last = core.snapshot().settings.last.expect("said");
+    assert_eq!(last.change, SettingChange::Agents(false));
+    let read = core.settings();
+    core.reload_settings(Some(read.clone()), read, Vec::new());
+    assert!(core.agents_may_connect(), "a file is read at last");
+}
+
+/// While settings.json is broken nothing is written: turned off, they are for this run, whatever the
+/// file says once mended.
+#[test]
+fn agents_are_turned_off_for_this_run_while_the_file_is_broken() {
+    let mut core = listed(r"D:\x", vec![]);
+    let broken = SettingsFile::Broken {
+        reason: "ligne 3".into(),
+    };
+    core.settings_file_changed(broken);
+    assert!(core.apply_setting(SettingChange::Agents(false)).agents);
+    assert!(!core.agents_may_connect());
+    assert!(core.settings().agents, "not for good");
+    let read = core.settings();
+    core.settings_file_changed(SettingsFile::Ok);
+    core.reload_settings(Some(read.clone()), read, Vec::new());
+    assert!(!core.agents_may_connect(), "still off");
+    assert!(core.undo_setting().agents && core.agents_may_connect());
+    core.apply_setting(SettingChange::Agents(false));
+    assert!(!core.settings().agents, "written again");
+    core.apply_setting(SettingChange::Agents(true));
+    assert!(core.agents_may_connect());
 }
 
 /// A file that appears (none before) is read whole.

@@ -1890,6 +1890,31 @@ mod tests {
             out
         }
 
+        /// A file that became a folder since it was shown, and the reverse, stay: all that a folder
+        /// holds would go under the name of a file.
+        #[test]
+        fn a_deletion_allowed_leaves_an_item_that_changed_kind() {
+            let b = Scratch::new("delete-kind");
+            let at = |n: &str| b.0.join(n);
+            std::fs::write(at("a"), "x").unwrap();
+            std::fs::create_dir(at("d")).unwrap();
+            let sources = vec![source(&at("a")), source(&at("d"))];
+            let engine = engine();
+            let seen: Vec<(PathBuf, Stamp)> = (sources.iter())
+                .map(|s| (s.path.clone(), engine.identity(&s.path).unwrap()))
+                .collect();
+            assert_eq!((seen[0].1.dir, seen[1].1.dir), (false, true));
+            std::fs::remove_file(at("a")).unwrap();
+            std::fs::create_dir(at("a")).unwrap();
+            std::fs::remove_dir(at("d")).unwrap();
+            std::fs::write(at("d"), "x").unwrap();
+            let work = Work::Delete { sources, seen };
+            let out = engine.run(&work, &OpCtl::answering(|_| Vec::new()));
+            assert_eq!(names(&b.0), ["a", "d"]);
+            assert!(out.failed.iter().all(|f| f.message == words::NOT_DELETED));
+            assert_eq!(out.failed.len(), 2);
+        }
+
         /// An agent's deletion takes the items the person was shown: another file, or folder, that
         /// took a name since stays and is named, as is one that is gone. What was added in a folder
         /// shown goes with it. The person's own deletion takes what is there.
