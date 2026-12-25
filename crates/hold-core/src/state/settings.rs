@@ -121,6 +121,10 @@ pub enum SettingChange {
     /// Kept by the state only.
     #[serde(skip)]
     SidebarSections(Vec<SidebarSection>),
+    /// The known sections' order alone, as it was: what Annuler of a move puts back (a box
+    /// checked or a title folded since stays). Kept by the state only.
+    #[serde(skip)]
+    SidebarOrder(Vec<SectionId>),
     /// One of Windows' folders checked or not (`sidebar.folders`).
     SidebarFolder(FolderSwitch),
     /// `sidebar.driveSpace`.
@@ -786,7 +790,8 @@ impl SettingChange {
             Self::SidebarSectionShown(_)
             | Self::SidebarSectionFolded(_)
             | Self::SidebarMove(_)
-            | Self::SidebarSections(_) => "sidebarSections",
+            | Self::SidebarSections(_)
+            | Self::SidebarOrder(_) => "sidebarSections",
             Self::SidebarFolder(_) => "sidebarFolders",
             Self::SidebarDriveSpace(_) => "sidebarDriveSpace",
             Self::SidebarRecents(_) => "sidebarRecents",
@@ -1004,6 +1009,9 @@ impl Core {
             SettingChange::SidebarSections(_) => {
                 SettingChange::SidebarSections(p.sidebar.known_sections())
             }
+            SettingChange::SidebarOrder(_) => SettingChange::SidebarOrder(
+                (p.sidebar.known_sections().iter()).map(|s| s.id).collect(),
+            ),
             SettingChange::SidebarFolder(f) => SettingChange::SidebarFolder(FolderSwitch {
                 id: f.id,
                 on: p.sidebar.folders.shown(f.id),
@@ -1219,8 +1227,8 @@ impl Core {
                 })
             }
             SettingChange::SidebarMove(m) => {
-                let before = self.prefs.sidebar.known_sections();
-                let mut known = before.clone();
+                let mut known = self.prefs.sidebar.known_sections();
+                let before = known.iter().map(|s| s.id).collect();
                 if let Some(at) = known.iter().position(|s| s.id == m.id) {
                     let to = match m.to {
                         MoveTo::Up => at.checked_sub(1),
@@ -1231,7 +1239,19 @@ impl Core {
                         self.prefs.sidebar.set_known_sections(&known);
                     }
                 }
-                SettingChange::SidebarSections(before)
+                SettingChange::SidebarOrder(before)
+            }
+            SettingChange::SidebarOrder(order) => {
+                let known = self.prefs.sidebar.known_sections();
+                let before = known.iter().map(|s| s.id).collect();
+                // (each section as it is now, in the order given)
+                let put: Vec<SidebarSection> = (order.iter())
+                    .filter_map(|id| known.iter().find(|s| s.id == *id).copied())
+                    .collect();
+                if put.len() == known.len() {
+                    self.prefs.sidebar.set_known_sections(&put);
+                }
+                SettingChange::SidebarOrder(before)
             }
             SettingChange::SidebarSections(known) => {
                 let before = self.prefs.sidebar.known_sections();
