@@ -405,3 +405,57 @@ fn saves_that_keep_failing_reach_the_snapshot_and_go_when_one_works() {
     assert_eq!(json(&path)["showHidden"], true);
     cleanup(&path);
 }
+
+/// Goes to `dir` in the first tab and waits for its listing.
+fn go(r: &Rig, dir: &'static str) {
+    let tab = r.hub.snapshot().panes[0].tab.id;
+    r.hub.intent(move |core| core.navigate(tab, dir));
+    r.until(|s| {
+        s.panes[0].tab.path == dir
+            && s.panes[0].tab.listing == hold_core::snapshot::ListingState::Ready
+    });
+}
+
+fn recents(path: &Path) -> Vec<String> {
+    serde_json::from_value(json(path)["recentFolders"].clone()).unwrap_or_default()
+}
+
+#[test]
+fn navigating_writes_the_file_once_in_2_s_at_most() {
+    let (path, r) = started_from(BY_HAND);
+    go(&r, r"D:\x\sous");
+    // (written at once, it would be there already)
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(text(&path), BY_HAND, "the navigation waits");
+    go(&r, r"D:\x");
+    go(&r, r"D:\x\sous");
+    until(|| recents(&path).first().map(String::as_str) == Some(r"D:\x\sous"));
+    assert_eq!(recents(&path), [r"D:\x\sous", r"D:\x"]);
+    cleanup(&path);
+}
+
+#[test]
+fn a_setting_changed_after_a_navigation_is_written_at_once() {
+    let (path, r) = started_from(BY_HAND);
+    go(&r, r"D:\x\sous");
+    let t = Instant::now();
+    r.hub
+        .intent_wait(|core| core.apply_setting(SettingChange::ShowHidden(true)));
+    until(|| json(&path)["showHidden"] == true);
+    assert!(
+        t.elapsed() < Duration::from_millis(1500),
+        "{:?}",
+        t.elapsed()
+    );
+    assert_eq!(recents(&path)[0], r"D:\x\sous", "the navigation with it");
+    cleanup(&path);
+}
+
+#[test]
+fn quitting_writes_a_navigation_waiting() {
+    let (path, r) = started_from(BY_HAND);
+    go(&r, r"D:\x\sous");
+    r.hub.flush();
+    assert_eq!(recents(&path)[0], r"D:\x\sous");
+    cleanup(&path);
+}
