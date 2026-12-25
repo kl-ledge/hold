@@ -1559,3 +1559,123 @@ for (const [suffix, ops6] of [
     { name: `ligne-${suffix}-parametres`, state: "normal", ops6, settingsSection: "Volets et onglets" },
   );
 }
+
+// ---- The « Agents » panel (docs/mockups/agents), beside its captures ----
+
+/** The panel in every state, as Rust gives it (crates/hold-core/tests/fixtures/agents.json). */
+const AGENTS = JSON.parse(fs.readFileSync(path.join(root, "crates/hold-core/tests/fixtures/agents.json"), "utf8"));
+let agentOp = 0;
+/** A line of the panel. */
+const op = (state, title, status, detail, more = {}) => ({
+  id: ++agentOp,
+  title,
+  titleTip: title,
+  state,
+  status,
+  percent: null,
+  detail,
+  detailTip: detail,
+  errors: [],
+  errorsMore: 0,
+  canUndo: false,
+  canShow: true,
+  ...more,
+});
+const asks = (title, detail) => op("approval", title, "attend votre réponse", detail, { canShow: false });
+const moving = () => op("running", "Déplacer 12 fichiers → D:\\Factures", `62${NBSP}%`, "184 Mo/s · encore 0:41", { percent: 62 });
+const undoable = { canUndo: true };
+const renamed = () => op("done", "Renommer scan.pdf → facture-12.pdf", "fini", "dans D:\\Factures", undoable);
+/** codex, gone. */
+const codex = () => ({
+  name: "codex",
+  connected: false,
+  ops: [
+    op("done", "Compresser photos-noel → photos-noel.zip", "fini", "dans E:\\Sauvegarde, 214 Mo", undoable),
+    op("done", "Créer le dossier 2026-12", "fini", "dans E:\\Sauvegarde", undoable),
+  ],
+});
+/** The panel with claude-code's `ops`, then `others`. */
+function agentsView(ops, others = []) {
+  const agents = [{ name: "claude-code", connected: true, ops }, ...others];
+  const all = agents.flatMap((a) => a.ops);
+  const asking = all.filter((o) => o.state === "approval" || o.state === "asking").length;
+  const running = all.filter((o) => o.state === "running" || o.state === "waiting").length;
+  return { agents, asking, running, label: "Agents", approval: null };
+}
+const usual = (n = 3) => [asks(`Supprimer définitivement ${n} éléments`, "dans D:\\Factures\\2019"), moving(), renamed()];
+/** Paths as long, and as odd, as they come. */
+const DELETED = [
+  "D:\\Factures\\2019\\janvier\\facture-001.pdf",
+  "D:\\Factures\\2019\\janvier\\facture-002.pdf",
+  "D:\\Factures\\2019\\janvier\\facture-003 (copie).pdf",
+  "D:\\Factures\\2019\\Fournisseurs\\Imprimerie des Trois Ponts\\Devis et bons de commande\\Relances\\Devis signé du 14 mars, version corrigée après appel.pdf",
+  "D:\\Factures\\2019\\fevrier\\facture-011.pdf",
+  "D:\\Factures\\2019\\צילום\\חשבון.exe",
+  "D:\\Factures\\2019\\fevrier\\facture[U+202E]fdp.exe",
+  "D:\\Factures\\2019\\mars\\releve.xlsx",
+  "\\\\nas\\commun\\Comptabilité\\Exercices clos\\2019\\Justificatifs scannés\\Déplacements\\Notes de frais, premier semestre\\taxi-gare-de-lyon-2019-03-28.jpg",
+  ...Array.from({ length: 91 }, (_, i) => `D:\\Factures\\2019\\avril\\facture-${String(i + 24).padStart(3, "0")}.pdf`),
+];
+/** Each scene sets the snapshot's agents, and the question on screen. */
+const AGENT_SCENES = {
+  repos: (s) => (s.agents = agentsView([renamed()])),
+  travail: (s) => (s.agents = agentsView([moving()])),
+  question: (s) => (s.agents = agentsView(usual(), [codex()])),
+  vide: (s) => (s.agents = agentsView([])),
+  lignes: (s) => (s.agents = AGENTS.conflict.agents),
+  long: (s) =>
+    (s.agents = agentsView([
+      ...usual(),
+      op(
+        "done",
+        "Déplacer « Compte rendu de la réuni…version finale.docx » → D:\\Projets\\…\\Comptes rendus",
+        "fini",
+        "depuis C:\\Users\\moi\\…\\Téléchargements",
+        undoable,
+      ),
+      ...Array.from({ length: 12 }, renamed),
+    ])),
+  suppression: (s) => {
+    s.agents = agentsView(usual(100), [codex()]);
+    const title = "Supprimer définitivement 100 éléments";
+    s.agents.approval = { op: s.agents.agents[0].ops[0].id, agent: "claude-code", title, items: DELETED, more: 0 };
+    s.ops.question = { kind: "delete", op: s.agents.approval.op, count: 100, paths: DELETED };
+    s.ops.askedBy = "claude-code";
+  },
+  conflit: (s) => {
+    s.agents = AGENTS.conflict.agents;
+    s.ops = AGENTS.conflict.ops;
+  },
+  place: (s) => {
+    s.agents = AGENTS.conflict.agents;
+    const question = { kind: "room", op: 11, text: `Il faut 12,4${NBSP}Go sur E: ; 3,1${NBSP}Go sont libres.` };
+    s.ops = { ...AGENTS.conflict.ops, question };
+  },
+  tout: (s) => {
+    s.agents = agentsView(usual());
+    s.update = UPDATES.prete;
+    s.ops.indicator = { percent: 62, percentText: `62${NBSP}%`, time: "0:41", more: "+2", label: "Copies en cours" };
+  },
+};
+for (const [name, set] of Object.entries(AGENT_SCENES)) {
+  LOT6[`agents-${name}`] = (s) => {
+    s.ops = structuredClone(s.ops);
+    set(s);
+  };
+  for (const size of [
+    [1180, 760],
+    [720, 420],
+    [683, 384],
+  ]) {
+    // (`barre`: the title bar alone, the panel closed)
+    for (const barre of ["repos", "travail", "question", "tout"].includes(name) ? ["", "barre-"] : [""]) {
+      STATES.push({ name: `agents-${barre}${name}-${size[0]}x${size[1]}`, state: "normal", split: true, ops6: `agents-${name}`, size });
+    }
+  }
+}
+STATES.push(
+  { name: "agents-clavier-1180x760", state: "normal", split: true, ops6: "agents-question", size: [1180, 760] },
+  { name: "agents-reglage-1180x760", state: "normal", ops6: "agents-repos", settingsSection: "Général", size: [1180, 760] },
+  { name: "agents-reglage-683x384", state: "normal", ops6: "agents-repos", settingsSection: "Général", size: [683, 384] },
+);
+STATES.at(-1).settingsAct = { scrollEnd: ".hold-set-form" };

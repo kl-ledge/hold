@@ -2,7 +2,7 @@
 # of the cards, which only a click reaches) and checks what
 # comes out: on the disk, in its trace, in its page and in the pixels of the screen.
 #
-#   pwsh tools/smoke/smoke.ps1 -Installer <Hold_x.y.z_x64-setup.exe> -Out <folder>
+#   pwsh tools/smoke/smoke.ps1 -Installer <Hold_x.y.z_x64-setup.exe> -Mcp <hold-mcp.exe> -Out <folder>
 #
 # For a throwaway Windows (.github/workflows/build-windows.yml): it installs Hold for the
 # current user, changes the screen's size and takes the keyboard. Refused elsewhere unless
@@ -12,6 +12,8 @@
 
 param(
     [Parameter(Mandatory)][string]$Installer,
+    # (built beside the installer, which does not bring it yet)
+    [Parameter(Mandatory)][string]$Mcp,
     [Parameter(Mandatory)][string]$Out,
     [switch]$Anywhere
 )
@@ -23,6 +25,7 @@ if (-not $env:GITHUB_ACTIONS -and -not $Anywhere) {
 
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
+$Mcp = (Resolve-Path $Mcp).Path
 $Repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $Work = Join-Path ($env:RUNNER_TEMP ?? $env:TEMP) 'hold-smoke'
 $HoldTemp = Join-Path ([System.IO.Path]::GetTempPath()) 'Hold'
@@ -70,6 +73,7 @@ function Step([string]$Name, [scriptblock]$Body) {
 . (Join-Path $PSScriptRoot 'desktop.ps1')
 . (Join-Path $PSScriptRoot 'page.ps1')
 . (Join-Path $PSScriptRoot 'fixtures.ps1')
+. (Join-Path $PSScriptRoot 'agents.ps1')
 
 # ---- starting and closing ------------------------------------------------------------
 
@@ -742,6 +746,10 @@ try {
         Assert-That ((Read-File (Join-Path $F.Left 'conflit.txt')) -eq 'nouveau') 'the file copied changed'
     }
     Remove-Item -ErrorAction Ignore $Clash
+
+    # ---- an agent, over hold-mcp.exe ----
+    try { Test-Agents $Mcp $Work }
+    finally { Stop-Agent }
 
     # ---- a document opened from the zip, then the end ----
     Step 'Enter on a text inside the zip opens a read-only copy' {
