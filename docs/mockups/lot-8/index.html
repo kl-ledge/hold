@@ -5947,10 +5947,17 @@ function markAllBut(which) {
     grp.copies.forEach((x, i) => { if (i !== keep && !x[2]) dupMarks.add(`${g}:${i}`); });
   });
 }
+// A copy's folder cut by the middle, the drive and the last folders kept (decision 253), as lot 5's mid(): 52 characters
+// fit the folders' column of this pane (Geist Mono 12 px, 7.2 px a character).
+function mid(s, n) {
+  if (s.length <= n) return s;
+  const head = Math.ceil((n - 1) * 0.45);
+  return s.slice(0, head) + "…" + s.slice(s.length - (n - 1 - head));
+}
 function dupHtml() {
   const total = DUPS.reduce((s, g) => s + wasted(g), 0);
   const marked = [...dupMarks].map((k) => DUPS[+k.split(":")[0]]), freed = marked.reduce((s, g) => s + bytesOf(g.size), 0);
-  const copy = (g, gi) => ([folder, date, prot], ci) => { const k = `${gi}:${ci}`; return `<button type="button" class="l8-dup${dupMarks.has(k) ? " is-marked" : ""}${prot ? " is-off" : ""}${dupCursor === k ? " is-cursor" : ""}" data-dup="${k}" aria-pressed="${dupMarks.has(k)}"><span class="l8-dmark"></span><span class="l8-dpath" title="${esc(`${folder}\\${g.name}`)}">${esc(folder)}</span><span class="l8-ddate">${date}</span>${prot ? '<span class="l8-dwhy">Fichier de Windows ou d’un programme : à laisser.</span>' : ""}</button>`; };
+  const copy = (g, gi) => ([folder, date, prot], ci) => { const k = `${gi}:${ci}`; return `<button type="button" class="l8-dup${dupMarks.has(k) ? " is-marked" : ""}${prot ? " is-off" : ""}${dupCursor === k ? " is-cursor" : ""}" data-dup="${k}" aria-pressed="${dupMarks.has(k)}"><span class="l8-dmark"></span><span class="l8-dpath" title="${esc(`${folder}\\${g.name}`)}">${esc(mid(folder, 52))}</span><span class="l8-ddate">${date}</span>${prot ? '<span class="l8-dwhy">Fichier de Windows ou d’un programme : à laisser.</span>' : ""}</button>`; };
   const group = (g, gi) => `<div role="group" aria-label="${esc(g.name)}"><div class="l8-dgroup"><b>${g.copies.length} exemplaires de ${esc(g.name)}</b>, ${g.size} chacun · ${human(wasted(g))} à gagner</div>${g.copies.map(copy(g, gi)).join("")}</div>`;
   return `<section class="l8-usage l8-dups hold-preview" aria-label="Utilisation du disque" tabindex="-1">
 <div class="hold-preview-head">${svg('<rect x="3" y="3" width="10" height="18" rx="1"/><rect x="15" y="3" width="6" height="8" rx="1"/><rect x="15" y="13" width="6" height="8" rx="1"/>', 16, "")}<span class="hold-preview-name">C:\\</span><span class="hold-preview-what">Utilisation du disque</span></div>
