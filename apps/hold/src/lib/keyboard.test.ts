@@ -712,6 +712,21 @@ test("a video or a sound: Espace, ← → and M go to the player first, in the q
   expect(keydownIn({ media: true }, { key: " ", code: "Space" }).ran).not.toContain("mediaPlay");
 });
 
+test("in the viewer, after a click on the player's bar or « Muet », Espace still plays; Entrée presses the button", () => {
+  const button = () => {
+    const b = document.createElement("button");
+    b.className = "l8-seek";
+    return b;
+  };
+  const space = keydownIn({ viewer: true, media: true }, { key: " ", code: "Space" }, button());
+  expect(space.ran).toEqual(["mediaPlay"]);
+  expect(space.event.defaultPrevented).toBe(true);
+  const enter = keydownIn({ viewer: true, media: true }, { key: "Enter", code: "Enter" }, button());
+  expect([enter.ran, enter.event.defaultPrevented]).toEqual([[], false]);
+  // without a player, Espace is the focused button's, as before
+  expect(keydownIn({ viewer: true, media: false }, { key: " ", code: "Space" }, button()).event.defaultPrevented).toBe(false);
+});
+
 test("without a video or a sound (SHOW_MEDIA off, or any other content), no key changes", () => {
   const quick = { quick: true, media: false };
   expect(keydownIn(quick, { key: " ", code: "Space" }).ran).toEqual(["scrollPageDown"]);

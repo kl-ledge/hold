@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Content, PreviewView } from "../lib/snapshot";
 import { usePreview } from "../lib/usePreview";
 import { formatLabel, NO_ANSWER, NOT_READ, type ContentHandle } from "./PreviewContent";
-import { clock } from "./PreviewMedia";
+import { clock, mediaFailure } from "./PreviewMedia";
 import { previewOf } from "./previewFixtures";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: async () => null }));
@@ -137,6 +137,24 @@ test("the file that does not come (no byte, a 404): « Lecture impossible », an
   expect(media()).toBeNull();
   expect(screen.queryByText(NOT_READ)).toBeNull();
   expect(handle.current!.hasMedia()).toBe(false);
+});
+
+test("bytes came, then the share fell or hold-view refused a piece (a network error): « Lecture impossible », not « ne lit pas ce format »", () => {
+  render(<Harness preview={video(15, MP4)} />);
+  const el = media()!;
+  fireEvent.progress(el);
+  Object.defineProperty(el, "error", { value: { code: 2 } });
+  fireEvent.error(el);
+  expect(screen.getByRole("alert").textContent).toBe(NO_ANSWER);
+  expect(screen.queryByText(NOT_READ)).toBeNull();
+  // the rule, every code
+  expect([1, 2, 3, 4, undefined].map((code) => [mediaFailure(code, false), mediaFailure(code, true)])).toEqual([
+    ["silent", "silent"],
+    ["silent", "silent"],
+    ["notRead", "notRead"],
+    ["silent", "notRead"],
+    ["silent", "notRead"],
+  ]);
 });
 
 test("bytes came and the WebView could not read them (HEVC in an MKV it said it might read): the card of a format not read", () => {

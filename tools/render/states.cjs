@@ -686,7 +686,7 @@ const FILM = PREVIEW("film.mkv", { kind: "info", line: null }, [
 ]);
 // Lot 8, PR 17: a video and a sound in the preview (mockups apercu-video, apercu-son,
 // apercu-non-lu, apercu-erreur, apercu-trop-gros). The bytes come from window.cjs (`mediaBytes`):
-// WebM and Ogg, which Playwright's Chromium plays (it has no H.264 nor AAC).
+// WebM (VP9, Opus), which Playwright's Chromium plays (it has no H.264 nor AAC).
 const VIDEO_FACTS = [
   ["Durée", "12:07"],
   ["Dimensions", "1920 × 1080"],
@@ -698,7 +698,7 @@ const VIDEO_FACTS = [
 const VIDEO = PREVIEW("assemblee-2026.mp4", { kind: "media", mime: "video/webm", video: true }, VIDEO_FACTS, { icon: "t:mp4:72" });
 const SOUND = PREVIEW(
   "discours.m4a",
-  { kind: "media", mime: "audio/ogg", video: false },
+  { kind: "media", mime: "audio/webm", video: false },
   [
     ["Durée", "24:31"],
     ["Son", "AAC, stéréo, 44,1 kHz"],

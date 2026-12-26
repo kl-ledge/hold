@@ -24,14 +24,18 @@ const server = http.createServer((req, res) => {
 });
 
 /**
- * The bytes of a video (WebM, VP9) or a sound (Ogg, Opus) for the player of lot 8 (PR 17), made
- * once by ffmpeg under `<outDir>/.media`: a dark stage, two seconds, as the mockup's frame.
+ * The bytes of a video (WebM, VP9) or a sound (WebM, Opus: its head says how long it is, where
+ * an Ogg must be read to its end) for the player of lot 8 (PR 17), made
+ * once by ffmpeg under `<outDir>/.media`: a dark stage, as the mockup's frame, as long as its scene says.
  * @param video - A video, or a sound.
  * @returns The bytes.
  */
 function mediaBytes(video) {
+  // (as long as the scenes' « Durée », states.cjs: 12:07 and 24:31, so the player's clock agrees with them;
+  // one still frame a second keeps the video small)
+  const seconds = video ? 12 * 60 + 7 : 24 * 60 + 31;
   const dir = path.join(outDir, ".media");
-  const file = path.join(dir, video ? "film.webm" : "son.ogg");
+  const file = path.join(dir, video ? `film-${seconds}.webm` : `son-${seconds}.webm`);
   if (!fs.existsSync(file)) {
     fs.mkdirSync(dir, { recursive: true });
     const input = video
@@ -39,16 +43,16 @@ function mediaBytes(video) {
           "-f",
           "lavfi",
           "-i",
-          "gradients=s=1280x720:c0=0x2b3442:c1=0x3a2e25:x0=640:y0=0:x1=640:y1=720:d=2:speed=0",
+          `gradients=s=1280x720:c0=0x2b3442:c1=0x3a2e25:x0=640:y0=0:x1=640:y1=720:d=${seconds}:speed=0:r=1`,
           "-vf",
           "drawbox=x=96:y=500:w=1088:h=220:color=0x5a4636:t=fill",
           "-c:v",
           "libvpx-vp9",
           "-b:v",
-          "200k",
+          "20k",
         ]
-      : ["-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-c:a", "libopus"];
-    execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...input, "-t", "2", file]);
+      : ["-f", "lavfi", "-i", `sine=frequency=440:duration=${seconds}`, "-c:a", "libopus", "-b:a", "16k"];
+    execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...input, "-t", String(seconds), file]);
   }
   return fs.readFileSync(file);
 }
@@ -238,7 +242,7 @@ async function render(browser, base, shot) {
     if (url.endsWith("/media")) {
       if (shot.name === "apercu-erreur") return route.fulfill({ status: 404, body: "" });
       const video = shot.name !== "apercu-son";
-      return route.fulfill({ status: 200, contentType: video ? "video/webm" : "audio/ogg", body: mediaBytes(video) });
+      return route.fulfill({ status: 200, contentType: video ? "video/webm" : "audio/webm", body: mediaBytes(video) });
     }
     if (shot.name === "apercu-son" && url.endsWith("/image")) return route.fulfill({ status: 404, body: "" });
     const page = /\/page\/(\d+)\?/.exec(url);

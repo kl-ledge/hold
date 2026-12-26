@@ -17,6 +17,21 @@ export interface MediaHandle {
  */
 export type MediaFailure = "silent" | "notRead";
 
+/**
+ * Why an error stops a media (decisions 187 and 188): a network error (`MEDIA_ERR_NETWORK`, a 404
+ * on a later piece: the share fell, or hold-view refused a piece past its cap) or an abort is the
+ * file's, even after bytes came; a decode error is the WebView's; otherwise bytes that came say it
+ * is the WebView's.
+ * @param code - The element's `error.code`, if it gave one.
+ * @param came - Bytes came from hold-view.
+ * @returns Why it is not played.
+ */
+export function mediaFailure(code: number | undefined, came: boolean): MediaFailure {
+  if (code === 1 || code === 2) return "silent";
+  if (code === 3) return "notRead";
+  return came ? "notRead" : "silent";
+}
+
 /** What ← and → move by, in seconds (spec, « Les touches »). */
 export const MEDIA_STEP = 5;
 
@@ -142,7 +157,7 @@ export function PreviewMedia({
       setVolume(media.current?.volume ?? 1);
     },
     onProgress: () => (came.current = true),
-    onError: () => onError?.(came.current ? "notRead" : "silent"),
+    onError: () => onError?.(mediaFailure(media.current?.error?.code, came.current)),
   } as const;
   return (
     <>
