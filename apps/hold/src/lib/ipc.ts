@@ -18,6 +18,7 @@ import type {
   CompareChoices,
   CompareFilters,
   CompareFilesLines,
+  CompareFilesSaved,
   CompareLines,
   FavoriteEdit,
   JumpFrom,
@@ -39,7 +40,7 @@ import type {
   SyncPart,
   TabId,
 } from "./snapshot";
-import { isCompareFilesLines, isCompareLines, isRowsPage } from "./snapshotGuards";
+import { isCompareFilesLines, isCompareFilesSaved, isCompareLines, isRowsPage } from "./snapshotGuards";
 
 const REFUSALS: readonly unknown[] = ["stale", "unknownTab"] satisfies Refusal[];
 
@@ -889,12 +890,27 @@ export const compareFilesRedo = (id: number) => intent<void>("compare_files_redo
 export const compareFilesCopyTo = (id: number, side: FileSide) => intent<void>("compare_files_copy_to", { id, side });
 
 /**
- * « Enregistrer à gauche » (or à droite), Ctrl S: the side written, its old version to the recycle bin.
+ * « Enregistrer à gauche » (or à droite), Ctrl S: the side written, its old version to the recycle bin (decision 240). It
+ * goes after the intents sent before it (the last edit first), and answers what it did: the screen closes on `saved` only.
  * @param id - The screen's number.
  * @param side - The file saved.
+ * @param force - « Enregistrer quand même », after `changedOnDisk` or `noRecycleBin`: written anyway (never past a refusal).
+ * @returns What it did.
+ */
+export const compareFilesSave = async (id: number, side: FileSide, force: boolean): Promise<CompareFilesSaved> => {
+  const saved = await intent<unknown>("compare_files_save", { id, side, force });
+  if (!isCompareFilesSaved(saved)) throw new Error("invalid compare files saved");
+  return saved;
+};
+
+/**
+ * « Recharger le fichier », after `changedOnDisk`: both files read from the disk again, `side` losing its changes and its
+ * undo; the other keeps its own.
+ * @param id - The screen's number.
+ * @param side - The file reloaded.
  * @returns The command's pending result.
  */
-export const compareFilesSave = (id: number, side: FileSide) => intent<void>("compare_files_save", { id, side });
+export const compareFilesReload = (id: number, side: FileSide) => intent<void>("compare_files_reload", { id, side });
 
 /**
  * Rows `start..start + count` of the two files side by side (decision 243); `null` once the screen is closed or without
