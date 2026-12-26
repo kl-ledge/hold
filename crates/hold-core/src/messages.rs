@@ -178,6 +178,8 @@ pub const DISTRIBUTIONS_READ_ONLY: &str = "Une distribution Linux ne se crée ni
 /// The alert line once a drop has started a copy (lot 8, « Au lâcher »).
 pub const DROP_COPY_STARTED: &str =
     "Copie lancée : elle passe par la file des copies. Ctrl Z l'annule.";
+/// The same into an archive Hold changes, which Ctrl Z does not undo (lot 8, decision 32).
+pub const DROP_INTO_ARCHIVE_STARTED: &str = "Copie lancée : elle passe par la file des copies.";
 /// The same for a move.
 pub const DROP_MOVE_STARTED: &str =
     "Déplacement lancé : il passe par la file des copies. Ctrl Z l'annule.";
@@ -283,11 +285,17 @@ pub fn not_a_folder(name: &str) -> String {
     format!("« {name} » est un fichier, pas un dossier.")
 }
 
-/// What the path line says inside an archive, in the place of the free space: `archive zip,
-/// lecture seule`.
-pub fn archive_label(kind: &str) -> String {
-    format!("archive {kind}, lecture seule")
+/// What the path line says inside an archive, in the place of the free space: `archive zip`, and
+/// `archive rar, lecture seule` for one Hold does not change.
+pub fn archive_label(kind: &str, editable: bool) -> String {
+    match editable {
+        true => format!("archive {kind}"),
+        false => format!("archive {kind}, lecture seule"),
+    }
 }
+
+/// What is refused in an archive Hold changes, besides its gestures (F5 into it, F7, F2, F8).
+pub const NOT_IN_ARCHIVE: &str = "Pas dans une archive.";
 
 /// The alert for a path typed in the path line (Ctrl L) that is not one.
 pub fn invalid_path(typed: &str) -> Alert {

@@ -40,6 +40,7 @@ pub(super) fn place(path: &Path) -> Option<ArchivePlace> {
                 file: a.into(),
                 inner: inner.trim_start_matches('\\').replace('\\', "/"),
                 kind: "zip".into(),
+                editable: true,
             })
         })
 }
@@ -134,7 +135,8 @@ fn the_place_of_the_listing_reaches_the_state() {
     });
     let s = go(&r, r"D:\x\a.zip");
     let tab = &s.panes[0].tab;
-    assert_eq!(tab.archive.as_deref(), Some("archive zip, lecture seule"));
+    // (a zip Hold can change says its kind only)
+    assert_eq!(tab.archive.as_deref(), Some("archive zip"));
     assert!(tab.summary.ends_with("dans l'archive"));
     // its folder is watched, though the path said nothing before the listing
     wait("the folder is watched", || {

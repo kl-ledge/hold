@@ -551,6 +551,7 @@ impl ArchiveFinder for Tables {
                     file: file.to_path_buf(),
                     inner: names.join("/"),
                     kind: String::new(),
+                    editable: hold_archive::is_editable(file),
                 });
             }
         }

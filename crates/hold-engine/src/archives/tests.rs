@@ -175,6 +175,7 @@ fn lists_inside() {
             file: zip.clone(),
             inner: String::new(),
             kind: "zip".into(),
+            editable: true,
         })
     );
     assert_eq!(root.1["photos"], (true, 0));
@@ -484,6 +485,7 @@ fn what_an_archive_has_at_a_path() {
             file: zip.clone(),
             inner: inner.into(),
             kind: String::new(),
+            editable: true,
         })
     };
     assert_eq!(at(""), InArchive::Folder);
