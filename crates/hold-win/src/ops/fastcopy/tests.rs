@@ -3115,6 +3115,90 @@ fn a_leftover_hold_renames_itself_is_in_the_results() {
     assert_eq!(std::fs::read_to_string(verbatim(&at)).unwrap(), "un");
 }
 
+/// What the shell's engine did after Hold was refused is known to the undo, by the names it was
+/// given: a file on its own, and one of a folder merged into another; not one of a folder that is
+/// itself known, which is undone whole. For a move and for a copy.
+#[test]
+fn what_the_shell_did_after_a_refusal_is_in_the_results() {
+    if guard::not_run_without_shell("what_the_shell_did_after_a_refusal_is_in_the_results") {
+        return;
+    }
+    for (kind, name) in [(Transfer::Move, "move"), (Transfer::Copy, "copy")] {
+        let b = Scratch::new(&format!("shell-undo-{name}"));
+        let (src, dst) = (b.0.join("source"), b.0.join("cible"));
+        let given = |rel: &str| (src.join(rel), dst.join(rel));
+        let files = ["seul.txt", r"fusion\a.txt", r"neuf\b.txt"].map(given);
+        for (from, to) in &files {
+            for dir in [from, to].map(|p| p.parent().unwrap()) {
+                std::fs::create_dir_all(dir).unwrap();
+            }
+            std::fs::write(from, "x").unwrap();
+        }
+        let failed = |(src, dst): &(PathBuf, PathBuf)| Failed {
+            src: src.clone(),
+            dst: dst.clone(),
+            only: None,
+        };
+        let out = Outcome {
+            failed: files.iter().map(failed).collect(),
+            undo: vec![given("neuf")],
+            ..Outcome::default()
+        };
+        let t = Arc::new(tracker());
+        let sources = ["seul.txt", "fusion", "neuf"].map(|n| src.join(n));
+        let r = finish(kind, &sources, &dst, &t, out);
+        assert!(matches!(r, Ok(true)), "{name}: {r:?}");
+        assert!(files.iter().all(|(_, to)| to.exists()), "{name}");
+        let mut results = lock(&t.results).clone();
+        results.sort();
+        let mut known = [given("neuf"), files[0].clone(), files[1].clone()];
+        known.sort();
+        assert_eq!(results, known, "{name}");
+    }
+}
+
+/// The names the shell's engine gives back, written its own way, are those it was given; one that
+/// could be two of them is left out.
+#[test]
+fn a_result_of_the_shell_is_spelled_as_given() {
+    let p = |s: &str| PathBuf::from(s);
+    let d = Path::new(r"C:\Users\runneradmin\cible");
+    let at = |from: &str, to: &str| (p(&format!(r"C:\Users\runneradmin\{from}")), d.join(to));
+    let fs = [
+        at("a.txt", "a.txt"),
+        at("b.txt", "c.txt"),
+        at(r"x\deux.txt", "deux.txt"),
+        at(r"y\deux.txt", "deux (2).txt"),
+        at("Casse.txt", "Casse.txt"),
+        at("casse.txt", "casse.txt"),
+    ];
+    let told = |from: &str, to: &str| {
+        let to = p(&format!(r"C:\USERS\RUNNER~1\cible\{to}"));
+        as_given(&[(p(from), to)], &fs, d)
+    };
+    let one = |i: usize, name: &str| vec![(fs[i].0.clone(), d.join(name))];
+    // another spelling, or another case
+    assert_eq!(told(r"C:\USERS\RUNNER~1\a.txt", "a.txt"), one(0, "a.txt"));
+    assert_eq!(
+        told(r"C:\USERS\runneradmin\a.txt", "a.txt"),
+        one(0, "a.txt")
+    );
+    // kept beside another file, after a question of Windows
+    let short = r"C:\USERS\RUNNER~1\b.txt";
+    assert_eq!(told(short, "c (2).txt"), one(1, "c (2).txt"));
+    // two of that name: by the whole path alone
+    assert_eq!(told(r"C:\USERS\RUNNER~1\x\deux.txt", "deux (2).txt"), []);
+    let y = r"C:\USERS\runneradmin\y\deux.txt";
+    assert_eq!(told(y, "deux (3).txt"), one(3, "deux (3).txt"));
+    // where case counts
+    let small = r"C:\Users\runneradmin\casse.txt";
+    assert_eq!(told(small, "casse.txt"), one(5, "casse.txt"));
+    assert_eq!(told(r"C:\USERS\runneradmin\casse.txt", "casse.txt"), []);
+    // in a folder that was given; and unknown
+    assert_eq!(told(r"C:\x\a.txt\y.txt", r"a.txt\y.txt"), []);
+    assert_eq!(told(r"C:\x\y.txt", "y.txt"), []);
+}
+
 /// The old file the bin may take, but only by the shell, is not lost to a "Replace".
 #[test]
 fn an_old_file_the_shell_cannot_bin_is_not_replaced() {
