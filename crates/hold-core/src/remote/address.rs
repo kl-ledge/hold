@@ -47,6 +47,9 @@ pub enum AddressError {
     BadPort,
     /// A control character.
     Control,
+    /// A password written in the address (`user:password@host`): refused, so it never lands in
+    /// a tab's path, the history or the snapshot (decision 160).
+    Password,
 }
 
 impl AddressError {
@@ -58,6 +61,9 @@ impl AddressError {
             Self::BadPort => "Le port est un nombre de 1 à 65535.",
             Self::Control => {
                 "L'adresse contient un caractère invisible (tabulation ou retour à la ligne) : retirez-le."
+            }
+            Self::Password => {
+                "Retirez le mot de passe de l'adresse : Hold le demande à la connexion s'il le faut."
             }
         }
     }
@@ -95,6 +101,7 @@ impl Address {
             None => (rest, "/"),
         };
         let (user, place) = match authority.rsplit_once('@') {
+            Some((user, _)) if user.contains(':') => return Err(AddressError::Password),
             Some((user, place)) => (Some(user.to_string()), place),
             None => (None, authority),
         };
@@ -187,6 +194,33 @@ mod tests {
     }
 
     #[test]
+    fn a_password_in_the_address_is_refused_never_kept() {
+        for typed in [
+            "sftp://deploy:hunter2@203.0.113.10/var",
+            "ftp://u:@h/",
+            "s3://AKIA:x@bucket/",
+        ] {
+            assert_eq!(
+                Address::parse(typed),
+                Err(AddressError::Password),
+                "{typed}"
+            );
+        }
+        assert_eq!(
+            AddressError::Password.text(),
+            "Retirez le mot de passe de l'adresse : Hold le demande à la connexion s'il le faut."
+        );
+        // a port is still read after the host
+        assert_eq!(
+            Address::parse("sftp://deploy@h:2222/")
+                .unwrap()
+                .authority
+                .port,
+            Some(2222)
+        );
+    }
+
+    #[test]
     fn an_address_with_user_host_and_port() {
         let a = at("sftp://deploy@203.0.113.10:2222/var");
         assert_eq!(a.authority.user.as_deref(), Some("deploy"));
@@ -272,7 +306,7 @@ mod tests {
             Just((RemoteKind::Ftp, true)),
             Just((RemoteKind::S3, false)),
         ];
-        let user = proptest::option::of("[^/\\p{Cc}]{1,12}");
+        let user = proptest::option::of("[^/:\\p{Cc}]{1,12}");
         let host = prop_oneof![
             "[^/@:\\[\\]\\p{Cc}]{1,16}",
             "[0-9a-f]{1,4}(:[0-9a-f]{0,4}){2,5}"
