@@ -623,6 +623,46 @@ impl Hub {
         lock(&self.inner.core).command_history()
     }
 
+    /// What the drag picture says while `items` hover tab `tab` (or `into`, a folder of its
+    /// list or of the sidebar) with `keys` held (lot 8): read under the lock, no disk.
+    pub fn drop_hint(
+        &self,
+        tab: TabId,
+        into: Option<PathBuf>,
+        items: &[PathBuf],
+        keys: hold_core::dnd::DropKeys,
+    ) -> hold_core::state::DropHint {
+        lock(&self.inner.core).drop_hint(tab, into, items, keys)
+    }
+
+    /// `paths` dropped onto tab `tab` (or `into`) with `keys` held (lot 8): which of them are
+    /// folders is read on a thread of its own ([`Outside::is_dir`], the disk may be slow), then
+    /// the state starts the copy or the move. Returns at once.
+    pub fn drop_files(
+        &self,
+        tab: TabId,
+        into: Option<PathBuf>,
+        paths: Vec<PathBuf>,
+        keys: hold_core::dnd::DropKeys,
+    ) {
+        let me = self.inner.me.clone();
+        let out = self.inner.out.clone();
+        let _ = std::thread::Builder::new()
+            .name("hold-drop".into())
+            .spawn(move || {
+                let items: Vec<(PathBuf, bool)> = paths
+                    .into_iter()
+                    .map(|p| {
+                        let dir = out.is_dir(&p);
+                        (p, dir)
+                    })
+                    .collect();
+                if let Some(inner) = me.upgrade() {
+                    inner.intent(move |core| core.on_drop(tab, into, items, keys));
+                }
+            });
+    }
+
     /// Where the drives go: into the state, then a snapshot.
     pub fn drives_sink(&self) -> Arc<dyn DrivesSink> {
         Arc::new(DrivesTo(self.inner.me.clone()))
