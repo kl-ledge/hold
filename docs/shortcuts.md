@@ -210,8 +210,14 @@ Les autres touches y gardent leur action, à leur façon : `Entrée` ouvre le r�
 | Page du contenu suivante | `PgSuiv` | `Espace` |  |
 | Début du contenu | `Début` |  |  |
 | Fin du contenu | `Fin` |  |  |
+| Lire une vidéo ou un son, la mettre en pause | `Espace` |  |  |
+| Reculer de 5 secondes | `←` |  |  |
+| Avancer de 5 secondes | `→` |  |  |
+| Couper le son, le rendre | `M` |  |  |
 
 `Ctrl Q` ouvre et ferme l’aperçu rapide ; dans la visionneuse, il la ferme. `F4` y ouvre l’éditeur et `Alt F4` quitte Hold ; aucune autre touche des volets n’y agit. Le défilement (`PgPréc`, `PgSuiv`, `Espace`, `Début`, `Fin`) vaut dans la visionneuse et dans l’aperçu rapide qui a le clavier ; les voisins, l’ouverture et le zoom, dans la visionneuse seulement.
+
+Sur une vidéo ou un son que l’aperçu lit, dans l’aperçu rapide qui a le clavier comme dans la visionneuse, `Espace`, `←`, `→` et `M` vont au lecteur avant toute autre touche : ils ne font plus défiler, et `←` `→` ne changent plus de fichier ; dans la visionneuse, `↑` et `↓` le font toujours (décision 185). Rien ne démarre seul : l’aperçu s’ouvre en pause, sur la première image.
 
 ## Fenêtre et outils
 
@@ -240,7 +246,7 @@ Les autres touches y gardent leur action, à leur façon : `Entrée` ouvre le r�
 - `Menu` est la touche Menu du clavier (à droite de la barre d’espace).
 - Les touches du pavé numérique (`Num+`, `Num-`, `Num*`, `Num/`) ne servent qu’avec Verr Num ; `+` et `*` du clavier principal se tapent comme des lettres. `Ctrl /` vaut avec le `/` de l’un ou de l’autre.
 
-134 actions au total.
+138 actions au total.
 
 ## Changer les touches dans `settings.json`
 
@@ -264,6 +270,7 @@ Les touches se changent dans Paramètres › Raccourcis clavier (`Ctrl ,`). Elle
 - Les actions du lot 2 : `otherPane`, `twoPanes`, `swapPanes`, `openLeft`, `openRight`, `mark`, `markNoSize`, `markUp`, `markDown`, `markAll`, `unmarkAll`, `markMask`, `unmarkMask`, `invertMarks`, `markSameExt`, `restoreMarks`, `folderSizes`, `favorites`, `history`, `{ "quickJump": "A" }` à `{ "quickJump": "Z" }`, `quickFilter` ; pour la ligne de commande, `commandLine`, `insertName`, `insertPath`, `insertPanePath`, `commandHistory`, `complete`, `clearLine` ; et les touches de la barre : `view`, `edit` (qui agissent depuis le lot 4), `copyToOther`, `moveToOther`, `newFolder`, `delete`.
 - Les actions du lot 3 : `newFile`, `duplicate`, `renameInPlace`, `deletePermanent`, `clipCopy`, `clipCut`, `clipPaste`, `copyPath`, `copyNames`, `properties`, `contextMenu`, `undo`, `redo`, `showQueue`, `showAgents`, `pauseAll`, `cancelCurrent` (sans touche) ; et `queue`, qui n’agit que dans les fenêtres Copier et Déplacer (sa touche `F2` y reste libre de celle de Renommer sur place).
 - Les actions du lot 4 : `quickView`, `enterArchive`, `compress`, `unpack`, `checkArchive` ; pour l’aperçu rapide, `focusPreview` ; pour la visionneuse, `viewerPrevious`, `viewerNext`, `viewerOpen`, `viewerClose`, `zoomIn`, `zoomOut`, `zoomReset` ; pour les deux, `scrollPageUp`, `scrollPageDown`, `scrollTop`, `scrollBottom`.
+- Les actions du lecteur (lot 8, décision 186) : `mediaPlay`, `mediaBack`, `mediaForward`, `mediaMute`, sur une vidéo ou un son de l’aperçu rapide et de la visionneuse.
 - Où une touche agit dépend de son action, pas du fichier : `complete` et `clearLine` n’agissent que dans la ligne de commande ; `insertName`, `insertPath`, `insertPanePath`, `commandLine` et `commandHistory` dans la liste comme dans la ligne ; `queue` et les actions du lot 4 où il est dit plus haut ; `quickView`, `edit` et `quit` dans la liste et dans la visionneuse ; toutes les autres dans la liste (tapées dans la ligne, elles rendent le clavier à la liste et y agissent). Une même combinaison peut donc servir une fois dans la liste et une fois dans la ligne : `Tab` passe à l’autre volet dans la liste et complète dans la ligne. Deux actions qui agissent au même endroit ne partagent pas une touche.
 - La clé `"keyScheme"` choisit le schéma sur lequel se posent les entrées : `"hold"` (par défaut) ou `"explorer"`.
 - Une action a deux combinaisons au plus. Une troisième, une combinaison que Windows garde (`Alt Tab`, `Ctrl Échap`, `Alt Échap`, `Ctrl Maj Échap`, `Ctrl Alt Suppr`), `Alt F4` donnée à une autre action que Quitter, ou une touche seule qui écrit un caractère là où vont les lettres (`"A"`, `"Digit1"`) sont ignorées et notées comme ci-dessous.

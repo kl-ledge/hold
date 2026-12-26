@@ -87,6 +87,7 @@ function Step([string]$Name, [scriptblock]$Body) {
 . (Join-Path $PSScriptRoot 'compare.ps1')
 . (Join-Path $PSScriptRoot 'mouse.ps1')
 . (Join-Path $PSScriptRoot 'dnd.ps1')
+. (Join-Path $PSScriptRoot 'player.ps1')
 . (Join-Path $PSScriptRoot 'links.ps1')
 . (Join-Path $PSScriptRoot 'installer.ps1')
 . (Join-Path $PSScriptRoot 'limit.ps1')
@@ -910,6 +911,9 @@ try {
 
     # ---- the mouse: its side buttons, a drag that marks ----
     Test-Mouse $Work
+
+    # ---- the quick view's player (lot 8, PR 17): a WebM played, an MP4, an AVI's card ----
+    Test-Player $Work
 
     # ---- drag and drop (lot 8, PR 15): inside Hold, Échap, the right button, Explorer, the Desktop, Outlook ----
     # (on the runner only: it moves the real pointer, drops on the Desktop and opens Outlook; -Anywhere is not enough)
