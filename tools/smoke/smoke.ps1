@@ -75,6 +75,7 @@ function Step([string]$Name, [scriptblock]$Body) {
 . (Join-Path $PSScriptRoot 'fixtures.ps1')
 . (Join-Path $PSScriptRoot 'agents.ps1')
 . (Join-Path $PSScriptRoot 'compare.ps1')
+. (Join-Path $PSScriptRoot 'mouse.ps1')
 . (Join-Path $PSScriptRoot 'installer.ps1')
 . (Join-Path $PSScriptRoot 'limit.ps1')
 
@@ -766,6 +767,9 @@ try {
 
     # ---- « Comparer les dossiers », on two folders of its own ----
     Test-Compare $Work
+
+    # ---- the mouse: its side buttons, a drag that marks ----
+    Test-Mouse $Work
 
     # ---- an agent, over hold-mcp.exe ----
     try { Test-Agents $Mcp $Work }
