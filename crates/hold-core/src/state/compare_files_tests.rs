@@ -22,6 +22,7 @@ fn pane(path: &str) -> PaneSession {
             sort: Default::default(),
             view: Default::default(),
             locked: false,
+            group_by: Default::default(),
         }],
         active: 0,
     }
