@@ -353,6 +353,17 @@ fn rig_on(
     frame: Duration,
     kept_sizes: Option<PathBuf>,
 ) -> Rig {
+    rig_ops(settings, start, frame, kept_sizes, ops::FakeOps::default())
+}
+
+/// A rig whose operations' fake engine is `fake_ops`, from before the hub starts.
+fn rig_ops(
+    settings: Settings,
+    start: Option<crate::settings_file::SettingsStart>,
+    frame: Duration,
+    kept_sizes: Option<PathBuf>,
+    fake_ops: ops::FakeOps,
+) -> Rig {
     let (tx, rx) = mpsc::channel();
     let disk = Arc::new(Disk::default());
     let app = Arc::new(App {
@@ -369,7 +380,7 @@ fn rig_on(
     let core = Core::new(settings, PathBuf::from(r"D:\x"), Env::plain());
     let brush = Arc::new(Brush::default());
     let icons = Arc::new(Icons::new(brush.clone()));
-    let fake_ops = Arc::new(ops::FakeOps::default());
+    let fake_ops = Arc::new(fake_ops);
     let fake_clip = Arc::new(clip::FakeClip::default());
     let fake_menus = Arc::new(clip::FakeMenus::default());
     let fake_archives = Arc::new(archives::FakeArchives {

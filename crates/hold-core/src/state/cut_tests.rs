@@ -1,0 +1,199 @@
+//! The copies an earlier Hold left cut off (lot 8, PR 12): what the state keeps of them, their
+//! cards, « Reprendre » and « Abandonner ».
+
+use std::path::PathBuf;
+
+use super::ops_tests::ops;
+use super::tests::{file, listed};
+use super::*;
+use crate::drive::{Drive, DriveKind};
+use crate::messages::count_fr;
+use crate::ops::{CutCopy, Mode, Outcome, Work};
+
+/// 25/12/2026 10:58 UTC (the tests' time zone).
+const CUT_MS: i64 = 1_798_196_280_000;
+
+fn cut(dest: &str, mode: Mode) -> CutCopy {
+    CutCopy {
+        journal: PathBuf::from(r"C:\Hold\journaux\12-34-0.jrn"),
+        mode,
+        sources: vec![PathBuf::from(r"D:\Photos")],
+        dest: PathBuf::from(dest),
+        files: 1248,
+        done: 812,
+        cut_ms: CUT_MS,
+        verify: true,
+    }
+}
+
+fn drive(letter: char) -> Drive {
+    Drive {
+        root: PathBuf::from(format!(r"{letter}:\")),
+        letter,
+        label: String::new(),
+        kind: DriveKind::Fixed,
+        total: 0,
+        free: 0,
+        no_media: false,
+    }
+}
+
+fn core_with(found: Vec<CutCopy>) -> Core {
+    let mut core = listed(r"D:\x", vec![file("a.txt", 1)]);
+    core.on_interrupted(found);
+    core
+}
+
+/// Decision 129: until PR 13 brings their window, nothing of the cut copies shows at the start —
+/// no card, no band, no window opened, the header as it was.
+#[test]
+fn nothing_of_a_cut_copy_shows_until_its_window_comes() {
+    let before = ops(&listed(r"D:\x", vec![file("a.txt", 1)]));
+    let mut core = listed(r"D:\x", vec![file("a.txt", 1)]);
+    let fx = core.on_interrupted(vec![cut(r"E:\Sauvegarde", Mode::Copy)]);
+    assert!(
+        fx.ops.is_empty() && fx.cut_discard.is_empty(),
+        "nothing starts"
+    );
+    let view = ops(&core);
+    assert!(view.cut.is_empty());
+    assert_eq!(view.cut_note, None);
+    assert_eq!(view.window, before.window);
+    assert_eq!(view.header, before.header);
+}
+
+#[test]
+fn a_cut_copy_s_card_says_what_was_done_and_when() {
+    let core = core_with(vec![cut(r"E:\Sauvegarde", Mode::Copy)]);
+    let (cards, note, header) = core.cut_view(true).expect("shown");
+    assert_eq!(cards.len(), 1);
+    let c = &cards[0];
+    assert_eq!(
+        c.title, r"Photos → E:\Sauvegarde",
+        "an ordinary copy's title"
+    );
+    assert_eq!(c.status, "coupée");
+    assert_eq!(c.percent, 65);
+    let detail = format!(
+        "812 sur {} fichiers · coupée le 25/12 à 10:58",
+        count_fr(1248)
+    );
+    assert_eq!(c.detail, detail);
+    assert_eq!(
+        (c.missing.as_deref(), c.resume_off.as_deref()),
+        (None, None)
+    );
+    assert_eq!(
+        note,
+        "Hold s’est arrêté pendant ces copies. Rien n’est perdu : ce qui est copié reste, et rien ne repart sans vous."
+    );
+    assert_eq!(header, "Copies coupées · 1");
+    let moved = core_with(vec![cut(r"E:\Sauvegarde", Mode::Move)]);
+    let (cards, ..) = moved.cut_view(true).unwrap();
+    assert_eq!(cards[0].title, r"Déplacer Photos → E:\Sauvegarde");
+    // several: the journal does not say which are folders
+    let mut three = cut(r"F:\Archives", Mode::Move);
+    three.sources = vec![
+        PathBuf::from(r"C:\Scans\2024"),
+        PathBuf::from(r"C:\Scans\2025"),
+        PathBuf::from(r"C:\Scans\factures.pdf"),
+    ];
+    let (cards, ..) = core_with(vec![three]).cut_view(true).unwrap();
+    assert_eq!(cards[0].title, r"Déplacer 3 éléments → F:\Archives");
+}
+
+/// Decision 128: a drive that is not there greys « Reprendre », and says so; not before the
+/// drives are known.
+#[test]
+fn a_drive_not_plugged_in_greys_resume() {
+    let mut core = core_with(vec![cut(r"F:\Archives", Mode::Copy)]);
+    let (cards, ..) = core.cut_view(true).unwrap();
+    assert_eq!(cards[0].missing, None, "the drives are not known yet");
+    core.set_drives(vec![drive('C'), drive('D')]);
+    let (cards, ..) = core.cut_view(true).unwrap();
+    let c = &cards[0];
+    assert_eq!(
+        c.missing.as_deref(),
+        Some("F: n’est pas branché : branchez-le pour reprendre.")
+    );
+    assert_eq!(c.resume_off.as_deref(), Some("F: n’est pas branché"));
+    let fx = core.cut_resume(c.id);
+    assert!(fx.ops.is_empty(), "it does not resume");
+    assert_eq!(core.cut_view(true).unwrap().0.len(), 1);
+    core.set_drives(vec![drive('C'), drive('D'), drive('F')]);
+    let (cards, ..) = core.cut_view(true).unwrap();
+    assert_eq!(
+        (cards[0].missing.as_ref(), cards[0].resume_off.as_ref()),
+        (None, None)
+    );
+}
+
+/// « Reprendre »: an operation of its own, an ordinary copy's card; no Ctrl Z after it (decision
+/// 130).
+#[test]
+fn resuming_starts_an_operation_that_is_not_undone() {
+    let mut core = core_with(vec![cut(r"E:\Sauvegarde", Mode::Copy)]);
+    let id = core.cut_view(true).unwrap().0[0].id;
+    let fx = core.cut_resume(id);
+    assert_eq!(fx.ops.len(), 1);
+    let job = &fx.ops[0];
+    let Work::Resume {
+        journal,
+        mode,
+        sources,
+        dest,
+        verify,
+    } = &job.work
+    else {
+        panic!("{:?}", job.work);
+    };
+    assert_eq!(journal, &PathBuf::from(r"C:\Hold\journaux\12-34-0.jrn"));
+    assert_eq!(
+        (*mode, dest.as_path(), *verify),
+        (Mode::Copy, std::path::Path::new(r"E:\Sauvegarde"), true)
+    );
+    assert_eq!(sources.len(), 1);
+    assert_eq!(
+        (sources[0].name.as_str(), sources[0].is_dir),
+        ("Photos", true)
+    );
+    assert!(core.cut_view(true).is_none(), "no cut copy left");
+    let view = ops(&core);
+    let mut cards = view.cards.into_iter().chain(view.waiting);
+    let card = cards.find(|c| c.id == job.id).expect("its card");
+    assert_eq!(card.title, r"Photos → E:\Sauvegarde");
+    let did = Outcome {
+        done: vec![crate::ops::Done::Copied {
+            from: PathBuf::from(r"D:\Photos"),
+            to: PathBuf::from(r"E:\Sauvegarde\Photos"),
+        }],
+        ..Outcome::default()
+    };
+    core.on_op_done(job.id, did);
+    assert!(!ops(&core).can_undo, "a resume is not undone");
+}
+
+/// « Abandonner »: forgotten here, and the engine removes its journal and temporary files.
+#[test]
+fn discarding_forgets_it_and_tells_the_engine() {
+    let mut core = core_with(vec![
+        cut(r"E:\Sauvegarde", Mode::Copy),
+        cut(r"E:\Autre", Mode::Move),
+    ]);
+    let ids: Vec<_> = core
+        .cut_view(true)
+        .unwrap()
+        .0
+        .iter()
+        .map(|c| c.id)
+        .collect();
+    let fx = core.cut_discard(ids[0]);
+    assert_eq!(
+        fx.cut_discard,
+        vec![PathBuf::from(r"C:\Hold\journaux\12-34-0.jrn")]
+    );
+    let (cards, _, header) = core.cut_view(true).unwrap();
+    assert_eq!(cards.iter().map(|c| c.id).collect::<Vec<_>>(), vec![ids[1]]);
+    assert_eq!(header, "Copies coupées · 1");
+    assert!(core.cut_discard(ids[0]).cut_discard.is_empty(), "once");
+}
