@@ -5026,6 +5026,9 @@ input:focus-visible {
 .tree-twist svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; transition: transform .12s; }
 .tree-row.is-open .tree-twist svg { transform: rotate(90deg); }
 .tree-name { overflow: hidden; text-overflow: ellipsis; }
+/* The tree lines: drawn per row, 1 px, the theme's strong line color; rows are 28 px apart, so the segments join. */
+.tree-guides { position: absolute; left: 0; top: 0; height: 28px; pointer-events: none; overflow: visible; }
+.tree-guides path { fill: none; stroke: var(--at-line3); stroke-width: 1; shape-rendering: crispEdges; }
 .tree-row.is-hidden .tree-name, .tree-row.is-hidden .hold-pic { opacity: .55; }
 .tree-row.is-here .tree-name { font-weight: 600; }
 .tree-here { width: 6px; height: 6px; border-radius: 50%; background: var(--at-coral); flex: none; }
@@ -5085,6 +5088,7 @@ kbd { font: 500 .88em var(--hold-mono); padding: 1px 5px; border-radius: 4px; ba
 <dl class="rules">
 <div><dt>Entrer et sortir</dt><dd><kbd>Ctrl F8</kbd> remplace la liste du volet actif par l’arbre de son lecteur, déplié jusqu’au dossier ouvert, le curseur dessus. <kbd>Entrée</kbd> ou <kbd>Ctrl F8</kbd> ouvre dans la liste le dossier sous le curseur ; <kbd>Échap</kbd> revient à la liste sans changer de dossier.</dd></div>
 <div><dt>Se déplacer</dt><dd><kbd>↑</kbd> <kbd>↓</kbd> d’un dossier à l’autre, <kbd>→</kbd> déplie puis descend, <kbd>←</kbd> replie puis remonte au parent. Taper des lettres saute au dossier visible suivant qui commence ainsi. Un clic place le curseur, un double-clic ouvre.</dd></div>
+<div><dt>Les lignes</dt><dd>Comme dans <kbd>tree</kbd> : chaque dossier est relié à son parent par un coude, <span class="hold-mono">└</span> pour le dernier, <span class="hold-mono">├</span> sinon, et le trait d’un niveau continue tant qu’il reste des frères plus bas. Traits fins de la couleur des filets, sur l’indentation de la liste ; la hauteur des lignes ne change pas, et le curseur ne les cache pas.</dd></div>
 <div><dt>Le chargement</dt><dd>Niveau par niveau, quand on déplie. Un dossier qui tarde affiche « Lecture… » sous lui sans figer l’arbre ; <kbd>Échap</kbd> abandonne ce dossier, <kbd>→</kbd> le relit.</dd></div>
 <div><dt>Liens et cachés</dt><dd>Une jonction ou un lien vers un dossier est affiché avec sa cible et ne se déplie jamais tout seul ; <kbd>→</kbd> le déplie à la demande. Les dossiers cachés suivent <kbd>Ctrl H</kbd>, comme la liste.</dd></div>
 <div><dt>Agir sur un dossier</dt><dd><kbd>F7</kbd> crée un sous-dossier du dossier sous le curseur, avec la fenêtre habituelle. <kbd>F5</kbd>, <kbd>F6</kbd>, <kbd>F8</kbd> et <kbd>F2</kbd> agissent sur ce dossier par la file des copies, <kbd>Ctrl Z</kbd> compris. L’autre volet n’est pas touché.</dd></div>
@@ -5143,21 +5147,23 @@ const parentOf = (p) => (p.includes("\\") ? p.slice(0, p.lastIndexOf("\\")) : nu
 
 /* ---- state ---- */
 let drive, here, mode, open, cursor, hidden, slow, given, dialog, say0, made;
-function reset() { drive = "D:"; here = "D:\\Projets\\2026\\berth"; mode = "tree"; hidden = false; slow = null; given = new Set(); dialog = false; made = new Set(); openTo(here); cursor = here; }
+const PRISTINE = JSON.stringify(DRIVES);
+function reset() { for (const [k, v] of Object.entries(JSON.parse(PRISTINE))) DRIVES[k].tree = v.tree; drive = "D:"; here = "D:\\Projets\\2026\\berth"; mode = "tree"; hidden = false; slow = null; given = new Set(); dialog = false; made = new Set(); openTo(here); cursor = here; }
 function openTo(p) { open = new Set(); for (let q = parentOf(p); q; q = parentOf(q)) open.add(q); open.add(drive); }
 function visible() {
   const out = [];
-  const walk = (p, depth) => {
-    for (const k of kids(p)) {
-      if (k.hidden && !hidden) continue;
-      const path = join(p, k.name);
-      out.push({ ...k, path, depth });
-      if (open.has(path) && !given.has(path) && slow !== path) walk(path, depth + 1);
-      if (slow === path) out.push({ wait: true, path: path + "\\…", depth: depth + 1 });
-    }
+  /* rails[j - 1] is true when the ancestor at depth j has a sibling further down: its vertical line goes on past this row. */
+  const walk = (p, depth, rails) => {
+    const shown = kids(p).filter((k) => hidden || !k.hidden);
+    shown.forEach((k, i) => {
+      const path = join(p, k.name), last = i === shown.length - 1, below = [...rails, !last];
+      out.push({ ...k, path, depth, last, rails });
+      if (open.has(path) && !given.has(path) && slow !== path) walk(path, depth + 1, below);
+      if (slow === path) out.push({ wait: true, path: path + "\\…", depth: depth + 1, last: true, rails: below });
+    });
   };
-  out.push({ name: drive + "\\", path: drive, depth: 0, root: true });
-  if (open.has(drive)) walk(drive, 1);
+  out.push({ name: drive + "\\", path: drive, depth: 0, root: true, last: true, rails: [] });
+  if (open.has(drive)) walk(drive, 1, []);
   return out;
 }
 const hasKids = (p) => (DRIVES[drive].tree[p] || []).length > 0 || given.has(p) || p === slow;
@@ -5167,14 +5173,28 @@ function crumbsOf(path) {
   const root = path.slice(0, 2), parts = path.length > 2 ? path.slice(3).split("\\") : [];
   return `<button type="button" class="hold-crumb is-root" style="min-width:calc(2ch + 11px)"><span class="hold-crumb-name">${root}</span>${svg(CHEVRON, 8, "hold-crumb-chevron", 10)}</button><span class="hold-crumb-sep">\\</span>${parts.map((n, i) => `<button type="button" class="hold-crumb${i === parts.length - 1 ? " is-last" : ""}">${esc(n)}</button><span class="hold-crumb-sep">\\</span>`).join("")}`;
 }
+/* The chevron of a row at depth d is centred at x = col(d); its children hang from that column. */
+const col = (d) => d * 16 + 16.5;
+function guides(r, next, leaf) {
+  const d = [];
+  r.rails.forEach((on, j) => { if (on) d.push(`M${col(j)} 0V28`); });
+  if (r.depth > 0) {
+    const x = col(r.depth - 1);
+    d.push(`M${x} 0V${r.last ? 14.5 : 28}`, `M${x} 14.5H${x + (leaf ? 27 : 11)}`);
+  }
+  if (next && next.depth > r.depth) d.push(`M${col(r.depth)} 20V28`);
+  return d.length ? `<svg class="tree-guides" aria-hidden="true" width="${col(r.depth) + 32}" height="28">${d.map((s) => `<path d="${s}"/>`).join("")}</svg>` : "";
+}
 function treeRows() {
-  return visible().map((r, i) => {
-    if (r.wait) return `<div class="tree-row" style="top:${i * 28}px;padding-left:${r.depth * 16 + 30}px"><span class="tree-wait${slow ? "" : " is-off"}"><i></i>Lecture… <kbd>Échap</kbd> abandonne</span></div>`;
+  const v = visible();
+  return v.map((r, i) => {
+    if (r.wait) return `<div class="tree-row" style="top:${i * 28}px;padding-left:${r.depth * 16 + 30}px">${guides(r, null, true)}<span class="tree-wait${slow ? "" : " is-off"}"><i></i>Lecture… <kbd>Échap</kbd> abandonne</span></div>`;
     const isOpen = open.has(r.path) && slow !== r.path, isHere = r.path === here, gave = given.has(r.path);
-    const twist = r.root || hasKids(r.path) || r.link ? `<span class="tree-twist">${svg(TWIST, 10, "", 12)}</span>` : '<span class="tree-twist"></span>';
+    const chevron = r.root || hasKids(r.path) || r.link;
+    const twist = chevron ? `<span class="tree-twist">${svg(TWIST, 10, "", 12)}</span>` : '<span class="tree-twist"></span>';
     const cls = `tree-row${cursor === r.path ? " is-cursor" : ""}${isOpen || slow === r.path ? " is-open" : ""}${r.hidden ? " is-hidden" : ""}${isHere ? " is-here" : ""}`;
     const label = `${r.name}${r.link ? `, jonction vers ${r.link}` : ""}${r.hidden ? ", caché" : ""}${isHere ? ", dossier du volet" : ""}`;
-    return `<div role="treeitem" aria-level="${r.depth + 1}" aria-expanded="${isOpen}" aria-selected="${cursor === r.path}" aria-label="${esc(label)}" data-node="${esc(r.path)}" class="${cls}" style="top:${i * 28}px;padding-left:${r.depth * 16 + 8}px">${twist}<span class="hold-pic" style="width:16px;height:16px">${svg(r.link ? LINKED : FOLDER, 16, "hold-icon-folder")}</span><span class="tree-name">${esc(r.name)}</span>${r.link ? `<span class="tree-link">→ ${esc(r.link)}</span>` : ""}${gave ? '<span class="tree-link">non lu · <kbd>→</kbd> relit</span>' : ""}${isHere ? '<span class="tree-here" title="Le dossier du volet"></span>' : ""}</div>`;
+    return `<div role="treeitem" aria-level="${r.depth + 1}" aria-expanded="${isOpen}" aria-selected="${cursor === r.path}" aria-label="${esc(label)}" data-node="${esc(r.path)}" class="${cls}" style="top:${i * 28}px;padding-left:${r.depth * 16 + 8}px">${guides(r, v[i + 1], !chevron)}${twist}<span class="hold-pic" style="width:16px;height:16px">${svg(r.link ? LINKED : FOLDER, 16, "hold-icon-folder")}</span><span class="tree-name">${esc(r.name)}</span>${r.link ? `<span class="tree-link">→ ${esc(r.link)}</span>` : ""}${gave ? '<span class="tree-link">non lu · <kbd>→</kbd> relit</span>' : ""}${isHere ? '<span class="tree-here" title="Le dossier du volet"></span>' : ""}</div>`;
   });
 }
 function listRows(path) {
@@ -5263,6 +5283,7 @@ function jump(ch) {
 /* ---- the scenes ---- */
 const CASES = [
   ["L’arbre, déplié jusqu’au dossier", "Ctrl F8 dans « D:\\Projets\\2026\\berth » : l’arbre de D: s’ouvre, déplié jusqu’à lui, le curseur dessus. Le point corail marque le dossier du volet ; le fil d’Ariane suit le curseur.", () => {}],
+  ["Les lignes de l’arbre", "« berth » et « src » dépliés, le curseur sur « assets » : un trait vertical par niveau parent qui a encore des frères plus bas, un coude ├ vers chaque dossier et └ vers le dernier. Les traits restent visibles sous le curseur.", () => { open.add("D:\\Projets\\2026\\berth"); open.add("D:\\Projets\\2026\\berth\\src"); cursor = "D:\\Projets\\2026\\berth\\src\\assets"; }],
   ["Un dossier lent", "Sur le lecteur réseau Z:, « Photos » tarde : « Lecture… » s’affiche sous lui et le reste de l’arbre répond. Échap abandonne ce dossier ; → le relit.", () => { drive = "Z:"; here = "Z:\\Équipe\\Planning"; openTo(here); open.add("Z:\\Équipe"); cursor = "Z:\\Photos"; slow = "Z:\\Photos"; }],
   ["Une jonction", "« Anciens » est une jonction vers E:\\Archives\\Projets : sa cible est écrite à côté, et elle ne se déplie jamais toute seule. → la déplie, ici à la demande.", () => { cursor = "D:\\Projets\\Anciens"; open.add("D:\\Projets\\Anciens"); }],
   ["Dossiers cachés masqués", "Ctrl H coupé : « .cache » et « Brouillons », cachés, ne sont pas dans l’arbre, comme dans la liste.", () => { cursor = "D:\\Projets\\2026"; }],
