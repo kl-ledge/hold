@@ -392,7 +392,7 @@ fn background_menu_and_parent_row_nothing() {
         menu.menu_for,
         MenuFor::Background {
             view: View::Details,
-            can_paste: false
+            paste: crate::paste::PasteKind::Nothing
         }
     );
     // the menu key on `..` without marks: the folder's menu

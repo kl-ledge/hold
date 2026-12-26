@@ -913,7 +913,7 @@ impl Core {
 
     /// Whether a window of the person's is on screen: a question of theirs, an operation's, a
     /// password's, an account's, Alt F7's.
-    fn has_own_window(&self) -> bool {
+    pub(super) fn has_own_window(&self) -> bool {
         self.has_own_question() || self.advanced.is_some() || self.dialog_shown() != 0
     }
 
@@ -2027,6 +2027,15 @@ impl Core {
                 {
                     self.edit(tab, path.clone(), &mut fx);
                 }
+                // a pasted text or picture: its rename in place opens in the tab pasted into,
+                // once its list shows it (not when Ctrl Y writes it again)
+                if let (Work::Paste { .. }, [Done::Created { path }, ..]) =
+                    (&work, outcome.done.as_slice())
+                    && let (Some(dir), Some(name)) = (path::parent(path), path::file_name(path))
+                    && let Some((p, t)) = self.locate(tab)
+                {
+                    self.tab_mut(p, t).rename_made = Some((dir, name.into()));
+                }
                 // « Supprimer les fichiers compressés » (`archives.deleteAfter`): to the bin, once
                 // the archive is made whole
                 if let Work::Compress {
@@ -2072,6 +2081,9 @@ impl Core {
         self.op_alerts(&work, &outcome, tab);
         self.forget_touched_sizes(&work, &outcome.done, &mut fx);
         self.follow_done(&outcome.done, &work);
+        if let Some((p, t)) = self.locate(tab) {
+            self.rename_made(p, t);
+        }
         self.results_follow(&work, &outcome, &mut fx);
         self.run_queue(&mut fx);
         self.tick_ops();
@@ -2092,9 +2104,15 @@ impl Core {
             )),
             // (the sentence says it all: « « x » est ouvert dans un autre programme : … »)
             (Work::MultiRename { .. }, Some(message)) => Some(alerts::sentence(&message)),
-            (Work::NewFolder { path: at } | Work::NewFile { path: at }, Some(message)) => Some(
-                alerts::create_failed(path::file_name(at).unwrap_or_default(), &message),
-            ),
+            (
+                Work::NewFolder { path: at }
+                | Work::NewFile { path: at }
+                | Work::Paste { path: at, .. },
+                Some(message),
+            ) => Some(alerts::create_failed(
+                path::file_name(at).unwrap_or_default(),
+                &message,
+            )),
             (Work::Steps(_), _) if outcome.changed > 0 => {
                 Some(alerts::undo_incomplete(outcome.changed))
             }
@@ -2186,6 +2204,7 @@ impl Core {
             Work::Rename { .. }
             | Work::NewFolder { .. }
             | Work::NewFile { .. }
+            | Work::Paste { .. }
             | Work::Steps(_) => done
                 .iter()
                 .filter_map(|d| match d {

@@ -699,6 +699,22 @@ fn f7_and_shift_f4_are_refused_with_their_text() {
 }
 
 #[test]
+fn ctrl_v_reads_the_clipboard_but_pastes_nothing_into_results() {
+    let (mut core, _, _) = four();
+    let tab = tab_view(&core).id;
+    let fx = act(&mut core, Action::ClipPaste);
+    assert_eq!(fx.clip, [ClipJob::Paste { tab }]);
+    // files: nothing, without a word, as before
+    let fx = core.on_paste(tab, vec![(PathBuf::from(r"E:\un.jpg"), false)], false);
+    assert!(fx.ops.is_empty() && tab_view(&core).alert.is_none());
+    // a text or a picture: « Pas de collage ici. »
+    let text = crate::paste::Pasted::Text("bonjour".into());
+    let fx = core.on_clipped(tab, crate::paste::Clipped::Content(text), 0);
+    assert!(fx.ops.is_empty() && !core.has_ops());
+    assert_eq!(tab_view(&core).alert.unwrap().text(), "Pas de collage ici.");
+}
+
+#[test]
 fn alt_f7_reopens_filled_ctrl_r_runs_again() {
     let (mut core, mut served, run) = four();
     let tab = tab_view(&core).id;

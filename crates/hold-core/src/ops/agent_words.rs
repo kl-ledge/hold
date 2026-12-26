@@ -114,7 +114,8 @@ impl AgentOpKind {
             // (a multiple renaming is a renaming for the panel: it destroys nothing)
             Work::Rename { .. } | Work::MultiRename { .. } => Self::Rename,
             Work::NewFolder { .. } => Self::NewFolder,
-            Work::NewFile { .. } => Self::NewFile,
+            // (a person's only: the closest words, should one reach the panel)
+            Work::NewFile { .. } | Work::Paste { .. } => Self::NewFile,
             Work::Extract { .. } | Work::Unpack { .. } | Work::OpenMember { .. } => Self::Extract,
             Work::Compress { .. } => Self::Compress,
             Work::Check { .. } => Self::Check,
@@ -361,7 +362,7 @@ fn title(work: &Work, undoable: bool, whole: bool) -> String {
                 folder(dir, whole)
             )
         }
-        Work::NewFolder { path } | Work::NewFile { path } => {
+        Work::NewFolder { path } | Work::NewFile { path } | Work::Paste { path, .. } => {
             let kind = match work {
                 Work::NewFolder { .. } => "dossier",
                 _ => "fichier",
@@ -422,7 +423,7 @@ fn action(work: &Work, whole: bool) -> String {
                 name_at(to, whole)
             )
         }
-        Work::NewFolder { path } | Work::NewFile { path } => {
+        Work::NewFolder { path } | Work::NewFile { path } | Work::Paste { path, .. } => {
             let kind = match work {
                 Work::NewFolder { .. } => "dossier",
                 _ => "fichier",
@@ -487,6 +488,7 @@ fn from(work: &Work) -> Option<PathBuf> {
         | Work::MultiRename { .. }
         | Work::NewFolder { .. }
         | Work::NewFile { .. }
+        | Work::Paste { .. }
         | Work::Steps(_) => work.place(),
     }
 }
@@ -605,6 +607,7 @@ fn place(work: &Work, whole: bool) -> String {
         | Work::MultiRename { .. }
         | Work::NewFolder { .. }
         | Work::NewFile { .. }
+        | Work::Paste { .. }
         | Work::Compress { .. } => from(work.place().into_iter().collect(), "dans"),
         Work::OpenMember { .. } | Work::Check { .. } | Work::Steps(_) => String::new(),
     }
@@ -731,7 +734,9 @@ fn participles(work: &Work) -> [&'static str; 3] {
         }
         Work::Compress { .. } => ["compressé", "compressés", "compressée"],
         Work::Rename { .. } | Work::MultiRename { .. } => ["renommé", "renommés", "renommée"],
-        Work::NewFolder { .. } | Work::NewFile { .. } => ["créé", "créés", "créée"],
+        Work::NewFolder { .. } | Work::NewFile { .. } | Work::Paste { .. } => {
+            ["créé", "créés", "créée"]
+        }
         Work::Steps(_) => ["annulé", "annulés", "annulée"],
         Work::Check { .. } => ["testé", "testés", "testée"],
     }

@@ -381,6 +381,7 @@ impl Core {
             | Work::MultiRename { .. }
             | Work::NewFolder { .. }
             | Work::NewFile { .. }
+            | Work::Paste { .. }
             | Work::Extract { .. }
             | Work::Compress { .. }
             | Work::Unpack { .. } => true,
@@ -829,6 +830,7 @@ fn not_allowed(work: &Work) -> Option<&'static str> {
         | Work::MultiRename { .. }
         | Work::NewFolder { .. }
         | Work::NewFile { .. }
+        | Work::Paste { .. }
         | Work::OpenMember { .. }
         | Work::Compress { .. }
         | Work::Check { .. }

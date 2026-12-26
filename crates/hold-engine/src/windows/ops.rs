@@ -16,12 +16,14 @@ use hold_core::multi_rename::{self, Stopped};
 use hold_core::ops::check::quoted;
 use hold_core::ops::dest::{self, Found};
 use hold_core::ops::messages;
+use hold_core::ops::names;
 use hold_core::ops::queue::Lanes;
 use hold_core::ops::request::same_volume;
 use hold_core::ops::{
     About, CheckFailed, Done, Failure, Mode, OnConflict, Outcome, Progress, Resolve, Source, Stamp,
     Step, Work,
 };
+use hold_core::paste::Pasted;
 use hold_core::path;
 use hold_core::state::{Conflict, Facts, RoomChoice};
 use hold_win::ops::engine_guard::{EngineStalled, NoShellEngine, PartlyDone};
@@ -99,6 +101,7 @@ impl OpSource for WinOps {
             Work::MultiRename { dir, names } => run.rename_all(dir, names),
             Work::NewFolder { path } => run.new_folder(path),
             Work::NewFile { path } => run.new_file(path),
+            Work::Paste { path, content } => run.paste(path, content),
             Work::Extract {
                 archive,
                 members,
@@ -1374,6 +1377,41 @@ impl<'a> Run<'a> {
             Ok(p) => self.out.done.push(Done::Created { path: p }),
             Err(e) => self.fail(name_of(at), self.why(&e)),
         }
+    }
+
+    /// A text or a picture of the clipboard written as the new file `at` (lot 8), or as the first
+    /// free one of `nom (2).ext`, `nom (3).ext`… beside it: each name is taken by the creation
+    /// itself, so that nothing that is there, or comes meanwhile, is ever written over. No shell,
+    /// no rights asked for: Windows' refusal is the card's error.
+    fn paste(&mut self, at: &Path, content: &Pasted) {
+        /// Names tried before giving up.
+        const TRIES: u32 = 10_000;
+        let wanted = name_of(at);
+        let dir = path::parent(at).unwrap_or_default();
+        if let Err(gone) = folder_there(&dir) {
+            self.fail(wanted, gone);
+            return;
+        }
+        let (stem, ext) = names::stem_and_ext(&wanted, false);
+        let candidates = std::iter::once(wanted.clone())
+            .chain((2..=TRIES).map(|i| format!("{stem} ({i}){ext}")));
+        for name in candidates {
+            match fileops::new_file_with(&dir, &name, content.bytes()) {
+                Ok(made) => {
+                    self.out.done.push(Done::Created { path: made });
+                    return;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => {
+                    let why = self.why(&e.into());
+                    self.fail(name, why);
+                    return;
+                }
+            }
+        }
+        // ERROR_FILE_EXISTS
+        let why = self.code(80);
+        self.fail(wanted, why);
     }
 
     /// An undo: each step on what is there now; an item changed since (gone, its place
@@ -3722,6 +3760,87 @@ mod tests {
                 }
                 assert_eq!(names(&b.0), ["ferme.txt"]);
             });
+        }
+
+        /// A pasted text is written as its bytes, without a BOM; a name taken gets « (2) », then
+        /// « (3) », and nothing there is written over; a picture keeps its PNG's bytes. Its undo is
+        /// one step to the bin (not run: the real bin is not used here).
+        #[test]
+        fn a_pasted_text_or_picture_is_written_whole_under_a_free_name() {
+            let b = Scratch::new("paste");
+            let at = |n: &str| b.0.join(n);
+            let text = "été\r\nligne 2";
+            let work = Work::Paste {
+                path: at("Texte collé 2026-12-25 11-40.txt"),
+                content: Pasted::Text(text.into()),
+            };
+            let ctl = OpCtl::answering(|_| Vec::new());
+            let made: Vec<Outcome> = (0..3).map(|_| engine().run(&work, &ctl)).collect();
+            let names_made: Vec<String> = made
+                .iter()
+                .map(|out| match out.done.as_slice() {
+                    [Done::Created { path }] => name_of(path),
+                    other => panic!("{other:?} {:?}", out.failed),
+                })
+                .collect();
+            assert_eq!(
+                names_made,
+                [
+                    "Texte collé 2026-12-25 11-40.txt",
+                    "Texte collé 2026-12-25 11-40 (2).txt",
+                    "Texte collé 2026-12-25 11-40 (3).txt",
+                ]
+            );
+            for name in &names_made {
+                let bytes = std::fs::read(at(name)).unwrap();
+                assert_eq!(
+                    bytes,
+                    text.as_bytes(),
+                    "{name}: the bytes as they are, no BOM"
+                );
+            }
+            // a picture
+            let png: Arc<[u8]> = Arc::from(&b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"[..]);
+            let work = Work::Paste {
+                path: at("Image collée 2026-12-25 11-40.png"),
+                content: Pasted::Png(png.clone()),
+            };
+            let out = engine().run(&work, &ctl);
+            assert!(out.failed.is_empty() && out.fatal.is_none(), "{out:?}");
+            let bytes = std::fs::read(at("Image collée 2026-12-25 11-40.png")).unwrap();
+            assert_eq!(bytes, &*png);
+            // Ctrl Z: one step, to the bin
+            let steps = inverse(&out.done, &out.seen);
+            assert!(
+                matches!(steps.as_slice(), [Step::Recycle(p, Some(_))]
+                    if *p == at("Image collée 2026-12-25 11-40.png")),
+                "{steps:?}"
+            );
+        }
+
+        /// A folder gone meanwhile: the paste is refused with the file's name, nothing is made.
+        #[test]
+        fn a_paste_into_a_folder_gone_is_refused_with_its_name() {
+            let b = Scratch::new("paste-gone");
+            let gone = b.0.join("parti");
+            let work = Work::Paste {
+                path: gone.join("Texte collé 2026-12-25 11-40.txt"),
+                content: Pasted::Text("x".into()),
+            };
+            let out = engine().run(&work, &OpCtl::answering(|_| Vec::new()));
+            assert!(out.done.is_empty(), "{out:?}");
+            let said = said_of(&out);
+            assert_eq!(said.len(), 1, "{said:?}");
+            assert_eq!(said[0].0, "Texte collé 2026-12-25 11-40.txt");
+            assert!(said[0].1.contains("parti"), "{said:?}");
+            assert!(!gone.exists());
+            assert!(names(&b.0).is_empty());
+        }
+
+        fn said_of(out: &Outcome) -> Vec<(String, String)> {
+            (out.failed.iter())
+                .map(|f| (f.name.clone(), f.message.clone()))
+                .collect()
         }
 
         /// The shell's own codes for its refusals, which Windows has no words for.

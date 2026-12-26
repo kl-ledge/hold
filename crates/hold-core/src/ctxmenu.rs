@@ -7,6 +7,7 @@
 //! out; Hold's rows go in between.
 
 use crate::messages::count_fr;
+use crate::paste::PasteKind;
 use crate::state::View;
 
 /// What a menu is for.
@@ -25,8 +26,9 @@ pub enum MenuFor {
     Background {
         /// The tab's view, checked in « Affichage ▸ ».
         view: View,
-        /// Whether the clipboard holds files (« Coller » is greyed otherwise).
-        can_paste: bool,
+        /// What the clipboard would paste: « Coller » (files), « Coller le texte », « Coller
+        /// l'image », or « Coller » greyed. The engine fills it, by a cheap look.
+        paste: PasteKind,
     },
     /// That many entries of an archive, none for its folder shown: Hold's rows alone, nothing of
     /// Windows'.
@@ -268,7 +270,7 @@ pub fn extras_for(target: MenuFor) -> Vec<ExtraItem> {
                 _ => vec![count(n), out, copy("Copier les chemins")],
             }
         }
-        MenuFor::Background { view, can_paste } => {
+        MenuFor::Background { view, paste: kind } => {
             let mut details = ExtraItem::action(A::ViewDetails, "Détails", Place::Top);
             details.checked = view == View::Details;
             let mut icons = ExtraItem::action(A::ViewIcons, "Icônes", Place::Top);
@@ -277,10 +279,10 @@ pub fn extras_for(target: MenuFor) -> Vec<ExtraItem> {
             shown.children = vec![details, icons];
             let mut paste = ExtraItem::action(
                 A::Paste,
-                "Coller",
+                kind.label(),
                 Place::Before(Anchor::Verb("paste".to_string())),
             );
-            paste.enabled = can_paste;
+            paste.enabled = kind != PasteKind::Nothing;
             vec![
                 shown,
                 ExtraItem::action(A::Refresh, "Actualiser", Place::Top),
@@ -622,14 +624,14 @@ mod tests {
 
     #[test]
     fn layout_background() {
-        let background = |view, can_paste| {
+        let background = |view, paste| {
             words(
                 &windows_background(),
-                &extras_for(MenuFor::Background { view, can_paste }),
+                &extras_for(MenuFor::Background { view, paste }),
             )
         };
         assert_eq!(
-            background(View::Details, true),
+            background(View::Details, PasteKind::Files),
             [
                 "Affichage ▸ [x] Détails, Icônes",
                 "Actualiser",
@@ -643,9 +645,18 @@ mod tests {
                 "Propriétés",
             ]
         );
-        let greyed = background(View::Icons, false);
+        let greyed = background(View::Icons, PasteKind::Nothing);
         assert_eq!(greyed[0], "Affichage ▸ Détails, [x] Icônes");
-        assert_eq!(greyed[3], "(Coller)", "greyed without files to paste");
+        assert_eq!(greyed[3], "(Coller)", "greyed with nothing to paste");
+        // a text or a picture without files: what the paste writes
+        assert_eq!(
+            background(View::Details, PasteKind::Text)[3],
+            "Coller le texte"
+        );
+        assert_eq!(
+            background(View::Details, PasteKind::Image)[3],
+            "Coller l'image"
+        );
     }
 
     #[test]
@@ -718,7 +729,7 @@ mod tests {
         assert_eq!(HoldAction::from_id(99), None);
         let rows = extras_for(MenuFor::Background {
             view: View::Details,
-            can_paste: true,
+            paste: PasteKind::Files,
         });
         assert_eq!(
             rows[0].children[1].hold_action(),
