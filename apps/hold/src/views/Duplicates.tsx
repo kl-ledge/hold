@@ -117,33 +117,41 @@ export function DupBody({ dups, act }: { dups: DuplicatesView; act: DupActions }
   useLayoutEffect(() => {
     list.current?.querySelector<HTMLElement>(".l8-dup.is-cursor")?.scrollIntoView?.({ block: "nearest" });
   }, [cg, cc]);
+  // (a refusal, « Taille illisible » too, is said in every state: decision 200)
+  const said = dups.say !== "" && <Alert text={dups.say} />;
   if (dups.running)
     return (
-      <div className="l8-dread" role="status">
-        <span>{dups.readingText}</span>
-        <span
-          className="hold-copy-bar"
-          role="progressbar"
-          aria-label="Lecture"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={dups.toRead > 0 ? Math.round((dups.read / dups.toRead) * 100) : 0}
-        >
-          <span style={{ width: `${dups.toRead > 0 ? (dups.read / dups.toRead) * 100 : 0}%` }} />
-        </span>
-        <button type="button" tabIndex={-1} className="hold-modal-button" onClick={act.stop}>
-          Arrêter
-        </button>
-      </div>
+      <>
+        {said}
+        <div className="l8-dread" role="status">
+          <span>{dups.readingText}</span>
+          <span
+            className="hold-copy-bar"
+            role="progressbar"
+            aria-label="Lecture"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={dups.toRead > 0 ? Math.round((dups.read / dups.toRead) * 100) : 0}
+          >
+            <span style={{ width: `${dups.toRead > 0 ? (dups.read / dups.toRead) * 100 : 0}%` }} />
+          </span>
+          <button type="button" tabIndex={-1} className="hold-modal-button" onClick={act.stop}>
+            Arrêter
+          </button>
+        </div>
+      </>
     );
   if (dups.noneText !== "")
     return (
-      <div className="l8-dnone" role="status">
-        <span>{dups.noneText}</span>
-        <small>Baissez la taille minimale pour chercher plus petit.</small>
-      </div>
+      <>
+        {said}
+        <div className="l8-dnone" role="status">
+          <span>{dups.noneText}</span>
+          <small>Baissez la taille minimale pour chercher plus petit.</small>
+        </div>
+      </>
     );
-  if (dups.cancelled || dups.groups.length === 0) return null;
+  if (dups.cancelled || dups.groups.length === 0) return said || null;
   return (
     <>
       <div className="l8-dtools">
@@ -154,7 +162,7 @@ export function DupBody({ dups, act }: { dups: DuplicatesView; act: DupActions }
           … sauf le plus récent
         </button>
       </div>
-      {dups.say !== "" && <Alert text={dups.say} />}
+      {said}
       <div ref={list} className="l8-ulist l8-dlist">
         {dups.groups.map((group, g) => (
           <div key={`${g}:${group.name}`} role="group" aria-label={group.name}>
