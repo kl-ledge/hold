@@ -278,6 +278,14 @@ function Test-Tree($Wanted, [string]$Dir) {
     try { -not (Compare-Object @($Wanted) @(Get-Tree $Dir)) } catch { $false }
 }
 
+# The names in a zip, as it stores them (a folder's ends with `/`). One being rewritten: none.
+function Get-ZipEntries([string]$Path) {
+    try {
+        $zip = [System.IO.Compression.ZipFile]::OpenRead($Path)
+        try { @($zip.Entries | ForEach-Object FullName | Sort-Object) } finally { $zip.Dispose() }
+    } catch { @() }
+}
+
 # F5 on everything in the archive shown; the other pane's folder then holds the originals.
 function Copy-Out([string]$Shot) {
     Send-Keys 'Ctrl+A'
@@ -659,7 +667,8 @@ try {
         Enter-Archive 'archive.zip'
         Save-Shot 'zip'
         $t = Get-Tab
-        Assert-That ($t.archive -eq 'archive zip, lecture seule') "the path line says « $($t.archive) »"
+        # (a zip is changed in place since lot 8, decision 221: no « lecture seule »)
+        Assert-That ($t.archive -eq 'archive zip') "the path line says « $($t.archive) »"
         Assert-That ($t.rowCount -eq 7) "$($t.rowCount) rows, 7 expected"
     }
     Step 'Ctrl Q on an image, then on a PDF inside the zip' {
@@ -680,13 +689,52 @@ try {
     }
     Step 'F5 takes the files out of the zip, the same as the originals' { Copy-Out 'zip-extracted' }
     Step 'Ctrl Z takes them away' { Undo-Copy 'zip-undone' }
-    Step 'F8 inside the zip is refused, the zip unchanged' {
+    Step 'F8 inside the zip asks first, Annuler leaves the zip unchanged' {
         Set-Cursor 'texte.txt'
         Send-Keys 'F8'
-        [void](Wait-Until 'the refusal is shown' 5 { (Get-Text '.hold-alert') -eq 'Cette archive est en lecture seule.' })
-        Save-Shot 'zip-delete-refused'
-        Assert-That (-not (Get-State).dialog) 'a window opened'
+        [void](Wait-Until 'the deletion is asked' 5 { (Get-State).dialog.kind -eq 'delete' })
+        $asked = (Get-State).dialog.text
+        Assert-That ($asked -eq 'Supprimer « texte.txt » de archive.zip ? Il ne va pas à la corbeille.') "the window says « $asked »"
+        Save-Shot 'zip-delete-asked'
+        Send-Keys 'Escape'
+        [void](Wait-Until 'Escape closes the window' 5 { -not (Get-State).dialog })
         Assert-That ((Get-FileHash $Zip).Hash -eq $ZipHash) 'the zip changed'
+    }
+    Step 'F7 then F8 inside the zip change it in place, nothing left beside it' {
+        # (the zip's own bytes are put back afterwards: the steps below compare it to $ZipHash)
+        $kept = Join-Path (Split-Path $F.Left -Parent) 'archive-kept.zip'
+        Copy-Item $Zip $kept -Force
+        $entries = @(Get-ZipEntries $Zip)
+        $beside = @(Get-ChildItem -Force $F.Left | ForEach-Object Name | Sort-Object) -join '|'
+        Send-Keys 'F7'
+        [void](Wait-Until 'the new folder window opens' 5 { (Get-State).dialog.kind -eq 'newFolder' })
+        Send-Keys 'Ctrl+A'
+        Send-Text 'neuf'
+        [void](Wait-Until 'the name goes into the field' 5 { (Get-Field) -eq 'neuf' })
+        Send-Keys 'Enter'
+        [void](Wait-Until 'the zip holds the folder « neuf »' 30 { (Get-ZipEntries $Zip) -contains 'neuf/' })
+        [void](Wait-Until 'the pane lists « neuf »' 10 { (Get-Tab).rowCount -eq 8 })
+        Save-Shot 'zip-new-folder'
+        Set-Cursor 'neuf'
+        Send-Keys 'F8'
+        [void](Wait-Until 'the deletion is asked' 5 { (Get-State).dialog.kind -eq 'delete' })
+        [void](Wait-Until '« Supprimer » has the keyboard' 5 { (Get-Focused) -eq 'Supprimer' })
+        Send-Keys 'Enter'
+        $files = @($entries | Where-Object { -not $_.EndsWith('/') })
+        [void](Wait-Until 'the zip holds its files and no « neuf »' 30 {
+                $now = @(Get-ZipEntries $Zip)
+                $now.Count -gt 0 -and -not ($now | Where-Object { $_.StartsWith('neuf') }) -and
+                -not (Compare-Object $files @($now | Where-Object { -not $_.EndsWith('/') }))
+            })
+        [void](Wait-Until 'the pane no longer lists « neuf »' 10 { (Get-Tab).rowCount -eq 7 })
+        Save-Shot 'zip-folder-deleted'
+        $now = @(Get-ChildItem -Force $F.Left | ForEach-Object Name | Sort-Object) -join '|'
+        Assert-That ($now -eq $beside) "beside the zip: $now where $beside was"
+        Reset-Panes
+        Copy-Item $kept $Zip -Force
+        Remove-Item $kept
+        Assert-That ((Get-FileHash $Zip).Hash -eq $ZipHash) 'the zip was not put back'
+        Enter-Archive 'archive.zip'
     }
     Step 'Enter on a program inside the zip is refused, nothing starts' {
         Set-Cursor 'programme.exe'
