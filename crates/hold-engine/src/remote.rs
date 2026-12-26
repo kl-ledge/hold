@@ -333,6 +333,8 @@ pub struct MemoryTree {
     checks: bool,
     /// Its renames replace what is there (a server that does not refuse a taken name).
     overwrites: bool,
+    /// The next read or write is cut after this many bytes: the connection is lost.
+    cut_at: Option<u64>,
 }
 
 fn parent(path: &str) -> &str {
@@ -412,6 +414,12 @@ impl MemoryRemote {
         lock(&self.tree).checks = yes;
     }
 
+    /// The next read or write stops after `bytes`, the connection lost (until
+    /// [`set_health`](Self::set_health) mends it).
+    pub fn cut_at(&self, bytes: u64) {
+        lock(&self.tree).cut_at = Some(bytes);
+    }
+
     /// Its renames replace a taken name (`true`), as some servers do, or refuse it.
     pub fn set_overwrites(&self, yes: bool) {
         lock(&self.tree).overwrites = yes;
@@ -425,6 +433,17 @@ struct MemorySession {
 }
 
 impl MemorySession {
+    /// Cuts the connection when `written` reaches the cut asked for.
+    fn cut(&self, written: u64) -> Result<(), RemoteError> {
+        let mut tree = lock(&self.tree);
+        if tree.cut_at.is_some_and(|at| written >= at) {
+            tree.cut_at = None;
+            *lock(&self.health) = Health::Lost { tries: 0 };
+            return Err(RemoteError::Lost);
+        }
+        Ok(())
+    }
+
     fn alive(&self) -> Result<(), RemoteError> {
         match *lock(&self.health) {
             Health::Lost { .. } => Err(RemoteError::Lost),
@@ -501,6 +520,7 @@ impl Session for MemorySession {
             out.write_all(chunk)
                 .map_err(|e| RemoteError::Local(e.to_string()))?;
             written += chunk.len() as u64;
+            self.cut(written)?;
         }
         Ok(written)
     }
@@ -548,6 +568,8 @@ impl Session for MemorySession {
             };
             bytes.extend_from_slice(&buf[..n]);
             written += n as u64;
+            drop(tree);
+            self.cut(written)?;
         }
     }
 
