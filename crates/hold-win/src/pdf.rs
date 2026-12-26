@@ -53,7 +53,7 @@ const MAX_HEIGHT: u32 = 16384;
 const MAX_PAGES: u32 = 10_000;
 
 /// How long a PDF may take to open.
-const OPENING: Duration = Duration::from_secs(10);
+pub const OPENING: Duration = Duration::from_secs(10);
 
 /// How many openings given up are still going on in Windows (see [`Document::load`]).
 static GIVEN_UP: AtomicUsize = AtomicUsize::new(0);
@@ -120,6 +120,11 @@ impl Document {
     ///
     /// Refused: more than 10 000 pages, or more than 10 seconds to open.
     pub fn open(path: &Path) -> Result<Document, PdfError> {
+        Self::open_within(path, OPENING)
+    }
+
+    /// [`open`](Self::open), given up after `wait`.
+    pub fn open_within(path: &Path, wait: Duration) -> Result<Document, PdfError> {
         let name = long_path(path);
         Self::load(
             move || {
@@ -129,12 +134,17 @@ impl Document {
                 // https://learn.microsoft.com/windows/win32/api/shlwapi/nf-shlwapi-shcreatestreamonfileex
                 unsafe { SHCreateStreamOnFileEx(PCWSTR(name.as_ptr()), mode.0, 0, false, None) }
             },
-            OPENING,
+            wait,
         )
     }
 
     /// Opens a PDF held in memory (under 4 GB), within the limits of [`open`](Self::open).
     pub fn from_bytes(bytes: Vec<u8>) -> Result<Document, PdfError> {
+        Self::from_bytes_within(bytes, OPENING)
+    }
+
+    /// [`from_bytes`](Self::from_bytes), given up after `wait`.
+    pub fn from_bytes_within(bytes: Vec<u8>, wait: Duration) -> Result<Document, PdfError> {
         if u32::try_from(bytes.len()).is_err() {
             return Err(PdfError::Failed("ce PDF est trop gros".into()));
         }
@@ -144,7 +154,7 @@ impl Document {
                 // https://learn.microsoft.com/windows/win32/api/shlwapi/nf-shlwapi-shcreatememstream
                 unsafe { SHCreateMemStream(Some(&bytes)) }.ok_or_else(|| Error::from(E_OUTOFMEMORY))
             },
-            OPENING,
+            wait,
         )
     }
 
