@@ -23,6 +23,7 @@ const view = (over: Partial<CompareView> = {}): CompareView => ({
   alert: null,
   end: { stopped: false, unreadable: 0, linksNotEntered: 0, tooDeep: 0 },
   endNote: null,
+  said: null,
   confirm: null,
   ...over,
 });
@@ -489,6 +490,11 @@ test("back from the confirmation, the list has the keyboard again", () => {
   rerender(<CompareDialog view={view()} />);
   expect(screen.queryByRole("dialog", { name: "Synchroniser" })).toBeNull();
   expect(document.activeElement).toBe(screen.getByRole("table", { name: "Comparaison" }));
+});
+
+test("what « Copier vers… » of « Comparer les fichiers » did follows the bilan", () => {
+  render(<CompareDialog view={view({ note: "1 à choisir (≠).", said: "logo.svg : copié vers la droite à la synchronisation." })} />);
+  expect(screen.getByRole("status").textContent).toBe("1 à choisir (≠). logo.svg : copié vers la droite à la synchronisation.");
 });
 
 test("the bilan's counts in bold, the sizes between parentheses plain (mockup)", () => {
