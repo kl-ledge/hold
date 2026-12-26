@@ -1502,6 +1502,7 @@ input:focus-visible {
 .hold-modal-names::-webkit-scrollbar,
 .hold-cmp-table::-webkit-scrollbar,
 .hold-cmp-dels::-webkit-scrollbar,
+.hold-mrename-names::-webkit-scrollbar,
 .hold-grid::-webkit-scrollbar {
   width: 12px;
 }
@@ -1519,6 +1520,7 @@ input:focus-visible {
 .hold-modal-names::-webkit-scrollbar-thumb,
 .hold-cmp-table::-webkit-scrollbar-thumb,
 .hold-cmp-dels::-webkit-scrollbar-thumb,
+.hold-mrename-names::-webkit-scrollbar-thumb,
 .hold-grid::-webkit-scrollbar-thumb {
   border: 3px solid transparent;
   border-radius: 6px;
@@ -1539,6 +1541,7 @@ input:focus-visible {
 .hold-modal-names::-webkit-scrollbar-track,
 .hold-cmp-table::-webkit-scrollbar-track,
 .hold-cmp-dels::-webkit-scrollbar-track,
+.hold-mrename-names::-webkit-scrollbar-track,
 .hold-grid::-webkit-scrollbar-track {
   background: transparent;
 }
@@ -4303,6 +4306,86 @@ input:focus-visible {
 }
 .hold-mrename-foot > .hold-mrename-sum.is-refused {
   color: var(--at-coral);
+}
+
+/* ---- Lot 8: Ctrl Maj F5, « Créer un lien » (docs/mockups/lot-8, `.l8-link`): « Dans », the four kinds, the names and
+   the foot of Ctrl M ---- */
+.hold-modal.hold-link {
+  width: min(640px, calc(100vw - 32px));
+  max-height: min(660px, calc(100vh - 32px));
+  overflow-y: auto;
+}
+/* (only the list gives up height in a low window; the window scrolls when that is not enough) */
+.hold-link > * {
+  flex-shrink: 0;
+}
+/* (« Dans » is a text, not a field: the links go to the other pane's folder, decision 86) */
+.hold-link-dest {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.hold-link-dest > span:first-child {
+  font-size: var(--text-sm);
+  color: var(--at-ink2);
+}
+.hold-link-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--hold-mono);
+  font-size: var(--text-sm);
+  user-select: text;
+}
+.hold-link-kinds {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--at-line);
+  border-radius: var(--radius-sm);
+  background: var(--at-pane);
+}
+.hold-link-kind {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 1px 10px;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+.hold-link-kind + .hold-link-kind {
+  border-top: 1px solid var(--at-line);
+}
+.hold-link-kind input {
+  accent-color: var(--at-coral);
+  margin: 3px 0 0;
+}
+.hold-link-kind b {
+  font-weight: 500;
+}
+.hold-link-kind > small {
+  grid-column: 2;
+  font-size: var(--text-xs);
+  line-height: 16px;
+  color: var(--at-ink2);
+}
+.hold-link-kind.is-off {
+  cursor: default;
+}
+.hold-link-kind.is-off b,
+.hold-link-kind.is-off > small:not(.hold-link-why) {
+  opacity: 0.55;
+}
+.hold-link-kind > small.hold-link-why {
+  color: var(--at-coral);
+}
+.hold-link > .hold-mrename-names {
+  flex: 1 1 auto;
+  min-height: 57px;
+  max-height: 120px;
+  overflow: auto;
+  border: 1px solid var(--at-line);
+  border-radius: var(--radius-sm);
+  background: var(--at-pane);
 }
 
 /* ---- Lot 8: « Comparer les dossiers » (docs/mockups/lot-8, variant B `.l8-cmp`): the two folders face to face around

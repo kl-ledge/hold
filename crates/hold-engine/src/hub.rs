@@ -1085,6 +1085,9 @@ impl Inner {
         for job in &fx.rename_checks {
             ops.check_rename(job.clone());
         }
+        for job in &fx.link_checks {
+            ops.check_links(job.clone());
+        }
         if !fx.ops.is_empty() {
             self.tick_on();
         }
@@ -2110,6 +2113,9 @@ impl OpSink for OpsTo {
         if !found.is_empty() {
             self.intent(move |core| core.on_interrupted(found));
         }
+    }
+    fn link_check(&self, id: u64, facts: hold_core::links::LinkFacts) {
+        self.intent(move |core| core.on_link_check(id, facts));
     }
 }
 
