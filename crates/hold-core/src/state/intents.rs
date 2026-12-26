@@ -64,9 +64,11 @@ impl Core {
     /// A key, a button or a menu, on the active pane. `page_rows` is how many rows the
     /// list shows, for PgUp and PgDn; `columns` how many tiles a line of the Icons view
     /// holds, for ↑ and ↓ there. While the viewer is open, only its own keys act; while Alt
-    /// F7's window is, none: it has its own (« Rechercher », « Annuler »).
+    /// F7's window is, none: it has its own (« Rechercher », « Annuler »). « Comparer les
+    /// dossiers » takes none either, but for the viewer F3 opens above it.
     pub fn act(&mut self, action: Action, page_rows: u32, columns: u32) -> Effects {
-        if self.advanced.is_some() || self.multi_rename.is_some() || self.compare.is_some() {
+        let compare = self.compare.is_some() && !self.viewing();
+        if self.advanced.is_some() || self.multi_rename.is_some() || compare {
             return Effects::default();
         }
         if let Some(fx) = self.search_action(action) {
@@ -74,6 +76,8 @@ impl Core {
         }
         let mut fx = if self.viewing() {
             self.viewer_action(action)
+        } else if let Some(fx) = self.disk_usage_key(action, page_rows) {
+            fx
         } else {
             self.pane_action(action, page_rows, columns)
         };
@@ -228,8 +232,8 @@ impl Core {
                     self.show_right(None, &mut fx);
                 }
             }
-            // (nothing to swap while the quick view hides a pane)
-            Action::SwapPanes if self.preview.quick => {}
+            // (nothing to swap while the quick view or the measure hides a pane: lot 8, decision 15)
+            Action::SwapPanes if self.preview.quick || self.disk_usage.is_some() => {}
             Action::SwapPanes => {
                 if self.shown() == 1 {
                     self.show_right(None, &mut fx);
@@ -344,7 +348,7 @@ impl Core {
             // one pane, both popups are that pane's)
             Action::DrivesLeft | Action::DrivesRight => {
                 if self.shown() == 2 {
-                    self.uncover(usize::from(action == Action::DrivesRight));
+                    self.uncover(usize::from(action == Action::DrivesRight), &mut fx);
                 }
             }
             // the view's popups, dialogs and command line
@@ -361,7 +365,13 @@ impl Core {
             | Action::History
             | Action::QuickJump(_)
             | Action::QuickFilter => {}
-            Action::QuickView => self.preview.quick = !self.preview.quick,
+            Action::QuickView => {
+                self.preview.quick = !self.preview.quick;
+                if self.preview.quick {
+                    self.disk_usage_close(&mut fx);
+                }
+            }
+            Action::DiskUsage => fx = self.disk_usage_toggle(),
             Action::View => self.open_viewer(),
             Action::Edit => self.edit_cursor(&mut fx),
             // the viewer's, closed; the zoom, the scroll and who has the keyboard are the view's
@@ -396,8 +406,7 @@ impl Core {
             Action::ShowAgents => {}
             // Ctrl M's window (`state/multi_rename.rs`, lot 8)
             Action::MultiRename => self.multi_rename_open(),
-            // « Comparer les dossiers » (`state/compare.rs`, lot 8); no key, menu or palette gives
-            // it until its window comes (lot 8's PR 6: see `Action::is_coded`)
+            // « Comparer les dossiers » (`state/compare.rs`, lot 8), Maj F2 and Ctrl Maj S
             Action::CompareFolders | Action::SyncFolders => return self.compare_open(),
             // announced, not done yet: never in the table the views match (lot 6, decision 15)
             Action::CreateLink
@@ -1003,7 +1012,7 @@ impl Core {
         if p >= self.shown() {
             return;
         }
-        self.uncover(p);
+        self.uncover(p, fx);
         self.active_pane = p;
         if self.panes[p].active != t || self.tab(p, t).list.state == ListState::Idle {
             self.show(p, t, fx);
@@ -1439,7 +1448,7 @@ impl Core {
     /// does (the menu's « Ouvrir dans l'autre volet »).
     pub(super) fn open_dir_in_pane(&mut self, to: usize, dir: PathBuf, fx: &mut Effects) {
         let (p, _) = self.active();
-        self.uncover(to);
+        self.uncover(to, fx);
         if to == 1 && self.shown() == 1 {
             if self.panes.len() < 2 {
                 // the first time: the right pane opens on the folder
