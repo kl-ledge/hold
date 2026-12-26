@@ -1,0 +1,25 @@
+//! Remote sources (spec `2026-12-23-hold-sources-distantes-design.md`, plan
+//! `2026-12-26-hold-sources-distantes.md`, PR 2, « le socle »): what Hold knows of a connection
+//! without speaking to any server. The four kinds and what each allows ([`kind`]), the stable
+//! identifier of a connection ([`id`]), where a remote folder is ([`location`]) and how its
+//! address is written and read ([`address`]), the saved connections of `settings.json`
+//! ([`connection`], [`book`]) and the store of their secrets ([`secret`]).
+//!
+//! **Inert:** no kind is offered yet ([`kind::OFFERED_KINDS`] is empty), so no address is
+//! recognised and nothing shows the connections; each view PR adds its kind.
+
+pub mod address;
+pub mod book;
+pub mod connection;
+pub mod id;
+pub mod kind;
+pub mod location;
+pub mod secret;
+
+pub use address::{Address, AddressError, Authority};
+pub use book::{Book, BookError};
+pub use connection::{Connection, ConnectionSettings, Field, FieldError};
+pub use id::ConnectionId;
+pub use kind::{OFFERED_KINDS, RemoteKind};
+pub use location::RemoteLocation;
+pub use secret::{MemoryStore, Secret, SecretSlot, SecretStore, StoreError};
