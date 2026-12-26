@@ -7,7 +7,6 @@ import {
   duplicatesMarkAllBut,
   duplicatesSetMin,
   duplicatesStart,
-  duplicatesStop,
   duplicatesToggle,
 } from "../lib/ipc";
 import { counted, NBSP, sizeFr } from "../lib/format";
@@ -32,7 +31,9 @@ const stop = () => send("disk_usage_stop", diskUsageStop());
 const dupAct = (open: boolean): DupActions => ({
   search: open ? () => send("duplicates_close", duplicatesClose()) : () => send("duplicates_start", duplicatesStart()),
   setMin: (text) => send("duplicates_set_min", duplicatesSetMin(text)),
-  stop: () => send("duplicates_stop", duplicatesStop()),
+  // (« Arrêter » closes the list and gives the map back, as the button released: decision 204;
+  // closing stops the reading)
+  stop: () => send("duplicates_close", duplicatesClose()),
   toggle: (group, copy) => send("duplicates_toggle", duplicatesToggle(group, copy)),
   markAllBut: (keep) => send("duplicates_mark_all_but", duplicatesMarkAllBut(keep)),
 });
