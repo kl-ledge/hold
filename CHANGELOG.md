@@ -7,6 +7,7 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 ### Fixes
 
 - a window that nobody opened keeps its last place, maximized or not, when an agent's Hold closes by itself just as the taskbar opens it
+- a « Remplacer » waits a moment for an antivirus that has the file open, instead of letting Windows ask again
 
 ## 0.9.8 - 2026-12-26
 
