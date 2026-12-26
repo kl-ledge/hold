@@ -2,6 +2,7 @@
 //! refusal is told, and no window opens. But for the two tests that say so, nothing here may reach
 //! the shell's engine: a call is an error ([`NO_ENGINE`]).
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -579,6 +580,9 @@ fn edited_during_a_move(engine: &'static str, cases: &[(bool, bool)]) {
         let copies = [at(r"cible\d\a.txt"), at(r"cible\seul.txt")];
         let copies: Vec<_> = edited.into_iter().zip(copies).collect();
         assert_eq!(*lock(&t.copies), copies, "{case}");
+        // (undone one by one: each is known as it came)
+        let landed: HashSet<_> = lock(&t.landed).iter().map(|(p, ..)| p.clone()).collect();
+        assert!(copies.iter().all(|(_, to)| landed.contains(to)), "{case}");
         let moved = (at(r"d\sous\b.txt"), at(r"cible\d\sous\b.txt"));
         assert_eq!(*lock(&t.results), [moved], "{case}");
     }
