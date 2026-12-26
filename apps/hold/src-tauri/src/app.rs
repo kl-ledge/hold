@@ -35,8 +35,8 @@ use hold_engine::hub::{FRAME, Hub, HubConfig, SearchConfig};
 use hold_engine::icons::Icons;
 use hold_engine::settings_file::SettingsStart;
 use hold_engine::windows::{
-    ShellPainter, WinClip, WinDirs, WinDrives, WinFacts, WinFind, WinMenu, WinOps, WinPreview,
-    WinSizes, WinWatch, search_start, sweep_temp, temp_dir,
+    ShellPainter, WinClip, WinDirs, WinDrives, WinDups, WinFacts, WinFind, WinMenu, WinOps,
+    WinPreview, WinSizes, WinWatch, search_start, sweep_temp, temp_dir,
 };
 use tauri::{App, AppHandle, Manager, WindowEvent};
 
@@ -363,7 +363,10 @@ pub fn setup(app: &mut App, started: Instant, asked: OpenRequest) -> tauri::Resu
             }),
             facts: Some(Arc::new(WinFacts)),
             finder: Some(finder),
-            measurer: Some(Arc::new(Measurer::new(Arc::new(WinFind)))),
+            // (the doublons' reading is ready, but nothing asks for it before PR 21)
+            measurer: Some(Arc::new(
+                Measurer::new(Arc::new(WinFind)).with_duplicates(Arc::new(WinDups)),
+            )),
             // (« Comme Berth »: Berth's file, whether Berth is there or not)
             berth: berth_settings(),
         },
