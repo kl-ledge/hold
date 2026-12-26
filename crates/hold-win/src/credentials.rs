@@ -218,4 +218,16 @@ mod tests {
         let kept = CredentialStore.get(&target.0, SERVER).unwrap().unwrap();
         assert_eq!(kept.expose().len(), 1280);
     }
+
+    #[test]
+    fn a_server_at_the_longest_hold_writes_is_kept() {
+        let target = TestTarget::new("secret-key");
+        let server = format!("s3://{}", "é".repeat(hold_core::remote::SERVER_MAX - 5));
+        assert_eq!(server.encode_utf16().count(), hold_core::remote::SERVER_MAX);
+        CredentialStore
+            .put(&target.0, &server, &Secret::new("k"))
+            .unwrap();
+        let kept = CredentialStore.get(&target.0, &server).unwrap().unwrap();
+        assert_eq!(kept.expose(), "k");
+    }
 }
