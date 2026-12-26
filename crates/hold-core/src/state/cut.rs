@@ -41,6 +41,13 @@ impl Core {
         Effects::default()
     }
 
+    /// The cut copies' cards show before PR 13 turns [`SHOW_CUT_COPIES`] on: for the snapshot's
+    /// fixture, which pins their shape for the views. Nothing else calls it.
+    #[doc(hidden)]
+    pub fn show_cut_copies(&mut self) {
+        self.ops.cut_shown = true;
+    }
+
     /// « Reprendre »: the copy carries on as an operation of its own, with an ordinary copy's card,
     /// and no undo (decision 130). Nothing while a drive of it is not there.
     pub fn cut_resume(&mut self, id: CutId) -> Effects {

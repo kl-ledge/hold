@@ -63,18 +63,19 @@ pub fn title(work: &Work) -> String {
             sources,
             dest,
             ..
-        }
-        | Work::Resume {
+        } => transfer_title(*mode, &what(sources), dest),
+        // (the journal does not say which are folders: `3 éléments`)
+        Work::Resume {
             mode,
             sources,
             dest,
             ..
         } => {
-            let body = format!("{} → {}", what(sources), dest.to_string_lossy());
-            match mode {
-                Mode::Copy => body,
-                Mode::Move => format!("Déplacer {body}"),
-            }
+            let what = match &sources[..] {
+                [one] => one.name.clone(),
+                _ => items(sources.len()),
+            };
+            transfer_title(*mode, &what, dest)
         }
         Work::Duplicate { sources, .. } => format!("Dupliquer {}", what(sources)),
         Work::Recycle { sources } => format!("Corbeille : {}", items_or_name(sources)),
@@ -93,6 +94,15 @@ pub fn title(work: &Work) -> String {
         }
         Work::Check { archives } => format!("Tester {}", what_archives(archives)),
         Work::Steps(_) => "Annuler".to_string(),
+    }
+}
+
+/// `rapport.pdf → E:\Sauvegarde`, `Déplacer 3 éléments → D:\Archives`.
+fn transfer_title(mode: Mode, what: &str, dest: &Path) -> String {
+    let body = format!("{what} → {}", dest.to_string_lossy());
+    match mode {
+        Mode::Copy => body,
+        Mode::Move => format!("Déplacer {body}"),
     }
 }
 

@@ -417,6 +417,9 @@ pub(crate) struct Ops {
     /// The copies an earlier Hold left cut off (lot 8), and the last id given one.
     pub(super) cut: Vec<super::cut::Cut>,
     pub(super) next_cut: u64,
+    /// The cut copies' cards show although [`super::cut::SHOW_CUT_COPIES`] is off: for the
+    /// snapshot's fixture only ([`Core::show_cut_copies`]).
+    pub(super) cut_shown: bool,
 }
 
 /// An operation that did nothing, for want of its archive's password: to start again as it was.
@@ -2540,10 +2543,11 @@ impl Core {
                 label: words::indicator_label(percent, waiting.len()),
             }
         });
-        let (cut, cut_note, cut_header) = match self.cut_view(super::cut::SHOW_CUT_COPIES) {
-            Some((cards, note, header)) => (cards, Some(note), Some(header)),
-            None => (Vec::new(), None, None),
-        };
+        let (cut, cut_note, cut_header) =
+            match self.cut_view(super::cut::SHOW_CUT_COPIES || self.ops.cut_shown) {
+                Some((cards, note, header)) => (cards, Some(note), Some(header)),
+                None => (Vec::new(), None, None),
+            };
         OpsView {
             window: self.ops.window,
             header: cut_header.unwrap_or_else(|| words::header(running.len(), all)),
