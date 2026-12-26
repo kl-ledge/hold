@@ -5345,13 +5345,22 @@ kbd { font: 500 .88em var(--hold-mono); padding: 1px 5px; border-radius: 4px; ba
 .l8-fd-count { font-size: var(--text-sm); }
 .l8-fd-count small { color: var(--at-ink2); margin-left: 6px; }
 .l8-fd-text { border: 1px solid var(--at-line); border-radius: var(--radius-sm); overflow: auto; max-height: 360px; background: var(--at-pane); font: 12px/1.5 var(--hold-mono); }
-.l8-fd-row { display: grid; grid-template-columns: 36px minmax(0, 1fr) 36px minmax(0, 1fr); }
+.l8-fd-row { display: grid; grid-template-columns: 36px minmax(0, 1fr) 46px 36px minmax(0, 1fr); }
 .l8-fd-row > span { padding: 1px 8px; white-space: pre; overflow: hidden; text-overflow: ellipsis; min-height: 20px; }
 .l8-fd-row > .l8-fd-n { text-align: right; padding-right: 6px; color: var(--at-ink2); background: var(--at-side); font-variant-numeric: tabular-nums; }
 .l8-fd-row > span:nth-child(2) { border-right: 1px solid var(--at-line); }
+.l8-fd-row > .l8-fd-g { display: flex; justify-content: center; gap: 2px; padding: 0 2px; background: var(--at-side); border-right: 1px solid var(--at-line); }
+.l8-fd-take { border: 1px solid var(--at-line); background: var(--at-pane); color: var(--at-ink); border-radius: 3px; font: 600 11px/16px var(--hold-sans, inherit); width: 19px; height: 18px; padding: 0; margin-top: 1px; cursor: pointer; }
+.l8-fd-take:hover { border-color: var(--at-coral); color: var(--at-coral); }
+.l8-fd-row.is-current .l8-fd-take { border-color: var(--at-coral); }
+.l8-fd-t[contenteditable] { outline: none; cursor: text; }
+.l8-fd-t[contenteditable]:focus { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--at-coral) 55%, transparent); }
+.l8-fd-dot { color: var(--at-coral); font-weight: 600; }
+.l8-fd-ro { font-size: var(--text-sm); color: var(--at-ink2); }
+.l8-fd-ask { width: 460px; }
 .l8-fd-row.is-mod > .l8-fd-t { background: color-mix(in srgb, var(--warning) 13%, transparent); }
 .l8-fd-row.is-del > .l8-fd-t:nth-child(2) { background: color-mix(in srgb, var(--at-coral) 15%, transparent); }
-.l8-fd-row.is-add > .l8-fd-t:nth-child(4) { background: color-mix(in srgb, var(--success) 15%, transparent); }
+.l8-fd-row.is-add > .l8-fd-t:nth-child(5) { background: color-mix(in srgb, var(--success) 15%, transparent); }
 .l8-fd-row > .is-gap { background: repeating-linear-gradient(135deg, transparent 0 5px, var(--at-line) 5px 6px); }
 .l8-fd-row.is-current > .l8-fd-n:first-child { box-shadow: inset 3px 0 0 var(--at-coral); }
 .l8-fd-t mark { background: color-mix(in srgb, var(--warning) 38%, transparent); color: inherit; border-radius: 2px; }
@@ -5386,7 +5395,7 @@ kbd { font: 500 .88em var(--hold-mono); padding: 1px 5px; border-radius: 4px; ba
 <div class="l8-ab">
 <div><h3>Écartée, A : marquer dans les volets</h3><p><kbd>Maj F2</kbd> marque les différences dans les deux volets ; <kbd>Ctrl Maj S</kbd> ouvre une fenêtre à part pour synchroniser, qui ne supprime jamais rien. On reste dans ses volets, et <kbd>F5</kbd> copie les marques.</p></div>
 <div><h3>Retenue, B : une seule fenêtre, comme Total Commander</h3><p><kbd>Maj F2</kbd> ouvre « Comparer les dossiers » : les deux côtés face à face, un signe au milieu (→ ← ≠ =), des filtres, puis « Synchroniser… ». La case « Asymétrique », décochée au départ, envoie à la corbeille, à droite, ce qui manque à gauche : signe rouge, comptée à part dans le bilan, listée dans la confirmation, défaite par <kbd>Ctrl Z</kbd>. <kbd>Ctrl Maj S</kbd> ouvre la même fenêtre ; « Marquer dans les volets » garde le geste de A.</p></div>
-<div><h3>Comparer deux fichiers</h3><p>Ajouté le 2026-12-26, à la demande de la propriétaire. Dans Comparer les dossiers, un double-clic sur une ligne présente des deux côtés ouvre les deux fichiers côte à côte, en lecture seule : les lignes qui diffèrent en couleur, <kbd>Alt ↓</kbd> et <kbd>Alt ↑</kbd> d’une différence à l’autre. « Copier vers la droite » ou « … vers la gauche » fixe le sens de la ligne, et la copie se fait à la synchronisation. Un fichier qui n’est pas du texte, ou trop gros, reçoit un verdict.</p></div>
+<div><h3>Comparer deux fichiers</h3><p>Ajouté le 2026-12-26, à la demande de la propriétaire. Dans Comparer les dossiers, un double-clic sur une ligne présente des deux côtés ouvre les deux fichiers côte à côte : les lignes qui diffèrent en couleur, <kbd>Alt ↓</kbd> et <kbd>Alt ↑</kbd> d’une différence à l’autre. Les flèches du milieu (<kbd>Alt →</kbd>, <kbd>Alt ←</kbd>) reprennent un bloc de l’autre côté, chaque côté se modifie au clavier, et <kbd>Ctrl S</kbd> enregistre : l’ancienne version va à la corbeille. « Copier vers la droite » ou « … vers la gauche » fixe le sens de la ligne, et la copie se fait à la synchronisation. Un fichier qui n’est pas du texte, ou trop gros, reçoit un verdict.</p></div>
 </div>
 
 <h2>Comment ils se comportent</h2>
@@ -5407,7 +5416,7 @@ kbd { font: 500 .88em var(--hold-mono); padding: 1px 5px; border-radius: 4px; ba
 <div><dt>Plusieurs fenêtres</dt><dd><kbd>Ctrl N</kbd> ouvre une nouvelle fenêtre de fichiers. Un onglet glissé hors de sa barre devient une fenêtre ; sur la barre d’une autre fenêtre, il s’y range. Chaque fenêtre a ses volets et ses onglets ; la file des copies et les réglages sont communs.</dd></div>
 <div><dt>Convertir</dt><dd>Clic droit › « Convertir… » sur les fichiers marqués : le format de sortie, ses options, la destination (le dossier de l’autre volet). La conversion passe par la file des copies ; les refus sont dits ligne à ligne.</dd></div>
 <div><dt>Git, étiquettes, regroupement (provisoire)</dt><dd>Dans un dépôt Git, une colonne « Git » dit l’état de chaque fichier, et la ligne d’état du volet la branche. Clic droit › « Étiquette » met une pastille de couleur devant le nom. « Regrouper par » range la liste sous des en-têtes qu’un clic replie.</dd></div>
-<div><dt>Comparer deux fichiers</dt><dd>Depuis Comparer les dossiers (double-clic sur une ligne présente des deux côtés), ou sur deux fichiers marqués. Les deux textes défilent ensemble ; <kbd>Alt ↓</kbd> et <kbd>Alt ↑</kbd> vont à la différence suivante ou précédente. « Ignorer les espaces et fins de ligne » ne compte plus ce qui ne change que par là. Rien ne s’écrit depuis cet écran.</dd></div>
+<div><dt>Comparer deux fichiers</dt><dd>Depuis Comparer les dossiers (double-clic sur une ligne présente des deux côtés), ou sur deux fichiers marqués. Les deux textes défilent ensemble ; <kbd>Alt ↓</kbd> et <kbd>Alt ↑</kbd> vont à la différence suivante ou précédente. <kbd>Alt →</kbd> reprend la différence courante à droite, <kbd>Alt ←</kbd> à gauche ; on peut aussi taper dans chaque côté. <kbd>Ctrl S</kbd> enregistre le côté modifié, avec son encodage et ses fins de ligne ; l’ancienne version va à la corbeille. Un fichier changé sur le disque entre-temps n’est jamais écrasé sans question.</dd></div>
 <div><dt>Rien n’est écrit dans Windows</dt><dd>Aucun de ces écrans ne touche au registre ni au shell de Windows. Le glisser-déposer passe par les fonctions de Windows (OLE), qui n’écrivent rien. Les raccourcis et les liens sont des fichiers comme les autres.</dd></div>
 </dl>
 
@@ -5892,7 +5901,8 @@ function paths3() {
   return { 12: [VIDEOS, ""], 13: [VIDEOS, ""], 15: ["C:\\", ""], 16: [LEFT_SYNC, RIGHT_SYNC, DOWNLOADS], 17: [PHONE, SAVE_PHOTOS], 18: [REPO, `${REPO}\\docs`],
     19: ["C:\\", ""], 20: ["C:\\", ""], 21: [VIDEOS, ""], 22: [variant === "zip" ? ZIP : NET, ""], 25: [VIDEOS, ""], 26: [LEFT_SYNC, RIGHT_SYNC, DOWNLOADS],
     27: [PHONE, SAVE_PHOTOS], 28: [PHONE, SAVE_PHOTOS], 29: [PHONE, SAVE_PHOTOS], 30: [REPO, `${REPO}\\docs`], 31: [REPO, `${REPO}\\docs`], 32: [VIDEOS, ""],
-    33: [LEFT_SYNC, RIGHT_SYNC], 34: [LEFT_SYNC, RIGHT_SYNC], 35: [LEFT_SYNC, RIGHT_SYNC], 36: [LEFT_SYNC, RIGHT_SYNC], 37: [LEFT_SYNC, RIGHT_SYNC] }[scene];
+    33: [LEFT_SYNC, RIGHT_SYNC], 34: [LEFT_SYNC, RIGHT_SYNC], 35: [LEFT_SYNC, RIGHT_SYNC], 36: [LEFT_SYNC, RIGHT_SYNC], 37: [LEFT_SYNC, RIGHT_SYNC],
+    38: [LEFT_SYNC, RIGHT_SYNC], 39: [LEFT_SYNC, RIGHT_SYNC], 40: [LEFT_SYNC, RIGHT_SYNC], 41: [LEFT_SYNC, RIGHT_SYNC] }[scene];
 }
 function cursor3() {
   const key = { 12: "assemblee-2026.mp4", 13: "concert-noel.mkv", 17: "IMG_2041.heic", 21: "discours.m4a", 22: variant === "zip" ? "rushes-ag.mp4" : "assemblee-2026.mp4", 27: "VID_2044.mp4", 28: "VID_2044.mp4", 29: "IMG_2041.heic" }[scene];
@@ -6196,8 +6206,9 @@ function settingsHtml() {
 
 /* ---- drawing ---- */
 const win = $("#win"), say = $("#say");
-/* ---- compare two files (scenes 33 to 37) ---- */
-const FD_SCENES = [33, 34, 35, 37];
+/* ---- compare two files (scenes 33 to 41): side by side, editable; a verdict for the others ---- */
+const FD_SCENES = [33, 34, 35, 37, 38, 39, 40, 41];
+const FD_TEXT = [33, 37, 38, 39, 40, 41];
 let fdCur = 0, fdWs = false;
 const T = (s) => [[s, false]];
 // one row: kind (= same, mod, add only on the right, del only on the left), the parts of each side ([text, changed]), ws: changed by spaces only
@@ -6216,43 +6227,127 @@ const FD_LOGO = [
   { k: "mod", ws: true, l: [["  ", true], ['<path d="M10 28 q10 -8 20 0 t20 0" stroke="#fff" fill="none"/>', false]], r: [["⇥", true], ['<path d="M10 28 q10 -8 20 0 t20 0" stroke="#fff" fill="none"/>', false]] },
   { k: "mod", ws: true, l: [['  <text x="60" y="25" font-size="12"', false], [" ", true], ['fill="#fff">Amis du Port</text>', false]], r: [['  <text x="60" y="25" font-size="12"', false], ["··", true], ['fill="#fff">Amis du Port</text>', false]] },
   { k: "=", l: T("</svg>") },
-];
-const FD_CSV = ["nom;prénom;adhésion;cotisation", "Bernard;Claire;2019;30", "Dubois;Marc;2021;30", "Lefèvre;Inès;2022;15", "Martin;Paul;2018;30", "Petit;Léa;2024;15", "Roux;Hugo;2020;30"].map((x) => ({ k: "=", l: T(x) }));
-const fdRows = () => (scene === 34 ? FD_CSV : FD_LOGO).map((x) => ({ ...x, r: x.r === undefined ? x.l : x.r, k: x.ws && fdWs ? "=" : x.k }));
+].map((x) => ({ ...x, r: x.r === undefined ? x.l : x.r }));
+const FD_CSV = ["nom;prénom;adhésion;cotisation", "Bernard;Claire;2019;30", "Dubois;Marc;2021;30", "Lefèvre;Inès;2022;15", "Martin;Paul;2018;30", "Petit;Léa;2024;15", "Roux;Hugo;2020;30"].map((x) => ({ k: "=", l: T(x), r: T(x) }));
+// the editable state: the rows, which side is modified, the side of the cursor, undo and redo, the open question
+let fd = {};
+const fdClone = (rows) => JSON.parse(JSON.stringify(rows));
+function fdReset() { fd = { rows: fdClone(FD_LOGO), mod: { l: false, r: false }, side: "l", undo: [], redo: [], ask: "", ro: "", conflict: false, saved: "" }; fdCur = 0; fdWs = false; }
+fdReset();
+const fdText = (ps) => (ps ? ps.map((x) => x[0]).join("") : null);
+const fdSpaces = (t) => t.replace(/[\s⇥·]+/g, " ").trim();
+function fdKind(x) {
+  const l = fdText(x.l), r = fdText(x.r);
+  if (l === null) return { ...x, k: "add", ws: false };
+  if (r === null) return { ...x, k: "del", ws: false };
+  if (l === r) return { ...x, k: "=", ws: false, l: T(l), r: T(r) };
+  return { ...x, k: "mod", ws: fdSpaces(l) === fdSpaces(r) };
+}
+const fdRows = () => (scene === 34 ? FD_CSV : fd.rows).map((x) => ({ ...x, k: x.ws && fdWs ? "=" : x.k }));
 const fdDiffs = () => fdRows().map((x, i) => (x.k === "=" ? -1 : i)).filter((i) => i >= 0);
+const fdKeep = () => { fd.undo.push({ rows: fdClone(fd.rows), mod: { ...fd.mod } }); fd.redo = []; };
+// take a block from the other side: "→" puts the left one on the right, "←" the right one on the left
+function fdTake(i, dir) {
+  const to = dir === "→" ? "r" : "l";
+  if (fd.ro === to) return false;
+  const x = fd.rows[i], from = to === "r" ? "l" : "r";
+  if (!x || x.k === "=") return false;
+  fdKeep();
+  x[to] = x[from] ? fdClone(x[from]).map(([t]) => [t, false]) : null;
+  if (!x.l && !x.r) fd.rows.splice(i, 1); else fd.rows[i] = fdKind(x);
+  fd.mod[to] = true; fd.side = to; fd.saved = "";
+  return true;
+}
 const FD_FILES = {
   33: { name: "logo.svg", l: ["9,1 Ko", "10/11/2026 14:00", "UTF-8 · LF"], r: ["9,4 Ko", "10/11/2026 14:00", "UTF-8 · LF"], i: 4 },
   34: { name: "membres.csv", l: ["12,8 Ko", "20/12/2026 08:03", "UTF-8 avec BOM · CRLF"], r: ["12,8 Ko", "20/12/2026 08:03", "UTF-8 avec BOM · CRLF"], i: 3 },
   35: { name: "compte-rendu-novembre.docx", l: ["31,0 Ko", "28/11/2026 19:22", "non texte"], r: ["33,6 Ko", "15/12/2026 21:05", "non texte"], i: 5, at: "1 042", why: "Ce fichier n’est pas du texte : pas de vue ligne à ligne." },
   big: { name: "export-adherents.csv", l: ["212 Mo", "18/12/2026 09:00", "UTF-8 · LF"], r: ["212 Mo", "19/12/2026 07:45", "UTF-8 · LF"], i: -1, at: "48 213 902", why: "Trop gros pour la vue ligne à ligne (plus de 16 Mo) : le verdict seul." },
 };
+const fdFile = () => FD_FILES[FD_TEXT.includes(scene) ? 33 : scene === 35 && variant === "big" ? "big" : scene];
+const SIDE = { l: "à gauche", r: "à droite" };
+function fdAskHtml() {
+  const f = fdFile(), side = fd.mod.l ? "l" : "r";
+  if (fd.ask === "close") return `<div class="hold-modal-backdrop"><div class="hold-modal l8-fd-ask" role="alertdialog" aria-modal="true" aria-labelledby="l8-fd-ask-title">
+<div class="hold-modal-title" id="l8-fd-ask-title">Enregistrer les changements ?</div>
+<p>« ${esc(f.name)} », ${SIDE[side]}, a des changements qui ne sont pas enregistrés.</p>
+<div class="hold-modal-buttons"><button type="button" class="hold-modal-button" data-act="fdaskcancel" style="margin-right:auto">Annuler</button><button type="button" class="hold-modal-button" data-act="fdaskdrop">Ne pas enregistrer</button><button type="button" class="hold-modal-button is-primary" data-act="fdasksave">Enregistrer</button></div>
+</div></div>`;
+  if (fd.ask === "disk") return `<div class="hold-modal-backdrop"><div class="hold-modal l8-fd-ask" role="alertdialog" aria-modal="true" aria-labelledby="l8-fd-ask-title">
+<div class="hold-modal-title" id="l8-fd-ask-title">« ${esc(f.name)} » a changé sur le disque</div>
+<p>${SIDE[side][0].toUpperCase() + SIDE[side].slice(1)}, le fichier a été modifié à 10:42 par un autre programme, après l’ouverture de cet écran. L’enregistrer remplacerait ce changement ; l’ancienne version irait à la corbeille.</p>
+<div class="hold-modal-buttons"><button type="button" class="hold-modal-button" data-act="fdaskcancel" style="margin-right:auto">Annuler</button><button type="button" class="hold-modal-button" data-act="fdreload">Recharger le fichier</button><button type="button" class="hold-modal-button" data-act="fdforce">Enregistrer quand même</button></div>
+</div></div>`;
+  return "";
+}
 function fdHtml() {
-  const f = FD_FILES[scene === 37 ? 33 : scene === 35 && variant === "big" ? "big" : scene], rows = scene === 35 ? [] : fdRows(), diffs = scene === 35 ? [] : fdDiffs();
+  const f = fdFile(), text = FD_TEXT.includes(scene) || scene === 34, rows = text ? fdRows() : [], diffs = text ? fdDiffs() : [];
   const cur = diffs[Math.min(fdCur, diffs.length - 1)];
-  const head = (side, x) => `<div><span class="hold-mono" title="${esc(`${side}\\${f.name}`)}">${esc(`${side}\\${f.name}`)}</span><small>${x[0]} · ${x[1]} · ${x[2]}</small></div>`;
+  const head = (side, x, k) => `<div><span class="hold-mono" title="${esc(`${side}\\${f.name}`)}">${esc(`${side}\\${f.name}`)}</span><small>${fd.mod[k] && scene !== 34 ? '<b class="l8-fd-dot" title="Modifié, pas encore enregistré">● modifié</b> · ' : ""}${x[0]} · ${x[1]} · ${x[2]}${fd.ro === k ? " · lecture seule" : ""}</small></div>`;
   const parts = (ps) => ps.map(([t, on]) => (on ? `<mark>${esc(t)}</mark>` : esc(t))).join("");
+  const edit = (i, k) => (scene === 34 || fd.ro === k ? "" : ` contenteditable="plaintext-only" spellcheck="false" data-fdedit="${i}:${k}"`);
   let ln = 0, rn = 0;
   const row = (x, i) => {
-    const l = x.l ? `<span class="l8-fd-n">${++ln}</span><span class="l8-fd-t">${parts(x.l)}</span>` : '<span class="l8-fd-n"></span><span class="l8-fd-t is-gap"></span>';
-    const r = x.r ? `<span class="l8-fd-n">${++rn}</span><span class="l8-fd-t">${parts(x.r)}</span>` : '<span class="l8-fd-n"></span><span class="l8-fd-t is-gap"></span>';
-    return `<div class="l8-fd-row is-${x.k === "=" ? "same" : x.k}${i === cur ? " is-current" : ""}" role="row">${l}${r}</div>`;
+    const l = x.l ? `<span class="l8-fd-n">${++ln}</span><span class="l8-fd-t"${edit(i, "l")}>${parts(x.l)}</span>` : '<span class="l8-fd-n"></span><span class="l8-fd-t is-gap"></span>';
+    const r = x.r ? `<span class="l8-fd-n">${++rn}</span><span class="l8-fd-t"${edit(i, "r")}>${parts(x.r)}</span>` : '<span class="l8-fd-n"></span><span class="l8-fd-t is-gap"></span>';
+    const g = x.k === "=" ? "" : `${fd.ro === "r" ? "" : `<button type="button" class="l8-fd-take" data-fdtake="${i}:→" title="Reprendre à droite (Alt →)">→</button>`}${fd.ro === "l" ? "" : `<button type="button" class="l8-fd-take" data-fdtake="${i}:←" title="Reprendre à gauche (Alt ←)">←</button>`}`;
+    return `<div class="l8-fd-row is-${x.k === "=" ? "same" : x.k}${i === cur ? " is-current" : ""}" role="row">${l}<span class="l8-fd-g">${g}</span>${r}</div>`;
   };
-  const ws = scene !== 35 && scene !== 34 ? FD_LOGO.filter((x) => x.ws).length : 0;
-  const count = scene === 34 ? "<b>Identiques</b>" : `<b>${diffs.length} différences</b>${fdWs && ws ? `<small>${ws} d’espaces ignorées</small>` : ""}<small>Différence ${diffs.indexOf(cur) + 1} sur ${diffs.length}</small>`;
-  const body = scene === 35
+  const ws = text && scene !== 34 ? fd.rows.filter((x) => x.ws).length : 0;
+  const count = scene === 34 ? "<b>Identiques</b>" : diffs.length ? `<b>${diffs.length} différence${diffs.length > 1 ? "s" : ""}</b>${fdWs && ws ? `<small>${ws} d’espaces ignorées</small>` : ""}<small>Différence ${diffs.indexOf(cur) + 1} sur ${diffs.length}</small>` : "<b>Plus aucune différence</b>";
+  const body = !text
     ? `<div class="l8-fd-verdict" role="status"><div class="l8-fd-big">Différents</div><p>${f.why}</p><div class="l8-fd-facts"><span></span><span class="is-head">Gauche</span><span class="is-head">Droite</span><span>Taille</span><span>${f.l[0]}</span><span>${f.r[0]}</span><span>Modifié</span><span>${f.l[1]}</span><span>${f.r[1]}</span><span>Premier octet qui diffère</span><span>à la position ${f.at}</span><span></span></div></div>`
     : `${scene === 34 ? '<div class="l8-fd-same" role="status">Les deux fichiers ont le même contenu, octet pour octet.</div>' : `<div class="l8-fd-bar"><span class="l8-fd-count">${count}</span><button type="button" class="hold-modal-button" data-act="fdprev" title="Différence précédente (Alt ↑)">↑ Précédente</button><button type="button" class="hold-modal-button" data-act="fdnext" title="Différence suivante (Alt ↓)">↓ Suivante</button><label class="l8-check"><input type="checkbox" data-fdws${fdWs ? " checked" : ""}>Ignorer les espaces et fins de ligne</label></div>`}
+${fd.ro ? `<div class="l8-fd-ro" role="note">« ${esc(f.name)} », ${SIDE[fd.ro]}, est en lecture seule (attribut de Windows) : il se compare, il ne se modifie pas. Les flèches vers lui sont retirées.</div>` : ""}
 <div class="l8-fd-text" role="table" aria-label="Les deux fichiers, ligne à ligne">${rows.map(row).join("")}</div>
-${scene === 34 ? "" : '<div class="l8-fd-legend"><span><i style="background:color-mix(in srgb, var(--at-coral) 30%, transparent)"></i>Seulement à gauche</span><span><i style="background:color-mix(in srgb, var(--success) 30%, transparent)"></i>Seulement à droite</span><span><i style="background:color-mix(in srgb, var(--warning) 35%, transparent)"></i>Modifiée, le détail surligné</span></div>'}`;
-  const copy = scene === 34 || f.i < 0 ? "" : '<button type="button" class="hold-modal-button" data-fdcopy="←" style="margin-left:auto">Copier vers la gauche</button><button type="button" class="hold-modal-button" data-fdcopy="→">Copier vers la droite</button>';
+${scene === 34 ? "" : '<div class="l8-fd-legend"><span><i style="background:color-mix(in srgb, var(--at-coral) 30%, transparent)"></i>Seulement à gauche</span><span><i style="background:color-mix(in srgb, var(--success) 30%, transparent)"></i>Seulement à droite</span><span><i style="background:color-mix(in srgb, var(--warning) 35%, transparent)"></i>Modifiée, le détail surligné</span><span>→ ← reprennent le bloc de l’autre côté</span></div>'}`;
+  const dirty = fd.mod.l || fd.mod.r;
+  const off = dirty ? ' aria-disabled="true" title="Enregistrez ou annulez d’abord vos changements"' : "";
+  const copy = scene === 34 || f.i < 0 ? "" : `<button type="button" class="hold-modal-button" data-fdcopy="←" style="margin-left:auto"${off}>Copier vers la gauche</button><button type="button" class="hold-modal-button" data-fdcopy="→"${off}>Copier vers la droite</button>`;
+  const save = text && scene !== 34 ? `<button type="button" class="hold-modal-button is-primary" data-act="fdsave"${fd.mod[fd.side] ? "" : ' aria-disabled="true"'}${copy ? "" : ' style="margin-left:auto"'} title="Ctrl S">Enregistrer ${SIDE[fd.side]}</button>` : "";
+  const note = !text ? "Rien à modifier : ce fichier se compare, il ne s’ouvre pas en texte." : scene === 34 ? "Rien à copier." : `${fd.saved || "Les flèches du milieu reprennent un bloc de l’autre côté ; chaque côté se modifie aussi au clavier. Ctrl S enregistre le côté où est le curseur ; l’ancienne version va à la corbeille. Ctrl Z annule dans l’écran."}${copy ? " « Copier vers… » copie le fichier entier à la synchronisation." : ""}`;
   return `<div class="hold-modal-backdrop"><div class="hold-modal l8-fd" role="dialog" aria-modal="true" aria-labelledby="l8-fd-title">
 <div class="hold-modal-title" id="l8-fd-title">Comparer les fichiers : ${esc(f.name)}</div>
-<div class="l8-fd-heads">${head(LEFT_SYNC, f.l)}${head(RIGHT_SYNC, f.r)}</div>
+<div class="l8-fd-heads">${head(LEFT_SYNC, f.l, "l")}${head(RIGHT_SYNC, f.r, "r")}</div>
 ${body}
-<div class="hold-modal-note">Lecture seule. ${copy ? "« Copier vers… » fixe le sens de la ligne dans Comparer les dossiers ; la copie se fait à la synchronisation, par la file des copies." : "Rien à copier."}</div>
-<div class="hold-modal-buttons"><button type="button" class="hold-modal-button" data-act="fdclose"${copy ? "" : ' style="margin-left:auto"'}>Fermer</button>${copy}</div>
-</div></div>`;
+<div class="hold-modal-note">${note}</div>
+<div class="hold-modal-buttons"><button type="button" class="hold-modal-button" data-act="fdclose"${copy || save ? "" : ' style="margin-left:auto"'}>Fermer</button>${copy}${save}</div>
+</div></div>${fdAskHtml()}`;
 }
+// typing in one side: the row is rewritten, and the differences are counted again after a short pause
+let fdTimer = 0, fdCaret = null;
+function fdTyped(cell) {
+  const [i, k] = cell.dataset.fdedit.split(":");
+  if (!fd.mod[k] || !fd.undo.length) fdKeep();
+  fd.mod[k] = true; fd.side = k; fd.saved = "";
+  fd.rows[+i] = fdKind({ ...fd.rows[+i], [k]: T(cell.textContent) });
+  const sel = getSelection();
+  fdCaret = { id: cell.dataset.fdedit, at: sel.rangeCount ? sel.getRangeAt(0).startOffset : 0 };
+  clearTimeout(fdTimer);
+  fdTimer = setTimeout(() => { draw(); fdPutCaret(); }, 400);
+}
+function fdPutCaret() {
+  if (!fdCaret) return;
+  const cell = document.querySelector(`[data-fdedit="${fdCaret.id}"]`);
+  if (!cell) return;
+  cell.focus({ preventScroll: true });
+  const node = cell.firstChild;
+  if (!node) return;
+  const r = document.createRange(), at = Math.min(fdCaret.at, (node.textContent || "").length);
+  r.setStart(node.nodeType === 3 ? node : node.firstChild || node, node.nodeType === 3 ? at : 0); r.collapse(true);
+  getSelection().removeAllRanges(); getSelection().addRange(r);
+}
+function fdSave() {
+  const k = fd.side, f = fdFile();
+  if (!fd.mod[k]) return;
+  if (scene === 40 && !fd.conflict) { fd.ask = "disk"; return; }
+  fd.mod[k] = false; fd.ask = "";
+  const same = !fdDiffs().length;
+  fd.saved = `« ${f.name} », ${SIDE[k]} : enregistré. L’ancienne version est dans la corbeille.${same ? " Les deux fichiers sont maintenant identiques : la ligne de Comparer les dossiers devient « = »." : " La ligne de Comparer les dossiers est recomparée."}`;
+  say.textContent = fd.saved;
+}
+// scenes 38 to 40 start with the left side modified: its title and its circle taken from the right
+function fdLeftTaken() { fdReset(); fdTake(10, "←"); fdTake(1, "←"); fd.undo = []; fd.side = "l"; }
 // scene 36: Comparer les dossiers, the cursor on logo.svg, and the way into the files
 function compareOpenHtml() {
   let h = compareBHtml();
@@ -6304,13 +6399,17 @@ const CASES = [
   ["Git trop lent", "Provisoire, en attente du propriétaire. Un dépôt où Git dépasse 3 secondes : la colonne « Git » reste vide, et la ligne d’état du volet le dit à la place de la branche.", () => { }],
   ["Regrouper par", "Provisoire, en attente du propriétaire. Clic droit sur le fond de la liste › « Regrouper par » : un seul choix à la fois, « Rien » par défaut, gardé par onglet.", () => { }],
   ["Paramètres : étiquettes", "Provisoire, en attente du propriétaire. Paramètres › Affichage : le nom de chaque couleur se change ici. La ligne d’état compte les étiquettes de fichiers introuvables. Les blocs Liste et Couleurs des fichiers, inchangés, ne sont pas redessinés.", () => { }],
-  ["Comparer deux fichiers", "Ajouté le 2026-12-26. Depuis Comparer les dossiers, « logo.svg » côte à côte, en lecture seule : les lignes qui diffèrent en couleur, le détail surligné dans la ligne modifiée. Alt ↓ et Alt ↑ vont d’une différence à l’autre ; les deux côtés défilent ensemble. « Copier vers… » fixe le sens dans Comparer les dossiers.", () => { fdCur = 0; fdWs = false; }],
+  ["Comparer deux fichiers", "Ajouté le 2026-12-26. Depuis Comparer les dossiers, « logo.svg » côte à côte : les lignes qui diffèrent en couleur, le détail surligné dans la ligne modifiée. Alt ↓ et Alt ↑ vont d’une différence à l’autre. Les flèches du milieu reprennent un bloc de l’autre côté (Alt →, Alt ←) ; chaque côté se modifie aussi au clavier.", () => { fdReset(); }],
   ["Fichiers : identiques", "« membres.csv » a le même contenu des deux côtés : la ligne du haut le dit, et il n’y a rien à copier.", () => { }],
   ["Fichiers : non texte", "« compte-rendu-novembre.docx » n’est pas du texte : pas de vue ligne à ligne, seulement le verdict, la taille, la date et le premier octet qui diffère. La variante « Trop gros » montre un texte de plus de 16 Mo.", () => { }],
   ["Comparer : ouvrir deux fichiers", "Comparer les dossiers, le curseur sur « logo.svg » (≠ : même date, autre taille). Un double-clic sur la ligne, ou « Comparer les fichiers », ouvre l’écran de comparaison.", () => { }],
-  ["Fichiers : ignorer les espaces", "Le même « logo.svg » avec « Ignorer les espaces et fins de ligne » : les deux lignes qui ne changeaient que par des espaces ne comptent plus. Il reste 4 différences.", () => { fdCur = 0; fdWs = true; }],
+  ["Fichiers : ignorer les espaces", "Le même « logo.svg » avec « Ignorer les espaces et fins de ligne » : les deux lignes qui ne changeaient que par des espaces ne comptent plus. Il reste 4 différences.", () => { fdReset(); fdWs = true; }],
+  ["Fichiers : un côté modifié", "Le titre et le cercle de droite ont été repris à gauche par ←. L’en-tête de gauche porte « ● modifié » ; « Enregistrer à gauche » (Ctrl S) l’écrit, avec son encodage et ses fins de ligne, et met l’ancienne version à la corbeille. Ctrl Z défait une reprise.", () => { fdLeftTaken(); }],
+  ["Fichiers : fermer sans enregistrer", "Fermer ou Échap avec un côté modifié : Hold demande. « Ne pas enregistrer » laisse le fichier tel qu’il est sur le disque.", () => { fdLeftTaken(); fd.ask = "close"; }],
+  ["Fichiers : changé sur le disque", "Ctrl S, mais un autre programme a modifié le fichier de gauche depuis l’ouverture : rien n’est écrasé sans question. « Recharger le fichier » perd les changements de l’écran ; « Enregistrer quand même » remplace celui du disque, qui va à la corbeille.", () => { fdLeftTaken(); fd.ask = "disk"; }],
+  ["Fichiers : lecture seule", "Le fichier de droite a l’attribut « lecture seule » de Windows : il se compare, il ne se modifie pas. Ses cases ne prennent pas le curseur et les flèches vers lui sont retirées ; reprendre à gauche reste possible.", () => { fdReset(); fd.ro = "r"; }],
 ];
-const ORDER = [0, 1, 2, 3, 10, 11, 36, 33, 37, 34, 35, 4, 5, 6, 7, 8, 9, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32];
+const ORDER = [0, 1, 2, 3, 10, 11, 36, 33, 37, 38, 39, 40, 41, 34, 35, 4, 5, 6, 7, 8, 9, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32];
 // scenes drawn two ways: the second is a button under the explanation
 const VARIANTS = { 22: [["net", "Lecteur réseau"], ["zip", "Dans une archive"]], 23: [["free", "Nom libre"], ["taken", "Nom déjà pris"]], 25: [["full", "Trois ensembles"], ["empty", "Aucun ensemble"]], 35: [["bin", "Non texte"], ["big", "Trop gros"]] };
 $("#cases").innerHTML = ORDER.map((i) => `<button type="button" data-case="${i}">${CASES[i][0]}</button>`).join("");
@@ -6404,8 +6503,15 @@ document.addEventListener("click", (e) => {
   else if (d.act === "tagsdrop") { lostTags = 0; say.textContent = "Les étiquettes des fichiers introuvables sont retirées."; }
   else if (d.fdopen) return show(+d.fdopen);
   else if (d.act === "fdnext" || d.act === "fdprev") { const n = fdDiffs().length; fdCur = Math.max(0, Math.min(n - 1, fdCur + (d.act === "fdnext" ? 1 : -1))); }
-  else if (d.act === "fdclose") { show(36); say.textContent = "Retour à Comparer les dossiers."; return; }
-  else if (d.fdcopy) { const f = FD_FILES[scene === 37 ? 33 : scene], w = d.fdcopy; show(36); sync[f.i] = w; say.textContent = `« ${f.name} » : ${w === "→" ? "copié vers la droite" : "copié vers la gauche"} à la synchronisation. Le sens est fixé dans la ligne ; rien n’est copié tout de suite.`; draw(); return; }
+  else if (d.act === "fdclose") { if (fd.mod.l || fd.mod.r) fd.ask = "close"; else { show(36); say.textContent = "Retour à Comparer les dossiers."; return; } }
+  else if (d.fdtake) { const [i, w] = d.fdtake.split(":"); fdTake(+i, w); }
+  else if (d.act === "fdsave") { if (el.getAttribute("aria-disabled")) return; fdSave(); }
+  else if (d.act === "fdaskcancel") { fd.ask = ""; }
+  else if (d.act === "fdaskdrop") { show(36); say.textContent = "Fermé sans enregistrer : le fichier est resté tel qu’il est sur le disque."; return; }
+  else if (d.act === "fdasksave") { fd.ask = ""; fdSave(); if (!fd.ask) { show(36); say.textContent = fd.saved || say.textContent; return; } }
+  else if (d.act === "fdreload") { fdReset(); say.textContent = "Rechargé depuis le disque : les changements de l’écran sont perdus, Ctrl Z ne les rend pas."; }
+  else if (d.act === "fdforce") { fd.conflict = true; fdSave(); }
+  else if (d.fdcopy) { if (el.getAttribute("aria-disabled")) return; const f = fdFile(), w = d.fdcopy; show(36); sync[f.i] = w; say.textContent = `« ${f.name} » : ${w === "→" ? "copié vers la droite" : "copié vers la gauche"} à la synchronisation. Le sens est fixé dans la ligne ; rien n’est copié tout de suite.`; draw(); return; }
   else if (d.act === "dupstop") { say.textContent = "Recherche arrêtée."; return; }
   else if (d.vfmt) vconv.fmt = d.vfmt;
   else if (d.vq) vconv.q = d.vq;
@@ -6440,6 +6546,7 @@ document.addEventListener("change", (e) => {
 });
 document.addEventListener("input", (e) => {
   const t = e.target;
+  if (t.dataset && t.dataset.fdedit) { fdTyped(t); return; }
   if (t.dataset.mask) { mask[t.dataset.mask] = t.value; draw(); }
   else if (t.dataset.tname !== undefined) { tsave.name = t.value; draw(); }
   else if (t.dataset.tagname !== undefined) { tagNames[+t.dataset.tagname] = t.value; }
@@ -6449,8 +6556,11 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && scene >= 0 && (scene <= 1 || scene === 3)) { scene = scene === 3 ? 2 : -1; if (scene === 2) compareMarks(); draw(); }
   else if (scene === 4 && e.key === "Backspace" && usagePath.length && !e.target.closest("input")) { usagePath.pop(); usageCursor = 0; draw(); }
   else if (scene === 5 && !closed && (e.key === "Shift" || e.key === "Alt" || e.key === "Control")) { e.preventDefault(); dragMode = e.key === "Shift" ? "move" : e.key === "Alt" ? "link" : "copy"; draw(); }
-  else if (FD_SCENES.includes(scene) && !closed && e.key === "Escape") { show(36); }
-  else if ((scene === 33 || scene === 37) && e.altKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); fdCur = Math.max(0, Math.min(fdDiffs().length - 1, fdCur + (e.key === "ArrowDown" ? 1 : -1))); draw(); }
+  else if (FD_SCENES.includes(scene) && !closed && e.key === "Escape") { if (fd.ask) fd.ask = ""; else if (fd.mod.l || fd.mod.r) fd.ask = "close"; else { show(36); return; } draw(); }
+  else if (FD_TEXT.includes(scene) && !fd.ask && e.altKey && (e.key === "ArrowRight" || e.key === "ArrowLeft")) { e.preventDefault(); const i = fdDiffs()[fdCur]; if (i !== undefined && fdTake(i, e.key === "ArrowRight" ? "→" : "←")) fdCur = Math.min(fdCur, Math.max(0, fdDiffs().length - 1)); draw(); }
+  else if (FD_TEXT.includes(scene) && !fd.ask && e.ctrlKey && (e.key === "s" || e.key === "S")) { e.preventDefault(); fdSave(); draw(); }
+  else if (FD_TEXT.includes(scene) && !fd.ask && e.ctrlKey && (e.key === "z" || e.key === "y")) { e.preventDefault(); const [a, b] = e.key === "z" ? [fd.undo, fd.redo] : [fd.redo, fd.undo]; const was = a.pop(); if (was) { b.push({ rows: fdClone(fd.rows), mod: { ...fd.mod } }); fd.rows = was.rows; fd.mod = was.mod; fd.saved = ""; } draw(); }
+  else if (FD_TEXT.includes(scene) && !fd.ask && e.altKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); fdCur = Math.max(0, Math.min(fdDiffs().length - 1, fdCur + (e.key === "ArrowDown" ? 1 : -1))); draw(); }
   else if (scene === 36 && !closed && e.key === "Escape") { if (confirmOpen) confirmOpen = false; else closed = true; draw(); }
   else if (scene >= 10 && scene <= 11 && !closed && e.key === "Escape") { if (confirmOpen) confirmOpen = false; else closed = true; draw(); }
   else if ((scene === 6 || scene === 7) && !closed && e.key === "Escape") { closed = true; say.textContent = "Rien n’est fait."; draw(); }
@@ -6486,6 +6596,7 @@ document.addEventListener("keydown", (e) => {
     draw();
   }
 });
+document.addEventListener("focusin", (e) => { const c = e.target.closest && e.target.closest("[data-fdedit]"); if (c && fd.side !== c.dataset.fdedit.split(":")[1]) { fd.side = c.dataset.fdedit.split(":")[1]; const b = document.querySelector('[data-act="fdsave"]'); if (b) { b.textContent = `Enregistrer ${SIDE[fd.side]}`; b.toggleAttribute("aria-disabled", !fd.mod[fd.side]); if (fd.mod[fd.side]) b.removeAttribute("aria-disabled"); else b.setAttribute("aria-disabled", "true"); } } });
 document.addEventListener("dblclick", (e) => { const r = e.target.closest("[data-fdopen]"); if (r && scene === 36) show(+r.dataset.fdopen); });
 document.addEventListener("contextmenu", (e) => {
   if ((scene === 14 && e.target.closest('[data-pane="0"] .hold-tabbar')) || (scene === 18 && e.target.closest('[data-pane="0"] .hold-row')) || (scene === 31 && e.target.closest('[data-pane="0"] .hold-list') && !e.target.closest(".hold-row, .l8-grp"))) { e.preventDefault(); menuOpen = true; draw(); }
