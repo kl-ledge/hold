@@ -78,7 +78,8 @@ function Test-Mouse([string]$Work) {
         [void](Wait-Until 'the page draws them' 5 { ((Get-MarkedNames) -join ',') -eq 'f02,f03,f04,f05' })
         Assert-That ((Get-Tab).cursorName -eq 'f05') "the cursor is on « $((Get-Tab).cursorName) »"
         Save-Shot 'mouse-drag'
-        # from a marked row: the drag and drop of a later lot, nothing yet
+        # from a marked row: a drag and drop (PR 15), let go on a file of the same folder, where the entries already
+        # are: refused without words (decision 149), nothing moves and the marks stay (dnd.ps1 drives the rest)
         $from = Get-ScreenPoint $list 'f03'
         $to = Get-ScreenPoint $list 'f09'
         Assert-HoldAt $from
