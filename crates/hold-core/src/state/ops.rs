@@ -456,7 +456,7 @@ impl Core {
         self.clock = Clock(clock);
     }
 
-    fn now(&self) -> Instant {
+    pub(super) fn now(&self) -> Instant {
         (self.clock.0)()
     }
 
