@@ -203,9 +203,46 @@ pub fn refusal(sources: &[PathBuf], dest: &Path, effect: DropEffect) -> Option<D
     }
 }
 
+/// What a drag out of Hold does next, each time Windows' drag loop asks (`QueryContinueDrag`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DragNext {
+    /// The button is still held: the drag goes on.
+    Go,
+    /// The button is up: the items are dropped where the pointer is.
+    Drop,
+    /// Échap: nothing is dropped (spec « Échap annule »).
+    Cancel,
+}
+
+/// What the drag does next.
+/// - `escape_said`: Windows' loop says Échap was pressed (it learns it by the keyboard's messages
+///   of its own thread, which the drag's thread does not get while the page has the keyboard).
+/// - `escape_held`: Échap is down now, whichever window has the keyboard.
+/// - `button_held`: the left or the right button is still down.
+pub fn drag_next(escape_said: bool, escape_held: bool, button_held: bool) -> DragNext {
+    if escape_said || escape_held {
+        DragNext::Cancel
+    } else if button_held {
+        DragNext::Go
+    } else {
+        DragNext::Drop
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn escape_cancels_the_drag_however_it_is_seen_and_a_released_button_drops() {
+        // (the smoke's case: the page had the keyboard, Windows' loop never heard Échap)
+        assert_eq!(drag_next(false, true, true), DragNext::Cancel);
+        assert_eq!(drag_next(true, false, true), DragNext::Cancel);
+        // (Échap wins over a button let go at the same moment: nothing is dropped)
+        assert_eq!(drag_next(false, true, false), DragNext::Cancel);
+        assert_eq!(drag_next(false, false, true), DragNext::Go);
+        assert_eq!(drag_next(false, false, false), DragNext::Drop);
+    }
 
     fn p(s: &str) -> PathBuf {
         PathBuf::from(s)
