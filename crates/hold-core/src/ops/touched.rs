@@ -160,6 +160,12 @@ impl Work {
                     t.filled.push(dir);
                 }
             }
+            Work::CreateLinks { dest, links, .. } => {
+                t.written = links
+                    .iter()
+                    .map(|(_, name)| path::join(dest, name))
+                    .collect();
+            }
             Work::Extract { members, dest, .. } => {
                 t.written.push(dest.clone());
                 t.moved = members.iter().map(|m| path::join(dest, m.name())).collect();

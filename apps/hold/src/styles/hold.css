@@ -1502,6 +1502,7 @@ input:focus-visible {
 .hold-modal-names::-webkit-scrollbar,
 .hold-cmp-table::-webkit-scrollbar,
 .hold-cmp-dels::-webkit-scrollbar,
+.hold-mrename-names::-webkit-scrollbar,
 .hold-grid::-webkit-scrollbar {
   width: 12px;
 }
@@ -1519,6 +1520,7 @@ input:focus-visible {
 .hold-modal-names::-webkit-scrollbar-thumb,
 .hold-cmp-table::-webkit-scrollbar-thumb,
 .hold-cmp-dels::-webkit-scrollbar-thumb,
+.hold-mrename-names::-webkit-scrollbar-thumb,
 .hold-grid::-webkit-scrollbar-thumb {
   border: 3px solid transparent;
   border-radius: 6px;
@@ -1539,6 +1541,7 @@ input:focus-visible {
 .hold-modal-names::-webkit-scrollbar-track,
 .hold-cmp-table::-webkit-scrollbar-track,
 .hold-cmp-dels::-webkit-scrollbar-track,
+.hold-mrename-names::-webkit-scrollbar-track,
 .hold-grid::-webkit-scrollbar-track {
   background: transparent;
 }
@@ -3237,6 +3240,217 @@ input:focus-visible {
   color: var(--at-ink2);
 }
 
+/* ---- Lot 8: « Utilisation du disque » (Ctrl Maj U, docs/mockups/lot-8, scene « Utilisation du disque »), in the place of the other pane, as the quick view is. ---- */
+
+/* Tab gives it the keyboard (decision 70): its edge is then the coral one. */
+.l8-usage.is-keys {
+  box-shadow: 0 0 0 1px var(--at-coral);
+}
+
+.hold-bench:has(.l8-usage.is-keys) .hold-pane.is-active {
+  box-shadow: 0 0 0 1px var(--at-line);
+}
+
+.l8-usage {
+  min-height: 0;
+}
+
+.l8-usage-sum {
+  flex: none;
+  display: flex;
+  gap: 14px;
+  align-items: baseline;
+  min-height: 28px;
+  padding: 8px 12px 6px;
+  font-size: var(--text-sm);
+  color: var(--at-ink2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.l8-usage-sum b {
+  font-size: var(--text-lg);
+  color: var(--at-ink);
+  font-weight: 600;
+}
+
+.l8-usage-sum .l8-busy {
+  margin-left: auto;
+  color: var(--at-coral);
+}
+
+.l8-usage-sum .l8-stop {
+  align-self: center;
+  height: 24px;
+  padding: 0 10px;
+  font-size: var(--text-sm);
+}
+
+.l8-map {
+  position: relative;
+  flex: none;
+  height: 300px;
+  margin: 0 12px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--at-well);
+}
+
+.l8-cell {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid var(--at-pane);
+  padding: 4px 6px;
+  overflow: hidden;
+  text-align: left;
+  vertical-align: top;
+  display: block;
+  line-height: 16px;
+  font-size: var(--text-xs);
+}
+
+.l8-cell.is-dir {
+  background: color-mix(in oklab, var(--hold-folder) var(--l8-mix, 55%), var(--at-pane));
+  color: var(--at-ink);
+}
+
+.l8-cell.is-file {
+  background: var(--at-raise);
+  color: var(--at-ink2);
+}
+
+.l8-cell.is-rest {
+  background: var(--at-side);
+  color: var(--at-ink2);
+}
+
+.l8-cell:hover,
+.l8-cell.is-cursor {
+  box-shadow: inset 0 0 0 2px var(--at-coral);
+}
+
+.l8-cell b {
+  display: block;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.l8-cell span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.l8-ulist {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  margin-top: 8px;
+  border-top: 1px solid var(--at-line);
+}
+
+.l8-urow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 120px 72px 44px;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  height: 28px;
+  padding: 0 12px;
+  box-sizing: border-box;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+
+.l8-urow:hover {
+  background: var(--at-card);
+}
+
+.l8-urow.is-cursor {
+  background: var(--hold-cursor);
+  box-shadow: var(--hold-cursor-ring);
+}
+
+.l8-urow > span:first-child {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+
+.l8-urow > span:first-child > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.l8-urow .is-num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.l8-urow .is-pct {
+  text-align: right;
+  color: var(--at-ink2);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.l8-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--at-well);
+  overflow: hidden;
+}
+
+.l8-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--hold-folder);
+}
+
+.l8-urow.is-file .l8-bar > span {
+  background: var(--at-ink2);
+  opacity: 0.5;
+}
+
+.l8-urow svg {
+  flex: none;
+}
+
+.l8-urow .is-folder {
+  fill: var(--hold-folder);
+}
+
+.l8-urow .is-line {
+  fill: none;
+  stroke: var(--at-ink2);
+  stroke-width: 1.8;
+}
+
+/* What the walk could not count, and why the totals stop where they do: the pane's status line. */
+.l8-usage-notes {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--at-line);
+  font-size: var(--text-sm);
+  color: var(--at-ink2);
+}
+
+/* Under 900 px the bar gives its room to the names. */
+@media (max-width: 900px) {
+  .l8-urow {
+    grid-template-columns: minmax(0, 1fr) 64px 72px 40px;
+  }
+}
+
 /* The facts: under the quick view's content, in the viewer's column, or in the details. */
 .hold-facts {
   display: grid;
@@ -4074,6 +4288,86 @@ input:focus-visible {
 }
 .hold-mrename-foot > .hold-mrename-sum.is-refused {
   color: var(--at-coral);
+}
+
+/* ---- Lot 8: Ctrl Maj F5, « Créer un lien » (docs/mockups/lot-8, `.l8-link`): « Dans », the four kinds, the names and
+   the foot of Ctrl M ---- */
+.hold-modal.hold-link {
+  width: min(640px, calc(100vw - 32px));
+  max-height: min(660px, calc(100vh - 32px));
+  overflow-y: auto;
+}
+/* (only the list gives up height in a low window; the window scrolls when that is not enough) */
+.hold-link > * {
+  flex-shrink: 0;
+}
+/* (« Dans » is a text, not a field: the links go to the other pane's folder, decision 86) */
+.hold-link-dest {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.hold-link-dest > span:first-child {
+  font-size: var(--text-sm);
+  color: var(--at-ink2);
+}
+.hold-link-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--hold-mono);
+  font-size: var(--text-sm);
+  user-select: text;
+}
+.hold-link-kinds {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--at-line);
+  border-radius: var(--radius-sm);
+  background: var(--at-pane);
+}
+.hold-link-kind {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 1px 10px;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+.hold-link-kind + .hold-link-kind {
+  border-top: 1px solid var(--at-line);
+}
+.hold-link-kind input {
+  accent-color: var(--at-coral);
+  margin: 3px 0 0;
+}
+.hold-link-kind b {
+  font-weight: 500;
+}
+.hold-link-kind > small {
+  grid-column: 2;
+  font-size: var(--text-xs);
+  line-height: 16px;
+  color: var(--at-ink2);
+}
+.hold-link-kind.is-off {
+  cursor: default;
+}
+.hold-link-kind.is-off b,
+.hold-link-kind.is-off > small:not(.hold-link-why) {
+  opacity: 0.55;
+}
+.hold-link-kind > small.hold-link-why {
+  color: var(--at-coral);
+}
+.hold-link > .hold-mrename-names {
+  flex: 1 1 auto;
+  min-height: 57px;
+  max-height: 120px;
+  overflow: auto;
+  border: 1px solid var(--at-line);
+  border-radius: var(--radius-sm);
+  background: var(--at-pane);
 }
 
 /* ---- Lot 8: « Comparer les dossiers » (docs/mockups/lot-8, variant B `.l8-cmp`): the two folders face to face around

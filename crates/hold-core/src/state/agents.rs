@@ -383,6 +383,7 @@ impl Core {
             | Work::NewFolder { .. }
             | Work::NewFile { .. }
             | Work::Paste { .. }
+            | Work::CreateLinks { .. }
             | Work::Extract { .. }
             | Work::Compress { .. }
             | Work::Unpack { .. } => true,
@@ -833,6 +834,7 @@ fn not_allowed(work: &Work) -> Option<&'static str> {
         | Work::NewFolder { .. }
         | Work::NewFile { .. }
         | Work::Paste { .. }
+        | Work::CreateLinks { .. }
         | Work::OpenMember { .. }
         | Work::Compress { .. }
         | Work::Check { .. }

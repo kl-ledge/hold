@@ -25,6 +25,9 @@ mod intents;
 mod jumps;
 mod kept;
 mod keys;
+mod links;
+#[cfg(test)]
+mod links_tests;
 mod multi_rename;
 mod ops;
 mod outside;
@@ -154,6 +157,7 @@ pub use keys::{
     FileFault, KEYMAP_FILE_MAX, KeyCategoryView, KeyCell, KeyDone, KeyLoser, KeyRow, KeymapFileJob,
     KeymapPreview, KeymapState, KeysView, SchemeDiffRow,
 };
+pub use links::{LinkCheckJob, LinkKindView, LinkView, NO_LINK_HERE};
 pub use multi_rename::{MultiRenameView, NO_MULTI_RENAME, RenameLineView, RenameLines};
 pub use ops::{
     Asker, BinCheckJob, Conflict, ConflictChoice, DestCheckJob, DestRefused, Facts, OpAnswer,
@@ -392,6 +396,8 @@ pub struct Effects {
     /// Whether the names committed in the rename field of results tabs are taken in their
     /// result's folder.
     pub rename_checks: Vec<RenameCheckJob>,
+    /// What Windows allows for Ctrl Maj F5's links (lot 8).
+    pub link_checks: Vec<LinkCheckJob>,
     /// Passwords typed, to try on their archives.
     pub passwords: Vec<PasswordJob>,
     /// Accounts to connect Windows to a server with.
@@ -503,6 +509,7 @@ impl Effects {
         self.bin_checks.extend(other.bin_checks);
         self.dest_checks.extend(other.dest_checks);
         self.rename_checks.extend(other.rename_checks);
+        self.link_checks.extend(other.link_checks);
         self.passwords.extend(other.passwords);
         self.accounts.extend(other.accounts);
         self.password_stops.extend(other.password_stops);
@@ -573,6 +580,7 @@ impl Effects {
             && self.bin_checks.is_empty()
             && self.dest_checks.is_empty()
             && self.rename_checks.is_empty()
+            && self.link_checks.is_empty()
             && self.passwords.is_empty()
             && self.accounts.is_empty()
             && self.password_stops.is_empty()
@@ -737,6 +745,8 @@ pub struct Core {
     pub(crate) known_folders: Vec<KnownFolder>,
     /// Ctrl M's window, while it is open (lot 8).
     pub(crate) multi_rename: Option<multi_rename::MultiRenameWin>,
+    /// Ctrl Maj F5's window, while it is open (lot 8).
+    pub(crate) link: Option<links::LinkWin>,
     /// Utilisation du disque, while it is open (lot 8).
     pub(crate) disk_usage: Option<disk_usage::Usage>,
     /// The last measure's token.
@@ -808,6 +818,7 @@ impl Core {
             search: search::Searches::new(&settings.search_history, &settings.index_drives),
             advanced: None,
             multi_rename: None,
+            link: None,
             compare: None,
             compare_kept: settings.compare,
             disk_usage: None,
