@@ -628,6 +628,58 @@ impl Hub {
         lock(&self.inner.core).command_history()
     }
 
+    /// What the drag picture says while `items` hover tab `tab` (or `into`, a folder of its
+    /// list or of the sidebar) with `keys` held (lot 8): read under the lock, no disk.
+    pub fn drop_hint(
+        &self,
+        tab: TabId,
+        into: Option<PathBuf>,
+        items: &[PathBuf],
+        keys: hold_core::dnd::DropKeys,
+    ) -> hold_core::state::DropHint {
+        lock(&self.inner.core).drop_hint(tab, into, items, keys)
+    }
+
+    /// The paths a drag pressed on row `row` of tab `tab`'s list drawn at `generation` takes
+    /// out of Hold (lot 8): read under the lock, no disk.
+    pub fn drag_paths(&self, tab: TabId, generation: u64, row: u32) -> Vec<PathBuf> {
+        lock(&self.inner.core).drag_paths(tab, generation, row)
+    }
+
+    /// The folder a drag hovering row `row` of tab `tab`'s list drawn at `generation` would
+    /// drop into (lot 8): read under the lock, no disk.
+    pub fn row_folder(&self, tab: TabId, generation: u64, row: u32) -> Option<PathBuf> {
+        lock(&self.inner.core).row_folder(tab, generation, row)
+    }
+
+    /// `paths` dropped onto tab `tab` (or `into`) with `keys` held (lot 8): which of them are
+    /// folders is read on a thread of its own ([`Outside::is_dir`], the disk may be slow), then
+    /// the state starts the copy or the move. Returns at once.
+    pub fn drop_files(
+        &self,
+        tab: TabId,
+        into: Option<PathBuf>,
+        paths: Vec<PathBuf>,
+        keys: hold_core::dnd::DropKeys,
+    ) {
+        let me = self.inner.me.clone();
+        let out = self.inner.out.clone();
+        let _ = std::thread::Builder::new()
+            .name("hold-drop".into())
+            .spawn(move || {
+                let items: Vec<(PathBuf, bool)> = paths
+                    .into_iter()
+                    .map(|p| {
+                        let dir = out.is_dir(&p);
+                        (p, dir)
+                    })
+                    .collect();
+                if let Some(inner) = me.upgrade() {
+                    inner.intent(move |core| core.on_drop(tab, into, items, keys));
+                }
+            });
+    }
+
     /// Where the drives go: into the state, then a snapshot.
     pub fn drives_sink(&self) -> Arc<dyn DrivesSink> {
         Arc::new(DrivesTo(self.inner.me.clone()))
