@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { middle } from "../lib/middle";
+import { middle, pathRoot } from "../lib/middle";
 import type { DuplicatesView } from "../lib/snapshot";
 
 /** What the duplicates' controls ask Rust; the pane binds them to the commands. */
@@ -212,9 +212,9 @@ function usePathChars(list: RefObject<HTMLDivElement | null>, again: unknown): n
 }
 
 /**
- * The groups and their copies. A copy's folder is cut by the middle, the drive and the last folders kept (decision
- * 253, as the search's « Dossier » column): what tells two copies apart is at the end of their folders. The whole
- * path is the tip.
+ * The groups and their copies. A copy's folder is cut by the middle with the search's `middle()`, only its root kept
+ * at the start (`C:\…s du téléphone\Marie`, decision 253): the copies of a group share the start of their folders,
+ * what tells them apart is at the end. The whole path is the tip.
  * @param props - `dups`, the search with its groups; `act`, its commands.
  * @returns The list.
  */
@@ -242,7 +242,7 @@ function DupList({ dups, act }: { dups: DuplicatesView; act: DupActions }) {
             >
               <span className="l8-dmark" />
               <span className="l8-dpath" title={copy.path}>
-                {chars === null ? copy.folder : middle(copy.folder, chars)}
+                {chars === null ? copy.folder : middle(copy.folder, chars, pathRoot(copy.folder) || undefined)}
               </span>
               <span className="l8-ddate">{copy.date}</span>
               {copy.protected && <span className="l8-dwhy">{PROTECTED}</span>}
