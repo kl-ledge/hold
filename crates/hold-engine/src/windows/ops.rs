@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hold_archive::{LINKS_NAMED, Secret};
+use hold_core::links::{LinkKind, NO_SYMLINK};
 use hold_core::listing::ListError;
 use hold_core::multi_rename::{self, Stopped};
 use hold_core::ops::check::quoted;
@@ -99,6 +100,7 @@ impl OpSource for WinOps {
             Work::MultiRename { dir, names } => run.rename_all(dir, names),
             Work::NewFolder { path } => run.new_folder(path),
             Work::NewFile { path } => run.new_file(path),
+            Work::CreateLinks { kind, dest, links } => run.create_links(*kind, dest, links),
             Work::Extract {
                 archive,
                 members,
@@ -191,6 +193,16 @@ impl OpSource for WinOps {
     }
 
     /// NTFS finds a name without case: anything there is taken. Its name is given as typed.
+    fn link_facts(
+        &self,
+        sources: &[PathBuf],
+        dest: &Path,
+        names: &[String],
+    ) -> hold_core::links::LinkFacts {
+        let _no_box = NoErrorBox::enter();
+        hold_win::links::facts(sources, dest, names)
+    }
+
     fn name_taken(&self, path: &Path) -> Option<String> {
         std::fs::symlink_metadata(verbatim(path)).ok()?;
         Some(
@@ -1500,6 +1512,34 @@ impl<'a> Run<'a> {
         match made {
             Ok(p) => self.out.done.push(Done::Created { path: p }),
             Err(e) => self.fail(name_of(at), self.why(&e)),
+        }
+    }
+
+    /// Ctrl Maj F5: each link in turn; a name taken meanwhile is not replaced, that link fails.
+    /// Each one made is undone by sending it to the recycle bin.
+    fn create_links(&mut self, kind: LinkKind, dest: &Path, links: &[(Source, String)]) {
+        let total = links.len() as u64;
+        for (i, (source, name)) in links.iter().enumerate() {
+            if self.ctl.cancelled() {
+                break;
+            }
+            self.ctl.progress(Progress {
+                items: i as u64,
+                total_items: total,
+                ..Progress::default()
+            });
+            let at = path::join(dest, name);
+            match hold_win::links::create(kind, &source.path, &at) {
+                Ok(()) => self.out.done.push(Done::Created { path: at }),
+                Err(e) => {
+                    let why = match e.raw_os_error() {
+                        Some(hold_win::links::PRIVILEGE_NOT_HELD) => NO_SYMLINK.to_string(),
+                        Some(code) => self.code(code),
+                        None => e.to_string(),
+                    };
+                    self.fail(name.clone(), why);
+                }
+            }
         }
     }
 
@@ -3626,6 +3666,68 @@ mod tests {
             });
             let done = done.recv_timeout(std::time::Duration::from_secs(30));
             done.expect("the operation waits: a window is open")
+        }
+
+        /// Ctrl Maj F5: each kind made in one operation, one `Done::Created` per link; a name
+        /// taken meanwhile fails that link and is not replaced. The stamp the undo compares is the
+        /// link's own: a junction is told from its folder, so Ctrl Z sends the link, not what it
+        /// points to. (The recycle bin itself is not used here: never the person's.)
+        #[test]
+        fn links_are_made_never_replacing_and_stamped_as_links() {
+            use hold_core::links::LinkKind;
+            let b = Scratch::new("links");
+            let at = |n: &str| b.0.join(n);
+            std::fs::create_dir(at("Photos")).unwrap();
+            std::fs::write(at("Photos").join("a.jpg"), "a").unwrap();
+            std::fs::write(at("budget.xlsx"), "x").unwrap();
+            std::fs::create_dir(at("dest")).unwrap();
+            std::fs::write(at("dest").join("budget - Raccourci.lnk"), "pris").unwrap();
+            let ctl = OpCtl::answering(|_| Vec::new());
+            let make = |kind, links: Vec<(&str, &str)>| {
+                let links = (links.into_iter())
+                    .map(|(from, to)| (source(&at(from)), to.to_string()))
+                    .collect();
+                let work = Work::CreateLinks {
+                    kind,
+                    dest: at("dest"),
+                    links,
+                };
+                engine().run(&work, &ctl)
+            };
+            let out = make(
+                LinkKind::Shortcut,
+                vec![
+                    ("Photos", "Photos - Raccourci.lnk"),
+                    ("budget.xlsx", "budget - Raccourci.lnk"),
+                ],
+            );
+            assert_eq!(
+                out.done,
+                [Done::Created {
+                    path: at("dest").join("Photos - Raccourci.lnk")
+                }]
+            );
+            assert_eq!(out.failed.len(), 1, "{:?}", out.failed);
+            assert_eq!(out.failed[0].name, "budget - Raccourci.lnk");
+            let kept = at("dest").join("budget - Raccourci.lnk");
+            assert_eq!(std::fs::read_to_string(&kept).unwrap(), "pris");
+            let out = make(LinkKind::Junction, vec![("Photos", "Photos")]);
+            assert!(out.failed.is_empty(), "{:?}", out.failed);
+            let link = at("dest").join("Photos");
+            assert_eq!(std::fs::read_to_string(link.join("a.jpg")).unwrap(), "a");
+            let (of_link, of_folder) = (stamp_of(&link).unwrap(), stamp_of(&at("Photos")).unwrap());
+            assert!(!of_link.same_item(&of_folder), "{of_link:?} {of_folder:?}");
+            assert!(unchanged(&link, Some(&of_link)));
+            let out = make(LinkKind::Hard, vec![("budget.xlsx", "budget.xlsx")]);
+            assert!(out.failed.is_empty(), "{:?}", out.failed);
+            std::fs::write(at("budget.xlsx"), "y").unwrap();
+            assert_eq!(
+                std::fs::read_to_string(at("dest").join("budget.xlsx")).unwrap(),
+                "y"
+            );
+            // the junction goes first, so that taking the scratch away never goes through it
+            std::fs::remove_dir(&link).unwrap();
+            assert!(at("Photos").join("a.jpg").exists());
         }
 
         /// Refuses `rights` on `at` to everyone while `f` runs; false, said, when icacls does not
