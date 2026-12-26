@@ -28,12 +28,13 @@ use hold_core::ops::messages;
 use hold_core::ops::names::free_name;
 use hold_core::ops::{About, Done, Failure, Mode, OnConflict, Outcome, Progress, Resolve, Source};
 use hold_core::ops::{Stamp, Work};
-use hold_core::remote::RemoteLocation;
+use hold_core::remote::{ConnectionId, RemoteLocation};
 use hold_core::state::{Conflict, Facts, RoomChoice};
 use sha2::{Digest, Sha256};
 
 use crate::ops::OpCtl;
 use crate::remote::{RemoteError, Session};
+use crate::remote_journal::{Journal, Stage, Step};
 use crate::remote_ops::{RemoteOps, join, last_name};
 
 /// Bytes between two progress reports.
@@ -186,6 +187,10 @@ struct FileDone {
 
 /// A copy under way: its random name part, its counters.
 struct Run<'a> {
+    /// The journal of its sending to servers.
+    journal: Journal,
+    /// The connection of the file being sent.
+    to: Option<ConnectionId>,
     ops: &'a RemoteOps,
     ctl: &'a OpCtl,
     /// `<copie>`: 8 characters of its own.
@@ -366,7 +371,11 @@ impl<'a> Run<'a> {
                     }
                 }
                 Err(e) => {
-                    let _ = session.remove_file(&temp);
+                    // (cut for good: the journal keeps it, for the reconnection)
+                    if e != RemoteError::Lost {
+                        let _ = session.remove_file(&temp);
+                        self.forget(folder, name);
+                    }
                     return Err(e);
                 }
             }
@@ -378,13 +387,17 @@ impl<'a> Run<'a> {
             RemoteError::Other(messages::copy_differs(name))
         };
         if there != size {
+            self.forget(folder, name);
             return Err(differs());
         }
+        let mut hash = None;
         if let Some(h) = session.check_file(&temp, size) {
             if local_hash(from, size).map_err(|e| local(&e))? != h {
+                self.forget(folder, name);
                 return Err(differs());
             }
             done.verified = true;
+            hash = Some(h);
         }
         let target = join(folder, name);
         if let Some(was) = replace {
@@ -394,9 +407,11 @@ impl<'a> Run<'a> {
                 .is_some_and(|now| !unchanged(&was, &now))
             {
                 let _ = session.remove_file(&temp);
+                self.forget(folder, name);
                 return Err(RemoteError::Changed);
             }
             let aside = join(folder, &old_name(name, &self.copy));
+            self.note(folder, name, &temp, Some(&aside), hash, Stage::Aside)?;
             match session.rename(&target, &aside) {
                 Ok(()) => done.old = Some(aside),
                 Err(RemoteError::NotFound) => {}
@@ -406,13 +421,57 @@ impl<'a> Run<'a> {
         if !session.refuses_taken_names() && session.stat(&target)?.is_some() {
             return Err(RemoteError::Exists);
         }
+        let aside = done.old.clone();
+        self.note(
+            folder,
+            name,
+            &temp,
+            aside.as_deref(),
+            hash,
+            Stage::Publishing,
+        )?;
         session.rename(&temp, &target)?;
+        self.forget(folder, name);
         Ok(done)
     }
 
-    /// A free temporary name for `name` in `folder` on a server.
+    /// Notes in the journal the step about to be sent for `name` in `folder`.
+    fn note(
+        &mut self,
+        folder: &str,
+        name: &str,
+        temp: &str,
+        aside: Option<&str>,
+        hash: Option<[u8; 32]>,
+        stage: Stage,
+    ) -> Result<(), RemoteError> {
+        let Some(connection) = self.to else {
+            return Ok(());
+        };
+        self.journal
+            .note(Step {
+                connection,
+                folder: folder.to_string(),
+                name: name.to_string(),
+                temp: temp.to_string(),
+                aside: aside.map(str::to_string),
+                hash,
+                stage,
+            })
+            .map_err(|e| local(&e))
+    }
+
+    /// `name` in `folder` is settled: out of the journal.
+    fn forget(&mut self, folder: &str, name: &str) {
+        if let Some(connection) = self.to {
+            self.journal.done(connection, folder, name);
+        }
+    }
+
+    /// A free temporary name for `name` in `folder` on a server, noted in the journal before
+    /// it is written.
     fn new_temp(
-        &self,
+        &mut self,
         session: &Arc<dyn Session>,
         folder: &str,
         name: &str,
@@ -422,7 +481,10 @@ impl<'a> Run<'a> {
             let temp = join(folder, &temp_name(name, &self.copy, *n));
             // (made by the first write, exclusively: a name taken meanwhile is met there)
             match session.stat(&temp)? {
-                None => return Ok(temp),
+                None => {
+                    self.note(folder, name, &temp, None, None, Stage::Sending)?;
+                    return Ok(temp);
+                }
                 Some(_) => *n += 1,
             }
         }
@@ -807,10 +869,13 @@ pub(crate) fn transfer(ops: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
             }),
         }
     }
+    let copy = copy_name();
     let mut run = Run {
         ops,
         ctl,
-        copy: copy_name(),
+        journal: Journal::new(ops.journals.as_deref(), &copy),
+        to: None,
+        copy,
         progress: Progress {
             total_bytes: items.iter().map(|i| i.size).sum(),
             total_items: items.iter().filter(|i| !i.dir).count() as u64,
@@ -924,6 +989,10 @@ pub(crate) fn transfer(ops: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
                 Some(Fate::Skip) => break None,
                 Some(Fate::Write { name, replace }) => (name, replace),
                 None => (item.to.name(), None),
+            };
+            run.to = match &parent_end {
+                End::Server(_, at) => Some(at.connection),
+                End::Disk(_) => None,
             };
             let copied = match (&item.from, &parent_end) {
                 (End::Disk(from), End::Server(s, at)) => {
