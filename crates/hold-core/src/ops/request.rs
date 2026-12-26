@@ -245,6 +245,15 @@ pub enum Work {
         /// What each of `answers` was given for; the file's path in its archive is after the archive's.
         asked: Vec<About>,
     },
+    /// Changes an archive Hold can change (lot 8): F5 or a drop into it, F7, F2, F8 there. It is
+    /// written again beside itself, read back, and put in its place at once; not undone (decision
+    /// 32): nothing goes to the recycle bin.
+    EditArchive {
+        /// The archive.
+        archive: PathBuf,
+        /// What changes in it.
+        edit: ArchiveEdit,
+    },
     /// Reads all of `archives` and compares it with what was packed, writing nothing (Alt Shift F9).
     /// Not undone: there is nothing to undo.
     Check {
@@ -312,6 +321,39 @@ pub struct CutCopy {
     pub cut_ms: i64,
     /// Each copy is read back and compared.
     pub verify: bool,
+}
+
+/// What a [`Work::EditArchive`] changes. A path in the archive has `/` between its parts, `""`
+/// for its top.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ArchiveEdit {
+    /// Files and folders of the disk copied into the folder `inner`: a name taken there gets a
+    /// number (`a (2).txt`).
+    Add {
+        /// The entries.
+        sources: Vec<Source>,
+        /// The folder of the archive.
+        inner: String,
+    },
+    /// An empty folder `name` made in the folder `inner`.
+    NewFolder {
+        /// The folder of the archive.
+        inner: String,
+        /// The new folder's name.
+        name: String,
+    },
+    /// The member `from` given the name `name`, in its folder; a folder's members follow it.
+    Rename {
+        /// The member.
+        from: String,
+        /// Its new name.
+        name: String,
+    },
+    /// Members removed, a folder with all it holds: never to the recycle bin.
+    Delete {
+        /// The members.
+        members: Vec<String>,
+    },
 }
 
 /// One copy of a synchronisation ([`Work::Sync`]).
@@ -459,7 +501,9 @@ impl Work {
     /// one asks for a password: [`Outcome::archive`].)
     pub fn archive(&self) -> Option<&Path> {
         match self {
-            Work::Extract { archive, .. } | Work::OpenMember { archive, .. } => Some(archive),
+            Work::Extract { archive, .. }
+            | Work::OpenMember { archive, .. }
+            | Work::EditArchive { archive, .. } => Some(archive),
             _ => None,
         }
     }
@@ -498,7 +542,9 @@ impl Work {
             Work::NewFolder { path } | Work::NewFile { path } | Work::Paste { path, .. } => {
                 path::parent(path)
             }
-            Work::OpenMember { archive, .. } => path::parent(archive),
+            Work::OpenMember { archive, .. } | Work::EditArchive { archive, .. } => {
+                path::parent(archive)
+            }
             Work::Check { archives } => path::parent(archives.first()?),
             Work::Steps(steps) => path::parent(match steps.first()? {
                 Step::Recycle(path, _)
@@ -526,6 +572,15 @@ impl Work {
             // (the members are no paths of the disk)
             Work::Extract { archive, dest, .. } => vec![archive.clone(), dest.clone()],
             Work::OpenMember { archive, .. } => vec![archive.clone()],
+            // (what is added, then the archive written)
+            Work::EditArchive { archive, edit } => {
+                let mut all = match edit {
+                    ArchiveEdit::Add { sources, .. } => of(sources),
+                    _ => Vec::new(),
+                };
+                all.push(archive.clone());
+                all
+            }
             Work::Compress { sources, dest, .. } => {
                 let mut all = of(sources);
                 all.push(dest.clone());
@@ -650,9 +705,9 @@ pub enum Step {
     RecycleMade {
         /// The folder.
         path: PathBuf,
-        /// What the extraction left there.
+        /// What the operation left there.
         seen: Option<Stamp>,
-        /// What it made in it ([`Done::Unpacked`]).
+        /// What it made in it ([`Done::Unpacked`], [`Done::Copied`]).
         made: Made,
     },
     /// Back from the recycle bin: `bin` is where it lies there, `to` where it goes.
@@ -702,6 +757,8 @@ pub enum Done {
         from: PathBuf,
         /// The copy.
         to: PathBuf,
+        /// All that was made in it, for a folder.
+        made: Option<Made>,
     },
     /// An item moved.
     Moved {
@@ -761,8 +818,8 @@ pub enum Done {
     },
 }
 
-/// The files and the folders an extraction made in a folder: their path from it, and what they
-/// were as they were made. An archive can hold a great many: they are never copied.
+/// The files and the folders an extraction, or a copy, made in a folder: their path from it, and
+/// what they were as they were made. There can be a great many: they are never copied.
 pub type Made = Arc<[(PathBuf, Stamp)]>;
 
 /// An item an operation could not do, for the card's « Détails ».

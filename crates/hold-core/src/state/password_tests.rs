@@ -22,6 +22,7 @@ fn inside(file: &str, inner: &str, kind: &str) -> Place {
         file: file.into(),
         inner: inner.into(),
         kind: kind.into(),
+        editable: false,
     })
 }
 

@@ -1,0 +1,116 @@
+# Arborescence (Ctrl F8)
+
+Date : 2026-12-26 · État : **maquette remise à coord pour la propriétaire ; décisions 1 à 4 retenues par pilot-lead le 2026-12-26 à 10:59Z**. Ce travail est hors du lot 8 : il a sa spec, son plan et ses décisions, numérotées depuis 1. La propriétaire autorise le push, la PR, le merge et la release pour ce travail (2026-12-26 à 10:25Z, via coord).
+
+La maquette fait foi pour les textes, les mesures et les comportements : [`docs/mockups/arborescence/index.html`](../mockups/arborescence/index.html). Elle s'ouvre dans un navigateur et tout s'y clique. Ses captures claires et sombres sont dans [`captures/`](../mockups/arborescence/captures/).
+
+## Intention
+
+Juste après la vue à plat, la propriétaire a demandé, le 2026-12-26 : « Lance aussi la vue arborescence s'il te plait ». Elle veut, comme avec `Ctrl F8` dans Total Commander, voir l'arbre des dossiers d'un lecteur dans le volet, s'y déplacer au clavier et ouvrir un dossier.
+
+## Objectifs
+
+- Voir où l'on est dans le lecteur : l'arbre est déplié jusqu'au dossier ouvert.
+- Aller vite à un autre dossier du lecteur, au clavier ou à la souris.
+- Créer, copier, déplacer, renommer ou supprimer un dossier depuis l'arbre.
+
+## Hors du travail, idées pour plus tard
+
+- L'arbre fixe à côté des deux volets, l'option « arbre séparé » de Total Commander.
+- L'arbre de l'intérieur d'une archive et celui d'une source distante.
+- Un arbre dans la barre latérale : elle garde ses favoris, ses dossiers et ses lecteurs, sans arbre.
+
+## À éviter
+
+- Une seconde source de vérité pour les dossiers. L'arbre lit les dossiers comme la liste les lit, avec le même lecteur, les mêmes règles pour les cachés et la même surveillance ; il ne tient pas son propre catalogue.
+- Un lecteur réseau lent qui fige l'arbre ou le volet.
+- Suivre une jonction en boucle.
+- Remplir l'historique du volet à chaque flèche.
+
+## Approches
+
+| | Approche | Pour | Contre |
+|---|---|---|---|
+| **A (retenue)** | L'arbre prend la place de la liste dans le volet actif | Comme Total Commander ; rien à placer, à un ou deux volets | On ne voit pas l'arbre et la liste à la fois |
+| B | Un arbre fixe à côté des volets | L'arbre et la liste à la fois | Une troisième colonne, déjà prise par la barre latérale ; idée pour plus tard |
+| C | Un arbre dans la barre latérale | Rien de nouveau à placer | La barre deviendrait une seconde source de vérité ; écartée par la spec de la barre latérale |
+
+## Comportement
+
+**Entrer et sortir.**
+- `Ctrl F8` remplace la liste du volet actif par l'arbre de son lecteur. L'arbre est déplié jusqu'au dossier ouvert, le curseur dessus.
+- `Entrée`, `Ctrl F8` ou un double-clic ouvrent dans la liste le dossier sous le curseur ; c'est un changement de dossier ordinaire, qui entre dans l'historique.
+- `Échap` revient à la liste sans changer de dossier (décision 1).
+- L'autre volet n'est pas touché.
+
+**Le chemin.** Le fil d'Ariane suit le curseur de l'arbre. Il est précédé de la pastille « Arborescence », dont l'info-bulle dit « Arborescence (Ctrl F8) ». Le masque n'est pas affiché. L'onglet garde le nom du dossier du volet. La ligne grise dit « Arborescence de D: · Entrée ouvre · Échap revient à « berth » ». Le pied du volet dit « 9 dossiers affichés », avec « · cachés montrés » sous `Ctrl H`. L'invite de la ligne de commande reste celle du dossier du volet.
+
+**L'arbre.**
+- La racine est le lecteur (`D:\`), et chaque niveau est décalé de 16 px.
+- Une ligne fait 28 px, comme la liste. Elle porte un triangle quand le dossier a des sous-dossiers ou n'a pas encore été lu, l'icône de dossier et le nom.
+- Les lignes de l'arbre relient chaque dossier à son parent, comme dans `tree` (ajouté le 2026-12-26 à la demande de la propriétaire) :
+  - le trait vertical d'un niveau part sous le triangle du parent, dans sa colonne, et continue tant que ce parent a d'autres sous-dossiers plus bas ;
+  - un coude `├` mène à chaque sous-dossier, et `└` au dernier ; le coude s'arrête avant le triangle, ou avant l'icône quand il n'y a pas de triangle ;
+  - « Lecture… » est relié comme un dernier sous-dossier ;
+  - les traits font 1 px, de la couleur des filets forts du thème (`--at-line3`), en sombre comme en clair. Ils sont dessinés, et non écrits avec des caractères ;
+  - ils tiennent dans l'indentation de 16 px, et la hauteur des lignes ne change pas. Ils restent visibles sous le curseur et au survol.
+- Le dossier du volet est en gras, suivi d'un point corail (« Le dossier du volet »).
+- Le curseur a l'allure du curseur de la liste.
+- Les sous-dossiers sont triés par nom, comme dans la liste triée par nom, quel que soit le tri du volet.
+
+**Se déplacer.**
+- `↑` et `↓` passent d'un dossier visible à l'autre. `Début` et `Fin` vont au premier et au dernier, `PgPréc` et `PgSuiv` d'une page.
+- `→` déplie un dossier replié ; sur un dossier déplié, il descend au premier sous-dossier.
+- `←` replie un dossier déplié ; sur un dossier replié, il remonte au parent.
+- Taper des lettres saute au dossier visible suivant qui commence ainsi. Les lettres tapées vite s'enchaînent, comme dans la liste.
+- Un clic place le curseur, et un clic sur le triangle déplie ou replie.
+
+**Le chargement.**
+- Il se fait niveau par niveau, quand on déplie. Seuls les dossiers jusqu'au dossier ouvert sont lus à l'ouverture.
+- La lecture se fait à part. Un dossier qui tarde affiche « Lecture… Échap abandonne » sous lui, avec un petit indicateur. La ligne grise dit « Z:\Photos ne répond pas encore · Échap abandonne ce dossier ». Le reste de l'arbre répond.
+- `Échap` pendant une lecture abandonne ce dossier, sans quitter l'arbre. Le dossier dit alors « non lu · → relit », et `→` le relit.
+- Un dossier illisible ne se déplie pas. La ligne d'alerte dit « « Scans privés » : accès refusé. ».
+- Un dossier créé, renommé ou supprimé, par Hold ou hors de Hold, se met à jour dans l'arbre par la surveillance qui sert déjà la liste, pour les dossiers dépliés.
+
+**Liens et cachés.**
+- Une jonction ou un lien symbolique vers un dossier est affiché avec l'icône de lien et sa cible en Geist Mono (« → E:\Archives\Projets »).
+- Il ne se déplie jamais tout seul, même sur le chemin du dossier ouvert ; `→` le déplie à la demande, un niveau à la fois (décision 3).
+- Un dossier déjà déplié plus haut dans la même branche n'est pas redéplié sous un lien. La ligne d'alerte dit « « Anciens » mène à un dossier déjà ouvert plus haut. ».
+- Les dossiers cachés et système suivent `Ctrl H`, comme la liste : masqués, ils ne sont pas dans l'arbre ; montrés, ils sont plus pâles, à leur place. Si le curseur était sur un dossier caché qu'on masque, il remonte au premier parent visible.
+
+**Agir sur un dossier.**
+- `F7` ouvre la fenêtre habituelle « Nouveau dossier » (lot 3) pour le dossier sous le curseur, avec la ligne « Dans D:\Projets\2026\berth\ ». Ses refus et `a\b\c` sont ceux de la liste. Le nouveau dossier apparaît sous le curseur, déplié, et le curseur se place dessus (décision 4).
+- `F5` et `F6` copient ou déplacent le dossier sous le curseur vers l'autre volet, avec leur fenêtre habituelle. `F8` et `Maj Suppr` le suppriment, avec leur confirmation. `F2` et `Maj F6` le renomment, dans la fenêtre de renommage puisque l'arbre n'a pas de renommage sur place.
+- Tout passe par la file des copies, et `Ctrl Z` défait comme ailleurs.
+- `F3`, `F4`, `Maj F4`, `Ctrl M`, la sélection (`Espace`, `Inser`) et le filtre rapide n'ont pas de sens dans l'arbre. Ils sont sans effet, et la barre des touches grise F3 et F4.
+- Le menu contextuel d'un dossier est celui de la liste : un clic droit sur une ligne de l'arbre l'ouvre.
+
+**Ce qui n'a pas d'arbre.** Dans une archive, une source distante ou un onglet de résultats, `Ctrl F8` est refusé dans la ligne d'alerte : « L'arborescence montre les dossiers d'un lecteur. ». Un partage `\\serveur\partage` ouvert comme un dossier a son arbre, dont la racine est le partage.
+
+**Accès.**
+- L'arbre est un `tree` dont chaque ligne est un `treeitem` avec `aria-level`, `aria-expanded` et `aria-selected`.
+- Le nom lu dit « jonction vers … », « caché » et « dossier du volet ».
+- La fin d'une lecture lente s'annonce dans la région d'état.
+- L'animation de l'indicateur et du triangle s'arrête sous « réduire les animations ».
+
+## Décisions prises par Ledge
+
+Retenues par pilot-lead le 2026-12-26 à 10:59Z, comme Ledge les recommandait ; la maquette les montre. La décision 1 ajuste le point 3 de la demande de coord (« le dossier choisi dans l'arbre suit le volet ») : le volet ne change de dossier qu'avec `Entrée` ou `Ctrl F8`. pilot-lead l'a signalé à coord.
+
+1. **`Échap` revient au dossier de départ ; `Entrée` et `Ctrl F8` ouvrent le dossier choisi.** Le volet ne change de dossier qu'à l'ouverture : parcourir l'arbre ne remplit pas l'historique, et `Échap` annule comme partout dans Hold. Écarté : le dossier du volet qui suit chaque flèche, comme dans Total Commander, ce qui lirait chaque dossier traversé et remplirait l'historique.
+2. **L'arbre prend la place de la liste, dans le volet.** C'est la demande. L'arbre séparé reste une idée pour plus tard, et la barre latérale ne reçoit pas d'arbre.
+3. **Une jonction se déplie à la demande, un niveau à la fois.** Elle ne se déplie jamais toute seule, et jamais en suivant une boucle. Écarté : ne jamais déplier un lien, ce qui forcerait à ouvrir la liste pour voir ce qu'il contient.
+4. **`F7` garde la fenêtre « Nouveau dossier ».** On ne tape pas le nom dans l'arbre : la fenêtre, ses refus et `a\b\c` sont ceux de la liste. Écarté : un champ dans une ligne de l'arbre, un second chemin de création avec ses propres refus.
+5. **La forme des lignes de l'arbre** (Ledge, 2026-12-26, à confirmer ; pilot-lead a fixé les traits fins, l'indentation et la hauteur inchangées, et des traits visibles sous le curseur). Les traits prennent `--at-line3`, qui se lit d'un coup d'œil sur quatre ou cinq niveaux. `--at-line2`, essayé, reste visible mais plus pâle, surtout en sombre : c'est l'autre choix si les traits paraissent trop présents. Les triangles et la jonction ne changent pas : la jonction se reconnaît à son icône et à sa cible, et ses sous-dossiers ont les mêmes traits que les autres. Écarté : des traits en pointillé sous une jonction, un signe de plus pour une chose déjà marquée.
+
+## Laissé à l'équipe
+
+La forme de l'état dans l'instantané, la lecture par niveau, le découpage exact en PR et les tests. Les règles d'`AGENTS.md` valent : l'état est dans le processus Rust, et le fil de la fenêtre ne fait ni disque ni réseau.
+
+## Fini quand
+
+- Tout ce que la maquette montre marche dans la fenêtre, en sombre et en clair, à un et deux volets.
+- Un lecteur réseau qui ne répond pas ne fige ni l'arbre ni le volet, et `Échap` abandonne sa lecture tout de suite.
+- Une jonction qui boucle ne se déplie pas sans fin.
+- `F7`, `F5`, `F6`, `F8` et `F2` agissent sur le dossier sous le curseur par les chemins habituels, `Ctrl Z` compris.
+- `Action::TreeView` est codée (`is_coded`), et `docs/shortcuts.md` et Raccourcis clavier la montrent.

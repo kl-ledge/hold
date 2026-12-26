@@ -390,6 +390,7 @@ impl Core {
             Work::Delete { .. }
             | Work::OpenMember { .. }
             | Work::Check { .. }
+            | Work::EditArchive { .. }
             | Work::Steps(_)
             | Work::Resume { .. } => false,
         };
@@ -809,6 +810,8 @@ fn text(path: &Path) -> String {
 fn not_allowed(work: &Work) -> Option<&'static str> {
     match work {
         Work::Delete { .. } => Some(messages::AGENT_DELETE_ASKS),
+        // (no agent's request makes one: an archive is changed by the person only)
+        Work::EditArchive { .. } => Some(messages::ARCHIVE_READ_ONLY),
         Work::Transfer {
             on_conflict,
             answers,
