@@ -85,6 +85,8 @@ pub enum AgentOpKind {
     NewFolder,
     /// « Créer le fichier ».
     NewFile,
+    /// « Créer 2 raccourcis », or links of another kind (Ctrl Maj F5).
+    Link,
     /// « Extraire », from one archive or several, or one of its members opened.
     Extract,
     /// « Compresser ».
@@ -116,6 +118,7 @@ impl AgentOpKind {
             Work::NewFolder { .. } => Self::NewFolder,
             // (a person's only: the closest words, should one reach the panel)
             Work::NewFile { .. } | Work::Paste { .. } => Self::NewFile,
+            Work::CreateLinks { .. } => Self::Link,
             Work::Extract { .. } | Work::Unpack { .. } | Work::OpenMember { .. } => Self::Extract,
             Work::Compress { .. } => Self::Compress,
             Work::Check { .. } => Self::Check,
@@ -372,6 +375,10 @@ fn title(work: &Work, undoable: bool, whole: bool) -> String {
                 folder(dir, whole)
             )
         }
+        Work::CreateLinks { kind, dest, links } => {
+            let made = crate::links::button(*kind, links.len());
+            format!("{made} dans {}", folder(dest, whole))
+        }
         Work::NewFolder { path } | Work::NewFile { path } | Work::Paste { path, .. } => {
             let kind = match work {
                 Work::NewFolder { .. } => "dossier",
@@ -451,6 +458,8 @@ fn action(work: &Work, whole: bool) -> String {
         },
         // (its folder is the line's place: `Renommer 6 éléments`)
         Work::MultiRename { names, .. } => format!("Renommer {}", items(names.len())),
+        // (`Créer 2 raccourcis`, the folder is the line's place)
+        Work::CreateLinks { kind, links, .. } => crate::links::button(*kind, links.len()),
         Work::Duplicate { .. }
         | Work::Recycle { .. }
         | Work::Delete { .. }
@@ -501,6 +510,7 @@ fn from(work: &Work) -> Option<PathBuf> {
         | Work::NewFolder { .. }
         | Work::NewFile { .. }
         | Work::Paste { .. }
+        | Work::CreateLinks { .. }
         | Work::Steps(_) => work.place(),
     }
 }
@@ -621,6 +631,7 @@ fn place(work: &Work, whole: bool) -> String {
         | Work::NewFolder { .. }
         | Work::NewFile { .. }
         | Work::Paste { .. }
+        | Work::CreateLinks { .. }
         | Work::Compress { .. } => from(work.place().into_iter().collect(), "dans"),
         Work::OpenMember { .. } | Work::Check { .. } | Work::Steps(_) => String::new(),
     }
@@ -651,6 +662,10 @@ fn undone(work: &Work, whole: bool) -> String {
         }
         Work::Rename { .. } => "l’ancien nom est revenu".to_string(),
         Work::MultiRename { .. } => "les anciens noms sont revenus".to_string(),
+        Work::CreateLinks { links, .. } => match links.len() {
+            1 => "le lien est à la corbeille".to_string(),
+            _ => "les liens sont à la corbeille".to_string(),
+        },
         Work::Transfer { sources, .. } | Work::Duplicate { sources, .. } => match sources.len() {
             1 => "la copie est à la corbeille".to_string(),
             _ => "les copies sont à la corbeille".to_string(),
@@ -749,9 +764,10 @@ fn participles(work: &Work) -> [&'static str; 3] {
         }
         Work::Compress { .. } => ["compressé", "compressés", "compressée"],
         Work::Rename { .. } | Work::MultiRename { .. } => ["renommé", "renommés", "renommée"],
-        Work::NewFolder { .. } | Work::NewFile { .. } | Work::Paste { .. } => {
-            ["créé", "créés", "créée"]
-        }
+        Work::NewFolder { .. }
+        | Work::NewFile { .. }
+        | Work::Paste { .. }
+        | Work::CreateLinks { .. } => ["créé", "créés", "créée"],
         Work::Steps(_) => ["annulé", "annulés", "annulée"],
         Work::Check { .. } => ["testé", "testés", "testée"],
     }
@@ -1116,6 +1132,12 @@ mod tests {
             names: vec![("a.txt".into(), "b.txt".into())],
         };
         assert_eq!(kind(&renamed), AgentOpKind::Rename);
+        let links = Work::CreateLinks {
+            kind: crate::links::LinkKind::Shortcut,
+            dest: p(r"E:\S"),
+            links: Vec::new(),
+        };
+        assert_eq!(kind(&links), AgentOpKind::Link);
         assert_eq!(kind(&Work::Steps(Vec::new())), AgentOpKind::Undo);
         assert_eq!(
             AgentWords::of(&delete, false).undo().kind,
@@ -1126,6 +1148,7 @@ mod tests {
             named(AgentOpKind::DeletePermanently),
             r#""deletePermanently""#
         );
+        assert_eq!(named(AgentOpKind::Link), r#""link""#);
         assert_eq!(named(AgentOpKind::NewFolder), r#""newFolder""#);
     }
 

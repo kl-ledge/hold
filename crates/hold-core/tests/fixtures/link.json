@@ -1,0 +1,49 @@
+{
+  "link": {
+    "id": 1,
+    "title": "Créer un lien vers 2 éléments",
+    "dest": "E:\\Sauvegarde",
+    "kind": "shortcut",
+    "kinds": [
+      {
+        "kind": "shortcut",
+        "name": "Raccourci (.lnk)",
+        "says": "Un petit fichier qui ouvre l’original, comme les raccourcis du Bureau. Il marche partout, sans droits particuliers.",
+        "refusal": null
+      },
+      {
+        "kind": "symbolic",
+        "name": "Lien symbolique",
+        "says": "Les programmes voient l’original à cette place. Windows le permet en mode développeur ou avec les droits d’administrateur.",
+        "refusal": null
+      },
+      {
+        "kind": "junction",
+        "name": "Jonction",
+        "says": "Comme un lien symbolique, sans droits particuliers, mais pour un dossier seulement.",
+        "refusal": "« budget-2027.xlsx » est un fichier."
+      },
+      {
+        "kind": "hard",
+        "name": "Lien physique",
+        "says": "Un second nom pour le même fichier, sur le même lecteur.",
+        "refusal": "« Photos » est un dossier, et le lien irait sur E: alors que l’original est sur D:."
+      }
+    ],
+    "lines": [
+      {
+        "from": "Photos",
+        "to": "Photos - Raccourci.lnk",
+        "refusal": ""
+      },
+      {
+        "from": "budget-2027.xlsx",
+        "to": "budget-2027 - Raccourci.lnk",
+        "refusal": "Ce nom existe déjà dans le dossier."
+      }
+    ],
+    "summary": "1 nom déjà pris : rien ne sera créé tant qu’il en reste.",
+    "button": "Créer 2 raccourcis",
+    "canCreate": false
+  }
+}
