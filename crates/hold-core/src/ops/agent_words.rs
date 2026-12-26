@@ -104,8 +104,14 @@ impl AgentOpKind {
         match work {
             Work::Transfer {
                 mode: Mode::Copy, ..
+            }
+            | Work::Resume {
+                mode: Mode::Copy, ..
             } => Self::Copy,
             Work::Transfer {
+                mode: Mode::Move, ..
+            }
+            | Work::Resume {
                 mode: Mode::Move, ..
             } => Self::Move,
             Work::Duplicate { .. } => Self::Duplicate,
@@ -336,6 +342,12 @@ fn title(work: &Work, undoable: bool, whole: bool) -> String {
             sources,
             dest,
             ..
+        }
+        | Work::Resume {
+            mode,
+            sources,
+            dest,
+            ..
         } => {
             let verb = match mode {
                 Mode::Copy => "Copier",
@@ -408,7 +420,7 @@ fn title(work: &Work, undoable: bool, whole: bool) -> String {
 /// facture-12.pdf`, `Compresser photos-noel en .zip`.
 fn action(work: &Work, whole: bool) -> String {
     match work {
-        Work::Transfer { mode, sources, .. } => {
+        Work::Transfer { mode, sources, .. } | Work::Resume { mode, sources, .. } => {
             let verb = match mode {
                 Mode::Copy => "Copier",
                 Mode::Move => "Déplacer",
@@ -477,6 +489,7 @@ fn from(work: &Work) -> Option<PathBuf> {
     let of = |sources: &[Source]| one_folder(sources.iter().map(|s| &s.path));
     match work {
         Work::Transfer { sources, .. }
+        | Work::Resume { sources, .. }
         | Work::Duplicate { sources, .. }
         | Work::Recycle { sources }
         | Work::Delete { sources, .. }
@@ -597,7 +610,9 @@ fn place(work: &Work, whole: bool) -> String {
     };
     let of = |sources: &[Source]| folders(sources.iter().map(|s| &s.path));
     match work {
-        Work::Transfer { sources, .. } | Work::Recycle { sources } => from(of(sources), "depuis"),
+        Work::Transfer { sources, .. }
+        | Work::Resume { sources, .. }
+        | Work::Recycle { sources } => from(of(sources), "depuis"),
         Work::Duplicate { sources, .. } | Work::Delete { sources, .. } => from(of(sources), "dans"),
         Work::Extract { archive, .. } => format!("depuis {}", name_at(archive, whole)),
         Work::Unpack { archives, .. } => from(folders(archives.iter()), "depuis"),
@@ -718,8 +733,13 @@ fn participles(work: &Work) -> [&'static str; 3] {
     match work {
         Work::Transfer {
             mode: Mode::Move, ..
+        }
+        | Work::Resume {
+            mode: Mode::Move, ..
         } => ["déplacé", "déplacés", "déplacée"],
-        Work::Transfer { .. } | Work::Duplicate { .. } => ["copié", "copiés", "copiée"],
+        Work::Transfer { .. } | Work::Resume { .. } | Work::Duplicate { .. } => {
+            ["copié", "copiés", "copiée"]
+        }
         Work::Recycle { .. } => [
             "mis à la corbeille",
             "mis à la corbeille",

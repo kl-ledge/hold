@@ -63,6 +63,12 @@ pub fn title(work: &Work) -> String {
             sources,
             dest,
             ..
+        }
+        | Work::Resume {
+            mode,
+            sources,
+            dest,
+            ..
         } => {
             let body = format!("{} → {}", what(sources), dest.to_string_lossy());
             match mode {
@@ -115,9 +121,18 @@ pub fn done_detail(work: &Work, title: &str) -> String {
         Work::Transfer {
             mode: Mode::Copy, ..
         }
+        | Work::Resume {
+            mode: Mode::Copy, ..
+        }
         | Work::Extract { .. } => format!("Copié : {title}"),
         Work::OpenMember { member, .. } => format!("Extrait : {}", member.name()),
         Work::Transfer {
+            mode: Mode::Move,
+            sources,
+            dest,
+            ..
+        }
+        | Work::Resume {
             mode: Mode::Move,
             sources,
             dest,
