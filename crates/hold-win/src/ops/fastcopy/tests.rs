@@ -2228,6 +2228,47 @@ fn a_resume_without_its_source_does_nothing_and_keeps_the_journal() {
     discard(&journal);
 }
 
+/// A folder's move cut once its folders were made at the destination, its drive then gone: the
+/// source is not taken for moved because its name is at the destination (review N1).
+#[test]
+fn a_move_whose_drive_is_gone_is_not_taken_for_done() {
+    let b = Scratch::new("resume-drive-gone");
+    let (key, dst) = (b.0.join("cle"), b.0.join("cible"));
+    let src = key.join("Photos");
+    std::fs::create_dir_all(&src).unwrap();
+    for n in ["a.jpg", "b.jpg"] {
+        std::fs::write(src.join(n), format!("photo {n}")).unwrap();
+    }
+    std::fs::create_dir_all(&dst).unwrap();
+    journals();
+    let sources = std::slice::from_ref(&src);
+    let p = plan(sources, &dst, false, HashSet::new());
+    let jr = journal_start((true, false), false, sources, &dst, &p).expect("journaled");
+    for d in &p.dirs {
+        let _ = std::fs::create_dir(d);
+    }
+    jr.sync();
+    let journal = jr.path.clone();
+    drop(jr);
+    assert!(dst.join("Photos").is_dir(), "made before any file");
+    // (the key pulled out: its folder, the source's parent, goes with it)
+    let away = b.0.join("cle-ailleurs");
+    std::fs::rename(&key, &away).unwrap();
+    let e = resume(&journal, Arc::new(never_asking())).unwrap_err();
+    let why = e.downcast_ref::<NotResumed>().expect("not resumed");
+    assert_eq!(why, &NotResumed::NotThere(src.clone()));
+    assert!(journal.exists(), "the journal stays");
+    // plugged in again: resumed, the photos moved
+    std::fs::rename(&away, &key).unwrap();
+    assert!(resume(&journal, Arc::new(never_asking())).unwrap());
+    assert_eq!(
+        std::fs::read(dst.join("Photos").join("a.jpg")).unwrap(),
+        b"photo a.jpg"
+    );
+    assert!(!src.exists(), "moved");
+    assert!(!journal.exists(), "done");
+}
+
 /// Hold that does not close after all (an update put off): the journals its closing kept go, the
 /// copies having been seen cancelled (review C4).
 #[test]

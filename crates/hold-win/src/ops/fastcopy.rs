@@ -2171,12 +2171,15 @@ pub fn resume(journal: &Path, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
     };
     let there = |p: &Path| std::fs::symlink_metadata(crate::wide::verbatim(p)).is_ok();
     // a drive not plugged in, a share gone, a folder renamed: nothing is done, the journal stays
-    // (a move's source may be gone, moved before the cut: its place is then in the destination)
+    // (a move's source may be gone, moved before the cut: its name is then in the destination,
+    // and its parent where it was; a folder's name is made there first, so the name alone does
+    // not tell, while a drive or a share gone takes the parent with it)
     if !there(&l.info.dest) {
         return Err(NotResumed::NotThere(l.info.dest.clone()).into());
     }
     for s in &l.info.sources {
         let moved = l.info.kind == Transfer::Move
+            && s.parent().is_some_and(there)
             && s.file_name().is_some_and(|n| there(&l.info.dest.join(n)));
         if !there(s) && !moved {
             return Err(NotResumed::NotThere(s.clone()).into());
