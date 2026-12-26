@@ -84,6 +84,17 @@ impl PreviewSource for Source {
                     height: None,
                 })
             },
+            "x.mp4" | "lent.mp4" | "muet.mp4" => Loaded {
+                media: Some(MediaFile {
+                    path: job.path.clone(),
+                    len: MP4_LEN,
+                    mime: "video/mp4",
+                }),
+                ..Loaded::new(Content::Media {
+                    mime: "video/mp4".into(),
+                    video: true,
+                })
+            },
             "x.pdf" => {
                 *lock(&self.alive) = Arc::downgrade(&alive);
                 Loaded {
@@ -114,7 +125,20 @@ impl PreviewSource for Source {
         }
         Some(vec![page as u8, width as u8])
     }
+
+    /// The byte at `n` is `n % 251`; `lent.mp4` waits for its gate, `muet.mp4` does not answer.
+    fn chunk(&self, file: &MediaFile, start: u64, len: u64) -> Option<Vec<u8>> {
+        let name = file.path.file_name()?.to_string_lossy().to_string();
+        let gate = lock(&self.gates).remove(&format!("piece {name}"));
+        if let Some(gate) = gate {
+            let _ = gate.recv();
+        }
+        (name != "muet.mp4").then(|| (start..start + len).map(|n| (n % 251) as u8).collect())
+    }
 }
+
+/// The size of the fake videos.
+const MP4_LEN: u64 = 3_000_000;
 
 struct Rig {
     previews: Previews,
@@ -232,6 +256,52 @@ impl Rig {
         self.idle();
         got
     }
+}
+
+impl Rig {
+    /// Asks for a piece of what `token` shows; its answer comes from a thread of its own.
+    fn ask_piece(&self, token: u64, range: Option<&str>) -> Receiver<Option<MediaAnswer>> {
+        let (tx, rx) = mpsc::channel();
+        let respond: MediaRespond = Box::new(move |a| {
+            let _ = tx.send(a);
+        });
+        self.previews.media(ViewToken(token), range, respond);
+        rx
+    }
+
+    /// Waits until the reading held by `name` has started.
+    fn gate_taken(&self, name: &str) {
+        let end = Instant::now() + SOON;
+        while lock(&self.source.gates).contains_key(name) {
+            assert!(Instant::now() < end, "not started");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// A piece asked with no thread free: answered on the caller's thread.
+    fn piece_now(&self, token: u64) -> Option<MediaAnswer> {
+        self.ask_piece(token, None)
+            .try_recv()
+            .expect("answered at once")
+    }
+
+    fn piece(&self, token: u64, range: Option<&str>) -> Option<MediaAnswer> {
+        let got = self
+            .ask_piece(token, range)
+            .recv_timeout(SOON)
+            .expect("answered");
+        self.idle();
+        got
+    }
+}
+
+fn part(start: u64, len: u64) -> Option<MediaAnswer> {
+    Some(MediaAnswer::Part {
+        mime: "video/mp4",
+        start,
+        total: MP4_LEN,
+        bytes: (start..start + len).map(|n| (n % 251) as u8).collect(),
+    })
 }
 
 fn respond(tx: Sender<Option<Picture>>) -> Respond {
@@ -684,4 +754,75 @@ fn a_locked_member_says_so_first() {
     let (_, content, _) = r.told.recv_timeout(SOON).unwrap();
     let line = Some("Protégé par un mot de passe.".to_string());
     assert_eq!(content, Content::Info { line });
+}
+
+#[test]
+fn a_video_is_served_by_pieces() {
+    let r = rig();
+    assert!(matches!(
+        r.show(1, "x.mp4"),
+        Content::Media { video: true, .. }
+    ));
+    assert_eq!(r.piece(1, None), part(0, CHUNK), "no range: from the start");
+    assert_eq!(r.piece(1, Some("bytes=0-")), part(0, CHUNK));
+    assert_eq!(r.piece(1, Some("bytes=1000-1999")), part(1000, 1000));
+    let end = format!("bytes={}-", MP4_LEN - 10);
+    assert_eq!(r.piece(1, Some(&end)), part(MP4_LEN - 10, 10));
+    let past = format!("bytes={MP4_LEN}-");
+    let refused = Some(MediaAnswer::Unsatisfiable { total: MP4_LEN });
+    assert_eq!(r.piece(1, Some(&past)), refused);
+    assert_eq!(r.piece(1, Some("bytes=9-1")), refused);
+}
+
+#[test]
+fn a_piece_of_another_content_is_refused() {
+    let r = rig();
+    r.show(1, "texte");
+    assert_eq!(r.piece(1, None), None, "a text has no piece");
+    r.show(2, "x.mp4");
+    assert_eq!(r.piece(1, None), None, "an old token");
+    assert_eq!(r.piece(3, None), None, "a token to come");
+    assert_eq!(r.image(2), None, "a video without a cover");
+}
+
+#[test]
+fn a_file_that_does_not_answer_is_a_404() {
+    let r = rig();
+    r.show(1, "muet.mp4");
+    assert_eq!(r.piece(1, Some("bytes=0-")), None);
+}
+
+#[test]
+fn a_piece_stuck_in_the_disk_does_not_hold_the_next() {
+    let r = rig();
+    r.show(1, "lent.mp4");
+    let gate = r.hold("piece lent.mp4");
+    let stuck = r.ask_piece(1, Some("bytes=0-"));
+    r.gate_taken("piece lent.mp4");
+    let next = r.ask_piece(1, Some("bytes=5-9"));
+    assert_eq!(next.recv_timeout(SOON).expect("answered"), part(5, 5));
+    drop(gate);
+    assert_eq!(stuck.recv_timeout(SOON).expect("answered"), part(0, CHUNK));
+    r.idle();
+}
+
+#[test]
+fn pieces_stuck_are_capped_and_the_next_is_refused() {
+    let r = rig();
+    r.show(1, "lent.mp4");
+    let mut gates = Vec::new();
+    let mut stuck = Vec::new();
+    for _ in 0..MAX_THREADS {
+        gates.push(r.hold("piece lent.mp4"));
+        stuck.push(r.ask_piece(1, Some("bytes=0-0")));
+        // (each takes its own gate before the next is set)
+        r.gate_taken("piece lent.mp4");
+    }
+    assert_eq!(r.threads(), MAX_THREADS);
+    assert_eq!(r.piece_now(1), None, "no thread is left: a 404, at once");
+    drop(gates);
+    for rx in stuck {
+        assert_eq!(rx.recv_timeout(SOON).expect("answered"), part(0, 1));
+    }
+    r.idle();
 }
