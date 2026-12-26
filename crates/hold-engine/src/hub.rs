@@ -60,7 +60,7 @@ use hold_core::state::{
     ConnectError, ConnectJob, Content, CopiedFrom, Core, DestRefused, EditJob, Effects,
     FavoriteCheckJob, FileFault, FindJob, FindProgress, HereEnd, HereJob, IndexRoots,
     KEYMAP_FILE_MAX, KeymapFileJob, ListJob, LookJob, PasswordJob, Refusal, SearchJob,
-    SettingsFile, SortJob, TerminalJob, TrialFailure, TrialJob, ViewToken, WatchJob,
+    SettingsFile, SortJob, TerminalJob, TrialFailure, TrialJob, Unreadable, ViewToken, WatchJob,
 };
 use hold_core::terminal::Installed;
 
@@ -69,7 +69,7 @@ use crate::clip::{ClipSink, ClipSource, Clipboard};
 use crate::disk_usage::{Measurer, UsageSink};
 use crate::drives::DrivesSink;
 use crate::duplicates::DupSink;
-use crate::finder::{self, FindSink, Finder, Found};
+use crate::finder::{self, FindSink, FindSkip, Finder, Found};
 use crate::git::GitSource;
 use crate::icons::Icons;
 use crate::lister::{DirSource, Lister, ListingSink};
@@ -1538,7 +1538,11 @@ impl Inner {
                 me: self.me.clone(),
                 unknown: Mutex::default(),
             });
-            finder.start(job.tab, job.run, job.rule, job.tz, sink);
+            if job.flat {
+                finder.start_flat(job.tab, job.run, job.rule, job.tz, sink);
+            } else {
+                finder.start(job.tab, job.run, job.rule, job.tz, sink);
+            }
         }
     }
 
@@ -2250,10 +2254,12 @@ impl FindSink for FindTo {
                 online: p.online,
                 refused: p.refused,
                 at: p.at,
+                dirs: p.dirs,
             };
             inner.intent(move |core| {
                 core.on_find_progress(tab, generation, progress);
-                Effects::default()
+                // (a flat view's rows held back by its pace)
+                core.find_catch_up(tab, generation)
             });
         }
     }
@@ -2273,10 +2279,24 @@ impl FindSink for FindTo {
             by_index,
             slow: end.slow,
             truncated: end.truncated,
+            dirs: end.dirs,
+            unreadable: end
+                .unreadable
+                .into_iter()
+                .filter_map(|(dir, why)| {
+                    let why = match why {
+                        FindSkip::Refused => Unreadable::Refused,
+                        FindSkip::Locked => Unreadable::Locked,
+                        FindSkip::OnlineOnly => Unreadable::OnlineOnly,
+                        FindSkip::Gone => return None,
+                    };
+                    Some((dir, why))
+                })
+                .collect(),
         };
         inner.intent(move |core| {
             core.on_find_done(tab, generation, done);
-            Effects::default()
+            core.find_catch_up(tab, generation)
         });
         // (the index knows names only)
         if by_index {
