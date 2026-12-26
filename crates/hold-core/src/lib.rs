@@ -13,6 +13,7 @@ pub mod command;
 pub mod compare;
 pub mod ctxmenu;
 pub mod disk_tree;
+pub mod dnd;
 pub mod drive;
 pub mod entry;
 pub mod favorites;

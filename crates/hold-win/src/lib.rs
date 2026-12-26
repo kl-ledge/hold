@@ -22,6 +22,7 @@ pub mod ctxmenu;
 pub mod desktop;
 pub mod dirsize;
 pub mod disk;
+pub mod dnd;
 pub mod drives;
 pub mod env;
 pub mod extpin;
