@@ -430,7 +430,9 @@ impl Core {
             | Action::CommandPalette
             | Action::NewWindow
             | Action::MainMenu
-            | Action::Help => {}
+            | Action::Help
+            | Action::GroupBy
+            | Action::Tag => {}
             // lot 3's operations (`state/ops.rs`)
             Action::CopyToOther
             | Action::Compress

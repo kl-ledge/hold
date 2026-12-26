@@ -213,6 +213,8 @@ const UNIT_ACTIONS: readonly string[] = [
   "syncFolders",
   "mainMenu",
   "help",
+  "groupBy",
+  "tag",
 ];
 
 const KEY_CONTEXTS: readonly unknown[] = ["list", "line", "both", "copyDialog", "preview", "viewer", "search", "media"];
