@@ -319,7 +319,7 @@ impl<'a> Run<'a> {
         session: &Arc<dyn Session>,
         folder: &str,
         name: &str,
-        replace: bool,
+        replace: Option<Stamp>,
     ) -> Result<FileDone, RemoteError> {
         let size = fs::metadata(from).map_err(|e| local(&e))?.len();
         let start = self.progress.bytes;
@@ -387,7 +387,15 @@ impl<'a> Run<'a> {
             done.verified = true;
         }
         let target = join(folder, name);
-        if replace {
+        if let Some(was) = replace {
+            // (the file there is still the one the question showed)
+            if session
+                .stat(&target)?
+                .is_some_and(|now| !unchanged(&was, &now))
+            {
+                let _ = session.remove_file(&temp);
+                return Err(RemoteError::Changed);
+            }
             let aside = join(folder, &old_name(name, &self.copy));
             match session.rename(&target, &aside) {
                 Ok(()) => done.old = Some(aside),
@@ -466,7 +474,7 @@ impl<'a> Run<'a> {
         from: &str,
         folder: &Path,
         name: &str,
-        replace: bool,
+        replace: Option<Stamp>,
     ) -> Result<FileDone, RemoteError> {
         let size = session.stat(from)?.ok_or(RemoteError::NotFound)?.size;
         let mut n = 1;
@@ -507,7 +515,13 @@ impl<'a> Run<'a> {
             done.verified = true;
         }
         let target = folder.join(name);
-        if replace && target.exists() {
+        if let Some(was) = replace
+            && let Some(now) = End::Disk(target.clone()).stat()?
+        {
+            if !unchanged(&was, &now) {
+                let _ = fs::remove_file(&temp);
+                return Err(RemoteError::Changed);
+            }
             let binned = self.ops.inner().run(
                 &Work::Recycle {
                     sources: vec![Source {
@@ -547,7 +561,7 @@ impl<'a> Run<'a> {
         to: &Arc<dyn Session>,
         folder: &str,
         name: &str,
-        replace: bool,
+        replace: Option<Stamp>,
     ) -> Result<FileDone, RemoteError> {
         let Some(scratch) = &self.ops.scratch else {
             return Err(RemoteError::Unsupported);
@@ -682,8 +696,42 @@ fn plan(
 
 /// What becomes of a file whose name is taken at its destination.
 enum Fate {
-    Write { name: String, replace: bool },
+    /// Under `name`, replacing what was there (as it was asked about).
+    Write {
+        name: String,
+        replace: Option<Stamp>,
+    },
     Skip,
+}
+
+/// Whether `now` is still the file `was` (a server gives no file number).
+fn unchanged(was: &Stamp, now: &Stamp) -> bool {
+    was.dir == now.dir && was.size == now.size && was.modified_ms == now.modified_ms
+}
+
+/// The question about `item`, its name taken by `there`.
+fn conflict_of(item: &Item, there: Stamp) -> Conflict {
+    let parent = item.to.parent();
+    let name = item.to.name();
+    let free = free_name(&name, false, |n| {
+        parent.child(n).stat().ok().flatten().is_some()
+    });
+    Conflict {
+        source: item.from.path(),
+        name,
+        folder: parent.path(),
+        new: Facts {
+            size: item.size,
+            modified_ms: item.stamp.modified_ms,
+        },
+        existing: Facts {
+            size: there.size,
+            modified_ms: there.modified_ms,
+        },
+        there,
+        mismatched: there.dir,
+        free_name: free,
+    }
 }
 
 /// Copies or moves `sources` to `dest` when a server is at one end.
@@ -787,10 +835,7 @@ pub(crate) fn transfer(ops: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
             continue;
         };
         let place = item.to.path();
-        let parent = item.to.parent();
-        let name = item.to.name();
-        let taken = |n: &str| parent.child(n).stat().ok().flatten().is_some();
-        let free = free_name(&name, false, taken);
+        let question = conflict_of(item, there);
         let earlier = given
             .get(&place)
             .filter(|(src, _)| *src == item.from.path())
@@ -804,33 +849,18 @@ pub(crate) fn transfer(ops: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
         };
         match rule {
             Some(r) => {
-                fates.insert(place, fate(r, &name, &free));
+                fates.insert(place, fate(r, &question.name, &question.free_name, there));
             }
-            None => shown.push(Conflict {
-                source: item.from.path(),
-                name: name.clone(),
-                folder: parent.path(),
-                new: Facts {
-                    size: item.size,
-                    modified_ms: item.stamp.modified_ms,
-                },
-                existing: Facts {
-                    size: there.size,
-                    modified_ms: there.modified_ms,
-                },
-                there,
-                mismatched: there.dir,
-                free_name: free.clone(),
-            }),
+            None => shown.push(question),
         }
     }
     if !shown.is_empty() {
         // (an answer names the file there: the view joins its folder and name its own way)
-        let mut places: HashMap<PathBuf, (PathBuf, String, String)> = HashMap::new();
+        let mut places: HashMap<PathBuf, (PathBuf, String, String, Stamp)> = HashMap::new();
         for c in &shown {
             let place = end_of(ops, &c.folder)
                 .map_or_else(|_| c.folder.join(&c.name), |f| f.child(&c.name).path());
-            let it = (place.clone(), c.name.clone(), c.free_name.clone());
+            let it = (place.clone(), c.name.clone(), c.free_name.clone(), c.there);
             places.insert(hold_core::path::join(&c.folder, &c.name), it.clone());
             places.insert(place, it);
         }
@@ -839,8 +869,8 @@ pub(crate) fn transfer(ops: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
             return run.outcome;
         };
         for (answered, r) in answered {
-            if let Some((place, name, free)) = places.get(&answered) {
-                fates.insert(place.clone(), fate(r, name, free));
+            if let Some((place, name, free, there)) = places.get(&answered) {
+                fates.insert(place.clone(), fate(r, name, free, *there));
             }
         }
     }
@@ -887,26 +917,52 @@ pub(crate) fn transfer(ops: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
             continue;
         }
         let place = item.to.path();
-        let (name, replace) = match fates.remove(&place) {
-            Some(Fate::Skip) => {
-                run.outcome.skipped += 1;
-                broken[item.top] = true;
-                run.progress.bytes += item.size;
-                continue;
-            }
-            Some(Fate::Write { name, replace }) => (name, replace),
-            None => (item.to.name(), false),
-        };
         let parent_end = item.to.parent();
-        let copied = match (&item.from, &parent_end) {
-            (End::Disk(from), End::Server(s, at)) => run.send(from, s, &at.path, &name, replace),
-            (End::Server(s, at), End::Disk(folder)) => {
-                run.fetch(s, &at.path, folder, &name, replace)
-            }
-            (End::Server(a, from), End::Server(b, at)) => {
-                run.relay(a, &from.path, b, &at.path, &name, replace)
-            }
-            (End::Disk(_), End::Disk(_)) => Err(RemoteError::Unsupported),
+        let mut fated = fates.remove(&place);
+        let copied = loop {
+            let (name, replace) = match fated {
+                Some(Fate::Skip) => break None,
+                Some(Fate::Write { name, replace }) => (name, replace),
+                None => (item.to.name(), None),
+            };
+            let copied = match (&item.from, &parent_end) {
+                (End::Disk(from), End::Server(s, at)) => {
+                    run.send(from, s, &at.path, &name, replace)
+                }
+                (End::Server(s, at), End::Disk(folder)) => {
+                    run.fetch(s, &at.path, folder, &name, replace)
+                }
+                (End::Server(a, from), End::Server(b, at)) => {
+                    run.relay(a, &from.path, b, &at.path, &name, replace)
+                }
+                (End::Disk(_), End::Disk(_)) => Err(RemoteError::Unsupported),
+            };
+            // (changed since the question: asked again, with what is there now)
+            let Err(RemoteError::Changed) = copied else {
+                break Some((name, copied));
+            };
+            let place_now = parent_end.child(&name);
+            let Ok(Some(now)) = place_now.stat() else {
+                fated = Some(Fate::Write {
+                    name,
+                    replace: None,
+                });
+                continue;
+            };
+            let question = conflict_of(item, now);
+            let Some(answered) = ctl.ask(vec![question.clone()]) else {
+                break Some((name, Err(RemoteError::Cancelled)));
+            };
+            fated = Some(match answered.into_iter().next() {
+                Some((_, r)) => fate(r, &question.name, &question.free_name, now),
+                None => Fate::Skip,
+            });
+        };
+        let Some((name, copied)) = copied else {
+            run.outcome.skipped += 1;
+            broken[item.top] = true;
+            run.progress.bytes += item.size;
+            continue;
         };
         match copied {
             Ok(done) => {
@@ -985,20 +1041,20 @@ pub(crate) fn transfer(ops: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
     run.outcome
 }
 
-fn fate(r: Resolve, name: &str, free: &str) -> Fate {
+fn fate(r: Resolve, name: &str, free: &str, there: Stamp) -> Fate {
     match r {
         Resolve::Replace => Fate::Write {
             name: name.to_string(),
-            replace: true,
+            replace: Some(there),
         },
         Resolve::Skip => Fate::Skip,
         Resolve::KeepBoth => Fate::Write {
             name: free.to_string(),
-            replace: false,
+            replace: None,
         },
         Resolve::As(other) => Fate::Write {
             name: other,
-            replace: false,
+            replace: None,
         },
     }
 }
