@@ -91,7 +91,7 @@ struct ListFolderArgs {
     /// Z to A, biggest or newest first.
     #[serde(default)]
     descending: bool,
-    /// Given anyway when sorting by size or modified.
+    /// Sizes and dates; by default, only when sorting by size or modified.
     #[serde(default)]
     details: Option<bool>,
 }
