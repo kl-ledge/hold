@@ -767,6 +767,103 @@ export const compareLines = async (id: number, start: number, count: number): Pr
   return slice;
 };
 
+// ---- Lot 8, PR 14: drag and drop (crates/hold-core/src/dnd.rs, src-tauri/src/commands/dnd.rs) ----
+
+/** What a drop does (`DropEffect` in Rust). */
+export type DropEffect = "copy" | "move" | "link";
+
+/** The keys held while a drag hovers or drops (`DropKeys` in Rust): Ctrl copies, Shift moves, Alt makes shortcuts. */
+export type DropKeys = { ctrl: boolean; shift: boolean; alt: boolean };
+
+/** Why a drop is refused (`DropRefusal` in Rust). */
+export type DropRefusal = "intoItself" | "alreadyThere" | "readOnlyArchive" | "results" | "shares" | "distributions" | "nothing";
+
+/** What the drag picture says (`DropHint` in Rust): what the drop will do, or why it is refused (`text` null: nothing is said). */
+export type DropHint = { kind: "will"; effect: DropEffect; label: string } | { kind: "refused"; refusal: DropRefusal; text: string | null };
+
+const isDropHint = (v: unknown): v is DropHint => {
+  if (typeof v !== "object" || v === null) return false;
+  const h = v as Record<string, unknown>;
+  if (h.kind === "will") return typeof h.effect === "string" && typeof h.label === "string";
+  return h.kind === "refused" && typeof h.refusal === "string" && (h.text === null || typeof h.text === "string");
+};
+
+/**
+ * What the drag picture says while `items` hover tab `tab`, or `into` (a folder of its list or of the sidebar).
+ * @param tab - The tab under the pointer (the active tab for the sidebar).
+ * @param into - The folder under the pointer; `null` for the tab's own folder.
+ * @param items - The paths dragged.
+ * @param keys - The keys held.
+ * @returns The picture's words.
+ */
+export const dropHint = async (tab: TabId, into: string | null, items: string[], keys: DropKeys): Promise<DropHint> => {
+  const hint = await invoke<unknown>("drop_hint", { tab, into, items, keys });
+  if (!isDropHint(hint)) throw new Error("invalid drop hint");
+  return hint;
+};
+
+/**
+ * `paths` dropped onto tab `tab`, or `into`: copied or moved through the copy queue at once, without a window; Ctrl Z undoes it.
+ * @param tab - The tab dropped on (the active tab for the sidebar).
+ * @param into - The folder dropped on; `null` for the tab's own folder.
+ * @param paths - The paths dropped.
+ * @param keys - The keys held at the drop.
+ * @returns The command's pending result.
+ */
+export const dropFiles = (tab: TabId, into: string | null, paths: string[], keys: DropKeys) => invoke<void>("drop_files", { tab, into, paths, keys });
+
+/**
+ * Drags `paths` out of the window, the button still held (once the pointer has gone 4 px from an entry already selected).
+ * @param paths - The entries dragged.
+ * @returns What the place dropped on did, or `null` (Échap, refused, the button up again).
+ */
+export const dragOut = (paths: string[]) => invoke<DropEffect | null>("drag_out", { paths });
+
+/** The keys and the button held now (`DragKeys` in Rust): `right` is the secondary button, which asks what to do at the drop. */
+export type DragKeys = { ctrl: boolean; shift: boolean; alt: boolean; right: boolean };
+
+const isDragKeys = (v: unknown): v is DragKeys => {
+  if (typeof v !== "object" || v === null) return false;
+  const k = v as Record<string, unknown>;
+  return [k.ctrl, k.shift, k.alt, k.right].every((b) => typeof b === "boolean");
+};
+
+/**
+ * Ctrl, Shift, Alt and the secondary button as held now: asked at each step of a drag over Hold (the page's events do not carry them while Windows drags); the drop keeps the last.
+ * @returns The keys held.
+ */
+export const dragKeys = async (): Promise<DragKeys> => {
+  const keys = await invoke<unknown>("drag_keys");
+  if (!isDragKeys(keys)) throw new Error("invalid drag keys");
+  return keys;
+};
+
+/**
+ * The paths a drag pressed on row `row` takes out of Hold: the marked entries when the row is one of them (never `..`).
+ * @param tab - The tab of the list.
+ * @param generation - The generation the list was drawn at.
+ * @param row - The row pressed.
+ * @returns The paths; empty for an older generation or a row not taken: then nothing is dragged.
+ */
+export const dragPaths = async (tab: TabId, generation: number, row: number): Promise<string[]> => {
+  const paths = await invoke<unknown>("drag_paths", { tab, generation, row });
+  if (!Array.isArray(paths) || !paths.every((p) => typeof p === "string")) throw new Error("invalid drag paths");
+  return paths;
+};
+
+/**
+ * The folder a drag hovering row `row` drops into: a folder's path (inside an archive, its path there), the parent folder for `..`.
+ * @param tab - The tab of the list.
+ * @param generation - The generation the list was drawn at.
+ * @param row - The row under the pointer.
+ * @returns The folder; `null` for a file, past the end or an older generation.
+ */
+export const rowFolder = async (tab: TabId, generation: number, row: number): Promise<string | null> => {
+  const folder = await invoke<unknown>("row_folder", { tab, generation, row });
+  if (folder !== null && typeof folder !== "string") throw new Error("invalid row folder");
+  return folder;
+};
+
 /**
  * The address of a preview's image (the `hold-view` protocol, `apps/hold/src-tauri/src/view.rs`); a 404 once another content is shown.
  * @param token - The preview's token.
