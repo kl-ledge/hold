@@ -285,13 +285,15 @@ fn true_duplicates_are_found_the_biggest_waste_first() {
     assert_eq!(
         names(&out),
         vec![
-            vec!["IMG_2041 (2).jpg", "IMG_2041.jpg", "copie.jpg"],
+            // (the copies from the oldest, as the mockup: PR 21)
+            vec!["IMG_2041.jpg", "IMG_2041 (2).jpg", "copie.jpg"],
             vec!["x.txt", "y.txt"],
         ]
     );
     assert_eq!(out.groups[0].size, BIG as u64);
     assert_eq!(out.groups[0].wasted(), 2 * BIG as u64);
-    assert_eq!(out.groups[0].files[1].modified_ms, 1000);
+    assert_eq!(out.groups[0].files[0].modified_ms, 1000);
+    assert_eq!(out.groups[0].files[1].modified_ms, 2000);
     // a file within its first 64 Ko is read once
     assert_eq!(mem.opened(&at("x.txt")), 1);
     assert!(!out.cancelled);
