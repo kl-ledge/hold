@@ -30,8 +30,7 @@ use windows::Win32::System::Ole::{
 };
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::UI::Shell::{
-    DragFinish, DragQueryFileW, HDROP, IShellItemArray, SHCreateShellItemArrayFromDataObject,
-    SIGDN_FILESYSPATH,
+    DragQueryFileW, HDROP, IShellItemArray, SHCreateShellItemArrayFromDataObject, SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::{EnumChildWindows, IsChild};
 use windows::core::{BOOL, Ref, implement, w};
@@ -280,10 +279,11 @@ fn format(cf: u32, tymed: i32, lindex: i32) -> FORMATETC {
 /// The paths a drag brings: its `CF_HDROP`, else its shell items that have a path (Explorer
 /// gives no `CF_HDROP` for a path of 260 characters or more). `None` when it brings none.
 pub fn paths_of(data: &IDataObject) -> Option<Vec<PathBuf>> {
-    // SAFETY: reads the drag's data; the block is released once its names are copied.
+    // SAFETY: reads the drag's data; the medium is released as COM says (`ReleaseStgMedium`,
+    // which heeds `pUnkForRelease`) once its names are copied, at the entry as at the drop.
     // https://learn.microsoft.com/windows/win32/api/shellapi/nf-shellapi-dragqueryfilew
     unsafe {
-        if let Ok(medium) = data.GetData(&format(CF_HDROP.0 as u32, TYMED_HGLOBAL.0, -1)) {
+        if let Ok(mut medium) = data.GetData(&format(CF_HDROP.0 as u32, TYMED_HGLOBAL.0, -1)) {
             let hdrop = HDROP(medium.u.hGlobal.0 as _);
             let count = DragQueryFileW(hdrop, u32::MAX, None);
             let mut paths = Vec::new();
@@ -293,7 +293,7 @@ pub fn paths_of(data: &IDataObject) -> Option<Vec<PathBuf>> {
                 DragQueryFileW(hdrop, i, Some(&mut buf));
                 paths.push(OsString::from_wide(&buf[..len]).into());
             }
-            DragFinish(hdrop);
+            ReleaseStgMedium(&mut medium);
             return (!paths.is_empty()).then_some(paths);
         }
         let items: IShellItemArray = SHCreateShellItemArrayFromDataObject(data).ok()?;
@@ -323,11 +323,57 @@ fn file_contents_format() -> u32 {
     unsafe { RegisterClipboardFormatW(w!("FileContents")) }
 }
 
-/// Whether a drag without files brings something [`content_of`] may write: a virtual file, a
-/// text, a PNG or a bitmap. Only asks which formats are there; nothing is read.
+/// What the first virtual file of a drag is (`FileGroupDescriptorW`), by its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Virtual {
+    /// A picture (a browser's): written as a PNG.
+    Picture,
+    /// A link's shortcut, which a browser puts beside a dragged link: left aside, the link's
+    /// text counts.
+    Link,
+    /// Any other file (an attachment of a mail, a file of a zip): Hold writes no virtual file,
+    /// the drag is refused as before (decision 149).
+    Other,
+}
+
+/// The kind of the drag's first virtual file, read from its descriptor (a block of 596 bytes
+/// in memory: readable from the entry on); `None` without one.
+fn virtual_kind(data: &IDataObject) -> Option<Virtual> {
+    let group = bytes(data, file_descriptor_format(), -1, false)?;
+    // (FILEGROUPDESCRIPTORW: the count, then descriptors of 592 bytes, the name at 72)
+    let count = u32::from_le_bytes(group.get(..4)?.try_into().ok()?);
+    if count == 0 {
+        return None;
+    }
+    let name: Vec<u16> = group
+        .get(4 + 72..4 + 72 + 520)?
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
+        .take_while(|&u| u != 0)
+        .collect();
+    let name = String::from_utf16_lossy(&name).to_lowercase();
+    let is = |exts: &[&str]| exts.iter().any(|ext| name.ends_with(ext));
+    Some(if is(&[".png", ".jpg", ".jpeg", ".jfif"]) {
+        Virtual::Picture
+    } else if is(&[".url"]) {
+        Virtual::Link
+    } else {
+        Virtual::Other
+    })
+}
+
+/// Whether a drag without files brings something [`content_of`] writes: a picture as a virtual
+/// file, else a text, a PNG or a bitmap. A virtual file that is neither a picture nor a link
+/// refuses the drag: nothing would be written of it. Reads only the virtual file's descriptor.
 pub fn has_content(data: &IDataObject) -> bool {
+    match virtual_kind(data) {
+        Some(Virtual::Picture) => return true,
+        Some(Virtual::Other) => return false,
+        Some(Virtual::Link) | None => {}
+    }
     [
-        (file_descriptor_format(), TYMED_HGLOBAL.0),
         (CF_UNICODETEXT.0 as u32, TYMED_HGLOBAL.0),
         (png_format(), TYMED_HGLOBAL.0),
         (CF_DIBV5.0 as u32, TYMED_HGLOBAL.0),
@@ -392,27 +438,6 @@ unsafe fn read_stream(medium: &STGMEDIUM) -> Option<Vec<u8>> {
 /// The picture of the drag's first virtual file (a picture dragged from Chrome or Edge), as a
 /// PNG: its own bytes when they are a PNG, else decoded (JPEG) and encoded.
 fn virtual_picture(data: &IDataObject) -> Option<Vec<u8>> {
-    let group = bytes(data, file_descriptor_format(), -1, false)?;
-    // (FILEGROUPDESCRIPTORW: the count, then descriptors of 592 bytes, the name at 72)
-    let count = u32::from_le_bytes(group.get(..4)?.try_into().ok()?);
-    if count == 0 {
-        return None;
-    }
-    let name: Vec<u16> = group
-        .get(4 + 72..4 + 72 + 520)?
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|c| u16::from_le_bytes(*c))
-        .take_while(|&u| u != 0)
-        .collect();
-    let name = String::from_utf16_lossy(&name).to_lowercase();
-    let picture = [".png", ".jpg", ".jpeg", ".jfif"]
-        .iter()
-        .any(|ext| name.ends_with(ext));
-    if !picture {
-        return None;
-    }
     let file = bytes(data, file_contents_format(), 0, true)?;
     to_png(&file)
 }
@@ -429,9 +454,16 @@ pub fn to_png(file: &[u8]) -> Option<Vec<u8>> {
 /// What a drop without files writes (decision 212): a picture dragged from a browser as a
 /// virtual file first (Chrome and Edge put its address beside it as a text), then as Ctrl V
 /// takes the clipboard: the text, unless made of spaces only, then a PNG, then a bitmap.
+/// Nothing beside a virtual file that is neither a picture nor a link ([`has_content`]).
 pub fn content_of(data: &IDataObject) -> Option<Pasted> {
-    if let Some(png) = virtual_picture(data).filter(|b| !b.is_empty()) {
-        return Some(Pasted::Png(png.into()));
+    match virtual_kind(data) {
+        Some(Virtual::Other) => return None,
+        Some(Virtual::Picture) => {
+            if let Some(png) = virtual_picture(data).filter(|b| !b.is_empty()) {
+                return Some(Pasted::Png(png.into()));
+            }
+        }
+        Some(Virtual::Link) | None => {}
     }
     let text = || {
         let b = bytes(data, CF_UNICODETEXT.0 as u32, -1, false)?;
@@ -546,11 +578,38 @@ mod tests {
     }
 
     #[test]
-    fn a_virtual_file_that_is_no_picture_leaves_the_text() {
+    fn a_virtual_file_that_is_no_picture_is_refused_even_with_a_text() {
+        // an attachment of a mail, a file of a zip: nothing of it is written, and its text
+        // neither (decision 149 as before)
+        for with_text in [false, true] {
+            let d = data();
+            if with_text {
+                text(&d, "note");
+            }
+            virtual_file(&d, "notes.pdf", b"%PDF");
+            assert!(paths_of(&d).is_none());
+            assert!(!has_content(&d), "with a text: {with_text}");
+            assert_eq!(content_of(&d), None, "with a text: {with_text}");
+        }
+    }
+
+    #[test]
+    fn a_link_from_a_browser_is_its_text() {
         let d = data();
-        text(&d, "note");
-        virtual_file(&d, "notes.docx", b"PK");
-        assert_eq!(content_of(&d), Some(Pasted::Text("note".into())));
+        text(&d, "https://exemple.fr/");
+        virtual_file(&d, "Exemple.url", b"[InternetShortcut]");
+        assert!(has_content(&d));
+        assert_eq!(
+            content_of(&d),
+            Some(Pasted::Text("https://exemple.fr/".into()))
+        );
+    }
+
+    #[test]
+    fn a_picture_as_a_virtual_file_alone_is_content() {
+        let d = data();
+        virtual_file(&d, "photo.png", &png_of(2, 2));
+        assert!(has_content(&d));
     }
 
     #[test]
@@ -560,6 +619,29 @@ mod tests {
         text(&d, "  \r\n");
         put(&d, png_format(), -1, &png);
         assert_eq!(content_of(&d), Some(Pasted::Png(png.into())));
+    }
+
+    #[test]
+    fn files_from_explorer_are_their_paths_read_twice_as_at_the_entry_and_the_drop() {
+        // DROPFILES: the offset of the names, a point, two flags (wide names), then the names
+        let mut drop = Vec::new();
+        drop.extend_from_slice(&20u32.to_le_bytes());
+        drop.extend_from_slice(&[0; 8]);
+        drop.extend_from_slice(&0i32.to_le_bytes());
+        drop.extend_from_slice(&1i32.to_le_bytes());
+        for name in [r"C:\x\un.txt", r"C:\x\deux"] {
+            drop.extend(name.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
+        }
+        drop.extend_from_slice(&[0, 0]);
+        let d = data();
+        put(&d, CF_HDROP.0 as u32, -1, &drop);
+        let want = Some(vec![
+            PathBuf::from(r"C:\x\un.txt"),
+            PathBuf::from(r"C:\x\deux"),
+        ]);
+        // (the entry reads them, then the drop again: the data object's block stays its own)
+        assert_eq!(paths_of(&d), want);
+        assert_eq!(paths_of(&d), want);
     }
 
     #[test]
