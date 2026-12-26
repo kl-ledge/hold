@@ -314,6 +314,9 @@ pub struct Tracker {
     pub on_progress: Box<OnProgress>,
     /// The operation stops when this is set.
     pub cancel: Arc<AtomicBool>,
+    /// Set with [`Tracker::cancel`] when Hold closes (spec, decision 129): a copy stopped so keeps
+    /// its journal, and is offered again at the next start. Shared by the operations of one Hold.
+    pub exiting: Arc<AtomicBool>,
     /// (source, result) for every item done: the new copy or the moved item. Used to build
     /// the undo.
     pub results: Mutex<Vec<(PathBuf, PathBuf)>>,
@@ -433,6 +436,7 @@ impl Tracker {
             bytes: Arc::default(),
             on_progress,
             cancel,
+            exiting: Arc::default(),
             results: Mutex::default(),
             paused: Arc::default(),
             ask: None,
