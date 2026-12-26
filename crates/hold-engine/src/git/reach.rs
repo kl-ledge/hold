@@ -84,10 +84,16 @@ fn drive_place(_letter: char) -> Place {
 
 /// True when git, run for `dir` in the repository at `root`, would reach a share `dir` is not
 /// on: git is not to run (decision 209).
-pub(super) fn leaves(dir: &Path, root: &Path) -> bool {
+///
+/// Twice: with `hash` `None`, all but the index (the `.git`, its config and the files it
+/// includes, the objects: what `git rev-parse --show-object-format` reads is then known to
+/// stay here); then with the size of names of objects git told, the index and its submodules
+/// too, read at that size only.
+pub(super) fn leaves(dir: &Path, root: &Path, hash: Option<usize>) -> bool {
     let here = place(&dir.to_string_lossy());
     let mut walk = Walk {
         here,
+        hash,
         seen: HashSet::new(),
     };
     walk.repository(root, true).is_none()
@@ -96,6 +102,8 @@ pub(super) fn leaves(dir: &Path, root: &Path) -> bool {
 /// The checks of one folder; `None` as soon as something leads out.
 struct Walk {
     here: Place,
+    /// The size of names of objects git reads the index with; `None`: the index is not read.
+    hash: Option<usize>,
     /// Files already read (includes, alternates), for loops.
     seen: HashSet<PathBuf>,
 }
@@ -194,11 +202,11 @@ impl Walk {
             self.config(&file, &git_dir, root, 0)?;
         }
         self.alternates(&common.join("objects"), 0)?;
-        if submodules {
+        if let (true, Some(hash)) = (submodules, self.hash) {
             // (git reads a submodule's HEAD to refresh the index, whatever --ignore-submodules
             // says, and the index is the repository's: each submodule is checked the same way;
             // theirs are not read)
-            for path in self.index_gitlinks(&git_dir, &common)? {
+            for path in self.index_gitlinks(&git_dir, &common, hash)? {
                 let sub = root.join(&path);
                 self.allowed(&sub)?;
                 self.links(&sub, 0)?;
@@ -271,7 +279,7 @@ impl Walk {
     /// index keeps beside it (`sharedindex.*`, all read: a superset). `None` when an index
     /// cannot be read as one (or is there and cannot be read at all): git is not to run on it.
     /// Each is read by [`submodules`].
-    fn index_gitlinks(&self, git_dir: &Path, common: &Path) -> Option<Vec<String>> {
+    fn index_gitlinks(&self, git_dir: &Path, common: &Path, hash: usize) -> Option<Vec<String>> {
         let mut files = vec![git_dir.join("index")];
         for dir in [git_dir, common] {
             if let Ok(read) = std::fs::read_dir(dir) {
@@ -285,7 +293,7 @@ impl Walk {
         let mut out = Vec::new();
         for file in files {
             if let Some(bytes) = self.read(&file).ok()? {
-                out.extend(submodules(&bytes)?);
+                out.extend(submodules(&bytes, hash)?);
             }
         }
         Some(out)
@@ -293,16 +301,15 @@ impl Walk {
 }
 
 /// The submodules of an index file, to be looked at: what [`gitlinks`] finds with names of
-/// objects of the size its checksum tells (see [`name_sizes`]; the repository's settings are
-/// not read for it). `None` when the checksum tells none, when a read fails, or when one of the
-/// paths is not one git writes: the index is not read, and nothing is looked at where such a
-/// path leads.
-pub(super) fn submodules(index: &[u8]) -> Option<Vec<String>> {
-    let mut names = Vec::new();
-    for &hash in name_sizes(index)? {
-        names.extend(gitlinks(index, hash)?);
+/// objects of `hash` bytes, the size git told (its repository's format: git does not read it
+/// from the index). `None` when the checksum is not one of that size (see [`checksum_ok`]),
+/// when the read fails, or when one of the paths is not one git writes: the index is not read,
+/// and nothing is looked at where such a path leads.
+pub(super) fn submodules(index: &[u8], hash: usize) -> Option<Vec<String>> {
+    if !checksum_ok(index, hash) {
+        return None;
     }
-    names
+    gitlinks(index, hash)?
         .into_iter()
         .map(|name| {
             path_ok(&name)
@@ -312,24 +319,20 @@ pub(super) fn submodules(index: &[u8]) -> Option<Vec<String>> {
         .collect()
 }
 
-/// The size of the names of objects in an index file, as its checksum tells it: the SHA-1 of
-/// all bytes before the last 20, then those 20 (a SHA-1 repository: git checks just that), or
-/// the SHA-256 of all before the last 32, then those 32. A checksum of zeros (`index.skipHash`)
-/// tells no size: both, and a read failing at either refuses the index. Any other end: git
-/// refuses the index, and so does this.
-fn name_sizes(index: &[u8]) -> Option<&'static [usize]> {
+/// The last `hash` bytes of an index file are the SHA-1 (20) or SHA-256 (32) of all before
+/// them, as git writes them, or zeros (`index.skipHash`). git does not check it when it reads
+/// the index; an index ending otherwise was not written by git, and is not read here.
+fn checksum_ok(index: &[u8], hash: usize) -> bool {
     use sha1::Digest;
-    let split = |n: usize| index.len().checked_sub(n).map(|at| index.split_at(at));
-    if split(20).is_some_and(|(body, sum)| sha1::Sha1::digest(body).as_slice() == sum) {
-        return Some(&[20]);
-    }
-    if split(32).is_some_and(|(body, sum)| sha2::Sha256::digest(body).as_slice() == sum) {
-        return Some(&[32]);
-    }
-    if split(20).is_some_and(|(_, sum)| sum.iter().all(|&b| b == 0)) {
-        return Some(&[20, 32]);
-    }
-    None
+    let Some((body, sum)) = index.len().checked_sub(hash).map(|at| index.split_at(at)) else {
+        return false;
+    };
+    sum.iter().all(|&b| b == 0)
+        || match hash {
+            20 => sha1::Sha1::digest(body).as_slice() == sum,
+            32 => sha2::Sha256::digest(body).as_slice() == sum,
+            _ => false,
+        }
 }
 
 /// The paths of the submodule entries (mode 160000) of an index file, versions 2 to 4, read
@@ -398,9 +401,10 @@ pub(super) fn gitlinks(index: &[u8], hash: usize) -> Option<Vec<Vec<u8>>> {
             out.push(name.clone());
         }
     }
-    // the extensions, up to the checksum: an unknown one in capitals is one git must know; and
-    // they end on it (git lets up to 7 bytes go before it: never written, here refused, and
-    // the index is read at one size only, so refusing hides nothing)
+    // the extensions, up to the checksum: an unknown one is optional when it starts with a
+    // capital (git says « ignoring ZZZZ extension »), one git must know otherwise (git: « index
+    // file corrupt »); and they end on it (git lets up to 7 bytes go before it: never written,
+    // here refused, and the index is read at git's size only, so refusing hides nothing)
     let end = index.len().checked_sub(hash)?;
     while at < end {
         let signature = index.get(at..at + 4)?;
@@ -410,7 +414,7 @@ pub(super) fn gitlinks(index: &[u8], hash: usize) -> Option<Vec<Vec<u8>>> {
         ]
         .iter()
         .any(|k| k.as_slice() == signature);
-        if !known && signature[0].is_ascii_uppercase() {
+        if !known && !signature[0].is_ascii_uppercase() {
             return None;
         }
         at = at.checked_add(8)?.checked_add(size)?;
