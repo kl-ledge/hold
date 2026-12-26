@@ -37,6 +37,9 @@ pub(crate) const DAMAGED_MEMBER: &str = "Ce fichier est abîmé dans l'archive."
 pub(crate) const NOT_AS_PACKED: &str =
     "L'archive n'a pas été gardée : relue, elle ne contient pas ce qui a été compressé.";
 
+/// An archive written again that, read back, does not hold what it was to hold.
+pub(crate) const NOT_AS_EDITED: &str = "L'archive n'a pas été modifiée : relue, sa nouvelle version ne contient pas ce qu'elle devait.";
+
 /// An archive cut between two of its files.
 pub(crate) const END_MISSING: &str =
     "La fin de cette archive manque : elle avait peut-être d'autres fichiers.";
@@ -51,6 +54,29 @@ pub(crate) const ARCHIVE_CHANGED: &str = "l'archive a changé depuis sa lecture.
 pub(crate) const NO_MEMORY_FOR_IT: &str = "dictionnaire trop grand pour la mémoire libre";
 /// A dictionary bigger than Hold accepts for any archive.
 pub(crate) const HUGE_DICTIONARY: &str = "dictionnaire de plus de 1 Go";
+
+/// An archive Hold reads and does not change: RAR, ISO, a single compressed file, a split one.
+pub(crate) const READ_ONLY: &str = "Cette archive est en lecture seule.";
+
+/// A name typed for a member that Windows would refuse, or that would leave the archive.
+pub(crate) const BAD_NAME: &str = "Ce nom n'est pas valide.";
+
+/// A name typed for a member that another member of the same folder has.
+pub(crate) const NAME_TAKEN: &str = "Un élément porte déjà ce nom.";
+
+/// A member to change that the archive no longer has.
+pub(crate) const NOT_IN_ARCHIVE: &str = "Cet élément n'est plus dans l'archive.";
+
+/// Nothing given to add to an archive.
+pub(crate) const NOTHING_TO_ADD: &str = "Rien à ajouter.";
+
+/// A member to delete that a hard link kept in a tar leads to: what the link holds is stored under
+/// that member only.
+pub(crate) fn hard_link_to(link: &str, target: &str) -> String {
+    format!(
+        "« {link} » est un lien dur vers « {target} », qui garde son contenu : supprimez-les ensemble."
+    )
+}
 
 /// A folder of the destination that became a link while files were put in it.
 pub(crate) const FOLDER_MOVED: &str =
