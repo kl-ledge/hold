@@ -6,6 +6,11 @@ use serde_json::{Map, Value};
 
 use super::{ConnectionId, RemoteKind};
 
+/// The most UTF-16 units of [`Connection::server`]: Windows keeps a credential's `Comment` to
+/// `CRED_MAX_STRING_LENGTH`, 256 with its NUL (256 units without it: « Limites de tableau non
+/// valides (1734) »).
+pub const SERVER_MAX: usize = 255;
+
 /// How SFTP signs in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SftpAuth {
@@ -217,8 +222,28 @@ impl Connection {
 
     /// The server its secrets are kept for (not a secret): `sftp://deploy@vps:22`,
     /// `ftp://anonymous@h:21`, `s3://AKIA…@Aws:/eu-west-3`, `smb://user@\\nas\photos`. A secret
-    /// read for another server is absent (decision 159).
+    /// read for another server is absent (decision 159). Longer than [`SERVER_MAX`] UTF-16
+    /// units (an S3 endpoint can be), it is its start, `…#` and its BLAKE3 fingerprint.
     pub fn server(&self) -> String {
+        let server = self.full_server();
+        if server.encode_utf16().count() <= SERVER_MAX {
+            return server;
+        }
+        let hash = blake3::hash(server.as_bytes()).to_hex();
+        let mut start = String::new();
+        let mut units = 0;
+        for ch in server.chars() {
+            units += ch.len_utf16();
+            if units > SERVER_MAX - 2 - hash.len() {
+                break;
+            }
+            start.push(ch);
+        }
+        format!("{start}…#{hash}")
+    }
+
+    /// The server its secrets are kept for, whatever its length.
+    fn full_server(&self) -> String {
         match &self.settings {
             ConnectionSettings::Smb { share, user, .. } => format!("smb://{user}@{share}"),
             ConnectionSettings::Sftp {
@@ -722,5 +747,29 @@ mod tests {
             key: String::new(),
         };
         assert!(a.session_differs(&b));
+    }
+
+    /// An S3 connection whose endpoint is `endpoint`.
+    fn s3_at(endpoint: &str) -> Connection {
+        let mut c = Connection::new(ConnectionId::Saved(7), "s3", RemoteKind::S3);
+        if let ConnectionSettings::S3 { endpoint: e, .. } = &mut c.settings {
+            *e = endpoint.to_string();
+        }
+        c
+    }
+
+    #[test]
+    fn a_server_too_long_for_windows_is_kept_as_a_fingerprint() {
+        let short = s3_at("https://minio.local:9000");
+        assert!(short.server().contains("minio.local:9000"), "short: as is");
+        let base = format!("https://{}.exemple.fr", "é".repeat(300));
+        let (a, b) = (s3_at(&format!("{base}/a")), s3_at(&format!("{base}/b")));
+        for c in [&a, &b] {
+            let units = c.server().encode_utf16().count();
+            assert!(units <= SERVER_MAX, "{units} units");
+            assert!(c.server().starts_with("s3://"), "still says what it is");
+        }
+        assert_ne!(a.server(), b.server(), "two endpoints, two servers");
+        assert_eq!(a.server(), s3_at(&format!("{base}/a")).server(), "stable");
     }
 }
