@@ -41,6 +41,8 @@ pub enum RemoteError {
     Lost,
     /// Stopped by the person.
     Cancelled,
+    /// The file there changed since the person was asked about it: asked again.
+    Changed,
     /// This kind of source cannot do it.
     Unsupported,
     /// The local side failed (reading or writing the file on the disk), with what it said.
@@ -58,6 +60,7 @@ impl RemoteError {
             Self::Denied(why) | Self::Local(why) | Self::Other(why) => why.clone(),
             Self::Lost => "connexion perdue".into(),
             Self::Cancelled => "annulé".into(),
+            Self::Changed => "a changé depuis la question".into(),
             Self::Unsupported => "impossible sur ce serveur".into(),
         }
     }

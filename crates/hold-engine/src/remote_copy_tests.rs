@@ -472,3 +472,44 @@ fn a_folder_is_sent_with_what_it_holds() {
     assert_eq!(s.server.file("/srv/site/css/a.css").unwrap(), b"a{}");
     assert!(matches!(&outcome.done[..], [Done::Copied { to, .. }] if *to == at("/srv/site")));
 }
+
+#[test]
+fn a_file_changed_since_the_question_is_asked_about_again() {
+    let s = setup();
+    s.server.put("/srv/a.txt", b"there");
+    let dir = scratch_dir("changed");
+    fs::write(dir.join("a.txt"), b"mine").unwrap();
+    let work = transfer(
+        Mode::Copy,
+        dir.join("a.txt"),
+        "a.txt",
+        at("/srv"),
+        OnConflict::Ask,
+    );
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let (seen, server) = (asked.clone(), s.server.clone());
+    let ctl = OpCtl::answering(move |list| {
+        let mut seen = seen.lock().unwrap();
+        seen.push(list[0].existing.size);
+        // (the first answer: another client writes while it is copied)
+        let r = if seen.len() == 1 {
+            server.put("/srv/a.txt", b"written meanwhile");
+            Resolve::Replace
+        } else {
+            Resolve::Skip
+        };
+        list.iter()
+            .map(|c| (hold_core::path::join(&c.folder, &c.name), r.clone()))
+            .collect()
+    });
+    let outcome = s.ops.run(&work, &ctl);
+    assert_eq!(
+        *asked.lock().unwrap(),
+        vec![5, 17],
+        "asked again with what is there now"
+    );
+    assert_eq!(outcome.skipped, 1);
+    assert_eq!(s.server.file("/srv/a.txt").unwrap(), b"written meanwhile");
+    assert!(outcome.kept_old.is_empty());
+    assert!(temps(&s.server).is_empty());
+}
