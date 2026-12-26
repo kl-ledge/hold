@@ -252,6 +252,12 @@ fn a_shortcut_dropped_where_its_name_is_taken_takes_the_next_free_one() {
     // a folder Hold has not listed: the plain name, the engine replaces nothing
     let fx = core.on_drop(id, Some(p(r"F:\")), vec![file(r"E:\a.txt")], ALT);
     assert_eq!(links_of(&fx).2[0].1, "a - Raccourci.lnk");
+    // two links of one drop whose names differ only by the case of an accented letter: one
+    // name for NTFS
+    let items = vec![file(r"E:\a\Été.txt"), file(r"E:\b\été.txt")];
+    let fx = core.on_drop(id, Some(p(r"F:\")), items, ALT);
+    let names: Vec<String> = links_of(&fx).2.into_iter().map(|(_, n)| n).collect();
+    assert_eq!(names, ["Été - Raccourci.lnk", "été - Raccourci (2).lnk"]);
 }
 
 #[test]
@@ -342,6 +348,25 @@ fn rows_drawn_before_a_sort_give_nothing() {
     assert!(
         core.drag_paths(crate::listing::TabId(9999), 0, 2)
             .is_empty()
+    );
+}
+
+#[test]
+fn nothing_is_dragged_out_of_an_archive() {
+    // (its files are not on the disk: Windows would be handed paths that are not there)
+    let mut core = super::archive_tests::entered();
+    super::archive_tests::on(&mut core, "lisez.txt");
+    let drawn = tab_view(&core);
+    let row = drawn.cursor;
+    assert!(core.drag_paths(drawn.id, drawn.generation, row).is_empty());
+    core.act(Action::MarkNoSize, 10, 1);
+    let drawn = tab_view(&core);
+    assert_eq!(drawn.marked, 1);
+    assert!(core.drag_paths(drawn.id, drawn.generation, row).is_empty());
+    // a folder inside it is still where a drag over it would drop
+    assert_eq!(
+        core.row_folder(drawn.id, drawn.generation, 1),
+        Some(p(r"E:\arch\a.zip\photos"))
     );
 }
 

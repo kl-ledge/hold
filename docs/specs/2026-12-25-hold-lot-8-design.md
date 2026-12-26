@@ -119,7 +119,7 @@ La variante B, validée par la propriétaire (décision 18).
 - **Ce qui est refusé**, et l'image dit pourquoi : déposer un dossier dans lui-même (« Un dossier ne va pas dans lui-même »), dans une archive en lecture seule (« Cette archive est en lecture seule. »), dans des résultats de recherche. Dans une archive modifiable, le lâcher copie toujours, jamais ne déplace (voir Partie 2).
 - **Au lâcher.** La copie ou le déplacement part tout de suite dans la file des copies, sans la fenêtre de F5 (décision 22). Les conflits posent la question habituelle. Ctrl Z annule. La ligne d'alerte dit « Copie lancée : elle passe par la file des copies. Ctrl Z l'annule. »
 - **Bouton droit** (décision 23) : au lâcher, le menu « Copier ici », « Déplacer ici », « Créer des raccourcis ici », « Annuler », le choix du bouton gauche en gras.
-- **Depuis un programme qui n'envoie pas de fichiers** (du texte ou une image glissés depuis un navigateur) : c'est le même traitement que Coller (plus bas) Il viendra dans une PR à part, après la PR 15 ; d'ici là, un dépôt sans chemin ne fait rien (décision 184).
+- **Depuis un programme qui n'envoie pas de fichiers** (du texte ou une image glissés depuis un navigateur) : c'est le même traitement que Coller (plus bas). Il viendra dans une PR à part, après la PR 15 ; d'ici là, un dépôt sans chemin ne fait rien (décision 184).
 - **Échap** pendant le glisser annule sans rien faire.
 
 ### Créer un lien (Ctrl Maj F5)
