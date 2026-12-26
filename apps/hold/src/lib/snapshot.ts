@@ -224,6 +224,8 @@ export interface TabTitle {
   title: string;
   /** A padlock before the title. */
   locked: boolean;
+  /** A remote folder's kind, its icon before the title (sources distantes); `null` for a local folder and an SMB share. */
+  kind: RemoteKind | null;
 }
 
 /** A segment of the path line. */
