@@ -305,15 +305,24 @@ fn escape_stops_the_reading_and_keeps_what_was_read() {
 
 #[test]
 fn a_folder_without_files_says_so() {
-    let empty = |dirs: u64| {
+    let skipping = |dirs: u64, skipped: usize| {
         let mut core = listed(r"D:\Vide", vec![dir("a")]);
         let mut served = Served::default();
         let fx = act(&mut core, Action::FlatView);
         served.serve(&mut core, &fx);
         let (tab, run) = (tab_view(&core).id, run_of(&core));
-        core.on_find_done(tab, run, done(dirs, Vec::new()));
+        let unreadable = (0..skipped)
+            .map(|i| {
+                (
+                    PathBuf::from(format!(r"D:\Vide\refusé {i}")),
+                    Unreadable::Refused,
+                )
+            })
+            .collect();
+        core.on_find_done(tab, run, done(dirs, unreadable));
         flat_view(&core)
     };
+    let empty = |dirs: u64| skipping(dirs, 0);
     let f = empty(4);
     assert_eq!(
         f.status,
@@ -332,6 +341,15 @@ fn a_folder_without_files_says_so() {
     assert_eq!(
         empty(1).empty.unwrap().text,
         "« Vide » ne contient aucun fichier."
+    );
+    // folders that could not be read are said (spec, decision 12); the sentence above stays
+    assert_eq!(
+        skipping(1, 1).empty.unwrap().text,
+        "« Vide » ne contient aucun fichier. 1 dossier n'a pas pu être lu."
+    );
+    assert_eq!(
+        skipping(2, 2).empty.unwrap().text,
+        "« Vide » et son sous-dossier ne contiennent aucun fichier. 2 dossiers n'ont pas pu être lus."
     );
     // while it reads, no empty state yet
     let mut core = listed(r"D:\Vide", vec![dir("a")]);
