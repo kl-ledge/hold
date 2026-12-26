@@ -721,7 +721,8 @@ fn a_real_archive_asks_for_its_password() {
     assert_eq!(s.dialog, None);
     assert_eq!(
         s.panes[0].tab.archive.as_deref(),
-        Some("archive 7z, lecture seule")
+        // (a 7z Hold changes says its kind only, decision 199)
+        Some("archive 7z")
     );
     drop(hub);
     let _ = std::fs::remove_dir_all(&dir);
