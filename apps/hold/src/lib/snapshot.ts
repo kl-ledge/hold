@@ -504,6 +504,45 @@ export interface CompareView {
   alert: string | null;
   /** How the last comparison ended; `null` while one runs. */
   end: CompareEndView | null;
+  /** What the last comparison left aside, in words, after the bilan (« Comparaison arrêtée : tout n’a pas été vu. 2 emplacements illisibles. »); `null` when it saw everything, or while one runs. */
+  endNote: string | null;
+  /** « Synchroniser… »'s confirmation, while it is open. */
+  confirm: SyncConfirmView | null;
+}
+
+/** A box of « Synchroniser… »'s confirmation (`compareSyncSet`): « Copier vers la droite », « Copier vers la gauche », « Envoyer à la corbeille, à droite ». */
+export type SyncPart = "right" | "left" | "bin";
+
+/** One box of « Synchroniser… »'s confirmation. */
+export interface SyncPartView {
+  /** `Copier vers la droite : 4 fichiers, 12,4 Mo`. */
+  label: string;
+  /** The small line under it (`Asymétrique : la gauche ne change pas.`). */
+  extra: string | null;
+  /** Checked (never while it is greyed). */
+  on: boolean;
+  /** It can be checked: greyed when there is nothing to do there, or in « Asymétrique » for the left. */
+  enabled: boolean;
+}
+
+/** « Synchroniser… »'s confirmation. */
+export interface SyncConfirmView {
+  /** « Copier vers la droite ». */
+  toRight: SyncPartView;
+  /** « Copier vers la gauche ». */
+  toLeft: SyncPartView;
+  /** « Envoyer à la corbeille, à droite »; `null` when nothing goes there. */
+  bin: SyncPartView | null;
+  /** The items sent to the recycle bin, name by name: their whole paths, on the right. */
+  binPaths: string[];
+  /** What the recycle bin refuses, one sentence by drive. */
+  notes: string[];
+  /** The recycle bin has not answered yet: the button waits. */
+  checking: boolean;
+  /** « Synchroniser », or « Synchroniser et supprimer 2 fichiers ». */
+  button: string;
+  /** The button can be pressed: something to do, and the recycle bin has answered. */
+  canGo: boolean;
 }
 
 /** One side of a line of « Comparer les dossiers ». */
