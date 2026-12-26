@@ -96,7 +96,7 @@ fn the_two_files_are_read_off_the_window() {
     assert_eq!(verdict.title, None);
     assert_eq!(
         verdict.text,
-        "Lecture impossible : « a.txt » est introuvable."
+        "Lecture impossible : « a.txt », à gauche, est introuvable."
     );
     assert!(r.hub.compare_files_lines(view.id, 0, 10).is_none());
     // « Enregistrer » waits for the intents sent before it (dev-front, PR 34b): here the

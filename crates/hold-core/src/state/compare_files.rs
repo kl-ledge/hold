@@ -19,6 +19,8 @@ pub const NOT_TWO_FILES: &str = "Comparer deux fichiers : marquez-en deux, ou pl
 pub const ONLY_DISK_FILES: &str = "Comparer deux fichiers marche entre deux fichiers du disque.";
 /// The verdict of two files the same.
 pub const SAME_BYTES: &str = "Les deux fichiers ont le même contenu, octet pour octet.";
+/// A side's header, in the place of its encoding, when it is not text (scene 35).
+const NOT_TEXT_SAID: &str = "non texte";
 /// Why only the verdict: one is not text.
 pub const NOT_TEXT: &str = "Ce fichier n'est pas du texte : pas de vue ligne à ligne.";
 /// Why only the verdict: one is over 16 MB.
@@ -246,6 +248,9 @@ pub(crate) struct Side {
     text: Option<Text>,
     /// The text as it was read: the side is « modifié » when they differ.
     read: Option<Text>,
+    /// What its header says of it in the place of its encoding once it has no text to change:
+    /// its encoding when it was read as text, else « non texte » (scene 35).
+    said: Option<String>,
 }
 
 impl Side {
@@ -255,6 +260,7 @@ impl Side {
             facts: None,
             text: None,
             read: None,
+            said: None,
         }
     }
 
@@ -507,6 +513,7 @@ impl Core {
         };
         let title = |same: bool| Some(if same { "Identiques" } else { "Différents" }.to_string());
         let kept = win.kept.take();
+        (win.left.said, win.right.said) = (None, None);
         win.shown = match read {
             FilesRead::Failed { reason } => Shown::Verdict(CompareFilesVerdict {
                 title: None,
@@ -531,6 +538,9 @@ impl Core {
             FilesRead::Both { left, right } => {
                 let first = cf::first_difference(&left.1, &right.1);
                 let texts = (cf::decode(&left.1), cf::decode(&right.1));
+                let said =
+                    |t: &Option<Text>| Some(t.as_ref().map_or(NOT_TEXT_SAID.into(), written));
+                (win.left.said, win.right.said) = (said(&texts.0), said(&texts.1));
                 win.left.facts = Some(left.0);
                 win.right.facts = Some(right.0);
                 match texts {
@@ -902,7 +912,7 @@ impl Core {
             date: (s.facts.as_ref())
                 .map(|f| datetime_fr(f.modified_ms, tz))
                 .unwrap_or_default(),
-            written: s.text.as_ref().map(written),
+            written: (s.text.as_ref().map(written)).or_else(|| s.said.clone()),
             read_only: s.facts.as_ref().is_some_and(|f| f.read_only),
             modified: s.modified(),
         };

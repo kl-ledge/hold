@@ -160,12 +160,12 @@ fn a_file_not_read_says_why_with_its_name() {
     let FilesRead::Failed { reason } = go(&a, &gone) else {
         panic!("not read");
     };
-    assert_eq!(reason, "« parti.txt » est introuvable.");
+    assert_eq!(reason, "« parti.txt », à droite, est introuvable.");
     let FilesRead::Failed { reason } = go(&dir.0, &a) else {
         panic!("a folder is not read");
     };
     assert!(
-        reason.starts_with('«') && reason.ends_with("» est un dossier."),
+        reason.starts_with('«') && reason.ends_with("», à gauche, est un dossier."),
         "{reason}"
     );
 }
@@ -379,4 +379,38 @@ fn a_hidden_file_stays_hidden_once_saved() {
     assert!(matches!(save(&job, &bin), Written::Saved(_)));
     assert_eq!(fs::read(&a).unwrap(), b"trois\n");
     assert_eq!(attrs(&a), 0x6);
+}
+
+#[test]
+fn a_save_beside_another_s_hidden_files_takes_a_name_of_its_own() {
+    // (an extraction's, a kept new version's, another Hold's of the same number: review-qa M1)
+    let dir = Dir::new("save-beside-others");
+    let bin = FakeBin::new(&dir);
+    let a = dir.file("a.txt", b"un\n");
+    let pid = std::process::id();
+    let mut others = Vec::new();
+    for n in 0..64 {
+        for name in [
+            format!(".hold-{pid}-{n}.tmp"),
+            format!(".hold-{pid}-c{n}.tmp"),
+        ] {
+            others.push(dir.file(&name, name.as_bytes()));
+        }
+    }
+    let job = save_job(&a, b"deux\n", false);
+    assert!(matches!(save(&job, &bin), Written::Saved(_)));
+    assert_eq!(fs::read(&a).unwrap(), b"deux\n");
+    for other in &others {
+        let name = other.file_name().unwrap().to_string_lossy();
+        assert_eq!(
+            fs::read(other).unwrap(),
+            name.as_bytes(),
+            "{name} untouched"
+        );
+    }
+    assert_eq!(
+        names(&dir).len(),
+        1 + others.len(),
+        "no hidden file of its own left"
+    );
 }

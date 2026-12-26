@@ -225,7 +225,7 @@
       "name": "logo.svg",
       "size": "112 o",
       "date": "18/12/2026 09:41",
-      "written": null,
+      "written": "UTF-8 avec BOM · LF",
       "readOnly": false,
       "modified": false
     },
@@ -234,7 +234,7 @@
       "name": "logo.svg",
       "size": "112 o",
       "date": "18/12/2026 09:41",
-      "written": null,
+      "written": "UTF-8 avec BOM · LF",
       "readOnly": false,
       "modified": false
     },
@@ -262,7 +262,7 @@
       "name": "logo.svg",
       "size": "6 o",
       "date": "18/12/2026 09:41",
-      "written": null,
+      "written": "non texte",
       "readOnly": false,
       "modified": false
     },
@@ -271,7 +271,7 @@
       "name": "logo.svg",
       "size": "6 o",
       "date": "18/12/2026 09:41",
-      "written": null,
+      "written": "non texte",
       "readOnly": false,
       "modified": false
     },
