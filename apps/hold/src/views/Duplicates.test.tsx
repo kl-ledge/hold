@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import written from "../../../../crates/hold-core/tests/fixtures/disk_usage.json";
+import found from "../../../../crates/hold-core/tests/fixtures/duplicates.json";
 import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
 import { isSnapshot } from "../lib/snapshotGuards";
 import type { DiskUsageView, DuplicatesView } from "../lib/snapshot";
@@ -11,52 +12,10 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(
 const { DiskUsagePane } = await import("./DiskUsagePane");
 
 const USERS = "C:\\Users\\Moi";
-const copy = (folder: string, date: string, more: Partial<DuplicatesView["groups"][0]["copies"][0]> = {}) => ({
-  folder,
-  path: `${folder}\\IMG_2041.jpg`,
-  date,
-  modifiedMs: 0,
-  marked: false,
-  protected: false,
-  links: 0,
-  ...more,
-});
 
-/** The mockup's scene 15, as `DuplicatesView` writes it (TODO(PR 21 fixture): read dev-rust3's file). */
-function dups(change: Partial<DuplicatesView> = {}): DuplicatesView {
-  const view: DuplicatesView = {
-    path: "C:\\",
-    min: 1_048_576,
-    minText: "1 Mo",
-    running: false,
-    read: 0,
-    toRead: 0,
-    readingText: "",
-    cancelled: false,
-    groups: [
-      {
-        title: "4 exemplaires de IMG_2041.jpg, 3,8 Mo chacun · 11,4 Mo à gagner",
-        name: "IMG_2041.jpg",
-        size: 3_984_588,
-        wasted: 11_953_766,
-        copies: [
-          copy(`${USERS}\\Pictures\\Téléphone`, "12/08/2026 14:03", { marked: true }),
-          copy(`${USERS}\\Pictures\\Vacances 2026`, "20/08/2026 21:15"),
-          copy(`${USERS}\\Desktop\\à trier`, "02/09/2026 10:44"),
-          copy("C:\\Program Files\\Berth", "01/10/2026 12:00", { protected: true }),
-        ],
-      },
-    ],
-    summary: "1 groupe · 11,4 Mo à gagner",
-    skippedText: "3 fichiers illisibles : sautés.",
-    noneText: "",
-    say: "",
-    footer: "1 exemplaire marqué · 3,8 Mo · F8 les envoie à la corbeille",
-    marked: 1,
-    markedBytes: 3_984_588,
-    cursor: [0, 1],
-    ...change,
-  };
+/** One of dev-rust3's states (`reading`, `none`, `found`: the mockup's scenes 19, 20 and 15), as Rust writes it. */
+function dups(state: keyof typeof found = "found", change: Partial<DuplicatesView> = {}): DuplicatesView {
+  const view = { ...(found[state] as DuplicatesView), ...change };
   expect(isSnapshot({ ...fixture, duplicates: view })).toBe(true);
   return view;
 }
@@ -91,26 +50,32 @@ test("the groups replace the map: the summary, the title's head in bold, each co
   render(<DiskUsagePane view={measure} dups={dups()} />);
   expect(document.querySelector(".l8-map")).toBeNull();
   expect(screen.getByRole("button", { name: "Chercher les doublons" }).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByRole("textbox", { name: "Taille minimale" })).toHaveProperty("value", "1\u00a0Mo");
   const sum = document.querySelector(".l8-dsum")!;
-  expect(sum.querySelector("b")!.textContent).toBe("11,4 Mo");
+  expect(sum.querySelector("b")!.textContent).toBe("426,2\u00a0Mo");
   expect(sum.querySelector("small")!.textContent).toBe("3 fichiers illisibles : sautés.");
+  expect(screen.getAllByRole("group").map((g) => g.getAttribute("aria-label"))).toEqual(["demo-berth.mp4", "IMG_2041.jpg", "ffmpeg.dll"]);
   const group = screen.getByRole("group", { name: "IMG_2041.jpg" });
   expect(group.querySelector(".l8-dgroup b")!.textContent).toBe("4 exemplaires de IMG_2041.jpg");
   const rows = group.querySelectorAll(".l8-dup");
   expect(rows).toHaveLength(4);
   expect(rows[0]!.className).toContain("is-marked");
   expect(rows[0]!.getAttribute("aria-pressed")).toBe("true");
-  expect(rows[1]!.className).toContain("is-cursor");
-  expect(rows[1]!.querySelector(".l8-dpath")!.getAttribute("title")).toBe(`${USERS}\\Pictures\\Vacances 2026\\IMG_2041.jpg`);
-  expect(rows[3]!.className).toContain("is-off");
-  expect(rows[3]!.querySelector(".l8-dwhy")!.textContent).toBe("Fichier de Windows ou d’un programme : à laisser.");
-  expect(screen.getByRole("status").textContent).toBe("1 exemplaire marqué · 3,8 Mo · F8 les envoie à la corbeille");
+  expect(rows[2]!.className).toContain("is-cursor");
+  expect(rows[2]!.className).not.toContain("is-marked");
+  expect(rows[2]!.querySelector(".l8-dpath")!.getAttribute("title")).toBe(`${USERS}\\Pictures\\Téléphone\\IMG_2041.jpg`);
+  expect(rows[2]!.querySelector(".l8-ddate")!.textContent).toBe("12/08/2026 14:03");
+  const dll = screen.getByRole("group", { name: "ffmpeg.dll" }).querySelectorAll(".l8-dup");
+  expect(dll[0]!.className).toContain("is-off");
+  expect(dll[0]!.querySelector(".l8-dwhy")!.textContent).toBe("Fichier de Windows ou d’un programme : à laisser.");
+  expect(dll[2]!.className).not.toContain("is-off");
+  expect(screen.getByRole("status").textContent).toBe("4 exemplaires marqués · 423,4\u00a0Mo · F8 les envoie à la corbeille");
 });
 
 test("a click on a copy, « Marquer tous sauf… » and « Chercher les doublons » again send their commands", async () => {
   render(<DiskUsagePane view={measure} dups={dups()} />);
-  fireEvent.click(document.querySelectorAll(".l8-dup")[2]!);
-  expect(invoke).toHaveBeenCalledWith("duplicates_toggle", { group: 0, copy: 2 });
+  fireEvent.click(screen.getByRole("group", { name: "IMG_2041.jpg" }).querySelectorAll(".l8-dup")[2]!);
+  expect(invoke).toHaveBeenCalledWith("duplicates_toggle", { group: 1, copy: 2 });
   fireEvent.click(screen.getByRole("button", { name: "Marquer tous sauf le plus ancien" }));
   expect(invoke).toHaveBeenCalledWith("duplicates_mark_all_but", { keep: "oldest" });
   fireEvent.click(screen.getByRole("button", { name: "… sauf le plus récent" }));
@@ -119,9 +84,12 @@ test("a click on a copy, « Marquer tous sauf… » and « Chercher les doublons
   await vi.waitFor(() => expect(invoke.mock.calls.map((c) => c[0])).toContain("duplicates_close"));
 });
 
-test("a refusal is said above the groups", () => {
-  render(<DiskUsagePane view={measure} dups={dups({ say: "Gardez au moins un exemplaire de IMG_2041.jpg." })} />);
+test("a refusal is said above the groups, and nothing when there is none", () => {
+  render(<DiskUsagePane view={measure} dups={dups()} />);
   expect(screen.getByRole("alert").textContent).toBe("Gardez au moins un exemplaire de IMG_2041.jpg.");
+  cleanup();
+  render(<DiskUsagePane view={measure} dups={dups("found", { say: "" })} />);
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("« Taille minimale »: Entrée sends the text typed, Échap puts back the size Rust wrote, the same text sends nothing", () => {
@@ -133,27 +101,25 @@ test("« Taille minimale »: Entrée sends the text typed, Échap puts back the 
   invoke.mockClear();
   fireEvent.change(field, { target: { value: "2 Go" } });
   fireEvent.keyDown(field, { key: "Escape" });
-  expect(field).toHaveProperty("value", "1 Mo");
+  expect(field).toHaveProperty("value", "1\u00a0Mo");
   fireEvent.blur(field);
   expect(invoke).not.toHaveBeenCalled();
 });
 
 test("while the files are read: the reading, its bar and « Arrêter », which stops it; no group yet", async () => {
-  render(
-    <DiskUsagePane
-      view={measure}
-      dups={dups({ running: true, read: 1_200, toRead: 8_400, readingText: "Lecture… 1,2 Go sur 8,4 Go", groups: [], summary: "" })}
-    />,
-  );
-  expect(screen.getByRole("status").textContent).toContain("Lecture… 1,2 Go sur 8,4 Go");
+  render(<DiskUsagePane view={measure} dups={dups("reading")} />);
+  expect(screen.getByRole("status").textContent).toContain("Lecture… 1,2\u00a0Go sur 8,4\u00a0Go");
   expect(screen.getByRole("progressbar", { name: "Lecture" }).getAttribute("aria-valuenow")).toBe("14");
   expect(document.querySelector(".l8-dsum")).toBeNull();
+  expect(screen.queryByRole("group")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Arrêter" }));
   await vi.waitFor(() => expect(invoke.mock.calls.map((c) => c[0])).toContain("duplicates_stop"));
 });
 
 test("nothing found: Rust's sentence and the hint to lower the size", () => {
-  render(<DiskUsagePane view={measure} dups={dups({ groups: [], summary: "", noneText: "Aucun doublon de 1 Mo ou plus dans C:\\" })} />);
-  expect(screen.getByRole("status").textContent).toBe("Aucun doublon de 1 Mo ou plus dans C:\\Baissez la taille minimale pour chercher plus petit.");
+  render(<DiskUsagePane view={measure} dups={dups("none")} />);
+  expect(screen.getByRole("status").textContent).toBe(
+    "Aucun doublon de 1\u00a0Mo ou plus dans C:\\Users\\MoiBaissez la taille minimale pour chercher plus petit.",
+  );
   expect(screen.queryByRole("button", { name: "Marquer tous sauf le plus ancien" })).toBeNull();
 });
