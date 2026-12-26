@@ -37,6 +37,8 @@ blake3 = { version = "1", default-features = false, features = ["std", "pure"] }
 regex = "1"
 # (hold-core: the names of an agent's question, told from their look-alikes)
 unicode-normalization = "0.1"
+# (hold-core: a remote source's secret, wiped from memory when it goes; already in Cargo.lock)
+zeroize = { version = "1.9", default-features = false, features = ["alloc"] }
 # (hold-win's folder watch, as rustyfiles)
 notify = { version = "8", default-features = false }
 proptest = { version = "1", default-features = false, features = ["std"] }
