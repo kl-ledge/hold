@@ -744,7 +744,17 @@ fn a_test_says_how_long_it_took_and_opens_no_session() {
 fn a_test_that_does_not_do_says_why_in_coral() {
     let mut fresh = vps();
     fresh.start = "/var/www".into();
+    // a key's passphrase has no field in the form: the line says what was asked, no more
+    let mut keyed = fresh.clone();
+    if let ConnectionSettings::Sftp { auth, .. } = &mut keyed.settings {
+        *auth = SftpAuth::Key;
+    }
     let cases = [
+        (
+            keyed,
+            TrialFailure::Refused(Refusal::NeedsSecret { tried: None }),
+            "Phrase de passe demandée par vps-prod.",
+        ),
         (
             vps_form(),
             TrialFailure::Refused(Refusal::Unreachable),
@@ -753,7 +763,7 @@ fn a_test_that_does_not_do_says_why_in_coral() {
         (
             fresh.clone(),
             TrialFailure::Refused(Refusal::NeedsSecret { tried: None }),
-            "Mot de passe demandé par vps-prod.",
+            "Mot de passe demandé par vps-prod : indiquez-le ci-dessus pour tester.",
         ),
         (
             vps_form(),
@@ -783,6 +793,30 @@ fn a_test_that_does_not_do_says_why_in_coral() {
         assert!(t.failed, "{said}");
         assert_eq!(t.line.unwrap().text(), said);
     }
+}
+
+#[test]
+fn a_test_of_a_form_changed_to_another_server_keeps_the_saved_secret() {
+    // the form of vps-prod (saved, its password kept), its host changed and not applied:
+    // « Tester » gives it no secret, and erases none (review-qa, M1)
+    let (mut core, _store) = core();
+    let mut form = vps_form();
+    if let ConnectionSettings::Sftp { host, .. } = &mut form.settings {
+        *host = "autre.exemple.fr".into();
+    }
+    let fx = core.connection_test(form, None);
+    assert!(fx.test[0].secret.is_none(), "no secret for another server");
+    core.connection_test_clear();
+    // the form closed without applying: vps-prod opens with its password, as before
+    let fx = go(&mut core, www("/var/www"));
+    let kept = fx.connect[0].secret.as_ref().map(Secret::expose);
+    assert_eq!(kept, Some(PASSWORD), "« Tester » erased the saved password");
+    // and the form as saved is tried with it
+    let fx = core.connection_test(vps_form(), None);
+    assert_eq!(
+        fx.test[0].secret.as_ref().map(Secret::expose),
+        Some(PASSWORD)
+    );
 }
 
 #[test]
