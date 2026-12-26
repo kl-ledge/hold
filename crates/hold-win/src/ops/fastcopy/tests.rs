@@ -1604,7 +1604,7 @@ fn a_rename_is_not_slowed_by_the_limit() {
     let run = Run::new(&t, 200 * RENAME_WEIGHT);
     let from = Instant::now();
     for j in &jobs {
-        run_job(j, &run).unwrap();
+        run_job(j, &run.tag(None), &run).unwrap();
     }
     // slowed by the limit, it would take 12.5 s; a loaded CI runner took 3.95 s for the renames alone
     assert!(
@@ -1896,7 +1896,7 @@ fn a_name_as_long_as_they_come_is_copied() {
     for n in &names {
         let bytes = n.repeat(PART_MIN as usize / n.len() + 1);
         std::fs::write(long_path_buf(&src.join(n)), bytes).unwrap();
-        let part = part_name(&dst.join(n));
+        let part = part_name(&dst.join(n), "1234-1700000000000-12-345");
         assert!(part.file_name().unwrap().len() <= PART_NAME_MAX);
     }
     let sources: Vec<_> = names.iter().map(|n| src.join(n)).collect();
@@ -1935,7 +1935,10 @@ fn a_name_taken_during_the_copy_is_kept() {
         replace: false,
         only: None,
     };
-    assert!(matches!(run_job(&job, &run), Err(NotReplaced::Refused(_))));
+    assert!(matches!(
+        run_job(&job, &run.tag(None), &run),
+        Err(NotReplaced::Refused(_))
+    ));
     assert_eq!(std::fs::read(dst.join("a.txt")).unwrap(), b"d'un autre");
     assert_eq!(parts_left(&dst), 0);
 }
@@ -2038,4 +2041,232 @@ fn a_move_whose_copy_gets_no_name_keeps_its_source() {
     );
     assert_eq!(std::fs::read(dst.join("pris.bin")).unwrap(), b"d'un autre");
     assert_eq!(parts_left(&dst), 0);
+}
+
+/// The journals' folder of this test process ([`set_journal_dir`] takes one for the process).
+fn journals() -> PathBuf {
+    let d = std::env::temp_dir().join(format!("hold-journals-{}", std::process::id()));
+    set_journal_dir(d.clone());
+    d
+}
+
+/// The journals of the runs into `dest` (other tests journal into the same folder).
+fn journals_into(dest: &Path) -> Vec<PathBuf> {
+    let into = |p: &Path| {
+        let records = crate::ops::journal::read(p).unwrap_or_default();
+        records
+            .first()
+            .is_some_and(|h| h.len() >= 5 && h[0] == "B" && Path::new(&h[4]) == dest)
+    };
+    std::fs::read_dir(journals())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "jrn") && into(p))
+        .collect()
+}
+
+/// The temporary files under `dir`, all the way down.
+fn parts_under(dir: &Path) -> usize {
+    let mut n = 0;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            if e.path().is_dir() {
+                stack.push(e.path());
+            } else if e.file_name().to_string_lossy().ends_with(".holdpart") {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+/// Hold ended in the middle of a copy (a crash, the end of Windows): files done (some not recorded),
+/// one written in part under its name, temporary files torn. The next Hold finds it, and its resume
+/// asks nothing, ends it as planned (the file the person chose to replace too), and leaves neither
+/// journal nor temporary file.
+#[test]
+fn a_copy_cut_by_a_crash_is_found_then_resumed_without_asking() {
+    let b = Scratch::new("resume");
+    let (src, dst) = (b.0.join("source"), b.0.join("cible"));
+    tree(&src);
+    std::fs::create_dir_all(dst.join("source")).unwrap();
+    std::fs::write(dst.join("source/racine.txt"), b"ancien").unwrap();
+    journals();
+    let mut p = plan(std::slice::from_ref(&src), &dst, false, HashSet::new());
+    let n = p.conflicts.len();
+    p.resolve(&vec![Resolve::Replace; n]);
+    p.jobs = order(std::mem::take(&mut p.jobs));
+    let sources = std::slice::from_ref(&src);
+    let jr = journal_start((false, false), true, sources, &dst, &p).expect("journaled");
+    for d in &p.dirs {
+        let _ = std::fs::create_dir(d);
+    }
+    let t = tracker();
+    let mut run = Run::new(&t, 1);
+    run.stem = Some(jr.stem());
+    let (n, mut partial) = (p.jobs.len(), false);
+    for (i, j) in p.jobs.iter().enumerate() {
+        let tag = run.tag(Some(i));
+        if j.replace || j.size >= PART_MIN {
+            // cut while written under its temporary name
+            std::fs::write(part_name(&j.dst, &tag), b"moiti").unwrap();
+        } else if i < n / 2 {
+            run_job(j, &tag, &run).unwrap();
+            if i % 4 != 0 {
+                jr.done(i); // the record of every 4th is lost
+            }
+        } else if !partial {
+            std::fs::write(&j.dst, b"moiti").unwrap();
+            partial = true;
+        }
+    }
+    assert!(partial && parts_under(&dst) >= 2);
+    jr.sync();
+    let journal = jr.path.clone();
+    drop(jr); // Hold is gone: the journal stays
+    let found = (interrupted().into_iter())
+        .find(|i| i.journal == journal)
+        .expect("the cut copy is found");
+    assert_eq!(
+        (found.kind, found.dest.as_path()),
+        (Transfer::Copy, dst.as_path())
+    );
+    assert_eq!(found.sources, vec![src.clone()]);
+    assert!(found.verify && found.cut.is_some());
+    assert!(found.done > 0 && found.done < found.files, "{found:?}");
+    let mut t = never_asking();
+    t.verify = found.verify;
+    assert!(resume(&journal, Arc::new(t)).unwrap());
+    same(&src, &dst.join("source"));
+    assert!(!journal.exists(), "the journal goes once the copy is done");
+    assert_eq!(parts_under(&dst), 0);
+}
+
+/// Abandonner: what was copied stays, the temporary files and the journal go.
+#[test]
+fn discarding_a_cut_copy_keeps_what_it_copied() {
+    let b = Scratch::new("discard");
+    let (src, dst) = (b.0.join("source"), b.0.join("cible"));
+    tree(&src);
+    std::fs::create_dir_all(&dst).unwrap();
+    journals();
+    let mut p = plan(std::slice::from_ref(&src), &dst, false, HashSet::new());
+    p.jobs = order(std::mem::take(&mut p.jobs));
+    let sources = std::slice::from_ref(&src);
+    let jr = journal_start((false, false), false, sources, &dst, &p).expect("journaled");
+    for d in &p.dirs {
+        let _ = std::fs::create_dir(d);
+    }
+    let t = tracker();
+    let mut run = Run::new(&t, 1);
+    run.stem = Some(jr.stem());
+    let mut done = Vec::new();
+    for (i, j) in p.jobs.iter().enumerate() {
+        let tag = run.tag(Some(i));
+        if j.size >= PART_MIN {
+            std::fs::write(part_name(&j.dst, &tag), b"moiti").unwrap();
+        } else if done.len() < 10 {
+            run_job(j, &tag, &run).unwrap();
+            jr.done(i);
+            done.push(j.dst.clone());
+        }
+    }
+    assert!(parts_under(&dst) > 0);
+    let journal = jr.path.clone();
+    drop(jr);
+    discard(&journal);
+    assert!(!journal.exists());
+    assert_eq!(parts_under(&dst), 0);
+    assert!(done.iter().all(|d| d.exists()), "what was copied stays");
+}
+
+/// A copy that Hold's closing stops (decision 129) keeps its journal, and nothing of it is left
+/// under a temporary name (smoke.ps1's « Windows shuts down » step); the next Hold carries it on.
+#[test]
+fn closing_hold_keeps_the_journal_of_the_copy_it_stops() {
+    let b = Scratch::new("exit");
+    let (src, dst) = (b.0.join("source"), b.0.join("cible"));
+    tree(&src);
+    std::fs::create_dir_all(&dst).unwrap();
+    journals();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let c2 = cancel.clone();
+    let t = Tracker::new(
+        // (stopped at the first report)
+        Box::new(move |_, _, _| c2.store(true, Ordering::Relaxed)),
+        cancel,
+    );
+    t.exiting.store(true, Ordering::Relaxed);
+    let sources = std::slice::from_ref(&src);
+    assert!(!transfer(Transfer::Copy, sources, &dst, Arc::new(t)).unwrap());
+    let kept = journals_into(&dst);
+    assert_eq!(kept.len(), 1, "the journal stays");
+    assert_eq!(parts_under(&dst), 0, "nothing under a temporary name");
+    let found = (interrupted().into_iter())
+        .find(|i| i.journal == kept[0])
+        .expect("found at the next start");
+    assert!(found.done < found.files);
+    assert!(resume(&kept[0], Arc::new(never_asking())).unwrap());
+    same(&src, &dst.join("source"));
+    assert!(journals_into(&dst).is_empty());
+}
+
+/// The same for a move to another volume: resumed, its sources go once their copies are checked.
+#[test]
+fn a_move_stopped_by_closing_hold_resumes_and_its_sources_go() {
+    let b = Scratch::new("exit-move");
+    let (src, dst, model) = (b.0.join("source"), b.0.join("cible"), b.0.join("modèle"));
+    tree(&src);
+    tree(&model);
+    std::fs::create_dir_all(&dst).unwrap();
+    journals();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let c2 = cancel.clone();
+    let t = Tracker::new(
+        Box::new(move |_, _, _| c2.store(true, Ordering::Relaxed)),
+        cancel,
+    );
+    t.exiting.store(true, Ordering::Relaxed);
+    let t = Arc::new(t);
+    let sources = std::slice::from_ref(&src);
+    assert!(!across(Transfer::Move, sources, &dst, &t).unwrap());
+    assert!(
+        src.join("a/b/gros.bin").exists(),
+        "no source goes before the check"
+    );
+    let kept = journals_into(&dst);
+    assert_eq!(kept.len(), 1, "the journal stays");
+    let found = (interrupted().into_iter())
+        .find(|i| i.journal == kept[0])
+        .expect("found at the next start");
+    assert_eq!(found.kind, Transfer::Move);
+    assert!(resume(&kept[0], Arc::new(never_asking())).unwrap());
+    same_content(&model, &dst.join("source"));
+    assert!(!src.exists(), "the sources went");
+    assert!(journals_into(&dst).is_empty());
+}
+
+/// A copy that ends, and one that the person cancels, leave no journal.
+#[test]
+fn a_copy_that_ends_or_is_cancelled_leaves_no_journal() {
+    let b = Scratch::new("no-journal");
+    let (src, dst, dst2) = (b.0.join("source"), b.0.join("cible"), b.0.join("cible 2"));
+    tree(&src);
+    std::fs::create_dir_all(&dst).unwrap();
+    std::fs::create_dir_all(&dst2).unwrap();
+    journals();
+    let sources = std::slice::from_ref(&src);
+    assert!(transfer(Transfer::Copy, sources, &dst, Arc::new(tracker())).unwrap());
+    assert!(journals_into(&dst).is_empty());
+    let cancel = Arc::new(AtomicBool::new(false));
+    let c2 = cancel.clone();
+    let t = Tracker::new(
+        Box::new(move |_, _, _| c2.store(true, Ordering::Relaxed)),
+        cancel,
+    );
+    assert!(!transfer(Transfer::Copy, sources, &dst2, Arc::new(t)).unwrap());
+    assert!(journals_into(&dst2).is_empty());
 }
