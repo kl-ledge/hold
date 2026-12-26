@@ -1,0 +1,312 @@
+//! The flat view (Ctrl B; spec `2026-12-26-hold-vue-a-plat-design.md`, plan PR 2). Its rows are
+//! handed to the state as a search's are ([`Core::on_found`]); their reading is PR 3's.
+
+use std::path::{Path, PathBuf};
+
+use super::archive_tests::{act, inside};
+use super::flat::{NO_NEW_FILE, NO_NEW_FOLDER, NOT_ON_DISK, holder_in};
+use super::results_tests::{Served, arrive, folders, found, on, results_open};
+use super::tests::{Feed, dir, file, listed, tab_view, under_cursor};
+use super::*;
+use crate::archive::results_id;
+use crate::ctxmenu::{HoldAction, MenuFor, extras_for};
+use crate::keymap::Action;
+
+/// The run whose rows the active tab's flat view takes.
+fn run_of(core: &Core) -> u64 {
+    let (p, t) = core.active();
+    core.tab(p, t).results.as_ref().expect("rows").run
+}
+
+/// `D:\Projets`, listed, then flat with three files of its own and of its subfolders.
+fn flat() -> (Core, Served) {
+    let mut core = listed(
+        r"D:\Projets",
+        vec![dir("2023"), dir("2024"), file("a.pdf", 10)],
+    );
+    let mut served = Served::default();
+    let fx = act(&mut core, Action::FlatView);
+    assert!(served.serve(&mut core, &fx).is_empty(), "no folder listed");
+    let run = run_of(&core);
+    arrive(
+        &mut core,
+        &mut served,
+        run,
+        vec![
+            found(r"D:\Projets\2024\client\b.pdf", 30),
+            found(r"D:\Projets\a.pdf", 10),
+            found(r"D:\Projets\2023\c.pdf", 20),
+        ],
+    );
+    (core, served)
+}
+
+/// The folder listed back, as it was before the flat view.
+fn feed_back(core: &mut Core, served: &mut Served, fx: &Effects) {
+    let job = served.serve(core, fx).remove(0);
+    assert_eq!(job.dir, Path::new(r"D:\Projets"));
+    Feed::new(job).batch(
+        core,
+        vec![dir("2023"), dir("2024"), file("a.pdf", 10)],
+        true,
+    );
+}
+
+#[test]
+fn ctrl_b_shows_the_folder_flat_in_its_own_tab() {
+    let (core, _) = flat();
+    let s = core.snapshot();
+    assert_eq!(s.panes[0].tabs.len(), 1, "no tab of its own");
+    assert_eq!(s.panes[0].tabs[0].title, "Projets");
+    let v = tab_view(&core);
+    assert_eq!(
+        v.flat.as_ref().map(|f| f.root.as_str()),
+        Some(r"D:\Projets")
+    );
+    assert_eq!(v.path, r"D:\Projets", "the path line keeps the folder");
+    assert!(v.results.is_none(), "not a search's results");
+    let mut shown = super::tests::names(&core);
+    shown.sort();
+    assert_eq!(shown, ["a.pdf", "b.pdf", "c.pdf"]);
+    // the « Dossier » column, under the folder it started from
+    let mut cols: Vec<String> = folders(&core).into_iter().map(|[a, _]| a).collect();
+    cols.sort();
+    assert_eq!(cols, ["", r"2023", r"2024\client"]);
+    // the session keeps the folder, never the flat view
+    assert_eq!(core.settings().session.panes[0].tabs[0].path, r"D:\Projets");
+}
+
+#[test]
+fn ctrl_b_again_comes_back_on_the_entry_that_holds_the_file() {
+    let (mut core, mut served) = flat();
+    on(&mut core, "b.pdf");
+    let fx = act(&mut core, Action::FlatView);
+    assert!(
+        fx.results.iter().any(|s| s.entries.is_none()),
+        "its rows are forgotten"
+    );
+    feed_back(&mut core, &mut served, &fx);
+    assert_eq!(under_cursor(&core), "2024", "the subfolder it is under");
+    let v = tab_view(&core);
+    assert!(v.flat.is_none() && v.results.is_none());
+    // the history keeps no flat view to come back to
+    let (p, t) = core.active();
+    let h = &core.tab(p, t).history;
+    assert!(
+        h.back_entries()
+            .chain(h.forward_entries())
+            .all(|at| results_id(at).is_none())
+    );
+    // Backspace too, on a file of the folder itself: the file
+    let fx = act(&mut core, Action::FlatView);
+    served.serve(&mut core, &fx);
+    let run = run_of(&core);
+    arrive(
+        &mut core,
+        &mut served,
+        run,
+        vec![found(r"D:\Projets\a.pdf", 10)],
+    );
+    on(&mut core, "a.pdf");
+    let fx = act(&mut core, Action::Parent);
+    feed_back(&mut core, &mut served, &fx);
+    assert_eq!(under_cursor(&core), "a.pdf");
+    assert!(tab_view(&core).flat.is_none());
+}
+
+#[test]
+fn ctrl_b_in_a_locked_tab_stays_in_it() {
+    let (mut core, mut served) = flat();
+    // (locked once flat: Ctrl D works anywhere)
+    act(&mut core, Action::TabLock);
+    let fx = act(&mut core, Action::FlatView);
+    feed_back(&mut core, &mut served, &fx);
+    let s = core.snapshot();
+    assert_eq!(s.panes[0].tabs.len(), 1, "no tab opened to leave it");
+    assert!(s.panes[0].tabs[0].locked);
+    assert!(tab_view(&core).flat.is_none());
+}
+
+#[test]
+fn ctrl_b_is_refused_where_no_folder_of_the_disk_is_shown() {
+    // in a results tab
+    let mut core = results_open();
+    act(&mut core, Action::FlatView);
+    assert_eq!(tab_view(&core).alert.unwrap().text(), NOT_ON_DISK);
+    assert!(tab_view(&core).flat.is_none());
+    // in an archive
+    let mut core = listed(r"D:\a.zip", vec![file("x.txt", 1)]);
+    let (p, t) = core.active();
+    core.tab_mut(p, t).place = inside(r"D:\a.zip", "");
+    let fx = act(&mut core, Action::FlatView);
+    assert!(fx.list.is_empty() && fx.results.is_empty());
+    assert_eq!(
+        tab_view(&core).alert.unwrap().text(),
+        "La vue à plat marche dans un dossier du disque."
+    );
+}
+
+#[test]
+fn f7_and_shift_f4_are_refused_with_their_text() {
+    let (mut core, _) = flat();
+    let fx = act(&mut core, Action::NewFolder);
+    assert!(core.snapshot().dialog.is_none() && fx.ops.is_empty());
+    assert_eq!(tab_view(&core).alert.unwrap().text(), NO_NEW_FOLDER);
+    act(&mut core, Action::NewFile);
+    assert!(core.snapshot().dialog.is_none());
+    assert_eq!(
+        tab_view(&core).alert.unwrap().text(),
+        "Pas de nouveau fichier dans une vue à plat."
+    );
+    assert_eq!(NO_NEW_FILE, "Pas de nouveau fichier dans une vue à plat.");
+    // Alt F7 opens for the folder, not filled with the flat view
+    act(&mut core, Action::AdvancedSearch);
+    let w = core.snapshot().advanced.unwrap();
+    assert!(!w.filled);
+}
+
+#[test]
+fn ctrl_left_leaves_for_the_file_s_folder_ctrl_right_opens_it_beside() {
+    let (mut core, mut served) = flat();
+    // Ctrl →, from the left pane: the right pane goes there, the flat view stays
+    on(&mut core, "c.pdf");
+    let fx = act(&mut core, Action::OpenRight);
+    let job = served.serve(&mut core, &fx).remove(0);
+    assert_eq!(job.dir, Path::new(r"D:\Projets\2023"));
+    Feed::new(job).batch(&mut core, vec![file("c.pdf", 20)], true);
+    let s = core.snapshot();
+    assert_eq!(s.active_pane, 0);
+    assert!(s.panes[0].tab.flat.is_some());
+    assert_eq!(s.panes[1].tab.cursor_name.as_deref(), Some("c.pdf"));
+    // Ctrl ←, from the left pane: the tab itself leaves its flat view
+    on(&mut core, "b.pdf");
+    let fx = act(&mut core, Action::OpenLeft);
+    assert!(fx.results.iter().any(|s| s.entries.is_none()));
+    let job = served.serve(&mut core, &fx).remove(0);
+    assert_eq!(job.dir, Path::new(r"D:\Projets\2024\client"));
+    Feed::new(job).batch(&mut core, vec![file("b.pdf", 30)], true);
+    assert_eq!(under_cursor(&core), "b.pdf");
+    assert!(tab_view(&core).flat.is_none());
+    // and Backspace there is the parent, not the flat view again
+    let fx = act(&mut core, Action::Parent);
+    assert_eq!(fx.list[0].dir, Path::new(r"D:\Projets\2024"));
+}
+
+/// Leaving for a folder that cannot be listed: back on the folder the flat view started from,
+/// not on its results (gone with it), Backspace and Ctrl B working from there.
+#[test]
+fn a_folder_that_fails_from_the_flat_view_comes_back_on_its_folder() {
+    let (mut core, mut served) = flat();
+    on(&mut core, "b.pdf");
+    let id = tab_view(&core).id;
+    let fx = core.navigate(id, r"D:\Absent");
+    assert!(fx.results.iter().any(|s| s.entries.is_none()));
+    let job = served.serve(&mut core, &fx).remove(0);
+    assert_eq!(job.dir, Path::new(r"D:\Absent"));
+    let fx = Feed::new(job).fail(&mut core, crate::listing::ListError::NotFound);
+    feed_back(&mut core, &mut served, &fx);
+    let v = tab_view(&core);
+    assert_eq!(v.path, r"D:\Projets");
+    assert!(v.flat.is_none() && v.results.is_none());
+    assert_eq!(
+        v.alert.unwrap().text(),
+        r"Ce dossier n'existe plus : D:\Absent"
+    );
+    assert_eq!(core.snapshot().prompt, r"D:\Projets>");
+    assert_eq!(
+        under_cursor(&core),
+        "2024",
+        "the subfolder of the file it was on"
+    );
+    let (p, t) = core.active();
+    let h = &core.tab(p, t).history;
+    assert!(
+        h.back_entries()
+            .chain(h.forward_entries())
+            .all(|at| results_id(at).is_none())
+    );
+    // Ctrl B reads it flat again
+    let fx = act(&mut core, Action::FlatView);
+    served.serve(&mut core, &fx);
+    assert!(tab_view(&core).flat.is_some());
+    // and Backspace, the flat view left, is the folder; Backspace there, its parent
+    let fx = act(&mut core, Action::Parent);
+    feed_back(&mut core, &mut served, &fx);
+    let fx = act(&mut core, Action::Parent);
+    assert_eq!(fx.list[0].dir, Path::new(r"D:\"));
+}
+
+#[test]
+fn the_prompt_shows_the_file_s_folder() {
+    let (mut core, _) = flat();
+    on(&mut core, "c.pdf");
+    assert_eq!(core.snapshot().prompt, r"D:\Projets\2023>");
+    on(&mut core, "a.pdf");
+    assert_eq!(core.snapshot().prompt, r"D:\Projets>");
+    // with no file, the folder it started from
+    let mut core = listed(r"D:\Vide", vec![dir("a")]);
+    let mut served = Served::default();
+    let fx = act(&mut core, Action::FlatView);
+    served.serve(&mut core, &fx);
+    assert_eq!(core.snapshot().prompt, r"D:\Vide>");
+}
+
+#[test]
+fn go_to_the_file_s_folder_from_its_menu() {
+    use super::clip::{MenuAt, MenuChoice};
+    let (mut core, mut served) = flat();
+    let v = tab_view(&core);
+    let row = super::tests::names(&core)
+        .iter()
+        .position(|n| n == "c.pdf")
+        .unwrap() as u32;
+    let fx = core.context_menu(v.id, v.generation, MenuAt::Row(row), Some((10, 10)));
+    let job = &fx.menus[0];
+    assert_eq!(job.menu_for, MenuFor::FlatFile);
+    let fx = core.on_menu(job.menu, MenuChoice::Hold(HoldAction::GoToFolder));
+    let job = served.serve(&mut core, &fx).remove(0);
+    assert_eq!(job.dir, Path::new(r"D:\Projets\2023"));
+    Feed::new(job).batch(&mut core, vec![file("c.pdf", 20)], true);
+    assert_eq!(under_cursor(&core), "c.pdf");
+    assert!(tab_view(&core).flat.is_none());
+    // a file's own menu has no such row
+    let rows = extras_for(MenuFor::File);
+    assert!(
+        rows.iter()
+            .all(|r| r.hold_action() != Some(HoldAction::GoToFolder))
+    );
+    let rows = extras_for(MenuFor::FlatFile);
+    assert_eq!(rows[0].label, "Aller au dossier du fichier");
+}
+
+#[test]
+fn the_entry_that_holds_a_file() {
+    let root = PathBuf::from(r"D:\Projets");
+    let holder = |hit: &str| holder_in(&root, Path::new(hit)).map(|s| s.to_string());
+    assert_eq!(holder(r"D:\Projets\a.pdf").as_deref(), Some("a.pdf"));
+    assert_eq!(
+        holder(r"D:\Projets\2024\client\b.pdf").as_deref(),
+        Some("2024")
+    );
+    assert_eq!(holder(r"d:\projets\2024\b.pdf").as_deref(), Some("2024"));
+    assert_eq!(holder(r"E:\b.pdf"), None);
+}
+
+/// Decision 9: Ctrl B stays reserved until PR 5 makes the view real; the action works on its
+/// intent all the same (the tests above go through `act`).
+#[test]
+fn ctrl_b_stays_reserved_until_the_view_is_real() {
+    use crate::keymap::{KeyScheme, effective, effective_all};
+    assert!(!Action::FlatView.is_coded());
+    let none = serde_json::json!([]);
+    for scheme in [KeyScheme::Hold, KeyScheme::Explorer] {
+        let (matched, _) = effective(scheme, &none);
+        assert!(matched.iter().all(|b| b.action != Action::FlatView));
+        assert!(matched.iter().all(|b| b.keys != "Ctrl+B"));
+        let (all, _) = effective_all(scheme, &none);
+        assert!(
+            all.iter()
+                .any(|b| b.action == Action::FlatView && b.keys == "Ctrl+B")
+        );
+    }
+}

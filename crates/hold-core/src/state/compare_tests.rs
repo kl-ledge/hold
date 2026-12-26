@@ -27,6 +27,7 @@ fn pane(path: &str) -> PaneSession {
             sort: Default::default(),
             view: Default::default(),
             locked: false,
+            group_by: Default::default(),
         }],
         active: 0,
     }
@@ -909,6 +910,7 @@ fn the_sync_is_one_operation_and_one_undo() {
                 Done::Copied {
                     from: p(r"D:\a\budget.xlsx"),
                     to: p(r"E:\b\budget.xlsx"),
+                    made: None,
                 },
                 Done::Binned {
                     from: p(r"E:\b\seul.tmp"),

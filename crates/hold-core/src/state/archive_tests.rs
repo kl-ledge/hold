@@ -16,11 +16,24 @@ pub(super) fn act(core: &mut Core, action: Action) -> Effects {
     core.act(action, 10, 1)
 }
 
+/// A folder of an archive Hold does not change (what the engine says of a RAR, an ISO…; the tests
+/// of the refusals are written with a zip).
 pub(super) fn inside(file: &str, inner: &str) -> Place {
     Place::Archive(ArchivePlace {
         file: file.into(),
         inner: inner.into(),
         kind: "zip".into(),
+        editable: false,
+    })
+}
+
+/// A folder of an archive Hold changes (lot 8).
+pub(super) fn editable_inside(file: &str, inner: &str) -> Place {
+    Place::Archive(ArchivePlace {
+        file: file.into(),
+        inner: inner.into(),
+        kind: "zip".into(),
+        editable: true,
     })
 }
 
@@ -475,6 +488,7 @@ fn a_session_tab_in_an_archive_that_is_gone_climbs_quietly() {
                     sort: SortSpec::default(),
                     view: View::Details,
                     locked: false,
+                    group_by: Default::default(),
                 }],
                 active: 0,
             }],
@@ -788,6 +802,7 @@ pub(super) fn hidden_pane(left: &str, right: &str) -> Core {
             sort: SortSpec::default(),
             view: View::Details,
             locked: false,
+            group_by: Default::default(),
         }],
         active: 0,
     };
@@ -1228,6 +1243,7 @@ fn a_redo_refused_can_be_asked_again() {
         done: vec![Done::Copied {
             from: r"E:\arch\z.txt".into(),
             to: r"E:\copies\z.txt".into(),
+            made: None,
         }],
         ..Outcome::default()
     };

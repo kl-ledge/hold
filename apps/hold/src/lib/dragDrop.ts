@@ -1,4 +1,17 @@
-import { dragKeys, dragOut, dragPaths, dropFiles, dropHint, rowFolder, type DragKeys, type DropEffect, type DropHint, type DropKeys } from "./ipc";
+import {
+  contentHint,
+  dragKeys,
+  dragOut,
+  dragPaths,
+  dropContent,
+  dropFiles,
+  dropHint,
+  rowFolder,
+  type DragKeys,
+  type DropEffect,
+  type DropHint,
+  type DropKeys,
+} from "./ipc";
 import { send } from "./send";
 import type { TabId } from "./snapshot";
 
@@ -47,6 +60,8 @@ export interface DropDeps {
   keys?: () => Promise<DragKeys>;
   hint?: typeof dropHint;
   drop?: typeof dropFiles;
+  contentHint?: typeof contentHint;
+  dropContent?: typeof dropContent;
   /** Draws the picture and the edge, or nothing with `null`. */
   show: (show: DragShow | null) => void;
   /** Opens the right button's menu. */
@@ -90,7 +105,10 @@ const plain = ({ ctrl, shift, alt }: DragKeys): DropKeys => ({ ctrl, shift, alt 
  * loop holds the keyboard) and for the picture's words (`drop_hint`); one question at a time, the
  * last place wins. At the drop, the last keys read count, the button being up already: with the
  * right button, the menu opens; otherwise the entries go to the copy queue (`drop_files`). A refused
- * drop does nothing; Échap and a drag that leaves draw nothing again.
+ * drop does nothing; Échap and a drag that leaves draw nothing again. A drag that brings no file but
+ * a text or a picture (a browser's, decisions 184, 212, 213) is one item: « Coller dans Projets »
+ * (`content_hint`), whatever the keys and the button, and its drop writes it as Ctrl V does
+ * (`drop_content`).
  * @param deps - The hit test, the commands and the drawing.
  * @returns The four events of a drag.
  */
@@ -98,7 +116,12 @@ export function dropController(deps: DropDeps) {
   const keysOf = deps.keys ?? dragKeys;
   const hintOf = deps.hint ?? dropHint;
   const dropOf = deps.drop ?? dropFiles;
+  const contentHintOf = deps.contentHint ?? contentHint;
+  const contentOf = deps.dropContent ?? dropContent;
   let items: string[] = [];
+  // (a text or a picture without files: one item, whatever the keys)
+  let content = false;
+  const any = () => items.length > 0 || content;
   let drag = 0;
   let at: { x: number; y: number } | null = null;
   let target: DropTarget | null = null;
@@ -108,15 +131,16 @@ export function dropController(deps: DropDeps) {
 
   // (the last point drawn: a failed question draws there again, without its words)
   let last: { x: number; y: number } | null = null;
-  // (a drag without paths, text or a picture from a browser: refused without words, nothing drawn, decisions 149 and 184)
+  // (a drag that brings nothing Hold writes: refused without words, nothing drawn, decision 149)
   const draw = (x: number, y: number) => {
     last = { x, y };
     deps.show(
-      items.length === 0
+      !any()
         ? null
-        : { x, y, count: items.length, hint: target ? hint : null, edge: target && hint?.kind === "will" ? target.edge : null },
+        : { x, y, count: content ? 1 : items.length, hint: target ? hint : null, edge: target && hint?.kind === "will" ? target.edge : null },
     );
   };
+  const NO_KEYS: DragKeys = { ctrl: false, shift: false, alt: false, right: false };
 
   // (one question at a time: the places reached meanwhile give way to the last one)
   // (`hover`: the keys are read again; at the drop they are not, the button and maybe the keys being
@@ -125,13 +149,16 @@ export function dropController(deps: DropDeps) {
     while (at !== null && mine === drag) {
       const { x, y } = at;
       at = null;
-      const [found, held] = await Promise.all([deps.find(x, y), hover || keys === null ? keysOf() : Promise.resolve(keys)]);
+      const [found, held] = await Promise.all([
+        deps.find(x, y),
+        content ? Promise.resolve(NO_KEYS) : hover || keys === null ? keysOf() : Promise.resolve(keys),
+      ]);
       if (mine !== drag) return;
       if (found === null) {
         target = null;
         hint = null;
       } else if (!sameTarget(found, target) || keys === null || !sameKeys(held, keys) || hint === null) {
-        const said = await hintOf(found.tab, found.into, items, plain(held));
+        const said = content ? await contentHintOf(found.tab, found.into) : await hintOf(found.tab, found.into, items, plain(held));
         if (mine !== drag) return;
         hint = said;
       }
@@ -149,7 +176,7 @@ export function dropController(deps: DropDeps) {
     if (last !== null) draw(last.x, last.y);
   };
   const reach = (x: number, y: number) => {
-    if (items.length === 0) return;
+    if (!any()) return;
     at = { x, y };
     draw(x, y);
     if (running) return;
@@ -166,6 +193,7 @@ export function dropController(deps: DropDeps) {
   const forget = () => {
     drag++;
     items = [];
+    content = false;
     at = null;
     target = null;
     keys = null;
@@ -174,10 +202,11 @@ export function dropController(deps: DropDeps) {
   };
 
   return {
-    /** A drag comes in, with what it carries. */
-    enter(paths: string[], x: number, y: number) {
+    /** A drag comes in, with what it carries: paths, or none and `withContent` for a text or a picture. */
+    enter(paths: string[], x: number, y: number, withContent = false) {
       forget();
       items = paths;
+      content = paths.length === 0 && withContent;
       reach(x, y);
     },
     /** The pointer moved. */
@@ -191,7 +220,7 @@ export function dropController(deps: DropDeps) {
     },
     /** The entries are let go: once the last place is settled, its target with the last keys. */
     async drop(x: number, y: number) {
-      if (items.length === 0) {
+      if (!any()) {
         forget();
         deps.show(null);
         return;
@@ -202,11 +231,15 @@ export function dropController(deps: DropDeps) {
       if (mine !== drag) return;
       if (at !== null) await settle(mine, false).catch(failed(mine));
       if (mine !== drag) return;
-      const dropped = { target, keys, hint, items };
+      const dropped = { target, keys, hint, items, content };
       forget();
       deps.show(null);
       if (dropped.target === null || dropped.keys === null || dropped.hint?.kind !== "will") return;
       const to = dropped.target;
+      if (dropped.content) {
+        send("drop_content", contentOf(to.tab, to.into));
+        return;
+      }
       if (dropped.keys.right) {
         deps.menu({
           x,

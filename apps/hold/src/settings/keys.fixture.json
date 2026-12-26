@@ -24,8 +24,8 @@
       {
         "id": "files",
         "label": "Fichiers",
-        "count": 26,
-        "notYet": 1
+        "count": 27,
+        "notYet": 2
       },
       {
         "id": "archives",
@@ -36,8 +36,8 @@
       {
         "id": "display",
         "label": "Affichage",
-        "count": 17,
-        "notYet": 3
+        "count": 18,
+        "notYet": 4
       },
       {
         "id": "search",
@@ -1454,6 +1454,28 @@
         ]
       },
       {
+        "action": "tag",
+        "label": "Étiquette",
+        "category": "files",
+        "notYet": true,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "tag",
+            "slot": 0,
+            "keys": null,
+            "shown": null
+          },
+          {
+            "action": "tag",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
         "action": "compareFiles",
         "label": "Comparer deux fichiers par contenu",
         "category": "files",
@@ -1777,6 +1799,28 @@
           },
           {
             "action": "sortReverse",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "groupBy",
+        "label": "Regrouper par",
+        "category": "display",
+        "notYet": true,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "groupBy",
+            "slot": 0,
+            "keys": null,
+            "shown": null
+          },
+          {
+            "action": "groupBy",
             "slot": 1,
             "keys": null,
             "shown": null

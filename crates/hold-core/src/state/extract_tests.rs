@@ -51,6 +51,7 @@ fn runs(core: &mut Core, id: OpId) {
     let lanes = Lanes {
         disks: vec![1],
         network: false,
+        connections: Vec::new(),
     };
     assert_eq!(core.on_op_lanes(id, lanes).op_run, [id]);
 }
@@ -146,7 +147,9 @@ fn f5_into_the_archive_is_refused() {
     ] {
         assert!(submit(&mut core, to).is_empty(), "{to}");
         let refusal = core.snapshot().dialog.unwrap().refusal;
-        assert_eq!(refusal.as_deref(), Some(READ_ONLY), "{to}");
+        // (an extraction into the archive itself, decision 224)
+        let itself = Some(crate::messages::ARCHIVE_NOT_INTO_ITSELF);
+        assert_eq!(refusal.as_deref(), itself, "{to}");
     }
     assert_eq!(tab_view(&core).marked, 2, "the marks stay");
     // another archive: looked at on the disk, as for a copy
@@ -319,7 +322,14 @@ fn an_undo_cancelled_while_waiting_is_kept() {
     fn waits(core: &mut Core, id: OpId) {
         let disks = vec![1];
         let network = false;
-        let fx = core.on_op_lanes(id, Lanes { disks, network });
+        let fx = core.on_op_lanes(
+            id,
+            Lanes {
+                disks,
+                network,
+                connections: Vec::new(),
+            },
+        );
         assert!(fx.op_run.is_empty(), "the disk is busy: it waits");
     }
     fn cancelled(core: &mut Core, id: OpId) -> (bool, bool) {

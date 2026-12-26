@@ -408,7 +408,7 @@ impl Core {
         let (p, t) = self.active();
         match &self.tab(p, t).cursor.target {
             Target::Entry(name) => Some(path::join(folder, name)),
-            Target::Top => None,
+            Target::Top | Target::Group(_) => None,
         }
     }
 
@@ -583,7 +583,7 @@ impl Core {
                 .list
                 .entry_at(tab.cursor.row, tab.up())
                 .is_some_and(|e| e.name == *name),
-            (_, Target::Top) => false,
+            (_, Target::Top | Target::Group(_)) => false,
         }
     }
 

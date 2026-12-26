@@ -328,6 +328,7 @@ impl DirSource for Fake {
                     file: archive.into(),
                     inner,
                     kind: "zip".into(),
+                    editable: true,
                 }));
             }
         }
@@ -549,8 +550,10 @@ fn rig_starting(index: impl FnOnce(Arc<Fake>) -> Arc<dyn FindIndex>) -> Rig {
             menus: None,
             previews: None,
             kept_sizes: None,
+            tags: None,
             search: Some(search),
             facts: None,
+            git: None,
             finder: None,
             measurer: None,
             berth: None,

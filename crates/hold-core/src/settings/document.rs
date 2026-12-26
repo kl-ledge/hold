@@ -184,6 +184,7 @@ mod tests {
                         sort: crate::sort::SortSpec::default(),
                         view: crate::state::View::Details,
                         locked: false,
+                        group_by: Default::default(),
                     }],
                     active: 0,
                 }],
