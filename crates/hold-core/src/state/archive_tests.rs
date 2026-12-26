@@ -620,6 +620,8 @@ fn every_refused_action_says_so() {
         act(&mut core, Action::First);
         let fx = act(&mut core, Action::ClipPaste);
         assert_eq!(fx.clip, [crate::state::ClipJob::Paste { tab }]);
+        // (only the clipboard is read: nothing written, no operation, before the refusal)
+        assert!(fx.ops.is_empty() && !core.has_ops(), "{fx:?}");
         let text = crate::paste::Pasted::Text("bonjour".into());
         let fx = core.on_clipped(tab, crate::paste::Clipped::Content(text), 0);
         did_nothing(&core, &fx, "paste a text");
