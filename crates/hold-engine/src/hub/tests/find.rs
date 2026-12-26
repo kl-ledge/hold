@@ -65,7 +65,12 @@ impl FindIndex for FakeFindIndex {
 /// A disk where a folder holds `ailleurs 1.txt` and the folder `lent`, that one
 /// `ailleurs 2.txt` and the folder `bloque`, which takes 2 s to list and is empty. Under
 /// `D:\grand`, every folder holds the folder `plus` and takes 20 ms to list: a walk never ends.
+/// `D:\x\sous` holds [`MANY`] files, read in several batches at once, and four folders that do
+/// not list: `refusé`, `verrou`, `nuage`, and `parti`, gone meanwhile.
 pub(in crate::hub) struct SlowDisk;
+
+/// The files of `D:\x\sous` for the walk: more than two of its batches.
+const MANY: u64 = 450;
 
 impl FindSource for SlowDisk {
     fn list(&self, dir: &Path) -> Result<Vec<Entry>, FindSkip> {
@@ -85,6 +90,22 @@ impl FindSource for SlowDisk {
                 1000,
                 attrs::DIRECTORY,
             )]);
+        }
+        if dir == Path::new(r"D:\x\sous") {
+            let mut all: Vec<Entry> = (0..MANY)
+                .map(|i| Entry::new(&format!("n{i:03}.txt"), EntryKind::File, 1, 1000, 0))
+                .collect();
+            for sub in ["refusé", "verrou", "nuage", "parti"] {
+                all.push(Entry::new(sub, EntryKind::Dir, 0, 1000, attrs::DIRECTORY));
+            }
+            return Ok(all);
+        }
+        match dir.file_name().and_then(|n| n.to_str()) {
+            Some("refusé") => return Err(FindSkip::Refused),
+            Some("verrou") => return Err(FindSkip::Locked),
+            Some("nuage") => return Err(FindSkip::OnlineOnly),
+            Some("parti") => return Err(FindSkip::Gone),
+            _ => {}
         }
         if dir.ends_with("bloque") {
             std::thread::sleep(Duration::from_secs(2));
@@ -218,6 +239,53 @@ fn a_flat_view_reads_its_folder_through_the_walk() {
     assert_eq!(names.len(), 2, "{names:?}");
     assert!(names.iter().any(|n| n.ends_with("ailleurs 1")), "{names:?}");
     assert!(names.iter().any(|n| n.ends_with("ailleurs 2")), "{names:?}");
+}
+
+/// A flat view whose batches come faster than its pace (250 ms, spec decision 10): its end
+/// lists every row, those held back included; and the folders that do not list reach the gray
+/// line with their reason, the one gone meanwhile left out (decision 11).
+#[test]
+fn a_flat_view_lists_every_row_at_its_end_and_names_the_folders_skipped() {
+    let r = rig(None);
+    r.ready();
+    let tab = r.hub.snapshot().panes[0].tab.id;
+    r.hub.intent(move |core| core.navigate(tab, r"D:\x\sous"));
+    r.until(|s| {
+        s.panes[0].tab.path == r"D:\x\sous" && s.panes[0].tab.listing == ListingState::Ready
+    });
+    r.hub.intent(|core| core.act(Action::FlatView, 10, 1));
+    let s = r.until(|s| {
+        let tab = &s.panes[0].tab;
+        tab.flat.as_ref().is_some_and(|f| !f.reading)
+            && tab.listing == ListingState::Ready
+            && tab.row_count as u64 == MANY
+    });
+    let f = s.panes[0].tab.flat.as_ref().unwrap();
+    assert_eq!(
+        f.status,
+        "Vue à plat · 450 fichiers dans 1 dossier · Ctrl B ou Retour arrière pour revenir"
+    );
+    assert_eq!(f.skipped.as_deref(), Some("3 dossiers illisibles, sautés"));
+    let mut skipped: Vec<(String, String)> = f
+        .skipped_folders
+        .iter()
+        .map(|d| {
+            let name = Path::new(&d.path).file_name().unwrap().to_string_lossy();
+            (name.into_owned(), d.reason.clone())
+        })
+        .collect();
+    skipped.sort();
+    assert_eq!(
+        skipped,
+        [
+            ("nuage".to_string(), "en ligne seulement".to_string()),
+            ("refusé".to_string(), "accès refusé".to_string()),
+            (
+                "verrou".to_string(),
+                "utilisé par un autre programme".to_string()
+            ),
+        ]
+    );
 }
 
 #[test]
