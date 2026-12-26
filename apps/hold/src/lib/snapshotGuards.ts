@@ -25,6 +25,8 @@ import type {
   DriveView,
   ConnectionView,
   ConnectionsView,
+  SessionState,
+  SessionView,
   FavoriteView,
   FunctionKey,
   HistoryPlace,
@@ -252,13 +254,43 @@ function isConnection(value: unknown): value is ConnectionView {
   );
 }
 
+function isSessionState(value: unknown): value is SessionState {
+  if (!isRecord(value)) return false;
+  switch (value.kind) {
+    case "connecting":
+      return isNullableString(value.step);
+    case "open":
+    case "slow":
+      return true;
+    case "lost":
+      return typeof value.tries === "number";
+    default:
+      return false;
+  }
+}
+
+function isSession(value: unknown): value is SessionView {
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    typeof value.name === "string" &&
+    isSessionState(value.state) &&
+    isNullableString(value.title) &&
+    isNullableString(value.line) &&
+    isNullableString(value.note) &&
+    isNullableString(value.button)
+  );
+}
+
 function isConnections(value: unknown): value is ConnectionsView {
   return (
     isRecord(value) &&
     Array.isArray(value.list) &&
     value.list.every(isConnection) &&
     Array.isArray(value.groups) &&
-    value.groups.every((g) => typeof g === "string")
+    value.groups.every((g) => typeof g === "string") &&
+    Array.isArray(value.sessions) &&
+    value.sessions.every(isSession)
   );
 }
 

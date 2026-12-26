@@ -35,6 +35,9 @@ pub struct ConnectionsView {
     pub list: Vec<ConnectionView>,
     /// The groups, in their order, empty ones included.
     pub groups: Vec<String>,
+    /// The sessions open or opening, saved connections and connections of a day alike
+    /// (PR 2c): what the tabs on them show. Never a secret.
+    pub sessions: Vec<super::SessionView>,
 }
 
 impl Core {
@@ -50,6 +53,7 @@ impl Core {
                 })
                 .collect(),
             groups: self.book.groups().to_vec(),
+            sessions: self.sessions_view(),
         }
     }
 

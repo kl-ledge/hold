@@ -40,6 +40,7 @@ mod passwords;
 mod preview;
 mod results;
 mod search;
+mod sessions;
 mod settings;
 mod tab;
 mod watch;
@@ -119,6 +120,8 @@ mod search_tests;
 #[cfg(test)]
 mod server_tests;
 #[cfg(test)]
+mod session_tests;
+#[cfg(test)]
 mod settings_tests;
 #[cfg(test)]
 mod sidebar_sources_tests;
@@ -194,6 +197,7 @@ pub use search::{
     HereEnd, HereJob, IndexNotice, IndexRoots, MAX_HITS, PastSearch, SEARCH_ROWS, ScopeView,
     SearchJob, SearchRow, SearchView,
 };
+pub use sessions::{ConnectJob, SessionView};
 pub use settings::{
     DriveChoice, DriveRow, FavoriteCheckJob, FolderSwitch, HistoryCount, LastChange, MoveTo,
     NotDefault, NoteKind, NoteTopic, SaveFailKind, SaveFailure, SearchHistory, SectionMove,
@@ -429,6 +433,10 @@ pub struct Effects {
     pub passwords: Vec<PasswordJob>,
     /// Accounts to connect Windows to a server with.
     pub accounts: Vec<AccountJob>,
+    /// Sessions to open to remote connections (sources distantes).
+    pub connect: Vec<ConnectJob>,
+    /// Remote sessions to close: before the sessions to open.
+    pub disconnect: Vec<crate::remote::ConnectionId>,
     /// Password windows closed: what was typed in them is no longer tried
     /// ([`PasswordJob::ask`]).
     pub password_stops: Vec<u64>,
@@ -539,6 +547,8 @@ impl Effects {
         self.link_checks.extend(other.link_checks);
         self.passwords.extend(other.passwords);
         self.accounts.extend(other.accounts);
+        self.connect.extend(other.connect);
+        self.disconnect.extend(other.disconnect);
         self.password_stops.extend(other.password_stops);
         self.clip.extend(other.clip);
         self.menus.extend(other.menus);
@@ -610,6 +620,8 @@ impl Effects {
             && self.link_checks.is_empty()
             && self.passwords.is_empty()
             && self.accounts.is_empty()
+            && self.connect.is_empty()
+            && self.disconnect.is_empty()
             && self.password_stops.is_empty()
             && self.clip.is_empty()
             && self.menus.is_empty()
@@ -685,6 +697,9 @@ pub struct Env {
     /// Where the remote connections' secrets are kept: Windows' Credential Manager, or the
     /// store in memory of the tests and of Linux (sources distantes, decision 161).
     pub secrets: Arc<dyn crate::remote::SecretStore>,
+    /// The remote kinds offered: Hold's [`OFFERED_KINDS`](crate::remote::OFFERED_KINDS), empty
+    /// until each kind's PR; tests give theirs.
+    pub offered: &'static [crate::remote::RemoteKind],
 }
 
 impl Env {
@@ -697,6 +712,7 @@ impl Env {
             vars: Arc::new(NoVars),
             icons: Arc::new(crate::icons::PlainKinds),
             secrets: Arc::new(crate::remote::MemoryStore::default()),
+            offered: crate::remote::OFFERED_KINDS,
         }
     }
 }
@@ -749,6 +765,8 @@ pub struct Core {
     pub(crate) asks: passwords::Asks,
     /// The servers' accounts asked for.
     pub(crate) accounts: accounts::Accounts,
+    /// The remote connections' sessions, open or opening.
+    pub(crate) sessions: sessions::Sessions,
     /// The agents connected.
     pub(crate) agents: agents::Agents,
     /// Agents may connect (`agents`).
@@ -845,6 +863,7 @@ impl Core {
             ops: ops::Ops::default(),
             asks: passwords::Asks::default(),
             accounts: accounts::Accounts::default(),
+            sessions: sessions::Sessions::default(),
             agents: agents::Agents::default(),
             agents_access: settings::AgentsAccess::new(settings.agents),
             preview: preview::Previews::default(),
