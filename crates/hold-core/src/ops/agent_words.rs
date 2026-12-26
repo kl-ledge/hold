@@ -118,6 +118,9 @@ impl AgentOpKind {
             Work::Extract { .. } | Work::Unpack { .. } | Work::OpenMember { .. } => Self::Extract,
             Work::Compress { .. } => Self::Compress,
             Work::Check { .. } => Self::Check,
+            // (« Synchroniser » of « Comparer les dossiers »: copies both ways; its recycle bin, with
+            // « Asymétrique » only, sends nothing away for good)
+            Work::Sync { .. } => Self::Copy,
             Work::Steps(_) => Self::Undo,
         }
     }
@@ -354,6 +357,13 @@ fn title(work: &Work, undoable: bool, whole: bool) -> String {
         Work::Rename { from, to } => {
             format!("Renommer {} → {}", name_at(from, whole), name_at(to, whole))
         }
+        Work::Sync { left, right, .. } => {
+            format!(
+                "Synchroniser {} ↔ {}",
+                folder(left, whole),
+                folder(right, whole)
+            )
+        }
         Work::MultiRename { dir, names } => {
             format!(
                 "Renommer {} dans {}",
@@ -445,6 +455,7 @@ fn action(work: &Work, whole: bool) -> String {
         | Work::Delete { .. }
         | Work::OpenMember { .. }
         | Work::Check { .. }
+        | Work::Sync { .. }
         | Work::Steps(_) => title(work, true, whole),
     }
 }
@@ -483,6 +494,7 @@ fn from(work: &Work) -> Option<PathBuf> {
         | Work::Compress { sources, .. } => of(sources),
         Work::Extract { archive, .. } | Work::OpenMember { archive, .. } => path::parent(archive),
         Work::Unpack { archives, .. } | Work::Check { archives } => one_folder(archives.iter()),
+        Work::Sync { left, .. } => Some(left.clone()),
         Work::Rename { .. }
         | Work::MultiRename { .. }
         | Work::NewFolder { .. }
@@ -603,6 +615,7 @@ fn place(work: &Work, whole: bool) -> String {
         Work::Unpack { archives, .. } => from(folders(archives.iter()), "depuis"),
         Work::Rename { .. }
         | Work::MultiRename { .. }
+        | Work::Sync { .. }
         | Work::NewFolder { .. }
         | Work::NewFile { .. }
         | Work::Compress { .. } => from(work.place().into_iter().collect(), "dans"),
@@ -719,7 +732,9 @@ fn participles(work: &Work) -> [&'static str; 3] {
         Work::Transfer {
             mode: Mode::Move, ..
         } => ["déplacé", "déplacés", "déplacée"],
-        Work::Transfer { .. } | Work::Duplicate { .. } => ["copié", "copiés", "copiée"],
+        Work::Transfer { .. } | Work::Duplicate { .. } | Work::Sync { .. } => {
+            ["copié", "copiés", "copiée"]
+        }
         Work::Recycle { .. } => [
             "mis à la corbeille",
             "mis à la corbeille",

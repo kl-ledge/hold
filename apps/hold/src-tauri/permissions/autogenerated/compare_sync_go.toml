@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-compare-sync-go"
+description = "Enables the compare_sync_go command without any pre-configured scope."
+commands.allow = ["compare_sync_go"]
+
+[[permission]]
+identifier = "deny-compare-sync-go"
+description = "Denies the compare_sync_go command without any pre-configured scope."
+commands.deny = ["compare_sync_go"]

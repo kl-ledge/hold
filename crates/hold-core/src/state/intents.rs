@@ -64,9 +64,11 @@ impl Core {
     /// A key, a button or a menu, on the active pane. `page_rows` is how many rows the
     /// list shows, for PgUp and PgDn; `columns` how many tiles a line of the Icons view
     /// holds, for ↑ and ↓ there. While the viewer is open, only its own keys act; while Alt
-    /// F7's window is, none: it has its own (« Rechercher », « Annuler »).
+    /// F7's window is, none: it has its own (« Rechercher », « Annuler »). « Comparer les
+    /// dossiers » takes none either, but for the viewer F3 opens above it.
     pub fn act(&mut self, action: Action, page_rows: u32, columns: u32) -> Effects {
-        if self.advanced.is_some() || self.multi_rename.is_some() || self.compare.is_some() {
+        let compare = self.compare.is_some() && !self.viewing();
+        if self.advanced.is_some() || self.multi_rename.is_some() || compare {
             return Effects::default();
         }
         if let Some(fx) = self.search_action(action) {
@@ -404,8 +406,7 @@ impl Core {
             Action::ShowAgents => {}
             // Ctrl M's window (`state/multi_rename.rs`, lot 8)
             Action::MultiRename => self.multi_rename_open(),
-            // « Comparer les dossiers » (`state/compare.rs`, lot 8); no key, menu or palette gives
-            // it until its window comes (lot 8's PR 6: see `Action::is_coded`)
+            // « Comparer les dossiers » (`state/compare.rs`, lot 8), Maj F2 and Ctrl Maj S
             Action::CompareFolders | Action::SyncFolders => return self.compare_open(),
             // announced, not done yet: never in the table the views match (lot 6, decision 15)
             Action::CreateLink

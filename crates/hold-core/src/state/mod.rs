@@ -145,7 +145,7 @@ pub use clip::{
 };
 pub use compare::{
     CompareChoices, CompareCounts, CompareEnd, CompareEndView, CompareJob, CompareLineView,
-    CompareLines, CompareSideView, CompareView,
+    CompareLines, CompareSideView, CompareView, SyncConfirmView, SyncPart, SyncPartView,
 };
 pub use disk_usage::{DiskUsageJob, MAX_USAGE_ROWS, NO_DISK_USAGE};
 pub use keys::{

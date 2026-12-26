@@ -379,6 +379,7 @@ impl Core {
             | Work::Recycle { .. }
             | Work::Rename { .. }
             | Work::MultiRename { .. }
+            | Work::Sync { .. }
             | Work::NewFolder { .. }
             | Work::NewFile { .. }
             | Work::Extract { .. }
@@ -827,6 +828,7 @@ fn not_allowed(work: &Work) -> Option<&'static str> {
         | Work::Recycle { .. }
         | Work::Rename { .. }
         | Work::MultiRename { .. }
+        | Work::Sync { .. }
         | Work::NewFolder { .. }
         | Work::NewFile { .. }
         | Work::OpenMember { .. }
