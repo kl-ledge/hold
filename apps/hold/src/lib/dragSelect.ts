@@ -62,7 +62,7 @@ export function clickWaits(event: { ctrlKey: boolean; shiftKey: boolean }, marke
  * are added to them. Each step sends Rust only the row pressed and the row reached: Rust keeps the
  * marks from before the drag, every row's, and gives a row the drag left the mark it had (the
  * page does not know the rows it has not received). The list scrolls when the pointer comes within
- * `DRAG_EDGE` px of its top or bottom, or goes past it. A press on a marked row starts no
+ * `DRAG_EDGE` px of its top or bottom, or goes past it. A press on a marked row itself starts no
  * selection: past the threshold it carries the marks out (`view.carry`, PR 15); let go before, with
  * Ctrl, it unmarks the row (see `clickWaits`).
  * @param event - The `mousedown`, button 0.
@@ -70,13 +70,17 @@ export function clickWaits(event: { ctrlKey: boolean; shiftKey: boolean }, marke
  * @returns Nothing: the drag follows the window's pointer until the button goes up, the window is
  * left or Échap is pressed.
  */
-export function pressToDrag(event: { clientX: number; clientY: number; ctrlKey: boolean; shiftKey: boolean; button?: number }, view: DragView): void {
+export function pressToDrag(
+  event: { clientX: number; clientY: number; ctrlKey: boolean; shiftKey: boolean; button?: number; target?: EventTarget | null },
+  view: DragView,
+): void {
   if (event.shiftKey) return;
   const anchor = view.rowAt(event.clientX, event.clientY);
   if (anchor === null) return;
   const win = view.list.ownerDocument.defaultView ?? window;
   const right = event.button === 2;
-  if (view.marked(anchor)) {
+  // (only a press on the row itself carries: from the background, the nearest row marked or not, it is a selection)
+  if (view.marked(anchor) && pressedRow(event.target) === anchor) {
     pressToCarry(event, view, anchor, win, right);
     return;
   }
@@ -156,6 +160,12 @@ export function pressToDrag(event: { clientX: number; clientY: number; ctrlKey: 
   win.addEventListener("mouseup", left, true);
   win.addEventListener("blur", up);
   win.addEventListener("keydown", escape, true);
+}
+
+/** The row an element belongs to, by its `data-row`; `null` off the rows (the list's background). */
+function pressedRow(target: EventTarget | null | undefined): number | null {
+  const row = target instanceof Element ? target.closest("[data-row]")?.getAttribute("data-row") : null;
+  return row == null ? null : Number(row);
 }
 
 /**

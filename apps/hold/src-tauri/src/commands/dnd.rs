@@ -101,6 +101,9 @@ mod tests {
         assert!(found.is_empty(), "a listener in Rust: {found:?}");
         let page = root.join("../src");
         holding(&page, &[".ts", ".tsx"], "tauri://drag", &mut found);
+        // (and by their constants, `TauriEvent.DRAG_DROP` and its kin)
+        holding(&page, &[".ts", ".tsx"], "DRAG_DROP", &mut found);
+        holding(&page, &[".ts", ".tsx"], "TauriEvent.DRAG", &mut found);
         assert!(found.is_empty(), "Tauri's drop events by name: {found:?}");
         holding(
             &page,

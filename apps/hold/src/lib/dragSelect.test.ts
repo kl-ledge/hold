@@ -41,6 +41,13 @@ const up = () => window.dispatchEvent(new MouseEvent("mouseup", {}));
 const calls = () =>
   invoke.mock.calls.map(([c, args]) => (args === undefined ? [c] : [c, (args as { row: number }).row, (args as { add: boolean }).add]));
 const step = (anchor: number, row: number, add = false, first = false) => ["drag_mark", { tab: 7, generation: 3, anchor, row, add, first }];
+/** A row's own element, its name inside: what a press on the row itself hits. */
+const cell = (row: number) => {
+  const el = document.createElement("div");
+  el.dataset.row = String(row);
+  el.append(document.createElement("span"));
+  return el.firstElementChild!;
+};
 
 test("under 4 px a press stays a click; past it each row reached sends Rust the row pressed and that one", () => {
   const { view, steer } = fakeList();
@@ -98,7 +105,7 @@ test("a click that never became a drag tells Rust nothing at the button up", () 
 
 test("a press on a marked row, or with Shift, starts no selection", () => {
   const { view } = fakeList((row) => row === 2);
-  pressToDrag({ clientX: 50, clientY: 25, ctrlKey: false, shiftKey: false }, view);
+  pressToDrag({ clientX: 50, clientY: 25, ctrlKey: false, shiftKey: false, target: cell(2) }, view);
   move(50, 75);
   pressToDrag({ clientX: 50, clientY: 45, ctrlKey: false, shiftKey: true }, view);
   move(50, 75);
@@ -106,10 +113,20 @@ test("a press on a marked row, or with Shift, starts no selection", () => {
   expect(invoke).not.toHaveBeenCalled();
 });
 
+test("from the list's background, the nearest row marked, the press selects: it carries nothing out", () => {
+  const { view, list } = fakeList((row) => row === 2);
+  const carry = vi.fn();
+  pressToDrag({ clientX: 50, clientY: 25, ctrlKey: false, shiftKey: false, target: list }, { ...view, carry });
+  move(50, 45);
+  up();
+  expect(carry).not.toHaveBeenCalled();
+  expect(invoke.mock.calls).toEqual([step(2, 4, false, true), ["drag_mark_end"]]);
+});
+
 test("past 4 px from a marked row the marks are carried out, once, and the press hears nothing more (PR 15)", () => {
   const { view } = fakeList((row) => row === 2);
   const carry = vi.fn();
-  pressToDrag({ clientX: 50, clientY: 25, ctrlKey: false, shiftKey: false }, { ...view, carry });
+  pressToDrag({ clientX: 50, clientY: 25, ctrlKey: false, shiftKey: false, target: cell(2) }, { ...view, carry });
   move(52, 27);
   expect(carry).not.toHaveBeenCalled();
   move(50, 30);
@@ -123,12 +140,12 @@ test("past 4 px from a marked row the marks are carried out, once, and the press
 test("Ctrl on a marked row: let go without a drag, the row is unmarked; dragged, it stays marked and is carried", () => {
   const { view, steer } = fakeList((row) => row === 2);
   const carry = vi.fn();
-  pressToDrag({ clientX: 50, clientY: 25, ctrlKey: true, shiftKey: false }, { ...view, carry });
+  pressToDrag({ clientX: 50, clientY: 25, ctrlKey: true, shiftKey: false, target: cell(2) }, { ...view, carry });
   up();
   expect(calls()).toEqual([["mark_row", 2, undefined]]);
   expect(steer.current).toBe(1);
   invoke.mockClear();
-  pressToDrag({ clientX: 50, clientY: 25, ctrlKey: true, shiftKey: false }, { ...view, carry });
+  pressToDrag({ clientX: 50, clientY: 25, ctrlKey: true, shiftKey: false, target: cell(2) }, { ...view, carry });
   move(50, 35);
   up();
   expect(carry).toHaveBeenCalledWith(2);
@@ -138,7 +155,7 @@ test("Ctrl on a marked row: let go without a drag, the row is unmarked; dragged,
 test("the right button carries a marked row's marks out, and selects nothing from an unmarked one (decision 23)", () => {
   const { view } = fakeList((row) => row === 2);
   const carry = vi.fn();
-  pressToDrag({ clientX: 50, clientY: 25, ctrlKey: false, shiftKey: false, button: 2 }, { ...view, carry });
+  pressToDrag({ clientX: 50, clientY: 25, ctrlKey: false, shiftKey: false, button: 2, target: cell(2) }, { ...view, carry });
   window.dispatchEvent(new MouseEvent("mousemove", { clientX: 50, clientY: 35, buttons: 2 }));
   expect(carry).toHaveBeenCalledWith(2);
   pressToDrag({ clientX: 50, clientY: 45, ctrlKey: false, shiftKey: false, button: 2 }, { ...view, carry });
@@ -158,11 +175,11 @@ test("a row's own click waits for the press only with Ctrl alone on a marked row
 test("Échap, or a move without the button, ends a press on a marked row: nothing is carried", () => {
   const { view } = fakeList((row) => row === 2);
   const carry = vi.fn();
-  pressToDrag({ clientX: 50, clientY: 25, ctrlKey: true, shiftKey: false }, { ...view, carry });
+  pressToDrag({ clientX: 50, clientY: 25, ctrlKey: true, shiftKey: false, target: cell(2) }, { ...view, carry });
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
   move(50, 75);
   up();
-  pressToDrag({ clientX: 50, clientY: 25, ctrlKey: false, shiftKey: false }, { ...view, carry });
+  pressToDrag({ clientX: 50, clientY: 25, ctrlKey: false, shiftKey: false, target: cell(2) }, { ...view, carry });
   window.dispatchEvent(new MouseEvent("mousemove", { clientX: 50, clientY: 75, buttons: 0 }));
   move(50, 75);
   expect(carry).not.toHaveBeenCalled();

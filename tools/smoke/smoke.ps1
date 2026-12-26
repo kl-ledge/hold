@@ -898,7 +898,9 @@ try {
     Test-Mouse $Work
 
     # ---- drag and drop (lot 8, PR 15): inside Hold, Échap, the right button, Explorer, the Desktop, Outlook ----
-    Test-DragDrop $Work
+    # (on the runner only: it moves the real pointer, drops on the Desktop and opens Outlook; -Anywhere is not enough)
+    if ($env:GITHUB_ACTIONS) { Test-DragDrop $Work }
+    else { Write-Host 'drag and drop: checked on the runner only (it uses the real pointer, the Desktop and Outlook)' }
 
     # ---- an agent, over hold-mcp.exe ----
     try { Test-Agents $Mcp $Work }

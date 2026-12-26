@@ -106,20 +106,26 @@ export function dropController(deps: DropDeps) {
   let hint: DropHint | null = null;
   let running: Promise<void> | null = null;
 
-  // (a drag without paths, text or a picture from a browser: refused without words, nothing drawn, decision 184)
-  const draw = (x: number, y: number) =>
+  // (the last point drawn: a failed question draws there again, without its words)
+  let last: { x: number; y: number } | null = null;
+  // (a drag without paths, text or a picture from a browser: refused without words, nothing drawn, decision 149)
+  const draw = (x: number, y: number) => {
+    last = { x, y };
     deps.show(
       items.length === 0
         ? null
         : { x, y, count: items.length, hint: target ? hint : null, edge: target && hint?.kind === "will" ? target.edge : null },
     );
+  };
 
   // (one question at a time: the places reached meanwhile give way to the last one)
-  const settle = async (mine: number) => {
+  // (`hover`: the keys are read again; at the drop they are not, the button and maybe the keys being
+  // up already: the last ones read while hovering count, decisions 158 and 166)
+  const settle = async (mine: number, hover = true) => {
     while (at !== null && mine === drag) {
       const { x, y } = at;
       at = null;
-      const [found, held] = await Promise.all([deps.find(x, y), keysOf()]);
+      const [found, held] = await Promise.all([deps.find(x, y), hover || keys === null ? keysOf() : Promise.resolve(keys)]);
       if (mine !== drag) return;
       if (found === null) {
         target = null;
@@ -134,6 +140,14 @@ export function dropController(deps: DropDeps) {
       draw(x, y);
     }
   };
+  // (a question that failed: no target, no words, nothing dropped there; the next place asks again)
+  const failed = (mine: number) => (error: unknown) => {
+    console.error("drop_hint failed", error);
+    if (mine !== drag) return;
+    target = null;
+    hint = null;
+    if (last !== null) draw(last.x, last.y);
+  };
   const reach = (x: number, y: number) => {
     if (items.length === 0) return;
     at = { x, y };
@@ -141,7 +155,7 @@ export function dropController(deps: DropDeps) {
     if (running) return;
     const mine = drag;
     running = settle(mine)
-      .catch((error: unknown) => console.error("drop_hint failed", error))
+      .catch(failed(mine))
       .finally(() => {
         if (mine !== drag) return;
         running = null;
@@ -151,6 +165,7 @@ export function dropController(deps: DropDeps) {
   };
   const forget = () => {
     drag++;
+    items = [];
     at = null;
     target = null;
     keys = null;
@@ -185,7 +200,7 @@ export function dropController(deps: DropDeps) {
       at = { x, y };
       while (running !== null && mine === drag) await running;
       if (mine !== drag) return;
-      if (at !== null) await settle(mine).catch((error: unknown) => console.error("drop_hint failed", error));
+      if (at !== null) await settle(mine, false).catch(failed(mine));
       if (mine !== drag) return;
       const dropped = { target, keys, hint, items };
       forget();

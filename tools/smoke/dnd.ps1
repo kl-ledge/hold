@@ -124,6 +124,8 @@ function Test-DragDrop([string]$Work) {
         if ((Get-Tab).marked -eq 0) { Set-Marks 'un' }
         $from = Get-ScreenPoint $list 'un'
         $to = Get-ScreenPoint $list 'cible'
+        Assert-HoldAt $from
+        Assert-HoldAt $to
         [Drop]::Hold($from.X, $from.Y, $to.X, $to.Y, 12, $false)
         try {
             [void](Wait-Until 'the picture is drawn' 5 { (Get-DragShow).drag })
@@ -141,6 +143,8 @@ function Test-DragDrop([string]$Work) {
         $count = (Get-Tab).marked
         $from = Get-ScreenPoint $list 'un'
         $to = Get-ScreenPoint $list 'cible'
+        Assert-HoldAt $from
+        Assert-HoldAt $to
         [Drop]::Hold($from.X, $from.Y, $to.X, $to.Y, 12, $true)
         [Drop]::Let($true)
         $menu = '.l8-drop-menu'
@@ -210,6 +214,7 @@ function Test-DragDrop([string]$Work) {
         $to = [pscustomobject]@{ X = $screen[0] - 80; Y = [int]($screen[1] / 2) }
         $top = [Drop]::Class([Desk]::TopAt($to.X, $to.Y))
         Assert-That ($top -in 'Progman', 'WorkerW') "the Desktop is not under ($($to.X), $($to.Y)): « $top » is"
+        Assert-HoldAt $from
         try {
             [Drop]::Hold($from.X, $from.Y, $to.X, $to.Y, 16, $false)
             [Drop]::Let($false)
@@ -238,6 +243,8 @@ function Test-DragDrop([string]$Work) {
             Set-Marks 'un'
             $from = Get-ScreenPoint $list 'un'
             $to = [pscustomobject]@{ X = [int]($screen[0] * 3 / 4); Y = [int]($screen[1] * 2 / 3) }
+            Assert-HoldAt $from
+            Assert-That ([Desk]::TopAt($to.X, $to.Y) -eq $w.MainWindowHandle) "the mail is not under ($($to.X), $($to.Y))"
             [Drop]::Hold($from.X, $from.Y, $to.X, $to.Y, 16, $false)
             [Drop]::Let($false)
             [void](Wait-Until 'the mail has « un » attached' 15 { $mail.Attachments.Count -ge 1 })

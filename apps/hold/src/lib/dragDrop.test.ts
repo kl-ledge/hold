@@ -107,7 +107,7 @@ test("off every target: the pile alone, and a drop there does nothing", async ()
   expect(deps.drop).not.toHaveBeenCalled();
 });
 
-test("a drag without paths (text from a browser) asks nothing, draws nothing and drops nothing (decision 184)", async () => {
+test("a drag without paths (text from a browser) asks nothing, draws nothing and drops nothing (decision 149)", async () => {
   const { control, deps } = rig();
   control.enter([], 5, 5);
   control.over(6, 6);
@@ -149,6 +149,53 @@ test("with the right button the drop opens the menu, the left button's effect in
   expect(deps.drop).toHaveBeenCalledWith(1, "D:\\Projets", ["C:\\a.txt", "C:\\b.txt", "C:\\c.txt"], { ctrl: false, shift: false, alt: true });
   menu.choose("copy");
   expect(deps.drop).toHaveBeenLastCalledWith(1, "D:\\Projets", expect.anything(), { ctrl: true, shift: false, alt: false });
+});
+
+test("a question that fails forgets the target and its words: the drop there does nothing", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const hint = vi.fn(async (): Promise<DropHint> => will());
+  const { control, deps } = rig({ hint });
+  control.enter(["C:\\a.txt"], 0, 0);
+  await flush();
+  hint.mockRejectedValueOnce(new Error("gone"));
+  const find = deps.find as ReturnType<typeof vi.fn>;
+  find.mockResolvedValueOnce({ tab: 2, into: "E:\\", edge });
+  control.over(9, 9);
+  await flush();
+  await flush();
+  expect(deps.show).toHaveBeenLastCalledWith({ x: 9, y: 9, count: 1, hint: null, edge: null });
+  find.mockResolvedValueOnce(null);
+  await control.drop(9, 9);
+  expect(deps.drop).not.toHaveBeenCalled();
+});
+
+test("a drag that left carries nothing more: a late move draws nothing", async () => {
+  const { control, deps } = rig();
+  control.enter(["C:\\a.txt"], 0, 0);
+  await flush();
+  control.leave();
+  const shown = deps.show.mock.calls.length;
+  control.over(3, 3);
+  await control.drop(3, 3);
+  await flush();
+  expect(deps.find).toHaveBeenCalledTimes(1);
+  expect(deps.show.mock.calls.slice(shown).every(([s]) => s === null)).toBe(true);
+  expect(deps.drop).not.toHaveBeenCalled();
+});
+
+test("at the drop the button is up already: the keys read while hovering count, the menu opens (decisions 158 and 166)", async () => {
+  const { control, deps, hold } = rig();
+  hold({ right: true, ctrl: true });
+  control.enter(["C:\\a.txt"], 0, 0);
+  control.over(5, 5);
+  await flush();
+  const read = deps.keys.mock.calls.length;
+  hold({});
+  await control.drop(8, 8);
+  expect(deps.keys).toHaveBeenCalledTimes(read);
+  expect(deps.drop).not.toHaveBeenCalled();
+  expect(deps.menu).toHaveBeenCalledTimes(1);
+  expect(deps.hint).toHaveBeenLastCalledWith(1, "D:\\Projets", ["C:\\a.txt"], { ctrl: true, shift: false, alt: false });
 });
 
 test("a drag that leaves, or Échap, draws nothing again, and an answer that comes after is dropped", async () => {
