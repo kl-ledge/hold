@@ -44,6 +44,7 @@ pub mod sizes_cache;
 pub mod snapshot;
 pub mod sort;
 pub mod state;
+pub mod tags;
 pub mod terminal;
 pub mod treemap;
 pub mod update;
