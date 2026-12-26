@@ -3848,7 +3848,9 @@ mod tests {
             let b = Scratch::new("cut-resumed");
             let src = b.0.join("source");
             std::fs::create_dir_all(&src).unwrap();
-            for (name, size) in [("a.txt", 5), ("gros.bin", 8 << 20), ("gros 2.bin", 8 << 20)] {
+            // (under the size of the big ones, which a disk copied to by one thread takes first)
+            let size = (8 << 20) - 1;
+            for (name, size) in [("a.txt", 5), ("gros.bin", size), ("gros 2.bin", size)] {
                 let f = std::fs::File::create(src.join(name)).unwrap();
                 f.set_len(size).unwrap();
             }
