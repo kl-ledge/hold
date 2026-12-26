@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-duplicates-start"
+description = "Enables the duplicates_start command without any pre-configured scope."
+commands.allow = ["duplicates_start"]
+
+[[permission]]
+identifier = "deny-duplicates-start"
+description = "Denies the duplicates_start command without any pre-configured scope."
+commands.deny = ["duplicates_start"]

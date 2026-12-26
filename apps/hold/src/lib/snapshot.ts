@@ -124,6 +124,7 @@ export type Action =
   | "clearLine"
   | "quickView"
   | "diskUsage"
+  | "findDuplicates"
   | "viewerPrevious"
   | "viewerNext"
   | "viewerOpen"
