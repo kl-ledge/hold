@@ -504,7 +504,9 @@ impl Core {
     /// before are unmarked at its first step, as Ctrl Maj A, for Num /). A row the drag left is
     /// as it was before it: the state keeps those marks, every row's, not only the rows the page
     /// has. The cursor goes to `row`. Dropped, and the drag ended, for an older generation
-    /// (another order: the rows hold other entries).
+    /// (another order: the rows hold other entries). `first` is the drag's first step: it starts
+    /// from the marks as they are, even when a drag from the same row was left without its end
+    /// (the page reloaded under it).
     pub fn drag_mark(
         &mut self,
         tab: TabId,
@@ -512,6 +514,7 @@ impl Core {
         anchor: u32,
         row: u32,
         add: bool,
+        first: bool,
     ) -> Effects {
         let mut fx = Effects::default();
         let Some((p, t)) = self.drawn(tab, generation) else {
@@ -520,10 +523,11 @@ impl Core {
         };
         self.focus(p, t, &mut fx);
         self.begin();
-        let same = self
-            .drag
-            .as_ref()
-            .is_some_and(|d| d.tab == tab && d.anchor == anchor && d.add == add);
+        let same = !first
+            && self
+                .drag
+                .as_ref()
+                .is_some_and(|d| d.tab == tab && d.anchor == anchor && d.add == add);
         if !same {
             if !add {
                 self.save_marks(p, t);
