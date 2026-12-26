@@ -165,8 +165,9 @@ pub use compare::{
     CompareLines, CompareSideView, CompareView, SyncConfirmView, SyncPart, SyncPartView,
 };
 pub use compare_files::{
-    CompareFileSide, CompareFilesJob, CompareFilesLines, CompareFilesState, CompareFilesVerdict,
-    CompareFilesView, FileFacts, FileSide, FilesRead,
+    CompareFileSide, CompareFilesJob, CompareFilesLines, CompareFilesSave, CompareFilesSaved,
+    CompareFilesState, CompareFilesVerdict, CompareFilesView, FileFacts, FileSide, FilesRead,
+    SAVE_CLOSED, Written,
 };
 pub use disk_usage::{DiskUsageJob, MAX_USAGE_ROWS, NO_DISK_USAGE};
 pub use drops::DropHint;

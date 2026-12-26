@@ -632,6 +632,40 @@ impl Hub {
         lock(&self.inner.core).compare_files_lines(id, start, count)
     }
 
+    /// « Enregistrer » `side` of « Comparer deux fichiers » `id` (decision 240): written off the
+    /// lock, then the screen told, before the answer. Not for the window's thread.
+    pub fn compare_files_save(
+        &self,
+        id: u64,
+        side: hold_core::state::FileSide,
+        force: bool,
+    ) -> hold_core::state::CompareFilesSaved {
+        self.compare_files_save_in(id, side, force, &crate::compare_files::RecycleBin)
+    }
+
+    pub(crate) fn compare_files_save_in(
+        &self,
+        id: u64,
+        side: hold_core::state::FileSide,
+        force: bool,
+        bin: &dyn crate::compare_files::Bin,
+    ) -> hold_core::state::CompareFilesSaved {
+        let job = match lock(&self.inner.core).compare_files_save_job(id, side, force) {
+            Ok(job) => job,
+            Err(answer) => return answer,
+        };
+        let written = crate::compare_files::save(&job, bin);
+        let (answer, gave) = mpsc::channel();
+        self.intent_wait(move |core| {
+            let _ = answer.send(core.on_compare_files_saved(id, side, job.text, written));
+            Effects::default()
+        });
+        gave.recv()
+            .unwrap_or(hold_core::state::CompareFilesSaved::Refused {
+                reason: hold_core::state::SAVE_CLOSED.into(),
+            })
+    }
+
     /// Les doublons of the measure open (lot 8, PR 20), read under the lock: nothing changes,
     /// no disk. Nothing calls it before the front of PR 21.
     pub fn duplicates_view(&self) -> Option<hold_core::state::DuplicatesView> {
