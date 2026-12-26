@@ -240,8 +240,32 @@ fn names_that_windows_refuses_or_that_leave_the_archive_are_refused() {
     let before = fs::read(&arch).unwrap();
     let bad_name = Err(ArchiveError::Io(messages::BAD_NAME.into()));
     for bad in [
-        "", ".", "..", "a/b", r"a\b", "a:b", "a*", "a?", "a\"", "a<", "a>", "a|", "a.", "a ",
-        "a\u{1}b",
+        "",
+        ".",
+        "..",
+        "a/b",
+        r"a\b",
+        "a:b",
+        "a*",
+        "a?",
+        "a\"",
+        "a<",
+        "a>",
+        "a|",
+        "a.",
+        "a ",
+        "a\u{1}b", // and the names of Windows' devices, with any extension
+        "CON",
+        "nul",
+        "NUL.txt",
+        "aux.tar.gz",
+        "Prn",
+        "com1",
+        "COM0",
+        "Lpt9.log",
+        "COM¹",
+        "conin$",
+        "CONOUT$.x",
     ] {
         let r = rename(&arch, "proje/a.txt", bad, None, &mut no_progress(), &|| {
             false
@@ -271,6 +295,163 @@ fn names_that_windows_refuses_or_that_leave_the_archive_are_refused() {
         assert_eq!(r, bad_name, "add in {dir:?}");
     }
     assert_eq!(fs::read(&arch).unwrap(), before);
+}
+
+#[test]
+fn names_near_those_of_devices_are_taken() {
+    let (_out, arch) = build("t.zip", None);
+    let good = [
+        "CONSOLE",
+        "com10",
+        "lpt",
+        "nul-x.txt",
+        "my con.txt",
+        "con.d",
+    ];
+    for name in &good[..5] {
+        create_dir(&arch, "proje", name, None, &mut no_progress(), &|| false).unwrap();
+    }
+    let n = names(&arch, None);
+    for name in &good[..5] {
+        assert!(n.contains(&format!("proje/{name}")), "{name}");
+    }
+    // (but `con.d` is CON: Windows reads the name before the first dot)
+    let r = create_dir(&arch, "proje", good[5], None, &mut no_progress(), &|| false);
+    assert_eq!(r, Err(ArchiveError::Io(messages::BAD_NAME.into())));
+}
+
+/// A tar holding `d/a.txt` and `d/b.txt`, a hard link to it: what `b.txt` holds is stored under
+/// `a.txt` only.
+fn hard_linked_tar() -> (PathBuf, PathBuf) {
+    let out = tmp("edit-hard-link");
+    let arch = out.join("t.tar");
+    let mut tb = tar::Builder::new(fs::File::create(&arch).unwrap());
+    let mut h = tar::Header::new_gnu();
+    h.set_size(5);
+    h.set_mode(0o644);
+    h.set_entry_type(tar::EntryType::Regular);
+    tb.append_data(&mut h, "d/a.txt", &b"hello"[..]).unwrap();
+    let mut l = tar::Header::new_gnu();
+    l.set_size(0);
+    l.set_mode(0o644);
+    l.set_entry_type(tar::EntryType::Link);
+    tb.append_link(&mut l, "d/b.txt", "d/a.txt").unwrap();
+    tb.into_inner().unwrap();
+    (out, arch)
+}
+
+/// The hard links of a tar, `(link, target)`.
+fn hard_links(arch: &Path) -> Vec<(String, String)> {
+    let mut ar = tar::Archive::new(fs::File::open(arch).unwrap());
+    let all = ar.entries().unwrap().map(|e| e.unwrap());
+    all.filter(|e| e.header().entry_type().is_hard_link())
+        .map(|e| {
+            let link = e.path().unwrap().to_string_lossy().into_owned();
+            let target = e
+                .link_name()
+                .unwrap()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            (link, target)
+        })
+        .collect()
+}
+
+#[test]
+fn a_hard_link_of_a_tar_follows_its_target_renamed() {
+    let (_out, arch) = hard_linked_tar();
+    rename(&arch, "d", "e", None, &mut no_progress(), &|| false).unwrap();
+    assert_eq!(hard_links(&arch), [("e/b.txt".into(), "e/a.txt".into())]);
+    rename(&arch, "e/a.txt", "c.txt", None, &mut no_progress(), &|| {
+        false
+    })
+    .unwrap();
+    assert_eq!(hard_links(&arch), [("e/b.txt".into(), "e/c.txt".into())]);
+}
+
+/// Deleting the member a hard link kept leads to would take what the link holds with it.
+#[test]
+fn the_target_of_a_hard_link_kept_is_not_deleted() {
+    let (out, arch) = hard_linked_tar();
+    let before = fs::read(&arch).unwrap();
+    let r = delete(
+        &arch,
+        &["d/a.txt".into()],
+        None,
+        &mut no_progress(),
+        &|| false,
+    );
+    let refused = messages::hard_link_to("d/b.txt", "d/a.txt");
+    assert_eq!(r, Err(ArchiveError::Io(refused)));
+    assert_eq!(fs::read(&arch).unwrap(), before);
+    assert_eq!(beside(&out), ["t.tar"]);
+    // the link alone, or both together, go
+    let st = delete(
+        &arch,
+        &["d/b.txt".into()],
+        None,
+        &mut no_progress(),
+        &|| false,
+    );
+    assert_eq!(st.unwrap().removed, 1);
+    let (_out, arch) = hard_linked_tar();
+    let st = delete(&arch, &["d".into()], None, &mut no_progress(), &|| false);
+    assert!(st.unwrap().removed >= 2);
+    assert_eq!(names(&arch, None), Vec::<String>::new());
+}
+
+/// The archive a link on the disk leads to is the one changed; the link stays a link.
+#[cfg(unix)]
+#[test]
+fn an_archive_behind_a_link_is_changed_and_the_link_stays() {
+    let (out, arch) = build("t.zip", None);
+    let link = out.join("link.zip");
+    std::os::unix::fs::symlink(&arch, &link).unwrap();
+    let more = out.join("src").join("yeni.txt");
+    fs::write(&more, b"yeni").unwrap();
+    add(&link, &[more], "", None, &mut no_progress(), &|| false).unwrap();
+    assert!(
+        fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert!(names(&arch, None).contains(&"yeni.txt".to_string()));
+    assert_eq!(beside(&out), ["link.zip", "t.zip"]);
+}
+
+/// The archive written is refused unless it holds what it should, to the name, kind and size.
+#[test]
+fn what_is_read_back_must_be_what_was_wanted() {
+    for name in ["t.zip", "t.7z", "t.tar.gz"] {
+        let (_out, arch) = build(name, None);
+        let held = held(&arch, None, &|| false).unwrap();
+        let want: Vec<(String, bool, u64)> = held
+            .members
+            .iter()
+            .map(|m| (m.name.clone(), m.what == What::Folder, m.size))
+            .collect();
+        let read = |want: Vec<_>| reads_back(held.kind, &arch, None, &|| false, want);
+        assert_eq!(read(want.clone()), Ok(()), "{name}");
+        let refused = Err(ArchiveError::Io(messages::NOT_AS_EDITED.into()));
+        let file = want.iter().position(|w| !w.1).unwrap();
+        let mut size = want.clone();
+        size[file].2 += 1;
+        assert_eq!(read(size), refused, "{name}: a size");
+        let mut renamed = want.clone();
+        renamed[file].0.push('x');
+        assert_eq!(read(renamed), refused, "{name}: a name");
+        let mut kind = want.clone();
+        kind[file].1 = true;
+        assert_eq!(read(kind), refused, "{name}: a kind");
+        let mut fewer = want.clone();
+        fewer.remove(file);
+        assert_eq!(read(fewer), refused, "{name}: one more written");
+        let mut more = want.clone();
+        more.push(("proje/yok.txt".into(), false, 1));
+        assert_eq!(read(more), refused, "{name}: one missing");
+    }
 }
 
 #[test]

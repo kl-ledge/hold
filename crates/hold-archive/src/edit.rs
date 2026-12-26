@@ -107,13 +107,14 @@ pub fn add(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<EditStats> {
     editable(archive)?;
+    let archive = &real(archive)?;
     let inner = folder(inner_dir)?;
     if sources.is_empty() {
         return Err(ArchiveError::Io(messages::NOTHING_TO_ADD.into()));
     }
     let held = held(archive, password, cancelled)?;
     let password = keep_password(archive, &held, password, true)?;
-    let found = collect(sources, &[archive.to_path_buf()], cancelled)?;
+    let found = collect(sources, std::slice::from_ref(archive), cancelled)?;
     if found.items.is_empty() {
         return Err(match found.failed.is_empty() {
             true => ArchiveError::Io(messages::NOTHING_TO_ADD.into()),
@@ -198,6 +199,7 @@ pub fn delete(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<EditStats> {
     editable(archive)?;
+    let archive = &real(archive)?;
     let paths: Vec<String> = inner_paths
         .iter()
         .map(|p| norm(p))
@@ -241,6 +243,7 @@ pub fn rename(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<EditStats> {
     editable(archive)?;
+    let archive = &real(archive)?;
     valid_name(to_name)?;
     let from = norm(from);
     let held = held(archive, password, cancelled)?;
@@ -298,6 +301,7 @@ pub fn create_dir(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<EditStats> {
     editable(archive)?;
+    let archive = &real(archive)?;
     valid_name(name)?;
     let inner = folder(inner_dir)?;
     let held = held(archive, password, cancelled)?;
@@ -342,6 +346,14 @@ fn editable(archive: &Path) -> Result<()> {
     }
 }
 
+/// The archive that a link on the disk leads to: that one is written again, and the link stays.
+fn real(archive: &Path) -> Result<PathBuf> {
+    match fs::symlink_metadata(archive) {
+        Ok(m) if m.file_type().is_symlink() => fs::canonicalize(archive).at(archive),
+        _ => Ok(archive.to_path_buf()),
+    }
+}
+
 fn read_only() -> ArchiveError {
     ArchiveError::Io(messages::READ_ONLY.into())
 }
@@ -357,8 +369,31 @@ fn valid_name(name: &str) -> Result<()> {
         || name.ends_with(['.', ' '])
         || name.chars().any(|c| {
             matches!(c, '/' | '\\' | '<' | '>' | ':' | '"' | '|' | '?' | '*') || c.is_control()
-        });
+        })
+        || is_device(name);
     if bad { Err(bad_name()) } else { Ok(()) }
+}
+
+/// A name that Windows takes for a device, whatever its extension: `NUL.txt` is NUL.
+fn is_device(name: &str) -> bool {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(' ');
+    let stem = stem.to_uppercase();
+    let numbered = |prefix: &str| {
+        let mut rest = stem.strip_prefix(prefix).unwrap_or_default().chars();
+        matches!(
+            (rest.next(), rest.next()),
+            (Some('0'..='9' | '¹' | '²' | '³'), None)
+        )
+    };
+    matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || numbered("COM")
+        || numbered("LPT")
 }
 
 /// A folder of the archive to put something in: `""` for its top, or names of [`valid_name`]
@@ -1010,6 +1045,8 @@ fn tar_copy<W: Write, R: Read>(
 ) -> Result<W> {
     let mut tb = tar::Builder::new(w);
     let cancelled = ctx.cancelled;
+    // (a hard link leads to an earlier entry, which holds what the link holds)
+    let mut gone = HashSet::new();
     for e in ar.entries()? {
         go_on(ctx)?;
         let mut e = e?;
@@ -1025,6 +1062,7 @@ fn tar_copy<W: Write, R: Read>(
         let stored = String::from_utf8_lossy(&e.path_bytes()).into_owned();
         let name = norm(&stored);
         if (plan.removed)(&name) {
+            gone.insert(name);
             continue;
         }
         let new = match (plan.renamed)(&name) {
@@ -1034,9 +1072,19 @@ fn tar_copy<W: Write, R: Read>(
         };
         let mut h = e.header().clone();
         if t.is_symlink() || t.is_hard_link() {
-            let Some(target) = e.link_name()?.map(|l| l.into_owned()) else {
+            let Some(mut target) = e.link_name()?.map(|l| l.into_owned()) else {
                 return Err(ArchiveError::Damaged(Some(name)));
             };
+            // (a symbolic link is relative to its folder, and goes with it)
+            if t.is_hard_link() {
+                let to = norm(&target.to_string_lossy());
+                if gone.contains(&to) {
+                    return Err(ArchiveError::Io(messages::hard_link_to(&name, &to)));
+                }
+                if let Some(moved) = (plan.renamed)(&to) {
+                    target = PathBuf::from(moved);
+                }
+            }
             tb.append_link(&mut h, &new, target)?;
         } else {
             let data = Heeding {
