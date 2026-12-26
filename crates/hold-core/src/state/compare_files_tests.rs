@@ -258,7 +258,9 @@ fn the_verdict_alone() {
 fn a_late_reading_is_dropped() {
     let (mut core, job) = opened();
     let id = view(&core).id;
-    core.compare_files_close(id);
+    // (closing stops the reading under way: a file of 2 GB is not read to its end for nothing)
+    assert!(!core.compare_files_close(id + 1).compare_files_stop);
+    assert!(core.compare_files_close(id).compare_files_stop);
     core.on_compare_files_read(job.token, both("a", "b"));
     assert!(core.snapshot().compare_files.is_none());
     // another screen opened since
