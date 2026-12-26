@@ -358,6 +358,60 @@ fn a_folders_lines_come_together_before_its_subfolders() {
     assert_eq!(folders, ["", "a", "a", "a\\x"]);
 }
 
+/// The paths of the lines, in the order the walk gave them.
+fn order(lines: &[Line]) -> Vec<String> {
+    lines.iter().map(path_of).collect()
+}
+
+#[test]
+fn both_sides_names_are_interleaved_by_name() {
+    // decision 142: not the left side's names, then the right's
+    let mut src = Mem::new(&[("b", 1, T), ("d", 1, T)], &[("c", 1, T), ("a", 1, T)]);
+    let (lines, _) = run(&mut src, &Options::default(), NEVER);
+    assert_eq!(order(&lines), ["a", "b", "c", "d"]);
+}
+
+#[test]
+fn lines_come_in_the_panes_order_by_name() {
+    // the panes' sort by name: folders first, case left aside, numbers as numbers
+    let left = [
+        ("fichier10.txt", 1, T),
+        ("Beta.txt", 1, T),
+        ("zeta\\", DIR, T),
+        ("Photo.JPG", 1, T),
+    ];
+    let right = [
+        ("fichier2.txt", 1, T),
+        ("alpha.txt", 1, T),
+        ("photo.jpg", 1, T),
+        ("Archives\\", DIR, T),
+    ];
+    let mut src = Mem::new(&left, &right);
+    let (lines, _) = run(&mut src, &Options::default(), NEVER);
+    assert_eq!(
+        order(&lines),
+        [
+            "Archives",
+            "zeta",
+            "alpha.txt",
+            "Beta.txt",
+            "fichier2.txt",
+            "fichier10.txt",
+            // one line for the two names that differ only by case, named by the left side
+            "Photo.JPG",
+        ]
+    );
+}
+
+#[test]
+fn subfolders_are_walked_by_name_after_their_parents_lines() {
+    let left = [("b\\1", 1, T), ("x", 1, T), ("a\\2", 1, T)];
+    let right = [("a\\2", 1, T), ("b\\1", 1, T), ("w", 1, T)];
+    let mut src = Mem::new(&left, &right);
+    let (lines, _) = run(&mut src, &Options::default(), NEVER);
+    assert_eq!(order(&lines), ["w", "x", "a\\2", "b\\1"]);
+}
+
 #[test]
 fn what_one_side_lacks_is_one_line_and_its_folder_is_not_entered() {
     let left = [
