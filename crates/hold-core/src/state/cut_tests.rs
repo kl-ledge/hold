@@ -195,6 +195,35 @@ fn a_resume_that_did_not_happen_brings_its_card_back() {
     assert!(core.cut_view(true).is_none(), "ran: forgotten");
 }
 
+/// A resume cancelled while it waits in the queue never started: its card comes back (review N2).
+#[test]
+fn a_resume_taken_out_of_the_queue_brings_its_card_back() {
+    use crate::ops::queue::Lanes;
+    let other = CutCopy {
+        journal: PathBuf::from(r"C:\Hold\journaux\12-35-1.jrn"),
+        ..cut(r"E:\Autre", Mode::Copy)
+    };
+    let mut core = core_with(vec![cut(r"E:\Sauvegarde", Mode::Copy), other]);
+    let ids: Vec<_> = (core.cut_view(true).unwrap().0.iter())
+        .map(|c| c.id)
+        .collect();
+    let disk = || Lanes {
+        disks: vec![1],
+        network: false,
+    };
+    let first = core.cut_resume(ids[0]).ops.remove(0);
+    assert_eq!(core.on_op_lanes(first.id, disk()).op_run, [first.id]);
+    let second = core.cut_resume(ids[1]).ops.remove(0);
+    assert!(
+        core.on_op_lanes(second.id, disk()).op_run.is_empty(),
+        "the same disk: it waits"
+    );
+    assert_eq!(core.cut_view(true).map(|v| v.0.len()), None, "both resumed");
+    core.op_cancel(second.id);
+    let (cards, ..) = core.cut_view(true).expect("back");
+    assert_eq!(cards.iter().map(|c| c.id).collect::<Vec<_>>(), [ids[1]]);
+}
+
 /// « Abandonner »: forgotten here, and the engine removes its journal and temporary files.
 #[test]
 fn discarding_forgets_it_and_tells_the_engine() {
