@@ -314,6 +314,9 @@ pub struct Tracker {
     pub on_progress: Box<OnProgress>,
     /// The operation stops when this is set.
     pub cancel: Arc<AtomicBool>,
+    /// Set with [`Tracker::cancel`] when Hold closes (spec, decision 129): a copy stopped so keeps
+    /// its journal, and is offered again at the next start. Shared by the operations of one Hold.
+    pub exiting: Arc<AtomicBool>,
     /// (source, result) for every item done: the new copy or the moved item. Used to build
     /// the undo.
     pub results: Mutex<Vec<(PathBuf, PathBuf)>>,
@@ -348,6 +351,9 @@ pub struct Tracker {
     /// The sources Hold's engine left because what has their name in the destination has their
     /// number too: they are taken for one item, reached by two paths.
     pub itself: Mutex<Vec<PathBuf>>,
+    /// The files a resume found at the place of a new file, come there since the cut: they stay,
+    /// and the file meant for their place is not copied ([`super::fastcopy::resume`]).
+    pub came: Mutex<Vec<PathBuf>>,
     /// The fastest Hold's engine may copy, in bytes per second; 0 without limit. Shared, so
     /// that a change holds for the copies under way (`copies.speedLimit`).
     pub limit: Arc<AtomicU64>,
@@ -433,6 +439,7 @@ impl Tracker {
             bytes: Arc::default(),
             on_progress,
             cancel,
+            exiting: Arc::default(),
             results: Mutex::default(),
             paused: Arc::default(),
             ask: None,
@@ -445,6 +452,7 @@ impl Tracker {
             still: None,
             changed: Mutex::default(),
             itself: Mutex::default(),
+            came: Mutex::default(),
             limit: Arc::default(),
             verify: false,
             on_verify: None,

@@ -21,8 +21,8 @@ use hold_core::ops::names;
 use hold_core::ops::queue::Lanes;
 use hold_core::ops::request::same_volume;
 use hold_core::ops::{
-    About, CheckFailed, Done, Failure, Mode, OnConflict, Outcome, Progress, Resolve, Source, Stamp,
-    Step, SyncCopy, Work,
+    About, CheckFailed, CutCopy, Done, Failure, Mode, OnConflict, Outcome, Progress, Resolve,
+    Source, Stamp, Step, SyncCopy, Work,
 };
 use hold_core::paste::Pasted;
 use hold_core::path;
@@ -44,12 +44,18 @@ pub struct WinOps {
     pub(super) tables: Arc<Tables>,
     /// Where a file of an archive goes to be opened.
     pub(super) temp: Arc<TempDir>,
+    /// Set while Hold closes: the copies stopped then keep their journal (lot 8, decision 129).
+    exiting: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl WinOps {
     /// Reading the archives through `tables`, and opening their files from `temp`.
     pub fn new(tables: Arc<Tables>, temp: Arc<TempDir>) -> Self {
-        Self { tables, temp }
+        Self {
+            tables,
+            temp,
+            exiting: Arc::default(),
+        }
     }
 }
 
@@ -142,6 +148,13 @@ impl OpSource for WinOps {
                 ..
             } => run.sync(copies, bin, (*on_conflict, &given(asked, answers))),
             Work::Steps(steps) => run.steps(steps),
+            Work::Resume {
+                journal,
+                mode,
+                sources,
+                verify,
+                ..
+            } => run.resume(journal, *mode, sources, *verify),
         }
         run.stamp();
         let unanswered = std::mem::take(&mut *lock(&run.unanswered));
@@ -212,6 +225,40 @@ impl OpSource for WinOps {
             path::file_name(path)
                 .map_or_else(|| path.to_string_lossy().into_owned(), |n| n.to_string()),
         )
+    }
+
+    fn exiting(&self, yes: bool) {
+        let was = self.exiting.swap(yes, std::sync::atomic::Ordering::Relaxed);
+        if was && !yes {
+            // (not closing after all: the copies it stopped were seen cancelled — review C4)
+            fastcopy::forget_kept();
+        }
+    }
+
+    fn interrupted(&self) -> Vec<CutCopy> {
+        let ms = |t: Option<std::time::SystemTime>| {
+            t.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0))
+        };
+        (fastcopy::interrupted().into_iter())
+            .map(|i| CutCopy {
+                mode: match i.kind {
+                    Transfer::Copy => Mode::Copy,
+                    Transfer::Move => Mode::Move,
+                },
+                cut_ms: ms(i.cut),
+                journal: i.journal,
+                sources: i.sources,
+                dest: i.dest,
+                files: i.files,
+                done: i.done,
+                verify: i.verify,
+            })
+            .collect()
+    }
+
+    fn discard(&self, journal: &Path) {
+        fastcopy::discard(journal);
     }
 }
 
@@ -547,6 +594,7 @@ fn merge(all: &mut Outcome, part: Outcome) {
         skipped,
         copy,
         program,
+        cut_kept,
     } = part;
     all.done.extend(done);
     all.failed.extend(failed);
@@ -565,6 +613,7 @@ fn merge(all: &mut Outcome, part: Outcome) {
     all.skipped += skipped;
     all.copy = all.copy.take().or(copy);
     all.program |= program;
+    all.cut_kept |= cut_kept;
 }
 
 /// Whether all that is in `copy`, a file or a folder, is at `original` and reads: some of each file
@@ -832,6 +881,7 @@ impl<'a> Run<'a> {
     fn tracker(&mut self, questions: Option<(OnConflict, &Given)>) -> Arc<Tracker> {
         self.skips = matches!(questions, Some((OnConflict::Skip, _)));
         let mut t = Tracker::new(Box::new(|_, _, _| {}), self.ctl.cancel_flag());
+        t.exiting = self.on.exiting.clone();
         t.paused = self.ctl.pause_flag();
         t.limit = self.ctl.limit_flag();
         t.verify = self.ctl.verify();
@@ -949,6 +999,9 @@ impl<'a> Run<'a> {
         for p in std::mem::take(&mut *lock(&t.itself)) {
             self.fail(name_of(&p), words::LOOKS_THE_SAME);
         }
+        for p in std::mem::take(&mut *lock(&t.came)) {
+            self.fail(name_of(&p), words::CAME_SINCE);
+        }
         for (hr, item) in lock(&t.failures).iter() {
             let name = item.as_deref().map(name_of).unwrap_or_default();
             self.fail(name, self.code(hr.0));
@@ -1030,9 +1083,24 @@ impl<'a> Run<'a> {
             }
         } else if e.downcast_ref::<EngineStalled>().is_some() {
             self.out.fatal = Some(words::STALLED.into());
+        } else if let Some(n) = e.downcast_ref::<fastcopy::NotResumed>() {
+            self.out.fatal = Some(match n {
+                fastcopy::NotResumed::NotThere(p) => words::cut_not_there(&p.to_string_lossy()),
+                fastcopy::NotResumed::GoingOn => words::CUT_GOING_ON.into(),
+                fastcopy::NotResumed::Unreadable => words::CUT_UNREADABLE.into(),
+            });
+            self.out.cut_kept = n.kept();
         } else {
             self.out.fatal = Some(self.why(e));
         }
+    }
+
+    /// Carries on a copy or a move an earlier Hold left cut off (lot 8): nothing is asked, each copy
+    /// checked as when it started (`verify`).
+    fn resume(&mut self, journal: &Path, mode: Mode, sources: &[Source], verify: bool) {
+        let t = resume_tracker(self.tracker(None), verify);
+        let result = fastcopy::resume(journal, t.clone());
+        self.collect(&t, mode, result, sources);
     }
 
     fn transfer(&mut self, mode: Mode, sources: &[Source], dest: &Path, how: (OnConflict, &Given)) {
@@ -2081,9 +2149,32 @@ fn conflict_of(c: &fastcopy::Conflict, id: Option<u128>) -> Conflict {
     }
 }
 
+/// The tracker of a resume: `t`, without questions (the choices were made), checking as the copy
+/// did (`verify`), and the files a « Remplacer » writes over sent to the bin, as in any copy.
+fn resume_tracker(t: Arc<Tracker>, verify: bool) -> Arc<Tracker> {
+    match Arc::try_unwrap(t) {
+        Ok(mut t) => {
+            t.verify = verify;
+            Arc::new(t.keeping_replaced_in_bin())
+        }
+        // (never: the tracker was just made)
+        Err(t) => t,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A resume keeps the files it replaces in the bin, as the copy it carries on (review C1).
+    #[test]
+    fn a_resume_sends_what_it_replaces_to_the_bin() {
+        let fresh = || Arc::new(Tracker::new(Box::new(|_, _, _| {}), Arc::default()));
+        let t = resume_tracker(fresh(), true);
+        assert!(t.on_replaced.is_some(), "the bin takes the replaced files");
+        assert!(t.verify);
+        assert!(!resume_tracker(fresh(), false).verify);
+    }
 
     #[test]
     fn names_split_at_their_last_dot() {
@@ -2142,6 +2233,7 @@ mod tests {
             skipped: 3,
             copy: (n == 1).then(|| "copie".into()),
             program: n == 1,
+            cut_kept: n == 1,
         };
         let mut all = Outcome::default();
         merge(&mut all, part(1));
@@ -2151,7 +2243,7 @@ mod tests {
         assert_eq!((all.changed, all.files, all.skipped), (2, 4, 6));
         assert_eq!((all.links, all.links_named.len()), (30, LINKS_NAMED));
         assert_eq!(all.links_named[..15], one.links_named);
-        assert!(all.cancelled && all.unverified && all.open_ended && all.program);
+        assert!(all.cancelled && all.unverified && all.open_ended && all.program && all.cut_kept);
         let once = (all.fatal, all.locked, all.archive, all.copy);
         assert_eq!(once, (one.fatal, one.locked, one.archive, one.copy));
     }

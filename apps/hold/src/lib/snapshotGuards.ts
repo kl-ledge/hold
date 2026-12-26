@@ -20,6 +20,7 @@ import type {
   SyncPartView,
   Content,
   Crumb,
+  CutCard,
   DialogView,
   DriveView,
   FavoriteView,
@@ -537,6 +538,21 @@ function isCard(value: unknown): value is OpCard {
   );
 }
 
+function isCut(value: unknown): value is CutCard {
+  return (
+    isRecord(value) &&
+    isCount(value.id) &&
+    typeof value.title === "string" &&
+    typeof value.status === "string" &&
+    isCount(value.percent) &&
+    value.percent <= 100 &&
+    typeof value.detail === "string" &&
+    isNullableString(value.missing) &&
+    isNullableString(value.resumeOff) &&
+    isNullableString(value.refused)
+  );
+}
+
 function isIndicator(value: unknown): value is Indicator {
   return (
     isRecord(value) &&
@@ -580,6 +596,9 @@ function isOps(value: unknown): value is OpsView {
     Array.isArray(value.waiting) &&
     value.waiting.every(isCard) &&
     isNullableString(value.waitingButton) &&
+    Array.isArray(value.cut) &&
+    value.cut.every(isCut) &&
+    isNullableString(value.cutNote) &&
     (value.indicator === null || isIndicator(value.indicator)) &&
     (value.question === null || isQuestion(value.question)) &&
     (value.askedBy === undefined || typeof value.askedBy === "string") &&

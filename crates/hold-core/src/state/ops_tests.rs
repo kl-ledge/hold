@@ -1358,3 +1358,16 @@ fn function_bar_enables_f3_f4() {
     let enabled: Vec<bool> = keys.iter().map(|k| k.enabled).collect();
     assert_eq!(enabled, [true; 7]);
 }
+
+/// Lot 8, PR 12: no copy is cut until the journal is read, and the snapshot says so in the
+/// form the copies window's PR 13 reads (`cut: []`, `cutNote: null`).
+#[test]
+fn no_cut_copy_shows_until_the_journal_is_read() {
+    let core = listed(r"D:\x", vec![file("a.txt", 1)]);
+    let view = ops(&core);
+    assert!(view.cut.is_empty());
+    assert_eq!(view.cut_note, None);
+    let json = serde_json::to_value(&view).unwrap();
+    assert_eq!(json["cut"], serde_json::json!([]));
+    assert_eq!(json["cutNote"], serde_json::Value::Null);
+}

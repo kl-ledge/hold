@@ -490,6 +490,10 @@ impl Hub {
                 inner.apply_intent(move |core| core.set_kept(table));
             }));
         }
+        // the copies an earlier Hold left cut off (lot 8)
+        if let Some(ops) = &inner.ops {
+            ops.find_interrupted();
+        }
         let weak = Arc::downgrade(&inner);
         let _ = std::thread::Builder::new()
             .name("hold-intents".into())
@@ -1072,6 +1076,9 @@ impl Inner {
         }
         for job in &fx.bin_checks {
             ops.check_bin(job.clone());
+        }
+        for journal in &fx.cut_discard {
+            ops.discard(journal.clone());
         }
         for job in &fx.dest_checks {
             ops.check_dest(job.clone());
@@ -2103,6 +2110,11 @@ impl OpSink for OpsTo {
         self.intent(move |core| core.on_rename_check(tab, check, existing));
     }
 
+    fn interrupted(&self, found: Vec<hold_core::ops::CutCopy>) {
+        if !found.is_empty() {
+            self.intent(move |core| core.on_interrupted(found));
+        }
+    }
     fn link_check(&self, id: u64, facts: hold_core::links::LinkFacts) {
         self.intent(move |core| core.on_link_check(id, facts));
     }
