@@ -176,7 +176,9 @@ export type Action =
   | "compareFolders"
   | "syncFolders"
   | "mainMenu"
-  | "help";
+  | "help"
+  | "groupBy"
+  | "tag";
 
 /**
  * Where a key works: in the list (from the command line it gives the keyboard back to the list

@@ -94,6 +94,7 @@ Une case vide veut dire « pas de touche par défaut » : l’action existe, à 
 | Menu contextuel | `Maj F10` | `Menu` |  |
 | Propriétés | `Alt Entrée` |  |  |
 | Calculer la taille des dossiers | `Alt Maj Entrée` |  |  |
+| Étiquette |  |  |  |
 | Comparer deux fichiers par contenu |  |  |  |
 
 ## Archives
@@ -125,6 +126,7 @@ Dans une archive, `Entrée` ouvre une copie temporaire du fichier, en lecture se
 | Trier par taille | `Ctrl F6` |  |  |
 | Sans tri | `Ctrl F7` |  |  |
 | Inverser l’ordre du tri | `Ctrl Maj F3` |  |  |
+| Regrouper par |  |  |  |
 | Afficher les fichiers cachés | `Ctrl H` |  |  |
 | Vue à plat, sous-dossiers compris | `Ctrl B` |  |  |
 | Actualiser | `Ctrl R` |  |  |
@@ -246,7 +248,7 @@ Sur une vidéo ou un son que l’aperçu lit, dans l’aperçu rapide qui a le c
 - `Menu` est la touche Menu du clavier (à droite de la barre d’espace).
 - Les touches du pavé numérique (`Num+`, `Num-`, `Num*`, `Num/`) ne servent qu’avec Verr Num ; `+` et `*` du clavier principal se tapent comme des lettres. `Ctrl /` vaut avec le `/` de l’un ou de l’autre.
 
-138 actions au total.
+140 actions au total.
 
 ## Changer les touches dans `settings.json`
 
