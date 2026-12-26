@@ -37,10 +37,10 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreatePopupMenu, DeleteMenu, DestroyMenu, HMENU, InsertMenuItemW, MENUITEMINFOW, MF_BYPOSITION,
-    MFS_CHECKED, MFS_DISABLED, MFT_SEPARATOR, MFT_STRING, MIIM_FTYPE, MIIM_ID, MIIM_STATE,
-    MIIM_BITMAP, MIIM_STRING, MIIM_SUBMENU, PostMessageW, SW_SHOWNORMAL, SetForegroundWindow, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_DRAWITEM, WM_INITMENUPOPUP, WM_MEASUREITEM, WM_MENUCHAR,
-    WM_NULL,
+    MFS_CHECKED, MFS_DISABLED, MFT_SEPARATOR, MFT_STRING, MIIM_BITMAP, MIIM_FTYPE, MIIM_ID,
+    MIIM_STATE, MIIM_STRING, MIIM_SUBMENU, PostMessageW, SW_SHOWNORMAL, SetForegroundWindow,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_DRAWITEM, WM_INITMENUPOPUP,
+    WM_MEASUREITEM, WM_MENUCHAR, WM_NULL,
 };
 use windows::core::{
     GUID, IUnknown, IUnknownImpl, Interface, PCSTR, PCWSTR, PSTR, PWSTR, implement,
@@ -1231,7 +1231,9 @@ fn swatch(color: hold_core::tags::TagColor) -> Option<windows::Win32::Graphics::
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateDIBSection, DIB_RGB_COLORS, HBITMAP,
     };
     static MADE: Mutex<[isize; 6]> = Mutex::new([0; 6]);
-    let i = hold_core::tags::TagColor::ALL.iter().position(|c| *c == color)?;
+    let i = hold_core::tags::TagColor::ALL
+        .iter()
+        .position(|c| *c == color)?;
     let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
     if made[i] != 0 {
         return Some(HBITMAP(made[i] as *mut _));
@@ -1261,7 +1263,11 @@ fn swatch(color: hold_core::tags::TagColor) -> Option<windows::Win32::Graphics::
     }
     // SAFETY: as above, `pixels` holds exactly `side * side` four-byte pixels.
     unsafe {
-        std::ptr::copy_nonoverlapping(pixels.as_ptr().cast::<u8>(), bits.cast::<u8>(), side * side * 4);
+        std::ptr::copy_nonoverlapping(
+            pixels.as_ptr().cast::<u8>(),
+            bits.cast::<u8>(),
+            side * side * 4,
+        );
     }
     made[i] = bmp.0 as isize;
     Some(bmp)

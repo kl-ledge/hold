@@ -132,7 +132,8 @@ impl Core {
 
     /// Each colour, ticked when every one of `paths` has it (none: no tick), for the menu.
     pub(super) fn tag_ticks(&self, paths: &[PathBuf]) -> [bool; 6] {
-        TagColor::ALL.map(|c| !paths.is_empty() && paths.iter().all(|p| self.tags.tags_of(p).contains(&c)))
+        TagColor::ALL
+            .map(|c| !paths.is_empty() && paths.iter().all(|p| self.tags.tags_of(p).contains(&c)))
     }
 
     /// The paths an « Étiquette » of tab `tab` acts on.

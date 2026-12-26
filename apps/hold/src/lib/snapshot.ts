@@ -296,6 +296,8 @@ export interface TabView {
   git?: GitLine;
   /** Lot 8: the tab's « Regrouper par », for the check of its menu; absent when it is not grouped. */
   groupBy?: GroupBy;
+  /** Lot 8 (decision 258): the rows of the groups' headers, in order; the Icons view draws them as bands. Absent when it is not grouped. */
+  groupRows?: number[];
 }
 
 /** Lot 8 (PR 30): a file's Git state, or a folder's from what it holds (decision 208). */

@@ -1,5 +1,5 @@
 import { tintOf } from "./IconGrid";
-import { useEffect, useLayoutEffect, useRef, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type MouseEvent as ReactMouseEvent, type ReactNode, type CSSProperties } from "react";
 import { cellsOf, DEFAULT_COLUMNS, type Cell } from "../lib/columns";
 import { useFollowCursor, useKeptPlace, type Steer } from "../lib/followCursor";
 import { iconUrl, isTypeKey } from "../lib/icons";
@@ -333,13 +333,14 @@ export function TagDots({ tags }: { tags: readonly TagColor[] }) {
  * @param props - `tab`, `row` its index, `cursor` the cursor is on it, `drawn` the header's row, `generation`, `steer`.
  * @returns The header.
  */
-function GroupHead({
+export function GroupHead({
   tab,
   row,
   cursor,
   drawn,
   generation,
   steer,
+  style,
 }: {
   tab: TabId;
   row: number;
@@ -347,6 +348,8 @@ function GroupHead({
   drawn: Row;
   generation: number;
   steer: Steer;
+  /** Where it goes: by default the list's row `row`; a band of the Icons view says its own place. */
+  style?: CSSProperties;
 }) {
   const folded = (drawn[6] & ROW_FOLDED) !== 0;
   return (
@@ -356,7 +359,7 @@ function GroupHead({
       aria-expanded={!folded}
       aria-current={cursor ? "true" : undefined}
       className={`hold-row hold-group-head${cursor ? " is-cursor" : ""}`}
-      style={{ top: `${row * ROW_HEIGHT}px` }}
+      style={style ?? { top: `${row * ROW_HEIGHT}px` }}
       data-row={row}
       data-generation={generation}
       data-kind="group"

@@ -439,6 +439,10 @@ pub struct TabView {
     /// the tab is not grouped.
     #[serde(default, skip_serializing_if = "crate::groups::GroupBy::is_none")]
     pub group_by: crate::groups::GroupBy,
+    /// The rows of the groups' headers, in order (lot 8, decision 258): the Icons view lays
+    /// them out as bands across its width. Empty, and absent, when the tab is not grouped.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub group_rows: Vec<u32>,
 }
 
 /// A folder of the history popup.
@@ -869,6 +873,12 @@ impl Core {
             results,
             git: tab.git.line(),
             group_by: tab.group_by,
+            group_rows: tab
+                .list
+                .groups
+                .as_ref()
+                .map(|g| g.head_rows(up))
+                .unwrap_or_default(),
         }
     }
 }

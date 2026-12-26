@@ -272,6 +272,9 @@ export function SettingsWindow({
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  // (Affichage's tags on files not found: counted while it is the section shown)
+  const { orphans, forget } = useTagOrphans(shown?.section.id === "display");
+
   if (!shown) return null;
 
   const onNavKey = (e: ReactKeyboardEvent) => {
@@ -295,7 +298,6 @@ export function SettingsWindow({
   };
 
   const section = shown.section.id;
-  const { orphans, forget } = useTagOrphans(section === "display");
   const lost = section === "display" && orphans > 0 && !broken && !toast;
   const resettable = shown.section.reset ? (section as SettingsSection) : null;
   const toReset = resettable ? settings.notDefault[resettable] : 0;

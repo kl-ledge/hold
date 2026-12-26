@@ -14,15 +14,7 @@ const TICK = "M5 12.5l4.5 4.5L19 7.5";
  * @param props - `columns` (`display.columns`), `at` (where the click was, in the window), `onClose`.
  * @returns The menu.
  */
-export function ColumnMenu({
-  columns,
-  at,
-  onClose,
-}: {
-  columns: readonly Column[];
-  at: { x: number; y: number };
-  onClose: () => void;
-}) {
+export function ColumnMenu({ columns, at, onClose }: { columns: readonly Column[]; at: { x: number; y: number }; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     ref.current?.querySelector<HTMLElement>('[role="menuitemcheckbox"]')?.focus();
@@ -59,14 +51,7 @@ export function ColumnMenu({
       {COLUMN_IDS.filter((id) => id !== "name").map((id) => {
         const shown = columns.some((c) => c.id === id);
         return (
-          <button
-            key={id}
-            type="button"
-            role="menuitemcheckbox"
-            aria-checked={shown}
-            className="hold-menu-item"
-            onClick={() => flip(id, shown)}
-          >
+          <button key={id} type="button" role="menuitemcheckbox" aria-checked={shown} className="hold-menu-item" onClick={() => flip(id, shown)}>
             <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" className="hold-side-tick">
               <path d={TICK} />
             </svg>

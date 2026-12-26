@@ -306,7 +306,8 @@ impl Core {
             return;
         }
         let tab = self.tab(p, t);
-        let (dir, view, tab_id, grouped) = (tab.path().to_path_buf(), tab.view, tab.id, tab.group_by);
+        let (dir, view, tab_id, grouped) =
+            (tab.path().to_path_buf(), tab.view, tab.id, tab.group_by);
         let members = self.selects_members(p, t, &sources);
         let inside = (tab.inside() || members).then(|| dir.clone());
         // lot 8 (decision 254): « Étiquette ▸ » for entries of the disk, « Regrouper par ▸ » for the

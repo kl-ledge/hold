@@ -1203,6 +1203,8 @@ mod tests {
     /// `ZoomOut`'s; `TabGo(1)` for
     /// « Aller à l'onglet 1 à 9 », `QuickJump('A')` for « Saut rapide par nom ».
     const DONE: &[(&str, Action)] = &[
+        ("Étiquette", Action::Tag),
+        ("Regrouper par", Action::GroupBy),
         ("Ouvrir le fichier ou entrer dans le dossier", Action::Open),
         ("Dossier parent", Action::Parent),
         ("Entrer dans l’archive ou le dossier", Action::EnterArchive),

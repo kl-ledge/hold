@@ -10,6 +10,10 @@ let picked: string | null = null;
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ minimize: () => Promise.resolve(), close: () => Promise.resolve() }) }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: () => Promise.resolve(picked) }));
 vi.mock("../lib/ipc", () => ({
+  tagNames: () => Promise.resolve(["Rouge", "Orange", "Jaune", "Vert", "Bleu", "Violet"]),
+  tagOrphans: () => Promise.resolve(0),
+  tagRename: () => Promise.resolve(),
+  tagForgetOrphans: () => Promise.resolve(0),
   settingsApply: (change: SettingChange) => (applied.push(change), Promise.resolve()),
   favoriteEdit: (edit: FavoriteEdit) => (edits.push(edit), Promise.resolve()),
   settingsUndo: () => Promise.resolve(),
