@@ -373,6 +373,7 @@ impl Core {
                 }
             }
             Action::DiskUsage => fx = self.disk_usage_toggle(),
+            Action::FindDuplicates => fx = self.duplicates_start(),
             Action::View => self.open_viewer(),
             Action::Edit => self.edit_cursor(&mut fx),
             // the viewer's, closed; the zoom, the scroll and who has the keyboard are the view's
