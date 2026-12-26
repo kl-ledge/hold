@@ -72,7 +72,7 @@ Chaque PR passe la CI seule. « Back » veut dire dev-rust, « front » dev-fron
 
 | PR | Branche | Qui | Contenu | Dépend de |
 |---|---|---|---|---|
-| 1 | `docs/sources-distantes-plan` | design-ux | Ce plan ; l'ADR 0008 (bibliothèques, runtime, secrets) d'après les choix 1 à 6 | — |
+| 1 | `docs/sources-distantes-plan` | design-ux | Ce plan ; l'ADR 0008 (bibliothèques, runtime, secrets) d'après les choix 1 à 7 ; les décisions 19 à 27 de la spec | — |
 | 2 | `feat/remote-core` | back | Le socle : `Location` distant, adresses, `connections` et ses intentions (créer, modifier, dupliquer, supprimer, ranger, grouper), validation des noms, types proposés, voies par connexion, états et questions, magasin des secrets, `DirSource` distant et doubles en mémoire | 1 |
 | 3 | `feat/remote-smb` | back | Connexions SMB : `\\serveur` et `\\serveur\partage` enregistrés, autre compte, lettre de la session, conflit de comptes complet, accès de Hold fermés à sa fermeture, refus à l'enregistrement d'un second compte | 2 |
 | 4 | `feat/remote-view` | front | Le volet distant commun (onglet, puce, résumé, états, alertes) ; CONNEXIONS dans la fenêtre des lecteurs ; la fenêtre d'identifiants SMB complète ; les cartes de copie avec l'adresse | 2, 3 |
@@ -106,7 +106,7 @@ La liste des partages, WSL et la fenêtre d'identifiants sont déjà sur main : 
 
 ## Laissé à l'équipe : ce que je tranche
 
-Pilot-lead confirme chaque recommandation, ou la fait trancher par coord quand elle n'est pas nette. Les versions ont été lues sur crates.io le 2026-12-26 (`cargo search`) ; leurs fonctions et leur poids sont à confirmer dans l'ADR 0008, au début de chaque PR back.
+Pilot-lead confirme chaque recommandation, ou la fait trancher par coord quand elle n'est pas nette. **Confirmés par pilot-lead le 2026-12-26 :** le découpage et les choix 1 à 9, tels qu'écrits ici ; ils sont dans l'ADR 0008 et les décisions 19 à 27 de la spec. Les versions ont été lues sur crates.io le 2026-12-26 (`cargo search`) ; leurs fonctions et leur poids sont à confirmer dans l'ADR 0008, au début de chaque PR back.
 
 1. **SMB : l'API de Windows, pas de client SMB en Rust.**
    - Les chemins UNC, `WNetAddConnection2W` avec `CONNECT_TEMPORARY` (sans lettre, ou avec la lettre de la connexion pour la session seulement), `WNetCancelConnection2W` à la fermeture, `NetShareEnum`. C'est ce que `hold-win/src/accounts.rs` et `shares.rs` font déjà.
@@ -219,9 +219,10 @@ Prochain bloc libre après ce plan : 159. Un bloc épuisé se complète par pilo
 
 # PR 1 : ce plan et l'ADR 0008 (`docs/sources-distantes-plan`) — doc
 
-- [ ] Ce plan.
-- [ ] `docs/adr/0008-remote-sources.md` : les choix 1 à 7, avec ce qui est écarté et ce qui reste à vérifier ; les PR 7, 10 et 12 y ajoutent la version retenue et le poids mesuré sur `hold.exe`.
-- [ ] Les choix confirmés et la réponse à la question entrent dans la spec, décisions 19 et suivantes.
+- [x] Ce plan.
+- [x] `docs/adr/0008-remote-sources.md` : les choix 1 à 7, avec ce qui est écarté et ce qui reste à confirmer ; les PR 7, 10 et 12 y ajoutent la version retenue et le poids mesuré sur `hold.exe`.
+- [x] Les choix confirmés entrent dans la spec, décisions 19 à 27.
+- [ ] La réponse à la question entre dans la spec, décision 28 (posée à coord le 2026-12-26).
 
 # PR 2 à 6 : le socle, SMB, Paramètres, la barre latérale
 
@@ -358,4 +359,6 @@ Prochain bloc libre après ce plan : 159. Un bloc épuisé se complète par pilo
 - **B. Garder la case, décochée par défaut.** L'écriture dans le registre est faite par Windows, à la demande explicite de l'utilisateur ; Hold n'appelle aucun `Reg*`.
 - **C. Retirer aussi la lettre.** Une connexion SMB n'a plus de champ « Lettre de lecteur » ; le partage reste dans CONNEXIONS.
 
-**Recommandation : A.** La règle est une limite forte de l'équipe, et B la contourne par Windows : le résultat est le même lecteur persistant, que Hold ne nettoie pas ensuite. A garde la lettre utile (des programmes qui ne comprennent pas les chemins UNC), et la spec le prévoit déjà sans la case (« sinon Hold la recrée quand il en a besoin »). C retire une fonction validée par le propriétaire sans raison. Aucune maquette ne dessine la case (`ReglagesSmb` n'a que « Lettre de lecteur ») : rien à redessiner. Si A est tranché, la décision 19 l'écrit dans la spec.
+**Recommandation : A.** La règle est une limite forte de l'équipe, et B la contourne par Windows : le résultat est le même lecteur persistant, que Hold ne nettoie pas ensuite. A garde la lettre utile (des programmes qui ne comprennent pas les chemins UNC), et la spec le prévoit déjà sans la case (« sinon Hold la recrée quand il en a besoin »). C retire une fonction validée par le propriétaire sans raison. Aucune maquette ne dessine la case (`ReglagesSmb` n'a que « Lettre de lecteur ») : rien à redessiner. ~~Si A est tranché, la décision 19 l'écrit dans la spec.~~
+
+*Note du 2026-12-26 :* la case est dans la spec validée par le propriétaire ; pilot-lead pose donc la question à coord, avec la recommandation A. En attendant, le plan et l'ADR 0008 gardent « jamais `CONNECT_UPDATE_PROFILE` ». Si A est tranché, la décision 28 l'écrit dans la spec : « case retirée, la règle de ne rien écrire dans le registre l'emporte ». Si B l'est, le plan est corrigé.
