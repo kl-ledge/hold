@@ -3,6 +3,7 @@ import agents from "../../../../crates/hold-core/tests/fixtures/agents.json";
 import compare from "../../../../crates/hold-core/tests/fixtures/compare.json";
 import cutCopies from "../../../../crates/hold-core/tests/fixtures/cut_copies.json";
 import diskUsage from "../../../../crates/hold-core/tests/fixtures/disk_usage.json";
+import duplicates from "../../../../crates/hold-core/tests/fixtures/duplicates.json";
 import link from "../../../../crates/hold-core/tests/fixtures/link.json";
 import previews from "../../../../crates/hold-core/tests/fixtures/previews.json";
 import rows from "../../../../crates/hold-core/tests/fixtures/rows.json";
@@ -67,6 +68,16 @@ test("Utilisation du disque, while it walks and once stopped, passes the check; 
   const cells = diskUsage.stopped.cells.map((c) => (c.row === null ? { ...c, rest: -1 } : c));
   expect(isSnapshot({ ...fixture, diskUsage: { ...diskUsage.stopped, cells } })).toBe(false);
   expect(isSnapshot({ ...fixture, diskUsage: { ...diskUsage.stopped, keys: "oui" } })).toBe(false);
+});
+
+test("les doublons of the fixture pass the guard, and a broken one does not (lot 8, PR 21)", () => {
+  expect(fixture.duplicates).toBeNull();
+  const withMeasure = { ...fixture, diskUsage: diskUsage.stopped };
+  for (const view of [duplicates.reading, duplicates.none, duplicates.found]) expect(isSnapshot({ ...withMeasure, duplicates: view })).toBe(true);
+  expect(isSnapshot({ ...withMeasure, duplicates: { ...duplicates.found, cursor: [1] } })).toBe(false);
+  const group = duplicates.found.groups[0]!;
+  const copies = group.copies.map((c) => ({ ...c, protected: "oui" }));
+  expect(isSnapshot({ ...withMeasure, duplicates: { ...duplicates.found, groups: [{ ...group, copies }] } })).toBe(false);
 });
 
 test("a page of rows Rust answers passes the check", () => {
@@ -303,6 +314,14 @@ test("the quick view and the viewer are checked", () => {
   for (const content of contents) expect(isSnapshot({ ...fixture, preview: { ...preview, content } })).toBe(false);
   expect(isSnapshot({ ...fixture, preview: { ...preview, facts: [["Type"]] } })).toBe(false);
   for (const action of ["quickView", "focusPreview", "viewerNext", "zoomReset", "scrollBottom"]) expect(isAction(action)).toBe(true);
+  // a video or a sound (lot 8, PR 16)
+  expect(isSnapshot({ ...fixture, preview: { ...preview, content: { kind: "media", mime: "video/mp4", video: true } } })).toBe(true);
+  for (const content of [
+    { kind: "media", mime: "video/mp4" },
+    { kind: "media", mime: null, video: false },
+  ])
+    expect(isSnapshot({ ...fixture, preview: { ...preview, content } })).toBe(false);
+  for (const action of ["mediaPlay", "mediaBack", "mediaForward", "mediaMute"]) expect(isAction(action)).toBe(true);
 });
 
 test("what was just copied is checked", () => {

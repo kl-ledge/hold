@@ -208,6 +208,9 @@ pub enum Action {
     /// the inactive pane, or that pane back (lot 8). With the keyboard in the measure (Tab),
     /// the state takes ↑ ↓, Entrée, Retour arrière, Échap there.
     DiskUsage,
+    /// « Chercher les doublons » (lot 8, PR 21), no key by default: the search in the measure
+    /// open, as its button. Masked until the front's PR (decision 201).
+    FindDuplicates,
     /// F3: the viewer on the entry under the cursor; nothing on `..`.
     View,
     /// F4: the file under the cursor in the editor; in the viewer, its file.
@@ -297,6 +300,15 @@ pub enum Action {
     ScrollTop,
     /// End, there: its end.
     ScrollBottom,
+    /// Space, on a video or a sound in the quick view or the viewer: plays or pauses
+    /// (decisions 185, 186). The view does it, as the four below.
+    MediaPlay,
+    /// ←, there: 5 seconds back.
+    MediaBack,
+    /// →, there: 5 seconds forward.
+    MediaForward,
+    /// M, there: the sound cut, or given back.
+    MediaMute,
     /// Tab, Escape, in the quick view: the keyboard goes back to the list. (From the list, Tab
     /// is [`OtherPane`](Self::OtherPane), which the view reads as « to the quick view » while
     /// that is open.) The view does it.
@@ -396,6 +408,9 @@ pub enum KeyContext {
     Viewer,
     /// In « Rechercher partout » (Ctrl F), while it has the cursor: no other key acts.
     Search,
+    /// On a video or a sound, in the quick view that has the keyboard or in the viewer: looked
+    /// at before their own keys, which act when none of these does (decision 185).
+    Media,
 }
 
 impl KeyContext {
@@ -442,6 +457,9 @@ impl Action {
             | Action::ZoomIn
             | Action::ZoomOut
             | Action::ZoomReset => &[KeyContext::Viewer],
+            Action::MediaPlay | Action::MediaBack | Action::MediaForward | Action::MediaMute => {
+                &[KeyContext::Media]
+            }
             Action::InsertName
             | Action::InsertPath
             | Action::InsertPanePath
@@ -465,6 +483,7 @@ impl Action {
                 | Action::NewWindow
                 | Action::MainMenu
                 | Action::Help
+                | Action::FindDuplicates // (decision 201: this line unmasks it)
         )
     }
 
@@ -634,6 +653,10 @@ pub(crate) fn hold_pairs() -> Vec<(String, Action)> {
         ("Space", ScrollPageDown),
         ("Home", ScrollTop),
         ("End", ScrollBottom),
+        ("Space", MediaPlay),
+        ("ArrowLeft", MediaBack),
+        ("ArrowRight", MediaForward),
+        ("M", MediaMute),
         ("Ctrl+F", SearchEverywhere),
         ("ArrowUp", SearchUp),
         ("ArrowDown", SearchDown),
@@ -1292,6 +1315,13 @@ mod tests {
         ("Début du contenu", Action::ScrollTop),
         ("Fin du contenu", Action::ScrollBottom),
         (
+            "Lire une vidéo ou un son, la mettre en pause",
+            Action::MediaPlay,
+        ),
+        ("Reculer de 5 secondes", Action::MediaBack),
+        ("Avancer de 5 secondes", Action::MediaForward),
+        ("Couper le son, le rendre", Action::MediaMute),
+        (
             "Rechercher dans le dossier ou partout",
             Action::SearchEverywhere,
         ),
@@ -1408,8 +1438,8 @@ mod tests {
     #[test]
     fn shortcuts_md_counts_its_actions() {
         let text = include_str!("../../../../docs/shortcuts.md");
-        assert!(text.contains("133 actions au total."));
-        assert_eq!(shortcuts_md().len(), 133, "one line per action");
+        assert!(text.contains("138 actions au total."));
+        assert_eq!(shortcuts_md().len(), 138, "one line per action");
         for label in ["Annuler", "Rétablir", "Menu contextuel"] {
             assert!(shortcuts_md().contains_key(label), "{label}");
         }
@@ -1559,7 +1589,9 @@ mod tests {
         // the lines not done yet: greyed, their keys those of the document, reserved
         let all = all_defaults(KeyScheme::Hold);
         let not_yet: Vec<&CatalogLine> = CATALOG.iter().filter(|l| l.not_yet()).collect();
-        assert_eq!(not_yet.len(), lines.len() - DONE.len());
+        // (« Chercher les doublons » is masked until PR 21's front, decision 201: not in DONE)
+        let unmasked = usize::from(Action::FindDuplicates.is_coded());
+        assert_eq!(not_yet.len(), lines.len() - DONE.len() - unmasked);
         for line in not_yet {
             let want: BTreeSet<String> = md[line.label].iter().map(|k| from_md(k)).collect();
             let got: BTreeSet<String> = all
