@@ -18,12 +18,16 @@ mod archives;
 mod clip;
 mod command;
 mod compare;
+mod connections;
 mod cut;
 mod disk_usage;
 mod drops;
 mod duplicates;
 mod favorites;
 mod filters;
+mod flat;
+mod git;
+mod groups;
 mod intents;
 mod jumps;
 mod kept;
@@ -41,6 +45,7 @@ mod results;
 mod search;
 mod settings;
 mod tab;
+mod tags;
 mod watch;
 
 #[cfg(test)]
@@ -56,6 +61,8 @@ mod agent_questions_tests;
 #[cfg(test)]
 mod agents_tests;
 #[cfg(test)]
+mod archive_edit_tests;
+#[cfg(test)]
 mod archive_tests;
 #[cfg(test)]
 mod clip_tests;
@@ -63,6 +70,8 @@ mod clip_tests;
 mod command_tests;
 #[cfg(test)]
 mod compare_tests;
+#[cfg(test)]
+mod connection_tests;
 #[cfg(test)]
 mod cut_tests;
 #[cfg(test)]
@@ -77,6 +86,12 @@ mod extract_tests;
 mod favorite_tests;
 #[cfg(test)]
 mod filter_tests;
+#[cfg(test)]
+mod flat_tests;
+#[cfg(test)]
+mod git_tests;
+#[cfg(test)]
+mod group_tests;
 #[cfg(test)]
 mod jump_tests;
 #[cfg(test)]
@@ -124,6 +139,8 @@ mod size_tests;
 #[cfg(test)]
 mod tab_tests;
 #[cfg(test)]
+mod tags_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod undo_tests;
@@ -161,12 +178,14 @@ pub use compare::{
     CompareChoices, CompareCounts, CompareEnd, CompareEndView, CompareJob, CompareLineView,
     CompareLines, CompareSideView, CompareView, SyncConfirmView, SyncPart, SyncPartView,
 };
+pub use connections::{ConnectionView, ConnectionsView};
 pub use disk_usage::{DiskUsageJob, MAX_USAGE_ROWS, NO_DISK_USAGE};
 pub use drops::DropHint;
 pub use duplicates::{
     DupCopyView, DupGroupView, DuplicatesJob, DuplicatesView, KeepCopy, LOWER_THE_MINIMUM,
     MIN_UNREADABLE, NOTHING_MARKED, PROTECTED_TEXT, keep_one_text, parse_min,
 };
+pub use git::{GitJob, GitLine};
 pub use keys::{
     FileFault, KEYMAP_FILE_MAX, KeyCategoryView, KeyCell, KeyDone, KeyLoser, KeyRow, KeymapFileJob,
     KeymapPreview, KeymapState, KeysView, SchemeDiffRow,
@@ -388,6 +407,8 @@ pub struct Effects {
     /// Tabs whose folder walks are given up (a folder change, Ctrl R, the tab closed), before
     /// the walks to start.
     pub cancel_sizes: Vec<TabId>,
+    /// Folders whose Git state to read (lot 8): a new epoch of a tab makes its older runs late.
+    pub git: Vec<GitJob>,
     /// A measure to start (Ctrl Maj U); it replaces the one under way.
     pub disk_usage: Option<DiskUsageJob>,
     /// The measure to stop (Arrêter, the pane closed).
@@ -676,6 +697,9 @@ pub struct Env {
     pub vars: Arc<dyn ExpandVars>,
     /// Which types have an icon per file or a thumbnail, for the rows' icon keys.
     pub icons: Arc<dyn crate::icons::IconKinds>,
+    /// Where the remote connections' secrets are kept: Windows' Credential Manager, or the
+    /// store in memory of the tests and of Linux (sources distantes, decision 161).
+    pub secrets: Arc<dyn crate::remote::SecretStore>,
 }
 
 impl Env {
@@ -687,6 +711,7 @@ impl Env {
             os_message: Arc::new(|code| format!("erreur {code}")),
             vars: Arc::new(NoVars),
             icons: Arc::new(crate::icons::PlainKinds),
+            secrets: Arc::new(crate::remote::MemoryStore::default()),
         }
     }
 }
@@ -731,6 +756,8 @@ pub struct Core {
     pub(crate) command_history: Vec<String>,
     /// The settings' `favorites`, as written (see [`crate::favorites`]).
     pub(crate) favorites: serde_json::Value,
+    /// The saved remote connections (`connections`, sources distantes).
+    pub(crate) book: crate::remote::Book,
     /// The operations, their queue, the copies window, the questions, undo and redo.
     pub(crate) ops: ops::Ops,
     /// The archives' passwords asked for.
@@ -747,6 +774,11 @@ pub struct Core {
     clock: ops::Clock,
     /// The folder sizes kept from one launch to the next (lot 3).
     pub(crate) kept: crate::sizes_cache::KeptSizes,
+    /// The colour tags (lot 8), read from `tags.json` once at start.
+    pub(crate) tags: crate::tags::TagStore,
+    /// The view asked for the tags in the rows ([`Core::tags_show`]): masked on main until
+    /// PR 32 (decision 216).
+    pub(crate) tags_shown: bool,
     /// The right-click menu open, and the last menu number given out.
     pub(crate) menu: Option<clip::OpenMenu>,
     next_menu: u64,
@@ -829,6 +861,7 @@ impl Core {
                 .cloned()
                 .collect(),
             favorites: settings.favorites.clone(),
+            book: crate::remote::Book::read(&settings),
             ops: ops::Ops::default(),
             asks: passwords::Asks::default(),
             accounts: accounts::Accounts::default(),
@@ -837,6 +870,8 @@ impl Core {
             preview: preview::Previews::default(),
             clock: ops::Clock(Arc::new(std::time::Instant::now)),
             kept: crate::sizes_cache::KeptSizes::default(),
+            tags: crate::tags::TagStore::default(),
+            tags_shown: false,
             menu: None,
             next_menu: 0,
             copied: None,
@@ -891,7 +926,9 @@ impl Core {
                 .into_iter()
                 .map(|t| {
                     let id = core.new_tab_id();
-                    Tab::new(id, PathBuf::from(t.path), t.sort, t.view, t.locked)
+                    let mut tab = Tab::new(id, PathBuf::from(t.path), t.sort, t.view, t.locked);
+                    tab.group_by = t.group_by;
+                    tab
                 })
                 .collect();
             core.panes.push(Pane::new(tabs, pane.active));
@@ -927,7 +964,7 @@ impl Core {
 
     /// The settings to keep: the hidden files, the session as it is now, the window.
     pub fn settings(&self) -> Settings {
-        Settings {
+        let mut settings = Settings {
             show_hidden: self.show_hidden,
             session: Session {
                 panes: self
@@ -943,6 +980,7 @@ impl Core {
                                 sort: t.sort,
                                 view: t.view,
                                 locked: t.locked,
+                                group_by: t.group_by,
                             })
                             .collect(),
                         active: p.active,
@@ -967,7 +1005,9 @@ impl Core {
             compare: self.compare_kept,
             prefs: self.prefs.clone(),
             ..Settings::default()
-        }
+        };
+        self.book.write(&mut settings);
+        settings
     }
 
     /// The sort and view of a new tab that is not a copy of another (« Vue » and « Tri

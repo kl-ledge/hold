@@ -60,6 +60,9 @@ pub struct ArchivePlace {
     pub inner: String,
     /// The kind of archive as a person reads it: `zip`, `tar.gz`… Empty until it is read.
     pub kind: String,
+    /// Hold can change it (lot 8): zip, 7z, tar and its compressed kinds, by the archive's name, as
+    /// the engine tells (`hold_archive::is_editable`). False until it tells, and for results.
+    pub editable: bool,
 }
 
 impl Place {

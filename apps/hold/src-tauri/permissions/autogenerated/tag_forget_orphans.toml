@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tag-forget-orphans"
+description = "Enables the tag_forget_orphans command without any pre-configured scope."
+commands.allow = ["tag_forget_orphans"]
+
+[[permission]]
+identifier = "deny-tag-forget-orphans"
+description = "Denies the tag_forget_orphans command without any pre-configured scope."
+commands.deny = ["tag_forget_orphans"]

@@ -75,6 +75,7 @@ fn undo_redo_each_kind() {
             Done::Copied {
                 from: p(r"D:\x\c.txt"),
                 to: p(r"E:\S\c.txt"),
+                made: None,
             },
         ],
     );
@@ -132,6 +133,7 @@ fn undo_redo_each_kind() {
         vec![Done::Copied {
             from: p(r"D:\x\c.txt"),
             to: p(r"E:\S\c.txt"),
+            made: None,
         }],
     );
     assert!(ops(&core).can_undo, "a redo can be undone");
@@ -340,6 +342,7 @@ fn cancelled_copy_undoes_what_it_did() {
             done: vec![Done::Copied {
                 from: p(r"D:\x\c.txt"),
                 to: p(r"E:\S\c.txt"),
+                made: None,
             }],
             cancelled: true,
             ..Outcome::default()
@@ -423,6 +426,7 @@ fn an_undo_s_card_names_what_it_undoes() {
         vec![Done::Copied {
             from: p(r"D:\x\c.txt"),
             to: p(r"E:\S\c.txt"),
+            made: None,
         }],
     );
     let clock = super::ops_tests::clocked(&mut core);
@@ -466,6 +470,7 @@ fn a_file_asked_twice_keeps_its_last_answer() {
     let copied = |from: &str, to: &str| Done::Copied {
         from: p(from),
         to: p(to),
+        made: None,
     };
     done(
         &mut core,
@@ -520,6 +525,7 @@ fn a_rule_that_replaces_is_done_again_for_what_it_replaced() {
                     Done::Copied {
                         from: p(r"D:\c.txt"),
                         to: at.clone(),
+                        made: None,
                     },
                 ],
                 seen: vec![(at.clone(), copy)],
@@ -599,6 +605,7 @@ fn an_answer_asked_again_then_cancelled_is_not_given_again() {
             done: vec![Done::Copied {
                 from: p(r"E:\un\a.txt"),
                 to: copy.clone(),
+                made: None,
             }],
             cancelled: true,
             ..Outcome::default()

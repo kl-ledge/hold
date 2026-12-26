@@ -70,6 +70,9 @@ pub struct TabSession {
     /// Locked (« Verrouiller l'onglet »).
     #[serde(default)]
     pub locked: bool,
+    /// « Regrouper par » (lot 8); not written while « Rien ».
+    #[serde(default, skip_serializing_if = "crate::groups::GroupBy::is_none")]
+    pub group_by: crate::groups::GroupBy,
 }
 
 /// One pane's tabs.
@@ -200,6 +203,17 @@ pub struct Settings {
     /// such an object: the defaults.
     #[serde(deserialize_with = "or_default")]
     pub compare: CompareOptions,
+    /// The saved remote connections (sources distantes, decision 35): a list without any
+    /// secret, kept as written; `remote::Book::read` takes what it can use. `null` (absent)
+    /// until a connection is saved; an earlier Hold keeps the key, as every unknown one.
+    #[serde(skip_serializing_if = "serde_json::Value::is_null")]
+    pub connections: serde_json::Value,
+    /// The groups of the connections, in their order, empty ones included (decision 35).
+    #[serde(skip_serializing_if = "serde_json::Value::is_null")]
+    pub connection_groups: serde_json::Value,
+    /// The number of the next connection's identifier (`c<n>`), so that none is reused.
+    #[serde(skip_serializing_if = "serde_json::Value::is_null")]
+    pub next_connection_id: serde_json::Value,
     /// The settings lot 6 adds, at the top level of the file: theme, accent, startup,
     /// display, panes, command line.
     #[serde(flatten)]
@@ -275,6 +289,9 @@ impl Default for Settings {
             settings_window: None,
             recent_folders: Vec::new(),
             compare: CompareOptions::default(),
+            connections: serde_json::Value::Null,
+            connection_groups: serde_json::Value::Null,
+            next_connection_id: serde_json::Value::Null,
             prefs: super::prefs::Prefs::default(),
         }
     }
@@ -407,6 +424,7 @@ mod tests {
             sort: SortSpec::default(),
             view: View::Details,
             locked: false,
+            group_by: Default::default(),
         }
     }
 

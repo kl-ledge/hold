@@ -262,6 +262,8 @@ Prochain bloc libre après ce plan : 159. Un bloc épuisé se complète par pilo
   - [ ] Changements non appliqués (« Appliquer », « Abandonner », « Rester ») ; suppression qui dit les onglets, les copies et le secret.
   - [ ] Hauteur sous 760 px et texte agrandi.
   - [ ] `connectionsSettings` passe à vrai.
+  - [ ] La question de suppression demande au magasin quels secrets il garde par `SecretStore::holds(target, server)`, qui compare `Comment` sans lire le blob, à la place de `recall` dans `kept_slots` (remarque 1 de review-qa2 sur la PR 2b).
+  - [ ] Une création écrit `settings.json` tout de suite : sinon une relecture du fichier, modifié hors de Hold avant l'écriture, la perd (remarque 4 de review-qa2 sur la PR 2b).
 - **PR 6 (barre latérale, front et `hold-core`).** Spec de la barre latérale, ligne « Connexions ».
   - [ ] `SectionId::Connections`, décochée par défaut, proposée seulement si `offered_kinds` n'est pas vide (section, menu, réglage) ; une section `connections` déjà écrite par un autre Hold est reprise.
   - [ ] Les lignes : icône du type, nom, type ; « + » ouvre Paramètres › Connexions ; la ligne éclairée quand le volet actif est sur cette connexion.
