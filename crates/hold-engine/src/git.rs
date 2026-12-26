@@ -65,6 +65,10 @@ impl GitSource for GitCommand {
         let Some(root) = repo_root(dir) else {
             return Outcome::Nothing;
         };
+        // (decision 209: before git runs, no share it would reach that the folder is not on)
+        if reach::leaves(dir, &root) {
+            return Outcome::Nothing;
+        }
         let Some(program) = self.program() else {
             return Outcome::Nothing;
         };
@@ -359,6 +363,8 @@ fn overrides_from(listing: &[u8], scoped: bool) -> Option<Overrides> {
     }
     Some(Overrides { args, partial })
 }
+
+mod reach;
 
 #[cfg(test)]
 mod tests;
