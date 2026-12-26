@@ -24,4 +24,4 @@ pub use id::ConnectionId;
 pub use kind::{OFFERED_KINDS, RemoteKind};
 pub use location::RemoteLocation;
 pub use secret::{MemoryStore, Secret, SecretSlot, SecretStore, StoreError};
-pub use session::{Health, LOST_TRIES, Refusal};
+pub use session::{Health, LOST_TRIES, Refusal, SessionState};

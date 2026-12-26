@@ -1181,7 +1181,8 @@
   ],
   "connections": {
     "list": [],
-    "groups": []
+    "groups": [],
+    "sessions": []
   },
   "ops": {
     "window": "closed",

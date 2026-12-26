@@ -31,6 +31,7 @@ mod drops;
 mod find;
 mod ops;
 mod preview;
+mod remote;
 mod search;
 mod settings_file;
 
@@ -399,6 +400,7 @@ fn rig_ops(
         disk.clone(),
         app.clone(),
         HubConfig {
+            remote: None,
             search: Some(super::SearchConfig {
                 start: search::starter(&fake_search, &app),
                 dir: PathBuf::from(r"C:\index"),
