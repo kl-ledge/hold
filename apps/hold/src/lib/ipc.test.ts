@@ -5,6 +5,7 @@ const invoke = vi.fn();
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 
+import * as order from "./intentOrder";
 import * as ipc from "./ipc";
 import { intents } from "./ipc";
 import type { Advanced } from "./snapshot";
@@ -167,6 +168,20 @@ test("saving a side (PR 34b) answers what it did, and an answer that is not one 
     invoke.mockResolvedValueOnce(bad);
     await expect(ipc.compareFilesSave(7, "right", true)).rejects.toThrow("invalid compare files saved");
   }
+});
+
+test("saving a side is asked once the intents sent before it are in Hold's queue: the last edit first", async () => {
+  // (the setup's `afterIntents` answers at once; here it waits for the queue, as the real one)
+  const queued: (() => void)[] = [];
+  const spy = vi.spyOn(order, "afterIntents").mockImplementation((then) => void queued.push(then));
+  invoke.mockResolvedValueOnce({ kind: "saved" });
+  const saving = ipc.compareFilesSave(7, "left", false);
+  await new Promise((r) => setTimeout(r));
+  expect(invoke).not.toHaveBeenCalled();
+  queued.forEach((then) => then());
+  expect(await saving).toEqual({ kind: "saved" });
+  expect(invoke).toHaveBeenCalledWith("compare_files_save", { id: 7, side: "left", force: false });
+  spy.mockRestore();
 });
 
 test("drag and drop (lot 8) asks with the core's own shapes, and a hint that is not one is refused", async () => {
