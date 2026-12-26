@@ -38,6 +38,7 @@ pub mod plain;
 pub mod preview;
 pub mod programs;
 pub mod recents;
+pub mod remote;
 pub mod rows;
 pub mod search;
 pub mod settings;

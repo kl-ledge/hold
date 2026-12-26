@@ -19,6 +19,7 @@
 pub mod accounts;
 pub mod archive_sys;
 pub mod clipboard;
+pub mod credentials;
 pub mod ctxmenu;
 pub mod desktop;
 pub mod dirsize;
