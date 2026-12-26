@@ -30,10 +30,9 @@ pub const MEMBER_VIEWER_MAX: u64 = 512 << 20;
 /// (decision 171); past it, « Trop gros pour l’aperçu dans une archive (2,1 Go). ».
 pub const MEMBER_MEDIA_MAX: u64 = 512 << 20;
 
-/// Whether a video or a sound shows its player (decisions 167 and 168). `false` until the view
-/// has one (lot 8, PR 17): until then the view refuses a content it does not know, and a video
-/// or a sound shows its details only, as before.
-pub const SHOW_MEDIA: bool = false;
+/// Whether a video or a sound shows its player (decisions 167 and 168). The view has one since
+/// lot 8, PR 17 (decisions 185 to 189); `false` would show their details only, as before.
+pub const SHOW_MEDIA: bool = true;
 
 /// How a file's content is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
