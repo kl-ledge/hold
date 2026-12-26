@@ -14,7 +14,25 @@ $PlayerVideo = '.hold-preview .l8-screen video'
 
 # The quick view's video: paused or not, where it is, how long it lasts; $null while there is none.
 function Get-PlayerVideo {
-    Read-Page "(() => { const v = document.querySelector('$PlayerVideo'); return v && { paused: v.paused, at: v.currentTime, length: v.duration, ready: v.readyState }; })()"
+    Read-Page "(() => { const v = document.querySelector('$PlayerVideo'); return v && { paused: v.paused, at: v.currentTime, length: v.duration, ready: v.readyState, network: v.networkState, error: v.error && v.error.code, muted: v.muted }; })()"
+}
+
+# What the video says when it does not play, for the failure's message: its state, what play() answers when the page
+# calls it (the refusal of the promise, autoplay or a missing audio device), and the sound devices of the machine.
+function Get-PlayerWhy {
+    $v = Get-PlayerVideo
+    if ($null -eq $v) { return 'no video in the quick view' }
+    $played = Read-Page "(async () => { const v = document.querySelector('$PlayerVideo'); if (!v) return 'no video'; try { await v.play(); return 'play() resolved, paused ' + v.paused; } catch (e) { return 'play() refused: ' + e.name + ': ' + e.message; } })()"
+    $sound = @(Get-CimInstance Win32_SoundDevice -ErrorAction Ignore).Count
+    "paused $($v.paused), at $($v.at), ready $($v.ready), network $($v.network), error $($v.error), muted $($v.muted); $played; $sound sound device(s)"
+}
+
+# The keyboard back to the list when a failed check left it in the quick view: the next checks move the cursor.
+function Reset-PlayerKeys {
+    if (Read-Page "!!document.activeElement?.closest('.hold-preview')") {
+        Send-Keys 'Escape'
+        [void](Wait-Until 'Escape gives the keyboard back to the list' 5 { -not (Read-Page "!!document.activeElement?.closest('.hold-preview')") })
+    }
 }
 
 function Test-Player([string]$Work) {
@@ -38,15 +56,19 @@ function Test-Player([string]$Work) {
         Send-Keys 'Tab'
         [void](Wait-Until 'the quick view has the keyboard' 5 { Read-Page "!!document.activeElement?.closest('.hold-preview')" })
         Send-Keys 'Space'
-        [void](Wait-Until 'Espace plays the video' 5 { (Get-PlayerVideo).paused -eq $false })
-        [void](Wait-Until 'the time goes on' 10 { (Get-PlayerVideo).at -ge 1 })
-        $time = Get-Text '.hold-preview .l8-time'
-        Assert-That ($time -match '^0:0[1-3] / 0:0[23]$') "the time says « $time »"
+        try { [void](Wait-Until 'Espace plays the video' 5 { (Get-PlayerVideo).paused -eq $false }) }
+        catch { throw "$_ ($(Get-PlayerWhy))" }
+        try { [void](Wait-Until 'the time goes on' 10 { (Get-PlayerVideo).at -ge 1 }) }
+        catch { throw "$_ ($(Get-PlayerWhy))" }
+        # (the time shown follows the video's timeupdate, which WebView2 fires every 250 ms at most: it is waited for,
+        # not read at once, or it can still say 0:00 while currentTime has just gone past 1 s, run 51925074561)
+        try { [void](Wait-Until 'the time shown goes on' 5 { $t = Get-Text '.hold-preview .l8-time'; if ($t -match '^0:0[1-3] / 0:0[23]$') { $t } }) }
+        catch { throw "the time says « $(Get-Text '.hold-preview .l8-time') » ($(Get-PlayerWhy))" }
         Save-Shot 'player-webm-playing'
-        Send-Keys 'Escape'
-        [void](Wait-Until 'Escape gives the keyboard back to the list' 5 { -not (Read-Page "!!document.activeElement?.closest('.hold-preview')") })
+        Reset-PlayerKeys
     }
     Step 'Ctrl Q on an MP4 (H.264): played where WebView2 reads it, the card otherwise' {
+        Reset-PlayerKeys
         Assert-That ([bool](Get-State).preview) 'the quick view is not open'
         Set-Cursor 'clip.mp4'
         $seen = Wait-Until 'the MP4 has its length, or the card' 15 {
@@ -58,6 +80,7 @@ function Test-Player([string]$Work) {
         else { Assert-That ((Get-PlayerVideo).paused -eq $true) 'the MP4 plays by itself' }
     }
     Step 'Ctrl Q on an AVI: the card « Cet aperçu ne lit pas ce format. »' {
+        Reset-PlayerKeys
         Assert-That ([bool](Get-State).preview) 'the quick view is not open'
         Set-Cursor 'clip.avi'
         [void](Wait-Until 'the card is shown' 10 { (Get-Text '.hold-preview .hold-view-note') -eq $PlayerNotRead })
