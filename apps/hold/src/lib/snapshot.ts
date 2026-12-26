@@ -1410,7 +1410,7 @@ export interface DupGroupView {
   size: number;
   /** What it wastes, in bytes. */
   wasted: number;
-  /** Its copies, by path. */
+  /** Its copies, the oldest first, then by path. */
   copies: DupCopyView[];
 }
 
