@@ -809,6 +809,9 @@ impl Core {
     /// (`delete.confirmRecycle` off): the bin takes everything and it goes at once, else the
     /// window shows.
     pub fn on_bin_check(&mut self, check: u64, refused: Vec<PathBuf>) -> Effects {
+        if self.on_sync_bin_check(check, &refused) {
+            return Effects::default();
+        }
         if let Some(d) = &mut self.ops.dialog
             && d.check == check
             && d.kind == DialogKind::Recycle
@@ -2186,7 +2189,7 @@ impl Core {
     /// Under the viewer, the active tab's cursor stays on the file shown, or follows its new
     /// name.
     fn follow_done(&mut self, done: &[Done], work: &Work) {
-        let viewing = self.viewing().then(|| self.active());
+        let viewing = self.viewing_cursor().then(|| self.active());
         if let (Some((p, t)), Some(viewed)) = (viewing, self.viewed()) {
             let name = done.iter().find_map(|d| match d {
                 Done::Renamed { from, to } if path::same(from, &viewed) => path::file_name(to),

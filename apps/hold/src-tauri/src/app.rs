@@ -28,6 +28,7 @@ use hold_core::settings::{self, LoadOutcome, Settings, Unreadable};
 use hold_core::state::{Core, Effects, Env, SettingsFile};
 use hold_engine::agents::AgentSources;
 use hold_engine::archives::{ArchiveDirs, ArchiveSizes, Tables};
+use hold_engine::disk_usage::Measurer;
 use hold_engine::drives::{DrivesRefresher, REFRESH_EVERY};
 use hold_engine::finder::{FindIndex, Finder, LateIndex, NoIndex};
 use hold_engine::hub::{FRAME, Hub, HubConfig, SearchConfig};
@@ -374,6 +375,7 @@ pub fn setup(app: &mut App, started: Instant, asked: OpenRequest) -> tauri::Resu
             }),
             facts: Some(Arc::new(WinFacts)),
             finder: Some(finder),
+            measurer: Some(Arc::new(Measurer::new(Arc::new(WinFind)))),
             // (« Comme Berth »: Berth's file, whether Berth is there or not)
             berth: berth_settings(),
         },
