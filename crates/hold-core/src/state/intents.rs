@@ -131,6 +131,12 @@ impl Core {
             Action::Last => self.move_cursor(p, t, |_, rows| rows.saturating_sub(1)),
             Action::Up => self.move_cursor(p, t, |row, _| line_up(row, line)),
             Action::Down => self.move_cursor(p, t, |row, rows| line_down(row, rows, line)),
+            Action::Left if self.on_group_head(p, t) => {
+                self.group_fold(p, t, self.tab(p, t).cursor.row, Some(true));
+            }
+            Action::Right if self.on_group_head(p, t) => {
+                self.group_fold(p, t, self.tab(p, t).cursor.row, Some(false));
+            }
             Action::Left if icons => self.move_cursor(p, t, |row, _| row.saturating_sub(1)),
             Action::Right if icons => self.move_cursor(p, t, |row, _| row.saturating_add(1)),
             Action::Left | Action::Right => {}
@@ -794,6 +800,8 @@ impl Core {
         }
         let up = tab.up();
         tab.cursor.resolve(&tab.list, up);
+        self.regroup(p, t);
+        let tab = self.tab_mut(p, t);
         // the quick filter's text changed: the cursor on its first entry, not on `..`
         if tab.filter_first && (done || !tab.list.order.is_empty()) {
             tab.filter_first = false;
@@ -986,6 +994,7 @@ impl Core {
                 }
                 // the sizes known come back with their list
                 self.tab_mut(p, t).sizes.extend(sizes);
+                self.regroup(p, t);
                 // the changes that came meanwhile, unless they are those of the folder left
                 let here = self.disk_folder(p, t);
                 let tab = self.tab_mut(p, t);
@@ -1333,6 +1342,10 @@ impl Core {
             if let Some(parent) = path::parent(tab.path()) {
                 self.go(p, t, Step::To(parent), fx);
             }
+            return;
+        }
+        if tab.list.head_at(row, up).is_some() {
+            self.group_fold(p, t, row, None);
             return;
         }
         let Some(entry) = tab.list.entry_at(row, up) else {
@@ -1699,6 +1712,7 @@ impl Core {
         let (list, cursor, settled) = (tab.list.clone(), tab.cursor.clone(), tab.settled());
         let known = tab.sizes.known_by_name();
         let filter = tab.filter.clone();
+        let (group_by, folded) = (tab.group_by, tab.folded.clone());
         self.open_tab(
             p,
             at,
@@ -1722,6 +1736,11 @@ impl Core {
             new.fallback = None;
             new.missing = Missing::Alert;
         }
+        // (grouped as the tab it comes from)
+        let new = self.tab_mut(p, at);
+        new.group_by = group_by;
+        new.folded = folded;
+        self.regroup(p, at);
     }
 
     /// Ctrl ↑: the folder under the cursor (`..`: the parent) in a new tab right of this one.

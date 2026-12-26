@@ -847,15 +847,12 @@ impl Core {
                 })
                 .collect(),
             rename: tab.rename.as_ref().and_then(|r| {
-                let at = list.order.iter().position(|&i| {
-                    list.entries
-                        .get(i as usize)
-                        .is_some_and(|e| e.name == r.name)
-                })?;
+                // (through the groups' layout, when the list is grouped)
+                let at = list.position(&r.name)?;
                 let name = crate::entry::shown_name(&r.name);
                 let (a, b) = names::selection(name, r.is_dir);
                 Some(RenameView {
-                    row: at as u32 + u32::from(up),
+                    row: at + u32::from(up),
                     value: name.to_string(),
                     select: [a, b],
                     refusal: r.refusal.clone(),
