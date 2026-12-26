@@ -17,14 +17,15 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use hold_core::links::LinkFacts;
 use hold_core::listing::{ListError, TabId};
 use hold_core::open_request::OpenRequest;
 use hold_core::ops::queue::Lanes;
 use hold_core::ops::{CutCopy, OpId, Outcome, Progress, Resolve, Stamp, Work};
 use hold_core::settings::Copies;
 use hold_core::state::{
-    BinCheckJob, Conflict, DestCheckJob, DestRefused, OpAnswer, OpControl, OpJob, RenameCheckJob,
-    RoomChoice,
+    BinCheckJob, Conflict, DestCheckJob, DestRefused, LinkCheckJob, OpAnswer, OpControl, OpJob,
+    RenameCheckJob, RoomChoice,
 };
 
 /// What [`OpSource::look`] finds.
@@ -114,6 +115,13 @@ pub trait OpSource: Send + Sync + 'static {
     fn discard(&self, journal: &Path) {
         let _ = journal;
     }
+    /// What Windows allows for links to `sources` in `dest` (Ctrl Maj F5), of `names` those
+    /// already there. Blocks: called on a worker. Elsewhere than on Windows, nothing but the
+    /// shortcut.
+    fn link_facts(&self, sources: &[PathBuf], dest: &Path, names: &[String]) -> LinkFacts {
+        let _ = (sources, dest, names);
+        LinkFacts::default()
+    }
 }
 
 /// Where the service's news goes: the hub, which hands them to the state.
@@ -136,6 +144,10 @@ pub trait OpSink: Send + Sync + 'static {
     /// The copies an earlier Hold left cut off, found at the start.
     fn interrupted(&self, found: Vec<CutCopy>) {
         let _ = found;
+    }
+    /// What Windows allows for the links of Ctrl Maj F5's window `id`.
+    fn link_check(&self, id: u64, facts: LinkFacts) {
+        let _ = (id, facts);
     }
 }
 
@@ -388,6 +400,18 @@ impl Operations {
     pub fn check_rename(&self, job: RenameCheckJob) {
         let source = self.source.clone();
         self.check_rename_with(job, RENAME_CHECK_LIMIT, move |to| source.name_taken(to));
+    }
+
+    /// What Windows allows for a link window, on a `hold-link-check` thread. (A share that
+    /// does not answer leaves the window offering the shortcut alone.)
+    pub fn check_links(&self, job: LinkCheckJob) {
+        let (source, sink) = (self.source.clone(), self.sink.clone());
+        let _ = std::thread::Builder::new()
+            .name("hold-link-check".into())
+            .spawn(move || {
+                let facts = source.link_facts(&job.sources, &job.dest, &job.names);
+                sink.link_check(job.id, facts);
+            });
     }
 
     /// `look` runs on a `hold-rename-look` thread; the answer goes from a `hold-rename-check`

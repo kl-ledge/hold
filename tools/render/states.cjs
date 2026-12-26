@@ -207,6 +207,7 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     advanced: null,
     // lot 8: Ctrl M's window closed
     multiRename: null,
+    link: null,
     // lot 8: « Comparer les dossiers » closed
     compare: null,
     // lot 8: « Utilisation du disque » closed
@@ -2267,6 +2268,28 @@ LOT6.comparer = (s) => comparing(s, false);
 LOT6["comparer-asymetrique"] = (s) => comparing(s, true);
 LOT6["comparer-confirmation"] = confirming;
 for (const name of ["comparer", "comparer-asymetrique", "comparer-confirmation"])
+  for (const size of [
+    [1180, 760],
+    [720, 420],
+  ])
+    STATES.push({ name: `${name}-${size[0]}x${size[1]}`, state: "normal", split: true, ops6: name, size });
+
+// lot 8: Ctrl Maj F5, « Créer un lien », as Rust writes it (crates/hold-core/tests/fixtures/link.json): the junction
+// and the hard link greyed with their reason; « lien » with every name free, « lien-refuse » with a name taken
+const LINK = require("../../crates/hold-core/tests/fixtures/link.json").link;
+function linking(s, refused) {
+  s.link = refused
+    ? LINK
+    : {
+        ...LINK,
+        lines: LINK.lines.map((line) => ({ ...line, refusal: "" })),
+        summary: "2 raccourcis dans E:\\Sauvegarde. Ctrl Z les retire.",
+        canCreate: true,
+      };
+}
+LOT6.lien = (s) => linking(s, false);
+LOT6["lien-refuse"] = (s) => linking(s, true);
+for (const name of ["lien", "lien-refuse"])
   for (const size of [
     [1180, 760],
     [720, 420],
