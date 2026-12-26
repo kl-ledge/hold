@@ -87,6 +87,9 @@ pub struct Snapshot {
     /// « Comparer les dossiers », while it is open (lot 8): its lines come by slices
     /// ([`Core::compare_lines`]).
     pub compare: Option<crate::state::CompareView>,
+    /// « Comparer deux fichiers », while it is open (lot 8, PR 34): its rows come by slices
+    /// ([`Core::compare_files_lines`]).
+    pub compare_files: Option<crate::state::CompareFilesView>,
     /// The settings as the Settings window shows them: the file's state, the notes, the
     /// last change and the values (lot 6).
     pub settings: SettingsView,
@@ -676,6 +679,7 @@ impl Core {
             multi_rename: self.multi_rename_view(),
             link: self.link_view(),
             compare: self.compare_window_view(),
+            compare_files: self.compare_files_view(),
             settings: self.settings_view(),
             theme: crate::look::worn(
                 &self.prefs,
