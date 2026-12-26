@@ -50,6 +50,11 @@ pub fn listen(window: &WebviewWindow) {
     };
     let to = window.clone();
     let targets = DropTargets::register(hwnd.0 as isize, Box::new(move |e| tell(&to, e)));
+    // (none: WebView2 had no window yet, and no drop would reach Hold, files included)
+    hold_win::trace::line(&format!(
+        "drop: Hold's target on {} windows",
+        targets.count()
+    ));
     TARGETS.with(|t| *t.borrow_mut() = Some(targets));
 }
 
