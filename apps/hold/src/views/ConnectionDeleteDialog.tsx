@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { keepFocus, keepRun, modalKey } from "./modalKeys";
 
 /**
@@ -17,11 +17,24 @@ export function splitQuestion(question: string): { title: string; text: string }
  * Suppr on a connection of the drives' window: Hold's usual window (`.hold-modal`), over the
  * drives' window, which stays open under the veil (design-ux, complement of the scene
  * « connexions », 2026-12-26). « Annuler » has the keyboard (Entrée, Échap); « Supprimer » in red.
- * @param props - `question` (Rust's, whole), `onCancel`, `onDelete`.
+ * An SMB connection has a box, unticked, between the text and the buttons: « Oublier aussi le
+ * mot de passe de nas retenu par Windows ».
+ * @param props - `question` (Rust's, whole), `forget` (the box's words, `null` for none), `onCancel`, `onDelete` (with the box ticked or not).
  * @returns The window.
  */
-export function ConnectionDeleteDialog({ question, onCancel, onDelete }: { question: string; onCancel: () => void; onDelete: () => void }) {
+export function ConnectionDeleteDialog({
+  question,
+  forget = null,
+  onCancel,
+  onDelete,
+}: {
+  question: string;
+  forget?: string | null;
+  onCancel: () => void;
+  onDelete: (forget: boolean) => void;
+}) {
   const { title, text } = splitQuestion(question);
+  const [ticked, setTicked] = useState(false);
   const cancel = useRef<HTMLButtonElement>(null);
   useEffect(() => cancel.current?.focus(), []);
   const onKeyDown = (event: React.KeyboardEvent) => {
@@ -34,11 +47,17 @@ export function ConnectionDeleteDialog({ question, onCancel, onDelete }: { quest
       <div role="alertdialog" aria-modal="true" aria-label={title} className="hold-modal" onKeyDown={onKeyDown}>
         <div className="hold-modal-title">{title}</div>
         {text && <div className="hold-modal-text">{text}</div>}
+        {forget !== null && (
+          <label className="hold-modal-check">
+            <input type="checkbox" checked={ticked} onChange={(e) => setTicked(e.target.checked)} />
+            <span>{forget}</span>
+          </label>
+        )}
         <div className="hold-modal-buttons">
           <button ref={cancel} type="button" className="hold-modal-button" onClick={onCancel}>
             Annuler
           </button>
-          <button type="button" className="hold-modal-button is-danger" onClick={onDelete}>
+          <button type="button" className="hold-modal-button is-danger" onClick={() => onDelete(ticked)}>
             Supprimer
           </button>
         </div>
