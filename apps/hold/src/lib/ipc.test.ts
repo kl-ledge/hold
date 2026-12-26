@@ -138,6 +138,12 @@ test("the operations' intents (lot 3) name the Core method in snake_case, with i
     [() => ipc.compareFilesNext(7), "compare_files_next", { id: 7 }],
     [() => ipc.compareFilesPrev(7), "compare_files_prev", { id: 7 }],
     [() => ipc.compareFilesIgnoreSpaces(7, true), "compare_files_ignore_spaces", { id: 7, on: true }],
+    [() => ipc.compareFilesTake(7, 3, "right"), "compare_files_take", { id: 7, diff: 3, toward: "right" }],
+    [() => ipc.compareFilesEdit(7, "left", "a\nb"), "compare_files_edit", { id: 7, side: "left", text: "a\nb" }],
+    [() => ipc.compareFilesUndo(7), "compare_files_undo", { id: 7 }],
+    [() => ipc.compareFilesRedo(7), "compare_files_redo", { id: 7 }],
+    [() => ipc.compareFilesCopyTo(7, "right"), "compare_files_copy_to", { id: 7, side: "right" }],
+    [() => ipc.compareFilesSave(7, "left"), "compare_files_save", { id: 7, side: "left" }],
   ];
   for (const [call, command, args] of calls) {
     invoke.mockClear();
