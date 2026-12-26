@@ -215,6 +215,50 @@ impl Connection {
         }
     }
 
+    /// The connection of a day `id` that opens `address`, typed without a connection
+    /// (decision 165), named after its host (or bucket): what `address` says, the form's
+    /// defaults for the rest. SFTP signs in with the SSH agent's keys, then asks a password, as
+    /// `ssh` does; `ftp://` is plain FTP and `ftps://` explicit FTPS, as typed, anonymous
+    /// without a user; S3 is limited to the bucket typed. A day keeps no secret (decision 159).
+    pub fn typed(id: ConnectionId, address: &super::Address) -> Self {
+        let a = &address.authority;
+        let user = a.user.clone().unwrap_or_default();
+        let mut c = Self::new(id, &a.host, address.kind);
+        match &mut c.settings {
+            ConnectionSettings::Sftp {
+                host,
+                port,
+                user: u,
+                ..
+            } => {
+                *host = a.host.clone();
+                *port = a.port.unwrap_or(22);
+                *u = user;
+            }
+            ConnectionSettings::Ftp {
+                host,
+                port,
+                user: u,
+                anonymous,
+                tls,
+                ..
+            } => {
+                *host = a.host.clone();
+                *port = a.port.unwrap_or(21);
+                *anonymous = a.user.is_none();
+                *u = user;
+                *tls = if address.tls {
+                    FtpTls::Explicit
+                } else {
+                    FtpTls::None
+                };
+            }
+            ConnectionSettings::S3 { bucket, .. } => *bucket = a.host.clone(),
+            ConnectionSettings::Smb { .. } => {}
+        }
+        c
+    }
+
     /// Its kind.
     pub fn kind(&self) -> RemoteKind {
         self.settings.kind()

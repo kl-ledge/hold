@@ -49,6 +49,7 @@ use hold_core::ops::queue::Lanes;
 use hold_core::ops::{OpId, Outcome};
 use hold_core::paste::{Clipped, Pasted};
 use hold_core::path;
+use hold_core::remote::Refusal as RemoteRefusal;
 use hold_core::rows::RowsPage;
 use hold_core::search::{Hit, Query, RootState, is_system, rank};
 use hold_core::settings::Settings;
@@ -56,10 +57,10 @@ use hold_core::settings::Terminal;
 use hold_core::snapshot::Snapshot;
 use hold_core::state::{
     AccountJob, CommandJob, CommandKind, CompareEnd, CompareJob, CompareLines, Conflict,
-    ConnectError, Content, CopiedFrom, Core, DestRefused, EditJob, Effects, FavoriteCheckJob,
-    FileFault, FindJob, FindProgress, HereEnd, HereJob, IndexRoots, KEYMAP_FILE_MAX, KeymapFileJob,
-    ListJob, LookJob, PasswordJob, Refusal, SearchJob, SettingsFile, SortJob, TerminalJob,
-    ViewToken, WatchJob,
+    ConnectError, ConnectJob, Content, CopiedFrom, Core, DestRefused, EditJob, Effects,
+    FavoriteCheckJob, FileFault, FindJob, FindProgress, HereEnd, HereJob, IndexRoots,
+    KEYMAP_FILE_MAX, KeymapFileJob, ListJob, LookJob, PasswordJob, Refusal, SearchJob,
+    SettingsFile, SortJob, TerminalJob, TrialFailure, TrialJob, ViewToken, WatchJob,
 };
 use hold_core::terminal::Installed;
 
@@ -75,6 +76,7 @@ use crate::lister::{DirSource, Lister, ListingSink};
 use crate::menu::{MenuSink, MenuSource, Menus};
 use crate::ops::{OpSink, OpSource, Operations};
 use crate::preview::{PreviewSink, PreviewSource, Previews};
+use crate::remote::{RemoteDirs, RemoteSource};
 use crate::results::ResultsDirs;
 use crate::search::{
     FACT_LIMIT, FactSource, IndexSink, SearchService, SearchStart, StartSearch, read_facts,
@@ -173,6 +175,9 @@ pub trait Outside: Send + Sync + 'static {
 
 /// How the hub is set up.
 pub struct HubConfig {
+    /// Opens the remote connections' sessions (sources distantes); `None` opens none: a tab
+    /// sent to a remote folder hears « injoignable ». No kind is offered yet.
+    pub remote: Option<Arc<dyn RemoteSource>>,
     /// The settings file, read at launch: written over, and read again when it changes;
     /// `None` never writes it (a newer Hold's file, no `%APPDATA%`).
     pub settings: Option<SettingsStart>,
@@ -269,6 +274,8 @@ struct Inner {
     lister: Lister,
     /// The results of the searches, which `lister` serves under their path (lot 5).
     results: Arc<ResultsDirs>,
+    /// The remote folders' sessions, which `lister` lists through, when there is a source.
+    remote: Option<Arc<RemoteDirs>>,
     archives: Option<Arc<dyn ArchiveFinder>>,
     sizer: Sizer,
     /// The folders' watches, when there is a source.
@@ -413,6 +420,13 @@ impl Hub {
         });
         // (the searches' results are listed as folders are: ADR 0005)
         let results = Arc::new(ResultsDirs::new(dirs.clone()));
+        // (the remote folders too, through their connection's session: PR 2c)
+        let remote =
+            (config.remote).map(|source| Arc::new(RemoteDirs::new(results.clone(), source)));
+        let listed: Arc<dyn DirSource> = match &remote {
+            Some(remote) => remote.clone(),
+            None => results.clone(),
+        };
         let copies = core.prefs().copies;
         let inner = Arc::new_cyclic(|me| {
             let clipboard = config.clipboard.map(|source| {
@@ -455,8 +469,9 @@ impl Hub {
             Inner {
                 look,
                 core: Mutex::new(core),
-                lister: Lister::new(results.clone()),
+                lister: Lister::new(listed),
                 results,
+                remote,
                 archives: config.archives,
                 sizer: Sizer::new(config.sizes),
                 watcher: config.watch.map(|source| {
@@ -1078,6 +1093,18 @@ impl Inner {
         for store in fx.results {
             self.results.keep(store);
         }
+        // (the sessions before the listings that go through them)
+        for id in fx.disconnect {
+            if let Some(remote) = &self.remote {
+                remote.close(id);
+            }
+        }
+        for job in fx.connect {
+            self.open_session(job);
+        }
+        for job in fx.test {
+            self.try_connection(job);
+        }
         for tab in fx.cancel {
             self.lister.cancel(tab);
         }
@@ -1653,6 +1680,80 @@ impl Inner {
         // ERROR_NOT_ENOUGH_MEMORY: the window says so, and takes another press
         if started.is_err() {
             self.intent(move |core| core.on_account(ask, Err(ConnectError::Os(8))));
+        }
+    }
+
+    /// Opens a remote session on a thread of its own, never the window's nor under the state's
+    /// lock, telling the state each step and then the answer. Without a source, nothing
+    /// answers: « injoignable ».
+    fn open_session(&self, job: ConnectJob) {
+        let (id, attempt) = (job.connection.id, job.attempt);
+        let Some(remote) = self.remote.clone() else {
+            self.intent(move |core| {
+                core.on_remote_open(id, attempt, Err(RemoteRefusal::Unreachable))
+            });
+            return;
+        };
+        let me = self.me.clone();
+        let started = std::thread::Builder::new()
+            .name("hold-remote".into())
+            .spawn(move || {
+                let steps = me.clone();
+                let trust = job.trust.as_deref();
+                let result =
+                    remote.open(&job.connection, job.secret.as_ref(), trust, &mut |step| {
+                        let step = step.to_string();
+                        if let Some(inner) = steps.upgrade() {
+                            inner.intent(move |core| {
+                                core.on_remote_step(id, attempt, &step);
+                                Effects::default()
+                            });
+                        }
+                    });
+                // (the secret goes before the state hears the answer)
+                drop(job);
+                if let Some(inner) = me.upgrade() {
+                    inner.intent(move |core| core.on_remote_open(id, attempt, result));
+                }
+            });
+        if started.is_err() {
+            self.intent(move |core| {
+                core.on_remote_open(id, attempt, Err(RemoteRefusal::Unreachable))
+            });
+        }
+    }
+
+    /// « Tester » a connection's form on a thread of its own (never the window's, nor under the
+    /// state's lock), and gives the state the answer.
+    fn try_connection(&self, job: TrialJob) {
+        let attempt = job.attempt;
+        let unreachable = || Err(TrialFailure::Refused(RemoteRefusal::Unreachable));
+        let Some(remote) = self.remote.clone() else {
+            self.intent(move |core| {
+                core.on_connection_test(attempt, unreachable());
+                Effects::default()
+            });
+            return;
+        };
+        let me = self.me.clone();
+        let started = std::thread::Builder::new()
+            .name("hold-remote-test".into())
+            .spawn(move || {
+                let result = remote.trial(&job.connection, job.secret.as_ref());
+                // (the secret goes before the state hears the answer)
+                drop(job);
+                if let Some(inner) = me.upgrade() {
+                    inner.intent(move |core| {
+                        core.on_connection_test(attempt, result);
+                        Effects::default()
+                    });
+                }
+            });
+        if started.is_err() {
+            self.intent(move |core| {
+                core.on_connection_test(attempt, unreachable());
+                Effects::default()
+            });
         }
     }
 
