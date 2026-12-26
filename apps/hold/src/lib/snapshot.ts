@@ -290,7 +290,15 @@ export interface TabView {
   rename: RenameView | null;
   /** The tab shows a search's results (lot 5): the rows then have the « Dossier » column, `drive` is empty. */
   results: ResultsTab | null;
+  /** Lot 8 (PR 30, decision 208): the pane line's Git part, beside the folder; absent without Git or out of a repository. */
+  git?: GitLine;
 }
+
+/** Lot 8 (PR 30): a file's Git state, or a folder's from what it holds (decision 208). */
+export type FileState = "modified" | "added" | "deleted" | "renamed" | "untracked" | "ignored" | "conflicted";
+
+/** Lot 8 (PR 30): « main · 2 ↑ 1 ↓ », or « Git trop lent ici : état non montré » (decision 109). */
+export type GitLine = { kind: "branch"; head: string; ahead: number; behind: number } | { kind: "slow" };
 
 /** A search's results tab (lot 5, Partie 3). */
 export interface ResultsTab {
@@ -1852,6 +1860,8 @@ export interface RowsPage {
   rows: Row[];
   /** In a results tab only: the « Dossier » column of each row, `[shown, whole]`; the whole path is the tip. */
   folders?: [shown: string, whole: string][];
+  /** Lot 8 (PR 30): each row's Git state, `null` for a clean one; absent while it is not known (decision 208). */
+  git?: (FileState | null)[];
 }
 
 /** Why `rows` gave nothing: the generation is old, or the tab is closed. */
