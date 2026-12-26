@@ -7,8 +7,9 @@ use serde_json::{Map, Value};
 use super::{ConnectionId, RemoteKind};
 
 /// The most UTF-16 units of [`Connection::server`]: Windows keeps a credential's `Comment` to
-/// `CRED_MAX_STRING_LENGTH`, 256.
-pub const SERVER_MAX: usize = 256;
+/// `CRED_MAX_STRING_LENGTH`, 256 with its NUL (256 units without it: « Limites de tableau non
+/// valides (1734) »).
+pub const SERVER_MAX: usize = 255;
 
 /// How SFTP signs in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
