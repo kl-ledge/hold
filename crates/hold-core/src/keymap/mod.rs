@@ -204,6 +204,11 @@ pub enum Action {
     /// Ctrl Q: the quick view in the place of the inactive pane, or that pane back; in the
     /// viewer, closes it.
     QuickView,
+    /// Ctrl Maj U: Utilisation du disque, not yet: its pane comes with lot 8's PR 8 (the core's is
+    /// in `state/disk_usage.rs`: the folder under the cursor measured in the place of the inactive
+    /// pane, or that pane back; with the keyboard in the measure (Tab), the state takes ↑ ↓,
+    /// Entrée, Retour arrière, Échap there).
+    DiskUsage,
     /// F3: the viewer on the entry under the cursor; nothing on `..`.
     View,
     /// F4: the file under the cursor in the editor; in the viewer, its file.
@@ -453,7 +458,8 @@ impl Action {
     pub fn is_coded(self) -> bool {
         !matches!(
             self,
-            Action::CompareFiles
+            Action::DiskUsage
+                | Action::CompareFiles
                 | Action::TreeView
                 | Action::FlatView
                 | Action::FullScreen
@@ -1401,8 +1407,8 @@ mod tests {
     #[test]
     fn shortcuts_md_counts_its_actions() {
         let text = include_str!("../../../../docs/shortcuts.md");
-        assert!(text.contains("132 actions au total."));
-        assert_eq!(shortcuts_md().len(), 132, "one line per action");
+        assert!(text.contains("133 actions au total."));
+        assert_eq!(shortcuts_md().len(), 133, "one line per action");
         for label in ["Annuler", "Rétablir", "Menu contextuel"] {
             assert!(shortcuts_md().contains_key(label), "{label}");
         }
