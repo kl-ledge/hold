@@ -249,6 +249,8 @@ impl Core {
         if let Some(name) = tab.expect.clone() {
             self.expect(p, t, name);
         }
+        // a pasted file came: its rename in place opens
+        self.rename_made(p, t);
         self.bump(p, t);
     }
 }
