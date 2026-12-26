@@ -19,6 +19,8 @@ const split = (): unknown => {
 };
 const invoke = vi.fn(async (command: string, args?: unknown) => (args === null ? undefined : answers[command]));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({}) }));
+// (the drag and drop listener, PR 15: views/DragDrop.test.tsx drives it)
+vi.mock("@tauri-apps/api/webview", () => ({ getCurrentWebview: () => ({ onDragDropEvent: () => Promise.resolve(() => {}) }) }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (command: string, args: unknown) => invoke(command, args) }));
 /** The listeners of Rust's events, to publish a snapshot by hand. */
 const listeners: Record<string, (event: { payload: unknown }) => void> = {};
