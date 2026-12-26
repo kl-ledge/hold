@@ -159,6 +159,7 @@ const UNIT_ACTIONS: readonly string[] = [
   "clearLine",
   "quickView",
   "diskUsage",
+  "findDuplicates",
   "viewerPrevious",
   "viewerNext",
   "viewerOpen",
