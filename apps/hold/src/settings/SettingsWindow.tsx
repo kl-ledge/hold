@@ -19,6 +19,7 @@ import type { FavoriteAddress, FavoriteRow, KeyBinding, SettingChange, SettingsS
 import { resetCountOf, resetList, SECTION_NAMES, type FactContext } from "./facts";
 import { afterRemoval, favoriteCount } from "./favorites";
 import { AT_REST, BROKEN, changeText, NO_DETAIL, RELOADED, TOAST_MS, type ChangeDetail } from "./footer";
+import { orphansText, useTagOrphans } from "./tags";
 import { GEAR } from "./gear";
 import { NOT_SAVED_REST, NOT_YET_SAVED, notSavedDetail, notSavedTitle } from "./notSaved";
 import { keysRestText, KeysSection, rowFound } from "./keys";
@@ -294,6 +295,8 @@ export function SettingsWindow({
   };
 
   const section = shown.section.id;
+  const { orphans, forget } = useTagOrphans(section === "display");
+  const lost = section === "display" && orphans > 0 && !broken && !toast;
   const resettable = shown.section.reset ? (section as SettingsSection) : null;
   const toReset = resettable ? settings.notDefault[resettable] : 0;
   const footText = broken
@@ -308,7 +311,9 @@ export function SettingsWindow({
           ? (keysFoot ?? (notSaved ? NOT_SAVED_REST : ((settings.keys && keysRestText(settings.keys)) ?? AT_REST)))
           : notSaved
             ? NOT_SAVED_REST
-            : (shown.section.rest ?? AT_REST);
+            : lost
+              ? orphansText(orphans)
+              : (shown.section.rest ?? AT_REST);
   const notes = section === "general" ? settings.notes.filter((n) => n.topic === "general") : [];
   return (
     <div className="hold-settings">
@@ -458,6 +463,11 @@ export function SettingsWindow({
             {!broken && toast?.kind === "change" && toast.undoable && (
               <button type="button" className="hold-set-button" onClick={() => send("settings_undo", settingsUndo())}>
                 Annuler
+              </button>
+            )}
+            {lost && (
+              <button type="button" className="hold-set-button" onClick={forget}>
+                Les retirer
               </button>
             )}
             {!broken && section === "keys" && (

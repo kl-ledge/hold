@@ -430,9 +430,11 @@ impl Core {
             | Action::CommandPalette
             | Action::NewWindow
             | Action::MainMenu
-            | Action::Help
-            | Action::GroupBy
-            | Action::Tag => {}
+            | Action::Help => {}
+            // lot 8 (decision 256): their rows alone, where the mouse is (the view places them
+            // under the cursor's row when it can, through `context_menu`)
+            Action::Tag => self.only_menu(p, t, true, &mut fx),
+            Action::GroupBy => self.only_menu(p, t, false, &mut fx),
             // lot 3's operations (`state/ops.rs`)
             Action::CopyToOther
             | Action::Compress

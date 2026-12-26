@@ -3,6 +3,7 @@ import type { FavoritesContext } from "./favorites";
 import type { ChangeDetail } from "./footer";
 import { ColorRulesList } from "./colorRules";
 import { Columns } from "./columns";
+import { TagNames } from "./tags";
 import { KEYS_LEAD } from "./keys";
 import { archives, copies, favorites, search, viewer } from "./more";
 import { ACCENT_TINTS } from "../lib/accent";
@@ -286,6 +287,18 @@ const display: Section = {
               />
             ),
             below: <ColorRulesList ctx={ctx} />,
+          },
+        ],
+      },
+      {
+        name: "Étiquettes",
+        rows: [
+          {
+            id: "tagNames",
+            label: "Noms",
+            sub: "« Rouge » peut devenir « À relire »",
+            controls: null,
+            below: <TagNames />,
           },
         ],
       },
