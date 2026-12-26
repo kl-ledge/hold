@@ -217,3 +217,58 @@ test("a drag across tiles marks them in their order (decision 144)", async () =>
     ["drag_mark_end", undefined, undefined],
   ]);
 });
+
+test("grouped (decision 258): each header is a band across the width, its tiles start a new line, a click folds it", async () => {
+  const heads = [0, 5];
+  const grouped = (n: number): Row =>
+    heads.includes(n) ? [n === 0 ? "Dossiers" : "Fichiers JPG", "", n === 0 ? "4" : "6", "", "group", null, 0, null, null] : row(n);
+  const tab: TabView = { ...base, rowCount: 12, cursor: 6, generation: 9, groupRows: heads };
+  const cache = new RowCache(
+    async (_tab, generation, start, count) => ({ generation, start, rows: Array.from({ length: count }, (_, n) => grouped(start + n)) }),
+    () => {},
+  );
+  cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
+  cache.ensure(0, 11);
+  await act(async () => {});
+  const { container } = render(<IconGrid tab={tab} cache={cache} onLayout={() => {}} steer={{ current: 0 }} />);
+  await act(async () => {});
+  const band = container.querySelector<HTMLElement>('[data-row="5"]')!;
+  expect(band.classList.contains("hold-group-head")).toBe(true);
+  expect(band.getAttribute("aria-expanded")).toBe("true");
+  expect(band.textContent).toBe("Fichiers JPG6");
+  expect([band.style.left, band.style.right]).toEqual([`${TILE.pad}px`, `${TILE.pad}px`]);
+  const first = container.querySelector<HTMLElement>('[data-row="1"]')!;
+  const sixth = container.querySelector<HTMLElement>('[data-row="6"]')!;
+  // the tile after a band: the line's first column, below it
+  expect(sixth.style.left).toBe(`${TILE.pad}px`);
+  expect(parseInt(sixth.style.top)).toBeGreaterThan(parseInt(band.style.top));
+  expect(first.style.top).toBe(`${TILE.pad + 28 + TILE.gap}px`);
+  expect(sixth.getAttribute("aria-current")).toBe("true");
+  fireEvent.mouseDown(band, { button: 0 });
+  expect(invoke).toHaveBeenCalledWith("group_toggle", { tab: tab.id, row: 5 });
+});
+
+test("a tile's tags (lot 8): their dots before its name, as in Détails; none without tags", async () => {
+  const tab: TabView = { ...base, rowCount: 3, cursor: 0, generation: 9 };
+  const cache = new RowCache(
+    async (_tab, generation, start, count) => ({
+      generation,
+      start,
+      rows: Array.from({ length: count }, (_, n) => row(start + n)),
+      tags: [[], ["red", "blue"], []],
+    }),
+    () => {},
+  );
+  cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
+  cache.ensure(0, 2);
+  await act(async () => {});
+  const { container } = render(<IconGrid tab={tab} cache={cache} onLayout={() => {}} steer={{ current: 0 }} />);
+  await act(async () => {});
+  const name = container.querySelector<HTMLElement>('[data-row="1"] .hold-tile-name')!;
+  const dots = [...name.querySelectorAll(".hold-tag-dot")].map((d) => d.className);
+  expect(dots).toEqual(["hold-tag-dot is-red", "hold-tag-dot is-blue"]);
+  // the dots first, then the name
+  expect(name.firstElementChild?.classList.contains("hold-tag-dots")).toBe(true);
+  expect(name.lastElementChild?.classList.contains("hold-tile-label")).toBe(true);
+  expect(container.querySelector('[data-row="2"] .hold-tag-dots')).toBeNull();
+});

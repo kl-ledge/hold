@@ -241,6 +241,49 @@ pub fn label(key: &GroupKey, tags: &TagStore) -> String {
     }
 }
 
+/// The row a line above (`down` false) or below `row` in the Icons view, among `rows` drawn
+/// on lines of `columns` tiles, where each row of `heads` (sorted) is a group's band across
+/// the whole width and the tiles after it start a new line (lot 8, decision 258 (b)). From a
+/// band, the row next to it; from a group's first line, its band; from its last line, the
+/// next band, or the last tile when it is on a line below. Without heads, the plain grid.
+pub fn grid_step(row: u32, rows: u32, heads: &[u32], columns: u32, down: bool) -> u32 {
+    let line = columns.max(1);
+    let last = rows.saturating_sub(1);
+    if rows == 0 {
+        return row;
+    }
+    let row = row.min(last);
+    if heads.binary_search(&row).is_ok() {
+        return if down {
+            (row + 1).min(last)
+        } else {
+            row.saturating_sub(1)
+        };
+    }
+    // the run of tiles holding `row`: after the band before it, up to the band after it
+    let after = heads.partition_point(|&h| h < row);
+    let start = if after == 0 { 0 } else { heads[after - 1] + 1 };
+    let end = heads.get(after).copied().unwrap_or(rows);
+    let (at, len) = (row - start, end - start);
+    if down {
+        if at + line < len {
+            row + line
+        } else if at / line < (len - 1) / line {
+            end - 1
+        } else if end < rows {
+            end
+        } else {
+            row
+        }
+    } else if at >= line {
+        row - line
+    } else if start > 0 {
+        start - 1
+    } else {
+        row
+    }
+}
+
 /// A row of a grouped list, after `..`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Slot {
@@ -271,6 +314,8 @@ pub struct Grouping {
     pub slots: Arc<[Slot]>,
     /// The groups' headers, in their order.
     pub heads: Vec<Head>,
+    /// The slots of the headers, in their order (the Icons view's bands, decision 258).
+    pub head_slots: Vec<u32>,
 }
 
 impl Grouping {
@@ -290,8 +335,10 @@ impl Grouping {
         }
         let mut slots = Vec::with_capacity(order.len() + groups.len());
         let mut heads = Vec::with_capacity(groups.len());
+        let mut head_slots = Vec::with_capacity(groups.len());
         for (k, members) in groups {
             let shut = folded(&k);
+            head_slots.push(slots.len() as u32);
             slots.push(Slot::Head(heads.len() as u32));
             if !shut {
                 slots.extend(members.iter().map(|&i| Slot::Entry(i)));
@@ -306,6 +353,7 @@ impl Grouping {
         Self {
             slots: Arc::from(slots),
             heads,
+            head_slots,
         }
     }
 
@@ -315,6 +363,11 @@ impl Grouping {
             Slot::Head(h) => self.heads.get(*h as usize),
             Slot::Entry(_) => None,
         }
+    }
+
+    /// The rows of the headers as drawn: their slots, after `..` when `up`.
+    pub fn head_rows(&self, up: bool) -> Vec<u32> {
+        self.head_slots.iter().map(|s| s + u32::from(up)).collect()
     }
 
     /// The slot of the header of `key`.

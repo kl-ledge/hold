@@ -296,6 +296,8 @@ export interface TabView {
   git?: GitLine;
   /** Lot 8: the tab's « Regrouper par », for the check of its menu; absent when it is not grouped. */
   groupBy?: GroupBy;
+  /** Lot 8 (decision 258): the rows of the groups' headers, in order; the Icons view draws them as bands. Absent when it is not grouped. */
+  groupRows?: number[];
 }
 
 /** Lot 8 (PR 30): a file's Git state, or a folder's from what it holds (decision 208). */
@@ -993,7 +995,7 @@ export type StartupPanes = "one" | "two" | "last";
 export type UiScale = 100 | 125 | 150 | 175 | 200;
 
 /** A column of the Details view. */
-export type ColumnId = "name" | "ext" | "size" | "modified" | "attributes";
+export type ColumnId = "name" | "ext" | "size" | "modified" | "attributes" | "git";
 
 /** A column shown (`display.columns`). */
 export interface Column {
@@ -1708,7 +1710,8 @@ export interface ViewerView {
 export type OpsWindow = "closed" | "open" | "minimized";
 
 /** Where the right-click menu opens (lot 3): a row, under the rows, or the selection (Maj F10). */
-export type MenuAt = { row: number } | "background" | "selection";
+/** `tag` and `groupBy` (lot 8, decision 256): the actions « Étiquette » and « Regrouper par », their rows alone. */
+export type MenuAt = { row: number } | "background" | "selection" | "tag" | "groupBy";
 
 /** What a card shows. */
 export type CardState = "running" | "paused" | "waiting" | "asking" | "done" | "cancelled" | "errors";

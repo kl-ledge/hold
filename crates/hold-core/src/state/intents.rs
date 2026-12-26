@@ -11,6 +11,7 @@ use super::{
 };
 use crate::archive::{ArchiveFault, ArchivePlace, Place, opens_on_enter};
 use crate::entry::Entry;
+use crate::groups::grid_step;
 use crate::history::{History, came_from};
 use crate::keymap::Action;
 use crate::listing::{Changes, FolderSize, ListError, TabId};
@@ -97,6 +98,15 @@ impl Core {
         let page = page_rows.max(1);
         let icons = self.tab(p, t).view == View::Icons;
         let line = if icons { columns.max(1) } else { 1 };
+        // (the Icons view of a grouped list: each group on lines of its own, decision 258)
+        let bands = match &self.tab(p, t).list.groups {
+            Some(g) if icons => Some(g.head_rows(self.tab(p, t).up())),
+            _ => None,
+        };
+        let step = |row: u32, rows: u32, down: bool, times: u32| {
+            let heads = bands.as_deref().unwrap_or_default();
+            (0..times.max(1)).fold(row, |r, _| grid_step(r, rows, heads, line, down))
+        };
         match action {
             Action::Open => {
                 let row = self.tab(p, t).cursor.row;
@@ -129,8 +139,8 @@ impl Core {
             Action::Refresh => self.refresh(p, t, &mut fx),
             Action::First => self.move_cursor(p, t, |_, _| 0),
             Action::Last => self.move_cursor(p, t, |_, rows| rows.saturating_sub(1)),
-            Action::Up => self.move_cursor(p, t, |row, _| line_up(row, line)),
-            Action::Down => self.move_cursor(p, t, |row, rows| line_down(row, rows, line)),
+            Action::Up => self.move_cursor(p, t, |row, rows| step(row, rows, false, 1)),
+            Action::Down => self.move_cursor(p, t, |row, rows| step(row, rows, true, 1)),
             Action::Left if self.on_group_head(p, t) => {
                 self.group_fold(p, t, self.tab(p, t).cursor.row, Some(true));
             }
@@ -140,6 +150,12 @@ impl Core {
             Action::Left if icons => self.move_cursor(p, t, |row, _| row.saturating_sub(1)),
             Action::Right if icons => self.move_cursor(p, t, |row, _| row.saturating_add(1)),
             Action::Left | Action::Right => {}
+            Action::PageUp if bands.is_some() => {
+                self.move_cursor(p, t, |row, rows| step(row, rows, false, page / line))
+            }
+            Action::PageDown if bands.is_some() => {
+                self.move_cursor(p, t, |row, rows| step(row, rows, true, page / line))
+            }
             Action::PageUp => self.move_cursor(p, t, |row, _| row.saturating_sub(page)),
             Action::PageDown => self.move_cursor(p, t, |row, _| row.saturating_add(page)),
             Action::TabNew => self.tab_new(p, t, &mut fx),
@@ -432,9 +448,11 @@ impl Core {
             | Action::CommandPalette
             | Action::NewWindow
             | Action::MainMenu
-            | Action::Help
-            | Action::GroupBy
-            | Action::Tag => {}
+            | Action::Help => {}
+            // lot 8 (decision 256): their rows alone, where the mouse is (the view places them
+            // under the cursor's row when it can, through `context_menu`)
+            Action::Tag => self.only_menu(p, t, true, &mut fx),
+            Action::GroupBy => self.only_menu(p, t, false, &mut fx),
             // lot 3's operations (`state/ops.rs`)
             Action::CopyToOther
             | Action::Compress

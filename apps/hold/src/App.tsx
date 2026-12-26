@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { useCopyFlash } from "./lib/copyFlash";
 import { readableColor, useWornTheme } from "./lib/fileColors";
-import { intents, opsWindow } from "./lib/ipc";
+import { intents, opsWindow, tagsShow } from "./lib/ipc";
 import { installKeyboard, matchKey, pressOf, type CommandLineKeys, type JumpKey, type ViewKeys } from "./lib/keyboard";
 import type { Steer } from "./lib/followCursor";
 import { menuKey } from "./lib/contextMenu";
@@ -260,6 +260,8 @@ export function App() {
     if (barNow.current.on) send("act", intents.act("toggleSidebar", layout.current.pageRows, layout.current.columns));
   }, []);
   const closeOver = useCallback(() => setOver(false), []);
+  // the rows carry their colour tags from now on (lot 8, decision 216: the view asks)
+  useEffect(() => send("tags_show", tagsShow()), []);
   // over the panes, it closes with Échap and a press out of it
   useEffect(() => {
     if (!over) return;
@@ -595,11 +597,15 @@ export function App() {
           (viewer.current ?? quickView.current)?.run(action);
           return;
         case "contextMenu":
-          // (the menu opens under the cursor's row: the view knows where it is drawn)
+        case "tag":
+        case "groupBy":
+          // (the menu opens under the cursor's row: the view knows where it is drawn; « Étiquette » and « Regrouper
+          // par » open their rows alone, lot 8)
           if (tab) {
             const pane = document.querySelectorAll(".hold-pane")[activePane.current];
             const list = pane?.querySelector('[role="listbox"]') ?? null;
-            menuKey(tab.id, tab.generation, list?.querySelector('[role="option"][aria-current="true"]') ?? null, list);
+            const at = action === "contextMenu" ? "selection" : action;
+            menuKey(tab.id, tab.generation, list?.querySelector('[role="option"][aria-current="true"]') ?? null, list, at);
           }
           return;
       }
