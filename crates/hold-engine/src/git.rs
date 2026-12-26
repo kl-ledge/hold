@@ -65,6 +65,11 @@ impl GitSource for GitCommand {
         let Some(root) = repo_root(dir) else {
             return Outcome::Nothing;
         };
+        // (decision 209: before git runs, no share it would reach that the folder is not on;
+        // the index last, read at the size of names git itself tells)
+        if reach::leaves(dir, &root, None) {
+            return Outcome::Nothing;
+        }
         let Some(program) = self.program() else {
             return Outcome::Nothing;
         };
@@ -72,6 +77,14 @@ impl GitSource for GitCommand {
             return Outcome::Nothing;
         };
         let deadline = Instant::now() + self.limit;
+        let hash = match object_format(&program, &root, deadline) {
+            Ran::Done(Some(hash)) => hash,
+            Ran::Done(None) => return Outcome::Nothing,
+            Ran::Late => return Outcome::Slow,
+        };
+        if reach::leaves(dir, &root, Some(hash)) {
+            return Outcome::Nothing;
+        }
         let overrides = match repo_overrides(&program, &root, deadline) {
             Ran::Done(Some(o)) => o,
             Ran::Done(None) => return Outcome::Nothing,
@@ -130,7 +143,9 @@ const STATUS: [&str; 7] = [
     "-z",
     "--untracked-files=normal",
     "--ignored=matching",
-    "--ignore-submodules=dirty",
+    // (decision 209: a submodule's state is not shown; git still reads its HEAD, which
+    // reach::leaves checks first)
+    "--ignore-submodules=all",
 ];
 
 /// Added to [`STATUS`] in a partial clone: identical contents only.
@@ -245,6 +260,24 @@ fn run(c: &mut Command, deadline: Instant) -> Ran<(ExitStatus, Vec<u8>)> {
 /// The repository's filters, to switch off: git's own list of the settings in effect, with
 /// their scope (git 2.26 on), or without (then all are taken for the repository's). `None`:
 /// git failed, or a filter cannot be switched off safely; nothing that reads files may run.
+/// The size of names of objects of the repository at `root`, as git reads it (its format: 20
+/// for SHA-1, 32 for SHA-256): the size git reads its index with. `git rev-parse` reads only
+/// the `.git`, the config and the files it includes, and `HEAD`, already checked to stay here
+/// (decision 209). `None` for anything else, git older than 2.29 included: no Git state.
+fn object_format(program: &Path, root: &Path, deadline: Instant) -> Ran<usize> {
+    let mut c = git_base(program, root);
+    c.args(["rev-parse", "--show-object-format"]);
+    match run(&mut c, deadline) {
+        Ran::Late => Ran::Late,
+        Ran::Done(Some((status, out))) if status.success() => Ran::Done(match out.trim_ascii() {
+            b"sha1" => Some(20),
+            b"sha256" => Some(32),
+            _ => None,
+        }),
+        Ran::Done(_) => Ran::Done(None),
+    }
+}
+
 fn repo_overrides(program: &Path, root: &Path, deadline: Instant) -> Ran<Overrides> {
     let list = |scoped: bool| {
         let mut c = git_base(program, root);
@@ -359,6 +392,8 @@ fn overrides_from(listing: &[u8], scoped: bool) -> Option<Overrides> {
     }
     Some(Overrides { args, partial })
 }
+
+mod reach;
 
 #[cfg(test)]
 mod tests;
