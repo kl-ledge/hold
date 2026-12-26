@@ -668,7 +668,7 @@ impl Core {
             index_tip: self.index_tip(),
             advanced: self.advanced_view(),
             multi_rename: self.multi_rename_view(),
-            compare: self.compare_view(),
+            compare: self.compare_window_view(),
             settings: self.settings_view(),
             theme: crate::look::worn(
                 &self.prefs,
