@@ -191,7 +191,7 @@ impl Core {
                 let name = links::link_name(LinkKind::Shortcut, &s);
                 let name = names::free_name(&name, false, |n| {
                     names::exists_here(listed, n, None).is_some()
-                        || chosen.iter().any(|c| c.eq_ignore_ascii_case(n))
+                        || chosen.iter().any(|c| c.to_lowercase() == n.to_lowercase())
                 });
                 chosen.push(name.clone());
                 (s, name)
