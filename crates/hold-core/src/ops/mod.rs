@@ -20,5 +20,5 @@ pub mod view;
 pub use pack::PackFormat;
 pub use request::{
     About, CheckFailed, CutCopy, Done, Failure, LeftOut, Made, Member, Mode, OnConflict, OpId,
-    Outcome, Progress, Resolve, Source, Stamp, Step, Work,
+    Outcome, Progress, Resolve, Source, Stamp, Step, SyncCopy, Work,
 };

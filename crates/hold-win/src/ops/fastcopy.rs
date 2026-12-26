@@ -1049,18 +1049,17 @@ fn put_back(to: &Path, tracker: &Tracker) {
 const PART_NAME_MAX: usize = 140;
 
 /// The temporary name next to `dst` of a file until it is whole (`.name.<tag>.holdpart`, the tag
-/// from [`Run::tag`]). A name too long to be lengthened is told by its hash.
+/// from [`Run::tag`]). A name too long to be lengthened is told by its CRC-32: the same from one
+/// version of Hold to the next, for a journal left by an older one finds its files again.
 fn part_name(dst: &Path, tag: &str) -> PathBuf {
-    use std::hash::{DefaultHasher, Hash, Hasher};
     let name = dst
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let mut part = format!(".{name}.{tag}.holdpart");
     if part.len() > PART_NAME_MAX {
-        let mut h = DefaultHasher::new();
-        dst.file_name().hash(&mut h);
-        part = format!(".{:016x}.{tag}.holdpart", h.finish());
+        let utf16: Vec<u8> = (name.encode_utf16()).flat_map(u16::to_le_bytes).collect();
+        part = format!(".{:08x}.{tag}.holdpart", crc32fast::hash(&utf16));
     }
     dst.with_file_name(part)
 }
@@ -1870,8 +1869,22 @@ fn end_journal(jr: Option<Jr>, tracker: &Tracker) {
     let Some(jr) = jr else { return };
     if tracker.cancelled() && tracker.exiting.load(Ordering::Relaxed) {
         jr.sync();
+        lock(&KEPT_ON_EXIT).push(jr.path.clone());
     } else {
         jr.close();
+    }
+}
+
+/// The journals kept by Hold's closing, while it closes ([`forget_kept`]).
+static KEPT_ON_EXIT: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Hold does not close after all (an update put off): the copies its closing stopped were seen
+/// cancelled, so their journals go, as a cancel's do.
+pub fn forget_kept() {
+    for path in std::mem::take(&mut *lock(&KEPT_ON_EXIT)) {
+        if !super::journal::in_use(&path) {
+            let _ = std::fs::remove_file(&path);
+        }
     }
 }
 
@@ -2002,6 +2015,37 @@ pub struct Interrupted {
     pub cut: Option<SystemTime>,
 }
 
+/// Why a cut copy was not carried on ([`resume`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotResumed {
+    /// A source, or the destination, is not there: a drive not plugged in, a share gone, a folder
+    /// renamed. The journal stays, to be resumed later.
+    NotThere(PathBuf),
+    /// Its journal is open: the copy goes on, in another Hold maybe. The journal stays.
+    GoingOn,
+    /// Its journal no longer reads: forgotten, as by [`discard`].
+    Unreadable,
+}
+
+impl NotResumed {
+    /// Whether the journal stays, and the cut copy with it.
+    pub fn kept(&self) -> bool {
+        !matches!(self, Self::Unreadable)
+    }
+}
+
+impl std::fmt::Display for NotResumed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotThere(p) => write!(f, "{} is not there", p.display()),
+            Self::GoingOn => write!(f, "the copy is going on"),
+            Self::Unreadable => write!(f, "its journal does not read"),
+        }
+    }
+}
+
+impl std::error::Error for NotResumed {}
+
 struct Loaded {
     info: Interrupted,
     rename: bool,
@@ -2053,8 +2097,16 @@ pub fn interrupted() -> Vec<Interrupted> {
     let mut out = Vec::new();
     for e in rd.flatten() {
         let path = e.path();
-        if path.extension().and_then(|x| x.to_str()) != Some("jrn") || super::journal::in_use(&path)
-        {
+        let ext = path.extension().and_then(|x| x.to_str());
+        if super::journal::in_use(&path) {
+            continue;
+        }
+        if ext == Some("jrn-new") {
+            // (a rewrite a crash cut: the journal it was to replace is still whole)
+            let _ = std::fs::remove_file(&path);
+            continue;
+        }
+        if ext != Some("jrn") {
             continue;
         }
         match load(&path) {
@@ -2084,8 +2136,8 @@ pub fn discard(journal: &Path) {
     let _ = std::fs::remove_file(journal);
 }
 
-/// Whether the copy `j` of a replace is at its place, whole: the swap was made, and not recorded.
-/// (A replace writes nothing under the name before the swap.)
+/// Whether the copy `j` is at its place, whole (size and time its source's, which a copy sets
+/// last): done, or the swap of a replace made, and not recorded.
 fn landed(j: &Job) -> bool {
     let (Ok(Some(s)), Ok(Some(d))) = (Seen::now(&j.src), Seen::now(&j.dst)) else {
         return false;
@@ -2094,11 +2146,15 @@ fn landed(j: &Job) -> bool {
 }
 
 /// Carries on a run that was cut off with its plan: nothing is asked again. A file is not copied
-/// again when the journal says it was done, or when the copy of a replace is at its place (each is
-/// checked in [`finish`] as the others). Anything else at a destination is a partial copy from the
-/// cut, replaced through a temporary name, as always; a temporary file the cut left goes. A move's
-/// sources go only after the check. The tracker's [`Tracker::verify`] is the run's
-/// ([`Interrupted::verify`]).
+/// again when the journal says it was done, or when its copy is at its place, whole (each is
+/// checked in [`finish`] as the others). A file the run wrote in part under its name (written
+/// between its start and the cut) is copied again; any other file found at a new file's place came
+/// there since: it stays, this one is not copied, and [`Tracker::came`] names it. A temporary file
+/// the cut left goes. A move's sources go only after the check. The tracker's
+/// [`Tracker::verify`] is the run's ([`Interrupted::verify`]).
+///
+/// Nothing is done, and the journal stays, while a source or the destination is not there
+/// ([`NotResumed`]).
 ///
 /// No undo is kept of a resume (decision 130).
 ///
@@ -2107,13 +2163,40 @@ fn landed(j: &Job) -> bool {
 /// As [`transfer`]'s; and the journal that cannot be written again.
 pub fn resume(journal: &Path, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
     if super::journal::in_use(journal) {
-        anyhow::bail!("{} is going on", journal.display());
+        return Err(NotResumed::GoingOn.into());
     }
     let Some(l) = load(journal) else {
         discard(journal);
-        return Ok(true);
+        return Err(NotResumed::Unreadable.into());
     };
+    let there = |p: &Path| std::fs::symlink_metadata(crate::wide::verbatim(p)).is_ok();
+    // a drive not plugged in, a share gone, a folder renamed: nothing is done, the journal stays
+    // (a move's source may be gone, moved before the cut: its place is then in the destination)
+    if !there(&l.info.dest) {
+        return Err(NotResumed::NotThere(l.info.dest.clone()).into());
+    }
+    for s in &l.info.sources {
+        let moved = l.info.kind == Transfer::Move
+            && s.file_name().is_some_and(|n| there(&l.info.dest.join(n)));
+        if !there(s) && !moved {
+            return Err(NotResumed::NotThere(s.clone()).into());
+        }
+    }
     let stem = stem_of(journal);
+    // when the run wrote: from its start (in its journal's name) to the cut, give or take the
+    // file system's 2 s
+    let slack = Duration::from_secs(2);
+    let started = (stem.split('-').nth(1))
+        .and_then(|ms| ms.parse::<u64>().ok())
+        .map(|ms| SystemTime::UNIX_EPOCH + Duration::from_millis(ms));
+    let by_the_run = |p: &Path| {
+        let (Some(from), Some(to)) = (started, l.info.cut) else {
+            return false;
+        };
+        let written =
+            std::fs::symlink_metadata(crate::wide::verbatim(p)).and_then(|m| m.modified());
+        written.is_ok_and(|w| w + slack >= from && w <= to + slack)
+    };
     let mut p = Plan::default();
     let mut finished: HashSet<usize> = HashSet::new();
     let mut jobs: Vec<Job> = Vec::new();
@@ -2139,10 +2222,9 @@ pub fn resume(journal: &Path, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
             _ => {}
         }
     }
-    let there = |p: &Path| std::fs::symlink_metadata(crate::wide::verbatim(p)).is_ok();
     let mut already = Vec::new();
     let mut index = Vec::new();
-    for (i, mut j) in jobs.into_iter().enumerate() {
+    for (i, j) in jobs.into_iter().enumerate() {
         let (src_there, dst_there) = (there(&j.src), there(&j.dst));
         if j.op == Op::Copy {
             drop_part(&part_name(&j.dst, &format!("{stem}-{i}")));
@@ -2152,14 +2234,19 @@ pub fn resume(journal: &Path, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
             continue;
         }
         if j.op == Op::Copy && dst_there {
-            if finished.contains(&i) || (j.replace && landed(&j)) {
+            // done, its record lost; or the swap of a replace made, and not recorded
+            if finished.contains(&i) || landed(&j) {
                 already.push((j.src.clone(), j.dst.clone()));
                 continue;
             }
             if !j.replace {
-                // a partial copy from the cut, or what came there since: replaced as it is now
-                j.replace = true;
-                j.only = Seen::now(&j.dst).ok().flatten();
+                if !by_the_run(&j.dst) {
+                    // a file that came there since the cut: it stays, and this one is not copied
+                    lock(&tracker.came).push(j.dst.clone());
+                    continue;
+                }
+                // a small file the cut left written in part under its name: copied again
+                drop_part(&j.dst);
             }
         }
         index.push(i);

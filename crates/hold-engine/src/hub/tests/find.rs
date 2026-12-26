@@ -63,7 +63,8 @@ impl FindIndex for FakeFindIndex {
 }
 
 /// A disk where a folder holds `ailleurs 1.txt` and the folder `lent`, that one
-/// `ailleurs 2.txt` and the folder `bloque`, which takes 2 s to list and is empty.
+/// `ailleurs 2.txt` and the folder `bloque`, which takes 2 s to list and is empty. Under
+/// `D:\grand`, every folder holds the folder `plus` and takes 20 ms to list: a walk never ends.
 pub(in crate::hub) struct SlowDisk;
 
 impl FindSource for SlowDisk {
@@ -74,6 +75,17 @@ impl FindSource for SlowDisk {
                 Entry::new(sub, EntryKind::Dir, 0, 1000, attrs::DIRECTORY),
             ]
         };
+        // (Utilisation du disque's tests: under `D:\grand`, a folder in a folder without end)
+        if dir.starts_with(r"D:\grand") {
+            std::thread::sleep(Duration::from_millis(20));
+            return Ok(vec![Entry::new(
+                "plus",
+                EntryKind::Dir,
+                0,
+                1000,
+                attrs::DIRECTORY,
+            )]);
+        }
         if dir.ends_with("bloque") {
             std::thread::sleep(Duration::from_secs(2));
             return Ok(Vec::new());
