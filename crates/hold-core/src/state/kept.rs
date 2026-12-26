@@ -47,6 +47,7 @@ impl Core {
         let mut fx = self.settle_changes(tab);
         if let Some((p, t)) = self.locate(tab) {
             self.adopt_kept(p, t, &mut fx);
+            self.ask_git(p, t, &mut fx);
         }
         self.follow_preview(&mut fx);
         fx

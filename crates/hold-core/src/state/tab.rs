@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::archive::Place;
 use crate::entry::Entry;
+use crate::groups::{GroupBy, GroupKey, Grouping, Head, Slot};
 use crate::history::History;
 use crate::listing::{Changed, Changes, MAX_CHANGED_NAMES, TabId};
 use crate::messages::Alert;
@@ -47,6 +48,9 @@ pub(crate) struct Listing {
     pub dirs: u64,
     pub files: u64,
     pub bytes: u64,
+    /// « Regrouper par » (lot 8): the rows under their groups' headers; `None` when the tab
+    /// is not grouped, the rows then being `order` itself.
+    pub groups: Option<Arc<Grouping>>,
 }
 
 impl Listing {
@@ -58,6 +62,7 @@ impl Listing {
             dirs: 0,
             files: 0,
             bytes: 0,
+            groups: None,
         }
     }
 
@@ -97,37 +102,60 @@ impl Listing {
             dirs,
             files,
             bytes,
+            groups: None,
         }
     }
 
-    /// Rows of the list: the entries shown, and `..` when `up`.
+    /// Rows of the list: the entries shown (and the groups' headers, entries of a folded
+    /// group left out), and `..` when `up`.
     pub fn rows(&self, up: bool) -> u32 {
-        self.order.len() as u32 + u32::from(up)
+        let shown = match &self.groups {
+            Some(g) => g.slots.len(),
+            None => self.order.len(),
+        };
+        shown as u32 + u32::from(up)
     }
 
-    /// The entry at `row` (`None` for `..` and past the end).
+    /// The entry at `row` (`None` for `..`, a group's header and past the end).
     pub fn entry_at(&self, row: u32, up: bool) -> Option<&Entry> {
-        let i = row.checked_sub(u32::from(up))?;
-        let at = *self.order.get(i as usize)?;
+        let at = self.index_at(row, up)?;
         self.entries.get(at as usize)
     }
 
-    /// The index in `entries` of the entry at `row` (`None` for `..` and past the end).
+    /// The index in `entries` of the entry at `row` (`None` for `..`, a group's header and
+    /// past the end).
     pub fn index_at(&self, row: u32, up: bool) -> Option<u32> {
         let i = row.checked_sub(u32::from(up))?;
-        self.order.get(i as usize).copied()
+        match &self.groups {
+            Some(g) => match g.slots.get(i as usize)? {
+                Slot::Entry(at) => Some(*at),
+                Slot::Head(_) => None,
+            },
+            None => self.order.get(i as usize).copied(),
+        }
     }
 
-    /// The row of the entry named `name`, without `..`.
-    fn position(&self, name: &str) -> Option<u32> {
-        self.order
-            .iter()
-            .position(|&i| {
-                self.entries
-                    .get(i as usize)
-                    .is_some_and(|e| &*e.name == name)
-            })
-            .map(|p| p as u32)
+    /// The group's header at `row`, when it is one.
+    pub fn head_at(&self, row: u32, up: bool) -> Option<&Head> {
+        let i = row.checked_sub(u32::from(up))?;
+        self.groups.as_ref()?.head_at(i)
+    }
+
+    /// The row of the entry named `name`, without `..`; `None` too when its group is folded.
+    pub(crate) fn position(&self, name: &str) -> Option<u32> {
+        let named = |i: u32| {
+            self.entries
+                .get(i as usize)
+                .is_some_and(|e| &*e.name == name)
+        };
+        let at = match &self.groups {
+            Some(g) => g
+                .slots
+                .iter()
+                .position(|s| matches!(s, Slot::Entry(i) if named(*i))),
+            None => self.order.iter().position(|&i| named(i)),
+        };
+        at.map(|p| p as u32)
     }
 }
 
@@ -137,6 +165,8 @@ impl Listing {
 pub(crate) enum Target {
     Top,
     Entry(Arc<str>),
+    /// A group's header (« Regrouper par », lot 8).
+    Group(GroupKey),
 }
 
 /// A tab's cursor: the entry it is on and the row that entry is at now.
@@ -164,10 +194,27 @@ impl Cursor {
     /// row it had, on whatever entry is there now.
     pub fn resolve(&mut self, list: &Listing, up: bool) {
         let rows = list.rows(up);
-        let Target::Entry(name) = &self.target else {
-            self.row = 0;
-            self.missing_from = None;
-            return;
+        let name = match &self.target {
+            Target::Entry(name) => name,
+            Target::Group(key) => {
+                let head = list.groups.as_ref().and_then(|g| g.head_slot(key));
+                match head {
+                    Some(i) => {
+                        self.row = i + u32::from(up);
+                        self.missing_from = None;
+                    }
+                    // (not laid out yet: a new listing is grouped right after it is taken)
+                    None if list.groups.is_none() => {}
+                    // (the group is gone)
+                    None => self.place(self.row, list, up),
+                }
+                return;
+            }
+            Target::Top => {
+                self.row = 0;
+                self.missing_from = None;
+                return;
+            }
         };
         match list.position(name) {
             Some(i) => {
@@ -195,9 +242,10 @@ impl Cursor {
         let rows = list.rows(up);
         self.row = row.min(rows.saturating_sub(1));
         self.missing_from = None;
-        self.target = match list.entry_at(self.row, up) {
-            Some(e) => Target::Entry(e.name.clone()),
-            None => Target::Top,
+        self.target = match (list.entry_at(self.row, up), list.head_at(self.row, up)) {
+            (Some(e), _) => Target::Entry(e.name.clone()),
+            (None, Some(h)) => Target::Group(h.key.clone()),
+            (None, None) => Target::Top,
         };
     }
 }
@@ -675,6 +723,8 @@ pub(crate) struct Tab {
     pub marks: Marks,
     /// The folder sizes asked for.
     pub sizes: Sizes,
+    /// The Git state of its folder (lot 8, PR 30).
+    pub git: super::git::GitTab,
     /// The folder its watch is for and the watch's epoch, which changes with the folder: a
     /// packet of another epoch is late ([`Core::watches`](super::Core::watches)).
     pub watch: Option<(PathBuf, u64)>,
@@ -702,6 +752,10 @@ pub(crate) struct Tab {
     pub results: Option<Box<super::results::Results>>,
     /// What its flat view keeps of its own, while it shows one (Ctrl B): never in the session.
     pub flat: Option<Box<super::flat::Flat>>,
+    /// « Regrouper par » (lot 8), kept with the session.
+    pub group_by: GroupBy,
+    /// The groups folded, until the grouping changes.
+    pub folded: HashSet<GroupKey>,
 }
 
 impl Tab {
@@ -730,6 +784,7 @@ impl Tab {
             editing: false,
             marks: Marks::default(),
             sizes: Sizes::default(),
+            git: Default::default(),
             watch: None,
             pending: Pending::default(),
             filter: None,
@@ -741,6 +796,8 @@ impl Tab {
             asked: None,
             results: None,
             flat: None,
+            group_by: GroupBy::None,
+            folded: HashSet::new(),
         }
     }
 

@@ -176,7 +176,9 @@ export type Action =
   | "compareFolders"
   | "syncFolders"
   | "mainMenu"
-  | "help";
+  | "help"
+  | "groupBy"
+  | "tag";
 
 /**
  * Where a key works: in the list (from the command line it gives the keyboard back to the list
@@ -290,7 +292,17 @@ export interface TabView {
   rename: RenameView | null;
   /** The tab shows a search's results (lot 5): the rows then have the « Dossier » column, `drive` is empty. */
   results: ResultsTab | null;
+  /** Lot 8 (PR 30, decision 208): the pane line's Git part, beside the folder; absent without Git or out of a repository. */
+  git?: GitLine;
+  /** Lot 8: the tab's « Regrouper par », for the check of its menu; absent when it is not grouped. */
+  groupBy?: GroupBy;
 }
+
+/** Lot 8 (PR 30): a file's Git state, or a folder's from what it holds (decision 208). */
+export type FileState = "modified" | "added" | "deleted" | "renamed" | "untracked" | "ignored" | "conflicted";
+
+/** Lot 8 (PR 30): « main · 2 ↑ 1 ↓ », or « Git trop lent ici : état non montré » (decision 109). */
+export type GitLine = { kind: "branch"; head: string; ahead: number; behind: number } | { kind: "slow" };
 
 /** A search's results tab (lot 5, Partie 3). */
 export interface ResultsTab {
@@ -1818,8 +1830,8 @@ export interface FunctionKey {
   enabled: boolean;
 }
 
-/** What a row is. */
-export type RowKind = "up" | "dir" | "file";
+/** What a row is: `group`, a group's header (« Regrouper par », lot 8): its label in `name`, its count in `size`, the other cells empty. */
+export type RowKind = "up" | "dir" | "file" | "group";
 
 /** Flag of a row: hidden, written in secondary text. */
 export const ROW_HIDDEN = 1;
@@ -1827,6 +1839,11 @@ export const ROW_HIDDEN = 1;
 export const ROW_LINK = 2;
 /** Flag of a row: marked, written in coral, weight 600. */
 export const ROW_MARKED = 4;
+/** Flag of a group's header (lot 8): the group is folded. */
+export const ROW_FOLDED = 8;
+
+/** « Regrouper par » (lot 8): a tab's grouping, `none` when not grouped. */
+export type GroupBy = "none" | "type" | "date" | "size" | "tag" | "git";
 
 /** One row: name, ext., size, modified, kind, icon key (`null` until icons come), flags. */
 /** `attributes`: while the Attr. column is shown, `L` read-only, `C` hidden, `S` system, `A` archive (empty without any, and for `..`); `null` otherwise. With Ext. not shown, `name` keeps its extension and `ext` is empty. When the columns shown or their order change, every tab's rows get a new generation (the rows kept are dropped); a width alone changes no row. `color`: the index in `display.colorRules.rules` of the first rule that takes the entry, its colour at that index of the snapshot's `fileColors`; `null` when none does, while the switch is off, and for `..`. When the switch, or the rules' masks and attributes (their count and order too) change, every tab's rows get a new generation; a colour or a name alone changes no row. */
@@ -1852,7 +1869,14 @@ export interface RowsPage {
   rows: Row[];
   /** In a results tab only: the « Dossier » column of each row, `[shown, whole]`; the whole path is the tip. */
   folders?: [shown: string, whole: string][];
+  /** Once the view asked for them (`tags_show`, lot 8): each row's colour tags, in the menu's order; empty for `..` and an untagged row. */
+  tags?: TagColor[][];
+  /** Lot 8 (PR 30): each row's Git state, `null` for a clean one; absent while it is not known (decision 208). */
+  git?: (FileState | null)[];
 }
+
+/** One of the six colour tags (lot 8), in the order of the « Étiquette » menu. */
+export type TagColor = "red" | "orange" | "yellow" | "green" | "blue" | "purple";
 
 /** Why `rows` gave nothing: the generation is old, or the tab is closed. */
 export type Refusal = "stale" | "unknownTab";

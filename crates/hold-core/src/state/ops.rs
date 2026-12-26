@@ -1961,6 +1961,7 @@ impl Core {
     /// person's moves (neither the cursor, nor an alert, nor the editor, nor the history).
     fn on_agent_op_done(&mut self, op: Op, outcome: Outcome, fx: &mut Effects) {
         self.forget_touched_sizes(&op.work, &outcome.done, fx);
+        self.tags_follow(&outcome.done);
         self.results_follow(&op.work, &outcome, fx);
         self.agent_op_over(op, outcome);
         self.run_queue(fx);
@@ -2131,6 +2132,7 @@ impl Core {
         }
         self.op_alerts(&work, &outcome, tab);
         self.forget_touched_sizes(&work, &outcome.done, &mut fx);
+        self.tags_follow(&outcome.done);
         self.follow_done(&outcome.done, &work);
         if let Some((p, t)) = self.locate(tab) {
             self.rename_made(p, t);
