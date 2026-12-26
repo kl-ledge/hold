@@ -3,6 +3,7 @@ import agents from "../../../../crates/hold-core/tests/fixtures/agents.json";
 import compare from "../../../../crates/hold-core/tests/fixtures/compare.json";
 import cutCopies from "../../../../crates/hold-core/tests/fixtures/cut_copies.json";
 import diskUsage from "../../../../crates/hold-core/tests/fixtures/disk_usage.json";
+import link from "../../../../crates/hold-core/tests/fixtures/link.json";
 import previews from "../../../../crates/hold-core/tests/fixtures/previews.json";
 import rows from "../../../../crates/hold-core/tests/fixtures/rows.json";
 import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
@@ -53,7 +54,7 @@ test("the copies cut short Rust writes (lot 8, PR 12) pass the check, the window
   expect(isSnapshot(withCard({ id: -1 }))).toBe(false);
   expect(isSnapshot(withCard({ missing: 3 }))).toBe(false);
   expect(cutCopies.ops.cut.map((c) => c.refused)).toEqual([null, null]);
-  expect(isSnapshot(withCard({ refused: "E:\\Photos est introuvable : rien n'a été repris, la copie reste coupée." }))).toBe(true);
+  expect(isSnapshot(withCard({ refused: "E:\\Photos est introuvable : rien n’a été repris, la copie reste coupée." }))).toBe(true);
   expect(isSnapshot(withCard({ refused: 1 }))).toBe(false);
   expect(isSnapshot(withCard({ refused: undefined }))).toBe(false);
   expect(isSnapshot(withCard({ title: undefined }))).toBe(false);
@@ -310,6 +311,34 @@ test("what was just copied is checked", () => {
   expect(copied({ seq: 1, tab: 2, what: { kind: "row" } })).toBe(false);
   expect(copied({ seq: 1, tab: 2, what: { kind: "autre" } })).toBe(false);
   expect(copied(undefined)).toBe(false);
+});
+
+test("Ctrl Maj F5's window passes the guard, a kind it does not know does not", () => {
+  const link = {
+    id: 3,
+    title: "Créer un lien vers 2 éléments",
+    dest: "E:\\Sauvegarde",
+    kind: "shortcut",
+    kinds: [
+      { kind: "shortcut", name: "Raccourci (.lnk)", says: "Un petit fichier…", refusal: null },
+      { kind: "junction", name: "Jonction", says: "Comme un lien…", refusal: "« budget-2027.xlsx » est un fichier." },
+    ],
+    lines: [{ from: "Photos", to: "Photos - Raccourci.lnk", refusal: "" }],
+    summary: "2 raccourcis dans E:\\Sauvegarde. Ctrl Z les retire.",
+    button: "Créer 2 raccourcis",
+    canCreate: true,
+  };
+  expect(isSnapshot({ ...fixture, link })).toBe(true);
+  expect(isSnapshot({ ...fixture, link: { ...link, kind: "lnk" } })).toBe(false);
+  expect(isSnapshot({ ...fixture, link: { ...link, lines: [{ from: "a", to: "b", refusal: null }] } })).toBe(false);
+});
+
+test("Ctrl Maj F5's window as Rust writes it passes the guard (lot 8)", () => {
+  // (link.json: the four kinds, two greyed with their reason, a name taken, nothing can be made)
+  expect(isSnapshot({ ...fixture, link: link.link })).toBe(true);
+  expect(link.link.kinds.map((kind) => kind.kind)).toEqual(["shortcut", "symbolic", "junction", "hard"]);
+  expect(link.link.kinds.filter((kind) => kind.refusal !== null)).toHaveLength(2);
+  expect(link.link.lines.some((line) => line.refusal !== "")).toBe(true);
 });
 
 test("« Comparer les dossiers » as Rust publishes it, its head and a slice of its lines, pass the checks (lot 8)", () => {

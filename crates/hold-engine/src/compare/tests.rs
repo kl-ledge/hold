@@ -151,10 +151,11 @@ fn the_lines_of_two_trees_come_through_the_batches_and_the_end_is_clean() {
     assert_eq!(
         signs(&lines(&batches)),
         [
-            ("pareil.txt".to_string(), Sign::Equal),
-            ("neuf.txt".to_string(), Sign::Right),
-            ("seul.txt".to_string(), Sign::Right),
+            // (by name, both sides interleaved: decision 142)
             ("autre.txt".to_string(), Sign::Left),
+            ("neuf.txt".to_string(), Sign::Right),
+            ("pareil.txt".to_string(), Sign::Equal),
+            ("seul.txt".to_string(), Sign::Right),
             ("sous\\a.txt".to_string(), Sign::Differs),
         ]
     );
