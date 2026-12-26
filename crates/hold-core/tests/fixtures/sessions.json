@@ -83,6 +83,16 @@
         "question": null,
         "keep": "Garder ftp-ops.exemple.fr comme connexion"
       }
-    ]
+    ],
+    "trial": {
+      "button": "Tester",
+      "busy": false,
+      "line": {
+        "before": "Connexion réussie en 0,4 s.",
+        "subject": "",
+        "after": ""
+      },
+      "failed": false
+    }
   }
 }

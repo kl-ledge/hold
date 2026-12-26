@@ -29,6 +29,7 @@ import type {
   RemoteQuestion,
   SessionState,
   SessionView,
+  TrialView,
   FavoriteView,
   FunctionKey,
   HistoryPlace,
@@ -325,7 +326,18 @@ function isConnections(value: unknown): value is ConnectionsView {
     Array.isArray(value.groups) &&
     value.groups.every((g) => typeof g === "string") &&
     Array.isArray(value.sessions) &&
-    value.sessions.every(isSession)
+    value.sessions.every(isSession) &&
+    (value.trial === null || isTrial(value.trial))
+  );
+}
+
+function isTrial(value: unknown): value is TrialView {
+  return (
+    isRecord(value) &&
+    typeof value.button === "string" &&
+    typeof value.busy === "boolean" &&
+    (value.line === null || isAlert(value.line)) &&
+    typeof value.failed === "boolean"
   );
 }
 

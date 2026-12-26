@@ -439,4 +439,8 @@ test("the remote sessions, their states and questions, pass the guard; a secret'
   const day = sessions.connections.sessions[2]!;
   expect(day.keep).toBe("Garder ftp-ops.exemple.fr comme connexion");
   expect(bad({ ...day, keep: 1 })).toBe(false);
+  const trial = sessions.connections.trial!;
+  expect(trial.line?.before).toBe("Connexion réussie en 0,4 s.");
+  expect(isSnapshot({ ...fixture, connections: { ...sessions.connections, trial: { ...trial, busy: "non" } } })).toBe(false);
+  expect(isSnapshot({ ...fixture, connections: { ...sessions.connections, trial: null } })).toBe(true);
 });
