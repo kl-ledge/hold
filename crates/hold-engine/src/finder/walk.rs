@@ -37,6 +37,10 @@ pub(super) struct Shared {
     slow: Mutex<Vec<PathBuf>>,
     /// A folder asked for could not be listed.
     unread: AtomicBool,
+    /// The folders listed.
+    dirs: AtomicU64,
+    /// The folders that could not be listed, and why (not those gone since).
+    unreadable: Mutex<Vec<(PathBuf, FindSkip)>>,
     /// Taken when the walk ends: the coordinator then knows it.
     tx: Mutex<Option<Sender<Vec<Found>>>>,
 }
@@ -64,6 +68,8 @@ impl Shared {
             at: Mutex::new(PathBuf::new()),
             slow: Mutex::new(Vec::new()),
             unread: AtomicBool::new(false),
+            dirs: AtomicU64::new(0),
+            unreadable: Mutex::new(Vec::new()),
             tx: Mutex::new(Some(tx)),
         }
     }
@@ -84,7 +90,13 @@ impl Shared {
             at: lock(&self.at).clone(),
             online: self.online.load(Ordering::Relaxed),
             refused: self.refused.load(Ordering::Relaxed),
+            dirs: self.dirs.load(Ordering::Relaxed),
         }
+    }
+
+    /// The folders that could not be listed, in the order met.
+    pub(super) fn unreadable(&self) -> Vec<(PathBuf, FindSkip)> {
+        lock(&self.unreadable).clone()
     }
 
     pub(super) fn slow(&self) -> Vec<PathBuf> {
@@ -201,12 +213,19 @@ fn walk<'s>(sc: &rayon::Scope<'s>, sh: &'s Shared, dir: PathBuf, asked: bool) {
     }
     *lock(&sh.at) = dir.clone();
     // (a folder that cannot be listed is left out, as the index does: not a refused file)
-    let Ok(entries) = sh.source.list(&dir) else {
-        if asked {
-            sh.unread.store(true, Ordering::Relaxed);
+    let entries = match sh.source.list(&dir) {
+        Ok(entries) => entries,
+        Err(why) => {
+            if asked {
+                sh.unread.store(true, Ordering::Relaxed);
+            }
+            if why != FindSkip::Gone {
+                lock(&sh.unreadable).push((dir, why));
+            }
+            return;
         }
-        return;
     };
+    sh.dirs.fetch_add(1, Ordering::Relaxed);
     let rule = sh.rule();
     let mut batch = Vec::new();
     let mut subdirs = Vec::new();
