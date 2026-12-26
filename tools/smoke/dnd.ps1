@@ -72,11 +72,43 @@ public static class TextDrag {
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
 
     static Thread drag;
+    static Form form;
     static ManualResetEvent let;
     static string effect;
     public static bool Began;
     public static int Feedbacks;
     public static string LastEffect;
+    public static string FirstButton;
+
+    static string ButtonIn(QueryContinueDragEventArgs e) { return (e.KeyState & 1) != 0 ? "pressed" : "let go"; }
+
+    // The start the step had before (the drag begun straight after mouse_event, the form's thread not yet holding the
+    // press), kept as a probe of the cause: it cancels at the loop's first question, so nothing is dropped anywhere, and
+    // says how the loop read the button there.
+    public static string Probe(int x, int y) {
+        string seen = null;
+        var t = new Thread(() => {
+            var f = new Form { FormBorderStyle = FormBorderStyle.None, ShowInTaskbar = false, TopMost = true,
+                StartPosition = FormStartPosition.Manual, Left = x - 40, Top = y - 20, Width = 80, Height = 40 };
+            f.QueryContinueDrag += (s, e) => { if (seen == null) seen = ButtonIn(e); e.Action = DragAction.Cancel; };
+            f.Show();
+            Application.DoEvents();
+            To(x, y);
+            Thread.Sleep(150);
+            mouse_event(2, 0, 0, 0, IntPtr.Zero);
+            Thread.Sleep(80);
+            f.DoDragDrop(new DataObject(DataFormats.UnicodeText, "sonde"), DragDropEffects.Copy);
+            mouse_event(4, 0, 0, 0, IntPtr.Zero);
+            Thread.Sleep(150);
+            Application.DoEvents();
+            f.Close();
+        });
+        t.IsBackground = true;
+        t.SetApartmentState(ApartmentState.STA);
+        t.Start();
+        t.Join(10000);
+        return seen ?? "never asked";
+    }
 
     static void To(int x, int y) {
         uint ax = (uint)(x * 65535 / (GetSystemMetrics(0) - 1)), ay = (uint)(y * 65535 / (GetSystemMetrics(1) - 1));
@@ -85,44 +117,63 @@ public static class TextDrag {
 
     public static void Begin(string text, int x1, int y1, int x2, int y2, int steps) {
         let = new ManualResetEvent(false);
-        effect = null; Began = false; Feedbacks = 0; LastEffect = null;
+        effect = null; Began = false; Feedbacks = 0; LastEffect = null; FirstButton = null;
         drag = new Thread(() => {
-            var form = new Form { FormBorderStyle = FormBorderStyle.None, ShowInTaskbar = false, TopMost = true,
+            form = new Form { FormBorderStyle = FormBorderStyle.None, ShowInTaskbar = false, TopMost = true,
                 StartPosition = FormStartPosition.Manual, Left = x1 - 40, Top = y1 - 20, Width = 80, Height = 40 };
             form.GiveFeedback += (s, e) => { Feedbacks++; LastEffect = e.Effect.ToString(); };
-            form.Show();
-            Application.DoEvents();
-            To(x1, y1);
-            Thread.Sleep(150);
-            mouse_event(2, 0, 0, 0, IntPtr.Zero);
-            Thread.Sleep(80);
-            var mover = new Thread(() => {
-                Thread.Sleep(300);
-                for (int i = 1; i <= steps; i++) {
-                    To(x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps);
-                    Thread.Sleep(50);
-                }
-                To(x2 + 1, y2);
-                Thread.Sleep(150);
-                To(x2, y2);
-                let.WaitOne(15000);
-                mouse_event(4, 0, 0, 0, IntPtr.Zero);
-            });
-            mover.Start();
-            var data = new DataObject();
-            data.SetData(DataFormats.UnicodeText, text);
-            Began = true;
-            effect = form.DoDragDrop(data, DragDropEffects.Copy | DragDropEffects.Move).ToString();
-            mover.Join();
-            form.Close();
+            form.QueryContinueDrag += (s, e) => { if (FirstButton == null) FirstButton = ButtonIn(e); };
+            // A program starts its drag from its button-down, once its thread has taken the press from its queue: the
+            // drag loop reads the button from that thread's state, and a press still waiting there reads as let go.
+            // (begun straight after mouse_event, the loop dropped at once on this form: 1 feedback, Hold never entered)
+            form.MouseDown += (s, e) => {
+                var mover = new Thread(() => {
+                    Thread.Sleep(300);
+                    for (int i = 1; i <= steps; i++) {
+                        To(x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps);
+                        Thread.Sleep(50);
+                    }
+                    To(x2 + 1, y2);
+                    Thread.Sleep(150);
+                    To(x2, y2);
+                    let.WaitOne(15000);
+                    mouse_event(4, 0, 0, 0, IntPtr.Zero);
+                });
+                mover.IsBackground = true;
+                mover.Start();
+                var data = new DataObject();
+                data.SetData(DataFormats.UnicodeText, text);
+                Began = true;
+                effect = form.DoDragDrop(data, DragDropEffects.Copy | DragDropEffects.Move).ToString();
+                mover.Join();
+                form.Close();
+            };
+            form.Shown += (s, e) => {
+                var press = new Thread(() => {
+                    Thread.Sleep(150);
+                    To(x1, y1);
+                    Thread.Sleep(150);
+                    mouse_event(2, 0, 0, 0, IntPtr.Zero);
+                });
+                press.IsBackground = true;
+                press.Start();
+            };
+            Application.Run(form);
         });
+        drag.IsBackground = true;
         drag.SetApartmentState(ApartmentState.STA);
         drag.Start();
     }
 
-    // Lets the button go; what the place dropped on did (None when it refused).
+    // Lets the button go; what the place dropped on did (None when it refused). When the form never had the press, the
+    // button goes up here and the form closes, so the step fails on its own words and nothing waits behind it.
     public static string End() {
         let.Set();
+        if (!Began) {
+            mouse_event(4, 0, 0, 0, IntPtr.Zero);
+            var f = form;
+            if (f != null && f.IsHandleCreated) { try { f.BeginInvoke(new Action(f.Close)); } catch (InvalidOperationException) { } }
+        }
         drag.Join(20000);
         return effect;
     }
@@ -304,6 +355,8 @@ function Test-DragDrop([string]$Work) {
         Assert-HoldAt $to
         $from = [pscustomobject]@{ X = [int]($screen[0] * 3 / 4); Y = [int]($screen[1] / 2) }
         $before = @(Get-ChildItem -LiteralPath $In -Filter '*.txt').Count
+        Write-Host "TextDrag probe: a drag begun straight after the press read the button as « $([TextDrag]::Probe($from.X, $from.Y)) »"
+        Assert-That (@(Get-ChildItem -LiteralPath $In -Filter '*.txt').Count -eq $before) 'the probe dropped something'
         [TextDrag]::Begin('bonjour du navigateur', $from.X, $from.Y, $to.X, $to.Y, 16)
         $effect = $null
         try {
@@ -311,7 +364,7 @@ function Test-DragDrop([string]$Work) {
             catch {
                 # (what the page and the drag show when it fails: the cause, for the next run)
                 $s = Get-DragShow
-                Write-Host "TextDrag at its failure: the page's picture says « $($s.say) », picture drawn $($s.drag), coral edge $($s.edge); the drag began $([TextDrag]::Began), feedbacks from the target $([TextDrag]::Feedbacks), last effect « $([TextDrag]::LastEffect) »"
+                Write-Host "TextDrag at its failure: the page's picture says « $($s.say) », picture drawn $($s.drag), coral edge $($s.edge); the drag began $([TextDrag]::Began), feedbacks from the target $([TextDrag]::Feedbacks), last effect « $([TextDrag]::LastEffect) », the loop first read the button as « $([TextDrag]::FirstButton) »"
                 throw
             }
             Assert-That $show.edge 'the folder aimed at has no coral edge'
