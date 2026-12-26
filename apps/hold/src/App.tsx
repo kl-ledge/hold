@@ -19,6 +19,7 @@ import { AgentsPanel } from "./views/AgentsPanel";
 import { AccountDialog } from "./views/AccountDialog";
 import { ConflictDialog } from "./views/ConflictDialog";
 import { CopiesWindow } from "./views/CopiesWindow";
+import { DragDrop } from "./views/DragDrop";
 import { FunctionBar } from "./views/FunctionBar";
 import { Summary } from "./views/Summary";
 import { useMedia } from "./lib/useNarrow";
@@ -772,6 +773,7 @@ export function App() {
       {snapshot?.compare && <CompareDialog key={snapshot.compare.id} view={snapshot.compare} under={snapshot.viewer !== null} />}
       {maskOn && <MaskDialog key={`${maskOn.mark}`} tab={maskOn.tab} mark={maskOn.mark} onClose={closeMask} />}
       {snapshot && <CopiesWindow ops={snapshot.ops} />}
+      {snapshot && <DragDrop />}
       {agents && agentsOn && (
         <AgentsPanel view={agents} byKey={agentsOn.byKey} covered={covered || maskOn !== null} closes={closesAgents} onClose={closeAgents} />
       )}

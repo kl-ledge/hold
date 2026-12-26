@@ -64,6 +64,29 @@ function mediaBytes(video) {
  * @param name - The state's name.
  */
 async function act(page, name) {
+  // drag and drop (PR 15, mockups `glisser`, `glisser-bouton-droit`): three files from elsewhere over the first folder row,
+  // through Tauri's own drop events; with the right button, let go there
+  if (name.startsWith("glisser")) {
+    const right = name.startsWith("glisser-bouton-droit");
+    const at = await page.evaluate((right) => {
+      const row = document.querySelector('.hold-pane[data-pane="0"] .hold-row[data-kind="dir"]');
+      const place = row.querySelector(".hold-ellipsis").textContent;
+      const r = row.getBoundingClientRect();
+      window.__holdDrag = {
+        keys: { ctrl: false, shift: false, alt: false, right },
+        folder: `D:\\Projets\\${place}`,
+        hint: { kind: "will", effect: "copy", label: `Copier dans ${place}` },
+      };
+      return { x: (r.left + 96) * devicePixelRatio, y: (r.top + r.height / 2) * devicePixelRatio };
+    }, right);
+    const paths = ["E:\\Photos\\a.jpg", "E:\\Photos\\b.jpg", "E:\\Photos\\c.jpg"];
+    await page.evaluate(([paths, at]) => window.__holdEmit("tauri://drag-enter", { paths, position: at }), [paths, at]);
+    await page.waitForSelector(".l8-drag-say");
+    if (right) {
+      await page.evaluate((at) => window.__holdEmit("tauri://drag-drop", { paths: [], position: at }), at);
+      await page.waitForSelector(".l8-drop-menu");
+    }
+  }
   // lot 6 spec, « La fenêtre »: the title bar's background, right clicked, offers Paramètres
   if (name.startsWith("menu-barre-titre")) await page.click(".hold-titlebar-grip >> nth=0", { button: "right", position: { x: 120, y: 20 } });
   if (name === "favoris") {
@@ -214,6 +237,10 @@ async function render(browser, base, shot) {
                 }
               : null;
           if (cmd === "keymap_try") return snap.keyTry ?? { kind: "free", keys: args.keys, shown: args.keys };
+          // drag and drop (PR 15): what the scene's drag answers (`act`, « glisser »)
+          if (cmd === "drag_keys") return window.__holdDrag?.keys ?? { ctrl: false, shift: false, alt: false, right: false };
+          if (cmd === "row_folder") return window.__holdDrag?.folder ?? null;
+          if (cmd === "drop_hint") return window.__holdDrag?.hint ?? null;
           if (cmd === "rows")
             return {
               generation: args.generation,
