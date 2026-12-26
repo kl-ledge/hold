@@ -741,6 +741,8 @@ export interface Snapshot {
   preview: PreviewView | null;
   /** Utilisation du disque (Ctrl Maj U, lot 8), or `null` while closed: in the place of the inactive pane, as the quick view, which it closes. */
   diskUsage: DiskUsageView | null;
+  /** « Chercher les doublons » in the measure's pane (lot 8, PR 21), or `null` until a search is asked there. */
+  duplicates: DuplicatesView | null;
   /** The viewer (F3), or `null` while closed. */
   viewer: ViewerView | null;
   /** « Rechercher partout » (Ctrl F), while it has the cursor or a text; `null` otherwise. */
@@ -1357,6 +1359,74 @@ export interface DiskUsageView {
   stopped: boolean;
   /** The drive went away during the walk. */
   gone: boolean;
+}
+
+/** « Chercher les doublons » in the measure's pane (lot 8, PR 20 and 21): Rust writes every sentence. */
+export interface DuplicatesView {
+  /** The folder searched. */
+  path: string;
+  /** The minimum size, in bytes. */
+  min: number;
+  /** The minimum size as the field writes it: « 1 Mo ». */
+  minText: string;
+  /** The files are being read: « Lecture… » and « Arrêter ». */
+  running: boolean;
+  /** Bytes read so far. */
+  read: number;
+  /** Bytes to read. */
+  toRead: number;
+  /** « Lecture… 1,2 Go sur 8,4 Go ». */
+  readingText: string;
+  /** Arrêter, or the search could not run: nothing is shown. */
+  cancelled: boolean;
+  /** The groups, the biggest waste first. */
+  groups: DupGroupView[];
+  /** « 3 groupes · 57,2 Mo à gagner »; empty while it reads or found nothing. */
+  summary: string;
+  /** « 3 fichiers illisibles : sautés. »; empty when none was. */
+  skippedText: string;
+  /** « Aucun doublon de 1 Mo ou plus dans C:\ »; empty unless it found nothing. */
+  noneText: string;
+  /** The refusal said: « Gardez au moins un exemplaire de IMG_2041.jpg. »; empty when none. */
+  say: string;
+  /** « 2 exemplaires marqués · 7,6 Mo · F8 les envoie à la corbeille », or « Espace marque un exemplaire. ». */
+  footer: string;
+  /** Copies marked. */
+  marked: number;
+  /** Bytes the marks free. */
+  markedBytes: number;
+  /** The copy under the cursor: group, copy. */
+  cursor: [number, number];
+}
+
+/** A group of « Chercher les doublons »: one content. */
+export interface DupGroupView {
+  /** « 4 exemplaires de IMG_2041.jpg, 3,8 Mo chacun · 11,4 Mo à gagner ». */
+  title: string;
+  /** The name of its first copy. */
+  name: string;
+  /** The size of each copy, in bytes. */
+  size: number;
+  /** What it wastes, in bytes. */
+  wasted: number;
+  /** Its copies, by path. */
+  copies: DupCopyView[];
+}
+
+/** A copy in a group of « Chercher les doublons ». */
+export interface DupCopyView {
+  folder: string;
+  path: string;
+  /** Its date, as the panes write it. */
+  date: string;
+  /** Its last write time, Unix ms. */
+  modifiedMs: number;
+  /** Marked for the bin. */
+  marked: boolean;
+  /** Windows' or a program's: never marked (« Fichier de Windows ou d’un programme : à laisser. »). */
+  protected: boolean;
+  /** Other names of this very file (hard links): not copies. */
+  links: number;
 }
 
 /** A line of the measure's list. */
