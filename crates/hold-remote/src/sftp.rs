@@ -54,9 +54,9 @@ pub mod steps {
     pub const CONNECTING: &str = "Connexion";
     /// The server's key checked.
     pub const CHECKING_HOST: &str = "Vérification de l'hôte";
-    /// Signing in with the SSH agent's keys. (Not in the spec: asked of design-ux.)
+    /// Signing in with the SSH agent's keys (text of design-ux, decision 80).
     pub const AGENT: &str = "Authentification par l'agent SSH";
-    /// Signing in with a password. (Not in the spec: asked of design-ux.)
+    /// Signing in with a password (text of design-ux, decision 80).
     pub const PASSWORD: &str = "Authentification par mot de passe";
 
     /// « Authentification par la clé id_ed25519 ».
@@ -65,26 +65,22 @@ pub mod steps {
     }
 }
 
-/// The refusals the server's own words do not give. (Not in the spec: asked of design-ux.)
+/// The refusals the server's own words do not give (texts of design-ux, decision 80).
 mod texts {
     /// « La clé id_ed25519 n'a pas suffi. » (spec, « Mot de passe demandé ou refusé »).
     pub fn key_not_enough(key: &str) -> String {
         format!("La clé {key} n'a pas suffi.")
     }
 
-    /// The server takes only keys, and none was taken.
-    pub fn only_keys(name: &str) -> String {
-        format!("{name} n'accepte que les clés SSH, et aucune n'a été acceptée.")
-    }
+    /// The server takes only keys, and none was taken: after « vps-prod a refusé la
+    /// connexion : » (text of design-ux, decision 80).
+    pub const ONLY_KEYS: &str =
+        "seules les clés SSH sont acceptées, et aucune des clés essayées n'a suffi.";
 
-    /// The connection's key, opened, was refused by the server.
-    pub fn key_refused(name: &str, key: &str) -> String {
-        format!("{name} a refusé la clé {key}.")
-    }
-
-    /// The connection's key file is not there.
-    pub fn key_missing(path: &str) -> String {
-        format!("Clé introuvable : {path}")
+    /// The connection's key, opened, was refused by the server: after « vps-prod a refusé
+    /// la connexion : » (text of design-ux, decision 80).
+    pub fn key_refused(key: &str) -> String {
+        format!("la clé {key} n'a pas suffi.")
     }
 
     /// Not an SFTP connection: never given by the state.
@@ -117,8 +113,6 @@ impl RemoteSource for Sftp {
 /// What a session connects with, kept to connect again (after 15 min unused, or lost).
 #[derive(Debug, Clone)]
 struct Params {
-    /// The connection's name (`vps-prod`), for the texts.
-    name: String,
     /// The host connected to: `HostName` of `~/.ssh/config`, else the one typed.
     host: String,
     port: u16,
@@ -176,7 +170,6 @@ impl Params {
             user.clone()
         };
         Ok(Self {
-            name: connection.name.clone(),
             host: found.host_name.unwrap_or_else(|| host.clone()),
             port: if *port == 22 {
                 found.port.unwrap_or(22)
@@ -461,7 +454,7 @@ async fn sign_in<S: FnMut(&str)>(
 
     if !ways.password {
         return Err(Refusal::Refused {
-            why: texts::only_keys(&params.name),
+            why: texts::ONLY_KEYS.to_string(),
         });
     }
     let Some(secret) = &params.secret else {
@@ -522,8 +515,8 @@ async fn with_own_key<S: FnMut(&str)>(
 ) -> Result<(), Refusal> {
     let name = file_name(path);
     if !path.is_file() {
-        return Err(Refusal::Refused {
-            why: texts::key_missing(&path.display().to_string()),
+        return Err(Refusal::KeyNotFound {
+            path: path.display().to_string(),
         });
     }
     let key = match russh::keys::load_secret_key(path, None) {
@@ -544,7 +537,7 @@ async fn with_own_key<S: FnMut(&str)>(
     {
         Ok(AuthResult::Success) => Ok(()),
         _ => Err(Refusal::Refused {
-            why: texts::key_refused(&params.name, &name),
+            why: texts::key_refused(&name),
         }),
     }
 }
