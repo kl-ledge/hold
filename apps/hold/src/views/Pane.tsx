@@ -117,6 +117,8 @@ export function Pane({
   // the pane's connection lost: a coral dot on its chip (sources distantes)
   const here = remotePlace(tab.path);
   const lostHere = here !== null && isLost(connections, here.id);
+  // its session: the lost line and « Reconnecter », « répond lentement » after the count
+  const session = here === null ? undefined : connections.sessions.find((s) => s.id === here.id);
   const cache = useRowCache(tab);
   const section = useRef<HTMLElement>(null);
   const chip = useRef<HTMLButtonElement>(null);
@@ -146,7 +148,7 @@ export function Pane({
       aria-label={name}
       data-pane={index}
       data-tab={tab.id}
-      className={`hold-pane${split ? (active ? " is-active" : " is-inactive") : ""}${tab.results ? " is-results" : ""}`}
+      className={`hold-pane${split ? (active ? " is-active" : " is-inactive") : ""}${tab.results ? " is-results" : ""}${lostHere ? " is-offline" : ""}`}
       style={{ "--hold-tracks": tracksOf(cells, aside.length > 0) } as CSSProperties}
       onMouseDown={() => {
         if (!active) send("tab_select", intents.tabSelect(tab.id));
@@ -199,7 +201,22 @@ export function Pane({
       {foldersOpen && <HistoryMenu tab={tab} name={name} closes={closesFolders} onClose={closeFolders} />}
       {tab.alert && (
         // (another alert is another line, announced)
-        <AlertLine key={`${tab.alert.before}${tab.alert.subject}${tab.alert.after}`} alert={tab.alert} quiet={quietAlert} />
+        <AlertLine
+          key={`${tab.alert.before}${tab.alert.subject}${tab.alert.after}`}
+          alert={tab.alert}
+          quiet={quietAlert}
+          button={tab.retry === null ? null : { label: tab.retry, run: () => send("alert_retry", intents.alertRetry(tab.id)) }}
+        />
+      )}
+      {lostHere && session?.line && (
+        <AlertLine
+          key={session.line}
+          alert={{ before: session.line, subject: "", after: "" }}
+          quiet={quietAlert}
+          button={
+            session.button === null ? null : { label: session.button, run: () => send("remote_reconnect", intents.remoteReconnect(session.id)) }
+          }
+        />
       )}
       {tab.results?.excludedLine && <div className="hold-results-note">{tab.results.excludedLine}</div>}
       {tab.view === "details" ? (
@@ -220,7 +237,7 @@ export function Pane({
         <IconGrid tab={tab} colors={colors} cache={cache} flash={flash} onLayout={onLayout} steer={steer} />
       )}
       {jump !== null && <QuickJump text={jump.text} mode={jump.mode} />}
-      <Summary tab={tab} />
+      <Summary tab={tab} note={tab.listing === "reading" ? (session?.note ?? null) : null} />
     </section>
   );
 }
