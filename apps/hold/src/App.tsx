@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { useCopyFlash } from "./lib/copyFlash";
 import { readableColor, useWornTheme } from "./lib/fileColors";
 import { intents, opsWindow } from "./lib/ipc";
@@ -27,6 +27,7 @@ import { LinkDialog } from "./views/LinkDialog";
 import { MultiRenameDialog } from "./views/MultiRenameDialog";
 import { OpDialog, RoomDialog } from "./views/OpDialog";
 import { Pane } from "./views/Pane";
+import { DiskUsagePane } from "./views/DiskUsagePane";
 import { PreviewPane, type PreviewPaneHandle } from "./views/PreviewPane";
 import type { JumpMode } from "./views/QuickJump";
 import type { SearchFieldHandle } from "./views/SearchField";
@@ -127,6 +128,8 @@ export function App() {
   const quickView = useRef<PreviewPaneHandle>(null);
   const viewer = useRef<ViewerHandle>(null);
   const viewing = useRef(false);
+  // the measure has the keyboard (Tab, decision 70): no character goes to the command line (decision 71)
+  const usageKeys = useRef(false);
   const coveredNow = useRef(false);
   // « Rechercher partout » (Ctrl F)
   const searchField = useRef<SearchFieldHandle>(null);
@@ -154,6 +157,7 @@ export function App() {
     lineOn.current = lineShown;
     activeView.current = snapshot ? (snapshot.panes[snapshot.activePane]?.tab ?? null) : null;
     viewing.current = !!snapshot?.viewer;
+    usageKeys.current = snapshot?.diskUsage?.keys ?? false;
     coveredNow.current = covered || maskOn !== null;
   }, [snapshot, covered, maskOn, lineShown]);
   // (a window over everything, a question of the copies, keeps its keys: the field lets go)
@@ -605,6 +609,7 @@ export function App() {
       viewer: viewing.current,
       covered: coveredNow.current,
       quick: quickView.current?.hasKeyboard() ?? false,
+      usage: usageKeys.current,
       tab: (back) => viewer.current?.tab(back),
       scroll: (dx, dy) => quickView.current?.scroll(dx, dy),
       selectAll: () => quickView.current?.selectAll(),
@@ -644,6 +649,16 @@ export function App() {
   const asker = askedBy === undefined ? null : { name: shownName(agents?.agents, askedBy), does: snapshot?.ops.askedFor ?? "" };
   // (one key: the same view when it changes side)
   const quick = snapshot?.preview ? <PreviewPane key="preview" ref={quickView} preview={snapshot.preview} paused={snapshot.viewer !== null} /> : null;
+  // the measure (Ctrl Maj U) takes the same place; never with the quick view (decision 72)
+  const side = quick ?? (snapshot?.diskUsage ? <DiskUsagePane key="usage" view={snapshot.diskUsage} /> : null);
+  // decision 127: a click in the measure gives it the keyboard, as in the quick view; a click in
+  // the other pane gives the keyboard back to it (Rust's Tab, decision 70, either way)
+  const clickKeys = (event: PointerEvent) => {
+    const usage = snapshot?.diskUsage;
+    if (!usage || !(event.target instanceof Element)) return;
+    const inUsage = event.target.closest(".l8-usage") !== null;
+    if (inUsage !== usage.keys && (inUsage || event.target.closest(".hold-pane") !== null)) act("otherPane");
+  };
   const barShown = sidebarOn && (!narrowBar || over);
   const barRight = snapshot?.sidebar.settings.side === "right";
   return (
@@ -677,18 +692,18 @@ export function App() {
           />
         )}
         <div className="hold-body">
-          <main className="hold-bench">
+          <main className="hold-bench" onPointerDownCapture={clickKeys}>
             {snapshot?.panes.map((pane, i) =>
-              quick && i !== snapshot.activePane ? (
-                quick
+              side && i !== snapshot.activePane ? (
+                side
               ) : (
                 <Pane
                   key={i}
                   pane={pane}
                   name={i === 0 ? "Volet gauche" : "Volet droit"}
                   active={i === snapshot.activePane}
-                  split={snapshot.split || quick !== null}
-                  twoPanes={snapshot.split && quick === null}
+                  split={snapshot.split || side !== null}
+                  twoPanes={snapshot.split && side === null}
                   drives={snapshot.drives}
                   index={i}
                   drivesOpen={drivesOn === i}
@@ -711,7 +726,7 @@ export function App() {
                 />
               ),
             )}
-            {snapshot?.panes.length === 1 && quick}
+            {snapshot?.panes.length === 1 && side}
           </main>
           {snapshot && lineShown && (
             <CommandLine
