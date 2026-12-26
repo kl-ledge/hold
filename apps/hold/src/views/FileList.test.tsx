@@ -413,3 +413,42 @@ test("a drag keeps the generation it was pressed at: after the list changed, Rus
   letGo();
   expect(invoke).toHaveBeenCalledWith("drag_mark", { tab: tab.id, generation: 9, anchor: 1, row: 3, add: false, first: true });
 });
+
+test("lot 8: a group's header, the tags' dots before the name, the Git column's word", async () => {
+  const { cellsOf } = await import("../lib/columns");
+  const rows: Row[] = [
+    ["Fichiers TXT", "", "2", "", "group", null, 0, null, null],
+    ["a", "txt", "1 o", "21/12/2026 10:12", "file", null, 0, null, null],
+    ["b", "txt", "1 o", "21/12/2026 10:12", "file", null, 0, null, null],
+  ];
+  const cache = new RowCache(
+    async (_tab, generation, start) => ({ generation, start, rows, tags: [[], ["red", "blue"], []], git: [null, "conflicted", null] }),
+    () => {},
+  );
+  const tab: TabView = { ...base, rowCount: 3, cursor: 1, generation: 9, groupRows: [0] };
+  cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
+  cache.ensure(0, 2);
+  await act(async () => {});
+  const cells = cellsOf(
+    [
+      { id: "name", width: null },
+      { id: "git", width: null },
+    ],
+    false,
+  );
+  const { container } = render(<FileList tab={tab} cells={cells} cache={cache} onLayout={() => {}} steer={{ current: 0 }} />);
+  await act(async () => {});
+  const head = container.querySelector<HTMLElement>('[data-row="0"]')!;
+  expect(head.getAttribute("aria-expanded")).toBe("true");
+  expect(head.textContent).toBe("Fichiers TXT2");
+  const dots = [...container.querySelectorAll('[data-row="1"] .hold-tag-dot')].map((d) => d.className);
+  expect(dots).toEqual(["hold-tag-dot is-red", "hold-tag-dot is-blue"]);
+  expect(container.querySelector('[data-row="2"] .hold-tag-dots')).toBeNull();
+  const git = container.querySelector<HTMLElement>('[data-row="1"] .hold-row-git')!;
+  expect([git.textContent, git.className]).toEqual(["en conflit", "hold-row-git is-conflicted"]);
+  // a clean row: an empty cell
+  expect(container.querySelector('[data-row="2"] .hold-row-git')!.textContent).toBe("");
+  // a click on the header folds it; folded, its chevron says so
+  fireEvent.mouseDown(head, { button: 0 });
+  expect(invoke).toHaveBeenCalledWith("group_toggle", { tab: tab.id, row: 0 });
+});

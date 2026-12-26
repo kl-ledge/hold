@@ -489,8 +489,6 @@ impl Action {
                 | Action::NewWindow
                 | Action::MainMenu
                 | Action::Help
-                | Action::GroupBy
-                | Action::Tag
         )
     }
 
@@ -1207,6 +1205,8 @@ mod tests {
     /// `ZoomOut`'s; `TabGo(1)` for
     /// « Aller à l'onglet 1 à 9 », `QuickJump('A')` for « Saut rapide par nom ».
     const DONE: &[(&str, Action)] = &[
+        ("Étiquette", Action::Tag),
+        ("Regrouper par", Action::GroupBy),
         ("Ouvrir le fichier ou entrer dans le dossier", Action::Open),
         ("Dossier parent", Action::Parent),
         ("Entrer dans l’archive ou le dossier", Action::EnterArchive),
@@ -1444,16 +1444,16 @@ mod tests {
     }
 
     #[test]
-    fn group_by_and_tag_are_greyed_lines_without_keys_until_pr_32() {
-        // decision 216: announced in the catalogue, never in the table the views match
+    fn group_by_and_tag_are_coded_without_keys() {
+        // decision 216, unmasked by PR 32 (decision 256): coded, to assign, no key by default
         for (action, label) in [
             (Action::GroupBy, "Regrouper par"),
             (Action::Tag, "Étiquette"),
         ] {
-            assert!(!action.is_coded(), "{label}");
+            assert!(action.is_coded(), "{label}");
             let line = CatalogLine::of(action).expect(label);
             assert_eq!(line.label, label);
-            assert!(line.not_yet(), "{label}");
+            assert!(!line.not_yet(), "{label}");
             assert!(shortcuts_md().contains_key(label), "{label}");
             for scheme in [KeyScheme::Hold, KeyScheme::Explorer] {
                 assert!(
