@@ -40,6 +40,7 @@ use windows::Win32::Storage::FileSystem::{
 };
 use windows::core::{HRESULT, PCWSTR, PWSTR};
 
+use super::bin_reads::{READS, What};
 use super::fileops::{Tracker, hresult, lock, plain_key};
 use crate::read::is_online_only;
 use crate::trace::trace;
@@ -511,7 +512,9 @@ pub fn recycle(paths: &[PathBuf], tracker: &Arc<Tracker>) -> Vec<PathBuf> {
     }
     let sizes: Vec<(u64, bool)> = paths.iter().map(|p| size_of_parallel(p)).collect();
     let settings = bin_settings(Path::new(&root));
-    let Some(already) = held_in(&bin).or_else(|| bin_size(&root)) else {
+    let records = || READS.read(&bin, What::Records, true, || held_in(&bin));
+    let windows = || READS.read(&bin, What::Windows, true, || bin_size(&root));
+    let Some(already) = records().or_else(windows) else {
         return all();
     };
     let adding: u64 = sizes
@@ -777,12 +780,18 @@ fn policy_room() -> Option<u32> {
 }
 
 /// Bytes this user's bin on the drive `root` holds, by Windows' count or by the records, whichever
-/// is more; 0 when it was never made. `None` when Windows does not say.
+/// is more; 0 when it was never made. `None` when Windows does not say. Each count is read once
+/// for as long as the bin folder keeps its time ([`bin_reads`](super::bin_reads)).
 fn held(root: &str) -> Option<u64> {
     let bin = PathBuf::from(format!(r"{root}$Recycle.Bin\{}", current_sid()?));
     match std::fs::symlink_metadata(&bin) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(0),
-        _ => Some(bin_size(root)?.max(held_in(&bin)?)),
+        _ => {
+            let sure = is_ntfs(root);
+            let windows = READS.read(&bin, What::Windows, sure, || bin_size(root))?;
+            let records = READS.read(&bin, What::Records, sure, || held_in(&bin))?;
+            Some(windows.max(records))
+        }
     }
 }
 
@@ -973,6 +982,8 @@ fn update_bin_icon() {
 /// out. Without the icon update File Explorer kept showing an empty bin after items had come
 /// in this way while it was empty.
 pub(crate) fn notify_bin() {
+    // (what the bins hold is read again: Hold just changed one)
+    READS.forget();
     use windows::Win32::UI::Shell::{
         FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, SHCNE_UPDATEDIR, SHCNE_UPDATEITEM,
         SHCNF_IDLIST, SHChangeNotify, SHGetKnownFolderIDList,
@@ -1021,6 +1032,11 @@ pub(crate) mod testing {
         static BIN: std::sync::Mutex<()> = std::sync::Mutex::new(());
         BIN.lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// What the `$I` records of the bin folder `bin` say it holds, read now.
+    pub(crate) fn held_in_for(bin: &Path) -> Option<u64> {
+        held_in(bin)
     }
 
     /// A folder of the test's own in the temp folder, removed when dropped.
@@ -1119,6 +1135,29 @@ mod tests {
             Box::new(|_, _, _| {}),
             Arc::new(AtomicBool::new(false)),
         ))
+    }
+
+    /// Hold's own change to a bin (`notify_bin`) forgets what was kept: the next check reads the
+    /// bin again, even though its folder's time has not moved (a fake bin, untouched here).
+    #[test]
+    fn notify_bin_forgets_what_the_bins_hold() {
+        // (the tests that recycle call notify_bin too: none runs while this one counts)
+        let _bin = hold_bin();
+        let s = Scratch::new("notify-forgets");
+        let bin = s.0.join("$Recycle.Bin").join("S-1-5-21-1");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::thread::sleep(super::super::bin_reads::RACY + std::time::Duration::from_millis(100));
+        let n = std::cell::Cell::new(0);
+        let read = || {
+            n.set(n.get() + 1);
+            Some(7)
+        };
+        assert_eq!(READS.read(&bin, What::Records, true, read), Some(7));
+        assert_eq!(READS.read(&bin, What::Records, true, read), Some(7));
+        assert_eq!(n.get(), 1, "the second check takes the kept read");
+        notify_bin();
+        assert_eq!(READS.read(&bin, What::Records, true, read), Some(7));
+        assert_eq!(n.get(), 2, "after notify_bin the bin is read again");
     }
 
     /// What the bin holds is read from its records, and a folder's size is walked on several
@@ -1644,5 +1683,146 @@ mod tests {
         if let Err(e) = r {
             std::panic::resume_unwind(e);
         }
+    }
+}
+
+/// On the test volume « hold-test » only (a VHD the owner mounted as T:), never another drive:
+/// `HOLD_BIN_PROOF_ROOT=T:\ cargo test -p hold-win on_t_ -- --ignored --nocapture`. Its bin is
+/// filled with `HOLD_BIN_PROOF_ITEMS` items (10,400 by default) and emptied at the end, failed or not.
+#[cfg(test)]
+mod on_the_test_volume {
+    use super::super::bin_reads::RACY;
+    use super::testing::hold_bin;
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+    use std::time::{Duration, Instant};
+
+    const ROOT: &str = "T:\\";
+
+    fn tracker() -> Arc<Tracker> {
+        Arc::new(Tracker::new(
+            Box::new(|_, _, _| {}),
+            Arc::new(AtomicBool::new(false)),
+        ))
+    }
+
+    fn label(root: &str) -> String {
+        let w = wide(root);
+        let mut name = [0u16; 64];
+        // SAFETY: `w` is a NUL-terminated root path; `name` is a writable buffer whose length the
+        // slice gives; the other answers are not asked for.
+        // https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-getvolumeinformationw
+        let _ = unsafe {
+            GetVolumeInformationW(PCWSTR(w.as_ptr()), Some(&mut name), None, None, None, None)
+        };
+        from_wide(&name)
+    }
+
+    /// At the end, failed or not: the test's folder removed and the bin of T: (only) emptied.
+    struct CleanAtEnd(PathBuf);
+
+    impl Drop for CleanAtEnd {
+        fn drop(&mut self) {
+            use windows::Win32::UI::Shell::{
+                SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND, SHEmptyRecycleBinW,
+            };
+            let _ = std::fs::remove_dir_all(&self.0);
+            if ROOT != "T:\\" || label(ROOT) != "hold-test" {
+                return;
+            }
+            let w = wide(ROOT);
+            // SAFETY: `w` is the NUL-terminated root T:\, never null (a null root would empty
+            // every drive's bin); no window is given and nothing is asked.
+            // https://learn.microsoft.com/windows/win32/api/shellapi/nf-shellapi-shemptyrecyclebinw
+            let _ = unsafe {
+                SHEmptyRecycleBinW(
+                    None,
+                    PCWSTR(w.as_ptr()),
+                    SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND,
+                )
+            };
+        }
+    }
+
+    #[test]
+    #[ignore = "on the test volume hold-test (T:) only"]
+    fn on_t_an_agent_s_recycle_reads_the_bin_once() {
+        let asked = std::env::var("HOLD_BIN_PROOF_ROOT").is_ok_and(|r| r == ROOT);
+        if !asked || label(ROOT) != "hold-test" {
+            eprintln!("NOT RUN: needs HOLD_BIN_PROOF_ROOT=T:\\ and T: labelled hold-test");
+            return;
+        }
+        let _bin = hold_bin();
+        let dir = PathBuf::from(format!(r"{ROOT}hold-bin-measure-{}", std::process::id()));
+        let _clean = CleanAtEnd(dir.clone());
+        std::fs::create_dir_all(&dir).unwrap();
+        let n: usize = std::env::var("HOLD_BIN_PROOF_ITEMS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(10_400);
+        let files: Vec<PathBuf> = (0..n)
+            .map(|i| {
+                let p = dir.join(format!("f{i:05}.txt"));
+                std::fs::write(&p, b"hold").unwrap();
+                p
+            })
+            .collect();
+        for some in files.chunks(400) {
+            assert!(
+                recycle(some, &tracker()).is_empty(),
+                "the fast way takes them"
+            );
+        }
+        let never = || false;
+        let probe = |name: &str| {
+            let p = dir.join(name);
+            std::fs::write(&p, b"probe").unwrap();
+            vec![p]
+        };
+
+        // before: each check reads, as it did (the two looks of `not_for_bin`, then the renames)
+        std::thread::sleep(RACY + Duration::from_millis(100));
+        let a = probe("a.txt");
+        let t = Instant::now();
+        READS.forget();
+        let first = not_for_bin(&a, &never);
+        READS.forget();
+        let second = not_for_bin(&a, &never);
+        READS.forget();
+        assert!(recycle(&a, &tracker()).is_empty());
+        let before = t.elapsed();
+
+        // with the kept reads
+        std::thread::sleep(RACY + Duration::from_millis(100));
+        let b = probe("b.txt");
+        let made = READS.made();
+        let t = Instant::now();
+        let first_kept = not_for_bin(&b, &never);
+        let second_kept = not_for_bin(&b, &never);
+        assert_eq!(
+            READS.made() - made,
+            2,
+            "one read of each count for both looks"
+        );
+        assert!(recycle(&b, &tracker()).is_empty());
+        let after = t.elapsed();
+        assert_eq!(READS.made() - made, 2, "the renames take the kept read too");
+        assert!(
+            first.is_empty()
+                && second.is_empty()
+                && first_kept.is_empty()
+                && second_kept.is_empty()
+        );
+
+        // what is kept is what a new read says
+        std::thread::sleep(RACY + Duration::from_millis(100));
+        let kept = (held(ROOT), held(ROOT));
+        READS.forget();
+        assert_eq!(kept.0, held(ROOT), "the kept count is the one read now");
+        assert_eq!(kept.0, kept.1);
+        eprintln!(
+            "MEASURE {n} items in the bin of T:, one agent's Recycle (two looks, then the renames): {before:?} before, {after:?} with the kept reads; held {:?} bytes",
+            kept.0
+        );
     }
 }

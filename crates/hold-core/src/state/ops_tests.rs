@@ -102,6 +102,7 @@ pub(super) fn running_copy(core: &mut Core, dest: &str, disk: u32) -> OpId {
         Lanes {
             disks: vec![disk],
             network: false,
+            connections: Vec::new(),
         },
     );
     assert!(fx.op_run.contains(&job.id));
@@ -621,6 +622,7 @@ fn short_ops_skip_queue() {
         Lanes {
             disks: vec![0, 1],
             network: false,
+            connections: Vec::new(),
         },
     );
     assert_eq!(fx.op_run, [id]);
@@ -638,6 +640,7 @@ fn queue_runs_by_lanes_and_says_why_one_waits() {
         Lanes {
             disks: vec![1],
             network: false,
+            connections: Vec::new(),
         },
     );
     assert!(fx.op_run.is_empty(), "the same disk: it waits");
@@ -943,6 +946,7 @@ fn indicator_sums_running_ops_and_counts_waiting() {
             Lanes {
                 disks: vec![1],
                 network: false,
+                connections: Vec::new(),
             },
         );
     }
