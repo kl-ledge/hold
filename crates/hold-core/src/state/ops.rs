@@ -420,6 +420,8 @@ pub(crate) struct Ops {
     /// The cut copies' cards show although [`super::cut::SHOW_CUT_COPIES`] is off: for the
     /// snapshot's fixture only ([`Core::show_cut_copies`]).
     pub(super) cut_shown: bool,
+    /// The cut copies resumed, until their operation ends: one that did not happen comes back.
+    pub(super) resuming: Vec<super::cut::Cut>,
 }
 
 /// An operation that did nothing, for want of its archive's password: to start again as it was.
@@ -1794,6 +1796,8 @@ impl Core {
             return fx;
         }
         if let Some(op) = self.leave_queue(id, &mut fx) {
+            // (a resume that never started: its journal is untouched)
+            self.cut_resumed(&op.work, true);
             self.give_back(op.origin);
         } else if self.ops.list.iter().any(|o| o.id == id && o.running()) {
             fx.op_control.push((id, OpControl::Cancel));
@@ -1965,6 +1969,9 @@ impl Core {
                 return fx;
             }
         };
+        // (a resume that did not happen: its cut copy comes back — review C6)
+        let work = self.ops.list[at].work.clone();
+        self.cut_resumed(&work, outcome.cut_kept);
         // (closed without a card: a window or the alert line says it)
         let own = self.ops.list[at].work.archive();
         let archive = outcome.archive.as_deref().or(own).map(Path::to_path_buf);

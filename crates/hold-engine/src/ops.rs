@@ -775,6 +775,17 @@ pub mod words {
     /// A « Remplacer » found another file than the one its question showed.
     pub const NOT_REPLACED: &str =
         "Ce fichier a changé depuis la question : il n'a pas été remplacé.";
+    /// A resume found another file at this one's place, come there since Hold stopped (lot 8).
+    pub const CAME_SINCE: &str = "Un autre fichier a pris sa place depuis l'arrêt de Hold : il est gardé, et celui-ci n'est pas copié.";
+    /// A resume found its journal open: the copy goes on elsewhere.
+    pub const CUT_GOING_ON: &str = "Cette copie est déjà en cours dans un autre Hold.";
+    /// A resume found its journal unreadable: the cut copy is forgotten.
+    pub const CUT_UNREADABLE: &str =
+        "Cette copie ne peut plus être reprise : son journal est illisible.";
+    /// A resume whose source or destination is not there: nothing is done, the card stays.
+    pub fn cut_not_there(path: &str) -> String {
+        format!("{path} est introuvable : rien n'a été repris, la copie reste coupée.")
+    }
     /// What has that name there has the item's number: the same one by another path, most often.
     pub const LOOKS_THE_SAME: &str = "Cet élément et celui qui porte son nom dans le dossier de destination semblent être le même : il est laissé tel quel.";
     /// A question got no answer for this item.
