@@ -1176,6 +1176,7 @@
   "dialog": null,
   "preview": null,
   "diskUsage": null,
+  "duplicates": null,
   "viewer": null,
   "search": null,
   "indexTip": "",
