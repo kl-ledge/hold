@@ -766,6 +766,15 @@ impl Hub {
         lock(&self.inner.core).complete(text)
     }
 
+    /// The question before removing connection `id` (decision 42), read under the lock; `None`
+    /// for a connection gone.
+    pub fn connection_delete_question(
+        &self,
+        id: hold_core::remote::ConnectionId,
+    ) -> Option<String> {
+        lock(&self.inner.core).connection_delete_question(id)
+    }
+
     /// The commands run, the most recent first.
     pub fn command_history(&self) -> Vec<String> {
         lock(&self.inner.core).command_history()

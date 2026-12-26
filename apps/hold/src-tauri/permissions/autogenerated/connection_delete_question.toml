@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-connection-delete-question"
+description = "Enables the connection_delete_question command without any pre-configured scope."
+commands.allow = ["connection_delete_question"]
+
+[[permission]]
+identifier = "deny-connection-delete-question"
+description = "Denies the connection_delete_question command without any pre-configured scope."
+commands.deny = ["connection_delete_question"]
