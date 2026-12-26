@@ -576,16 +576,18 @@ test("while the measure has the keyboard (Tab, decision 70), only its keys go to
     [{ key: "Tab", code: "Tab" }, "otherPane"],
     [{ key: "Escape", code: "Escape" }, "searchStop"],
     [{ key: "Enter", code: "Enter" }, "open"],
+    // (Space and F8 go to Rust, which acts on them only in the list of doublons, decision 202)
+    [{ key: " ", code: "Space" }, "mark"],
+    [{ key: "F8", code: "F8" }, "delete"],
   ] as const) {
     const { ran, event } = keydownIn(usage, init);
     expect(ran, init.key).toEqual([action]);
     expect(event.defaultPrevented, init.key).toBe(true);
   }
-  // (F8 never aims at a hidden cursor; nor do the keys the window handles itself: Maj F10, Ctrl S, Alt F1)
+  // (nor do the keys the window handles itself: Maj F10, Ctrl S, Alt F1)
   for (const init of [
     { key: "a", code: "KeyA" },
     { key: "é", code: "Digit2" },
-    { key: "F8", code: "F8" },
     { key: "F10", code: "F10", shiftKey: true },
     { key: "s", code: "KeyS", ctrlKey: true },
     { key: "F1", code: "F1", altKey: true },
@@ -689,6 +691,54 @@ test("the quick view with the keyboard: arrows and pages scroll it, Tab and Éch
   expect(keydownIn(quick, { key: "ArrowDown", code: "ArrowDown", altKey: true }).ran).toEqual(["history"]);
   // from the list, they are the list's
   expect(keydownIn({}, { key: "ArrowDown", code: "ArrowDown" }).ran).toEqual(["down"]);
+});
+
+test("a video or a sound: Espace, ← → and M go to the player first, in the quick view and in the viewer (decision 185)", () => {
+  for (const where of [{ quick: true }, { viewer: true }]) {
+    const media = { ...where, media: true };
+    expect(keydownIn(media, { key: " ", code: "Space" }).ran, JSON.stringify(where)).toEqual(["mediaPlay"]);
+    expect(keydownIn(media, { key: "ArrowLeft", code: "ArrowLeft" }).ran).toEqual(["mediaBack"]);
+    expect(keydownIn(media, { key: "ArrowRight", code: "ArrowRight" }).ran).toEqual(["mediaForward"]);
+    expect(keydownIn(media, { key: "m", code: "KeyM" }).ran).toEqual(["mediaMute"]);
+    expect(keydownIn(media, { key: "ArrowRight", code: "ArrowRight" }).event.defaultPrevented).toBe(true);
+    // held down, ← → go on; Espace does not play and pause by itself
+    expect(keydownIn(media, { key: "ArrowRight", code: "ArrowRight", repeat: true }).ran).toEqual(["mediaForward"]);
+    expect(keydownIn(media, { key: " ", code: "Space", repeat: true }).ran).toEqual([]);
+  }
+  // in the viewer ↑ ↓ still change the file; the others keep their sense
+  expect(keydownIn({ viewer: true, media: true }, { key: "ArrowDown", code: "ArrowDown" }).ran).toEqual(["viewerNext"]);
+  expect(keydownIn({ viewer: true, media: true }, { key: "ArrowUp", code: "ArrowUp" }).ran).toEqual(["viewerPrevious"]);
+  expect(keydownIn({ viewer: true, media: true }, { key: "Escape", code: "Escape" }).ran).toEqual(["viewerClose"]);
+  expect(keydownIn({ quick: true, media: true }, { key: "Tab", code: "Tab" }).ran).toEqual(["focusPreview"]);
+  // from the list, the player has no key: Espace marks, ← → are the list's
+  expect(keydownIn({ media: true }, { key: " ", code: "Space" }).ran).not.toContain("mediaPlay");
+});
+
+test("in the viewer, after a click on the player's bar or « Muet », Espace still plays; Entrée presses the button", () => {
+  const button = () => {
+    const b = document.createElement("button");
+    b.className = "l8-seek";
+    return b;
+  };
+  const space = keydownIn({ viewer: true, media: true }, { key: " ", code: "Space" }, button());
+  expect(space.ran).toEqual(["mediaPlay"]);
+  expect(space.event.defaultPrevented).toBe(true);
+  const enter = keydownIn({ viewer: true, media: true }, { key: "Enter", code: "Enter" }, button());
+  expect([enter.ran, enter.event.defaultPrevented]).toEqual([[], false]);
+  // without a player, Espace is the focused button's, as before
+  expect(keydownIn({ viewer: true, media: false }, { key: " ", code: "Space" }, button()).event.defaultPrevented).toBe(false);
+});
+
+test("without a video or a sound (SHOW_MEDIA off, or any other content), no key changes", () => {
+  const quick = { quick: true, media: false };
+  expect(keydownIn(quick, { key: " ", code: "Space" }).ran).toEqual(["scrollPageDown"]);
+  expect(keydownIn(quick, { key: "ArrowLeft", code: "ArrowLeft" }).views.scroll).toHaveBeenCalledWith(-40, 0);
+  expect(keydownIn(quick, { key: "m", code: "KeyM" }).ran).toEqual([]);
+  const viewer = { viewer: true, media: false };
+  expect(keydownIn(viewer, { key: "ArrowLeft", code: "ArrowLeft" }).ran).toEqual(["viewerPrevious"]);
+  expect(keydownIn(viewer, { key: "ArrowRight", code: "ArrowRight" }).ran).toEqual(["viewerNext"]);
+  expect(keydownIn(viewer, { key: " ", code: "Space" }).ran).toEqual(["scrollPageDown"]);
+  expect(keydownIn(viewer, { key: "m", code: "KeyM" }).ran).toEqual([]);
 });
 
 test("the text's keys stay in the quick view: Ctrl C, Ctrl X, Shift arrows and Ctrl A touch no file", () => {
