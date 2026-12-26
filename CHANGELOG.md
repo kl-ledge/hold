@@ -2,6 +2,12 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
+## Unreleased
+
+### Changes
+
+- agents: what Claude Code reads of Hold's tools as it starts is shorter
+
 ## 0.9.5 - 2026-12-25
 
 The sidebar is back, shown by default: the favourites, Windows' own folders at their real place (OneDrive included), the drives with their free space, and the recent folders for those who want them. A click opens a folder in the active pane. What it shows, in which order, on which side and how wide is set in place or in Paramètres › Barre latérale; the « Barre latérale » button or Ctrl Maj B hides it. Connexions comes with the remote sources.
