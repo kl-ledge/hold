@@ -5,7 +5,8 @@ import { intents } from "../lib/ipc";
 import type { RowCache } from "../lib/rowCache";
 import { send } from "../lib/send";
 import { clickRow } from "../lib/clickRow";
-import { onRows, pressToDrag } from "../lib/dragSelect";
+import { carryOut } from "../lib/dragDrop";
+import { clickWaits, onRows, pressToDrag } from "../lib/dragSelect";
 import { rightClick } from "../lib/contextMenu";
 import { ROW_HIDDEN, ROW_MARKED, type Row, type Copied, type TabView } from "../lib/snapshot";
 import { lights } from "../lib/copyFlash";
@@ -88,11 +89,14 @@ export function IconGrid({
   });
   const press = (e: ReactMouseEvent<HTMLDivElement>) => {
     const grid = ref.current;
-    if (e.button !== 0 || !grid || !onRows(e, grid)) return;
+    // (the right button only carries marks out, PR 15)
+    if ((e.button !== 0 && e.button !== 2) || !grid || !onRows(e, grid)) return;
+    // (the grid as it was pressed: a drag past the threshold carries what was pressed, not a grid redrawn since)
+    const generation = now.current.tab.generation;
     pressToDrag(e, {
       list: grid,
       tab: tab.id,
-      generation: now.current.tab.generation,
+      generation,
       // (in the order of the tiles: the line under the pointer, the column nearest it)
       rowAt: (x, y) => {
         const { tab: drawn, columns: across } = now.current;
@@ -107,6 +111,7 @@ export function IconGrid({
         return drawn === undefined ? undefined : (drawn.row[6] & ROW_MARKED) !== 0;
       },
       steer,
+      carry: (row) => send("drag_out", carryOut(tab.id, generation, row)),
     });
   };
   useKeptPlace(ref, view.measured, steer, tab.id, { list: `icons:${tab.path}:${tab.generation}`, cursor: tab.cursor }, put);
@@ -131,8 +136,11 @@ export function IconGrid({
         aria-current={cursor ? "true" : undefined}
         className={`hold-tile${cursor ? " is-cursor" : ""}${hidden ? " is-hidden" : ""}${marked ? " is-marked" : ""}`}
         style={{ left: `${TILE.pad + (i % columns) * pitchX}px`, top: `${TILE.pad + Math.floor(i / columns) * pitchY}px` }}
+        data-row={i}
+        data-generation={generation}
+        data-kind={drawn?.row[4]}
         onMouseDown={(e) => {
-          if (e.button !== 0) return;
+          if (e.button !== 0 || clickWaits(e, marked)) return;
           steer.current++;
           clickRow(e, tab.id, generation, i);
         }}
