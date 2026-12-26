@@ -256,6 +256,16 @@ type Ask =
   | { kind: "disk"; side: FileSide; at: string; rest: FileSide[]; thenClose: boolean }
   | { kind: "noBin"; side: FileSide; rest: FileSide[]; thenClose: boolean };
 
+/**
+ * When a file changed on the disk, in a sentence: « à 10:42 » the same day, « le 25/12/2026 à 10:42 » another (design-ux).
+ * @param at - Rust's time, « 10:42 » or « 25/12/2026 10:42 ».
+ * @returns The words.
+ */
+function when(at: string): string {
+  const [day, time] = at.split(" ");
+  return time === undefined ? `à ${at}` : `le ${day} à ${time}`;
+}
+
 /** « à gauche », « à droite ». */
 const SIDE = { left: "à gauche", right: "à droite" } as const;
 
@@ -295,7 +305,7 @@ function Question({
   } else if (ask.kind === "disk") {
     const side = SIDE[ask.side];
     title = `« ${view[ask.side].name} » a changé sur le disque`;
-    text = `${side[0]!.toUpperCase()}${side.slice(1)}, le fichier a été modifié ${ask.at.includes("/") ? "le" : "à"} ${ask.at} par un autre programme, après l’ouverture de cet écran. L’enregistrer remplacerait ce changement ; l’ancienne version irait à la corbeille.`;
+    text = `${side[0]!.toUpperCase()}${side.slice(1)}, le fichier a été modifié ${when(ask.at)} par un autre programme, après l’ouverture de cet écran. L’enregistrer remplacerait ce changement ; l’ancienne version irait à la corbeille.`;
   } else {
     title = `Enregistrer « ${view[ask.side].name} » ?`;
     text = `Ce lecteur n’a pas de corbeille : l’ancienne version de « ${view[ask.side].name} », ${SIDE[ask.side]}, sera remplacée pour de bon.`;
@@ -729,7 +739,7 @@ export function CompareFilesDialog({ view }: { view: CompareFilesView }) {
         )}
         {refusal && (
           <div className="hold-cmpf-ro" role="alert">
-            {refusal}
+            {`Enregistrement impossible : ${refusal}`}
           </div>
         )}
         {note && <div className="hold-modal-note">{note}</div>}
