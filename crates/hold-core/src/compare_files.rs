@@ -306,6 +306,14 @@ impl Text {
         let n = lines.len();
         self.ends.splice(at.clone(), std::iter::repeat_n(end, n));
         self.lines.splice(at, lines);
+        // (only the last line may go without an end: the old last one, now followed by
+        // another, takes the text's)
+        let last = self.ends.len().saturating_sub(1);
+        for e in &mut self.ends[..last] {
+            if e.is_empty() {
+                *e = end;
+            }
+        }
         if let Some(last) = self.ends.last_mut() {
             if open {
                 *last = "";
