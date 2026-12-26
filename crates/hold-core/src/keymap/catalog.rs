@@ -802,6 +802,30 @@ pub static CATALOG: &[CatalogLine] = &[
         None,
     ),
     line(
+        "Lire une vidéo ou un son, la mettre en pause",
+        KeyCategory::Preview,
+        Action::MediaPlay,
+        None,
+    ),
+    line(
+        "Reculer de 5 secondes",
+        KeyCategory::Preview,
+        Action::MediaBack,
+        None,
+    ),
+    line(
+        "Avancer de 5 secondes",
+        KeyCategory::Preview,
+        Action::MediaForward,
+        None,
+    ),
+    line(
+        "Couper le son, le rendre",
+        KeyCategory::Preview,
+        Action::MediaMute,
+        None,
+    ),
+    line(
         "Palette de commandes",
         KeyCategory::WindowTools,
         Action::CommandPalette,

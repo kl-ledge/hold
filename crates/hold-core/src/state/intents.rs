@@ -388,6 +388,10 @@ impl Core {
             | Action::ScrollPageDown
             | Action::ScrollTop
             | Action::ScrollBottom
+            | Action::MediaPlay
+            | Action::MediaBack
+            | Action::MediaForward
+            | Action::MediaMute
             | Action::FocusPreview => {}
             // « Rechercher partout », taken by `act` (`state/search.rs`)
             Action::SearchEverywhere
