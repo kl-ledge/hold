@@ -364,7 +364,11 @@ fn a_schema_is_plain_and_keeps_its_arguments() {
     // (those the server gives)
     for tool in Server::tool_router().list_all() {
         let schema = serde_json::to_value(&tool.input_schema).unwrap();
-        assert!(schema.get("$schema").is_none(), "{}", tool.name);
+        let text = schema.to_string();
+        // (`plain` does not go into these)
+        for part in ["\"$schema\"", "\"$defs\"", "\"anyOf\"", "\"format\":\"uint"] {
+            assert!(!text.contains(part), "{}: {part}", tool.name);
+        }
     }
 }
 
