@@ -432,6 +432,10 @@ pub struct TabView {
     /// or « Git trop lent ici ». Absent outside a repository, without Git, and until known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git: Option<crate::state::GitLine>,
+    /// « Regrouper par » (lot 8): the tab's grouping, for the check of its menu. Absent when
+    /// the tab is not grouped.
+    #[serde(default, skip_serializing_if = "crate::groups::GroupBy::is_none")]
+    pub group_by: crate::groups::GroupBy,
 }
 
 /// A folder of the history popup.
@@ -860,6 +864,7 @@ impl Core {
             }),
             results,
             git: tab.git.line(),
+            group_by: tab.group_by,
         }
     }
 }

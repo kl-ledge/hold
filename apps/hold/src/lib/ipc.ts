@@ -38,6 +38,7 @@ import type {
   SyncPart,
   TabId,
   TagColor,
+  GroupBy,
 } from "./snapshot";
 import { isCompareLines, isRowsPage } from "./snapshotGuards";
 
@@ -619,6 +620,24 @@ export const tagClear = (tab: TabId) => intent<void>("tag_clear", { tab });
  * @returns The command's pending result.
  */
 export const tagRename = (color: TagColor, name: string) => intent<void>("tag_rename", { color, name });
+
+// ---- Lot 8: « Regrouper par » (masked until PR 32, decision 216) ----
+
+/**
+ * « Regrouper par › … » in tab `tab`'s menu: its list grouped by `by` (« Rien »: `none`). The folded groups open again.
+ * @param tab - The tab.
+ * @param by - The grouping.
+ * @returns The command's pending result.
+ */
+export const groupBy = (tab: TabId, by: GroupBy) => intent<void>("group_by", { tab, by });
+
+/**
+ * A click on the group header at `row` of tab `tab`: its group folds, or opens.
+ * @param tab - The tab.
+ * @param row - The header's row.
+ * @returns The command's pending result.
+ */
+export const groupToggle = (tab: TabId, row: number) => intent<void>("group_toggle", { tab, row });
 
 /**
  * The six names, in the menu's order (« Rouge »… until renamed).

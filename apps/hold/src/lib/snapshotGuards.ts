@@ -27,6 +27,7 @@ import type {
   FileState,
   FunctionKey,
   GitLine,
+  GroupBy,
   HistoryPlace,
   Indicator,
   KeyBinding,
@@ -295,7 +296,8 @@ function isTabView(value: unknown): value is TabView {
     value.history.every(isHistoryPlace) &&
     (value.rename === null || isRename(value.rename)) &&
     (value.results === null || isResultsTab(value.results)) &&
-    (value.git === undefined || isGitLine(value.git))
+    (value.git === undefined || isGitLine(value.git)) &&
+    (value.groupBy === undefined || isGroupBy(value.groupBy))
   );
 }
 
@@ -307,6 +309,12 @@ function isFileStateOrClean(value: unknown): value is FileState | null {
 }
 
 /** The pane line's Git part (lot 8, PR 30): the branch, or too slow. */
+const GROUP_BYS: readonly string[] = ["none", "type", "date", "size", "tag", "git"];
+
+function isGroupBy(value: unknown): value is GroupBy {
+  return typeof value === "string" && GROUP_BYS.includes(value);
+}
+
 function isGitLine(value: unknown): value is GitLine {
   if (!isRecord(value)) return false;
   if (value.kind === "slow") return true;
@@ -1061,7 +1069,7 @@ function isSearch(value: unknown): value is SearchView {
   );
 }
 
-const ROW_KINDS: readonly string[] = ["up", "dir", "file"];
+const ROW_KINDS: readonly string[] = ["up", "dir", "file", "group"];
 
 function isRow(value: unknown): value is Row {
   return (

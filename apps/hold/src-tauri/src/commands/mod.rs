@@ -19,6 +19,7 @@ pub mod disk_usage;
 pub mod dnd;
 pub mod drives;
 pub mod favorites;
+pub mod groups;
 pub mod jumps;
 pub mod line;
 pub mod links;

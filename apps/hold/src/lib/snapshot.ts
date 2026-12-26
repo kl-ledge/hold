@@ -287,6 +287,8 @@ export interface TabView {
   results: ResultsTab | null;
   /** Lot 8 (PR 30, decision 208): the pane line's Git part, beside the folder; absent without Git or out of a repository. */
   git?: GitLine;
+  /** Lot 8: the tab's « Regrouper par », for the check of its menu; absent when it is not grouped. */
+  groupBy?: GroupBy;
 }
 
 /** Lot 8 (PR 30): a file's Git state, or a folder's from what it holds (decision 208). */
@@ -1726,8 +1728,8 @@ export interface FunctionKey {
   enabled: boolean;
 }
 
-/** What a row is. */
-export type RowKind = "up" | "dir" | "file";
+/** What a row is: `group`, a group's header (« Regrouper par », lot 8): its label in `name`, its count in `size`, the other cells empty. */
+export type RowKind = "up" | "dir" | "file" | "group";
 
 /** Flag of a row: hidden, written in secondary text. */
 export const ROW_HIDDEN = 1;
@@ -1735,6 +1737,11 @@ export const ROW_HIDDEN = 1;
 export const ROW_LINK = 2;
 /** Flag of a row: marked, written in coral, weight 600. */
 export const ROW_MARKED = 4;
+/** Flag of a group's header (lot 8): the group is folded. */
+export const ROW_FOLDED = 8;
+
+/** « Regrouper par » (lot 8): a tab's grouping, `none` when not grouped. */
+export type GroupBy = "none" | "type" | "date" | "size" | "tag" | "git";
 
 /** One row: name, ext., size, modified, kind, icon key (`null` until icons come), flags. */
 /** `attributes`: while the Attr. column is shown, `L` read-only, `C` hidden, `S` system, `A` archive (empty without any, and for `..`); `null` otherwise. With Ext. not shown, `name` keeps its extension and `ext` is empty. When the columns shown or their order change, every tab's rows get a new generation (the rows kept are dropped); a width alone changes no row. `color`: the index in `display.colorRules.rules` of the first rule that takes the entry, its colour at that index of the snapshot's `fileColors`; `null` when none does, while the switch is off, and for `..`. When the switch, or the rules' masks and attributes (their count and order too) change, every tab's rows get a new generation; a colour or a name alone changes no row. */
