@@ -652,6 +652,23 @@ impl Core {
         self.focus(p, t, &mut fx);
         self.begin();
         self.tab_mut(p, t).editing = false;
+        // an address typed (`sftp://vps-prod/var/www`), its kind offered (decision 165)
+        match self.typed_address(text) {
+            Some(super::typed::Typing::To(dir)) => {
+                if !path::same(&dir, self.tab(p, t).path()) {
+                    self.go(p, t, Step::To(dir), &mut fx);
+                }
+                self.follow_preview(&mut fx);
+                return fx;
+            }
+            Some(super::typed::Typing::Refused(alert)) => {
+                self.tab_mut(p, t).alert = Some(alert);
+                return fx;
+            }
+            // (the list of the candidates is the view's, PR 9)
+            Some(super::typed::Typing::Choose) => return fx,
+            None => {}
+        }
         // a remote folder by its path (`<sftp c1>/var/www`: history, favourites), its kind
         // offered (PR 2c)
         let remote = crate::remote::RemoteLocation::from_path(Path::new(text.trim()))

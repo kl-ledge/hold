@@ -130,6 +130,9 @@ pub struct SessionView {
     pub button: Option<String>,
     /// What it asks, if it does.
     pub question: Option<RemoteQuestion>,
+    /// « Garder vps-prod.exemple.fr comme connexion », once an address typed without a
+    /// connection has opened (decision 16), until it is used or closed.
+    pub keep: Option<String>,
 }
 
 /// What a session asks.
@@ -167,6 +170,8 @@ struct Live {
     /// The secret typed, until the server takes it (then kept, when the box was ticked) or
     /// refuses it.
     typed: Option<(Secret, bool)>,
+    /// « Garder … comme connexion » is offered.
+    keep: bool,
 }
 
 impl Live {
@@ -210,7 +215,7 @@ impl Core {
             return;
         }
         // (a connection removed meanwhile: the engine has no session, the listing fails)
-        let Some(connection) = self.book.find(at.connection).cloned() else {
+        let Some(connection) = self.any_connection(at.connection).cloned() else {
             fx.list.push(job);
             return;
         };
@@ -224,6 +229,7 @@ impl Core {
                 waiting: vec![job],
                 ask: None,
                 typed: None,
+                keep: false,
             },
         );
         self.connect(at.connection, None, None, fx);
@@ -299,6 +305,11 @@ impl Core {
                 let (connection, slot) = (live.connection.clone(), live.slot());
                 if let Some((secret, true)) = typed {
                     self.keep_secret(&connection, slot, &secret, &mut fx);
+                }
+                if self.offers_keep(id)
+                    && let Some(live) = self.sessions.live.get_mut(&id)
+                {
+                    live.keep = true;
                 }
                 self.resume_listings(waiting, &mut fx);
                 self.follow_preview(&mut fx);
@@ -483,7 +494,7 @@ impl Core {
             Some(live) if matches!(live.state, SessionState::Connecting { .. }) => return fx,
             Some(_) => {}
             None => {
-                let Some(connection) = self.book.find(id).cloned() else {
+                let Some(connection) = self.any_connection(id).cloned() else {
                     return fx;
                 };
                 self.sessions.live.insert(
@@ -495,6 +506,7 @@ impl Core {
                         waiting: Vec::new(),
                         ask: None,
                         typed: None,
+                        keep: false,
                     },
                 );
             }
@@ -514,6 +526,11 @@ impl Core {
                 fx.list.push(job);
             }
         }
+    }
+
+    /// Closes the offer to keep `id`; whether it was offered.
+    pub(super) fn take_keep(&mut self, id: ConnectionId) -> bool {
+        (self.sessions.live.get_mut(&id)).is_some_and(|l| std::mem::take(&mut l.keep))
     }
 
     /// How the session of `id` is; `None` when none is open or opening.
@@ -553,6 +570,9 @@ fn session_view(live: &Live) -> SessionView {
         note,
         button,
         question: live.ask.as_ref().map(|ask| question_view(live, ask)),
+        keep: live
+            .keep
+            .then(|| session::keep_label(&live.connection.name)),
     }
 }
 

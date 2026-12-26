@@ -452,3 +452,135 @@ fn a_password_typed_after_the_agent_is_kept_and_sent_next_time() {
         Some("repli-3")
     );
 }
+
+const T1: ConnectionId = ConnectionId::Typed(1);
+
+/// The active tab gets `text` typed in its path line.
+fn type_in(core: &mut Core, text: &str) -> Effects {
+    let tab = tab_view(core).id;
+    core.navigate(tab, text)
+}
+
+#[test]
+fn a_typed_address_opens_as_a_connection_of_a_day_then_offers_to_keep_it_once() {
+    let (mut core, _) = core();
+    let fx = type_in(&mut core, "sftp://ops@backup.exemple.fr:2222/srv");
+    let job = &fx.connect[0];
+    assert_eq!(job.connection.id, T1);
+    assert_eq!(job.connection.name, "backup.exemple.fr");
+    assert_eq!(job.connection.target(), "ops@backup.exemple.fr:2222");
+    assert!(job.secret.is_none(), "a day keeps no secret");
+    let attempt = job.attempt;
+    assert_eq!(session(&core).keep, None, "not before it opens");
+    let fx = core.on_remote_open(T1, attempt, Ok(()));
+    let at = RemoteLocation::from_path(&fx.list[0].dir).unwrap();
+    assert_eq!((at.connection, at.path.as_str()), (T1, "/srv"));
+    assert_eq!(
+        session(&core).keep.as_deref(),
+        Some("Garder backup.exemple.fr comme connexion")
+    );
+    assert!(
+        core.snapshot().connections.list.len() == 1,
+        "nothing saved by opening"
+    );
+    // the same server typed again is the same day, and offers nothing more
+    let fx = type_in(&mut core, "sftp://ops@backup.exemple.fr:2222/srv/www");
+    assert!(fx.connect.is_empty(), "its session is open");
+    let at = RemoteLocation::from_path(&fx.list[0].dir).unwrap();
+    assert_eq!(at.connection, T1);
+    // « Garder » gives « Nouvelle connexion » filled in, once
+    let draft = core.remote_keep(T1).unwrap();
+    assert_eq!(draft.name, "backup.exemple.fr");
+    assert_eq!(draft.target(), "ops@backup.exemple.fr:2222");
+    assert_eq!(session(&core).keep, None);
+    assert!(core.remote_keep(T1).is_none());
+    let (id, _) = core.connection_create(draft, None).unwrap();
+    assert_eq!(id, ConnectionId::Saved(2));
+    // kept, the address is its connection's
+    let fx = type_in(&mut core, "sftp://ops@backup.exemple.fr:2222/srv");
+    assert_eq!(fx.connect[0].connection.id, ConnectionId::Saved(2));
+}
+
+#[test]
+fn the_offer_closed_does_not_come_back() {
+    let (mut core, _) = core();
+    let attempt = type_in(&mut core, "sftp://backup.exemple.fr/").connect[0].attempt;
+    core.on_remote_open(T1, attempt, Ok(()));
+    core.remote_keep_dismiss(T1);
+    assert_eq!(session(&core).keep, None);
+    assert!(core.remote_keep(T1).is_none());
+    // closed and opened again: still nothing
+    let attempt = core.remote_reconnect(T1).connect[0].attempt;
+    core.on_remote_open(T1, attempt, Ok(()));
+    assert_eq!(session(&core).keep, None);
+}
+
+#[test]
+fn a_typed_address_of_a_saved_server_opens_its_connection_without_an_offer() {
+    for text in [
+        "sftp://deploy@vps-prod.exemple.fr/var/www",
+        "sftp://vps-prod/var/www",
+    ] {
+        let (mut core, _) = core();
+        let fx = type_in(&mut core, text);
+        let job = &fx.connect[0];
+        assert_eq!(job.connection.id, C1, "{text}");
+        assert_eq!(job.secret.as_ref().map(Secret::expose), Some(PASSWORD));
+        let fx = core.on_remote_open(C1, job.attempt, Ok(()));
+        assert_eq!(fx.list[0].dir, www("/var/www"));
+        assert_eq!(session(&core).keep, None, "{text}");
+    }
+}
+
+#[test]
+fn a_typed_address_of_a_kind_not_offered_is_a_path() {
+    let (mut core, _) = core();
+    core.env.offered = &[];
+    let fx = type_in(&mut core, "sftp://ops@backup.exemple.fr/srv");
+    assert!(fx.connect.is_empty());
+    assert!(core.snapshot().connections.sessions.is_empty());
+}
+
+#[test]
+fn a_connection_of_a_day_takes_what_its_address_says() {
+    let at = |text: &str| crate::remote::Address::parse(text).unwrap();
+    let ftp = Connection::typed(T1, &at("ftp://ftp.exemple.org/pub"));
+    let ConnectionSettings::Ftp {
+        host,
+        port,
+        anonymous,
+        tls,
+        ..
+    } = &ftp.settings
+    else {
+        panic!("{ftp:?}")
+    };
+    assert_eq!(
+        (host.as_str(), *port, *anonymous),
+        ("ftp.exemple.org", 21, true)
+    );
+    assert_eq!(
+        *tls,
+        crate::remote::connection::FtpTls::None,
+        "ftp:// is plain, as typed"
+    );
+    let ftps = Connection::typed(T1, &at("ftps://moi@ovh.exemple.fr:990/"));
+    let ConnectionSettings::Ftp {
+        user,
+        anonymous,
+        tls,
+        ..
+    } = &ftps.settings
+    else {
+        panic!("{ftps:?}")
+    };
+    assert_eq!((user.as_str(), *anonymous), ("moi", false));
+    assert_eq!(*tls, crate::remote::connection::FtpTls::Explicit);
+    let s3 = Connection::typed(T1, &at("s3://photos-famille/2026"));
+    let ConnectionSettings::S3 { bucket, .. } = &s3.settings else {
+        panic!("{s3:?}")
+    };
+    assert_eq!(bucket, "photos-famille");
+    let sftp = Connection::typed(T1, &at("sftp://vps.exemple.fr/"));
+    assert_eq!(sftp.secret_slot(), None, "the SSH agent first, as ssh");
+}

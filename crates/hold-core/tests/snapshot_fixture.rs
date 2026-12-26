@@ -888,6 +888,8 @@ fn sessions_match_fixture() {
         vps,
         Err(Refusal::NeedsSecret { tried }),
     );
+    let day = open(&mut core, "sftp://ops@ftp-ops.exemple.fr/pub");
+    core.on_remote_open(ConnectionId::Typed(1), day, Ok(()));
     let connections = core.snapshot().connections;
     let got = serde_json::to_string_pretty(&serde_json::json!({ "connections": connections }))
         .unwrap()

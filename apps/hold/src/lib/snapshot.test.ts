@@ -436,4 +436,7 @@ test("the remote sessions, their states and questions, pass the guard; a secret'
   expect(bad({ ...asking, question: { ...asking.question, kind: "pin" } })).toBe(false);
   expect(bad({ ...asking, question: { ...asking.question, remember: { label: "x" } } })).toBe(false);
   expect(bad({ ...asking, target: 22 })).toBe(false);
+  const day = sessions.connections.sessions[2]!;
+  expect(day.keep).toBe("Garder ftp-ops.exemple.fr comme connexion");
+  expect(bad({ ...day, keep: 1 })).toBe(false);
 });

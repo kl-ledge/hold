@@ -958,6 +958,8 @@ export interface SessionView {
   button: string | null;
   /** What it asks, answered by an intent with its `attempt`. */
   question: RemoteQuestion | null;
+  /** « Garder vps-prod.exemple.fr comme connexion », once an address typed without a connection has opened. */
+  keep: string | null;
 }
 
 /** What a session asks: a secret (« Se connecter à vps-prod »), a new host's key, a key that changed. */
