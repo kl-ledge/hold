@@ -25,7 +25,7 @@
         "id": "files",
         "label": "Fichiers",
         "count": 25,
-        "notYet": 3
+        "notYet": 1
       },
       {
         "id": "archives",
@@ -929,7 +929,7 @@
         "action": "diskUsage",
         "label": "Utilisation du disque",
         "category": "files",
-        "notYet": true,
+        "notYet": false,
         "changed": false,
         "parametric": null,
         "cells": [
@@ -1303,7 +1303,7 @@
         "action": "createLink",
         "label": "Créer un lien",
         "category": "files",
-        "notYet": true,
+        "notYet": false,
         "changed": false,
         "parametric": null,
         "cells": [

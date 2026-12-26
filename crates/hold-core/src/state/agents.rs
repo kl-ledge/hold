@@ -382,6 +382,7 @@ impl Core {
             | Work::Sync { .. }
             | Work::NewFolder { .. }
             | Work::NewFile { .. }
+            | Work::CreateLinks { .. }
             | Work::Extract { .. }
             | Work::Compress { .. }
             | Work::Unpack { .. } => true,
@@ -831,6 +832,7 @@ fn not_allowed(work: &Work) -> Option<&'static str> {
         | Work::Sync { .. }
         | Work::NewFolder { .. }
         | Work::NewFile { .. }
+        | Work::CreateLinks { .. }
         | Work::OpenMember { .. }
         | Work::Compress { .. }
         | Work::Check { .. }

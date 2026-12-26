@@ -153,6 +153,12 @@ impl Work {
             Work::Rename { from, to } => t.moved = vec![from.clone(), to.clone()],
             Work::MultiRename { dir, names } => t.moved = renamed(dir, names).collect(),
             Work::NewFolder { path } | Work::NewFile { path } => t.written.push(path.clone()),
+            Work::CreateLinks { dest, links, .. } => {
+                t.written = links
+                    .iter()
+                    .map(|(_, name)| path::join(dest, name))
+                    .collect();
+            }
             Work::Extract { members, dest, .. } => {
                 t.written.push(dest.clone());
                 t.moved = members.iter().map(|m| path::join(dest, m.name())).collect();
