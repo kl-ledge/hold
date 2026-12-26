@@ -71,6 +71,7 @@ test("the window opens on Général, with the sections at left and the bottom li
     "Ligne de commande",
     "Archives",
     "Visionneuse",
+    "À propos",
   ]);
   expect(screen.getByRole("status").textContent).toBe("Les changements sont enregistrés aussitôt.");
 });
@@ -256,6 +257,7 @@ test("« Chercher un réglage » greys the sections without a match; Entrée ope
     "Ligne de commande",
     "Archives",
     "Visionneuse",
+    "À propos",
   ]);
   fireEvent.keyDown(field, { key: "Enter" });
   act(() => vi.runAllTimers());
@@ -270,8 +272,8 @@ test("Ctrl Tab and Ctrl Maj Tab change section, ↑ ↓ too in the list; Ctrl F 
   expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Affichage");
   fireEvent.keyDown(window, { key: "Tab", ctrlKey: true, shiftKey: true });
   fireEvent.keyDown(window, { key: "Tab", ctrlKey: true, shiftKey: true });
-  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Visionneuse");
-  fireEvent.keyDown(screen.getByRole("button", { name: "Visionneuse" }), { key: "ArrowDown" });
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("À propos");
+  fireEvent.keyDown(screen.getByRole("button", { name: "À propos" }), { key: "ArrowDown" });
   expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Général");
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Général" }));
   fireEvent.keyDown(window, { key: "f", ctrlKey: true });

@@ -1182,7 +1182,9 @@
   ],
   "connections": {
     "list": [],
-    "groups": []
+    "groups": [],
+    "sessions": [],
+    "trial": null
   },
   "ops": {
     "window": "closed",

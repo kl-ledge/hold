@@ -1259,6 +1259,19 @@ fn a_redo_refused_can_be_asked_again() {
     assert!(core.snapshot().ops.can_redo);
     let again = act(&mut core, Action::Redo).ops.remove(0);
     assert_eq!(again.work, redo.work);
+    // each of its items refused, by its name: the same
+    let none = Outcome {
+        failed: vec![crate::ops::Failure {
+            name: "z.txt".into(),
+            message: "introuvable".into(),
+            check: None,
+        }],
+        ..Outcome::default()
+    };
+    core.on_op_done(again.id, none);
+    assert!(core.snapshot().ops.can_redo);
+    let again = act(&mut core, Action::Redo).ops.remove(0);
+    assert_eq!(again.work, redo.work);
     core.on_op_done(again.id, made);
     assert!(!core.snapshot().ops.can_redo);
     assert!(core.snapshot().ops.can_undo);

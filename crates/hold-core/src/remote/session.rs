@@ -1,0 +1,490 @@
+//! What a remote source answers when Hold connects to it, without any real kind (PR 2c): the
+//! step a connection is at, and why it did not open. The engine's `RemoteSource` gives
+//! these; the state turns them into the connection states of the spec (« États »), whose
+//! texts are here.
+
+use serde::{Deserialize, Serialize};
+
+use super::{Connection, ConnectionSettings, SecretSlot};
+use crate::messages::Alert;
+
+/// Why a connection did not open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum Refusal {
+    /// Nothing answered within [`CONNECT_SECONDS`] (« injoignable »).
+    Unreachable,
+    /// The host's name is not known (« Nom d'hôte introuvable »).
+    NameNotFound,
+    /// The server answered no, in its words (« refusée »): an account locked… Never a secret.
+    Refused {
+        /// The server's answer.
+        why: String,
+    },
+    /// It needs a secret Hold does not have, or the one it had did not do: the person is
+    /// asked for it (« Se connecter à vps-prod »).
+    NeedsSecret {
+        /// What did not do, as the kind words it (« La clé id_ed25519 n'a pas suffi. »).
+        tried: Option<String>,
+    },
+    /// The secret typed was refused (« Mot de passe refusé par vps-prod. »): asked again.
+    SecretRefused,
+    /// A server Hold has never met (« Première connexion à vps-prod »): its key is shown,
+    /// and trusting it adds it where `ssh` keeps them.
+    UnknownHost {
+        /// `vps-prod.exemple.fr:22 (203.0.113.10)`.
+        host: String,
+        /// `ED25519 SHA256:k3J0…`, as `ssh` writes it.
+        key: String,
+        /// The file trusting it adds it to (`C:\Users\moi\.ssh\known_hosts`).
+        known_hosts: String,
+    },
+    /// The server no longer shows the key that was trusted (« L'empreinte de vps-prod a
+    /// changé »): Hold did not connect.
+    KeyChanged {
+        /// The key trusted.
+        known: String,
+        /// The key received.
+        received: String,
+    },
+}
+
+/// How a session that was open is now.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Health {
+    /// It answers.
+    #[default]
+    Open,
+    /// It answers slowly (« lente »): nothing for [`SLOW_SECONDS`].
+    Slow,
+    /// It no longer answers: Hold tries again, [`LOST_TRIES`] times (« perdue »).
+    Lost {
+        /// The tries made, 0 to [`LOST_TRIES`]: at [`LOST_TRIES`], Hold no longer tries on
+        /// its own and only « Reconnecter » is left.
+        tries: u8,
+    },
+}
+
+/// How many times Hold tries a lost session again before giving up (spec).
+pub const LOST_TRIES: u8 = 3;
+
+/// The wait before each try of a lost session, in seconds (spec: 2 s, 5 s, 15 s).
+pub const RETRY_SECONDS: [u64; LOST_TRIES as usize] = [2, 5, 15];
+
+/// The time a connection has to open, in seconds (spec, « Délais », as rustyfiles).
+pub const CONNECT_SECONDS: u64 = 15;
+
+/// The time without an answer after which a server « répond lentement », in seconds.
+pub const SLOW_SECONDS: u64 = 3;
+
+/// The state of a connection's session, as the snapshot gives it to the view.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum SessionState {
+    /// Connecting, at `step` (« Résolution du nom », « Authentification par la clé
+    /// id_ed25519 »…, as the kind words it); `None` before the first step.
+    Connecting {
+        /// The step reached.
+        step: Option<String>,
+    },
+    /// Open: it answers.
+    Open,
+    /// Open, and slow.
+    Slow,
+    /// Lost: Hold tries again; at [`LOST_TRIES`] tries, only « Reconnecter » is left.
+    Lost {
+        /// The tries made.
+        tries: u8,
+    },
+}
+
+impl SessionState {
+    /// The state of an open session that is `health`.
+    pub fn of(health: Health) -> Self {
+        match health {
+            Health::Open => Self::Open,
+            Health::Slow => Self::Slow,
+            Health::Lost { tries } => Self::Lost {
+                tries: tries.min(LOST_TRIES),
+            },
+        }
+    }
+
+    /// Whether a folder can be listed through it now.
+    pub fn lists(&self) -> bool {
+        matches!(self, Self::Open | Self::Slow)
+    }
+}
+
+impl Connection {
+    /// The host as the person typed it (`vps-prod.exemple.fr`), for the refusals' texts: the
+    /// server of a share, the endpoint of a compatible S3 service, « Amazon S3 ».
+    pub fn host(&self) -> String {
+        match &self.settings {
+            ConnectionSettings::Smb { share, .. } => {
+                let server = share.trim_start_matches('\\');
+                server.split('\\').next().unwrap_or(server).to_string()
+            }
+            ConnectionSettings::Sftp { host, .. } | ConnectionSettings::Ftp { host, .. } => {
+                host.clone()
+            }
+            ConnectionSettings::S3 { endpoint, .. } if !endpoint.is_empty() => endpoint.clone(),
+            ConnectionSettings::S3 { .. } => "Amazon S3".to_string(),
+        }
+    }
+
+    /// Who signs in where, as the connection window shows it while it connects:
+    /// `deploy@vps-prod.exemple.fr:22`; the share for SMB, the host for S3.
+    pub fn target(&self) -> String {
+        match &self.settings {
+            ConnectionSettings::Smb { share, .. } => share.clone(),
+            ConnectionSettings::Sftp { port, .. } | ConnectionSettings::Ftp { port, .. } => {
+                format!("{}:{port}", self.user_at())
+            }
+            ConnectionSettings::S3 { .. } => self.host(),
+        }
+    }
+
+    /// `deploy@vps-prod.exemple.fr`; the host alone without a user.
+    pub fn user_at(&self) -> String {
+        let user = match &self.settings {
+            ConnectionSettings::Sftp { user, .. } | ConnectionSettings::Ftp { user, .. } => {
+                user.as_str()
+            }
+            _ => "",
+        };
+        if user.is_empty() {
+            self.host()
+        } else {
+            format!("{user}@{}", self.host())
+        }
+    }
+
+    /// The key a passphrase opens (`id_ed25519`, the file's name), or S3's access key id.
+    pub fn key_name(&self) -> String {
+        match &self.settings {
+            ConnectionSettings::Sftp { key, .. } => {
+                let name = key.rsplit(['\\', '/']).next().unwrap_or(key);
+                name.to_string()
+            }
+            ConnectionSettings::S3 { access_key_id, .. } => access_key_id.clone(),
+            _ => self.user_at(),
+        }
+    }
+
+    /// The secret its session signs in with, kept in the store when the person asked; `None`
+    /// when it takes none (SSH agent, AWS profile, anonymous FTP) or Windows keeps it (SMB).
+    pub fn secret_slot(&self) -> Option<super::SecretSlot> {
+        use super::SecretSlot;
+        use super::connection::{S3Access, SftpAuth};
+        match &self.settings {
+            ConnectionSettings::Smb { .. } => None,
+            ConnectionSettings::Sftp { auth, .. } => match auth {
+                SftpAuth::Agent => None,
+                SftpAuth::Key => Some(SecretSlot::Passphrase),
+                SftpAuth::Password => Some(SecretSlot::Password),
+            },
+            ConnectionSettings::Ftp { anonymous, .. } => {
+                (!anonymous).then_some(SecretSlot::Password)
+            }
+            ConnectionSettings::S3 { access, .. } => match access {
+                S3Access::Profile => None,
+                S3Access::Keys => Some(SecretSlot::SecretKey),
+            },
+        }
+    }
+}
+
+/// « Connexion à vps-prod… »: the title of a connection under way.
+pub fn connecting_title(name: &str) -> String {
+    format!("Connexion à {name}…")
+}
+
+/// The alert line of a lost session (spec, « Connexion perdue »): « La connexion à vps-prod
+/// est perdue. Nouvel essai dans 5 s. », then, the tries spent, « La connexion à vps-prod est
+/// perdue. » alone, with « Reconnecter ».
+pub fn lost_line(name: &str, tries: u8) -> String {
+    let lost = format!("La connexion à {name} est perdue.");
+    match RETRY_SECONDS.get(usize::from(tries)) {
+        Some(wait) => format!("{lost} Nouvel essai dans {wait} s."),
+        None => lost,
+    }
+}
+
+/// « · vps-prod répond lentement », after the listing's count (spec, « Lenteur »).
+pub fn slow_note(name: &str) -> String {
+    format!(" · {name} répond lentement")
+}
+
+/// The alert line of a connection that did not open, the host in Geist Mono; the tab stays
+/// where it was (spec, « Hôte injoignable, nom introuvable »). `None` for what a window asks
+/// (a secret, a key to trust).
+pub fn refusal_alert(refusal: &Refusal, connection: &Connection) -> Option<Alert> {
+    let alert = |before: &str, subject: String, after: String| Alert {
+        before: before.to_string(),
+        subject,
+        after,
+    };
+    Some(match refusal {
+        Refusal::Unreachable => alert(
+            "",
+            connection.host(),
+            format!(" ne répond pas (délai de {CONNECT_SECONDS} s dépassé)."),
+        ),
+        Refusal::NameNotFound => alert(
+            "Nom d'hôte introuvable : ",
+            connection.host(),
+            String::new(),
+        ),
+        Refusal::Refused { why } => alert(
+            "",
+            connection.name.clone(),
+            format!(" a refusé la connexion : {why}"),
+        ),
+        Refusal::NeedsSecret { .. }
+        | Refusal::SecretRefused
+        | Refusal::UnknownHost { .. }
+        | Refusal::KeyChanged { .. } => return None,
+    })
+}
+
+/// What the person is asked for a secret (« Se connecter à vps-prod »): what did not do, then
+/// whose secret, in Geist Mono. « La clé id_ed25519 n'a pas suffi. Mot de passe de
+/// deploy@vps-prod.exemple.fr : »; « Phrase de passe de id_ed25519 : ».
+pub fn secret_prompt(connection: &Connection, slot: SecretSlot, tried: Option<&str>) -> Alert {
+    let (what, subject) = match slot {
+        SecretSlot::Password => ("Mot de passe de ", connection.user_at()),
+        SecretSlot::Passphrase => ("Phrase de passe de ", connection.key_name()),
+        SecretSlot::SecretKey => ("Clé secrète de ", connection.key_name()),
+    };
+    let before = match tried {
+        Some(tried) => format!("{tried} {what}"),
+        None => what.to_string(),
+    };
+    Alert {
+        before,
+        subject,
+        after: " :".to_string(),
+    }
+}
+
+/// « Mot de passe refusé par vps-prod. », in coral under the field.
+pub fn secret_refused(name: &str, slot: SecretSlot) -> String {
+    let refused = match slot {
+        SecretSlot::Password => "Mot de passe refusé",
+        SecretSlot::Passphrase => "Phrase de passe refusée",
+        SecretSlot::SecretKey => "Clé secrète refusée",
+    };
+    format!("{refused} par {name}.")
+}
+
+/// « Retenir le mot de passe dans le Gestionnaire d'identification de Windows ».
+pub fn remember_label(slot: SecretSlot) -> String {
+    let what = match slot {
+        SecretSlot::Password => "le mot de passe",
+        SecretSlot::Passphrase => "la phrase de passe",
+        SecretSlot::SecretKey => "la clé secrète",
+    };
+    format!("Retenir {what} dans le Gestionnaire d'identification de Windows")
+}
+
+/// « Première connexion à vps-prod ».
+pub fn host_new_title(name: &str) -> String {
+    format!("Première connexion à {name}")
+}
+
+/// The text of « Première connexion ».
+pub const HOST_NEW_TEXT: &str = "Hold ne connaît pas encore ce serveur. Vérifiez que son empreinte est bien celle que donne son administrateur :";
+
+/// « Faire confiance l'ajoute à C:\Users\moi\.ssh\known_hosts, comme le fait ssh. », the
+/// file in Geist Mono.
+pub fn host_new_note(known_hosts: &str) -> Alert {
+    Alert {
+        before: "Faire confiance l'ajoute à ".to_string(),
+        subject: known_hosts.to_string(),
+        after: ", comme le fait ssh.".to_string(),
+    }
+}
+
+/// « L'empreinte de vps-prod a changé ».
+pub fn key_changed_title(name: &str) -> String {
+    format!("L'empreinte de {name} a changé")
+}
+
+/// The text of « L'empreinte a changé ».
+pub const KEY_CHANGED_TEXT: &str = "Le serveur ne présente plus la clé que vous aviez acceptée. C'est normal s'il a été réinstallé ; sinon quelqu'un se fait peut-être passer pour lui. Hold ne s'est pas connecté.";
+
+/// The advice under the keys of « L'empreinte a changé ».
+pub const KEY_CHANGED_ADVICE: &str =
+    "Remplacez l'empreinte seulement si l'administrateur du serveur vous a confirmé ce changement.";
+
+/// « Reconnecter », the button of a lost session.
+pub const RECONNECT: &str = "Reconnecter";
+
+/// « Garder vps-prod.exemple.fr comme connexion », the button of an address typed without a
+/// connection, once it has opened (decision 16).
+pub fn keep_label(host: &str) -> String {
+    format!("Garder {host} comme connexion")
+}
+
+/// « Se déconnecter de vps-prod », the title of `Ctrl Maj F`'s question while copies go on.
+pub fn leave_title(name: &str) -> String {
+    format!("Se déconnecter de {name}")
+}
+
+/// « 2 copies avec vps-prod sont en cours. »
+pub fn leave_text(name: &str, copies: usize) -> String {
+    if copies == 1 {
+        format!("1 copie avec {name} est en cours.")
+    } else {
+        format!("{copies} copies avec {name} sont en cours.")
+    }
+}
+
+/// « Tester », in the form of a connection.
+pub const TRY: &str = "Tester";
+
+/// « Test… », while it tries.
+pub const TRYING: &str = "Test…";
+
+/// « Connexion réussie en 0,4 s. », what « Tester » says once it has listed the start folder.
+pub fn tried_ok(secs: f64) -> String {
+    let tenths = format!("{secs:.1}").replace('.', ",");
+    format!("Connexion réussie en {tenths} s.")
+}
+
+/// « Mot de passe demandé par vps-prod : indiquez-le ci-dessus pour tester. », when « Tester »
+/// had no secret to give and the form has the field for it (a password, an S3 secret key);
+/// « Phrase de passe demandée par vps-prod. » when it has not (a key's passphrase, an agent).
+pub fn secret_asked(name: &str, slot: SecretSlot, in_form: bool) -> String {
+    let (asked, it) = match slot {
+        SecretSlot::Password => ("Mot de passe demandé", "le"),
+        SecretSlot::Passphrase => ("Phrase de passe demandée", "la"),
+        SecretSlot::SecretKey => ("Clé secrète demandée", "la"),
+    };
+    if in_form {
+        format!("{asked} par {name} : indiquez-{it} ci-dessus pour tester.")
+    } else {
+        format!("{asked} par {name}.")
+    }
+}
+
+/// « Première connexion à vps-prod : ouvrez-la dans le volet pour vérifier son empreinte. »,
+/// when « Tester » meets a server whose key is not known yet: it trusts nothing itself.
+pub fn tried_host_new(name: &str) -> String {
+    format!("Première connexion à {name} : ouvrez-la dans le volet pour vérifier son empreinte.")
+}
+
+/// « L'empreinte de vps-prod a changé : Hold ne s'est pas connecté. »
+pub fn tried_key_changed(name: &str) -> String {
+    format!("L'empreinte de {name} a changé : Hold ne s'est pas connecté.")
+}
+
+/// « Réessayer », the button of a connection that did not open.
+pub const RETRY: &str = "Réessayer";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::remote::{ConnectionId, RemoteKind};
+
+    fn vps() -> Connection {
+        let mut c = Connection::new(ConnectionId::Saved(1), "vps-prod", RemoteKind::Sftp);
+        if let ConnectionSettings::Sftp { host, user, .. } = &mut c.settings {
+            *host = "vps-prod.exemple.fr".into();
+            *user = "deploy".into();
+        }
+        c
+    }
+
+    #[test]
+    fn the_states_say_the_spec_s_words() {
+        assert_eq!(connecting_title("vps-prod"), "Connexion à vps-prod…");
+        assert_eq!(
+            lost_line("vps-prod", 1),
+            "La connexion à vps-prod est perdue. Nouvel essai dans 5 s."
+        );
+        assert_eq!(
+            lost_line("vps-prod", 0),
+            "La connexion à vps-prod est perdue. Nouvel essai dans 2 s."
+        );
+        assert_eq!(
+            lost_line("vps-prod", LOST_TRIES),
+            "La connexion à vps-prod est perdue."
+        );
+        assert_eq!(slow_note("vps-prod"), " · vps-prod répond lentement");
+        assert_eq!(
+            refusal_alert(&Refusal::Unreachable, &vps()).unwrap().text(),
+            "vps-prod.exemple.fr ne répond pas (délai de 15 s dépassé)."
+        );
+        assert_eq!(
+            refusal_alert(&Refusal::NameNotFound, &vps())
+                .unwrap()
+                .text(),
+            "Nom d'hôte introuvable : vps-prod.exemple.fr"
+        );
+        assert_eq!(refusal_alert(&Refusal::SecretRefused, &vps()), None);
+    }
+
+    #[test]
+    fn the_questions_say_the_mockup_s_words() {
+        let mut c = vps();
+        let prompt = secret_prompt(
+            &c,
+            SecretSlot::Password,
+            Some("La clé id_ed25519 n'a pas suffi."),
+        );
+        assert_eq!(
+            prompt.text(),
+            "La clé id_ed25519 n'a pas suffi. Mot de passe de deploy@vps-prod.exemple.fr :"
+        );
+        assert_eq!(prompt.subject, "deploy@vps-prod.exemple.fr");
+        if let ConnectionSettings::Sftp { key, .. } = &mut c.settings {
+            *key = r"C:\Users\moi\.ssh\id_ed25519".into();
+        }
+        assert_eq!(
+            secret_prompt(&c, SecretSlot::Passphrase, None).text(),
+            "Phrase de passe de id_ed25519 :"
+        );
+        assert_eq!(
+            secret_refused("vps-prod", SecretSlot::Password),
+            "Mot de passe refusé par vps-prod."
+        );
+        assert_eq!(
+            remember_label(SecretSlot::Password),
+            "Retenir le mot de passe dans le Gestionnaire d'identification de Windows"
+        );
+        assert_eq!(c.target(), "deploy@vps-prod.exemple.fr:22");
+        assert_eq!(
+            host_new_note(r"C:\Users\moi\.ssh\known_hosts").text(),
+            r"Faire confiance l'ajoute à C:\Users\moi\.ssh\known_hosts, comme le fait ssh."
+        );
+    }
+
+    #[test]
+    fn a_lost_session_never_counts_more_than_its_tries() {
+        assert_eq!(
+            SessionState::of(Health::Lost { tries: 9 }),
+            SessionState::Lost { tries: LOST_TRIES }
+        );
+        assert!(SessionState::of(Health::Slow).lists());
+        assert!(!SessionState::Connecting { step: None }.lists());
+    }
+
+    #[test]
+    fn the_secret_a_session_signs_in_with() {
+        use crate::remote::SecretSlot;
+        use crate::remote::connection::SftpAuth;
+        let mut c = vps();
+        assert_eq!(c.secret_slot(), None, "agent by default");
+        if let ConnectionSettings::Sftp { auth, .. } = &mut c.settings {
+            *auth = SftpAuth::Password;
+        }
+        assert_eq!(c.secret_slot(), Some(SecretSlot::Password));
+        let smb = Connection::new(ConnectionId::Saved(2), "nas", RemoteKind::Smb);
+        assert_eq!(smb.secret_slot(), None);
+        let s3 = Connection::new(ConnectionId::Saved(3), "aws", RemoteKind::S3);
+        assert_eq!(s3.host(), "Amazon S3");
+    }
+}
