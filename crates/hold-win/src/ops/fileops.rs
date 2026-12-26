@@ -341,6 +341,8 @@ pub struct Tracker {
     /// (old path, its place in the Recycle Bin) of every replaced file
     /// [`Tracker::keeping_replaced_in_bin`] kept, for the undo of the copy.
     pub binned: Arc<Mutex<Vec<(PathBuf, PathBuf)>>>,
+    /// How long, in ms, the replacements waited in vain for files other programs keep open.
+    pub(crate) waits: AtomicU64,
     /// Set for a pass to the Recycle Bin that must stop at an item the bin will not take
     /// (`recycle_sparing`), and the items it stopped at.
     spare_unrecyclable: AtomicBool,
@@ -452,6 +454,7 @@ impl Tracker {
             no_room: None,
             on_replaced: None,
             binned: Arc::default(),
+            waits: AtomicU64::default(),
             spare_unrecyclable: AtomicBool::new(false),
             unrecyclable: Mutex::default(),
             still: None,

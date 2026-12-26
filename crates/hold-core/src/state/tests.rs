@@ -765,6 +765,7 @@ fn session_settings() -> Settings {
         },
         view,
         locked,
+        group_by: Default::default(),
     };
     Settings {
         show_hidden: true,

@@ -26,6 +26,8 @@ mod duplicates;
 mod favorites;
 mod filters;
 mod flat;
+mod git;
+mod groups;
 mod intents;
 mod jumps;
 mod kept;
@@ -43,6 +45,7 @@ mod results;
 mod search;
 mod settings;
 mod tab;
+mod tags;
 mod watch;
 
 #[cfg(test)]
@@ -85,6 +88,10 @@ mod favorite_tests;
 mod filter_tests;
 #[cfg(test)]
 mod flat_tests;
+#[cfg(test)]
+mod git_tests;
+#[cfg(test)]
+mod group_tests;
 #[cfg(test)]
 mod jump_tests;
 #[cfg(test)]
@@ -132,6 +139,8 @@ mod size_tests;
 #[cfg(test)]
 mod tab_tests;
 #[cfg(test)]
+mod tags_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod undo_tests;
@@ -176,6 +185,7 @@ pub use duplicates::{
     DupCopyView, DupGroupView, DuplicatesJob, DuplicatesView, KeepCopy, LOWER_THE_MINIMUM,
     MIN_UNREADABLE, NOTHING_MARKED, PROTECTED_TEXT, keep_one_text, parse_min,
 };
+pub use git::{GitJob, GitLine};
 pub use keys::{
     FileFault, KEYMAP_FILE_MAX, KeyCategoryView, KeyCell, KeyDone, KeyLoser, KeyRow, KeymapFileJob,
     KeymapPreview, KeymapState, KeysView, SchemeDiffRow,
@@ -397,6 +407,8 @@ pub struct Effects {
     /// Tabs whose folder walks are given up (a folder change, Ctrl R, the tab closed), before
     /// the walks to start.
     pub cancel_sizes: Vec<TabId>,
+    /// Folders whose Git state to read (lot 8): a new epoch of a tab makes its older runs late.
+    pub git: Vec<GitJob>,
     /// A measure to start (Ctrl Maj U); it replaces the one under way.
     pub disk_usage: Option<DiskUsageJob>,
     /// The measure to stop (Arrêter, the pane closed).
@@ -762,6 +774,11 @@ pub struct Core {
     clock: ops::Clock,
     /// The folder sizes kept from one launch to the next (lot 3).
     pub(crate) kept: crate::sizes_cache::KeptSizes,
+    /// The colour tags (lot 8), read from `tags.json` once at start.
+    pub(crate) tags: crate::tags::TagStore,
+    /// The view asked for the tags in the rows ([`Core::tags_show`]): masked on main until
+    /// PR 32 (decision 216).
+    pub(crate) tags_shown: bool,
     /// The right-click menu open, and the last menu number given out.
     pub(crate) menu: Option<clip::OpenMenu>,
     next_menu: u64,
@@ -853,6 +870,8 @@ impl Core {
             preview: preview::Previews::default(),
             clock: ops::Clock(Arc::new(std::time::Instant::now)),
             kept: crate::sizes_cache::KeptSizes::default(),
+            tags: crate::tags::TagStore::default(),
+            tags_shown: false,
             menu: None,
             next_menu: 0,
             copied: None,
@@ -907,7 +926,9 @@ impl Core {
                 .into_iter()
                 .map(|t| {
                     let id = core.new_tab_id();
-                    Tab::new(id, PathBuf::from(t.path), t.sort, t.view, t.locked)
+                    let mut tab = Tab::new(id, PathBuf::from(t.path), t.sort, t.view, t.locked);
+                    tab.group_by = t.group_by;
+                    tab
                 })
                 .collect();
             core.panes.push(Pane::new(tabs, pane.active));
@@ -959,6 +980,7 @@ impl Core {
                                 sort: t.sort,
                                 view: t.view,
                                 locked: t.locked,
+                                group_by: t.group_by,
                             })
                             .collect(),
                         active: p.active,
