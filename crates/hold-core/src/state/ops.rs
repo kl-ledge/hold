@@ -406,7 +406,7 @@ pub(crate) struct Ops {
     next_check: u64,
     list: Vec<Op>,
     queue: Queue,
-    window: OpsWindow,
+    pub(super) window: OpsWindow,
     questions: VecDeque<Question>,
     /// The agent's operation whose question the person opened (« Répondre »).
     opened: Option<OpId>,
@@ -414,6 +414,9 @@ pub(crate) struct Ops {
     dialog: Option<Dialog>,
     /// Operations that wait for their archive's password.
     held: Vec<Held>,
+    /// The copies an earlier Hold left cut off (lot 8), and the last id given one.
+    pub(super) cut: Vec<super::cut::Cut>,
+    pub(super) next_cut: u64,
 }
 
 /// An operation that did nothing, for want of its archive's password: to start again as it was.
@@ -2019,7 +2022,8 @@ impl Core {
         // (refused, or cancelled, before it did anything: it can be asked again)
         let unbegun = (outcome.fatal.is_some() || outcome.cancelled) && outcome.done.is_empty();
         match origin {
-            Origin::New if !matches!(work, Work::Delete { .. }) => {
+            // (a resume is not undone: decision 130)
+            Origin::New if !matches!(work, Work::Delete { .. } | Work::Resume { .. }) => {
                 self.ops.history.push(record(title.clone()));
                 // Shift F4's file opens in the editor (not when Ctrl Y makes it again)
                 if let (Work::NewFile { .. }, [Done::Created { path }, ..]) =
@@ -2536,9 +2540,13 @@ impl Core {
                 label: words::indicator_label(percent, waiting.len()),
             }
         });
+        let (cut, cut_note, cut_header) = match self.cut_view(super::cut::SHOW_CUT_COPIES) {
+            Some((cards, note, header)) => (cards, Some(note), Some(header)),
+            None => (Vec::new(), None, None),
+        };
         OpsView {
             window: self.ops.window,
-            header: words::header(running.len(), all),
+            header: cut_header.unwrap_or_else(|| words::header(running.len(), all)),
             waiting_button: (!waiting.is_empty()).then(|| words::waiting_button(waiting.len())),
             cards,
             waiting,
@@ -2549,8 +2557,8 @@ impl Core {
                 .and_then(|q| Some(self.agents.op(q.op())?.words.asks.tip.clone())),
             can_undo: self.ops.history.can_undo(),
             can_redo: self.ops.history.can_redo(),
-            cut: Vec::new(),
-            cut_note: None,
+            cut,
+            cut_note,
         }
     }
 
@@ -2558,7 +2566,10 @@ impl Core {
     /// (`copies.speedLimit`; not the extraction, nor the compression).
     fn limited(&self, work: &Work) -> bool {
         self.prefs.copies.speed_limit.is_some()
-            && matches!(work, Work::Transfer { .. } | Work::Duplicate { .. })
+            && matches!(
+                work,
+                Work::Transfer { .. } | Work::Duplicate { .. } | Work::Resume { .. }
+            )
     }
 
     fn card(&self, op: &Op, stage: Stage, now: Instant) -> OpCard {
