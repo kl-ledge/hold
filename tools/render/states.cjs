@@ -684,6 +684,43 @@ const FILM = PREVIEW("film.mkv", { kind: "info", line: null }, [
   ["Taille", sz("4,2 Go")],
   ["Modifié", "20/12/2026 15:33"],
 ]);
+// Lot 8, PR 17: a video and a sound in the preview (mockups apercu-video, apercu-son,
+// apercu-non-lu, apercu-erreur, apercu-trop-gros). The bytes come from window.cjs (`mediaBytes`):
+// WebM and Ogg, which Playwright's Chromium plays (it has no H.264 nor AAC).
+const VIDEO_FACTS = [
+  ["Durée", "12:07"],
+  ["Dimensions", "1920 × 1080"],
+  ["Vidéo", "H.264, 25 images/s"],
+  ["Son", "AAC, stéréo, 48 kHz"],
+  ["Taille", sz("486 Mo")],
+  ["Modifié", "14/12/2026 17:20"],
+];
+const VIDEO = PREVIEW("assemblee-2026.mp4", { kind: "media", mime: "video/webm", video: true }, VIDEO_FACTS, { icon: "t:mp4:72" });
+const SOUND = PREVIEW(
+  "discours.m4a",
+  { kind: "media", mime: "audio/ogg", video: false },
+  [
+    ["Durée", "24:31"],
+    ["Son", "AAC, stéréo, 44,1 kHz"],
+    ["Débit", "64 kbit/s"],
+    ["Taille", sz("11,4 Mo")],
+    ["Modifié", "14/12/2026 15:02"],
+  ],
+  { icon: "t:m4a:72" },
+);
+const NOT_READ = PREVIEW(
+  "concert-noel.mkv",
+  { kind: "media", mime: "video/x-ms-asf", video: true },
+  [
+    ["Durée", "1:42:15"],
+    ["Dimensions", "3840 × 2160"],
+    ["Vidéo", "HEVC (H.265)"],
+    ["Son", "E-AC-3, 5.1"],
+    ["Taille", sz("3,8 Go")],
+    ["Modifié", "21/12/2026 23:10"],
+  ],
+  { icon: "t:mkv:72" },
+);
 const LONG = "Compte rendu de la réunion du comité de pilotage du vingt-deux décembre, version corrigée et relue par tout le monde.md";
 
 /** The card of a test alone in the copies window: it stays until « Fermer ». */
@@ -734,6 +771,21 @@ const LOT4 = {
   apercufiche: (s) => (s.preview = FILM),
   apercuparent: (s) => (s.preview = PREVIEW("..", { kind: "info", line: "Dossier parent" }, [], { icon: "t:.folder:72" })),
   apercuechec: (s) => (s.preview = PREVIEW("cles.pem", { kind: "failed", message: "Impossible de lire ce fichier : Accès refusé." }, MD_FACTS)),
+  apercuvideo: (s) => (s.preview = VIDEO),
+  apercuson: (s) => (s.preview = SOUND),
+  apercunonlu: (s) => (s.preview = NOT_READ),
+  apercuinjoignable: (s) => (s.preview = { ...VIDEO, facts: VIDEO_FACTS.slice(4) }),
+  apercutropgros: (s) =>
+    (s.preview = PREVIEW(
+      "rushes-ag.mp4",
+      { kind: "info", line: `Trop gros pour l’aperçu dans une archive (2,1${NBSP}Go).` },
+      [
+        ["Taille", sz("2,1 Go")],
+        ["Modifié", "14/12/2026 18:05"],
+      ],
+      { icon: "t:mp4:72" },
+    )),
+  visionneusevideo: (s) => (s.viewer = VIEWER(VIDEO)),
   visionneuse: (s) => (s.viewer = VIEWER(PANORAMA, { position: "9 / 9", canNext: false })),
   visionneusetexte: (s) =>
     (s.viewer = VIEWER(PREVIEW("AGENTS.md", { kind: "text", note: `Début du fichier : 2${NBSP}Mo sur 480${NBSP}Mo` }, MD_FACTS))),
@@ -762,6 +814,13 @@ STATES.push(
   { name: "apercufiche", state: "normal", ops4: "apercufiche", split: true },
   { name: "apercuparent", state: "normal", ops4: "apercuparent" },
   { name: "apercuechec", state: "normal", ops4: "apercuechec" },
+  // lot 8, PR 17: the player, paused on the first image; a format not read; a file that does not answer
+  { name: "apercu-video", state: "normal", ops4: "apercuvideo" },
+  { name: "apercu-son", state: "normal", ops4: "apercuson" },
+  { name: "apercu-non-lu", state: "normal", ops4: "apercunonlu" },
+  { name: "apercu-erreur", state: "normal", ops4: "apercuinjoignable" },
+  { name: "apercu-trop-gros", state: "normal", ops4: "apercutropgros" },
+  { name: "visionneuse-video", state: "normal", ops4: "visionneusevideo" },
   { name: "apercuclavier", state: "normal", ops4: "apercu" },
   // the viewer (canvas/Apercu.dc.html), its card larger than the mockup's
   { name: "visionneuse", state: "normal", ops4: "visionneuse", mockup: { file: "canvas/Apercu.dc.html" } },

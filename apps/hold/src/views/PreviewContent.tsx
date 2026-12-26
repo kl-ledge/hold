@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { iconUrl } from "../lib/icons";
 import { previewImageUrl, previewMediaUrl } from "../lib/ipc";
-import type { Action, Content, PreviewView } from "../lib/snapshot";
+import type { Action, PreviewView } from "../lib/snapshot";
 import type { Shown } from "../lib/usePreview";
 import { useViewport } from "../lib/useViewport";
 import { ZOOM_STEP } from "../lib/zoom";
 import { PdfPages } from "./PdfPages";
 import { PreviewImage, type ZoomHandle } from "./PreviewImage";
-import { MEDIA_STEP, PreviewMedia, type MediaHandle } from "./PreviewMedia";
+import { MEDIA_STEP, PreviewMedia, type MediaFailure, type MediaHandle } from "./PreviewMedia";
 import { PreviewText } from "./PreviewText";
 import { RowIcon } from "./RowIcon";
 
@@ -36,15 +36,6 @@ export const NO_ANSWER = "Lecture impossible : le fichier ne répond pas.";
  */
 export function canPlay(mime: string, video: boolean): boolean {
   return document.createElement(video ? "video" : "audio").canPlayType(mime) !== "";
-}
-
-/**
- * The sentence under the facts of a preview: a video or a sound the WebView does not read.
- * @param content - The content drawn.
- * @returns The sentence, or `null`.
- */
-export function mediaNote(content: Content | undefined): string | null {
-  return content?.kind === "media" && !canPlay(content.mime, content.video) ? NOT_READ : null;
 }
 
 /** The file's icon, a triangle in it, as the mockup draws a video or a sound it does not show. */
@@ -137,15 +128,15 @@ export function PreviewContent({
   shown,
   zoomable = false,
   facts = false,
-  note = true,
   paused = false,
+  onNote,
   ref,
 }: {
   shown: Shown;
   zoomable?: boolean;
   facts?: boolean;
-  note?: boolean;
   paused?: boolean;
+  onNote?: (note: string | null) => void;
   ref?: Ref<ContentHandle>;
 }) {
   const { drawn, coming, loaded, refused } = shown;
@@ -159,10 +150,15 @@ export function PreviewContent({
   const content = drawn?.preview.content;
   const movable = zoomable && (content?.kind === "image" || content?.kind === "pdf");
   const player = useRef<MediaHandle>(null);
-  // the file did not come (a 404 from hold-view): its token
-  const [silent, setSilent] = useState<number | null>(null);
+  // a media that could not be played, by its token: why
+  const [failed, setFailed] = useState<{ token: number; why: MediaFailure } | null>(null);
   const token = drawn?.preview.token ?? null;
-  const playable = content?.kind === "media" && canPlay(content.mime, content.video) && silent !== token;
+  const failure = failed?.token === token ? failed.why : null;
+  const playable = content?.kind === "media" && canPlay(content.mime, content.video) && failure === null;
+  const notRead = content?.kind === "media" && !playable && failure !== "silent";
+  // the sentence under the facts: the quick view draws it under its own (onNote), the viewer here
+  const note = notRead ? NOT_READ : null;
+  useEffect(() => onNote?.(note), [onNote, note]);
 
   useLayoutEffect(() => {
     if (!box.current) return;
@@ -264,9 +260,9 @@ export function PreviewContent({
             src={previewMediaUrl(drawn.preview.token)}
             cover={content.video ? null : previewImageUrl(drawn.preview.token)}
             paused={paused}
-            onError={() => setSilent(drawn.preview.token)}
+            onError={(why) => setFailed({ token: drawn.preview.token, why })}
           />
-        ) : silent === drawn.preview.token && canPlay(content.mime, content.video) ? (
+        ) : failure === "silent" ? (
           <>
             <div role="alert" className="hold-alert">
               <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24">
@@ -281,7 +277,7 @@ export function PreviewContent({
           <>
             <MediaFile label={formatLabel(drawn.preview.name, drawn.preview.facts)} />
             {facts && <Facts facts={drawn.preview.facts} />}
-            {note && <div className="hold-view-note">{NOT_READ}</div>}
+            {!onNote && <div className="hold-view-note">{NOT_READ}</div>}
           </>
         );
         break;

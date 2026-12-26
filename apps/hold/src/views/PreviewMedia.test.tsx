@@ -130,12 +130,27 @@ test("a format the WebView does not read: its card, nothing asked of hold-view, 
   expect(handle.current!.hasMedia()).toBe(false);
 });
 
-test("the file that does not come: « Lecture impossible », and no player", () => {
+test("the file that does not come (no byte, a 404): « Lecture impossible », and no player", () => {
   render(<Harness preview={video(11, MP4)} />);
   fireEvent.error(media()!);
   expect(screen.getByRole("alert").textContent).toBe(NO_ANSWER);
   expect(media()).toBeNull();
+  expect(screen.queryByText(NOT_READ)).toBeNull();
   expect(handle.current!.hasMedia()).toBe(false);
+});
+
+test("bytes came and the WebView could not read them (HEVC in an MKV it said it might read): the card of a format not read", () => {
+  const mkv: Content = { kind: "media", mime: "video/mp4", video: true };
+  const { rerender } = render(<Harness preview={video(13, mkv, "concert-noel.mkv")} />);
+  fireEvent.progress(media()!);
+  fireEvent.error(media()!);
+  expect(media()).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(document.querySelector(".l8-screen.is-none")!.textContent).toBe("MKV · HEVC");
+  expect(screen.getByText(NOT_READ)).toBeTruthy();
+  // the next file is tried again
+  rerender(<Harness preview={video(14, MP4)} />);
+  expect(media()!.getAttribute("src")).toBe("http://hold-view.localhost/14/media");
 });
 
 test("the label of a format not read: the extension and the codec's first word", () => {

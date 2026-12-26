@@ -4,6 +4,7 @@
 const path = require("path");
 const fs = require("fs");
 const http = require("http");
+const { execFileSync } = require("child_process");
 const { launch } = require("./browser.cjs");
 const { scenario, STATES, LOT3, LOT4, LOT5, LOT6, BARRE } = require("./states.cjs");
 const { painter, views } = require("./fixtures.cjs");
@@ -21,6 +22,36 @@ const server = http.createServer((req, res) => {
   if (!file.startsWith(dist) || !fs.existsSync(file)) return res.writeHead(404).end();
   res.writeHead(200, { "content-type": MIME[path.extname(file)] || "application/octet-stream" }).end(fs.readFileSync(file));
 });
+
+/**
+ * The bytes of a video (WebM, VP9) or a sound (Ogg, Opus) for the player of lot 8 (PR 17), made
+ * once by ffmpeg under `<outDir>/.media`: a dark stage, two seconds, as the mockup's frame.
+ * @param video - A video, or a sound.
+ * @returns The bytes.
+ */
+function mediaBytes(video) {
+  const dir = path.join(outDir, ".media");
+  const file = path.join(dir, video ? "film.webm" : "son.ogg");
+  if (!fs.existsSync(file)) {
+    fs.mkdirSync(dir, { recursive: true });
+    const input = video
+      ? [
+          "-f",
+          "lavfi",
+          "-i",
+          "gradients=s=1280x720:c0=0x2b3442:c1=0x3a2e25:x0=640:y0=0:x1=640:y1=720:d=2:speed=0",
+          "-vf",
+          "drawbox=x=96:y=500:w=1088:h=220:color=0x5a4636:t=fill",
+          "-c:v",
+          "libvpx-vp9",
+          "-b:v",
+          "200k",
+        ]
+      : ["-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-c:a", "libopus"];
+    execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...input, "-t", "2", file]);
+  }
+  return fs.readFileSync(file);
+}
 
 /**
  * What a person does to reach a lot 2 state: the menus, the dialog and the quick jump are the
@@ -202,7 +233,15 @@ async function render(browser, base, shot) {
   });
   // the images and the pages of the previews
   await context.route("http://hold-view.localhost/**", async (route) => {
-    const page = /\/page\/(\d+)\?/.exec(route.request().url());
+    const url = route.request().url();
+    // lot 8: a video or a sound, by pieces in Hold, whole here; the file that does not answer, a sound without a cover
+    if (url.endsWith("/media")) {
+      if (shot.name === "apercu-erreur") return route.fulfill({ status: 404, body: "" });
+      const video = shot.name !== "apercu-son";
+      return route.fulfill({ status: 200, contentType: video ? "video/webm" : "audio/ogg", body: mediaBytes(video) });
+    }
+    if (shot.name === "apercu-son" && url.endsWith("/image")) return route.fulfill({ status: 404, body: "" });
+    const page = /\/page\/(\d+)\?/.exec(url);
     if (shot.name === "visionneusepagerefusee") return route.fulfill({ status: 404, body: "" });
     await route.fulfill({ status: 200, contentType: "image/svg+xml", body: page ? views.page(Number(page[1])) : views.image() });
   });
@@ -252,6 +291,8 @@ async function render(browser, base, shot) {
   await page.waitForTimeout(100);
   await page.waitForFunction(() => [...document.querySelectorAll(".hold-pic img")].every((i) => i.complete));
   await page.waitForFunction(() => [...document.querySelectorAll(".hold-view-box img")].every((i) => i.complete));
+  // a video shows its first image once it has it (readyState 2); a media that does not come is gone
+  await page.waitForFunction(() => [...document.querySelectorAll(".hold-view-box video, .hold-view-box audio")].every((m) => m.readyState >= 2));
   const pictures = await page.evaluate(() => [
     document.querySelectorAll(".hold-pic.is-loaded").length,
     document.querySelectorAll(".hold-pic").length,

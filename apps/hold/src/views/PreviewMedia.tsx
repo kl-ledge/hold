@@ -10,6 +10,13 @@ export interface MediaHandle {
   mute: () => void;
 }
 
+/**
+ * Why a media is not played: `silent`, no byte came (`hold-view` answered 404: the file does not
+ * answer); `notRead`, bytes came and the WebView could not read them (a codec it lacks, in a
+ * container it said it might read: `canPlayType` answers `maybe` for any MP4 or MKV).
+ */
+export type MediaFailure = "silent" | "notRead";
+
 /** What ← and → move by, in seconds (spec, « Les touches »). */
 export const MEDIA_STEP = 5;
 
@@ -50,7 +57,7 @@ const NOTE = (
  * new element per file stops the last one (the cursor left it). `paused` (the viewer is over the
  * quick view) pauses it too.
  * @param props - `src`; `cover`: for a sound, the address of its cover (a 404 without one: the
- * note in its place), `null` for a video; `paused`; `onError`: the file did not come; `ref`.
+ * note in its place), `null` for a video; `paused`; `onError`: it cannot be played, and why; `ref`.
  * @returns The screen and the controls.
  */
 export function PreviewMedia({
@@ -63,7 +70,7 @@ export function PreviewMedia({
   src: string;
   cover: string | null;
   paused?: boolean;
-  onError?: () => void;
+  onError?: (why: MediaFailure) => void;
   ref?: Ref<MediaHandle>;
 }) {
   const media = useRef<HTMLVideoElement & HTMLAudioElement>(null);
@@ -73,6 +80,8 @@ export function PreviewMedia({
   const [muted, setMuted] = useState(false);
   const [volume, setVolume] = useState(1);
   const [bare, setBare] = useState(false);
+  // bytes came from hold-view: an error after them is the WebView's, not the file's
+  const came = useRef(false);
   const sound = cover !== null;
 
   const toggle = () => {
@@ -132,7 +141,8 @@ export function PreviewMedia({
       setMuted(media.current?.muted ?? false);
       setVolume(media.current?.volume ?? 1);
     },
-    onError,
+    onProgress: () => (came.current = true),
+    onError: () => onError?.(came.current ? "notRead" : "silent"),
   } as const;
   return (
     <>
