@@ -203,6 +203,146 @@ fn ctrl_left_leaves_for_the_file_s_folder_ctrl_right_opens_it_beside() {
     assert_eq!(fx.list[0].dir, Path::new(r"D:\Projets\2024"));
 }
 
+fn flat_view(core: &Core) -> crate::snapshot::FlatTab {
+    tab_view(core).flat.expect("a flat view")
+}
+
+fn progress(dirs: u64) -> FindProgress {
+    FindProgress {
+        dirs,
+        at: PathBuf::from(r"D:\Projets\2024"),
+        ..FindProgress::default()
+    }
+}
+
+fn done(dirs: u64, unreadable: Vec<(PathBuf, Unreadable)>) -> FindEnd {
+    FindEnd {
+        dirs,
+        unreadable,
+        ..FindEnd::default()
+    }
+}
+
+#[test]
+fn the_gray_line_counts_files_and_folders_while_reading() {
+    let (mut core, _) = flat();
+    let tab = tab_view(&core).id;
+    let run = run_of(&core);
+    assert!(core.on_find_progress(tab, run, progress(2)));
+    let f = flat_view(&core);
+    assert!(f.reading);
+    assert_eq!(
+        f.status,
+        "Lecture… 3 fichiers dans 2 dossiers · Échap arrête"
+    );
+    assert!(f.skipped.is_none() && f.empty.is_none());
+}
+
+#[test]
+fn the_gray_line_once_read_with_marks_and_folders_skipped() {
+    let (mut core, _) = flat();
+    let tab = tab_view(&core).id;
+    let run = run_of(&core);
+    let refused = PathBuf::from(r"D:\Projets\privé");
+    assert!(core.on_find_done(
+        tab,
+        run,
+        done(3, vec![(refused.clone(), Unreadable::Refused)])
+    ));
+    let f = flat_view(&core);
+    assert!(!f.reading);
+    assert_eq!(
+        f.status,
+        "Vue à plat · 3 fichiers dans 3 dossiers · Ctrl B ou Retour arrière pour revenir"
+    );
+    assert_eq!(f.skipped.as_deref(), Some("1 dossier illisible, sauté"));
+    assert_eq!(
+        f.skipped_folders,
+        vec![crate::snapshot::SkippedFolder {
+            path: refused.to_string_lossy().into_owned(),
+            reason: "accès refusé".into(),
+        }]
+    );
+    on(&mut core, "a.pdf");
+    act(&mut core, Action::Mark);
+    assert_eq!(
+        flat_view(&core).status,
+        "Vue à plat · 3 fichiers dans 3 dossiers · Ctrl B ou Retour arrière pour revenir · 1 marqué"
+    );
+    // the plural
+    let two = done(
+        1,
+        vec![
+            (refused, Unreadable::Refused),
+            (PathBuf::from(r"D:\Projets\nuage"), Unreadable::OnlineOnly),
+        ],
+    );
+    let (mut core, _) = flat();
+    let (tab, run) = (tab_view(&core).id, run_of(&core));
+    core.on_find_done(tab, run, two);
+    let f = flat_view(&core);
+    assert_eq!(f.skipped.as_deref(), Some("2 dossiers illisibles, sautés"));
+    assert_eq!(f.skipped_folders[1].reason, "en ligne seulement");
+    assert!(
+        f.status
+            .starts_with("Vue à plat · 3 fichiers dans 1 dossier · ")
+    );
+}
+
+#[test]
+fn escape_stops_the_reading_and_keeps_what_was_read() {
+    let (mut core, _) = flat();
+    let fx = act(&mut core, Action::SearchStop);
+    assert_eq!(fx.find_stop, vec![tab_view(&core).id]);
+    let f = flat_view(&core);
+    assert!(!f.reading);
+    assert_eq!(
+        f.status,
+        "Vue à plat arrêtée · 3 fichiers lus, la suite n'est pas listée · Ctrl B deux fois relance"
+    );
+    assert_eq!(tab_view(&core).row_count, 3);
+}
+
+#[test]
+fn a_folder_without_files_says_so() {
+    let empty = |dirs: u64| {
+        let mut core = listed(r"D:\Vide", vec![dir("a")]);
+        let mut served = Served::default();
+        let fx = act(&mut core, Action::FlatView);
+        served.serve(&mut core, &fx);
+        let (tab, run) = (tab_view(&core).id, run_of(&core));
+        core.on_find_done(tab, run, done(dirs, Vec::new()));
+        flat_view(&core)
+    };
+    let f = empty(4);
+    assert_eq!(
+        f.status,
+        "Vue à plat · aucun fichier · Ctrl B ou Retour arrière pour revenir"
+    );
+    let e = f.empty.expect("the empty state");
+    assert_eq!(e.title, "Aucun fichier");
+    assert_eq!(
+        e.text,
+        "« Vide » et ses 3 sous-dossiers ne contiennent aucun fichier."
+    );
+    assert_eq!(
+        empty(2).empty.unwrap().text,
+        "« Vide » et son sous-dossier ne contiennent aucun fichier."
+    );
+    assert_eq!(
+        empty(1).empty.unwrap().text,
+        "« Vide » ne contient aucun fichier."
+    );
+    // while it reads, no empty state yet
+    let mut core = listed(r"D:\Vide", vec![dir("a")]);
+    let mut served = Served::default();
+    let fx = act(&mut core, Action::FlatView);
+    served.serve(&mut core, &fx);
+    let f = flat_view(&core);
+    assert!(f.empty.is_none());
+    assert_eq!(f.status, "Lecture… 0 fichier dans 0 dossier · Échap arrête");
+}
+
 /// 100 000 files, in the walk's batches of 200 (spec, decision 10): every one listed, the
 /// cursor kept on its row while they come, in a time this test prints and bounds.
 #[test]
