@@ -554,10 +554,10 @@ fn without_the_list_space_and_f8_do_nothing_in_the_measure() {
 }
 
 #[test]
-fn find_duplicates_is_masked_until_the_front_comes() {
-    // (decision 201: one line in `Action::is_coded` unmasks it)
-    assert!(!Action::FindDuplicates.is_coded());
+fn find_duplicates_is_unmasked_with_the_front() {
+    // (decision 201: PR 21's front took the line out of `Action::is_coded`)
+    assert!(Action::FindDuplicates.is_coded());
     let mut core = measured();
-    assert!(act(&mut core, Action::FindDuplicates).duplicates.is_none());
-    assert!(core.snapshot().duplicates.is_none());
+    act(&mut core, Action::FindDuplicates);
+    assert!(core.snapshot().duplicates.is_some());
 }
