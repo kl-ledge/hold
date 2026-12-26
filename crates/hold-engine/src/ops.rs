@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use hold_core::listing::{ListError, TabId};
 use hold_core::open_request::OpenRequest;
 use hold_core::ops::queue::Lanes;
-use hold_core::ops::{OpId, Outcome, Progress, Resolve, Stamp, Work};
+use hold_core::ops::{CutCopy, OpId, Outcome, Progress, Resolve, Stamp, Work};
 use hold_core::settings::Copies;
 use hold_core::state::{
     BinCheckJob, Conflict, DestCheckJob, DestRefused, OpAnswer, OpControl, OpJob, RenameCheckJob,
@@ -100,6 +100,20 @@ pub trait OpSource: Send + Sync + 'static {
     /// case, as Windows does): the name as typed, which may differ in case from the disk's.
     /// Blocks: called on a worker, left behind past [`RENAME_CHECK_LIMIT`].
     fn name_taken(&self, path: &Path) -> Option<String>;
+    /// Hold is closing (`true`), or does not after all: the copies it stops then keep their journal, to
+    /// be offered again at the next start (lot 8, decision 129).
+    fn exiting(&self, yes: bool) {
+        let _ = yes;
+    }
+    /// The copies and moves an earlier Hold left cut off (lot 8). Blocks: called on a worker.
+    fn interrupted(&self) -> Vec<CutCopy> {
+        Vec::new()
+    }
+    /// Forgets the cut copy of `journal`: its temporary files, then its journal. Blocks: called on a
+    /// worker.
+    fn discard(&self, journal: &Path) {
+        let _ = journal;
+    }
 }
 
 /// Where the service's news goes: the hub, which hands them to the state.
@@ -119,6 +133,10 @@ pub trait OpSink: Send + Sync + 'static {
     /// The name found where the rename field of results tab `tab` would put its result, if
     /// one is there.
     fn rename_check(&self, tab: TabId, check: u64, existing: Option<String>);
+    /// The copies an earlier Hold left cut off, found at the start.
+    fn interrupted(&self, found: Vec<CutCopy>) {
+        let _ = found;
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -315,6 +333,22 @@ impl Operations {
         }
     }
 
+    /// Looks for the copies an earlier Hold left cut off, on a `hold-cut` thread, and tells the sink.
+    pub fn find_interrupted(&self) {
+        let (source, sink) = (self.source.clone(), self.sink.clone());
+        let _ = std::thread::Builder::new()
+            .name("hold-cut".into())
+            .spawn(move || sink.interrupted(source.interrupted()));
+    }
+
+    /// Forgets the cut copy of `journal`, on a `hold-cut` thread.
+    pub fn discard(&self, journal: PathBuf) {
+        let source = self.source.clone();
+        let _ = std::thread::Builder::new()
+            .name("hold-cut".into())
+            .spawn(move || source.discard(&journal));
+    }
+
     /// Asks the source what the recycle bin refuses, on a `hold-bin-check` thread.
     pub fn check_bin(&self, job: BinCheckJob) {
         let (source, sink) = (self.source.clone(), self.sink.clone());
@@ -411,12 +445,15 @@ impl Operations {
             let _slots = lock(&self.shared.slots);
             self.shared.shut.store(true, Ordering::SeqCst);
         }
+        // (before the cancel: the copies it stops keep their journal)
+        self.source.exiting(true);
         self.cancel_all();
         self.wait_idle(limit)
     }
 
     /// Hold does not end after all: operations start again.
     pub fn reopen(&self) {
+        self.source.exiting(false);
         self.shared.shut.store(false, Ordering::SeqCst);
     }
 
