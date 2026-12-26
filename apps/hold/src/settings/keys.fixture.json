@@ -25,7 +25,7 @@
         "id": "files",
         "label": "Fichiers",
         "count": 25,
-        "notYet": 3
+        "notYet": 1
       },
       {
         "id": "archives",
@@ -929,7 +929,7 @@
         "action": "diskUsage",
         "label": "Utilisation du disque",
         "category": "files",
-        "notYet": true,
+        "notYet": false,
         "changed": false,
         "parametric": null,
         "cells": [
@@ -1002,14 +1002,14 @@
           {
             "action": "newFile",
             "slot": 0,
-            "keys": "Shift+F4",
-            "shown": "Maj F4"
+            "keys": "Shift+F7",
+            "shown": "Maj F7"
           },
           {
             "action": "newFile",
             "slot": 1,
-            "keys": null,
-            "shown": null
+            "keys": "Shift+F4",
+            "shown": "Maj F4"
           }
         ]
       },
@@ -1303,7 +1303,7 @@
         "action": "createLink",
         "label": "Créer un lien",
         "category": "files",
-        "notYet": true,
+        "notYet": false,
         "changed": false,
         "parametric": null,
         "cells": [

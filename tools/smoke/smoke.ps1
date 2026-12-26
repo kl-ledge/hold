@@ -75,6 +75,7 @@ function Step([string]$Name, [scriptblock]$Body) {
 . (Join-Path $PSScriptRoot 'fixtures.ps1')
 . (Join-Path $PSScriptRoot 'agents.ps1')
 . (Join-Path $PSScriptRoot 'compare.ps1')
+. (Join-Path $PSScriptRoot 'links.ps1')
 . (Join-Path $PSScriptRoot 'installer.ps1')
 . (Join-Path $PSScriptRoot 'limit.ps1')
 
@@ -177,8 +178,9 @@ function Reset-Panes {
     for ($i = 0; $i -lt 12; $i++) {
         $s = Get-State
         $t = $s.panes[$s.activePane].tab
-        if ($s.viewer -or $s.dialog -or $s.ops.question -or (Test-Panel)) { Send-Keys 'Escape' }
+        if ($s.viewer -or $s.dialog -or $s.ops.question -or $s.link -or (Test-Panel)) { Send-Keys 'Escape' }
         elseif ($s.preview) { Send-Keys 'Ctrl+Q' }
+        elseif ($s.diskUsage) { Send-Keys 'Ctrl+Shift+U' }
         elseif ($s.activePane -ne 0) { Send-Keys 'Tab' }
         # (a tab that « Montrer » or a second launch opened: going up from it would never come to the folder)
         elseif ($t.path -ne $F.Left -and @($s.panes[0].tabs).Count -gt 1) { Send-Keys 'Ctrl+W' }
@@ -187,6 +189,16 @@ function Reset-Panes {
         Start-Sleep -Milliseconds 400
     }
     throw 'the left pane does not come back to its folder'
+}
+
+# Takes the active pane to a folder by the command line (`cd`).
+function Open-Folder([string]$Path) {
+    Send-Keys 'Ctrl+Slash'
+    [void](Wait-Until 'the command line has the keyboard' 5 { Read-Page "!!document.activeElement?.closest('.hold-cmdline')" })
+    Send-Text "cd $Path"
+    [void](Wait-Until 'the text goes into the line' 5 { (Read-Page "document.querySelector('.hold-cmdline input').value") -eq "cd $Path" })
+    Send-Keys 'Enter'
+    Wait-Listed $Path
 }
 
 function Enter-Archive([string]$Name) {
@@ -512,6 +524,117 @@ try {
     }
     Step 'after Escape the list is as before' { Save-Shot 'after-escape' }
 
+    # ---- Utilisation du disque (Ctrl Maj U, lot 8): only on the runner's own folders ----
+    $Measured = Join-Path $F.Left 'Un dossier'
+    Step 'Ctrl Maj U measures « Un dossier » in the other pane' {
+        Reset-Panes
+        Set-Cursor 'Un dossier'
+        Send-Keys 'Ctrl+Shift+U'
+        [void](Wait-Until 'the measure is done' 15 { $u = (Get-State).diskUsage; $u -and -not $u.running })
+        $u = (Get-State).diskUsage
+        Assert-That ($u.path -eq $Measured) "the measure is of $($u.path)"
+        $names = @($u.rows | ForEach-Object name)
+        Assert-That (($names -join '|') -eq 'été|dedans.txt') "its rows are $($names -join ', ')"
+        $bytes = (Get-ChildItem -Recurse -File $Measured | Measure-Object -Sum Length).Sum
+        Assert-That ($u.total -eq $bytes -and $u.files -eq 2 -and $u.folders -eq 1) "total $($u.total) for $bytes, $($u.files) files, $($u.folders) folders"
+        [void](Wait-Until 'the pane draws its rows and its map' 5 {
+                (Read-Page "document.querySelectorAll('.l8-usage .l8-urow').length") -eq 2 -and (Read-Page "document.querySelectorAll('.l8-usage .l8-cell').length") -ge 1
+            })
+        Assert-That ((Get-Plain (Get-Text '.l8-usage-sum')) -match '2 fichiers, 1 dossier') "the sum says « $(Get-Text '.l8-usage-sum') »"
+        Save-Shot 'disk-usage'
+    }
+    Step 'Tab gives it the keys: Enter goes into été, F8 does nothing, Back comes back' {
+        Send-Keys 'Tab'
+        [void](Wait-Until 'the measure has the keys' 5 { (Get-State).diskUsage.keys })
+        Assert-That (Read-Page "!!document.querySelector('.l8-usage.is-keys')") 'its edge is not the coral one'
+        Send-Keys 'Enter'
+        [void](Wait-Until 'into été' 5 { $u = (Get-State).diskUsage; $u.path -eq (Join-Path $Measured 'été') -and $u.canGoUp })
+        Assert-That ((@((Get-State).diskUsage.rows | ForEach-Object name) -join '|') -eq 'août.txt') 'été does not show août.txt'
+        Save-Shot 'disk-usage-inside'
+        # (decision 71: a key of the files does nothing while the measure has the keys)
+        Send-Keys 'F8'
+        Start-Sleep -Milliseconds 500
+        $s = Get-State
+        Assert-That (-not $s.dialog -and $s.diskUsage) 'F8 did something under the measure'
+        Send-Keys 'Back'
+        [void](Wait-Until 'back in « Un dossier », on été' 5 { $u = (Get-State).diskUsage; $u.path -eq $Measured -and $u.cursor -eq 0 -and -not $u.canGoUp })
+    }
+    Step 'Escape closes the measure and gives the pane back' {
+        Send-Keys 'Escape'
+        [void](Wait-Until 'the measure is closed' 5 { -not (Get-State).diskUsage -and -not (Read-Page "!!document.querySelector('.l8-usage')") })
+        Assert-That ((Read-Page "document.querySelectorAll('.hold-pane').length") -eq 2) 'the pane does not come back'
+        Save-Shot 'disk-usage-closed'
+    }
+    Step 'Arrêter stops a long measure and keeps what it found' {
+        # (the runner's own C:\Windows, read only: hundreds of thousands of files, a walk of
+        # seconds whatever the runner's speed. A tree made here ended in a blink, before the
+        # click could stop it: run 51900138894)
+        $big = $env:SystemRoot
+        $root = Split-Path $big -Parent
+        try {
+            Reset-Panes
+            Open-Folder $root
+            Set-Cursor (Split-Path $big -Leaf)
+            Send-Keys 'Ctrl+Shift+U'
+            [void](Wait-Until 'the measure has found some files' 20 { $u = (Get-State).diskUsage; $u -and ($u.filesSoFar -gt 0 -or -not $u.running) })
+            Assert-That ((Get-State).diskUsage.running) "the walk of $big ended before « Arrêter » could be clicked"
+            Invoke-Button '.l8-usage' 'Arrêter'
+            [void](Wait-Until 'the walk ends' 10 { -not (Get-State).diskUsage.running })
+            $u = (Get-State).diskUsage
+            Assert-That $u.stopped 'the walk ended without « Arrêter »'
+            Assert-That ($u.filesSoFar -gt 0) "stopped with $($u.filesSoFar) files"
+            Assert-That ((Get-Text '.l8-usage-notes') -match 'Mesure arrêtée') 'the pane does not say it was stopped'
+            # (what it found stays shown: its folders, in the list and the map)
+            [void](Wait-Until 'the pane shows what was found' 5 {
+                    (Read-Page "document.querySelectorAll('.l8-usage .l8-urow').length") -ge 1 -and (Read-Page "document.querySelectorAll('.l8-usage .l8-cell').length") -ge 1
+                })
+            Save-Shot 'disk-usage-stopped'
+        }
+        # (pass or fail, the measure is closed and the left pane back in its folder: in run
+        # 51900138894 the measure left open took the next step's Down. Backspace goes up, not
+        # back: from C:\ only `cd` brings the pane home)
+        finally {
+            if ((Get-State).diskUsage) {
+                Send-Keys 'Ctrl+Shift+U'
+                [void](Wait-Until 'the measure is closed' 5 { -not (Get-State).diskUsage })
+            }
+            if ((Get-State).activePane -ne 0) {
+                Send-Keys 'Tab'
+                [void](Wait-Until 'the left pane is the active one' 5 { (Get-State).activePane -eq 0 })
+            }
+            if ((Get-Tab).path -ne $F.Left) { Open-Folder $F.Left }
+            Reset-Panes
+        }
+        Write-Host "     stopped in $big with $($u.filesSoFar) files found"
+    }
+    Step 'a key right after 30 000 files are deleted moves the cursor at once' {
+        Reset-Panes
+        $many = Join-Path $F.Left 'beaucoup'
+        foreach ($d in 1..60) {
+            $dir = [System.IO.Directory]::CreateDirectory((Join-Path $many "d$d")).FullName
+            foreach ($n in 1..500) { [System.IO.File]::Create((Join-Path $dir "f$n.txt")).Dispose() }
+        }
+        $on = @(Get-ChildItem $F.Left).Count
+        try {
+            [void](Wait-Until 'the pane lists « beaucoup »' 10 { $t = Get-Tab; $t.path -eq $F.Left -and $t.listing -eq 'ready' -and $t.rowCount -eq $on + 1 })
+        }
+        finally { Remove-Item -Recurse -Force $many }
+        # (the Down is timed on a pane that has taken the deletion in: run 51895264829 began the
+        # zip while it had not, and its first Down came after 5 s)
+        [void](Wait-Until 'the pane no longer lists « beaucoup »' 30 {
+                $t = Get-Tab; $t.path -eq $F.Left -and $t.listing -eq 'ready' -and $t.rowCount -eq $on
+            })
+        $t = Get-Tab
+        $from = $t.cursor -lt $t.rowCount - 1 ? $t.cursor : 0
+        if ($from -ne $t.cursor) { Send-Keys 'Home'; [void](Wait-Until 'the cursor is on the first row' 30 { (Get-Tab).cursor -eq 0 }) }
+        $sent = [datetime]::UtcNow
+        Send-Keys 'Down'
+        [void](Wait-Until 'the cursor goes down' 30 { (Get-Tab).cursor -eq $from + 1 })
+        $ms = [int]([datetime]::UtcNow - $sent).TotalMilliseconds
+        Write-Host "     a Down after the deletion took $ms ms"
+        if ($ms -gt 1500) { Add-Warning "a Down right after 30 000 files were deleted took $ms ms" }
+    }
+
     # ---- the zip ----
     $Zip = Join-Path $F.Left 'archive.zip'
     $ZipHash = (Get-FileHash $Zip).Hash
@@ -766,6 +889,8 @@ try {
 
     # ---- « Comparer les dossiers », on two folders of its own ----
     Test-Compare $Work
+    # ---- « Créer un lien » (lot 8): Ctrl Maj F5, two shortcuts ----
+    Test-Links $Work
 
     # ---- an agent, over hold-mcp.exe ----
     try { Test-Agents $Mcp $Work }
