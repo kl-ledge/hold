@@ -48,6 +48,16 @@ function Wait-Until([string]$What, [double]$Seconds, [scriptblock]$Test) {
 
 function Assert-That([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
 
+# One hold.exe runs. A hold.exe that has just ended can still be listed for a moment after its
+# WaitForExit: the count is waited for, a few seconds, and said when it never comes to one.
+function Assert-OneHold {
+    $until = [datetime]::UtcNow.AddSeconds(5)
+    while (($count = @(Get-Process hold -ErrorAction Ignore).Count) -ne 1) {
+        if ([datetime]::UtcNow -gt $until) { throw "there is not one hold.exe after 5 s, but $count" }
+        Start-Sleep -Milliseconds 100
+    }
+}
+
 # A fault of Hold known not to stop a release: said, never a failure.
 function Add-Warning([string]$Message) {
     $script:Warnings.Add($Message)
@@ -124,7 +134,7 @@ function Invoke-SecondLaunch([string]$Arguments) {
     $second = Start-Process $Exe -PassThru -Environment @{ APPDATA = $AppData; LOCALAPPDATA = (Get-LocalAppData $AppData) } @more
     [void]$second.Handle
     Assert-That ($second.WaitForExit(15000)) 'the second hold.exe still runs after 15 s'
-    Assert-That (@(Get-Process hold).Count -eq 1) 'there is not one hold.exe'
+    Assert-OneHold
 }
 
 function Get-Trace { if (Test-Path $script:TraceFile) { Get-Content $script:TraceFile -Encoding utf8 } }
