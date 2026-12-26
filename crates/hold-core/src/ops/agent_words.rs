@@ -106,8 +106,14 @@ impl AgentOpKind {
         match work {
             Work::Transfer {
                 mode: Mode::Copy, ..
+            }
+            | Work::Resume {
+                mode: Mode::Copy, ..
             } => Self::Copy,
             Work::Transfer {
+                mode: Mode::Move, ..
+            }
+            | Work::Resume {
                 mode: Mode::Move, ..
             } => Self::Move,
             Work::Duplicate { .. } => Self::Duplicate,
@@ -116,7 +122,8 @@ impl AgentOpKind {
             // (a multiple renaming is a renaming for the panel: it destroys nothing)
             Work::Rename { .. } | Work::MultiRename { .. } => Self::Rename,
             Work::NewFolder { .. } => Self::NewFolder,
-            Work::NewFile { .. } => Self::NewFile,
+            // (a person's only: the closest words, should one reach the panel)
+            Work::NewFile { .. } | Work::Paste { .. } => Self::NewFile,
             Work::CreateLinks { .. } => Self::Link,
             Work::Extract { .. } | Work::Unpack { .. } | Work::OpenMember { .. } => Self::Extract,
             Work::Compress { .. } => Self::Compress,
@@ -342,6 +349,12 @@ fn title(work: &Work, undoable: bool, whole: bool) -> String {
             sources,
             dest,
             ..
+        }
+        | Work::Resume {
+            mode,
+            sources,
+            dest,
+            ..
         } => {
             let verb = match mode {
                 Mode::Copy => "Copier",
@@ -378,7 +391,7 @@ fn title(work: &Work, undoable: bool, whole: bool) -> String {
             let made = crate::links::button(*kind, links.len());
             format!("{made} dans {}", folder(dest, whole))
         }
-        Work::NewFolder { path } | Work::NewFile { path } => {
+        Work::NewFolder { path } | Work::NewFile { path } | Work::Paste { path, .. } => {
             let kind = match work {
                 Work::NewFolder { .. } => "dossier",
                 _ => "fichier",
@@ -425,7 +438,7 @@ fn title(work: &Work, undoable: bool, whole: bool) -> String {
 /// facture-12.pdf`, `Compresser photos-noel en .zip`.
 fn action(work: &Work, whole: bool) -> String {
     match work {
-        Work::Transfer { mode, sources, .. } => {
+        Work::Transfer { mode, sources, .. } | Work::Resume { mode, sources, .. } => {
             let verb = match mode {
                 Mode::Copy => "Copier",
                 Mode::Move => "Déplacer",
@@ -439,7 +452,7 @@ fn action(work: &Work, whole: bool) -> String {
                 name_at(to, whole)
             )
         }
-        Work::NewFolder { path } | Work::NewFile { path } => {
+        Work::NewFolder { path } | Work::NewFile { path } | Work::Paste { path, .. } => {
             let kind = match work {
                 Work::NewFolder { .. } => "dossier",
                 _ => "fichier",
@@ -497,6 +510,7 @@ fn from(work: &Work) -> Option<PathBuf> {
     let of = |sources: &[Source]| one_folder(sources.iter().map(|s| &s.path));
     match work {
         Work::Transfer { sources, .. }
+        | Work::Resume { sources, .. }
         | Work::Duplicate { sources, .. }
         | Work::Recycle { sources }
         | Work::Delete { sources, .. }
@@ -508,6 +522,7 @@ fn from(work: &Work) -> Option<PathBuf> {
         | Work::MultiRename { .. }
         | Work::NewFolder { .. }
         | Work::NewFile { .. }
+        | Work::Paste { .. }
         | Work::CreateLinks { .. }
         | Work::Steps(_) => work.place(),
     }
@@ -619,7 +634,9 @@ fn place(work: &Work, whole: bool) -> String {
     };
     let of = |sources: &[Source]| folders(sources.iter().map(|s| &s.path));
     match work {
-        Work::Transfer { sources, .. } | Work::Recycle { sources } => from(of(sources), "depuis"),
+        Work::Transfer { sources, .. }
+        | Work::Resume { sources, .. }
+        | Work::Recycle { sources } => from(of(sources), "depuis"),
         Work::Duplicate { sources, .. } | Work::Delete { sources, .. } => from(of(sources), "dans"),
         Work::Extract { archive, .. } => format!("depuis {}", name_at(archive, whole)),
         Work::Unpack { archives, .. } => from(folders(archives.iter()), "depuis"),
@@ -628,6 +645,7 @@ fn place(work: &Work, whole: bool) -> String {
         | Work::Sync { .. }
         | Work::NewFolder { .. }
         | Work::NewFile { .. }
+        | Work::Paste { .. }
         | Work::CreateLinks { .. }
         | Work::Compress { .. } => from(work.place().into_iter().collect(), "dans"),
         Work::OpenMember { .. } | Work::Check { .. } | Work::Steps(_) => String::new(),
@@ -746,10 +764,14 @@ fn participles(work: &Work) -> [&'static str; 3] {
     match work {
         Work::Transfer {
             mode: Mode::Move, ..
-        } => ["déplacé", "déplacés", "déplacée"],
-        Work::Transfer { .. } | Work::Duplicate { .. } | Work::Sync { .. } => {
-            ["copié", "copiés", "copiée"]
         }
+        | Work::Resume {
+            mode: Mode::Move, ..
+        } => ["déplacé", "déplacés", "déplacée"],
+        Work::Transfer { .. }
+        | Work::Resume { .. }
+        | Work::Duplicate { .. }
+        | Work::Sync { .. } => ["copié", "copiés", "copiée"],
         Work::Recycle { .. } => [
             "mis à la corbeille",
             "mis à la corbeille",
@@ -761,9 +783,10 @@ fn participles(work: &Work) -> [&'static str; 3] {
         }
         Work::Compress { .. } => ["compressé", "compressés", "compressée"],
         Work::Rename { .. } | Work::MultiRename { .. } => ["renommé", "renommés", "renommée"],
-        Work::NewFolder { .. } | Work::NewFile { .. } | Work::CreateLinks { .. } => {
-            ["créé", "créés", "créée"]
-        }
+        Work::NewFolder { .. }
+        | Work::NewFile { .. }
+        | Work::Paste { .. }
+        | Work::CreateLinks { .. } => ["créé", "créés", "créée"],
         Work::Steps(_) => ["annulé", "annulés", "annulée"],
         Work::Check { .. } => ["testé", "testés", "testée"],
     }

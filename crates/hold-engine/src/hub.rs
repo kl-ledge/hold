@@ -47,6 +47,7 @@ use hold_core::listing::{FolderSize, ListError, TabId};
 use hold_core::messages::{self, OpenFailure};
 use hold_core::ops::queue::Lanes;
 use hold_core::ops::{OpId, Outcome};
+use hold_core::paste::Clipped;
 use hold_core::path;
 use hold_core::rows::RowsPage;
 use hold_core::search::{Hit, Query, RootState, is_system, rank};
@@ -488,6 +489,10 @@ impl Hub {
                 }
                 inner.apply_intent(move |core| core.set_kept(table));
             }));
+        }
+        // the copies an earlier Hold left cut off (lot 8)
+        if let Some(ops) = &inner.ops {
+            ops.find_interrupted();
         }
         let weak = Arc::downgrade(&inner);
         let _ = std::thread::Builder::new()
@@ -1071,6 +1076,9 @@ impl Inner {
         }
         for job in &fx.bin_checks {
             ops.check_bin(job.clone());
+        }
+        for journal in &fx.cut_discard {
+            ops.discard(journal.clone());
         }
         for job in &fx.dest_checks {
             ops.check_dest(job.clone());
@@ -2102,6 +2110,11 @@ impl OpSink for OpsTo {
         self.intent(move |core| core.on_rename_check(tab, check, existing));
     }
 
+    fn interrupted(&self, found: Vec<hold_core::ops::CutCopy>) {
+        if !found.is_empty() {
+            self.intent(move |core| core.on_interrupted(found));
+        }
+    }
     fn link_check(&self, id: u64, facts: hold_core::links::LinkFacts) {
         self.intent(move |core| core.on_link_check(id, facts));
     }
@@ -2114,6 +2127,12 @@ impl ClipSink for ClipTo {
     fn pasted(&self, tab: TabId, items: Vec<(PathBuf, bool)>, cut: bool) {
         if let Some(inner) = self.0.upgrade() {
             inner.intent(move |core| core.on_paste(tab, items, cut));
+        }
+    }
+
+    fn clipped(&self, tab: TabId, clipped: Clipped, at_ms: i64) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.intent(move |core| core.on_clipped(tab, clipped, at_ms));
         }
     }
 

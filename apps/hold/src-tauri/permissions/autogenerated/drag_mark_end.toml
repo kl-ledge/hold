@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-drag-mark-end"
+description = "Enables the drag_mark_end command without any pre-configured scope."
+commands.allow = ["drag_mark_end"]
+
+[[permission]]
+identifier = "deny-drag-mark-end"
+description = "Denies the drag_mark_end command without any pre-configured scope."
+commands.deny = ["drag_mark_end"]
