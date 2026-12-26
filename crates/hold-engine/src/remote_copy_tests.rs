@@ -1,0 +1,474 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use hold_core::entry::Entry;
+use hold_core::listing::ListError;
+use hold_core::ops::queue::Lanes;
+use hold_core::ops::{Done, Mode, OnConflict, Outcome, Resolve, Source, Work};
+use hold_core::remote::{Connection, ConnectionId, Health, RemoteKind, RemoteLocation};
+
+use super::*;
+use crate::lister::DirSource;
+use crate::ops::OpSource;
+use crate::remote::{MemoryRemote, RemoteDirs};
+use crate::remote_ops::RemoteOps;
+
+struct NoDirs;
+
+impl DirSource for NoDirs {
+    fn list(
+        &self,
+        _: &Path,
+        _: usize,
+        _: &dyn Fn() -> bool,
+        _: &mut dyn FnMut(Vec<Entry>),
+    ) -> Result<usize, ListError> {
+        Err(ListError::NotFound)
+    }
+}
+
+/// The disk's own operations: what they were asked; a recycling or a deletion is done.
+#[derive(Default)]
+struct Disk {
+    ran: Mutex<Vec<Work>>,
+}
+
+impl OpSource for Disk {
+    fn lanes(&self, _: &[PathBuf]) -> Lanes {
+        Lanes::default()
+    }
+    fn run(&self, work: &Work, _: &OpCtl) -> Outcome {
+        self.ran.lock().unwrap().push(work.clone());
+        if let Work::Recycle { sources } | Work::Delete { sources, .. } = work {
+            for s in sources {
+                let _ = fs::remove_file(&s.path).or_else(|_| fs::remove_dir_all(&s.path));
+            }
+        }
+        Outcome::default()
+    }
+    fn bin_refused(&self, _: &[PathBuf]) -> Vec<PathBuf> {
+        Vec::new()
+    }
+    fn name_taken(&self, _: &Path) -> Option<String> {
+        None
+    }
+}
+
+fn at(path: &str) -> PathBuf {
+    RemoteLocation {
+        kind: RemoteKind::Sftp,
+        connection: ConnectionId::Saved(1),
+        path: path.into(),
+    }
+    .to_path()
+    .unwrap()
+}
+
+/// A folder of its own on this PC, emptied.
+fn scratch_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("hold-remote-copy-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+struct Setup {
+    ops: RemoteOps,
+    server: Arc<MemoryRemote>,
+    disk: Arc<Disk>,
+}
+
+fn setup() -> Setup {
+    let server = Arc::new(MemoryRemote::new(&[]));
+    server.put_dir("/srv");
+    server.set_checks(true);
+    let dirs = Arc::new(RemoteDirs::new(Arc::new(NoDirs), server.clone()));
+    let vps = Connection::new(ConnectionId::Saved(1), "vps-prod", RemoteKind::Sftp);
+    dirs.open(&vps, None, None, &mut |_| {}).unwrap();
+    let disk = Arc::new(Disk::default());
+    let mut ops = RemoteOps::new(disk.clone(), dirs);
+    // (a cut mends itself while Hold waits)
+    let mending = server.clone();
+    ops.pause = Box::new(move |_| mending.set_health(Health::Open));
+    ops.waits = vec![Duration::ZERO; 3];
+    Setup { ops, server, disk }
+}
+
+fn ctl() -> OpCtl {
+    OpCtl::answering(|_| Vec::new())
+}
+
+fn transfer(mode: Mode, from: PathBuf, name: &str, dest: PathBuf, rule: OnConflict) -> Work {
+    Work::Transfer {
+        mode,
+        sources: vec![Source {
+            path: from,
+            name: name.into(),
+            is_dir: false,
+        }],
+        dest,
+        folder: true,
+        on_conflict: rule,
+        answers: Vec::new(),
+        asked: Vec::new(),
+    }
+}
+
+/// What the server holds in `/srv`, but Hold's own names.
+fn temps(server: &MemoryRemote) -> Vec<String> {
+    server
+        .paths()
+        .into_iter()
+        .filter(|p| p.contains(".hold-") && !p.ends_with("-ancien"))
+        .collect()
+}
+
+const BYTES: usize = 300 * 1024;
+
+fn content() -> Vec<u8> {
+    (0..BYTES).map(|i| (i % 251) as u8).collect()
+}
+
+#[test]
+fn a_file_sent_with_check_file_is_verified_and_leaves_no_temporary_name() {
+    let s = setup();
+    let dir = scratch_dir("send");
+    fs::write(dir.join("rapport.pdf"), content()).unwrap();
+    let work = transfer(
+        Mode::Copy,
+        dir.join("rapport.pdf"),
+        "rapport.pdf",
+        at("/srv"),
+        OnConflict::Ask,
+    );
+    let outcome = s.ops.run(&work, &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert!(outcome.verified);
+    assert!(matches!(outcome.done[..], [Done::Copied { .. }]));
+    assert_eq!(s.server.file("/srv/rapport.pdf").unwrap(), content());
+    assert!(temps(&s.server).is_empty());
+}
+
+#[test]
+fn without_check_file_it_is_only_copied() {
+    let s = setup();
+    s.server.set_checks(false);
+    let dir = scratch_dir("copied");
+    fs::write(dir.join("a.txt"), b"abc").unwrap();
+    let work = transfer(
+        Mode::Copy,
+        dir.join("a.txt"),
+        "a.txt",
+        at("/srv"),
+        OnConflict::Ask,
+    );
+    let outcome = s.ops.run(&work, &ctl());
+    assert!(outcome.failed.is_empty());
+    assert!(!outcome.verified, "compared by its size alone: « copié »");
+    assert_eq!(s.server.file("/srv/a.txt").unwrap(), b"abc");
+}
+
+#[test]
+fn a_cut_send_resumes_when_the_hashes_are_equal() {
+    let s = setup();
+    let dir = scratch_dir("resume");
+    fs::write(dir.join("big.bin"), content()).unwrap();
+    s.server.cut_at(100 * 1024);
+    let work = transfer(
+        Mode::Copy,
+        dir.join("big.bin"),
+        "big.bin",
+        at("/srv"),
+        OnConflict::Ask,
+    );
+    let outcome = s.ops.run(&work, &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(outcome.restarted, 0, "resumed where it was cut");
+    assert!(outcome.verified);
+    assert_eq!(s.server.file("/srv/big.bin").unwrap(), content());
+    assert!(temps(&s.server).is_empty());
+}
+
+#[test]
+fn a_cut_send_without_check_file_starts_again_from_zero() {
+    let s = setup();
+    s.server.set_checks(false);
+    let dir = scratch_dir("restart");
+    fs::write(dir.join("big.bin"), content()).unwrap();
+    s.server.cut_at(100 * 1024);
+    let work = transfer(
+        Mode::Copy,
+        dir.join("big.bin"),
+        "big.bin",
+        at("/srv"),
+        OnConflict::Ask,
+    );
+    let outcome = s.ops.run(&work, &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(outcome.restarted, 1, "« repris depuis le début »");
+    assert_eq!(s.server.file("/srv/big.bin").unwrap(), content());
+    assert!(
+        temps(&s.server).is_empty(),
+        "the first temporary one is gone too"
+    );
+}
+
+#[test]
+fn replacing_on_the_server_keeps_the_old_file_aside() {
+    let s = setup();
+    s.server.put("/srv/rapport.pdf", b"ancien");
+    let dir = scratch_dir("replace");
+    fs::write(dir.join("rapport.pdf"), b"nouveau").unwrap();
+    let work = transfer(
+        Mode::Copy,
+        dir.join("rapport.pdf"),
+        "rapport.pdf",
+        at("/srv"),
+        OnConflict::Replace,
+    );
+    let outcome = s.ops.run(&work, &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(s.server.file("/srv/rapport.pdf").unwrap(), b"nouveau");
+    assert_eq!(outcome.kept_old.len(), 1);
+    let old = RemoteLocation::from_path(&outcome.kept_old[0])
+        .unwrap()
+        .path;
+    assert!(
+        old.starts_with("/srv/.rapport.pdf.hold-") && old.ends_with("-ancien"),
+        "{old}"
+    );
+    assert_eq!(
+        s.server.file(&old).unwrap(),
+        b"ancien",
+        "never deleted alone"
+    );
+}
+
+#[test]
+fn a_server_that_overwrites_is_checked_before_the_last_rename() {
+    let s = setup();
+    s.server.set_overwrites(true);
+    s.server.put("/srv/a.txt", b"there");
+    let dir = scratch_dir("overwrites");
+    fs::write(dir.join("a.txt"), b"mine").unwrap();
+    let keep = transfer(
+        Mode::Copy,
+        dir.join("a.txt"),
+        "a.txt",
+        at("/srv"),
+        OnConflict::KeepBoth,
+    );
+    let outcome = s.ops.run(&keep, &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(s.server.file("/srv/a.txt").unwrap(), b"there");
+    assert_eq!(s.server.file("/srv/a (2).txt").unwrap(), b"mine");
+}
+
+#[test]
+fn a_conflict_asked_is_answered_by_the_view() {
+    let s = setup();
+    s.server.put("/srv/a.txt", b"there");
+    let dir = scratch_dir("ask");
+    fs::write(dir.join("a.txt"), b"mine").unwrap();
+    let work = transfer(
+        Mode::Copy,
+        dir.join("a.txt"),
+        "a.txt",
+        at("/srv"),
+        OnConflict::Ask,
+    );
+    let asked = Arc::new(Mutex::new(0));
+    let count = asked.clone();
+    let ctl = OpCtl::answering(move |list| {
+        *count.lock().unwrap() += list.len();
+        list.iter()
+            .map(|c| (hold_core::path::join(&c.folder, &c.name), Resolve::Skip))
+            .collect()
+    });
+    let outcome = s.ops.run(&work, &ctl);
+    assert_eq!(*asked.lock().unwrap(), 1);
+    assert_eq!(outcome.skipped, 1);
+    assert_eq!(s.server.file("/srv/a.txt").unwrap(), b"there");
+}
+
+#[test]
+fn a_received_file_is_verified_and_never_resumed() {
+    let s = setup();
+    s.server.put("/srv/big.bin", &content());
+    let dir = scratch_dir("receive");
+    s.server.cut_at(100 * 1024);
+    let work = transfer(
+        Mode::Copy,
+        at("/srv/big.bin"),
+        "big.bin",
+        dir.clone(),
+        OnConflict::Ask,
+    );
+    let outcome = s.ops.run(&work, &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(outcome.restarted, 1, "a reception starts again");
+    assert!(outcome.verified);
+    assert_eq!(fs::read(dir.join("big.bin")).unwrap(), content());
+    assert_eq!(
+        fs::read_dir(&dir).unwrap().count(),
+        1,
+        "no temporary file left"
+    );
+}
+
+#[test]
+fn replacing_on_the_disk_sends_the_old_file_to_the_recycle_bin() {
+    let s = setup();
+    s.server.put("/srv/a.txt", b"new");
+    let dir = scratch_dir("bin");
+    fs::write(dir.join("a.txt"), b"old").unwrap();
+    let work = transfer(
+        Mode::Copy,
+        at("/srv/a.txt"),
+        "a.txt",
+        dir.clone(),
+        OnConflict::Replace,
+    );
+    let outcome = s.ops.run(&work, &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert!(matches!(
+        s.disk.ran.lock().unwrap()[..],
+        [Work::Recycle { .. }]
+    ));
+    assert_eq!(fs::read(dir.join("a.txt")).unwrap(), b"new");
+}
+
+#[test]
+fn a_move_from_the_server_keeps_its_sources() {
+    let s = setup();
+    s.server.put("/srv/a.txt", b"a");
+    let dir = scratch_dir("move-from");
+    let work = transfer(
+        Mode::Move,
+        at("/srv/a.txt"),
+        "a.txt",
+        dir.clone(),
+        OnConflict::Ask,
+    );
+    let outcome = s.ops.run(&work, &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(outcome.kept_sources, vec![at("/srv/a.txt")]);
+    assert!(matches!(outcome.done[..], [Done::Copied { .. }]));
+    assert_eq!(
+        s.server.file("/srv/a.txt").unwrap(),
+        b"a",
+        "decision 13: not deleted alone"
+    );
+    assert_eq!(fs::read(dir.join("a.txt")).unwrap(), b"a");
+}
+
+#[test]
+fn a_move_from_the_disk_deletes_the_source_once_copied() {
+    let s = setup();
+    let dir = scratch_dir("move-to");
+    fs::write(dir.join("a.txt"), b"a").unwrap();
+    let work = transfer(
+        Mode::Move,
+        dir.join("a.txt"),
+        "a.txt",
+        at("/srv"),
+        OnConflict::Ask,
+    );
+    let outcome = s.ops.run(&work, &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert!(matches!(outcome.done[..], [Done::Moved { .. }]));
+    assert!(outcome.kept_sources.is_empty());
+    assert!(matches!(
+        s.disk.ran.lock().unwrap()[..],
+        [Work::Delete { .. }]
+    ));
+    assert_eq!(s.server.file("/srv/a.txt").unwrap(), b"a");
+}
+
+#[test]
+fn between_two_servers_the_bytes_pass_through_a_scratch_folder_emptied_after() {
+    let s = setup();
+    s.server.put("/srv/a.txt", b"a");
+    s.server.put_dir("/autre");
+    let dir = scratch_dir("relay");
+    fs::create_dir_all(dir.join(format!("{SCRATCH_PREFIX}orphelin"))).unwrap();
+    let ops = s.ops.with_scratch(Scratch {
+        dir: dir.clone(),
+        free: Box::new(|_| Some(u64::MAX)),
+    });
+    assert_eq!(
+        fs::read_dir(&dir).unwrap().count(),
+        0,
+        "an orphan of an earlier run is gone"
+    );
+    let work = transfer(
+        Mode::Copy,
+        at("/srv/a.txt"),
+        "a.txt",
+        at("/autre"),
+        OnConflict::Ask,
+    );
+    let outcome = ops.run(&work, &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(s.server.file("/autre/a.txt").unwrap(), b"a");
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+}
+
+#[test]
+fn between_two_servers_the_room_on_this_pc_is_asked_about_first() {
+    let s = setup();
+    s.server.put("/srv/a.txt", b"abc");
+    s.server.put_dir("/autre");
+    let dir = scratch_dir("room");
+    let looked = Arc::new(Mutex::new(0));
+    let count = looked.clone();
+    let ops = s.ops.with_scratch(Scratch {
+        dir: dir.clone(),
+        free: Box::new(move |_| {
+            *count.lock().unwrap() += 1;
+            Some(1)
+        }),
+    });
+    // (the view answers « Copier quand même »)
+    let work = transfer(
+        Mode::Copy,
+        at("/srv/a.txt"),
+        "a.txt",
+        at("/autre"),
+        OnConflict::Ask,
+    );
+    let outcome = ops.run(&work, &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(*looked.lock().unwrap(), 1, "looked at before storing");
+    assert_eq!(s.server.file("/autre/a.txt").unwrap(), b"abc");
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+}
+
+#[test]
+fn a_folder_is_sent_with_what_it_holds() {
+    let s = setup();
+    let dir = scratch_dir("folder");
+    fs::create_dir_all(dir.join("site/css")).unwrap();
+    fs::write(dir.join("site/index.html"), b"<html>").unwrap();
+    fs::write(dir.join("site/css/a.css"), b"a{}").unwrap();
+    let work = Work::Transfer {
+        mode: Mode::Copy,
+        sources: vec![Source {
+            path: dir.join("site"),
+            name: "site".into(),
+            is_dir: true,
+        }],
+        dest: at("/srv"),
+        folder: true,
+        on_conflict: OnConflict::Ask,
+        answers: Vec::new(),
+        asked: Vec::new(),
+    };
+    let outcome = s.ops.run(&work, &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(s.server.file("/srv/site/index.html").unwrap(), b"<html>");
+    assert_eq!(s.server.file("/srv/site/css/a.css").unwrap(), b"a{}");
+    assert!(matches!(&outcome.done[..], [Done::Copied { to, .. }] if *to == at("/srv/site")));
+}
