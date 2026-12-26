@@ -70,6 +70,14 @@ pub(crate) const NOT_IN_ARCHIVE: &str = "Cet élément n'est plus dans l'archive
 /// Nothing given to add to an archive.
 pub(crate) const NOTHING_TO_ADD: &str = "Rien à ajouter.";
 
+/// A member to delete that a hard link kept in a tar leads to: what the link holds is stored under
+/// that member only.
+pub(crate) fn hard_link_to(link: &str, target: &str) -> String {
+    format!(
+        "« {link} » est un lien dur vers « {target} », qui garde son contenu : supprimez-les ensemble."
+    )
+}
+
 /// A folder of the destination that became a link while files were put in it.
 pub(crate) const FOLDER_MOVED: &str =
     "Le dossier de ce fichier a été déplacé ou remplacé pendant l'extraction.";
