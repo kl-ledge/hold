@@ -97,3 +97,48 @@ Spec : [`2026-12-23-hold-sources-distantes-design.md`](../specs/2026-12-23-hold-
 ## Lot 8, plus tard
 
 Transparence (flou Windows derrière la barre de titre), si le besoin se confirme. Renommage multiple, comparer et synchroniser les volets, glisser-déposer, vidéo et son dans l'aperçu, conversion, utilisation du disque, onglets détachés et sessions, gestionnaire par défaut de Windows, boîtes Ouvrir et Enregistrer.
+
+**2026-12-26 :** les ensembles d'onglets, les onglets détachés et les sessions, et la conversion sortent du lot 8. Ils deviennent des idées pour plus tard (voir ci-dessous).
+
+## Idées pour plus tard
+
+Ces fonctions sortent du lot 8 à la demande de la propriétaire, le 2026-12-26 vers 08:35Z (coord, ligne 8a3fb1a5) : « Retire du lot 8 et documente comme idée pour plus tard à la place : PR 18-19 : les ensembles d'onglets. PR 24-26 : les onglets détachés et les sessions. PR 27-29 : la conversion. » Aucun code de ces trois parties n'est sur main (vérifié par pilot-lead sur 3350e9a5). Tout ce qu'il faut pour reprendre est gardé ici.
+
+### Les ensembles d'onglets (ex-PR 18 et 19)
+
+- **Ce que c'était.** Enregistrer les onglets des deux volets sous un nom, puis rouvrir cet ensemble à la place des onglets de la fenêtre. Les onglets remplacés étaient gardés sous « Avant l'ouverture ». La liste se gérait dans Paramètres › Volets et onglets.
+- **Ce qui était décidé (en suspens).**
+  - Dans la spec du lot 8, sur main : 30 (le nom « ensembles d'onglets », « Avant l'ouverture »), 103 (la fenêtre du nom, « Remplacer » pour un nom pris), 104 (la liste dans Paramètres, le refus au renommage).
+  - Sur les branches seulement : 172 à 177 (le nom réservé, le stockage `tabSets`, l'ouverture refusée pendant une fenêtre ouverte, le catalogue des raccourcis, les actions faites, le menu du fond de la barre d'onglets) et 210 (seuls les volets montrés entrent dans un ensemble).
+- **Où reprendre.**
+  - **La spec :** `docs/specs/2026-12-25-hold-lot-8-design.md`, section « Les ensembles d'onglets ».
+  - **Le plan :** `docs/plans/2026-12-25-hold-lot-8.md`, PR 18 et 19, et le choix technique 6 (`tabSets`).
+  - **Les maquettes :** `docs/mockups/lot-8/index.html`, scènes « Ensembles d'onglets », « Ensembles : le nom », « Ensembles : dossier disparu », « Paramètres : ensembles ». Leurs captures : `ensembles-onglets`, `ensembles-nom`, `ensembles-nom-pris`, `ensembles-dossier-disparu`, `parametres-ensembles`, `parametres-ensembles-vide`, `parametres-ensembles-nom-pris`.
+  - **Les branches,** locales et jamais poussées :
+    - `feat/lot-8-tab-sets` (back, dev-rust2), tête 8c7b713. review-qa2 l'a acceptée à 77146b1, portes vertes sous Linux et Windows.
+    - `feat/lot-8-tab-sets-view` (vue, dev-front2), tête 7485f3fd, acceptée par review-qa2.
+  - **À reprendre d'abord.**
+    - La revue de 77146b1..8c7b713 a été interrompue pendant un essai, sans verdict.
+    - review-qa2 a laissé une note sur 8c7b713, non vérifiée jusqu'au bout : ouvrir un ensemble d'un seul volet quand le volet droit est montré masque ce volet sans passer par `hide_right`, et n'annule pas le listage en cours.
+    - Les branches doivent ensuite être fusionnées avec main, et la table des décisions gardée en union.
+
+### Les onglets détachés et les sessions (ex-PR 24 à 26)
+
+- **Ce que c'était.** De vraies fenêtres de fichiers. `Ctrl N` ouvrait une nouvelle fenêtre, et un onglet glissé hors de la barre en devenait une. Chaque fenêtre avait ses volets ; les réglages, les copies et l'index étaient communs, dans une seule instance. Au démarrage, la session rouvrait toutes les fenêtres.
+- **Ce qui était décidé (en suspens) :** 29 (de vraies fenêtres, une seule instance), 105 (« Nouvelle fenêtre » au lâcher hors des fenêtres). L'ordre de la décision 5 citait aussi les sessions.
+- **Où reprendre.**
+  - **La spec :** section « Les onglets détachés (Ctrl N) ».
+  - **Le plan :** PR 24 à 26, et le choix technique 5 (`otherWindows`).
+  - **Les maquettes :** scènes « Plusieurs fenêtres » et « Plusieurs fenêtres : nouvelle ». Captures `plusieurs-fenetres` et `plusieurs-fenetres-nouvelle`.
+  - **Les branches :** aucune.
+- **Déjà là, d'avant le lot 8 :** l'action « Nouvelle fenêtre » (`Ctrl N`) est listée dans `docs/shortcuts.md` et marquée « pas encore » dans `hold-core/src/keymap`. Elle vient du design initial et n'a pas été touchée.
+
+### La conversion (ex-PR 27 à 29)
+
+- **Ce que c'était.** Clic droit › « Convertir… » sur des fichiers marqués, pour changer de format : images, son, vidéo, tableaux, images vers PDF. L'original n'était jamais remplacé, et la conversion passait par la file des copies, avec Ctrl Z.
+- **Ce qui était décidé (en suspens) :** 17 (le périmètre accepté par coord), 106 (les sorties vidéo et leurs options), 107 (pas de format commun : « Convertir » grisé), 108 (la carte finie, « erreurs »).
+- **Où reprendre.**
+  - **La spec :** section « La conversion », avec le tableau des familles.
+  - **Le plan :** PR 27 à 29 (un nouveau crate `hold-convert`, Media Foundation dans un processus d'aide).
+  - **Les maquettes :** scènes « Convertir », « Convertir une vidéo », « Convertir : rien en commun », « Conversion terminée ». Captures `convertir`, `convertir-carte`, `convertir-video`, `convertir-melange`, `convertir-fin`.
+  - **Les branches :** aucune.
