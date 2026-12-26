@@ -289,7 +289,7 @@ fn by_drive(paths: &[PathBuf]) -> Vec<(String, usize)> {
 }
 
 /// The folder `folder` (a [`Line::folder`]) under `root`: the root itself for "".
-fn under(root: &Path, folder: &str) -> PathBuf {
+pub(super) fn under(root: &Path, folder: &str) -> PathBuf {
     if folder.is_empty() {
         root.to_path_buf()
     } else {
