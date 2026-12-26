@@ -413,6 +413,7 @@ function isTabView(value: unknown): value is TabView {
     isNullableString(value.filter) &&
     typeof value.favorite === "boolean" &&
     (value.alert === null || isAlert(value.alert)) &&
+    isNullableString(value.retry) &&
     Array.isArray(value.history) &&
     value.history.every(isHistoryPlace) &&
     (value.rename === null || isRename(value.rename)) &&

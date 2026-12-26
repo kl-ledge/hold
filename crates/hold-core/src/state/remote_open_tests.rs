@@ -113,3 +113,63 @@ fn nothing_for_a_kind_not_offered_or_a_connection_gone() {
     assert!(fx.connect.is_empty() && fx.list.is_empty());
     assert_eq!(tab_view(&core).path, r"D:\Projets");
 }
+
+#[test]
+fn reessayer_goes_again_to_the_folder_of_a_connection_that_did_not_open() {
+    use crate::remote::Refusal;
+    let mut core = with(vps("/var/www"), &[RemoteKind::Sftp]);
+    let tab = tab_view(&core).id;
+    let attempt = core.connection_open(tab, C1).connect[0].attempt;
+    core.on_remote_open(C1, attempt, Err(Refusal::Unreachable));
+    let v = tab_view(&core);
+    assert_eq!(v.path, r"D:\Projets");
+    assert_eq!(
+        v.alert.map(|a| a.text()).as_deref(),
+        Some("vps-prod.exemple.fr ne répond pas (délai de 15 s dépassé).")
+    );
+    assert_eq!(v.retry.as_deref(), Some("Réessayer"));
+    let fx = core.alert_retry(tab);
+    assert_eq!(fx.connect.len(), 1, "it connects again");
+    assert_eq!(tab_view(&core).alert, None);
+    assert_eq!(tab_view(&core).retry, None);
+    let attempt = fx.connect[0].attempt;
+    let fx = core.on_remote_open(C1, attempt, Ok(()));
+    assert_eq!(fx.list[0].dir, sftp("/var/www"));
+}
+
+#[test]
+fn no_reessayer_for_another_refusal_nor_once_the_alert_has_gone() {
+    use crate::remote::Refusal;
+    let mut core = with(vps("/var/www"), &[RemoteKind::Sftp]);
+    let tab = tab_view(&core).id;
+    let attempt = core.connection_open(tab, C1).connect[0].attempt;
+    core.on_remote_open(C1, attempt, Err(Refusal::NameNotFound));
+    assert_eq!(tab_view(&core).retry.as_deref(), Some("Réessayer"));
+    // the next action takes the alert away: no button, nothing to retry
+    core.navigate(tab, r"D:\Projets\berth");
+    assert_eq!(tab_view(&core).retry, None);
+    assert!(core.alert_retry(tab).connect.is_empty());
+    let attempt = core.connection_open(tab, C1).connect[0].attempt;
+    core.on_remote_open(
+        C1,
+        attempt,
+        Err(Refusal::Refused {
+            why: "accès fermé".into(),
+        }),
+    );
+    assert!(tab_view(&core).alert.is_some());
+    assert_eq!(tab_view(&core).retry, None);
+}
+
+#[test]
+fn a_locked_tab_keeps_reessayer_in_the_tab_it_came_from() {
+    use crate::remote::Refusal;
+    let mut core = with(vps("/var/www"), &[RemoteKind::Sftp]);
+    let tab = tab_view(&core).id;
+    core.tab_lock(tab);
+    let attempt = core.connection_open(tab, C1).connect[0].attempt;
+    core.on_remote_open(C1, attempt, Err(Refusal::Unreachable));
+    let s = core.snapshot();
+    assert_eq!(s.panes[0].tabs.len(), 1);
+    assert_eq!(s.panes[0].tab.retry.as_deref(), Some("Réessayer"));
+}

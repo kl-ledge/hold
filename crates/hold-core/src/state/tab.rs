@@ -717,6 +717,10 @@ pub(crate) struct Tab {
     /// The alert left by a folder shown that could not be read again (the watch, Ctrl R), and
     /// that folder: a good listing of it takes it back.
     pub said: Option<(PathBuf, Alert)>,
+    /// The remote folder a connection that did not open was for, and the alert it left
+    /// (« vps-prod.exemple.fr ne répond pas… »): « Réessayer » goes there again while that
+    /// alert shows (sources distantes, PR 4).
+    pub retry: Option<(PathBuf, Alert)>,
     /// The path line is a field (Ctrl L).
     pub editing: bool,
     /// The entries marked.
@@ -781,6 +785,7 @@ impl Tab {
             alert: None,
             by_watch: false,
             said: None,
+            retry: None,
             editing: false,
             marks: Marks::default(),
             sizes: Sizes::default(),

@@ -286,6 +286,8 @@ export interface TabView {
   favorite: boolean;
   /** The alert line, until the next action. */
   alert: Alert | null;
+  /** « Réessayer » at the end of the alert line, when a connection did not open (the host does not answer, its name is not found). */
+  retry: string | null;
   /** The history popup (Alt ↓): the tab's last 20 distinct folders, the most recent first, the open one at step 0. */
   history: HistoryPlace[];
   /** The entry being renamed in the list (Shift F6), or `null`. */

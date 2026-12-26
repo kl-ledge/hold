@@ -433,6 +433,9 @@ pub struct TabView {
     pub favorite: bool,
     /// The alert line above the list, until the next action.
     pub alert: Option<Alert>,
+    /// « Réessayer » at the end of the alert line, when a connection did not open (the host
+    /// does not answer, its name is not found): [`Core::alert_retry`].
+    pub retry: Option<String>,
     /// The history popup (Alt ↓): the tab's last 20 distinct folders, the most recent at
     /// the top, the open one at step 0.
     pub history: Vec<HistoryPlace>,
@@ -899,6 +902,7 @@ impl Core {
             },
             filter: tab.filter.as_ref().map(|f| f.text.clone()),
             alert: tab.alert.clone(),
+            retry: Self::retry_button(tab),
             favorite: favorites::contains(tree, dir, &|p| self.favorite_path(p)),
             history: tab
                 .history
