@@ -175,9 +175,22 @@ impl Core {
         }
         let inside = self.in_archive(p, t);
         if inside {
-            self.say(p, t, messages::ARCHIVE_READ_ONLY);
+            let text = match self.editing(p, t) {
+                Some(_) => messages::NOT_IN_ARCHIVE,
+                None => messages::ARCHIVE_READ_ONLY,
+            };
+            self.say(p, t, text);
         }
         inside
+    }
+
+    /// The archive Hold changes that tab `t` is in (lot 8), its folder there: its keys F7, F2,
+    /// Shift F6, F8 and Shift Delete change it. `None` elsewhere, in one it does not change, and
+    /// for results found in archives.
+    pub(super) fn editing(&self, p: usize, t: usize) -> Option<ArchivePlace> {
+        let tab = self.tab(p, t);
+        let place = tab.place.archive().filter(|a| a.editable && tab.inside())?;
+        (!self.selects_members(p, t, &self.selection(p, t))).then(|| place.clone())
     }
 
     /// Whether what tab `t`'s keys act on is inside an archive: the tab is, or a result selected
@@ -198,6 +211,15 @@ impl Core {
     /// Alt Enter does nothing, without a word.
     pub(super) fn refused_key(&mut self, p: usize, t: usize, action: Action) -> bool {
         match action {
+            // (the gestures of folders in an archive Hold changes, lot 8)
+            Action::NewFolder
+            | Action::Delete
+            | Action::DeletePermanent
+            | Action::RenameInPlace
+                if self.editing(p, t).is_some() =>
+            {
+                false
+            }
             Action::Compress
             | Action::MoveToOther
             | Action::NewFolder
