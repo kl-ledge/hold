@@ -171,6 +171,28 @@ fn resuming_starts_an_operation_that_is_not_undone() {
     };
     core.on_op_done(job.id, did);
     assert!(!ops(&core).can_undo, "a resume is not undone");
+    assert!(core.cut_view(true).is_none(), "done: it does not come back");
+}
+
+/// A resume that did not happen (a drive gone, its journal open elsewhere) brings its cut copy
+/// back; one that ran does not (review C6).
+#[test]
+fn a_resume_that_did_not_happen_brings_its_card_back() {
+    let mut core = core_with(vec![cut(r"E:\Sauvegarde", Mode::Copy)]);
+    let id = core.cut_view(true).unwrap().0[0].id;
+    let job = core.cut_resume(id).ops.remove(0);
+    let refused = Outcome {
+        fatal: Some("E:\\Sauvegarde est introuvable".into()),
+        cut_kept: true,
+        ..Outcome::default()
+    };
+    core.on_op_done(job.id, refused);
+    let (cards, ..) = core.cut_view(true).expect("back");
+    assert_eq!(cards[0].id, id, "the same card");
+    // resumed again, and run this time: forgotten
+    let job = core.cut_resume(id).ops.remove(0);
+    core.on_op_done(job.id, Outcome::default());
+    assert!(core.cut_view(true).is_none(), "ran: forgotten");
 }
 
 /// « Abandonner »: forgotten here, and the engine removes its journal and temporary files.
