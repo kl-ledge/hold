@@ -328,6 +328,20 @@ pub fn keep_label(host: &str) -> String {
     format!("Garder {host} comme connexion")
 }
 
+/// « Se déconnecter de vps-prod », the title of `Ctrl Maj F`'s question while copies go on.
+pub fn leave_title(name: &str) -> String {
+    format!("Se déconnecter de {name}")
+}
+
+/// « 2 copies avec vps-prod sont en cours. »
+pub fn leave_text(name: &str, copies: usize) -> String {
+    if copies == 1 {
+        format!("1 copie avec {name} est en cours.")
+    } else {
+        format!("{copies} copies avec {name} sont en cours.")
+    }
+}
+
 /// « Réessayer », the button of a connection that did not open.
 pub const RETRY: &str = "Réessayer";
 

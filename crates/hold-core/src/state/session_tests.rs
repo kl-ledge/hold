@@ -584,3 +584,113 @@ fn a_connection_of_a_day_takes_what_its_address_says() {
     let sftp = Connection::typed(T1, &at("sftp://vps.exemple.fr/"));
     assert_eq!(sftp.secret_slot(), None, "the SSH agent first, as ssh");
 }
+
+/// The active tab's folder.
+fn here(core: &Core) -> PathBuf {
+    let (p, t) = core.active();
+    core.tab(p, t).path().to_path_buf()
+}
+
+/// `D:\Projets`, then vps-prod's `/var/www` then `/var/www/css`, its session open.
+fn on_vps(core: &mut Core) {
+    let attempt = go(core, www("/var/www")).connect[0].attempt;
+    core.on_remote_open(C1, attempt, Ok(()));
+    go(core, www("/var/www/css"));
+}
+
+/// A copy of the person through vps-prod, under way.
+fn copy_through_vps(core: &mut Core) -> crate::ops::OpId {
+    core.act(crate::keymap::Action::Down, 10, 1); // (off `..`)
+    let job = super::ops_tests::copy_to(core, r"E:\sauvegarde");
+    let lanes = crate::ops::queue::Lanes {
+        disks: vec![1],
+        network: false,
+        connections: vec![C1],
+    };
+    assert!(core.on_op_lanes(job.id, lanes).op_run.contains(&job.id));
+    job.id
+}
+
+#[test]
+fn leaving_a_connection_sends_its_tabs_back_to_their_last_local_folder() {
+    let (mut core, _) = core();
+    on_vps(&mut core);
+    // a locked tab goes back too, in its place
+    let (p, t) = core.active();
+    core.tab_mut(p, t).locked = true;
+    let fx = core.remote_disconnect();
+    assert_eq!(fx.disconnect, vec![C1]);
+    assert_eq!(here(&core), PathBuf::from(r"D:\Projets"));
+    assert_eq!(core.panes[p].tabs.len(), 1, "no tab opened beside it");
+    assert!(core.tab(p, t).locked);
+    assert!(core.snapshot().connections.sessions.is_empty());
+    assert!(tab_view(&core).alert.is_none());
+    // its remote places stay: Alt ← goes back, connecting again
+    let back: Vec<_> = core.tab(p, t).history.back_entries().collect();
+    assert_eq!(back[0], www("/var/www/css"));
+    // nothing on a local folder
+    let fx = core.remote_disconnect();
+    assert!(fx.disconnect.is_empty() && fx.list.is_empty());
+}
+
+#[test]
+fn leaving_with_copies_under_way_asks_first() {
+    let (mut core, _) = core();
+    let op = copy_through_vps(&mut core);
+    on_vps(&mut core);
+    let fx = core.remote_disconnect();
+    assert!(fx.disconnect.is_empty(), "asked first");
+    let q = question(&core);
+    assert_eq!(q.kind, RemoteQuestionKind::Leave);
+    assert_eq!(q.title, "Se déconnecter de vps-prod");
+    assert_eq!(q.text.before, "1 copie avec vps-prod est en cours.");
+    assert_eq!(
+        (q.confirm.as_str(), q.cancel.as_str(), q.cancel_default),
+        (
+            "Mettre en pause et se déconnecter",
+            "Continuer les copies",
+            true
+        )
+    );
+    // « Continuer les copies »: nothing changes
+    core.remote_cancel(C1);
+    assert_eq!(session(&core).question, None);
+    assert_eq!(session(&core).state, SessionState::Open);
+    assert_eq!(here(&core), www("/var/www/css"));
+    // « Mettre en pause et se déconnecter »
+    core.remote_disconnect();
+    let attempt = question(&core).attempt;
+    assert!(
+        core.remote_leave(C1, attempt + 1).disconnect.is_empty(),
+        "an older question"
+    );
+    let fx = core.remote_leave(C1, attempt);
+    assert_eq!(fx.disconnect, vec![C1]);
+    assert!(fx.op_control.contains(&(op, OpControl::Pause)));
+    assert_eq!(here(&core), PathBuf::from(r"D:\Projets"));
+}
+
+#[test]
+fn leaving_while_it_connects_gives_it_up() {
+    let (mut core, _) = core();
+    go(&mut core, www("/var/www"));
+    let fx = core.remote_disconnect();
+    assert_eq!(fx.disconnect, vec![C1]);
+    assert_eq!(here(&core), PathBuf::from(r"D:\Projets"));
+    assert!(tab_view(&core).alert.is_none());
+}
+
+#[test]
+fn removing_a_connection_counts_its_tabs_and_sends_them_back() {
+    let (mut core, _) = core();
+    on_vps(&mut core);
+    let q = core.connection_delete_question(C1).unwrap();
+    assert!(
+        q.starts_with("Supprimer vps-prod ? 1 onglet y est ouvert."),
+        "{q}"
+    );
+    let fx = core.connection_delete(C1).unwrap();
+    assert_eq!(fx.disconnect, vec![C1]);
+    assert_eq!(here(&core), PathBuf::from(r"D:\Projets"));
+    assert!(core.snapshot().connections.sessions.is_empty());
+}
