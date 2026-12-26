@@ -650,9 +650,20 @@ impl Hub {
         force: bool,
         bin: &dyn crate::compare_files::Bin,
     ) -> hold_core::state::CompareFilesSaved {
-        let job = match lock(&self.inner.core).compare_files_save_job(id, side, force) {
-            Ok(job) => job,
-            Err(answer) => return answer,
+        let closed = || hold_core::state::CompareFilesSaved::Refused {
+            reason: hold_core::state::SAVE_CLOSED.into(),
+        };
+        // (in the intents' queue, after those sent before it: a key typed just before Ctrl S is
+        // in the text written)
+        let (job, gave_job) = mpsc::channel();
+        self.intent_wait(move |core| {
+            let _ = job.send(core.compare_files_save_job(id, side, force));
+            Effects::default()
+        });
+        let job = match gave_job.recv() {
+            Ok(Ok(job)) => job,
+            Ok(Err(answer)) => return answer,
+            Err(_) => return closed(),
         };
         let written = crate::compare_files::save(&job, bin);
         let (answer, gave) = mpsc::channel();
@@ -660,10 +671,7 @@ impl Hub {
             let _ = answer.send(core.on_compare_files_saved(id, side, job.text, written));
             Effects::default()
         });
-        gave.recv()
-            .unwrap_or(hold_core::state::CompareFilesSaved::Refused {
-                reason: hold_core::state::SAVE_CLOSED.into(),
-            })
+        gave.recv().unwrap_or_else(|_| closed())
     }
 
     /// Les doublons of the measure open (lot 8, PR 20), read under the lock: nothing changes,
