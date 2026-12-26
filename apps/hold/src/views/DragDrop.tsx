@@ -3,6 +3,20 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { dropController, findTarget, splitLabel, type DragShow, type DropMenuOpen } from "../lib/dragDrop";
 import type { DropEffect } from "../lib/ipc";
 
+/**
+ * A step of a drag over the files window, from Hold's own drop target (`drop_in.rs`, decision 211):
+ * Tauri's drop events in the same shape (positions in the webview's physical pixels), plus whether a
+ * drag that brings no file brings a text or a picture (`content`).
+ */
+export type HoldDrop =
+  | { type: "enter"; paths: string[]; position: { x: number; y: number }; content: boolean }
+  | { type: "over"; position: { x: number; y: number } }
+  | { type: "drop"; paths: string[]; position: { x: number; y: number }; content: boolean }
+  | { type: "leave" };
+
+/** Hold's event for a drag over the files window. */
+export const HOLD_DROP = "hold-drop";
+
 /** Where the picture sits from the pointer: below it and to its right, clear of the system's pointer. */
 const OFFSET = 12;
 
@@ -21,8 +35,8 @@ const CHOICES: readonly [DropEffect, string][] = [
 ];
 
 /**
- * Drag and drop on Hold (lot 8, PR 15): the page's listener of Tauri's drop events, the only
- * switch (decision 146). While a drag hovers the window, from Hold itself or from another program,
+ * Drag and drop on Hold (lot 8, PR 15): the page's listener of Hold's drop events (`HOLD_DROP`), the
+ * only switch (decisions 146, 211). While a drag hovers the window, from Hold itself or from another program,
  * the picture follows the pointer: the pile with its count and what the drop will do (« Copier
  * dans Projets », the verb in bold), or why it is refused; the folder, tab or sidebar row aimed at
  * takes the coral edge. A drop with the right button opens « Copier ici », « Déplacer ici », « Créer
@@ -38,16 +52,16 @@ export function DragDrop() {
     let gone = false;
     let off: (() => void) | null = null;
     getCurrentWebview()
-      .onDragDropEvent(({ payload }) => {
+      .listen<HoldDrop>(HOLD_DROP, ({ payload }) => {
         if (payload.type === "leave") {
           control.leave();
           return;
         }
-        // (Tauri's positions are the webview's physical pixels; the page's are scaled by the zoom too)
+        // (the positions are the webview's physical pixels; the page's are scaled by the zoom too)
         const scale = window.devicePixelRatio || 1;
         const x = payload.position.x / scale;
         const y = payload.position.y / scale;
-        if (payload.type === "enter") control.enter(payload.paths, x, y);
+        if (payload.type === "enter") control.enter(payload.paths, x, y, payload.content);
         else if (payload.type === "over") control.over(x, y);
         else void control.drop(x, y);
       })

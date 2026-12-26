@@ -44,7 +44,7 @@ pub enum DropHint {
 impl Core {
     /// Where a drop onto tab `tab` lands: `into`, a folder of its list or of the sidebar, or the
     /// tab's own folder. `None` for a tab that is no more.
-    fn drop_target(&self, tab: TabId, into: Option<&Path>) -> Option<DropTarget> {
+    pub(super) fn drop_target(&self, tab: TabId, into: Option<&Path>) -> Option<DropTarget> {
         let (p, t) = self.locate(tab)?;
         let here = self.tab(p, t);
         let dest = into.map_or_else(|| here.path().to_path_buf(), Path::to_path_buf);
@@ -89,6 +89,27 @@ impl Core {
                 label: plan.label(),
             },
             Err(refusal) => refused(refusal),
+        }
+    }
+
+    /// What dropping a text or a picture without files (a browser's: decisions 184, 212, 213)
+    /// onto tab `tab`, or `into`, would do: « Coller dans Projets », whatever the keys, or why
+    /// it is refused, as for files ([`on_dropped_content`](Self::on_dropped_content)).
+    pub fn content_hint(&self, tab: TabId, into: Option<PathBuf>) -> DropHint {
+        let refused = |refusal: DropRefusal| DropHint::Refused {
+            refusal,
+            text: refusal.text().map(str::to_string),
+        };
+        match self.drop_target(tab, into.as_deref()) {
+            Some(DropTarget::Folder(dest)) => DropHint::Will {
+                effect: DropEffect::Copy,
+                label: format!("Coller dans {}", path::title(&dest)),
+            },
+            Some(DropTarget::Results) => refused(DropRefusal::Results),
+            Some(DropTarget::Shares { wsl: false }) => refused(DropRefusal::Shares),
+            Some(DropTarget::Shares { wsl: true }) => refused(DropRefusal::Distributions),
+            Some(DropTarget::Archive { .. }) => refused(DropRefusal::ReadOnlyArchive),
+            None => refused(DropRefusal::Nothing),
         }
     }
 
