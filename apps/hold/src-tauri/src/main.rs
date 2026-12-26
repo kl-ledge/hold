@@ -125,6 +125,8 @@ fn main() {
             commands::disk_usage::disk_usage_enter,
             commands::disk_usage::disk_usage_up,
             commands::disk_usage::disk_usage_stop,
+            commands::groups::group_by,
+            commands::groups::group_toggle,
             commands::tags::tags_show,
             commands::tags::tag_toggle,
             commands::tags::tag_clear,
