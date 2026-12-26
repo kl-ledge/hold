@@ -3,10 +3,10 @@
 //! when neither is over [`MAX_TEXT`]; else both are read side by side, a piece at a time, up to
 //! their first byte that differs (decision 230). The differences are [`hold_core::compare_files`]'s.
 
-use std::fs::{self, File, Metadata, OpenOptions};
+use std::fs::{self, File, Metadata};
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hold_core::compare_files::MAX_TEXT;
@@ -28,12 +28,12 @@ pub fn read(job: &CompareFilesJob, cancel: &AtomicBool) -> Option<FilesRead> {
 }
 
 fn read_both(left: &Path, right: &Path, cancel: &AtomicBool) -> Result<Option<FilesRead>, String> {
-    let (mut l, l_facts) = open(left)?;
-    let (mut r, r_facts) = open(right)?;
+    let (mut l, l_facts) = open(left, FileSide::Left)?;
+    let (mut r, r_facts) = open(right, FileSide::Right)?;
     if l_facts.size <= MAX_TEXT && r_facts.size <= MAX_TEXT {
         // (a file that grew since its size was read is read as too big)
-        let l_bytes = whole(&mut l).map_err(|e| reason(left, &e))?;
-        let r_bytes = whole(&mut r).map_err(|e| reason(right, &e))?;
+        let l_bytes = whole(&mut l).map_err(|e| reason_on(left, FileSide::Left, &e))?;
+        let r_bytes = whole(&mut r).map_err(|e| reason_on(right, FileSide::Right, &e))?;
         if cancel.load(Ordering::SeqCst) {
             return Ok(None);
         }
@@ -44,15 +44,15 @@ fn read_both(left: &Path, right: &Path, cancel: &AtomicBool) -> Result<Option<Fi
             }));
         }
         // (else from the start again, read as they go)
-        let (again_l, _) = open(left)?;
-        let (again_r, _) = open(right)?;
+        let (again_l, _) = open(left, FileSide::Left)?;
+        let (again_r, _) = open(right, FileSide::Right)?;
         (l, r) = (again_l, again_r);
     }
     let first = match first_difference(&mut l, &mut r, cancel) {
         Ok(Some(first)) => first,
         Ok(None) => return Ok(None),
-        Err((FileSide::Left, e)) => return Err(reason(left, &e)),
-        Err((FileSide::Right, e)) => return Err(reason(right, &e)),
+        Err((FileSide::Left, e)) => return Err(reason_on(left, FileSide::Left, &e)),
+        Err((FileSide::Right, e)) => return Err(reason_on(right, FileSide::Right, &e)),
     };
     Ok(Some(FilesRead::TooBig {
         left: l_facts,
@@ -61,7 +61,8 @@ fn read_both(left: &Path, right: &Path, cancel: &AtomicBool) -> Result<Option<Fi
     }))
 }
 
-fn open(path: &Path) -> Result<(File, FileFacts), String> {
+fn open(path: &Path, side: FileSide) -> Result<(File, FileFacts), String> {
+    let reason = |path: &Path, e: &io::Error| reason_on(path, side, e);
     // (before opening it: Windows refuses to open a folder as a file, with « Accès refusé »)
     if std::fs::metadata(path).is_ok_and(|m| m.is_dir()) {
         return Err(reason(path, &io::Error::from(io::ErrorKind::IsADirectory)));
@@ -197,8 +198,9 @@ fn write(job: &CompareFilesSave, bin: &dyn Bin, rename: &mut Rename) -> Result<W
     if refused && !job.force {
         return Ok(Written::NoRecycleBin);
     }
-    let hidden = beside(path);
-    if let Err(e) = put(&hidden, &job.bytes).and_then(|()| keep_attributes(&meta, &hidden)) {
+    // (a name of its own, made new: no other file is ever written over or taken away)
+    let (file, hidden) = hold_archive::create_hidden(path, 'c').map_err(fail)?;
+    if let Err(e) = put(file, &job.bytes).and_then(|()| keep_attributes(&meta, &hidden)) {
         let _ = fs::remove_file(&hidden);
         return Err(fail(e));
     }
@@ -238,22 +240,10 @@ fn keep_attributes(_: &Metadata, _: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// `bytes` in a file made new at `hidden`, on the disk before it is named.
-fn put(hidden: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(hidden)?;
+/// `bytes` in `file`, just made, on the disk before it is named.
+fn put(mut file: File, bytes: &[u8]) -> io::Result<()> {
     file.write_all(bytes)?;
     file.sync_all()
-}
-
-/// A hidden name beside `path`, as the other operations make theirs (decision 190).
-fn beside(path: &Path) -> PathBuf {
-    static N: AtomicU64 = AtomicU64::new(0);
-    let n = N.fetch_add(1, Ordering::Relaxed);
-    let name = format!(".hold-{}-{n}.tmp", std::process::id());
-    path.with_file_name(name)
 }
 
 fn now_ms() -> i64 {
@@ -272,16 +262,35 @@ fn name(path: &Path) -> String {
 /// code alone.
 pub(crate) fn reason(path: &Path, e: &io::Error) -> String {
     // (a Windows path as the panes write it, else one of this system)
-    let name = name(path);
+    said(&format!("« {} »", name(path)), e)
+}
+
+/// [`reason`] of one of the two files read, its side named: « « logo.svg », à droite, est
+/// introuvable. » (the two files often bear one name; decision 245).
+fn reason_on(path: &Path, side: FileSide, e: &io::Error) -> String {
+    let at = match side {
+        FileSide::Left => "à gauche",
+        FileSide::Right => "à droite",
+    };
+    said(&format!("« {} », {at}", name(path)), e)
+}
+
+/// Why `e`, of the file `named` (« « logo.svg » » or « « logo.svg », à droite »).
+fn said(named: &str, e: &io::Error) -> String {
+    // (« « logo.svg », à droite, est… », but « « logo.svg » est… »)
+    let subject = match named.ends_with('»') {
+        true => named.to_string(),
+        false => format!("{named},"),
+    };
     // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
     if cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33)) {
-        return format!("« {name} » est ouvert dans un autre programme.");
+        return format!("{subject} est ouvert dans un autre programme.");
     }
     match e.kind() {
-        io::ErrorKind::PermissionDenied => format!("Windows refuse l'accès à « {name} »."),
-        io::ErrorKind::NotFound => format!("« {name} » est introuvable."),
-        io::ErrorKind::IsADirectory => format!("« {name} » est un dossier."),
-        _ => format!("« {name} » : {}", words::os_text(&e.to_string())),
+        io::ErrorKind::PermissionDenied => format!("Windows refuse l'accès à {named}."),
+        io::ErrorKind::NotFound => format!("{subject} est introuvable."),
+        io::ErrorKind::IsADirectory => format!("{subject} est un dossier."),
+        _ => format!("{named} : {}", words::os_text(&e.to_string())),
     }
 }
 
