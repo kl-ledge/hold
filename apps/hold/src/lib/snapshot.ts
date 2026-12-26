@@ -852,6 +852,10 @@ export interface Snapshot {
   favorites: FavoriteView[];
   /** The saved remote connections and their groups (sources distantes): nothing shows them yet. Never a secret. */
   connections: ConnectionsView;
+  /** The remote kinds offered: a saved connection of another kind has no line in the drives' window. */
+  offeredKinds: RemoteKind[];
+  /** Paramètres › Connexions is there: « Nouvelle connexion… », « Gérer les connexions… » and F4 in the drives' window open it. */
+  connectionsSettings: boolean;
   /** The operations: the copies window, its indicator, the question asked, undo and redo. */
   ops: OpsView;
   /** The « Agents » panel and its indicator, or `null` until an agent came: no indicator then. */
@@ -1051,6 +1055,8 @@ export interface ConnectionView {
   kind: RemoteKind;
   /** Its group, or `null` among those without one. */
   group: string | null;
+  /** Its line under the name in the drives' window (`deploy@vps-prod.exemple.fr`, `photos-famille · eu-west-3`). Never a secret. */
+  address: string;
 }
 
 /** How a remote connection's session is: connecting at a step (as the kind words it), open, slow, lost with the tries made (3: only « Reconnecter » is left). */

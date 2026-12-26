@@ -88,6 +88,80 @@ fn the_book_is_read_with_the_settings_and_written_with_them() {
 }
 
 #[test]
+fn each_connection_has_its_address_line_never_a_secret() {
+    let settings = Settings {
+        connections: json!([
+            { "id": "c1", "name": "vps-prod", "kind": "sftp", "host": "vps-prod.exemple.fr",
+              "port": 2222, "user": "deploy", "auth": "password" },
+            { "id": "c2", "name": "aws-perso", "kind": "s3", "region": "eu-west-3",
+              "bucket": "photos-famille", "access": "keys", "accessKeyId": "AKIA1" },
+            { "id": "c3", "name": "ovh-perso", "kind": "ftp",
+              "host": "ftp.cluster021.hosting.ovh.net", "user": "moiperso" },
+            { "id": "c4", "name": "photos (nas)", "kind": "smb", "share": r"\\nas\photos",
+              "account": "other", "user": r"NAS\jdupont" },
+            { "id": "c5", "name": "nas", "kind": "smb", "share": r"\\nas" },
+            { "id": "c6", "name": "tous", "kind": "s3" },
+        ]),
+        ..Settings::default()
+    };
+    let (mut core, _) = core_with(settings);
+    let (id, _) = core
+        .connection_create(sftp("x", "x.exemple.fr"), password())
+        .unwrap();
+    let lines: Vec<(String, String)> = (core.snapshot().connections.list.into_iter())
+        .map(|c| (c.name, c.address))
+        .collect();
+    let line = |name: &str| {
+        (lines.iter())
+            .find(|(n, _)| n == name)
+            .map(|(_, a)| a.as_str())
+    };
+    assert_eq!(line("vps-prod"), Some("deploy@vps-prod.exemple.fr"));
+    assert_eq!(line("aws-perso"), Some("photos-famille · eu-west-3"));
+    assert_eq!(
+        line("ovh-perso"),
+        Some("moiperso@ftp.cluster021.hosting.ovh.net")
+    );
+    assert_eq!(line("photos (nas)"), Some(r"\\nas\photos · NAS\jdupont"));
+    assert_eq!(
+        line("nas"),
+        Some(r"\\nas"),
+        "the Windows account: the share alone"
+    );
+    assert_eq!(
+        line("tous"),
+        Some("Amazon S3"),
+        "no bucket nor region: the service"
+    );
+    assert_eq!(line("x"), Some("deploy@x.exemple.fr"));
+    assert_eq!(
+        core.connection(id).map(|c| c.address_line()).as_deref(),
+        Some("deploy@x.exemple.fr")
+    );
+    assert!(!written(&core).contains(PASSWORD));
+}
+
+#[test]
+fn the_snapshot_says_the_kinds_offered_and_whether_parametres_has_connections() {
+    let (core, _) = core_with(Settings::default());
+    let snapshot = core.snapshot();
+    assert_eq!(snapshot.offered_kinds, crate::remote::OFFERED_KINDS);
+    assert!(
+        !snapshot.connections_settings,
+        "until Paramètres › Connexions"
+    );
+    let json = serde_json::to_value(&snapshot).unwrap();
+    assert!(json.get("offeredKinds").is_some());
+    assert_eq!(json["connectionsSettings"], json!(false));
+    let env = Env {
+        offered: &[RemoteKind::Smb],
+        ..Env::plain()
+    };
+    let core = Core::new(Settings::default(), PathBuf::from(r"D:\Projets"), env);
+    assert_eq!(core.snapshot().offered_kinds, [RemoteKind::Smb]);
+}
+
+#[test]
 fn no_book_writes_no_key() {
     let (core, _) = core_with(Settings::default());
     let out = serde_json::to_value(core.settings()).unwrap();

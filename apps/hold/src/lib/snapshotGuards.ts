@@ -265,7 +265,8 @@ function isConnection(value: unknown): value is ConnectionView {
     typeof value.name === "string" &&
     typeof value.kind === "string" &&
     REMOTE_KINDS.includes(value.kind) &&
-    isNullableString(value.group)
+    isNullableString(value.group) &&
+    typeof value.address === "string"
   );
 }
 
@@ -1160,6 +1161,9 @@ export function isSnapshot(value: unknown): value is Snapshot {
     Array.isArray(value.favorites) &&
     value.favorites.every(isFavorite) &&
     isConnections(value.connections) &&
+    Array.isArray(value.offeredKinds) &&
+    value.offeredKinds.every((k) => typeof k === "string" && REMOTE_KINDS.includes(k)) &&
+    typeof value.connectionsSettings === "boolean" &&
     isOps(value.ops) &&
     (value.agents === null || isAgents(value.agents)) &&
     (value.dialog === null || isDialog(value.dialog)) &&
