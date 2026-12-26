@@ -125,6 +125,34 @@ fn the_first_difference_across_pieces() {
 }
 
 #[test]
+fn a_reading_that_fails_as_it_goes_names_the_file_that_failed() {
+    // (review m2) the right one fails after its first piece: it is the one named
+    struct Fails(usize);
+    impl Read for Fails {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            match self.0 {
+                0 => Err(io::Error::from(io::ErrorKind::PermissionDenied)),
+                _ => {
+                    let n = buf.len().min(self.0);
+                    buf[..n].fill(1);
+                    self.0 -= n;
+                    Ok(n)
+                }
+            }
+        }
+    }
+    let stop = AtomicBool::new(false);
+    let a = vec![1u8; PIECE * 3];
+    let failed = first_difference(&mut &a[..], &mut Fails(PIECE), &stop).unwrap_err();
+    assert_eq!(
+        (failed.0, failed.1.kind()),
+        (FileSide::Right, io::ErrorKind::PermissionDenied)
+    );
+    let failed = first_difference(&mut Fails(10), &mut &a[..], &stop).unwrap_err();
+    assert_eq!(failed.0, FileSide::Left);
+}
+
+#[test]
 fn a_file_not_read_says_why_with_its_name() {
     let dir = Dir::new("failed");
     let a = dir.file("a.txt", b"x");
