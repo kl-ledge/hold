@@ -204,10 +204,9 @@ pub enum Action {
     /// Ctrl Q: the quick view in the place of the inactive pane, or that pane back; in the
     /// viewer, closes it.
     QuickView,
-    /// Ctrl Maj U: Utilisation du disque, not yet: its pane comes with lot 8's PR 8 (the core's is
-    /// in `state/disk_usage.rs`: the folder under the cursor measured in the place of the inactive
-    /// pane, or that pane back; with the keyboard in the measure (Tab), the state takes ↑ ↓,
-    /// Entrée, Retour arrière, Échap there).
+    /// Ctrl Maj U: Utilisation du disque, the folder under the cursor measured in the place of
+    /// the inactive pane, or that pane back (lot 8). With the keyboard in the measure (Tab),
+    /// the state takes ↑ ↓, Entrée, Retour arrière, Échap there.
     DiskUsage,
     /// F3: the viewer on the entry under the cursor; nothing on `..`.
     View,
@@ -458,9 +457,7 @@ impl Action {
     pub fn is_coded(self) -> bool {
         !matches!(
             self,
-            Action::CreateLink
-                | Action::DiskUsage
-                | Action::CompareFiles
+            Action::CompareFiles
                 | Action::TreeView
                 | Action::FlatView
                 | Action::FullScreen
@@ -574,6 +571,7 @@ pub(crate) fn hold_pairs() -> Vec<(String, Action)> {
         ("Alt+ArrowDown", History),
         ("Ctrl+S", QuickFilter),
         ("Ctrl+Q", QuickView),
+        ("Ctrl+Shift+U", DiskUsage),
         ("F3", View),
         ("F4", Edit),
         ("F5", CopyToOther),
@@ -587,6 +585,7 @@ pub(crate) fn hold_pairs() -> Vec<(String, Action)> {
         ("Shift+F6", RenameInPlace),
         ("F2", RenameInPlace),
         ("Ctrl+M", MultiRename),
+        ("Ctrl+Shift+F5", CreateLink),
         ("Shift+Delete", DeletePermanent),
         ("Ctrl+C", ClipCopy),
         ("Ctrl+X", ClipCut),
@@ -1244,6 +1243,7 @@ mod tests {
         ("Saut rapide par nom", Action::QuickJump('A')),
         ("Filtrer le volet", Action::QuickFilter),
         ("Aperçu rapide", Action::QuickView),
+        ("Utilisation du disque", Action::DiskUsage),
         ("Voir", Action::View),
         ("Modifier", Action::Edit),
         ("Copier vers l’autre volet", Action::CopyToOther),
@@ -1254,6 +1254,7 @@ mod tests {
         ("Dupliquer sur place", Action::Duplicate),
         ("Renommer sur place", Action::RenameInPlace),
         ("Renommage multiple", Action::MultiRename),
+        ("Créer un lien", Action::CreateLink),
         ("Supprimer définitivement", Action::DeletePermanent),
         ("Copier dans le presse-papiers", Action::ClipCopy),
         ("Couper", Action::ClipCut),
