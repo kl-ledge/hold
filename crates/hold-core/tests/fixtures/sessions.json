@@ -52,7 +52,8 @@
           "cancelDefault": false,
           "danger": false
         },
-        "keep": null
+        "keep": null,
+        "oldSettings": false
       },
       {
         "id": "c2",
@@ -67,7 +68,8 @@
         "note": null,
         "button": "Reconnecter",
         "question": null,
-        "keep": null
+        "keep": null,
+        "oldSettings": false
       },
       {
         "id": "t1",
@@ -81,7 +83,8 @@
         "note": null,
         "button": null,
         "question": null,
-        "keep": "Garder ftp-ops.exemple.fr comme connexion"
+        "keep": "Garder ftp-ops.exemple.fr comme connexion",
+        "oldSettings": false
       }
     ],
     "trial": {
