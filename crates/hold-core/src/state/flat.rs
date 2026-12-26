@@ -88,15 +88,21 @@ pub fn skipped_line(n: u64) -> String {
 
 /// The pane without a file, under « Aucun fichier »: `« Vide » et ses 3 sous-dossiers ne
 /// contiennent aucun fichier.`, `« Vide » et son sous-dossier …`, `« Vide » ne contient aucun
-/// fichier.`
-pub fn empty_text(title: &str, subfolders: u64) -> String {
-    match subfolders {
+/// fichier.` When folders could not be read, a second sentence says so (spec, decision 12):
+/// `2 dossiers n'ont pas pu être lus.`, `1 dossier n'a pas pu être lu.`
+pub fn empty_text(title: &str, subfolders: u64, skipped: u64) -> String {
+    let none = match subfolders {
         0 => format!("« {title} » ne contient aucun fichier."),
         1 => format!("« {title} » et son sous-dossier ne contiennent aucun fichier."),
         n => format!(
             "« {title} » et ses {} sous-dossiers ne contiennent aucun fichier.",
             count_fr(n)
         ),
+    };
+    match skipped {
+        0 => none,
+        1 => format!("{none} 1 dossier n'a pas pu être lu."),
+        n => format!("{none} {} dossiers n'ont pas pu être lus.", count_fr(n)),
     }
 }
 
@@ -346,7 +352,11 @@ impl Core {
                 if files == 0 {
                     view.empty = Some(FlatEmpty {
                         title: NO_FILE.to_string(),
-                        text: empty_text(&path::title(root), end.dirs.saturating_sub(1)),
+                        text: empty_text(
+                            &path::title(root),
+                            end.dirs.saturating_sub(1),
+                            end.unreadable.len() as u64,
+                        ),
                     });
                 }
             }
