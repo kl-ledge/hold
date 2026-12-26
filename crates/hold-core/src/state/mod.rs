@@ -43,6 +43,7 @@ mod search;
 mod sessions;
 mod settings;
 mod tab;
+mod typed;
 mod watch;
 
 #[cfg(test)]
@@ -769,6 +770,8 @@ pub struct Core {
     pub(crate) accounts: accounts::Accounts,
     /// The remote connections' sessions, open or opening.
     pub(crate) sessions: sessions::Sessions,
+    /// The connections of a day, for addresses typed without a connection.
+    pub(crate) typed: typed::Typed,
     /// The agents connected.
     pub(crate) agents: agents::Agents,
     /// Agents may connect (`agents`).
@@ -866,6 +869,7 @@ impl Core {
             asks: passwords::Asks::default(),
             accounts: accounts::Accounts::default(),
             sessions: sessions::Sessions::default(),
+            typed: typed::Typed::default(),
             agents: agents::Agents::default(),
             agents_access: settings::AgentsAccess::new(settings.agents),
             preview: preview::Previews::default(),
