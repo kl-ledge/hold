@@ -1,10 +1,11 @@
 import { expect, test } from "vitest";
 import agents from "../../../../crates/hold-core/tests/fixtures/agents.json";
+import compare from "../../../../crates/hold-core/tests/fixtures/compare.json";
 import diskUsage from "../../../../crates/hold-core/tests/fixtures/disk_usage.json";
 import previews from "../../../../crates/hold-core/tests/fixtures/previews.json";
 import rows from "../../../../crates/hold-core/tests/fixtures/rows.json";
 import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
-import { isAction, isRowsPage, isSnapshot } from "./snapshotGuards";
+import { isAction, isCompareLines, isCompareView, isRowsPage, isSnapshot } from "./snapshotGuards";
 
 test("the snapshot Rust publishes passes the check", () => {
   expect(isSnapshot(fixture)).toBe(true);
@@ -288,4 +289,70 @@ test("what was just copied is checked", () => {
   expect(copied({ seq: 1, tab: 2, what: { kind: "row" } })).toBe(false);
   expect(copied({ seq: 1, tab: 2, what: { kind: "autre" } })).toBe(false);
   expect(copied(undefined)).toBe(false);
+});
+
+test("« Comparer les dossiers » as Rust publishes it, its head and a slice of its lines, pass the checks (lot 8)", () => {
+  // (compare.json: open, stopped, « Asymétrique » checked, a line of each sign, a ← held, a way turned to nothing, two reasons)
+  expect(compare.compare).not.toBeNull();
+  expect(isSnapshot({ ...fixture, compare: compare.compare })).toBe(true);
+  expect(isCompareLines(compare.lines)).toBe(true);
+  const signs = new Set(compare.lines.lines.flatMap((line) => [line.base, line.way]));
+  for (const sign of ["right", "left", "differs", "equal", "bin", "nothing"]) expect(signs).toContain(sign);
+  expect(compare.lines.lines.some((line) => line.why !== null && line.fixed)).toBe(true);
+  expect(compare.lines.lines.some((line) => line.held)).toBe(true);
+  expect(compare.compare.end).not.toBeNull();
+  // a field gone or of another kind is refused
+  const head = (more: object) => isSnapshot({ ...fixture, compare: { ...compare.compare, ...more } });
+  expect(head({ canSync: undefined })).toBe(false);
+  expect(head({ options: { ...compare.compare.options, ignoreDate: undefined } })).toBe(false);
+  expect(head({ filters: { ...compare.compare.filters, oneSide: "oui" } })).toBe(false);
+  expect(head({ end: { ...compare.compare.end, tooDeep: -1 } })).toBe(false);
+  const line = compare.lines.lines[0]!;
+  const lines = (more: object) => isCompareLines({ ...compare.lines, lines: [{ ...line, ...more }] });
+  expect(lines({})).toBe(true);
+  expect(lines({ way: "up" })).toBe(false);
+  expect(lines({ left: { ...line.left, dir: undefined } })).toBe(false);
+  expect(lines({ fixed: undefined })).toBe(false);
+});
+
+test("an open « Comparer les dossiers » and its confirmation are checked", () => {
+  const part = (label: string) => ({ label, extra: null, on: true, enabled: true });
+  const confirm = {
+    toRight: part("Copier vers la droite : 4 fichiers, 12,4 Mo"),
+    toLeft: { ...part("Copier vers la gauche : rien"), extra: "Asymétrique : la gauche ne change pas.", on: false, enabled: false },
+    bin: part("Envoyer à la corbeille, à droite : 2 éléments"),
+    binPaths: ["E:\\b\\vieux.txt", "E:\\b\\Brouillons"],
+    notes: [],
+    checking: false,
+    button: "Synchroniser et supprimer 2 fichiers",
+    canGo: true,
+  };
+  const compare = {
+    id: 3,
+    version: 7,
+    left: "D:\\a",
+    right: "E:\\b",
+    options: { subfolders: true, contents: false, ignoreDate: false, asymmetric: true },
+    filters: { right: true, left: true, differs: true, equal: false, bin: true, bothSides: true, oneSide: true },
+    counts: { right: 4, left: 0, differs: 1, equal: 12, bin: 2 },
+    shown: 7,
+    note: "4 à copier à droite, 2 à la corbeille",
+    busy: null,
+    canSync: true,
+    alert: null,
+    end: { stopped: true, unreadable: 2, linksNotEntered: 0, tooDeep: 0 },
+    endNote: "Comparaison arrêtée : tout n’a pas été vu. 2 emplacements illisibles.",
+    confirm,
+  };
+  expect(isCompareView(compare)).toBe(true);
+  expect(isSnapshot({ ...fixture, compare })).toBe(true);
+  expect(isSnapshot({ ...fixture, compare: { ...compare, confirm: null } })).toBe(true);
+  expect(isSnapshot({ ...fixture, compare: { ...compare, confirm: { ...confirm, bin: null, checking: true, canGo: false } } })).toBe(true);
+  expect(isCompareView({ ...compare, endNote: null })).toBe(true);
+  expect(isCompareView({ ...compare, endNote: undefined })).toBe(false);
+  expect(isCompareView({ ...compare, confirm: undefined })).toBe(false);
+  expect(isCompareView({ ...compare, confirm: { ...confirm, canGo: undefined } })).toBe(false);
+  expect(isCompareView({ ...compare, confirm: { ...confirm, binPaths: [1] } })).toBe(false);
+  expect(isCompareView({ ...compare, confirm: { ...confirm, toLeft: { ...confirm.toLeft, extra: 0 } } })).toBe(false);
+  expect(isSnapshot({ ...fixture, compare: { ...compare, canSync: "oui" } })).toBe(false);
 });
