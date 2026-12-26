@@ -628,6 +628,42 @@ fn a_search_of_files_walks_by_default() {
     assert_eq!(c.asked, Some(expected));
 }
 
+/// The paths alone, folders apart; sizes and dates when asked for, or when they are what is searched.
+#[test]
+fn a_search_of_files_gives_details_when_they_matter() {
+    let found = |rest: Value| {
+        let mut args = json!({"path": "/mnt/c/x"});
+        let all = args.as_object_mut().unwrap();
+        all.extend(rest.as_object().unwrap().clone());
+        let folder = Item {
+            is_dir: true,
+            size: None,
+            ..file(r"C:\x\b")
+        };
+        let reply = Reply::Files(FilesReply {
+            items: vec![folder, file(r"C:\x\a.txt")],
+            truncated: false,
+            timed_out: false,
+            unread: false,
+        });
+        called("search_files", args, reply).json()
+    };
+    let paths = json!({"folders": ["/mnt/c/x/b"], "files": ["/mnt/c/x/a.txt"]});
+    assert_eq!(found(json!({"content": "fact"})), paths);
+    assert_eq!(found(json!({"min_size": 1, "details": false})), paths);
+    for args in [
+        json!({"details": true}),
+        json!({"min_size": 1}),
+        json!({"max_size": 9}),
+        json!({"modified_since": "1970-01-02"}),
+    ] {
+        let json = found(args);
+        assert_eq!(json["items"][0]["type"], "folder", "{json}");
+        assert_eq!(json["items"][1]["path"], "/mnt/c/x/a.txt");
+        assert!(json["items"][1]["size"].is_u64(), "{json}");
+    }
+}
+
 #[test]
 fn files_say_what_they_miss() {
     for (reply, word) in [
@@ -787,7 +823,7 @@ fn windows_paths_stay_for_a_windows_caller() {
     let args = json!({"path": r"C:\x"});
     let reply = files(false, false, false);
     let c = called_by(Caller::Windows, "search_files", args, Ok(reply));
-    assert_eq!(c.json()["items"][0]["path"], r"C:\x\a.txt");
+    assert_eq!(c.json(), json!({"files": [r"C:\x\a.txt"]}));
 }
 
 #[test]
