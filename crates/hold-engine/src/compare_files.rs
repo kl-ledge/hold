@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::UNIX_EPOCH;
 
 use hold_core::compare_files::MAX_TEXT;
-use hold_core::state::{CompareFilesJob, FileFacts, FilesRead};
+use hold_core::state::{CompareFilesJob, FileFacts, FileSide, FilesRead};
 
 use crate::ops::words;
 
@@ -49,8 +49,8 @@ fn read_both(left: &Path, right: &Path, cancel: &AtomicBool) -> Result<Option<Fi
     let first = match first_difference(&mut l, &mut r, cancel) {
         Ok(Some(first)) => first,
         Ok(None) => return Ok(None),
-        // (which of the two failed is not known: both are named by the left one's)
-        Err(e) => return Err(reason(left, &e)),
+        Err((FileSide::Left, e)) => return Err(reason(left, &e)),
+        Err((FileSide::Right, e)) => return Err(reason(right, &e)),
     };
     Ok(Some(FilesRead::TooBig {
         left: l_facts,
@@ -89,12 +89,12 @@ fn whole(file: &mut File) -> io::Result<Option<Vec<u8>>> {
 }
 
 /// The first byte where `left` and `right` differ (`Some(None)`: the same), reading both a piece
-/// at a time; `None`: stopped by `cancel`.
+/// at a time; `None`: stopped by `cancel`. An error says which of the two failed.
 fn first_difference(
     left: &mut impl Read,
     right: &mut impl Read,
     cancel: &AtomicBool,
-) -> io::Result<Option<Option<u64>>> {
+) -> Result<Option<Option<u64>>, (FileSide, io::Error)> {
     let mut l = BufReader::with_capacity(PIECE, left);
     let mut r = BufReader::with_capacity(PIECE, right);
     let mut at = 0u64;
@@ -102,7 +102,8 @@ fn first_difference(
         if cancel.load(Ordering::SeqCst) {
             return Ok(None);
         }
-        let (a, b) = (l.fill_buf()?, r.fill_buf()?);
+        let a = l.fill_buf().map_err(|e| (FileSide::Left, e))?;
+        let b = r.fill_buf().map_err(|e| (FileSide::Right, e))?;
         if a.is_empty() || b.is_empty() {
             let same = a.is_empty() && b.is_empty();
             return Ok(Some((!same).then_some(at)));

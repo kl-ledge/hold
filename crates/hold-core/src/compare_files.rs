@@ -3,9 +3,14 @@
 //! reads the files and calls [`compare`] off the window's thread (decision 237).
 
 use std::ops::Range;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use similar::{Algorithm, ChangeTag, DiffOp, TextDiff, capture_diff_slices};
+use similar::{Algorithm, ChangeTag, DiffOp, TextDiff, capture_diff_slices_deadline};
+
+/// The most a count of the differences searches for the finest one (decision 244): past it,
+/// `similar` gives a coarser one, still true, and Hold is never held longer.
+const SEARCH: Duration = Duration::from_millis(250);
 
 /// Beyond this, for either file, no line by line view: the verdict only (decision 230).
 pub const MAX_TEXT: u64 = 16 << 20;
@@ -188,7 +193,7 @@ fn key(line: &str, end: &str, ignore_spaces: bool) -> String {
     }
 }
 
-fn ops(left: &Text, right: &Text, ignore_spaces: bool) -> Vec<DiffOp> {
+fn ops(left: &Text, right: &Text, ignore_spaces: bool, until: Instant) -> Vec<DiffOp> {
     let keys = |t: &Text| -> Vec<String> {
         t.lines
             .iter()
@@ -197,7 +202,7 @@ fn ops(left: &Text, right: &Text, ignore_spaces: bool) -> Vec<DiffOp> {
             .map(|(l, e)| key(l, if e.is_empty() { "\n" } else { e }, ignore_spaces))
             .collect()
     };
-    capture_diff_slices(Algorithm::Myers, &keys(left), &keys(right))
+    capture_diff_slices_deadline(Algorithm::Myers, &keys(left), &keys(right), Some(until))
 }
 
 fn differences(ops: &[DiffOp]) -> usize {
@@ -208,10 +213,11 @@ fn differences(ops: &[DiffOp]) -> usize {
 
 /// The differences of `left` and `right`, with spaces and line ends ignored or not.
 pub fn diff(left: &Text, right: &Text, ignore_spaces: bool) -> Diff {
-    let ops = ops(left, right, ignore_spaces);
+    let until = Instant::now() + SEARCH;
+    let ops = ops(left, right, ignore_spaces, until);
     let count = differences(&ops);
     let ignored = match ignore_spaces {
-        true => differences(&self::ops(left, right, false)).saturating_sub(count),
+        true => differences(&self::ops(left, right, false, until)).saturating_sub(count),
         false => 0,
     };
     let half = |t: &Text, i: usize| Half {
@@ -246,7 +252,11 @@ pub fn diff(left: &Text, right: &Text, ignore_spaces: bool) -> Diff {
             );
             let row = match (l, r) {
                 (Some(mut l), Some(mut r)) => {
-                    (l.changed, r.changed) = words(&l.text, &r.text);
+                    // (past the deadline, a changed line is shown changed, its words not
+                    // marked)
+                    if Instant::now() < until {
+                        (l.changed, r.changed) = words(&l.text, &r.text, until);
+                    }
                     Row {
                         kind: RowKind::Changed,
                         left: Some(l),
@@ -305,6 +315,26 @@ impl Text {
         }
     }
 
+    /// Its bytes, written as it was read: its encoding, its BOM, each line's end (decision 240).
+    pub fn encode(&self) -> Vec<u8> {
+        let mut text = String::new();
+        for (line, end) in self.lines.iter().zip(&self.ends) {
+            text.push_str(line);
+            text.push_str(end);
+        }
+        let utf16 = |bom: [u8; 2], unit: fn(u16) -> [u8; 2]| {
+            let mut bytes = bom.to_vec();
+            bytes.extend(text.encode_utf16().flat_map(unit));
+            bytes
+        };
+        match self.encoding {
+            Encoding::Utf8 => text.into_bytes(),
+            Encoding::Utf8Bom => [&[0xEF, 0xBB, 0xBF], text.as_bytes()].concat(),
+            Encoding::Utf16Le => utf16([0xFF, 0xFE], u16::to_le_bytes),
+            Encoding::Utf16Be => utf16([0xFE, 0xFF], u16::to_be_bytes),
+        }
+    }
+
     /// The whole text as the screen gives it, its lines joined by `\n`, in place of its own;
     /// its ends kept.
     pub fn replace_all(&mut self, text: &str) {
@@ -314,14 +344,36 @@ impl Text {
                 .map(|l| l.strip_suffix('\r').unwrap_or(l).to_string())
                 .collect(),
         };
-        let all = 0..self.lines.len();
-        self.splice(all, lines);
+        // (only what changed is spliced: the lines before and after keep their ends, and a line
+        // changed in place keeps that of the line it replaces, mixed ends included)
+        let old = &self.lines;
+        let head = old.iter().zip(&lines).take_while(|(a, b)| a == b).count();
+        let tail = (old[head..].iter().rev())
+            .zip(lines[head..].iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let at = head..old.len() - tail;
+        let kept: Vec<&'static str> = self.ends[at.clone()].to_vec();
+        let new = lines[head..lines.len() - tail].to_vec();
+        let n = new.len();
+        let open = self.ends.last().is_some_and(|e| e.is_empty());
+        self.splice(at, new);
+        let last = self.ends.len().saturating_sub(1);
+        for (i, end) in kept.into_iter().take(n).enumerate() {
+            let line = head + i;
+            // (the last line's missing end stays as splice leaves it, either way)
+            if !end.is_empty() && !(open && line == last) {
+                self.ends[line] = end;
+            }
+        }
     }
 }
 
 /// The words changed of a changed line, on each side, in UTF-16 units.
-fn words(left: &str, right: &str) -> (Vec<[usize; 2]>, Vec<[usize; 2]>) {
-    let diff = TextDiff::from_words(left, right);
+fn words(left: &str, right: &str, until: Instant) -> (Vec<[usize; 2]>, Vec<[usize; 2]>) {
+    let diff = TextDiff::configure()
+        .deadline(until)
+        .diff_words(left, right);
     let (mut l, mut r) = (Vec::new(), Vec::new());
     let (mut at_l, mut at_r) = (0, 0);
     for change in diff.iter_all_changes() {
