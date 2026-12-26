@@ -196,6 +196,25 @@ fn another_folder_shown_meanwhile_opens_no_rename() {
 }
 
 #[test]
+fn away_and_back_opens_no_late_rename() {
+    // (review-qa2's case: the operation ended before the watch brought the file, then the tab
+    // went elsewhere and came back; a later change of the watch must not open the field)
+    let mut core = sample();
+    let tab = tab_view(&core).id;
+    let job = paste(&mut core, text("bonjour")).unwrap();
+    created(&mut core, &job, &format!(r"D:\x\{TEXT_NAME}"));
+    Feed::of(&core.navigate(tab, r"D:\y")).batch(&mut core, vec![file("y.txt", 1)], true);
+    Feed::of(&core.navigate(tab, r"D:\x")).batch(
+        &mut core,
+        vec![file("a.txt", 1), file(TEXT_NAME, 7)],
+        true,
+    );
+    act(&mut core, Action::First);
+    brought(&mut core, tab, "z.txt");
+    assert_eq!(tab_view(&core).rename, None);
+}
+
+#[test]
 fn ctrl_z_sends_the_pasted_file_to_the_bin_in_one_step() {
     let mut core = sample();
     let job = paste(&mut core, text("bonjour")).unwrap();
