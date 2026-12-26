@@ -91,10 +91,12 @@ export function IconGrid({
     const grid = ref.current;
     // (the right button only carries marks out, PR 15)
     if ((e.button !== 0 && e.button !== 2) || !grid || !onRows(e, grid)) return;
+    // (the grid as it was pressed: a drag past the threshold carries what was pressed, not a grid redrawn since)
+    const generation = now.current.tab.generation;
     pressToDrag(e, {
       list: grid,
       tab: tab.id,
-      generation: now.current.tab.generation,
+      generation,
       // (in the order of the tiles: the line under the pointer, the column nearest it)
       rowAt: (x, y) => {
         const { tab: drawn, columns: across } = now.current;
@@ -109,7 +111,7 @@ export function IconGrid({
         return drawn === undefined ? undefined : (drawn.row[6] & ROW_MARKED) !== 0;
       },
       steer,
-      carry: (row) => send("drag_out", carryOut(tab.id, now.current.tab.generation, row)),
+      carry: (row) => send("drag_out", carryOut(tab.id, generation, row)),
     });
   };
   useKeptPlace(ref, view.measured, steer, tab.id, { list: `icons:${tab.path}:${tab.generation}`, cursor: tab.cursor }, put);

@@ -83,10 +83,12 @@ export function FileList({
     const list = ref.current;
     // (the right button only carries marks out, PR 15)
     if ((e.button !== 0 && e.button !== 2) || !list || !onRows(e, list)) return;
+    // (the list as it was pressed: a drag past the threshold carries what was pressed, not a list redrawn since)
+    const generation = now.current.generation;
     pressToDrag(e, {
       list,
       tab: tab.id,
-      generation: now.current.generation,
+      generation,
       rowAt: (_x, y) => {
         const count = now.current.rowCount;
         if (count === 0) return null;
@@ -98,7 +100,7 @@ export function FileList({
         return drawn === undefined ? undefined : (drawn.row[6] & ROW_MARKED) !== 0;
       },
       steer,
-      carry: (row) => send("drag_out", carryOut(tab.id, now.current.generation, row)),
+      carry: (row) => send("drag_out", carryOut(tab.id, generation, row)),
     });
   };
   useKeptPlace(ref, view.measured, steer, tab.id, { list: `details:${tab.path}:${tab.generation}`, cursor: tab.cursor }, put);
