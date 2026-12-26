@@ -469,3 +469,105 @@ fn a_click_on_rows_drawn_before_a_sort_is_dropped() {
     core.cursor_to(drawn.id, drawn.generation, 4);
     assert_eq!(tab_view(&core).cursor, at, "the order changed: dropped");
 }
+
+// ---- the drag that selects (decisions 144, 161) ----
+
+#[test]
+fn with_ctrl_a_row_the_drag_left_is_as_it_was_before_it() {
+    // the case f07 of the review: a row the page had not received (README here, unmarked
+    // before): swept going, then left coming back, it ends unmarked, as before the drag
+    let mut core = sample();
+    act(&mut core, Action::Down);
+    act(&mut core, Action::Down);
+    act(&mut core, Action::Mark);
+    assert_eq!(marked(&core), ["src"]);
+    let v = tab_view(&core);
+    core.drag_mark(v.id, v.generation, 1, 6, true, true);
+    assert_eq!(
+        marked(&core),
+        ["docs", "src", "a.rs", "b.rs", "c.toml", "README"]
+    );
+    core.drag_mark(v.id, v.generation, 1, 3, true, false);
+    assert_eq!(marked(&core), ["docs", "src", "a.rs"]);
+    assert_eq!(under_cursor(&core), "a.rs");
+    // and back past `src`, marked before: still marked, though the drag no longer covers it
+    core.drag_mark(v.id, v.generation, 1, 1, true, false);
+    assert_eq!(marked(&core), ["docs", "src"]);
+    core.drag_mark_end();
+}
+
+#[test]
+fn with_ctrl_a_row_marked_before_stays_marked_when_the_drag_leaves_it() {
+    let mut core = sample();
+    act(&mut core, Action::Last);
+    act(&mut core, Action::Mark);
+    assert_eq!(marked(&core), ["README"]);
+    let v = tab_view(&core);
+    core.drag_mark(v.id, v.generation, 3, 6, true, true);
+    assert_eq!(marked(&core), ["a.rs", "b.rs", "c.toml", "README"]);
+    core.drag_mark(v.id, v.generation, 3, 2, true, false);
+    assert_eq!(marked(&core), ["src", "a.rs", "README"]);
+}
+
+#[test]
+fn without_ctrl_the_drag_marks_its_rows_alone_and_num_slash_gives_back_the_others() {
+    let mut core = sample();
+    act(&mut core, Action::Last);
+    act(&mut core, Action::Mark);
+    let v = tab_view(&core);
+    core.drag_mark(v.id, v.generation, 2, 4, false, true);
+    assert_eq!(marked(&core), ["src", "a.rs", "b.rs"]);
+    core.drag_mark(v.id, v.generation, 2, 3, false, false);
+    assert_eq!(marked(&core), ["src", "a.rs"]);
+    // (`..` is never marked)
+    core.drag_mark(v.id, v.generation, 2, 0, false, false);
+    assert_eq!(marked(&core), ["docs", "src"]);
+    core.drag_mark_end();
+    act(&mut core, Action::RestoreMarks);
+    assert_eq!(marked(&core), ["README"]);
+}
+
+#[test]
+fn a_new_drag_starts_from_the_marks_the_last_one_left() {
+    let mut core = sample();
+    let v = tab_view(&core);
+    core.drag_mark(v.id, v.generation, 1, 2, false, true);
+    core.drag_mark_end();
+    assert_eq!(marked(&core), ["docs", "src"]);
+    let v = tab_view(&core);
+    core.drag_mark(v.id, v.generation, 5, 6, true, true);
+    core.drag_mark(v.id, v.generation, 5, 4, true, false);
+    assert_eq!(marked(&core), ["docs", "src", "b.rs", "c.toml"]);
+}
+
+#[test]
+fn a_drag_on_rows_drawn_before_a_sort_is_dropped_and_ended() {
+    let mut core = sample();
+    let drawn = tab_view(&core);
+    core.drag_mark(drawn.id, drawn.generation, 1, 2, true, true);
+    assert_eq!(marked(&core), ["docs", "src"]);
+    let fx = act(&mut core, Action::SortReverse);
+    run_sorts(&mut core, &fx);
+    let before = marked(&core);
+    core.drag_mark(drawn.id, drawn.generation, 1, 5, true, false);
+    assert_eq!(marked(&core), before, "the order changed: dropped");
+    assert!(core.drag.is_none(), "and the drag is over");
+}
+
+#[test]
+fn a_drag_whose_end_was_lost_is_not_taken_up_by_the_next_from_the_same_row() {
+    // (the page reloaded in the middle of a drag: `drag_mark_end` never came)
+    let mut core = sample();
+    let v = tab_view(&core);
+    core.drag_mark(v.id, v.generation, 2, 3, true, true);
+    assert_eq!(marked(&core), ["src", "a.rs"]);
+    act(&mut core, Action::UnmarkAll);
+    act(&mut core, Action::Last);
+    act(&mut core, Action::Mark);
+    assert_eq!(marked(&core), ["README"]);
+    // a new drag from the same row, with Ctrl: it starts from the marks as they are now
+    let v = tab_view(&core);
+    core.drag_mark(v.id, v.generation, 2, 6, true, true);
+    core.drag_mark(v.id, v.generation, 2, 2, true, false);
+    assert_eq!(marked(&core), ["src", "README"]);
+}
