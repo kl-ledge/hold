@@ -853,6 +853,115 @@ fn duplicates_match_fixture() {
     check(&fixture("duplicates.json"), &got);
 }
 
+/// « Comparer deux fichiers » (lot 8, PR 34), opened from a line of « Comparer les dossiers »:
+/// the screen while it reads, two texts with their rows (the right one read only), « Ignorer
+/// les espaces » on, the same bytes, not text, too big, and a file not read.
+#[test]
+fn compare_files_matches_fixture() {
+    use hold_core::compare::{Facts, Line, Sign};
+    use hold_core::state::{FileFacts, FilesRead};
+
+    let pane = |path: &str| PaneSession {
+        tabs: vec![TabSession {
+            path: path.into(),
+            sort: SortSpec::default(),
+            view: View::Details,
+            locked: false,
+            group_by: Default::default(),
+        }],
+        active: 0,
+    };
+    let settings = Settings {
+        session: Session {
+            panes: vec![pane(r"D:\Site"), pane(r"E:\Sauvegarde\Site")],
+            active_pane: 0,
+            split: true,
+        },
+        ..Settings::default()
+    };
+    let mut core = Core::new(settings, PathBuf::from(r"C:\Users\moi"), Env::plain());
+    let _ = core.start();
+    let job = core.act(Action::CompareFolders, 20, 1).compare.unwrap();
+    let at = 1_797_586_860_000;
+    let facts = |size| Facts {
+        name: "logo.svg".into(),
+        dir: false,
+        size,
+        modified_ms: at,
+    };
+    let line = Line {
+        folder: "images".into(),
+        left: Some(facts(412)),
+        right: Some(facts(398)),
+        base: Sign::Differs,
+        why: None,
+    };
+    let _ = core.on_compare_found(job.token, vec![line], 1);
+    let compare = core.snapshot().compare.unwrap().id;
+    let open = |core: &mut Core| {
+        let job = core
+            .compare_files_from_compare(compare, 0)
+            .compare_files
+            .unwrap();
+        (job.token, core.snapshot().compare_files.unwrap().id)
+    };
+    let file = |size: usize, read_only| FileFacts {
+        size: size as u64,
+        modified_ms: at,
+        read_only,
+    };
+    let left = "\u{feff}<svg width=\"64\" height=\"64\">\n  <rect fill=\"#c8553d\"/>\n  <circle r=\"20\"/>\n  <title>Logo</title>\n  <g/>\n</svg>\n";
+    let right = "<svg width=\"64\" height=\"64\">\n  <rect fill=\"#2f6f5e\"/>\n  <desc>Berth</desc>\n  <title>Logo</title>\n  <g/> \n</svg>\n";
+    let texts = |l: &str, r: &str, ro| FilesRead::Both {
+        left: (file(l.len(), false), l.as_bytes().to_vec()),
+        right: (file(r.len(), ro), r.as_bytes().to_vec()),
+    };
+
+    let (token, id) = open(&mut core);
+    let reading = core.snapshot().compare_files;
+    core.on_compare_files_read(token, texts(left, right, true));
+    let _ = core.compare_files_next(id);
+    let differences = core.snapshot().compare_files;
+    let rows = core.compare_files_lines(id, 0, 200);
+    let _ = core.compare_files_ignore_spaces(id, true);
+    let ignoring = core.snapshot().compare_files;
+    let _ = core.compare_files_ignore_spaces(id, false);
+    let _ = core.compare_files_close(id);
+
+    let mut verdict = |read: FilesRead| {
+        let (token, id) = open(&mut core);
+        core.on_compare_files_read(token, read);
+        let shown = core.snapshot().compare_files;
+        let _ = core.compare_files_close(id);
+        shown
+    };
+    let same = verdict(texts(left, left, false));
+    let not_text = verdict(FilesRead::Both {
+        left: (file(6, false), b"PK\x03\x04\0\x01".to_vec()),
+        right: (file(6, false), b"PK\x03\x04\0\x02".to_vec()),
+    });
+    let too_big = verdict(FilesRead::TooBig {
+        left: file(20 << 20, false),
+        right: file(20 << 20, false),
+        first_difference: Some(1042),
+    });
+    let failed = verdict(FilesRead::Failed {
+        reason: "le fichier est utilisé par un autre programme.".into(),
+    });
+    let all = serde_json::json!({
+        "reading": reading,
+        "differences": differences,
+        "rows": rows,
+        "ignoring": ignoring,
+        "same": same,
+        "notText": not_text,
+        "tooBig": too_big,
+        "failed": failed,
+    });
+    let got = serde_json::to_string_pretty(&all).unwrap() + "\n";
+    check(&fixture("compare-files.json"), &got);
+}
+
 /// The remote sessions (sources distantes, PR 2c): `vps-prod` connecting and asking for its
 /// password after its key did not do, `aws-perso` lost after a try. Their own fixture, for the
 /// views of the kinds; `snapshot.json` has no session.
