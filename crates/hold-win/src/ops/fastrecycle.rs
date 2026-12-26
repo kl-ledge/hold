@@ -1137,6 +1137,29 @@ mod tests {
         ))
     }
 
+    /// Hold's own change to a bin (`notify_bin`) forgets what was kept: the next check reads the
+    /// bin again, even though its folder's time has not moved (a fake bin, untouched here).
+    #[test]
+    fn notify_bin_forgets_what_the_bins_hold() {
+        // (the tests that recycle call notify_bin too: none runs while this one counts)
+        let _bin = hold_bin();
+        let s = Scratch::new("notify-forgets");
+        let bin = s.0.join("$Recycle.Bin").join("S-1-5-21-1");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::thread::sleep(super::super::bin_reads::RACY + std::time::Duration::from_millis(100));
+        let n = std::cell::Cell::new(0);
+        let read = || {
+            n.set(n.get() + 1);
+            Some(7)
+        };
+        assert_eq!(READS.read(&bin, What::Records, true, read), Some(7));
+        assert_eq!(READS.read(&bin, What::Records, true, read), Some(7));
+        assert_eq!(n.get(), 1, "the second check takes the kept read");
+        notify_bin();
+        assert_eq!(READS.read(&bin, What::Records, true, read), Some(7));
+        assert_eq!(n.get(), 2, "after notify_bin the bin is read again");
+    }
+
     /// What the bin holds is read from its records, and a folder's size is walked on several
     /// threads; both give what the slower ways gave.
     #[test]
