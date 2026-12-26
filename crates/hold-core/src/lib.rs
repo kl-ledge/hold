@@ -14,6 +14,7 @@ pub mod compare;
 pub mod ctxmenu;
 pub mod disk_tree;
 pub mod drive;
+pub mod duplicates;
 pub mod entry;
 pub mod favorites;
 pub mod format;

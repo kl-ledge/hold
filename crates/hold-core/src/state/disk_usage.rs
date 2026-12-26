@@ -1,11 +1,13 @@
 //! Utilisation du disque in the state (Ctrl Maj U, lot 8 PR 7). The measure opens in the place
 //! of the inactive pane, as the quick view, which it closes (decision 15). The walk is the
 //! engine's ([`DiskUsageJob`]); its news come back through [`Core::on_disk_usage`]. The tree
-//! is kept while the pane is open, for the duplicates to come, and dropped when it closes.
+//! is kept while the pane is open, for the doublons (PR 20, [`super::duplicates`]), and
+//! dropped when it closes, with their search.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use super::duplicates::{Dups, START_MIN};
 use super::{Core, Effects};
 use crate::disk_tree::{DiskTree, UsageNews, UsageProgress};
 use crate::keymap::Action;
@@ -37,15 +39,19 @@ pub struct DiskUsageJob {
 #[derive(Debug)]
 pub(crate) struct Usage {
     token: u64,
-    root: PathBuf,
+    pub(super) root: PathBuf,
     progress: UsageProgress,
-    tree: Option<Arc<DiskTree>>,
+    pub(super) tree: Option<Arc<DiskTree>>,
     gone: bool,
     /// The folder seen, by its id in the tree (0, the one measured, while it is walked).
     at: u32,
     cursor: usize,
     /// The pane has the keyboard (Tab, decision 70).
     pub(crate) keys: bool,
+    /// Les doublons searched in it (PR 20), from its tree.
+    pub(super) dups: Option<Dups>,
+    /// The doublons' minimum size, in bytes.
+    pub(super) min: u64,
 }
 
 /// A line, before the view.
@@ -60,6 +66,13 @@ struct Line {
 impl Usage {
     fn running(&self) -> bool {
         self.tree.is_none()
+    }
+
+    /// The doublons' search under way, to stop with the measure.
+    fn stop_dups(&self, fx: &mut Effects) {
+        if let Some(d) = self.dups.as_ref().filter(|d| d.running()) {
+            fx.stop_duplicates = Some(d.token());
+        }
     }
 
     /// The folder seen's entries, the biggest first; same size: by name, as the list shows.
@@ -106,6 +119,7 @@ impl Core {
             if usage.running() {
                 fx.stop_disk_usage = Some(usage.token);
             }
+            usage.stop_dups(&mut fx);
             return fx;
         }
         let (p, t) = self.active();
@@ -132,6 +146,8 @@ impl Core {
             at: 0,
             cursor: 0,
             keys: false,
+            dups: None,
+            min: START_MIN,
         });
         fx.disk_usage = Some(DiskUsageJob { token, root });
         fx
@@ -240,10 +256,11 @@ impl Core {
 
     /// Closes the measure without a word: another view takes its place.
     pub(super) fn disk_usage_close(&mut self, fx: &mut Effects) {
-        if let Some(usage) = self.disk_usage.take()
-            && usage.running()
-        {
-            fx.stop_disk_usage = Some(usage.token);
+        if let Some(usage) = self.disk_usage.take() {
+            if usage.running() {
+                fx.stop_disk_usage = Some(usage.token);
+            }
+            usage.stop_dups(fx);
         }
     }
 

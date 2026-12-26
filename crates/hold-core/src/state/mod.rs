@@ -19,6 +19,7 @@ mod clip;
 mod command;
 mod compare;
 mod disk_usage;
+mod duplicates;
 mod favorites;
 mod filters;
 mod intents;
@@ -62,6 +63,8 @@ mod command_tests;
 mod compare_tests;
 #[cfg(test)]
 mod disk_usage_tests;
+#[cfg(test)]
+mod duplicates_tests;
 #[cfg(test)]
 mod extract_tests;
 #[cfg(test)]
@@ -151,6 +154,10 @@ pub use compare::{
     CompareLines, CompareSideView, CompareView, SyncConfirmView, SyncPart, SyncPartView,
 };
 pub use disk_usage::{DiskUsageJob, MAX_USAGE_ROWS, NO_DISK_USAGE};
+pub use duplicates::{
+    DupCopyView, DupGroupView, DuplicatesJob, DuplicatesView, KeepCopy, LOWER_THE_MINIMUM,
+    NOTHING_MARKED, PROTECTED_TEXT, keep_one_text,
+};
 pub use keys::{
     FileFault, KEYMAP_FILE_MAX, KeyCategoryView, KeyCell, KeyDone, KeyLoser, KeyRow, KeymapFileJob,
     KeymapPreview, KeymapState, KeysView, SchemeDiffRow,
@@ -376,6 +383,10 @@ pub struct Effects {
     pub disk_usage: Option<DiskUsageJob>,
     /// The measure to stop (Arrêter, the pane closed).
     pub stop_disk_usage: Option<u64>,
+    /// A doublons' search to start in the measure (PR 20); it replaces the one under way.
+    pub duplicates: Option<DuplicatesJob>,
+    /// The doublons' search to stop (Arrêter, a new search, the measure closed).
+    pub stop_duplicates: Option<u64>,
     /// Lines of the command line to carry out.
     pub commands: Vec<CommandJob>,
     /// Operations to carry out (lot 3): the short ones start now, the others find their
