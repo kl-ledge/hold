@@ -292,3 +292,88 @@ fn the_menu_s_paste_row_reads_the_clipboard_too() {
     let fx = core.on_clipped(v.id, text("x"), CHRISTMAS);
     assert!(matches!(fx.ops[0].work, Work::Paste { .. }));
 }
+
+#[test]
+fn a_text_dropped_from_a_browser_is_written_as_ctrl_v_writes_it() {
+    let mut core = sample();
+    let tab = tab_view(&core).id;
+    let fx = core.on_dropped_content(tab, None, Pasted::Text("bonjour".into()), CHRISTMAS);
+    let job = fx.ops.first().expect("an operation");
+    assert_eq!(
+        job.work,
+        Work::Paste {
+            path: p(&format!(r"D:\x\{TEXT_NAME}")),
+            content: Pasted::Text("bonjour".into()),
+        }
+    );
+    assert!(job.short);
+}
+
+#[test]
+fn a_picture_dropped_on_a_folder_is_written_in_that_folder() {
+    let mut core = sample();
+    let tab = tab_view(&core).id;
+    let fx = core.on_dropped_content(tab, Some(p(r"E:\Images")), png(), CHRISTMAS);
+    let job = fx.ops.first().expect("an operation");
+    assert_eq!(
+        job.work,
+        Work::Paste {
+            path: p(r"E:\Images\Image collée 2026-12-25 11-40.png"),
+            content: png(),
+        }
+    );
+}
+
+#[test]
+fn a_content_drag_says_paste_into_the_folder_or_why_it_is_refused() {
+    use crate::dnd::{DropEffect, DropRefusal};
+    let core = sample();
+    let id = tab_view(&core).id;
+    let will = |into: Option<PathBuf>| DropHint::Will {
+        effect: DropEffect::Copy,
+        label: format!("Coller dans {}", if into.is_some() { "docs" } else { "x" }),
+    };
+    assert_eq!(core.content_hint(id, None), will(None));
+    let docs = Some(p(r"D:\x\docs"));
+    assert_eq!(core.content_hint(id, docs.clone()), will(docs));
+    assert!(matches!(
+        core.content_hint(id, Some(p(r"\\nas"))),
+        DropHint::Refused {
+            refusal: DropRefusal::Shares,
+            text: Some(_),
+        }
+    ));
+    assert!(matches!(
+        core.content_hint(crate::listing::TabId(9999), None),
+        DropHint::Refused {
+            refusal: DropRefusal::Nothing,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn content_dropped_where_files_are_refused_writes_nothing() {
+    use crate::dnd::DropRefusal;
+    // a server's shares
+    let mut core = sample();
+    let id = tab_view(&core).id;
+    let fx = core.on_dropped_content(id, Some(p(r"\\nas")), png(), CHRISTMAS);
+    assert!(fx.ops.is_empty());
+    // inside an archive, on the tab or on a folder of its list
+    let mut core = super::archive_tests::entered();
+    let id = tab_view(&core).id;
+    let here = PathBuf::from(tab_view(&core).path);
+    for into in [None, Some(here.join("photos"))] {
+        let fx = core.on_dropped_content(id, into.clone(), png(), CHRISTMAS);
+        assert!(fx.ops.is_empty(), "{into:?}");
+        assert!(matches!(
+            core.content_hint(id, into),
+            DropHint::Refused {
+                refusal: DropRefusal::ReadOnlyArchive,
+                ..
+            }
+        ));
+    }
+    assert_eq!(alert(&core), None, "no alert: the picture said it");
+}

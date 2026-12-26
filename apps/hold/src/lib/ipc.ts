@@ -803,6 +803,26 @@ export const dropHint = async (tab: TabId, into: string | null, items: string[],
 };
 
 /**
+ * What the drag picture says while a text or a picture without files (a browser's) hovers tab `tab`, or `into`: « Coller dans Projets », whatever the keys, or why it is refused (decision 213).
+ * @param tab - The tab under the pointer (the active tab for the sidebar).
+ * @param into - The folder under the pointer; `null` for the tab's own folder.
+ * @returns The picture's words.
+ */
+export const contentHint = async (tab: TabId, into: string | null): Promise<DropHint> => {
+  const hint = await invoke<unknown>("content_hint", { tab, into });
+  if (!isDropHint(hint)) throw new Error("invalid drop hint");
+  return hint;
+};
+
+/**
+ * The text or picture of the last drop without files (a browser's), dropped onto tab `tab`, or `into`: written as Ctrl V writes it (decision 212).
+ * @param tab - The tab dropped on (the active tab for the sidebar).
+ * @param into - The folder dropped on; `null` for the tab's own folder.
+ * @returns The command's pending result.
+ */
+export const dropContent = (tab: TabId, into: string | null) => invoke<void>("drop_content", { tab, into });
+
+/**
  * `paths` dropped onto tab `tab`, or `into`: copied or moved through the copy queue at once, without a window; Ctrl Z undoes it.
  * @param tab - The tab dropped on (the active tab for the sidebar).
  * @param into - The folder dropped on; `null` for the tab's own folder.
