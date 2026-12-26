@@ -1044,14 +1044,23 @@ impl Inner {
             for job in fx.git {
                 let me = self.me.clone();
                 let source = source.clone();
-                let _ = std::thread::Builder::new()
-                    .name("hold-git".into())
-                    .spawn(move || {
-                        let outcome = source.status(&job.dir);
-                        if let Some(inner) = me.upgrade() {
-                            inner.intent(move |core| core.on_git(job.tab, job.epoch, outcome));
-                        }
+                let (tab, epoch) = (job.tab, job.epoch);
+                let started =
+                    std::thread::Builder::new()
+                        .name("hold-git".into())
+                        .spawn(move || {
+                            let outcome = source.status(&job.dir);
+                            if let Some(inner) = me.upgrade() {
+                                inner.intent(move |core| core.on_git(job.tab, job.epoch, outcome));
+                            }
+                        });
+                // (no thread: the run is over, with nothing found, or the tab would wait for
+                // it until another folder or Ctrl R)
+                if started.is_err() {
+                    self.intent(move |core| {
+                        core.on_git(tab, epoch, hold_core::git::Outcome::Nothing)
                     });
+                }
             }
         }
         for job in fx.open {
