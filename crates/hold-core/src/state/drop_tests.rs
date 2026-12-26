@@ -3,10 +3,11 @@
 use std::path::PathBuf;
 
 use super::ops_tests::{ops, sample};
-use super::tests::{tab_view, under_cursor};
+use super::tests::{file as file_entry, listed, run_sorts, tab_view, under_cursor};
 use super::*;
 use crate::dnd::{DropEffect, DropKeys, DropRefusal};
 use crate::keymap::Action;
+use crate::links::LinkKind;
 use crate::ops::{Done, Mode, OnConflict, Outcome, Work};
 
 fn p(s: &str) -> PathBuf {
@@ -187,8 +188,19 @@ fn ctrl_in_their_own_folder_makes_copies_beside_them() {
     assert!(matches!(works[1], Work::Transfer { sources, .. } if sources[0].name == "b.txt"));
 }
 
+fn links_of(fx: &Effects) -> (LinkKind, PathBuf, Vec<(String, String)>) {
+    assert_eq!(fx.ops.len(), 1, "one operation: {:?}", fx.ops);
+    let Work::CreateLinks { kind, dest, links } = &fx.ops[0].work else {
+        panic!("shortcuts: {:?}", fx.ops[0].work);
+    };
+    let names = (links.iter())
+        .map(|(s, name)| (s.path.to_string_lossy().into_owned(), name.clone()))
+        .collect();
+    (*kind, dest.clone(), names)
+}
+
 #[test]
-fn alt_says_shortcuts_but_makes_none_yet() {
+fn alt_makes_a_shortcut_of_each_in_one_operation() {
     let mut core = sample();
     let id = tab_view(&core).id;
     let hint = core.drop_hint(id, None, &[p(r"E:\a.txt")], ALT);
@@ -199,11 +211,149 @@ fn alt_says_shortcuts_but_makes_none_yet() {
             label: "Créer des raccourcis dans x".into(),
         }
     );
+    let items = vec![file(r"E:\photos\un.jpg"), (p(r"E:\photos\album"), true)];
+    let fx = core.on_drop(id, Some(p(r"D:\x\docs")), items, ALT);
+    let (kind, dest, links) = links_of(&fx);
+    assert_eq!(kind, LinkKind::Shortcut);
+    assert_eq!(dest, p(r"D:\x\docs"));
+    assert_eq!(
+        links,
+        [
+            (
+                r"E:\photos\un.jpg".to_string(),
+                "un - Raccourci.lnk".to_string()
+            ),
+            (
+                r"E:\photos\album".to_string(),
+                "album - Raccourci.lnk".to_string()
+            ),
+        ]
+    );
+    assert!(fx.ops[0].short, "at once, as « Créer » of Ctrl Maj F5");
     assert!(
-        core.on_drop(id, None, vec![file(r"E:\a.txt")], ALT)
-            .ops
+        core.snapshot().link.is_none(),
+        "without Ctrl Maj F5's window"
+    );
+}
+
+#[test]
+fn a_shortcut_dropped_where_its_name_is_taken_takes_the_next_free_one() {
+    let mut core = listed(
+        r"D:\x",
+        vec![file_entry("a - Raccourci.lnk", 1), file_entry("a.txt", 2)],
+    );
+    let id = tab_view(&core).id;
+    // into the tab's own folder, beside the original (decision 149): the names it lists count,
+    // and two links of the drop never share one
+    let items = vec![file(r"D:\x\a.txt"), file(r"E:\a.txt")];
+    let fx = core.on_drop(id, None, items, ALT);
+    let names: Vec<String> = links_of(&fx).2.into_iter().map(|(_, n)| n).collect();
+    assert_eq!(names, ["a - Raccourci (2).lnk", "a - Raccourci (3).lnk"]);
+    // a folder Hold has not listed: the plain name, the engine replaces nothing
+    let fx = core.on_drop(id, Some(p(r"F:\")), vec![file(r"E:\a.txt")], ALT);
+    assert_eq!(links_of(&fx).2[0].1, "a - Raccourci.lnk");
+}
+
+#[test]
+fn shortcuts_dropped_are_undone_by_ctrl_z() {
+    let mut core = sample();
+    let id = tab_view(&core).id;
+    let fx = core.on_drop(id, None, vec![file(r"E:\un.jpg")], ALT);
+    let op = fx.ops[0].id;
+    core.on_op_done(
+        op,
+        Outcome {
+            done: vec![Done::Created {
+                path: p(r"D:\x\un - Raccourci.lnk"),
+            }],
+            ..Outcome::default()
+        },
+    );
+    assert!(ops(&core).can_undo);
+    let undo = core.act(Action::Undo, 10, 1);
+    assert_eq!(undo.ops.len(), 1, "Ctrl Z starts the undo");
+}
+
+#[test]
+fn a_drop_without_paths_is_refused_without_words() {
+    // what a browser drops (text, a picture) comes without paths: nothing yet (decision 184)
+    let mut core = sample();
+    let id = tab_view(&core).id;
+    for keys in [NONE, CTRL, ALT] {
+        assert!(core.on_drop(id, None, Vec::new(), keys).ops.is_empty());
+        assert!(matches!(
+            core.drop_hint(id, None, &[], keys),
+            DropHint::Refused { text: None, .. }
+        ));
+    }
+    assert_eq!(alert(&core), None);
+}
+
+// ---- what the page asks for a drag (decisions 156, 157) ----
+
+/// The cursor on `name`; the rows of `sample` are `..`, docs, a.txt, b.txt, c.txt.
+fn go_to(core: &mut Core, name: &str) {
+    core.act(Action::First, 10, 1);
+    while under_cursor(core) != name {
+        core.act(Action::Down, 10, 1);
+    }
+}
+
+#[test]
+fn a_drag_from_a_marked_row_takes_every_mark() {
+    let mut core = sample();
+    for name in ["a.txt", "c.txt"] {
+        go_to(&mut core, name);
+        core.act(Action::MarkNoSize, 10, 1);
+    }
+    let drawn = tab_view(&core);
+    assert_eq!(
+        core.drag_paths(drawn.id, drawn.generation, 2),
+        [p(r"D:\x\a.txt"), p(r"D:\x\c.txt")]
+    );
+    // a row not marked, `..`, past the end: nothing is dragged
+    assert!(core.drag_paths(drawn.id, drawn.generation, 3).is_empty());
+    assert!(core.drag_paths(drawn.id, drawn.generation, 0).is_empty());
+    assert!(core.drag_paths(drawn.id, drawn.generation, 99).is_empty());
+}
+
+#[test]
+fn without_marks_a_drag_takes_the_row_under_the_cursor() {
+    let mut core = sample();
+    go_to(&mut core, "b.txt");
+    let drawn = tab_view(&core);
+    assert_eq!(
+        core.drag_paths(drawn.id, drawn.generation, 3),
+        [p(r"D:\x\b.txt")]
+    );
+    assert!(core.drag_paths(drawn.id, drawn.generation, 2).is_empty());
+}
+
+#[test]
+fn rows_drawn_before_a_sort_give_nothing() {
+    let mut core = sample();
+    go_to(&mut core, "a.txt");
+    core.act(Action::MarkNoSize, 10, 1);
+    let drawn = tab_view(&core);
+    let fx = core.act(Action::SortReverse, 10, 1);
+    run_sorts(&mut core, &fx);
+    assert!(core.drag_paths(drawn.id, drawn.generation, 2).is_empty());
+    assert_eq!(core.row_folder(drawn.id, drawn.generation, 1), None);
+    assert!(
+        core.drag_paths(crate::listing::TabId(9999), 0, 2)
             .is_empty()
     );
+}
+
+#[test]
+fn the_folder_of_a_row_is_where_a_drag_over_it_drops() {
+    let core = sample();
+    let drawn = tab_view(&core);
+    let folder = |row| core.row_folder(drawn.id, drawn.generation, row);
+    assert_eq!(folder(0), Some(p(r"D:\")), "`..`: the parent folder");
+    assert_eq!(folder(1), Some(p(r"D:\x\docs")));
+    assert_eq!(folder(2), None, "a file");
+    assert_eq!(folder(99), None);
 }
 
 #[test]

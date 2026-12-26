@@ -35,6 +35,21 @@ pub struct DropKeys {
     pub alt: bool,
 }
 
+/// The keys and the button held now, as the page asks at each step of a drag over Hold
+/// (decision 158): the page's own events do not see them while Windows drags.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DragKeys {
+    /// Ctrl.
+    pub ctrl: bool,
+    /// Shift.
+    pub shift: bool,
+    /// Alt.
+    pub alt: bool,
+    /// The secondary button (the right one, or the left one with the buttons swapped): a drag
+    /// with it asks what to do at the drop.
+    pub right: bool,
+}
+
 /// Where the drop lands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DropTarget {

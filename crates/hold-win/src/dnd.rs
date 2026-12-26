@@ -12,7 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
-use hold_core::dnd::DropEffect;
+use hold_core::dnd::{DragKeys, DropEffect};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{CoTaskMemFree, IDataObject};
 use windows::Win32::System::Ole::{
@@ -238,6 +238,24 @@ fn buttons_into_key_state() {
     // SAFETY: `state` is the 256 bytes the call reads.
     // https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-setkeyboardstate
     let _ = unsafe { SetKeyboardState(&state) };
+}
+
+/// Ctrl, Shift, Alt and the secondary button, as they are held right now (decision 158). The
+/// page asks at each step of a drag over Hold: while Windows drags, the page's events do not
+/// carry them.
+pub fn drag_keys() -> DragKeys {
+    // SAFETY: reads a system metric; no memory is handed over.
+    // https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-getsystemmetrics
+    let swapped = unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0;
+    // SAFETY: reads the asynchronous state of one key; no memory is handed over.
+    // https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-getasynckeystate
+    let held = |vk: u16| (unsafe { GetAsyncKeyState(i32::from(vk)) } as u16 & 0x8000) != 0;
+    DragKeys {
+        ctrl: held(VK_CONTROL.0),
+        shift: held(VK_SHIFT.0),
+        alt: held(VK_MENU.0),
+        right: held(physical_button(VK_RBUTTON.0, swapped)),
+    }
 }
 
 /// The physical button to ask `GetAsyncKeyState` about for the key `vk` of the key state: with
