@@ -2854,8 +2854,18 @@ pub fn threads_for_kind(kind: DiskKind, cores: usize) -> usize {
     }
 }
 
+#[cfg(test)]
+std::thread_local! {
+    /// The test that runs on this thread needs its files copied in their order.
+    static ONE_AT_A_TIME: Cell<bool> = const { Cell::new(false) };
+}
+
 /// The fewest files at once any side allows, asked once per drive or share.
 fn threads_for(sources: &[PathBuf], dest: &Path) -> usize {
+    #[cfg(test)]
+    if ONE_AT_A_TIME.get() {
+        return 1;
+    }
     let cores = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
     let paths = sources
         .iter()
