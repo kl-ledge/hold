@@ -207,7 +207,7 @@ impl Core {
     }
 
     /// `text` on the alert line of the active tab.
-    fn alert_line(&mut self, text: &str, fx: &mut Effects) {
+    pub(super) fn alert_line(&mut self, text: &str, fx: &mut Effects) {
         self.begin();
         let (p, t) = self.active();
         self.say(p, t, text);

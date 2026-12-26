@@ -39,16 +39,18 @@ pub trait Session: Send + Sync {
 
 /// A kind of remote source: what opens a session.
 pub trait RemoteSource: Send + Sync {
-    /// Opens a session to `connection`, with `secret` when Hold has one, telling `on_step` each
-    /// step reached (« Sonde du serveur »…) as the kind words it.
+    /// Opens a session to `connection`, with `secret` when Hold has one, trusting the server's
+    /// key `trust` when the person did (added where `ssh` keeps them first), telling
+    /// `on_step` each step reached (« Sonde du serveur »…) as the kind words it.
     ///
     /// # Errors
     ///
-    /// Why it did not open.
+    /// Why it did not open, or what it needs to (a secret, a key to trust).
     fn connect(
         &self,
         connection: &Connection,
         secret: Option<&Secret>,
+        trust: Option<&str>,
         on_step: &mut dyn FnMut(&str),
     ) -> Result<Arc<dyn Session>, Refusal>;
 }
@@ -80,10 +82,11 @@ impl RemoteDirs {
         &self,
         connection: &Connection,
         secret: Option<&Secret>,
+        trust: Option<&str>,
         on_step: &mut dyn FnMut(&str),
     ) -> Result<(), Refusal> {
         lock(&self.sessions).remove(&connection.id);
-        let session = self.source.connect(connection, secret, on_step)?;
+        let session = self.source.connect(connection, secret, trust, on_step)?;
         lock(&self.sessions).insert(connection.id, session);
         Ok(())
     }
@@ -144,6 +147,10 @@ pub struct MemoryRemote {
     health: Arc<Mutex<Health>>,
     /// The secrets it was given, to check none is lost or sent where it should not be.
     given: Mutex<Vec<Option<String>>>,
+    /// The keys it was asked to trust.
+    trusted: Mutex<Vec<String>>,
+    /// The answers of the next connections, before `refusal`: one each.
+    answers: Mutex<Vec<Refusal>>,
 }
 
 impl MemoryRemote {
@@ -173,6 +180,16 @@ impl MemoryRemote {
     /// The secrets it was given, one per connection.
     pub fn given(&self) -> Vec<Option<String>> {
         lock(&self.given).clone()
+    }
+
+    /// The next connections fail with `answers`, one each, in order; then as before.
+    pub fn answer(&self, answers: Vec<Refusal>) {
+        *lock(&self.answers) = answers;
+    }
+
+    /// The keys it was asked to trust.
+    pub fn trusted(&self) -> Vec<String> {
+        lock(&self.trusted).clone()
     }
 }
 
@@ -212,11 +229,22 @@ impl RemoteSource for MemoryRemote {
         &self,
         _connection: &Connection,
         secret: Option<&Secret>,
+        trust: Option<&str>,
         on_step: &mut dyn FnMut(&str),
     ) -> Result<Arc<dyn Session>, Refusal> {
         lock(&self.given).push(secret.map(|s| s.expose().to_string()));
+        if let Some(key) = trust {
+            lock(&self.trusted).push(key.to_string());
+        }
         for step in &self.steps {
             on_step(step);
+        }
+        let next = {
+            let mut answers = lock(&self.answers);
+            (!answers.is_empty()).then(|| answers.remove(0))
+        };
+        if let Some(refusal) = next {
+            return Err(refusal);
         }
         if let Some(refusal) = lock(&self.refusal).clone() {
             return Err(refusal);
@@ -299,7 +327,7 @@ mod tests {
             "not open"
         );
         let mut steps = Vec::new();
-        dirs.open(&vps(), None, &mut |s| steps.push(s.to_string()))
+        dirs.open(&vps(), None, None, &mut |s| steps.push(s.to_string()))
             .unwrap();
         assert_eq!(steps, ["Sonde du serveur", "Connexion"]);
         assert_eq!(listed(&dirs, &www()).unwrap(), ["index.html", "css", "img"]);
@@ -317,12 +345,14 @@ mod tests {
     fn a_refused_connection_keeps_no_session() {
         let source = remote();
         let dirs = RemoteDirs::new(Arc::new(Disk), source.clone());
-        dirs.open(&vps(), None, &mut |_| {}).unwrap();
+        dirs.open(&vps(), None, None, &mut |_| {}).unwrap();
         source.refuse(Some(Refusal::Refused {
             why: "Mot de passe incorrect".into(),
         }));
         let secret = Secret::new("hunter2");
-        let e = dirs.open(&vps(), Some(&secret), &mut |_| {}).unwrap_err();
+        let e = dirs
+            .open(&vps(), Some(&secret), None, &mut |_| {})
+            .unwrap_err();
         assert!(matches!(e, Refusal::Refused { .. }));
         assert_eq!(listed(&dirs, &www()), Err(ListError::ServerSilent));
         assert_eq!(source.given(), [None, Some("hunter2".to_string())]);
@@ -332,7 +362,7 @@ mod tests {
     fn a_session_says_how_it_is() {
         let source = remote();
         let dirs = RemoteDirs::new(Arc::new(Disk), source.clone());
-        dirs.open(&vps(), None, &mut |_| {}).unwrap();
+        dirs.open(&vps(), None, None, &mut |_| {}).unwrap();
         assert_eq!(dirs.health(ConnectionId::Saved(1)), Some(Health::Open));
         source.set_health(Health::Lost { tries: 2 });
         assert_eq!(

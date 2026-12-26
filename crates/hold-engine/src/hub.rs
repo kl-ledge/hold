@@ -1594,15 +1594,17 @@ impl Inner {
             .name("hold-remote".into())
             .spawn(move || {
                 let steps = me.clone();
-                let result = remote.open(&job.connection, job.secret.as_ref(), &mut |step| {
-                    let step = step.to_string();
-                    if let Some(inner) = steps.upgrade() {
-                        inner.intent(move |core| {
-                            core.on_remote_step(id, attempt, &step);
-                            Effects::default()
-                        });
-                    }
-                });
+                let trust = job.trust.as_deref();
+                let result =
+                    remote.open(&job.connection, job.secret.as_ref(), trust, &mut |step| {
+                        let step = step.to_string();
+                        if let Some(inner) = steps.upgrade() {
+                            inner.intent(move |core| {
+                                core.on_remote_step(id, attempt, &step);
+                                Effects::default()
+                            });
+                        }
+                    });
                 // (the secret goes before the state hears the answer)
                 drop(job);
                 if let Some(inner) = me.upgrade() {
