@@ -228,6 +228,7 @@ const photos: CutCard = {
   detail: "812 sur 1 248 fichiers · coupée le 25/12 à 10:58",
   missing: null,
   resumeOff: null,
+  refused: null,
 };
 const archives: CutCard = {
   id: 8,
@@ -237,6 +238,7 @@ const archives: CutCard = {
   detail: "1 sur 3 éléments · coupée le 25/12 à 10:58",
   missing: "F: n’est pas branché : branchez-le pour reprendre.",
   resumeOff: "F: n’est pas branché",
+  refused: null,
 };
 const cutOnly = (cut: CutCard[]) =>
   ops({ header: `Copies coupées · ${cut.length}`, cards: [], waiting: [], waitingButton: null, cut, cutNote: NOTE });
@@ -278,6 +280,18 @@ test("a missing disk: its coral line, « Reprendre » greyed with Rust's tip and
   expect(invoke).not.toHaveBeenCalled();
   fireEvent.click(within(card).getByRole("button", { name: "Abandonner" }));
   expect(invoke).toHaveBeenLastCalledWith("cut_discard", { id: 8 });
+});
+
+test("a card back from a refused « Reprendre » says why, in coral, under its detail (decisions 138 and 140)", () => {
+  const why = "E:\\Sauvegarde\\Photos est introuvable : rien n'a été repris, la copie reste coupée.";
+  render(<CopiesWindow ops={cutOnly([{ ...photos, refused: why }, archives])} />);
+  const card = screen.getByRole("group", { name: photos.title });
+  const say = card.querySelector(".l8-cut-say.is-missing");
+  expect(say?.textContent).toBe(why);
+  expect(say?.previousElementSibling?.classList.contains("hold-copy-detail")).toBe(true);
+  expect(within(card).getByRole("button", { name: "Reprendre" }).getAttribute("aria-disabled")).toBeNull();
+  const other = screen.getByRole("group", { name: archives.title });
+  expect(other.querySelectorAll(".l8-cut-say.is-missing")).toHaveLength(1);
 });
 
 test("once one resumed: its ordinary card first (Pause, Annuler), the cut one under it, and the window named for what runs", () => {
