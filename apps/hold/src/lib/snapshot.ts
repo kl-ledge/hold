@@ -135,6 +135,10 @@ export type Action =
   | "scrollPageDown"
   | "scrollTop"
   | "scrollBottom"
+  | "mediaPlay"
+  | "mediaBack"
+  | "mediaForward"
+  | "mediaMute"
   | "focusPreview"
   | "searchEverywhere"
   | "searchUp"
@@ -180,7 +184,7 @@ export type Action =
  * in the viewer. An action that works in two places (F4, in the list and the viewer) has a
  * binding for each.
  */
-export type KeyContext = "list" | "line" | "both" | "copyDialog" | "preview" | "viewer" | "search";
+export type KeyContext = "list" | "line" | "both" | "copyDialog" | "preview" | "viewer" | "search" | "media";
 
 /** One key of the table: `Ctrl+Shift+F3`, `Alt+ArrowLeft`, `Alt+Digit1`. */
 export interface KeyBinding {
@@ -1330,6 +1334,8 @@ export type Content =
   | { kind: "pdf"; pages: [width: number, height: number][] }
   /** Only the icon and the facts, with a sentence or not. */
   | { kind: "info"; line: string | null }
+  /** A video or a sound (lot 8, PR 16): `mime`, its container read off its bytes; the bytes by pieces at `previewMediaUrl`. Whether the WebView plays it is the front's (`canPlayType`). */
+  | { kind: "media"; mime: string; video: boolean }
   /** It could not be read: the whole sentence. */
   | { kind: "failed"; message: string };
 

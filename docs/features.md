@@ -19,7 +19,7 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 | Volet actif marqué par un liseré corail à deux volets ; onglets en pastilles, l'actif rempli | Hold | 1 | proto |
 | Échanger les volets (Ctrl U), ouvrir le dossier sous le curseur dans le volet gauche ou droit (Ctrl ←, Ctrl →) | TC | 2 | proto |
 | Onglets : nouveau, fermer, rouvrir le dernier fermé, verrouiller, Alt 1 à 9 ; fermer le seul onglet d'un volet ferme le volet, à deux volets | TC, RF | 1 | proto |
-| Onglets glissés hors de la fenêtre pour en faire une nouvelle ; sessions d'onglets enregistrées | RF | 8 | — |
+| Onglets glissés hors de la fenêtre pour en faire une nouvelle ; sessions d'onglets enregistrées — sortis du lot 8 le 2026-12-26 à la demande de la propriétaire, idée pour plus tard ([plan](plans/2026-12-21-hold-roadmap.md#idées-pour-plus-tard)) | RF | plus tard | écran |
 | Ligne du chemin au-dessus de chaque liste (`D:\Projets\berth\*.*`), avec la navigation, l'espace libre et la vue du volet | TC | 1 | proto |
 | Segments du chemin cliquables dans la ligne du chemin, Ctrl L pour taper un chemin | RF | 1 | proto |
 | Lecteurs dans une fenêtre sous la puce du lecteur, avec leur espace libre (lot 1) ; favoris sous un bouton étoile de la ligne du chemin, en groupes et sous-menus (lot 2) | Hold, TC | 1–2 | écran |
@@ -83,7 +83,7 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 | Clic droit : menu contextuel de l'Explorateur (`rf-win/src/ctxmenu.rs`), avec les articles de Hold ; Couper, Copier, Coller, Supprimer, Renommer et Nouveau dossier passent par les opérations de Hold ; Maj F10, Menu, Alt Entrée | RF | 3 | écran |
 | Glisser-déposer avec les autres programmes | RF | 8 | écran |
 | Utilisation du disque avec treemap, doublons | RF | 8 | — |
-| Convertir (images, son, vidéo, documents, tableaux) | RF | 8 | — |
+| Convertir (images, son, vidéo, documents, tableaux) — sorti du lot 8 le 2026-12-26 à la demande de la propriétaire, idée pour plus tard ([plan](plans/2026-12-21-hold-roadmap.md#idées-pour-plus-tard)) | RF | plus tard | écran |
 
 ## Aperçu et visionneuse
 

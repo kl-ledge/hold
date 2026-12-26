@@ -317,6 +317,14 @@ test("the quick view and the viewer are checked", () => {
   for (const content of contents) expect(isSnapshot({ ...fixture, preview: { ...preview, content } })).toBe(false);
   expect(isSnapshot({ ...fixture, preview: { ...preview, facts: [["Type"]] } })).toBe(false);
   for (const action of ["quickView", "focusPreview", "viewerNext", "zoomReset", "scrollBottom"]) expect(isAction(action)).toBe(true);
+  // a video or a sound (lot 8, PR 16)
+  expect(isSnapshot({ ...fixture, preview: { ...preview, content: { kind: "media", mime: "video/mp4", video: true } } })).toBe(true);
+  for (const content of [
+    { kind: "media", mime: "video/mp4" },
+    { kind: "media", mime: null, video: false },
+  ])
+    expect(isSnapshot({ ...fixture, preview: { ...preview, content } })).toBe(false);
+  for (const action of ["mediaPlay", "mediaBack", "mediaForward", "mediaMute"]) expect(isAction(action)).toBe(true);
 });
 
 test("what was just copied is checked", () => {

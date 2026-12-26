@@ -3,10 +3,12 @@
 
 mod fiche;
 mod image;
+mod media;
 mod text;
 
 pub use fiche::type_name;
 pub use image::image_size;
+pub use media::{Media, MediaFacts, is_media_ext, media_facts};
 pub use text::{Encoding, Text, decode, decode_as, forced, truncated_line};
 pub(crate) use text::{UTF8_BOM, UTF16_BE_BOM, UTF16_LE_BOM, utf8, windows_1252};
 
@@ -24,6 +26,13 @@ pub const IMAGE_MAX_PIXELS: u64 = 50_000_000;
 pub const MEMBER_QUICK_MAX: u64 = 64 << 20;
 /// The same, for the viewer.
 pub const MEMBER_VIEWER_MAX: u64 = 512 << 20;
+/// The most of a video or a sound of an archive that is unpacked to be played, in either view
+/// (decision 171); past it, « Trop gros pour l’aperçu dans une archive (2,1 Go). ».
+pub const MEMBER_MEDIA_MAX: u64 = 512 << 20;
+
+/// Whether a video or a sound shows its player (decisions 167 and 168). The view has one since
+/// lot 8, PR 17 (decisions 185 to 189); `false` would show their details only, as before.
+pub const SHOW_MEDIA: bool = true;
 
 /// How a file's content is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +45,8 @@ pub enum Kind {
     ShellImage,
     /// A PDF.
     Pdf,
+    /// A video or a sound (decision 168), whether the WebView reads it or not.
+    Media(Media),
     /// Anything else: only its details are shown.
     Other,
 }
@@ -49,6 +60,9 @@ pub fn kind_of(name: &str, size: u64, head: &[u8]) -> Kind {
     }
     if head.starts_with(b"%PDF-") {
         return Kind::Pdf;
+    }
+    if let Some(found) = media::media(head) {
+        return Kind::Media(found);
     }
     let ext = split_name_and_ext(name, EntryKind::File).1.to_lowercase();
     if image::is_shell_ext(&ext) {
@@ -117,7 +131,46 @@ mod tests {
             Kind::Text,
             "two letters are not a bitmap"
         );
-        assert_eq!(kind("a", b"RIFF\0\0\0\0WAVEfmt "), Kind::Other);
+    }
+
+    #[test]
+    fn videos_and_sounds_by_their_content() {
+        let wav = Kind::Media(Media {
+            mime: "audio/wav",
+            video: false,
+        });
+        assert_eq!(kind("a", b"RIFF\0\0\0\0WAVEfmt "), wav);
+        assert_eq!(
+            kind("notes.txt", b"RIFF\0\0\0\0WAVEfmt "),
+            wav,
+            "the content decides"
+        );
+        let mp4 = b"\0\0\0\x20ftypisom\0\0\x02\0";
+        let video = Kind::Media(Media {
+            mime: "video/mp4",
+            video: true,
+        });
+        assert_eq!(kind("film.bin", mp4), video);
+        assert_eq!(
+            kind_of("film.mp4", 40 << 30, mp4),
+            video,
+            "no size is too big"
+        );
+        assert_eq!(
+            kind("film.mp4", b"bonjour"),
+            Kind::Text,
+            "nor the extension"
+        );
+        assert_eq!(
+            kind("a.heic", b"\0\0\0\x20ftypheic\0\0\0\0"),
+            Kind::ShellImage
+        );
+        // (review of PR 16, B1: a Canon RAW is an ISO file too, and keeps its picture)
+        let cr3 = b"\0\0\0\x18ftypcrx \0\0\0\x01crx isom";
+        assert_eq!(kind_of("IMG_0001.CR3", 30 << 20, cr3), Kind::ShellImage);
+        // (and m1: a text that begins with the letters of a tag stays a text)
+        let notes = "ID3 : les balises à vérifier\r\n".as_bytes();
+        assert_eq!(kind("notes.txt", notes), Kind::Text);
     }
 
     #[test]

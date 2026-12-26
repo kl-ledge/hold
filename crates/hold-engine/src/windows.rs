@@ -2,10 +2,11 @@
 //! shell's pictures, the file operations ([`WinOps`]), the previews ([`WinPreview`]), the
 //! clipboard ([`WinClip`]), the right-click menu ([`WinMenu`]), and for the search the size
 //! and date of its rows ([`WinFacts`]), the name index ([`search_start`]) and its folders
-//! ([`WindowsIndexDirs`]), and Alt F7's disk ([`WinFind`]).
+//! ([`WindowsIndexDirs`]), Alt F7's disk ([`WinFind`]) and the doublons' ([`WinDups`]).
 
 #[cfg(test)]
 pub(crate) mod bin_sweep;
+mod duplicates;
 mod extract;
 mod finder;
 mod index;
@@ -14,6 +15,7 @@ mod pack;
 mod preview;
 mod shell;
 
+pub use duplicates::WinDups;
 pub use finder::WinFind;
 pub use index::{WindowsIndexDirs, WindowsIndexSource};
 pub use ops::WinOps;

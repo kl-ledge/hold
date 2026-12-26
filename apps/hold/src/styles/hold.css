@@ -4638,3 +4638,302 @@ input:focus-visible {
   font: var(--text-sm) var(--hold-mono);
   color: var(--danger-text);
 }
+
+/* Lot 8, the video and the sound in the preview (mockup apercu-video, apercu-son): the image or
+   the note, the controls under it, the facts under them. */
+.hold-view-box.is-media {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.l8-screen {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: var(--at-well);
+}
+
+.l8-frame {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  cursor: pointer;
+}
+
+.l8-frame video {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 6px;
+  background: #000;
+  box-shadow: 0 0 0 1px var(--at-line);
+}
+
+.l8-frame-play {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
+.l8-frame-play svg {
+  fill: #fff;
+  stroke: none;
+  margin-left: 3px;
+}
+
+.l8-controls {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 40px;
+  padding: 0 12px;
+  border-top: 1px solid var(--at-line);
+  background: var(--at-side);
+}
+
+.l8-ctl {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  color: var(--at-ink);
+}
+
+.l8-ctl:hover {
+  background: var(--at-raise);
+}
+
+.l8-ctl svg {
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.l8-ctl svg.is-line {
+  fill: none;
+}
+
+.l8-time {
+  flex: none;
+  font-size: var(--text-sm);
+  color: var(--at-ink2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.l8-seek {
+  position: relative;
+  flex: 1;
+  height: 6px;
+  padding: 0;
+  border-radius: 3px;
+  background: var(--at-well);
+  box-shadow: inset 0 0 0 1px var(--at-line2);
+  cursor: pointer;
+}
+
+.l8-seek > span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--at-coral);
+}
+
+.l8-seek > i {
+  position: absolute;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  translate: -50% -50%;
+  background: var(--at-card);
+  box-shadow: 0 0 0 1px var(--at-line3);
+}
+
+.l8-vol {
+  flex: none;
+  width: 64px;
+  height: 4px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--at-well);
+  box-shadow: inset 0 0 0 1px var(--at-line2);
+  cursor: pointer;
+}
+
+.l8-vol > span {
+  display: block;
+  height: 100%;
+  background: var(--at-ink2);
+}
+
+.l8-vol.is-muted {
+  opacity: 0.35;
+}
+
+/* No image: the note of a sound, or the file of a format not read, with its type under it. */
+.l8-screen.is-none {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  font: 500 var(--text-sm) var(--hold-mono);
+  color: var(--at-ink2);
+}
+
+.l8-screen.is-none svg {
+  fill: none;
+  stroke: var(--at-ink2);
+  stroke-width: 1;
+}
+
+.l8-screen audio {
+  display: none;
+}
+
+.hold-view-box.is-media .hold-view-note,
+.hold-view-note.is-media {
+  flex: none;
+  color: var(--at-ink);
+}
+
+/* ---- Lot 8, PR 15: drag and drop (docs/mockups/lot-8, `glisser`, `glisser-bouton-droit`): the folder, tab or sidebar
+   row aimed at takes a coral edge, drawn over it; the picture follows the pointer with the pile and what the drop will
+   do, the verb in bold; the right button's menu, the left button's choice in bold. */
+.l8-drop {
+  position: fixed;
+  z-index: 40;
+  pointer-events: none;
+  border-radius: 6px;
+  background: var(--at-wash);
+  box-shadow: inset 0 0 0 2px var(--at-coral);
+}
+
+.l8-drag {
+  position: fixed;
+  z-index: 41;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.l8-drag-pile {
+  position: relative;
+  width: 44px;
+  height: 48px;
+  margin-left: 8px;
+}
+
+.l8-drag-pile > span {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 40px;
+  border-radius: 6px;
+  background: var(--at-card);
+  box-shadow: 0 0 0 1px var(--at-line2);
+  opacity: 0.92;
+}
+
+.l8-drag-pile > span:nth-child(1) {
+  left: 0;
+  top: 6px;
+  transform: rotate(-6deg);
+}
+
+.l8-drag-pile > span:nth-child(2) {
+  left: 6px;
+  top: 3px;
+  transform: rotate(4deg);
+}
+
+.l8-drag-pile > span:nth-child(3) {
+  left: 4px;
+  top: 0;
+}
+
+.l8-drag-pile svg {
+  fill: none;
+  stroke: var(--at-ink2);
+  stroke-width: 1.6;
+}
+
+.l8-drag-pile > b {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  background: var(--at-coral);
+  color: var(--at-coral-ink);
+  font-size: var(--text-xs);
+  line-height: 20px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.l8-drag-say {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px 0 8px;
+  border-radius: 6px;
+  background: var(--at-card);
+  box-shadow:
+    0 0 0 1px var(--at-line2),
+    0 8px 20px -10px rgba(0, 0, 0, 0.5);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
+.l8-drag-say svg {
+  fill: none;
+  stroke: var(--at-coral);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.l8-drag-say b {
+  font-weight: 600;
+}
+
+.l8-drag-say.is-refused {
+  color: var(--at-ink2);
+}
+
+.hold-menu.l8-drop-menu {
+  position: fixed;
+  z-index: 42;
+}
+
+.hold-menu-item.is-default {
+  font-weight: 600;
+}
