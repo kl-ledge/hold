@@ -7,7 +7,7 @@ export interface DupActions {
   search: () => void;
   /** « Taille minimale », as typed (« 500 Ko »). */
   setMin: (text: string) => void;
-  /** « Arrêter » while the files are read. */
+  /** « Arrêter » while the files are read: the list closes and the map is back (decision 204). */
   stop: () => void;
   /** A click on a copy: the cursor goes there and the copy is marked or unmarked. */
   toggle: (group: number, copy: number) => void;
