@@ -13,20 +13,20 @@ use hold_core::listing::ListError;
 use hold_core::messages;
 use hold_core::ops::Member;
 use hold_core::preview::{
-    IMAGE_MAX_BYTES, Kind, MEMBER_QUICK_MAX, TEXT_MAX, decode_as, image_size, kind_of,
-    truncated_line,
+    IMAGE_MAX_BYTES, Kind, MEMBER_MEDIA_MAX, MEMBER_QUICK_MAX, Media, SHOW_MEDIA, TEXT_MAX,
+    decode_as, image_size, is_media_ext, kind_of, media_facts, truncated_line,
 };
 use hold_core::state::{Content, PreviewJob};
 use hold_win::pdf::{self, Document, PdfError};
 use hold_win::read::{is_online_only, read_head};
 use hold_win::wide::verbatim;
-use hold_win::{drives, listing, open, thumbs, zone};
+use hold_win::{drives, listing, open, props, thumbs, zone};
 
 use super::extract::{
     Follow, KEEP_FREE, Room, Stop, is_single, needs_password, temp_copy, zone_of_archive,
 };
 use crate::archives::Tables;
-use crate::preview::{FileId, Loaded, PdfGate, PreviewSource, Refused};
+use crate::preview::{FileId, Loaded, MediaFile, PdfGate, PreviewSource, Refused};
 use crate::temp::TempDir;
 
 /// How much of a file is read to tell what it is.
@@ -51,6 +51,11 @@ pub struct WinPreview {
     tables: Arc<Tables>,
     /// Where a file of an archive goes when Windows wants one, or when it is too big.
     temp: Arc<TempDir>,
+    /// A video or a sound shows its player ([`SHOW_MEDIA`]; the tests set it).
+    show_media: bool,
+    /// The most of a video or a sound of an archive that is unpacked ([`MEMBER_MEDIA_MAX`]; the
+    /// tests make it smaller).
+    media_max: u64,
 }
 
 impl PreviewSource for WinPreview {
@@ -66,6 +71,15 @@ impl PreviewSource for WinPreview {
         let pdf = doc.pdf.as_ref()?.downcast_ref::<Document>()?;
         pdf.render(page, width).ok()
     }
+
+    fn chunk(&self, file: &MediaFile, start: u64, len: u64) -> Option<Vec<u8>> {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut f = std::fs::File::open(verbatim(&file.path)).ok()?;
+        f.seek(SeekFrom::Start(start)).ok()?;
+        let mut bytes = Vec::with_capacity(len as usize);
+        f.take(len).read_to_end(&mut bytes).ok()?;
+        Some(bytes)
+    }
 }
 
 impl WinPreview {
@@ -75,6 +89,8 @@ impl WinPreview {
             pdfs: PdfGate::default(),
             tables,
             temp,
+            show_media: SHOW_MEDIA,
+            media_max: MEMBER_MEDIA_MAX,
         }
     }
 
@@ -145,10 +161,15 @@ impl WinPreview {
                     cancelled,
                 );
             }
+            Kind::Media(media) if self.show_media => {
+                let len = head.size;
+                drop(head);
+                return Ok(self.media(&job.path, media, len));
+            }
             Kind::Other if opens_on_enter(&entry.name) => {
                 return self.archive(&job.path, cancelled);
             }
-            Kind::Other => Loaded::info(None),
+            Kind::Media(_) | Kind::Other => Loaded::info(None),
         };
         if let Some((width, height)) = size {
             loaded.facts.push(messages::dimensions_fact(width, height));
@@ -217,10 +238,16 @@ impl WinPreview {
             return Err(Stop::Locked(false));
         }
         let size = table.weight(&member.path);
-        if size > job.limit {
+        // (a video or a sound: up to its own limit in either view, and played from a copy)
+        let media = self.show_media && is_media_ext(&job.entry.ext.to_lowercase());
+        if media && size > self.media_max {
+            return Ok(Loaded::info(Some(&messages::member_media_too_big(size))));
+        }
+        if !media && size > job.limit {
             return Err(Stop::TooBig);
         }
-        if size <= MEMBER_QUICK_MAX {
+        let limit = if media { self.media_max } else { job.limit };
+        if !media && size <= MEMBER_QUICK_MAX {
             let max = job.limit.min(MEMBER_QUICK_MAX);
             let (path, key) = (&member.path, password.as_ref());
             match hold_archive::read_member(archive, path, max, key, &|| cancelled()) {
@@ -237,7 +264,7 @@ impl WinPreview {
         };
         if is_single(&table) {
             let free = drives::space_of(&std::env::temp_dir()).map_or(0, |(free, _)| free);
-            room.keep_free = KEEP_FREE.max(free.saturating_sub(job.limit));
+            room.keep_free = KEEP_FREE.max(free.saturating_sub(limit));
         }
         let (go, quiet) = (|| false, |_, _| {});
         let follow = Follow::new(archive, cancelled, &go, &quiet);
@@ -257,8 +284,9 @@ impl WinPreview {
             encoding: job.encoding,
         };
         let mut loaded = self.read(&copied, cancelled).map_err(Stop::Because)?;
-        // (a PDF reads its pages as they are asked for; all the rest is read)
-        if loaded.pdf.is_some() {
+        // (a PDF reads its pages as they are asked for, a video or a sound its pieces as they
+        // are played; all the rest is read)
+        if loaded.pdf.is_some() || loaded.media.is_some() {
             loaded.keep = Some(Box::new(folder));
         }
         Ok(loaded)
@@ -309,12 +337,34 @@ impl WinPreview {
                 let open = || Document::from_bytes_within(bytes, PDF_OPENING);
                 return self.pdf(file, open, cancelled).map_err(Stop::Because);
             }
-            Kind::Other => Loaded::info(None),
+            // (a video or a sound is played from a file: a copy, decision 171)
+            Kind::Media(_) | Kind::Other => Loaded::info(None),
         };
         if let Some((width, height)) = size {
             loaded.facts.push(messages::dimensions_fact(width, height));
         }
         Ok(loaded)
+    }
+
+    /// The video or the sound `path`, of `len` bytes, played from its file by pieces; its details
+    /// and a sound's cover told by Windows (decision 169).
+    fn media(&self, path: &Path, media: Media, len: u64) -> Loaded {
+        let Media { mime, video } = media;
+        // (a sound's cover is its thumbnail; none: the view shows the big note)
+        let cover = (!video).then(|| thumbnail(path)).flatten();
+        Loaded {
+            facts: media_facts(&props::media_facts(path), video),
+            bytes: cover.map(|png| ("image/png", png.into())),
+            media: Some(MediaFile {
+                path: path.to_path_buf(),
+                len,
+                mime,
+            }),
+            ..Loaded::new(Content::Media {
+                mime: mime.into(),
+                video,
+            })
+        }
     }
 
     /// The PDF `open` opens, known as `file`.
@@ -350,9 +400,14 @@ impl WinPreview {
 }
 
 /// What the temporary copy of a file of an archive is called, for Windows to draw it: never its own
-/// name, which may say anything; its type `ext` only when it is one of an image.
+/// name, which may say anything; its type `ext` only when it is one of an image, a video or a
+/// sound.
 fn neutral(ext: &str) -> String {
     let ext = ext.to_lowercase();
+    if is_media_ext(&ext) {
+        // (for Windows to tell its details)
+        return format!("media.{ext}");
+    }
     let drawn = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg"];
     let known = drawn.contains(&&*ext) || kind_of(&format!("a.{ext}"), 0, &[0]) == Kind::ShellImage;
     format!("image.{}", if known { &ext } else { "img" })
@@ -1120,5 +1175,151 @@ mod tests {
         wait("the copy is gone", &|| copies() == 0);
         wait("the other came", &|| !came.0.lock().unwrap().is_empty());
         assert_eq!(*came.0.lock().unwrap(), [2]);
+    }
+
+    // ---- videos and sounds (decisions 167 to 171) ----
+
+    /// A PCM WAV of `secs` seconds of silence, 16 bits, stereo, 44.1 kHz.
+    fn wav(secs: u32) -> Vec<u8> {
+        let (rate, block) = (44_100u32, 4u32);
+        let data = secs * rate * block;
+        let mut w = b"RIFF".to_vec();
+        w.extend_from_slice(&(36 + data).to_le_bytes());
+        w.extend_from_slice(b"WAVEfmt \x10\0\0\0\x01\0\x02\0");
+        w.extend_from_slice(&rate.to_le_bytes());
+        w.extend_from_slice(&(rate * block).to_le_bytes());
+        w.extend_from_slice(b"\x04\0\x10\0data");
+        w.extend_from_slice(&data.to_le_bytes());
+        w.resize(w.len() + data as usize, 0);
+        w
+    }
+
+    /// The head of an MP4, and `len` bytes in all, `n % 251` at `n` past it.
+    fn mp4(len: usize) -> Vec<u8> {
+        let mut v = b"\0\0\0\x18ftypisom\0\0\x02\0isomiso2".to_vec();
+        let head = v.len();
+        v.extend((head..len).map(|n| (n % 251) as u8));
+        v
+    }
+
+    fn playing() -> WinPreview {
+        let mut source = source();
+        source.show_media = true;
+        source
+    }
+
+    #[test]
+    fn a_video_is_played_from_its_file_by_pieces() {
+        let dir = Temp::new("video");
+        let bytes = mp4(3 << 20);
+        let job = dir.file("film.mp4", &bytes);
+        let got = playing().load(&job, &|| false);
+        let video = Content::Media {
+            mime: "video/mp4".into(),
+            video: true,
+        };
+        assert_eq!(got.content, video);
+        let file = got.media.clone().expect("played from its file");
+        assert_eq!(file.path, job.path);
+        assert_eq!((file.len, file.mime), (bytes.len() as u64, "video/mp4"));
+        assert!(got.text.is_none() && got.pdf.is_none());
+        let s = playing();
+        assert_eq!(s.chunk(&file, 0, 24).as_deref(), Some(&bytes[..24]));
+        let at = (2 << 20) + 7;
+        assert_eq!(
+            s.chunk(&file, at, 1000).as_deref(),
+            Some(&bytes[at as usize..][..1000])
+        );
+        let end = bytes.len() as u64 - 5;
+        assert_eq!(
+            s.chunk(&file, end, 1000).as_deref(),
+            Some(&bytes[end as usize..]),
+            "the end"
+        );
+        std::fs::remove_file(&job.path).unwrap();
+        assert_eq!(s.chunk(&file, 0, 10), None, "a file that is gone: a 404");
+    }
+
+    #[test]
+    fn a_sound_has_its_details_and_no_cover_when_it_has_none() {
+        let dir = Temp::new("son");
+        let got = playing().load(&dir.file("son.wav", &wav(3)), &|| false);
+        let sound = Content::Media {
+            mime: "audio/wav".into(),
+            video: false,
+        };
+        assert_eq!(got.content, sound);
+        assert_eq!(
+            got.facts[0],
+            ["Durée".to_string(), "0:03".to_string()],
+            "{:?}",
+            got.facts
+        );
+        assert!(got.facts.iter().any(|f| f[0] == "Son"), "{:?}", got.facts);
+        assert!(got.bytes.is_none(), "a WAV has no cover: the big note");
+    }
+
+    #[test]
+    fn without_its_player_a_video_shows_its_details_as_before() {
+        let dir = Temp::new("sans-lecteur");
+        let mut source = source();
+        source.show_media = false;
+        let got = source.load(&dir.file("son.wav", &wav(1)), &|| false);
+        assert_eq!(got.content, info(None));
+        assert!(got.media.is_none() && got.facts.is_empty());
+    }
+
+    #[test]
+    fn a_video_online_only_is_not_read() {
+        let dir = Temp::new("video-en-ligne");
+        let job = dir.file("film.mp4", &mp4(1000));
+        take_offline(&job.path);
+        let mut job = job;
+        job.entry.attrs = OFFLINE;
+        let got = playing().load(&job, &|| false);
+        assert_eq!(
+            got.content,
+            info(Some(messages::ONLINE_ONLY)),
+            "decision 183"
+        );
+        assert!(got.media.is_none());
+    }
+
+    #[test]
+    fn a_video_of_an_archive_is_played_from_its_copy_up_to_its_limit() {
+        let small = mp4(70 << 20);
+        let files = [("film.mp4", small.clone()), ("gros.mp4", mp4(5 << 20))];
+        let mut p = Packed::new("video-archive", ZIP, &files);
+        p.source.show_media = true;
+        p.source.media_max = 80 << 20;
+        // past the quick view's 64 MB: still played (decision 171), from a copy
+        let got = p.load("film.mp4", small.len() as u64, MEMBER_QUICK_MAX);
+        assert!(
+            matches!(&got.content, Content::Media { video: true, .. }),
+            "{:?}",
+            got.content
+        );
+        let file = got.media.clone().expect("a copy");
+        assert_eq!(file.len, small.len() as u64);
+        assert_eq!(
+            file.path.extension().unwrap(),
+            "mp4",
+            "its type kept, not its name"
+        );
+        assert_ne!(file.path.file_name().unwrap(), "film.mp4");
+        assert_eq!(
+            p.source.chunk(&file, 100, 50).as_deref(),
+            Some(&small[100..150])
+        );
+        assert_eq!(p.copies(), 1);
+        drop(got);
+        assert_eq!(p.copies(), 0, "the copy goes with the preview");
+        // past the limit: its details, and why
+        p.source.media_max = 4 << 20;
+        let got = p.load("gros.mp4", 5 << 20, MEMBER_VIEWER_MAX);
+        let line = messages::member_media_too_big(5 << 20);
+        assert_eq!(got.content, info(Some(&line)));
+        assert!(got.media.is_none());
+        assert_eq!(p.copies(), 0, "nothing unpacked");
     }
 }
