@@ -765,6 +765,26 @@
       "context": "viewer"
     },
     {
+      "keys": "Space",
+      "action": "mediaPlay",
+      "context": "media"
+    },
+    {
+      "keys": "ArrowLeft",
+      "action": "mediaBack",
+      "context": "media"
+    },
+    {
+      "keys": "ArrowRight",
+      "action": "mediaForward",
+      "context": "media"
+    },
+    {
+      "keys": "M",
+      "action": "mediaMute",
+      "context": "media"
+    },
+    {
       "keys": "Ctrl+F",
       "action": "searchEverywhere",
       "context": "both"
