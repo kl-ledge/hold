@@ -137,6 +137,10 @@ pub struct RowsPage {
     /// archive. Absent until then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<Vec<crate::tags::TagColor>>>,
+    /// In a folder of a Git repository whose state is known (lot 8): each row's state, `null`
+    /// for a clean one and for `..`. Absent elsewhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git: Option<Vec<Option<crate::git::FileState>>>,
 }
 
 impl Core {
@@ -270,6 +274,15 @@ impl Core {
                 })
                 .collect()
         });
+        let git = tab.git.known().then(|| {
+            (start..end)
+                .map(|row| {
+                    tab.list
+                        .entry_at(row, up)
+                        .and_then(|e| tab.git.state_of(&e.name))
+                })
+                .collect()
+        });
         Ok(RowsPage {
             generation,
             start,
@@ -277,6 +290,7 @@ impl Core {
             paths,
             folders,
             tags,
+            git,
         })
     }
 }

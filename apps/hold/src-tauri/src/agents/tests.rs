@@ -110,6 +110,7 @@ fn rig(tag: &str) -> Rig {
             tags: None,
             search: None,
             facts: None,
+            git: None,
             finder: None,
             measurer: None,
             berth: None,

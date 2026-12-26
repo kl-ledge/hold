@@ -21,6 +21,7 @@ pub mod disk_usage;
 pub mod drives;
 pub mod duplicates;
 pub mod finder;
+pub mod git;
 pub mod hub;
 pub mod icons;
 pub mod index;

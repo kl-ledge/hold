@@ -75,6 +75,7 @@ impl Real {
                 tags: None,
                 search: None,
                 facts: None,
+                git: None,
                 finder: None,
                 measurer: None,
                 berth: None,
