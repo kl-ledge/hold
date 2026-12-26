@@ -10,41 +10,6 @@ export const DRAG_EDGE = 24;
 /** The most a frame scrolls, past the edge. */
 const DRAG_SPEED = 40;
 
-/** One intent of a drag: the cursor to a row, the rows from the cursor's to one marked (`mark_range`), a row's mark turned over (`mark_row`). */
-export type DragStep = { to: "cursor" | "range" | "toggle"; row: number };
-
-/**
- * The intents that take a drag's marks from `anchor`…`from` to `anchor`…`to`: the rows left behind
- * lose the mark the drag gave them, the rows reached are marked, and the cursor ends on `to`. A row
- * already marked before the drag (Ctrl) keeps its mark; without Ctrl none was, the marks were cleared.
- * @param anchor - The row the drag left from.
- * @param from - The row it was on, or `null` before its first row.
- * @param to - The row it is on now.
- * @param before - Whether a row was marked before the drag.
- * @returns The steps, in order.
- */
-export function dragSteps(anchor: number, from: number | null, to: number, before: (row: number) => boolean): DragStep[] {
-  if (from === to) return [];
-  const steps: DragStep[] = [];
-  const lo = Math.min(anchor, to);
-  const hi = Math.max(anchor, to);
-  let start = anchor;
-  if (from !== null) {
-    for (let r = Math.min(anchor, from); r <= Math.max(anchor, from); r++) {
-      if ((r < lo || r > hi) && !before(r)) steps.push({ to: "toggle", row: r });
-    }
-    const sameSide = Math.sign(from - anchor) === Math.sign(to - anchor) || from === anchor;
-    if (to === anchor || (sameSide && Math.abs(to - anchor) <= Math.abs(from - anchor))) {
-      // (nothing new is reached: the drag came back)
-      steps.push({ to: "cursor", row: to });
-      return steps;
-    }
-    if (sameSide) start = from;
-  }
-  steps.push({ to: "cursor", row: start }, { to: "range", row: to });
-  return steps;
-}
-
 /**
  * Whether a press may start a drag that marks (decision 144): on the rows or the list's
  * background, not in the rename field nor on the scroll bar.
@@ -73,15 +38,19 @@ export interface DragView {
 }
 
 /**
- * A left press in a list or a grid that may become a drag (decision 144). Past
+ * A left press in a list or a grid that may become a drag (decisions 144, 161). Past
  * `DRAG_THRESHOLD` px, the rows from the one pressed (or the nearest one, from the background) to
- * the one under the pointer are marked: without Ctrl the marks are replaced (« Tout démarquer »
- * first, which keeps the selection for « Restaurer la sélection précédente », Num /), with Ctrl they are added to. The list scrolls when the
- * pointer comes within `DRAG_EDGE` px of its top or bottom, or goes past it. A press on a
- * marked row starts no selection: that drag will move the files (PR 15).
+ * the one under the pointer are marked: without Ctrl they replace the marks (Rust unmarks the
+ * others first, which keeps them for « Restaurer la sélection précédente », Num /), with Ctrl they
+ * are added to them. Each step sends Rust only the row pressed and the row reached: Rust keeps the
+ * marks from before the drag, every row's, and gives a row the drag left the mark it had (the
+ * page does not know the rows it has not received). The list scrolls when the pointer comes within
+ * `DRAG_EDGE` px of its top or bottom, or goes past it. A press on a marked row starts no
+ * selection: that drag will move the files (PR 15).
  * @param event - The `mousedown`, button 0.
  * @param view - The list or the grid.
- * @returns Nothing: the drag follows the window's pointer until the button goes up.
+ * @returns Nothing: the drag follows the window's pointer until the button goes up, the window is
+ * left or Échap is pressed.
  */
 export function pressToDrag(event: { clientX: number; clientY: number; ctrlKey: boolean; shiftKey: boolean }, view: DragView): void {
   if (event.shiftKey) return;
@@ -89,9 +58,6 @@ export function pressToDrag(event: { clientX: number; clientY: number; ctrlKey: 
   if (anchor === null || view.marked(anchor)) return;
   const win = view.list.ownerDocument.defaultView ?? window;
   const add = event.ctrlKey;
-  // (with Ctrl, what each row reached was before the drag; one not known then keeps its mark too)
-  const was = new Map<number, boolean | undefined>();
-  const before = (row: number) => add && was.get(row) !== false;
   let at: number | null = null;
   let dragging = false;
   let x = event.clientX;
@@ -105,14 +71,7 @@ export function pressToDrag(event: { clientX: number; clientY: number; ctrlKey: 
   const follow = () => {
     const row = view.rowAt(x, y);
     if (row === null || row === at) return;
-    // (a row reached keeps what it was before the drag marked it)
-    for (let r = Math.min(anchor, row); r <= Math.max(anchor, row); r++) if (!was.has(r)) was.set(r, r === anchor ? false : view.marked(r));
-    const generation = view.generation;
-    for (const step of dragSteps(anchor, at, row, before)) {
-      if (step.to === "cursor") go("cursor_to", intents.cursorTo(view.tab, generation, step.row));
-      else if (step.to === "range") go("mark_range", intents.markRange(view.tab, generation, step.row));
-      else go("mark_row", intents.markRow(view.tab, generation, step.row));
-    }
+    go("drag_mark", intents.dragMark(view.tab, view.generation, anchor, row, add));
     at = row;
   };
   const scroll = () => {
@@ -143,24 +102,32 @@ export function pressToDrag(event: { clientX: number; clientY: number; ctrlKey: 
     if (!dragging) {
       if (Math.hypot(x - event.clientX, y - event.clientY) < DRAG_THRESHOLD) return;
       dragging = true;
-      if (!add) go("act", intents.act("unmarkAll", 1, 1));
     }
     e.preventDefault();
     follow();
     if (frame === 0) frame = win.requestAnimationFrame(scroll);
   };
   const up = () => {
+    // (Rust forgets the marks it kept for the drag)
+    if (at !== null) send("drag_mark_end", intents.dragMarkEnd());
+    at = null;
     dragging = false;
     if (frame !== 0) win.cancelAnimationFrame(frame);
     win.removeEventListener("mousemove", move, true);
     win.removeEventListener("mouseup", left, true);
     win.removeEventListener("blur", up);
+    win.removeEventListener("keydown", escape, true);
   };
   // (only the left button ends it; the window left, with Alt Tab, ends it too: no scrolling behind)
   const left = (e: MouseEvent) => {
     if (e.button === 0) up();
   };
+  // (Échap ends it too; the key still does what it does)
+  const escape = (e: KeyboardEvent) => {
+    if (e.key === "Escape") up();
+  };
   win.addEventListener("mousemove", move, true);
   win.addEventListener("mouseup", left, true);
   win.addEventListener("blur", up);
+  win.addEventListener("keydown", escape, true);
 }

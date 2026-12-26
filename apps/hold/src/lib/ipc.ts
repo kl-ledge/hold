@@ -72,6 +72,11 @@ export const intents = {
   markRow: (tab: TabId, generation: number, row: number) => intent<void>("mark_row", { tab, generation, row }),
   /** A Shift click on row `row` of tab `tab`, drawn at `generation`: marks the rows from the cursor's to it. */
   markRange: (tab: TabId, generation: number, row: number) => intent<void>("mark_range", { tab, generation, row }),
+  /** A drag that selects on tab `tab`, drawn at `generation`: pressed on row `anchor`, now on `row`, with Ctrl (`add`) or not. Rust keeps the marks from before it (decision 161). */
+  dragMark: (tab: TabId, generation: number, anchor: number, row: number, add: boolean) =>
+    intent<void>("drag_mark", { tab, generation, anchor, row, add }),
+  /** The drag that selects is over. */
+  dragMarkEnd: () => intent<void>("drag_mark_end"),
   /** « Marquer » (`mark`) or « Démarquer » in the mask dialog, with the masks typed. */
   markMask: (tab: TabId, mask: string, mark: boolean) => intent<void>("mark_mask", { tab, mask, mark }),
   /** Shift let go: the next Shift ↑ or ↓ starts a run of marks of its own. */

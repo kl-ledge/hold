@@ -209,10 +209,11 @@ test("a drag across tiles marks them in their order (decision 144)", async () =>
   fireEvent.mouseUp(window, { button: 0 });
   expect(across).toBeGreaterThan(1);
   // the tile under the pointer, a line down: all the tiles between, in their order
-  expect(invoke.mock.calls.map(([c, args]) => [c, (args as { row?: number }).row])).toEqual([
-    ["cursor_to", 1],
-    ["act", undefined],
-    ["cursor_to", 1],
-    ["mark_range", across],
+  expect(
+    invoke.mock.calls.map(([c, args]) => [c, (args as { anchor?: number } | undefined)?.anchor, (args as { row?: number } | undefined)?.row]),
+  ).toEqual([
+    ["cursor_to", undefined, 1],
+    ["drag_mark", 1, across],
+    ["drag_mark_end", undefined, undefined],
   ]);
 });
