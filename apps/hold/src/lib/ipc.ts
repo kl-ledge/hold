@@ -775,6 +775,13 @@ export const compareLines = async (id: number, start: number, count: number): Pr
 export const previewImageUrl = (token: number) => `http://hold-view.localhost/${token}/image`;
 
 /**
+ * The address of a preview's video or sound, read by pieces (`Range`); a 404 when the file does not answer, or once another content is shown.
+ * @param token - The preview's token.
+ * @returns The URL.
+ */
+export const previewMediaUrl = (token: number) => `http://hold-view.localhost/${token}/media`;
+
+/**
  * The address of a page of a preview's PDF, as a picture. A 404 once another content is shown, and
  * for a page scrolled past before its turn came: it is asked again when it is back on screen.
  * @param token - The preview's token.

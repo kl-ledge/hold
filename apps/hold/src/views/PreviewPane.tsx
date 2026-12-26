@@ -1,7 +1,7 @@
 import { useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { PreviewView } from "../lib/snapshot";
 import { usePreview } from "../lib/usePreview";
-import { Facts, PreviewContent, type ContentHandle } from "./PreviewContent";
+import { Facts, mediaNote, PreviewContent, type ContentHandle } from "./PreviewContent";
 
 /** What the window's keyboard asks of the quick view. */
 export interface PreviewPaneHandle extends ContentHandle {
@@ -33,6 +33,7 @@ export function PreviewPane({ preview, paused = false, ref }: { preview: Preview
       run: (action) => content.current?.run(action),
       scroll: (dx, dy) => content.current?.scroll(dx, dy),
       selectAll: () => content.current?.selectAll(),
+      hasMedia: () => content.current?.hasMedia() ?? false,
       focus: () => root.current?.focus(),
       leave: () => {
         document.getSelection()?.removeAllRanges();
@@ -42,7 +43,9 @@ export function PreviewPane({ preview, paused = false, ref }: { preview: Preview
     }),
     [],
   );
-  const { name, facts } = (shown.drawn ?? { preview: held }).preview;
+  const { name, facts, content: drawnContent } = (shown.drawn ?? { preview: held }).preview;
+  // a video or a sound the WebView does not read: the sentence under the facts, as in the mockup
+  const note = mediaNote(drawnContent);
   return (
     <section ref={root} tabIndex={-1} aria-label="Aperçu rapide" className="hold-pane hold-preview">
       <div className="hold-preview-head">
@@ -55,8 +58,9 @@ export function PreviewPane({ preview, paused = false, ref }: { preview: Preview
         </span>
         <span className="hold-preview-what">Aperçu rapide</span>
       </div>
-      <PreviewContent ref={content} shown={shown} />
+      <PreviewContent ref={content} shown={shown} note={false} paused={paused} />
       <Facts facts={facts} />
+      {note && <div className="hold-view-note is-media">{note}</div>}
     </section>
   );
 }

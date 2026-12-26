@@ -60,7 +60,7 @@
       {
         "id": "preview",
         "label": "Aperçu",
-        "count": 11,
+        "count": 15,
         "notYet": 0
       },
       {
@@ -2789,6 +2789,94 @@
           },
           {
             "action": "scrollBottom",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "mediaPlay",
+        "label": "Lire une vidéo ou un son, la mettre en pause",
+        "category": "preview",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "mediaPlay",
+            "slot": 0,
+            "keys": "Space",
+            "shown": "Espace"
+          },
+          {
+            "action": "mediaPlay",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "mediaBack",
+        "label": "Reculer de 5 secondes",
+        "category": "preview",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "mediaBack",
+            "slot": 0,
+            "keys": "ArrowLeft",
+            "shown": "←"
+          },
+          {
+            "action": "mediaBack",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "mediaForward",
+        "label": "Avancer de 5 secondes",
+        "category": "preview",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "mediaForward",
+            "slot": 0,
+            "keys": "ArrowRight",
+            "shown": "→"
+          },
+          {
+            "action": "mediaForward",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "mediaMute",
+        "label": "Couper le son, le rendre",
+        "category": "preview",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "mediaMute",
+            "slot": 0,
+            "keys": "M",
+            "shown": "M"
+          },
+          {
+            "action": "mediaMute",
             "slot": 1,
             "keys": null,
             "shown": null
