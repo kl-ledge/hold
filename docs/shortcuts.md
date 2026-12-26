@@ -69,7 +69,7 @@ Une case vide veut dire « pas de touche par défaut » : l’action existe, à 
 | Utilisation du disque | `Ctrl Maj U` |  |  |
 | Voir | `F3` |  |  |
 | Modifier | `F4` |  |  |
-| Nouveau fichier texte | `Maj F4` |  |  |
+| Nouveau fichier texte | `Maj F7` | `Maj F4` |  |
 | Copier vers l’autre volet | `F5` |  |  |
 | Dupliquer sur place | `Maj F5` |  |  |
 | Déplacer vers l’autre volet | `F6` |  |  |
@@ -165,7 +165,7 @@ Dans l’onglet de résultats d’une recherche (`Alt F7`, ou `Maj Entrée` dans
 |---|---|---|---|
 | Arrêter la recherche | `Échap` |  |  |
 
-Les autres touches y gardent leur action, à leur façon : `Entrée` ouvre le résultat comme partout ; `Ctrl PgPréc` va au dossier du résultat, le curseur dessus (`Retour arrière`, la même action, aussi) ; `Ctrl ←` et `Ctrl →` ouvrent le dossier du résultat dans le volet gauche ou droit ; dans le dossier atteint, `Retour arrière` ou `Ctrl PgPréc` revient aux résultats tant qu’on ne l’a pas quitté ; `Ctrl R` relance la recherche ; `Alt F7` rouvre sa fenêtre remplie. `F7` et `Maj F4` y sont refusés dans la ligne d’alerte.
+Les autres touches y gardent leur action, à leur façon : `Entrée` ouvre le résultat comme partout ; `Ctrl PgPréc` va au dossier du résultat, le curseur dessus (`Retour arrière`, la même action, aussi) ; `Ctrl ←` et `Ctrl →` ouvrent le dossier du résultat dans le volet gauche ou droit ; dans le dossier atteint, `Retour arrière` ou `Ctrl PgPréc` revient aux résultats tant qu’on ne l’a pas quitté ; `Ctrl R` relance la recherche ; `Alt F7` rouvre sa fenêtre remplie. `F7`, `Maj F7` et `Maj F4` y sont refusés dans la ligne d’alerte.
 
 ## Ligne de commande
 

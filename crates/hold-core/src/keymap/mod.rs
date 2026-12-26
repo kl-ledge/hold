@@ -581,6 +581,7 @@ pub(crate) fn hold_pairs() -> Vec<(String, Action)> {
         ("F7", NewFolder),
         ("F8", Delete),
         ("Delete", Delete),
+        ("Shift+F7", NewFile),
         ("Shift+F4", NewFile),
         ("Shift+F5", Duplicate),
         ("Shift+F6", RenameInPlace),
@@ -3052,6 +3053,43 @@ mod tests {
         assert_eq!(
             match_key_in(&table, &press, KeyContext::CopyDialog),
             Some(Action::Queue)
+        );
+    }
+
+    /// Maj F7 makes a new file as Maj F4 does (decision 145); a user keymap that gives it to
+    /// something else keeps it, and the new file keeps Maj F4.
+    #[test]
+    fn shift_f7_makes_a_file_unless_a_user_keymap_takes_it() {
+        let shift_f7 = KeyPress {
+            key: "F7".into(),
+            code: "F7".into(),
+            shift: true,
+            ..KeyPress::default()
+        };
+        let (table, notes) = effective(KeyScheme::Hold, &serde_json::json!([]));
+        assert_eq!(keys_of(&table, Action::NewFile), ["Shift+F7", "Shift+F4"]);
+        assert_eq!(match_key(&table, &shift_f7), Some(Action::NewFile));
+        assert!(notes.is_empty());
+        let (table, notes) = effective(
+            KeyScheme::Explorer,
+            &serde_json::json!([{"action": "refresh", "keys": ["Ctrl+R", "Shift+F7"]}]),
+        );
+        assert_eq!(match_key(&table, &shift_f7), Some(Action::Refresh));
+        assert_eq!(keys_of(&table, Action::NewFile), ["Shift+F4"]);
+        assert_eq!(notes, ["Shift+F7 now does something else, not NewFile"]);
+        // F7 stays the new folder's, Alt Maj F7 the content search's
+        let f7 = KeyPress {
+            shift: false,
+            ..shift_f7.clone()
+        };
+        assert_eq!(match_key(&table, &f7), Some(Action::NewFolder));
+        let alt_shift_f7 = KeyPress {
+            alt: true,
+            ..shift_f7
+        };
+        assert_eq!(
+            match_key(&table, &alt_shift_f7),
+            Some(Action::AdvancedSearchContent)
         );
     }
 
