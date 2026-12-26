@@ -2,6 +2,12 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
+## Unreleased
+
+### Fixes
+
+- a window that nobody opened keeps its last place, maximized or not, when an agent's Hold closes by itself just as the taskbar opens it
+
 ## 0.9.8 - 2026-12-26
 
 Duplicates can be found and cleared: in the disk usage (Ctrl Maj U), « Chercher les doublons » lists the files of the folder measured that have the same content, by groups, the biggest first; Espace marks a copy, F8 sends the marks to the Recycle Bin through the usual Supprimer window, Échap gives the map back.
