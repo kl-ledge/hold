@@ -139,3 +139,16 @@ fn a_server_that_keeps_its_list_says_what_to_type() {
     feed.fail(&mut core, ListError::ServerSilent);
     assert_eq!(alert(&core).as_deref(), Some(r"\\eteint ne répond pas."));
 }
+
+/// Decision 72: no measure on a server (its shares, or the Linux distributions), with the
+/// measure's own words.
+#[test]
+fn no_measure_among_the_shares_nor_the_distributions() {
+    for (server, folder) in [(r"\\nas", "photos"), (r"\\wsl.localhost", "Ubuntu")] {
+        let mut core = on(server, &[folder]);
+        let fx = core.disk_usage_toggle();
+        assert!(fx.disk_usage.is_none(), "{server}");
+        assert!(core.snapshot().disk_usage.is_none());
+        assert_eq!(alert(&core).as_deref(), Some(NO_DISK_USAGE), "{server}");
+    }
+}

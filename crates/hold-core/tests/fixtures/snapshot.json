@@ -1163,6 +1163,7 @@
   "agents": null,
   "dialog": null,
   "preview": null,
+  "diskUsage": null,
   "viewer": null,
   "search": null,
   "indexTip": "",
