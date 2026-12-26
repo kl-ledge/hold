@@ -106,7 +106,7 @@ fn the_two_files_are_read_off_the_window() {
     assert_eq!(
         r.hub.compare_files_save(id, left, false),
         hold_core::state::CompareFilesSaved::Refused {
-            reason: "« a.txt » n'est pas du texte.".into()
+            reason: "« a.txt », à gauche, n'est pas du texte.".into()
         }
     );
     r.hub.intent(|_| {

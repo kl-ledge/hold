@@ -86,6 +86,7 @@ pub use edit::{EditStats, add, create_dir, delete, is_editable, rename};
 pub use error::{ArchiveError, Result};
 pub use extract::{Extract, LINKS_NAMED, Stats, clashes, extract};
 pub use format::{formats, is_numbered_tar_name, is_supported};
+pub use fs::again_while_in_use;
 pub use list::{check_password, check_password_until, needs_password};
 pub use names_on_disk::{folder_name, named_dir};
 pub use pack::{DICT_MAX, DICT_MIN, compress, compress_with};
