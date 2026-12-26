@@ -103,6 +103,7 @@ Retenues par pilot-lead le 2026-12-26 à 10:52Z, sauf mention contraire.
 5. **« Aller au dossier du fichier » dans le menu contextuel, sans touche à elle.** `Ctrl ←` et `Ctrl →` ouvrent déjà le dossier du fichier dans un volet.
 6. **Le curseur au retour** (Ledge). Il se place sur le fichier où il était, ou sur le sous-dossier qui le contient. Écarté : revenir en haut de la liste.
 7. **Pas de suivi des changements extérieurs** (Ledge). Il n'y a pas de surveillance de toute l'arborescence : `Ctrl B` deux fois relit le dossier. Les changements faits par Hold se reportent dans la liste. Écarté : un `ReadDirectoryChangesW` récursif, coûteux sur un gros dossier.
+8. **« Aller au dossier du fichier » en tête du menu d'un fichier** (dev-rust2, PR 2). La maquette ne montre pas le menu. La ligne ouvre le menu contextuel d'un seul fichier de la vue à plat, seule dans son bloc, au-dessus des lignes de Windows, comme « Ouvrir » dans une archive. Elle n'est pas dans le menu de plusieurs fichiers. Écarté : la placer après « Ouvrir », qui laisserait l'action propre à la vue à plat au milieu des verbes de Windows.
 
 ## Laissé à l'équipe
 

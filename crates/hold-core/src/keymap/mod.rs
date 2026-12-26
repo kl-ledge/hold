@@ -369,7 +369,7 @@ pub enum Action {
     CompareFiles,
     /// Arborescence (Ctrl F8), not yet.
     TreeView,
-    /// Vue à plat, sous-dossiers compris (Ctrl B), not yet.
+    /// Vue à plat, sous-dossiers compris (Ctrl B).
     FlatView,
     /// Plein écran (F11), not yet.
     FullScreen,
@@ -477,7 +477,6 @@ impl Action {
             self,
             Action::CompareFiles
                 | Action::TreeView
-                | Action::FlatView
                 | Action::FullScreen
                 | Action::CommandPalette
                 | Action::NewWindow
@@ -1278,6 +1277,7 @@ mod tests {
         ("Renommer sur place", Action::RenameInPlace),
         ("Renommage multiple", Action::MultiRename),
         ("Créer un lien", Action::CreateLink),
+        ("Vue à plat, sous-dossiers compris", Action::FlatView),
         ("Supprimer définitivement", Action::DeletePermanent),
         ("Copier dans le presse-papiers", Action::ClipCopy),
         ("Couper", Action::ClipCut),
