@@ -248,9 +248,21 @@ impl IDropTarget_Impl for Target_Impl {
         data: Ref<'_, IDataObject>,
         _keys: MODIFIERKEYS_FLAGS,
         pt: &POINTL,
-        _effect: *mut DROPEFFECT,
+        effect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
-        if !self.valid.replace(false) {
+        // What the drop did, which DoDragDrop gives back to the source: a copy, Hold doing the
+        // rest itself (a text written as Ctrl V writes it, files copied or moved by its own
+        // queue). Left as it came, it stayed the source's offer (« Copy, Move »), and a source
+        // told Move may delete what it gave: a browser its text, Explorer its files.
+        let valid = self.valid.replace(false) && data.as_ref().is_some();
+        let done = if valid {
+            DROPEFFECT_COPY
+        } else {
+            DROPEFFECT_NONE
+        };
+        // SAFETY: OLE gives a valid out pointer.
+        unsafe { *effect = done };
+        if !valid {
             return Ok(());
         }
         let (x, y) = self.client(pt);
@@ -549,6 +561,54 @@ mod tests {
 
     fn png_of(w: u32, h: u32) -> Vec<u8> {
         encode_png(w, h, &vec![200; (w * h * 4) as usize]).expect("a png")
+    }
+
+    /// A target of no window, its events kept.
+    fn target() -> (IDropTarget, std::rc::Rc<std::cell::RefCell<Vec<DropEvent>>>) {
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let kept = seen.clone();
+        let listener: std::rc::Rc<dyn Fn(DropEvent)> =
+            std::rc::Rc::new(move |e| kept.borrow_mut().push(e));
+        // (the listener lives as long as the test: leaked, as the window's lives as long as it)
+        let weak = std::rc::Rc::downgrade(&listener);
+        std::mem::forget(listener);
+        (Target::new(HWND::default(), weak).into(), seen)
+    }
+
+    #[test]
+    fn a_drop_says_it_copied_never_the_source_s_offer() {
+        let (t, seen) = target();
+        let d = data();
+        text(&d, "bonjour du navigateur");
+        let pt = POINTL { x: 0, y: 0 };
+        let offer = DROPEFFECT_COPY | windows::Win32::System::Ole::DROPEFFECT_MOVE;
+        let mut effect = offer;
+        // SAFETY: the target's own calls, with a live data object and out pointer, as OLE makes.
+        unsafe {
+            t.DragEnter(&d, MODIFIERKEYS_FLAGS(0), pt, &mut effect)
+                .expect("enter");
+            assert_eq!(effect, DROPEFFECT_COPY, "a copy, at the entry");
+            effect = offer;
+            t.Drop(&d, MODIFIERKEYS_FLAGS(0), pt, &mut effect)
+                .expect("drop");
+        }
+        assert_eq!(
+            effect, DROPEFFECT_COPY,
+            "the source is told a copy: it keeps its text"
+        );
+        assert!(matches!(seen.borrow().last(), Some(DropEvent::Drop { .. })));
+        // a drop that brings nothing Hold takes: nothing done
+        let empty = data();
+        let mut effect = offer;
+        // SAFETY: as above.
+        unsafe {
+            t.DragEnter(&empty, MODIFIERKEYS_FLAGS(0), pt, &mut effect)
+                .expect("enter");
+            effect = offer;
+            t.Drop(&empty, MODIFIERKEYS_FLAGS(0), pt, &mut effect)
+                .expect("drop");
+        }
+        assert_eq!(effect, DROPEFFECT_NONE);
     }
 
     #[test]
