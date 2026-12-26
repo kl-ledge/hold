@@ -15,12 +15,14 @@
 //! What to do and when is decided by [`Shared::step`], run by the `hold-preview` thread; the
 //! tests run it themselves, with a clock of their own.
 
+mod media;
 mod pdf_gate;
 
+pub use media::{CHUNK, MediaAnswer, MediaFile, MediaRespond, byte_range};
 pub use pdf_gate::{FileId, PdfGate, Refused, Turn};
 
 use std::any::Any;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -46,6 +48,14 @@ pub const PAGES_WAITING: usize = 16;
 /// included; past it a request waits for one to end.
 pub const MAX_THREADS: usize = 16;
 
+/// How many pieces of one video or sound may be read at once: the player rarely asks more, and
+/// a file that stopped answering holds no more threads than this (review of PR 16, M1).
+pub const MEDIA_PER_CONTENT: usize = 2;
+
+/// How many pieces of videos and sounds may be read at once in all: the other half of
+/// [`MAX_THREADS`] is left to the preview, even when every piece is stuck in a dead share.
+pub const MEDIA_READS_MAX: usize = MAX_THREADS / 2;
+
 /// The service's thread wakes at least this often, to notice that the service has gone.
 const NOTICE_STOP: Duration = Duration::from_secs(1);
 
@@ -57,6 +67,12 @@ pub trait PreviewSource: Send + Sync + 'static {
     /// Page `page` (from 0) of the PDF `doc` holds, as a PNG `width` pixels wide. Blocks:
     /// called on a worker thread.
     fn page(&self, doc: &Loaded, page: u32, width: u32) -> Option<Vec<u8>>;
+    /// `len` bytes of the video or the sound `file`, from `start`: fewer at its end, `None` when
+    /// it does not answer. Blocks, maybe for ever on a dead share: called on a thread of its own.
+    fn chunk(&self, file: &MediaFile, start: u64, len: u64) -> Option<Vec<u8>> {
+        let _ = (file, start, len);
+        None
+    }
 }
 
 /// What was read of an entry.
@@ -75,6 +91,8 @@ pub struct Loaded {
     pub keep: Option<Box<dyn Any + Send + Sync>>,
     /// It could not be read for want of its archive's password; `true`: the one known is wrong.
     pub locked: Option<bool>,
+    /// A video or a sound: the file it is played from, by pieces ([`Previews::media`]).
+    pub media: Option<MediaFile>,
 }
 
 impl Loaded {
@@ -88,6 +106,7 @@ impl Loaded {
             pdf: None,
             keep: None,
             locked: None,
+            media: None,
         }
     }
 
@@ -226,6 +245,9 @@ struct State {
     shown: Option<Shown>,
     /// Threads alive, those stuck included: at most [`MAX_THREADS`].
     threads: usize,
+    /// Pieces of videos and sounds being read, by the token they were asked under: at most
+    /// [`MEDIA_PER_CONTENT`] each and [`MEDIA_READS_MAX`] in all (counted in `threads` too).
+    media_reads: HashMap<ViewToken, usize>,
     /// What is shown no more, to free on the service's thread.
     gone: Vec<Shown>,
     /// The PDFs shown no more, to free on a thread of their own.
@@ -238,6 +260,24 @@ struct State {
 }
 
 impl State {
+    /// Whether one more piece of the video or the sound shown under `token` may be read.
+    fn media_read_free(&self, token: ViewToken) -> bool {
+        let all: usize = self.media_reads.values().sum();
+        self.threads < MAX_THREADS
+            && all < MEDIA_READS_MAX
+            && self.media_reads.get(&token).copied().unwrap_or(0) < MEDIA_PER_CONTENT
+    }
+
+    /// A piece read under `token` is over, answered or not.
+    fn media_read_over(&mut self, token: ViewToken) {
+        if let Some(n) = self.media_reads.get_mut(&token) {
+            *n -= 1;
+            if *n == 0 {
+                self.media_reads.remove(&token);
+            }
+        }
+    }
+
     /// Gives up the last request, if its content has not come.
     fn forget_wanted(&mut self) {
         if let Some(w) = self.wanted.take() {
@@ -628,6 +668,71 @@ impl Previews {
             }
         }
         respond(None);
+    }
+}
+
+impl Previews {
+    /// Hands the piece the `Range` header `range` asks of the video or the sound shown under
+    /// `token` to `respond`, read on a thread of its own (decision 170); `None` at once for
+    /// another token or another kind of content, or with no thread free.
+    pub fn media(&self, token: ViewToken, range: Option<&str>, respond: MediaRespond) {
+        let shared = &self.shared;
+        let ask = {
+            let mut s = lock(&shared.state);
+            let loaded = s.shown_as(token).map(|c| c.loaded.clone());
+            let file = loaded.as_ref().and_then(|l| l.media.clone());
+            match (loaded, file) {
+                (Some(loaded), Some(file)) => match byte_range(range, file.len) {
+                    None => Err(Some(MediaAnswer::Unsatisfiable { total: file.len })),
+                    // (past a cap the file is taken as not answering: the player says so)
+                    Some(_) if !s.media_read_free(token) => Err(None),
+                    Some((start, len)) => {
+                        s.threads += 1;
+                        *s.media_reads.entry(token).or_default() += 1;
+                        Ok((loaded, file, start, len))
+                    }
+                },
+                _ => Err(None),
+            }
+        };
+        let (loaded, file, start, len) = match ask {
+            Ok(ask) => ask,
+            Err(answer) => return respond(answer),
+        };
+        let me = shared.clone();
+        let respond = Arc::new(Mutex::new(Some(respond)));
+        let answer = respond.clone();
+        let spawned = std::thread::Builder::new()
+            .name("hold-preview-media".into())
+            .spawn(move || {
+                // (the content, its temporary copy with it, lives while its piece is read)
+                let read = catch_unwind(AssertUnwindSafe(|| me.source.chunk(&file, start, len)));
+                drop(loaded);
+                let piece =
+                    read.ok()
+                        .flatten()
+                        .filter(|b| !b.is_empty())
+                        .map(|bytes| MediaAnswer::Part {
+                            mime: file.mime,
+                            start,
+                            total: file.len,
+                            bytes,
+                        });
+                if let Some(respond) = lock(&answer).take() {
+                    respond(piece);
+                }
+                lock(&me.state).media_read_over(token);
+                me.thread_over();
+            });
+        if spawned.is_err() {
+            let mut s = lock(&shared.state);
+            s.media_read_over(token);
+            s.threads -= 1;
+            drop(s);
+            if let Some(respond) = lock(&respond).take() {
+                respond(None);
+            }
+        }
     }
 }
 

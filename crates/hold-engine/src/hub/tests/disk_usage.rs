@@ -32,7 +32,14 @@ fn arreter_ends_the_walk_with_what_it_found() {
     });
     // (a walk without end: only Arrêter ends it)
     rig.hub.intent(|core| core.disk_usage_toggle());
-    rig.until(|s| s.disk_usage.as_ref().is_some_and(|u| u.running));
+    // Arrêter once the walk has found something: the folder's own entries, its first news
+    // (`folders` stays 0 until the tree comes). Right after `running`, the walk's thread may
+    // not have listed anything yet on a busy machine, and it would end with nothing.
+    rig.until(|s| {
+        s.disk_usage
+            .as_ref()
+            .is_some_and(|u| u.running && !u.rows.is_empty())
+    });
     rig.hub.intent(|core| core.disk_usage_stop());
     let s = rig.until(|s| s.disk_usage.as_ref().is_some_and(|u| !u.running));
     let u = s.disk_usage.unwrap();
