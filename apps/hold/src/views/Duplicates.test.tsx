@@ -28,12 +28,12 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-test("without a search: the map and the list, « Chercher les doublons » not pressed, which starts one", async () => {
+test("without a search: the map and the list, only « Chercher les doublons », not pressed, which starts one", async () => {
   render(<DiskUsagePane view={measure} />);
   const button = screen.getByRole("button", { name: "Chercher les doublons" });
   expect(button.getAttribute("aria-pressed")).toBe("false");
   expect(document.querySelector(".l8-map")).not.toBeNull();
-  expect(screen.getByRole("textbox", { name: "Taille minimale" })).toHaveProperty("value", "1 Mo");
+  expect(screen.queryByRole("textbox", { name: "Taille minimale" })).toBeNull();
   fireEvent.click(button);
   await vi.waitFor(() => expect(invoke.mock.calls.map((c) => c[0])).toContain("duplicates_start"));
 });
@@ -104,6 +104,14 @@ test("« Taille minimale »: Entrée sends the text typed, Échap puts back the 
   expect(field).toHaveProperty("value", "1\u00a0Mo");
   fireEvent.blur(field);
   expect(invoke).not.toHaveBeenCalled();
+});
+
+test("« Taille minimale » shows the size Rust read back, and a new one replaces what was typed", () => {
+  const { rerender } = render(<DiskUsagePane view={measure} dups={dups()} />);
+  const field = screen.getByRole("textbox", { name: "Taille minimale" });
+  fireEvent.change(field, { target: { value: "500 ko" } });
+  rerender(<DiskUsagePane view={measure} dups={dups("found", { minText: "500\u00a0Ko" })} />);
+  expect(screen.getByRole("textbox", { name: "Taille minimale" })).toHaveProperty("value", "500\u00a0Ko");
 });
 
 test("while the files are read: the reading, its bar and « Arrêter », which stops it; no group yet", async () => {
