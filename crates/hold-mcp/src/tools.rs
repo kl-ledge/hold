@@ -553,7 +553,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Sorts the files of a folder into folders, the whole job in one call: makes the missing folders, moves the files, waits for the end. Each group sends to folder the files directly in from that match takes (never folders nor hidden files) or that names gives; the first group that matches wins, the rest stays. For a rule, do not list from first; for a choice by name, list_folder once, then this. A taken name is never replaced without the person's answer. The answer gives how many files each group moved, what is left, and what undo takes: no need to look again.",
+        description = "Sorts the files of a folder into folders: the whole job in one call. It makes the folders that are missing, moves the files and waits for the end. Each group sends to folder the files directly in from that match takes (without case; never folders nor hidden files) or that names gives. A file goes to the first group that matches; what no group takes stays. For a rule, do not list from first; for a choice by name, list_folder once, then this. A taken name is never replaced without the person's answer. The answer says how many files each group moved, what is left in from, and what undo takes: no need to look again.",
         meta = upfront(),
         annotations(
             read_only_hint = false,
