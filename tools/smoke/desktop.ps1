@@ -125,6 +125,39 @@ public static class Desk {
         mouse_event(4, 0, 0, 0, IntPtr.Zero);
     }
 
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr w, uint how);
+
+    // The top-level window under a point of the screen: what a real click there would reach.
+    public static IntPtr TopAt(int x, int y) { return GetAncestor(WindowFromPoint(new POINT { X = x, Y = y }), 2); }
+
+    // A side button of the mouse (1: XButton1, back; 2: XButton2, forward) pressed and let go at
+    // a point; the pointer then leaves for the corner.
+    public static void SideButton(int x, int y, uint which) {
+        Point(x, y);
+        mouse_event(0x80, 0, 0, which, IntPtr.Zero);
+        System.Threading.Thread.Sleep(50);
+        mouse_event(0x100, 0, 0, which, IntPtr.Zero);
+        System.Threading.Thread.Sleep(100);
+        SetCursorPos(0, 0);
+    }
+
+    // A left drag from one point to another, in steps the page hears as moves; the pointer then
+    // leaves for the corner.
+    public static void Drag(int x1, int y1, int x2, int y2, int steps) {
+        Point(x1, y1);
+        mouse_event(2, 0, 0, 0, IntPtr.Zero);
+        System.Threading.Thread.Sleep(60);
+        for (int i = 1; i <= steps; i++) {
+            SetCursorPos(x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps);
+            System.Threading.Thread.Sleep(40);
+        }
+        System.Threading.Thread.Sleep(100);
+        mouse_event(4, 0, 0, 0, IntPtr.Zero);
+        System.Threading.Thread.Sleep(100);
+        SetCursorPos(0, 0);
+    }
+
     // Windows gives the foreground to who had the last input: a lone Alt release is one.
     public static void Raise(IntPtr w) {
         Send(new[] { Input(0x12, 0, UP) });
@@ -194,9 +227,9 @@ public static class Desk {
 
 $KeyCodes = @{
     Ctrl = 0x11; Shift = 0x10; Alt = 0x12; Enter = 0x0D; Escape = 0x1B; Tab = 0x09; Back = 0x08; Space = 0x20
-    PageUp = 0x21; PageDown = 0x22; End = 0x23; Home = 0x24; Left = 0x25; Up = 0x26; Right = 0x27; Down = 0x28
-    A = 0x41; F = 0x46; J = 0x4A; Q = 0x51; S = 0x53; W = 0x57; Z = 0x5A
-    F3 = 0x72; F4 = 0x73; F5 = 0x74; F8 = 0x77; F9 = 0x78; F11 = 0x7A
+    PageUp = 0x21; PageDown = 0x22; End = 0x23; Home = 0x24; Left = 0x25; Up = 0x26; Right = 0x27; Down = 0x28; Insert = 0x2D
+    A = 0x41; F = 0x46; J = 0x4A; Q = 0x51; S = 0x53; U = 0x55; W = 0x57; Z = 0x5A
+    F2 = 0x71; F3 = 0x72; F4 = 0x73; F5 = 0x74; F8 = 0x77; F9 = 0x78; F11 = 0x7A
     # (the key of `/` on the runner's US keyboard)
     Slash = 0xBF
 }

@@ -420,6 +420,11 @@
       "context": "viewer"
     },
     {
+      "keys": "Ctrl+Shift+U",
+      "action": "diskUsage",
+      "context": "list"
+    },
+    {
       "keys": "F3",
       "action": "view",
       "context": "list"
@@ -460,6 +465,11 @@
       "context": "list"
     },
     {
+      "keys": "Shift+F7",
+      "action": "newFile",
+      "context": "list"
+    },
+    {
       "keys": "Shift+F4",
       "action": "newFile",
       "context": "list"
@@ -482,6 +492,11 @@
     {
       "keys": "Ctrl+M",
       "action": "multiRename",
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Shift+F5",
+      "action": "createLink",
       "context": "list"
     },
     {
@@ -588,6 +603,16 @@
       "keys": "Ctrl+Shift+B",
       "action": "toggleSidebar",
       "context": "both"
+    },
+    {
+      "keys": "Shift+F2",
+      "action": "compareFolders",
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Shift+S",
+      "action": "syncFolders",
+      "context": "list"
     },
     {
       "keys": "Ctrl+Alt+T",
@@ -1143,16 +1168,20 @@
     "indicator": null,
     "question": null,
     "canUndo": false,
-    "canRedo": false
+    "canRedo": false,
+    "cut": [],
+    "cutNote": null
   },
   "agents": null,
   "dialog": null,
   "preview": null,
+  "diskUsage": null,
   "viewer": null,
   "search": null,
   "indexTip": "",
   "advanced": null,
   "multiRename": null,
+  "link": null,
   "compare": null,
   "settings": {
     "file": {

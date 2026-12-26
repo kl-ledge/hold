@@ -168,6 +168,42 @@ pub struct OpsView {
     pub can_undo: bool,
     /// Ctrl Y does something.
     pub can_redo: bool,
+    /// The copies cut by a stop of Hold, each with « Reprendre » and « Abandonner » (lot 8,
+    /// PR 12); empty when none is.
+    pub cut: Vec<CutCard>,
+    /// The band above them: `Hold s’est arrêté pendant ces copies. …`; `None` when `cut` is
+    /// empty.
+    pub cut_note: Option<String>,
+}
+
+/// A copy cut by a stop of Hold: its id for « Reprendre » and « Abandonner ».
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct CutId(pub u64);
+
+/// The card of a copy cut by a stop of Hold (lot 8, PR 12; its view comes with PR 13).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CutCard {
+    /// For `cut_resume` and `cut_discard`.
+    pub id: CutId,
+    /// `1 248 fichiers → E:\Sauvegarde\Photos`, `Déplacer 3 éléments → F:\Archives`.
+    pub title: String,
+    /// `coupée`.
+    pub status: String,
+    /// 0 to 100: the files done of the files planned.
+    pub percent: u8,
+    /// `812 sur 1 248 fichiers · coupée le 25/12 à 10:58`.
+    pub detail: String,
+    /// `F: n’est pas branché : branchez-le pour reprendre.` (decision 128); `None` when its
+    /// drives are there, or not known yet.
+    pub missing: Option<String>,
+    /// « Reprendre » greyed, with this tip: `F: n’est pas branché`; `None` when it can resume.
+    pub resume_off: Option<String>,
+    /// Why its last « Reprendre » did nothing, the card having come back (decision 138):
+    /// `E:\Photos est introuvable : rien n’a été repris, la copie reste coupée.`; `None` when it
+    /// was not resumed.
+    pub refused: Option<String>,
 }
 
 /// Which window is open.

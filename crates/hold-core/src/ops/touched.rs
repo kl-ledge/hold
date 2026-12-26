@@ -127,6 +127,12 @@ impl Work {
                 sources,
                 dest,
                 ..
+            }
+            | Work::Resume {
+                mode,
+                sources,
+                dest,
+                ..
             } => {
                 t.written.push(dest.clone());
                 t.moved = sources.iter().map(|s| path::join(dest, &s.name)).collect();
@@ -141,9 +147,31 @@ impl Work {
                     .collect();
             }
             Work::Recycle { sources } => t.moved = paths(sources),
+            Work::Sync { copies, bin, .. } => {
+                for c in copies {
+                    if !t.written.iter().any(|w| path::same(w, &c.dest)) {
+                        t.written.push(c.dest.clone());
+                    }
+                    t.moved.push(path::join(&c.dest, &c.source.name));
+                }
+                t.moved.extend(bin.iter().map(|(s, _)| s.path.clone()));
+            }
             Work::Rename { from, to } => t.moved = vec![from.clone(), to.clone()],
             Work::MultiRename { dir, names } => t.moved = renamed(dir, names).collect(),
             Work::NewFolder { path } | Work::NewFile { path } => t.written.push(path.clone()),
+            // (its name may become `nom (2).ext`: something is made in the folder)
+            Work::Paste { path, .. } => {
+                if let Some(dir) = path::parent(path) {
+                    t.written.push(dir.clone());
+                    t.filled.push(dir);
+                }
+            }
+            Work::CreateLinks { dest, links, .. } => {
+                t.written = links
+                    .iter()
+                    .map(|(_, name)| path::join(dest, name))
+                    .collect();
+            }
             Work::Extract { members, dest, .. } => {
                 t.written.push(dest.clone());
                 t.moved = members.iter().map(|m| path::join(dest, m.name())).collect();
