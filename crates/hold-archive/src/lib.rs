@@ -82,7 +82,7 @@ mod zipend;
 mod zipwrite;
 
 pub use check::{Checked, check, check_table};
-pub use edit::{EditStats, add, create_dir, delete, is_editable, rename};
+pub use edit::{EditStats, add, create_dir, delete, is_editable, rename, rewrite_process};
 pub use error::{ArchiveError, Result};
 pub use extract::{Extract, LINKS_NAMED, Stats, clashes, extract};
 pub use format::{formats, is_numbered_tar_name, is_supported};

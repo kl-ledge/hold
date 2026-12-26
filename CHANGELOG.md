@@ -2,6 +2,61 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
+## 0.9.9 - 2026-12-26
+
+Hold can be asked for an update: Paramètres › À propos shows the version installed, and « Rechercher » looks for a newer one at once instead of waiting for the next automatic look. When one is ready, the button becomes « Installer x.y.z ».
+
+A text or a picture dragged from a browser is dropped in a folder, where it becomes a file, as Ctrl V does.
+
+Prepared, not visible yet: the Git state of the files, the colour tags and « Regrouper par » (« Étiquette » and « Regrouper par » are greyed in Paramètres › Raccourcis), the flat view (Ctrl B), and the remote connections kept in the settings.
+
+Tried: the tests on Linux and on Windows, and the smoke test on Windows, with a text dropped from another program. Not tried by hand in Hold's window on Windows: « Rechercher » and « Installer » in Paramètres › À propos with a real update (the next version will be the first it can find), a drop from a real browser, « Remplacer » with a real antivirus.
+
+### Features
+
+- Paramètres › À propos: Hold's version, and « Rechercher » looks for an update at once; when one is ready the button becomes « Installer x.y.z », as « Mise à jour prête » in the title bar. If copies are going on, Hold's question before the install is asked in the files window, which comes to the front
+- a text or a picture dragged from a browser or another program is written in the folder aimed at (« Coller dans Projets »), as Ctrl V does, and can be renamed at once when that folder is the open one. An attachment or a file of a zip dragged from another program is still refused
+- agents: `search_files` gives the paths alone, and sizes and dates when asked for (`details`) or when it searches by them
+
+### Fixes
+
+- a window that nobody opened keeps its last place, maximized or not, when an agent's Hold closes by itself just as the taskbar opens it
+- a « Remplacer » waits a moment for an antivirus that has the file open, instead of letting Windows ask again
+
+### Changes
+
+- docs: the « Comparer deux fichiers » read-failure example, the resizable panes in the « arborescence » work, the remote sources' decisions
+
+## 0.9.8 - 2026-12-26
+
+Duplicates can be found and cleared: in the disk usage (Ctrl Maj U), « Chercher les doublons » lists the files of the folder measured that have the same content, by groups, the biggest first; Espace marks a copy, F8 sends the marks to the Recycle Bin through the usual Supprimer window, Échap gives the map back.
+
+A zip, 7z or tar Hold can change is changed in place: inside it, F7 makes a folder, F2 and Maj F6 rename, F8 and Maj Suppr delete (always asked, never to the Recycle Bin), and F5 or a drop copies into it from the other pane. Each change is a « Mise à jour de photos.zip » in the copies' queue; Ctrl Z does not undo it.
+
+Ctrl Z after a copy now leaves what was changed since: a file changed while the others were still coming, or what was changed or added in a copied folder.
+
+Prepared, not visible yet: the remote sources' core (connections, their secrets in Windows' Credential Manager, a lane in the queue for each).
+
+Tried: the tests on Linux and on Windows, and the smoke test on Windows with the archive's gestures (a zip changed in place, F7 and F8 inside it: 107 steps passed, none failed). Not tried by hand in Hold's window on Windows: the duplicates of a big real disk, the archive's gestures on big or odd archives (7z, tar), Ctrl Z after the copy of a real folder changed meanwhile, the Recycle Bin of a person's own drive (the bin's reading was measured on a test drive).
+
+### Features
+
+- « Chercher les doublons » in the disk usage pane (Ctrl Maj U): the files of the folder measured with the same content (decision 31), by groups from the biggest, filled while the search goes on; « Taille minimale » leaves the small files out, « Arrêter » closes the list and gives the map back. ↑ ↓ (PgPréc, PgSuiv, Début, Fin) go from one copy to the next through the groups, Espace marks or unmarks, F8 sends the marks to the Recycle Bin through the usual Supprimer window, Échap closes the list, a second Échap the measure. A copy's folder too long for its column is cut by the middle, the drive and the last folders kept (decision 253); the whole path is its tip. It has no key by default; one can be given in Paramètres
+- the gestures inside a zip, 7z or tar Hold can change (decisions 221 to 226): F7, F2 and Maj F6, F8 and Maj Suppr, F5 into the archive open in the other pane (the window keeps the destination it proposes) and a drop each start one operation of the copies' queue, « Mise à jour de photos.zip », its card « Mis à jour : photos.zip ». F8 and Maj Suppr always ask « Supprimer 3 éléments de photos.zip ? Ils ne vont pas à la corbeille. ». What is not one of these gestures says « Pas dans une archive. », a read-only archive still « Cette archive est en lecture seule. », and an archive extracted into itself « Une archive ne s'extrait pas dans elle-même. ». Ctrl Z does not undo a change of an archive; agents cannot change one. A hidden file left by a Hold that ended badly is removed at the next start, and only the ones it noted
+
+### Fixes
+
+- Ctrl Z after a copy or a move leaves a file changed while the others were still coming: it went to the Recycle Bin, or back, with the change
+- Ctrl Z after the copy of a folder leaves what was changed or added in it since: it went to the Recycle Bin with the folder
+- the temporary file of a copy that did not end, held by another program at that moment, is removed once the program lets it go, for 2 seconds after the copies
+
+### Changes
+
+- copies run from the oldest file to the newest
+- an agent's Recycle reads what the bin holds once for its checks, instead of three times, and keeps it while the bin's folder does not change (about 1 s instead of 2.4 s for 10,400 items on a test drive)
+- a 7z decoder test is given a minute on a busy machine
+- docs: the « Comparer deux fichiers » mockup, spec and plan (lot 8, decisions 227 to 241), the « vue à plat » (Ctrl B) mockup, spec and plan, the « arborescence » (Ctrl F8) mockup, spec and plan, the remote sources' decisions 34 to 48
+
 ## 0.9.7 - 2026-12-26
 
 Files can be dragged and dropped: between the two panes, onto a folder, a tab, a drive or a favourite, and to or from the Explorer, the Desktop or any program that takes files. As in the Explorer, the same drive moves and another drive copies; Ctrl copies, Maj moves, Alt makes shortcuts. The folder aimed at takes a coral border and the dragged picture says what the drop will do, or why it is refused. The drop goes through the copies' queue and Ctrl Z undoes it; with the right button, a menu asks what to do; Échap cancels.

@@ -31,6 +31,7 @@ fn two_tabs() -> Core {
                         },
                         view: View::Icons,
                         locked: false,
+                        group_by: Default::default(),
                     })
                     .collect(),
                 active: 0,
