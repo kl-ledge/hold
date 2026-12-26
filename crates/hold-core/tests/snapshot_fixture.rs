@@ -690,6 +690,164 @@ fn link_matches_fixture() {
     check(&fixture("link.json"), &got);
 }
 
+/// Les doublons in the measure of `C:\Users\Moi` (lot 8, PR 21), as the mockup draws them: a search
+/// reading (« Lecture… 1,2 Go sur 8,4 Go »), one that found nothing, and one done with its three
+/// groups, two copies of `ffmpeg.dll` protected, marks, three files skipped, and the refusal said by
+/// Space on the last copy of `IMG_2041.jpg` not marked. Their own fixture, for PR 21's pane;
+/// `snapshot.json` has no search (`"duplicates": null`).
+#[test]
+fn duplicates_match_fixture() {
+    use hold_core::duplicates::{Dup, DupNews, DupOutcome, Group};
+
+    let settings = Settings {
+        session: Session {
+            panes: vec![PaneSession {
+                tabs: vec![TabSession {
+                    path: r"C:\Users\Moi".into(),
+                    sort: SortSpec::default(),
+                    view: View::Details,
+                    locked: false,
+                }],
+                active: 0,
+            }],
+            active_pane: 0,
+            split: false,
+        },
+        ..Settings::default()
+    };
+    let mut core = Core::new(settings, PathBuf::from(r"C:\Users\Moi"), Env::plain());
+    let fx = core.start();
+    let job = &fx.list[0];
+    let at = 1_797_586_860_000;
+    let entries: Arc<[Entry]> = vec![
+        Entry::new("Downloads", EntryKind::Dir, 0, at, 0),
+        Entry::new("Pictures", EntryKind::Dir, 0, at, 0),
+        Entry::new("Videos", EntryKind::Dir, 0, at, 0),
+    ]
+    .into();
+    let order: Arc<[u32]> = vec![0, 1, 2].into();
+    core.on_progress(job.tab, job.generation, entries, order, true);
+    // (on `..`: the folder shown is measured)
+    core.act(Action::First, 20, 1);
+    let job = core.disk_usage_toggle().disk_usage.unwrap();
+    let listed = |name: &str| Listed {
+        name: name.into(),
+        size: 0,
+        dir: true,
+    };
+    let chunks = vec![Chunk::new(
+        1,
+        0,
+        &[listed("Downloads"), listed("Pictures"), listed("Videos")],
+    )];
+    let tree = DiskTree::assemble(&job.root, 4, chunks, Uncounted::default(), true);
+    let done = UsageNews::Done {
+        tree: Arc::new(tree),
+        gone: false,
+    };
+    core.on_disk_usage(job.token, done);
+
+    let gib = |tenths: u64| tenths * (1 << 30) / 10;
+    let search = core.duplicates_start().duplicates.unwrap();
+    let progress = DupNews::Progress {
+        done: gib(12),
+        total: gib(84),
+    };
+    core.on_duplicates(search.token, progress);
+    let reading = core.snapshot().duplicates.unwrap();
+    core.on_duplicates(search.token, DupNews::Done(DupOutcome::default()));
+    let none = core.snapshot().duplicates.unwrap();
+
+    let users = r"C:\Users\Moi";
+    let copy = |folder: &str, name: &str, modified_ms, protected| Dup {
+        path: PathBuf::from(format!(r"{folder}\{name}")),
+        modified_ms,
+        links: Vec::new(),
+        protected,
+    };
+    let mib = |tenths: u64| tenths * (1 << 20) / 10;
+    let demo = "demo-berth.mp4";
+    let img = "IMG_2041.jpg";
+    let dll = "ffmpeg.dll";
+    let mut outcome = DupOutcome {
+        groups: vec![
+            Group {
+                size: mib(4120),
+                files: vec![
+                    copy(
+                        &format!(r"{users}\Downloads"),
+                        demo,
+                        1_793_869_920_000,
+                        false,
+                    ),
+                    copy(&format!(r"{users}\Videos"), demo, 1_793_731_200_000, false),
+                ],
+            },
+            Group {
+                size: mib(38),
+                files: vec![
+                    copy(
+                        &format!(r"{users}\Desktop\à trier"),
+                        img,
+                        1_788_345_840_000,
+                        false,
+                    ),
+                    copy(
+                        &format!(r"{users}\Downloads"),
+                        img,
+                        1_794_645_000_000,
+                        false,
+                    ),
+                    copy(
+                        &format!(r"{users}\Pictures\Téléphone"),
+                        img,
+                        1_786_543_380_000,
+                        false,
+                    ),
+                    copy(
+                        &format!(r"{users}\Pictures\Vacances 2026"),
+                        img,
+                        1_787_260_500_000,
+                        false,
+                    ),
+                ],
+            },
+            Group {
+                size: mib(28),
+                files: vec![
+                    copy(
+                        r"C:\Program Files (x86)\Lecteur",
+                        dll,
+                        1_749_978_000_000,
+                        true,
+                    ),
+                    copy(r"C:\Program Files\Berth", dll, 1_790_856_000_000, true),
+                    copy(
+                        &format!(r"{users}\Downloads"),
+                        dll,
+                        1_797_782_700_000,
+                        false,
+                    ),
+                ],
+            },
+        ],
+        skipped: 3,
+        cancelled: false,
+    };
+    // (as the engine gives them: the copies from the oldest, as the mockup)
+    hold_core::duplicates::order(&mut outcome.groups);
+    let search = core.duplicates_start().duplicates.unwrap();
+    core.on_duplicates(search.token, DupNews::Done(outcome));
+    // (the mockup's marks, then Space on the last copy of IMG_2041.jpg not marked: refused)
+    for (group, copy) in [(0, 1), (1, 1), (1, 2), (1, 3), (1, 0)] {
+        core.duplicates_toggle(group, copy);
+    }
+    let found = core.snapshot().duplicates.unwrap();
+    let all = serde_json::json!({ "reading": reading, "none": none, "found": found });
+    let got = serde_json::to_string_pretty(&all).unwrap() + "\n";
+    check(&fixture("duplicates.json"), &got);
+}
+
 /// A folder of a Git repository (lot 8, PR 30): a page of rows with each row's state, the
 /// pane's line with the branch, and the line of a repository too slow; their own fixture, for
 /// the view of PR 32 and the TypeScript guards (decision 208). `snapshot.json` and `rows.json`
