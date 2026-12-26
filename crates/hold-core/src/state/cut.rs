@@ -1,7 +1,7 @@
 //! The copies an earlier Hold left cut off (lot 8, PR 12): the engine finds their journals at the
 //! start ([`Core::on_interrupted`]), and each is resumed as an operation of its own
-//! ([`Core::cut_resume`]) or forgotten ([`Core::cut_discard`]). Their cards come with PR 13: until
-//! then nothing of them shows ([`SHOW_CUT_COPIES`], decision 129).
+//! ([`Core::cut_resume`]) or forgotten ([`Core::cut_discard`]). Their cards are in the copies
+//! window, which opens with them at the start ([`SHOW_CUT_COPIES`], decision 129).
 
 use std::path::Path;
 
@@ -13,9 +13,9 @@ use crate::ops::view::{CutCard, CutId, OpsWindow};
 use crate::ops::{CutCopy, Source, Work};
 use crate::path;
 
-/// The cut copies show in the copies window, which opens with them at the start. Off until PR 13
-/// brings their cards: nothing of them may show before (decision 129).
-pub(crate) const SHOW_CUT_COPIES: bool = false;
+/// The cut copies show in the copies window, which opens with them at the start. On since PR 13
+/// brought their cards: nothing of them was to show before (decision 129).
+pub(crate) const SHOW_CUT_COPIES: bool = true;
 
 /// A cut copy, as the state keeps it.
 #[derive(Debug, Clone)]
@@ -41,8 +41,8 @@ impl Core {
         Effects::default()
     }
 
-    /// The cut copies' cards show before PR 13 turns [`SHOW_CUT_COPIES`] on: for the snapshot's
-    /// fixture, which pins their shape for the views. Nothing else calls it.
+    /// The cut copies' cards show even with [`SHOW_CUT_COPIES`] off: for the snapshot's fixture,
+    /// which pins their shape for the views. Nothing else calls it.
     #[doc(hidden)]
     pub fn show_cut_copies(&mut self) {
         self.ops.cut_shown = true;

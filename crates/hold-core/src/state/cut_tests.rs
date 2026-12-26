@@ -8,6 +8,7 @@ use super::tests::{file, listed};
 use super::*;
 use crate::drive::{Drive, DriveKind};
 use crate::messages::count_fr;
+use crate::ops::view::OpsWindow;
 use crate::ops::{CutCopy, Mode, Outcome, Work};
 
 /// 25/12/2026 10:58 UTC (the tests' time zone).
@@ -44,11 +45,12 @@ fn core_with(found: Vec<CutCopy>) -> Core {
     core
 }
 
-/// Decision 129: until PR 13 brings their window, nothing of the cut copies shows at the start —
-/// no card, no band, no window opened, the header as it was.
+/// Decision 129: a copy an earlier Hold left cut off comes back at the start as a card, in the
+/// copies window, which opens with it; nothing starts by itself.
 #[test]
-fn nothing_of_a_cut_copy_shows_until_its_window_comes() {
+fn the_window_opens_at_the_start_with_the_cut_copies_cards() {
     let before = ops(&listed(r"D:\x", vec![file("a.txt", 1)]));
+    assert_ne!(before.window, OpsWindow::Open, "(closed without them)");
     let mut core = listed(r"D:\x", vec![file("a.txt", 1)]);
     let fx = core.on_interrupted(vec![cut(r"E:\Sauvegarde", Mode::Copy)]);
     assert!(
@@ -56,10 +58,16 @@ fn nothing_of_a_cut_copy_shows_until_its_window_comes() {
         "nothing starts"
     );
     let view = ops(&core);
-    assert!(view.cut.is_empty());
-    assert_eq!(view.cut_note, None);
-    assert_eq!(view.window, before.window);
-    assert_eq!(view.header, before.header);
+    assert_eq!(view.window, OpsWindow::Open);
+    assert_eq!(view.cut.len(), 1);
+    assert_eq!(view.cut[0].title, r"Photos → E:\Sauvegarde");
+    assert_eq!(
+        view.cut_note.as_deref(),
+        Some(
+            "Hold s’est arrêté pendant ces copies. Rien n’est perdu : ce qui est copié reste, et rien ne repart sans vous."
+        )
+    );
+    assert_eq!(view.header, "Copies coupées · 1");
 }
 
 #[test]
