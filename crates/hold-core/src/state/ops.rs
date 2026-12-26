@@ -1312,7 +1312,7 @@ impl Core {
     }
 
     /// The sources' marks go when their operation starts.
-    fn unmark_sources(&mut self, p: usize, t: usize, sources: &[Source]) {
+    pub(super) fn unmark_sources(&mut self, p: usize, t: usize, sources: &[Source]) {
         let tab = self.tab_mut(p, t);
         let entries = tab.list.entries.clone();
         let mut changed = false;
