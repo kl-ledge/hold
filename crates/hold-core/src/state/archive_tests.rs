@@ -488,6 +488,7 @@ fn a_session_tab_in_an_archive_that_is_gone_climbs_quietly() {
                     sort: SortSpec::default(),
                     view: View::Details,
                     locked: false,
+                    group_by: Default::default(),
                 }],
                 active: 0,
             }],
@@ -801,6 +802,7 @@ pub(super) fn hidden_pane(left: &str, right: &str) -> Core {
             sort: SortSpec::default(),
             view: View::Details,
             locked: false,
+            group_by: Default::default(),
         }],
         active: 0,
     };

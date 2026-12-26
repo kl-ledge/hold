@@ -1,0 +1,115 @@
+{
+  "rows": {
+    "generation": 4,
+    "start": 0,
+    "rows": [
+      [
+        "..",
+        "",
+        "<HAUT>",
+        "",
+        "up",
+        "t:.folder:16",
+        0,
+        null,
+        null
+      ],
+      [
+        "views",
+        "",
+        "<DOSSIER>",
+        "18/12/2026 09:41",
+        "dir",
+        "t:.folder:16",
+        0,
+        null,
+        null
+      ],
+      [
+        "build",
+        "",
+        "<DOSSIER>",
+        "18/12/2026 09:41",
+        "dir",
+        "t:.folder:16",
+        0,
+        null,
+        null
+      ],
+      [
+        "main",
+        "rs",
+        "2,0 Ko",
+        "18/12/2026 09:41",
+        "file",
+        "t:rs:16",
+        0,
+        null,
+        null
+      ],
+      [
+        "new",
+        "rs",
+        "512 o",
+        "18/12/2026 09:41",
+        "file",
+        "t:rs:16",
+        0,
+        null,
+        null
+      ],
+      [
+        "lib",
+        "rs",
+        "4,0 Ko",
+        "18/12/2026 09:41",
+        "file",
+        "t:rs:16",
+        0,
+        null,
+        null
+      ],
+      [
+        "merge",
+        "rs",
+        "1,0 Ko",
+        "18/12/2026 09:41",
+        "file",
+        "t:rs:16",
+        0,
+        null,
+        null
+      ],
+      [
+        "clean",
+        "rs",
+        "100 o",
+        "18/12/2026 09:41",
+        "file",
+        "t:rs:16",
+        0,
+        null,
+        null
+      ]
+    ],
+    "git": [
+      null,
+      "modified",
+      "ignored",
+      "modified",
+      "untracked",
+      "renamed",
+      "conflicted",
+      null
+    ]
+  },
+  "line": {
+    "kind": "branch",
+    "head": "main",
+    "ahead": 2,
+    "behind": 1
+  },
+  "slow": {
+    "kind": "slow"
+  }
+}

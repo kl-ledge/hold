@@ -33,6 +33,10 @@ crossbeam-channel = "0.5"
 rayon = "1"
 # (hold-engine's doublons: the hash of decision 31, as rustyfiles; `pure`: no C nor assembly to build)
 blake3 = { version = "1", default-features = false, features = ["std", "pure"] }
+# (hold-engine's guard of decision 209: an index's checksum tells the size of its names, as git
+# checks it; both already built for rarchive)
+sha1 = { version = "0.10", default-features = false }
+sha2 = { version = "0.10", default-features = false }
 # (hold-core: the content rule of Alt F7, size-limited)
 regex = "1"
 # (hold-core: the names of an agent's question, told from their look-alikes)
