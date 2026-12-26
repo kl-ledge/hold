@@ -17,7 +17,8 @@
         "percent": 65,
         "detail": "812 sur 1 248 fichiers · coupée le 25/12 à 10:58",
         "missing": null,
-        "resumeOff": null
+        "resumeOff": null,
+        "refused": null
       },
       {
         "id": 2,
@@ -26,7 +27,8 @@
         "percent": 15,
         "detail": "51 sur 340 fichiers · coupée le 25/12 à 10:58",
         "missing": "F: n’est pas branché : branchez-le pour reprendre.",
-        "resumeOff": "F: n’est pas branché"
+        "resumeOff": "F: n’est pas branché",
+        "refused": null
       }
     ],
     "cutNote": "Hold s’est arrêté pendant ces copies. Rien n’est perdu : ce qui est copié reste, et rien ne repart sans vous."
