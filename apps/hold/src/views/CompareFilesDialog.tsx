@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   type FileSide,
   compareFilesClose,
   compareFilesCopyTo,
+  compareFilesEdit,
   compareFilesIgnoreSpaces,
   compareFilesLines,
   compareFilesNext,
@@ -63,8 +64,11 @@ function Head({ side }: { side: CompareFileSide }) {
   );
 }
 
-/** One side of a row: its number and its text, or the hatched gap where the other side has a line. */
-function Half({ half }: { half: CompareFilesHalf | null }) {
+/**
+ * One side of a row: its number and its text, or the hatched gap where the other side has a line. A side that is not read
+ * only is typed in (decision 239): `edit` names its cell, « row:side ».
+ */
+function Half({ half, edit }: { half: CompareFilesHalf | null; edit: string | null }) {
   if (half === null)
     return (
       <>
@@ -75,8 +79,69 @@ function Half({ half }: { half: CompareFilesHalf | null }) {
   return (
     <>
       <span className="hold-cmpf-n">{half.number}</span>
-      <span className="hold-cmpf-t">{marked(half)}</span>
+      {edit === null ? (
+        <span className="hold-cmpf-t">{marked(half)}</span>
+      ) : (
+        // (the browser changes the text typed in, not React: the row is drawn again, whole, at the next version)
+        <span className="hold-cmpf-t" contentEditable="plaintext-only" suppressContentEditableWarning spellCheck={false} data-edit={edit}>
+          {marked(half)}
+        </span>
+      )}
     </>
+  );
+}
+
+/**
+ * Where the caret is in `cell`, in UTF-16 units of its text.
+ * @param cell - A side's cell.
+ * @returns The offset; 0 when the selection is elsewhere.
+ */
+function caretIn(cell: HTMLElement): number {
+  const sel = cell.ownerDocument.getSelection();
+  if (!sel || sel.rangeCount === 0 || !cell.contains(sel.anchorNode)) return 0;
+  const range = cell.ownerDocument.createRange();
+  range.selectNodeContents(cell);
+  range.setEnd(sel.anchorNode!, sel.anchorOffset);
+  return range.toString().length;
+}
+
+/**
+ * Puts the caret in `cell` at `at` (UTF-16 units of its text), or at its end.
+ * @param cell - A side's cell.
+ * @param at - The offset.
+ */
+function putCaret(cell: HTMLElement, at: number): void {
+  cell.focus({ preventScroll: true });
+  const doc = cell.ownerDocument;
+  const walk = doc.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+  let left = at;
+  const range = doc.createRange();
+  range.selectNodeContents(cell);
+  range.collapse(false);
+  for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+    const length = node.textContent?.length ?? 0;
+    if (left <= length) {
+      range.setStart(node, left);
+      range.collapse(true);
+      break;
+    }
+    left -= length;
+  }
+  const sel = doc.getSelection();
+  sel?.removeAllRanges();
+  sel?.addRange(range);
+}
+
+/** The pause after the last key before a side typed in is counted again (the mockup's 400 ms). */
+const TYPING_PAUSE = 400;
+
+/** Keys a side's cell never gives the WebView (it would reload, print, search…): F1 to F12, and Ctrl with another key than editing's. */
+function webViewKey(event: React.KeyboardEvent): boolean {
+  if (/^F\d+$/.test(event.key)) return true;
+  return (
+    event.ctrlKey &&
+    !event.altKey &&
+    !["a", "c", "v", "x", "arrowleft", "arrowright", "arrowup", "arrowdown", "home", "end", "backspace", "delete"].includes(event.key.toLowerCase())
   );
 }
 
@@ -222,17 +287,92 @@ export function CompareFilesDialog({ view }: { view: CompareFilesView }) {
   const dirty = view.left.modified || view.right.modified;
   const [question, setQuestion] = useState(false);
 
-  const close = () => send("compare_files_close", compareFilesClose(view.id));
+  // (typing: each cell's text typed in, by « row:side », until it is sent; where the caret was, to put it back at the next
+  // version)
+  const typed = useRef(new Map<string, string>());
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const caret = useRef<{ cell: string; at: number } | null>(null);
+  const shown = useRef(rows);
+  shown.current = rows;
+  useEffect(() => () => clearTimeout(timer.current), []);
+  /**
+   * Sends what was typed: each side typed in, whole, its lines joined by `\n` (dev-rust, 12:30Z), the rows not read yet asked
+   * first. Rust counts again, and the next version comes with its rows.
+   * @returns Whether something was sent.
+   */
+  const flush = async (): Promise<boolean> => {
+    clearTimeout(timer.current);
+    if (typed.current.size === 0) return false;
+    const edits = new Map(typed.current);
+    typed.current.clear();
+    let all = shown.current;
+    if (all.rows.length < all.total) {
+      const rest = await compareFilesLines(view.id, all.rows.length, all.total - all.rows.length).catch(() => null);
+      if (rest === null || rest.version !== all.version) return false;
+      all = { ...all, rows: [...all.rows, ...rest.rows] };
+    }
+    for (const side of new Set([...edits.keys()].map((key) => key.split(":")[1] as FileSide))) {
+      const whole = all.rows.flatMap((row, i) => edits.get(`${i}:${side}`) ?? (row[side] ? [row[side].text] : [])).join("\n");
+      send("compare_files_edit", compareFilesEdit(view.id, side, whole));
+    }
+    return true;
+  };
+  const onInput = (event: React.FormEvent<HTMLDivElement>) => {
+    const cell = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>("[data-edit]") : null;
+    if (!cell?.dataset.edit) return;
+    typed.current.set(cell.dataset.edit, cell.textContent ?? "");
+    caret.current = { cell: cell.dataset.edit, at: caretIn(cell) };
+    setLastSide(cell.dataset.edit.split(":")[1] as FileSide);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => void flush(), TYPING_PAUSE);
+  };
+  const onFocus = (event: React.FocusEvent<HTMLDivElement>) => {
+    // (Ctrl S saves the side where the cursor is)
+    const side = event.target instanceof HTMLElement ? event.target.dataset.edit?.split(":")[1] : undefined;
+    if (side === "left" || side === "right") setLastSide(side);
+  };
+  useLayoutEffect(() => {
+    // (the rows of a new version are drawn again: what was typed since is put back, then the caret)
+    const box = text.current;
+    if (!box) return;
+    for (const [key, typedText] of typed.current) {
+      const cell = box.querySelector<HTMLElement>(`[data-edit="${key}"]`);
+      if (cell) cell.textContent = typedText;
+    }
+    const cell = caret.current && box.querySelector<HTMLElement>(`[data-edit="${caret.current.cell}"]`);
+    if (cell && caret.current) putCaret(cell, caret.current.at);
+  }, [rows.version]);
+
+  const close = () => {
+    clearTimeout(timer.current);
+    typed.current.clear();
+    send("compare_files_close", compareFilesClose(view.id));
+  };
   /** Échap or « Fermer »: with changes not saved, the question first (scene 40). */
-  const leave = () => (dirty ? setQuestion(true) : close());
+  const leave = () => {
+    if (typed.current.size > 0) {
+      void flush();
+      setQuestion(true);
+    } else if (dirty) setQuestion(true);
+    else close();
+  };
+  /** What was typed sent first, then `then`; at once when nothing was. */
+  const after = (then: () => void) => (typed.current.size === 0 ? then() : void flush().then(then));
   const take = (diff: number, toward: FileSide) => {
     if (view[toward].readOnly) return;
     setLastSide(toward);
-    send("compare_files_take", compareFilesTake(view.id, diff, toward));
+    after(() => send("compare_files_take", compareFilesTake(view.id, diff, toward)));
   };
-  const save = () => view[saveSide].modified && send("compare_files_save", compareFilesSave(view.id, saveSide));
+  /** « Enregistrer » and Ctrl S: the side just typed in, or the one « Enregistrer » names; nothing when nothing changed. */
+  const save = () => {
+    const typing = typed.current.size > 0 && caret.current !== null;
+    const side = typing ? (caret.current!.cell.split(":")[1] as FileSide) : saveSide;
+    if (!typing && !view[side].modified) return;
+    after(() => send("compare_files_save", compareFilesSave(view.id, side)));
+  };
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (question) return;
+    const inCell = event.target instanceof HTMLElement && event.target.dataset.edit !== undefined;
     const plain = !event.shiftKey && !event.metaKey;
     if (event.altKey && !event.ctrlKey && plain && lines) {
       const move = { ArrowDown: compareFilesNext, ArrowUp: compareFilesPrev }[event.key];
@@ -252,13 +392,19 @@ export function CompareFilesDialog({ view }: { view: CompareFilesView }) {
       const key = event.key.toLowerCase();
       if (key === "z" || key === "y" || key === "s") {
         event.preventDefault();
-        if (key === "z") send("compare_files_undo", compareFilesUndo(view.id));
-        else if (key === "y") send("compare_files_redo", compareFilesRedo(view.id));
+        // (Ctrl Z and Ctrl Y are the screen's, after what was typed: never the WebView's own undo)
+        if (key === "z") after(() => send("compare_files_undo", compareFilesUndo(view.id)));
+        else if (key === "y") after(() => send("compare_files_redo", compareFilesRedo(view.id)));
         else save();
         return;
       }
     }
     if (box.current && tabWithin(box.current, event)) return;
+    if (inCell && event.key !== "Escape") {
+      // (in a side: Entrée breaks the line, the other keys type; the WebView's own keys do nothing)
+      if (webViewKey(event)) event.preventDefault();
+      return;
+    }
     modalKey(event, leave);
   };
   const onScroll = (event: React.UIEvent<HTMLDivElement>) => {
@@ -303,14 +449,24 @@ export function CompareFilesDialog({ view }: { view: CompareFilesView }) {
                 {`« ${readOnly[1]} », ${readOnly[0]}, est en lecture seule (attribut de Windows) : il se compare, il ne se modifie pas. Les flèches vers lui sont retirées.`}
               </div>
             )}
-            <div ref={text} className="hold-cmpf-text" role="table" aria-label="Les deux fichiers, ligne à ligne" tabIndex={0} onScroll={onScroll}>
+            <div
+              ref={text}
+              className="hold-cmpf-text"
+              role="table"
+              aria-label="Les deux fichiers, ligne à ligne"
+              tabIndex={0}
+              onScroll={onScroll}
+              onInput={onInput}
+              onFocus={onFocus}
+            >
               {(fresh ? rows.rows : []).map((row, i) => (
                 <div
-                  key={i}
+                  // (a new version draws every row again: the text the browser changed is never React's to patch)
+                  key={`${rows.version}:${i}`}
                   className={`hold-cmpf-row ${KIND[row.kind]}${row.diff !== null && row.diff === view.current ? " is-current" : ""}`}
                   role="row"
                 >
-                  <Half half={row.left} />
+                  <Half half={row.left} edit={view.left.readOnly ? null : `${i}:left`} />
                   <span className="hold-cmpf-g">
                     {/* (the arrows on a difference's first row: → gives the left block to the right, ← the right one to the left; none toward a side read only) */}
                     {row.diff !== null && view.starts[row.diff] === i && (
@@ -333,7 +489,7 @@ export function CompareFilesDialog({ view }: { view: CompareFilesView }) {
                       </>
                     )}
                   </span>
-                  <Half half={row.right} />
+                  <Half half={row.right} edit={view.right.readOnly ? null : `${i}:right`} />
                 </div>
               ))}
             </div>

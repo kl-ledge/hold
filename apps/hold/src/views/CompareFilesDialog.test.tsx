@@ -150,6 +150,90 @@ test("a side changed: « ● modifié », Enregistrer and Ctrl S on it, « Copie
   expect(invoke.mock.calls.map(([c]) => c).slice(-2)).toEqual(["compare_files_save", "compare_files_close"]);
 });
 
+/** Types `text` in the left side of row `i`, as the browser does: the cell's text changes, then `input`. */
+const typeLeft = (i: number, text: string) => {
+  const cell = rows()[i]!.querySelector<HTMLElement>('[data-edit$=":left"]')!;
+  cell.textContent = text;
+  fireEvent.input(cell);
+  return cell;
+};
+/** The left side, whole, with row `i` typed in. */
+const leftWith = (i: number, text: string) => fixture.rows.rows.flatMap((row, j) => (j === i ? [text] : row.left ? [row.left.text] : [])).join("\n");
+
+test("typing: only a side not read only is typed in; 400 ms after the last key, the side is sent whole", async () => {
+  render(<CompareFilesDialog view={view("differences")} />);
+  await waitFor(() => expect(rows()).toHaveLength(6));
+  expect(document.querySelectorAll('[data-edit$=":right"]')).toHaveLength(0);
+  expect(document.querySelectorAll('[data-edit$=":left"]')).toHaveLength(fixture.rows.rows.filter((r) => r.left).length);
+  const cell = typeLeft(1, "<path/>");
+  typeLeft(1, "<path d/>");
+  // (not at once: after the pause, once)
+  expect(calls("compare_files_edit")).toEqual([]);
+  await waitFor(() => expect(calls("compare_files_edit")).toEqual([{ id: 4, side: "left", text: leftWith(1, "<path d/>") }]));
+  // (in a side, Entrée breaks the line and the WebView's keys do nothing; Échap still leaves)
+  expect(fireEvent.keyDown(cell, { key: "Enter" })).toBe(true);
+  expect(fireEvent.keyDown(cell, { key: "F5" })).toBe(false);
+  expect(fireEvent.keyDown(cell, { key: "r", ctrlKey: true })).toBe(false);
+  expect(fireEvent.keyDown(cell, { key: "c", ctrlKey: true })).toBe(true);
+  expect(calls("compare_files_close")).toEqual([]);
+  fireEvent.keyDown(cell, { key: "Escape" });
+  expect(calls("compare_files_close")).toEqual([{ id: 4 }]);
+});
+
+test("typing, then Ctrl S, Ctrl Z or Échap at once: what was typed is sent first", async () => {
+  render(<CompareFilesDialog view={view("differences")} />);
+  await waitFor(() => expect(rows()).toHaveLength(6));
+  const cell = typeLeft(4, "<g>");
+  fireEvent.keyDown(cell, { key: "s", ctrlKey: true });
+  await waitFor(() => expect(calls("compare_files_save")).toEqual([{ id: 4, side: "left" }]));
+  const order = () => invoke.mock.calls.map(([c]) => c).filter((c) => c !== "compare_files_lines");
+  expect(order()).toEqual(["compare_files_edit", "compare_files_save"]);
+  typeLeft(4, "<g/>");
+  fireEvent.keyDown(cell, { key: "z", ctrlKey: true });
+  await waitFor(() => expect(order().slice(-2)).toEqual(["compare_files_edit", "compare_files_undo"]));
+  // (Échap with something typed: sent, and the question; nothing closed)
+  typeLeft(4, "<g />");
+  fireEvent.keyDown(cell, { key: "Escape" });
+  expect(screen.getByRole("alertdialog", { name: "Enregistrer les changements ?" })).toBeTruthy();
+  await waitFor(() => expect(calls("compare_files_edit")).toHaveLength(3));
+  expect(calls("compare_files_close")).toEqual([]);
+});
+
+test("typing with rows not read yet: they are asked first, the side is sent whole", async () => {
+  invoke.mockImplementation((cmd: string, args: { start: number; count: number }) =>
+    Promise.resolve(
+      cmd === "compare_files_lines"
+        ? {
+            ...fixture.rows,
+            start: args.start,
+            rows: fixture.rows.rows.slice(args.start, Math.min(args.start + args.count, args.start === 0 ? 5 : 6)),
+          }
+        : undefined,
+    ),
+  );
+  render(<CompareFilesDialog view={view("differences")} />);
+  await waitFor(() => expect(rows()).toHaveLength(5));
+  typeLeft(1, "<path/>");
+  await waitFor(() => expect(calls("compare_files_edit")).toEqual([{ id: 4, side: "left", text: leftWith(1, "<path/>") }]));
+  expect(calls("compare_files_lines").at(-1)).toEqual({ id: 4, start: 5, count: 1 });
+});
+
+test("a new version draws the rows again: what was typed since is put back", async () => {
+  const { rerender } = render(<CompareFilesDialog view={view("differences")} />);
+  await waitFor(() => expect(rows()).toHaveLength(6));
+  invoke.mockImplementation((cmd: string, args: { start: number; count: number }) =>
+    Promise.resolve(
+      cmd === "compare_files_lines"
+        ? { ...fixture.rows, version: 3, start: args.start, rows: fixture.rows.rows.slice(args.start, args.start + args.count) }
+        : undefined,
+    ),
+  );
+  typeLeft(1, "<still typing");
+  rerender(<CompareFilesDialog view={{ ...view("differences"), version: 3 }} />);
+  await waitFor(() => expect(rows()).toHaveLength(6));
+  expect(rows()[1]!.querySelector('[data-edit$=":left"]')?.textContent).toBe("<still typing");
+});
+
 test("spaces ignored: the count in bold, what is ignored and the place after it", () => {
   render(<CompareFilesDialog view={view("ignoring")} />);
   const count = document.querySelector(".hold-cmpf-count")!;
