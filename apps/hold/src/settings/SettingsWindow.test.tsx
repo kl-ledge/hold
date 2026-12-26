@@ -7,6 +7,8 @@ import type { KeyBinding, SettingChange, SettingsView, ThemeView } from "../lib/
 const calls: string[] = [];
 const applied: SettingChange[] = [];
 const steps: string[] = [];
+/** The tags on files not found, as Rust counts them. */
+const lost = { count: 0 };
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({
     minimize: () => (calls.push("minimize"), Promise.resolve()),
@@ -15,9 +17,9 @@ vi.mock("@tauri-apps/api/window", () => ({
 }));
 vi.mock("../lib/ipc", () => ({
   tagNames: () => Promise.resolve(["Rouge", "Orange", "Jaune", "Vert", "Bleu", "Violet"]),
-  tagOrphans: () => Promise.resolve(0),
+  tagOrphans: () => Promise.resolve(lost.count),
   tagRename: () => Promise.resolve(),
-  tagForgetOrphans: () => Promise.resolve(0),
+  tagForgetOrphans: () => (calls.push("forgetOrphans"), (lost.count = 0), Promise.resolve(3)),
   settingsApply: (change: SettingChange) => (applied.push(change), Promise.resolve()),
   uiScaleStep: (step: string) => (steps.push(step), Promise.resolve()),
   settingsUndo: () => (calls.push("undo"), Promise.resolve()),
@@ -665,4 +667,23 @@ test("a change while not saved says « Pas encore enregistré. » with the tick 
   expect(screen.queryByText(NOT_SAVED_TITLE)).toBeNull();
   expect(container.querySelector(".hold-set-foot-text")?.textContent).toBe("Thème : Sombre.");
   expect(container.querySelector(".hold-set-foot-ok")?.hasAttribute("data-warn")).toBe(false);
+});
+
+test("Affichage › Étiquettes: the six names under the block's title; the tags on files not found, and « Les retirer » (lot 8)", async () => {
+  lost.count = 3;
+  render(<SettingsWindow settings={settings} theme={theme} />);
+  fireEvent.click(screen.getByRole("button", { name: "Affichage" }));
+  await act(async () => {});
+  const list = screen.getByRole("list", { name: "Étiquettes" });
+  expect(list.closest("section")!.querySelector("h2")!.textContent).toBe("Étiquettes");
+  expect(list.closest("section")!.className).toBe("hold-set-block hold-set-tags");
+  expect([...list.querySelectorAll("input")].map((i) => i.value)).toEqual(["Rouge", "Orange", "Jaune", "Vert", "Bleu", "Violet"]);
+  // no label of its own: the list across the block
+  expect(list.closest(".hold-set-row")).toBeNull();
+  expect(screen.getByRole("status").textContent).toBe("3 étiquettes sur des fichiers introuvables");
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Les retirer" })));
+  expect(calls).toContain("forgetOrphans");
+  expect(screen.getByRole("status").textContent).toBe("Les étiquettes des fichiers introuvables sont retirées.");
+  expect(screen.queryByRole("button", { name: "Les retirer" })).toBeNull();
+  lost.count = 0;
 });
