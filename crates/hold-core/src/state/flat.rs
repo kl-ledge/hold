@@ -19,9 +19,9 @@ use std::sync::Arc;
 
 use super::intents::Step;
 use super::results::{FindProgress, Results, ResultsStore, Run};
-use super::tab::{Cursor, Target};
+use super::tab::{Cursor, Listing, Saved, Target};
 use super::{Core, Effects, Tab};
-use crate::archive::{Place, ResultsPlace, results_path};
+use crate::archive::{Place, ResultsPlace, results_id, results_path};
 use crate::keymap::Action;
 use crate::path;
 use crate::search::{Advanced, Places};
@@ -55,6 +55,39 @@ impl Tab {
             .as_deref()
             .filter(|_| self.shows_results())
             .map(|f| f.root.as_path())
+    }
+
+    /// What the tab goes back to when it leaves its flat view for a folder that cannot be
+    /// listed: the folder the flat view started from, listed again, the cursor on the entry
+    /// that holds the file it was on; not the flat view, whose rows go with it
+    /// ([`Core::flat_gone`]).
+    pub(crate) fn flat_saved(&self) -> Option<Saved> {
+        let root = self.flat_root()?.to_path_buf();
+        let on = self
+            .list
+            .entry_at(self.cursor.row, self.up())
+            .and_then(|e| holder_in(&root, Path::new(&*e.name)));
+        let mut history = self.history.clone();
+        // (the flat view came right after its folder in the history)
+        if history
+            .back_entries()
+            .next()
+            .is_some_and(|b| path::same(b, &root))
+        {
+            history.back();
+        } else {
+            history.navigate(root);
+        }
+        history.forget(|at| results_id(at).is_some());
+        Some(Saved {
+            history,
+            place: Place::Disk,
+            list: Listing::reading(),
+            cursor: Cursor::on(on.map_or(Target::Top, Target::Entry)),
+            marks: Default::default(),
+            sizes: HashMap::new(),
+            filter: None,
+        })
     }
 }
 

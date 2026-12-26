@@ -1245,6 +1245,10 @@ impl Core {
         if !(unseen && tab.fallback.is_some()) && tab.list.state != ListState::Idle {
             tab.fallback = Some(Fallback::Restore(Box::new(tab.saved())));
         }
+        // (a flat view is not gone back to: its folder is)
+        if let Some(back) = tab.flat_saved() {
+            tab.fallback = Some(Fallback::Restore(Box::new(back)));
+        }
         match step {
             Step::To(to) | Step::Into(to) => tab.history.navigate(to),
             Step::Back => {
