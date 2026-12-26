@@ -1,0 +1,448 @@
+use serde_json::json;
+
+use super::*;
+use crate::remote::connection::{ConnectionSettings, SftpAuth};
+use crate::remote::{MemoryStore, Secret};
+use crate::settings::{Settings, merged};
+
+fn sftp(name: &str, host: &str, user: &str) -> Connection {
+    let mut c = Connection::new(ConnectionId::Saved(0), name, RemoteKind::Sftp);
+    c.settings = ConnectionSettings::Sftp {
+        host: host.into(),
+        port: 22,
+        user: user.into(),
+        auth: SftpAuth::Agent,
+        key: String::new(),
+    };
+    c
+}
+
+fn s3(name: &str, bucket: &str) -> Connection {
+    let mut c = Connection::new(ConnectionId::Saved(0), name, RemoteKind::S3);
+    if let ConnectionSettings::S3 { bucket: b, .. } = &mut c.settings {
+        *b = bucket.into();
+    }
+    c
+}
+
+const ALL: &[RemoteKind] = &RemoteKind::ALL;
+
+#[test]
+fn ids_are_given_in_order_and_never_reused() {
+    let mut book = Book::default();
+    let a = book.create(sftp("a", "h", "u")).unwrap();
+    let b = book.create(sftp("b", "h", "u")).unwrap();
+    assert_eq!((a, b), (ConnectionId::Saved(1), ConnectionId::Saved(2)));
+    book.delete(b, &MemoryStore::default()).unwrap();
+    let c = book.create(sftp("c", "h", "u")).unwrap();
+    assert_eq!(c, ConnectionId::Saved(3));
+    // and after a save and a read
+    let mut settings = Settings::default();
+    book.delete(c, &MemoryStore::default()).unwrap();
+    book.write(&mut settings);
+    let mut again = Book::read(&settings);
+    assert_eq!(
+        again.create(sftp("d", "h", "u")).unwrap(),
+        ConnectionId::Saved(4)
+    );
+}
+
+#[test]
+fn create_refuses_with_the_spec_texts() {
+    let mut book = Book::default();
+    book.create(sftp("vps-prod", "h", "u")).unwrap();
+    let Err(BookError::Fields(errors)) = book.create(sftp("VPS-prod", "", "u")) else {
+        panic!("refused")
+    };
+    let texts: Vec<&str> = errors.iter().map(|e| e.text.as_str()).collect();
+    assert_eq!(texts, ["Ce nom est déjà pris.", "Indiquez un hôte."]);
+    assert_eq!(book.connections().len(), 1);
+}
+
+#[test]
+fn apply_changes_the_name_everywhere_and_says_when_the_session_keeps_the_old_settings() {
+    let mut book = Book::default();
+    let id = book.create(sftp("vps-prod", "h", "deploy")).unwrap();
+    let mut renamed = book.find(id).unwrap().clone();
+    renamed.name = "vps-production".into();
+    renamed.group = Some(" TRAVAIL ".into());
+    assert_eq!(book.apply(id, renamed), Ok(false));
+    assert_eq!(book.name_of(id), Some("vps-production"));
+    assert_eq!(book.groups(), ["TRAVAIL"]);
+    let mut moved = book.find(id).unwrap().clone();
+    moved.settings = sftp("x", "autre-hote", "deploy").settings;
+    assert_eq!(book.apply(id, moved), Ok(true));
+    // its own name is not taken by itself
+    let same = book.find(id).unwrap().clone();
+    assert_eq!(book.apply(id, same), Ok(false));
+    assert_eq!(
+        book.apply(ConnectionId::Saved(9), sftp("z", "h", "u")),
+        Err(BookError::Unknown)
+    );
+}
+
+#[test]
+fn duplicate_names_the_copy_and_puts_it_after() {
+    let mut book = Book::default();
+    let a = book.create(sftp("vps", "h", "u")).unwrap();
+    book.create(sftp("other", "h", "u")).unwrap();
+    let b = book.duplicate(a).unwrap();
+    let c = book.duplicate(a).unwrap();
+    let names: Vec<&str> = book.connections().iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["vps", "vps (3)", "vps (2)", "other"]);
+    assert_eq!((b, c), (ConnectionId::Saved(3), ConnectionId::Saved(4)));
+}
+
+#[test]
+fn delete_forgets_its_secrets_and_only_its() {
+    let store = MemoryStore::default();
+    let mut book = Book::default();
+    let a = book.create(sftp("a", "h", "u")).unwrap();
+    let b = book.create(sftp("b", "h", "u")).unwrap();
+    assert_eq!(
+        remember(
+            &store,
+            book.find(a).unwrap(),
+            SecretSlot::Password,
+            &Secret::new("x")
+        ),
+        None
+    );
+    assert_eq!(
+        remember(
+            &store,
+            book.find(b).unwrap(),
+            SecretSlot::Password,
+            &Secret::new("y")
+        ),
+        None
+    );
+    let (gone, alert) = book.delete(a, &store).unwrap();
+    assert_eq!((gone.id, alert), (a, None));
+    assert_eq!(store.targets(), ["Hold/c2/password"]);
+    // Windows refusing does not keep the connection
+    store.fail_with(Some("élément introuvable (1168)"));
+    let (_, alert) = book.delete(b, &store).unwrap();
+    assert_eq!(
+        alert.as_deref(),
+        Some(
+            "Le secret retenu n'a pas pu être effacé : Windows a répondu élément introuvable (1168)"
+        )
+    );
+    assert!(book.connections().is_empty());
+}
+
+#[test]
+fn a_store_error_does_not_block_and_gives_the_alert_line() {
+    let store = MemoryStore::default();
+    store.fail_with(Some("le profil itinérant n'est pas disponible"));
+    let mut c = sftp("x", "h", "u");
+    c.id = ConnectionId::Saved(1);
+    let alert = remember(&store, &c, SecretSlot::Password, &Secret::new("x"));
+    assert_eq!(
+        alert.as_deref(),
+        Some(
+            "Le mot de passe n'a pas pu être retenu : Windows a répondu le profil itinérant n'est pas disponible"
+        )
+    );
+}
+
+#[test]
+fn arranging_and_groups() {
+    let mut book = Book::default();
+    let a = book.create(sftp("a", "h", "u")).unwrap();
+    let b = book.create(sftp("b", "h", "u")).unwrap();
+    let mut c = sftp("c", "h", "u");
+    c.group = Some("TRAVAIL".into());
+    let c = book.create(c).unwrap();
+    let shown = |book: &Book| {
+        book.displayed()
+            .iter()
+            .map(|c| c.name.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shown(&book), ["a", "b", "c"]);
+    assert!(book.move_by(b, -1));
+    assert!(!book.move_by(b, -1), "first of its group");
+    assert!(!book.move_by(c, -1), "Alt ↑ stays in its group");
+    assert_eq!(shown(&book), ["b", "a", "c"]);
+    // dragged into TRAVAIL, first
+    assert!(book.place(a, Some("travail"), 0));
+    assert_eq!(book.find(a).unwrap().group.as_deref(), Some("TRAVAIL"));
+    assert_eq!(shown(&book), ["b", "a", "c"]);
+    assert!(book.place(b, Some("TRAVAIL"), 9));
+    assert_eq!(shown(&book), ["a", "c", "b"]);
+    assert_eq!(book.add_group("perso").unwrap(), "perso");
+    assert_eq!(
+        book.add_group(" PERSO ").unwrap_err().text,
+        "Ce groupe existe déjà."
+    );
+    assert_eq!(book.add_group(" ").unwrap_err().text, "Indiquez un nom.");
+    book.rename_group("TRAVAIL", "BUREAU").unwrap();
+    assert_eq!(book.find(c).unwrap().group.as_deref(), Some("BUREAU"));
+    book.remove_group("BUREAU");
+    assert_eq!(book.groups(), ["perso"]);
+    assert!(book.connections().iter().all(|c| c.group.is_none()));
+}
+
+#[test]
+fn nothing_typed_is_an_address_while_no_kind_is_offered() {
+    let mut book = Book::default();
+    book.create(sftp("vps-prod", "vps-prod.exemple.fr", "deploy"))
+        .unwrap();
+    for text in [
+        "sftp://vps-prod/var/www",
+        "s3://photos/x",
+        "ftps://h/",
+        "sftp://h:0/",
+        r"C:\x",
+    ] {
+        assert_eq!(
+            book.resolve(text, crate::remote::OFFERED_KINDS),
+            None,
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_typed_address_names_its_connection() {
+    let mut book = Book::default();
+    let vps = book
+        .create(sftp("vps-prod", "vps-prod.exemple.fr", "deploy"))
+        .unwrap();
+    let saved = |path: &str| {
+        Some(Ok(Resolved::Saved(RemoteLocation {
+            kind: RemoteKind::Sftp,
+            connection: vps,
+            path: path.into(),
+        })))
+    };
+    assert_eq!(
+        book.resolve("sftp://vps-prod/var/www", ALL),
+        saved("/var/www")
+    );
+    assert_eq!(book.resolve("sftp://VPS-PROD/var", ALL), saved("/var"));
+    // by host and user: the same connection
+    assert_eq!(
+        book.resolve("sftp://deploy@vps-prod.exemple.fr/x", ALL),
+        saved("/x")
+    );
+    assert_eq!(
+        book.resolve("sftp://deploy@vps-prod.exemple.fr:22/x", ALL),
+        saved("/x")
+    );
+    // another user, another port: none
+    let typed = book.resolve("sftp://root@vps-prod.exemple.fr/x", ALL);
+    assert!(matches!(typed, Some(Ok(Resolved::Typed(_)))));
+    assert!(matches!(
+        book.resolve("sftp://deploy@vps-prod.exemple.fr:2222/", ALL),
+        Some(Ok(Resolved::Typed(_)))
+    ));
+    // two: the candidates
+    let twin = book
+        .create(sftp("twin", "vps-prod.exemple.fr", "deploy"))
+        .unwrap();
+    assert_eq!(
+        book.resolve("sftp://deploy@vps-prod.exemple.fr/", ALL),
+        Some(Ok(Resolved::Candidates(vec![vps, twin])))
+    );
+    // a name of another kind is not this one's
+    assert!(matches!(
+        book.resolve("ftp://vps-prod/", ALL),
+        Some(Ok(Resolved::Typed(_)))
+    ));
+    // a wrong address of an offered kind is refused with its text
+    assert_eq!(
+        book.resolve("sftp://h:0/", ALL),
+        Some(Err("Le port est un nombre de 1 à 65535.".into()))
+    );
+}
+
+#[test]
+fn s3_with_a_fixed_bucket_refuses_another() {
+    let mut book = Book::default();
+    let id = book.create(s3("aws-perso", "photos-famille")).unwrap();
+    assert_eq!(
+        book.resolve("s3://aws-perso/photos-famille/2026/Noël 01.jpg", ALL),
+        Some(Ok(Resolved::Saved(RemoteLocation {
+            kind: RemoteKind::S3,
+            connection: id,
+            path: "/photos-famille/2026/Noël 01.jpg".into(),
+        })))
+    );
+    assert_eq!(
+        book.resolve("s3://aws-perso/2026/Noël 01.jpg", ALL),
+        Some(Err("aws-perso est limitée au bucket photos-famille.".into()))
+    );
+    let open = book.create(s3("aws-tout", "")).unwrap();
+    let Some(Ok(Resolved::Saved(at))) = book.resolve("s3://aws-tout/docs/rapport%20final.pdf", ALL)
+    else {
+        panic!()
+    };
+    assert_eq!(
+        (at.connection, at.path.as_str(), at.bucket()),
+        (open, "/docs/rapport%20final.pdf", Some("docs"))
+    );
+}
+
+#[test]
+fn settings_keep_connections_without_a_secret_and_an_earlier_hold_keeps_them() {
+    let store = MemoryStore::default();
+    let mut book = Book::default();
+    let mut c = sftp("vps-prod", "h", "deploy");
+    c.settings = ConnectionSettings::Sftp {
+        host: "h".into(),
+        port: 22,
+        user: "deploy".into(),
+        auth: SftpAuth::Password,
+        key: String::new(),
+    };
+    let id = book.create(c).unwrap();
+    let secret = "S3cr3t-Hunter2-Zq9";
+    assert_eq!(
+        remember(
+            &store,
+            book.find(id).unwrap(),
+            SecretSlot::Password,
+            &Secret::new(secret)
+        ),
+        None
+    );
+    let mut settings = Settings::default();
+    book.write(&mut settings);
+    let file = serde_json::to_string(&settings).unwrap();
+    assert!(!file.contains(secret), "{file}");
+    assert!(file.contains("\"connections\""));
+    // read back
+    let read = Book::read(&serde_json::from_str(&file).unwrap());
+    assert_eq!(read.connections(), book.connections());
+    // an earlier Hold (no such field) rewriting the file keeps the three keys
+    let document: Value = serde_json::from_str(&file).unwrap();
+    let earlier = Settings {
+        connections: Value::Null,
+        connection_groups: Value::Null,
+        next_connection_id: Value::Null,
+        ..settings.clone()
+    };
+    let rewritten = merged(&document, &earlier);
+    for key in ["connections", "connectionGroups", "nextConnectionId"] {
+        assert_eq!(rewritten[key], document[key], "{key}");
+    }
+}
+
+#[test]
+fn no_connection_writes_no_key() {
+    let mut settings = Settings::default();
+    Book::default().write(&mut settings);
+    let file = serde_json::to_value(&settings).unwrap();
+    for key in ["connections", "connectionGroups", "nextConnectionId"] {
+        assert!(file.get(key).is_none(), "{key}");
+    }
+}
+
+#[test]
+fn entries_written_by_hand_are_mended_and_unknown_ones_kept() {
+    let settings: Settings = serde_json::from_value(json!({
+        "connections": [
+            {"id": "c2", "name": "nas", "kind": "smb", "share": "\\\\nas"},
+            {"id": "c2", "name": "NAS", "kind": "sftp", "host": "h", "group": "PERSO"},
+            {"id": "c7", "name": "dav", "kind": "webdav"},
+            {"id": "c3", "name": " a/b ", "kind": "ftp", "host": "h"},
+            {"id": "c4", "name": "", "kind": "s3"}
+        ],
+        "connectionGroups": ["TRAVAIL"],
+        "nextConnectionId": 1
+    }))
+    .unwrap();
+    let book = Book::read(&settings);
+    let seen: Vec<(String, String)> = (book.connections().iter())
+        .map(|c| (c.id.to_string(), c.name.clone()))
+        .collect();
+    let want = [
+        ("c2", "nas"),
+        ("c8", "NAS (2)"),
+        ("c3", "a-b"),
+        ("c4", "c4"),
+    ];
+    assert_eq!(seen, want.map(|(a, b)| (a.to_string(), b.to_string())));
+    assert_eq!(book.groups(), ["TRAVAIL", "PERSO"]);
+    let mut out = Settings::default();
+    book.write(&mut out);
+    // the webdav entry stays, at the end, as written; the next id is above c8
+    assert_eq!(
+        out.connections[4],
+        json!({"id": "c7", "name": "dav", "kind": "webdav"})
+    );
+    assert_eq!(out.next_connection_id, json!(9));
+}
+
+#[test]
+fn the_delete_question_and_the_applied_line() {
+    use SecretSlot::*;
+    assert_eq!(
+        delete_question("vps-prod", 2, 1, &[Password]),
+        "Supprimer vps-prod ? 2 onglets y sont ouverts, 1 copie est en cours. Son mot de passe retenu est effacé."
+    );
+    assert_eq!(
+        delete_question("vps-prod", 0, 0, &[]),
+        "Supprimer vps-prod ?"
+    );
+    assert_eq!(
+        delete_question("aws", 1, 3, &[SecretKey]),
+        "Supprimer aws ? 1 onglet y est ouvert, 3 copies sont en cours. Sa clé secrète retenue est effacée."
+    );
+    assert_eq!(
+        delete_question("x", 0, 0, &[Password, Passphrase]),
+        "Supprimer x ? Ses secrets retenus sont effacés."
+    );
+    assert_eq!(
+        applied_line(true, 1),
+        "Appliqué. La session ouverte garde les anciens réglages jusqu'à la déconnexion · 1 copie en cours continue."
+    );
+    assert_eq!(applied_line(false, 1), "Appliqué.");
+    assert_eq!(
+        applied_line(true, 0),
+        "Appliqué. La session ouverte garde les anciens réglages jusqu'à la déconnexion."
+    );
+}
+
+#[test]
+fn a_kept_secret_goes_only_to_its_server() {
+    let store = MemoryStore::default();
+    let mut book = Book::default();
+    let id = book.create(sftp("vps", "vps-old", "deploy")).unwrap();
+    let old = book.find(id).unwrap().clone();
+    assert_eq!(
+        remember(&store, &old, SecretSlot::Password, &Secret::new("hunter2")),
+        None
+    );
+    assert_eq!(
+        recall(&store, &old, SecretSlot::Password)
+            .unwrap()
+            .unwrap()
+            .expose(),
+        "hunter2"
+    );
+    // settings.json reset or restored: the same c1 now names another server
+    let mut other = sftp("vps", "203.0.113.10", "root");
+    other.id = id;
+    assert_eq!(recall(&store, &other, SecretSlot::Password).unwrap(), None);
+    assert!(
+        store.targets().is_empty(),
+        "the old secret is removed, never sent"
+    );
+}
+
+#[test]
+fn a_connection_of_a_day_keeps_no_secret() {
+    let store = MemoryStore::default();
+    let mut day = sftp("x", "203.0.113.10", "deploy");
+    day.id = ConnectionId::Typed(1);
+    assert_eq!(
+        remember(&store, &day, SecretSlot::Password, &Secret::new("hunter2")),
+        None
+    );
+    assert!(store.targets().is_empty(), "{:?}", store.targets());
+    assert_eq!(recall(&store, &day, SecretSlot::Password).unwrap(), None);
+}

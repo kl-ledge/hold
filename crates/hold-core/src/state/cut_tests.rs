@@ -225,6 +225,7 @@ fn a_resume_taken_out_of_the_queue_brings_its_card_back() {
     let disk = || Lanes {
         disks: vec![1],
         network: false,
+        connections: Vec::new(),
     };
     let first = core.cut_resume(ids[0]).ops.remove(0);
     assert_eq!(core.on_op_lanes(first.id, disk()).op_run, [first.id]);
@@ -265,6 +266,7 @@ fn the_window_stays_while_a_cut_copy_waits() {
     let lanes = Lanes {
         disks: vec![1],
         network: false,
+        connections: Vec::new(),
     };
     core.on_op_lanes(job.id, lanes);
     core.on_op_done(job.id, Outcome::default());
