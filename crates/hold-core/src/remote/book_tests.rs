@@ -100,11 +100,21 @@ fn delete_forgets_its_secrets_and_only_its() {
     let a = book.create(sftp("a", "h", "u")).unwrap();
     let b = book.create(sftp("b", "h", "u")).unwrap();
     assert_eq!(
-        remember(&store, a, SecretSlot::Password, &Secret::new("x")),
+        remember(
+            &store,
+            book.find(a).unwrap(),
+            SecretSlot::Password,
+            &Secret::new("x")
+        ),
         None
     );
     assert_eq!(
-        remember(&store, b, SecretSlot::Password, &Secret::new("y")),
+        remember(
+            &store,
+            book.find(b).unwrap(),
+            SecretSlot::Password,
+            &Secret::new("y")
+        ),
         None
     );
     let (gone, alert) = book.delete(a, &store).unwrap();
@@ -126,12 +136,9 @@ fn delete_forgets_its_secrets_and_only_its() {
 fn a_store_error_does_not_block_and_gives_the_alert_line() {
     let store = MemoryStore::default();
     store.fail_with(Some("le profil itinérant n'est pas disponible"));
-    let alert = remember(
-        &store,
-        ConnectionId::Saved(1),
-        SecretSlot::Password,
-        &Secret::new("x"),
-    );
+    let mut c = sftp("x", "h", "u");
+    c.id = ConnectionId::Saved(1);
+    let alert = remember(&store, &c, SecretSlot::Password, &Secret::new("x"));
     assert_eq!(
         alert.as_deref(),
         Some(
@@ -294,7 +301,12 @@ fn settings_keep_connections_without_a_secret_and_an_earlier_hold_keeps_them() {
     let id = book.create(c).unwrap();
     let secret = "S3cr3t-Hunter2-Zq9";
     assert_eq!(
-        remember(&store, id, SecretSlot::Password, &Secret::new(secret)),
+        remember(
+            &store,
+            book.find(id).unwrap(),
+            SecretSlot::Password,
+            &Secret::new(secret)
+        ),
         None
     );
     let mut settings = Settings::default();
@@ -393,4 +405,44 @@ fn the_delete_question_and_the_applied_line() {
         applied_line(true, 0),
         "Appliqué. La session ouverte garde les anciens réglages jusqu'à la déconnexion."
     );
+}
+
+#[test]
+fn a_kept_secret_goes_only_to_its_server() {
+    let store = MemoryStore::default();
+    let mut book = Book::default();
+    let id = book.create(sftp("vps", "vps-old", "deploy")).unwrap();
+    let old = book.find(id).unwrap().clone();
+    assert_eq!(
+        remember(&store, &old, SecretSlot::Password, &Secret::new("hunter2")),
+        None
+    );
+    assert_eq!(
+        recall(&store, &old, SecretSlot::Password)
+            .unwrap()
+            .unwrap()
+            .expose(),
+        "hunter2"
+    );
+    // settings.json reset or restored: the same c1 now names another server
+    let mut other = sftp("vps", "203.0.113.10", "root");
+    other.id = id;
+    assert_eq!(recall(&store, &other, SecretSlot::Password).unwrap(), None);
+    assert!(
+        store.targets().is_empty(),
+        "the old secret is removed, never sent"
+    );
+}
+
+#[test]
+fn a_connection_of_a_day_keeps_no_secret() {
+    let store = MemoryStore::default();
+    let mut day = sftp("x", "203.0.113.10", "deploy");
+    day.id = ConnectionId::Typed(1);
+    assert_eq!(
+        remember(&store, &day, SecretSlot::Password, &Secret::new("hunter2")),
+        None
+    );
+    assert!(store.targets().is_empty(), "{:?}", store.targets());
+    assert_eq!(recall(&store, &day, SecretSlot::Password).unwrap(), None);
 }

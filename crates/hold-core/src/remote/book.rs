@@ -482,19 +482,37 @@ fn check_group<'a>(
     Ok(name.to_string())
 }
 
-/// Keeps `secret` of `id` in `store` when the person asked to (« Retenir »). Never blocks the
-/// connection: on Windows' refusal, the secret stays in memory and this gives the alert line
-/// of the spec.
+/// Keeps `secret` of `connection` in `store` when the person asked to (« Retenir »), for its
+/// server. Never blocks the connection: on Windows' refusal, the secret stays in memory and
+/// this gives the alert line of the spec. A connection of a day keeps nothing (decision 159).
 pub fn remember(
     store: &dyn SecretStore,
-    id: ConnectionId,
+    connection: &Connection,
     slot: SecretSlot,
     secret: &Secret,
 ) -> Option<String> {
+    let target = slot.target(connection.id)?;
     store
-        .put(&slot.target(id), secret)
+        .put(&target, &connection.server(), secret)
         .err()
         .map(|e| e.alert(slot))
+}
+
+/// The secret `slot` kept for `connection`, if it was kept for its server; `None` for a
+/// connection of a day, or one never kept.
+///
+/// # Errors
+///
+/// What Windows answered (the secret is then asked).
+pub fn recall(
+    store: &dyn SecretStore,
+    connection: &Connection,
+    slot: SecretSlot,
+) -> Result<Option<Secret>, StoreError> {
+    match slot.target(connection.id) {
+        Some(target) => store.get(&target, &connection.server()),
+        None => Ok(None),
+    }
 }
 
 /// The alert when a removed connection's secret could not be forgotten (decision 44).
