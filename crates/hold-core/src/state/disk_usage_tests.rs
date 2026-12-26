@@ -225,8 +225,8 @@ fn unreadable_online_only_and_gone_are_said() {
 }
 
 #[test]
-fn ctrl_shift_u_does_nothing_until_the_pane_comes() {
-    assert!(!Action::DiskUsage.is_coded());
+fn ctrl_shift_u_is_the_measures_key() {
+    assert!(Action::DiskUsage.is_coded());
     let core = listed(r"D:\x", vec![dir("a"), file("b.txt", 10)]);
     let keymap = core.snapshot().keymap;
     let ctrl_shift_u = KeyPress {
@@ -236,11 +236,7 @@ fn ctrl_shift_u_does_nothing_until_the_pane_comes() {
         shift: true,
         ..KeyPress::default()
     };
-    assert_eq!(match_key(&keymap, &ctrl_shift_u), None);
-    // no key of the table gives it, whatever its scheme: nothing the person can press opens the
-    // measure (the core still opens it when told, for the engine and the PR 8)
-    assert!(keymap.iter().all(|b| b.action != Action::DiskUsage));
-    assert!(core.snapshot().disk_usage.is_none());
+    assert_eq!(match_key(&keymap, &ctrl_shift_u), Some(Action::DiskUsage));
 }
 
 #[test]

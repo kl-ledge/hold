@@ -381,6 +381,31 @@ function isMultiRename(value: unknown): boolean {
   );
 }
 
+/** Ctrl Maj F5's window. */
+const LINK_KINDS: readonly string[] = ["shortcut", "symbolic", "junction", "hard"];
+const isLinkKind = (value: unknown) => typeof value === "string" && LINK_KINDS.includes(value);
+const isLinkKindView = (value: unknown) =>
+  isRecord(value) && isLinkKind(value.kind) && typeof value.name === "string" && typeof value.says === "string" && isNullableString(value.refusal);
+const isLinkLine = (value: unknown) =>
+  isRecord(value) && typeof value.from === "string" && typeof value.to === "string" && typeof value.refusal === "string";
+
+function isLinkView(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isCount(value.id) &&
+    typeof value.title === "string" &&
+    typeof value.dest === "string" &&
+    isLinkKind(value.kind) &&
+    Array.isArray(value.kinds) &&
+    value.kinds.every(isLinkKindView) &&
+    Array.isArray(value.lines) &&
+    value.lines.every(isLinkLine) &&
+    typeof value.summary === "string" &&
+    typeof value.button === "string" &&
+    isFlag(value.canCreate)
+  );
+}
+
 /** Alt F7's window. */
 const PLACE_KINDS: readonly string[] = ["indexed", "drive", "otherPane", "selection"];
 const isPlaceChoice = (value: unknown) =>
@@ -575,6 +600,7 @@ const AGENT_OP_KINDS: readonly unknown[] = [
   "rename",
   "newFolder",
   "newFile",
+  "link",
   "extract",
   "compress",
   "check",
@@ -844,6 +870,7 @@ export function isSnapshot(value: unknown): value is Snapshot {
     typeof value.indexTip === "string" &&
     (value.advanced === null || isAdvancedWindow(value.advanced)) &&
     (value.multiRename === null || isMultiRename(value.multiRename)) &&
+    (value.link === null || isLinkView(value.link)) &&
     (value.compare === null || isCompareView(value.compare)) &&
     isSettings(value.settings) &&
     isTheme(value.theme) &&

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-link-confirm"
+description = "Enables the link_confirm command without any pre-configured scope."
+commands.allow = ["link_confirm"]
+
+[[permission]]
+identifier = "deny-link-confirm"
+description = "Denies the link_confirm command without any pre-configured scope."
+commands.deny = ["link_confirm"]
