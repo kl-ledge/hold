@@ -1,0 +1,191 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { DuplicatesView } from "../lib/snapshot";
+
+/** What the duplicates' controls ask Rust; the pane binds them to the commands. */
+export interface DupActions {
+  /** « Chercher les doublons », pressed or released. */
+  search: () => void;
+  /** « Taille minimale », as typed (« 500 Ko »). */
+  setMin: (text: string) => void;
+  /** « Arrêter » while the files are read. */
+  stop: () => void;
+  /** A click on a copy: the cursor goes there and the copy is marked or unmarked. */
+  toggle: (group: number, copy: number) => void;
+  /** « Marquer tous sauf le plus ancien » / « … sauf le plus récent ». */
+  markAllBut: (keep: "oldest" | "newest") => void;
+}
+
+/** « Fichier de Windows ou d’un programme : à laisser. », under a protected copy. */
+export const PROTECTED = "Fichier de Windows ou d’un programme : à laisser.";
+
+const Alert = ({ text }: { text: string }) => (
+  <div className="hold-alert" role="alert">
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7.5v5.5M12 16.5v.01" />
+    </svg>
+    <span>{text}</span>
+  </div>
+);
+
+/**
+ * The line above the list: « Chercher les doublons », « Taille minimale » and, once found, the
+ * groups and what they waste.
+ * @param props - `dups`, the search or `null` while the map shows; `busy`, the measure still walks.
+ * @returns The line.
+ */
+export function DupTools({ dups, busy, act }: { dups: DuplicatesView | null; busy: boolean; act: DupActions }) {
+  const [min, setMin] = useState(dups?.minText ?? "1 Mo");
+  const shown = dups?.minText;
+  // (a size Rust wrote, or read back from what was typed, replaces the field)
+  useEffect(() => {
+    if (shown !== undefined) setMin(shown);
+  }, [shown]);
+  const commit = () => {
+    if (min.trim() !== "" && min !== (shown ?? "1 Mo")) act.setMin(min.trim());
+  };
+  const found = dups !== null && !dups.running && dups.summary !== "";
+  return (
+    <div className="l8-dtools">
+      <button
+        type="button"
+        tabIndex={-1}
+        className="hold-modal-button"
+        aria-pressed={dups !== null}
+        aria-disabled={busy || undefined}
+        onClick={busy ? undefined : act.search}
+      >
+        Chercher les doublons
+      </button>
+      <label className="l8-check">
+        Taille minimale{" "}
+        <input
+          className="hold-modal-field"
+          value={min}
+          aria-label="Taille minimale"
+          spellCheck={false}
+          onChange={(e) => setMin(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") commit();
+            else if (e.key === "Escape") setMin(shown ?? "1 Mo");
+          }}
+        />
+      </label>
+      {found && (
+        <span className="l8-dsum">
+          {boldWaste(dups.summary)}
+          {dups.skippedText !== "" && <small>{dups.skippedText}</small>}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** « 3 groupes · 57,2 Mo à gagner », the size in bold as the mockup writes it. */
+function boldWaste(summary: string) {
+  const m = /^(.* · )(.+)( à gagner)$/.exec(summary);
+  if (!m) return summary;
+  return (
+    <>
+      {m[1]}
+      <b>{m[2]}</b>
+      {m[3]}
+    </>
+  );
+}
+
+/**
+ * The search below the line: the reading, nothing found, or the groups with their marks and the
+ * footer that says what F8 sends to the bin.
+ * @param props - `dups`, the search; `act`, its commands.
+ * @returns The body of the pane.
+ */
+export function DupBody({ dups, act }: { dups: DuplicatesView; act: DupActions }) {
+  const list = useRef<HTMLDivElement>(null);
+  const [cg, cc] = dups.cursor;
+  // (the copy under the cursor stays in sight)
+  useLayoutEffect(() => {
+    list.current?.querySelector<HTMLElement>(".l8-dup.is-cursor")?.scrollIntoView?.({ block: "nearest" });
+  }, [cg, cc]);
+  if (dups.running)
+    return (
+      <div className="l8-dread" role="status">
+        <span>{dups.readingText}</span>
+        <span
+          className="hold-copy-bar"
+          role="progressbar"
+          aria-label="Lecture"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={dups.toRead > 0 ? Math.round((dups.read / dups.toRead) * 100) : 0}
+        >
+          <span style={{ width: `${dups.toRead > 0 ? (dups.read / dups.toRead) * 100 : 0}%` }} />
+        </span>
+        <button type="button" tabIndex={-1} className="hold-modal-button" onClick={act.stop}>
+          Arrêter
+        </button>
+      </div>
+    );
+  if (dups.noneText !== "")
+    return (
+      <div className="l8-dnone" role="status">
+        <span>{dups.noneText}</span>
+        <small>Baissez la taille minimale pour chercher plus petit.</small>
+      </div>
+    );
+  if (dups.cancelled || dups.groups.length === 0) return null;
+  return (
+    <>
+      <div className="l8-dtools">
+        <button type="button" tabIndex={-1} className="hold-modal-button" onClick={() => act.markAllBut("oldest")}>
+          Marquer tous sauf le plus ancien
+        </button>
+        <button type="button" tabIndex={-1} className="hold-modal-button" onClick={() => act.markAllBut("newest")}>
+          … sauf le plus récent
+        </button>
+      </div>
+      {dups.say !== "" && <Alert text={dups.say} />}
+      <div ref={list} className="l8-ulist l8-dlist">
+        {dups.groups.map((group, g) => (
+          <div key={`${g}:${group.name}`} role="group" aria-label={group.name}>
+            <div className="l8-dgroup">{boldTitle(group.title, group.name)}</div>
+            {group.copies.map((copy, c) => (
+              <button
+                key={copy.path}
+                type="button"
+                tabIndex={-1}
+                className={`l8-dup${copy.marked ? " is-marked" : ""}${copy.protected ? " is-off" : ""}${g === cg && c === cc ? " is-cursor" : ""}`}
+                aria-pressed={copy.marked}
+                onClick={() => act.toggle(g, c)}
+              >
+                <span className="l8-dmark" />
+                <span className="l8-dpath" title={copy.path}>
+                  {copy.folder}
+                </span>
+                <span className="l8-ddate">{copy.date}</span>
+                {copy.protected && <span className="l8-dwhy">{PROTECTED}</span>}
+              </button>
+            ))}
+          </div>
+        ))}
+      </div>
+      <div className="l8-dfoot" role="status">
+        {dups.footer}
+      </div>
+    </>
+  );
+}
+
+/** « 4 exemplaires de IMG_2041.jpg, 3,8 Mo chacun · 11,4 Mo à gagner », its head (up to the name) in bold as the mockup writes it. */
+function boldTitle(title: string, name: string) {
+  const at = title.indexOf(name);
+  if (at < 0) return <b>{title}</b>;
+  const end = at + name.length;
+  return (
+    <>
+      <b>{title.slice(0, end)}</b>
+      {title.slice(end)}
+    </>
+  );
+}

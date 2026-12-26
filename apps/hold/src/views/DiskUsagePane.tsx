@@ -1,8 +1,19 @@
 import { useLayoutEffect, useRef, type CSSProperties } from "react";
-import { diskUsageEnter, diskUsageStop, diskUsageUp } from "../lib/ipc";
+import {
+  diskUsageEnter,
+  diskUsageStop,
+  diskUsageUp,
+  duplicatesClose,
+  duplicatesMarkAllBut,
+  duplicatesSetMin,
+  duplicatesStart,
+  duplicatesStop,
+  duplicatesToggle,
+} from "../lib/ipc";
 import { counted, NBSP, sizeFr } from "../lib/format";
 import { send } from "../lib/send";
-import type { DiskUsageView, UsageCellView, UsageRowView } from "../lib/snapshot";
+import type { DiskUsageView, DuplicatesView, UsageCellView, UsageRowView } from "../lib/snapshot";
+import { DupBody, DupTools, type DupActions } from "./Duplicates";
 
 const FOLDER = "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z";
 
@@ -16,6 +27,17 @@ const percent = (share: number) => `${Math.round(share * 100)}${NBSP}%`;
 const enter = (row: number) => send("disk_usage_enter", diskUsageEnter(row));
 const up = () => send("disk_usage_up", diskUsageUp());
 const stop = () => send("disk_usage_stop", diskUsageStop());
+
+/** The duplicates' controls, as commands (PR 21). */
+const dupAct = (open: boolean): DupActions => ({
+  search: open ? () => send("duplicates_close", duplicatesClose()) : () => send("duplicates_start", duplicatesStart()),
+  setMin: (text) => send("duplicates_set_min", duplicatesSetMin(text)),
+  stop: () => send("duplicates_stop", duplicatesStop()),
+  toggle: (group, copy) => send("duplicates_toggle", duplicatesToggle(group, copy)),
+  markAllBut: (keep) => send("duplicates_mark_all_but", duplicatesMarkAllBut(keep)),
+});
+const DUP_OPEN = dupAct(true);
+const DUP_SHUT = dupAct(false);
 
 const FolderIcon = () => (
   <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" className="is-folder">
@@ -97,10 +119,10 @@ function Cell({ cell, rows, total, k, cursor }: { cell: UsageCellView; rows: Usa
  * each with its bar. While the walk goes on, « Mesure… N fichiers » and « Arrêter ». A click on
  * a folder goes into it, « .. » goes up. The keys are Rust's: Tab gives them to the measure
  * (decision 70, `keys`), whose edge is then the coral one.
- * @param props - `view`, the snapshot's measure.
+ * @param props - `view`, the snapshot's measure; `dups`, « Chercher les doublons » in it, or `null` while the map shows.
  * @returns The pane.
  */
-export function DiskUsagePane({ view }: { view: DiskUsageView }) {
+export function DiskUsagePane({ view, dups = null }: { view: DiskUsageView; dups?: DuplicatesView | null }) {
   const list = useRef<HTMLDivElement>(null);
   const biggest = view.rows[0]?.size ?? 0;
   const notes = usageNotes(view);
@@ -139,50 +161,57 @@ export function DiskUsagePane({ view }: { view: DiskUsageView }) {
           </span>
         )}
       </div>
-      <div className="l8-map" role="img" aria-label={`Carte des tailles de ${view.path}`}>
-        {view.cells.map((cell, k) => (
-          <Cell key={cell.row ?? "rest"} cell={cell} rows={view.rows} total={view.total} k={k} cursor={view.cursor} />
-        ))}
-      </div>
-      <div ref={list} className="l8-ulist" role="list">
-        {view.canGoUp && (
-          <button type="button" tabIndex={-1} role="listitem" className="l8-urow" onClick={up}>
-            <span>
-              <FolderIcon />
-              <span>..</span>
-            </span>
-            <span />
-            <span />
-            <span />
-          </button>
-        )}
-        {view.rows.map((row, i) => (
-          <button
-            key={row.name}
-            type="button"
-            tabIndex={-1}
-            role="listitem"
-            className={`l8-urow${row.dir ? "" : " is-file"}${i === view.cursor ? " is-cursor" : ""}`}
-            onClick={row.dir ? () => enter(i) : undefined}
-          >
-            <span>
-              {row.dir ? <FolderIcon /> : <FileIcon />}
-              <span title={`${row.name} : ${counted(row.files, "fichier", "fichiers")}`}>{row.name}</span>
-            </span>
-            <span className="l8-bar">
-              <span style={{ width: `${biggest > 0 ? (row.size / biggest) * 100 : 0}%` }} />
-            </span>
-            <span className="is-num">{sizeFr(row.size)}</span>
-            <span className="is-pct">{percent(row.share)}</span>
-          </button>
-        ))}
-      </div>
-      {notes.length > 0 && (
-        <div className="l8-usage-notes" role="status">
-          {notes.map((note) => (
-            <span key={note}>{note}</span>
-          ))}
-        </div>
+      <DupTools dups={dups} busy={view.running} act={dups ? DUP_OPEN : DUP_SHUT} />
+      {dups ? (
+        <DupBody dups={dups} act={DUP_OPEN} />
+      ) : (
+        <>
+          <div className="l8-map" role="img" aria-label={`Carte des tailles de ${view.path}`}>
+            {view.cells.map((cell, k) => (
+              <Cell key={cell.row ?? "rest"} cell={cell} rows={view.rows} total={view.total} k={k} cursor={view.cursor} />
+            ))}
+          </div>
+          <div ref={list} className="l8-ulist" role="list">
+            {view.canGoUp && (
+              <button type="button" tabIndex={-1} role="listitem" className="l8-urow" onClick={up}>
+                <span>
+                  <FolderIcon />
+                  <span>..</span>
+                </span>
+                <span />
+                <span />
+                <span />
+              </button>
+            )}
+            {view.rows.map((row, i) => (
+              <button
+                key={row.name}
+                type="button"
+                tabIndex={-1}
+                role="listitem"
+                className={`l8-urow${row.dir ? "" : " is-file"}${i === view.cursor ? " is-cursor" : ""}`}
+                onClick={row.dir ? () => enter(i) : undefined}
+              >
+                <span>
+                  {row.dir ? <FolderIcon /> : <FileIcon />}
+                  <span title={`${row.name} : ${counted(row.files, "fichier", "fichiers")}`}>{row.name}</span>
+                </span>
+                <span className="l8-bar">
+                  <span style={{ width: `${biggest > 0 ? (row.size / biggest) * 100 : 0}%` }} />
+                </span>
+                <span className="is-num">{sizeFr(row.size)}</span>
+                <span className="is-pct">{percent(row.share)}</span>
+              </button>
+            ))}
+          </div>
+          {notes.length > 0 && (
+            <div className="l8-usage-notes" role="status">
+              {notes.map((note) => (
+                <span key={note}>{note}</span>
+              ))}
+            </div>
+          )}
+        </>
       )}
     </section>
   );

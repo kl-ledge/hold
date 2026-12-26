@@ -7,6 +7,7 @@
  */
 
 import type {
+  DuplicatesView,
   Advanced,
   AdvancedWindow,
   Action,
@@ -774,6 +775,57 @@ function isDiskUsage(value: unknown): value is DiskUsageView {
   );
 }
 
+const isStr = (value: unknown): value is string => typeof value === "string";
+
+/** A copy of « Chercher les doublons ». */
+const isDupCopy = (value: unknown) =>
+  isRecord(value) &&
+  isStr(value.folder) &&
+  isStr(value.path) &&
+  isStr(value.date) &&
+  typeof value.modifiedMs === "number" &&
+  typeof value.marked === "boolean" &&
+  typeof value.protected === "boolean" &&
+  isCount(value.links);
+
+/** A group of « Chercher les doublons »: one content, two copies at least. */
+const isDupGroup = (value: unknown) =>
+  isRecord(value) &&
+  isStr(value.title) &&
+  isStr(value.name) &&
+  isCount(value.size) &&
+  isCount(value.wasted) &&
+  Array.isArray(value.copies) &&
+  value.copies.every(isDupCopy);
+
+function isDuplicates(value: unknown): value is DuplicatesView {
+  if (!isRecord(value)) return false;
+  const groups = value.groups;
+  const cursor = value.cursor;
+  return (
+    isStr(value.path) &&
+    isCount(value.min) &&
+    isStr(value.minText) &&
+    typeof value.running === "boolean" &&
+    isCount(value.read) &&
+    isCount(value.toRead) &&
+    isStr(value.readingText) &&
+    typeof value.cancelled === "boolean" &&
+    Array.isArray(groups) &&
+    groups.every(isDupGroup) &&
+    isStr(value.summary) &&
+    isStr(value.skippedText) &&
+    isStr(value.noneText) &&
+    isStr(value.say) &&
+    isStr(value.footer) &&
+    isCount(value.marked) &&
+    isCount(value.markedBytes) &&
+    Array.isArray(cursor) &&
+    cursor.length === 2 &&
+    cursor.every(isCount)
+  );
+}
+
 function isUsageRow(value: unknown): value is UsageRowView {
   return (
     isRecord(value) &&
@@ -884,6 +936,8 @@ export function isSnapshot(value: unknown): value is Snapshot {
     (value.dialog === null || isDialog(value.dialog)) &&
     (value.preview === null || isPreview(value.preview)) &&
     (value.diskUsage === null || isDiskUsage(value.diskUsage)) &&
+    // TODO(PR 21 fixture): `undefined` until snapshot.json carries `duplicates`
+    (value.duplicates === undefined || value.duplicates === null || isDuplicates(value.duplicates)) &&
     (value.viewer === null || isViewer(value.viewer)) &&
     (value.search === null || isSearch(value.search)) &&
     typeof value.indexTip === "string" &&
