@@ -426,11 +426,6 @@
       "context": "list"
     },
     {
-      "keys": "Ctrl+B",
-      "action": "flatView",
-      "context": "list"
-    },
-    {
       "keys": "F3",
       "action": "view",
       "context": "list"

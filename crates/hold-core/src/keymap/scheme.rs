@@ -23,6 +23,7 @@ pub enum KeyScheme {
 /// in both schemes, reserved (decision 16).
 const NOT_YET: &[(&str, Action)] = &[
     ("Ctrl+F8", Action::TreeView),
+    ("Ctrl+B", Action::FlatView),
     ("F11", Action::FullScreen),
     ("Ctrl+K", Action::CommandPalette),
     ("Ctrl+Shift+P", Action::CommandPalette),
