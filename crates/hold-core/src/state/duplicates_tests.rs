@@ -366,32 +366,17 @@ fn f8_sends_the_marks_to_the_bin_and_ctrl_z_brings_them_back() {
 }
 
 #[test]
-fn nothing_is_shown_to_the_front_yet() {
-    let mut core = searched();
-    core.duplicates_toggle(1, 0);
-    let json = serde_json::to_string(&core.snapshot()).unwrap();
-    for word in [
-        "\"duplicates\"",
-        "doublon",
-        "exemplaire",
-        "IMG_2041",
-        "clip.mp4",
-    ] {
-        assert!(
-            !json.to_lowercase().contains(&word.to_lowercase()),
-            "the snapshot says {word}"
-        );
-    }
-    for a in crate::keymap::all_actions() {
-        let name = format!("{a:?}").to_lowercase();
-        assert!(!name.contains("dup") || name == "duplicate", "{name}");
-    }
-    // the measure's keys: Space and F8 there do nothing, as before
-    act(&mut core, Action::OtherPane);
-    assert!(core.snapshot().disk_usage.unwrap().keys);
-    let fx = act(&mut core, Action::Delete);
-    assert!(fx.bin_checks.is_empty() && fx.ops.is_empty());
-    act(&mut core, Action::Mark);
-    assert_eq!(core.duplicates_view().unwrap().marked, 1);
-    assert_eq!(core.dialog_shown(), 0, "no Delete window");
+fn the_snapshot_says_duplicates_only_once_a_search_is_started() {
+    let mut core = measured();
+    let json = serde_json::to_value(core.snapshot()).unwrap();
+    assert_eq!(
+        json["duplicates"],
+        serde_json::Value::Null,
+        "no search: null"
+    );
+    let job = core.duplicates_start().duplicates.unwrap();
+    core.on_duplicates(job.token, DupNews::Done(outcome()));
+    let json = serde_json::to_value(core.snapshot()).unwrap();
+    assert_eq!(json["duplicates"]["groups"][0]["name"], "IMG_2041.jpg");
+    assert_eq!(json["duplicates"]["cursor"], serde_json::json!([0, 0]));
 }
