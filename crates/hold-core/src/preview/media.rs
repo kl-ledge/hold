@@ -57,7 +57,7 @@ pub(super) fn media(head: &[u8]) -> Option<Media> {
     if head.starts_with(b"fLaC") {
         return sound("audio/flac");
     }
-    if head.starts_with(b"ID3") && head.len() >= 10 {
+    if is_id3(head) {
         return sound("audio/mpeg");
     }
     frame(head)
@@ -66,15 +66,28 @@ pub(super) fn media(head: &[u8]) -> Option<Media> {
 /// The first bytes of an ASF file (WMV, WMA): its header object's GUID.
 const ASF: &[u8] = b"\x30\x26\xb2\x75\x8e\x66\xcf\x11\xa6\xd9\x00\xaa\x00\x62\xce\x6c";
 
-/// An ISO file (`ftyp`) by its major brand: HEIF and AVIF are pictures.
+/// An ID3v2 tag's header: `ID3`, a version of 2 to 4, a revision, flags, then a size in four bytes of
+/// seven bits each. (A text that begins with the letters is no tag.)
+fn is_id3(head: &[u8]) -> bool {
+    match head.get(..10) {
+        Some([b'I', b'D', b'3', version, revision, _, size @ ..]) => {
+            (2..=4).contains(version) && *revision != 0xFF && size.iter().all(|b| *b < 0x80)
+        }
+        _ => false,
+    }
+}
+
+/// An ISO file (`ftyp`) by its major brand: only the brands of videos and sounds are. Other ISO files
+/// are pictures (HEIF, AVIF, a Canon RAW's `crx `, JPEG 2000) or what nobody plays.
 fn iso(brand: &[u8]) -> Option<Media> {
     let (mime, video) = match brand {
-        b"heic" | b"heix" | b"heim" | b"heis" | b"hevc" | b"hevx" | b"hevm" | b"hevs" | b"mif1"
-        | b"msf1" | b"avif" | b"avis" => return None,
         b"M4A " | b"M4B " | b"M4P " => ("audio/mp4", false),
         b"qt  " => ("video/quicktime", true),
         [b'3', b'g', ..] => ("video/3gpp", true),
-        _ => ("video/mp4", true),
+        b"isom" | b"iso2" | b"iso3" | b"iso4" | b"iso5" | b"iso6" | b"mp41" | b"mp42" | b"mp71"
+        | b"avc1" | b"dash" | b"M4V " | b"M4VH" | b"M4VP" | b"f4v " | b"f4p " | b"mmp4"
+        | b"MSNV" | b"NDAS" | b"XAVC" => ("video/mp4", true),
+        _ => return None,
     };
     Some(Media { mime, video })
 }
@@ -419,6 +432,34 @@ mod tests {
         assert_eq!(media(&ftyp(b"M4A ")), sound("audio/mp4"));
         assert_eq!(media(&ftyp(b"M4B ")), sound("audio/mp4"));
         assert_eq!(media(&ftyp(b"3gp5")), video("video/3gpp"));
+    }
+
+    #[test]
+    fn a_brand_that_is_no_known_video_or_sound_is_not_one() {
+        // (a Canon RAW, a JPEG 2000, a brand nobody has)
+        for brand in [b"crx ", b"jp2 ", b"zzzz"] {
+            let brand_text = String::from_utf8_lossy(brand);
+            assert_eq!(media(&ftyp(brand)), None, "{brand_text}");
+        }
+        for brand in [
+            b"isom", b"iso5", b"mp42", b"avc1", b"dash", b"M4V ", b"f4v ", b"MSNV",
+        ] {
+            let brand_text = String::from_utf8_lossy(brand);
+            assert_eq!(media(&ftyp(brand)), video("video/mp4"), "{brand_text}");
+        }
+    }
+
+    #[test]
+    fn only_a_true_id3_header_is_a_tag() {
+        assert_eq!(media(b"ID3 : les balises"), None);
+        assert_eq!(media(b"ID3\x05\0\0\0\0\0\x23"), None, "no version 5");
+        assert_eq!(media(b"ID3\x03\xff\0\0\0\0\x23"), None, "no revision 0xFF");
+        assert_eq!(
+            media(b"ID3\x03\0\0\0\0\x80\x23"),
+            None,
+            "a size byte of 7 bits"
+        );
+        assert_eq!(media(b"ID3\x02\0\0\x7f\x7f\x7f\x7f"), sound("audio/mpeg"));
     }
 
     #[test]
