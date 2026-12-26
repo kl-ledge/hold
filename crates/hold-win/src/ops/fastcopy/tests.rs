@@ -1721,6 +1721,134 @@ fn a_replacement_held_for_a_moment_is_made_and_the_old_file_kept() {
     }
 }
 
+/// `p` read by another program that lets it be deleted, as an antivirus does.
+fn read_by_another(p: &Path) -> std::fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1 | 2 | 4)
+        .open(p)
+        .unwrap()
+}
+
+/// `dir` by its drive, and by this machine's own share of it where there is one.
+fn near_and_far(dir: &Path) -> Vec<PathBuf> {
+    let text = dir.to_str().unwrap();
+    let far = PathBuf::from(format!(r"\\localhost\{}${}", &text[..1], &text[2..]));
+    let mut dirs = vec![dir.to_path_buf()];
+    if far.is_dir() {
+        dirs.push(far);
+    } else {
+        eprintln!("not tried on a share: {} is not there", far.display());
+    }
+    dirs
+}
+
+/// Where there is no bin, an old file that another program reads (and lets go: an antivirus) is
+/// replaced all the same, and the shell's engine, which would ask again, is not called (issue 167):
+/// at once on a disk, once the reading ends on a share.
+#[test]
+fn an_old_file_being_read_is_replaced_without_a_bin() {
+    let b = Scratch::new("replace-read");
+    for (far, dir) in near_and_far(&b.0).into_iter().enumerate() {
+        for kind in [Transfer::Copy, Transfer::Move] {
+            let (src, dst) = (dir.join("source"), dir.join("cible"));
+            for d in [&src, &dst] {
+                std::fs::create_dir_all(d).unwrap();
+            }
+            let (from, to) = (src.join("a.txt"), dst.join("a.txt"));
+            std::fs::write(&from, "neuf").unwrap();
+            std::fs::write(&to, "ancien").unwrap();
+            let mut t = answering(Resolve::Replace);
+            let still = Arc::new(Mutex::new(None));
+            let (at, keep) = (to.clone(), still.clone());
+            // (read from the answer on)
+            t.ask = Some(Box::new(move |_| {
+                let file = read_by_another(&at);
+                if far == 0 {
+                    *lock(&keep) = Some(file);
+                } else {
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(100));
+                        drop(file);
+                    });
+                }
+                Some(vec![Resolve::Replace])
+            }));
+            let r = guard::with_no_shell(|| {
+                transfer(kind, std::slice::from_ref(&from), &dst, Arc::new(t))
+            });
+            assert!(r.unwrap(), "{kind:?} {}", dir.display());
+            assert_eq!(std::fs::read_to_string(&to).unwrap(), "neuf");
+            assert_eq!(from.exists(), kind == Transfer::Copy);
+            if let Some(mut old) = lock(&still).take() {
+                let mut text = String::new();
+                std::io::Read::read_to_string(&mut old, &mut text).unwrap();
+                assert_eq!(text, "ancien", "its reader keeps the old one");
+            }
+        }
+    }
+}
+
+/// Where there is a bin, one that could not take the old file, open for now, is not gone round: the
+/// old file would go for good as soon as it is let go.
+#[test]
+fn an_open_old_file_is_not_replaced_beside_a_bin() {
+    let b = Scratch::new("replace-read-bin");
+    let (from, to) = (b.0.join("neuf.txt"), b.0.join("a.txt"));
+    if super::super::fastrecycle::bin_refuses_any(std::slice::from_ref(&to)) {
+        eprintln!("not run: no bin for {}", to.display());
+        return;
+    }
+    std::fs::write(&from, "neuf").unwrap();
+    std::fs::write(&to, "ancien").unwrap();
+    let _reader = read_by_another(&to);
+    let mut t = tracker();
+    t.on_replaced = Some(Box::new(|_| fileops::Kept::No));
+    let r = replace_into(&from, &to, None, &t);
+    assert!(matches!(r, Err(NotReplaced::Refused(_))), "{r:?}");
+    assert_eq!(std::fs::read_to_string(&to).unwrap(), "ancien");
+    assert_eq!(std::fs::read_to_string(&from).unwrap(), "neuf");
+}
+
+/// An open old file stays, whole and under its name, when the new one does not come, when it is
+/// being written, and when it is not the one that may be replaced any more.
+#[test]
+fn an_open_old_file_stays_when_it_cannot_be_replaced() {
+    let b = Scratch::new("replace-read-fails");
+    for (i, dir) in near_and_far(&b.0).into_iter().enumerate() {
+        let dir = dir.join(i.to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        let (from, to) = (dir.join("neuf.txt"), dir.join("a.txt"));
+        let text = |p: &Path| std::fs::read_to_string(p).unwrap();
+        std::fs::write(&to, "ancien").unwrap();
+        let only = Seen::now(&to).unwrap();
+        let t = tracker();
+        let replace = || {
+            let refused = ERROR_ACCESS_DENIED.to_hresult().into();
+            replace_open(&from, &to, only, refused, &t)
+        };
+        let reader = read_by_another(&to);
+        assert!(matches!(replace(), Err(NotReplaced::Refused(_))));
+        assert_eq!(text(&to), "ancien");
+        drop(reader);
+
+        std::fs::write(&from, "neuf").unwrap();
+        let writer = std::fs::OpenOptions::new().append(true).open(&to).unwrap();
+        assert!(matches!(replace(), Err(NotReplaced::Refused(_))));
+        assert_eq!((text(&to), text(&from)), ("ancien".into(), "neuf".into()));
+        drop(writer);
+
+        std::fs::write(&to, "changé par un autre").unwrap();
+        let _reader = read_by_another(&to);
+        assert!(matches!(replace(), Err(NotReplaced::Changed)));
+        assert_eq!(text(&to), "changé par un autre");
+        assert_eq!(text(&from), "neuf");
+        assert_eq!(*lock(&t.changed), [to]);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+    }
+}
+
 /// Where every replacement is refused, the wait is that of the first ones: the others say so at once.
 #[test]
 fn replacements_refused_for_good_are_not_waited_for_one_by_one() {
