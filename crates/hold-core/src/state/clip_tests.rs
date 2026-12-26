@@ -511,3 +511,17 @@ fn windows_new_folder_goes_through_f7() {
     assert_eq!(d.kind, DialogKind::NewFolder);
     assert_eq!(d.field.expect("its field").value, "Nouveau dossier");
 }
+
+#[test]
+fn grouped_the_copied_row_is_the_drawn_row() {
+    // review-qa, PR 31 m1: the light lands on the row the view draws, group headers counted
+    let mut core = sample();
+    let tab = tab_view(&core).id;
+    core.group_by(tab, crate::groups::GroupBy::Type);
+    cursor_on(&mut core, "b.txt");
+    let drawn = tab_view(&core).cursor;
+    let fx = act(&mut core, Action::CopyPath);
+    answered(&mut core, &fx, true);
+    let what = core.snapshot().copied.map(|c| c.what);
+    assert_eq!(what, Some(CopiedWhat::Row { row: drawn }));
+}

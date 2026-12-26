@@ -1,0 +1,119 @@
+# Vue à plat, sous-dossiers compris (Ctrl B)
+
+Date : 2026-12-26 · État : **maquette montrée à la propriétaire par coord ; décisions 1 à 5 retenues par pilot-lead le 2026-12-26 à 10:52Z**. Travail hors du lot 8 : sa spec, son plan et ses décisions, numérotées depuis 1.
+
+Maquette, qui fait foi pour les textes, les mesures et les comportements : [`docs/mockups/vue-a-plat/index.html`](../mockups/vue-a-plat/index.html). Elle s'ouvre dans un navigateur et tout s'y clique. Ses captures claires et sombres sont dans [`captures/`](../mockups/vue-a-plat/captures/).
+
+## Intention
+
+La propriétaire a demandé, le 2026-12-26 : « Existe t'il un raccourcis pour voir tout les fichiers du dossier avec tout les fichiers des sous dossier : équivalent ctrl + b de total commander ? ». Elle a ensuite précisé : « Ajoute la mais hors lot 8 avec maquette ». Elle veut voir d'un coup tous les fichiers d'une arborescence pour les trier, les retrouver ou les rassembler.
+
+## Objectifs
+
+- Voir en une liste les fichiers d'un dossier et de tous ses sous-dossiers, et savoir d'où vient chacun.
+- Y travailler comme dans un dossier : trier, filtrer, marquer, ouvrir, copier, déplacer, renommer, supprimer.
+- Rassembler des fichiers épars dans un seul dossier, ou les copier en gardant leurs sous-dossiers.
+
+## Hors du travail
+
+- L'intérieur des archives, les sources distantes, les résultats d'une recherche.
+- Une vue à plat gardée dans la session : au redémarrage, l'onglet redevient son dossier.
+- L'option « Afficher aussi les dossiers » (décision 3).
+
+## À éviter
+
+- Un gros dossier, ou un lecteur réseau lent, qui fige le volet : la lecture se fait à part, et Échap l'arrête.
+- Un troisième style de liste : la vue reprend l'allure des résultats de recherche (décision 2).
+- Suivre une jonction ou un lien et lire deux fois le même dossier, ou tourner en rond.
+- Télécharger un fichier OneDrive en ligne seulement parce qu'il est listé.
+
+## Approches
+
+| | Approche | Pour | Contre |
+|---|---|---|---|
+| **A (retenue)** | Un état du volet, dans son onglet | Comme Total Commander ; Ctrl B et Retour arrière suffisent | — |
+| B | Un onglet de plus, comme les résultats de recherche | Le dossier reste dans son onglet | Un onglet à fermer pour un simple regard ; deux façons de revenir |
+| C | Une recherche « tous les fichiers » dans le dossier | Rien à construire | Six touches au lieu d'une ; un onglet de résultats |
+
+## Comportement
+
+**Entrer et sortir.**
+- `Ctrl B` met le volet actif à plat, sur le dossier qu'il montre.
+- `Ctrl B` à nouveau, ou `Retour arrière`, revient à ce dossier, en vue normale. Le curseur se place sur l'élément du dossier qui contient le fichier où il était : le fichier lui-même, ou le sous-dossier où il se trouve.
+- Changer de dossier quitte aussi la vue à plat : par le fil d'Ariane, un favori, un lecteur ou la ligne de commande.
+
+**Le chemin.** Le fil d'Ariane garde le dossier de départ. Il est précédé de la pastille « À plat », dont l'info-bulle dit « Vue à plat, sous-dossiers compris (Ctrl B) ». Le masque devient `**\*.*` au lieu de `*.*` (décision 1).
+
+**Ce qui est listé.**
+- Seulement les fichiers du dossier et de tous ses sous-dossiers, pas les dossiers eux-mêmes (décision 3).
+- Une colonne **Chemin** suit le nom. Elle est en Geist Mono et donne le sous-dossier de chaque fichier par rapport au dossier de départ (`2025\Énergie\`), vide pour un fichier du dossier même. Elle est raccourcie par le milieu, en gardant le premier et le dernier dossier, comme la colonne Dossier des résultats de recherche (spec du lot 5 ; lot 8, décision 253). Le chemin entier est dans l'info-bulle.
+- Les autres colonnes restent celles du volet : Ext., Taille, Modifié.
+- Le tri garde celui du volet et porte sur toute la liste. Un clic sur un titre de colonne trie, la colonne Chemin comprise. À égalité, l'ordre suit le chemin.
+- Les fichiers cachés et système suivent `Ctrl H`, comme dans un dossier. Un sous-dossier caché n'est pas lu quand `Ctrl H` les masque.
+
+**La lecture.**
+- Elle se fait à part, à basse priorité, comme la mesure du disque (lot 8). La liste se remplit au fil du parcours, sans bouger le curseur.
+- Une barre fine corail court sous le fil d'Ariane, comme pendant une recherche. La ligne grise dit « Lecture… 7 fichiers dans 4 dossiers · Échap arrête ».
+- `Échap` l'arrête : ce qui est lu reste listé. La ligne dit alors « Vue à plat arrêtée · 5 fichiers lus, la suite n'est pas listée · Ctrl B deux fois relance ».
+- Les jonctions et les liens symboliques vers un dossier ne sont pas suivis. Un lien vers un fichier est listé comme un fichier.
+- Un fichier OneDrive en ligne seulement est listé sans être téléchargé. F3 et l'aperçu le traitent comme ailleurs.
+- Un dossier illisible est sauté et compté.
+- Il n'y a pas de limite de nombre : la liste est celle d'un dossier, virtualisée.
+- La vue ne suit pas les changements faits hors de Hold pendant qu'elle est ouverte. `Ctrl B` deux fois relit le dossier. Ce que Hold change lui-même (F6, F8, F2) se met à jour dans la liste, comme dans les résultats de recherche.
+
+**La ligne grise**, sous le fil d'Ariane, une fois la lecture finie :
+- « Vue à plat · 19 fichiers dans 10 dossiers · Ctrl B ou Retour arrière pour revenir ». Le dossier de départ compte parmi les dossiers. Au singulier : « 1 fichier dans 1 dossier ».
+- Avec des marques, elle ajoute « · 3 marqués ».
+- Avec des dossiers illisibles, elle ajoute « · 2 dossiers illisibles, sautés » (« 1 dossier illisible, sauté »). Un clic sur ce compte déplie la liste des dossiers sautés, chacun suivi de sa raison (« : accès refusé »). Un second clic la replie.
+- Le pied du volet dit « 19 fichiers », puis avec des marques « · 3 marqués, 2,5 Mo ».
+
+**Aucun fichier.** Le volet affiche « Aucun fichier », puis « « Vide » et ses 3 sous-dossiers ne contiennent aucun fichier. ». Avec un seul sous-dossier : « « Vide » et son sous-dossier ne contiennent aucun fichier. ». Sans sous-dossier : « « Vide » ne contient aucun fichier. ». La ligne grise dit « Vue à plat · aucun fichier · Ctrl B ou Retour arrière pour revenir ».
+
+**Travailler dans la liste.**
+- Ces touches marchent comme dans un dossier : `Espace` et `Inser`, le filtre rapide `Ctrl S`, `F3`, `Ctrl Q`, `F4`, `F2` et `Maj F6`, `Ctrl M`, `F8`, `Maj Suppr`, le menu contextuel. Elles agissent sur chaque fichier à sa vraie place.
+- `Entrée` ouvre le fichier avec son programme.
+- « Aller au dossier du fichier », dans le menu contextuel, quitte la vue à plat pour le dossier du fichier, le curseur dessus. L'action n'a pas de touche (décision 5).
+- `Ctrl ←` et `Ctrl →` ouvrent le dossier du fichier dans le volet gauche ou droit, le curseur dessus, comme dans les résultats de recherche.
+- L'invite de la ligne de commande montre le dossier du fichier sous le curseur, comme dans les résultats de recherche. Sans fichier, elle montre le dossier de départ.
+- `F7` et `Maj F4` sont refusés dans la ligne d'alerte : « Pas de nouveau dossier dans une vue à plat. », « Pas de nouveau fichier dans une vue à plat. ».
+- Un renommage dans la vue à plat change le nom du fichier dans son propre dossier. Un nom déjà pris y est refusé, comme ailleurs.
+
+**Copier ou déplacer.**
+- `F5` et `F6` ouvrent la fenêtre habituelle, titrée « Copier 3 fichiers » ou « Déplacer 3 fichiers ». Elle propose le dossier de l'autre volet.
+- Elle liste où va chaque fichier et ajoute une case, **« Garder les sous-dossiers »**, avec l'aide : « Recrée « 2025\Énergie », « 2026\Garanties »… dans le dossier de destination. Décoché, tous les fichiers vont au même endroit. ».
+- La case est décochée à chaque ouverture (décision 4). Cochée, chaque fichier va dans son chemin relatif sous la destination, et les dossiers manquants sont créés.
+- Deux fichiers de même nom vers le même dossier : la fenêtre le dit (« Deux fichiers s'appellent « contrat-energie.pdf » : la file des copies posera la question habituelle pour le second. »), et la file des copies pose la question des conflits. Sinon, la fenêtre dit « Les copies passent par la file des copies ; Ctrl Z les défait. ».
+- Les copies passent par la file des copies, et `Ctrl Z` les défait. Un déplacement laisse en place les sous-dossiers d'origine, même vidés.
+- Le glisser-déposer depuis la vue à plat fait une copie ou un déplacement sans recréer les sous-dossiers (lot 8, « Au lâcher »).
+
+**Ce qui n'est pas à plat.** Dans une archive, une source distante ou un onglet de résultats, `Ctrl B` est refusé dans la ligne d'alerte : « La vue à plat marche dans un dossier du disque. ». Un lecteur réseau ou un partage `\\serveur\partage` ouvert comme un dossier est un dossier du disque.
+
+**Accès.**
+- La pastille, la ligne grise et le compte des dossiers illisibles ont un nom pour les lecteurs d'écran. Le compte est un bouton avec `aria-expanded`.
+- La fin de la lecture s'annonce une fois dans la région d'état, pas à chaque fichier.
+
+## Décisions prises par Ledge
+
+Retenues par pilot-lead le 2026-12-26 à 10:52Z, sauf mention contraire.
+
+1. **Un état du volet, pas un onglet.** La vue à plat est un état de l'onglet du volet actif. Le fil d'Ariane porte la pastille « À plat » et le masque `**\*.*`. Un onglet verrouillé entre donc dans la vue à plat sur place : il ne quitte pas son dossier (dev-rust2, PR 2). Écarté : un onglet de plus, comme les résultats de recherche.
+2. **L'allure des résultats de recherche.** La ligne grise, la barre corail pendant la lecture et la colonne en Geist Mono existent déjà : Hold n'a pas besoin d'un troisième style de liste.
+3. **Pas d'« Afficher aussi les dossiers ».** Les dossiers s'intercaleraient sans rien apporter à une copie ou à un tri, et « Aller au dossier du fichier » couvre ce besoin. La maquette garde la variante pour comparaison.
+4. **« Garder les sous-dossiers » décoché à chaque ouverture.** Le cas courant de la vue à plat est de rassembler des fichiers épars en un seul dossier, et un choix gardé d'une fois sur l'autre surprendrait.
+5. **« Aller au dossier du fichier » dans le menu contextuel, sans touche à elle.** `Ctrl ←` et `Ctrl →` ouvrent déjà le dossier du fichier dans un volet.
+6. **Le curseur au retour** (Ledge). Il se place sur le fichier où il était, ou sur le sous-dossier qui le contient. Écarté : revenir en haut de la liste.
+7. **Pas de suivi des changements extérieurs** (Ledge). Il n'y a pas de surveillance de toute l'arborescence : `Ctrl B` deux fois relit le dossier. Les changements faits par Hold se reportent dans la liste. Écarté : un `ReadDirectoryChangesW` récursif, coûteux sur un gros dossier.
+8. **« Aller au dossier du fichier » en tête du menu d'un fichier** (dev-rust2, PR 2). La maquette ne montre pas le menu. La ligne ouvre le menu contextuel d'un seul fichier de la vue à plat, seule dans son bloc, au-dessus des lignes de Windows, comme « Ouvrir » dans une archive. Elle n'est pas dans le menu de plusieurs fichiers. Écarté : la placer après « Ouvrir », qui laisserait l'action propre à la vue à plat au milieu des verbes de Windows.
+9. **`Ctrl B` reste réservé jusqu'à ce que la vue soit réelle, et `Ctrl M` y marche avant** (pilot-lead, 2026-12-26 12:58Z, PR 2). La PR 2 code la vue à plat derrière l'action, mais sa touche reste réservée, comme celles des actions « pas encore » : sans la lecture (PR 3) ni la vue (PR 5), elle ouvrirait un dossier vide. La PR 5 la démasque. Le renommage multiple (`Ctrl M`) sur des fichiers de dossiers différents demande sa propre règle de conflits : il vient dans une ligne à part après la PR 3, livrée avant le démasquage, pour que la vue n'apparaisse jamais sans une touche que cette spec dit marcher. Écarté : démasquer dès la PR 2 ; laisser `Ctrl M` refusé à la sortie de la vue.
+
+## Laissé à l'équipe
+
+La forme de l'état dans l'instantané, le parcours (réutiliser celui de la mesure du disque), le découpage exact en PR et les tests. Les règles d'`AGENTS.md` valent : l'état est dans le processus Rust, et le fil de la fenêtre ne fait ni disque ni réseau.
+
+## Fini quand
+
+- Tout ce que la maquette montre marche dans la fenêtre, en sombre et en clair, à un et deux volets, sauf la variante non retenue.
+- Un dossier de 100 000 fichiers se met à plat sans figer le volet, et `Échap` l'arrête tout de suite.
+- Une jonction qui boucle n'est pas suivie, et un dossier illisible est compté sans bloquer la lecture.
+- F5 avec « Garder les sous-dossiers » recrée les chemins ; décoché, tout va dans un seul dossier, et les noms en double posent la question habituelle.
+- `Action::FlatView` est codée (`is_coded`), et `docs/shortcuts.md` et Raccourcis clavier la montrent.

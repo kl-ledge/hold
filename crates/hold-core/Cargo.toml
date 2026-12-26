@@ -11,6 +11,8 @@ serde_json.workspace = true
 regex.workspace = true
 unicode-normalization.workspace = true
 similar = "3.3.0"
+zeroize.workspace = true
+blake3.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

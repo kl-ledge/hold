@@ -116,6 +116,7 @@ fn a_drop_is_undone_by_ctrl_z_as_any_copy() {
             done: vec![Done::Copied {
                 from: p(r"E:\un.jpg"),
                 to: p(r"D:\x\un.jpg"),
+                made: None,
             }],
             ..Outcome::default()
         },

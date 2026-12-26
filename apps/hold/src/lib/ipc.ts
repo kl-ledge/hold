@@ -39,6 +39,8 @@ import type {
   SortKey,
   SyncPart,
   TabId,
+  TagColor,
+  GroupBy,
 } from "./snapshot";
 import { isCompareFilesLines, isCompareFilesSaved, isCompareLines, isRowsPage } from "./snapshotGuards";
 
@@ -587,6 +589,75 @@ export const diskUsageUp = () => intent<void>("disk_usage_up");
  */
 export const diskUsageStop = () => intent<void>("disk_usage_stop");
 
+// ---- Lot 8: the colour tags (« Étiquettes ») ----
+// Nothing of them is in the snapshot: the view asks (decision 216, masked until PR 32).
+
+/**
+ * The view shows the tags: from now on the pages of rows carry them (`RowsPage.tags`), and a change asks for the
+ * rows again (a new generation).
+ * @returns The command's pending result.
+ */
+export const tagsShow = () => intent<void>("tags_show");
+
+/**
+ * « Étiquette › <couleur> »: on the marked entries of tab `tab`, else the one under the cursor; off them when every
+ * one has it.
+ * @param tab - The tab.
+ * @param color - The colour.
+ * @returns The command's pending result.
+ */
+export const tagToggle = (tab: TabId, color: TagColor) => intent<void>("tag_toggle", { tab, color });
+
+/**
+ * « Étiquette › Sans étiquette »: their colours come off.
+ * @param tab - The tab.
+ * @returns The command's pending result.
+ */
+export const tagClear = (tab: TabId) => intent<void>("tag_clear", { tab });
+
+/**
+ * A colour's name changed in Paramètres › Affichage; empty gives its default name back.
+ * @param color - The colour.
+ * @param name - Its new name.
+ * @returns The command's pending result.
+ */
+export const tagRename = (color: TagColor, name: string) => intent<void>("tag_rename", { color, name });
+
+// ---- Lot 8: « Regrouper par » (masked until PR 32, decision 216) ----
+
+/**
+ * « Regrouper par › … » in tab `tab`'s menu: its list grouped by `by` (« Rien »: `none`). The folded groups open again.
+ * @param tab - The tab.
+ * @param by - The grouping.
+ * @returns The command's pending result.
+ */
+export const groupBy = (tab: TabId, by: GroupBy) => intent<void>("group_by", { tab, by });
+
+/**
+ * A click on the group header at `row` of tab `tab`: its group folds, or opens.
+ * @param tab - The tab.
+ * @param row - The header's row.
+ * @returns The command's pending result.
+ */
+export const groupToggle = (tab: TabId, row: number) => intent<void>("group_toggle", { tab, row });
+
+/**
+ * The six names, in the menu's order (« Rouge »… until renamed).
+ * @returns The names.
+ */
+export const tagNames = () => invoke<string[]>("tag_names");
+
+/**
+ * How many tagged paths are not found: « N étiquettes sur des fichiers introuvables ».
+ * @returns The count.
+ */
+export const tagOrphans = () => invoke<number>("tag_orphans");
+
+/**
+ * « Les retirer »: the tags of the paths not found are forgotten.
+ * @returns How many.
+ */
+export const tagForgetOrphans = () => invoke<number>("tag_forget_orphans");
 /**
  * « Chercher les doublons » (lot 8, PR 21): the folder measured is searched, once its measure is done (`duplicates` becomes non-null).
  */
@@ -962,6 +1033,26 @@ export const dropHint = async (tab: TabId, into: string | null, items: string[],
   if (!isDropHint(hint)) throw new Error("invalid drop hint");
   return hint;
 };
+
+/**
+ * What the drag picture says while a text or a picture without files (a browser's) hovers tab `tab`, or `into`: « Coller dans Projets », whatever the keys, or why it is refused (decision 213).
+ * @param tab - The tab under the pointer (the active tab for the sidebar).
+ * @param into - The folder under the pointer; `null` for the tab's own folder.
+ * @returns The picture's words.
+ */
+export const contentHint = async (tab: TabId, into: string | null): Promise<DropHint> => {
+  const hint = await invoke<unknown>("content_hint", { tab, into });
+  if (!isDropHint(hint)) throw new Error("invalid drop hint");
+  return hint;
+};
+
+/**
+ * The text or picture of the last drop without files (a browser's), dropped onto tab `tab`, or `into`: written as Ctrl V writes it (decision 212).
+ * @param tab - The tab dropped on (the active tab for the sidebar).
+ * @param into - The folder dropped on; `null` for the tab's own folder.
+ * @returns The command's pending result.
+ */
+export const dropContent = (tab: TabId, into: string | null) => invoke<void>("drop_content", { tab, into });
 
 /**
  * `paths` dropped onto tab `tab`, or `into`: copied or moved through the copy queue at once, without a window; Ctrl Z undoes it.

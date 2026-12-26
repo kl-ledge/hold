@@ -21,6 +21,7 @@ pub mod dnd;
 pub mod drives;
 pub mod duplicates;
 pub mod favorites;
+pub mod groups;
 pub mod jumps;
 pub mod line;
 pub mod links;
@@ -32,6 +33,7 @@ pub mod rows;
 pub mod search;
 pub mod settings;
 pub mod tabs;
+pub mod tags;
 pub mod update;
 
 #[cfg(test)]

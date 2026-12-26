@@ -19,12 +19,14 @@
 pub mod accounts;
 pub mod archive_sys;
 pub mod clipboard;
+pub mod credentials;
 pub mod ctxmenu;
 pub mod desktop;
 pub mod dirsize;
 pub mod disk;
 pub mod dnd;
 pub mod drives;
+pub mod drop_target;
 pub mod env;
 pub mod extpin;
 pub mod idle;
