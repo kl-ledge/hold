@@ -1,0 +1,1133 @@
+//! Copies and moves to, from and between servers (sources distantes, PR 7), for [`RemoteOps`]:
+//! « Garanties et cas limites » of the spec.
+//!
+//! - **Sending** goes to a temporary name of Hold, `.<nom>.hold-<copie>-<n>`, made exclusively.
+//!   After a cut it resumes only when the server computes `check-file` and the hash of what is
+//!   written equals that of the same bytes of the source; otherwise the file starts again.
+//! - **Receiving** never resumes: the file starts again.
+//! - **Verification**, a file done: with `check-file`, the hashes (« vérifié »); else the size
+//!   alone (« copié »).
+//! - **Replacing** on a server: the old file is renamed aside (`.<nom>.hold-<copie>-ancien`), then
+//!   the temporary one to the name, never over a name taken (asked of the server once per
+//!   connection); the old one is never deleted without the person (« Supprimer l'ancien… »).
+//!   On the disk, the old file goes to the recycle bin (through the disk's own operations).
+//! - **Moving** (F6) from a server deletes nothing: the sources are kept (decision 13). From the
+//!   disk, a source goes once its copy is done, as lot 3 does.
+//! - **From one server to another**, the bytes pass through a temporary file of this PC: the room
+//!   is checked first, and it is deleted at the end, when cancelled, and at the next start.
+
+use std::collections::HashMap;
+use std::fs::{self, File, OpenOptions};
+use std::hash::{BuildHasher, Hasher, RandomState};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::UNIX_EPOCH;
+
+use hold_core::ops::messages;
+use hold_core::ops::names::free_name;
+use hold_core::ops::{About, Done, Failure, Mode, OnConflict, Outcome, Progress, Resolve, Source};
+use hold_core::ops::{Stamp, Work};
+use hold_core::remote::{ConnectionId, RemoteLocation};
+use hold_core::state::{Conflict, Facts, RoomChoice};
+use sha2::{Digest, Sha256};
+
+use crate::ops::OpCtl;
+use crate::remote::{RemoteError, Session};
+use crate::remote_journal::{Journal, Stage, Step};
+use crate::remote_ops::{RemoteOps, join, last_name};
+
+/// Bytes between two progress reports.
+const REPORT: u64 = 1 << 20;
+/// Temporary names tried for one file before giving up.
+const NAMES: u32 = 100;
+/// The name of the folders the copies between two servers use in the scratch folder.
+pub(crate) const SCRATCH_PREFIX: &str = "hold-entre-serveurs-";
+
+/// One end of a copy: the disk, or a path on a server.
+#[derive(Clone)]
+enum End {
+    Disk(PathBuf),
+    Server(Arc<dyn Session>, RemoteLocation),
+}
+
+impl End {
+    fn path(&self) -> PathBuf {
+        match self {
+            End::Disk(p) => p.clone(),
+            End::Server(_, at) => at.to_path().unwrap_or_default(),
+        }
+    }
+
+    fn name(&self) -> String {
+        match self {
+            End::Disk(p) => p
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            End::Server(_, at) => last_name(&at.path).to_string(),
+        }
+    }
+
+    fn child(&self, name: &str) -> End {
+        match self {
+            End::Disk(p) => End::Disk(p.join(name)),
+            End::Server(s, at) => End::Server(
+                s.clone(),
+                RemoteLocation {
+                    path: join(&at.path, name),
+                    ..at.clone()
+                },
+            ),
+        }
+    }
+
+    /// The folder it is in; itself for a root.
+    fn parent(&self) -> End {
+        match self {
+            End::Disk(p) => End::Disk(p.parent().map_or_else(|| p.clone(), Path::to_path_buf)),
+            End::Server(s, at) => {
+                let dir = match at.path.rsplit_once('/') {
+                    Some(("", _)) | None => "/".to_string(),
+                    Some((d, _)) => d.to_string(),
+                };
+                End::Server(
+                    s.clone(),
+                    RemoteLocation {
+                        path: dir,
+                        ..at.clone()
+                    },
+                )
+            }
+        }
+    }
+
+    fn stat(&self) -> Result<Option<Stamp>, RemoteError> {
+        match self {
+            End::Disk(p) => match fs::metadata(p) {
+                Ok(m) => Ok(Some(Stamp {
+                    dir: m.is_dir(),
+                    size: if m.is_dir() { 0 } else { m.len() },
+                    modified_ms: m
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                        .map_or(0, |d| d.as_millis() as i64),
+                    id: None,
+                })),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(local(&e)),
+            },
+            End::Server(s, at) => s.stat(&at.path),
+        }
+    }
+
+    /// The names in the folder, each with whether it is a folder.
+    fn list(&self, ctl: &OpCtl) -> Result<Vec<(String, bool)>, RemoteError> {
+        match self {
+            End::Disk(p) => {
+                let mut names = Vec::new();
+                for entry in fs::read_dir(p).map_err(|e| local(&e))? {
+                    let entry = entry.map_err(|e| local(&e))?;
+                    let dir = entry.file_type().is_ok_and(|t| t.is_dir());
+                    names.push((entry.file_name().to_string_lossy().into_owned(), dir));
+                }
+                Ok(names)
+            }
+            End::Server(s, at) => {
+                let mut names = Vec::new();
+                s.list(&at.path, 1000, &|| ctl.cancelled(), &mut |batch| {
+                    names.extend(batch.into_iter().map(|e| (e.name.to_string(), e.is_dir())));
+                })
+                .map_err(|e| RemoteError::Other(format!("{e:?}")))?;
+                Ok(names)
+            }
+        }
+    }
+
+    /// Makes the folder and those above it that are missing.
+    fn make_dirs(&self) -> Result<(), RemoteError> {
+        match self {
+            End::Disk(p) => fs::create_dir_all(p).map_err(|e| local(&e)),
+            End::Server(s, at) => {
+                let mut made = String::new();
+                for part in at.path.split('/').filter(|p| !p.is_empty()) {
+                    made = format!("{made}/{part}");
+                    match s.stat(&made)? {
+                        Some(stamp) if stamp.dir => {}
+                        Some(_) => return Err(RemoteError::Exists),
+                        None => match s.make_dir(&made) {
+                            Ok(()) | Err(RemoteError::Exists) => {}
+                            Err(e) => return Err(e),
+                        },
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+fn local(e: &io::Error) -> RemoteError {
+    RemoteError::Local(e.to_string())
+}
+
+/// What one file's copy left.
+#[derive(Default)]
+struct FileDone {
+    /// Compared by a hash.
+    verified: bool,
+    /// Started again from its beginning after a cut.
+    restarted: bool,
+    /// The old file put aside, its path on the server.
+    old: Option<String>,
+    /// The old file sent to the recycle bin, on the disk.
+    binned: Vec<Done>,
+}
+
+/// A copy under way: its random name part, its counters.
+struct Run<'a> {
+    /// The journal of its sending to servers.
+    journal: Journal,
+    /// The connection of the file being sent.
+    to: Option<ConnectionId>,
+    ops: &'a RemoteOps,
+    ctl: &'a OpCtl,
+    /// `<copie>`: 8 characters of its own.
+    copy: String,
+    progress: Progress,
+    reported: u64,
+    outcome: Outcome,
+    /// Every file copied so far was verified by a hash.
+    all_verified: bool,
+    /// Files copied.
+    files: u64,
+}
+
+/// A random name part of 8 letters and digits, for the temporary names of one copy.
+fn copy_name() -> String {
+    const ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
+    let mut h = RandomState::new().build_hasher();
+    h.write_u128(
+        std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos()),
+    );
+    let mut n = h.finish();
+    (0..8)
+        .map(|_| {
+            let c = ALPHABET[(n % ALPHABET.len() as u64) as usize] as char;
+            n /= ALPHABET.len() as u64;
+            c
+        })
+        .collect()
+}
+
+/// A temporary name of a copy for `name`.
+fn temp_name(name: &str, copy: &str, n: u32) -> String {
+    format!(".{name}.hold-{copy}-{n}")
+}
+
+/// The name an old file is put aside under, on a server.
+fn old_name(name: &str, copy: &str) -> String {
+    format!(".{name}.hold-{copy}-ancien")
+}
+
+/// The SHA-256 of the first `length` bytes of the file `p`.
+fn local_hash(p: &Path, length: u64) -> io::Result<[u8; 32]> {
+    let mut hasher = Sha256::new();
+    let mut f = File::open(p)?.take(length);
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            return Ok(hasher.finalize().into());
+        }
+        hasher.update(&buf[..n]);
+    }
+}
+
+/// Reads `inner`, counting what goes through for the card.
+struct Counted<'r, 'a, R> {
+    inner: R,
+    run: &'r mut Run<'a>,
+}
+
+impl<R: Read> Read for Counted<'_, '_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.run.advance(n as u64);
+        Ok(n)
+    }
+}
+
+/// Writes to `inner`, hashing and counting what goes through.
+struct Hashed<'r, 'a, W> {
+    inner: W,
+    hasher: Sha256,
+    run: &'r mut Run<'a>,
+}
+
+impl<W: Write> Write for Hashed<'_, '_, W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let n = self.inner.write(buf)?;
+        self.hasher.update(&buf[..n]);
+        self.run.advance(n as u64);
+        Ok(n)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// An entry of the plan: what to copy where.
+struct Item {
+    from: End,
+    to: End,
+    dir: bool,
+    size: u64,
+    /// The source's stamp, as planned.
+    stamp: Stamp,
+    /// The top source it belongs to (its index).
+    top: usize,
+}
+
+impl<'a> Run<'a> {
+    fn advance(&mut self, n: u64) {
+        self.progress.bytes += n;
+        if self.progress.bytes - self.reported >= REPORT {
+            self.reported = self.progress.bytes;
+            self.ctl.progress(self.progress);
+        }
+    }
+
+    fn report(&mut self) {
+        self.reported = self.progress.bytes;
+        self.ctl.progress(self.progress);
+    }
+
+    /// Waits before trying again after a cut: `false` when there is no try left, or the copy
+    /// is cancelled.
+    fn wait_again(&self, tries: &mut usize) -> bool {
+        if *tries >= self.ops.waits.len() || self.ctl.cancelled() {
+            return false;
+        }
+        (self.ops.pause)(self.ops.waits[*tries]);
+        *tries += 1;
+        !self.ctl.cancelled()
+    }
+
+    /// Sends the file `from` (on the disk) to `folder` on a server, under `name`.
+    fn send(
+        &mut self,
+        from: &Path,
+        session: &Arc<dyn Session>,
+        folder: &str,
+        name: &str,
+        replace: Option<Stamp>,
+    ) -> Result<FileDone, RemoteError> {
+        let size = fs::metadata(from).map_err(|e| local(&e))?.len();
+        let start = self.progress.bytes;
+        let mut done = FileDone::default();
+        let mut n = 1;
+        let mut temp = self.new_temp(session, folder, name, &mut n)?;
+        let mut tries = 0;
+        let mut at = 0u64;
+        loop {
+            let mut file = File::open(from).map_err(|e| local(&e))?;
+            file.seek(SeekFrom::Start(at)).map_err(|e| local(&e))?;
+            let ctl = self.ctl;
+            let written = {
+                let mut data = Counted {
+                    inner: file,
+                    run: self,
+                };
+                session.write(&temp, at, &mut data, &|| ctl.cancelled())
+            };
+            match written {
+                Ok(_) => break,
+                Err(RemoteError::Exists) if at == 0 && n < NAMES => {
+                    self.progress.bytes = start;
+                    n += 1;
+                    temp = self.new_temp(session, folder, name, &mut n)?;
+                }
+                Err(RemoteError::Lost) if self.wait_again(&mut tries) => {
+                    // (resumed only on equal hashes: unique is not protected)
+                    let there = session.stat(&temp).ok().flatten().map_or(0, |s| s.size);
+                    let same = there > 0
+                        && session
+                            .check_file(&temp, there)
+                            .is_some_and(|h| local_hash(from, there).is_ok_and(|mine| mine == h));
+                    self.progress.bytes = start;
+                    if same {
+                        at = there;
+                        self.progress.bytes += there;
+                    } else {
+                        let _ = session.remove_file(&temp);
+                        n += 1;
+                        temp = self.new_temp(session, folder, name, &mut n)?;
+                        at = 0;
+                        done.restarted = true;
+                    }
+                }
+                Err(e) => {
+                    // (cut for good: the journal keeps it, for the reconnection)
+                    if e != RemoteError::Lost {
+                        let _ = session.remove_file(&temp);
+                        self.forget(folder, name);
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        // the file done: checked
+        let there = session.stat(&temp)?.map_or(0, |s| s.size);
+        let differs = || {
+            let _ = session.remove_file(&temp);
+            RemoteError::Other(messages::copy_differs(name))
+        };
+        if there != size {
+            self.forget(folder, name);
+            return Err(differs());
+        }
+        let mut hash = None;
+        if let Some(h) = session.check_file(&temp, size) {
+            if local_hash(from, size).map_err(|e| local(&e))? != h {
+                self.forget(folder, name);
+                return Err(differs());
+            }
+            done.verified = true;
+            hash = Some(h);
+        }
+        let target = join(folder, name);
+        if let Some(was) = replace {
+            // (the file there is still the one the question showed)
+            if session
+                .stat(&target)?
+                .is_some_and(|now| !unchanged(&was, &now))
+            {
+                let _ = session.remove_file(&temp);
+                self.forget(folder, name);
+                return Err(RemoteError::Changed);
+            }
+            let aside = join(folder, &old_name(name, &self.copy));
+            self.note(folder, name, &temp, Some(&aside), hash, Stage::Aside)?;
+            match session.rename(&target, &aside) {
+                Ok(()) => done.old = Some(aside),
+                Err(RemoteError::NotFound) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        if !session.refuses_taken_names() && session.stat(&target)?.is_some() {
+            return Err(RemoteError::Exists);
+        }
+        let aside = done.old.clone();
+        self.note(
+            folder,
+            name,
+            &temp,
+            aside.as_deref(),
+            hash,
+            Stage::Publishing,
+        )?;
+        session.rename(&temp, &target)?;
+        self.forget(folder, name);
+        Ok(done)
+    }
+
+    /// Notes in the journal the step about to be sent for `name` in `folder`.
+    fn note(
+        &mut self,
+        folder: &str,
+        name: &str,
+        temp: &str,
+        aside: Option<&str>,
+        hash: Option<[u8; 32]>,
+        stage: Stage,
+    ) -> Result<(), RemoteError> {
+        let Some(connection) = self.to else {
+            return Ok(());
+        };
+        self.journal
+            .note(Step {
+                connection,
+                folder: folder.to_string(),
+                name: name.to_string(),
+                temp: temp.to_string(),
+                aside: aside.map(str::to_string),
+                hash,
+                stage,
+            })
+            .map_err(|e| local(&e))
+    }
+
+    /// `name` in `folder` is settled: out of the journal.
+    fn forget(&mut self, folder: &str, name: &str) {
+        if let Some(connection) = self.to {
+            self.journal.done(connection, folder, name);
+        }
+    }
+
+    /// A free temporary name for `name` in `folder` on a server, noted in the journal before
+    /// it is written.
+    fn new_temp(
+        &mut self,
+        session: &Arc<dyn Session>,
+        folder: &str,
+        name: &str,
+        n: &mut u32,
+    ) -> Result<String, RemoteError> {
+        while *n <= NAMES {
+            let temp = join(folder, &temp_name(name, &self.copy, *n));
+            // (made by the first write, exclusively: a name taken meanwhile is met there)
+            match session.stat(&temp)? {
+                None => {
+                    self.note(folder, name, &temp, None, None, Stage::Sending)?;
+                    return Ok(temp);
+                }
+                Some(_) => *n += 1,
+            }
+        }
+        Err(RemoteError::Exists)
+    }
+
+    /// Receives the file `path` from a server into the file `to` on the disk, made new: never
+    /// resumed. Gives the hash of what was received.
+    fn receive(
+        &mut self,
+        session: &Arc<dyn Session>,
+        path: &str,
+        to: &Path,
+    ) -> Result<([u8; 32], bool), RemoteError> {
+        let start = self.progress.bytes;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(to)
+            .map_err(|e| local(&e))?;
+        let mut tries = 0;
+        let mut restarted = false;
+        loop {
+            let ctl = self.ctl;
+            let mut out = Hashed {
+                inner: &mut file,
+                hasher: Sha256::new(),
+                run: self,
+            };
+            let got = session.read(path, 0, &mut out, &|| ctl.cancelled());
+            let hash: [u8; 32] = out.hasher.finalize().into();
+            match got {
+                Ok(_) => return Ok((hash, restarted)),
+                Err(RemoteError::Lost) if self.wait_again(&mut tries) => {
+                    self.progress.bytes = start;
+                    file.set_len(0).map_err(|e| local(&e))?;
+                    file.seek(SeekFrom::Start(0)).map_err(|e| local(&e))?;
+                    restarted = true;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    /// Copies the file `from` (on a server) to `folder` on the disk, under `name`.
+    fn fetch(
+        &mut self,
+        session: &Arc<dyn Session>,
+        from: &str,
+        folder: &Path,
+        name: &str,
+        replace: Option<Stamp>,
+    ) -> Result<FileDone, RemoteError> {
+        let size = session.stat(from)?.ok_or(RemoteError::NotFound)?.size;
+        let mut n = 1;
+        let temp = loop {
+            let temp = folder.join(temp_name(name, &self.copy, n));
+            if !temp.exists() {
+                break temp;
+            }
+            n += 1;
+            if n > NAMES {
+                return Err(RemoteError::Exists);
+            }
+        };
+        let got = self.receive(session, from, &temp);
+        let (hash, restarted) = match got {
+            Ok(got) => got,
+            Err(e) => {
+                let _ = fs::remove_file(&temp);
+                return Err(e);
+            }
+        };
+        let mut done = FileDone {
+            restarted,
+            ..FileDone::default()
+        };
+        let there = fs::metadata(&temp).map_err(|e| local(&e))?.len();
+        let differs = || {
+            let _ = fs::remove_file(&temp);
+            RemoteError::Other(messages::copy_differs(name))
+        };
+        if there != size {
+            return Err(differs());
+        }
+        if let Some(h) = session.check_file(from, size) {
+            if h != hash {
+                return Err(differs());
+            }
+            done.verified = true;
+        }
+        let target = folder.join(name);
+        if let Some(was) = replace
+            && let Some(now) = End::Disk(target.clone()).stat()?
+        {
+            if !unchanged(&was, &now) {
+                let _ = fs::remove_file(&temp);
+                return Err(RemoteError::Changed);
+            }
+            let binned = self.ops.inner().run(
+                &Work::Recycle {
+                    sources: vec![Source {
+                        path: target.clone(),
+                        name: name.to_string(),
+                        is_dir: false,
+                    }],
+                },
+                self.ctl,
+            );
+            if let Some(why) = binned
+                .fatal
+                .or(binned.failed.first().map(|f| f.message.clone()))
+            {
+                let _ = fs::remove_file(&temp);
+                return Err(RemoteError::Local(why));
+            }
+            done.binned = binned.done;
+        }
+        if target.exists() {
+            let _ = fs::remove_file(&temp);
+            return Err(RemoteError::Exists);
+        }
+        fs::rename(&temp, &target).map_err(|e| {
+            let _ = fs::remove_file(&temp);
+            local(&e)
+        })?;
+        Ok(done)
+    }
+
+    /// Copies the file `from` (on one server) to `folder` on another (or the same), under
+    /// `name`, through a temporary file of this PC.
+    fn relay(
+        &mut self,
+        session: &Arc<dyn Session>,
+        from: &str,
+        to: &Arc<dyn Session>,
+        folder: &str,
+        name: &str,
+        replace: Option<Stamp>,
+    ) -> Result<FileDone, RemoteError> {
+        let Some(scratch) = &self.ops.scratch else {
+            return Err(RemoteError::Unsupported);
+        };
+        let size = session.stat(from)?.ok_or(RemoteError::NotFound)?.size;
+        // (« Pas assez de place » of lot 3, for the drive the bytes pass through)
+        let drive = scratch
+            .dir
+            .components()
+            .next()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .unwrap_or_default();
+        while let Some(free) = (scratch.free)(&scratch.dir)
+            && free < size
+        {
+            match self.ctl.room(size, free, &drive) {
+                Some(RoomChoice::Anyway) => break,
+                Some(RoomChoice::Retry) => {}
+                None => return Err(RemoteError::Cancelled),
+            }
+        }
+        let dir = scratch.dir.join(format!("{SCRATCH_PREFIX}{}", self.copy));
+        fs::create_dir_all(&dir).map_err(|e| local(&e))?;
+        let file = dir.join("copie");
+        let _ = fs::remove_file(&file);
+        let got = self
+            .receive(session, from, &file)
+            .and_then(|(hash, restarted)| {
+                if let Some(h) = session.check_file(from, size)
+                    && h != hash
+                {
+                    return Err(RemoteError::Other(messages::copy_differs(name)));
+                }
+                self.progress.total_bytes += size;
+                let mut done = self.send(&file, to, folder, name, replace)?;
+                done.restarted |= restarted;
+                done.verified &= session.check_file(from, size).is_some();
+                Ok(done)
+            });
+        let _ = fs::remove_dir_all(&dir);
+        got
+    }
+}
+
+/// The free space where a path is, when it is known.
+pub type FreeSpace = Box<dyn Fn(&Path) -> Option<u64> + Send + Sync>;
+
+/// Where the copies from one server to another pass on this PC, and its room.
+pub struct Scratch {
+    /// Where their bytes pass.
+    pub dir: PathBuf,
+    /// The free space where a path is, when it is known.
+    pub free: FreeSpace,
+}
+
+impl Scratch {
+    /// Deletes what copies between servers left in `dir` (Hold ended during one).
+    pub fn clear_orphans(dir: &Path) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(SCRATCH_PREFIX)
+            {
+                let _ = fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+}
+
+/// The end at `p`: on its server when remote.
+fn end_of(ops: &RemoteOps, p: &Path) -> Result<End, RemoteError> {
+    match RemoteLocation::from_path(p) {
+        Some(at) => match ops.dirs().session(at.connection) {
+            Some(s) => Ok(End::Server(s, at)),
+            None => Err(RemoteError::Lost),
+        },
+        None => Ok(End::Disk(p.to_path_buf())),
+    }
+}
+
+/// The answers given before (a redo's), by the destination: for each, the source and the
+/// answer.
+fn before(asked: &[About], answers: &[(PathBuf, Resolve)]) -> HashMap<PathBuf, (PathBuf, Resolve)> {
+    asked
+        .iter()
+        .zip(answers)
+        .map(|(it, (dst, r))| (dst.clone(), (it.source.clone(), r.clone())))
+        .collect()
+}
+
+/// Plans the copy of `from` into `to` and what is in it, for a folder.
+fn plan(
+    from: End,
+    to: End,
+    top: usize,
+    ctl: &OpCtl,
+    items: &mut Vec<Item>,
+) -> Result<(), RemoteError> {
+    if ctl.cancelled() {
+        return Err(RemoteError::Cancelled);
+    }
+    let stamp = from.stat()?.ok_or(RemoteError::NotFound)?;
+    if !stamp.dir {
+        items.push(Item {
+            size: stamp.size,
+            from,
+            to,
+            dir: false,
+            stamp,
+            top,
+        });
+        return Ok(());
+    }
+    let names = from.list(ctl)?;
+    items.push(Item {
+        from: from.clone(),
+        to: to.clone(),
+        dir: true,
+        size: 0,
+        stamp,
+        top,
+    });
+    for (name, _) in names {
+        plan(from.child(&name), to.child(&name), top, ctl, items)?;
+    }
+    Ok(())
+}
+
+/// What becomes of a file whose name is taken at its destination.
+enum Fate {
+    /// Under `name`, replacing what was there (as it was asked about).
+    Write {
+        name: String,
+        replace: Option<Stamp>,
+    },
+    Skip,
+}
+
+/// Whether `now` is still the file `was` (a server gives no file number).
+fn unchanged(was: &Stamp, now: &Stamp) -> bool {
+    was.dir == now.dir && was.size == now.size && was.modified_ms == now.modified_ms
+}
+
+/// The question about `item`, its name taken by `there`.
+fn conflict_of(item: &Item, there: Stamp) -> Conflict {
+    let parent = item.to.parent();
+    let name = item.to.name();
+    let free = free_name(&name, false, |n| {
+        parent.child(n).stat().ok().flatten().is_some()
+    });
+    Conflict {
+        source: item.from.path(),
+        name,
+        folder: parent.path(),
+        new: Facts {
+            size: item.size,
+            modified_ms: item.stamp.modified_ms,
+        },
+        existing: Facts {
+            size: there.size,
+            modified_ms: there.modified_ms,
+        },
+        there,
+        mismatched: there.dir,
+        free_name: free,
+    }
+}
+
+/// Copies or moves `sources` to `dest` when a server is at one end.
+#[allow(clippy::too_many_lines)]
+pub(crate) fn transfer(ops: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
+    let Work::Transfer {
+        mode,
+        sources,
+        dest,
+        folder,
+        on_conflict,
+        answers,
+        asked,
+    } = work
+    else {
+        return Outcome::default();
+    };
+    let fatal = |e: RemoteError| Outcome {
+        fatal: Some(e.message()),
+        ..Outcome::default()
+    };
+    let dest_end = match end_of(ops, dest) {
+        Ok(end) => end,
+        Err(e) => return fatal(e),
+    };
+    // where they go
+    // (as `dest::target`, with the server's own names: `/` and their case)
+    let single = sources.len() == 1;
+    let as_name = (dest_end.parent(), Some(dest_end.name()), false);
+    let (folder_end, new_name, create) = match dest_end.stat() {
+        Ok(Some(s)) if s.dir => (dest_end.clone(), None, false),
+        Ok(Some(_)) if *folder => return fatal(RemoteError::Exists),
+        Ok(Some(_)) if single => as_name,
+        Ok(None)
+            if single
+                && dest_end
+                    .parent()
+                    .stat()
+                    .ok()
+                    .flatten()
+                    .is_some_and(|s| s.dir) =>
+        {
+            as_name
+        }
+        Ok(_) => (dest_end.clone(), None, true),
+        Err(e) => return fatal(e),
+    };
+    if create && let Err(e) = folder_end.make_dirs() {
+        return fatal(e);
+    }
+
+    // the plan
+    let mut items = Vec::new();
+    let mut failed = Vec::new();
+    for (top, source) in sources.iter().enumerate() {
+        let from = match end_of(ops, &source.path) {
+            Ok(end) => end,
+            Err(e) => return fatal(e),
+        };
+        let name = new_name.clone().unwrap_or_else(|| source.name.clone());
+        match plan(from, folder_end.child(&name), top, ctl, &mut items) {
+            Ok(()) => {}
+            Err(RemoteError::Cancelled) => {
+                return Outcome {
+                    cancelled: true,
+                    ..Outcome::default()
+                };
+            }
+            Err(e) => failed.push(Failure {
+                name: source.name.clone(),
+                message: e.message(),
+                check: None,
+            }),
+        }
+    }
+    let copy = copy_name();
+    let mut run = Run {
+        ops,
+        ctl,
+        journal: Journal::new(ops.journals.as_deref(), &copy),
+        to: None,
+        copy,
+        progress: Progress {
+            total_bytes: items.iter().map(|i| i.size).sum(),
+            total_items: items.iter().filter(|i| !i.dir).count() as u64,
+            ..Progress::default()
+        },
+        reported: 0,
+        outcome: Outcome {
+            failed,
+            ..Outcome::default()
+        },
+        all_verified: true,
+        files: 0,
+    };
+    run.report();
+
+    // the names taken
+    let given = before(asked, answers);
+    let mut fates: HashMap<PathBuf, Fate> = HashMap::new();
+    let mut shown = Vec::new();
+    for item in items.iter().filter(|i| !i.dir) {
+        let Ok(Some(there)) = item.to.stat() else {
+            continue;
+        };
+        let place = item.to.path();
+        let question = conflict_of(item, there);
+        let earlier = given
+            .get(&place)
+            .filter(|(src, _)| *src == item.from.path())
+            .map(|(_, r)| r.clone());
+        let rule = match (earlier, on_conflict) {
+            (Some(r), _) => Some(r),
+            (None, OnConflict::Replace) if !there.dir => Some(Resolve::Replace),
+            (None, OnConflict::Skip) => Some(Resolve::Skip),
+            (None, OnConflict::KeepBoth) => Some(Resolve::KeepBoth),
+            _ => None,
+        };
+        match rule {
+            Some(r) => {
+                fates.insert(place, fate(r, &question.name, &question.free_name, there));
+            }
+            None => shown.push(question),
+        }
+    }
+    if !shown.is_empty() {
+        // (an answer names the file there: the view joins its folder and name its own way)
+        let mut places: HashMap<PathBuf, (PathBuf, String, String, Stamp)> = HashMap::new();
+        for c in &shown {
+            let place = end_of(ops, &c.folder)
+                .map_or_else(|_| c.folder.join(&c.name), |f| f.child(&c.name).path());
+            let it = (place.clone(), c.name.clone(), c.free_name.clone(), c.there);
+            places.insert(hold_core::path::join(&c.folder, &c.name), it.clone());
+            places.insert(place, it);
+        }
+        let Some(answered) = ctl.ask(shown) else {
+            run.outcome.cancelled = true;
+            return run.outcome;
+        };
+        for (answered, r) in answered {
+            if let Some((place, name, free, there)) = places.get(&answered) {
+                fates.insert(place.clone(), fate(r, name, free, *there));
+            }
+        }
+    }
+
+    // the copies
+    let mut broken = vec![false; sources.len()];
+    let mut made_tops: Vec<Option<PathBuf>> = vec![None; sources.len()];
+    for item in &items {
+        if ctl.cancelled() {
+            run.outcome.cancelled = true;
+            break;
+        }
+        if broken[item.top] && item.dir {
+            continue;
+        }
+        let failed = |run: &mut Run, e: RemoteError, name: String| {
+            if matches!(e, RemoteError::Cancelled) {
+                run.outcome.cancelled = true;
+            } else {
+                run.outcome.failed.push(Failure {
+                    name,
+                    message: e.message(),
+                    check: None,
+                });
+            }
+        };
+        if item.dir {
+            match item.to.stat() {
+                Ok(Some(s)) if s.dir => {}
+                Ok(Some(_)) => {
+                    broken[item.top] = true;
+                    failed(&mut run, RemoteError::Exists, item.to.name());
+                    continue;
+                }
+                _ => {
+                    if let Err(e) = item.to.make_dirs() {
+                        broken[item.top] = true;
+                        failed(&mut run, e, item.to.name());
+                        continue;
+                    }
+                }
+            }
+            made_tops[item.top].get_or_insert_with(|| item.to.path());
+            continue;
+        }
+        let place = item.to.path();
+        let parent_end = item.to.parent();
+        let mut fated = fates.remove(&place);
+        let copied = loop {
+            let (name, replace) = match fated {
+                Some(Fate::Skip) => break None,
+                Some(Fate::Write { name, replace }) => (name, replace),
+                None => (item.to.name(), None),
+            };
+            run.to = match &parent_end {
+                End::Server(_, at) => Some(at.connection),
+                End::Disk(_) => None,
+            };
+            let copied = match (&item.from, &parent_end) {
+                (End::Disk(from), End::Server(s, at)) => {
+                    run.send(from, s, &at.path, &name, replace)
+                }
+                (End::Server(s, at), End::Disk(folder)) => {
+                    run.fetch(s, &at.path, folder, &name, replace)
+                }
+                (End::Server(a, from), End::Server(b, at)) => {
+                    run.relay(a, &from.path, b, &at.path, &name, replace)
+                }
+                (End::Disk(_), End::Disk(_)) => Err(RemoteError::Unsupported),
+            };
+            // (changed since the question: asked again, with what is there now)
+            let Err(RemoteError::Changed) = copied else {
+                break Some((name, copied));
+            };
+            let place_now = parent_end.child(&name);
+            let Ok(Some(now)) = place_now.stat() else {
+                fated = Some(Fate::Write {
+                    name,
+                    replace: None,
+                });
+                continue;
+            };
+            let question = conflict_of(item, now);
+            let Some(answered) = ctl.ask(vec![question.clone()]) else {
+                break Some((name, Err(RemoteError::Cancelled)));
+            };
+            fated = Some(match answered.into_iter().next() {
+                Some((_, r)) => fate(r, &question.name, &question.free_name, now),
+                None => Fate::Skip,
+            });
+        };
+        let Some((name, copied)) = copied else {
+            run.outcome.skipped += 1;
+            broken[item.top] = true;
+            run.progress.bytes += item.size;
+            continue;
+        };
+        match copied {
+            Ok(done) => {
+                run.files += 1;
+                run.all_verified &= done.verified;
+                run.outcome.restarted += u64::from(done.restarted);
+                if let (Some(old), End::Server(_, at)) = (done.old, &parent_end) {
+                    let aside = RemoteLocation {
+                        path: old,
+                        ..at.clone()
+                    };
+                    run.outcome.kept_old.extend(aside.to_path());
+                }
+                run.outcome.done.extend(done.binned);
+                run.progress.items += 1;
+                let to = parent_end.child(&name);
+                if made_tops[item.top].is_none() {
+                    made_tops[item.top] = Some(to.path());
+                }
+                if let Ok(Some(stamp)) = to.stat() {
+                    run.outcome.seen.push((to.path(), stamp));
+                }
+            }
+            Err(e) => {
+                broken[item.top] = true;
+                failed(&mut run, e, item.from.name());
+            }
+        }
+        run.report();
+    }
+
+    // what was copied, and the sources of a move
+    for (top, source) in sources.iter().enumerate() {
+        let Some(to) = made_tops[top].clone() else {
+            continue;
+        };
+        let whole = !broken[top] && !run.outcome.cancelled;
+        let remote_source = RemoteLocation::from_path(&source.path).is_some();
+        if *mode == Mode::Move && whole && !remote_source {
+            let seen = items
+                .iter()
+                .filter(|i| i.top == top && !i.dir && i.from.path() == source.path)
+                .map(|i| (source.path.clone(), i.stamp))
+                .collect();
+            let gone = ops.inner().run(
+                &Work::Delete {
+                    sources: vec![source.clone()],
+                    seen,
+                },
+                ctl,
+            );
+            if gone.failed.is_empty() && gone.fatal.is_none() && gone.changed == 0 {
+                run.outcome.done.push(Done::Moved {
+                    from: source.path.clone(),
+                    to,
+                });
+                continue;
+            }
+            run.outcome.done.push(Done::Stayed {
+                from: source.path.clone(),
+                to,
+            });
+            continue;
+        }
+        if *mode == Mode::Move && whole {
+            run.outcome.kept_sources.push(source.path.clone());
+        }
+        run.outcome.done.push(Done::Copied {
+            from: source.path.clone(),
+            to,
+            made: None,
+        });
+    }
+    run.outcome.verified = run.files > 0 && run.all_verified;
+    run.report();
+    run.outcome
+}
+
+fn fate(r: Resolve, name: &str, free: &str, there: Stamp) -> Fate {
+    match r {
+        Resolve::Replace => Fate::Write {
+            name: name.to_string(),
+            replace: Some(there),
+        },
+        Resolve::Skip => Fate::Skip,
+        Resolve::KeepBoth => Fate::Write {
+            name: free.to_string(),
+            replace: None,
+        },
+        Resolve::As(other) => Fate::Write {
+            name: other,
+            replace: None,
+        },
+    }
+}
+
+#[cfg(test)]
+#[path = "remote_copy_tests.rs"]
+mod tests;

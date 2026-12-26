@@ -887,6 +887,17 @@ pub struct Outcome {
     /// A resume that did not happen ([`Work::Resume`]): its journal stays, and the cut copy is
     /// offered again.
     pub cut_kept: bool,
+    /// A copy to or from a server: each file was compared with its source by a hash (SFTP's
+    /// `check-file`), and the card says « vérifié »; otherwise by its size, and it says « copié ».
+    pub verified: bool,
+    /// The sources a move copied and left on a server that cannot delete on condition
+    /// (decision 13): the card offers to delete them.
+    pub kept_sources: Vec<PathBuf>,
+    /// The old files a replacement on a server put aside (`.<nom>.hold-<copie>-ancien`), never
+    /// deleted without the person: the card offers to.
+    pub kept_old: Vec<PathBuf>,
+    /// The files sent again from their start after a cut (« repris depuis le début »).
+    pub restarted: u64,
 }
 
 /// What an operation left out without an error, for who would take it for whole.
