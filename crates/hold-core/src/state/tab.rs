@@ -675,6 +675,8 @@ pub(crate) struct Tab {
     pub marks: Marks,
     /// The folder sizes asked for.
     pub sizes: Sizes,
+    /// The Git state of its folder (lot 8, PR 30).
+    pub git: super::git::GitTab,
     /// The folder its watch is for and the watch's epoch, which changes with the folder: a
     /// packet of another epoch is late ([`Core::watches`](super::Core::watches)).
     pub watch: Option<(PathBuf, u64)>,
@@ -728,6 +730,7 @@ impl Tab {
             editing: false,
             marks: Marks::default(),
             sizes: Sizes::default(),
+            git: Default::default(),
             watch: None,
             pending: Pending::default(),
             filter: None,

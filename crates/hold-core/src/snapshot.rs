@@ -434,6 +434,10 @@ pub struct TabView {
     /// sort may be by it ([`SortKey::Folder`](crate::sort::SortKey)), `path` is the results'
     /// own path, `drive` and `crumbs` are empty.
     pub results: Option<ResultsTab>,
+    /// What the pane's line says of Git (lot 8, decision 109): the branch and how far it is,
+    /// or « Git trop lent ici ». Absent outside a repository, without Git, and until known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git: Option<crate::state::GitLine>,
 }
 
 /// A folder of the history popup.
@@ -866,6 +870,7 @@ impl Core {
                 })
             }),
             results,
+            git: tab.git.line(),
         }
     }
 }

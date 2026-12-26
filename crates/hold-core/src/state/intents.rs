@@ -1137,6 +1137,7 @@ impl Core {
         if tab.sizes.clear() {
             fx.cancel_sizes.push(tab.id);
         }
+        tab.git.reset();
         // the same folder listed again: the marks come back on the entries by name
         tab.marks.detach(&tab.list.entries);
         tab.list = Listing::reading();
@@ -1164,6 +1165,7 @@ impl Core {
         tab.marks.fresh = true;
         // the listing sees every change from now on
         tab.pending = Default::default();
+        tab.git.stale();
         // the folder may have changed: the sizes go at once, from the list shown too
         let had = !keep_sizes && !tab.sizes.is_empty();
         if !keep_sizes && tab.sizes.clear() {

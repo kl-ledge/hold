@@ -404,6 +404,7 @@ fn rig_ops(
                 dir: PathBuf::from(r"C:\index"),
             }),
             facts: Some(fake_facts.clone()),
+            git: None,
             finder: Some(Arc::new(finder)),
             measurer: Some(Arc::new(crate::disk_usage::Measurer::new(Arc::new(
                 find::SlowDisk,
