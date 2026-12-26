@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { cellsOf, DEFAULT_COLUMNS, fitCells, tracksOf, withPulled } from "../lib/columns";
 import { useWidth } from "../lib/useWidth";
+import { isLost, remotePlace } from "../lib/remote";
 
 /** No colour rule. */
 const NO_COLORS: readonly string[] = [];
@@ -113,6 +114,9 @@ export function Pane({
   steer: Steer;
 }) {
   const tab = pane.tab;
+  // the pane's connection lost: a coral dot on its chip (sources distantes)
+  const here = remotePlace(tab.path);
+  const lostHere = here !== null && isLost(connections, here.id);
   const cache = useRowCache(tab);
   const section = useRef<HTMLElement>(null);
   const chip = useRef<HTMLButtonElement>(null);
@@ -165,6 +169,7 @@ export function Pane({
         onFavorites={() => onFavorites(!favoritesOpen)}
         starRef={star}
         flash={flash}
+        lost={lostHere}
       />
       {drivesOpen && (
         <DrivesMenu

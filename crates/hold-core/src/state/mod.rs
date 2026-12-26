@@ -43,6 +43,7 @@ mod pane;
 mod passwords;
 mod preview;
 mod remote_open;
+mod remote_pane;
 mod results;
 mod search;
 mod sessions;
@@ -131,6 +132,8 @@ mod prefs_tests;
 mod preview_tests;
 #[cfg(test)]
 mod remote_open_tests;
+#[cfg(test)]
+mod remote_pane_tests;
 #[cfg(test)]
 mod results_tests;
 #[cfg(test)]

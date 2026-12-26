@@ -47,3 +47,13 @@ export function isConnected(connections: ConnectionsView, id: string): boolean {
   const s = connections.sessions.find((x) => x.id === id);
   return s !== undefined && (s.state.kind === "open" || s.state.kind === "slow");
 }
+
+/**
+ * Whether connection `id`'s session is lost: a coral dot on the pane's chip (« Connexion perdue »).
+ * @param connections - The snapshot's connections.
+ * @param id - The connection.
+ * @returns `true` while Hold tries again, or waits for « Reconnecter ».
+ */
+export function isLost(connections: ConnectionsView, id: string): boolean {
+  return connections.sessions.some((x) => x.id === id && x.state.kind === "lost");
+}

@@ -13,7 +13,7 @@ const answers: Record<string, unknown> = { get_snapshot: fixture, rows };
 const split = (): unknown => {
   const right = structuredClone(fixture.panes[0]!);
   right.tab.id = 9;
-  right.tabs = [{ id: 9, title: "berth", locked: false }];
+  right.tabs = [{ id: 9, title: "berth", locked: false, kind: null }];
   right.activeTab = 0;
   return { ...fixture, split: true, panes: [fixture.panes[0], right], activePane: 0 };
 };

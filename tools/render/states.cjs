@@ -164,7 +164,7 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
   if (more.split) tab.free = free.split(" sur ")[0];
   Object.assign(tab, { marked: marked.size, cursorName: null, favorite: p === "D:\\Projets\\berth", history: HISTORY });
   const right = more.split ? rightPane(view) : null;
-  const left = { tabs: tabs.map((title, n) => ({ id: n + 1, title, locked: state === "verrou" && n === 0 })), activeTab: 0, tab };
+  const left = { tabs: tabs.map((title, n) => ({ id: n + 1, title, locked: state === "verrou" && n === 0, kind: null })), activeTab: 0, tab };
   const rows = (id, i) => (id === RIGHT_TAB ? right.rows(i) : withKey(markOf(plain(i)), view));
   const active = more.active ?? 0;
   const folders = [p, ...(right ? [right.pane.tab.path] : [])];
@@ -292,8 +292,8 @@ function rightPane(view) {
   return {
     pane: {
       tabs: [
-        { id: RIGHT_TAB, title: "2026-12", locked: false },
-        { id: RIGHT_TAB + 1, title: "Sauvegarde", locked: false },
+        { id: RIGHT_TAB, title: "2026-12", locked: false, kind: null },
+        { id: RIGHT_TAB + 1, title: "Sauvegarde", locked: false, kind: null },
       ],
       activeTab: 0,
       tab,
@@ -566,6 +566,30 @@ const LOT3 = {
     ];
     s.connections.groups = ["TRAVAIL", "PERSO", clients];
   },
+  // the right pane on vps-prod (Distant.dc.html, scene « sftp »; lost: « perdue »): chip, segments, side,
+  // summary and tab; the rows stay the fixture's
+  distant: (s, lost = false) => {
+    LOT3.connexions(s);
+    const pane = s.panes[1];
+    const base = "<sftp c1>";
+    pane.tabs[0] = { ...pane.tabs[0], title: "site", kind: "sftp" };
+    pane.tab = {
+      ...pane.tab,
+      path: `${base}/var/www/site`,
+      drive: "vps-prod",
+      crumbs: [
+        { name: "vps-prod", path: `${base}/` },
+        { name: "var", path: `${base}/var` },
+        { name: "www", path: `${base}/var/www` },
+        { name: "site", path: `${base}/var/www/site` },
+      ],
+      free: lost ? "sftp · hors ligne" : "sftp",
+      summary: `${pane.tab.summary} · ${lost ? "hors ligne" : "sur vps-prod"}`,
+    };
+    if (lost) s.connections.sessions[0].state = { kind: "lost", tries: 1 };
+    s.prompt = "sftp://vps-prod/var/www/site>";
+  },
+  distantperdu: (s) => LOT3.distant(s, true),
   compte: (s) => {
     s.dialog = DIALOG(
       "account",
@@ -684,6 +708,23 @@ STATES.push(
   { name: "connexionsbeaucoup", state: "normal", popup: "lecteurs", ops3: "connexionsbeaucoup" },
   { name: "connexionsfrappe", state: "normal", popup: "lecteurs", ops3: "connexionsbeaucoup" },
   { name: "connexionsrien", state: "normal", popup: "lecteurs", ops3: "connexionsbeaucoup" },
+  // remote sources, PR 4: a pane on vps-prod, and its connection lost
+  {
+    name: "distant",
+    state: "normal",
+    split: true,
+    popupPane: "droit",
+    ops3: "distant",
+    mockup: { file: "sources-distantes/Distant.dc.html", props: { scene: "sftp" }, themes: true },
+  },
+  {
+    name: "distantperdu",
+    state: "normal",
+    split: true,
+    popupPane: "droit",
+    ops3: "distantperdu",
+    mockup: { file: "sources-distantes/Distant.dc.html", props: { scene: "perdue" }, themes: true },
+  },
   // remote sources: the account a server asks for (docs/mockups/sources-distantes/SmbIdentifiants.dc.html)
   {
     name: "compte",
@@ -1038,8 +1079,8 @@ function results(s, done) {
   const left = s.panes[0];
   const rows = FOUND.map(([name, , size, date]) => withKey(F(name, "pdf", size, date), "details"));
   left.tabs = [
-    { id: 1, title: "Projets", locked: false },
-    { id: RESULTS_TAB, title: "Recherche : *.pdf", locked: false },
+    { id: 1, title: "Projets", locked: false, kind: null },
+    { id: RESULTS_TAB, title: "Recherche : *.pdf", locked: false, kind: null },
   ];
   left.activeTab = 1;
   left.tab = {
