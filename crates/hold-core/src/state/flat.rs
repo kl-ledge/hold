@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::intents::Step;
-use super::results::{FindProgress, Results, ResultsStore, Run};
+use super::results::{FindJob, FindProgress, Results, ResultsStore, Run};
 use super::tab::{Cursor, Listing, Saved, Target};
 use super::{Core, Effects, Tab};
 use crate::archive::{Place, ResultsPlace, results_id, results_path};
@@ -141,6 +141,13 @@ impl Core {
             members: HashMap::new(),
             before: root.clone(),
         };
+        let job = FindJob {
+            tab: self.tab(p, t).id,
+            run,
+            rule: place.rule.clone(),
+            tz: self.env.tz.clone(),
+            flat: true,
+        };
         let tab = self.tab_mut(p, t);
         tab.history.navigate(results_path(place.id));
         tab.place = Place::Results(place);
@@ -154,6 +161,7 @@ impl Core {
         tab.cursor = Cursor::on(Target::Top);
         fx.results
             .push(tab.results.as_ref().expect("results").store());
+        fx.find.push(job);
         self.list(p, t, fx);
     }
 
