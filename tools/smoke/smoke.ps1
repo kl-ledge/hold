@@ -179,6 +179,7 @@ function Reset-Panes {
         $t = $s.panes[$s.activePane].tab
         if ($s.viewer -or $s.dialog -or $s.ops.question -or (Test-Panel)) { Send-Keys 'Escape' }
         elseif ($s.preview) { Send-Keys 'Ctrl+Q' }
+        elseif ($s.diskUsage) { Send-Keys 'Ctrl+Shift+U' }
         elseif ($s.activePane -ne 0) { Send-Keys 'Tab' }
         # (a tab that « Montrer » or a second launch opened: going up from it would never come to the folder)
         elseif ($t.path -ne $F.Left -and @($s.panes[0].tabs).Count -gt 1) { Send-Keys 'Ctrl+W' }
@@ -511,6 +512,100 @@ try {
         }
     }
     Step 'after Escape the list is as before' { Save-Shot 'after-escape' }
+
+    # ---- Utilisation du disque (Ctrl Maj U, lot 8): only on the runner's own folders ----
+    $Measured = Join-Path $F.Left 'Un dossier'
+    Step 'Ctrl Maj U measures « Un dossier » in the other pane' {
+        Reset-Panes
+        Set-Cursor 'Un dossier'
+        Send-Keys 'Ctrl+Shift+U'
+        [void](Wait-Until 'the measure is done' 15 { $u = (Get-State).diskUsage; $u -and -not $u.running })
+        $u = (Get-State).diskUsage
+        Assert-That ($u.path -eq $Measured) "the measure is of $($u.path)"
+        $names = @($u.rows | ForEach-Object name)
+        Assert-That (($names -join '|') -eq 'été|dedans.txt') "its rows are $($names -join ', ')"
+        $bytes = (Get-ChildItem -Recurse -File $Measured | Measure-Object -Sum Length).Sum
+        Assert-That ($u.total -eq $bytes -and $u.files -eq 2 -and $u.folders -eq 1) "total $($u.total) for $bytes, $($u.files) files, $($u.folders) folders"
+        [void](Wait-Until 'the pane draws its rows and its map' 5 {
+                (Read-Page "document.querySelectorAll('.l8-usage .l8-urow').length") -eq 2 -and (Read-Page "document.querySelectorAll('.l8-usage .l8-cell').length") -ge 1
+            })
+        Assert-That ((Get-Plain (Get-Text '.l8-usage-sum')) -match '2 fichiers, 1 dossier') "the sum says « $(Get-Text '.l8-usage-sum') »"
+        Save-Shot 'disk-usage'
+    }
+    Step 'Tab gives it the keys: Enter goes into été, F8 does nothing, Back comes back' {
+        Send-Keys 'Tab'
+        [void](Wait-Until 'the measure has the keys' 5 { (Get-State).diskUsage.keys })
+        Assert-That (Read-Page "!!document.querySelector('.l8-usage.is-keys')") 'its edge is not the coral one'
+        Send-Keys 'Enter'
+        [void](Wait-Until 'into été' 5 { $u = (Get-State).diskUsage; $u.path -eq (Join-Path $Measured 'été') -and $u.canGoUp })
+        Assert-That ((@((Get-State).diskUsage.rows | ForEach-Object name) -join '|') -eq 'août.txt') 'été does not show août.txt'
+        Save-Shot 'disk-usage-inside'
+        # (decision 71: a key of the files does nothing while the measure has the keys)
+        Send-Keys 'F8'
+        Start-Sleep -Milliseconds 500
+        $s = Get-State
+        Assert-That (-not $s.dialog -and $s.diskUsage) 'F8 did something under the measure'
+        Send-Keys 'Back'
+        [void](Wait-Until 'back in « Un dossier », on été' 5 { $u = (Get-State).diskUsage; $u.path -eq $Measured -and $u.cursor -eq 0 -and -not $u.canGoUp })
+    }
+    Step 'Escape closes the measure and gives the pane back' {
+        Send-Keys 'Escape'
+        [void](Wait-Until 'the measure is closed' 5 { -not (Get-State).diskUsage -and -not (Read-Page "!!document.querySelector('.l8-usage')") })
+        Assert-That ((Read-Page "document.querySelectorAll('.hold-pane').length") -eq 2) 'the pane does not come back'
+        Save-Shot 'disk-usage-closed'
+    }
+    Step 'Arrêter stops a long measure and keeps what it found' {
+        $many = Join-Path $F.Left 'beaucoup'
+        foreach ($d in 1..60) {
+            $dir = [System.IO.Directory]::CreateDirectory((Join-Path $many "d$d")).FullName
+            foreach ($n in 1..500) { [System.IO.File]::Create((Join-Path $dir "f$n.txt")).Dispose() }
+        }
+        try {
+            Reset-Panes
+            $on = @(Get-ChildItem $F.Left).Count + 1
+            [void](Wait-Until 'the pane lists « beaucoup »' 10 { $t = Get-Tab; $t.path -eq $F.Left -and $t.listing -eq 'ready' -and $t.rowCount -eq $on })
+            Set-Cursor 'beaucoup'
+            Send-Keys 'Ctrl+Shift+U'
+            [void](Wait-Until 'the measure starts' 10 { (Get-State).diskUsage })
+            if ((Get-State).diskUsage.running) {
+                # (the walk may end between the state read and the button's: no button then is no fault)
+                $clicked = $true
+                try { Invoke-Button '.l8-usage' 'Arrêter' }
+                catch {
+                    if ((Get-State).diskUsage.running) { throw }
+                    $clicked = $false
+                }
+                [void](Wait-Until 'the walk ends' 10 { -not (Get-State).diskUsage.running })
+                $u = (Get-State).diskUsage
+                if ($clicked -and $u.stopped) {
+                    Assert-That ($u.filesSoFar -lt 30000) "stopped with $($u.filesSoFar) files of 30000"
+                    Assert-That ((Get-Text '.l8-usage-notes') -match 'Mesure arrêtée') 'the pane does not say it was stopped'
+                    Save-Shot 'disk-usage-stopped'
+                }
+                else { Add-Warning 'the walk of 30 000 files ended before « Arrêter » was clicked: Arrêter is not tried' }
+            }
+            else { Add-Warning 'the walk of 30 000 files ended before « Arrêter » could be clicked: Arrêter is not tried' }
+            Send-Keys 'Ctrl+Shift+U'
+            [void](Wait-Until 'the measure is closed' 5 { -not (Get-State).diskUsage })
+        }
+        finally { Remove-Item -Recurse -Force $many }
+        # (the next step starts on a pane that has taken the deletion in: run 51895264829 began
+        # the zip while it had not, and its first Down came after 5 s)
+        [void](Wait-Until 'the pane no longer lists « beaucoup »' 30 {
+                $t = Get-Tab; $t.path -eq $F.Left -and $t.listing -eq 'ready' -and $t.rowCount -eq $on - 1
+            })
+    }
+    Step 'a key right after 30 000 files are deleted moves the cursor at once' {
+        $t = Get-Tab
+        $from = $t.cursor -lt $t.rowCount - 1 ? $t.cursor : 0
+        if ($from -ne $t.cursor) { Send-Keys 'Home'; [void](Wait-Until 'the cursor is on the first row' 30 { (Get-Tab).cursor -eq 0 }) }
+        $sent = [datetime]::UtcNow
+        Send-Keys 'Down'
+        [void](Wait-Until 'the cursor goes down' 30 { (Get-Tab).cursor -eq $from + 1 })
+        $ms = [int]([datetime]::UtcNow - $sent).TotalMilliseconds
+        Write-Host "     a Down after the deletion took $ms ms"
+        if ($ms -gt 1500) { Add-Warning "a Down right after 30 000 files were deleted took $ms ms" }
+    }
 
     # ---- the zip ----
     $Zip = Join-Path $F.Left 'archive.zip'
