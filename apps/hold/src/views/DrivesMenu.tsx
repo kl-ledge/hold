@@ -114,7 +114,7 @@ export function DrivesMenu({
   // « / » and what is typed after it: the cursor goes to the first connection whose name starts so
   const [typed, setTyped] = useState<string | null>(null);
   // Suppr: Rust's question for a connection, while its window is open
-  const [asking, setAsking] = useState<{ id: string; question: string } | null>(null);
+  const [asking, setAsking] = useState<{ id: string; question: string; forget: string | null } | null>(null);
   // where the keyboard goes once a connection removed has left the list
   const after = useRef<{ id: string; index: number } | null>(null);
   const letterOf = (d: DriveView) => d.root.slice(0, 2).toUpperCase();
@@ -151,10 +151,10 @@ export function DrivesMenu({
     onClose();
   };
   const ask = async (c: ConnectionView) => {
-    const question = await intents.connectionDeleteQuestion(c.id);
-    if (question !== null) setAsking({ id: c.id, question });
+    const [question, forget] = await Promise.all([intents.connectionDeleteQuestion(c.id), intents.connectionDeleteForget(c.id)]);
+    if (question !== null) setAsking({ id: c.id, question, forget });
   };
-  const answered = (remove: boolean) => {
+  const answered = (remove: boolean, forget = false) => {
     const asked = asking;
     setAsking(null);
     const row = rows().find((r) => r.dataset.connection === asked?.id);
@@ -163,7 +163,7 @@ export function DrivesMenu({
       return;
     }
     after.current = { id: asked.id, index: rows().indexOf(row as HTMLElement) };
-    send("connection_delete", intents.connectionDelete(asked.id));
+    send("connection_delete", intents.connectionDelete(asked.id, forget));
   };
   // what is typed after « / »: the cursor on the first connection, in the order shown, whose name starts so
   const search = (text: string) => {
@@ -323,7 +323,14 @@ export function DrivesMenu({
           </>
         )}
       </div>
-      {asking && <ConnectionDeleteDialog question={asking.question} onCancel={() => answered(false)} onDelete={() => answered(true)} />}
+      {asking && (
+        <ConnectionDeleteDialog
+          question={asking.question}
+          forget={asking.forget}
+          onCancel={() => answered(false)}
+          onDelete={(forget) => answered(true, forget)}
+        />
+      )}
     </div>
   );
 }

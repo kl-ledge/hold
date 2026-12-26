@@ -21,11 +21,18 @@ pub async fn connection_delete_question(app: AppHandle, id: ConnectionId) -> Opt
     hub(&app).connection_delete_question(id)
 }
 
-/// « Supprimer », the question answered: the connection goes, its tabs go back to a local
-/// folder. A connection gone meanwhile: nothing.
+/// The box of the same question for an SMB connection (« Oublier aussi le mot de passe de nas
+/// retenu par Windows »); `None` for another kind, or a connection gone.
 #[tauri::command]
-pub fn connection_delete(app: AppHandle, id: ConnectionId) {
-    hub(&app).intent(move |core| core.connection_delete(id).unwrap_or_default());
+pub async fn connection_delete_forget(app: AppHandle, id: ConnectionId) -> Option<String> {
+    hub(&app).connection_delete_forget(id)
+}
+
+/// « Supprimer », the question answered (`forget`: its box ticked): the connection goes, its
+/// tabs go back to a local folder. A connection gone meanwhile: nothing.
+#[tauri::command]
+pub fn connection_delete(app: AppHandle, id: ConnectionId, forget: bool) {
+    hub(&app).intent(move |core| core.connection_delete(id, forget).unwrap_or_default());
 }
 
 /// « Annuler » (or Échap) while connection `id` connects, or in its question.
