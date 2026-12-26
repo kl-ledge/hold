@@ -2,6 +2,12 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
+## Unreleased
+
+### Fixes
+
+- a file replaced where there is no Recycle Bin while another program, such as an antivirus, reads the old one: Hold tries again for a moment, where Windows asked its own question again at once after « Remplacer »; it still does when the file stays open and cannot be replaced so
+
 ## 0.9.10 - 2026-12-26
 
 Two files can be compared by their content: « Comparer deux fichiers par contenu » (no key by default, as in Total Commander) opens the two files marked in the active pane, or the file under each pane's cursor, side by side, their differences lit. A block is taken from one side to the other, a side can be edited, saved with Ctrl S, undone with Ctrl Z, and Échap asks « Enregistrer les changements ? » when something changed. In « Comparer les dossiers », Entrée on a file present on both sides opens the same screen.

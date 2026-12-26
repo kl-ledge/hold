@@ -55,7 +55,7 @@ use std::sync::atomic::{AtomicI32, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use windows::Win32::Foundation::{
-    E_FAIL, ERROR_ACCESS_DENIED, ERROR_INVALID_NAME, ERROR_SHARING_VIOLATION,
+    E_FAIL, ERROR_ACCESS_DENIED, ERROR_INVALID_NAME, ERROR_SHARING_VIOLATION, HANDLE,
 };
 use windows::Win32::Storage::FileSystem::{
     COPY_FILE_FAIL_IF_EXISTS, COPYFILE_FLAGS, COPYFILE2_CALLBACK_CHUNK_FINISHED,
@@ -63,8 +63,9 @@ use windows::Win32::Storage::FileSystem::{
     COPYFILE2_PROGRESS_CANCEL, COPYFILE2_PROGRESS_CONTINUE, CopyFile2, DELETE,
     FILE_ATTRIBUTE_COMPRESSED, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT,
     FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAGS_AND_ATTRIBUTES,
-    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileAttributesW, MOVE_FILE_FLAGS,
-    MOVEFILE_REPLACE_EXISTING, MoveFileExW, SetFileAttributesW,
+    FILE_RENAME_INFO, FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    FileRenameInfoEx, GetFileAttributesW, MOVE_FILE_FLAGS, MOVEFILE_REPLACE_EXISTING, MoveFileExW,
+    SetFileAttributesW, SetFileInformationByHandle,
 };
 use windows::core::{HRESULT, PCWSTR};
 
@@ -986,7 +987,7 @@ fn move_into_place(from: &Path, to: &Path, replace: bool) -> windows::core::Resu
 /// move fails (a source in use, a share that refuses): the old item is first offered to
 /// [`Tracker::on_replaced`] (the Recycle Bin) and put back from there if the move then fails;
 /// one the bin did not take is replaced in one step (`MoveFileExW` with
-/// `MOVEFILE_REPLACE_EXISTING`), which leaves it as it was on failure. `from` and `to` are
+/// `MOVEFILE_REPLACE_EXISTING`, or [`replace_open`]), which leaves it as it was on failure. `from` and `to` are
 /// on one volume.
 ///
 /// # Errors
@@ -1060,8 +1061,103 @@ fn replace_into(
     if r.is_err() && kept == fileops::Kept::Elsewhere {
         put_back(to, tracker);
     }
-    Ok(r?)
+    match r {
+        // (not beside a bin: it could take the old file once let go, a new try would delete it)
+        Err(e) if over && is_in_use(&e) && tracker.never_keeps(to) => {
+            replace_open(from, to, only, e, tracker)
+        }
+        r => Ok(r?),
+    }
 }
+
+/// [`replace_into`] for a file `to` that `MoveFileExW` refused to replace (`refused`), as it does
+/// while another program has it open, even one that lets it be deleted (an antivirus reads it).
+/// Only where no bin would take `to` ([`Tracker::never_keeps`]): the old file goes for good.
+/// Tries again a little, and in the way that goes over an open file where the volume knows it
+/// (NTFS; not a share): always in one step, so that `to` is one file or the other. Not over a file
+/// being written, whose writer would go on into nothing.
+fn replace_open(
+    from: &Path,
+    to: &Path,
+    only: Option<Seen>,
+    refused: windows::core::Error,
+    tracker: &Tracker,
+) -> Result<(), NotReplaced> {
+    let since = Instant::now();
+    let mut free = false;
+    loop {
+        // (held through the check and the move: nobody starts to write in it)
+        let open = is_open(to);
+        let held = open.then(|| open_beside(to, FILE_SHARE_READ | FILE_SHARE_DELETE));
+        // (it may have changed meanwhile)
+        if !may_replace(to, only, tracker).ok_or(NotReplaced::Changed)? {
+            return Ok(move_into_place(from, to, false)?);
+        }
+        let r = match &held {
+            Some(Ok(_)) => move_over_open(from, to),
+            // (being written, or not to be moved: what is written now would go)
+            Some(Err(_)) => Err(refused.clone()),
+            None => move_into_place(from, to, true),
+        };
+        if r.is_ok() {
+            return Ok(());
+        }
+        drop(held);
+        // (nobody has either open, twice: no right to it, and no wait gives one)
+        let was_free = std::mem::replace(&mut free, !open && !is_open(from));
+        let in_vain = Duration::from_millis(tracker.waits.load(Ordering::Relaxed));
+        if (free && was_free)
+            || since.elapsed() >= REPLACE_WAIT
+            || in_vain >= REPLACE_WAIT_ALL
+            || tracker.cancelled()
+        {
+            let ms = since.elapsed().as_millis() as u64;
+            tracker.waits.fetch_add(ms, Ordering::Relaxed);
+            return Err(refused.into());
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
+/// Whether Windows refused a move as it does when another program has one of the two files open
+/// (« access denied » for the one to be replaced, which can also be a right one does not have).
+fn is_in_use(e: &windows::core::Error) -> bool {
+    [ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION]
+        .map(|c| c.to_hresult())
+        .contains(&e.code())
+}
+
+/// Moves `from` over the file `to` in one step, even while other programs have `to` open and let it
+/// be deleted: they keep reading the old one. Only where the volume knows this rename (NTFS).
+fn move_over_open(from: &Path, to: &Path) -> windows::core::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    let any = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    let file = open_beside(from, any)?;
+    let name = long_path(to);
+    let size = size_of::<FILE_RENAME_INFO>() + size_of_val(&name[..]);
+    // (of u64, for the alignment of the header)
+    let mut buf = vec![0u64; size.div_ceil(size_of::<u64>())];
+    let info = buf.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+    // SAFETY: `buf` is zeroed, aligned, and holds the header and the whole name with its NUL; it and
+    // the open `file` outlive the call.
+    // https://learn.microsoft.com/windows/win32/api/winbase/ns-winbase-file_rename_info
+    unsafe {
+        (*info).Anonymous.Flags = RENAME_REPLACE_IF_EXISTS | RENAME_POSIX_SEMANTICS;
+        (*info).FileNameLength = ((name.len() - 1) * size_of::<u16>()) as u32;
+        let at = (&raw mut (*info).FileName).cast::<u16>();
+        std::ptr::copy_nonoverlapping(name.as_ptr(), at, name.len());
+        SetFileInformationByHandle(
+            HANDLE(file.as_raw_handle()),
+            FileRenameInfoEx,
+            info.cast(),
+            size as u32,
+        )
+    }
+}
+
+/// `FILE_RENAME_FLAG_REPLACE_IF_EXISTS` and `FILE_RENAME_FLAG_POSIX_SEMANTICS` (winbase.h).
+const RENAME_REPLACE_IF_EXISTS: u32 = 1;
+const RENAME_POSIX_SEMANTICS: u32 = 2;
 
 /// The old item at `to`, which the bin took for a replace that failed, back in its place.
 fn put_back(to: &Path, tracker: &Tracker) {
@@ -1221,16 +1317,32 @@ const REPLACE_WAIT_ALL: Duration = Duration::from_secs(if cfg!(test) { 60 } else
 /// Whether another program has `p` open and lets nobody move it. (« Access denied » is not that: no
 /// wait gives a right.)
 fn is_kept_open(p: &Path) -> bool {
+    refused_beside(p, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+}
+
+/// Whether the file `p` is open in another program, whatever that one allows meanwhile.
+fn is_open(p: &Path) -> bool {
+    exact::symlink_metadata(p).is_ok_and(|m| m.is_file()) && refused_beside(p, FILE_SHARE_MODE(0))
+}
+
+/// Whether `p` cannot be opened to be moved, `share` being what others may do meanwhile, because
+/// another program has it open.
+fn refused_beside(p: &Path, share: FILE_SHARE_MODE) -> bool {
+    let held = ERROR_SHARING_VIOLATION.0.cast_signed();
+    open_beside(p, share).is_err_and(|e| e.raw_os_error() == Some(held))
+}
+
+/// `p` itself (a link, not what it leads to) opened to be moved, `share` being what others may do
+/// meanwhile, and already do.
+fn open_beside(p: &Path, share: FILE_SHARE_MODE) -> std::io::Result<std::fs::File> {
     use std::os::windows::{ffi::OsStringExt, fs::OpenOptionsExt};
     let mut wide = long_path(p);
     wide.pop();
-    let open = std::fs::OpenOptions::new()
+    std::fs::OpenOptions::new()
         .access_mode(DELETE.0)
-        .share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE).0)
+        .share_mode(share.0)
         .custom_flags((FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).0)
-        .open(OsString::from_wide(&wide));
-    let held = ERROR_SHARING_VIOLATION.0.cast_signed();
-    open.is_err_and(|e| e.raw_os_error() == Some(held))
+        .open(OsString::from_wide(&wide))
 }
 
 /// Before a replacement, and before the bin is offered the old file: waits until no other program
