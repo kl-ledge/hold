@@ -455,7 +455,13 @@ pub fn setup(app: &mut App, started: Instant, asked: OpenRequest) -> tauri::Resu
             }
             instance::announce(&handle);
             let kept = handle.state::<Hub>().settings();
-            let place = window::place_of(&follower, kept.window);
+            // (closing by itself, Hold may have its window opened from the taskbar at that very
+            // moment: nobody placed it)
+            let place = if window::never_opened() {
+                kept.window
+            } else {
+                window::place_of(&follower, kept.window)
+            };
             // (the Settings window, if open, closes with Hold: its place is kept too)
             let settings_place = crate::settings_window::place_now(&handle, kept.settings_window);
             let _ = follower.hide();
