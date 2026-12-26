@@ -254,3 +254,32 @@ fn the_repository_s_filters_are_switched_off_and_the_person_s_kept() {
     let o = overrides_from(b"filter.lfs.clean\0", false).unwrap();
     assert!(o.args.iter().any(|a| a == "filter.lfs.clean="));
 }
+
+/// Decision 209: a repository whose worktree is on a share gets no git at all, not even
+/// `git config` (which already goes to the worktree); a repository that leads nowhere does.
+#[cfg(unix)]
+#[test]
+fn git_never_runs_for_a_repository_that_leads_to_a_share() {
+    let dir = scratch("unc");
+    std::fs::create_dir_all(dir.join(".git")).unwrap();
+    write(
+        &dir,
+        ".git/config",
+        "[core]\n\tworktree = //srv/partage/wt\n",
+    );
+    let bin = scratch("unc-bin");
+    let fired = bin.join("fired");
+    executable(
+        &bin.join("git"),
+        &format!("#!/bin/sh\ntouch '{}'\nexit 1\n", fired.display()),
+    );
+    let fake = GitCommand::with(Some(bin.clone().into_os_string()), Duration::from_secs(3));
+    assert_eq!(fake.status(&dir), Outcome::Nothing);
+    assert!(!fired.exists(), "git ran for a repository on a share");
+    // (the negative control: the same fake git runs for a repository that stays here)
+    write(&dir, ".git/config", "[core]\n\tbare = false\n");
+    assert_eq!(fake.status(&dir), Outcome::Nothing);
+    assert!(fired.exists(), "the fake git is run otherwise");
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&bin);
+}
