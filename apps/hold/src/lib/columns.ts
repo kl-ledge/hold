@@ -36,6 +36,7 @@ const HEADERS: Record<ColumnId | "folder", { name: string; align: "left" | "righ
   size: { name: "Taille", align: "right", sort: "size" },
   modified: { name: "Modifié", align: "left", sort: "modified" },
   attributes: { name: "Attr.", align: "left", sort: null },
+  git: { name: "Git", align: "left", sort: null },
 };
 
 /** Each column's own width in Détails, and in a search's results (the mockups' columns). */
@@ -45,6 +46,8 @@ const OWN: Record<Exclude<ColumnId, "name"> | "folder", [details: number, result
   size: [84, 64],
   modified: [128, 116],
   attributes: [44, 44],
+  // (« en conflit », the longest word, in the mockup's 13 px)
+  git: [84, 84],
 };
 
 /**
@@ -91,7 +94,7 @@ export const MORE_TRACK = 22;
 const GAP = 8;
 const MARGINS = 36;
 /** The order columns step aside in when Nom has no room: the least read first. */
-const STEP_ASIDE: readonly ColumnId[] = ["attributes", "ext", "modified", "size"];
+const STEP_ASIDE: readonly ColumnId[] = ["attributes", "git", "ext", "modified", "size"];
 
 /** The cells a pane has room for, and those stepped aside (in the order they went). */
 export interface Fit {

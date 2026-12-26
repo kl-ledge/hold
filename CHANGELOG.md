@@ -6,9 +6,33 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 ### Fixes
 
+- a file replaced where there is no Recycle Bin while another program, such as an antivirus, reads the old one: Hold tries again for a moment, where Windows asked its own question again at once after « Remplacer »; it still does when the file stays open and cannot be replaced so
+
+## 0.9.10 - 2026-12-26
+
+Two files can be compared by their content: « Comparer deux fichiers par contenu » (no key by default, as in Total Commander) opens the two files marked in the active pane, or the file under each pane's cursor, side by side, their differences lit. A block is taken from one side to the other, a side can be edited, saved with Ctrl S, undone with Ctrl Z, and Échap asks « Enregistrer les changements ? » when something changed. In « Comparer les dossiers », Entrée on a file present on both sides opens the same screen.
+
+Files can carry colour tags and a list can be grouped: right-click › « Étiquette » puts a coloured dot before a file's name, in Details and in Icons, and the tags' names are changed in Paramètres. Right-click › « Regrouper par » groups the list by type, date, size, tag or Git state, under headers that a click folds; in Icons the groups are bands.
+
+In a folder tracked by Git, the pane says the branch and how far ahead or behind it is, and a « Git » column (right-click on the header › « Git ») gives each file's state: « modifié », « nouveau », « ignoré »… Hold only reads, through the user's own `git`.
+
+Prepared, not visible yet: the flat view (Ctrl B) and the remote connections.
+
+Tried: the tests on Linux and on Windows in CI, and the release workflow's smoke test. The tries by hand in Hold's window on Windows are put off until the weekly quota comes back: « Comparer deux fichiers », the tags, « Regrouper par » and the Git column were not tried with real keys or clicks, nor Windows' own menu on screen.
+
+### Features
+
+- « Comparer deux fichiers par contenu »: the two files side by side, read off the window, their differences; take a block, edit a side, save, undo, and the question before closing. Entrée in « Comparer les dossiers » opens it
+- colour tags: « Étiquette » in Windows' menu, a dot per tag before the name in Details and Icons, the tags' names in Paramètres; « Étiquette » is an action to give a key
+- « Regrouper par » type, date, size, tag or Git state, with headers that fold; bands in Icons; the cursor moves from group to group
+- the Git state: the branch and its lead in the pane, and the « Git » column, hidden at first, from the header's menu
+
+### Fixes
+
 - an item that is gone when Windows' own engine takes its turn is named, and the others are copied or moved: the whole batch stopped, without saying which
 - a file or a folder whose name ends in a dot or a space (made by WSL, Git or a network share: `photos.`) is itself, and no longer the one beside it (`photos`): it is copied, moved, replaced, sent to the Recycle Bin, deleted for good and brought back by Ctrl Z, where a delete for good could take `photos` instead. When only Windows' own engine could do it, the item is left where it is and named, and the others go on
-- a file replaced where there is no Recycle Bin while another program, such as an antivirus, reads the old one: Hold tries again for a moment, where Windows asked its own question again at once after « Remplacer »; it still does when the file stays open and cannot be replaced so
+- a tag's name with « & » or a tab reads as typed in Windows' menu
+- a test of the kept secrets no longer shares its place with another test running at the same time
 
 ## 0.9.9 - 2026-12-26
 

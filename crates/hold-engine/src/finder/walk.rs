@@ -35,8 +35,15 @@ pub(super) struct Shared {
     refused: AtomicU64,
     at: Mutex<PathBuf>,
     slow: Mutex<Vec<PathBuf>>,
+    /// A flat view's reading: the hidden files read whatever the rule says (the list shows
+    /// them or not), the hidden folders only when it shows them.
+    flat: bool,
     /// A folder asked for could not be listed.
     unread: AtomicBool,
+    /// The folders listed.
+    dirs: AtomicU64,
+    /// The folders that could not be listed, and why (not those gone since).
+    unreadable: Mutex<Vec<(PathBuf, FindSkip)>>,
     /// Taken when the walk ends: the coordinator then knows it.
     tx: Mutex<Option<Sender<Vec<Found>>>>,
 }
@@ -48,6 +55,7 @@ impl Shared {
         tz: &dyn LocalOffset,
         content: Option<ContentMatcher>,
         cancel: Arc<AtomicBool>,
+        flat: bool,
         tx: Sender<Vec<Found>>,
     ) -> Shared {
         let since_ms = rule.modified.map(|d| d.since_ms(source.now_ms(), tz));
@@ -63,7 +71,10 @@ impl Shared {
             refused: AtomicU64::new(0),
             at: Mutex::new(PathBuf::new()),
             slow: Mutex::new(Vec::new()),
+            flat,
             unread: AtomicBool::new(false),
+            dirs: AtomicU64::new(0),
+            unreadable: Mutex::new(Vec::new()),
             tx: Mutex::new(Some(tx)),
         }
     }
@@ -84,7 +95,13 @@ impl Shared {
             at: lock(&self.at).clone(),
             online: self.online.load(Ordering::Relaxed),
             refused: self.refused.load(Ordering::Relaxed),
+            dirs: self.dirs.load(Ordering::Relaxed),
         }
+    }
+
+    /// The folders that could not be listed, in the order met.
+    pub(super) fn unreadable(&self) -> Vec<(PathBuf, FindSkip)> {
+        lock(&self.unreadable).clone()
     }
 
     pub(super) fn slow(&self) -> Vec<PathBuf> {
@@ -201,12 +218,19 @@ fn walk<'s>(sc: &rayon::Scope<'s>, sh: &'s Shared, dir: PathBuf, asked: bool) {
     }
     *lock(&sh.at) = dir.clone();
     // (a folder that cannot be listed is left out, as the index does: not a refused file)
-    let Ok(entries) = sh.source.list(&dir) else {
-        if asked {
-            sh.unread.store(true, Ordering::Relaxed);
+    let entries = match sh.source.list(&dir) {
+        Ok(entries) => entries,
+        Err(why) => {
+            if asked {
+                sh.unread.store(true, Ordering::Relaxed);
+            }
+            if why != FindSkip::Gone {
+                lock(&sh.unreadable).push((dir, why));
+            }
+            return;
         }
-        return;
     };
+    sh.dirs.fetch_add(1, Ordering::Relaxed);
     let rule = sh.rule();
     let mut batch = Vec::new();
     let mut subdirs = Vec::new();
@@ -214,7 +238,7 @@ fn walk<'s>(sc: &rayon::Scope<'s>, sh: &'s Shared, dir: PathBuf, asked: bool) {
         if sh.stopped() {
             return;
         }
-        if e.is_hidden() && !rule.hidden {
+        if e.is_hidden() && !rule.hidden && !(sh.flat && !e.is_dir()) {
             continue;
         }
         let path = dir.join(&*e.name);

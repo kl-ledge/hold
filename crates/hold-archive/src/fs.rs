@@ -104,14 +104,16 @@ pub(crate) fn remove_dir_all(p: impl AsRef<Path>) -> io::Result<()> {
     std::fs::remove_dir_all(system(p.as_ref()))
 }
 
-/// Renames, failing with `AlreadyExists` where that would replace a file.
-#[cfg(windows)]
-pub(crate) fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
-    let (from, to) = (system(from), system(to));
+/// `f`, tried again a moment later while it fails on a file another program has open without
+/// letting it move (Windows' ERROR_SHARING_VIOLATION, 32): up to 10 more times, 50 ms apart.
+///
+/// # Errors
+///
+/// `f`'s last error.
+pub fn again_while_in_use<T>(mut f: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     let mut tries = 0;
     loop {
-        match hold_win::ops::fileops::rename_no_replace(&from, &to) {
-            // a file another program has open without letting it move (ERROR_SHARING_VIOLATION): again a moment later
+        match f() {
             Err(e) if e.raw_os_error() == Some(32) && tries < 10 => {
                 tries += 1;
                 std::thread::sleep(std::time::Duration::from_millis(50));
@@ -119,6 +121,13 @@ pub(crate) fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
             r => return r,
         }
     }
+}
+
+/// Renames, failing with `AlreadyExists` where that would replace a file.
+#[cfg(windows)]
+pub(crate) fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    let (from, to) = (system(from), system(to));
+    again_while_in_use(|| hold_win::ops::fileops::rename_no_replace(&from, &to))
 }
 
 #[cfg(not(windows))]
@@ -132,17 +141,7 @@ pub(crate) fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
 #[cfg(windows)]
 pub(crate) fn replace(from: &Path, to: &Path) -> io::Result<()> {
     let (from, to) = (system(from), system(to));
-    let mut tries = 0;
-    loop {
-        match std::fs::rename(&from, &to) {
-            // a file another program has open without letting it move (ERROR_SHARING_VIOLATION): again a moment later
-            Err(e) if e.raw_os_error() == Some(32) && tries < 10 => {
-                tries += 1;
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            }
-            r => return r,
-        }
-    }
+    again_while_in_use(|| std::fs::rename(&from, &to))
 }
 
 #[cfg(not(windows))]

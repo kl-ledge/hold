@@ -5,7 +5,7 @@ import { GripDots } from "./favorites";
 import type { SectionContext } from "./sections";
 
 /** Every column of the Details view, in the order the list puts those not shown (mockup `affichage.png`). */
-export const COLUMN_IDS: readonly ColumnId[] = ["name", "ext", "size", "modified", "attributes"];
+export const COLUMN_IDS: readonly ColumnId[] = ["name", "ext", "size", "modified", "attributes", "git"];
 
 /**
  * The grey text after a column's name (mockup `affichage.png`). Attributs' « ou Créé, au choix » is left out: Créé is
@@ -17,6 +17,7 @@ const COLUMN_NOTES: Record<ColumnId, string> = {
   size: "",
   modified: "date et heure",
   attributes: "L, C, S, A",
+  git: "",
 };
 
 /** One line of the list: a column, shown or not. */

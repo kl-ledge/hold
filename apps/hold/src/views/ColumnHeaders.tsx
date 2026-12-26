@@ -1,8 +1,9 @@
-import { useEffect, useRef } from "react";
-import { ATTRIBUTES_TIP, asideTip, clampWidth, edgeOf, type Cell } from "../lib/columns";
+import { useEffect, useRef, useState } from "react";
+import { ATTRIBUTES_TIP, asideTip, clampWidth, DEFAULT_COLUMNS, edgeOf, type Cell } from "../lib/columns";
 import { columnWidth, intents } from "../lib/ipc";
 import { send } from "../lib/send";
-import type { ColumnId, TabView } from "../lib/snapshot";
+import type { Column, ColumnId, TabView } from "../lib/snapshot";
+import { ColumnMenu } from "./ColumnMenu";
 
 /**
  * The column headers of Détails, in the order of `display.columns` (in a search's results tab, Dossier after Nom). A
@@ -11,22 +12,25 @@ import type { ColumnId, TabView } from "../lib/snapshot";
  * the pane follows at once and the width is kept on release (`column_width`), without a word on the bottom line and
  * without Annuler (spec, « Affichage (PR 7 et 8) »). Échap during the gesture, or the pointer lost before its release,
  * puts the width back and keeps nothing. Columns stepped aside for lack of room (`fitCells`) end the headers with
- * « ⋯ n », its tooltip saying which.
- * @param props - `tab`, the active tab's view; `cells`, the columns drawn; `aside`, those stepped aside; `onPull`, a
- * width being pulled (`null`: none).
+ * « ⋯ n », its tooltip saying which. A right click opens the columns' menu (`ColumnMenu`, lot 8).
+ * @param props - `tab`, the active tab's view; `cells`, the columns drawn; `aside`, those stepped aside; `columns`,
+ * `display.columns` for the menu; `onPull`, a width being pulled (`null`: none).
  * @returns The headers.
  */
 export function ColumnHeaders({
   tab,
   cells,
   aside = [],
+  columns = DEFAULT_COLUMNS,
   onPull,
 }: {
   tab: TabView;
   cells: readonly Cell[];
   aside?: readonly Cell[];
+  columns?: readonly Column[];
   onPull: (pulled: { id: ColumnId; width: number } | null) => void;
 }) {
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const pull = useRef<{ id: ColumnId; from: number; x: number; sign: 1 | -1; width: number } | null>(null);
   const stop = useRef<(() => void) | null>(null);
   /** The gesture is over: nothing pulled, Échap no longer heard. */
@@ -44,7 +48,14 @@ export function ColumnHeaders({
     onPull(null);
   };
   return (
-    <div className="hold-columns">
+    <div
+      className="hold-columns"
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setMenu({ x: e.clientX, y: e.clientY });
+      }}
+    >
       {cells.map((c, i) => {
         const sorted = c.sort !== null && tab.sort.key === c.sort;
         const edge = edgeOf(cells, i);
@@ -116,6 +127,7 @@ export function ColumnHeaders({
           ⋯ {aside.length}
         </span>
       )}
+      {menu && <ColumnMenu columns={columns} at={menu} onClose={() => setMenu(null)} />}
     </div>
   );
 }
