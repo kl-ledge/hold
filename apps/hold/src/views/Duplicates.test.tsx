@@ -124,14 +124,26 @@ test("« Taille minimale » shows the size Rust read back, and a new one replace
   expect(screen.getByRole("textbox", { name: "Taille minimale" })).toHaveProperty("value", "500\u00a0Ko");
 });
 
-test("while the files are read: the reading, its bar and « Arrêter », which stops it; no group yet", async () => {
+test("while the files are read: the reading, its bar and « Arrêter », which closes the list; no group yet", async () => {
   render(<DiskUsagePane view={measure} dups={dups("reading")} />);
   expect(screen.getByRole("status").textContent).toContain("Lecture… 1,2\u00a0Go sur 8,4\u00a0Go");
   expect(screen.getByRole("progressbar", { name: "Lecture" }).getAttribute("aria-valuenow")).toBe("14");
   expect(document.querySelector(".l8-dsum")).toBeNull();
   expect(screen.queryByRole("group")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Arrêter" }));
-  await vi.waitFor(() => expect(invoke.mock.calls.map((c) => c[0])).toContain("duplicates_stop"));
+  await vi.waitFor(() => expect(invoke.mock.calls.map((c) => c[0])).toContain("duplicates_close"));
+});
+
+test("« Arrêter » gives the map back, « Chercher les doublons » released, the minimum kept (decision 204)", async () => {
+  const { rerender } = render(<DiskUsagePane view={measure} dups={dups("reading")} />);
+  fireEvent.click(screen.getByRole("button", { name: "Arrêter" }));
+  await vi.waitFor(() => expect(invoke.mock.calls.map((c) => c[0])).toContain("duplicates_close"));
+  expect(invoke.mock.calls.map((c) => c[0])).not.toContain("duplicates_stop");
+  // (Rust drops the list: no `duplicates` in the next snapshot)
+  rerender(<DiskUsagePane view={measure} />);
+  expect(document.querySelector(".l8-map")).not.toBeNull();
+  expect(screen.getByRole("button", { name: "Chercher les doublons" }).getAttribute("aria-pressed")).toBe("false");
+  expect(document.querySelector(".l8-dread")).toBeNull();
 });
 
 test("nothing found: Rust's sentence and the hint to lower the size", () => {
