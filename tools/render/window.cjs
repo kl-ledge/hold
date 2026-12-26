@@ -168,6 +168,16 @@ async function render(browser, base, shot) {
             return snap.renameLines
               ? { version: snap.multiRename.version, start: args.start, lines: snap.renameLines.slice(args.start, args.start + args.count) }
               : null;
+          // « Comparer les dossiers »'s lines, by slices of the window's version (states.cjs `comparing`)
+          if (cmd === "compare_lines")
+            return snap.compareLines
+              ? {
+                  version: snap.compare.version,
+                  start: args.start,
+                  total: snap.compareLines.length,
+                  lines: snap.compareLines.slice(args.start, args.start + args.count),
+                }
+              : null;
           if (cmd === "keymap_try") return snap.keyTry ?? { kind: "free", keys: args.keys, shown: args.keys };
           if (cmd === "rows")
             return {
@@ -259,6 +269,12 @@ async function render(browser, base, shot) {
   if (drift && (Math.abs(drift.size) > 0.5 || Math.abs(drift.date) > 0.5))
     throw new Error(`${shot.name}: columns drift from their headers by ${JSON.stringify(drift)} px`);
   if (refused.length > 0) throw new Error(`${shot.name}: the view refused its rows: ${refused[0]}`);
+  // « Comparer les dossiers »: a picture without its lines (a slice the guard refused) proves nothing
+  if (snapshot.compareLines) {
+    const drawn = await page.evaluate(() => document.querySelectorAll(".hold-cmp-row:not(.is-head):not(.is-dir)").length);
+    if (drawn === 0) throw new Error(`${shot.name}: no line of the comparison drawn`);
+    console.log(`${shot.name}: ${drawn} lines of the comparison drawn`);
+  }
   const file = path.join(outDir, `app-${shot.name}-${theme}.png`);
   await page.screenshot({ path: file });
   await context.close();
