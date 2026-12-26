@@ -23,6 +23,7 @@ import type {
   KeyResolve,
   KeyScheme,
   KeyTry,
+  LinkKind,
   MenuAt,
   OnConflict,
   OpsWindow,
@@ -600,6 +601,31 @@ export const multiRenameCancel = (id: number) => intent<void>("multi_rename_canc
  * @returns The slice.
  */
 export const multiRenameLines = (id: number, start: number, count: number) => invoke<RenameLines | null>("multi_rename_lines", { id, start, count });
+// ---- Lot 8: Ctrl Maj F5, « Créer un lien » ----
+// Ctrl Maj F5 goes through `intents.act`; these are the window's kinds and buttons.
+
+/**
+ * A kind chosen, in the next snapshot's `link`. A greyed one (`refusal` not null) is not taken.
+ * @param id - The window's number (`link.id`).
+ * @param kind - The kind.
+ * @returns The command's pending result.
+ */
+export const linkSetKind = (id: number, kind: LinkKind) => intent<void>("link_set_kind", { id, kind });
+
+/**
+ * « Créer »: the links, in one operation that Ctrl Z undoes; the window closes. Nothing is done while `canCreate` is
+ * false.
+ * @param id - The window's number.
+ * @returns The command's pending result.
+ */
+export const linkConfirm = (id: number) => intent<void>("link_confirm", { id });
+
+/**
+ * « Annuler », Échap: the window closes, nothing is made.
+ * @param id - The window's number.
+ * @returns The command's pending result.
+ */
+export const linkCancel = (id: number) => intent<void>("link_cancel", { id });
 // ---- Lot 8: « Comparer les dossiers » ----
 // Maj F2 and Ctrl Maj S go through `intents.act`; these are the window's options, buttons, signs, filters and lines.
 

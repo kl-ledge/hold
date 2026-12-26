@@ -76,6 +76,11 @@ pub fn title(work: &Work) -> String {
         Work::Rename { from, .. } => format!("Renommer {}", name_of(from)),
         Work::MultiRename { names, .. } => crate::multi_rename::title(names.len()),
         Work::Sync { left, right, .. } => sync_title(left, right),
+        Work::CreateLinks { kind, dest, links } => format!(
+            "{} → {}",
+            crate::links::button(*kind, links.len()),
+            dest.to_string_lossy()
+        ),
         Work::NewFolder { path } | Work::NewFile { path } => format!("Créer {}", name_of(path)),
         Work::Extract { members, dest, .. } => {
             format!("{} → {}", what_members(members), dest.to_string_lossy())
@@ -147,7 +152,8 @@ pub fn done_detail(work: &Work, title: &str) -> String {
         | Work::MultiRename { .. }
         | Work::Sync { .. }
         | Work::NewFolder { .. }
-        | Work::NewFile { .. } => "fini".to_string(),
+        | Work::NewFile { .. }
+        | Work::CreateLinks { .. } => "fini".to_string(),
     }
 }
 
