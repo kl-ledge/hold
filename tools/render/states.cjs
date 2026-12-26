@@ -159,6 +159,7 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     summary,
     filter: null,
     alert: state === "alerte" ? { before: "Accès refusé : ", subject: "D:\\System Volume Information", after: "" } : null,
+    retry: null,
   };
   if (more.split) tab.free = free.split(" sur ")[0];
   Object.assign(tab, { marked: marked.size, cursorName: null, favorite: p === "D:\\Projets\\berth", history: HISTORY });
@@ -284,6 +285,7 @@ function rightPane(view) {
     // « Sauvegarde du mois » of the favourites
     favorite: true,
     alert: null,
+    retry: null,
     history: [{ name: "2026-12", path: p, step: 0 }],
   };
   return {
