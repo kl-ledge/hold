@@ -297,6 +297,15 @@ pub enum Action {
     ScrollTop,
     /// End, there: its end.
     ScrollBottom,
+    /// Space, on a video or a sound in the quick view or the viewer: plays or pauses
+    /// (decisions 185, 186). The view does it, as the four below.
+    MediaPlay,
+    /// ←, there: 5 seconds back.
+    MediaBack,
+    /// →, there: 5 seconds forward.
+    MediaForward,
+    /// M, there: the sound cut, or given back.
+    MediaMute,
     /// Tab, Escape, in the quick view: the keyboard goes back to the list. (From the list, Tab
     /// is [`OtherPane`](Self::OtherPane), which the view reads as « to the quick view » while
     /// that is open.) The view does it.
@@ -396,6 +405,9 @@ pub enum KeyContext {
     Viewer,
     /// In « Rechercher partout » (Ctrl F), while it has the cursor: no other key acts.
     Search,
+    /// On a video or a sound, in the quick view that has the keyboard or in the viewer: looked
+    /// at before their own keys, which act when none of these does (decision 185).
+    Media,
 }
 
 impl KeyContext {
@@ -442,6 +454,9 @@ impl Action {
             | Action::ZoomIn
             | Action::ZoomOut
             | Action::ZoomReset => &[KeyContext::Viewer],
+            Action::MediaPlay | Action::MediaBack | Action::MediaForward | Action::MediaMute => {
+                &[KeyContext::Media]
+            }
             Action::InsertName
             | Action::InsertPath
             | Action::InsertPanePath
@@ -634,6 +649,10 @@ pub(crate) fn hold_pairs() -> Vec<(String, Action)> {
         ("Space", ScrollPageDown),
         ("Home", ScrollTop),
         ("End", ScrollBottom),
+        ("Space", MediaPlay),
+        ("ArrowLeft", MediaBack),
+        ("ArrowRight", MediaForward),
+        ("M", MediaMute),
         ("Ctrl+F", SearchEverywhere),
         ("ArrowUp", SearchUp),
         ("ArrowDown", SearchDown),
@@ -1292,6 +1311,13 @@ mod tests {
         ("Début du contenu", Action::ScrollTop),
         ("Fin du contenu", Action::ScrollBottom),
         (
+            "Lire une vidéo ou un son, la mettre en pause",
+            Action::MediaPlay,
+        ),
+        ("Reculer de 5 secondes", Action::MediaBack),
+        ("Avancer de 5 secondes", Action::MediaForward),
+        ("Couper le son, le rendre", Action::MediaMute),
+        (
             "Rechercher dans le dossier ou partout",
             Action::SearchEverywhere,
         ),
@@ -1408,8 +1434,8 @@ mod tests {
     #[test]
     fn shortcuts_md_counts_its_actions() {
         let text = include_str!("../../../../docs/shortcuts.md");
-        assert!(text.contains("133 actions au total."));
-        assert_eq!(shortcuts_md().len(), 133, "one line per action");
+        assert!(text.contains("137 actions au total."));
+        assert_eq!(shortcuts_md().len(), 137, "one line per action");
         for label in ["Annuler", "Rétablir", "Menu contextuel"] {
             assert!(shortcuts_md().contains_key(label), "{label}");
         }
