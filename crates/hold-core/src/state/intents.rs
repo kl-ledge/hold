@@ -425,8 +425,9 @@ impl Core {
             // the flat view (`state/flat.rs`); in a flat view, taken before
             Action::FlatView => self.flat_toggle(&mut fx),
             // announced, not done yet: never in the table the views match (lot 6, decision 15)
-            Action::CompareFiles
-            | Action::TreeView
+            // « Comparer deux fichiers » (`state/compare_files.rs`, lot 8)
+            Action::CompareFiles => return self.compare_files_from_panes(),
+            Action::TreeView
             | Action::FullScreen
             | Action::CommandPalette
             | Action::NewWindow

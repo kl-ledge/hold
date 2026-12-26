@@ -5,6 +5,7 @@ const invoke = vi.fn();
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 
+import * as order from "./intentOrder";
 import * as ipc from "./ipc";
 import { intents } from "./ipc";
 import type { Advanced } from "./snapshot";
@@ -133,12 +134,54 @@ test("the operations' intents (lot 3) name the Core method in snake_case, with i
     [() => ipc.compareSyncGo(5), "compare_sync_go", { id: 5 }],
     [() => ipc.compareMark(5), "compare_mark", { id: 5 }],
     [() => ipc.compareView(5, 12), "compare_view", { id: 5, index: 12 }],
+    [() => ipc.compareFilesFromCompare(5, 12), "compare_files_from_compare", { compareId: 5, index: 12 }],
+    [() => ipc.compareFilesClose(7), "compare_files_close", { id: 7 }],
+    [() => ipc.compareFilesNext(7), "compare_files_next", { id: 7 }],
+    [() => ipc.compareFilesPrev(7), "compare_files_prev", { id: 7 }],
+    [() => ipc.compareFilesIgnoreSpaces(7, true), "compare_files_ignore_spaces", { id: 7, on: true }],
+    [() => ipc.compareFilesTake(7, 3, "right"), "compare_files_take", { id: 7, diff: 3, toward: "right" }],
+    [() => ipc.compareFilesEdit(7, "left", "a\nb"), "compare_files_edit", { id: 7, side: "left", text: "a\nb" }],
+    [() => ipc.compareFilesUndo(7), "compare_files_undo", { id: 7 }],
+    [() => ipc.compareFilesRedo(7), "compare_files_redo", { id: 7 }],
+    [() => ipc.compareFilesCopyTo(7, "right"), "compare_files_copy_to", { id: 7, side: "right" }],
+    [() => ipc.compareFilesReload(7, "left"), "compare_files_reload", { id: 7, side: "left" }],
   ];
   for (const [call, command, args] of calls) {
     invoke.mockClear();
     await call();
     expect(invoke).toHaveBeenCalledWith(...(args === undefined ? [command] : [command, args]));
   }
+});
+
+test("saving a side (PR 34b) answers what it did, and an answer that is not one is refused", async () => {
+  for (const saved of [
+    { kind: "saved" },
+    { kind: "changedOnDisk", at: "10:42" },
+    { kind: "noRecycleBin" },
+    { kind: "refused", reason: "Accès refusé" },
+  ]) {
+    invoke.mockResolvedValueOnce(saved);
+    expect(await ipc.compareFilesSave(7, "left", false)).toEqual(saved);
+  }
+  expect(invoke).toHaveBeenLastCalledWith("compare_files_save", { id: 7, side: "left", force: false });
+  for (const bad of [undefined, { kind: "changedOnDisk" }, { kind: "refused" }, { kind: "written" }]) {
+    invoke.mockResolvedValueOnce(bad);
+    await expect(ipc.compareFilesSave(7, "right", true)).rejects.toThrow("invalid compare files saved");
+  }
+});
+
+test("saving a side is asked once the intents sent before it are in Hold's queue: the last edit first", async () => {
+  // (the setup's `afterIntents` answers at once; here it waits for the queue, as the real one)
+  const queued: (() => void)[] = [];
+  const spy = vi.spyOn(order, "afterIntents").mockImplementation((then) => void queued.push(then));
+  invoke.mockResolvedValueOnce({ kind: "saved" });
+  const saving = ipc.compareFilesSave(7, "left", false);
+  await new Promise((r) => setTimeout(r));
+  expect(invoke).not.toHaveBeenCalled();
+  queued.forEach((then) => then());
+  expect(await saving).toEqual({ kind: "saved" });
+  expect(invoke).toHaveBeenCalledWith("compare_files_save", { id: 7, side: "left", force: false });
+  spy.mockRestore();
 });
 
 test("drag and drop (lot 8) asks with the core's own shapes, and a hint that is not one is refused", async () => {
