@@ -15,6 +15,7 @@ pub mod id;
 pub mod kind;
 pub mod location;
 pub mod secret;
+pub mod session;
 
 pub use address::{Address, AddressError, Authority};
 pub use book::{Book, BookError};
@@ -23,3 +24,4 @@ pub use id::ConnectionId;
 pub use kind::{OFFERED_KINDS, RemoteKind};
 pub use location::RemoteLocation;
 pub use secret::{MemoryStore, Secret, SecretSlot, SecretStore, StoreError};
+pub use session::{Health, LOST_TRIES, Refusal};
