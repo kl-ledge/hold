@@ -80,7 +80,7 @@ use crate::search::{
     read_gone,
 };
 use crate::settings_file::{FileEvent, SettingsDisk, SettingsStart};
-use crate::sizes::{KeptWriter, SizeSink, SizeSource, Sizer};
+use crate::sizes::{KeptWriter, LaterWriter, SizeSink, SizeSource, Sizer};
 use crate::watcher::{WatchSink, WatchSource, Watcher};
 
 /// The least time between two snapshots: one a frame. Intents and batches within it share
@@ -94,6 +94,10 @@ pub const TICK: Duration = Duration::from_millis(100);
 /// How many results of the index have their size and date read at once (a thread each), and
 /// handed to the state together.
 pub const RESULT_FACTS: usize = 64;
+
+/// How long the tags' writer waits after a change before writing `tags.json` (lot 8): a
+/// tag put on a selection is one write.
+pub const TAGS_WRITE_AFTER: Duration = Duration::from_millis(500);
 
 /// What the hub needs from the app around it.
 pub trait Outside: Send + Sync + 'static {
@@ -199,6 +203,9 @@ pub struct HubConfig {
     /// Where the folder sizes are kept from one launch to the next (`sizes.json`, lot 3); read
     /// before the first intent, written after changes. `None` keeps them in memory only.
     pub kept_sizes: Option<PathBuf>,
+    /// Where the colour tags are kept (`tags.json`, lot 8); read before the first intent,
+    /// written after changes. `None` keeps them in memory only.
+    pub tags: Option<PathBuf>,
     /// The name index (lot 5), started after the first snapshot; `None` finds nothing.
     pub search: Option<SearchConfig>,
     /// Where the size and date of the search's rows are read; `None` leaves them empty.
@@ -275,6 +282,8 @@ struct Inner {
     previews: Option<Previews>,
     /// The kept sizes' writer, and the table's revision last handed to it.
     kept: Option<(KeptWriter, Mutex<u64>)>,
+    /// The tags' writer, and their revision last handed to it.
+    tags: Option<(LaterWriter<Vec<u8>>, Mutex<u64>)>,
     /// The `hold-ops-tick` thread runs.
     ticking: Mutex<bool>,
     /// Hold was told to quit: the window's close goes through.
@@ -386,6 +395,17 @@ impl Hub {
             let writer = KeptWriter::start(path, move |line| log.log(line));
             (writer, Mutex::new(0))
         });
+        let tags_path = config.tags.clone();
+        let tags = config.tags.map(|path| {
+            let log = out.clone();
+            let writer = LaterWriter::start(
+                "hold-tags-file",
+                TAGS_WRITE_AFTER,
+                move |json: &Vec<u8>| hold_core::tags::save(&path, json),
+                move |line| log.log(&format!("tags: {line}")),
+            );
+            (writer, Mutex::new(0))
+        });
         // (the searches' results are listed as folders are: ADR 0005)
         let results = Arc::new(ResultsDirs::new(dirs.clone()));
         let copies = core.prefs().copies;
@@ -451,6 +471,7 @@ impl Hub {
                     Previews::new(source, sink)
                 }),
                 kept,
+                tags,
                 ticking: Mutex::new(false),
                 quitting: AtomicBool::new(false),
                 out,
@@ -489,6 +510,19 @@ impl Hub {
                     inner.out.log(&note);
                 }
                 inner.apply_intent(move |core| core.set_kept(table));
+            }));
+        }
+        // and the tags, as read: nothing to write until they change
+        if let (Some(path), Some(queue)) = (tags_path, lock(&inner.queue).as_ref()) {
+            let _ = queue.send(Box::new(move |inner: &Inner| {
+                let (tags, note) = hold_core::tags::load(&path);
+                if let Some(note) = note {
+                    inner.out.log(&note);
+                }
+                inner.apply_intent(move |core| {
+                    core.set_tags(tags);
+                    Effects::default()
+                });
             }));
         }
         // the copies an earlier Hold left cut off (lot 8)
@@ -540,6 +574,31 @@ impl Hub {
     /// The snapshot now, for a view's first paint.
     pub fn snapshot(&self) -> Snapshot {
         self.inner.snapshot()
+    }
+
+    /// The colour tags' names, in the menu's order, for Paramètres › Affichage (lot 8): asked
+    /// by the view, never in the snapshot.
+    pub fn tag_names(&self) -> [String; 6] {
+        lock(&self.inner.core).tags().names()
+    }
+
+    /// The tagged paths `exists` does not find: « N étiquettes sur des fichiers introuvables ».
+    /// The paths are read under the state's lock, the disk is asked after it: never call it on
+    /// the window's thread.
+    pub fn tag_orphans(&self, exists: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
+        let paths = lock(&self.inner.core).tags().paths();
+        paths.into_iter().filter(|p| !exists(p)).collect()
+    }
+
+    /// « Les retirer »: the tags of the paths `exists` does not find are forgotten; how many.
+    /// Blocks on the disk: never on the window's thread.
+    pub fn tag_forget_orphans(&self, exists: impl Fn(&Path) -> bool) -> usize {
+        let gone = self.tag_orphans(exists);
+        let n = gone.len();
+        if n > 0 {
+            self.intent(move |core| core.tags_forget(&gone));
+        }
+        n
     }
 
     /// The preview's text and pictures, for the `preview_text` command and the `hold-view`
@@ -769,6 +828,9 @@ impl Hub {
         if let Some((writer, _)) = &self.inner.kept {
             writer.flush();
         }
+        if let Some((writer, _)) = &self.inner.tags {
+            writer.flush();
+        }
         self.inner.out.disconnect();
     }
 }
@@ -934,6 +996,13 @@ impl Inner {
             if core.kept_revision() != *offered {
                 *offered = core.kept_revision();
                 writer.offer(core.kept_entries());
+            }
+        }
+        if let Some((writer, offered)) = &self.tags {
+            let mut offered = lock(offered);
+            if core.tags_revision() != *offered {
+                *offered = core.tags_revision();
+                writer.offer(core.tags_json());
             }
         }
         let watches = self.watcher.is_some().then(|| core.watches());
@@ -1112,6 +1181,9 @@ impl Inner {
                 saver.flush();
             }
             if let Some((writer, _)) = &self.kept {
+                writer.flush();
+            }
+            if let Some((writer, _)) = &self.tags {
                 writer.flush();
             }
             self.out.quit();
