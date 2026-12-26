@@ -349,6 +349,9 @@ pub enum ColumnId {
     Modified,
     /// Attr.: `L` read-only, `C` hidden, `S` system, `A` archive.
     Attributes,
+    /// Git (lot 8): each row's state in a repository, hidden at first; its words come with the
+    /// pages of rows (`RowsPage::git`).
+    Git,
 }
 
 /// A column shown (`display.columns`).

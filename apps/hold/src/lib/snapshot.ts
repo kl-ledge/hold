@@ -889,7 +889,7 @@ export type StartupPanes = "one" | "two" | "last";
 export type UiScale = 100 | 125 | 150 | 175 | 200;
 
 /** A column of the Details view. */
-export type ColumnId = "name" | "ext" | "size" | "modified" | "attributes";
+export type ColumnId = "name" | "ext" | "size" | "modified" | "attributes" | "git";
 
 /** A column shown (`display.columns`). */
 export interface Column {
