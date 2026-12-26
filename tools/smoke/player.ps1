@@ -8,7 +8,8 @@
 #   ffmpeg -f lavfi -i "testsrc=size=64x64:rate=10:duration=3" -c:v mpeg4 -q:v 20 clip.avi
 # The MP4 is not a failure when it is not read: a Windows Server without Media Foundation has no H.264.
 
-$PlayerNotRead = 'Cet aperçu ne lit pas ce format. Entrée l’ouvre avec le programme de Windows.'
+# (the typographic apostrophe by its code, U+2019: PowerShell reads it as a quote and would end the string on it)
+$PlayerNotRead = "Cet aperçu ne lit pas ce format. Entrée l$([char]0x2019)ouvre avec le programme de Windows."
 $PlayerVideo = '.hold-preview .l8-screen video'
 
 # The quick view's video: paused or not, where it is, how long it lasts; $null while there is none.
