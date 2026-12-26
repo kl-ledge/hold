@@ -4,15 +4,21 @@
 //! (`<sftp c1>/var/www`, decision 162) through its connection's session and every other path
 //! through the source it wraps. [`MemoryRemote`] is the double the tests use.
 //!
+//! A session also carries out the operations on its server's files (PR 7: copies, renames,
+//! deletions, new folders), which [`RemoteOps`](crate::remote_ops::RemoteOps) sends it; every one
+//! has a default that says it cannot, for a kind that does not yet.
+//!
 //! Inert while no kind is offered: nothing opens a session, so a remote path is never listed.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use hold_core::archive::Place;
 use hold_core::entry::Entry;
 use hold_core::listing::ListError;
+use hold_core::ops::Stamp;
 use hold_core::remote::{Connection, ConnectionId, Health, Refusal, RemoteLocation, Secret};
 use hold_core::state::TrialFailure;
 
@@ -20,6 +26,41 @@ use crate::lister::DirSource;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Why an operation on a server's file did not happen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RemoteError {
+    /// Nothing is there.
+    NotFound,
+    /// The name is taken: a session never replaces what is there.
+    Exists,
+    /// The server refused, with what it said.
+    Denied(String),
+    /// The connection is lost.
+    Lost,
+    /// Stopped by the person.
+    Cancelled,
+    /// This kind of source cannot do it.
+    Unsupported,
+    /// The local side failed (reading or writing the file on the disk), with what it said.
+    Local(String),
+    /// Anything else the server said.
+    Other(String),
+}
+
+impl RemoteError {
+    /// What the failures of an operation show for it.
+    pub fn message(&self) -> String {
+        match self {
+            Self::NotFound => "introuvable sur le serveur".into(),
+            Self::Exists => "le nom est déjà pris sur le serveur".into(),
+            Self::Denied(why) | Self::Local(why) | Self::Other(why) => why.clone(),
+            Self::Lost => "connexion perdue".into(),
+            Self::Cancelled => "annulé".into(),
+            Self::Unsupported => "impossible sur ce serveur".into(),
+        }
+    }
 }
 
 /// An open connection to a server.
@@ -36,6 +77,109 @@ pub trait Session: Send + Sync {
 
     /// How it is now.
     fn health(&self) -> Health;
+
+    /// What is at `path` (`dir`, `size`, `modified_ms`; never an `id`); `None` when nothing is.
+    ///
+    /// # Errors
+    ///
+    /// Why the server could not say.
+    fn stat(&self, path: &str) -> Result<Option<Stamp>, RemoteError> {
+        let _ = path;
+        Err(RemoteError::Unsupported)
+    }
+
+    /// Writes to `out` the file `path` from byte `from` on; the bytes written.
+    ///
+    /// # Errors
+    ///
+    /// Why it stopped; what was written stays written.
+    fn read(
+        &self,
+        path: &str,
+        from: u64,
+        out: &mut dyn Write,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<u64, RemoteError> {
+        let _ = (path, from, out, cancelled);
+        Err(RemoteError::Unsupported)
+    }
+
+    /// Writes `data` to the file `path`: a new one when `from` is 0 (never over one that is
+    /// there: [`RemoteError::Exists`]), else after its first `from` bytes, which are kept (an
+    /// upload resumed); the bytes written.
+    ///
+    /// # Errors
+    ///
+    /// Why it stopped; what was written stays written.
+    fn write(
+        &self,
+        path: &str,
+        from: u64,
+        data: &mut dyn Read,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<u64, RemoteError> {
+        let _ = (path, from, data, cancelled);
+        Err(RemoteError::Unsupported)
+    }
+
+    /// Renames `from` to `to`, never over what is at `to` ([`RemoteError::Exists`]).
+    ///
+    /// # Errors
+    ///
+    /// Why it did not.
+    fn rename(&self, from: &str, to: &str) -> Result<(), RemoteError> {
+        let _ = (from, to);
+        Err(RemoteError::Unsupported)
+    }
+
+    /// Whether [`rename`](Self::rename) refuses a name that is taken, as the server does it:
+    /// asked once per session, by its own test names.
+    fn refuses_taken_names(&self) -> bool {
+        false
+    }
+
+    /// Deletes the file `path`.
+    ///
+    /// # Errors
+    ///
+    /// Why it did not.
+    fn remove_file(&self, path: &str) -> Result<(), RemoteError> {
+        let _ = path;
+        Err(RemoteError::Unsupported)
+    }
+
+    /// Deletes the empty folder `path`.
+    ///
+    /// # Errors
+    ///
+    /// Why it did not.
+    fn remove_dir(&self, path: &str) -> Result<(), RemoteError> {
+        let _ = path;
+        Err(RemoteError::Unsupported)
+    }
+
+    /// Makes the folder `path`, its parent being there.
+    ///
+    /// # Errors
+    ///
+    /// Why it did not; [`RemoteError::Exists`] when something is there.
+    fn make_dir(&self, path: &str) -> Result<(), RemoteError> {
+        let _ = path;
+        Err(RemoteError::Unsupported)
+    }
+
+    /// The free space where `path` is, when the server says it.
+    fn free_space(&self, path: &str) -> Option<u64> {
+        let _ = path;
+        None
+    }
+
+    /// The SHA-256 of the first `length` bytes of the file `path`, when the server computes it
+    /// (SFTP's `check-file`): what lets an upload resume.
+    fn check_file(&self, path: &str, length: u64) -> Option<[u8; 32]> {
+        let _ = (path, length);
+        None
+    }
 }
 
 /// A kind of remote source: what opens a session.
@@ -121,8 +265,12 @@ impl RemoteDirs {
 
     /// How the session of `id` is; `None` when there is none.
     pub fn health(&self, id: ConnectionId) -> Option<Health> {
-        let session = lock(&self.sessions).get(&id).cloned();
-        session.map(|s| s.health())
+        self.session(id).map(|s| s.health())
+    }
+
+    /// The open session of `id`, for its operations.
+    pub fn session(&self, id: ConnectionId) -> Option<Arc<dyn Session>> {
+        lock(&self.sessions).get(&id).cloned()
     }
 }
 
@@ -173,6 +321,25 @@ pub struct MemoryRemote {
     trusted: Mutex<Vec<String>>,
     /// The answers of the next connections, before `refusal`: one each.
     answers: Mutex<Vec<Refusal>>,
+    /// Its files and folders, which every session shares.
+    tree: Arc<Mutex<MemoryTree>>,
+}
+
+/// The files of a [`MemoryRemote`]: by path, a folder (`None`) or a file's bytes.
+#[derive(Default)]
+pub struct MemoryTree {
+    items: BTreeMap<String, Option<Vec<u8>>>,
+    /// What `check-file` gives: `false` for a server without it.
+    checks: bool,
+    /// Its renames replace what is there (a server that does not refuse a taken name).
+    overwrites: bool,
+}
+
+fn parent(path: &str) -> &str {
+    match path.rfind('/') {
+        Some(0) | None => "/",
+        Some(i) => &path[..i],
+    }
 }
 
 impl MemoryRemote {
@@ -213,11 +380,61 @@ impl MemoryRemote {
     pub fn trusted(&self) -> Vec<String> {
         lock(&self.trusted).clone()
     }
+
+    /// The file `path` holds `bytes` (its folders made).
+    pub fn put(&self, path: &str, bytes: &[u8]) {
+        let mut tree = lock(&self.tree);
+        let mut dir = parent(path);
+        while dir != "/" {
+            tree.items.entry(dir.to_string()).or_insert(None);
+            dir = parent(dir);
+        }
+        tree.items.insert(path.to_string(), Some(bytes.to_vec()));
+    }
+
+    /// The folder `path` is there.
+    pub fn put_dir(&self, path: &str) {
+        lock(&self.tree).items.insert(path.to_string(), None);
+    }
+
+    /// What the file `path` holds; `None` for no file.
+    pub fn file(&self, path: &str) -> Option<Vec<u8>> {
+        lock(&self.tree).items.get(path).cloned().flatten()
+    }
+
+    /// Every path there, folders and files, in order.
+    pub fn paths(&self) -> Vec<String> {
+        lock(&self.tree).items.keys().cloned().collect()
+    }
+
+    /// Its sessions give `check-file` (`true`) or not.
+    pub fn set_checks(&self, yes: bool) {
+        lock(&self.tree).checks = yes;
+    }
+
+    /// Its renames replace a taken name (`true`), as some servers do, or refuse it.
+    pub fn set_overwrites(&self, yes: bool) {
+        lock(&self.tree).overwrites = yes;
+    }
 }
 
 struct MemorySession {
     folders: HashMap<String, Vec<Entry>>,
     health: Arc<Mutex<Health>>,
+    tree: Arc<Mutex<MemoryTree>>,
+}
+
+impl MemorySession {
+    fn alive(&self) -> Result<(), RemoteError> {
+        match *lock(&self.health) {
+            Health::Lost { .. } => Err(RemoteError::Lost),
+            _ => Ok(()),
+        }
+    }
+
+    fn folder_there(tree: &MemoryTree, path: &str) -> bool {
+        path == "/" || matches!(tree.items.get(path), Some(None))
+    }
 }
 
 impl Session for MemorySession {
@@ -243,6 +460,180 @@ impl Session for MemorySession {
 
     fn health(&self) -> Health {
         *lock(&self.health)
+    }
+
+    fn stat(&self, path: &str) -> Result<Option<Stamp>, RemoteError> {
+        self.alive()?;
+        let tree = lock(&self.tree);
+        if path == "/" {
+            return Ok(Some(Stamp {
+                dir: true,
+                size: 0,
+                modified_ms: 0,
+                id: None,
+            }));
+        }
+        Ok(tree.items.get(path).map(|item| Stamp {
+            dir: item.is_none(),
+            size: item.as_ref().map_or(0, |b| b.len() as u64),
+            modified_ms: 0,
+            id: None,
+        }))
+    }
+
+    fn read(
+        &self,
+        path: &str,
+        from: u64,
+        out: &mut dyn Write,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<u64, RemoteError> {
+        self.alive()?;
+        let bytes = lock(&self.tree).items.get(path).cloned().flatten();
+        let bytes = bytes.ok_or(RemoteError::NotFound)?;
+        let rest = bytes.get(from as usize..).unwrap_or_default();
+        let mut written = 0;
+        for chunk in rest.chunks(4096) {
+            if cancelled() {
+                return Err(RemoteError::Cancelled);
+            }
+            self.alive()?;
+            out.write_all(chunk)
+                .map_err(|e| RemoteError::Local(e.to_string()))?;
+            written += chunk.len() as u64;
+        }
+        Ok(written)
+    }
+
+    fn write(
+        &self,
+        path: &str,
+        from: u64,
+        data: &mut dyn Read,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<u64, RemoteError> {
+        self.alive()?;
+        {
+            let mut tree = lock(&self.tree);
+            if !Self::folder_there(&tree, parent(path)) {
+                return Err(RemoteError::NotFound);
+            }
+            match (tree.items.get_mut(path), from) {
+                (Some(_), 0) => return Err(RemoteError::Exists),
+                (None, 0) => {
+                    tree.items.insert(path.to_string(), Some(Vec::new()));
+                }
+                (Some(Some(bytes)), from) if bytes.len() as u64 >= from => {
+                    bytes.truncate(from as usize);
+                }
+                _ => return Err(RemoteError::NotFound),
+            }
+        }
+        let mut buf = [0u8; 4096];
+        let mut written = 0;
+        loop {
+            if cancelled() {
+                return Err(RemoteError::Cancelled);
+            }
+            self.alive()?;
+            let n = data
+                .read(&mut buf)
+                .map_err(|e| RemoteError::Local(e.to_string()))?;
+            if n == 0 {
+                return Ok(written);
+            }
+            let mut tree = lock(&self.tree);
+            let Some(Some(bytes)) = tree.items.get_mut(path) else {
+                return Err(RemoteError::NotFound);
+            };
+            bytes.extend_from_slice(&buf[..n]);
+            written += n as u64;
+        }
+    }
+
+    fn rename(&self, from: &str, to: &str) -> Result<(), RemoteError> {
+        self.alive()?;
+        let mut tree = lock(&self.tree);
+        if !tree.items.contains_key(from) {
+            return Err(RemoteError::NotFound);
+        }
+        if tree.items.contains_key(to) && !tree.overwrites {
+            return Err(RemoteError::Exists);
+        }
+        if !Self::folder_there(&tree, parent(to)) {
+            return Err(RemoteError::NotFound);
+        }
+        let below = format!("{from}/");
+        let moved: Vec<String> = tree
+            .items
+            .keys()
+            .filter(|k| *k == from || k.starts_with(&below))
+            .cloned()
+            .collect();
+        for old in moved {
+            let item = tree.items.remove(&old).flatten();
+            let new = format!("{to}{}", &old[from.len()..]);
+            tree.items.insert(new, item);
+        }
+        Ok(())
+    }
+
+    fn refuses_taken_names(&self) -> bool {
+        !lock(&self.tree).overwrites
+    }
+
+    fn remove_file(&self, path: &str) -> Result<(), RemoteError> {
+        self.alive()?;
+        let mut tree = lock(&self.tree);
+        match tree.items.get(path) {
+            Some(Some(_)) => {
+                tree.items.remove(path);
+                Ok(())
+            }
+            Some(None) => Err(RemoteError::Denied("c'est un dossier".into())),
+            None => Err(RemoteError::NotFound),
+        }
+    }
+
+    fn remove_dir(&self, path: &str) -> Result<(), RemoteError> {
+        self.alive()?;
+        let mut tree = lock(&self.tree);
+        let below = format!("{path}/");
+        if tree.items.keys().any(|k| k.starts_with(&below)) {
+            return Err(RemoteError::Denied("le dossier n'est pas vide".into()));
+        }
+        match tree.items.get(path) {
+            Some(None) => {
+                tree.items.remove(path);
+                Ok(())
+            }
+            Some(Some(_)) => Err(RemoteError::Denied("c'est un fichier".into())),
+            None => Err(RemoteError::NotFound),
+        }
+    }
+
+    fn make_dir(&self, path: &str) -> Result<(), RemoteError> {
+        self.alive()?;
+        let mut tree = lock(&self.tree);
+        if tree.items.contains_key(path) {
+            return Err(RemoteError::Exists);
+        }
+        if !Self::folder_there(&tree, parent(path)) {
+            return Err(RemoteError::NotFound);
+        }
+        tree.items.insert(path.to_string(), None);
+        Ok(())
+    }
+
+    fn check_file(&self, path: &str, length: u64) -> Option<[u8; 32]> {
+        use sha2::Digest;
+        let tree = lock(&self.tree);
+        if !tree.checks {
+            return None;
+        }
+        let bytes = tree.items.get(path)?.as_ref()?;
+        let head = bytes.get(..usize::try_from(length).ok()?)?;
+        Some(sha2::Sha256::digest(head).into())
     }
 }
 
@@ -274,6 +665,7 @@ impl RemoteSource for MemoryRemote {
         Ok(Arc::new(MemorySession {
             folders: lock(&self.folders).clone(),
             health: self.health.clone(),
+            tree: self.tree.clone(),
         }))
     }
 }
