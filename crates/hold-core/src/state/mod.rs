@@ -59,6 +59,8 @@ mod agent_questions_tests;
 #[cfg(test)]
 mod agents_tests;
 #[cfg(test)]
+mod archive_edit_tests;
+#[cfg(test)]
 mod archive_tests;
 #[cfg(test)]
 mod clip_tests;

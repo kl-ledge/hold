@@ -56,12 +56,12 @@ impl Core {
         if into.is_none() && here.results.is_some() {
             return Some(DropTarget::Results);
         }
-        // (a folder of an archive's list is in that archive. Hold writes in no archive yet: the
-        // archives that can be changed come with their own PR, and turn `writable` on)
+        // (a folder of an archive's list is in that archive: one Hold changes takes a copy, lot 8)
         if in_tab && here.inside() {
+            let writable = here.place.archive().is_some_and(|a| a.editable);
             return Some(DropTarget::Archive {
                 path: dest,
-                writable: false,
+                writable,
             });
         }
         Some(DropTarget::Folder(dest))
@@ -123,6 +123,9 @@ impl Core {
             })
             .collect();
         let dest = plan.dest;
+        if let DropTarget::Archive { .. } = target {
+            return self.drop_into_archive(tab, sources, &dest);
+        }
         let mode = match plan.effect {
             DropEffect::Copy => Mode::Copy,
             DropEffect::Move => Mode::Move,
@@ -168,6 +171,35 @@ impl Core {
             };
             self.say(p, t, text);
         }
+        fx
+    }
+
+    /// A drop onto a folder `dest` of an archive Hold changes (lot 8): a copy into it, always, as
+    /// one « Mise à jour de a.zip »; not undone (decision 32). What comes from that archive itself
+    /// does nothing.
+    fn drop_into_archive(&mut self, tab: TabId, sources: Vec<Source>, dest: &Path) -> Effects {
+        let mut fx = Effects::default();
+        let Some((p, t)) = self.locate(tab) else {
+            return fx;
+        };
+        let Some(place) = self.tab(p, t).place.at(dest) else {
+            return fx;
+        };
+        let from_it = |s: &Source| path::below(&place.file, &s.path).is_some();
+        if sources.is_empty() || sources.iter().any(from_it) {
+            return fx;
+        }
+        self.unmark_dragged(&sources);
+        let work = Work::EditArchive {
+            edit: crate::ops::ArchiveEdit::Add {
+                sources,
+                inner: place.inner,
+            },
+            archive: place.file,
+        };
+        self.start_op(work, tab, Origin::New, false, &mut fx);
+        self.tick_ops();
+        self.say(p, t, messages::DROP_INTO_ARCHIVE_STARTED);
         fx
     }
 

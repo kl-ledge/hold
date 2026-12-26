@@ -910,6 +910,7 @@ fn the_sync_is_one_operation_and_one_undo() {
                 Done::Copied {
                     from: p(r"D:\a\budget.xlsx"),
                     to: p(r"E:\b\budget.xlsx"),
+                    made: None,
                 },
                 Done::Binned {
                     from: p(r"E:\b\seul.tmp"),
