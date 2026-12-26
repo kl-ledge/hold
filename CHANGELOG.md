@@ -9,6 +9,26 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 - Ctrl Z after a copy or a move leaves a file changed while the others were still coming: it went to the Recycle Bin, or back, with the change
 - the temporary file of a copy that did not end, held by another program at that moment, is removed once the program lets it go, for 2 seconds after the copies
 
+## 0.9.7 - 2026-12-26
+
+Files can be dragged and dropped: between the two panes, onto a folder, a tab, a drive or a favourite, and to or from the Explorer, the Desktop or any program that takes files. As in the Explorer, the same drive moves and another drive copies; Ctrl copies, Maj moves, Alt makes shortcuts. The folder aimed at takes a coral border and the dragged picture says what the drop will do, or why it is refused. The drop goes through the copies' queue and Ctrl Z undoes it; with the right button, a menu asks what to do; Échap cancels.
+
+The preview plays videos and sounds, in the quick preview and in the viewer: Espace plays and pauses, ← and → go back and forward 5 seconds, M cuts the sound. Nothing starts by itself, and a format the WebView cannot read is said.
+
+Prepared, not visible yet: adding, deleting, renaming and making folders inside an archive; still the duplicates.
+
+Tried: the tests on Linux and on Windows, and the release's smoke test on Windows. Not tried by hand in Hold's window on Windows: a real OLE drag outside the test machine (with the Explorer, the Desktop, a mail), the right button's menu and Alt with a real mouse, video and sound playback outside the test machine.
+
+### Features
+
+- drag and drop, in Hold and with other programs: one or several entries (the marks when the dragged entry is one of them, otherwise itself alone) to the other pane, a folder of a pane, a tab, or a drive or favourite of the sidebar; out to the Explorer, the Desktop, a mail or any program that takes files, and in from them. The rule is the Explorer's: the same drive moves, another drive copies; Ctrl copies, Maj moves, Alt makes `.lnk` shortcuts. The dragged picture says « Copier dans Projets », « Déplacer dans Projets » or « Créer des raccourcis dans Projets », and the folder aimed at takes a coral border; a folder into itself, a read-only archive and search results are refused with the reason. The drop goes straight to the copies' queue, without F5's window; conflicts ask as usual, and Ctrl Z undoes it. With the right button, the drop opens « Copier ici », « Déplacer ici », « Créer des raccourcis ici », « Annuler », the left button's choice in bold. Échap cancels the drag
+- a video or a sound in the quick preview (Ctrl Q) and in the viewer (F3) has a player: Espace plays and pauses, ← and → go back and forward 5 seconds, M cuts and gives back the sound; there, they go to the player before scrolling or the next file, and ↑ ↓ still change files in the viewer. The preview opens paused on the first picture. A codec the WebView lacks shows the file as a format not read
+
+### Changes
+
+- the reading threads are asked their priority, so an archive test no longer fails on a busy machine
+- docs: the remote sources plan and ADR 0008; lot 8's tab sets, detached tabs and conversion become later ideas
+
 ## 0.9.6 - 2026-12-26
 
 Two folders can be compared and made the same: Maj F2 or Ctrl Maj S opens « Comparer les dossiers » on the two panes' folders, a line per name with the way each file would go, and « Synchroniser… » copies through the copies' queue, Ctrl Z included. Ctrl Maj U measures a folder in the other pane: a map of the sizes and the list from the biggest down, filled while the walk goes on. Ctrl Maj F5 makes links: shortcuts, symbolic links, junctions or hard links, each greyed with its reason when Windows would refuse it.

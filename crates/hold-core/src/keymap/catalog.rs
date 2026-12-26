@@ -351,6 +351,12 @@ pub static CATALOG: &[CatalogLine] = &[
         Action::DiskUsage,
         None,
     ),
+    line(
+        "Chercher les doublons",
+        KeyCategory::Files,
+        Action::FindDuplicates,
+        None,
+    ),
     line("Voir", KeyCategory::Files, Action::View, None),
     line("Modifier", KeyCategory::Files, Action::Edit, None),
     line(
