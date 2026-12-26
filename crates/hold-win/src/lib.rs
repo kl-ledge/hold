@@ -26,6 +26,7 @@ pub mod dirsize;
 pub mod disk;
 pub mod dnd;
 pub mod drives;
+pub mod drop_target;
 pub mod env;
 pub mod extpin;
 pub mod idle;
