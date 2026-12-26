@@ -1,7 +1,8 @@
 //! Everything in Hold that talks to Windows: listing folders, walking them for their size,
 //! drives and their disks, the network probe, copying and moving files, opening a file,
 //! launching a program or the editor, a file's first bytes, a PDF's pages, environment
-//! variables, the local time zone, the window's frame, the shell's icons and thumbnails, and what
+//! variables, the local time zone, the window's frame, the shell's icons, thumbnails and the details
+//! of a video or a sound, and what
 //! the archive crate asks Windows, the mark of the web and the processes that live; and for the
 //! name index, folders listed with their file ids, the change journal, the idle time, and letting
 //! go of a drive about to be ejected; a Hold that closes, for the one that starts; the pipe its
@@ -22,6 +23,7 @@ pub mod ctxmenu;
 pub mod desktop;
 pub mod dirsize;
 pub mod disk;
+pub mod dnd;
 pub mod drives;
 pub mod env;
 pub mod extpin;
@@ -30,6 +32,7 @@ pub mod index_dir;
 pub mod instance;
 pub mod known_folders;
 pub mod launch;
+pub mod links;
 pub mod listing;
 pub mod menu_theme;
 pub mod netprobe;
@@ -39,6 +42,7 @@ pub mod osver;
 pub mod pdf;
 pub mod pipe;
 pub mod process;
+pub mod props;
 pub mod read;
 pub mod removal;
 pub mod session;
