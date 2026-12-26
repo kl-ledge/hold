@@ -114,6 +114,7 @@ impl OpSource for FakeOps {
             network: work_paths
                 .iter()
                 .any(|p| p.to_string_lossy().starts_with(r"\\")),
+            connections: Vec::new(),
         }
     }
 

@@ -39,6 +39,7 @@ fn runs(core: &mut Core, id: OpId) {
     let lanes = Lanes {
         disks: vec![1],
         network: false,
+        connections: Vec::new(),
     };
     assert_eq!(core.on_op_lanes(id, lanes).op_run, [id]);
 }
@@ -56,6 +57,7 @@ fn what_waits_for_a_test_says_so() {
     let lanes = Lanes {
         disks: vec![1],
         network: false,
+        connections: Vec::new(),
     };
     assert!(core.on_op_lanes(next, lanes).op_run.is_empty());
     advance(&clock, 700);

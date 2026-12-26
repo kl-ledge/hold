@@ -51,6 +51,7 @@ fn runs(core: &mut Core, id: OpId) {
     let lanes = Lanes {
         disks: vec![1],
         network: false,
+        connections: Vec::new(),
     };
     assert_eq!(core.on_op_lanes(id, lanes).op_run, [id]);
 }
@@ -319,7 +320,14 @@ fn an_undo_cancelled_while_waiting_is_kept() {
     fn waits(core: &mut Core, id: OpId) {
         let disks = vec![1];
         let network = false;
-        let fx = core.on_op_lanes(id, Lanes { disks, network });
+        let fx = core.on_op_lanes(
+            id,
+            Lanes {
+                disks,
+                network,
+                connections: Vec::new(),
+            },
+        );
         assert!(fx.op_run.is_empty(), "the disk is busy: it waits");
     }
     fn cancelled(core: &mut Core, id: OpId) -> (bool, bool) {
