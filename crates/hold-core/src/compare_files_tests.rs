@@ -4,6 +4,36 @@ fn text(s: &str) -> Text {
     decode(s.as_bytes()).expect("text")
 }
 
+/// A deadline no small diff reaches.
+fn far() -> Instant {
+    Instant::now() + Duration::from_secs(60)
+}
+
+#[test]
+fn two_big_texts_all_different_are_counted_in_bounded_time() {
+    // (review m1, decision 244) the count runs under the window's lock: 5,5 Mo of lines, every one
+    // moved, gives a coarser answer in time, still true
+    let n = 480_000;
+    let left: String = (0..n).map(|i| format!("ligne {i}\n")).collect();
+    let right: String = (0..n).rev().map(|i| format!("ligne {i}\n")).collect();
+    let (l, r) = (text(&left), text(&right));
+    let started = Instant::now();
+    let d = diff(&l, &r, false);
+    let took = started.elapsed();
+    // (2,35 s here without the deadline, 0,32 s with it)
+    assert!(took < Duration::from_secs(1), "{took:?}");
+    // still true: every row of each side is there, in its order
+    let side = |left: bool| -> Vec<usize> {
+        (d.rows.iter())
+            .filter_map(|row| if left { &row.left } else { &row.right }.as_ref())
+            .map(|h| h.number)
+            .collect()
+    };
+    assert_eq!(side(true), (1..=n).collect::<Vec<_>>());
+    assert_eq!(side(false), (1..=n).collect::<Vec<_>>());
+    assert!(d.count > 0);
+}
+
 #[test]
 fn what_is_text_and_how_it_is_written() {
     let t = text("un\r\ndeux\r\n");
@@ -66,10 +96,10 @@ fn rows_side_by_side_and_the_words_changed() {
 
 #[test]
 fn the_words_changed_count_as_javascript_does() {
-    let (l, r) = words("un été chaud", "un hiver chaud");
+    let (l, r) = words("un été chaud", "un hiver chaud", far());
     assert_eq!((l, r), (vec![[3, 6]], vec![[3, 8]]));
     // (an emoji is two UTF-16 units)
-    let (l, _) = words("🙂 a b", "🙂 x b");
+    let (l, _) = words("🙂 a b", "🙂 x b", far());
     assert_eq!(l, vec![[3, 4]]);
 }
 
@@ -112,9 +142,56 @@ fn lines_changed_keep_the_texts_ends() {
     assert_eq!(t.ends, ["\r\n"; 3]);
     t.replace_all("");
     assert!(t.lines.is_empty() && t.ends.is_empty());
+    // mixed ends (review M1): the lines that did not change keep theirs
+    let mut t = text("a\r\nb\nc\r\nd\n");
+    t.replace_all("a\nbX\nc\nd");
+    assert_eq!(t.lines, ["a", "bX", "c", "d"]);
+    assert_eq!(t.ends, ["\r\n", "\n", "\r\n", "\n"]);
+    let mut t = text("a\r\nb\nc\r\nd\n");
+    t.replace_all("a\nb\nnew\nc\nd");
+    assert_eq!(t.ends, ["\r\n", "\n", "\r\n", "\r\n", "\n"]);
+    // still no end after the last line
+    let mut t = text("x\ny");
+    t.replace_all("z");
+    assert_eq!(t.ends, [""]);
+    let mut t = text("a\r\nb");
+    t.replace_all("a\nbX\nc");
+    assert_eq!(t.ends, ["\r\n", "\r\n", ""]);
     // the blocks, for the arrows
     let d = diff(&text("a\nb\nc\nd\n"), &text("a\nx\nc\n"), false);
     assert_eq!(d.blocks, [(1..2, 1..2), (3..4, 3..3)]);
+}
+
+#[test]
+fn a_text_is_written_back_as_it_was_read() {
+    // byte for byte: BOM, UTF-16 both ways, mixed ends, no end after the last line, empty
+    let utf16 = |s: &str, le: bool| -> Vec<u8> {
+        let mut b = if le {
+            vec![0xFF, 0xFE]
+        } else {
+            vec![0xFE, 0xFF]
+        };
+        for u in s.encode_utf16() {
+            b.extend(if le { u.to_le_bytes() } else { u.to_be_bytes() });
+        }
+        b
+    };
+    let samples: Vec<Vec<u8>> = vec![
+        b"\xEF\xBB\xBFun\r\ndeux\r\n".to_vec(),
+        b"a\nb\r\nc".to_vec(),
+        "été\n".as_bytes().to_vec(),
+        utf16("un\r\nd\u{e9}ux", true),
+        utf16("un\ndeux\n", false),
+        Vec::new(),
+    ];
+    for bytes in samples {
+        let t = decode(&bytes).unwrap();
+        assert_eq!(t.encode(), bytes, "{t:?}");
+    }
+    // a line changed takes the text's end, in its encoding
+    let mut t = text("\u{feff}a\r\nb\r\n");
+    t.splice(1..2, vec!["é".into()]);
+    assert_eq!(t.encode(), "\u{feff}a\r\né\r\n".as_bytes());
 }
 
 #[test]
