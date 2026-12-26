@@ -3,6 +3,7 @@ import agents from "../../../../crates/hold-core/tests/fixtures/agents.json";
 import compare from "../../../../crates/hold-core/tests/fixtures/compare.json";
 import cutCopies from "../../../../crates/hold-core/tests/fixtures/cut_copies.json";
 import diskUsage from "../../../../crates/hold-core/tests/fixtures/disk_usage.json";
+import git from "../../../../crates/hold-core/tests/fixtures/git.json";
 import link from "../../../../crates/hold-core/tests/fixtures/link.json";
 import previews from "../../../../crates/hold-core/tests/fixtures/previews.json";
 import rows from "../../../../crates/hold-core/tests/fixtures/rows.json";
@@ -71,6 +72,19 @@ test("Utilisation du disque, while it walks and once stopped, passes the check; 
 
 test("a page of rows Rust answers passes the check", () => {
   expect(isRowsPage(rows)).toBe(true);
+});
+
+test("Git (lot 8, PR 30): the rows' states and the pane's line pass the check; without them too; a bad one does not", () => {
+  expect("git" in rows).toBe(false);
+  expect(isRowsPage(git.rows)).toBe(true);
+  expect(isRowsPage({ ...git.rows, git: git.rows.git.slice(1) })).toBe(false);
+  expect(isRowsPage({ ...git.rows, git: git.rows.git.map(() => "changé") })).toBe(false);
+  const pane = fixture.panes[0]!;
+  expect("git" in pane.tab).toBe(false);
+  for (const line of [git.line, git.slow]) {
+    expect(isSnapshot({ ...fixture, panes: [{ ...pane, tab: { ...pane.tab, git: line } }] })).toBe(true);
+  }
+  expect(isSnapshot({ ...fixture, panes: [{ ...pane, tab: { ...pane.tab, git: { ...git.line, ahead: -1 } } }] })).toBe(false);
 });
 
 test("a snapshot without panes or with a bad active index is refused", () => {
