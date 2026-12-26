@@ -22,7 +22,7 @@ pub use media::{CHUNK, MediaAnswer, MediaFile, MediaRespond, byte_range};
 pub use pdf_gate::{FileId, PdfGate, Refused, Turn};
 
 use std::any::Any;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -47,6 +47,14 @@ pub const PAGES_WAITING: usize = 16;
 /// How many threads may live at once, readings given up and still stuck in the disk
 /// included; past it a request waits for one to end.
 pub const MAX_THREADS: usize = 16;
+
+/// How many pieces of one video or sound may be read at once: the player rarely asks more, and
+/// a file that stopped answering holds no more threads than this (review of PR 16, M1).
+pub const MEDIA_PER_CONTENT: usize = 2;
+
+/// How many pieces of videos and sounds may be read at once in all: the other half of
+/// [`MAX_THREADS`] is left to the preview, even when every piece is stuck in a dead share.
+pub const MEDIA_READS_MAX: usize = MAX_THREADS / 2;
 
 /// The service's thread wakes at least this often, to notice that the service has gone.
 const NOTICE_STOP: Duration = Duration::from_secs(1);
@@ -237,6 +245,9 @@ struct State {
     shown: Option<Shown>,
     /// Threads alive, those stuck included: at most [`MAX_THREADS`].
     threads: usize,
+    /// Pieces of videos and sounds being read, by the token they were asked under: at most
+    /// [`MEDIA_PER_CONTENT`] each and [`MEDIA_READS_MAX`] in all (counted in `threads` too).
+    media_reads: HashMap<ViewToken, usize>,
     /// What is shown no more, to free on the service's thread.
     gone: Vec<Shown>,
     /// The PDFs shown no more, to free on a thread of their own.
@@ -249,6 +260,24 @@ struct State {
 }
 
 impl State {
+    /// Whether one more piece of the video or the sound shown under `token` may be read.
+    fn media_read_free(&self, token: ViewToken) -> bool {
+        let all: usize = self.media_reads.values().sum();
+        self.threads < MAX_THREADS
+            && all < MEDIA_READS_MAX
+            && self.media_reads.get(&token).copied().unwrap_or(0) < MEDIA_PER_CONTENT
+    }
+
+    /// A piece read under `token` is over, answered or not.
+    fn media_read_over(&mut self, token: ViewToken) {
+        if let Some(n) = self.media_reads.get_mut(&token) {
+            *n -= 1;
+            if *n == 0 {
+                self.media_reads.remove(&token);
+            }
+        }
+    }
+
     /// Gives up the last request, if its content has not come.
     fn forget_wanted(&mut self) {
         if let Some(w) = self.wanted.take() {
@@ -655,9 +684,11 @@ impl Previews {
             match (loaded, file) {
                 (Some(loaded), Some(file)) => match byte_range(range, file.len) {
                     None => Err(Some(MediaAnswer::Unsatisfiable { total: file.len })),
-                    Some(_) if s.threads >= MAX_THREADS => Err(None),
+                    // (past a cap the file is taken as not answering: the player says so)
+                    Some(_) if !s.media_read_free(token) => Err(None),
                     Some((start, len)) => {
                         s.threads += 1;
+                        *s.media_reads.entry(token).or_default() += 1;
                         Ok((loaded, file, start, len))
                     }
                 },
@@ -690,10 +721,14 @@ impl Previews {
                 if let Some(respond) = lock(&answer).take() {
                     respond(piece);
                 }
+                lock(&me.state).media_read_over(token);
                 me.thread_over();
             });
         if spawned.is_err() {
-            lock(&shared.state).threads -= 1;
+            let mut s = lock(&shared.state);
+            s.media_read_over(token);
+            s.threads -= 1;
+            drop(s);
             if let Some(respond) = lock(&respond).take() {
                 respond(None);
             }
