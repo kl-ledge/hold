@@ -1,6 +1,6 @@
 # Arborescence (Ctrl F8)
 
-Date : 2026-12-26 · État : **maquette remise à coord pour la propriétaire ; décisions 1 à 4 retenues par pilot-lead le 2026-12-26 à 10:59Z**. Ce travail est hors du lot 8 : il a sa spec, son plan et ses décisions, numérotées depuis 1. La propriétaire autorise le push, la PR, le merge et la release pour ce travail (2026-12-26 à 10:25Z, via coord).
+Date : 2026-12-26 · État : **maquette remise à coord pour la propriétaire ; décisions 1 à 4 retenues par pilot-lead le 2026-12-26 à 10:59Z**. Mise à jour du 2026-12-26 : la propriétaire a validé la v2, avec les lignes de l'arbre, à 11:57Z. Elle a demandé en même temps la largeur réglable des volets ; les décisions 6 à 11 sont à trancher par pilot-lead. Ce travail est hors du lot 8 : il a sa spec, son plan et ses décisions, numérotées depuis 1. La propriétaire autorise le push, la PR, le merge et la release pour ce travail (2026-12-26 à 10:25Z, via coord).
 
 La maquette fait foi pour les textes, les mesures et les comportements : [`docs/mockups/arborescence/index.html`](../mockups/arborescence/index.html). Elle s'ouvre dans un navigateur et tout s'y clique. Ses captures claires et sombres sont dans [`captures/`](../mockups/arborescence/captures/).
 
@@ -93,6 +93,43 @@ Juste après la vue à plat, la propriétaire a demandé, le 2026-12-26 : « Lan
 - La fin d'une lecture lente s'annonce dans la région d'état.
 - L'animation de l'indicateur et du triangle s'arrête sous « réduire les animations ».
 
+### La largeur des volets
+
+Ajouté le 2026-12-26, à la demande de la propriétaire (11:57Z, via coord) : « peux-tu ajuster avec ceci la possibilité de resize un volet ? Ex de config : Arborescence à gauche et on réduit la taille de sa fenêtre pour avoir plus de place sur le volet droit ». Cette partie vaut pour toutes les vues des volets, pas seulement pour l'arbre. Décisions 6 à 11.
+
+**À la souris.**
+- La séparation entre les deux volets est l'espace de 6 px qui les sépare. Le pointeur la saisit sur 8 px et prend la forme ↔.
+- Au survol et pendant qu'on la tire, un trait corail de 2 px la marque. L'info-bulle dit « Tirer pour changer la largeur · double-clic : 50/50 », suivie de la proportion, par exemple « 30 / 70 ».
+- On la tire ; un double-clic remet 50 / 50.
+- Ce sont le geste et la poignée du bord de la barre latérale.
+
+**Au clavier.**
+- `Ctrl Maj ←` et `Ctrl Maj →` déplacent la séparation de 5 points. En chemin, elle s'arrête une fois à 50 / 50.
+- « Volets à parts égales » est une action sans touche par défaut, à attribuer dans Paramètres.
+- La séparation n'est pas dans l'ordre de `Tab`, qui passe d'un volet à l'autre.
+
+**Les limites.**
+- Chaque volet garde au moins 240 px CSS, taille de l'interface comprise.
+- Un volet réduit prend la disposition étroite de la 0.8.1, sans règle nouvelle. Ses colonnes s'effacent et l'en-tête finit par « ⋯ n ». À 240 px, une liste montre Nom seul.
+- La maquette montre une liste à 26 %, avec Nom, Taille et « ⋯ 2 ».
+
+**La mémoire.**
+- Hold garde la proportion du volet gauche en pourcentage dans `settings.json`, et la retrouve au lancement. Au départ, elle vaut 50.
+- Quand la fenêtre change de taille, les deux volets gardent leur proportion.
+- La proportion affichée respecte les 240 px. La proportion gardée n'est jamais réécrite pour autant, comme les largeurs de colonnes de la 0.8.1. Elle revient dès que la place revient.
+
+**`Ctrl U`.** La proportion suit les volets échangés : 30 / 70 devient 70 / 30. L'arbre étroit reste donc étroit, de l'autre côté.
+
+**Un volet, la barre latérale, la fenêtre étroite.**
+- À un volet, il n'y a pas de séparation. La proportion reste gardée pour le retour à deux volets (`Ctrl F11`).
+- La proportion s'applique à la place laissée par la barre latérale. Tirer le bord de la barre change la largeur des deux volets dans la même proportion.
+- Sous 800 px, la barre s'ouvre par-dessus les volets et ne leur prend pas de place.
+- Quand la place ne permet pas deux fois 240 px, les deux volets prennent chacun la moitié, et la proportion gardée ne change pas. Cela n'arrive qu'avec la barre latérale ouverte et large près de 800 px : 800 − 360 − 18 ≈ 422 px pour les volets, marges et séparation comprises. Sans la barre, la fenêtre la plus étroite (680 px) en laisse 662.
+
+**Accès.**
+- La séparation est un `separator` vertical. Elle porte `aria-valuenow` (la proportion du volet gauche), `aria-valuemin` et `aria-valuemax`.
+- La nouvelle proportion s'annonce dans la région d'état : « Volets à 30 / 70 ».
+
 ## Décisions prises par Ledge
 
 Retenues par pilot-lead le 2026-12-26 à 10:59Z, comme Ledge les recommandait ; la maquette les montre. La décision 1 ajuste le point 3 de la demande de coord (« le dossier choisi dans l'arbre suit le volet ») : le volet ne change de dossier qu'avec `Entrée` ou `Ctrl F8`. pilot-lead l'a signalé à coord.
@@ -102,6 +139,15 @@ Retenues par pilot-lead le 2026-12-26 à 10:59Z, comme Ledge les recommandait ; 
 3. **Une jonction se déplie à la demande, un niveau à la fois.** Elle ne se déplie jamais toute seule, et jamais en suivant une boucle. Écarté : ne jamais déplier un lien, ce qui forcerait à ouvrir la liste pour voir ce qu'il contient.
 4. **`F7` garde la fenêtre « Nouveau dossier ».** On ne tape pas le nom dans l'arbre : la fenêtre, ses refus et `a\b\c` sont ceux de la liste. Écarté : un champ dans une ligne de l'arbre, un second chemin de création avec ses propres refus.
 5. **La forme des lignes de l'arbre** (Ledge, 2026-12-26, à confirmer ; pilot-lead a fixé les traits fins, l'indentation et la hauteur inchangées, et des traits visibles sous le curseur). Les traits prennent `--at-line3`, qui se lit d'un coup d'œil sur quatre ou cinq niveaux. `--at-line2`, essayé, reste visible mais plus pâle, surtout en sombre : c'est l'autre choix si les traits paraissent trop présents. Les triangles et la jonction ne changent pas : la jonction se reconnaît à son icône et à sa cible, et ses sous-dossiers ont les mêmes traits que les autres. Écarté : des traits en pointillé sous une jonction, un signe de plus pour une chose déjà marquée.
+
+Les décisions 6 à 11 portent sur la largeur des volets. Ce sont les recommandations de Ledge du 2026-12-26 ; pilot-lead les tranche, et la maquette les montre.
+
+6. **La poignée est la séparation de 6 px, avec le geste de la barre latérale.** Zone de 8 px, pointeur ↔, trait corail au survol et pendant qu'on tire, double-clic pour 50 / 50 : Hold n'a ainsi qu'une seule façon de tirer un bord. Écarté : une poignée dessinée au milieu de la séparation, qui est un signe de plus sur un bord qu'on trouve déjà.
+7. **Au moins 240 px par volet.** À 240 px, la liste montre Nom seul. Dans l'arbre, un nom au quatrième niveau garde environ 110 px, et c'est l'arbre qu'on réduit le plus souvent. Écarté : laisser réduire un volet jusqu'à zéro. Pour n'avoir qu'un volet, il y a `Ctrl F11`.
+8. **`Ctrl Maj ←` et `Ctrl Maj →`, par 5 points, avec un arrêt à 50 / 50.** Ces deux touches sont libres dans `docs/shortcuts.md` et dans les tables de `keymap`. La flèche dit le sens où va la séparation. Grâce à l'arrêt, « Volets à parts égales » n'a pas besoin d'une touche à elle ; l'action existe quand même, sans touche par défaut. Je n'ai pas vérifié quel est l'équivalent dans Total Commander. Écarté : une touche par défaut pour 50 / 50, parce qu'aucune touche libre ne se lit comme « milieu ».
+9. **La proportion est gardée en pourcentage, et n'est jamais réécrite par les limites.** Elle suit la taille de la fenêtre et se retrouve au lancement. Écarté : une largeur en pixels, qui serait fausse dès qu'on agrandit la fenêtre.
+10. **`Ctrl U` emporte la proportion avec les volets.** Ce qu'on a réduit, c'est un volet et ce qu'il montre : l'arbre réduit à gauche reste réduit quand il passe à droite. Écarté : une proportion attachée au côté de la fenêtre, qui donnerait à l'arbre la place large après l'échange.
+11. **Quand la place manque, chaque volet prend la moitié, sans réécrire la proportion.** À un volet, il n'y a pas de séparation, et la proportion est gardée pour le retour à deux volets. La barre latérale prend sa place d'abord, et la proportion porte sur le reste. Écarté : fermer un volet faute de place, ce qui surprendrait.
 
 ## Laissé à l'équipe
 
