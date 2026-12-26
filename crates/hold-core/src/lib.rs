@@ -30,6 +30,7 @@ pub mod messages;
 pub mod multi_rename;
 pub mod open_request;
 pub mod ops;
+pub mod paste;
 pub mod path;
 pub mod plain;
 pub mod preview;

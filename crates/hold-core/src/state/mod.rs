@@ -94,6 +94,8 @@ mod pane_tests;
 #[cfg(test)]
 mod password_tests;
 #[cfg(test)]
+mod paste_tests;
+#[cfg(test)]
 mod path_tests;
 #[cfg(test)]
 mod prefs_tests;
