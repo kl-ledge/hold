@@ -369,7 +369,8 @@ pub enum Action {
     CompareFiles,
     /// Arborescence (Ctrl F8), not yet.
     TreeView,
-    /// Vue à plat, sous-dossiers compris (Ctrl B), not yet.
+    /// Vue à plat, sous-dossiers compris (Ctrl B): done by `Core::act`, masked until its view
+    /// is real (flat view spec, decision 9).
     FlatView,
     /// Plein écran (F11), not yet.
     FullScreen,
@@ -385,6 +386,10 @@ pub enum Action {
     MainMenu,
     /// Aide (F1), not yet.
     Help,
+    /// Regrouper par (no key): coded by PR 31, shown by PR 32 (decision 216), not yet.
+    GroupBy,
+    /// Étiquette (no key): the same, not yet.
+    Tag,
 }
 
 /// Where a key works: the rule of `docs/shortcuts.md` « Règles », a key of one context may
@@ -477,12 +482,15 @@ impl Action {
             self,
             Action::CompareFiles
                 | Action::TreeView
+                // (done by `act`; masked until PR 5 makes its view real: flat view, decision 9)
                 | Action::FlatView
                 | Action::FullScreen
                 | Action::CommandPalette
                 | Action::NewWindow
                 | Action::MainMenu
                 | Action::Help
+                | Action::GroupBy
+                | Action::Tag
         )
     }
 
@@ -1436,10 +1444,31 @@ mod tests {
     }
 
     #[test]
+    fn group_by_and_tag_are_greyed_lines_without_keys_until_pr_32() {
+        // decision 216: announced in the catalogue, never in the table the views match
+        for (action, label) in [
+            (Action::GroupBy, "Regrouper par"),
+            (Action::Tag, "Étiquette"),
+        ] {
+            assert!(!action.is_coded(), "{label}");
+            let line = CatalogLine::of(action).expect(label);
+            assert_eq!(line.label, label);
+            assert!(line.not_yet(), "{label}");
+            assert!(shortcuts_md().contains_key(label), "{label}");
+            for scheme in [KeyScheme::Hold, KeyScheme::Explorer] {
+                assert!(
+                    default_keymap(scheme).iter().all(|b| b.action != action),
+                    "{label}: no key by default"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn shortcuts_md_counts_its_actions() {
         let text = include_str!("../../../../docs/shortcuts.md");
-        assert!(text.contains("138 actions au total."));
-        assert_eq!(shortcuts_md().len(), 138, "one line per action");
+        assert!(text.contains("140 actions au total."));
+        assert_eq!(shortcuts_md().len(), 140, "one line per action");
         for label in ["Annuler", "Rétablir", "Menu contextuel"] {
             assert!(shortcuts_md().contains_key(label), "{label}");
         }

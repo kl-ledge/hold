@@ -278,6 +278,8 @@ impl Core {
                     MenuFor::Folder {
                         favorite: self.is_favorite(&one.path),
                     }
+                } else if tab.shows_flat() {
+                    MenuFor::FlatFile
                 } else {
                     MenuFor::File
                 },
@@ -407,6 +409,13 @@ impl Core {
                 }
             }
             HoldAction::CopyToOther => self.copy_out(p, t, sources.clone()),
+            HoldAction::GoToFolder => {
+                if let [one] = sources.as_slice()
+                    && self.cursor_on_name(p, t, &one.name)
+                {
+                    self.flat_to_file(p, t, &mut fx);
+                }
+            }
         }
         self.follow_preview(&mut fx);
         fx
@@ -417,12 +426,8 @@ impl Core {
     fn copy_text(&self, p: usize, t: usize, sources: &[Source], names: bool) -> ClipJob {
         let tab = self.tab(p, t);
         let dir = tab.path().to_path_buf();
-        let row_of = |name: &str| {
-            let list = &tab.list;
-            let at = (list.order.iter())
-                .position(|&i| (list.entries.get(i as usize)).is_some_and(|e| *e.name == *name))?;
-            u32::try_from(at).ok().map(|n| n + u32::from(tab.up()))
-        };
+        // (the drawn row: group headers counted, `None` in a folded group)
+        let row_of = |name: &str| tab.list.position(name).map(|n| n + u32::from(tab.up()));
         let what = match sources {
             [] => CopiedWhat::Folder,
             [one] => row_of(&one.name).map_or(CopiedWhat::Marked, |row| CopiedWhat::Row { row }),
