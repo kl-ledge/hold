@@ -58,13 +58,11 @@ fn plain(target: &Path) -> PathBuf {
     }
 }
 
-/// A `.lnk`. IPersistFile replaces what has the name, so it is saved under a free name of its own
-/// first, then moved to `link` without replacing.
+/// A `.lnk`. IPersistFile replaces what has the name, so it is saved under a name of its own,
+/// reserved first by creating it, then moved to `link` without replacing.
 fn shortcut(target: &Path, link: &Path) -> io::Result<()> {
-    static N: AtomicU64 = AtomicU64::new(0);
     let dir = hold_core::path::parent(link).unwrap_or_default();
-    let n = N.fetch_add(1, Ordering::Relaxed);
-    let temp = hold_core::path::join(&dir, &format!("~hold-{}-{n}.lnk", std::process::id()));
+    let temp = reserve(&dir)?;
     let saved = save_shortcut(target, &temp).map_err(|e| io::Error::from_raw_os_error(win32(&e)));
     if let Err(e) = saved {
         let _ = std::fs::remove_file(verbatim(&temp));
@@ -85,6 +83,27 @@ fn shortcut(target: &Path, link: &Path) -> io::Result<()> {
         let _ = std::fs::remove_file(verbatim(&temp));
         io::Error::from_raw_os_error(win32(&e))
     })
+}
+
+/// The `<n>` of the next temporary shortcut name.
+static TEMP_N: AtomicU64 = AtomicU64::new(0);
+
+/// A `~hold-<pid>-<n>.lnk` in `dir` that did not exist, created empty so that the shortcut saved
+/// over it and its removal on failure only ever touch Hold's own file.
+fn reserve(dir: &Path) -> io::Result<PathBuf> {
+    loop {
+        let n = TEMP_N.fetch_add(1, Ordering::Relaxed);
+        let temp = hold_core::path::join(dir, &format!("~hold-{}-{n}.lnk", std::process::id()));
+        let made = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(verbatim(&temp));
+        match made {
+            Ok(_) => return Ok(temp),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 fn save_shortcut(target: &Path, at: &Path) -> windows::core::Result<()> {
@@ -283,6 +302,37 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// A file that already has a name Hold would save under is skipped, and left as it was,
+    /// whether the shortcut is made or fails.
+    #[test]
+    fn a_shortcut_never_touches_a_file_named_like_its_temporary() {
+        let dir = scratch("lnk-temp");
+        let pid = std::process::id();
+        // from the next name Hold would take, whatever the other tests have taken before; 200
+        // leaves room for the ones running alongside
+        let from = TEMP_N.load(Ordering::Relaxed);
+        let theirs: Vec<PathBuf> = (from..from + 200)
+            .map(|n| dir.join(format!("~hold-{pid}-{n}.lnk")))
+            .collect();
+        for (n, p) in theirs.iter().enumerate() {
+            std::fs::write(p, format!("à eux {n}")).unwrap();
+        }
+        let target = dir.join("a.txt");
+        std::fs::write(&target, b"a").unwrap();
+        let link = dir.join("a.lnk");
+        create(LinkKind::Shortcut, &target, &link).unwrap();
+        // every name of theirs was met and skipped
+        assert!(TEMP_N.load(Ordering::Relaxed) > from + 200);
+        // the name is taken: it fails, and still leaves their files
+        assert!(create(LinkKind::Shortcut, &target, &link).is_err());
+        for (n, p) in theirs.iter().enumerate() {
+            assert_eq!(std::fs::read_to_string(p).unwrap(), format!("à eux {n}"));
+        }
+        let hold_left = std::fs::read_dir(&dir).unwrap().count() - theirs.len() - 2;
+        assert_eq!(hold_left, 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn a_junction_and_a_hard_link() {
         let dir = scratch("junction");
@@ -321,6 +371,7 @@ mod tests {
         let link = dir.join("a lien.txt");
         match create(LinkKind::Symbolic, &target, &link) {
             Ok(()) => {
+                eprintln!("symbolic link: made");
                 assert!(
                     std::fs::symlink_metadata(&link)
                         .unwrap()
@@ -331,6 +382,7 @@ mod tests {
                 assert!(create(LinkKind::Symbolic, &target, &link).is_err());
             }
             Err(e) => {
+                eprintln!("symbolic link: refused by Windows (1314)");
                 assert_eq!(e.raw_os_error(), Some(PRIVILEGE_NOT_HELD), "{e:?}");
                 assert!(!symlinks_allowed());
             }

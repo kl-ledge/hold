@@ -74,6 +74,7 @@ function Step([string]$Name, [scriptblock]$Body) {
 . (Join-Path $PSScriptRoot 'page.ps1')
 . (Join-Path $PSScriptRoot 'fixtures.ps1')
 . (Join-Path $PSScriptRoot 'agents.ps1')
+. (Join-Path $PSScriptRoot 'compare.ps1')
 . (Join-Path $PSScriptRoot 'links.ps1')
 . (Join-Path $PSScriptRoot 'installer.ps1')
 . (Join-Path $PSScriptRoot 'limit.ps1')
@@ -764,6 +765,8 @@ try {
     }
     Remove-Item -ErrorAction Ignore $Clash
 
+    # ---- « Comparer les dossiers », on two folders of its own ----
+    Test-Compare $Work
     # ---- « Créer un lien » (lot 8): Ctrl Maj F5, two shortcuts ----
     Test-Links $Work
 
