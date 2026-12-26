@@ -6,6 +6,7 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 ### Fixes
 
+- an item that is gone when Windows' own engine sends the others to the Recycle Bin is named, and they go: the whole batch stopped, without saying which
 - a file replaced where there is no Recycle Bin while another program, such as an antivirus, reads the old one: Hold tries again for a moment, where Windows asked its own question again at once after « Remplacer »; it still does when the file stays open and cannot be replaced so
 
 ## 0.9.10 - 2026-12-26
