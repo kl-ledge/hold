@@ -1,0 +1,176 @@
+//! The secrets of the remote connections in Windows' Credential Manager (choice 4 of the
+//! remote sources, decision 23): `CredWriteW`, `CredReadW`, `CredDeleteW`, type
+//! `CRED_TYPE_GENERIC`, persistence `CRED_PERSIST_LOCAL_MACHINE` (the secret stays on this PC,
+//! it does not follow a roaming profile). Targets `Hold/<id>/password`, `Hold/<id>/secret-key`,
+//! `Hold/<id>/passphrase` ([`SecretSlot::target`](hold_core::remote::SecretSlot::target)). Hold
+//! reads only its own targets. Nothing goes to the registry.
+//!
+//! The blob is the secret in UTF-16 (little-endian, without its NUL), as Windows keeps its
+//! own (decision 43). Every buffer that held a secret is wiped before it is freed.
+
+use hold_core::remote::{Secret, SecretStore, StoreError};
+use windows::Win32::Foundation::{ERROR_NOT_FOUND, FILETIME};
+use windows::Win32::Security::Credentials::{
+    CRED_FLAGS, CRED_MAX_CREDENTIAL_BLOB_SIZE, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC,
+    CREDENTIALW, CredDeleteW, CredFree, CredReadW, CredWriteW,
+};
+use windows::core::{PCWSTR, PWSTR};
+
+use crate::wide::wide;
+
+/// Windows' Credential Manager, for Hold's targets.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct CredentialStore;
+
+/// UTF-16 units of a secret, wiped when they go.
+struct Units(Vec<u16>);
+
+impl Drop for Units {
+    fn drop(&mut self) {
+        self.0.fill(0);
+        std::hint::black_box(&self.0);
+    }
+}
+
+/// What Windows answered, in its words and its code.
+fn answer(e: &windows::core::Error) -> StoreError {
+    let words = e.message();
+    let words = words.trim().trim_end_matches('.');
+    StoreError(format!("{words} ({})", e.code().0 & 0xFFFF))
+}
+
+/// Whether `e` says there is no such target.
+fn not_found(e: &windows::core::Error) -> bool {
+    e.code() == ERROR_NOT_FOUND.to_hresult()
+}
+
+impl SecretStore for CredentialStore {
+    fn put(&self, target: &str, secret: &Secret) -> Result<(), StoreError> {
+        let units = Units(secret.expose().encode_utf16().collect());
+        let bytes = units.0.len() * 2;
+        if bytes > CRED_MAX_CREDENTIAL_BLOB_SIZE as usize {
+            return Err(StoreError("le secret est trop long".to_string()));
+        }
+        let mut name = wide(target);
+        let credential = CREDENTIALW {
+            Flags: CRED_FLAGS(0),
+            Type: CRED_TYPE_GENERIC,
+            TargetName: PWSTR(name.as_mut_ptr()),
+            Comment: PWSTR::null(),
+            LastWritten: FILETIME::default(),
+            CredentialBlobSize: bytes as u32,
+            CredentialBlob: units.0.as_ptr().cast_mut().cast(),
+            Persist: CRED_PERSIST_LOCAL_MACHINE,
+            AttributeCount: 0,
+            Attributes: std::ptr::null_mut(),
+            TargetAlias: PWSTR::null(),
+            UserName: PWSTR::null(),
+        };
+        // SAFETY: `credential` and the buffers it points at (`name`, `units`) outlive the call,
+        // which only reads them; the blob's size is within `units`.
+        // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-credwritew
+        unsafe { CredWriteW(&credential, 0) }.map_err(|e| answer(&e))
+    }
+
+    fn get(&self, target: &str) -> Result<Option<Secret>, StoreError> {
+        let name = wide(target);
+        let mut read: *mut CREDENTIALW = std::ptr::null_mut();
+        // SAFETY: `name` is NUL-terminated UTF-16 that outlives the call; `read` receives a
+        // buffer Windows allocates, freed by `CredFree` below.
+        // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-credreadw
+        match unsafe { CredReadW(PCWSTR(name.as_ptr()), CRED_TYPE_GENERIC, None, &mut read) } {
+            Ok(()) => {}
+            Err(e) if not_found(&e) => return Ok(None),
+            Err(e) => return Err(answer(&e)),
+        }
+        // SAFETY: on success `read` points at a CREDENTIALW Windows filled, whose blob is
+        // `CredentialBlobSize` bytes; it is read, then wiped and freed once.
+        // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-credfree
+        unsafe {
+            let c = &*read;
+            let size = c.CredentialBlobSize as usize;
+            let blob: &mut [u8] = match c.CredentialBlob.is_null() {
+                true => &mut [],
+                false => std::slice::from_raw_parts_mut(c.CredentialBlob, size),
+            };
+            let units = Units(
+                blob.chunks_exact(2)
+                    .map(|b| u16::from_le_bytes([b[0], b[1]]))
+                    .collect(),
+            );
+            blob.fill(0);
+            CredFree(read.cast());
+            let text = String::from_utf16(&units.0)
+                .map_err(|_| StoreError("le secret retenu est illisible".to_string()))?;
+            Ok(Some(Secret::new(text)))
+        }
+    }
+
+    fn delete(&self, target: &str) -> Result<(), StoreError> {
+        let name = wide(target);
+        // SAFETY: `name` is NUL-terminated UTF-16 that outlives the call.
+        // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-creddeletew
+        match unsafe { CredDeleteW(PCWSTR(name.as_ptr()), CRED_TYPE_GENERIC, None) } {
+            Ok(()) => Ok(()),
+            Err(e) if not_found(&e) => Ok(()),
+            Err(e) => Err(answer(&e)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    /// A test target, `Hold/test-<random>/…`, removed when the test ends, failed or not.
+    struct TestTarget(String);
+
+    impl TestTarget {
+        fn new(what: &str) -> Self {
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            Self(format!(
+                "Hold/test-{:x}-{}/{what}",
+                nanos,
+                std::process::id()
+            ))
+        }
+    }
+
+    impl Drop for TestTarget {
+        fn drop(&mut self) {
+            let _ = CredentialStore.delete(&self.0);
+        }
+    }
+
+    #[test]
+    fn writes_reads_and_deletes_a_test_target() {
+        let target = TestTarget::new("password");
+        let store = CredentialStore;
+        assert_eq!(store.get(&target.0).unwrap(), None);
+        let secret = Secret::new("pâté-Zq9 🔑");
+        store.put(&target.0, &secret).unwrap();
+        assert_eq!(
+            store.get(&target.0).unwrap().unwrap().expose(),
+            "pâté-Zq9 🔑"
+        );
+        store.put(&target.0, &Secret::new("autre")).unwrap();
+        assert_eq!(store.get(&target.0).unwrap().unwrap().expose(), "autre");
+        store.delete(&target.0).unwrap();
+        assert_eq!(store.get(&target.0).unwrap(), None);
+        // deleting what is not there is not an error
+        store.delete(&target.0).unwrap();
+    }
+
+    #[test]
+    fn a_secret_too_long_is_refused_without_writing() {
+        let target = TestTarget::new("passphrase");
+        let long = Secret::new("x".repeat(CRED_MAX_CREDENTIAL_BLOB_SIZE as usize));
+        let e = CredentialStore.put(&target.0, &long).unwrap_err();
+        assert_eq!(e.0, "le secret est trop long");
+        assert_eq!(CredentialStore.get(&target.0).unwrap(), None);
+    }
+}
