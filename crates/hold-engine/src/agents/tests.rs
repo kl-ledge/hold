@@ -328,6 +328,7 @@ impl DirSource for Fake {
                     file: archive.into(),
                     inner,
                     kind: "zip".into(),
+                    editable: true,
                 }));
             }
         }

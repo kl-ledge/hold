@@ -925,3 +925,62 @@ fn other_programs_and_hold_read_each_other() {
         }
     }
 }
+
+/// The gestures of an archive Hold changes (lot 8, PR 23), one after the other on a real zip: each
+/// writes it again in a hidden file beside it, noted in the journal while it runs, and leaves
+/// neither behind.
+#[test]
+fn an_archive_is_changed_in_place_and_leaves_nothing_beside_it() {
+    use hold_core::ops::ArchiveEdit;
+    let own = Own::new("pack-edit");
+    let journal = own.dir.join("journal");
+    crate::edits::set_dir(journal.clone());
+    let zip = own.zip("a.zip", &[("lisez.txt", b"l"), ("photos/mer.jpg", b"m")]);
+    let z = own.dir.join("z.txt");
+    fs::write(&z, "z").unwrap();
+    let edit = |edit: ArchiveEdit| Work::EditArchive {
+        archive: zip.clone(),
+        edit,
+    };
+    for work in [
+        edit(ArchiveEdit::NewFolder {
+            inner: String::new(),
+            name: "neuf".into(),
+        }),
+        edit(ArchiveEdit::Add {
+            sources: vec![Source::new(&own.dir, "z.txt", false)],
+            inner: "photos".into(),
+        }),
+        edit(ArchiveEdit::Rename {
+            from: "photos/mer.jpg".into(),
+            name: "plage.jpg".into(),
+        }),
+        edit(ArchiveEdit::Delete {
+            members: vec!["lisez.txt".into()],
+        }),
+    ] {
+        let out = own.run(&work);
+        well(&out);
+        assert!(out.done.is_empty(), "never undone: {out:?}");
+    }
+    // nothing hidden beside it, and the journal noted each change, then let it go
+    let beside: Vec<String> = names(&own.dir)
+        .into_iter()
+        .filter(|n| n.starts_with(".hold-"))
+        .collect();
+    assert_eq!(beside, Vec::<String>::new());
+    assert!(journal.is_dir(), "a note was written");
+    assert_eq!(names(&journal), Vec::<String>::new());
+    let to = own.out().join("x");
+    well(&own.run(&unpack(&[&zip], &to)));
+    has(
+        &to,
+        &[
+            (r"a\", ""),
+            (r"a\neuf\", ""),
+            (r"a\photos\", ""),
+            (r"a\photos\plage.jpg", "m"),
+            (r"a\photos\z.txt", "z"),
+        ],
+    );
+}
