@@ -63,12 +63,12 @@ export interface DragView {
   /** The scrolling list. */
   list: HTMLElement;
   tab: TabId;
-  /** The generation of the list now. */
-  generation: () => number;
+  /** The generation of the list as it was pressed: a step sent after its order changed is dropped by Rust. */
+  generation: number;
   /** The row under a point of the window, the nearest one off the rows; `null` with no row. */
   rowAt: (x: number, y: number) => number | null;
-  /** Whether a row is marked, as drawn. */
-  marked: (row: number) => boolean;
+  /** Whether a row is marked, as drawn; `undefined` for a row not received yet. */
+  marked: (row: number) => boolean | undefined;
   steer: Steer;
 }
 
@@ -89,8 +89,9 @@ export function pressToDrag(event: { clientX: number; clientY: number; ctrlKey: 
   if (anchor === null || view.marked(anchor)) return;
   const win = view.list.ownerDocument.defaultView ?? window;
   const add = event.ctrlKey;
-  const was = new Map<number, boolean>();
-  const before = (row: number) => add && (was.get(row) ?? false);
+  // (with Ctrl, what each row reached was before the drag; one not known then keeps its mark too)
+  const was = new Map<number, boolean | undefined>();
+  const before = (row: number) => add && was.get(row) !== false;
   let at: number | null = null;
   let dragging = false;
   let x = event.clientX;
@@ -105,8 +106,8 @@ export function pressToDrag(event: { clientX: number; clientY: number; ctrlKey: 
     const row = view.rowAt(x, y);
     if (row === null || row === at) return;
     // (a row reached keeps what it was before the drag marked it)
-    for (let r = Math.min(anchor, row); r <= Math.max(anchor, row); r++) if (!was.has(r)) was.set(r, r !== anchor && view.marked(r));
-    const generation = view.generation();
+    for (let r = Math.min(anchor, row); r <= Math.max(anchor, row); r++) if (!was.has(r)) was.set(r, r === anchor ? false : view.marked(r));
+    const generation = view.generation;
     for (const step of dragSteps(anchor, at, row, before)) {
       if (step.to === "cursor") go("cursor_to", intents.cursorTo(view.tab, generation, step.row));
       else if (step.to === "range") go("mark_range", intents.markRange(view.tab, generation, step.row));
@@ -152,8 +153,14 @@ export function pressToDrag(event: { clientX: number; clientY: number; ctrlKey: 
     dragging = false;
     if (frame !== 0) win.cancelAnimationFrame(frame);
     win.removeEventListener("mousemove", move, true);
-    win.removeEventListener("mouseup", up, true);
+    win.removeEventListener("mouseup", left, true);
+    win.removeEventListener("blur", up);
+  };
+  // (only the left button ends it; the window left, with Alt Tab, ends it too: no scrolling behind)
+  const left = (e: MouseEvent) => {
+    if (e.button === 0) up();
   };
   win.addEventListener("mousemove", move, true);
-  win.addEventListener("mouseup", up, true);
+  win.addEventListener("mouseup", left, true);
+  win.addEventListener("blur", up);
 }
