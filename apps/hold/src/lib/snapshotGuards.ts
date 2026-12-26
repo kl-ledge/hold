@@ -171,6 +171,10 @@ const UNIT_ACTIONS: readonly string[] = [
   "scrollPageDown",
   "scrollTop",
   "scrollBottom",
+  "mediaPlay",
+  "mediaBack",
+  "mediaForward",
+  "mediaMute",
   "focusPreview",
   "searchEverywhere",
   "searchUp",
@@ -207,7 +211,7 @@ const UNIT_ACTIONS: readonly string[] = [
   "help",
 ];
 
-const KEY_CONTEXTS: readonly unknown[] = ["list", "line", "both", "copyDialog", "preview", "viewer", "search"];
+const KEY_CONTEXTS: readonly unknown[] = ["list", "line", "both", "copyDialog", "preview", "viewer", "search", "media"];
 
 function isSort(value: unknown): value is SortSpec {
   return isRecord(value) && typeof value.key === "string" && SORT_KEYS.includes(value.key) && (value.dir === "asc" || value.dir === "desc");
@@ -748,6 +752,8 @@ function isContent(value: unknown): value is Content {
       return Array.isArray(value.pages) && value.pages.every((page) => isPair(page, (v) => typeof v === "number"));
     case "info":
       return isNullableString(value.line);
+    case "media":
+      return typeof value.mime === "string" && typeof value.video === "boolean";
     case "failed":
       return typeof value.message === "string";
     default:
