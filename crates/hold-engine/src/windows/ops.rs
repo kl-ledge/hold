@@ -1002,6 +1002,7 @@ impl<'a> Run<'a> {
         sources: &[Source],
     ) {
         self.take_binned(t);
+        let first = self.out.done.len();
         for (from, to) in lock(&t.results).iter().cloned() {
             self.out.done.push(match mode {
                 Mode::Copy => Done::Copied {
@@ -1013,14 +1014,17 @@ impl<'a> Run<'a> {
             });
         }
         self.take_copies(t);
-        self.take_landed(t);
+        self.take_landed(t, first);
         self.result(t, result, sources);
     }
 
     /// The items as they were once in place, those that are still there: what was done to them
     /// since, while the others came, is not the operation's. Those in a folder that was copied are
-    /// noted with it.
-    fn take_landed(&mut self, t: &Tracker) {
+    /// noted with it. `first`: where what `t` did starts in what was done. (What came before, the
+    /// other folders of a synchronisation, is not looked at again for each.)
+    fn take_landed(&mut self, t: &Tracker, first: usize) {
+        let its = self.out.done.split_off(first);
+        let before = std::mem::replace(&mut self.out.done, its);
         let mut landed = std::mem::take(&mut *lock(&t.landed));
         // (the shell's engine tells each item of a folder: they are undone with it)
         let whole: HashSet<PathBuf> = (self.out.done.iter())
@@ -1072,6 +1076,8 @@ impl<'a> Run<'a> {
             (landed.into_iter()).filter(|(p, ..)| results.contains(p.as_path()) && exists(p));
         let seen: Vec<_> = there.map(|(p, m, id)| (p, stamp_from(&m, id))).collect();
         self.out.seen.extend(seen);
+        let its = std::mem::replace(&mut self.out.done, before);
+        self.out.done.extend(its);
     }
 
     /// The copies a move made of what then stayed where it was: what they are, for its undo too.
@@ -1386,7 +1392,7 @@ impl<'a> Run<'a> {
                 },
             });
             if mode == Mode::Copy {
-                self.take_landed(t);
+                self.take_landed(t, self.out.done.len() - 1);
             }
         }
         self.result(t, result, std::slice::from_ref(src));
@@ -4133,6 +4139,90 @@ mod tests {
                 );
                 out_of_bin(&back);
                 let _ = std::fs::remove_dir_all(&at);
+            }
+        }
+
+        /// `sources` copied to `dst` till Hold closes, once `first` is there and before the rest is;
+        /// `then` is what the person does before Hold starts again and carries the copy on. What the
+        /// resume gives, its undo already tried.
+        fn cut_then_resumed(sources: &[PathBuf], dst: &Path, first: &Path, then: impl FnOnce()) {
+            use std::os::windows::fs::OpenOptionsExt;
+            let journals = std::env::temp_dir().join(format!("hold-cut-{}", std::process::id()));
+            fastcopy::set_journal_dir(journals.clone());
+            let from: Vec<Source> = sources.iter().map(|p| source(p)).collect();
+            let hold = engine();
+            hold.exiting(true);
+            let ctl = OpCtl::answering(|list| panic!("asked: {list:?}"));
+            // (some 2 s)
+            ctl.limit_flag().store(8 << 20, Ordering::SeqCst);
+            let (stop, at) = (ctl.cancel_flag(), first.to_path_buf());
+            ctl.watch(move |_| {
+                // (whole: nobody has it open any more)
+                let mut alone = std::fs::File::options();
+                if alone.read(true).share_mode(0).open(&at).is_ok() {
+                    stop.store(true, Ordering::SeqCst);
+                }
+            });
+            let cut = hold.run(&asking(Mode::Copy, from.clone(), dst), &ctl);
+            assert!(cut.cancelled && first.exists(), "{cut:?}");
+            then();
+            // Hold starts again
+            let hold = engine();
+            let found = (hold.interrupted().into_iter()).find(|c| c.dest == dst);
+            let found = found.expect("the cut copy is found");
+            assert!(found.done > 0 && found.done < found.files, "{found:?}");
+            let resume = Work::Resume {
+                journal: found.journal,
+                mode: found.mode,
+                sources: from,
+                dest: found.dest,
+                verify: found.verify,
+            };
+            let out = hold.run(&resume, &OpCtl::answering(|_| panic!("nothing is asked")));
+            assert!(out.fatal.is_none() && out.failed.is_empty(), "{out:?}");
+            // (Hold offers no undo of a resume; were it asked, it would not take the person's)
+            let undo = Work::Steps(inverse(&out.done, &out.seen));
+            let back = engine().run(&undo, &OpCtl::answering(|_| Vec::new()));
+            println!("resumed: {} done; its undo: {back:?}", out.done.len());
+            out_of_bin(&back);
+            let _ = std::fs::remove_dir(journals);
+        }
+
+        /// A copy that Hold's closing cut, a file already there changed and another added by the
+        /// person, then the copy carried on: both stay as they are, the sources too.
+        #[test]
+        fn a_resumed_copy_leaves_what_the_person_did_meanwhile() {
+            let b = Scratch::new("cut-resumed");
+            let src = b.0.join("source");
+            std::fs::create_dir_all(&src).unwrap();
+            for (name, size) in [("a.txt", 5), ("gros.bin", 8 << 20), ("gros 2.bin", 8 << 20)] {
+                let f = std::fs::File::create(src.join(name)).unwrap();
+                f.set_len(size).unwrap();
+            }
+            let names = ["a.txt", "gros.bin", "gros 2.bin"];
+            let whole =
+                |dir: &Path| names.map(|n| std::fs::metadata(dir.join(n)).map(|m| m.len()).ok());
+            let was = whole(&src);
+            let read = |p: PathBuf| std::fs::read_to_string(p).unwrap();
+            // each file by itself, then their folder
+            let files: Vec<PathBuf> = names.map(|n| src.join(n)).to_vec();
+            for (sources, dst, into) in [
+                (files, b.0.join("cible"), b.0.join("cible")),
+                (
+                    vec![src.clone()],
+                    b.0.join("cible 2"),
+                    b.0.join("cible 2").join("source"),
+                ),
+            ] {
+                std::fs::create_dir_all(&dst).unwrap();
+                let mine = into.join("a.txt");
+                cut_then_resumed(&sources, &dst, &mine, || {
+                    std::fs::write(&mine, "de la personne").unwrap();
+                    std::fs::write(into.join("ajouté.txt"), "ajouté").unwrap();
+                });
+                assert_eq!(read(mine), "de la personne");
+                assert_eq!(read(into.join("ajouté.txt")), "ajouté");
+                assert_eq!(whole(&src), was, "the sources are whole");
             }
         }
 
