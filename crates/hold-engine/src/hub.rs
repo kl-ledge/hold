@@ -2157,7 +2157,8 @@ impl FindSink for FindTo {
             };
             inner.intent(move |core| {
                 core.on_find_progress(tab, generation, progress);
-                Effects::default()
+                // (a flat view's rows held back by its pace)
+                core.find_catch_up(tab, generation)
             });
         }
     }
@@ -2194,7 +2195,7 @@ impl FindSink for FindTo {
         };
         inner.intent(move |core| {
             core.on_find_done(tab, generation, done);
-            Effects::default()
+            core.find_catch_up(tab, generation)
         });
         // (the index knows names only)
         if by_index {

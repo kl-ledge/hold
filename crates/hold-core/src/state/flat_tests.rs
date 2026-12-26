@@ -361,20 +361,25 @@ fn a_folder_without_files_says_so() {
     assert_eq!(f.status, "Lecture… 0 fichier dans 0 dossier · Échap arrête");
 }
 
-/// 100 000 files, in the walk's batches of 200 (spec, decision 10): every one listed, the
-/// cursor kept on its row while they come, in a time this test prints and bounds.
+/// 300 000 files, in the walk's batches of 200, one every 10 ms on the test's clock (spec,
+/// decision 10): listed again at most every 250 ms while they come, then once at the end;
+/// every one listed, the cursor kept on its row, in a time this test prints and bounds.
 #[test]
-fn a_hundred_thousand_files_come_in_without_the_cursor_moving() {
-    const FILES: usize = 100_000;
+fn three_hundred_thousand_files_come_in_paced_without_the_cursor_moving() {
+    const FILES: usize = 300_000;
     const BATCH: usize = 200;
+    const EVERY_MS: u64 = 10;
     let mut core = listed(r"D:\Gros", vec![dir("a")]);
+    let clock = super::ops_tests::clocked(&mut core);
     let mut served = Served::default();
     let fx = act(&mut core, Action::FlatView);
     served.serve(&mut core, &fx);
-    let run = run_of(&core);
+    let (tab, run) = (tab_view(&core).id, run_of(&core));
     let started = std::time::Instant::now();
-    let mut slowest = std::time::Duration::ZERO;
+    let (mut slowest, mut last) = (std::time::Duration::ZERO, std::time::Duration::ZERO);
+    let mut listings = 0;
     for b in 0..FILES / BATCH {
+        super::ops_tests::advance(&clock, EVERY_MS);
         let batch = (0..BATCH)
             .map(|i| {
                 let n = b * BATCH + i;
@@ -382,22 +387,68 @@ fn a_hundred_thousand_files_come_in_without_the_cursor_moving() {
             })
             .collect();
         let one = std::time::Instant::now();
-        arrive(&mut core, &mut served, run, batch);
-        slowest = slowest.max(one.elapsed());
+        let fx = core.on_found(tab, run, batch);
+        served.serve(&mut core, &fx);
+        last = one.elapsed();
+        slowest = slowest.max(last);
+        listings += fx.results.len();
         if b == 0 {
             // the cursor put on a row: it stays on it as the others come
             on(&mut core, "f000150.txt");
         }
     }
+    // the walk's progress, every 100 ms, lists what waits once the pace allows it
+    let fx = core.find_catch_up(tab, run);
+    assert!(fx.results.is_empty(), "not 250 ms since the last listing");
+    core.on_find_done(tab, run, done(1, Vec::new()));
+    let one = std::time::Instant::now();
+    let fx = core.find_catch_up(tab, run);
+    served.serve(&mut core, &fx);
+    let end = one.elapsed();
+    assert_eq!(fx.results.len(), 1, "the end lists what waited");
     let took = started.elapsed();
     println!(
-        "100 000 files in {} batches: {took:?} in all, {slowest:?} for the slowest batch",
+        "300 000 files in {} batches: {took:?} in all, {listings} listings, {slowest:?} for \
+         the slowest batch, {last:?} for the last, {end:?} for the end",
         FILES / BATCH
     );
     let v = tab_view(&core);
     assert_eq!(v.row_count as usize, FILES);
     assert_eq!(under_cursor(&core), "f000150.txt");
+    // 15 s of reading on the test's clock: one listing per 250 ms at most
+    let read_ms = (FILES / BATCH) as u64 * EVERY_MS;
+    assert!(
+        listings as u64 <= read_ms / 250 + 1,
+        "{listings} listings in {read_ms} ms"
+    );
     assert!(took.as_secs() < 60, "{took:?}");
+}
+
+/// Escape lists the rows held back by the pace, and the end does not list them twice.
+#[test]
+fn escape_lists_what_the_pace_held_back() {
+    let mut core = listed(r"D:\Gros", vec![dir("a")]);
+    let clock = super::ops_tests::clocked(&mut core);
+    let mut served = Served::default();
+    let fx = act(&mut core, Action::FlatView);
+    served.serve(&mut core, &fx);
+    let (tab, run) = (tab_view(&core).id, run_of(&core));
+    arrive(
+        &mut core,
+        &mut served,
+        run,
+        vec![found(r"D:\Gros\a.txt", 1)],
+    );
+    super::ops_tests::advance(&clock, 100);
+    let fx = core.on_found(tab, run, vec![found(r"D:\Gros\b.txt", 1)]);
+    assert!(fx.results.is_empty(), "held back: 100 ms since the first");
+    assert_eq!(tab_view(&core).row_count, 1);
+    let fx = act(&mut core, Action::SearchStop);
+    assert_eq!(fx.results.len(), 1, "Escape lists them");
+    served.serve(&mut core, &fx);
+    assert_eq!(tab_view(&core).row_count, 2);
+    core.on_find_done(tab, run, done(1, Vec::new()));
+    assert!(core.find_catch_up(tab, run).results.is_empty());
 }
 
 /// Leaving for a folder that cannot be listed: back on the folder the flat view started from,

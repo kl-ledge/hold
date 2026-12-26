@@ -18,6 +18,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -282,6 +283,20 @@ pub(crate) struct Results {
     /// the other pane. Not the history's: Backspace from a result's folder puts that folder
     /// behind the results.
     pub before: PathBuf,
+    /// A flat view's pace (spec, decision 10): its rows are stored and listed again at most
+    /// every [`PACE`], then once at the end and once at Escape. `None` for a search, which has
+    /// its cap.
+    pub paced: Option<Pace>,
+}
+
+/// The least time between two listings of a flat view's rows while it reads.
+pub(crate) const PACE: Duration = Duration::from_millis(250);
+
+/// When a flat view's rows were last listed, and whether some came since.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Pace {
+    pub at: Option<Instant>,
+    pub behind: bool,
 }
 
 impl Results {
@@ -501,6 +516,7 @@ impl Core {
             back_to: None,
             members: HashMap::new(),
             before: PathBuf::new(),
+            paced: None,
         };
         let (p, t) = match again {
             Some((p, t)) => {
@@ -619,6 +635,7 @@ impl Core {
         let Some((p, t)) = self.locate(tab) else {
             return fx;
         };
+        let now = self.now();
         let tab = self.tab_mut(p, t);
         let Some(r) = tab.results.as_mut().filter(|r| r.run == run && r.running()) else {
             return fx;
@@ -632,11 +649,58 @@ impl Core {
             }
             r.hits.push(e);
         }
+        if let Some(pace) = r.paced.as_mut() {
+            if pace
+                .at
+                .is_some_and(|at| now.saturating_duration_since(at) < PACE)
+            {
+                pace.behind = true;
+                return fx;
+            }
+            pace.at = Some(now);
+            pace.behind = false;
+        }
         fx.results.push(r.store());
         if tab.shows_results() {
             self.relist(p, t, true, &mut fx);
         }
         fx
+    }
+
+    /// A flat view's rows that came since it was last listed, listed now: when [`PACE`] has
+    /// passed while it reads (the walk's progress comes every 100 ms), and always once it
+    /// ended. Nothing for a search, nor when late.
+    pub fn find_catch_up(&mut self, tab: TabId, run: u64) -> Effects {
+        let mut fx = Effects::default();
+        if let Some((p, t)) = self.locate(tab) {
+            self.catch_up(p, t, run, &mut fx);
+        }
+        fx
+    }
+
+    fn catch_up(&mut self, p: usize, t: usize, run: u64, fx: &mut Effects) {
+        let now = self.now();
+        let tab = self.tab_mut(p, t);
+        let Some(r) = tab.results.as_mut().filter(|r| r.run == run) else {
+            return;
+        };
+        let running = r.running();
+        let Some(pace) = r.paced.as_mut().filter(|pace| pace.behind) else {
+            return;
+        };
+        if running
+            && pace
+                .at
+                .is_some_and(|at| now.saturating_duration_since(at) < PACE)
+        {
+            return;
+        }
+        pace.at = Some(now);
+        pace.behind = false;
+        fx.results.push(r.store());
+        if tab.shows_results() {
+            self.relist(p, t, true, fx);
+        }
     }
 
     /// Where run `run` of tab `tab` stands. Returns whether the state changed.
@@ -789,7 +853,9 @@ impl Core {
         let id = tab.id;
         if let Some(r) = tab.results.as_mut().filter(|r| r.running()) {
             r.state = Run::Stopped(r.hits.len() as u64);
+            let run = r.run;
             fx.find_stop.push(id);
+            self.catch_up(p, t, run, fx);
         }
     }
 
@@ -1007,6 +1073,7 @@ impl Core {
             back_to: None,
             members: HashMap::new(),
             before: PathBuf::new(),
+            paced: None,
         };
         let store = results.store();
         let list = {
