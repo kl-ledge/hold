@@ -2517,7 +2517,7 @@ impl Core {
                         state: CardState::Waiting,
                         percent: 0,
                         status: words::WAITING.to_string(),
-                        detail: reason.text().to_string(),
+                        detail: reason.text_named(|id| self.book.name_of(id).map(String::from)),
                         errors: Vec::new(),
                         close: false,
                     });
@@ -2927,4 +2927,11 @@ fn name_under(dir: &std::path::Path, path: &std::path::Path) -> Option<String> {
         cur = up;
     }
     None
+}
+
+impl Core {
+    /// The copies for the person, waiting or under way, that go through connection `id`.
+    pub(super) fn copies_on(&self, id: crate::remote::ConnectionId) -> usize {
+        self.ops.queue.copies_on(id)
+    }
 }
