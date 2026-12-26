@@ -191,6 +191,10 @@ pub fn measure(
 pub struct Measurer {
     source: Arc<dyn FindSource>,
     current: Mutex<Option<(u64, Arc<AtomicBool>)>>,
+    /// Where the doublons read the files (PR 20, [`crate::duplicates`]); `None` finds none.
+    pub(crate) dups: Option<Arc<dyn crate::duplicates::DupSource>>,
+    /// The doublons' search under way: its token and its stop.
+    pub(crate) dup_current: Mutex<Option<(u64, Arc<AtomicBool>)>>,
 }
 
 impl Measurer {
@@ -199,7 +203,15 @@ impl Measurer {
         Measurer {
             source,
             current: Mutex::new(None),
+            dups: None,
+            dup_current: Mutex::new(None),
         }
+    }
+
+    /// The same service, reading the doublons' files through `source`.
+    pub fn with_duplicates(mut self, source: Arc<dyn crate::duplicates::DupSource>) -> Self {
+        self.dups = Some(source);
+        self
     }
 
     /// Measures `root` as `token`, on a new thread; stops the measure under way.
