@@ -125,6 +125,7 @@ fn main() {
             commands::disk_usage::disk_usage_enter,
             commands::disk_usage::disk_usage_up,
             commands::disk_usage::disk_usage_stop,
+            commands::tags::tags_show,
             commands::tags::tag_toggle,
             commands::tags::tag_clear,
             commands::tags::tag_rename,

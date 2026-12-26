@@ -1752,7 +1752,12 @@ export interface RowsPage {
   rows: Row[];
   /** In a results tab only: the « Dossier » column of each row, `[shown, whole]`; the whole path is the tip. */
   folders?: [shown: string, whole: string][];
+  /** Once the view asked for them (`tags_show`, lot 8): each row's colour tags, in the menu's order; empty for `..` and an untagged row. */
+  tags?: TagColor[][];
 }
+
+/** One of the six colour tags (lot 8), in the order of the « Étiquette » menu. */
+export type TagColor = "red" | "orange" | "yellow" | "green" | "blue" | "purple";
 
 /** Why `rows` gave nothing: the generation is old, or the tab is closed. */
 export type Refusal = "stale" | "unknownTab";

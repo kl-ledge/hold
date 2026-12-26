@@ -40,6 +40,7 @@ import type {
   ResultsTab,
   Row,
   RowsPage,
+  TagColor,
   SearchView,
   Sign,
   Snapshot,
@@ -1059,6 +1060,15 @@ function isRow(value: unknown): value is Row {
   );
 }
 
+const TAG_COLORS: readonly unknown[] = ["red", "orange", "yellow", "green", "blue", "purple"];
+
+/**
+ * Whether `value` is a {@link TagColor}.
+ * @param value - What Rust sent.
+ * @returns Whether it is one of the six colours.
+ */
+const isTagColor = (value: unknown): value is TagColor => TAG_COLORS.includes(value);
+
 /**
  * Whether `value` has the shape of a {@link RowsPage}.
  * @param value - The answer of the `rows` command.
@@ -1071,6 +1081,9 @@ export function isRowsPage(value: unknown): value is RowsPage {
     isCount(value.start) &&
     Array.isArray(value.rows) &&
     value.rows.every(isRow) &&
-    (value.folders === undefined || (Array.isArray(value.folders) && value.folders.length === value.rows.length && value.folders.every(isFooterKey)))
+    (value.folders === undefined ||
+      (Array.isArray(value.folders) && value.folders.length === value.rows.length && value.folders.every(isFooterKey))) &&
+    (value.tags === undefined ||
+      (Array.isArray(value.tags) && value.tags.length === value.rows.length && value.tags.every((t) => Array.isArray(t) && t.every(isTagColor))))
   );
 }

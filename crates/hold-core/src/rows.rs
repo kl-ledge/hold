@@ -132,6 +132,11 @@ pub struct RowsPage {
     /// whole: the folder's whole path, for the tip. Absent elsewhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folders: Option<Vec<[String; 2]>>,
+    /// Once the view asked for them ([`Core::tags_show`], lot 8, decision 216): each row's
+    /// colour tags, in the menu's order; empty for `..`, an untagged row, and inside an
+    /// archive. Absent until then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<Vec<crate::tags::TagColor>>>,
 }
 
 impl Core {
@@ -255,12 +260,23 @@ impl Core {
                 })
                 .collect()
         });
+        let tags = self.tags_shown.then(|| {
+            (start..end)
+                .map(|row| match tab.list.entry_at(row, up) {
+                    Some(e) if !inside => {
+                        self.tags.tags_of(&crate::path::join(dir, &e.name)).to_vec()
+                    }
+                    _ => Vec::new(),
+                })
+                .collect()
+        });
         Ok(RowsPage {
             generation,
             start,
             rows,
             paths,
             folders,
+            tags,
         })
     }
 }

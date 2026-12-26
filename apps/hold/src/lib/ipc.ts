@@ -37,6 +37,7 @@ import type {
   SortKey,
   SyncPart,
   TabId,
+  TagColor,
 } from "./snapshot";
 import { isCompareLines, isRowsPage } from "./snapshotGuards";
 
@@ -588,8 +589,12 @@ export const diskUsageStop = () => intent<void>("disk_usage_stop");
 // ---- Lot 8: the colour tags (« Étiquettes ») ----
 // Nothing of them is in the snapshot: the view asks (decision 216, masked until PR 32).
 
-/** One of the six colours, in the order of the « Étiquette » menu. */
-export type TagColor = "red" | "orange" | "yellow" | "green" | "blue" | "purple";
+/**
+ * The view shows the tags: from now on the pages of rows carry them (`RowsPage.tags`), and a change asks for the
+ * rows again (a new generation).
+ * @returns The command's pending result.
+ */
+export const tagsShow = () => intent<void>("tags_show");
 
 /**
  * « Étiquette › <couleur> »: on the marked entries of tab `tab`, else the one under the cursor; off them when every

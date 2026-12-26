@@ -8,6 +8,12 @@ use tauri::AppHandle;
 
 use super::hub;
 
+/// The view shows the tags in its rows (PR 32): the pages of rows carry them from now on.
+#[tauri::command]
+pub fn tags_show(app: AppHandle) {
+    hub(&app).intent(|core| core.tags_show());
+}
+
 /// « Étiquette › <couleur> » in tab `tab`: on the marked entries, else the one under the cursor;
 /// off them when every one has it.
 #[tauri::command]
