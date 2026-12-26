@@ -99,6 +99,27 @@ fn the_two_files_are_read_off_the_window() {
         "Lecture impossible : « a.txt » est introuvable."
     );
     assert!(r.hub.compare_files_lines(view.id, 0, 10).is_none());
+    // « Enregistrer » waits for the intents sent before it (dev-front, PR 34b): here the
+    // screen's closing, behind an intent that holds the queue
+    let id = view.id;
+    let left = hold_core::state::FileSide::Left;
+    assert_eq!(
+        r.hub.compare_files_save(id, left, false),
+        hold_core::state::CompareFilesSaved::Refused {
+            reason: "« a.txt » n'est pas du texte.".into()
+        }
+    );
+    r.hub.intent(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        hold_core::state::Effects::default()
+    });
+    r.hub.intent(move |core| core.compare_files_close(id));
+    assert_eq!(
+        r.hub.compare_files_save(id, left, false),
+        hold_core::state::CompareFilesSaved::Refused {
+            reason: hold_core::state::SAVE_CLOSED.into()
+        }
+    );
 }
 
 #[test]
