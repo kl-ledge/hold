@@ -161,6 +161,32 @@ impl Connection {
         }
     }
 
+    /// Its line in the drives' window, under its name, in Geist Mono: `deploy@vps-prod.exemple.fr`,
+    /// `photos-famille · eu-west-3`, `\\nas\photos · NAS\jdupont` (spec, « Lecteurs et
+    /// connexions »). Never a secret.
+    pub fn address_line(&self) -> String {
+        let joined = |parts: [&str; 2]| {
+            let parts: Vec<&str> = parts.into_iter().filter(|p| !p.is_empty()).collect();
+            parts.join(" · ")
+        };
+        match &self.settings {
+            ConnectionSettings::Smb {
+                share,
+                account,
+                user,
+                ..
+            } => match account {
+                super::connection::SmbAccount::Other => joined([share, user]),
+                super::connection::SmbAccount::Windows => share.clone(),
+            },
+            ConnectionSettings::Sftp { .. } | ConnectionSettings::Ftp { .. } => self.user_at(),
+            ConnectionSettings::S3 { bucket, region, .. } => {
+                let line = joined([bucket, region]);
+                if line.is_empty() { self.host() } else { line }
+            }
+        }
+    }
+
     /// The key a passphrase opens (`id_ed25519`, the file's name), or S3's access key id.
     pub fn key_name(&self) -> String {
         match &self.settings {

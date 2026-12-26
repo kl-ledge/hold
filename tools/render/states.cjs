@@ -177,6 +177,8 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     functionKeys: fixture.functionKeys,
     favorites: favorites(folders),
     connections: { list: [], groups: [], sessions: [], trial: null },
+    offeredKinds: [],
+    connectionsSettings: false,
     drives: drives.map(([r, name, f, total, used, kind]) => ({
       root: r,
       name,
