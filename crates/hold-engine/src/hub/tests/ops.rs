@@ -1082,6 +1082,7 @@ mod on_disk {
                     berth: None,
                     search: None,
                     facts: None,
+                    git: None,
                     finder: None,
                     measurer: None,
                 },
