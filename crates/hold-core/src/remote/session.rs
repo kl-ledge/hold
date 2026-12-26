@@ -354,14 +354,20 @@ pub fn tried_ok(secs: f64) -> String {
     format!("Connexion réussie en {tenths} s.")
 }
 
-/// « Mot de passe demandé par vps-prod. », when « Tester » had no secret to give.
-pub fn secret_asked(name: &str, slot: SecretSlot) -> String {
-    let asked = match slot {
-        SecretSlot::Password => "Mot de passe demandé",
-        SecretSlot::Passphrase => "Phrase de passe demandée",
-        SecretSlot::SecretKey => "Clé secrète demandée",
+/// « Mot de passe demandé par vps-prod : indiquez-le ci-dessus pour tester. », when « Tester »
+/// had no secret to give and the form has the field for it (a password, an S3 secret key);
+/// « Phrase de passe demandée par vps-prod. » when it has not (a key's passphrase, an agent).
+pub fn secret_asked(name: &str, slot: SecretSlot, in_form: bool) -> String {
+    let (asked, it) = match slot {
+        SecretSlot::Password => ("Mot de passe demandé", "le"),
+        SecretSlot::Passphrase => ("Phrase de passe demandée", "la"),
+        SecretSlot::SecretKey => ("Clé secrète demandée", "la"),
     };
-    format!("{asked} par {name}.")
+    if in_form {
+        format!("{asked} par {name} : indiquez-{it} ci-dessus pour tester.")
+    } else {
+        format!("{asked} par {name}.")
+    }
 }
 
 /// « Première connexion à vps-prod : ouvrez-la dans le volet pour vérifier son empreinte. »,
