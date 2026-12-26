@@ -136,6 +136,9 @@ pub struct SessionView {
     /// « Garder vps-prod.exemple.fr comme connexion », once an address typed without a
     /// connection has opened (decision 16), until it is used or closed.
     pub keep: Option<String>,
+    /// It runs on settings that « Appliquer » has changed since (decision 49): the drives'
+    /// window shows « connectée · anciens réglages ».
+    pub old_settings: bool,
 }
 
 /// What a session asks.
@@ -660,11 +663,16 @@ impl Core {
 
     /// The sessions for the snapshot, by connection.
     pub(crate) fn sessions_view(&self) -> Vec<SessionView> {
-        self.sessions.live.values().map(session_view).collect()
+        let view = |live: &Live| {
+            let saved = self.book.find(live.connection.id);
+            let old = saved.is_some_and(|c| c.session_differs(&live.connection));
+            session_view(live, old)
+        };
+        self.sessions.live.values().map(view).collect()
     }
 }
 
-fn session_view(live: &Live) -> SessionView {
+fn session_view(live: &Live, old_settings: bool) -> SessionView {
     let name = live.connection.name.clone();
     let state = live.state.clone();
     let (mut title, mut target, mut line, mut note, mut button) = (None, None, None, None, None);
@@ -693,6 +701,7 @@ fn session_view(live: &Live) -> SessionView {
         keep: live
             .keep
             .then(|| session::keep_label(&live.connection.name)),
+        old_settings,
     }
 }
 

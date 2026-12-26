@@ -860,13 +860,17 @@ fn applying_to_an_open_connection_keeps_its_session_on_the_old_settings() {
     // the name changes at once, everywhere, the session's too
     assert_eq!(session(&core).name, "vps-main");
     assert_eq!(core.session_state(C1), Some(&SessionState::Open));
+    // the drives' window says « connectée · anciens réglages »
+    assert!(session(&core).old_settings);
     // « Reconnecter » goes on with the old host; once disconnected, the new one
     let fx = core.remote_reconnect(C1);
     assert_eq!(host_of(&fx.connect[0].connection), "vps-prod.exemple.fr");
     core.on_remote_open(C1, fx.connect[0].attempt, Ok(()));
+    assert!(session(&core).old_settings);
     core.remote_disconnect();
     let fx = go(&mut core, www("/var/www"));
     assert_eq!(host_of(&fx.connect[0].connection), "vps-neuf.exemple.fr");
+    assert!(!session(&core).old_settings);
 }
 
 #[test]
@@ -876,6 +880,7 @@ fn applying_a_new_name_only_to_an_open_connection_just_says_applied() {
     let draft = vps_changed(&core, "vps-main", false);
     assert_eq!(core.connection_apply(C1, draft).unwrap(), "Appliqué.");
     assert_eq!(session(&core).name, "vps-main");
+    assert!(!session(&core).old_settings);
 }
 
 #[test]

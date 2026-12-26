@@ -1076,6 +1076,8 @@ export interface SessionView {
   question: RemoteQuestion | null;
   /** « Garder vps-prod.exemple.fr comme connexion », once an address typed without a connection has opened. */
   keep: string | null;
+  /** It runs on settings « Appliquer » has changed since (decision 49): « connectée · anciens réglages ». */
+  oldSettings: boolean;
 }
 
 /** What a session asks: a secret (« Se connecter à vps-prod »), a new host's key, a key that changed. */
