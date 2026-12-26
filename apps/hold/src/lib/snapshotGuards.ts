@@ -493,6 +493,7 @@ export function isCompareView(value: unknown): value is CompareView {
     isNullableString(value.alert) &&
     (value.end === null || isCompareEnd(value.end)) &&
     isNullableString(value.endNote) &&
+    isNullableString(value.said) &&
     (value.confirm === null || isSyncConfirm(value.confirm))
   );
 }
