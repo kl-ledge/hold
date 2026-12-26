@@ -84,14 +84,17 @@ export function FileList({
     pressToDrag(e, {
       list,
       tab: tab.id,
-      generation: () => now.current.generation,
+      generation: now.current.generation,
       rowAt: (_x, y) => {
         const count = now.current.rowCount;
         if (count === 0) return null;
         const at = Math.floor((y - list.getBoundingClientRect().top + list.scrollTop - PAD) / rowHeight);
         return Math.min(count - 1, Math.max(0, at));
       },
-      marked: (i) => ((cache.get(i)?.row[6] ?? 0) & ROW_MARKED) !== 0,
+      marked: (i) => {
+        const drawn = cache.get(i);
+        return drawn === undefined ? undefined : (drawn.row[6] & ROW_MARKED) !== 0;
+      },
       steer,
     });
   };

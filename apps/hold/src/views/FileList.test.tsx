@@ -392,3 +392,20 @@ test("Ctrl drag adds to the marks; a drag from the background starts at the near
     ["mark_range", 3],
   ]);
 });
+
+test("a drag keeps the generation it was pressed at: after the list changed, Rust drops its steps", async () => {
+  noScroll();
+  const tab: TabView = { ...base, rowCount: 6, cursor: 0, generation: 9 };
+  const cache = instant();
+  cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
+  cache.ensure(0, 5);
+  await act(async () => {});
+  const steer = { current: 0 };
+  const { container, rerender } = render(<FileList tab={tab} cache={cache} onLayout={() => {}} steer={steer} />);
+  fireEvent.mouseDown(container.querySelectorAll('[role="option"]')[1]!, { button: 0, clientX: 40, clientY: yOf(1) });
+  // a file came: the list is drawn again in another order
+  rerender(<FileList tab={{ ...tab, generation: 10, rowCount: 7 }} cache={cache} onLayout={() => {}} steer={steer} />);
+  pointer(yOf(3));
+  letGo();
+  expect(invoke).toHaveBeenLastCalledWith("mark_range", { tab: tab.id, generation: 9, row: 3 });
+});

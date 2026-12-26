@@ -92,7 +92,7 @@ export function IconGrid({
     pressToDrag(e, {
       list: grid,
       tab: tab.id,
-      generation: () => now.current.tab.generation,
+      generation: now.current.tab.generation,
       // (in the order of the tiles: the line under the pointer, the column nearest it)
       rowAt: (x, y) => {
         const { tab: drawn, columns: across } = now.current;
@@ -102,7 +102,10 @@ export function IconGrid({
         const column = Math.min(across - 1, Math.max(0, Math.floor((x - box.left + grid.scrollLeft - TILE.pad) / pitchX)));
         return Math.min(drawn.rowCount - 1, line * across + column);
       },
-      marked: (i) => ((cache.get(i)?.row[6] ?? 0) & ROW_MARKED) !== 0,
+      marked: (i) => {
+        const drawn = cache.get(i);
+        return drawn === undefined ? undefined : (drawn.row[6] & ROW_MARKED) !== 0;
+      },
       steer,
     });
   };

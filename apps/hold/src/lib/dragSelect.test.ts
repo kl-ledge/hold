@@ -64,7 +64,7 @@ test("with Ctrl, a row marked before the drag keeps its mark when the drag leave
 });
 
 /** A list of 20 rows of 10 px from y = 0, 100 px tall, scrolled by hand; frames run when asked. */
-function fakeList(marked: (row: number) => boolean = none) {
+function fakeList(marked: (row: number) => boolean | undefined = none) {
   const list = document.createElement("div");
   document.body.append(list);
   let top = 0;
@@ -77,7 +77,7 @@ function fakeList(marked: (row: number) => boolean = none) {
   const view = {
     list,
     tab: 7,
-    generation: () => 3,
+    generation: 3,
     rowAt: (_x: number, y: number) => Math.min(19, Math.max(0, Math.floor((y + top) / 10))),
     marked,
     steer,
@@ -168,5 +168,30 @@ test("a move without the left button ends the press: the button was let go out o
   pressToDrag({ clientX: 50, clientY: 25, ctrlKey: false, shiftKey: false }, view);
   window.dispatchEvent(new MouseEvent("mousemove", { clientX: 50, clientY: 75, buttons: 0 }));
   move(50, 75);
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+test("with Ctrl, a drag that goes and comes back leaves the marks it found, and those it could not read", () => {
+  // f04 marked before the drag, f07 not received yet
+  const { view } = fakeList((row) => (row === 7 ? undefined : row === 4));
+  pressToDrag({ clientX: 50, clientY: 25, ctrlKey: true, shiftKey: false }, view);
+  move(50, 85);
+  move(50, 35);
+  up();
+  const turned = invoke.mock.calls.filter(([c]) => c === "mark_row").map(([, args]) => (args as { row: number }).row);
+  expect(turned).toEqual([5, 6, 8]);
+  expect(invoke).not.toHaveBeenCalledWith("act", expect.anything());
+});
+
+test("only the left button let go ends the drag; leaving the window ends it too", () => {
+  const { view } = fakeList();
+  pressToDrag({ clientX: 50, clientY: 25, ctrlKey: false, shiftKey: false }, view);
+  move(50, 45);
+  window.dispatchEvent(new MouseEvent("mouseup", { button: 2 }));
+  move(50, 65);
+  expect(invoke).toHaveBeenLastCalledWith("mark_range", { tab: 7, generation: 3, row: 6 });
+  window.dispatchEvent(new Event("blur"));
+  invoke.mockClear();
+  move(50, 85);
   expect(invoke).not.toHaveBeenCalled();
 });
