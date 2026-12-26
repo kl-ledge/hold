@@ -1281,6 +1281,83 @@ input:focus-visible {
   font-size: var(--text-sm);
 }
 
+/* Git (lot 8): the state's word; « en conflit » in coral, weight 600; « ignoré » faded (mockup .l8-git). */
+.hold-row-git {
+  white-space: nowrap;
+  overflow: hidden;
+  font-size: var(--text-sm);
+  color: var(--at-ink);
+}
+
+.hold-row-git.is-conflicted {
+  color: var(--at-coral);
+  font-weight: 600;
+}
+
+.hold-row-git.is-ignored {
+  color: var(--at-ink2);
+  opacity: 0.6;
+}
+
+/* The colour tags (lot 8): a 9 px dot each before the name (mockup .l8-dot). */
+.hold-tag-dots {
+  flex: none;
+  display: inline-flex;
+  gap: 3px;
+}
+
+.hold-tag-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--hold-tag);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--hold-tag) 70%, var(--at-ink));
+}
+
+.hold-tag-dot.is-red {
+  --hold-tag: #d64a3a;
+}
+.hold-tag-dot.is-orange {
+  --hold-tag: #e0862a;
+}
+.hold-tag-dot.is-yellow {
+  --hold-tag: #d9b22e;
+}
+.hold-tag-dot.is-green {
+  --hold-tag: #4e9a5b;
+}
+.hold-tag-dot.is-blue {
+  --hold-tag: #3f7cc6;
+}
+.hold-tag-dot.is-purple {
+  --hold-tag: #8c5ac2;
+}
+:root[data-theme="dark"] .hold-tag-dot.is-red {
+  --hold-tag: #f06e5c;
+}
+:root[data-theme="dark"] .hold-tag-dot.is-orange {
+  --hold-tag: #f2a04a;
+}
+:root[data-theme="dark"] .hold-tag-dot.is-yellow {
+  --hold-tag: #ecc94e;
+}
+:root[data-theme="dark"] .hold-tag-dot.is-green {
+  --hold-tag: #6cbc78;
+}
+:root[data-theme="dark"] .hold-tag-dot.is-blue {
+  --hold-tag: #6aa2e6;
+}
+:root[data-theme="dark"] .hold-tag-dot.is-purple {
+  --hold-tag: #ad83e0;
+}
+
+/* The pane line's branch (lot 8, decision 257). */
+.hold-git-branch {
+  color: var(--at-ink);
+  font-weight: 500;
+}
+
 .hold-column:hover,
 .hold-column.is-sorted {
   color: var(--at-ink);
@@ -1377,6 +1454,38 @@ input:focus-visible {
   .hold-copied {
     animation: none;
   }
+}
+
+/* A group's header (« Regrouper par », lot 8): the whole width, a line under it, the label in full ink, the count after
+   it; its chevron turns when the group is folded (mockup .l8-grp). */
+.hold-row.hold-group-head {
+  display: flex;
+  gap: 8px;
+  border-radius: 0;
+  border-bottom: 1px solid var(--at-line);
+  font-size: var(--text-sm);
+  color: var(--at-ink2);
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+}
+
+.hold-group-head b {
+  min-width: 0;
+  color: var(--at-ink);
+  font-weight: 600;
+}
+
+.hold-group-chevron {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hold-group-head[aria-expanded="false"] .hold-group-chevron {
+  rotate: -90deg;
 }
 
 .hold-row-name {
@@ -1572,6 +1681,14 @@ input:focus-visible {
   box-shadow:
     0 0 0 1px var(--at-line2),
     0 16px 32px -12px rgba(0, 0, 0, 0.55);
+}
+/* the column headers' menu (lot 8): where the right click was */
+.hold-column-menu {
+  position: fixed;
+  z-index: 20;
+  width: 180px;
+  font-size: var(--text-base);
+  color: var(--at-ink);
 }
 /* the title bar's menu: under the bar, where the right click was (its left set by the view) */
 .hold-title-menu {

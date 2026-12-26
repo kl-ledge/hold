@@ -74,6 +74,7 @@ export const COLUMN_NAMES: Record<ColumnId, string> = {
   size: "Taille",
   modified: "Modifié",
   attributes: "Attributs",
+  git: "Git",
 };
 
 /** Each setting's label, as its row writes it. */
