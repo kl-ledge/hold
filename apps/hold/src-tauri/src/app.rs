@@ -307,6 +307,7 @@ pub fn setup(app: &mut App, started: Instant, asked: OpenRequest) -> tauri::Resu
         vars: Arc::new(hold_win::env::WindowsVars),
         icons: Arc::new(hold_win::thumbs::WindowsKinds),
         secrets: Arc::new(hold_win::credentials::CredentialStore),
+        offered: hold_core::remote::OFFERED_KINDS,
     };
     let mut core = Core::new(settings, home(), env);
     core.set_settings_file(loaded.file, loaded.notes);
@@ -360,6 +361,8 @@ pub fn setup(app: &mut App, started: Instant, asked: OpenRequest) -> tauri::Resu
         dirs.clone(),
         out,
         HubConfig {
+            // (no kind is offered yet: each kind's PR gives its source)
+            remote: None,
             settings: start,
             trace,
             started,

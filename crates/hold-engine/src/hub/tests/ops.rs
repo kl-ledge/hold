@@ -1070,6 +1070,7 @@ mod on_disk {
                 Arc::new(WinDirs),
                 app,
                 HubConfig {
+                    remote: None,
                     settings: None,
                     trace: false,
                     started: Instant::now(),

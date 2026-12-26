@@ -94,6 +94,7 @@ fn rig(tag: &str) -> Rig {
         Arc::new(WinDirs),
         Arc::new(NoWindow),
         HubConfig {
+            remote: None,
             settings: None,
             trace: false,
             started: Instant::now(),

@@ -537,6 +537,7 @@ fn rig_starting(index: impl FnOnce(Arc<Fake>) -> Arc<dyn FindIndex>) -> Rig {
         fake.clone(),
         Arc::new(App(fake.clone())),
         HubConfig {
+            remote: None,
             settings: None,
             trace: false,
             started: Instant::now(),

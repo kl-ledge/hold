@@ -937,10 +937,30 @@ export interface ConnectionView {
   group: string | null;
 }
 
-/** The saved connections, those without a group first, then each group in its order; and the groups, empty ones included. */
+/** How a remote connection's session is: connecting at a step (as the kind words it), open, slow, lost with the tries made (3: only « Reconnecter » is left). */
+export type SessionState = { kind: "connecting"; step: string | null } | { kind: "open" } | { kind: "slow" } | { kind: "lost"; tries: number };
+
+/** A connection's session, open or opening: what the tabs on it show. Never a secret. */
+export interface SessionView {
+  /** The connection (`c1`, or `t1` for an address typed without a connection). */
+  id: string;
+  name: string;
+  state: SessionState;
+  /** « Connexion à vps-prod… », while it connects. */
+  title: string | null;
+  /** The alert line of a lost session (« La connexion à vps-prod est perdue. Nouvel essai dans 5 s. »). */
+  line: string | null;
+  /** « · vps-prod répond lentement », after the listing's count. */
+  note: string | null;
+  /** « Reconnecter », once the tries are spent. */
+  button: string | null;
+}
+
+/** The saved connections, those without a group first, then each group in its order; the groups, empty ones included; and the sessions open or opening. */
 export interface ConnectionsView {
   list: ConnectionView[];
   groups: string[];
+  sessions: SessionView[];
 }
 
 export type SectionId = "favorites" | "folders" | "drives" | "recents";

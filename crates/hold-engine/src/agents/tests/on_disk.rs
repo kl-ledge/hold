@@ -59,6 +59,7 @@ impl Real {
             dirs.clone(),
             Arc::new(App(fake.clone())),
             HubConfig {
+                remote: None,
                 settings: None,
                 trace: false,
                 started: Instant::now(),
