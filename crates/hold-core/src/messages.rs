@@ -528,6 +528,15 @@ pub fn dimensions_fact(width: u32, height: u32) -> [String; 2] {
     ]
 }
 
+/// A video or a sound of an archive past what is unpacked to be played (decision 171), of `size`
+/// bytes: `Trop gros pour l’aperçu dans une archive (2,1 Go).`
+pub fn member_media_too_big(size: u64) -> String {
+    format!(
+        "Trop gros pour l’aperçu dans une archive ({}).",
+        crate::format::size_short_fr(size)
+    )
+}
+
 /// How many pages a PDF has, in the details.
 pub fn pages_fact(pages: usize) -> [String; 2] {
     ["Pages".into(), count_fr(pages as u64)]
@@ -559,6 +568,24 @@ pub fn archive_summary(kind: &str, folders: u64, files: u64, locked: bool) -> St
 
 /// What an empty folder shows in the middle of the list.
 pub const EMPTY_FOLDER: &str = "Ce dossier est vide.";
+
+#[cfg(test)]
+mod media_tests {
+    use super::*;
+
+    #[test]
+    fn a_media_too_big_in_an_archive_says_its_size() {
+        let size = 2_254_857_830; // 2,1 Go
+        assert_eq!(
+            member_media_too_big(size),
+            "Trop gros pour l’aperçu dans une archive (2,1\u{a0}Go)."
+        );
+        assert_eq!(
+            member_media_too_big(3 << 30),
+            "Trop gros pour l’aperçu dans une archive (3\u{a0}Go)."
+        );
+    }
+}
 
 #[cfg(test)]
 mod tests {

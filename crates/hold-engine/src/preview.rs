@@ -15,8 +15,10 @@
 //! What to do and when is decided by [`Shared::step`], run by the `hold-preview` thread; the
 //! tests run it themselves, with a clock of their own.
 
+mod media;
 mod pdf_gate;
 
+pub use media::{CHUNK, MediaAnswer, MediaFile, MediaRespond, byte_range};
 pub use pdf_gate::{FileId, PdfGate, Refused, Turn};
 
 use std::any::Any;
@@ -57,6 +59,12 @@ pub trait PreviewSource: Send + Sync + 'static {
     /// Page `page` (from 0) of the PDF `doc` holds, as a PNG `width` pixels wide. Blocks:
     /// called on a worker thread.
     fn page(&self, doc: &Loaded, page: u32, width: u32) -> Option<Vec<u8>>;
+    /// `len` bytes of the video or the sound `file`, from `start`: fewer at its end, `None` when
+    /// it does not answer. Blocks, maybe for ever on a dead share: called on a thread of its own.
+    fn chunk(&self, file: &MediaFile, start: u64, len: u64) -> Option<Vec<u8>> {
+        let _ = (file, start, len);
+        None
+    }
 }
 
 /// What was read of an entry.
@@ -75,6 +83,8 @@ pub struct Loaded {
     pub keep: Option<Box<dyn Any + Send + Sync>>,
     /// It could not be read for want of its archive's password; `true`: the one known is wrong.
     pub locked: Option<bool>,
+    /// A video or a sound: the file it is played from, by pieces ([`Previews::media`]).
+    pub media: Option<MediaFile>,
 }
 
 impl Loaded {
@@ -88,6 +98,7 @@ impl Loaded {
             pdf: None,
             keep: None,
             locked: None,
+            media: None,
         }
     }
 
@@ -628,6 +639,65 @@ impl Previews {
             }
         }
         respond(None);
+    }
+}
+
+impl Previews {
+    /// Hands the piece the `Range` header `range` asks of the video or the sound shown under
+    /// `token` to `respond`, read on a thread of its own (decision 170); `None` at once for
+    /// another token or another kind of content, or with no thread free.
+    pub fn media(&self, token: ViewToken, range: Option<&str>, respond: MediaRespond) {
+        let shared = &self.shared;
+        let ask = {
+            let mut s = lock(&shared.state);
+            let loaded = s.shown_as(token).map(|c| c.loaded.clone());
+            let file = loaded.as_ref().and_then(|l| l.media.clone());
+            match (loaded, file) {
+                (Some(loaded), Some(file)) => match byte_range(range, file.len) {
+                    None => Err(Some(MediaAnswer::Unsatisfiable { total: file.len })),
+                    Some(_) if s.threads >= MAX_THREADS => Err(None),
+                    Some((start, len)) => {
+                        s.threads += 1;
+                        Ok((loaded, file, start, len))
+                    }
+                },
+                _ => Err(None),
+            }
+        };
+        let (loaded, file, start, len) = match ask {
+            Ok(ask) => ask,
+            Err(answer) => return respond(answer),
+        };
+        let me = shared.clone();
+        let respond = Arc::new(Mutex::new(Some(respond)));
+        let answer = respond.clone();
+        let spawned = std::thread::Builder::new()
+            .name("hold-preview-media".into())
+            .spawn(move || {
+                // (the content, its temporary copy with it, lives while its piece is read)
+                let read = catch_unwind(AssertUnwindSafe(|| me.source.chunk(&file, start, len)));
+                drop(loaded);
+                let piece =
+                    read.ok()
+                        .flatten()
+                        .filter(|b| !b.is_empty())
+                        .map(|bytes| MediaAnswer::Part {
+                            mime: file.mime,
+                            start,
+                            total: file.len,
+                            bytes,
+                        });
+                if let Some(respond) = lock(&answer).take() {
+                    respond(piece);
+                }
+                me.thread_over();
+            });
+        if spawned.is_err() {
+            lock(&shared.state).threads -= 1;
+            if let Some(respond) = lock(&respond).take() {
+                respond(None);
+            }
+        }
     }
 }
 
