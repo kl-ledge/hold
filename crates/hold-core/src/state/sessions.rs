@@ -637,6 +637,22 @@ impl Core {
         (self.sessions.live.get_mut(&id)).is_some_and(|l| std::mem::take(&mut l.keep))
     }
 
+    /// « Appliquer » on `id`: its session, open or opening, takes the new name and group at
+    /// once and keeps the rest of its settings until it is disconnected (decision 49).
+    /// Whether it has one.
+    pub(super) fn session_takes_names(&mut self, id: ConnectionId) -> bool {
+        let Some(applied) = self.book.find(id) else {
+            return false;
+        };
+        let (name, group) = (applied.name.clone(), applied.group.clone());
+        let Some(live) = self.sessions.live.get_mut(&id) else {
+            return false;
+        };
+        live.connection.name = name;
+        live.connection.group = group;
+        true
+    }
+
     /// How the session of `id` is; `None` when none is open or opening.
     pub fn session_state(&self, id: ConnectionId) -> Option<&SessionState> {
         self.sessions.live.get(&id).map(|l| &l.state)
