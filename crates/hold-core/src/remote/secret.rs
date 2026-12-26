@@ -85,30 +85,124 @@ impl SecretSlot {
         format!("Hold/{id}/{what}")
     }
 
-    /// « Le mot de passe », « La clé secrète », « La phrase de passe », for the alert line.
-    fn subject(self) -> (&'static str, bool) {
+    /// « mot de passe », « clé secrète », « phrase de passe », and whether it is feminine.
+    fn noun(self) -> (&'static str, bool) {
         match self {
-            Self::Password => ("Le mot de passe", false),
-            Self::SecretKey => ("La clé secrète", true),
-            Self::Passphrase => ("La phrase de passe", true),
+            Self::Password => ("mot de passe", false),
+            Self::SecretKey => ("clé secrète", true),
+            Self::Passphrase => ("phrase de passe", true),
         }
     }
 }
 
-/// What Windows answered when the store failed (full, refused, roaming profile away): its
-/// words, never the secret.
+/// How the secrets of `slots` are named in a sentence: « Le mot de passe », « Son mot de passe
+/// et sa phrase de passe », « Les secrets » (three); `possessive` says « son, sa » instead of
+/// « le, la ». Returns the words, then whether they are plural, then whether feminine (a plural
+/// is feminine only when every noun is). Empty for no slot.
+#[must_use]
+pub fn named(slots: &[SecretSlot], possessive: bool) -> (String, bool, bool) {
+    let article = |feminine: bool| match (possessive, feminine) {
+        (false, false) => "le",
+        (false, true) => "la",
+        (true, false) => "son",
+        (true, true) => "sa",
+    };
+    let words = match slots {
+        [] => return (String::new(), false, false),
+        [one] => {
+            let (noun, feminine) = one.noun();
+            return (
+                capital(&format!("{} {noun}", article(feminine))),
+                false,
+                feminine,
+            );
+        }
+        [a, b] => {
+            let ((x, fx), (y, fy)) = (a.noun(), b.noun());
+            let words = format!("{} {x} et {} {y}", article(fx), article(fy));
+            return (capital(&words), true, fx && fy);
+        }
+        _ => {
+            if possessive {
+                "ses secrets"
+            } else {
+                "les secrets"
+            }
+        }
+    };
+    (capital(words), true, false)
+}
+
+/// `words` with its first letter in capital.
+fn capital(words: &str) -> String {
+    let mut chars = words.chars();
+    chars
+        .next()
+        .map(|c| c.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+/// « retenu », « retenue », « retenus », « retenues ».
+#[must_use]
+pub fn agreed(word: &str, plural: bool, feminine: bool) -> String {
+    format!(
+        "{word}{}{}",
+        if feminine { "e" } else { "" },
+        if plural { "s" } else { "" }
+    )
+}
+
+/// Why the store failed, as the end of an alert line, without its period: « Windows a
+/// répondu Accès refusé (5) » (its words, never the secret), or « il est trop long pour Windows
+/// (1 280 caractères au plus) ».
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoreError(pub String);
 
 impl StoreError {
+    /// Windows refused: « Windows a répondu <its words> ».
+    #[must_use]
+    pub fn windows(words: &str) -> Self {
+        Self(format!(
+            "Windows a répondu {}",
+            words.trim().trim_end_matches('.')
+        ))
+    }
+
     /// The alert line when a secret could not be kept: the connection opens anyway with the
     /// secret typed, kept in memory (spec, « Secrets »): « Le mot de passe n'a pas pu être
     /// retenu : Windows a répondu … ».
+    #[must_use]
     pub fn alert(&self, slot: SecretSlot) -> String {
-        let (subject, feminine) = slot.subject();
-        let kept = if feminine { "retenue" } else { "retenu" };
+        let (subject, plural, feminine) = named(&[slot], false);
         format!(
-            "{subject} n'a pas pu être {kept} : Windows a répondu {}",
+            "{subject} n'a pas pu être {} : {}.",
+            agreed("retenu", plural, feminine),
+            self.0
+        )
+    }
+
+    /// The alert line when the secrets `slots` of a removed connection could not be forgotten
+    /// (decision 44): « Le mot de passe retenu n'a pas pu être effacé : Windows a répondu …. Il
+    /// reste dans le Gestionnaire d'identification de Windows. »
+    #[must_use]
+    pub fn forgotten(&self, slots: &[SecretSlot]) -> String {
+        let (subject, plural, feminine) = named(slots, false);
+        let (could, stays) = if plural {
+            ("n'ont pas pu être", "Ils restent")
+        } else if feminine {
+            ("n'a pas pu être", "Elle reste")
+        } else {
+            ("n'a pas pu être", "Il reste")
+        };
+        let stays = if plural && feminine {
+            "Elles restent"
+        } else {
+            stays
+        };
+        format!(
+            "{subject} {} {could} {} : {}. {stays} dans le Gestionnaire d'identification de Windows.",
+            agreed("retenu", plural, feminine),
+            agreed("effacé", plural, feminine),
             self.0
         )
     }
@@ -138,20 +232,28 @@ pub trait SecretStore: Send + Sync {
     fn delete(&self, target: &str) -> Result<(), StoreError>;
 }
 
-/// Removes every secret of `id`, and those only (a connection removed). Returns the first
-/// failure, after trying all three.
+/// Removes every secret of `id`, and those only (a connection removed). After trying all
+/// three, returns those Windows did not remove, with its first answer.
 ///
 /// # Errors
 ///
-/// What Windows answered.
-pub fn forget(store: &dyn SecretStore, id: ConnectionId) -> Result<(), StoreError> {
-    let mut first = Ok(());
+/// The secrets not removed, and what Windows answered.
+pub fn forget(
+    store: &dyn SecretStore,
+    id: ConnectionId,
+) -> Result<(), (Vec<SecretSlot>, StoreError)> {
+    let mut failed = Vec::new();
+    let mut first = None;
     for slot in SecretSlot::ALL {
         if let Err(e) = store.delete(&slot.target(id)) {
-            first = first.and(Err(e));
+            failed.push(slot);
+            first.get_or_insert(e);
         }
     }
-    first
+    match first {
+        None => Ok(()),
+        Some(e) => Err((failed, e)),
+    }
 }
 
 /// A store in memory, for the tests and for Linux: never Windows' Credential Manager. It can
@@ -181,7 +283,7 @@ impl MemoryStore {
 
     fn check(&self) -> Result<(), StoreError> {
         match &*self.failing.lock().unwrap_or_else(PoisonError::into_inner) {
-            Some(answer) => Err(StoreError(answer.clone())),
+            Some(answer) => Err(StoreError::windows(answer)),
             None => Ok(()),
         }
     }
@@ -211,6 +313,37 @@ mod tests {
     use super::*;
 
     const TYPED: &str = "hunter2-Zq9";
+
+    #[test]
+    fn secrets_are_named_as_design_ux_wrote() {
+        use SecretSlot::*;
+        let e = StoreError::windows("Accès refusé (5).");
+        assert_eq!(
+            e.forgotten(&[Password]),
+            "Le mot de passe retenu n'a pas pu être effacé : Windows a répondu Accès refusé (5). Il reste dans le Gestionnaire d'identification de Windows."
+        );
+        assert_eq!(
+            e.forgotten(&[SecretKey]),
+            "La clé secrète retenue n'a pas pu être effacée : Windows a répondu Accès refusé (5). Elle reste dans le Gestionnaire d'identification de Windows."
+        );
+        assert_eq!(
+            e.forgotten(&[Password, Passphrase]),
+            "Le mot de passe et la phrase de passe retenus n'ont pas pu être effacés : Windows a répondu Accès refusé (5). Ils restent dans le Gestionnaire d'identification de Windows."
+        );
+        assert_eq!(
+            e.forgotten(&SecretSlot::ALL),
+            "Les secrets retenus n'ont pas pu être effacés : Windows a répondu Accès refusé (5). Ils restent dans le Gestionnaire d'identification de Windows."
+        );
+        let long = StoreError("il est trop long pour Windows (1 280 caractères au plus)".into());
+        assert_eq!(
+            long.alert(Password),
+            "Le mot de passe n'a pas pu être retenu : il est trop long pour Windows (1 280 caractères au plus)."
+        );
+        assert_eq!(
+            named(&[Passphrase], true),
+            ("Sa phrase de passe".to_string(), false, true)
+        );
+    }
 
     #[test]
     fn a_secret_never_shows() {
@@ -258,11 +391,11 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             e.alert(SecretSlot::Password),
-            "Le mot de passe n'a pas pu être retenu : Windows a répondu accès refusé (5)"
+            "Le mot de passe n'a pas pu être retenu : Windows a répondu accès refusé (5)."
         );
         assert_eq!(
             e.alert(SecretSlot::SecretKey),
-            "La clé secrète n'a pas pu être retenue : Windows a répondu accès refusé (5)"
+            "La clé secrète n'a pas pu être retenue : Windows a répondu accès refusé (5)."
         );
         assert!(!format!("{e:?}").contains(TYPED));
         store.fail_with(None);

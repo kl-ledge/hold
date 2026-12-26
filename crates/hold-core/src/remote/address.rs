@@ -56,7 +56,9 @@ impl AddressError {
             Self::NotAnAddress => "Ce n'est pas une adresse.",
             Self::NoHost => "Indiquez un hôte.",
             Self::BadPort => "Le port est un nombre de 1 à 65535.",
-            Self::Control => "Un caractère de contrôle ne peut pas être dans une adresse.",
+            Self::Control => {
+                "L'adresse contient un caractère invisible (tabulation ou retour à la ligne) : retirez-le."
+            }
         }
     }
 }
