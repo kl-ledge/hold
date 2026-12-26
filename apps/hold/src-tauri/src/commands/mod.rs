@@ -18,6 +18,7 @@ pub mod compare;
 pub mod disk_usage;
 pub mod dnd;
 pub mod drives;
+pub mod duplicates;
 pub mod favorites;
 pub mod jumps;
 pub mod line;
