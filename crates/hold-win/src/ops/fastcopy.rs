@@ -1821,9 +1821,9 @@ static JOURNAL_DIR: OnceLock<PathBuf> = OnceLock::new();
 /// copied again on resume).
 const JOURNAL_SYNC: Duration = Duration::from_millis(250);
 
-/// Where journals live; set once at startup. Without it nothing is journaled.
+/// Where journals live; set once at startup, without a look at the disk (the folder is made by
+/// the first run journaled). Without it nothing is journaled.
 pub fn set_journal_dir(dir: PathBuf) {
-    let _ = std::fs::create_dir_all(&dir);
     let _ = JOURNAL_DIR.set(dir);
 }
 
@@ -1925,6 +1925,7 @@ fn journal_start(
         (SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)).map_or(0, |d| d.as_millis());
     let n = N.fetch_add(1, Ordering::Relaxed);
     let path = dir.join(format!("{}-{stamp}-{n}.jrn", std::process::id()));
+    let _ = std::fs::create_dir_all(dir);
     let mut w = (super::journal::Writer::create(&path))
         .inspect_err(|e| trace!("journal: {}: {e}", path.display()))
         .ok()?;

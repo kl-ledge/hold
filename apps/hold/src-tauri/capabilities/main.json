@@ -51,6 +51,8 @@
     "allow-op-resume",
     "allow-op-cancel",
     "allow-op-dismiss",
+    "allow-cut-resume",
+    "allow-cut-discard",
     "allow-ops-window",
     "allow-answer-conflict",
     "allow-answer-room",
