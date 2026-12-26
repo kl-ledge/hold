@@ -767,6 +767,58 @@ export const compareLines = async (id: number, start: number, count: number): Pr
   return slice;
 };
 
+// ---- Lot 8, PR 14: drag and drop (crates/hold-core/src/dnd.rs, src-tauri/src/commands/dnd.rs) ----
+
+/** What a drop does (`DropEffect` in Rust). */
+export type DropEffect = "copy" | "move" | "link";
+
+/** The keys held while a drag hovers or drops (`DropKeys` in Rust): Ctrl copies, Shift moves, Alt makes shortcuts. */
+export type DropKeys = { ctrl: boolean; shift: boolean; alt: boolean };
+
+/** Why a drop is refused (`DropRefusal` in Rust). */
+export type DropRefusal = "intoItself" | "alreadyThere" | "readOnlyArchive" | "results" | "shares" | "distributions" | "nothing";
+
+/** What the drag picture says (`DropHint` in Rust): what the drop will do, or why it is refused (`text` null: nothing is said). */
+export type DropHint = { kind: "will"; effect: DropEffect; label: string } | { kind: "refused"; refusal: DropRefusal; text: string | null };
+
+const isDropHint = (v: unknown): v is DropHint => {
+  if (typeof v !== "object" || v === null) return false;
+  const h = v as Record<string, unknown>;
+  if (h.kind === "will") return typeof h.effect === "string" && typeof h.label === "string";
+  return h.kind === "refused" && typeof h.refusal === "string" && (h.text === null || typeof h.text === "string");
+};
+
+/**
+ * What the drag picture says while `items` hover tab `tab`, or `into` (a folder of its list or of the sidebar).
+ * @param tab - The tab under the pointer (the active tab for the sidebar).
+ * @param into - The folder under the pointer; `null` for the tab's own folder.
+ * @param items - The paths dragged.
+ * @param keys - The keys held.
+ * @returns The picture's words.
+ */
+export const dropHint = async (tab: TabId, into: string | null, items: string[], keys: DropKeys): Promise<DropHint> => {
+  const hint = await invoke<unknown>("drop_hint", { tab, into, items, keys });
+  if (!isDropHint(hint)) throw new Error("invalid drop hint");
+  return hint;
+};
+
+/**
+ * `paths` dropped onto tab `tab`, or `into`: copied or moved through the copy queue at once, without a window; Ctrl Z undoes it.
+ * @param tab - The tab dropped on (the active tab for the sidebar).
+ * @param into - The folder dropped on; `null` for the tab's own folder.
+ * @param paths - The paths dropped.
+ * @param keys - The keys held at the drop.
+ * @returns The command's pending result.
+ */
+export const dropFiles = (tab: TabId, into: string | null, paths: string[], keys: DropKeys) => invoke<void>("drop_files", { tab, into, paths, keys });
+
+/**
+ * Drags `paths` out of the window, the button still held (once the pointer has gone 4 px from an entry already selected).
+ * @param paths - The entries dragged.
+ * @returns What the place dropped on did, or `null` (Échap, refused, the button up again).
+ */
+export const dragOut = (paths: string[]) => invoke<DropEffect | null>("drag_out", { paths });
+
 /**
  * The address of a preview's image (the `hold-view` protocol, `apps/hold/src-tauri/src/view.rs`); a 404 once another content is shown.
  * @param token - The preview's token.
