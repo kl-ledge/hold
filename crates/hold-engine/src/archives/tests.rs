@@ -929,6 +929,56 @@ mod refusals {
         }
     }
 
+    /// In the Copy or Move window, an archive typed says what is true of it: one Hold changes, how
+    /// to copy into it, or that nothing is moved there; one it does not change, that it is read
+    /// only (lot 8, decisions 223 and 224). The operations themselves, an agent's included, keep
+    /// « lecture seule »: no window proposes them another destination.
+    #[test]
+    fn an_archive_typed_in_the_window_says_what_holds_for_it() {
+        let dir = Dir::new("typed");
+        let zip = photos(&dir, "a.zip");
+        let rar = photos(&dir, "b.rar");
+        let text = dir.0.join("b.txt");
+        std::fs::write(&text, "bonjour").unwrap();
+        let one = [text];
+        let moved = |dest: PathBuf, folder: bool| match copy(&one, dest, folder) {
+            Work::Transfer {
+                sources,
+                dest,
+                folder,
+                on_conflict,
+                answers,
+                asked,
+                ..
+            } => Work::Transfer {
+                mode: Mode::Move,
+                sources,
+                dest,
+                folder,
+                on_conflict,
+                answers,
+                asked,
+            },
+            _ => unreachable!(),
+        };
+        let typed = |work: Work| refused_as_typed(&work).map(|r| r.text);
+        let text = |s: &str| Some(s.to_string());
+        for folder in [true, false] {
+            for to in [zip.clone(), zip.join("photos")] {
+                let copied = typed(copy(&one, to.clone(), folder));
+                assert_eq!(copied, text(messages::COPY_INTO_ARCHIVE_AS_PROPOSED));
+                assert_eq!(typed(moved(to, folder)), text(messages::NOT_IN_ARCHIVE));
+            }
+            for to in [rar.clone(), rar.join("photos")] {
+                let read_only = text(messages::ARCHIVE_READ_ONLY);
+                assert_eq!(typed(copy(&one, to.clone(), folder)), read_only);
+                assert_eq!(typed(moved(to, folder)), read_only);
+            }
+        }
+        let through = refused(&copy(&one, zip.join("photos"), true)).map(|r| r.text);
+        assert_eq!(through, text(messages::ARCHIVE_READ_ONLY));
+    }
+
     #[test]
     fn no_operation_goes_through_a_file() {
         let dir = Dir::new("refused");
@@ -961,8 +1011,10 @@ mod refusals {
                 }
                 assert!(looked(text.join("x")).unwrap().archive.is_none());
                 let asked = |to: PathBuf| looked(to).map(|r| r.text);
-                assert_eq!(asked(zip.clone()), archive);
-                assert_eq!(asked(zip.join("photos")), archive);
+                // (a zip Hold changes: the window says how to copy into it, decision 224)
+                let proposed = Some(messages::COPY_INTO_ARCHIVE_AS_PROPOSED.to_string());
+                assert_eq!(asked(zip.clone()), proposed);
+                assert_eq!(asked(zip.join("photos")), proposed);
                 assert_eq!(asked(dir.0.join("neuf.zip")), None);
                 assert_eq!(asked(real.clone()), None);
                 assert_eq!(asked(text.clone()), plain.clone().filter(|_| folder));

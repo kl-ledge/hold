@@ -146,7 +146,9 @@ fn f5_into_the_archive_is_refused() {
     ] {
         assert!(submit(&mut core, to).is_empty(), "{to}");
         let refusal = core.snapshot().dialog.unwrap().refusal;
-        assert_eq!(refusal.as_deref(), Some(READ_ONLY), "{to}");
+        // (an extraction into the archive itself, decision 224)
+        let itself = Some(crate::messages::ARCHIVE_NOT_INTO_ITSELF);
+        assert_eq!(refusal.as_deref(), itself, "{to}");
     }
     assert_eq!(tab_view(&core).marked, 2, "the marks stay");
     // another archive: looked at on the disk, as for a copy
