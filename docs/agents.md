@@ -51,7 +51,7 @@ Seize outils :
 | `status` | Les lecteurs, le dossier de chaque volet et les éléments que vous avez marqués : « range les fichiers que j’ai marqués » fonctionne | non |
 | `list_folder` | Liste les noms d’un dossier ou d’une archive ; les tailles et les dates sur demande | non |
 | `search_names` | Cherche par le nom, tout de suite, dans l’index de Hold | non |
-| `search_files` | Cherche sur le disque, par nom, contenu, taille ou date, et dans les archives par le nom | non |
+| `search_files` | Cherche sur le disque, par nom, contenu, taille ou date, et dans les archives par le nom. Donne les chemins ; tailles et dates sur demande, ou quand la recherche porte sur elles | non |
 | `show` | Ouvre un dossier, un fichier ou le résultat d’une opération dans Hold, et met Hold devant. L’agent a pour consigne de ne le faire que si vous demandez à voir | non |
 | `copy` | Copie vers un dossier, depuis une archive aussi : des éléments nommés, ou par règle (« tous les `*.jpg` de ce dossier ») | si un nom est pris ou si la place manque |
 | `move` | Déplace vers un dossier, de la même façon | si un nom est pris ou si la place manque |
