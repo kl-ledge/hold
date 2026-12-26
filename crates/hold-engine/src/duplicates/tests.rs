@@ -24,12 +24,22 @@ struct File {
     modified_ms: i64,
 }
 
+/// A file changed by another program at its `at`-th opening (from 1): before that opening
+/// reads it, or just after (then only what comes later sees the change).
+struct Change {
+    path: PathBuf,
+    at: usize,
+    before: bool,
+    change: Box<dyn FnOnce(&mut File) + Send>,
+}
+
 /// A disk in memory, which writes down every file opened.
 #[derive(Default)]
 struct Mem {
     files: Mutex<HashMap<PathBuf, File>>,
     opened: Mutex<Vec<PathBuf>>,
     roots: Vec<PathBuf>,
+    changes: Mutex<Vec<Change>>,
 }
 
 impl Mem {
@@ -47,6 +57,37 @@ impl Mem {
                 modified_ms: key as i64 * 1000,
             },
         );
+    }
+
+    /// `change` happens to `path` at its `at`-th opening, `before` or after it reads.
+    fn change_at(
+        &self,
+        path: &Path,
+        at: usize,
+        before: bool,
+        change: impl FnOnce(&mut File) + Send + 'static,
+    ) {
+        self.changes.lock().unwrap().push(Change {
+            path: path.to_path_buf(),
+            at,
+            before,
+            change: Box::new(change),
+        });
+    }
+
+    /// The changes due at this opening of `path`, `before` it reads or after.
+    fn apply(&self, path: &Path, files: &mut HashMap<PathBuf, File>, before: bool) {
+        let n = self.opened(path);
+        let mut changes = self.changes.lock().unwrap();
+        let (due, rest): (Vec<_>, Vec<_>) = changes
+            .drain(..)
+            .partition(|c| c.path == path && c.at == n && c.before == before);
+        *changes = rest;
+        for c in due {
+            if let Some(f) = files.get_mut(path) {
+                (c.change)(f);
+            }
+        }
     }
 
     fn opened(&self, path: &Path) -> usize {
@@ -72,13 +113,16 @@ impl DupSource for Mem {
 
     fn open(&self, file: &Path) -> Option<(FileKey, Box<dyn Read + Send>)> {
         self.opened.lock().unwrap().push(file.to_path_buf());
-        let files = self.files.lock().unwrap();
+        let mut files = self.files.lock().unwrap();
+        self.apply(file, &mut files, true);
         let f = files.get(file)?;
         if f.attrs & 0x8000_0000 != 0 {
             // (refused: in use)
             return None;
         }
-        Some((f.key, Box::new(Cursor::new(f.bytes.clone()))))
+        let read: (FileKey, Box<dyn Read + Send>) = (f.key, Box::new(Cursor::new(f.bytes.clone())));
+        self.apply(file, &mut files, false);
+        Some(read)
     }
 
     fn protected_roots(&self) -> Vec<PathBuf> {
@@ -193,6 +237,39 @@ fn the_same_first_64_kb_with_another_end_is_not_a_duplicate() {
     assert!(out.groups.is_empty(), "{:?}", names(&out));
     assert_eq!(mem.opened(&at("a.bin")), 2, "the start, then the whole");
     assert_eq!(out.skipped, 0);
+}
+
+/// Three copies of one content; `c.bin` changes between the starts (step 2) and the whole
+/// files (step 3): it leaves the group, counted as skipped, and the two others stay.
+fn changed_meanwhile(before: bool, change: impl FnOnce(&mut File) + Send + 'static) {
+    let mem = Mem::default();
+    mem.put(&at("a.bin"), bytes(BIG, 1, 1), 1);
+    mem.put(&at("b.bin"), bytes(BIG, 1, 1), 2);
+    mem.put(&at("c.bin"), bytes(BIG, 1, 1), 3);
+    // (opened once for its start, the second time for the whole)
+    let (at_open, before) = if before { (2, true) } else { (1, false) };
+    mem.change_at(&at("c.bin"), at_open, before, change);
+    let out = run(&mem, 1);
+    assert_eq!(names(&out), vec![vec!["a.bin", "b.bin"]]);
+    assert_eq!(out.skipped, 1, "the file changed is said, not compared");
+}
+
+#[test]
+fn a_file_grown_while_it_is_read_whole_is_left_out() {
+    // its size was asked before the opening: only the byte past the end tells
+    changed_meanwhile(true, |f| f.bytes.push(1));
+}
+
+#[test]
+fn a_file_written_since_its_start_was_read_is_left_out() {
+    // the same bytes, a new date
+    changed_meanwhile(false, |f| f.modified_ms += 1);
+}
+
+#[test]
+fn another_file_under_the_same_name_is_left_out() {
+    // the same bytes and date: a file put in its place (another file id)
+    changed_meanwhile(false, |f| f.key = (7, 99));
 }
 
 #[test]
