@@ -35,6 +35,10 @@ impl Core {
         let tab = self.tab_mut(p, t);
         let same = tab.filter.as_ref().map(|f| &f.folded) == new.as_ref().map(|f| &f.folded);
         tab.filter_first = new.is_some() && !same;
+        if !same {
+            // (a pasted file the filter hides or brings back opens no late rename: decision 121)
+            tab.rename_made = None;
+        }
         tab.filter = new;
         if same {
             // the same names: only the summary's text may change

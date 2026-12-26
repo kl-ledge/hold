@@ -1,7 +1,7 @@
 //! The clipboard, the right-click menu and the properties (lot 3, task 8). Nothing here
 //! touches the clipboard or the shell: the state asks for [`ClipJob`]s, [`MenuJob`]s and
 //! [`PropertiesJob`]s that the engine carries out on the shell's threads; what comes of them
-//! comes back through [`Core::on_paste`] and [`Core::on_menu`].
+//! comes back through [`Core::on_paste`], [`Core::on_clipped`] and [`Core::on_menu`].
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -17,6 +17,7 @@ use crate::messages;
 use crate::ops::dest;
 use crate::ops::view::DialogKind;
 use crate::ops::{Mode, OnConflict, Source, Work};
+use crate::paste::{self, Clipped, PasteKind, Pasted};
 use crate::path;
 use crate::state::View;
 
@@ -39,7 +40,7 @@ pub enum ClipJob {
         from: CopiedFrom,
     },
     /// Ctrl V in tab `tab`: the files on the clipboard are read and handed to
-    /// [`Core::on_paste`].
+    /// [`Core::on_paste`]; without files, its text or its picture, to [`Core::on_clipped`].
     Paste {
         /// The tab pasted into.
         tab: TabId,
@@ -104,7 +105,7 @@ pub enum MenuTarget {
 }
 
 /// Opens Windows' menu for `target` with Hold's rows (`menu_for`, the engine filling
-/// [`MenuFor::Background`]'s `can_paste`), at `at` in screen pixels (`None`: where the mouse
+/// [`MenuFor::Background`]'s `paste`), at `at` in screen pixels (`None`: where the mouse
 /// is). What is chosen comes back through [`Core::on_menu`] with `menu`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuJob {
@@ -267,7 +268,7 @@ impl Core {
                 MenuTarget::Background(dir),
                 MenuFor::Background {
                     view,
-                    can_paste: false,
+                    paste: PasteKind::Nothing,
                 },
             ),
             [one] => (
@@ -466,13 +467,14 @@ impl Core {
     /// there): copied, or moved, into its folder without a window, « Si un fichier existe »
     /// asking; those already in that folder are duplicated (`nom (2).ext`) by a copy, left
     /// where they are by a cut. The clipboard is emptied once a cut is pasted. Nothing
-    /// without files.
+    /// without files, nor in a search's results.
     pub fn on_paste(&mut self, tab: TabId, items: Vec<(PathBuf, bool)>, cut: bool) -> Effects {
         let mut fx = Effects::default();
         let Some((p, t)) = self.locate(tab) else {
             return fx;
         };
-        if items.is_empty() || self.refused_inside(p, t) {
+        // (nothing is pasted into results, without a word, as before lot 8)
+        if items.is_empty() || self.tab(p, t).shows_results() || self.refused_inside(p, t) {
             return fx;
         }
         let dir = self.tab(p, t).path().to_path_buf();
@@ -530,6 +532,79 @@ impl Core {
         }
         self.tick_ops();
         fx
+    }
+
+    /// What the clipboard held for a Ctrl V in tab `tab` that found no files on it, read at
+    /// `at_ms` (Unix milliseconds): a text or a picture is written as a new file in the tab's
+    /// folder, « Texte collé 2026-12-25 11-40.txt » at that local time (`nom (2).ext` if taken,
+    /// which the engine finds as it writes), whose rename in place opens once the list shows it;
+    /// Ctrl Z sends it to the bin. In an archive or a search's results: « Pas de collage ici. »;
+    /// among a server's shares, what they always say. An empty clipboard, or one with formats Hold
+    /// does not write, says so.
+    pub fn on_clipped(&mut self, tab: TabId, clipped: Clipped, at_ms: i64) -> Effects {
+        let mut fx = Effects::default();
+        let Some((p, t)) = self.locate(tab) else {
+            return fx;
+        };
+        let content = match clipped {
+            // (a text of spaces only is no text: the engine gives none, the rule is kept here too)
+            Clipped::Content(Pasted::Text(text)) if text.trim().is_empty() => {
+                self.say(p, t, messages::CLIPBOARD_UNKNOWN);
+                return fx;
+            }
+            Clipped::Content(content) => content,
+            Clipped::Empty => {
+                self.say(p, t, messages::CLIPBOARD_EMPTY);
+                return fx;
+            }
+            Clipped::Unknown => {
+                self.say(p, t, messages::CLIPBOARD_UNKNOWN);
+                return fx;
+            }
+        };
+        if self.on_server(p, t) {
+            self.refused_inside(p, t);
+            return fx;
+        }
+        let shown = self.tab(p, t);
+        if shown.inside() || shown.shows_results() {
+            self.say(p, t, messages::NO_PASTE_HERE);
+            return fx;
+        }
+        let name = paste::file_name(&content, at_ms, &*self.env.tz);
+        let path = path::join(shown.path(), &name);
+        self.start_op(
+            Work::Paste { path, content },
+            tab,
+            Origin::New,
+            false,
+            &mut fx,
+        );
+        self.tick_ops();
+        fx
+    }
+
+    /// The rename in place of the file a paste made in tab `t` opens, if the list shows it now
+    /// (else it waits for the watch to bring it). Another folder shown since, or a field or a
+    /// window open there, and it is given up.
+    pub(super) fn rename_made(&mut self, p: usize, t: usize) {
+        let tab = self.tab(p, t);
+        let Some((dir, name)) = tab.rename_made.clone() else {
+            return;
+        };
+        if !path::same(&dir, tab.path()) || tab.rename.is_some() || self.has_own_window() {
+            self.tab_mut(p, t).rename_made = None;
+            return;
+        }
+        let shown = (tab.list.order.iter())
+            .any(|&i| (tab.list.entries.get(i as usize)).is_some_and(|e| *e.name == *name));
+        if !shown {
+            return;
+        }
+        self.tab_mut(p, t).rename_made = None;
+        if self.cursor_on_name(p, t, &name) {
+            self.rename_begin(p, t);
+        }
     }
 
     /// The cursor of tab `t` on the entry named `name`; false when the list has it no more.

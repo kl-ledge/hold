@@ -47,6 +47,7 @@ use hold_core::listing::{FolderSize, ListError, TabId};
 use hold_core::messages::{self, OpenFailure};
 use hold_core::ops::queue::Lanes;
 use hold_core::ops::{OpId, Outcome};
+use hold_core::paste::Clipped;
 use hold_core::path;
 use hold_core::rows::RowsPage;
 use hold_core::search::{Hit, Query, RootState, is_system, rank};
@@ -2154,6 +2155,12 @@ impl ClipSink for ClipTo {
     fn pasted(&self, tab: TabId, items: Vec<(PathBuf, bool)>, cut: bool) {
         if let Some(inner) = self.0.upgrade() {
             inner.intent(move |core| core.on_paste(tab, items, cut));
+        }
+    }
+
+    fn clipped(&self, tab: TabId, clipped: Clipped, at_ms: i64) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.intent(move |core| core.on_clipped(tab, clipped, at_ms));
         }
     }
 

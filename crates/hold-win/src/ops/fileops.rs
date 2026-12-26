@@ -1720,6 +1720,31 @@ pub fn new_text_file_quietly(dir: &Path, name: &str) -> std::io::Result<PathBuf>
     Ok(p)
 }
 
+/// A new file `name` in `dir` holding `bytes` (a text or a picture pasted, lot 8), never over
+/// anything there: a name taken is `AlreadyExists`, for the caller to try another. Without the
+/// shell and without asking for rights: what Windows refuses is the error. A file that could
+/// not be written whole is taken away again (it is the one just made).
+///
+/// # Errors
+///
+/// Windows' refusal; `AlreadyExists` for a taken name; `ERROR_INVALID_NAME` for a name Windows
+/// would read otherwise.
+pub fn new_file_with(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    use std::io::Write;
+    let p = dir.join(name);
+    refuse_misread_name(&p, name)?;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&p)?;
+    if let Err(e) = file.write_all(bytes).and_then(|()| file.flush()) {
+        drop(file);
+        let _ = std::fs::remove_file(&p);
+        return Err(e);
+    }
+    Ok(p)
+}
+
 /// Makes the folder or empty file `p` with the shell's engine: for a folder only
 /// administrators may write to (`Program Files`, `Windows`), where the plain call is
 /// refused. The engine asks for the rights in its own window, which belongs to Hold's

@@ -206,8 +206,10 @@ impl Core {
             | Action::DeletePermanent
             | Action::Duplicate
             | Action::RenameInPlace
-            | Action::ClipCut
-            | Action::ClipPaste => self.refused_inside(p, t),
+            | Action::ClipCut => self.refused_inside(p, t),
+            // (in an archive, what the clipboard holds says what is refused, once it is read:
+            // files, read only; a text or a picture, « Pas de collage ici. »)
+            Action::ClipPaste => self.on_server(p, t) && self.refused_inside(p, t),
             // (out of an archive, F5 copies; a share is copied from inside it)
             Action::CopyToOther | Action::ClipCopy if self.on_server(p, t) => {
                 self.refused_inside(p, t)

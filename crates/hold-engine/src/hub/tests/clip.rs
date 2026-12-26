@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use hold_core::ctxmenu::{HoldAction, MenuFor};
 use hold_core::keymap::Action;
 use hold_core::ops::{Done, Mode, Outcome, Work};
+use hold_core::paste::{Clipped, PasteKind, Pasted};
 use hold_core::state::{MenuAt, MenuChoice, MenuJob, MenuTarget, PropertiesJob};
 
 use super::{rig, rig_full};
@@ -26,6 +27,8 @@ pub(in crate::hub) enum Asked {
     Files(Vec<PathBuf>, bool),
     Text(String),
     Read,
+    /// Its text or its picture read (lot 8).
+    Content,
     Clear,
 }
 
@@ -37,6 +40,8 @@ type Held = (Vec<(PathBuf, bool)>, bool);
 pub(in crate::hub) struct FakeClip {
     asked: Mutex<Vec<(Asked, Option<String>)>>,
     held: Mutex<Option<Held>>,
+    /// Without files: what it holds else (lot 8). Empty by default.
+    content: Mutex<Option<Clipped>>,
     /// Another program holds the clipboard: texts are refused.
     busy: AtomicBool,
 }
@@ -83,8 +88,25 @@ impl ClipSource for FakeClip {
         Ok(())
     }
 
-    fn can_paste(&self) -> bool {
-        self.held.lock().unwrap().is_some()
+    fn content(&self) -> Result<Clipped, String> {
+        self.note(Asked::Content);
+        if self.busy.load(Ordering::SeqCst) {
+            return Err("busy".into());
+        }
+        Ok(self
+            .content
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or(Clipped::Empty))
+    }
+
+    fn paste_kind(&self) -> PasteKind {
+        let files = self.held.lock().unwrap().is_some();
+        let content = self.content.lock().unwrap().clone();
+        let text = matches!(content, Some(Clipped::Content(Pasted::Text(_))));
+        let picture = matches!(content, Some(Clipped::Content(Pasted::Png(_))));
+        PasteKind::of(files, text, picture)
     }
 }
 
@@ -239,7 +261,7 @@ fn a_menu_is_shown_off_the_intents_thread_and_its_row_does_hold_s_action() {
     assert!(matches!(
         job.menu_for,
         MenuFor::Background {
-            can_paste: true,
+            paste: PasteKind::Files,
             ..
         }
     ));
@@ -282,4 +304,168 @@ fn kept_sizes_are_read_at_start_shown_checked_and_written_back() {
     assert_eq!(back.get(&p(r"D:\x\sous")).map(|k| k.bytes), Some(1_258_291));
     assert_eq!(back.get(&p(r"E:\ailleurs")).map(|k| k.bytes), Some(7));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---- a text or a picture pasted as a file (lot 8) -------------------------------------------
+
+/// Ctrl V in the left pane, `D:\x`, the fake clipboard holding `content` (no files unless set).
+/// The works run once `runs` of them came, else after a while.
+fn paste_with(content: Option<Clipped>, files: Option<Held>) -> super::Rig {
+    let r = rig(None);
+    r.ready();
+    *r.clip.content.lock().unwrap() = content;
+    *r.clip.held.lock().unwrap() = files;
+    r.hub.intent(|core| core.act(Action::ClipPaste, 10, 1));
+    r
+}
+
+/// The works the fake engine ran.
+fn runs(r: &super::Rig) -> Vec<Work> {
+    r.ops
+        .runs
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(w, _)| w.clone())
+        .collect()
+}
+
+#[test]
+fn a_text_is_read_on_the_clipboard_thread_and_written_by_one_paste() {
+    let r = paste_with(Some(Clipped::Content(Pasted::Text("bonjour".into()))), None);
+    until("the paste", || !r.ops.runs.lock().unwrap().is_empty());
+    let all = runs(&r);
+    assert_eq!(all.len(), 1, "{all:?}");
+    let Work::Paste { path, content } = &all[0] else {
+        panic!("{all:?}");
+    };
+    assert_eq!(*content, Pasted::Text("bonjour".into()));
+    let name = path.to_string_lossy().into_owned();
+    assert!(
+        name.starts_with(r"D:\x\Texte collé ") && name.ends_with(".txt"),
+        "{name}"
+    );
+    assert!(!all.iter().any(|w| matches!(w, Work::Delete { .. })));
+    // the files first, then the content, both on the clipboard's thread
+    let asked = r.clip.asked.lock().unwrap().clone();
+    let read: Vec<_> = asked
+        .iter()
+        .filter(|(a, _)| matches!(a, Asked::Read | Asked::Content))
+        .collect();
+    assert_eq!(read.len(), 2, "{asked:?}");
+    assert_eq!(read[0].0, Asked::Read);
+    assert_eq!(read[1].0, Asked::Content);
+    assert!(read.iter().all(|(_, t)| t.as_deref() == Some("hold-clip")));
+    // nothing was put on the clipboard
+    assert!(
+        !asked
+            .iter()
+            .any(|(a, _)| matches!(a, Asked::Files(..) | Asked::Text(_) | Asked::Clear)),
+        "{asked:?}"
+    );
+}
+
+#[test]
+fn a_picture_is_written_as_a_png() {
+    let png: std::sync::Arc<[u8]> = std::sync::Arc::from(&b"\x89PNG\r\n\x1a\n"[..]);
+    let r = paste_with(Some(Clipped::Content(Pasted::Png(png.clone()))), None);
+    until("the paste", || !r.ops.runs.lock().unwrap().is_empty());
+    let all = runs(&r);
+    assert!(
+        matches!(&all[..], [Work::Paste { path, content: Pasted::Png(b) }]
+            if path.to_string_lossy().starts_with(r"D:\x\Image collée ")
+                && path.extension().is_some_and(|e| e == "png")
+                && *b == png),
+        "{all:?}"
+    );
+}
+
+#[test]
+fn an_empty_or_unknown_clipboard_is_said_and_writes_nothing() {
+    for (content, said) in [
+        (None, "Le presse-papiers est vide."),
+        (
+            Some(Clipped::Unknown),
+            "Le presse-papiers ne contient ni fichiers, ni texte, ni image.",
+        ),
+    ] {
+        let r = paste_with(content, None);
+        let s = r.until(|s| s.panes[0].tab.alert.is_some());
+        assert_eq!(s.panes[0].tab.alert.as_ref().unwrap().text(), said);
+        assert!(r.ops.runs.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn files_on_the_clipboard_come_first() {
+    let files = (vec![(p(r"E:\photos\un.jpg"), false)], false);
+    let r = paste_with(
+        Some(Clipped::Content(Pasted::Text("bonjour".into()))),
+        Some(files),
+    );
+    until("the copy", || !r.ops.runs.lock().unwrap().is_empty());
+    let all = runs(&r);
+    assert!(
+        matches!(
+            &all[..],
+            [Work::Transfer {
+                mode: Mode::Copy,
+                ..
+            }]
+        ),
+        "{all:?}"
+    );
+    assert!(
+        !r.clip.asked().contains(&Asked::Content),
+        "the text is not even read"
+    );
+}
+
+#[test]
+fn the_folder_s_menu_says_what_the_paste_would_write() {
+    let r = rig(None);
+    let s = r.ready();
+    let tab = s.panes[0].tab.id;
+    let mut seen = Vec::new();
+    for content in [
+        None,
+        Some(Clipped::Content(Pasted::Text("x".into()))),
+        Some(Clipped::Content(Pasted::Png(std::sync::Arc::from(
+            &b"p"[..],
+        )))),
+    ] {
+        *r.clip.content.lock().unwrap() = content;
+        let generation = r.hub.snapshot().panes[0].tab.generation;
+        r.hub
+            .intent(move |core| core.context_menu(tab, generation, MenuAt::Background, None));
+        let n = seen.len() + 1;
+        until("the folder's menu", || {
+            r.menus.shown.lock().unwrap().len() == n
+        });
+        let job = r.menus.shown.lock().unwrap()[n - 1].0.clone();
+        let MenuFor::Background { paste, .. } = job.menu_for else {
+            panic!("{job:?}");
+        };
+        seen.push(paste);
+    }
+    assert_eq!(
+        seen,
+        [PasteKind::Nothing, PasteKind::Text, PasteKind::Image]
+    );
+}
+
+#[test]
+fn a_clipboard_held_by_another_program_writes_nothing_and_says_nothing() {
+    let r = rig(None);
+    r.ready();
+    r.clip.busy.store(true, Ordering::SeqCst);
+    *r.clip.content.lock().unwrap() = Some(Clipped::Content(Pasted::Text("x".into())));
+    r.hub.intent(|core| core.act(Action::ClipPaste, 10, 1));
+    until("the content asked", || {
+        r.clip.asked().contains(&Asked::Content)
+    });
+    // (what would follow comes at once on the clipboard's thread)
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(r.ops.runs.lock().unwrap().is_empty());
+    assert_eq!(r.hub.snapshot().panes[0].tab.alert, None);
 }
