@@ -27,7 +27,7 @@ pub fn keep_one_text(name: &str) -> String {
 }
 
 /// A copy Windows or a program keeps: shown, never marked (spec, « Dossiers protégés »).
-pub const PROTECTED_TEXT: &str = "Fichier de Windows ou d'un programme : à laisser.";
+pub const PROTECTED_TEXT: &str = "Fichier de Windows ou d’un programme : à laisser.";
 
 /// The line at the bottom when nothing is marked.
 pub const NOTHING_MARKED: &str = "Espace marque un exemplaire.";

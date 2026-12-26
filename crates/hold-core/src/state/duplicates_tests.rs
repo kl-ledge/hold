@@ -210,7 +210,7 @@ fn a_protected_copy_cannot_be_marked() {
     let mut core = searched();
     core.duplicates_toggle(0, 0);
     let v = core.duplicates_view().unwrap();
-    assert_eq!(v.say, "Fichier de Windows ou d'un programme : à laisser.");
+    assert_eq!(v.say, "Fichier de Windows ou d’un programme : à laisser.");
     assert_eq!(v.marked, 0);
     // nor by « Marquer tous sauf le plus récent », though it is the newest copy here
     core.duplicates_mark_all_but(KeepCopy::Newest);
