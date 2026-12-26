@@ -16,6 +16,12 @@ pub enum Refusal {
     Unreachable,
     /// The host's name is not known (« Nom d'hôte introuvable »).
     NameNotFound,
+    /// The connection's key file is not on the disk (« Clé introuvable »): the server is
+    /// not at fault, so not said as its refusal.
+    KeyNotFound {
+        /// The key file looked for (`C:\Users\moi\.ssh\id_ed25519`).
+        path: String,
+    },
     /// The server answered no, in its words (« refusée »): an account locked… Never a secret.
     Refused {
         /// The server's answer.
@@ -237,6 +243,7 @@ pub fn refusal_alert(refusal: &Refusal, connection: &Connection) -> Option<Alert
             connection.host(),
             String::new(),
         ),
+        Refusal::KeyNotFound { path } => alert("Clé introuvable : ", path.clone(), String::new()),
         Refusal::Refused { why } => alert(
             "",
             connection.name.clone(),
@@ -423,6 +430,31 @@ mod tests {
                 .unwrap()
                 .text(),
             "Nom d'hôte introuvable : vps-prod.exemple.fr"
+        );
+        // Texts of design-ux, 2026-12-26 (decision 80): the key file, never the server's
+        // refusal; the server's refusals without the name twice.
+        let missing = refusal_alert(
+            &Refusal::KeyNotFound {
+                path: r"C:\Users\moi\.ssh\id_ed25519".into(),
+            },
+            &vps(),
+        )
+        .unwrap();
+        assert_eq!(missing.subject, r"C:\Users\moi\.ssh\id_ed25519");
+        assert_eq!(
+            missing.text(),
+            r"Clé introuvable : C:\Users\moi\.ssh\id_ed25519"
+        );
+        assert_eq!(
+            refusal_alert(
+                &Refusal::Refused {
+                    why: "la clé id_ed25519 n'a pas suffi.".into()
+                },
+                &vps()
+            )
+            .unwrap()
+            .text(),
+            "vps-prod a refusé la connexion : la clé id_ed25519 n'a pas suffi."
         );
         assert_eq!(refusal_alert(&Refusal::SecretRefused, &vps()), None);
     }
