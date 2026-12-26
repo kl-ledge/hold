@@ -379,6 +379,170 @@ fn a_submodule_on_a_share_leads_out() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The fixed part of an index entry (version 2): times, ids and sizes at zero, then the hash
+/// and the flags.
+#[cfg(unix)]
+fn entry(mode: u32, hash: &[u8], flags: u16) -> Vec<u8> {
+    let mut e = vec![0; 24];
+    e.extend_from_slice(&mode.to_be_bytes());
+    e.extend_from_slice(&[0; 12]);
+    e.extend_from_slice(hash);
+    e.extend_from_slice(&flags.to_be_bytes());
+    e
+}
+
+/// `body` with its SHA-1 after it, as git checks it.
+#[cfg(unix)]
+fn with_checksum(mut body: Vec<u8>) -> Vec<u8> {
+    use std::io::Write;
+    let mut sum = Command::new("sha1sum")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    sum.stdin.take().unwrap().write_all(&body).unwrap();
+    let out = String::from_utf8(sum.wait_with_output().unwrap().stdout).unwrap();
+    let hex = &out[..40];
+    body.extend((0..20).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()));
+    body
+}
+
+#[cfg(unix)]
+fn hex(s: &str) -> Vec<u8> {
+    (0..s.len() / 2)
+        .map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap())
+        .collect()
+}
+
+/// Review-qa's index (M1, 9a73bff0): git reads its first name by the length its flags give,
+/// 100 bytes holding a NUL; read up to that NUL, the rest looks like an ordinary entry and an
+/// optional extension, and the submodule `sub` git sees after it is not seen.
+#[cfg(unix)]
+fn out_of_step(head: &[u8]) -> Vec<u8> {
+    let mut out = b"DIRC\0\0\0\x02\0\0\0\x02".to_vec();
+    let mut first = entry(0o100644, &[0x11; 20], 100);
+    let mut name = vec![0u8; 100];
+    name[0] = b'a';
+    // (where a reader stopping at the NUL would take the next entry: 2 bytes into the name)
+    name[2 + 24..2 + 28].copy_from_slice(&0o100644u32.to_be_bytes());
+    name[2 + 60..2 + 62].copy_from_slice(&1u16.to_be_bytes());
+    name[2 + 62] = b'x';
+    // (and, past it, an optional extension running up to git's end of the entries)
+    name[66..70].copy_from_slice(b"zzzz");
+    name[70..74].copy_from_slice(&104u32.to_be_bytes());
+    first.extend_from_slice(&name);
+    first.resize(168, 0);
+    out.extend_from_slice(&first);
+    let mut sub = entry(0o160000, head, 3);
+    sub.extend_from_slice(b"sub");
+    sub.resize(72, 0);
+    out.extend_from_slice(&sub);
+    assert_eq!(out.len(), 252);
+    with_checksum(out)
+}
+
+/// An index of one submodule entry named `name`, as git would lay it out.
+#[cfg(unix)]
+fn one_submodule(head: &[u8], name: &[u8]) -> Vec<u8> {
+    let mut out = b"DIRC\0\0\0\x02\0\0\0\x01".to_vec();
+    let mut e = entry(0o160000, head, u16::try_from(name.len()).unwrap());
+    e.extend_from_slice(name);
+    e.resize((62 + name.len() + 8) & !7, 0);
+    out.extend_from_slice(&e);
+    with_checksum(out)
+}
+
+/// M1: an index git reads by its names' lengths is read the same way; a name that holds a NUL
+/// git would read past is refused, so the submodule git sees is never missed.
+#[cfg(unix)]
+#[test]
+fn an_index_is_read_by_the_lengths_git_reads() {
+    let dir = with_submodule("by-length", "sha1");
+    let head = hex(&git(&dir, &["rev-parse", "HEAD"]));
+    std::fs::write(dir.join(".git/index"), out_of_step(&head)).unwrap();
+    assert!(
+        git(&dir, &["ls-files", "-s"]).contains("160000"),
+        "git sees the submodule"
+    );
+    assert_eq!(gitlinks(&index_of(&dir), 20), None);
+    assert!(
+        leaves(&dir, &dir),
+        "an index read otherwise than git: no git"
+    );
+    // (a name followed by no NUL where its length ends, or one too short for 0xFFF)
+    let good = one_submodule(&head, b"sub");
+    assert_eq!(gitlinks(&good, 20), Some(vec!["sub".to_string()]));
+    let mut longer = good.clone();
+    longer[72..74].copy_from_slice(&2u16.to_be_bytes());
+    assert_eq!(gitlinks(&longer, 20), None, "no NUL after the length told");
+    let mut unknown = good.clone();
+    unknown[72..74].copy_from_slice(&0xFFFu16.to_be_bytes());
+    assert_eq!(gitlinks(&unknown, 20), None, "0xFFF for a short name");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// M2: a submodule's path git would never write (absolute, on a share, through `..`, with a
+/// drive, `\` or `.git`) refuses the index before anything is looked at; the place it names is
+/// never touched, whatever lies there.
+#[cfg(unix)]
+#[test]
+fn a_submodule_path_git_would_not_write_is_refused_unread() {
+    let dir = with_submodule("bad-path", "sha1");
+    let head = hex(&git(&dir, &["rev-parse", "HEAD"]));
+    let far = std::env::temp_dir().join(format!("hold-reach-far-{}", std::process::id()));
+    std::fs::create_dir_all(far.join("sub")).unwrap();
+    let shared = format!("/{}/sub", far.display());
+    let absolute = format!("{}/sub", far.display());
+    for name in [
+        shared.as_str(),
+        absolute.as_str(),
+        "../sub",
+        "a/../sub",
+        "./sub",
+        "a//sub",
+        "C:/sub",
+        r"a\sub",
+        ".git/sub",
+        "a/.GIT",
+    ] {
+        let index = one_submodule(&head, name.as_bytes());
+        assert_eq!(gitlinks(&index, 20), None, "{name}");
+        std::fs::write(dir.join(".git/index"), &index).unwrap();
+        // (with a .git there or none: the same answer, so it was not looked at)
+        std::fs::write(far.join("sub/.git"), "nothing\n").unwrap();
+        assert!(leaves(&dir, &dir), "{name}, a .git there");
+        std::fs::remove_file(far.join("sub/.git")).unwrap();
+        assert!(leaves(&dir, &dir), "{name}, none there");
+    }
+    // (the negative control: a path git writes)
+    std::fs::write(dir.join(".git/index"), one_submodule(&head, b"deps/sub")).unwrap();
+    assert!(!leaves(&dir, &dir));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&far);
+}
+
+/// The names of the objects are taken as git takes them, from the repository's config alone:
+/// an included file that says SHA-256 does not change how the index is read.
+#[test]
+fn the_object_format_comes_from_the_repository_s_config_alone() {
+    let dir = with_submodule("format", "sha1");
+    write(
+        &dir,
+        ".git/format.cfg",
+        "[extensions]\n\tobjectformat = sha256\n",
+    );
+    let config = std::fs::read_to_string(dir.join(".git/config")).unwrap();
+    write(
+        &dir,
+        ".git/config",
+        &format!("{config}[include]\n\tpath = format.cfg\n"),
+    );
+    assert!(!leaves(&dir, &dir), "the index read with SHA-1 names");
+    write(&dir, "sub/.git", "gitdir: //srv/partage/sub.git\n");
+    assert!(leaves(&dir, &dir), "and its submodule seen");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// On Linux, `//tmp/…` is `/tmp/…` and reads as a share: a link to it is a link to a share.
 #[cfg(unix)]
 fn on_a_share(path: &Path) -> PathBuf {
