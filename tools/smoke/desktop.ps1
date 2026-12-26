@@ -88,29 +88,6 @@ public static class Desk {
             throw new Exception("SendInput was refused: " + Marshal.GetLastWin32Error());
     }
 
-    static volatile bool busy;
-    static readonly List<System.Threading.Thread> spinners = new List<System.Threading.Thread>();
-
-    // Keeps every processor busy at the normal priority (`on`), or lets them go. A walk at a
-    // lowered priority (Hold's measure, `THREAD_PRIORITY_BELOW_NORMAL`) then all but stops,
-    // while the window, at the normal priority, still answers.
-    public static void Busy(bool on) {
-        if (on) {
-            if (busy) return;
-            busy = true;
-            for (int i = 0; i < Environment.ProcessorCount; i++) {
-                var t = new System.Threading.Thread(() => { while (busy) { } });
-                t.IsBackground = true;
-                t.Start();
-                spinners.Add(t);
-            }
-        } else {
-            busy = false;
-            foreach (var t in spinners) t.Join();
-            spinners.Clear();
-        }
-    }
-
     // Presses the keys in order and lets them go in the reverse order.
     public static void Chord(int[] keys) {
         var inputs = new INPUT[keys.Length * 2];
