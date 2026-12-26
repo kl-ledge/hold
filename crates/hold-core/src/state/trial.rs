@@ -70,10 +70,19 @@ impl Core {
         let mut fx = Effects::default();
         let store = self.env.secrets.clone();
         let slot = draft.secret_slot();
+        // The kept secret only for the server it was kept for, read through the connection as
+        // saved: a form changed to another server must not erase it (decision 159 erases a
+        // secret asked for by another server, which a test, changing nothing, never does).
         // (a store that does not answer keeps none: the server asks, and the line says so)
+        let saved = self
+            .connection(draft.id)
+            .filter(|saved| saved.server() == draft.server())
+            .cloned();
         let secret = typed.or_else(|| {
             let slot = slot?;
-            book::recall(store.as_ref(), &draft, slot).ok().flatten()
+            book::recall(store.as_ref(), saved.as_ref()?, slot)
+                .ok()
+                .flatten()
         });
         let attempt = self.sessions.next();
         self.sessions.trial = Some(Trial {
@@ -137,6 +146,11 @@ fn failure_line(
     } else {
         c.name.clone()
     };
+    // the form has a field for a password and an S3 secret key, none for a key's passphrase
+    let in_form = matches!(
+        c.secret_slot(),
+        Some(SecretSlot::Password | SecretSlot::SecretKey)
+    );
     let slot = c.secret_slot().unwrap_or(SecretSlot::Password);
     let refusal = match failure {
         TrialFailure::List(error) => {
@@ -155,7 +169,7 @@ fn failure_line(
         return alert;
     }
     plain(&match refusal {
-        Refusal::NeedsSecret { .. } => session::secret_asked(&name, slot),
+        Refusal::NeedsSecret { .. } => session::secret_asked(&name, slot, in_form),
         Refusal::SecretRefused => session::secret_refused(&name, slot),
         Refusal::UnknownHost { .. } => session::tried_host_new(&name),
         _ => session::tried_key_changed(&name),
