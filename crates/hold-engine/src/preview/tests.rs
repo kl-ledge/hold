@@ -812,17 +812,52 @@ fn pieces_stuck_are_capped_and_the_next_is_refused() {
     r.show(1, "lent.mp4");
     let mut gates = Vec::new();
     let mut stuck = Vec::new();
-    for _ in 0..MAX_THREADS {
+    for _ in 0..MEDIA_PER_CONTENT {
         gates.push(r.hold("piece lent.mp4"));
         stuck.push(r.ask_piece(1, Some("bytes=0-0")));
         // (each takes its own gate before the next is set)
         r.gate_taken("piece lent.mp4");
     }
-    assert_eq!(r.threads(), MAX_THREADS);
-    assert_eq!(r.piece_now(1), None, "no thread is left: a 404, at once");
+    assert_eq!(r.threads(), MEDIA_PER_CONTENT);
+    assert_eq!(
+        r.piece_now(1),
+        None,
+        "its file does not answer: a 404, at once"
+    );
     drop(gates);
     for rx in stuck {
         assert_eq!(rx.recv_timeout(SOON).expect("answered"), part(0, 1));
     }
+    r.idle();
+}
+
+/// Review of PR 16, M1: videos on a share that died keep their threads for ever, and the preview
+/// still reads what the cursor goes to.
+#[test]
+fn videos_that_never_answer_leave_threads_to_the_preview() {
+    let r = rig();
+    let mut gates = Vec::new();
+    let mut stuck = Vec::new();
+    let mut token = 0;
+    while stuck.len() < MEDIA_READS_MAX {
+        token += 1;
+        let name = if token % 2 == 1 { "lent.mp4" } else { "x.mp4" };
+        r.show(token, name);
+        for _ in 0..MEDIA_PER_CONTENT {
+            gates.push(r.hold(&format!("piece {name}")));
+            stuck.push(r.ask_piece(token, Some("bytes=0-0")));
+            r.gate_taken(&format!("piece {name}"));
+        }
+    }
+    assert_eq!(r.threads(), MEDIA_READS_MAX);
+    r.show(token + 1, "lent.mp4");
+    assert_eq!(
+        r.piece_now(token + 1),
+        None,
+        "no thread for pieces is left: a 404, at once"
+    );
+    r.show(token + 2, "texte");
+    drop(gates);
+    drop(stuck);
     r.idle();
 }
