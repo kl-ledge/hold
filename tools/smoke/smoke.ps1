@@ -75,6 +75,7 @@ function Step([string]$Name, [scriptblock]$Body) {
 . (Join-Path $PSScriptRoot 'fixtures.ps1')
 . (Join-Path $PSScriptRoot 'agents.ps1')
 . (Join-Path $PSScriptRoot 'compare.ps1')
+. (Join-Path $PSScriptRoot 'mouse.ps1')
 . (Join-Path $PSScriptRoot 'links.ps1')
 . (Join-Path $PSScriptRoot 'installer.ps1')
 . (Join-Path $PSScriptRoot 'limit.ps1')
@@ -891,6 +892,9 @@ try {
     Test-Compare $Work
     # ---- « Créer un lien » (lot 8): Ctrl Maj F5, two shortcuts ----
     Test-Links $Work
+
+    # ---- the mouse: its side buttons, a drag that marks ----
+    Test-Mouse $Work
 
     # ---- an agent, over hold-mcp.exe ----
     try { Test-Agents $Mcp $Work }
