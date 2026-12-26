@@ -556,6 +556,8 @@ export interface CompareView {
   end: CompareEndView | null;
   /** What the last comparison left aside, in words, after the bilan (« Comparaison arrêtée : tout n’a pas été vu. 2 emplacements illisibles. »); `null` when it saw everything, or while one runs. */
   endNote: string | null;
+  /** What « Copier vers… » of « Comparer les fichiers » did, after the bilan (« logo.svg : copié vers la droite à la synchronisation. »); `null` from the next change of way or comparison. */
+  said: string | null;
   /** « Synchroniser… »'s confirmation, while it is open. */
   confirm: SyncConfirmView | null;
 }

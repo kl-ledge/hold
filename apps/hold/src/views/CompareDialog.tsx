@@ -432,7 +432,7 @@ export function CompareDialog({ view, under = false, covered = false }: { view: 
             })}
           </div>
           <div className="hold-cmp-note" role="status">
-            <span>{view.busy ?? boldCounts([view.note, view.endNote].filter(Boolean).join(" "))}</span>
+            <span>{view.busy ?? boldCounts([view.note, view.endNote, view.said].filter(Boolean).join(" "))}</span>
             {view.busy !== null && (
               <button type="button" className="hold-modal-button" onClick={() => send("compare_stop", compareStop(view.id))}>
                 Arrêter

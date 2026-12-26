@@ -411,6 +411,7 @@ test("an open « Comparer les dossiers » and its confirmation are checked", () 
     alert: null,
     end: { stopped: true, unreadable: 2, linksNotEntered: 0, tooDeep: 0 },
     endNote: "Comparaison arrêtée : tout n’a pas été vu. 2 emplacements illisibles.",
+    said: null,
     confirm,
   };
   expect(isCompareView(compare)).toBe(true);
@@ -418,6 +419,8 @@ test("an open « Comparer les dossiers » and its confirmation are checked", () 
   expect(isSnapshot({ ...fixture, compare: { ...compare, confirm: null } })).toBe(true);
   expect(isSnapshot({ ...fixture, compare: { ...compare, confirm: { ...confirm, bin: null, checking: true, canGo: false } } })).toBe(true);
   expect(isCompareView({ ...compare, endNote: null })).toBe(true);
+  expect(isCompareView({ ...compare, said: "logo.svg : copié vers la droite à la synchronisation." })).toBe(true);
+  expect(isCompareView({ ...compare, said: 3 })).toBe(false);
   expect(isCompareView({ ...compare, endNote: undefined })).toBe(false);
   expect(isCompareView({ ...compare, confirm: undefined })).toBe(false);
   expect(isCompareView({ ...compare, confirm: { ...confirm, canGo: undefined } })).toBe(false);
