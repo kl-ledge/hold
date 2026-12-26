@@ -59,9 +59,11 @@ impl AddressError {
             Self::NotAnAddress => "Ce n'est pas une adresse.",
             Self::NoHost => "Indiquez un hôte.",
             Self::BadPort => "Le port est un nombre de 1 à 65535.",
-            Self::Control => "Un caractère de contrôle ne peut pas être dans une adresse.",
+            Self::Control => {
+                "L'adresse contient un caractère invisible (tabulation ou retour à la ligne) : retirez-le."
+            }
             Self::Password => {
-                "Le mot de passe ne s'écrit pas dans l'adresse : Hold le demande à la connexion."
+                "Retirez le mot de passe de l'adresse : Hold le demande à la connexion s'il le faut."
             }
         }
     }
@@ -206,7 +208,7 @@ mod tests {
         }
         assert_eq!(
             AddressError::Password.text(),
-            "Le mot de passe ne s'écrit pas dans l'adresse : Hold le demande à la connexion."
+            "Retirez le mot de passe de l'adresse : Hold le demande à la connexion s'il le faut."
         );
         // a port is still read after the host
         assert_eq!(

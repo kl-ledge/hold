@@ -1,0 +1,212 @@
+//! The saved remote connections' intents (sources distantes, PR 2b): create, apply,
+//! duplicate, delete, move and group, as Paramètres › Connexions and the drives' window send
+//! them. The book ([`crate::remote::Book`]) is read with the settings and written with them;
+//! a secret goes to the store of [`Env`](super::Env) only, never to the settings or the
+//! snapshot.
+//!
+//! Inert while no kind is offered ([`crate::remote::OFFERED_KINDS`]): no view sends these
+//! yet, and a book written by hand only shows in [`Snapshot::connections`](crate::snapshot::Snapshot::connections).
+
+use serde::{Deserialize, Serialize};
+
+use super::{Core, Effects};
+use crate::remote::book::{self, BookError};
+use crate::remote::{Connection, ConnectionId, RemoteKind, Secret, SecretSlot};
+
+/// A saved connection, as the drives' window and Paramètres list it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionView {
+    /// Its identifier (`c1`).
+    pub id: ConnectionId,
+    /// Its name.
+    pub name: String,
+    /// Its kind.
+    pub kind: RemoteKind,
+    /// Its group; `None`, among those without one.
+    pub group: Option<String>,
+}
+
+/// The saved connections, in the order they are shown (decision 38), and the groups.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionsView {
+    /// Those without a group first, then each group in its order.
+    pub list: Vec<ConnectionView>,
+    /// The groups, in their order, empty ones included.
+    pub groups: Vec<String>,
+}
+
+impl Core {
+    /// The saved connections for the snapshot.
+    pub(crate) fn connections_view(&self) -> ConnectionsView {
+        ConnectionsView {
+            list: (self.book.displayed().into_iter())
+                .map(|c| ConnectionView {
+                    id: c.id,
+                    name: c.name.clone(),
+                    kind: c.kind(),
+                    group: c.group.clone(),
+                })
+                .collect(),
+            groups: self.book.groups().to_vec(),
+        }
+    }
+
+    /// The connection `id` as saved, for its form.
+    pub fn connection(&self, id: ConnectionId) -> Option<&Connection> {
+        self.book.find(id)
+    }
+
+    /// « Créer »: saves `draft` as a new connection, and keeps `secret` for it when the person
+    /// ticked « Retenir ». Windows refusing to keep it does not block: the alert line says so.
+    ///
+    /// # Errors
+    ///
+    /// The refusals under the fields.
+    pub fn connection_create(
+        &mut self,
+        draft: Connection,
+        secret: Option<(SecretSlot, Secret)>,
+    ) -> Result<(ConnectionId, Effects), BookError> {
+        let id = self.book.create(draft)?;
+        let mut fx = Effects::default();
+        if let Some((slot, secret)) = secret {
+            self.remember_secret(id, slot, &secret, &mut fx);
+        }
+        Ok((id, fx))
+    }
+
+    /// « Appliquer » on connection `id`: its name and group change everywhere at once; an open
+    /// session keeps its old settings until it is disconnected. Returns the result line
+    /// (« Appliqué. »…).
+    ///
+    /// # Errors
+    ///
+    /// The refusals under the fields; [`BookError::Unknown`] for a connection removed meanwhile.
+    pub fn connection_apply(
+        &mut self,
+        id: ConnectionId,
+        draft: Connection,
+    ) -> Result<String, BookError> {
+        let touched = self.book.apply(id, draft)?;
+        // (no session is open before the kinds' PRs: none keeps old settings yet)
+        let open = false;
+        Ok(book::applied_line(touched && open, self.copies_on(id)))
+    }
+
+    /// « Dupliquer »: the copy, named « (2) », right after it; its secret is not copied.
+    ///
+    /// # Errors
+    ///
+    /// [`BookError::Unknown`].
+    pub fn connection_duplicate(&mut self, id: ConnectionId) -> Result<ConnectionId, BookError> {
+        self.book.duplicate(id)
+    }
+
+    /// The question before removing `id` (decision 42): the tabs open on it, the copies under
+    /// way, the secrets it keeps. `None` for a connection removed meanwhile.
+    pub fn connection_delete_question(&self, id: ConnectionId) -> Option<String> {
+        let c = self.book.find(id)?;
+        let kept = self.kept_slots(c);
+        // (no tab opens a connection before the kinds' PRs)
+        let tabs = 0;
+        Some(book::delete_question(
+            &c.name,
+            tabs,
+            self.copies_on(id),
+            &kept,
+        ))
+    }
+
+    /// « Supprimer », once the question is answered: the connection goes, its secrets are
+    /// forgotten, its identifier is never given again. A secret Windows did not forget gives
+    /// the alert line, and the connection is removed all the same (decision 44).
+    ///
+    /// # Errors
+    ///
+    /// [`BookError::Unknown`].
+    pub fn connection_delete(&mut self, id: ConnectionId) -> Result<Effects, BookError> {
+        let secrets = self.env.secrets.clone();
+        let (_, alert) = self.book.delete(id, secrets.as_ref())?;
+        let mut fx = Effects::default();
+        if let Some(text) = alert {
+            self.alert_line(&text, &mut fx);
+        }
+        Ok(fx)
+    }
+
+    /// `Alt ↑` (`by` = -1) and `Alt ↓` (1) on connection `id`, within its group. Returns
+    /// whether it moved.
+    pub fn connection_move(&mut self, id: ConnectionId, by: i32) -> bool {
+        self.book.move_by(id, by)
+    }
+
+    /// Connection `id` dropped in `group` (`None`: those without one) at `index`. Returns
+    /// whether it moved.
+    pub fn connection_place(
+        &mut self,
+        id: ConnectionId,
+        group: Option<&str>,
+        index: usize,
+    ) -> bool {
+        self.book.place(id, group, index)
+    }
+
+    /// « Nouveau groupe »: returns its name as kept.
+    ///
+    /// # Errors
+    ///
+    /// The refusal under the field (« Un groupe porte déjà ce nom. »…).
+    pub fn connection_group_add(&mut self, name: &str) -> Result<String, String> {
+        self.book.add_group(name).map_err(|e| e.text)
+    }
+
+    /// « Renommer » a group.
+    ///
+    /// # Errors
+    ///
+    /// The refusal under the field.
+    pub fn connection_group_rename(&mut self, old: &str, new: &str) -> Result<(), String> {
+        self.book.rename_group(old, new).map_err(|e| e.text)
+    }
+
+    /// « Supprimer le groupe »: its connections go among those without one.
+    pub fn connection_group_remove(&mut self, name: &str) {
+        self.book.remove_group(name);
+    }
+
+    /// Keeps `secret` for connection `id` in the store; Windows' refusal gives the alert line.
+    fn remember_secret(
+        &mut self,
+        id: ConnectionId,
+        slot: SecretSlot,
+        secret: &Secret,
+        fx: &mut Effects,
+    ) {
+        let Some(c) = self.book.find(id) else {
+            return;
+        };
+        let secrets = self.env.secrets.clone();
+        if let Some(text) = book::remember(secrets.as_ref(), c, slot, secret) {
+            self.alert_line(&text, fx);
+        }
+    }
+
+    /// The secrets the store keeps for `c`, for the deletion's question. A store that does not
+    /// answer keeps none that Hold can name.
+    fn kept_slots(&self, c: &Connection) -> Vec<SecretSlot> {
+        let store = self.env.secrets.as_ref();
+        (SecretSlot::ALL.into_iter())
+            .filter(|s| matches!(book::recall(store, c, *s), Ok(Some(_))))
+            .collect()
+    }
+
+    /// `text` on the alert line of the active tab.
+    fn alert_line(&mut self, text: &str, fx: &mut Effects) {
+        self.begin();
+        let (p, t) = self.active();
+        self.say(p, t, text);
+        self.follow_preview(fx);
+    }
+}

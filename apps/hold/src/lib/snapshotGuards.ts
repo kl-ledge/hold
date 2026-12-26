@@ -23,6 +23,8 @@ import type {
   CutCard,
   DialogView,
   DriveView,
+  ConnectionView,
+  ConnectionsView,
   FavoriteView,
   FunctionKey,
   HistoryPlace,
@@ -235,6 +237,29 @@ function isBinding(value: unknown): value is KeyBinding {
 
 function isFunctionKey(value: unknown): value is FunctionKey {
   return isRecord(value) && isAction(value.action) && isNullableString(value.key) && typeof value.enabled === "boolean";
+}
+
+const REMOTE_KINDS = ["smb", "sftp", "ftp", "s3"];
+
+function isConnection(value: unknown): value is ConnectionView {
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    typeof value.name === "string" &&
+    typeof value.kind === "string" &&
+    REMOTE_KINDS.includes(value.kind) &&
+    isNullableString(value.group)
+  );
+}
+
+function isConnections(value: unknown): value is ConnectionsView {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.list) &&
+    value.list.every(isConnection) &&
+    Array.isArray(value.groups) &&
+    value.groups.every((g) => typeof g === "string")
+  );
 }
 
 function isFavorite(value: unknown): value is FavoriteView {
@@ -938,6 +963,7 @@ export function isSnapshot(value: unknown): value is Snapshot {
     value.functionKeys.every(isFunctionKey) &&
     Array.isArray(value.favorites) &&
     value.favorites.every(isFavorite) &&
+    isConnections(value.connections) &&
     isOps(value.ops) &&
     (value.agents === null || isAgents(value.agents)) &&
     (value.dialog === null || isDialog(value.dialog)) &&
