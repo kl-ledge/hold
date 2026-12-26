@@ -26,6 +26,7 @@ mod duplicates;
 mod favorites;
 mod filters;
 mod git;
+mod groups;
 mod intents;
 mod jumps;
 mod kept;
@@ -43,6 +44,7 @@ mod results;
 mod search;
 mod settings;
 mod tab;
+mod tags;
 mod watch;
 
 #[cfg(test)]
@@ -85,6 +87,8 @@ mod favorite_tests;
 mod filter_tests;
 #[cfg(test)]
 mod git_tests;
+#[cfg(test)]
+mod group_tests;
 #[cfg(test)]
 mod jump_tests;
 #[cfg(test)]
@@ -131,6 +135,8 @@ mod sidebar_tests;
 mod size_tests;
 #[cfg(test)]
 mod tab_tests;
+#[cfg(test)]
+mod tags_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -765,6 +771,11 @@ pub struct Core {
     clock: ops::Clock,
     /// The folder sizes kept from one launch to the next (lot 3).
     pub(crate) kept: crate::sizes_cache::KeptSizes,
+    /// The colour tags (lot 8), read from `tags.json` once at start.
+    pub(crate) tags: crate::tags::TagStore,
+    /// The view asked for the tags in the rows ([`Core::tags_show`]): masked on main until
+    /// PR 32 (decision 216).
+    pub(crate) tags_shown: bool,
     /// The right-click menu open, and the last menu number given out.
     pub(crate) menu: Option<clip::OpenMenu>,
     next_menu: u64,
@@ -856,6 +867,8 @@ impl Core {
             preview: preview::Previews::default(),
             clock: ops::Clock(Arc::new(std::time::Instant::now)),
             kept: crate::sizes_cache::KeptSizes::default(),
+            tags: crate::tags::TagStore::default(),
+            tags_shown: false,
             menu: None,
             next_menu: 0,
             copied: None,
@@ -910,7 +923,9 @@ impl Core {
                 .into_iter()
                 .map(|t| {
                     let id = core.new_tab_id();
-                    Tab::new(id, PathBuf::from(t.path), t.sort, t.view, t.locked)
+                    let mut tab = Tab::new(id, PathBuf::from(t.path), t.sort, t.view, t.locked);
+                    tab.group_by = t.group_by;
+                    tab
                 })
                 .collect();
             core.panes.push(Pane::new(tabs, pane.active));
@@ -962,6 +977,7 @@ impl Core {
                                 sort: t.sort,
                                 view: t.view,
                                 locked: t.locked,
+                                group_by: t.group_by,
                             })
                             .collect(),
                         active: p.active,
