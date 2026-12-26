@@ -174,7 +174,7 @@ pub struct DupGroupView {
     pub size: u64,
     /// What it wastes.
     pub wasted: u64,
-    /// Its copies, by path.
+    /// Its copies, the oldest first, then by path.
     pub copies: Vec<DupCopyView>,
 }
 
