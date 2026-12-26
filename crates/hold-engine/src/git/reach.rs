@@ -17,6 +17,9 @@ use std::path::{Path, PathBuf};
 /// How deep includes and alternates are followed; deeper: taken as leading out.
 const DEPTH: usize = 8;
 
+/// How deep the folders inside a repository's `.git` are looked at for links.
+const TREE_DEPTH: usize = 64;
+
 /// Where a path lies.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Place {
@@ -191,6 +194,12 @@ impl Walk {
             }
             None => git_dir.clone(),
         };
+        // (git reads HEAD, refs, packed-refs, logs, info/exclude… through any link; it makes
+        // none there itself)
+        Self::no_link_inside(&common, 0)?;
+        if !git_dir.starts_with(&common) {
+            Self::no_link_inside(&git_dir, 0)?;
+        }
         let mut configs = vec![
             common.join("config"),
             common.join("config.worktree"),
@@ -213,6 +222,34 @@ impl Walk {
                 if sub.join(".git").symlink_metadata().is_ok() {
                     self.repository(&sub, false)?;
                 }
+            }
+        }
+        Some(())
+    }
+
+    /// No link (a symbolic link, or on Windows a junction) anywhere inside the folder `dir` of
+    /// the repository, whatever it leads to: entries are looked at without following them (a
+    /// folder's entry type comes with its listing). `None` on the first one, or when a folder
+    /// is there and cannot be listed.
+    fn no_link_inside(dir: &Path, depth: usize) -> Option<()> {
+        let read = match std::fs::read_dir(dir) {
+            Ok(read) => read,
+            Err(e) if depth == 0 && e.kind() == std::io::ErrorKind::NotFound => return Some(()),
+            Err(_) => return None,
+        };
+        for entry in read {
+            let entry = entry.ok()?;
+            let kind = entry.file_type().ok()?;
+            if kind.is_symlink() {
+                return None;
+            }
+            if kind.is_dir() {
+                // (a branch's name can hold many /, a submodule's repository sits in modules/;
+                // past this, something odd: no git)
+                if depth >= TREE_DEPTH {
+                    return None;
+                }
+                Self::no_link_inside(&entry.path(), depth + 1)?;
             }
         }
         Some(())
