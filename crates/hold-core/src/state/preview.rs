@@ -82,6 +82,15 @@ pub enum Content {
         /// The width and height of each page.
         pages: Vec<[f32; 2]>,
     },
+    /// A video or a sound (decisions 167 to 170): played from `hold-view://…/<token>/media`, by
+    /// pieces; a sound's cover, if it has one, at `…/<token>/image`. Its duration, size and codecs
+    /// are among the facts. The view asks the WebView whether it reads `mime`.
+    Media {
+        /// Its container's MIME type (`video/mp4`, `audio/flac`, `video/x-matroska`…).
+        mime: String,
+        /// A video; `false`: a sound.
+        video: bool,
+    },
     /// Only the details: the icon and the facts.
     Info {
         /// A sentence with them (`Ce fichier est en ligne seulement.`).
