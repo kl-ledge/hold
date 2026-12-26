@@ -18,7 +18,12 @@ beforeEach(() => {
   invoke.mockReset();
   invoke.mockResolvedValue(undefined);
 });
-afterEach(cleanup);
+afterEach(() => {
+  // (a press the test did not let go ends here, as the button would)
+  fireEvent.mouseUp(window, { button: 0 });
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 /** A cache that answers every page at once, generated. */
 function instant() {
@@ -298,4 +303,92 @@ test("a right-click opens Windows' menu for the row, or under the rows for the f
   invoke.mockClear();
   fireEvent.mouseDown(third, { button: 2 });
   expect(invoke).not.toHaveBeenCalled();
+});
+
+/** The pointer moved, the button let go: on the window, where a drag follows it. */
+const pointer = (y: number) => fireEvent.mouseMove(window, { clientX: 40, clientY: y, buttons: 1 });
+const letGo = () => fireEvent.mouseUp(window, { button: 0 });
+/** The middle of row `n` (the list starts at y = 0 in jsdom). */
+const yOf = (n: number) => 4 + n * ROW_HEIGHT + ROW_HEIGHT / 2;
+/** jsdom draws the list 0 px tall: every pointer is past its edge. The scrolling has its own tests (lib/dragSelect.test.ts). */
+const noScroll = () => vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
+
+test("a drag from an unmarked row replaces the marks with the rows it crosses (decision 144)", async () => {
+  noScroll();
+  const tab: TabView = { ...base, rowCount: 6, cursor: 0, generation: 9 };
+  const cache = instant();
+  cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
+  cache.ensure(0, 5);
+  await act(async () => {});
+  const { container } = render(<FileList tab={tab} cache={cache} onLayout={() => {}} steer={{ current: 0 }} />);
+  const second = container.querySelectorAll('[role="option"]')[1]!;
+  fireEvent.mouseDown(second, { button: 0, clientX: 40, clientY: yOf(1) });
+  pointer(yOf(3));
+  letGo();
+  expect(invoke.mock.calls.map(([c]) => c)).toEqual(["cursor_to", "act", "cursor_to", "mark_range"]);
+  expect(invoke).toHaveBeenCalledWith("act", { action: "unmarkAll", pageRows: 1, columns: 1 });
+  expect(invoke).toHaveBeenLastCalledWith("mark_range", { tab: tab.id, generation: 9, row: 3 });
+});
+
+test("a press that moves less than 4 px stays a click; one on a marked row starts no selection", async () => {
+  noScroll();
+  const tab: TabView = { ...base, rowCount: 6, cursor: 0, generation: 9 };
+  const cache = new RowCache(
+    async (_tab, generation, start, count) => ({
+      generation,
+      start,
+      rows: Array.from({ length: count }, (_, n): Row => [
+        `fichier-${start + n}`,
+        "dat",
+        "0 o",
+        "",
+        "file",
+        null,
+        start + n === 4 ? ROW_MARKED : 0,
+        null,
+        null,
+      ]),
+    }),
+    () => {},
+  );
+  cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
+  cache.ensure(0, 5);
+  await act(async () => {});
+  const { container } = render(<FileList tab={tab} cache={cache} onLayout={() => {}} steer={{ current: 0 }} />);
+  const options = container.querySelectorAll('[role="option"]');
+  fireEvent.mouseDown(options[1]!, { button: 0, clientX: 40, clientY: yOf(1) });
+  pointer(yOf(1) + 3);
+  letGo();
+  expect(invoke.mock.calls.map(([c]) => c)).toEqual(["cursor_to"]);
+  invoke.mockClear();
+  fireEvent.mouseDown(options[4]!, { button: 0, clientX: 40, clientY: yOf(4) });
+  pointer(yOf(1));
+  letGo();
+  expect(invoke.mock.calls.map(([c]) => c)).toEqual(["cursor_to"]);
+});
+
+test("Ctrl drag adds to the marks; a drag from the background starts at the nearest row", async () => {
+  noScroll();
+  const tab: TabView = { ...base, rowCount: 6, cursor: 0, generation: 9 };
+  const cache = instant();
+  cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
+  cache.ensure(0, 5);
+  await act(async () => {});
+  const { container } = render(<FileList tab={tab} cache={cache} onLayout={() => {}} steer={{ current: 0 }} />);
+  const list = container.querySelector('[role="listbox"]')!;
+  fireEvent.mouseDown(container.querySelectorAll('[role="option"]')[2]!, { button: 0, ctrlKey: true, clientX: 40, clientY: yOf(2) });
+  pointer(yOf(4));
+  letGo();
+  expect(invoke.mock.calls.map(([c]) => c)).toEqual(["mark_row", "cursor_to", "mark_range"]);
+  invoke.mockClear();
+  // under the last row: the drag goes up from it
+  fireEvent.mouseDown(list, { button: 0, clientX: 40, clientY: yOf(9) });
+  expect(invoke).not.toHaveBeenCalled();
+  pointer(yOf(3));
+  letGo();
+  expect(invoke.mock.calls.map(([c, args]) => [c, (args as { row?: number }).row])).toEqual([
+    ["act", undefined],
+    ["cursor_to", 5],
+    ["mark_range", 3],
+  ]);
 });

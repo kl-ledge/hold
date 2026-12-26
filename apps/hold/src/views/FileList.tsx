@@ -1,11 +1,12 @@
 import { tintOf } from "./IconGrid";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { cellsOf, DEFAULT_COLUMNS, type Cell } from "../lib/columns";
 import { useFollowCursor, useKeptPlace, type Steer } from "../lib/followCursor";
 import { iconUrl, isTypeKey } from "../lib/icons";
 import { intents } from "../lib/ipc";
 import { send } from "../lib/send";
 import { clickRow } from "../lib/clickRow";
+import { onRows, pressToDrag } from "../lib/dragSelect";
 import { rightClick } from "../lib/contextMenu";
 import { middle } from "../lib/middle";
 import type { RowCache } from "../lib/rowCache";
@@ -72,6 +73,28 @@ export function FileList({
   useEffect(() => onLayout(page, 1), [page, onLayout]);
   useEffect(() => cache.ensure(first, last), [cache, first, last, tab.generation, tab.rowCount]);
   const put = useFollowCursor(ref, listKey, PAD + tab.cursor * rowHeight, rowHeight, view.height, steer, scrolled);
+  // (a drag reads the list as it is when the pointer moves, not as it was pressed)
+  const now = useRef(tab);
+  useLayoutEffect(() => {
+    now.current = tab;
+  });
+  const press = (e: ReactMouseEvent<HTMLDivElement>) => {
+    const list = ref.current;
+    if (e.button !== 0 || !list || !onRows(e, list)) return;
+    pressToDrag(e, {
+      list,
+      tab: tab.id,
+      generation: () => now.current.generation,
+      rowAt: (_x, y) => {
+        const count = now.current.rowCount;
+        if (count === 0) return null;
+        const at = Math.floor((y - list.getBoundingClientRect().top + list.scrollTop - PAD) / rowHeight);
+        return Math.min(count - 1, Math.max(0, at));
+      },
+      marked: (i) => ((cache.get(i)?.row[6] ?? 0) & ROW_MARKED) !== 0,
+      steer,
+    });
+  };
   useKeptPlace(ref, view.measured, steer, tab.id, { list: `details:${tab.path}:${tab.generation}`, cursor: tab.cursor }, put);
 
   // only the rows in view ask for a picture: a type's at once, a file's own once the list
@@ -141,6 +164,7 @@ export function FileList({
       aria-label="Fichiers"
       aria-multiselectable="true"
       className="hold-list"
+      onMouseDown={press}
       onContextMenu={(e) => rightClick(e, tab.id, tab.generation, "background")}
     >
       <div className="hold-list-body" style={{ height: `${tab.rowCount * rowHeight}px` }}>
