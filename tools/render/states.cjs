@@ -2075,7 +2075,31 @@ LOT6["reprise-encours"] = (s) => {
     cutNote: CUT_NOTE,
   });
 };
-for (const name of ["reprise", "reprise-encours"])
+// « Reprendre » refused, E: gone meanwhile: the card back, saying why (decisions 138 and 140)
+LOT6["reprise-refusee"] = (s) => {
+  const why = "E:\\Sauvegarde\\Photos est introuvable : rien n'a été repris, la copie reste coupée.";
+  s.ops = OPS("open", {
+    header: "Copies coupées · 2",
+    cards: [],
+    waiting: [],
+    waitingButton: null,
+    cut: [{ ...CUT[0], refused: why }, CUT[1]],
+    cutNote: CUT_NOTE,
+  });
+};
+// tucked away with only cut copies left: « 1 coupée », no bar filled, no time (decision 140)
+LOT6["reprise-reduite"] = (s) => {
+  s.ops = OPS("minimized", {
+    header: "Copies coupées · 1",
+    cards: [],
+    waiting: [],
+    waitingButton: null,
+    cut: [CUT[1]],
+    cutNote: CUT_NOTE,
+    indicator: { percent: 0, percentText: "1 coupée", time: null, more: null, label: "Copies coupées · 1" },
+  });
+};
+for (const name of ["reprise", "reprise-encours", "reprise-refusee", "reprise-reduite"])
   for (const size of [
     [1180, 760],
     [720, 760],
