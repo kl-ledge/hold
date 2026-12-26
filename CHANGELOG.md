@@ -4,6 +4,10 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 ## Unreleased
 
+### Changes
+
+- agents: what Claude Code reads of Hold's tools as it starts is shorter
+
 ### Fixes
 
 - Ctrl Z after a copy or a move leaves a file changed while the others were still coming: it went to the Recycle Bin, or back, with the change
