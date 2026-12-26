@@ -171,6 +171,9 @@ struct SearchFilesArgs {
     /// Find folders too, not only files.
     #[serde(default = "yes")]
     folders: bool,
+    /// Sizes and dates; by default, only when searching by size or date.
+    #[serde(default)]
+    details: Option<bool>,
     /// How many results at most, 200 at most.
     #[serde(default = "most")]
     #[schemars(range(min = 1, max = 200))]
@@ -445,7 +448,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Searches a folder by reading the disk: by name, content, size or date, in archives too. Slower than search_names, but it also walks the folders the index leaves out (AppData and .git are hidden: set hidden for them). It stops after timeout_s seconds with what it found. Sizes are in bytes, dates in UTC.",
+        description = "Searches a folder by reading the disk: by name, content, size or date, in archives too. Slower than search_names, but it also walks the folders the index leaves out (AppData and .git are hidden: set hidden for them). It stops after timeout_s seconds with what it found. Gives the paths; with details, sizes in bytes and dates in UTC too.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn search_files(
@@ -454,6 +457,9 @@ impl Server {
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
         let timeout_s = args.timeout_s.clamp(1, LONGEST);
+        let by_details =
+            args.min_size.is_some() || args.max_size.is_some() || args.modified_since.is_some();
+        let details = args.details.unwrap_or(by_details);
         let rule = match rule(&args) {
             Ok(rule) => rule,
             Err(why) => return result(Err(why)),
@@ -467,7 +473,7 @@ impl Server {
             timeout_s,
         };
         result(match self.ask_at(&context, &args.path, request).await {
-            Ok(Reply::Files(files)) => Ok(self.files_text(timeout_s, files)),
+            Ok(Reply::Files(files)) => Ok(self.files_text(timeout_s, details, files)),
             other => Err(unexpected(other)),
         })
     }
@@ -819,7 +825,7 @@ fn plain(schema: &mut serde_json::Map<String, serde_json::Value>) {
 
 #[tool_handler(
     name = "hold",
-    instructions = "Hold is the file manager of the person's Windows PC. Paths are absolute, and results write them as you do: /mnt/c/… or /home/… from WSL, C:\\… from Windows. What changes files is an operation that runs in the background, even if the call is interrupted; only this connection can follow, cancel or undo it, and the person, in Hold's Agents panel. Nothing is replaced, nor deleted for good, without their answer in Hold."
+    instructions = "Hold is the file manager of the person's Windows PC. Paths are absolute, and results write them as you do: /mnt/c/… or /home/… from WSL, C:\\… from Windows. What changes files is an operation that runs in the background, even if the call is interrupted; only this connection can follow, cancel or undo it, and the person, in Hold's Agents panel. Searches and lists start no operation: they answer directly. Nothing is replaced, nor deleted for good, without their answer in Hold."
 )]
 impl ServerHandler for Server {}
 
@@ -1270,7 +1276,7 @@ impl Server {
         })
     }
 
-    fn files_text(&self, timeout_s: u32, files: FilesReply) -> String {
+    fn files_text(&self, timeout_s: u32, details: bool, files: FilesReply) -> String {
         let mut missing = Vec::new();
         if files.truncated {
             missing.push(more(files.items.len()));
@@ -1290,10 +1296,19 @@ impl Server {
                 "Some folders or files could not be read: results may be missing there.".into(),
             );
         }
-        json(&Results {
+        if details {
+            return json(&Results {
+                missing,
+                not_indexed: Vec::new(),
+                items: self.found(files.items),
+            });
+        }
+        let (folders, files): (Vec<_>, Vec<_>) = files.items.iter().partition(|i| i.is_dir);
+        let paths = |items: Vec<&Item>| items.into_iter().map(|i| self.path(&i.path)).collect();
+        json(&Paths {
             missing,
-            not_indexed: Vec::new(),
-            items: self.found(files.items),
+            folders: paths(folders),
+            files: paths(files),
         })
     }
 }
@@ -1499,6 +1514,17 @@ struct Results {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     not_indexed: Vec<String>,
     items: Vec<Found>,
+}
+
+/// What a search of files found, by its paths alone.
+#[derive(Serialize)]
+struct Paths {
+    /// As in [`Results`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    missing: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    folders: Vec<String>,
+    files: Vec<String>,
 }
 
 /// An entry; its name is the end of its path.
