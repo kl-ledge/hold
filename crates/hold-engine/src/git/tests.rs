@@ -283,3 +283,46 @@ fn git_never_runs_for_a_repository_that_leads_to_a_share() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&bin);
 }
+
+/// A submodule whose `.git` leads to a share: git reads its HEAD to refresh the index,
+/// whatever --ignore-submodules says, so git is never run; the same submodule kept here, it is.
+#[cfg(unix)]
+#[test]
+fn git_never_runs_for_a_submodule_that_leads_to_a_share() {
+    let dir = scratch("unc-sub");
+    assert!(git(&dir, &["init", "-q"]));
+    write(&dir, "a.txt", "a");
+    assert!(git(&dir, &["add", "a.txt"]));
+    assert!(git(&dir, &["commit", "-qm", "a"]));
+    let head = String::from_utf8(
+        Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(&dir)
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    let entry = format!("160000,{},sub", head.trim());
+    assert!(git(
+        &dir,
+        &["update-index", "--add", "--cacheinfo", entry.as_str()]
+    ));
+    write(&dir, "sub/.git", "gitdir: //srv/partage/sub.git\n");
+    let bin = scratch("unc-sub-bin");
+    let fired = bin.join("fired");
+    executable(
+        &bin.join("git"),
+        &format!("#!/bin/sh\ntouch '{}'\nexit 1\n", fired.display()),
+    );
+    let fake = GitCommand::with(Some(bin.clone().into_os_string()), Duration::from_secs(3));
+    assert_eq!(fake.status(&dir), Outcome::Nothing);
+    assert!(!fired.exists(), "git ran for a submodule on a share");
+    // (the negative control: the submodule's .git kept here)
+    std::fs::create_dir_all(dir.join(".git/modules/sub")).unwrap();
+    write(&dir, "sub/.git", "gitdir: ../.git/modules/sub\n");
+    assert_eq!(fake.status(&dir), Outcome::Nothing);
+    assert!(fired.exists(), "the fake git is run otherwise");
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&bin);
+}
