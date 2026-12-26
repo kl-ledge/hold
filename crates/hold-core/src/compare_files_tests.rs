@@ -90,6 +90,34 @@ fn spaces_and_line_ends_ignored_are_counted() {
 }
 
 #[test]
+fn lines_changed_keep_the_texts_ends() {
+    // CRLF: the new lines take CRLF
+    let mut t = text("a\r\nb\r\nc\r\n");
+    t.splice(1..2, vec!["x".into(), "y".into()]);
+    assert_eq!(t.lines, ["a", "x", "y", "c"]);
+    assert_eq!(t.ends, ["\r\n"; 4]);
+    // without an end after its last line: still none, wherever the last line comes from
+    let mut t = text("a\nb");
+    t.splice(1..2, vec!["x".into(), "y".into()]);
+    assert_eq!(t.ends, ["\n", "\n", ""]);
+    t.splice(1..3, Vec::new());
+    assert_eq!(
+        (t.lines.clone(), t.ends.clone()),
+        (vec!["a".to_string()], vec![""])
+    );
+    // the whole side, as the screen sends it
+    let mut t = text("a\r\nb\r\n");
+    t.replace_all("un\ndeux\ntrois");
+    assert_eq!(t.lines, ["un", "deux", "trois"]);
+    assert_eq!(t.ends, ["\r\n"; 3]);
+    t.replace_all("");
+    assert!(t.lines.is_empty() && t.ends.is_empty());
+    // the blocks, for the arrows
+    let d = diff(&text("a\nb\nc\nd\n"), &text("a\nx\nc\n"), false);
+    assert_eq!(d.blocks, [(1..2, 1..2), (3..4, 3..3)]);
+}
+
+#[test]
 fn the_first_byte_that_differs() {
     assert_eq!(first_difference(b"abc", b"abc"), None);
     assert_eq!(first_difference(b"abc", b"abd"), Some(2));

@@ -166,7 +166,7 @@ pub use compare::{
 };
 pub use compare_files::{
     CompareFileSide, CompareFilesJob, CompareFilesLines, CompareFilesState, CompareFilesVerdict,
-    CompareFilesView, FileFacts, FilesRead,
+    CompareFilesView, FileFacts, FileSide, FilesRead,
 };
 pub use disk_usage::{DiskUsageJob, MAX_USAGE_ROWS, NO_DISK_USAGE};
 pub use drops::DropHint;
@@ -869,7 +869,7 @@ impl Core {
             compare: None,
             compare_kept: settings.compare,
             compare_files: None,
-            compare_files_spaces: false,
+            compare_files_spaces: settings.compare.ignore_spaces,
             disk_usage: None,
             usage_token: 0,
             advanced_names: settings
@@ -988,7 +988,10 @@ impl Core {
             advanced_names: self.advanced_names.clone(),
             settings_window: self.settings_window,
             recent_folders: self.recent_folders.clone(),
-            compare: self.compare_kept,
+            compare: crate::settings::CompareOptions {
+                ignore_spaces: self.compare_files_spaces,
+                ..self.compare_kept
+            },
             prefs: self.prefs.clone(),
             ..Settings::default()
         }

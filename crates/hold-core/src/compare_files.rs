@@ -2,6 +2,8 @@
 //! by line and, in a changed line, word by word (decisions 230, 232, 233, 236). Pure: the engine
 //! reads the files and calls [`compare`] off the window's thread (decision 237).
 
+use std::ops::Range;
+
 use serde::{Deserialize, Serialize};
 use similar::{Algorithm, ChangeTag, DiffOp, TextDiff, capture_diff_slices};
 
@@ -172,6 +174,9 @@ pub struct Diff {
     pub ignored: usize,
     /// The first row of each difference.
     pub starts: Vec<usize>,
+    /// The lines of each difference, on the left then on the right (an empty range: none on
+    /// that side, which takes them before that line).
+    pub blocks: Vec<(Range<usize>, Range<usize>)>,
 }
 
 /// What a line is compared by: with spaces ignored, without its spaces and tabs (its end is
@@ -214,10 +219,13 @@ pub fn diff(left: &Text, right: &Text, ignore_spaces: bool) -> Diff {
         text: t.lines[i].clone(),
         changed: Vec::new(),
     };
-    let (mut rows, mut starts) = (Vec::new(), Vec::new());
+    let (mut rows, mut starts, mut blocks) = (Vec::new(), Vec::new(), Vec::new());
     let mut n = 0;
     for op in &ops {
         let (_, old, new) = op.as_tag_tuple();
+        if !matches!(op, DiffOp::Equal { .. }) {
+            blocks.push((old.clone(), new.clone()));
+        }
         if matches!(op, DiffOp::Equal { .. }) {
             for (i, j) in old.zip(new) {
                 rows.push(Row {
@@ -266,6 +274,48 @@ pub fn diff(left: &Text, right: &Text, ignore_spaces: bool) -> Diff {
         count,
         ignored,
         starts,
+        blocks,
+    }
+}
+
+impl Text {
+    /// The end its new lines take: `\r\n` when it has some, else `\n` (decision 240: its ends
+    /// kept).
+    fn end(&self) -> &'static str {
+        match self.line_ends {
+            LineEnds::Crlf | LineEnds::Mixed => "\r\n",
+            LineEnds::Lf | LineEnds::None => "\n",
+        }
+    }
+
+    /// Its lines `at` replaced by `lines`, which take its end; a text without an end after
+    /// its last line keeps it so.
+    pub fn splice(&mut self, at: Range<usize>, lines: Vec<String>) {
+        let open = self.ends.last().is_some_and(|e| e.is_empty());
+        let end = self.end();
+        let n = lines.len();
+        self.ends.splice(at.clone(), std::iter::repeat_n(end, n));
+        self.lines.splice(at, lines);
+        if let Some(last) = self.ends.last_mut() {
+            if open {
+                *last = "";
+            } else if last.is_empty() {
+                *last = end;
+            }
+        }
+    }
+
+    /// The whole text as the screen gives it, its lines joined by `\n`, in place of its own;
+    /// its ends kept.
+    pub fn replace_all(&mut self, text: &str) {
+        let lines: Vec<String> = match text.is_empty() {
+            true => Vec::new(),
+            false => (text.split('\n'))
+                .map(|l| l.strip_suffix('\r').unwrap_or(l).to_string())
+                .collect(),
+        };
+        let all = 0..self.lines.len();
+        self.splice(all, lines);
     }
 }
 

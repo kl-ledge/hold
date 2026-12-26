@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-compare-files-next"
+description = "Enables the compare_files_next command without any pre-configured scope."
+commands.allow = ["compare_files_next"]
+
+[[permission]]
+identifier = "deny-compare-files-next"
+description = "Denies the compare_files_next command without any pre-configured scope."
+commands.deny = ["compare_files_next"]

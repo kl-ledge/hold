@@ -504,6 +504,7 @@ fn options_are_kept_but_asymmetric() {
         subfolders: false,
         contents: true,
         ignore_date: true,
+        ignore_spaces: false,
     };
     assert_eq!(core.settings().compare, kept);
     let job = act(&mut core, Action::CompareFolders).compare.unwrap();

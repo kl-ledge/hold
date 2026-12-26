@@ -182,6 +182,166 @@ fn next_and_previous_stop_at_the_ends() {
     );
 }
 
+/// The text of `side` as the rows show it.
+fn side_text(core: &Core, id: u64, left: bool) -> Vec<String> {
+    let rows = core
+        .compare_files_lines(id, 0, 1_000)
+        .expect("the rows")
+        .rows;
+    (rows.into_iter())
+        .filter_map(|r| if left { r.left } else { r.right })
+        .map(|h| h.text)
+        .collect()
+}
+
+#[test]
+fn a_block_taken_from_the_other_side_is_undone_and_done_again() {
+    let (mut core, job) = opened();
+    core.on_compare_files_read(job.token, both("a\nb\nc\nd\n", "a\nx\nc\n"));
+    let v = view(&core);
+    assert_eq!(v.count, 2);
+    // → on the first difference: the right takes `b`
+    core.compare_files_take(v.id, 0, FileSide::Right);
+    let after = view(&core);
+    assert_eq!(after.counter.as_deref(), Some("1 différence"));
+    assert!(after.version > v.version);
+    assert!(after.right.modified && !after.left.modified);
+    assert_eq!(side_text(&core, v.id, false), ["a", "b", "c"]);
+    // ← on the one left: the left loses `d`
+    core.compare_files_take(v.id, 0, FileSide::Left);
+    assert_eq!(view(&core).count, 0);
+    assert_eq!(view(&core).current, None);
+    assert_eq!(side_text(&core, v.id, true), ["a", "b", "c"]);
+    // Ctrl Z twice, then Ctrl Y
+    core.compare_files_undo(v.id);
+    core.compare_files_undo(v.id);
+    let back = view(&core);
+    assert_eq!(back.count, 2);
+    assert!(!back.left.modified && !back.right.modified);
+    core.compare_files_undo(v.id); // (nothing more)
+    core.compare_files_redo(v.id);
+    assert_eq!(side_text(&core, v.id, false), ["a", "b", "c"]);
+    assert!(view(&core).right.modified);
+    // a change forgets what was undone
+    core.compare_files_edit(v.id, FileSide::Left, "a\nb\nc\nz".into());
+    core.compare_files_redo(v.id);
+    assert_eq!(side_text(&core, v.id, true), ["a", "b", "c", "z"]);
+    assert_eq!(view(&core).count, 1);
+}
+
+#[test]
+fn typing_a_side_back_to_what_was_read_is_not_a_change() {
+    let (mut core, job) = opened();
+    core.on_compare_files_read(job.token, both("a\nb\n", "a\nc\n"));
+    let id = view(&core).id;
+    core.compare_files_edit(id, FileSide::Right, "a\nb".into());
+    assert!(view(&core).right.modified);
+    assert_eq!(view(&core).count, 0);
+    core.compare_files_edit(id, FileSide::Right, "a\nc".into());
+    assert!(!view(&core).right.modified);
+    assert_eq!(view(&core).count, 1);
+}
+
+#[test]
+fn a_side_read_only_or_a_verdict_is_not_changed() {
+    let (mut core, job) = opened();
+    let mut ro = facts(4);
+    ro.read_only = true;
+    core.on_compare_files_read(
+        job.token,
+        FilesRead::Both {
+            left: (facts(4), b"a\nb\n".to_vec()),
+            right: (ro, b"a\nc\n".to_vec()),
+        },
+    );
+    let v = view(&core);
+    core.compare_files_take(v.id, 0, FileSide::Right);
+    core.compare_files_edit(v.id, FileSide::Right, "a\nb".into());
+    assert_eq!(
+        view(&core).version,
+        v.version,
+        "the right is « lecture seule »"
+    );
+    core.compare_files_take(v.id, 0, FileSide::Left);
+    assert_eq!(side_text(&core, v.id, true), ["a", "c"]);
+    // a verdict alone: nothing to change
+    let (mut core, job) = opened();
+    core.on_compare_files_read(job.token, both("a\0", "b\0"));
+    let v = view(&core);
+    core.compare_files_edit(v.id, FileSide::Left, "x".into());
+    assert_eq!(view(&core).version, v.version);
+}
+
+/// « Comparer les dossiers » on `D:\a` and `E:\b` with one line, `logo.svg` on both sides, and
+/// « Comparer deux fichiers » opened on it and read.
+fn from_compare(left: &str, right: &str) -> (Core, u64, u64) {
+    use crate::compare::{Facts, Line, Sign};
+    let mut core = two_listed(Vec::new(), Vec::new());
+    let job = act(&mut core, Action::CompareFolders)
+        .compare
+        .expect("the comparison");
+    let facts = |size| Facts {
+        name: "logo.svg".into(),
+        dir: false,
+        size,
+        modified_ms: 1_797_586_860_000,
+    };
+    let line = Line {
+        folder: String::new(),
+        left: Some(facts(4)),
+        right: Some(facts(5)),
+        base: Sign::Differs,
+        why: None,
+    };
+    let _ = core.on_compare_found(job.token, vec![line], 1);
+    let compare = core.snapshot().compare.expect("Comparer").id;
+    let job = (core.compare_files_from_compare(compare, 0).compare_files).expect("the files");
+    assert_eq!(job.left, PathBuf::from(r"D:\a\logo.svg"));
+    core.on_compare_files_read(job.token, both(left, right));
+    let id = view(&core).id;
+    (core, compare, id)
+}
+
+#[test]
+fn copy_to_sets_the_line_s_way_and_closes() {
+    let (mut core, compare, id) = from_compare("a\nb\n", "a\nc\n");
+    assert!(view(&core).from_compare);
+    let fx = core.compare_files_copy_to(id, FileSide::Right);
+    assert!(fx.compare_files_stop);
+    assert!(core.snapshot().compare_files.is_none());
+    let c = core.snapshot().compare.unwrap();
+    assert_eq!(
+        c.said.as_deref(),
+        Some("logo.svg : copié vers la droite à la synchronisation.")
+    );
+    let lines = core.compare_lines(compare, 0, 10).unwrap();
+    assert_eq!(lines.lines[0].way, crate::compare::Sign::Right);
+    // another way chosen by hand: the sentence goes
+    core.compare_way(compare, 0);
+    assert_eq!(core.snapshot().compare.unwrap().said, None);
+}
+
+#[test]
+fn copy_to_waits_for_changes_and_is_only_from_compare() {
+    // a side modified: greyed (decision 241)
+    let (mut core, _, id) = from_compare("a\nb\n", "a\nc\n");
+    core.compare_files_take(id, 0, FileSide::Left);
+    core.compare_files_copy_to(id, FileSide::Right);
+    assert!(core.snapshot().compare_files.is_some());
+    assert_eq!(core.snapshot().compare.unwrap().said, None);
+    // the same bytes: nothing to copy
+    let (mut core, _, id) = from_compare("a\n", "a\n");
+    core.compare_files_copy_to(id, FileSide::Left);
+    assert!(core.snapshot().compare_files.is_some());
+    // opened from the panes: no « Copier vers… »
+    let (mut core, job) = opened();
+    core.on_compare_files_read(job.token, both("a\n", "b\n"));
+    let id = view(&core).id;
+    assert!(!view(&core).from_compare);
+    core.compare_files_copy_to(id, FileSide::Left);
+    assert!(core.snapshot().compare_files.is_some());
+}
+
 #[test]
 fn spaces_ignored_are_counted_and_kept() {
     let (mut core, job) = opened();
@@ -200,6 +360,11 @@ fn spaces_ignored_are_counted_and_kept() {
     assert!(core.snapshot().compare_files.is_none());
     act(&mut core, Action::CompareFiles);
     assert!(view(&core).ignore_spaces);
+    // and in the settings, from one session to the next
+    let settings = core.settings();
+    assert!(settings.compare.ignore_spaces);
+    let again = Core::new(settings, PathBuf::from(r"D:\a"), Env::plain());
+    assert!(again.compare_files_spaces);
 }
 
 #[test]
