@@ -23,6 +23,7 @@ const view = (over: Partial<CompareView> = {}): CompareView => ({
   alert: null,
   end: { stopped: false, unreadable: 0, linksNotEntered: 0, tooDeep: 0 },
   endNote: null,
+  said: null,
   confirm: null,
   ...over,
 });
@@ -381,6 +382,20 @@ test("under the viewer (F3), the window waits below it; the list has the keyboar
   expect(document.activeElement).toBe(list);
 });
 
+test("under « Comparer les fichiers », the window is not drawn; it comes back as it was, the list with the keyboard", () => {
+  const { rerender, container } = render(<CompareDialog view={view()} />);
+  const list = screen.getByRole("table", { name: "Comparaison" });
+  rerender(<CompareDialog view={view()} under covered />);
+  const backdrop = container.querySelector<HTMLElement>(".hold-modal-backdrop")!;
+  expect(backdrop.hidden).toBe(true);
+  // (kept, not drawn again: the same list, its cursor where it was)
+  expect(screen.getByRole("table", { name: "Comparaison", hidden: true })).toBe(list);
+  list.blur();
+  rerender(<CompareDialog view={view()} />);
+  expect(backdrop.hidden).toBe(false);
+  expect(document.activeElement).toBe(list);
+});
+
 /** A confirmation as Rust publishes it (`SyncConfirmView`). */
 const confirm = (over: Partial<SyncConfirmView> = {}): SyncConfirmView => ({
   toRight: { label: "Copier vers la droite : 2 fichiers, 470 Ko", extra: null, on: true, enabled: true },
@@ -477,6 +492,11 @@ test("back from the confirmation, the list has the keyboard again", () => {
   expect(document.activeElement).toBe(screen.getByRole("table", { name: "Comparaison" }));
 });
 
+test("what « Copier vers… » of « Comparer les fichiers » did follows the bilan", () => {
+  render(<CompareDialog view={view({ note: "1 à choisir (≠).", said: "logo.svg : copié vers la droite à la synchronisation." })} />);
+  expect(screen.getByRole("status").textContent).toBe("1 à choisir (≠). logo.svg : copié vers la droite à la synchronisation.");
+});
+
 test("the bilan's counts in bold, the sizes between parentheses plain (mockup)", () => {
   render(
     <CompareDialog
@@ -488,4 +508,21 @@ test("the bilan's counts in bold, the sizes between parentheses plain (mockup)",
   expect(status.textContent).toBe(
     "4 copies vers la droite (8,3 Mo), 3 vers la gauche (1,3 Mo). 1 à choisir (≠) : un clic donne un sens. 1 248 identiques.",
   );
+});
+
+test("« Comparer les fichiers », a double click or Entrée on a line opens the two files' screen on it (decision 234)", async () => {
+  render(<CompareDialog view={view()} />);
+  await waitFor(() => expect(rows()).toHaveLength(5));
+  fireEvent.click(screen.getByRole("button", { name: "Comparer les fichiers" }));
+  fireEvent.doubleClick(rows()[4]!);
+  const list = screen.getByRole("table", { name: "Comparaison" });
+  fireEvent.keyDown(list, { key: "ArrowDown" });
+  fireEvent.keyDown(list, { key: "Enter" });
+  expect(calls("compare_files_from_compare")).toEqual([
+    { compareId: 4, index: 0 },
+    { compareId: 4, index: 5 },
+    { compareId: 4, index: 2 },
+  ]);
+  // (Entrée on the list does not close nor press anything else)
+  expect(calls("compare_close")).toEqual([]);
 });

@@ -239,6 +239,9 @@ pub struct CompareOptions {
     pub contents: bool,
     /// « Ignorer la date »: off by default.
     pub ignore_date: bool,
+    /// « Comparer deux fichiers »'s « Ignorer les espaces et fins de ligne » (decision 233):
+    /// off by default.
+    pub ignore_spaces: bool,
 }
 
 impl Default for CompareOptions {
@@ -248,6 +251,7 @@ impl Default for CompareOptions {
             subfolders: true,
             contents: false,
             ignore_date: false,
+            ignore_spaces: false,
         }
     }
 }
@@ -670,13 +674,15 @@ mod tests {
             CompareOptions {
                 subfolders: true,
                 contents: true,
-                ignore_date: false
+                ignore_date: false,
+                ignore_spaces: false,
             }
         );
         let kept = CompareOptions {
             subfolders: false,
             contents: true,
             ignore_date: true,
+            ignore_spaces: true,
         };
         let written = serde_json::to_value(Settings {
             compare: kept,
@@ -685,7 +691,12 @@ mod tests {
         .unwrap();
         assert_eq!(
             written["compare"],
-            serde_json::json!({"subfolders": false, "contents": true, "ignoreDate": true})
+            serde_json::json!({
+                "subfolders": false,
+                "contents": true,
+                "ignoreDate": true,
+                "ignoreSpaces": true
+            })
         );
         let read: Settings = serde_json::from_value(written).unwrap();
         assert_eq!(read.compare, kept);
