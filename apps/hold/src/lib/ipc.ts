@@ -119,9 +119,9 @@ export const intents = {
   quickJump: (tab: TabId, text: string, from: JumpFrom) => intent<void>("quick_jump", { tab, text, from }),
   /** The quick filter's `text` in tab `tab` (Ctrl S): its list shows only `..` and the names that contain it, the cursor on the first; `""` takes the filter away. */
   quickFilter: (tab: TabId, text: string) => intent<void>("quick_filter", { tab, text }),
-  /** A click on « Mise à jour prête »: Hold saves its settings, starts the installer and exits. */
+  /** A click on « Mise à jour prête », or « Installer » of Paramètres › À propos: Hold saves its settings, starts the installer and exits. */
   installUpdate: () => intent<void>("install_update"),
-  /** Looks for an update now (« Rechercher », for a page Hold does not have yet); the snapshot shows what it finds. */
+  /** Looks for an update now (« Rechercher », Paramètres › À propos); the snapshot shows what it finds. */
   checkForUpdate: () => invoke<void>("check_for_update"),
 };
 
