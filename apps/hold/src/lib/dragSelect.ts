@@ -35,6 +35,23 @@ export interface DragView {
   /** Whether a row is marked, as drawn; `undefined` for a row not received yet. */
   marked: (row: number) => boolean | undefined;
   steer: Steer;
+  /**
+   * A drag from a marked row, past `DRAG_THRESHOLD` px: it takes the marks out (PR 15, `carryOut`).
+   * Without it, a press on a marked row does nothing more.
+   */
+  carry?: (row: number) => void;
+}
+
+/**
+ * Whether a row's own `mousedown` leaves its click to the press (PR 15): Ctrl on a marked row
+ * unmarks it only once the button goes up without a drag, or a Ctrl drag (a copy) would lose the
+ * row it starts from, as in Explorer.
+ * @param event - The `mousedown`.
+ * @param marked - The row is drawn marked.
+ * @returns `true` when the row should send nothing.
+ */
+export function clickWaits(event: { ctrlKey: boolean; shiftKey: boolean }, marked: boolean): boolean {
+  return marked && event.ctrlKey && !event.shiftKey;
 }
 
 /**
@@ -46,17 +63,25 @@ export interface DragView {
  * marks from before the drag, every row's, and gives a row the drag left the mark it had (the
  * page does not know the rows it has not received). The list scrolls when the pointer comes within
  * `DRAG_EDGE` px of its top or bottom, or goes past it. A press on a marked row starts no
- * selection: that drag will move the files (PR 15).
+ * selection: past the threshold it carries the marks out (`view.carry`, PR 15); let go before, with
+ * Ctrl, it unmarks the row (see `clickWaits`).
  * @param event - The `mousedown`, button 0.
  * @param view - The list or the grid.
  * @returns Nothing: the drag follows the window's pointer until the button goes up, the window is
  * left or Échap is pressed.
  */
-export function pressToDrag(event: { clientX: number; clientY: number; ctrlKey: boolean; shiftKey: boolean }, view: DragView): void {
+export function pressToDrag(event: { clientX: number; clientY: number; ctrlKey: boolean; shiftKey: boolean; button?: number }, view: DragView): void {
   if (event.shiftKey) return;
   const anchor = view.rowAt(event.clientX, event.clientY);
-  if (anchor === null || view.marked(anchor)) return;
+  if (anchor === null) return;
   const win = view.list.ownerDocument.defaultView ?? window;
+  const right = event.button === 2;
+  if (view.marked(anchor)) {
+    pressToCarry(event, view, anchor, win, right);
+    return;
+  }
+  // (the right button selects nothing: its press is the context menu's)
+  if (right) return;
   const add = event.ctrlKey;
   let at: number | null = null;
   let dragging = false;
@@ -130,5 +155,57 @@ export function pressToDrag(event: { clientX: number; clientY: number; ctrlKey: 
   win.addEventListener("mousemove", move, true);
   win.addEventListener("mouseup", left, true);
   win.addEventListener("blur", up);
+  win.addEventListener("keydown", escape, true);
+}
+
+/**
+ * A left press on a marked row (decision 144): past `DRAG_THRESHOLD` px, the button still held,
+ * `view.carry` takes the marks out; let go before, with Ctrl, the row is unmarked, the click its
+ * own `mousedown` left to the press (`clickWaits`). The window's listeners go at once: once the
+ * drag is the system's, the window hears nothing more of it.
+ * @param event - The `mousedown`.
+ * @param view - The list or the grid.
+ * @param anchor - The marked row pressed.
+ * @param win - The list's window.
+ */
+function pressToCarry(
+  event: { clientX: number; clientY: number; ctrlKey: boolean },
+  view: DragView,
+  anchor: number,
+  win: Window,
+  right: boolean,
+): void {
+  // (the right button's drag ends on a menu, decision 23: the system's drag knows which button it is)
+  const held = right ? 2 : 1;
+  const done = () => {
+    win.removeEventListener("mousemove", move, true);
+    win.removeEventListener("mouseup", left, true);
+    win.removeEventListener("blur", done);
+    win.removeEventListener("keydown", escape, true);
+  };
+  const move = (e: MouseEvent) => {
+    if ((e.buttons & held) === 0) {
+      done();
+      return;
+    }
+    if (Math.hypot(e.clientX - event.clientX, e.clientY - event.clientY) < DRAG_THRESHOLD) return;
+    e.preventDefault();
+    done();
+    view.carry?.(anchor);
+  };
+  const left = (e: MouseEvent) => {
+    if (e.button !== (right ? 2 : 0)) return;
+    done();
+    if (event.ctrlKey && !right) {
+      view.steer.current++;
+      send("mark_row", intents.markRow(view.tab, view.generation, anchor));
+    }
+  };
+  const escape = (e: KeyboardEvent) => {
+    if (e.key === "Escape") done();
+  };
+  win.addEventListener("mousemove", move, true);
+  win.addEventListener("mouseup", left, true);
+  win.addEventListener("blur", done);
   win.addEventListener("keydown", escape, true);
 }
