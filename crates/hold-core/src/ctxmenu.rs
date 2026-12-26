@@ -281,7 +281,7 @@ pub fn tag_rows(names: &[String; 6], on: [bool; 6]) -> Vec<ExtraItem> {
         .zip(names)
         .zip(on)
         .map(|((&color, name), checked)| {
-            let mut row = ExtraItem::action(HoldAction::Tag(color), name, Place::Top);
+            let mut row = ExtraItem::action(HoldAction::Tag(color), &menu_text(name), Place::Top);
             row.checked = checked;
             row.swatch = Some(color);
             row
@@ -294,6 +294,12 @@ pub fn tag_rows(names: &[String; 6], on: [bool; 6]) -> Vec<ExtraItem> {
         Place::Top,
     ));
     rows
+}
+
+/// A name the person gave, as a row of Windows' menu shows it: `&` doubled (alone, it marks the
+/// access key and vanishes) and tabs taken out (a tab starts the row's shortcut text).
+fn menu_text(name: &str) -> String {
+    name.replace('\t', "").replace('&', "&&")
 }
 
 /// « Regrouper par ▸ » (lot 8, decision 110): the choices, the tab's own ticked.
