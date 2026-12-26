@@ -89,7 +89,6 @@ pub(super) fn leaves(dir: &Path, root: &Path) -> bool {
     let mut walk = Walk {
         here,
         seen: HashSet::new(),
-        sha256: false,
     };
     walk.repository(root, true).is_none()
 }
@@ -99,8 +98,6 @@ struct Walk {
     here: Place,
     /// Files already read (includes, alternates), for loops.
     seen: HashSet<PathBuf>,
-    /// The repository's objects are named by SHA-256 (`extensions.objectFormat`).
-    sha256: bool,
 }
 
 impl Walk {
@@ -193,7 +190,18 @@ impl Walk {
             git_dir.join("config.worktree"),
         ];
         configs.dedup();
-        self.sha256 = false;
+        // (the names of the objects, as git takes them: from the repository's own config
+        // alone, nothing it includes)
+        let sha256 = self
+            .read(&common.join("config"))
+            .ok()?
+            .is_some_and(|bytes| {
+                entries(&String::from_utf8_lossy(&bytes))
+                    .iter()
+                    .rev()
+                    .find(|(s, k, _)| s == "extensions" && k == "objectformat")
+                    .is_some_and(|(_, _, v)| v.trim().eq_ignore_ascii_case("sha256"))
+            });
         for file in configs {
             self.config(&file, &git_dir, root, 0)?;
         }
@@ -202,9 +210,10 @@ impl Walk {
             // (git reads a submodule's HEAD to refresh the index, whatever --ignore-submodules
             // says, and the index is the repository's: each submodule is checked the same way;
             // theirs are not read)
-            let hash = if self.sha256 { 32 } else { 20 };
+            let hash = if sha256 { 32 } else { 20 };
             for path in self.index_gitlinks(&git_dir, &common, hash)? {
                 let sub = root.join(&path);
+                self.allowed(&sub)?;
                 self.links(&sub, 0)?;
                 if sub.join(".git").symlink_metadata().is_ok() {
                     self.repository(&sub, false)?;
@@ -229,9 +238,6 @@ impl Walk {
         let here = file.parent().unwrap_or(Path::new(""));
         for (section, key, value) in entries(&text) {
             match (section.as_str(), key.as_str()) {
-                ("extensions", "objectformat") => {
-                    self.sha256 = value.trim().eq_ignore_ascii_case("sha256");
-                }
                 ("core", "worktree") => {
                     self.follow(git_dir, &value)?;
                 }
@@ -327,8 +333,12 @@ pub(super) fn gitlinks(index: &[u8], hash: usize) -> Option<Vec<String>> {
         if version >= 3 && flags & 0x4000 != 0 {
             p += 2;
         }
+        // git takes the name's length from the flags (the whole name, in version 4 too), and
+        // looks for the NUL only when it is 0xFFF, too long to be told: the same here, and a
+        // name that holds a NUL or is not followed by one is refused, never read otherwise
+        let told = usize::from(flags & 0xFFF);
         if version == 4 {
-            // (the name: so many bytes cut from the previous one, then the rest up to a NUL)
+            // (the name: so many bytes cut from the previous one, then the rest)
             let mut c = *index.get(p)?;
             p += 1;
             let mut cut = usize::from(c & 127);
@@ -341,17 +351,33 @@ pub(super) fn gitlinks(index: &[u8], hash: usize) -> Option<Vec<String>> {
                     .checked_add(usize::from(c & 127))?;
             }
             name.truncate(name.len().checked_sub(cut)?);
-            let end = p + index.get(p..)?.iter().position(|&b| b == 0)?;
+            let rest = if told == 0xFFF {
+                None
+            } else {
+                Some(told.checked_sub(name.len())?)
+            };
+            let end = name_end(index, p, rest)?;
             name.extend_from_slice(&index[p..end]);
+            if told == 0xFFF && name.len() < 0xFFF {
+                return None;
+            }
             at = end + 1;
         } else {
-            let end = p + index.get(p..)?.iter().position(|&b| b == 0)?;
+            let end = name_end(index, p, (told != 0xFFF).then_some(told))?;
+            if told == 0xFFF && end - p < 0xFFF {
+                return None;
+            }
             name = index[p..end].to_vec();
             // (entries are padded with NULs to a multiple of 8 bytes)
             at += (end - at + 8) & !7;
         }
         if mode == 0o160000 {
-            out.push(String::from_utf8_lossy(&name).into_owned());
+            // (a submodule's path is joined to the folder and looked at: only one git would
+            // write, else the index is not read; not UTF-8, it could not be looked at as is)
+            if !path_ok(&name) {
+                return None;
+            }
+            out.push(String::from_utf8(name.clone()).ok()?);
         }
     }
     // the extensions, up to the checksum: an unknown one in capitals is one git must know
@@ -370,6 +396,31 @@ pub(super) fn gitlinks(index: &[u8], hash: usize) -> Option<Vec<String>> {
         at = at.checked_add(8)?.checked_add(size)?;
     }
     (at == end).then_some(out)
+}
+
+/// Where a name starting at `p` ends (its NUL): `len` bytes on, when told, with no NUL among
+/// them and one after; else at the first NUL.
+fn name_end(index: &[u8], p: usize, len: Option<usize>) -> Option<usize> {
+    match len {
+        Some(len) => {
+            let end = p.checked_add(len)?;
+            let bytes = index.get(p..end)?;
+            (!bytes.contains(&0) && *index.get(end)? == 0).then_some(end)
+        }
+        None => Some(p + index.get(p..)?.iter().position(|&b| b == 0)?),
+    }
+}
+
+/// A path git itself would write in an index (`verify_path`): relative, its parts separated by
+/// `/`, none empty, `.`, `..` or `.git`, no `\` and no `:` (a drive, a stream, a device on
+/// Windows). Anything else: the index was not written by git, and is not read.
+fn path_ok(name: &[u8]) -> bool {
+    !name.is_empty()
+        && !name.contains(&b'\\')
+        && !name.contains(&b':')
+        && name.split(|&b| b == b'/').all(|part| {
+            !part.is_empty() && part != b"." && part != b".." && !part.eq_ignore_ascii_case(b".git")
+        })
 }
 
 /// `/…`, `\…` or `X:…`: not to be joined to a folder.
