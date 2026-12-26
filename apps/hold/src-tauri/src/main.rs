@@ -61,6 +61,8 @@ fn main() {
             commands::act::sort_by,
             commands::act::mark_row,
             commands::act::mark_range,
+            commands::act::drag_mark,
+            commands::act::drag_mark_end,
             commands::act::mark_mask,
             commands::act::end_mark_run,
             commands::navigate::navigate,
