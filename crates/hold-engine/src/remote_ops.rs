@@ -13,11 +13,12 @@ use std::time::Duration;
 use hold_core::links::LinkFacts;
 use hold_core::ops::queue::Lanes;
 use hold_core::ops::{CutCopy, Done, Failure, Outcome, Source, Stamp, Work};
-use hold_core::remote::RemoteLocation;
+use hold_core::remote::{ConnectionId, RemoteKind, RemoteLocation};
 
 use crate::ops::{Looked, OpCtl, OpSource};
 use crate::remote::{RemoteDirs, RemoteError, Session};
 use crate::remote_copy::{self, Scratch};
+use crate::remote_journal::{self, Reconciled};
 
 /// A remote path's session, and the path on its server.
 type OnServer = (Arc<dyn Session>, String);
@@ -33,6 +34,8 @@ pub struct RemoteOps {
     pub(crate) pause: Box<dyn Fn(Duration) + Send + Sync>,
     /// Where copies between two servers pass; none: they are refused.
     pub(crate) scratch: Option<Scratch>,
+    /// Where the journals of the copies to a server are written; none: they are not.
+    pub(crate) journals: Option<PathBuf>,
 }
 
 impl RemoteOps {
@@ -48,7 +51,29 @@ impl RemoteOps {
                 .collect(),
             pause: Box::new(std::thread::sleep),
             scratch: None,
+            journals: None,
         }
+    }
+
+    /// The copies to a server note their steps in `dir` (« Coupure pendant la publication »).
+    #[must_use]
+    pub fn with_journals(mut self, dir: PathBuf) -> Self {
+        self.journals = Some(dir);
+        self
+    }
+
+    /// Settles what a cut left on `connection`'s server, from the journals: to call at its
+    /// reconnection, before any other operation on it. Nothing without journals or session.
+    pub fn reconcile(&self, kind: RemoteKind, connection: ConnectionId) -> Vec<Reconciled> {
+        let (Some(dir), Some(session)) = (&self.journals, self.dirs.session(connection)) else {
+            return Vec::new();
+        };
+        let at = RemoteLocation {
+            kind,
+            connection,
+            path: "/".into(),
+        };
+        remote_journal::reconcile(dir, &at, session.as_ref())
     }
 
     /// Copies from one server to another pass through `scratch`, whose leftovers (Hold ended
