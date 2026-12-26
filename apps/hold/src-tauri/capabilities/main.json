@@ -19,6 +19,8 @@
     "allow-sort-by",
     "allow-mark-row",
     "allow-mark-range",
+    "allow-drag-mark",
+    "allow-drag-mark-end",
     "allow-mark-mask",
     "allow-end-mark-run",
     "allow-navigate",
