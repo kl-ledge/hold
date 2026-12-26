@@ -28,7 +28,7 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-test("a copy's folder is cut by the middle to the width of its column, the drive and the last folder kept, the whole path in the tip (decision 253)", () => {
+test("a copy's folder is cut by the middle to the width of its column, only the root kept at the start, the whole path in the tip (decision 253)", () => {
   // (jsdom lays nothing out: the column is 105 px, 14 characters of 7.5 px)
   const box = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
     return { width: this.classList.contains("l8-dpath") ? 105 : 0 } as DOMRect;
@@ -37,7 +37,7 @@ test("a copy's folder is cut by the middle to the width of its column, the drive
     render(<DiskUsagePane view={measure} dups={dups()} />);
     const row = screen.getByRole("group", { name: "IMG_2041.jpg" }).querySelector(".l8-dup")!;
     const path = row.querySelector(".l8-dpath")!;
-    expect(path.textContent).toBe("C:\\Use…léphone");
+    expect(path.textContent).toBe("C:\\…\\Téléphone");
     expect([...path.textContent!]).toHaveLength(14);
     expect(path.getAttribute("title")).toBe(`${USERS}\\Pictures\\Téléphone\\IMG_2041.jpg`);
   } finally {
