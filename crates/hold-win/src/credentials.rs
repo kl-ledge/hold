@@ -13,8 +13,9 @@
 use hold_core::remote::{Secret, SecretStore, StoreError};
 use windows::Win32::Foundation::{ERROR_NOT_FOUND, FILETIME};
 use windows::Win32::Security::Credentials::{
-    CRED_FLAGS, CRED_MAX_CREDENTIAL_BLOB_SIZE, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC,
-    CREDENTIALW, CredDeleteW, CredFree, CredReadW, CredWriteW,
+    CRED_FLAGS, CRED_MAX_CREDENTIAL_BLOB_SIZE, CRED_PERSIST_LOCAL_MACHINE,
+    CRED_TYPE_DOMAIN_PASSWORD, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredFree, CredReadW,
+    CredWriteW,
 };
 use windows::core::{PCWSTR, PWSTR};
 
@@ -129,6 +130,17 @@ impl SecretStore for CredentialStore {
         // SAFETY: `name` is NUL-terminated UTF-16 that outlives the call.
         // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-creddeletew
         match unsafe { CredDeleteW(PCWSTR(name.as_ptr()), CRED_TYPE_GENERIC, None) } {
+            Ok(()) => Ok(()),
+            Err(e) if not_found(&e) => Ok(()),
+            Err(e) => Err(answer(&e)),
+        }
+    }
+
+    fn forget_server(&self, server: &str) -> Result<(), StoreError> {
+        let name = wide(server);
+        // SAFETY: `name` is NUL-terminated UTF-16 that outlives the call.
+        // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-creddeletew
+        match unsafe { CredDeleteW(PCWSTR(name.as_ptr()), CRED_TYPE_DOMAIN_PASSWORD, None) } {
             Ok(()) => Ok(()),
             Err(e) if not_found(&e) => Ok(()),
             Err(e) => Err(answer(&e)),

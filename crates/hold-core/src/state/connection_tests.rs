@@ -9,7 +9,7 @@ use serde_json::json;
 
 use super::tests::tab_view;
 use super::*;
-use crate::remote::connection::SftpAuth;
+use crate::remote::connection::{SftpAuth, SmbAccount};
 use crate::remote::{
     BookError, Connection, ConnectionId, ConnectionSettings, MemoryStore, RemoteKind, Secret,
     SecretSlot,
@@ -137,13 +137,75 @@ fn delete_asks_with_the_secret_then_forgets_it() {
         core.connection_delete_question(id).as_deref(),
         Some("Supprimer vps-prod ? Son mot de passe retenu est effacé.")
     );
-    core.connection_delete(id).unwrap();
+    core.connection_delete(id, false).unwrap();
     assert!(core.connection(id).is_none());
     assert!(store.targets().is_empty());
-    assert_eq!(core.connection_delete(id).unwrap_err(), BookError::Unknown);
+    assert_eq!(
+        core.connection_delete(id, false).unwrap_err(),
+        BookError::Unknown
+    );
     assert_eq!(core.connection_delete_question(id), None);
     let (again, _) = core.connection_create(sftp("b", "vps"), None).unwrap();
     assert_ne!(again, id, "its id is never given again");
+}
+
+fn smb(name: &str, share: &str, account: SmbAccount) -> Connection {
+    let mut c = Connection::new(ConnectionId::Saved(0), name, RemoteKind::Smb);
+    c.settings = ConnectionSettings::Smb {
+        share: share.into(),
+        account,
+        user: r"NAS\jdupont".into(),
+        letter: None,
+    };
+    c
+}
+
+/// « Oublier aussi… »: the SMB server's password is Windows' own (decision 17), forgotten
+/// only when the box is ticked.
+#[test]
+fn deleting_an_smb_connection_forgets_the_server_s_password_only_when_asked() {
+    let (mut core, store) = core_with(Settings::default());
+    let (kept, _) = core
+        .connection_create(smb("photos", r"\\nas\photos", SmbAccount::Other), None)
+        .unwrap();
+    let (gone, _) = core
+        .connection_create(smb("films", r"\\nas\films", SmbAccount::Other), None)
+        .unwrap();
+    let (windows, _) = core
+        .connection_create(smb("dev", r"\\dev", SmbAccount::Windows), None)
+        .unwrap();
+    let (vps, _) = core.connection_create(sftp("vps", "vps"), None).unwrap();
+    assert_eq!(
+        core.connection_delete_forget(kept).as_deref(),
+        Some("Oublier aussi le mot de passe de nas retenu par Windows")
+    );
+    // no box: the session's account, or a secret of Hold's own
+    assert_eq!(core.connection_delete_forget(windows), None);
+    assert_eq!(core.connection_delete_forget(vps), None);
+    core.connection_delete(kept, false).unwrap();
+    assert!(store.servers_forgotten().is_empty());
+    core.connection_delete(windows, true).unwrap();
+    assert!(store.servers_forgotten().is_empty());
+    core.connection_delete(gone, true).unwrap();
+    assert_eq!(store.servers_forgotten(), ["nas"]);
+}
+
+#[test]
+fn a_server_password_windows_did_not_forget_gives_the_alert_and_the_connection_goes() {
+    let (mut core, store) = core_with(Settings::default());
+    let (id, _) = core
+        .connection_create(smb("photos", r"\\nas\photos", SmbAccount::Other), None)
+        .unwrap();
+    store.fail_with(Some("Accès refusé (5)"));
+    core.connection_delete(id, true).unwrap();
+    assert!(core.connection(id).is_none());
+    // (the double, failing, also fails for the slots of Hold's own, which Windows says are not
+    // found: not an error there)
+    let said = alert(&core).unwrap();
+    assert!(
+        said.ends_with("Le mot de passe de nas retenu par Windows n'a pas pu être effacé : Windows a répondu Accès refusé (5). Il reste dans le Gestionnaire d'identification de Windows."),
+        "{said}"
+    );
 }
 
 #[test]
@@ -153,7 +215,7 @@ fn a_secret_windows_did_not_forget_gives_the_alert_and_the_connection_goes() {
         .connection_create(sftp("vps-prod", "vps"), password())
         .unwrap();
     store.fail_with(Some("Accès refusé (5)"));
-    core.connection_delete(id).unwrap();
+    core.connection_delete(id, false).unwrap();
     assert!(core.connection(id).is_none());
     // (the double, failing, fails for every slot, kept or not: Windows says « not found »
     // for one not kept, which is not an error)
