@@ -59,12 +59,13 @@ test("the groups replace the map: the summary, the title's head in bold, each co
   expect(group.querySelector(".l8-dgroup b")!.textContent).toBe("4 exemplaires de IMG_2041.jpg");
   const rows = group.querySelectorAll(".l8-dup");
   expect(rows).toHaveLength(4);
-  expect(rows[0]!.className).toContain("is-marked");
-  expect(rows[0]!.getAttribute("aria-pressed")).toBe("true");
-  expect(rows[2]!.className).toContain("is-cursor");
-  expect(rows[2]!.className).not.toContain("is-marked");
-  expect(rows[2]!.querySelector(".l8-dpath")!.getAttribute("title")).toBe(`${USERS}\\Pictures\\Téléphone\\IMG_2041.jpg`);
-  expect(rows[2]!.querySelector(".l8-ddate")!.textContent).toBe("12/08/2026 14:03");
+  // (the oldest first, as the mockup: decision 202)
+  expect(rows[0]!.className).toContain("is-cursor");
+  expect(rows[0]!.className).not.toContain("is-marked");
+  expect(rows[0]!.querySelector(".l8-dpath")!.getAttribute("title")).toBe(`${USERS}\\Pictures\\Téléphone\\IMG_2041.jpg`);
+  expect(rows[0]!.querySelector(".l8-ddate")!.textContent).toBe("12/08/2026 14:03");
+  expect(rows[1]!.className).toContain("is-marked");
+  expect(rows[1]!.getAttribute("aria-pressed")).toBe("true");
   const dll = screen.getByRole("group", { name: "ffmpeg.dll" }).querySelectorAll(".l8-dup");
   expect(dll[0]!.className).toContain("is-off");
   expect(dll[0]!.querySelector(".l8-dwhy")!.textContent).toBe("Fichier de Windows ou d’un programme : à laisser.");
