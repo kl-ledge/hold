@@ -237,7 +237,9 @@ pub(super) fn transfer_quietly(
         let copy = stage.0.join(&item.name);
         let whole = || not_copied(item, &copy, &named).is_empty() && checks(item, &copy, tracker);
         if kind == Transfer::Move && (told.contains(&item.src) || !whole()) {
-            if !tracker.cancelled() {
+            // (one of which nothing came is told by its own refusal)
+            let said = named.contains(&item.src) && std::fs::symlink_metadata(&copy).is_err();
+            if !tracker.cancelled() && !said {
                 leave(Left::NotWhole, &item.src);
             }
             continue;
