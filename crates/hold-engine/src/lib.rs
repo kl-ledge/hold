@@ -19,6 +19,7 @@ pub mod clip;
 pub mod compare;
 pub mod disk_usage;
 pub mod drives;
+pub mod duplicates;
 pub mod finder;
 pub mod hub;
 pub mod icons;
