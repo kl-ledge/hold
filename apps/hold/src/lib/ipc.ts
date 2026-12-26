@@ -842,6 +842,60 @@ export const compareFilesPrev = (id: number) => intent<void>("compare_files_prev
  */
 export const compareFilesIgnoreSpaces = (id: number, on: boolean) => intent<void>("compare_files_ignore_spaces", { id, on });
 
+/** A side of « Comparer deux fichiers ». */
+export type FileSide = "left" | "right";
+
+/**
+ * An arrow of the middle, or Alt → / Alt ←: the difference `diff` takes the other side's block, on `toward`, the side that
+ * receives it (→ gives `"right"`). A new version follows: the rows are asked again.
+ * @param id - The screen's number.
+ * @param diff - The difference (from 0).
+ * @param toward - The side that receives.
+ * @returns The command's pending result.
+ */
+export const compareFilesTake = (id: number, diff: number, toward: FileSide) => intent<void>("compare_files_take", { id, diff, toward });
+
+/**
+ * A side typed in: its whole text, its lines joined by `\n` (Rust puts back the file's own line ends), 400 ms after the last
+ * key. Rust counts again, the side is « modifié », and a new version follows.
+ * @param id - The screen's number.
+ * @param side - The side typed in.
+ * @param text - Its whole text.
+ * @returns The command's pending result.
+ */
+export const compareFilesEdit = (id: number, side: FileSide, text: string) => intent<void>("compare_files_edit", { id, side, text });
+
+/**
+ * Ctrl Z in the screen: the last change undone.
+ * @param id - The screen's number.
+ * @returns The command's pending result.
+ */
+export const compareFilesUndo = (id: number) => intent<void>("compare_files_undo", { id });
+
+/**
+ * Ctrl Y in the screen: the change undone done again.
+ * @param id - The screen's number.
+ * @returns The command's pending result.
+ */
+export const compareFilesRedo = (id: number) => intent<void>("compare_files_redo", { id });
+
+/**
+ * « Copier vers la gauche » or « Copier vers la droite » (decision 229, from « Comparer les dossiers » only): the whole file
+ * copied onto the other at the synchronisation.
+ * @param id - The screen's number.
+ * @param side - The destination.
+ * @returns The command's pending result.
+ */
+export const compareFilesCopyTo = (id: number, side: FileSide) => intent<void>("compare_files_copy_to", { id, side });
+
+/**
+ * « Enregistrer à gauche » (or à droite), Ctrl S: the side written, its old version to the recycle bin.
+ * @param id - The screen's number.
+ * @param side - The file saved.
+ * @returns The command's pending result.
+ */
+export const compareFilesSave = (id: number, side: FileSide) => intent<void>("compare_files_save", { id, side });
+
 /**
  * Rows `start..start + count` of the two files side by side (decision 243); `null` once the screen is closed or without
  * lines. A slice whose `version` is older than the snapshot's `compareFiles.version` is of an older state: ask again.

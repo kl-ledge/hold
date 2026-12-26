@@ -1,5 +1,17 @@
 import { useEffect, useRef, useState } from "react";
-import { compareFilesClose, compareFilesIgnoreSpaces, compareFilesLines, compareFilesNext, compareFilesPrev } from "../lib/ipc";
+import {
+  type FileSide,
+  compareFilesClose,
+  compareFilesCopyTo,
+  compareFilesIgnoreSpaces,
+  compareFilesLines,
+  compareFilesNext,
+  compareFilesPrev,
+  compareFilesRedo,
+  compareFilesSave,
+  compareFilesTake,
+  compareFilesUndo,
+} from "../lib/ipc";
 import { send } from "../lib/send";
 import type { CompareFileSide, CompareFilesHalf, CompareFilesRow, CompareFilesVerdict, CompareFilesView } from "../lib/snapshot";
 import { keepFocus, modalKey, tabWithin } from "./modalKeys";
@@ -198,19 +210,56 @@ export function CompareFilesDialog({ view }: { view: CompareFilesView }) {
     (text.current ?? box.current?.querySelector<HTMLElement>("button"))?.focus();
   }, [lines]);
 
+  // (the side « Enregistrer » and Ctrl S save: the last one changed here; the other one when only it is « modifié »; with
+  // nothing changed, never a side read only)
+  const [lastSide, setLastSide] = useState<FileSide>("right");
+  const other: FileSide = lastSide === "left" ? "right" : "left";
+  const saveSide: FileSide = view[lastSide].modified
+    ? lastSide
+    : view[other].modified || (view[lastSide].readOnly && !view[other].readOnly)
+      ? other
+      : lastSide;
+  const dirty = view.left.modified || view.right.modified;
+  const [question, setQuestion] = useState(false);
+
   const close = () => send("compare_files_close", compareFilesClose(view.id));
+  /** Échap or « Fermer »: with changes not saved, the question first (scene 40). */
+  const leave = () => (dirty ? setQuestion(true) : close());
+  const take = (diff: number, toward: FileSide) => {
+    if (view[toward].readOnly) return;
+    setLastSide(toward);
+    send("compare_files_take", compareFilesTake(view.id, diff, toward));
+  };
+  const save = () => view[saveSide].modified && send("compare_files_save", compareFilesSave(view.id, saveSide));
   const onKeyDown = (event: React.KeyboardEvent) => {
-    if (event.altKey && !event.ctrlKey && !event.shiftKey && !event.metaKey && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
-      event.preventDefault();
-      if (lines)
-        send(
-          event.key === "ArrowDown" ? "compare_files_next" : "compare_files_prev",
-          (event.key === "ArrowDown" ? compareFilesNext : compareFilesPrev)(view.id),
-        );
-      return;
+    if (question) return;
+    const plain = !event.shiftKey && !event.metaKey;
+    if (event.altKey && !event.ctrlKey && plain && lines) {
+      const move = { ArrowDown: compareFilesNext, ArrowUp: compareFilesPrev }[event.key];
+      const toward = ({ ArrowRight: "right", ArrowLeft: "left" } as const)[event.key];
+      if (move) {
+        event.preventDefault();
+        send(event.key === "ArrowDown" ? "compare_files_next" : "compare_files_prev", move(view.id));
+        return;
+      }
+      if (toward) {
+        event.preventDefault();
+        if (view.current !== null) take(view.current, toward);
+        return;
+      }
+    }
+    if (event.ctrlKey && !event.altKey && plain && lines) {
+      const key = event.key.toLowerCase();
+      if (key === "z" || key === "y" || key === "s") {
+        event.preventDefault();
+        if (key === "z") send("compare_files_undo", compareFilesUndo(view.id));
+        else if (key === "y") send("compare_files_redo", compareFilesRedo(view.id));
+        else save();
+        return;
+      }
     }
     if (box.current && tabWithin(box.current, event)) return;
-    modalKey(event, close);
+    modalKey(event, leave);
   };
   const onScroll = (event: React.UIEvent<HTMLDivElement>) => {
     const el = event.currentTarget;
@@ -218,12 +267,17 @@ export function CompareFilesDialog({ view }: { view: CompareFilesView }) {
   };
 
   const identical = view.verdict?.title === "Identiques";
+  // (« Copier vers… » only from « Comparer les dossiers » (decision 229), on two files that differ)
+  const copy = view.fromCompare && (lines || (view.state === "verdict" && view.verdict?.why != null));
+  const copyNote = copy ? " « Copier vers… » copie le fichier entier à la synchronisation." : "";
   const note =
     view.state === "verdict" && view.verdict?.why
-      ? "Rien à modifier : ce fichier se compare, il ne s’ouvre pas en texte."
+      ? `Rien à modifier : ce fichier se compare, il ne s’ouvre pas en texte.${copyNote}`
       : identical
         ? "Rien à copier."
-        : null;
+        : lines
+          ? `Les flèches du milieu reprennent un bloc de l’autre côté ; chaque côté se modifie aussi au clavier. Ctrl S enregistre le côté où est le curseur ; l’ancienne version va à la corbeille. Ctrl Z annule dans l’écran.${copyNote}`
+          : null;
   const readOnly = view.left.readOnly ? ["à gauche", view.left.name] : view.right.readOnly ? ["à droite", view.right.name] : null;
   return (
     <div className="hold-modal-backdrop" onMouseDown={keepFocus}>
@@ -257,7 +311,28 @@ export function CompareFilesDialog({ view }: { view: CompareFilesView }) {
                   role="row"
                 >
                   <Half half={row.left} />
-                  <span className="hold-cmpf-g" />
+                  <span className="hold-cmpf-g">
+                    {/* (the arrows on a difference's first row: → gives the left block to the right, ← the right one to the left; none toward a side read only) */}
+                    {row.diff !== null && view.starts[row.diff] === i && (
+                      <>
+                        {!view.right.readOnly && (
+                          <button
+                            type="button"
+                            className="hold-cmpf-take"
+                            title="Reprendre à droite (Alt →)"
+                            onClick={() => take(row.diff!, "right")}
+                          >
+                            →
+                          </button>
+                        )}
+                        {!view.left.readOnly && (
+                          <button type="button" className="hold-cmpf-take" title="Reprendre à gauche (Alt ←)" onClick={() => take(row.diff!, "left")}>
+                            ←
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </span>
                   <Half half={row.right} />
                 </div>
               ))}
@@ -275,16 +350,72 @@ export function CompareFilesDialog({ view }: { view: CompareFilesView }) {
                 <i className="is-mod" />
                 Modifiée, le détail surligné
               </span>
+              <span>→ ← reprennent le bloc de l’autre côté</span>
             </div>
           </>
         )}
         {note && <div className="hold-modal-note">{note}</div>}
         <div className="hold-modal-buttons">
-          <button type="button" className="hold-modal-button" onClick={close}>
+          <button type="button" className={copy || lines ? "hold-modal-button" : "hold-modal-button is-push"} onClick={leave}>
             Fermer
           </button>
+          {copy && (
+            <>
+              {(["left", "right"] as const).map((side, i) => (
+                <button
+                  key={side}
+                  type="button"
+                  className={i === 0 ? "hold-modal-button is-push" : "hold-modal-button"}
+                  aria-disabled={dirty || undefined}
+                  title={dirty ? "Enregistrez ou annulez d’abord vos changements" : undefined}
+                  onClick={() => !dirty && send("compare_files_copy_to", compareFilesCopyTo(view.id, side))}
+                >
+                  {side === "left" ? "Copier vers la gauche" : "Copier vers la droite"}
+                </button>
+              ))}
+            </>
+          )}
+          {lines && (
+            <button
+              type="button"
+              className={copy ? "hold-modal-button is-primary" : "hold-modal-button is-primary is-push"}
+              aria-disabled={!view[saveSide].modified || undefined}
+              title="Ctrl S"
+              onClick={save}
+            >
+              {saveSide === "left" ? "Enregistrer à gauche" : "Enregistrer à droite"}
+            </button>
+          )}
         </div>
       </div>
+      {question && (
+        <div className="hold-modal-backdrop">
+          <div className="hold-modal hold-cmpf-ask" role="alertdialog" aria-modal="true" aria-labelledby="hold-cmpf-ask-title">
+            <div className="hold-modal-title" id="hold-cmpf-ask-title">
+              Enregistrer les changements ?
+            </div>
+            <p>{`« ${view[saveSide].name} », ${saveSide === "left" ? "à gauche" : "à droite"}, a des changements qui ne sont pas enregistrés.`}</p>
+            <div className="hold-modal-buttons">
+              <button type="button" className="hold-modal-button is-left" onClick={() => setQuestion(false)}>
+                Annuler
+              </button>
+              <button type="button" className="hold-modal-button" onClick={close}>
+                Ne pas enregistrer
+              </button>
+              <button
+                type="button"
+                className="hold-modal-button is-primary"
+                onClick={() => {
+                  save();
+                  close();
+                }}
+              >
+                Enregistrer
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

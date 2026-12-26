@@ -57,7 +57,9 @@ test("the two texts: the heads, the counter and where the cursor is, the rows by
   ]);
   // (the changed part marked; the number of each side)
   expect(rows()[1]!.querySelectorAll("mark")[0]?.textContent).toBe('fill="#c8553d"/>');
-  expect(rows()[4]!.textContent).toBe("5  <g/>5  <g/> ");
+  // (a difference's first row carries its arrow; the right is read only: ← alone)
+  expect(rows()[4]!.textContent).toBe("5  <g/>←5  <g/> ");
+  expect(rows().map((r) => r.querySelector(".hold-cmpf-g")?.textContent)).toEqual(["", "←", "", "", "←", ""]);
   expect(rows()[4]!.querySelector("mark")?.textContent).toBe(" ");
 });
 
@@ -81,6 +83,71 @@ test("the bar: Suivante, Précédente, Alt ↓ and Alt ↑, Ignorer les espaces;
   fireEvent.keyDown(text, { key: "Escape" });
   fireEvent.click(screen.getByRole("button", { name: "Fermer" }));
   expect(calls("compare_files_close")).toEqual([{ id: 4 }, { id: 4 }]);
+});
+
+test("taking a block: the arrows and Alt ← Alt →, never toward a side read only; Ctrl Z and Ctrl Y", async () => {
+  render(<CompareFilesDialog view={view("differences")} />);
+  await waitFor(() => expect(rows()).toHaveLength(6));
+  expect(screen.queryByRole("button", { name: "→" })).toBeNull();
+  // (the right is read only: « Enregistrer » is the left's from the opening)
+  expect(screen.getByRole("button", { name: "Enregistrer à gauche" })).toBeTruthy();
+  fireEvent.click(within(rows()[1]!).getByRole("button", { name: "←" }));
+  const text = screen.getByRole("table");
+  // (Alt ←: the current difference, the second; Alt →: toward the right, read only, nothing)
+  fireEvent.keyDown(text, { key: "ArrowLeft", altKey: true });
+  fireEvent.keyDown(text, { key: "ArrowRight", altKey: true });
+  expect(calls("compare_files_take")).toEqual([
+    { id: 4, diff: 0, toward: "left" },
+    { id: 4, diff: 1, toward: "left" },
+  ]);
+  fireEvent.keyDown(text, { key: "z", ctrlKey: true });
+  fireEvent.keyDown(text, { key: "Y", ctrlKey: true });
+  expect(calls("compare_files_undo")).toEqual([{ id: 4 }]);
+  expect(calls("compare_files_redo")).toEqual([{ id: 4 }]);
+  // (nothing changed: « Enregistrer » is greyed and Ctrl S does nothing; « Copier vers… » can go)
+  const saveButton = screen.getByRole("button", { name: "Enregistrer à gauche" });
+  expect(saveButton.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.keyDown(text, { key: "s", ctrlKey: true });
+  fireEvent.click(saveButton);
+  expect(calls("compare_files_save")).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: "Copier vers la gauche" }));
+  expect(calls("compare_files_copy_to")).toEqual([{ id: 4, side: "left" }]);
+});
+
+test("a side changed: « ● modifié », Enregistrer and Ctrl S on it, « Copier vers… » greyed, the question before closing", async () => {
+  const changed = { ...view("differences"), left: { ...view("differences").left, modified: true } };
+  render(<CompareFilesDialog view={changed} />);
+  await waitFor(() => expect(rows()).toHaveLength(6));
+  expect(screen.getByTitle(changed.left.path).nextSibling?.textContent).toMatch(/^● modifié · /);
+  const text = screen.getByRole("table");
+  fireEvent.keyDown(text, { key: "s", ctrlKey: true });
+  fireEvent.click(screen.getByRole("button", { name: "Enregistrer à gauche" }));
+  expect(calls("compare_files_save")).toEqual([
+    { id: 4, side: "left" },
+    { id: 4, side: "left" },
+  ]);
+  const copyLeft = screen.getByRole("button", { name: "Copier vers la gauche" });
+  expect(copyLeft.getAttribute("aria-disabled")).toBe("true");
+  expect(copyLeft.title).toBe("Enregistrez ou annulez d’abord vos changements");
+  fireEvent.click(copyLeft);
+  expect(calls("compare_files_copy_to")).toEqual([]);
+  // (Échap: the question, not the closing; « Annuler » goes back to the screen)
+  fireEvent.keyDown(text, { key: "Escape" });
+  const ask = screen.getByRole("alertdialog", { name: "Enregistrer les changements ?" });
+  expect(ask.querySelector("p")?.textContent).toBe("« logo.svg », à gauche, a des changements qui ne sont pas enregistrés.");
+  expect(calls("compare_files_close")).toEqual([]);
+  fireEvent.click(within(ask).getByRole("button", { name: "Annuler" }));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  // (« Fermer »: the question again; « Ne pas enregistrer » closes without saving)
+  fireEvent.click(screen.getByRole("button", { name: "Fermer" }));
+  fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Ne pas enregistrer" }));
+  expect(calls("compare_files_close")).toEqual([{ id: 4 }]);
+  expect(calls("compare_files_save")).toHaveLength(2);
+  // (« Enregistrer » in the question: saved, then closed)
+  fireEvent.click(screen.getByRole("button", { name: "Fermer" }));
+  fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Enregistrer" }));
+  expect(calls("compare_files_save")).toHaveLength(3);
+  expect(invoke.mock.calls.map(([c]) => c).slice(-2)).toEqual(["compare_files_save", "compare_files_close"]);
 });
 
 test("spaces ignored: the count in bold, what is ignored and the place after it", () => {
@@ -115,7 +182,19 @@ test("the verdict alone: the same bytes, not text, too big, a file not read; no 
     "",
   ]);
   expect(fixture.tooBig.verdict.firstDifference.split(" : ")[1]).toMatch(/^à la position 1.042$/);
+  // (from « Comparer les dossiers », two files that differ: « Copier vers… » and its note; no « Enregistrer »)
+  expect(
+    screen.getByText(
+      "Rien à modifier : ce fichier se compare, il ne s’ouvre pas en texte. « Copier vers… » copie le fichier entier à la synchronisation.",
+    ),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Copier vers la droite" }));
+  expect(calls("compare_files_copy_to")).toEqual([{ id: fixture.tooBig.id, side: "right" }]);
+  expect(screen.queryByRole("button", { name: /^Enregistrer/ })).toBeNull();
+  cleanup();
+  render(<CompareFilesDialog view={{ ...view("tooBig"), fromCompare: false }} />);
   expect(screen.getByText("Rien à modifier : ce fichier se compare, il ne s’ouvre pas en texte.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Copier/ })).toBeNull();
   cleanup();
   render(<CompareFilesDialog view={view("failed")} />);
   expect(screen.getByRole("status").textContent).toBe("Lecture impossible : le fichier est utilisé par un autre programme.");

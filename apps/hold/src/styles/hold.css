@@ -5298,3 +5298,20 @@ input:focus-visible {
   color: var(--at-ink2);
   font-size: var(--text-xs);
 }
+/* (« Fermer » on the left, « Copier vers… » and « Enregistrer » on the right; « Fermer » alone on the right) */
+.hold-cmpf .hold-modal-buttons {
+  justify-content: flex-start;
+}
+.hold-cmpf .hold-modal-buttons > .is-push {
+  margin-left: auto;
+}
+.hold-modal.hold-cmpf-ask {
+  width: min(460px, calc(100vw - 32px));
+}
+.hold-cmpf-ask p {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+.hold-cmpf-ask .hold-modal-buttons > .is-left {
+  margin-right: auto;
+}
