@@ -304,7 +304,8 @@ fn alt_f9_opens_its_window() {
     // into itself, whatever its folder
     for to in [ZIP, r"a.zip\x", r"E:\ARCH\A.ZIP\"] {
         assert!(submit(&mut core, to).is_empty(), "{to}");
-        assert_eq!(window(&core).refusal.as_deref(), Some(READ_ONLY), "{to}");
+        let itself = Some(crate::messages::ARCHIVE_NOT_INTO_ITSELF);
+        assert_eq!(window(&core).refusal.as_deref(), itself, "{to}");
     }
     assert!(submit(&mut core, " ").is_empty());
     let refusal = window(&core).refusal;
@@ -332,7 +333,8 @@ fn alt_f9_opens_its_window() {
     assert_eq!(d.text, "Extraire « a.zip » vers :");
     assert_eq!(d.field.unwrap().value, r"E:\arch\");
     assert!(submit(&mut core, "ici").is_empty());
-    assert_eq!(window(&core).refusal.as_deref(), Some(READ_ONLY));
+    let itself = Some(crate::messages::ARCHIVE_NOT_INTO_ITSELF);
+    assert_eq!(window(&core).refusal.as_deref(), itself);
     let fx = submit(&mut core, r"E:\arch\");
     assert_eq!(fx.dest_checks.len() + fx.ops.len(), 1);
 }

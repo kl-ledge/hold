@@ -185,6 +185,12 @@ pub const DROP_MOVE_STARTED: &str =
     "Déplacement lancé : il passe par la file des copies. Ctrl Z l'annule.";
 /// Why nothing is written in an archive.
 pub const ARCHIVE_READ_ONLY: &str = "Cette archive est en lecture seule.";
+/// Why the Copy window refuses a destination typed in an archive Hold changes: it copies into the
+/// one it proposes only (lot 8, decision 224).
+pub const COPY_INTO_ARCHIVE_AS_PROPOSED: &str =
+    "Pour copier dans une archive, gardez la destination que propose la fenêtre.";
+/// Why an archive is not extracted into itself, or into a folder of it (lot 8, decision 224).
+pub const ARCHIVE_NOT_INTO_ITSELF: &str = "Une archive ne s'extrait pas dans elle-même.";
 
 /// Why Ctrl V writes no text nor picture in an archive or in a search's results (lot 8).
 pub const NO_PASTE_HERE: &str = "Pas de collage ici.";
