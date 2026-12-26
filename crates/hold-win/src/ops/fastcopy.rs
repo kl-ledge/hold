@@ -71,11 +71,11 @@ use windows::core::{HRESULT, PCWSTR};
 
 use super::engine_guard::{self as guard, NoShellEngine, PartlyDone};
 use super::fastdelete::{AsCopied, Stay, remove_verified, tell_what_stays};
-use super::fileops::{self, Left, NoRoom, Tracker, Transfer, lock};
+use super::fileops::{self, Left, NoRoom, Tracker, Transfer, lock, path_key};
 use crate::disk::{DiskKind, disk_kind};
 use crate::exact;
 use crate::trace::trace;
-use crate::wide::{long_path, may_name_another};
+use crate::wide::long_path;
 
 /// Files above this size are started first (they set the pace; small ones fill the gaps).
 const BIG: u64 = 8 << 20;
@@ -1838,8 +1838,8 @@ fn in_parts(
 }
 
 /// The places of the files of a move left to the shell's engine, of `left` (source, place), that it
-/// did move. The operation's results do not tell: they are without the single files
-/// ([`leftover_tracker`]) and without what replaced a file that was there.
+/// did move. The operation's results do not tell: they are without what replaced a file that was
+/// there, what is in a folder they have, and what [`as_given`] is not sure of.
 fn moved_since(left: &[(PathBuf, PathBuf)]) -> impl Iterator<Item = String> {
     let gone = |src: &Path| {
         exact::symlink_metadata(src).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
@@ -1910,6 +1910,7 @@ fn finish(
             None => by_dir.push((d, vec![one])),
         }
     }
+    let whole: HashSet<&Path> = out.undo.iter().map(|(_, to)| to.as_path()).collect();
     for (d, fs) in by_dir {
         let t = leftover_tracker(tracker);
         let done = fileops::transfer_to_places(kind, &fs, d, t.clone());
@@ -1923,11 +1924,12 @@ fn finish(
         };
         lock(&tracker.landed).extend(landed.into_iter().filter_map(there));
         lock(&tracker.gone).append(&mut lock(&t.gone));
-        // (moved by Hold's own rename after all: the shell is not given such a name)
-        let moved = std::mem::take(&mut *lock(&t.results));
-        lock(&tracker.results).extend((moved.into_iter()).filter(|(from, _)| {
-            kind == Transfer::Move && may_name_another(from) && sources.contains(from)
-        }));
+        // (what is in a folder the operation made or moved is undone with it)
+        if !d.ancestors().any(|up| whole.contains(up)) {
+            let mut its = as_given(&lock(&t.results), &fs, d);
+            its.retain(|(_, to)| exact::symlink_metadata(to).is_ok());
+            lock(&tracker.results).append(&mut its);
+        }
         ok &= absorb_no_shell(done, fs.len(), &mut left)?;
     }
     if kind == Transfer::Copy {
@@ -2056,8 +2058,53 @@ fn refuse(out: &mut Outcome, tracker: &Tracker) {
     out.undo.retain(|(_, to)| !under(to));
 }
 
+/// The `results` of the shell's engine for the files `fs` (source, place), given to it for the folder
+/// `d`, spelled as they were given: it may write what is above otherwise (`RUNNER~1`, or another
+/// case). Without those in one of `fs`, and those whose source is not known for sure.
+fn as_given(
+    results: &[(PathBuf, PathBuf)],
+    fs: &[(PathBuf, PathBuf)],
+    d: &Path,
+) -> Vec<(PathBuf, PathBuf)> {
+    fn name_key(p: &Path) -> Option<String> {
+        Some(p.file_name()?.to_string_lossy().to_lowercase())
+    }
+    // (`None`: several, as in a folder where case counts)
+    fn only_one(
+        fs: &[(PathBuf, PathBuf)],
+        key: impl Fn(&Path) -> Option<String>,
+    ) -> HashMap<String, Option<&Path>> {
+        let mut by = HashMap::new();
+        for (s, _) in fs {
+            let Some(key) = key(s) else { continue };
+            by.entry(key)
+                .and_modify(|one| *one = None)
+                .or_insert(Some(s.as_path()));
+        }
+        by
+    }
+    let exact: HashSet<&Path> = fs.iter().map(|(s, _)| s.as_path()).collect();
+    let by_path = only_one(fs, |p| Some(path_key(p)));
+    let by_name = only_one(fs, name_key);
+    let depth = d.components().count() + 1;
+    let given = |(from, to): &(PathBuf, PathBuf)| {
+        let name = to
+            .file_name()
+            .filter(|_| to.components().count() == depth)?;
+        let of = match exact.get(from.as_path()) {
+            Some(of) => of,
+            None => match by_path.get(&path_key(from)) {
+                Some(of) => (*of)?,
+                None => (*by_name.get(&name_key(from)?)?)?,
+            },
+        };
+        Some((of.to_path_buf(), d.join(name)))
+    };
+    results.iter().filter_map(given).collect()
+}
+
 /// The tracker for the single files Hold's engine could not write, handed to the shell's
-/// engine. Its results stay its own (those files' undo is covered by their folder), but its
+/// engine. Its results stay its own until [`finish`] takes those that no folder's undo covers; its
 /// progress goes to the operation's card and the card's Pause and Stop hold it.
 pub(super) fn leftover_tracker(main: &Arc<Tracker>) -> Arc<Tracker> {
     let to = main.clone();
