@@ -58,7 +58,9 @@ impl Core {
         if self.unplugged(&self.ops.cut[at].copy).is_some() {
             return fx;
         }
-        let c = self.ops.cut.remove(at).copy;
+        let cut = self.ops.cut.remove(at);
+        self.ops.resuming.push(cut.clone());
+        let c = cut.copy;
         let sources = (c.sources.iter())
             .map(|s| Source {
                 path: s.clone(),
@@ -78,6 +80,27 @@ impl Core {
         self.start_op(work, tab, Origin::New, false, &mut fx);
         self.tick_ops();
         fx
+    }
+
+    /// The resume of `work` ended (`kept`: it did not happen, its journal stays, or it left the
+    /// queue before it started): the cut copy comes back as it was, else it is forgotten.
+    pub(super) fn cut_resumed(&mut self, work: &Work, kept: bool) {
+        let Work::Resume { journal, .. } = work else {
+            return;
+        };
+        let Some(at) = self
+            .ops
+            .resuming
+            .iter()
+            .position(|c| &c.copy.journal == journal)
+        else {
+            return;
+        };
+        let cut = self.ops.resuming.remove(at);
+        if kept {
+            self.ops.cut.push(cut);
+            self.ops.cut.sort_by_key(|c| c.id);
+        }
     }
 
     /// « Abandonner »: forgotten; the engine removes its temporary files and its journal. What it

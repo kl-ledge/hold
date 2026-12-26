@@ -752,6 +752,9 @@ pub struct Outcome {
     pub copy: Option<PathBuf>,
     /// Refused: what it would open is a program, by Windows' own word.
     pub program: bool,
+    /// A resume that did not happen ([`Work::Resume`]): its journal stays, and the cut copy is
+    /// offered again.
+    pub cut_kept: bool,
 }
 
 /// What an operation left out without an error, for who would take it for whole.
