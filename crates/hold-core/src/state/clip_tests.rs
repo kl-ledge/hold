@@ -525,3 +525,150 @@ fn grouped_the_copied_row_is_the_drawn_row() {
     let what = core.snapshot().copied.map(|c| c.what);
     assert_eq!(what, Some(CopiedWhat::Row { row: drawn }));
 }
+
+// ---- lot 8: « Étiquette » and « Regrouper par » (decisions 254 and 256) -----------------
+
+/// The labels of `rows`, a separator as `-`, a tick as `✓`.
+fn labels(rows: &[crate::ctxmenu::ExtraItem]) -> Vec<String> {
+    rows.iter()
+        .map(|r| match (r.separator, r.checked) {
+            (true, _) => "-".to_string(),
+            (false, true) => format!("✓{}", r.label),
+            (false, false) => r.label.clone(),
+        })
+        .collect()
+}
+
+#[test]
+fn a_file_s_menu_has_etiquette_before_proprietes_and_its_colours_tick_and_untick() {
+    use crate::ctxmenu::{Anchor, Place};
+    use crate::tags::TagColor;
+    let mut core = sample();
+    let fx = right_click(&mut core, MenuAt::Row(row("a.txt")));
+    let more = &menu_of(&fx).more;
+    assert_eq!(labels(more), ["Étiquette", "-"]);
+    let before = Place::Before(Anchor::Verb("properties".to_string()));
+    assert!(more.iter().all(|r| r.place == before), "{more:?}");
+    let colours = [
+        "Rouge",
+        "Orange",
+        "Jaune",
+        "Vert",
+        "Bleu",
+        "Violet",
+        "-",
+        "Sans étiquette",
+    ];
+    assert_eq!(labels(&more[0].children), colours);
+    assert_eq!(more[0].children[0].swatch, Some(TagColor::Red));
+    assert_eq!(more[0].children[7].swatch, None);
+    // a colour chosen: the file has it, and the menu ticks it next time
+    choose(
+        &mut core,
+        MenuAt::Row(row("a.txt")),
+        HoldAction::Tag(TagColor::Blue),
+    );
+    assert_eq!(core.tags.tags_of(&p(r"D:\x\a.txt")), [TagColor::Blue]);
+    let fx = right_click(&mut core, MenuAt::Row(row("a.txt")));
+    assert_eq!(labels(&menu_of(&fx).more[0].children)[4], "✓Bleu");
+    // « Sans étiquette »: none left
+    choose(&mut core, MenuAt::Row(row("a.txt")), HoldAction::TagClear);
+    assert!(core.tags.tags_of(&p(r"D:\x\a.txt")).is_empty());
+}
+
+#[test]
+fn several_entries_tick_only_the_colours_all_of_them_have() {
+    use crate::tags::TagColor;
+    let mut core = sample();
+    choose(
+        &mut core,
+        MenuAt::Row(row("a.txt")),
+        HoldAction::Tag(TagColor::Red),
+    );
+    choose(
+        &mut core,
+        MenuAt::Row(row("b.txt")),
+        HoldAction::Tag(TagColor::Red),
+    );
+    choose(
+        &mut core,
+        MenuAt::Row(row("b.txt")),
+        HoldAction::Tag(TagColor::Green),
+    );
+    mark(&mut core, "a.txt");
+    mark(&mut core, "b.txt");
+    let fx = right_click(&mut core, MenuAt::Selection);
+    let ticks = labels(&menu_of(&fx).more[0].children);
+    assert_eq!(&ticks[..4], ["✓Rouge", "Orange", "Jaune", "Vert"]);
+}
+
+#[test]
+fn the_background_s_menu_has_regrouper_par_with_the_tab_s_choice_ticked() {
+    use crate::groups::GroupBy;
+    let mut core = sample();
+    let fx = right_click(&mut core, MenuAt::Background);
+    let more = &menu_of(&fx).more;
+    assert_eq!(labels(more), ["Regrouper par", "-"]);
+    assert_eq!(
+        labels(&more[0].children),
+        [
+            "✓Rien",
+            "Type",
+            "Date de modification",
+            "Taille",
+            "Étiquette",
+            "État Git"
+        ]
+    );
+    choose(
+        &mut core,
+        MenuAt::Background,
+        HoldAction::GroupBy(GroupBy::Type),
+    );
+    assert_eq!(tab_view(&core).group_by, GroupBy::Type);
+    let fx = right_click(&mut core, MenuAt::Background);
+    assert_eq!(labels(&menu_of(&fx).more[0].children)[1], "✓Type");
+}
+
+#[test]
+fn the_actions_etiquette_and_regrouper_par_open_their_rows_alone() {
+    use crate::groups::GroupBy;
+    let mut core = sample();
+    cursor_on(&mut core, "a.txt");
+    let fx = act(&mut core, Action::Tag);
+    let menu = menu_of(&fx);
+    assert_eq!(
+        (&menu.target, menu.menu_for, menu.at),
+        (&MenuTarget::Own, MenuFor::Alone, None)
+    );
+    assert_eq!(labels(&menu.more).len(), 8);
+    assert!(crate::ctxmenu::extras_for(MenuFor::Alone).is_empty());
+    let menu = menu.menu;
+    core.on_menu(
+        menu,
+        MenuChoice::Hold(HoldAction::Tag(crate::tags::TagColor::Purple)),
+    );
+    assert_eq!(
+        core.tags.tags_of(&p(r"D:\x\a.txt")),
+        [crate::tags::TagColor::Purple]
+    );
+    let fx = act(&mut core, Action::GroupBy);
+    let menu = menu_of(&fx);
+    assert_eq!(menu.menu_for, MenuFor::Alone);
+    assert_eq!(labels(&menu.more)[0], "✓Rien");
+    let menu = menu.menu;
+    core.on_menu(menu, MenuChoice::Hold(HoldAction::GroupBy(GroupBy::Size)));
+    assert_eq!(tab_view(&core).group_by, GroupBy::Size);
+}
+
+#[test]
+fn a_colour_s_dot_is_a_disc_in_a_clear_square() {
+    use crate::ctxmenu::{SWATCH_SIZE, swatch_pixels};
+    use crate::tags::TagColor;
+    let px = swatch_pixels(TagColor::Red);
+    assert_eq!(px.len(), SWATCH_SIZE * SWATCH_SIZE);
+    // BGRA, the middle opaque, the corners clear
+    assert_eq!(px[8 * SWATCH_SIZE + 8], [0x3a, 0x4a, 0xd6, 255]);
+    assert_eq!(px[0], [0, 0, 0, 0]);
+    assert_eq!(px[SWATCH_SIZE * SWATCH_SIZE - 1], [0, 0, 0, 0]);
+}
