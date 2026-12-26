@@ -277,6 +277,8 @@ impl Core {
                     MenuFor::Folder {
                         favorite: self.is_favorite(&one.path),
                     }
+                } else if tab.shows_flat() {
+                    MenuFor::FlatFile
                 } else {
                     MenuFor::File
                 },
@@ -406,6 +408,13 @@ impl Core {
                 }
             }
             HoldAction::CopyToOther => self.copy_out(p, t, sources.clone()),
+            HoldAction::GoToFolder => {
+                if let [one] = sources.as_slice()
+                    && self.cursor_on_name(p, t, &one.name)
+                {
+                    self.flat_to_file(p, t, &mut fx);
+                }
+            }
         }
         self.follow_preview(&mut fx);
         fx

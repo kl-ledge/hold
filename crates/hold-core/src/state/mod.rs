@@ -24,6 +24,7 @@ mod drops;
 mod duplicates;
 mod favorites;
 mod filters;
+mod flat;
 mod intents;
 mod jumps;
 mod kept;
@@ -77,6 +78,8 @@ mod extract_tests;
 mod favorite_tests;
 #[cfg(test)]
 mod filter_tests;
+#[cfg(test)]
+mod flat_tests;
 #[cfg(test)]
 mod jump_tests;
 #[cfg(test)]

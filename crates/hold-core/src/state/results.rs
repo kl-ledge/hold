@@ -251,7 +251,7 @@ pub(crate) struct Results {
 }
 
 impl Results {
-    fn store(&self) -> ResultsStore {
+    pub(super) fn store(&self) -> ResultsStore {
         ResultsStore {
             id: self.place.id,
             entries: Some(self.hits.clone().into()),
@@ -376,7 +376,11 @@ impl Core {
         }
         let (p, t) = self.active();
         let tab = self.tab(p, t);
-        let filled = tab.results.as_ref().filter(|_| tab.shows_results());
+        // (a flat view's: the window for its folder, as from the folder)
+        let filled = tab
+            .results
+            .as_ref()
+            .filter(|_| tab.shows_results() && !tab.shows_flat());
         let (rule, from) = match filled {
             Some(r) => (r.place.rule.clone(), Some(tab.id)),
             None => {
