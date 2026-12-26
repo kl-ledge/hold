@@ -317,7 +317,11 @@ pub fn setup(app: &mut App, started: Instant, asked: OpenRequest) -> tauri::Resu
     // (the copies' journals, which the next start finds when one is cut off: lot 8; before the
     // hub, which looks for them as it starts)
     if let Some(dir) = journal_dir() {
-        hold_win::ops::fastcopy::set_journal_dir(dir);
+        hold_win::ops::fastcopy::set_journal_dir(dir.clone());
+        // (and the archives being changed: what an end cut off left goes, on a worker; decision
+        // 190)
+        hold_engine::edits::set_dir(dir);
+        std::thread::spawn(hold_engine::edits::sweep);
     }
     let icons = Arc::new(Icons::new(Arc::new(ShellPainter::new())));
     app.manage(icons.clone());

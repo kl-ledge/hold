@@ -1110,6 +1110,7 @@ fn zip_at(inner: &str) -> Place {
         file: ZIP.into(),
         inner: inner.into(),
         kind: String::new(),
+        editable: false,
     })
 }
 

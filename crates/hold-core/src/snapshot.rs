@@ -776,7 +776,7 @@ impl Core {
                 }),
             archive: archive
                 .filter(|a| !a.kind.is_empty())
-                .map(|a| messages::archive_label(&a.kind)),
+                .map(|a| messages::archive_label(&a.kind, a.editable)),
             drive,
             sort: tab.sort,
             view: tab.view,
