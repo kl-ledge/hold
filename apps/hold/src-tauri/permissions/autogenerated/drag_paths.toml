@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-drag-paths"
+description = "Enables the drag_paths command without any pre-configured scope."
+commands.allow = ["drag_paths"]
+
+[[permission]]
+identifier = "deny-drag-paths"
+description = "Denies the drag_paths command without any pre-configured scope."
+commands.deny = ["drag_paths"]

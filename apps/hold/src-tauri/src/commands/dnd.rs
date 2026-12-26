@@ -3,12 +3,13 @@
 //!
 //! Only the page calls these (PR 15). The window's drop handler is Tauri's own: it hands the page
 //! the paths, the place and the keys, and nothing in Rust listens to it, so a drop does nothing
-//! until the page asks (decision 146). All three are `async`: the first reads the state under its
-//! lock, the second reads the disk, the third waits for the drag to end.
+//! until the page asks (decision 146). All are `async`: `drop_hint`, `drag_paths` and
+//! `row_folder` read the state under its lock, `drop_files` reads the disk, `drag_out` waits for
+//! the drag to end, `drag_keys` asks Windows.
 
 use std::path::PathBuf;
 
-use hold_core::dnd::{DropEffect, DropKeys};
+use hold_core::dnd::{DragKeys, DropEffect, DropKeys};
 use hold_core::listing::TabId;
 use hold_core::state::DropHint;
 use tauri::{AppHandle, WebviewWindow};
@@ -51,6 +52,30 @@ pub async fn drag_out(window: WebviewWindow, paths: Vec<PathBuf>) -> Option<Drop
         tauri::async_runtime::spawn_blocking(move || hold_win::dnd::drag_out(owner, paths));
     // (a data object the shell would not make: nothing is dragged, as Explorer does nothing)
     dragged.await.ok()?.ok()?
+}
+
+/// Ctrl, Shift, Alt and the secondary button as they are held now: the page asks at each step
+/// of a drag over Hold, since its own events do not carry them while Windows drags, and keeps
+/// the last for the drop (decision 158).
+#[tauri::command]
+pub async fn drag_keys() -> DragKeys {
+    hold_win::dnd::drag_keys()
+}
+
+/// The paths a drag pressed on row `row` of tab `tab`'s list drawn at `generation` takes out of
+/// Hold: the marked entries when the row is one of them; none for an older generation or a row
+/// not taken, and then the page does not drag (decision 156).
+#[tauri::command]
+pub async fn drag_paths(app: AppHandle, tab: TabId, generation: u64, row: u32) -> Vec<PathBuf> {
+    hub(&app).drag_paths(tab, generation, row)
+}
+
+/// The folder a drag hovering row `row` of tab `tab`'s list drawn at `generation` drops into:
+/// a folder's path, the parent folder for `..`; `None` for a file or an older generation
+/// (decision 157).
+#[tauri::command]
+pub async fn row_folder(app: AppHandle, tab: TabId, generation: u64, row: u32) -> Option<PathBuf> {
+    hub(&app).row_folder(tab, generation, row)
 }
 
 #[cfg(test)]
