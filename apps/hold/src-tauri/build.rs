@@ -10,6 +10,8 @@ fn main() {
             "sort_by",
             "mark_row",
             "mark_range",
+            "drag_mark",
+            "drag_mark_end",
             "mark_mask",
             "end_mark_run",
             "navigate",
