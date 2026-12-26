@@ -56,11 +56,11 @@ use hold_core::settings::Settings;
 use hold_core::settings::Terminal;
 use hold_core::snapshot::Snapshot;
 use hold_core::state::{
-    AccountJob, CommandJob, CommandKind, CompareEnd, CompareJob, CompareLines, Conflict,
-    ConnectError, ConnectJob, Content, CopiedFrom, Core, DestRefused, EditJob, Effects,
-    FavoriteCheckJob, FileFault, FindJob, FindProgress, HereEnd, HereJob, IndexRoots,
+    AccountJob, CommandJob, CommandKind, CompareEnd, CompareFilesJob, CompareJob, CompareLines,
+    Conflict, ConnectError, ConnectJob, Content, CopiedFrom, Core, DestRefused, EditJob, Effects,
+    FavoriteCheckJob, FileFault, FilesRead, FindJob, FindProgress, HereEnd, HereJob, IndexRoots,
     KEYMAP_FILE_MAX, KeymapFileJob, ListJob, LookJob, PasswordJob, Refusal, SearchJob,
-    SettingsFile, SortJob, TerminalJob, TrialFailure, TrialJob, ViewToken, WatchJob,
+    SettingsFile, SortJob, TerminalJob, TrialFailure, TrialJob, Unreadable, ViewToken, WatchJob,
 };
 use hold_core::terminal::Installed;
 
@@ -69,12 +69,12 @@ use crate::clip::{ClipSink, ClipSource, Clipboard};
 use crate::disk_usage::{Measurer, UsageSink};
 use crate::drives::DrivesSink;
 use crate::duplicates::DupSink;
-use crate::finder::{self, FindSink, Finder, Found};
+use crate::finder::{self, FindSink, FindSkip, Finder, Found};
 use crate::git::GitSource;
 use crate::icons::Icons;
 use crate::lister::{DirSource, Lister, ListingSink};
 use crate::menu::{MenuSink, MenuSource, Menus};
-use crate::ops::{OpSink, OpSource, Operations};
+use crate::ops::{OpSink, OpSource, Operations, words};
 use crate::preview::{PreviewSink, PreviewSource, Previews};
 use crate::remote::{RemoteDirs, RemoteSource};
 use crate::results::ResultsDirs;
@@ -333,6 +333,8 @@ struct Inner {
     dirs: Arc<dyn DirSource>,
     /// What stops the comparison under way, if one runs: one at a time.
     comparing: Mutex<Option<Arc<AtomicBool>>>,
+    /// What stops the reading of « Comparer deux fichiers » under way: one at a time.
+    reading_files: Mutex<Option<Arc<AtomicBool>>>,
     me: Weak<Inner>,
 }
 
@@ -516,6 +518,7 @@ impl Hub {
                 find_runs: Arc::default(),
                 dirs,
                 comparing: Mutex::default(),
+                reading_files: Mutex::default(),
                 me: me.clone(),
             }
         });
@@ -698,6 +701,59 @@ impl Hub {
         lock(&self.inner.core).compare_lines(id, start, count)
     }
 
+    /// Rows of « Comparer deux fichiers » `id` (lot 8, PR 34, decision 243), read under the
+    /// lock: nothing changes, no disk.
+    pub fn compare_files_lines(
+        &self,
+        id: u64,
+        start: usize,
+        count: usize,
+    ) -> Option<hold_core::state::CompareFilesLines> {
+        lock(&self.inner.core).compare_files_lines(id, start, count)
+    }
+
+    /// « Enregistrer » `side` of « Comparer deux fichiers » `id` (decision 240): written off the
+    /// lock, then the screen told, before the answer. Not for the window's thread.
+    pub fn compare_files_save(
+        &self,
+        id: u64,
+        side: hold_core::state::FileSide,
+        force: bool,
+    ) -> hold_core::state::CompareFilesSaved {
+        self.compare_files_save_in(id, side, force, &crate::compare_files::RecycleBin)
+    }
+
+    pub(crate) fn compare_files_save_in(
+        &self,
+        id: u64,
+        side: hold_core::state::FileSide,
+        force: bool,
+        bin: &dyn crate::compare_files::Bin,
+    ) -> hold_core::state::CompareFilesSaved {
+        let closed = || hold_core::state::CompareFilesSaved::Refused {
+            reason: hold_core::state::SAVE_CLOSED.into(),
+        };
+        // (in the intents' queue, after those sent before it: a key typed just before Ctrl S is
+        // in the text written)
+        let (job, gave_job) = mpsc::channel();
+        self.intent_wait(move |core| {
+            let _ = job.send(core.compare_files_save_job(id, side, force));
+            Effects::default()
+        });
+        let job = match gave_job.recv() {
+            Ok(Ok(job)) => job,
+            Ok(Err(answer)) => return answer,
+            Err(_) => return closed(),
+        };
+        let written = crate::compare_files::save(&job, bin);
+        let (answer, gave) = mpsc::channel();
+        self.intent_wait(move |core| {
+            let _ = answer.send(core.on_compare_files_saved(id, side, job.text, written));
+            Effects::default()
+        });
+        gave.recv().unwrap_or_else(|_| closed())
+    }
+
     /// Les doublons of the measure open (lot 8, PR 20), read under the lock: nothing changes,
     /// no disk. Nothing calls it before the front of PR 21.
     pub fn duplicates_view(&self) -> Option<hold_core::state::DuplicatesView> {
@@ -876,6 +932,7 @@ impl Drop for Hub {
         }
         self.inner.pacer.stop();
         self.inner.stop_comparing();
+        self.inner.stop_reading_files();
         lock(&self.inner.queue).take();
     }
 }
@@ -1080,6 +1137,7 @@ impl Inner {
         );
         self.searching_here(fx.here_stop, fx.here);
         self.comparing(fx.compare_stop, fx.compare);
+        self.reading_files(fx.compare_files_stop, fx.compare_files);
         self.read_facts(fx.search_facts);
         self.finding(fx.find_stop, fx.find);
         for job in fx.result_facts {
@@ -1427,6 +1485,54 @@ impl Inner {
         }
     }
 
+    /// The reading of « Comparer deux fichiers » under way, if any, stops.
+    fn stop_reading_files(&self) {
+        if let Some(cancel) = lock(&self.reading_files).take() {
+            cancel.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// « Comparer deux fichiers » (lot 8, PR 34): the reading before stopped, then `job` read
+    /// on a `hold-compare-files` thread; what it read goes to the state through the queue. On
+    /// the `hold-intents` thread, the lock released.
+    fn reading_files(&self, stop: bool, job: Option<CompareFilesJob>) {
+        if stop || job.is_some() {
+            self.stop_reading_files();
+        }
+        let Some(job) = job else {
+            return;
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        *lock(&self.reading_files) = Some(cancel.clone());
+        let token = job.token;
+        let me = self.me.clone();
+        let spawned = std::thread::Builder::new()
+            .name("hold-compare-files".into())
+            .spawn(move || {
+                let Some(read) = crate::compare_files::read(&job, &cancel) else {
+                    return;
+                };
+                if let Some(inner) = me.upgrade() {
+                    inner.intent(move |core| {
+                        core.on_compare_files_read(token, read);
+                        Effects::default()
+                    });
+                }
+            });
+        if spawned.is_err() {
+            // (else the screen would say it reads for ever)
+            self.intent(move |core| {
+                core.on_compare_files_read(
+                    token,
+                    FilesRead::Failed {
+                        reason: words::NO_THREAD.into(),
+                    },
+                );
+                Effects::default()
+            });
+        }
+    }
+
     /// Where a search's answer goes: the state, through the queue.
     fn answer(&self) -> Box<dyn FnOnce(u64, Vec<Hit>) + Send> {
         let me = self.me.clone();
@@ -1538,7 +1644,11 @@ impl Inner {
                 me: self.me.clone(),
                 unknown: Mutex::default(),
             });
-            finder.start(job.tab, job.run, job.rule, job.tz, sink);
+            if job.flat {
+                finder.start_flat(job.tab, job.run, job.rule, job.tz, sink);
+            } else {
+                finder.start(job.tab, job.run, job.rule, job.tz, sink);
+            }
         }
     }
 
@@ -2250,10 +2360,12 @@ impl FindSink for FindTo {
                 online: p.online,
                 refused: p.refused,
                 at: p.at,
+                dirs: p.dirs,
             };
             inner.intent(move |core| {
                 core.on_find_progress(tab, generation, progress);
-                Effects::default()
+                // (a flat view's rows held back by its pace)
+                core.find_catch_up(tab, generation)
             });
         }
     }
@@ -2273,10 +2385,24 @@ impl FindSink for FindTo {
             by_index,
             slow: end.slow,
             truncated: end.truncated,
+            dirs: end.dirs,
+            unreadable: end
+                .unreadable
+                .into_iter()
+                .filter_map(|(dir, why)| {
+                    let why = match why {
+                        FindSkip::Refused => Unreadable::Refused,
+                        FindSkip::Locked => Unreadable::Locked,
+                        FindSkip::OnlineOnly => Unreadable::OnlineOnly,
+                        FindSkip::Gone => return None,
+                    };
+                    Some((dir, why))
+                })
+                .collect(),
         };
         inner.intent(move |core| {
             core.on_find_done(tab, generation, done);
-            Effects::default()
+            core.find_catch_up(tab, generation)
         });
         // (the index knows names only)
         if by_index {

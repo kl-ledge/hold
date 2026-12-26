@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, type MouseEvent as ReactMouseEvent } from "react";
 import { useFollowCursor, useKeptPlace, type Steer } from "../lib/followCursor";
 import { iconUrl, isTypeKey } from "../lib/icons";
 import { intents } from "../lib/ipc";
@@ -9,15 +9,17 @@ import { carryOut } from "../lib/dragDrop";
 import { clickWaits, onRows, pressToDrag } from "../lib/dragSelect";
 import { rightClick } from "../lib/contextMenu";
 import { ROW_HIDDEN, ROW_MARKED, type Row, type Copied, type TabView } from "../lib/snapshot";
+import { iconLayout, placeOf, rowAtPoint, rowsBetween, TILE } from "../lib/iconLayout";
 import { lights } from "../lib/copyFlash";
 import { useSettled } from "../lib/useSettled";
 import { useViewport } from "../lib/useViewport";
 import { CopiedLight } from "./CopiedLight";
 import { RenameField } from "./RenameField";
 import { RowIcon } from "./RowIcon";
+import { GroupHead } from "./GroupHead";
+import { TagDots } from "./TagDots";
 
-/** A tile of the Icons view: 112 × 132 px, 8 px apart, 12 px from the edges (the mockup's grid). */
-export const TILE = { width: 112, height: 132, gap: 8, pad: 12 };
+export { TILE };
 /** The box a tile's picture fits in: a 72 px icon (the mockup's folder), or a thumbnail fitted in it whole (crates/hold-core/src/icons.rs). */
 const ART = { width: 96, height: 80 };
 
@@ -26,6 +28,8 @@ const ART = { width: 96, height: 80 };
  * @param row - The row.
  * @returns `IMG_4102.jpg`.
  */
+const NO_HEADS: readonly number[] = [];
+
 const label = (row: Row) => (row[1] ? `${row[0]}.${row[1]}` : row[0]);
 
 /**
@@ -68,24 +72,26 @@ export function IconGrid({
   const pitchX = TILE.width + TILE.gap;
   const pitchY = TILE.height + TILE.gap;
   const columns = Math.max(1, Math.floor((view.width - 2 * TILE.pad + TILE.gap) / pitchX));
-  const lines = Math.ceil(tab.rowCount / columns);
   const pageLines = Math.max(1, Math.floor((view.height - TILE.pad) / pitchY));
-  const firstLine = Math.max(0, Math.floor((view.top - TILE.pad) / pitchY));
-  const first = firstLine * columns;
-  const last = Math.min(tab.rowCount - 1, (firstLine + pageLines + 1) * columns - 1);
-  const from = Math.max(0, (firstLine - pageLines) * columns);
-  const to = Math.min(tab.rowCount - 1, (firstLine + 2 * pageLines + 2) * columns - 1);
+  // (a grouped list: each group's band across the width, its tiles on lines of their own; decision 258)
+  const heads = tab.groupRows ?? NO_HEADS;
+  const layout = useMemo(() => iconLayout(tab.rowCount, heads, columns), [tab.rowCount, heads, columns]);
+  const shown = rowsBetween(layout, view.top, view.top + view.height) ?? [0, -1];
+  const around = rowsBetween(layout, view.top - view.height, view.top + 2 * view.height) ?? [0, -1];
+  const [first, last] = shown;
+  const [from, to] = around;
+  const cursorAt = placeOf(layout, tab.cursor) ?? { top: TILE.pad, height: TILE.height };
   const listKey = `${tab.id}:${tab.path}`;
   const settled = useSettled(listKey, first, last);
   const scale = window.devicePixelRatio || 1;
 
   useEffect(() => onLayout(pageLines * columns, columns), [pageLines, columns, onLayout]);
   useEffect(() => cache.ensure(first, last), [cache, first, last, tab.generation, tab.rowCount]);
-  const put = useFollowCursor(ref, listKey, TILE.pad + Math.floor(tab.cursor / columns) * pitchY, TILE.height, view.height, steer, scrolled);
+  const put = useFollowCursor(ref, listKey, cursorAt.top, cursorAt.height, view.height, steer, scrolled);
   // (a drag reads the grid as it is when the pointer moves, not as it was pressed)
-  const now = useRef({ tab, columns });
+  const now = useRef({ tab, layout });
   useLayoutEffect(() => {
-    now.current = { tab, columns };
+    now.current = { tab, layout };
   });
   const press = (e: ReactMouseEvent<HTMLDivElement>) => {
     const grid = ref.current;
@@ -99,12 +105,10 @@ export function IconGrid({
       generation,
       // (in the order of the tiles: the line under the pointer, the column nearest it)
       rowAt: (x, y) => {
-        const { tab: drawn, columns: across } = now.current;
+        const { tab: drawn, layout: laid } = now.current;
         if (drawn.rowCount === 0) return null;
         const box = grid.getBoundingClientRect();
-        const line = Math.max(0, Math.floor((y - box.top + grid.scrollTop - TILE.pad) / pitchY));
-        const column = Math.min(across - 1, Math.max(0, Math.floor((x - box.left + grid.scrollLeft - TILE.pad) / pitchX)));
-        return Math.min(drawn.rowCount - 1, line * across + column);
+        return rowAtPoint(laid, x - box.left + grid.scrollLeft, y - box.top + grid.scrollTop);
       },
       marked: (i) => {
         const drawn = cache.get(i);
@@ -128,6 +132,26 @@ export function IconGrid({
     const marked = drawn !== undefined && (drawn.row[6] & ROW_MARKED) !== 0;
     const generation = drawn?.generation ?? tab.generation;
     const renaming = tab.rename !== null && tab.rename.row === i ? tab.rename : null;
+    const place = placeOf(layout, i);
+    if (place === null) continue;
+    if (place.band) {
+      // (a header known by the view before its row comes: drawn once it has)
+      if (drawn?.row[4] === "group") {
+        tiles.push(
+          <GroupHead
+            key={i}
+            tab={tab.id}
+            row={i}
+            cursor={cursor}
+            drawn={drawn.row}
+            generation={generation}
+            steer={steer}
+            style={{ top: `${place.top}px`, left: `${place.left}px`, right: `${place.left}px` }}
+          />,
+        );
+      }
+      continue;
+    }
     tiles.push(
       <div
         key={i}
@@ -135,7 +159,7 @@ export function IconGrid({
         aria-selected={marked}
         aria-current={cursor ? "true" : undefined}
         className={`hold-tile${cursor ? " is-cursor" : ""}${hidden ? " is-hidden" : ""}${marked ? " is-marked" : ""}`}
-        style={{ left: `${TILE.pad + (i % columns) * pitchX}px`, top: `${TILE.pad + Math.floor(i / columns) * pitchY}px` }}
+        style={{ left: `${place.left}px`, top: `${place.top}px` }}
         data-row={i}
         data-generation={generation}
         data-kind={drawn?.row[4]}
@@ -170,8 +194,11 @@ export function IconGrid({
             {renaming ? (
               <RenameField tab={tab.id} rename={renaming} />
             ) : (
-              <span className="hold-tile-label" style={marked ? undefined : tintOf(drawn.row, colors)}>
-                {label(drawn.row)}
+              <span className="hold-tile-name">
+                {drawn.tags && <TagDots tags={drawn.tags} />}
+                <span className="hold-tile-label" style={marked ? undefined : tintOf(drawn.row, colors)}>
+                  {label(drawn.row)}
+                </span>
               </span>
             )}
           </>
@@ -190,7 +217,7 @@ export function IconGrid({
       onMouseDown={press}
       onContextMenu={(e) => rightClick(e, tab.id, tab.generation, "background")}
     >
-      <div className="hold-grid-body" style={{ height: `${lines > 0 ? 2 * TILE.pad + lines * pitchY - TILE.gap : 0}px` }}>
+      <div className="hold-grid-body" style={{ height: `${layout.height}px` }}>
         {tiles}
       </div>
       {tab.empty && <div className="hold-empty">Ce dossier est vide.</div>}

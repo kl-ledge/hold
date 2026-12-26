@@ -434,6 +434,7 @@ fn progress_says_what_is_read() {
             online: 0,
             refused: 0,
             at: PathBuf::from(r"D:\Projets\2024"),
+            dirs: 0,
         }
     ));
     assert_eq!(
@@ -456,6 +457,7 @@ fn end_line_counts_online_and_refused() {
         by_index: false,
         slow: Vec::new(),
         truncated: false,
+        ..FindEnd::default()
     };
     assert!(core.on_find_done(tab, run, end));
     let r = results(&core);

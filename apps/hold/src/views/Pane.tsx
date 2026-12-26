@@ -181,7 +181,7 @@ export function Pane({
       {tab.results?.excludedLine && <div className="hold-results-note">{tab.results.excludedLine}</div>}
       {tab.view === "details" ? (
         <>
-          <ColumnHeaders tab={tab} cells={cells} aside={aside} onPull={onPull} />
+          <ColumnHeaders tab={tab} cells={cells} aside={aside} columns={columns} onPull={onPull} />
           <FileList
             tab={tab}
             cells={cells}

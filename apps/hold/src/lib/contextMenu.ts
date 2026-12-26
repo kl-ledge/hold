@@ -28,9 +28,16 @@ export function rightClick(
  * @param generation - The generation the list is drawn at.
  * @param cursorRow - The cursor's row in the page, if drawn.
  * @param list - The list, if drawn.
+ * @param at - The selection's whole menu, or (lot 8, decision 256) the rows of « Étiquette » or « Regrouper par » alone.
  */
-export function menuKey(tab: TabId, generation: number, cursorRow: Element | null, list: Element | null): void {
+export function menuKey(
+  tab: TabId,
+  generation: number,
+  cursorRow: Element | null,
+  list: Element | null,
+  at: "selection" | "tag" | "groupBy" = "selection",
+): void {
   const box = (cursorRow ?? list)?.getBoundingClientRect();
   const [x, y] = box ? [box.left + 24, cursorRow ? box.bottom : box.top + 8] : [0, 0];
-  send("context_menu", contextMenu(tab, generation, "selection", x, y));
+  send("context_menu", contextMenu(tab, generation, at, x, y));
 }

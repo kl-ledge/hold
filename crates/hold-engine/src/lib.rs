@@ -17,6 +17,7 @@ pub mod agents;
 pub mod archives;
 pub mod clip;
 pub mod compare;
+pub mod compare_files;
 pub mod disk_usage;
 pub mod drives;
 pub mod duplicates;

@@ -1584,3 +1584,19 @@
     overflow: visible;
   }
 }
+
+/* Lot 8, Affichage › Étiquettes (mockup scene 24): a colour's dot and its name's field a line, 40 px high. */
+.hold-set-tags .hold-set-list {
+  max-width: 420px;
+}
+.hold-set-tags .hold-set-item {
+  min-height: 40px;
+}
+.hold-set-tags .hold-tag-dot {
+  width: 12px;
+  height: 12px;
+}
+.hold-set-tags .hold-set-input {
+  flex: 1 1 auto;
+  height: 28px;
+}
