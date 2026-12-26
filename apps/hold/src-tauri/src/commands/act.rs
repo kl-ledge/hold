@@ -49,6 +49,19 @@ pub fn mark_range(app: AppHandle, tab: TabId, generation: u64, row: u32) {
     hub(&app).intent(move |core| core.mark_range(tab, generation, row));
 }
 
+/// A drag that selects, on the list drawn at `generation`: pressed on `anchor`, now on `row`,
+/// with Ctrl (`add`) or not; the state keeps the marks from before it (decision 161).
+#[tauri::command]
+pub fn drag_mark(app: AppHandle, tab: TabId, generation: u64, anchor: u32, row: u32, add: bool) {
+    hub(&app).intent(move |core| core.drag_mark(tab, generation, anchor, row, add));
+}
+
+/// The drag that selects is over.
+#[tauri::command]
+pub fn drag_mark_end(app: AppHandle) {
+    hub(&app).intent(|core| core.drag_mark_end());
+}
+
 /// « Marquer » (`mark`) or « Démarquer » in the mask dialog, with the masks typed.
 #[tauri::command]
 pub fn mark_mask(app: AppHandle, tab: TabId, mask: String, mark: bool) {
