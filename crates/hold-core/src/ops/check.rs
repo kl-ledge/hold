@@ -83,7 +83,7 @@ pub fn extract(
 ) -> Result<Work, String> {
     dest::not_a_server(&dest).map_err(|e| e.text())?;
     if path::below(&archive, &dest).is_some() {
-        return Err(messages::ARCHIVE_READ_ONLY.to_string());
+        return Err(messages::ARCHIVE_NOT_INTO_ITSELF.to_string());
     }
     Ok(Work::Extract {
         archive,
@@ -131,7 +131,7 @@ pub fn unpack(archives: &[Source], dest: PathBuf, on_conflict: OnConflict) -> Re
         .iter()
         .any(|a| path::below(&a.path, &dest).is_some())
     {
-        return Err(messages::ARCHIVE_READ_ONLY.to_string());
+        return Err(messages::ARCHIVE_NOT_INTO_ITSELF.to_string());
     }
     Ok(Work::Unpack {
         archives: pack::paths_of_each(archives),
@@ -261,16 +261,15 @@ mod tests {
     fn nothing_is_written_in_an_archive_read() {
         let zip = sources(&[(r"D:\x\a.zip", false)]);
         let into = |dest: &str| unpack(&zip, dest.into(), OnConflict::Ask);
-        assert_eq!(
-            into(r"D:\x\A.zip\b"),
-            Err(messages::ARCHIVE_READ_ONLY.into())
-        );
+        // (true of every archive, one Hold changes or not: decision 224)
+        let itself = Err(messages::ARCHIVE_NOT_INTO_ITSELF.into());
+        assert_eq!(into(r"D:\x\A.zip\b"), itself);
         assert!(into(r"D:\x").is_ok());
         let out = |dest: &str| {
             let (base, rule) = (String::new(), OnConflict::Ask);
             extract(r"D:\x\a.zip".into(), Vec::new(), base, dest.into(), rule)
         };
-        assert_eq!(out(r"D:\x\a.zip"), Err(messages::ARCHIVE_READ_ONLY.into()));
+        assert_eq!(out(r"D:\x\a.zip"), itself);
         assert!(out(r"D:\x").is_ok());
     }
 
