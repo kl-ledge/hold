@@ -15,6 +15,7 @@
 pub mod act;
 pub mod agents;
 pub mod compare;
+pub mod compare_files;
 pub mod disk_usage;
 pub mod dnd;
 pub mod drives;
