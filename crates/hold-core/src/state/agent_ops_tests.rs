@@ -68,6 +68,7 @@ pub(super) fn disk(n: u32) -> Lanes {
     Lanes {
         disks: vec![n],
         network: false,
+        connections: Vec::new(),
     }
 }
 
