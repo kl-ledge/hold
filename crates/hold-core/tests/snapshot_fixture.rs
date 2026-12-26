@@ -430,7 +430,7 @@ fn agents_match_fixture() {
 
 /// The copies an earlier Hold left cut off (lot 8): one whose drives are there, one whose
 /// destination drive is not plugged in. Their own fixture, for PR 13's cards; the copies window
-/// opens with them (decision 129).
+/// opens with them (decision 26).
 #[test]
 fn cut_copies_match_fixture() {
     use hold_core::ops::{CutCopy, Mode};

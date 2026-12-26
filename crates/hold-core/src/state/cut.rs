@@ -1,7 +1,7 @@
 //! The copies an earlier Hold left cut off (lot 8, PR 12): the engine finds their journals at the
 //! start ([`Core::on_interrupted`]), and each is resumed as an operation of its own
 //! ([`Core::cut_resume`]) or forgotten ([`Core::cut_discard`]). Their cards are in the copies
-//! window, which opens with them at the start ([`SHOW_CUT_COPIES`], decision 129).
+//! window, which opens with them at the start ([`SHOW_CUT_COPIES`], decision 26).
 
 use std::path::Path;
 
@@ -14,7 +14,7 @@ use crate::ops::{CutCopy, Source, Work};
 use crate::path;
 
 /// The cut copies show in the copies window, which opens with them at the start. On since PR 13
-/// brought their cards: nothing of them was to show before (decision 129).
+/// brought their cards: nothing of them was to show before (decision 26).
 pub(crate) const SHOW_CUT_COPIES: bool = true;
 
 /// A cut copy, as the state keeps it.

@@ -45,8 +45,8 @@ fn core_with(found: Vec<CutCopy>) -> Core {
     core
 }
 
-/// Decision 129: a copy an earlier Hold left cut off comes back at the start as a card, in the
-/// copies window, which opens with it; nothing starts by itself.
+/// Decisions 129 and 26: a copy an earlier Hold left cut off comes back at the start as a card,
+/// in the copies window, which opens with it; nothing starts by itself.
 #[test]
 fn the_window_opens_at_the_start_with_the_cut_copies_cards() {
     let before = ops(&listed(r"D:\x", vec![file("a.txt", 1)]));

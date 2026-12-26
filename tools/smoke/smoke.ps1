@@ -80,12 +80,16 @@ function Step([string]$Name, [scriptblock]$Body) {
 
 # ---- starting and closing ------------------------------------------------------------
 
-# Starts Hold with settings of its own: $AppData takes the place of %APPDATA%.
+# Starts Hold with settings of its own: $AppData takes the place of %APPDATA%, and its « Local »
+# the place of %LOCALAPPDATA%, so that the copies' journals (lot 8), the thumbnails and the index
+# stay under $Work: a copy cut short here never waits on a card in the account's own Hold.
+function Get-LocalAppData([string]$AppData) { Join-Path $AppData 'Local' }
+
 function Start-Hold([string]$Name, [string]$AppData) {
     New-Item -ItemType Directory -Force $AppData | Out-Null
     $script:TraceFile = Join-Path $AppData 'Hold\trace.log'
     $script:Stderr = Join-Path $Out "$Name-stderr.log"
-    $environment = @{ APPDATA = $AppData; HOLD_TRACE = '1'; RUST_BACKTRACE = '1' }
+    $environment = @{ APPDATA = $AppData; LOCALAPPDATA = (Get-LocalAppData $AppData); HOLD_TRACE = '1'; RUST_BACKTRACE = '1' }
     $script:Hold = Start-Process $Exe -PassThru -Environment $environment -RedirectStandardError $script:Stderr
     # (the exit code is only kept for who holds the handle)
     [void]$script:Hold.Handle
@@ -115,7 +119,7 @@ function Start-DrivenHold([string]$Name, [string]$AppData) {
 # Starts hold.exe while Hold is open: it hands its arguments over and ends.
 function Invoke-SecondLaunch([string]$Arguments) {
     $more = if ($Arguments) { @{ ArgumentList = $Arguments } } else { @{} }
-    $second = Start-Process $Exe -PassThru -Environment @{ APPDATA = $AppData } @more
+    $second = Start-Process $Exe -PassThru -Environment @{ APPDATA = $AppData; LOCALAPPDATA = (Get-LocalAppData $AppData) } @more
     [void]$second.Handle
     Assert-That ($second.WaitForExit(15000)) 'the second hold.exe still runs after 15 s'
     Assert-That (@(Get-Process hold).Count -eq 1) 'there is not one hold.exe'
