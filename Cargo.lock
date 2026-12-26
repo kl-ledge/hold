@@ -1882,7 +1882,7 @@ dependencies = [
 
 [[package]]
 name = "hold"
-version = "0.9.8"
+version = "0.9.9"
 dependencies = [
  "hold-core",
  "hold-engine",
@@ -1898,7 +1898,7 @@ dependencies = [
 
 [[package]]
 name = "hold-archive"
-version = "0.9.8"
+version = "0.9.9"
 dependencies = [
  "bzip2",
  "chrono",
@@ -1922,7 +1922,7 @@ dependencies = [
 
 [[package]]
 name = "hold-core"
-version = "0.9.8"
+version = "0.9.9"
 dependencies = [
  "blake3",
  "proptest",
@@ -1935,7 +1935,7 @@ dependencies = [
 
 [[package]]
 name = "hold-engine"
-version = "0.9.8"
+version = "0.9.9"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1950,7 +1950,7 @@ dependencies = [
 
 [[package]]
 name = "hold-mcp"
-version = "0.9.8"
+version = "0.9.9"
 dependencies = [
  "hold-core",
  "hold-win",
@@ -1963,7 +1963,7 @@ dependencies = [
 
 [[package]]
 name = "hold-win"
-version = "0.9.8"
+version = "0.9.9"
 dependencies = [
  "anyhow",
  "crc32fast",
