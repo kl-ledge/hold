@@ -565,26 +565,26 @@ try {
             $on = @(Get-ChildItem $F.Left).Count + 1
             [void](Wait-Until 'the pane lists « beaucoup »' 10 { $t = Get-Tab; $t.path -eq $F.Left -and $t.listing -eq 'ready' -and $t.rowCount -eq $on })
             Set-Cursor 'beaucoup'
-            Send-Keys 'Ctrl+Shift+U'
-            [void](Wait-Until 'the measure starts' 10 { (Get-State).diskUsage })
-            if ((Get-State).diskUsage.running) {
-                # (the walk may end between the state read and the button's: no button then is no fault)
-                $clicked = $true
-                try { Invoke-Button '.l8-usage' 'Arrêter' }
-                catch {
-                    if ((Get-State).diskUsage.running) { throw }
-                    $clicked = $false
-                }
-                [void](Wait-Until 'the walk ends' 10 { -not (Get-State).diskUsage.running })
-                $u = (Get-State).diskUsage
-                if ($clicked -and $u.stopped) {
-                    Assert-That ($u.filesSoFar -lt 30000) "stopped with $($u.filesSoFar) files of 30000"
-                    Assert-That ((Get-Text '.l8-usage-notes') -match 'Mesure arrêtée') 'the pane does not say it was stopped'
-                    Save-Shot 'disk-usage-stopped'
-                }
-                else { Add-Warning 'the walk of 30 000 files ended before « Arrêter » was clicked: Arrêter is not tried' }
+            # (the walk of 30 000 files ends in a blink on the runner: every processor kept busy
+            # holds back its lowered thread, so that « Arrêter » is clicked while it walks)
+            [Desk]::Busy($true)
+            try {
+                Send-Keys 'Ctrl+Shift+U'
+                [void](Wait-Until 'the measure has found some files' 20 { $u = (Get-State).diskUsage; $u -and ($u.filesSoFar -gt 0 -or -not $u.running) })
+                Assert-That ((Get-State).diskUsage.running) 'the walk of 30 000 files ended before « Arrêter » could be clicked'
+                Invoke-Button '.l8-usage' 'Arrêter'
             }
-            else { Add-Warning 'the walk of 30 000 files ended before « Arrêter » could be clicked: Arrêter is not tried' }
+            finally { [Desk]::Busy($false) }
+            [void](Wait-Until 'the walk ends' 10 { -not (Get-State).diskUsage.running })
+            $u = (Get-State).diskUsage
+            Assert-That $u.stopped 'the walk ended without « Arrêter »'
+            Assert-That ($u.filesSoFar -gt 0 -and $u.filesSoFar -lt 30000) "stopped with $($u.filesSoFar) files of 30000"
+            Assert-That ((Get-Text '.l8-usage-notes') -match 'Mesure arrêtée') 'the pane does not say it was stopped'
+            # (what it found stays shown: its folders, in the list and the map)
+            [void](Wait-Until 'the pane shows what was found' 5 {
+                    (Read-Page "document.querySelectorAll('.l8-usage .l8-urow').length") -ge 1 -and (Read-Page "document.querySelectorAll('.l8-usage .l8-cell').length") -ge 1
+                })
+            Save-Shot 'disk-usage-stopped'
             Send-Keys 'Ctrl+Shift+U'
             [void](Wait-Until 'the measure is closed' 5 { -not (Get-State).diskUsage })
         }
