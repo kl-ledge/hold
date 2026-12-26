@@ -243,7 +243,7 @@ Prochain bloc libre après ce plan : 159. Un bloc épuisé se complète par pilo
   - [ ] Connexion SMB : `share`, `account` (`windows` ou `other`), `user`, `letter` ; `\\serveur` seul montre ses partages.
   - [ ] `WNetAddConnection2W` avec `CONNECT_TEMPORARY`, avec la lettre si la connexion en a une, pour la session seulement ; jamais `CONNECT_UPDATE_PROFILE`.
   - [ ] Le mot de passe SMB est l'identifiant Windows du serveur (exception SMB) ; supprimer une connexion SMB ne l'efface que si la case « Oublier aussi… » est cochée.
-  - [ ] Le refus d'un second compte sur le même serveur, à l'enregistrement.
+  - [x] Le refus d'un second compte sur le même serveur, à l'enregistrement (décision 50).
   - [ ] Les écarts de `feat/server-account` repris : les deux cas de `ERROR_SESSION_CREDENTIAL_CONFLICT` avec leurs boutons, le lecteur nommé par `WNetGetConnection` ; les étapes (« Sonde du serveur », « Windows demande des identifiants », « Lecture des partages ») ; une copie vers un partage jamais ouvert demande le compte.
   - [ ] Test `ci-windows` des parties sans serveur ; le reste à la recette.
   - [ ] **Inerte :** SMB n'est pas encore dans `offered_kinds` ; les chemins UNC se comportent comme sur main.
