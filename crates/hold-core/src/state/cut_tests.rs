@@ -175,6 +175,7 @@ fn resuming_starts_an_operation_that_is_not_undone() {
         done: vec![crate::ops::Done::Copied {
             from: PathBuf::from(r"D:\Photos"),
             to: PathBuf::from(r"E:\Sauvegarde\Photos"),
+            made: None,
         }],
         ..Outcome::default()
     };
