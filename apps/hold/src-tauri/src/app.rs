@@ -368,6 +368,7 @@ pub fn setup(app: &mut App, started: Instant, asked: OpenRequest) -> tauri::Resu
             menus: Some(Arc::new(WinMenu)),
             previews: Some(Arc::new(WinPreview::new(tables, temp.clone()))),
             kept_sizes: kept_sizes_file(),
+            tags: settings_dir().map(|d| d.join("tags.json")),
             // (no %LOCALAPPDATA%: nothing is indexed)
             search: index_dir.map(|dir| SearchConfig {
                 start: search_start(late),

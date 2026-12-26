@@ -1079,6 +1079,7 @@ mod on_disk {
                     menus: None,
                     previews: None,
                     kept_sizes: None,
+                    tags: None,
                     berth: None,
                     search: None,
                     facts: None,

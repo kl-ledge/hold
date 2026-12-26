@@ -107,6 +107,7 @@ fn rig(tag: &str) -> Rig {
             menus: None,
             previews: None,
             kept_sizes: None,
+            tags: None,
             search: None,
             facts: None,
             finder: None,

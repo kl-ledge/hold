@@ -41,6 +41,7 @@ mod results;
 mod search;
 mod settings;
 mod tab;
+mod tags;
 mod watch;
 
 #[cfg(test)]
@@ -123,6 +124,8 @@ mod sidebar_tests;
 mod size_tests;
 #[cfg(test)]
 mod tab_tests;
+#[cfg(test)]
+mod tags_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -747,6 +750,8 @@ pub struct Core {
     clock: ops::Clock,
     /// The folder sizes kept from one launch to the next (lot 3).
     pub(crate) kept: crate::sizes_cache::KeptSizes,
+    /// The colour tags (lot 8), read from `tags.json` once at start.
+    pub(crate) tags: crate::tags::TagStore,
     /// The right-click menu open, and the last menu number given out.
     pub(crate) menu: Option<clip::OpenMenu>,
     next_menu: u64,
@@ -837,6 +842,7 @@ impl Core {
             preview: preview::Previews::default(),
             clock: ops::Clock(Arc::new(std::time::Instant::now)),
             kept: crate::sizes_cache::KeptSizes::default(),
+            tags: crate::tags::TagStore::default(),
             menu: None,
             next_menu: 0,
             copied: None,
