@@ -74,6 +74,9 @@ public static class TextDrag {
     static Thread drag;
     static ManualResetEvent let;
     static string effect;
+    public static bool Began;
+    public static int Feedbacks;
+    public static string LastEffect;
 
     static void To(int x, int y) {
         uint ax = (uint)(x * 65535 / (GetSystemMetrics(0) - 1)), ay = (uint)(y * 65535 / (GetSystemMetrics(1) - 1));
@@ -82,10 +85,11 @@ public static class TextDrag {
 
     public static void Begin(string text, int x1, int y1, int x2, int y2, int steps) {
         let = new ManualResetEvent(false);
-        effect = null;
+        effect = null; Began = false; Feedbacks = 0; LastEffect = null;
         drag = new Thread(() => {
             var form = new Form { FormBorderStyle = FormBorderStyle.None, ShowInTaskbar = false, TopMost = true,
                 StartPosition = FormStartPosition.Manual, Left = x1 - 40, Top = y1 - 20, Width = 80, Height = 40 };
+            form.GiveFeedback += (s, e) => { Feedbacks++; LastEffect = e.Effect.ToString(); };
             form.Show();
             Application.DoEvents();
             To(x1, y1);
@@ -107,6 +111,7 @@ public static class TextDrag {
             mover.Start();
             var data = new DataObject();
             data.SetData(DataFormats.UnicodeText, text);
+            Began = true;
             effect = form.DoDragDrop(data, DragDropEffects.Copy | DragDropEffects.Move).ToString();
             mover.Join();
             form.Close();
@@ -302,7 +307,13 @@ function Test-DragDrop([string]$Work) {
         [TextDrag]::Begin('bonjour du navigateur', $from.X, $from.Y, $to.X, $to.Y, 16)
         $effect = $null
         try {
-            $show = Wait-Until 'the picture says it pastes' 8 { $s = Get-DragShow; if ($s.say -eq 'Collerdans cible') { $s } }
+            try { $show = Wait-Until 'the picture says it pastes' 8 { $s = Get-DragShow; if ($s.say -eq 'Collerdans cible') { $s } } }
+            catch {
+                # (what the page and the drag show when it fails: the cause, for the next run)
+                $s = Get-DragShow
+                Write-Host "TextDrag at its failure: the page's picture says « $($s.say) », picture drawn $($s.drag), coral edge $($s.edge); the drag began $([TextDrag]::Began), feedbacks from the target $([TextDrag]::Feedbacks), last effect « $([TextDrag]::LastEffect) »"
+                throw
+            }
             Assert-That $show.edge 'the folder aimed at has no coral edge'
             Save-Shot 'dnd-text'
         }

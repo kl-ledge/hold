@@ -196,6 +196,11 @@ impl IDropTarget_Impl for Target_Impl {
             None => (Vec::new(), false),
         };
         let valid = !paths.is_empty() || content;
+        // (what a drag brought, for the smoke's logs: no name nor text, only what kind)
+        crate::trace::line(&format!(
+            "drop: a drag comes in, {} paths, content {content}",
+            paths.len()
+        ));
         self.valid.set(valid);
         let chosen = if valid {
             DROPEFFECT_COPY
