@@ -651,8 +651,13 @@ const BEGUN_AGAIN: usize = 20;
 
 /// A new file beside `archive`, under a name that nothing has, for the archive to be written into;
 /// and its path. An open that finds anything at the name, a link too, fails. `tag`: `a` for a new
-/// archive, `e` for one rewritten.
-pub(crate) fn create_hidden(archive: &Path, tag: char) -> io::Result<(File, PathBuf)> {
+/// archive, `e` for one rewritten, `c` for a file « Comparer deux fichiers » saves (its own
+/// name: nothing else makes it, decision 245).
+///
+/// # Errors
+///
+/// What the system answers but a name already taken, which goes on to the next.
+pub fn create_hidden(archive: &Path, tag: char) -> io::Result<(File, PathBuf)> {
     static N: AtomicU32 = AtomicU32::new(0);
     loop {
         let n = N.fetch_add(1, Ordering::Relaxed);

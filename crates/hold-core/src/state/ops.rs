@@ -2109,6 +2109,14 @@ impl Core {
             // (an agent's: gone above)
             Origin::New | Origin::Agent { .. } => {}
             Origin::Undo(_) | Origin::Redo(..) if unbegun => self.give_back(origin),
+            // (a copy or a move whose every item was refused, gone for one: nothing would be left of it)
+            Origin::Redo(..)
+                if matches!(work, Work::Transfer { .. } | Work::Duplicate { .. })
+                    && outcome.done.is_empty()
+                    && !outcome.failed.is_empty() =>
+            {
+                self.give_back(origin);
+            }
             Origin::Undo(mut undone) => {
                 if !outcome.done.is_empty() {
                     undone.work.undone(&outcome);

@@ -390,6 +390,27 @@ fn the_verdict_alone() {
         verdict.first_difference.as_deref(),
         Some("Premier octet qui diffère : à la position 2")
     );
+    // the header says which side is not text (two files often bear one name; scene 35)
+    let (mut core, job) = opened();
+    core.on_compare_files_read(job.token, both("abc\n", "abd\0"));
+    let v = view(&core);
+    assert_eq!(v.verdict.unwrap().text, NOT_TEXT);
+    assert_eq!(
+        v.left.written.as_deref(),
+        Some("UTF-8 · LF"),
+        "read as text: said"
+    );
+    assert_eq!(v.right.written.as_deref(), Some("non texte"));
+    // read again, too big this time: no longer said
+    let again = core.compare_files_reload(v.id, FileSide::Right);
+    let big = || facts(crate::compare_files::MAX_TEXT + 1);
+    let read = FilesRead::TooBig {
+        left: big(),
+        right: big(),
+        first_difference: None,
+    };
+    core.on_compare_files_read(again.compare_files.unwrap().token, read);
+    assert_eq!(view(&core).right.written, None);
 
     let (mut core, job) = opened();
     core.on_compare_files_read(

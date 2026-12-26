@@ -1693,6 +1693,18 @@ fn in_parts(
         end_journal(jr, tracker);
         ok &= r?;
         taken.extend(lock(&tracker.results).iter().map(|(_, to)| key(to)));
+        // (one that was gone before the shell's engine had it took no place)
+        let mut never: HashSet<PathBuf> = (lock(&tracker.gone).iter())
+            .map(|(p, _)| p.clone())
+            .collect();
+        if tracker.quiet {
+            never.extend(
+                lock(&tracker.failures)
+                    .iter()
+                    .filter_map(|(_, p)| p.clone()),
+            );
+        }
+        left.retain(|(src, _)| !src.ancestors().any(|up| never.contains(up)));
         taken.extend(moved_since(&left));
     }
     if !there.is_empty() && !tracker.cancelled() {
@@ -1792,6 +1804,7 @@ fn finish(
             Some((d.join(name), m, id))
         };
         lock(&tracker.landed).extend(landed.into_iter().filter_map(there));
+        lock(&tracker.gone).append(&mut lock(&t.gone));
         ok &= absorb_no_shell(done, fs.len(), &mut left)?;
     }
     if kind == Transfer::Copy {

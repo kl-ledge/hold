@@ -68,6 +68,32 @@ fn item(p: &Path) -> anyhow::Result<IShellItem> {
     Ok(unsafe { SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None)? })
 }
 
+/// [`item`] for one of several: `None` for one that is gone, which is told in [`Tracker::gone`] (a
+/// quiet operation's in [`Tracker::failures`]) and does not stop the others.
+///
+/// # Errors
+///
+/// One that is there and that the shell does not take, or whose drive or share does not answer.
+fn item_or_gone(p: &Path, tracker: &Tracker) -> anyhow::Result<Option<IShellItem>> {
+    let e = match item(p) {
+        Ok(it) => return Ok(Some(it)),
+        Err(e) => e,
+    };
+    let is_gone = std::fs::symlink_metadata(crate::wide::verbatim(p))
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+    let root = p.ancestors().last();
+    if !is_gone || !root.is_some_and(|r| std::fs::metadata(r).is_ok()) {
+        return Err(e);
+    }
+    trace!("shell: {} is gone ({e})", p.display());
+    let code = (e.downcast_ref::<windows_core::Error>()).map_or(E_FAIL, |e| e.code());
+    match tracker.quiet {
+        true => lock(&tracker.failures).push((code, Some(p.to_path_buf()))),
+        false => lock(&tracker.gone).push((p.to_path_buf(), code)),
+    }
+    Ok(None)
+}
+
 /// What an operation of the shell's engine is given to open no window: no progress, no question
 /// (each is answered « yes »: what must not be is stopped before the engine), no error, and so none
 /// for the rights either, which only `FOFX_SHOWELEVATIONPROMPT` would bring back. Nor are the copy
@@ -235,12 +261,18 @@ pub(super) fn transfer_through_engine(
         let op = new_op(flags, tracker.quiet)?;
         let dest = item(&dest_dir)?;
         let mut asked = Vec::new();
+        let mut given = 0;
         for (i, s) in sources.iter().enumerate() {
-            let it = item(s)?;
+            if tracker.cancelled() {
+                return Ok(false);
+            }
+            let it = item_or_gone(s, &tracker)?;
+            life.beat();
+            let Some(it) = it else { continue };
+            given += 1;
             if tracker.quiet {
                 asked.extend(item_path(&it).map(|shell| (shell, s.clone())));
             }
-            life.beat();
             let name = names.get(i).and_then(Option::as_ref);
             let name = name.map_or(PCWSTR::null(), |n| PCWSTR(n.as_ptr()));
             // SAFETY: `op`, `it` and `dest` are live shell objects of this apartment; `name` is
@@ -254,6 +286,10 @@ pub(super) fn transfer_through_engine(
                     Transfer::Move => op.MoveItem(&it, &dest, name, None)?,
                 }
             }
+        }
+        if given == 0 {
+            // (an operation with nothing in it is an error of the engine)
+            return Ok(!tracker.cancelled());
         }
         perform_tracked(&op, tracker, life, AsAsked::of(asked))
     })
@@ -331,6 +367,9 @@ pub struct Tracker {
     pub ask: Option<Box<Ask>>,
     /// What the shell's engine said for each item it could not do, and the item.
     pub failures: Mutex<Vec<(HRESULT, Option<PathBuf>)>>,
+    /// Sources that were gone when the shell's engine was to have them, with Windows' code: the others
+    /// went on. Told apart from `failures`, which says that the engine named what it left.
+    pub gone: Mutex<Vec<(PathBuf, HRESULT)>>,
     /// Asked (on the worker thread, blocking) before a copy that does not fit. Without it
     /// the copy starts anyway.
     pub no_room: Option<Box<AskRoom>>,
@@ -451,6 +490,7 @@ impl Tracker {
             paused: Arc::default(),
             ask: None,
             failures: Mutex::default(),
+            gone: Mutex::default(),
             no_room: None,
             on_replaced: None,
             binned: Arc::default(),
