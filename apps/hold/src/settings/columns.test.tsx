@@ -7,6 +7,10 @@ import type { Column, LastChange, SettingChange, SettingsView, ThemeView } from 
 const applied: SettingChange[] = [];
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ minimize: () => Promise.resolve(), close: () => Promise.resolve() }) }));
 vi.mock("../lib/ipc", () => ({
+  tagNames: () => Promise.resolve(["Rouge", "Orange", "Jaune", "Vert", "Bleu", "Violet"]),
+  tagOrphans: () => Promise.resolve(0),
+  tagRename: () => Promise.resolve(),
+  tagForgetOrphans: () => Promise.resolve(0),
   settingsApply: (change: SettingChange) => (applied.push(change), Promise.resolve()),
   settingsUndo: () => Promise.resolve(),
   filesFocus: () => Promise.resolve(),
@@ -53,8 +57,8 @@ test("the list: the columns shown in their order, then the others; Nom fixed (mo
   open(withColumns([four[0]!, four[3]!, four[1]!]));
   const list = screen.getByRole("group", { name: "Colonnes" });
   const boxes = within(list).getAllByRole("checkbox");
-  expect(boxes.map((b) => b.getAttribute("aria-label"))).toEqual(["Nom", "Modifié", "Ext.", "Taille", "Attributs"]);
-  expect(boxes.map((b) => b.getAttribute("aria-checked"))).toEqual(["true", "true", "true", "false", "false"]);
+  expect(boxes.map((b) => b.getAttribute("aria-label"))).toEqual(["Nom", "Modifié", "Ext.", "Taille", "Attributs", "Git"]);
+  expect(boxes.map((b) => b.getAttribute("aria-checked"))).toEqual(["true", "true", "true", "false", "false", "false"]);
   expect((boxes[0] as HTMLButtonElement).disabled).toBe(true);
   expect(list.textContent).toContain("toujours affiché");
   expect(list.textContent).toContain("fixe");
@@ -117,6 +121,7 @@ test("the rules of the list", () => {
     "ext:false",
     "modified:false",
     "attributes:false",
+    "git:false",
   ]);
   expect(flipColumn(four, "name", false)).toEqual(four);
   expect(flipColumn(four, "size", false).map((c) => c.id)).toEqual(["name", "ext", "modified"]);

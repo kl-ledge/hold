@@ -236,6 +236,11 @@ async function render(browser, base, shot) {
                   lines: snap.compareLines.slice(args.start, args.start + args.count),
                 }
               : null;
+          // « Comparer les fichiers »'s rows, by slices of the screen's version (states.cjs `comparingFiles`)
+          if (cmd === "compare_files_lines")
+            return snap.compareFilesLines
+              ? { ...snap.compareFilesLines, start: args.start, rows: snap.compareFilesLines.rows.slice(args.start, args.start + args.count) }
+              : null;
           if (cmd === "keymap_try") return snap.keyTry ?? { kind: "free", keys: args.keys, shown: args.keys };
           // drag and drop (PR 15): what the scene's drag answers (`act`, « glisser »)
           if (cmd === "drag_keys") return window.__holdDrag?.keys ?? { ctrl: false, shift: false, alt: false, right: false };
@@ -346,6 +351,13 @@ async function render(browser, base, shot) {
     const drawn = await page.evaluate(() => document.querySelectorAll(".hold-cmp-row:not(.is-head):not(.is-dir)").length);
     if (drawn === 0) throw new Error(`${shot.name}: no line of the comparison drawn`);
     console.log(`${shot.name}: ${drawn} lines of the comparison drawn`);
+  }
+  // « Comparer les fichiers »: the same, for its rows
+  if (snapshot.compareFilesLines) {
+    await page.waitForSelector(".hold-cmpf-row", { timeout: 5000 }).catch(() => {});
+    const drawn = await page.evaluate(() => document.querySelectorAll(".hold-cmpf-row").length);
+    if (drawn === 0) throw new Error(`${shot.name}: no row of the two files drawn`);
+    console.log(`${shot.name}: ${drawn} rows of the two files drawn`);
   }
   const file = path.join(outDir, `app-${shot.name}-${theme}.png`);
   await page.screenshot({ path: file });

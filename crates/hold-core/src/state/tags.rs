@@ -122,6 +122,20 @@ impl Core {
         Effects::default()
     }
 
+    /// « Étiquette › <couleur> » chosen in a right-click menu: on `paths`, the menu's entries.
+    pub(super) fn tag_paths(&mut self, paths: &[PathBuf], color: Option<TagColor>) {
+        self.tags_edit(|tags| match color {
+            Some(color) => tags.toggle(paths, color),
+            None => tags.clear(paths),
+        });
+    }
+
+    /// Each colour, ticked when every one of `paths` has it (none: no tick), for the menu.
+    pub(super) fn tag_ticks(&self, paths: &[PathBuf]) -> [bool; 6] {
+        TagColor::ALL
+            .map(|c| !paths.is_empty() && paths.iter().all(|p| self.tags.tags_of(p).contains(&c)))
+    }
+
     /// The paths an « Étiquette » of tab `tab` acts on.
     fn tag_targets(&self, tab: TabId) -> Vec<PathBuf> {
         match self.locate(tab) {

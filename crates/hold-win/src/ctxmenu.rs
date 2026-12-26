@@ -37,10 +37,10 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreatePopupMenu, DeleteMenu, DestroyMenu, HMENU, InsertMenuItemW, MENUITEMINFOW, MF_BYPOSITION,
-    MFS_CHECKED, MFS_DISABLED, MFT_SEPARATOR, MFT_STRING, MIIM_FTYPE, MIIM_ID, MIIM_STATE,
-    MIIM_STRING, MIIM_SUBMENU, PostMessageW, SW_SHOWNORMAL, SetForegroundWindow, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_DRAWITEM, WM_INITMENUPOPUP, WM_MEASUREITEM, WM_MENUCHAR,
-    WM_NULL,
+    MFS_CHECKED, MFS_DISABLED, MFT_SEPARATOR, MFT_STRING, MIIM_BITMAP, MIIM_FTYPE, MIIM_ID,
+    MIIM_STATE, MIIM_STRING, MIIM_SUBMENU, PostMessageW, SW_SHOWNORMAL, SetForegroundWindow,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_DRAWITEM, WM_INITMENUPOPUP,
+    WM_MEASUREITEM, WM_MENUCHAR, WM_NULL,
 };
 use windows::core::{
     GUID, IUnknown, IUnknownImpl, Interface, PCSTR, PCWSTR, PSTR, PWSTR, implement,
@@ -1222,6 +1222,57 @@ unsafe fn insert_separator(hmenu: HMENU, pos: u32) {
     }
 }
 
+/// A colour tag's dot for a menu row (lot 8): made once per colour and kept for Hold's life (six
+/// small bitmaps; a menu row only borrows its bitmap). `None` when Windows refuses one: the row
+/// keeps its name alone.
+fn swatch(color: hold_core::tags::TagColor) -> Option<windows::Win32::Graphics::Gdi::HBITMAP> {
+    use std::sync::Mutex;
+    use windows::Win32::Graphics::Gdi::{
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateDIBSection, DIB_RGB_COLORS, HBITMAP,
+    };
+    static MADE: Mutex<[isize; 6]> = Mutex::new([0; 6]);
+    let i = hold_core::tags::TagColor::ALL
+        .iter()
+        .position(|c| *c == color)?;
+    let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
+    if made[i] != 0 {
+        return Some(HBITMAP(made[i] as *mut _));
+    }
+    let side = hold_core::ctxmenu::SWATCH_SIZE;
+    let pixels = hold_core::ctxmenu::swatch_pixels(color);
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: side as i32,
+            // (negative: the rows top first, as `swatch_pixels` gives them)
+            biHeight: -(side as i32),
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+    // SAFETY: a 32-bit top-down DIB of `side`² pixels that Windows allocates; `bits` points at
+    // its `side * side * 4` bytes, which we fill once, before anyone draws it.
+    // https://learn.microsoft.com/windows/win32/api/wingdi/nf-wingdi-createdibsection
+    let bmp = unsafe { CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0) }.ok()?;
+    if bits.is_null() {
+        return None;
+    }
+    // SAFETY: as above, `pixels` holds exactly `side * side` four-byte pixels.
+    unsafe {
+        std::ptr::copy_nonoverlapping(
+            pixels.as_ptr().cast::<u8>(),
+            bits.cast::<u8>(),
+            side * side * 4,
+        );
+    }
+    made[i] = bmp.0 as isize;
+    Some(bmp)
+}
+
 /// Puts one of Hold's rows at `pos`, a submenu with its children when it has some.
 unsafe fn insert_extra(hmenu: HMENU, pos: u32, extra: &ExtraItem, own: &mut Vec<isize>) {
     if extra.separator {
@@ -1243,6 +1294,10 @@ unsafe fn insert_extra(hmenu: HMENU, pos: u32, extra: &ExtraItem, own: &mut Vec<
     }
     if extra.checked {
         mii.fState |= MFS_CHECKED;
+    }
+    if let Some(bmp) = extra.swatch.and_then(swatch) {
+        mii.fMask |= MIIM_BITMAP;
+        mii.hbmpItem = bmp;
     }
     // SAFETY: a live menu of this thread; the label outlives the call (Windows copies it);
     // a submenu made here becomes the row's and is destroyed with the menu.

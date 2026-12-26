@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import {
   compareClose,
+  compareFilesFromCompare,
   compareFilter,
   compareLines,
   compareMark,
@@ -219,10 +220,12 @@ function SyncConfirm({ id, confirm }: { id: number; confirm: SyncConfirmView }) 
  * The two folders can be typed: « Comparer » or Entrée in a field compares them (decision 61).
  * The list has a cursor (↑ ↓ Début Fin, a click on a line): F3 opens its file in the viewer, above the window, which goes
  * under it (`under`) and takes the keyboard back when it closes (decision 60).
- * @param props - `view`, the snapshot's `compare`; `under`, the viewer is open over it.
+ * « Comparer les fichiers » covers it (`covered`): it is not drawn, and comes back as it was, its cursor on the same line.
+ * @param props - `view`, the snapshot's `compare`; `under`, the viewer or « Comparer les fichiers » is open over it;
+ * `covered`, « Comparer les fichiers » is.
  * @returns The window over the panes.
  */
-export function CompareDialog({ view, under = false }: { view: CompareView; under?: boolean }) {
+export function CompareDialog({ view, under = false, covered = false }: { view: CompareView; under?: boolean; covered?: boolean }) {
   const [lines, setLines] = useState<{ version: number; lines: CompareLineView[] }>({ version: -1, lines: [] });
   const [cursor, setCursor] = useState(0);
   // (what is typed in the two fields; the folders Rust compares again once they change: a refused path keeps the text)
@@ -273,6 +276,8 @@ export function CompareDialog({ view, under = false }: { view: CompareView; unde
   const filter = (key: keyof CompareFilters) => send("compare_filter", compareFilter(view.id, { ...view.filters, [key]: !view.filters[key] }));
   const turn = (line: CompareLineView) => !line.fixed && send("compare_way", compareWay(view.id, line.index));
   const sync = () => view.canSync && send("compare_sync", compareSync(view.id));
+  /** « Comparer les fichiers » or a double click on a line: the screen on its two files (decision 234); Rust leaves a folder or a line with one side. */
+  const openFiles = (line: CompareLineView) => send("compare_files_from_compare", compareFilesFromCompare(view.id, line.index));
   /** « Comparer »: the folders typed, compared from nothing (decision 61); Rust says in the alert line what it refuses. */
   const compare = () => send("compare_set_paths", compareSetPaths(view.id, typed.left, typed.right));
   const type = (side: "left" | "right") => (event: React.ChangeEvent<HTMLInputElement>) => setTyped({ ...typed, [side]: event.target.value });
@@ -290,6 +295,12 @@ export function CompareDialog({ view, under = false }: { view: CompareView; unde
     if (move !== undefined) {
       event.preventDefault();
       setCursor(Math.max(0, Math.min(move, last)));
+    } else if (event.key === "Enter") {
+      // (Entrée on a line: its two files compared; F3 still views one)
+      event.preventDefault();
+      event.stopPropagation();
+      const line = lines.lines[at];
+      if (line) openFiles(line);
     } else if (event.key === "F3") {
       event.preventDefault();
       const line = lines.lines[at];
@@ -308,7 +319,7 @@ export function CompareDialog({ view, under = false }: { view: CompareView; unde
   );
   return (
     <>
-      <div className={under ? "hold-modal-backdrop hold-cmp-under" : "hold-modal-backdrop"} onMouseDown={keepFocus}>
+      <div className={under ? "hold-modal-backdrop hold-cmp-under" : "hold-modal-backdrop"} hidden={covered} onMouseDown={keepFocus}>
         <div ref={box} role="dialog" aria-modal="true" aria-labelledby="hold-cmp-title" className="hold-modal hold-cmp" onKeyDown={onKeyDown}>
           <div className="hold-modal-title" id="hold-cmp-title">
             Comparer les dossiers
@@ -398,6 +409,8 @@ export function CompareDialog({ view, under = false }: { view: CompareView; unde
                     role="row"
                     aria-selected={i === at}
                     onMouseDown={() => setCursor(i)}
+                    onDoubleClick={() => openFiles(line)}
+                    title={line.left && line.right && !line.left.dir ? "Double-clic : comparer les fichiers" : undefined}
                   >
                     <Side side={line.left} line={line} at="left" />
                     <span role="cell" className="is-sign">
@@ -419,7 +432,7 @@ export function CompareDialog({ view, under = false }: { view: CompareView; unde
             })}
           </div>
           <div className="hold-cmp-note" role="status">
-            <span>{view.busy ?? boldCounts([view.note, view.endNote].filter(Boolean).join(" "))}</span>
+            <span>{view.busy ?? boldCounts([view.note, view.endNote, view.said].filter(Boolean).join(" "))}</span>
             {view.busy !== null && (
               <button type="button" className="hold-modal-button" onClick={() => send("compare_stop", compareStop(view.id))}>
                 Arrêter
@@ -427,8 +440,11 @@ export function CompareDialog({ view, under = false }: { view: CompareView; unde
             )}
           </div>
           <div className="hold-modal-buttons">
-            <button type="button" className="hold-modal-button hold-cmp-mark" onClick={() => send("compare_mark", compareMark(view.id))}>
+            <button type="button" className="hold-modal-button" onClick={() => send("compare_mark", compareMark(view.id))}>
               Marquer dans les volets
+            </button>
+            <button type="button" className="hold-modal-button hold-cmp-mark" onClick={() => lines.lines[at] && openFiles(lines.lines[at])}>
+              Comparer les fichiers
             </button>
             <button type="button" className="hold-modal-button" onClick={close}>
               Fermer

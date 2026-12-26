@@ -55,3 +55,18 @@ test("another tab never shows the tab left's summary", () => {
   rerender(<Summary tab={{ ...reading, id: ready.id }} />);
   expect(container.textContent).toBe("2 dossiers");
 });
+
+test("in a Git repository the line starts with the branch, in full ink, a 0 left out; slow, it says so (decision 257)", () => {
+  const branch = (ahead: number, behind: number) => ({ ...ready, git: { kind: "branch" as const, head: "main", ahead, behind } });
+  const { container, rerender } = render(<Summary tab={branch(2, 1)} />);
+  expect(container.textContent).toBe(`main · 2\u00a0↑ 1\u00a0↓ · ${ready.summary}`);
+  expect(container.querySelector(".hold-git-branch")!.textContent).toBe("main");
+  rerender(<Summary tab={branch(0, 0)} />);
+  expect(container.textContent).toBe(`main · ${ready.summary}`);
+  rerender(<Summary tab={branch(0, 3)} />);
+  expect(container.textContent).toBe(`main · 3\u00a0↓ · ${ready.summary}`);
+  rerender(<Summary tab={{ ...ready, git: { kind: "slow" } }} />);
+  expect(container.textContent).toBe(`Git trop lent ici\u00a0: état non montré · ${ready.summary}`);
+  rerender(<Summary tab={ready} />);
+  expect(container.textContent).toBe(ready.summary);
+});

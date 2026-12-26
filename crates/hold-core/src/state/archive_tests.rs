@@ -1378,3 +1378,21 @@ fn an_undo_refused_can_be_asked_again() {
     let again = act(&mut core, Action::Undo).ops.remove(0);
     assert_eq!(again.work, undo.work);
 }
+
+/// Lot 8 (decision 254): no « Étiquette » nor « Regrouper par » in an archive, whose paths are no
+/// files of the disk; the key of « Étiquette » opens nothing there.
+#[test]
+fn no_tag_rows_in_an_archive_and_the_tag_key_does_nothing() {
+    let mut core = entered();
+    on(&mut core, "lisez.txt");
+    let v = tab_view(&core);
+    for at in [MenuAt::Row(2), MenuAt::Selection, MenuAt::Background] {
+        let job = core
+            .context_menu(v.id, v.generation, at, None)
+            .menus
+            .remove(0);
+        assert!(job.more.is_empty(), "{at:?}: {:?}", job.more);
+    }
+    let fx = act(&mut core, Action::Tag);
+    assert!(fx.menus.is_empty(), "{:?}", fx.menus);
+}

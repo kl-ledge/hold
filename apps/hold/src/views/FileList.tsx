@@ -1,9 +1,11 @@
 import { tintOf } from "./IconGrid";
+import { GroupHead } from "./GroupHead";
 import { useEffect, useLayoutEffect, useRef, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { cellsOf, DEFAULT_COLUMNS, type Cell } from "../lib/columns";
 import { useFollowCursor, useKeptPlace, type Steer } from "../lib/followCursor";
 import { iconUrl, isTypeKey } from "../lib/icons";
 import { intents } from "../lib/ipc";
+import { GIT_WORDS } from "../lib/gitTags";
 import { send } from "../lib/send";
 import { clickRow } from "../lib/clickRow";
 import { carryOut } from "../lib/dragDrop";
@@ -11,13 +13,24 @@ import { clickWaits, onRows, pressToDrag } from "../lib/dragSelect";
 import { rightClick } from "../lib/contextMenu";
 import { middle } from "../lib/middle";
 import type { RowCache } from "../lib/rowCache";
-import { ROW_HIDDEN, ROW_MARKED, type RenameView, type Row, type Copied, type TabId, type TabView } from "../lib/snapshot";
+import {
+  ROW_HIDDEN,
+  ROW_MARKED,
+  type FileState,
+  type RenameView,
+  type Row,
+  type Copied,
+  type TabId,
+  type TagColor,
+  type TabView,
+} from "../lib/snapshot";
 import { lights } from "../lib/copyFlash";
 import { useSettled } from "../lib/useSettled";
 import { useViewport } from "../lib/useViewport";
 import { CopiedLight } from "./CopiedLight";
 import { RenameField } from "./RenameField";
 import { RowIcon } from "./RowIcon";
+import { TagDots } from "./TagDots";
 
 /** A row's height in Détails, fixed: the list knows which rows to ask for without having them. */
 export const ROW_HEIGHT = 28;
@@ -120,6 +133,21 @@ export function FileList({
     const marked = drawn !== undefined && (drawn.row[6] & ROW_MARKED) !== 0;
     const generation = drawn?.generation ?? tab.generation;
     const renaming = tab.rename !== null && tab.rename.row === i ? tab.rename : null;
+    if (drawn?.row[4] === "group") {
+      rows.push(
+        <GroupHead
+          key={i}
+          tab={tab.id}
+          row={i}
+          cursor={cursor}
+          drawn={drawn.row}
+          generation={generation}
+          steer={steer}
+          style={{ top: `${i * ROW_HEIGHT}px` }}
+        />,
+      );
+      continue;
+    }
     rows.push(
       <div
         key={i}
@@ -152,6 +180,8 @@ export function FileList({
               tab: tab.id,
               row: drawn.row,
               folder: drawn.folder,
+              tags: drawn.tags,
+              git: drawn.git,
               renaming,
               nameAt,
               span,
@@ -192,6 +222,10 @@ interface Drawn {
   row: Row;
   /** A search's result's folder, cut and whole. */
   folder: readonly [string, string] | undefined;
+  /** Its colour tags (lot 8): a dot each before the name. */
+  tags: readonly TagColor[] | undefined;
+  /** Its Git state (lot 8): `null` clean, `undefined` not known. */
+  git: FileState | null | undefined;
   /** The rename under way on this row, or `null`. */
   renaming: RenameView | null;
   /** Nom's place, and how many cells the rename field spreads over from it. */
@@ -240,6 +274,7 @@ function cellOf(cell: Cell, at: number, d: Drawn): ReactNode {
           style={renaming ? { gridColumn: `${at + 1} / span ${d.span}` } : undefined}
         >
           <RowIcon kind={row[4]} size={16} dim={d.hidden} generation={d.generation} scale={d.scale} src={d.src} />
+          {!renaming && d.tags && <TagDots tags={d.tags} />}
           {renaming ? (
             <RenameField tab={d.tab} rename={renaming} />
           ) : (
@@ -278,6 +313,12 @@ function cellOf(cell: Cell, at: number, d: Drawn): ReactNode {
       return (
         <span key="attributes" className="hold-row-attr">
           {row[7] ?? ""}
+        </span>
+      );
+    case "git":
+      return (
+        <span key="git" className={`hold-row-git${d.git ? ` is-${d.git}` : ""}`}>
+          {d.git ? GIT_WORDS[d.git] : ""}
         </span>
       );
   }

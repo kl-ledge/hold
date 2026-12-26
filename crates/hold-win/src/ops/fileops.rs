@@ -1754,6 +1754,37 @@ pub fn recycle_replaced(old: &Path, quiet: bool) -> Option<PathBuf> {
         .map(|(_, at)| at.clone())
 }
 
+/// Puts on `new`, the file about to take the place of one whose attributes are `old`, that one's
+/// Hidden and System attributes: Explorer shows it as it showed the old one.
+///
+/// # Errors
+///
+/// Windows' refusal to read or to change `new`'s attributes.
+pub fn keep_hidden_system(old: u32, new: &Path) -> std::io::Result<()> {
+    use windows::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_SYSTEM,
+        FILE_FLAGS_AND_ATTRIBUTES, GetFileAttributesW, SetFileAttributesW,
+    };
+    let kept = old & (FILE_ATTRIBUTE_HIDDEN.0 | FILE_ATTRIBUTE_SYSTEM.0);
+    if kept == 0 {
+        return Ok(());
+    }
+    let w = wide(new);
+    // SAFETY: `w` is NUL-terminated and outlives both calls.
+    // https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-getfileattributesw
+    // https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-setfileattributesw
+    unsafe {
+        let now = GetFileAttributesW(PCWSTR(w.as_ptr()));
+        if now == u32::MAX {
+            return Err(std::io::Error::last_os_error());
+        }
+        // (« normal » is only ever alone)
+        let attributes = (now & !FILE_ATTRIBUTE_NORMAL.0) | kept;
+        SetFileAttributesW(PCWSTR(w.as_ptr()), FILE_FLAGS_AND_ATTRIBUTES(attributes))
+            .map_err(std::io::Error::from)
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Rename and new items.
 // ---------------------------------------------------------------------------------------------

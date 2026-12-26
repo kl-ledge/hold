@@ -19,6 +19,7 @@ import type { FavoriteAddress, FavoriteRow, KeyBinding, SettingChange, SettingsS
 import { resetCountOf, resetList, SECTION_NAMES, type FactContext } from "./facts";
 import { afterRemoval, favoriteCount } from "./favorites";
 import { AT_REST, BROKEN, changeText, NO_DETAIL, RELOADED, TOAST_MS, type ChangeDetail } from "./footer";
+import { CLEARED, orphansText, useTagOrphans } from "./tags";
 import { GEAR } from "./gear";
 import { NOT_SAVED_REST, NOT_YET_SAVED, notSavedDetail, notSavedTitle } from "./notSaved";
 import { keysRestText, KeysSection, rowFound } from "./keys";
@@ -277,6 +278,9 @@ export function SettingsWindow({
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  // (Affichage's tags on files not found: counted while it is the section shown)
+  const { orphans, forget, cleared } = useTagOrphans(shown?.section.id === "display");
+
   if (!shown) return null;
 
   const onNavKey = (e: ReactKeyboardEvent) => {
@@ -300,6 +304,7 @@ export function SettingsWindow({
   };
 
   const section = shown.section.id;
+  const lost = section === "display" && orphans > 0 && !broken && !toast;
   const resettable = shown.section.reset ? (section as SettingsSection) : null;
   const toReset = resettable ? settings.notDefault[resettable] : 0;
   const footText = broken
@@ -314,7 +319,11 @@ export function SettingsWindow({
           ? (keysFoot ?? (notSaved ? NOT_SAVED_REST : ((settings.keys && keysRestText(settings.keys)) ?? AT_REST)))
           : notSaved
             ? NOT_SAVED_REST
-            : (shown.section.rest ?? AT_REST);
+            : lost
+              ? orphansText(orphans)
+              : cleared && section === "display"
+                ? CLEARED
+                : (shown.section.rest ?? AT_REST);
   const notes = section === "general" ? settings.notes.filter((n) => n.topic === "general") : [];
   return (
     <div className="hold-settings">
@@ -436,7 +445,7 @@ export function SettingsWindow({
             )}
             <div ref={mainRef} hidden={section === "keys"} className="hold-set-form" data-locked={broken ? true : undefined}>
               {shown.blocks.map((block) => (
-                <section key={block.name || "_"} className="hold-set-block">
+                <section key={block.name || "_"} className={block.className ? `hold-set-block ${block.className}` : "hold-set-block"}>
                   {block.name && <h2 className="hold-set-cap">{block.name}</h2>}
                   {block.rows.map((row) => (
                     <SettingRow key={row.id} row={row} found={searching} locked={broken !== null} />
@@ -464,6 +473,11 @@ export function SettingsWindow({
             {!broken && toast?.kind === "change" && toast.undoable && (
               <button type="button" className="hold-set-button" onClick={() => send("settings_undo", settingsUndo())}>
                 Annuler
+              </button>
+            )}
+            {lost && (
+              <button type="button" className="hold-set-button" onClick={forget}>
+                Les retirer
               </button>
             )}
             {!broken && section === "keys" && (
@@ -669,6 +683,12 @@ function ConfirmDialog({
  * @returns The line.
  */
 function SettingRow({ row, found, locked }: { row: Row; found: boolean; locked: boolean }) {
+  if (row.wide)
+    return (
+      <div className="hold-set-wide" data-row={row.id} data-found={found || undefined} aria-disabled={(locked && !row.live) || undefined}>
+        {row.below}
+      </div>
+    );
   return (
     <div className="hold-set-row" data-row={row.id} data-found={found || undefined} aria-disabled={(locked && !row.live) || undefined}>
       <span className="hold-set-label">

@@ -243,3 +243,71 @@ fn the_tab_view_says_its_grouping_and_leaves_it_out_when_there_is_none() {
     let row = serde_json::to_value(&page.rows[1]).unwrap();
     assert_eq!(row[4], "group");
 }
+
+#[test]
+fn in_the_icons_view_a_band_is_a_line_of_its_own_and_each_group_starts_a_new_line() {
+    use crate::groups::grid_step;
+    // a band at 0, tiles 1-4 (1 2 3 / 4), a band at 5, tiles 6-11 (6 7 8 / 9 10 11)
+    let heads = [0, 5];
+    let down = |row| grid_step(row, 12, &heads, 3, true);
+    let up = |row| grid_step(row, 12, &heads, 3, false);
+    assert_eq!(
+        [
+            down(0),
+            down(1),
+            down(2),
+            down(4),
+            down(5),
+            down(8),
+            down(9)
+        ],
+        [1, 4, 4, 5, 6, 11, 9]
+    );
+    assert_eq!(
+        [up(0), up(2), up(4), up(5), up(6), up(10)],
+        [0, 0, 1, 4, 5, 7]
+    );
+    // without bands, the plain grid, as before
+    let plain = |row, down| grid_step(row, 7, &[], 3, down);
+    assert_eq!(
+        [
+            plain(4, true),
+            plain(5, true),
+            plain(6, true),
+            plain(2, false),
+            plain(4, false)
+        ],
+        [6, 6, 6, 2, 1]
+    );
+    assert_eq!(grid_step(0, 0, &[], 3, true), 0);
+}
+
+#[test]
+fn in_the_icons_view_the_keys_go_from_group_to_group_and_the_view_names_the_bands() {
+    let mut core = sample();
+    group(&mut core, GroupBy::Type);
+    // .. | Dossiers | docs | Fichiers TXT | a.txt b.txt c.txt
+    assert_eq!(tab_view(&core).group_rows, [1, 3]);
+    core.act(Action::ViewIcons, 10, 3);
+    core.act(Action::First, 10, 3);
+    let mut seen = Vec::new();
+    for _ in 0..5 {
+        core.act(Action::Down, 10, 3);
+        seen.push(tab_view(&core).cursor);
+    }
+    assert_eq!(seen, [1, 2, 3, 4, 4]);
+    let mut back = Vec::new();
+    for _ in 0..5 {
+        core.act(Action::Up, 10, 3);
+        back.push(tab_view(&core).cursor);
+    }
+    assert_eq!(back, [3, 2, 1, 0, 0]);
+    // PgDn: as many lines as the page holds (6 tiles, 3 a line: two)
+    core.act(Action::PageDown, 6, 3);
+    assert_eq!(tab_view(&core).cursor, 2);
+    core.act(Action::PageUp, 6, 3);
+    assert_eq!(tab_view(&core).cursor, 0);
+    // not grouped: no bands named
+    group(&mut core, GroupBy::None);
+    assert!(tab_view(&core).group_rows.is_empty());
+}
