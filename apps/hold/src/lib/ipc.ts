@@ -115,8 +115,10 @@ export const intents = {
   connectionOpen: (tab: TabId, id: string) => intent<void>("connection_open", { tab, id }),
   /** Suppr on a connection of the drives' window: the question asked before removing it, `null` for a connection gone. */
   connectionDeleteQuestion: (id: string) => invoke<string | null>("connection_delete_question", { id }),
-  /** « Supprimer », the question answered: the connection goes, its tabs go back to a local folder. */
-  connectionDelete: (id: string) => intent<void>("connection_delete", { id }),
+  /** The box of that question for an SMB connection (« Oublier aussi le mot de passe de nas retenu par Windows »), `null` for another kind. */
+  connectionDeleteForget: (id: string) => invoke<string | null>("connection_delete_forget", { id }),
+  /** « Supprimer », the question answered (`forget`: its box ticked): the connection goes, its tabs go back to a local folder. */
+  connectionDelete: (id: string, forget: boolean) => intent<void>("connection_delete", { id, forget }),
   /** « Annuler » (or Échap) while connection `id` connects. */
   remoteCancel: (id: string) => intent<void>("remote_cancel", { id }),
   /** « Reconnecter », on a lost session. */

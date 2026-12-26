@@ -26,6 +26,7 @@ fn main() {
             "drive_open",
             "connection_open",
             "connection_delete_question",
+            "connection_delete_forget",
             "connection_delete",
             "remote_cancel",
             "remote_reconnect",

@@ -127,6 +127,7 @@ const connections = (list: ConnectionView[], open: string[] = []): ConnectionsVi
     button: null,
     question: null,
     keep: null,
+    oldSettings: false,
   })),
   trial: null,
 });
@@ -240,7 +241,7 @@ test("« Supprimer » removes the connection; the drives' window stays open", as
   expect(dialog.querySelector(".hold-modal-text")).toBeNull();
   fireEvent.click(screen.getByText("Supprimer"));
   await Promise.resolve();
-  expect(invoke).toHaveBeenCalledWith("connection_delete", { id: "c2" });
+  expect(invoke).toHaveBeenCalledWith("connection_delete", { id: "c2", forget: false });
   expect(onClose).not.toHaveBeenCalled();
 });
 
@@ -281,4 +282,26 @@ test("each group has its title, as written, those without a group first", () => 
     />,
   );
   expect([...document.querySelectorAll(".hold-connection-group")].map((g) => g.textContent)).toEqual(["TRAVAIL", "Perso"]);
+});
+
+test("an SMB connection's question has its box, unticked; ticked, it goes with « Supprimer »", async () => {
+  invoke.mockImplementation((name: string) =>
+    Promise.resolve(
+      name === "connection_delete_question"
+        ? "Supprimer photos (nas) ? 1 onglet y est ouvert."
+        : name === "connection_delete_forget"
+          ? "Oublier aussi le mot de passe de nas retenu par Windows"
+          : undefined,
+    ),
+  );
+  const { el } = withConnections();
+  screen.getByTitle("photos (nas) · \\\\nas\\photos · NAS\\jdupont").focus();
+  fireEvent.keyDown(el, { key: "Delete" });
+  await screen.findByRole("alertdialog", { name: "Supprimer photos (nas) ?" });
+  const box = screen.getByRole("checkbox", { name: "Oublier aussi le mot de passe de nas retenu par Windows" });
+  expect((box as HTMLInputElement).checked).toBe(false);
+  fireEvent.click(box);
+  fireEvent.click(screen.getByText("Supprimer"));
+  await Promise.resolve();
+  expect(invoke).toHaveBeenCalledWith("connection_delete", { id: "c4", forget: true });
 });

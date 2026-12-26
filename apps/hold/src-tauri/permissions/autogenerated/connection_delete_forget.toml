@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-connection-delete-forget"
+description = "Enables the connection_delete_forget command without any pre-configured scope."
+commands.allow = ["connection_delete_forget"]
+
+[[permission]]
+identifier = "deny-connection-delete-forget"
+description = "Denies the connection_delete_forget command without any pre-configured scope."
+commands.deny = ["connection_delete_forget"]

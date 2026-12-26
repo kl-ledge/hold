@@ -78,6 +78,7 @@ fn main() {
             commands::drives::drive_open,
             commands::remote::connection_open,
             commands::remote::connection_delete_question,
+            commands::remote::connection_delete_forget,
             commands::remote::connection_delete,
             commands::remote::remote_cancel,
             commands::remote::remote_reconnect,

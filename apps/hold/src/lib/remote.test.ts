@@ -30,6 +30,7 @@ const view: ConnectionsView = {
     button: null,
     question: null,
     keep: null,
+    oldSettings: false,
   })),
   trial: null,
 };

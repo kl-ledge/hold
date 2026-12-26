@@ -775,6 +775,12 @@ impl Hub {
         lock(&self.inner.core).connection_delete_question(id)
     }
 
+    /// The box of that question for an SMB connection, read under the lock; `None` for another
+    /// kind, or a connection gone.
+    pub fn connection_delete_forget(&self, id: hold_core::remote::ConnectionId) -> Option<String> {
+        lock(&self.inner.core).connection_delete_forget(id)
+    }
+
     /// The commands run, the most recent first.
     pub fn command_history(&self) -> Vec<String> {
         lock(&self.inner.core).command_history()
