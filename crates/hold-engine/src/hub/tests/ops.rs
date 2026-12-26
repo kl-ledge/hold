@@ -9,16 +9,18 @@ use std::time::{Duration, Instant};
 
 use hold_core::keymap::Action;
 use hold_core::ops::queue::Lanes;
+use hold_core::ops::view::CutId;
 use hold_core::ops::view::{CardState, DialogKind, OpsWindow, QuestionView};
 use hold_core::ops::{
-    Done, Mode, OnConflict, OpId, Outcome, Progress, Resolve, Source, Stamp, Step, Work,
+    CutCopy, Done, Mode, OnConflict, OpId, Outcome, Progress, Resolve, Source, Stamp, Step, Work,
 };
 use hold_core::settings::Copies;
 use hold_core::snapshot::{ListingState, Snapshot};
 use hold_core::state::{AgentOpState, Conflict, ConflictChoice, Core, Effects, Facts, OpJob};
 use hold_core::update::UpdateView;
 
-use super::{Rig, rig};
+use super::{Rig, rig, rig_ops};
+use crate::hub::FRAME;
 use crate::ops::{OpCtl, OpSource};
 use crate::watcher::WatchEvent;
 
@@ -54,6 +56,19 @@ pub(in crate::hub) struct FakeOps {
     /// The paths whose name was looked for, with the thread's name. Taken: `pris.xyz`, in any
     /// case, found as `Pris.xyz`.
     pub(in crate::hub) names_asked: Mutex<Vec<(PathBuf, Option<String>)>>,
+    /// The copies an earlier Hold left cut off, as the journals give them.
+    cut: Mutex<Vec<CutCopy>>,
+    /// The threads the cut copies were asked on.
+    cut_asked: Mutex<Vec<Option<String>>>,
+    /// The journals discarded, with the thread's name.
+    discarded: Mutex<Vec<(PathBuf, Option<String>)>>,
+    /// Hold is closing, as the engine was told.
+    exiting: AtomicBool,
+    /// What the engine was told of the closing, in order, with whether a run it holds was already
+    /// cancelled then.
+    exiting_said: Mutex<Vec<(bool, bool)>>,
+    /// The cancel flags of the runs that gave theirs.
+    flags: Mutex<Vec<Arc<AtomicBool>>>,
 }
 
 impl Default for FakeOps {
@@ -67,6 +82,12 @@ impl Default for FakeOps {
             dest_lanes: std::sync::atomic::AtomicBool::new(false),
             bin_asked: Mutex::default(),
             names_asked: Mutex::default(),
+            cut: Mutex::default(),
+            cut_asked: Mutex::default(),
+            discarded: Mutex::default(),
+            exiting: AtomicBool::new(false),
+            exiting_said: Mutex::default(),
+            flags: Mutex::default(),
         }
     }
 }
@@ -126,6 +147,24 @@ impl OpSource for FakeOps {
             .push((path.to_path_buf(), thread));
         let taken = hold_core::path::file_name(path)?.to_lowercase() == "pris.xyz";
         taken.then(|| "Pris.xyz".to_string())
+    }
+
+    fn exiting(&self, yes: bool) {
+        self.exiting.store(yes, Ordering::SeqCst);
+        let flags = self.flags.lock().unwrap();
+        let cancelled = flags.iter().any(|f| f.load(Ordering::SeqCst));
+        self.exiting_said.lock().unwrap().push((yes, cancelled));
+    }
+
+    fn interrupted(&self) -> Vec<CutCopy> {
+        let thread = std::thread::current().name().map(String::from);
+        self.cut_asked.lock().unwrap().push(thread);
+        self.cut.lock().unwrap().clone()
+    }
+
+    fn discard(&self, journal: &Path) {
+        let thread = std::thread::current().name().map(String::from);
+        (self.discarded.lock().unwrap()).push((journal.to_path_buf(), thread));
     }
 }
 
@@ -1457,4 +1496,78 @@ fn a_file_asked_in_a_filtered_folder_still_read_is_found() {
         let tab = &s.panes[0].tab;
         tab.listing == ListingState::Ready && tab.cursor_name.as_deref() == Some("f450")
     });
+}
+
+/// A copy an earlier Hold left cut off (lot 8): its journal is looked for at the start, off the
+/// intents' thread, and reaches the state; « Abandonner » takes it back to the engine.
+#[test]
+fn a_copy_cut_by_an_earlier_hold_reaches_the_state_and_its_discard_the_engine() {
+    let journal = PathBuf::from(r"C:\réglages\journal\1234-1700000000000-1.jrn");
+    let fake = FakeOps::default();
+    fake.cut.lock().unwrap().push(CutCopy {
+        journal: journal.clone(),
+        mode: Mode::Copy,
+        sources: vec![PathBuf::from(r"D:\x\photos")],
+        dest: PathBuf::from(r"E:\sauvegarde"),
+        files: 1248,
+        done: 812,
+        cut_ms: 1_766_656_680_000,
+        verify: false,
+    });
+    let r = rig_ops(Default::default(), None, FRAME, None, fake);
+    r.ready();
+    // (the state has it once its « Abandonner » sends the journal back)
+    until("the cut copy in the state, then discarded", || {
+        r.hub.intent_wait(|core| core.cut_discard(CutId(1)));
+        !r.ops.discarded.lock().unwrap().is_empty()
+    });
+    let asked = r.ops.cut_asked.lock().unwrap().clone();
+    assert_eq!(
+        asked,
+        vec![Some("hold-cut".to_string())],
+        "asked once, on its thread"
+    );
+    let discarded = r.ops.discarded.lock().unwrap().clone();
+    assert_eq!(discarded, vec![(journal, Some("hold-cut".to_string()))]);
+    // forgotten: a second « Abandonner » sends nothing
+    r.hub.intent_wait(|core| core.cut_discard(CutId(1)));
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(r.ops.discarded.lock().unwrap().len(), 1);
+}
+
+/// Closing Hold tells the engine before it cancels, so that the copies it stops keep their journal
+/// (decision 129); Hold that stays after all takes it back.
+#[test]
+fn closing_hold_tells_the_engine_before_it_cancels_the_copies() {
+    let r = rig(None);
+    r.ready();
+    let me = Arc::downgrade(&r.ops);
+    r.ops.behave(move |_, ctl| {
+        if let Some(fake) = me.upgrade() {
+            fake.flags.lock().unwrap().push(ctl.cancel_flag());
+        }
+        while !ctl.cancelled() {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        Outcome {
+            cancelled: true,
+            ..Outcome::default()
+        }
+    });
+    let id = r.copy("a.txt", r"E:\un");
+    until("the copy running", || {
+        r.card_state(id) == Some(CardState::Running) && !r.ops.flags.lock().unwrap().is_empty()
+    });
+    assert!(
+        r.hub.close_ops(Duration::from_secs(20)),
+        "every thread ended"
+    );
+    // told while the copy was not cancelled yet
+    assert_eq!(*r.ops.exiting_said.lock().unwrap(), vec![(true, false)]);
+    r.hub.reopen_ops();
+    let said = r.ops.exiting_said.lock().unwrap().clone();
+    assert_eq!(
+        said.iter().map(|s| s.0).collect::<Vec<_>>(),
+        vec![true, false]
+    );
 }

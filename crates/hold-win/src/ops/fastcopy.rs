@@ -32,9 +32,15 @@
 //! elevation. A quiet operation (an agent's, [`Tracker::quiet`]) leaves it only the first two, and
 //! only what it can do without a window: what fails here is told with Windows' reason.
 //!
-//! Left out of rustyfiles' engine for Hold: the crash journal and its resume (lot 8), the
-//! disk kinds chosen by hand and the WSL download marks. Without [`Tracker::verify`], a move
-//! still checks size and time before it deletes a source.
+//! * Each run is journaled ([`set_journal_dir`]): one cut off by a crash, the end of Windows or
+//!   Hold's closing is found at the next start ([`interrupted`]), then carried on ([`resume`]) or
+//!   forgotten ([`discard`]). Added for Hold: a run that Hold's closing stops keeps its journal
+//!   ([`Tracker::exiting`]), and its temporary files are named after the journal, which finds
+//!   them again.
+//!
+//! Left out of rustyfiles' engine for Hold: the copies restarted midway, the disk kinds chosen by
+//! hand and the WSL download marks. Without [`Tracker::verify`], a move still checks size and time
+//! before it deletes a source.
 //!
 //! Blocking: call from a worker thread.
 
@@ -44,6 +50,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicI32, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -741,11 +748,14 @@ struct Run<'a> {
     /// count for (another one starts the clock again).
     clock: Mutex<(Instant, u64, u64)>,
     last_report: Mutex<Instant>,
+    /// The name of the run's journal, which names its temporary files ([`Run::tag`]).
+    stem: Option<String>,
 }
 
 impl Run<'_> {
     fn new<'a>(tracker: &'a Tracker, total: u64) -> Run<'a> {
         Run {
+            stem: None,
             tracker,
             no_rename: Mutex::default(),
             parts: Mutex::default(),
@@ -757,6 +767,21 @@ impl Run<'_> {
                 Instant::now()
                     .checked_sub(Duration::from_secs(1))
                     .unwrap_or_else(Instant::now),
+            ),
+        }
+    }
+
+    /// What tells the temporary file of the job `index` of the journal ([`part_name`]): the
+    /// journal's name and the index, which a resume and a discard find again. Without a journal,
+    /// another at each call: two files of a run may have names that a disk takes for one.
+    fn tag(&self, index: Option<usize>) -> String {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        match (&self.stem, index) {
+            (Some(stem), Some(i)) => format!("{stem}-{i}"),
+            _ => format!(
+                "{}-{}",
+                std::process::id(),
+                N.fetch_add(1, Ordering::Relaxed)
             ),
         }
     }
@@ -1050,26 +1075,18 @@ fn put_back(to: &Path, tracker: &Tracker) {
 /// but an encrypted share of a NAS some 143 bytes.
 const PART_NAME_MAX: usize = 140;
 
-/// The temporary name next to `dst` of a file until it is whole (`.name.<process>-<number>.holdpart`),
-/// another at each call: two files of a run may have names that a disk takes for one. A name too
-/// long to be lengthened is told by its hash.
-fn part_name(dst: &Path) -> PathBuf {
-    use std::hash::{DefaultHasher, Hash, Hasher};
-    static N: AtomicUsize = AtomicUsize::new(0);
-    let tag = format!(
-        "{}-{}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    );
+/// The temporary name next to `dst` of a file until it is whole (`.name.<tag>.holdpart`, the tag
+/// from [`Run::tag`]). A name too long to be lengthened is told by its CRC-32: the same from one
+/// version of Hold to the next, for a journal left by an older one finds its files again.
+fn part_name(dst: &Path, tag: &str) -> PathBuf {
     let name = dst
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let mut part = format!(".{name}.{tag}.holdpart");
     if part.len() > PART_NAME_MAX {
-        let mut h = DefaultHasher::new();
-        dst.file_name().hash(&mut h);
-        part = format!(".{:016x}.{tag}.holdpart", h.finish());
+        let utf16: Vec<u8> = (name.encode_utf16()).flat_map(u16::to_le_bytes).collect();
+        part = format!(".{:08x}.{tag}.holdpart", crc32fast::hash(&utf16));
     }
     dst.with_file_name(part)
 }
@@ -1093,6 +1110,13 @@ fn remove_part(tmp: &Path) -> std::io::Result<()> {
 fn is_held(r: &std::io::Result<()>) -> bool {
     let held = ERROR_SHARING_VIOLATION.0.cast_signed();
     matches!(r, Err(e) if e.raw_os_error() == Some(held))
+}
+
+/// [`remove_part`] of what a run that was cut left: tried once.
+fn drop_old_part(tmp: &Path) {
+    if let Err(e) = remove_part(tmp) {
+        trace!("fastcopy: {} is left: {e}", tmp.display());
+    }
 }
 
 /// [`remove_part`]; one that another program holds waits for [`drop_parts_left`].
@@ -1135,8 +1159,8 @@ fn drop_parts_left(run: &Run) {
 
 /// Copies the file of `j` whole to a temporary name beside its place, which it returns. (One left
 /// there by an older process of the same number goes first.)
-fn copy_to_part(j: &Job, run: &Run) -> windows::core::Result<PathBuf> {
-    let tmp = part_name(&j.dst);
+fn copy_to_part(j: &Job, tag: &str, run: &Run) -> windows::core::Result<PathBuf> {
+    let tmp = part_name(&j.dst, tag);
     drop_part(&tmp, run);
     copy_file(&j.src, &tmp, j.size, run).inspect_err(|_| drop_part(&tmp, run))?;
     Ok(tmp)
@@ -1145,12 +1169,12 @@ fn copy_to_part(j: &Job, run: &Run) -> windows::core::Result<PathBuf> {
 /// Copies the file of `j`, new there. Hold can end in the middle, with Windows: a file under its
 /// temporary name does not pass for a whole one. (After a power cut, what Windows had not yet
 /// written to the disk is missing all the same: nothing is flushed.)
-fn copy_new(j: &Job, run: &Run) -> windows::core::Result<()> {
+fn copy_new(j: &Job, tag: &str, run: &Run) -> windows::core::Result<()> {
     let folder = j.dst.parent().unwrap_or(Path::new(""));
     if j.size < PART_MIN || lock(&run.no_rename).contains(folder) {
         return copy_file(&j.src, &j.dst, j.size, run);
     }
-    let tmp = copy_to_part(j, run)?;
+    let tmp = copy_to_part(j, tag, run)?;
     let Err(e) = give_name(&tmp, &j.dst, &|| run.cancelled()) else {
         return Ok(());
     };
@@ -1196,8 +1220,9 @@ fn give_name(tmp: &Path, dst: &Path, stop: &dyn Fn() -> bool) -> windows::core::
     }
 }
 
-/// One job; refused by Windows = leave it to the shell.
-fn run_job(j: &Job, run: &Run) -> Result<(), NotReplaced> {
+/// One job, its temporary file named by `tag` ([`Run::tag`]); refused by Windows = leave it to the
+/// shell.
+fn run_job(j: &Job, tag: &str, run: &Run) -> Result<(), NotReplaced> {
     match j.op {
         Op::Rename => {
             let r = if j.replace {
@@ -1209,11 +1234,11 @@ fn run_job(j: &Job, run: &Run) -> Result<(), NotReplaced> {
             r
         }
         Op::Copy if j.replace => {
-            let tmp = copy_to_part(j, run)?;
+            let tmp = copy_to_part(j, tag, run)?;
             // the new content is whole beside it: only now is the old one let go
             replace_into(&tmp, &j.dst, j.only, run.tracker).inspect_err(|_| drop_part(&tmp, run))
         }
-        Op::Copy => Ok(copy_new(j, run)?),
+        Op::Copy => Ok(copy_new(j, tag, run)?),
     }
 }
 
@@ -1243,6 +1268,8 @@ struct Outcome {
     codes: HashMap<PathBuf, HRESULT>,
     /// The folders that could not be made: (source, place, Windows' code), those above first.
     unmade: Vec<(PathBuf, PathBuf, HRESULT)>,
+    /// The journal of the run, ended after [`finish`] ([`end_journal`]).
+    journal: Option<Jr>,
 }
 
 /// Plans, asks about conflicts and room, and runs a transfer with Hold's engine (`moving`: a
@@ -1294,7 +1321,18 @@ fn carry_out(
         };
     }
     p.jobs = order(std::mem::take(&mut p.jobs));
-    run_jobs(p, tracker, threads, moving)
+    let jr = journal_start((moving, rename), tracker.verify, sources, dest_dir, &p);
+    let index = (0..p.jobs.len()).collect();
+    let mut out = run_jobs(
+        p,
+        tracker,
+        threads,
+        moving,
+        jr.as_ref().map(|jr| (jr, index)),
+        Vec::new(),
+    );
+    out.journal = jr;
+    out
 }
 
 /// [`carry_out`] of a move, on one volume (`rename`) or not; or of a copy, which is the same but for
@@ -1309,7 +1347,11 @@ fn execute(
     taken: HashSet<String>,
 ) -> Outcome {
     let moves = (true, rename);
-    carry_out(sources, dest_dir, tracker, threads, moves, taken)
+    let mut out = carry_out(sources, dest_dir, tracker, threads, moves, taken);
+    if let Some(jr) = out.journal.take() {
+        jr.close();
+    }
+    out
 }
 
 /// Asks until the copies fit (`short` gives the bytes free while they do not), or the person
@@ -1359,8 +1401,16 @@ fn file_system(root: &str) -> String {
 }
 
 /// Creates the plan's folders and runs its jobs (already ordered) on `threads` threads. `moving`:
-/// the sources go at the end.
-fn run_jobs(mut p: Plan, tracker: &Tracker, threads: usize, moving: bool) -> Outcome {
+/// the sources go at the end. `journal`: where each job that is done is recorded, with each job's
+/// index in it. `already`: the files (source, copy) a resumed run found done, which count as copied.
+fn run_jobs(
+    mut p: Plan,
+    tracker: &Tracker,
+    threads: usize,
+    moving: bool,
+    journal: Option<(&Jr, Vec<usize>)>,
+    already: Vec<(PathBuf, PathBuf)>,
+) -> Outcome {
     let mut unmade = Vec::new();
     for d in &p.dirs {
         match std::fs::create_dir(d) {
@@ -1380,7 +1430,9 @@ fn run_jobs(mut p: Plan, tracker: &Tracker, threads: usize, moving: bool) -> Out
         .filter_map(|(to, code)| Some(((*from.get(&to)?).clone(), to, code)))
         .collect();
     let jobs = std::mem::take(&mut p.jobs);
-    let run = Run::new(tracker, jobs.iter().map(|j| j.size.max(1)).sum::<u64>());
+    let mut run = Run::new(tracker, jobs.iter().map(|j| j.size.max(1)).sum::<u64>());
+    run.stem = journal.as_ref().map(|(jr, _)| jr.stem());
+    let index = |i: usize| journal.as_ref().map(|(_, ix)| ix[i]);
     let next = AtomicUsize::new(0);
     let failed = Mutex::new(Vec::new());
     let done = Mutex::new(Vec::new());
@@ -1400,10 +1452,13 @@ fn run_jobs(mut p: Plan, tracker: &Tracker, threads: usize, moving: bool) -> Out
                     // (what is removed at the end is what is copied now)
                     let copies = moving && j.op == Op::Copy;
                     let was = copies.then(|| AsCopied::now(&j.src).ok()).flatten();
-                    match run_job(j, &run) {
+                    match run_job(j, &run.tag(index(i)), &run) {
                         Ok(()) => {
                             if j.op == Op::Copy || results.contains(j.dst.as_path()) {
                                 tracker.lands(&j.dst);
+                            }
+                            if let Some((jr, ix)) = &journal {
+                                jr.done(ix[i]);
                             }
                             lock(&done).push((i, was));
                         }
@@ -1428,6 +1483,9 @@ fn run_jobs(mut p: Plan, tracker: &Tracker, threads: usize, moving: bool) -> Out
     });
     run.report(None);
     drop_parts_left(&run);
+    if let Some((jr, _)) = &journal {
+        jr.sync();
+    }
     let cancelled = run.cancelled();
     // folder attributes (hidden, read-only, …) once their contents are in
     for (src, dst) in &p.new_dirs {
@@ -1481,11 +1539,15 @@ fn run_jobs(mut p: Plan, tracker: &Tracker, threads: usize, moving: bool) -> Out
             }
         })
         .collect();
-    let (copied, was) = done_indices
+    let (mut copied, mut was): (Vec<_>, Vec<_>) = done_indices
         .into_iter()
         .filter(|&(i, _)| jobs[i].op == Op::Copy)
         .map(|(i, was)| ((jobs[i].src.clone(), jobs[i].dst.clone()), was))
         .unzip();
+    for (src, dst) in already {
+        was.push(moving.then(|| AsCopied::now(&src).ok()).flatten());
+        copied.push((src, dst));
+    }
     Outcome {
         undo,
         failed,
@@ -1496,6 +1558,7 @@ fn run_jobs(mut p: Plan, tracker: &Tracker, threads: usize, moving: bool) -> Out
         cancelled,
         codes,
         unmade,
+        journal: None,
     }
 }
 
@@ -1568,7 +1631,7 @@ fn in_parts(
     if !here.is_empty() {
         // one thread: renames into one folder from several threads at once wait on each
         // other in NTFS (rustyfiles measured 42.7 s on 4 threads, 0.59 s on 1)
-        let out = carry_out(here, dest_dir, tracker, 1, (true, true), HashSet::new());
+        let mut out = carry_out(here, dest_dir, tracker, 1, (true, true), HashSet::new());
         let mut left: Vec<_> = (out.failed.iter())
             .map(|f| (f.src.clone(), f.dst.clone()))
             .collect();
@@ -1577,15 +1640,21 @@ fn in_parts(
                 files_under(s, dest_dir, &mut left);
             }
         }
-        ok &= finish(Transfer::Move, here, dest_dir, tracker, out)?;
+        let jr = out.journal.take();
+        let r = finish(Transfer::Move, here, dest_dir, tracker, out);
+        end_journal(jr, tracker);
+        ok &= r?;
         taken.extend(lock(&tracker.results).iter().map(|(_, to)| key(to)));
         taken.extend(moved_since(&left));
     }
     if !there.is_empty() && !tracker.cancelled() {
         let threads = threads_for(there, dest_dir);
         let moving = kind == Transfer::Move;
-        let out = carry_out(there, dest_dir, tracker, threads, (moving, false), taken);
-        ok &= finish(kind, there, dest_dir, tracker, out)?;
+        let mut out = carry_out(there, dest_dir, tracker, threads, (moving, false), taken);
+        let jr = out.journal.take();
+        let r = finish(kind, there, dest_dir, tracker, out);
+        end_journal(jr, tracker);
+        ok &= r?;
     }
     Ok(ok && !tracker.cancelled())
 }
@@ -1832,6 +1901,486 @@ fn absorb_no_shell(
         }
         other => other,
     }
+}
+
+// ---------------------------------------------------------------- crash journal (lot 8, PR 12)
+//
+// One file per running plan in the journal folder, records (see `journal`):
+//   B kind(c|m) rename(0|1) verify(0|1) dest sources…   the run (m: the sources go)
+//   D dir · N src dst · S src_dir · W whole             the plan's folders and shell items
+//   J op(c|r) replace(0|1) size src dst only            one per job, in run order; only: `-` or
+//                                                       `dir(0|1):size:ms` (ms `-` without time)
+//   P                                                   the plan is complete (synced)
+//   F index                                             job `index` finished (batched)
+// A journal without P never started copying. Ending a run deletes its journal, but for a run that
+// Hold's closing stopped (decision 129): what's left in the folder is the runs that were cut off.
+
+static JOURNAL_DIR: OnceLock<PathBuf> = OnceLock::new();
+/// Finished-file records are flushed to disk at most this often (a lost one only means that file is
+/// copied again on resume).
+const JOURNAL_SYNC: Duration = Duration::from_millis(250);
+
+/// Where journals live; set once at startup, without a look at the disk (the folder is made by
+/// the first run journaled). Without it nothing is journaled.
+pub fn set_journal_dir(dir: PathBuf) {
+    let _ = JOURNAL_DIR.set(dir);
+}
+
+/// A run's journal, open while it runs.
+struct Jr {
+    w: Mutex<(super::journal::Writer, Instant)>,
+    path: PathBuf,
+}
+
+impl Jr {
+    fn done(&self, index: usize) {
+        let mut g = lock(&self.w);
+        let _ = g.0.record(&["F", &index.to_string()]);
+        if g.1.elapsed() >= JOURNAL_SYNC {
+            let _ = g.0.sync();
+            g.1 = Instant::now();
+        }
+    }
+
+    fn sync(&self) {
+        let _ = lock(&self.w).0.sync();
+    }
+
+    /// The journal's name, which names the run's temporary files.
+    fn stem(&self) -> String {
+        stem_of(&self.path)
+    }
+
+    /// The run ended (done, failed or cancelled by the person): nothing to resume.
+    fn close(self) {
+        let Jr { w, path } = self;
+        drop(w);
+        let _ = std::fs::remove_file(&path);
+    }
+}
+
+fn stem_of(journal: &Path) -> String {
+    (journal.file_stem()).map_or_else(String::new, |s| s.to_string_lossy().into_owned())
+}
+
+/// Ends the journal of a run after [`finish`]: kept when Hold's closing stopped it, to be offered
+/// again at the next start (decision 129); removed otherwise.
+fn end_journal(jr: Option<Jr>, tracker: &Tracker) {
+    let Some(jr) = jr else { return };
+    if tracker.cancelled() && tracker.exiting.load(Ordering::Relaxed) {
+        jr.sync();
+        lock(&KEPT_ON_EXIT).push(jr.path.clone());
+    } else {
+        jr.close();
+    }
+}
+
+/// The journals kept by Hold's closing, while it closes ([`forget_kept`]).
+static KEPT_ON_EXIT: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Hold does not close after all (an update put off): the copies its closing stopped were seen
+/// cancelled, so their journals go, as a cancel's do.
+pub fn forget_kept() {
+    for path in std::mem::take(&mut *lock(&KEPT_ON_EXIT)) {
+        if !super::journal::in_use(&path) {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+fn ps(p: &Path) -> String {
+    p.to_string_lossy().into_owned()
+}
+
+fn flag(x: bool) -> &'static str {
+    if x { "1" } else { "0" }
+}
+
+/// `only` in a `J` record.
+fn only_field(only: Option<Seen>) -> String {
+    let Some(s) = only else {
+        return "-".into();
+    };
+    let ms = (s
+        .time
+        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()))
+    .map_or_else(|| "-".into(), |d| d.as_millis().to_string());
+    format!("{}:{}:{ms}", flag(s.dir), s.size)
+}
+
+fn only_of(field: &str) -> Option<Seen> {
+    let mut f = field.split(':');
+    let (dir, size, ms) = (f.next()?, f.next()?, f.next()?);
+    let time = match ms {
+        "-" => None,
+        ms => Some(SystemTime::UNIX_EPOCH + Duration::from_millis(ms.parse().ok()?)),
+    };
+    Some(Seen {
+        dir: dir == "1",
+        size: size.parse().ok()?,
+        time,
+    })
+}
+
+/// Opens the journal of a run about to start (`moving`: its sources go; `rename`: on one volume),
+/// its plan written whole and synced. `None` without a journal folder, or when it can't be written:
+/// the run goes on, not journaled.
+fn journal_start(
+    (moving, rename): (bool, bool),
+    verify: bool,
+    sources: &[PathBuf],
+    dest: &Path,
+    p: &Plan,
+) -> Option<Jr> {
+    let dir = JOURNAL_DIR.get()?;
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let stamp =
+        (SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)).map_or(0, |d| d.as_millis());
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    let path = dir.join(format!("{}-{stamp}-{n}.jrn", std::process::id()));
+    let _ = std::fs::create_dir_all(dir);
+    let mut w = (super::journal::Writer::create(&path))
+        .inspect_err(|e| trace!("journal: {}: {e}", path.display()))
+        .ok()?;
+    let written = (|| -> std::io::Result<()> {
+        let kind = if moving { "m" } else { "c" };
+        let mut head = vec![
+            "B".into(),
+            kind.into(),
+            flag(rename).into(),
+            flag(verify).into(),
+        ];
+        head.push(ps(dest));
+        head.extend(sources.iter().map(|x| ps(x)));
+        w.record(&head.iter().map(String::as_str).collect::<Vec<_>>())?;
+        for d in &p.dirs {
+            w.record(&["D", &ps(d)])?;
+        }
+        for (a, c) in &p.new_dirs {
+            w.record(&["N", &ps(a), &ps(c)])?;
+        }
+        for d in &p.src_dirs {
+            w.record(&["S", &ps(d)])?;
+        }
+        for x in &p.whole {
+            w.record(&["W", &ps(x)])?;
+        }
+        for j in &p.jobs {
+            let op = if j.op == Op::Copy { "c" } else { "r" };
+            let size = j.size.to_string();
+            let only = only_field(j.only);
+            w.record(&[
+                "J",
+                op,
+                flag(j.replace),
+                &size,
+                &ps(&j.src),
+                &ps(&j.dst),
+                &only,
+            ])?;
+        }
+        w.record(&["P"])?;
+        w.sync()
+    })();
+    if let Err(e) = written {
+        trace!("journal: {}: {e}", path.display());
+        drop(w);
+        let _ = std::fs::remove_file(&path);
+        return None;
+    }
+    Some(Jr {
+        w: Mutex::new((w, Instant::now())),
+        path,
+    })
+}
+
+/// A copy or a move that was cut off: Hold closed or ended while it ran.
+#[derive(Clone, Debug)]
+pub struct Interrupted {
+    /// Its journal, which names it to [`resume`] and [`discard`].
+    pub journal: PathBuf,
+    /// A copy, or a move (its sources go once their copies are checked).
+    pub kind: Transfer,
+    /// Each copy is read back and compared ([`Tracker::verify`]); the resume does it again.
+    pub verify: bool,
+    /// What it copies or moves.
+    pub sources: Vec<PathBuf>,
+    /// The folder they go into.
+    pub dest: PathBuf,
+    /// The files and items of its plan.
+    pub files: usize,
+    /// How many of them were recorded as done.
+    pub done: usize,
+    /// When it was cut: the journal's last write.
+    pub cut: Option<SystemTime>,
+}
+
+/// Why a cut copy was not carried on ([`resume`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotResumed {
+    /// A source, or the destination, is not there: a drive not plugged in, a share gone, a folder
+    /// renamed. The journal stays, to be resumed later.
+    NotThere(PathBuf),
+    /// Its journal is open: the copy goes on, in another Hold maybe. The journal stays.
+    GoingOn,
+    /// Its journal no longer reads: forgotten, as by [`discard`].
+    Unreadable,
+}
+
+impl NotResumed {
+    /// Whether the journal stays, and the cut copy with it.
+    pub fn kept(&self) -> bool {
+        !matches!(self, Self::Unreadable)
+    }
+}
+
+impl std::fmt::Display for NotResumed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotThere(p) => write!(f, "{} is not there", p.display()),
+            Self::GoingOn => write!(f, "the copy is going on"),
+            Self::Unreadable => write!(f, "its journal does not read"),
+        }
+    }
+}
+
+impl std::error::Error for NotResumed {}
+
+struct Loaded {
+    info: Interrupted,
+    rename: bool,
+    records: Vec<Vec<String>>,
+}
+
+fn load(path: &Path) -> Option<Loaded> {
+    let records = super::journal::read(path).ok()?;
+    let head = records.first().filter(|r| r.len() >= 5 && r[0] == "B")?;
+    if !records.iter().any(|r| r[0] == "P") {
+        return None;
+    }
+    let files = records.iter().filter(|r| r[0] == "J").count();
+    let done = (records.iter().filter(|r| r[0] == "F"))
+        .filter_map(|r| r.get(1)?.parse::<usize>().ok())
+        .collect::<HashSet<_>>()
+        .len();
+    let info = Interrupted {
+        journal: path.to_path_buf(),
+        kind: if head[1] == "m" {
+            Transfer::Move
+        } else {
+            Transfer::Copy
+        },
+        verify: head[3] == "1",
+        sources: head[5..].iter().map(PathBuf::from).collect(),
+        dest: PathBuf::from(&head[4]),
+        files,
+        done,
+        cut: std::fs::metadata(path).and_then(|m| m.modified()).ok(),
+    };
+    Some(Loaded {
+        rename: head[2] == "1",
+        info,
+        records,
+    })
+}
+
+/// The copies and moves an earlier Hold left unfinished. Journals that never got past planning
+/// (nothing was copied) are removed; journals still open (a run going on, maybe in another Hold)
+/// are left alone.
+pub fn interrupted() -> Vec<Interrupted> {
+    let Some(dir) = JOURNAL_DIR.get() else {
+        return Vec::new();
+    };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for e in rd.flatten() {
+        let path = e.path();
+        let ext = path.extension().and_then(|x| x.to_str());
+        if super::journal::in_use(&path) {
+            continue;
+        }
+        if ext == Some("jrn-new") {
+            // (a rewrite a crash cut: the journal it was to replace is still whole)
+            let _ = std::fs::remove_file(&path);
+            continue;
+        }
+        if ext != Some("jrn") {
+            continue;
+        }
+        match load(&path) {
+            Some(l) => out.push(l.info),
+            None => {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+    out.sort_by(|a, b| a.journal.cmp(&b.journal));
+    out
+}
+
+/// Forgets a run that was cut off: what it copied stays, its temporary files go, then its journal.
+/// One still open (going on) is left alone.
+pub fn discard(journal: &Path) {
+    if super::journal::in_use(journal) {
+        return;
+    }
+    let stem = stem_of(journal);
+    let records = super::journal::read(journal).unwrap_or_default();
+    for (i, r) in records.iter().filter(|r| r[0] == "J").enumerate() {
+        if r.len() >= 6 && r[1] == "c" {
+            drop_old_part(&part_name(Path::new(&r[5]), &format!("{stem}-{i}")));
+        }
+    }
+    let _ = std::fs::remove_file(journal);
+}
+
+/// Whether the copy `j` is at its place, whole (size and time its source's, which a copy sets
+/// last): done, or the swap of a replace made, and not recorded.
+fn landed(j: &Job) -> bool {
+    let (Ok(Some(s)), Ok(Some(d))) = (Seen::now(&j.src), Seen::now(&j.dst)) else {
+        return false;
+    };
+    !s.dir && s.same(&d)
+}
+
+/// Carries on a run that was cut off with its plan: nothing is asked again. A file is not copied
+/// again when the journal says it was done, or when its copy is at its place, whole (each is
+/// checked in [`finish`] as the others). A file the run wrote in part under its name (written
+/// between its start and the cut) is copied again; any other file found at a new file's place came
+/// there since: it stays, this one is not copied, and [`Tracker::came`] names it. A temporary file
+/// the cut left goes. A move's sources go only after the check. The tracker's
+/// [`Tracker::verify`] is the run's ([`Interrupted::verify`]).
+///
+/// Nothing is done, and the journal stays, while a source or the destination is not there
+/// ([`NotResumed`]).
+///
+/// No undo is kept of a resume (decision 130).
+///
+/// # Errors
+///
+/// As [`transfer`]'s; and the journal that cannot be written again.
+pub fn resume(journal: &Path, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
+    if super::journal::in_use(journal) {
+        return Err(NotResumed::GoingOn.into());
+    }
+    let Some(l) = load(journal) else {
+        discard(journal);
+        return Err(NotResumed::Unreadable.into());
+    };
+    let there = |p: &Path| std::fs::symlink_metadata(crate::wide::verbatim(p)).is_ok();
+    // a drive not plugged in, a share gone, a folder renamed: nothing is done, the journal stays
+    // (a move's source may be gone, moved before the cut: its name is then in the destination,
+    // and its parent where it was; a folder's name is made there first, so the name alone does
+    // not tell, while a drive or a share gone takes the parent with it)
+    if !there(&l.info.dest) {
+        return Err(NotResumed::NotThere(l.info.dest.clone()).into());
+    }
+    for s in &l.info.sources {
+        let moved = l.info.kind == Transfer::Move
+            && s.parent().is_some_and(there)
+            && s.file_name().is_some_and(|n| there(&l.info.dest.join(n)));
+        if !there(s) && !moved {
+            return Err(NotResumed::NotThere(s.clone()).into());
+        }
+    }
+    let stem = stem_of(journal);
+    // when the run wrote: from its start (in its journal's name) to the cut, give or take the
+    // file system's 2 s
+    let slack = Duration::from_secs(2);
+    let started = (stem.split('-').nth(1))
+        .and_then(|ms| ms.parse::<u64>().ok())
+        .map(|ms| SystemTime::UNIX_EPOCH + Duration::from_millis(ms));
+    let by_the_run = |p: &Path| {
+        let (Some(from), Some(to)) = (started, l.info.cut) else {
+            return false;
+        };
+        let written =
+            std::fs::symlink_metadata(crate::wide::verbatim(p)).and_then(|m| m.modified());
+        written.is_ok_and(|w| w + slack >= from && w <= to + slack)
+    };
+    let mut p = Plan::default();
+    let mut finished: HashSet<usize> = HashSet::new();
+    let mut jobs: Vec<Job> = Vec::new();
+    for r in &l.records {
+        match (r[0].as_str(), r.len()) {
+            ("D", 2) => p.dirs.push(PathBuf::from(&r[1])),
+            ("N", 3) => (p.new_dirs).push((PathBuf::from(&r[1]), PathBuf::from(&r[2]))),
+            ("S", 2) => p.src_dirs.push(PathBuf::from(&r[1])),
+            ("W", 2) => p.whole.push(PathBuf::from(&r[1])),
+            ("J", 7) => jobs.push(Job {
+                op: if r[1] == "r" { Op::Rename } else { Op::Copy },
+                replace: r[2] == "1",
+                size: r[3].parse().unwrap_or(0),
+                src: PathBuf::from(&r[4]),
+                dst: PathBuf::from(&r[5]),
+                only: only_of(&r[6]),
+            }),
+            ("F", 2) => {
+                if let Ok(i) = r[1].parse() {
+                    finished.insert(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut already = Vec::new();
+    let mut index = Vec::new();
+    for (i, j) in jobs.into_iter().enumerate() {
+        let (src_there, dst_there) = (there(&j.src), there(&j.dst));
+        if j.op == Op::Copy {
+            drop_old_part(&part_name(&j.dst, &format!("{stem}-{i}")));
+        }
+        if !src_there {
+            // renamed, or copied and its source removed by the move, before the cut
+            continue;
+        }
+        if j.op == Op::Copy && dst_there {
+            // done, its record lost; or the swap of a replace made, and not recorded
+            if finished.contains(&i) || landed(&j) {
+                already.push((j.src.clone(), j.dst.clone()));
+                continue;
+            }
+            if !j.replace {
+                if !by_the_run(&j.dst) {
+                    // a file that came there since the cut: it stays, and this one is not copied
+                    lock(&tracker.came).push(j.dst.clone());
+                    continue;
+                }
+                // a small file the cut left written in part under its name: copied again
+                drop_old_part(&j.dst);
+            }
+        }
+        index.push(i);
+        p.jobs.push(j);
+    }
+    let moving = l.info.kind == Transfer::Move;
+    if moving && !l.rename {
+        for s in &l.info.sources {
+            if s.is_dir() && !p.whole.contains(s) {
+                walk_dirs(s, &mut p.src_dirs);
+            }
+        }
+    }
+    // (the shell's items it moved before the cut are gone)
+    p.whole.retain(|w| there(w));
+    // a clean journal (no torn tail) to go on recording into
+    let w = super::journal::rewrite(journal, &l.records)?;
+    let jr = Jr {
+        w: Mutex::new((w, Instant::now())),
+        path: journal.to_path_buf(),
+    };
+    let (sources, dest) = (&l.info.sources, &l.info.dest);
+    let threads = if l.rename {
+        1
+    } else {
+        threads_for(sources, dest)
+    };
+    let out = run_jobs(p, &tracker, threads, moving, Some((&jr, index)), already);
+    let r = finish(l.info.kind, sources, dest, &tracker, out);
+    end_journal(Some(jr), &tracker);
+    r
 }
 
 /// Copies that did not pass their check: they stay where they are, and a move keeps their

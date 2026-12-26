@@ -82,6 +82,15 @@ pub enum Content {
         /// The width and height of each page.
         pages: Vec<[f32; 2]>,
     },
+    /// A video or a sound (decisions 167 to 170): played from `hold-view://…/<token>/media`, by
+    /// pieces; a sound's cover, if it has one, at `…/<token>/image`. Its duration, size and codecs
+    /// are among the facts. The view asks the WebView whether it reads `mime`.
+    Media {
+        /// Its container's MIME type (`video/mp4`, `audio/flac`, `video/x-matroska`…).
+        mime: String,
+        /// A video; `false`: a sound.
+        video: bool,
+    },
     /// Only the details: the icon and the facts.
     Info {
         /// A sentence with them (`Ce fichier est en ligne seulement.`).
@@ -133,6 +142,9 @@ pub(crate) struct Previews {
     /// The viewer is open, above the panes, on an entry of this folder: it closes when the
     /// active tab leaves it.
     viewer: Option<PathBuf>,
+    /// The viewer is open on files of its own, not on the cursor's entry: F3 in « Comparer les
+    /// dossiers » (lot 8). Takes the place of `viewer`.
+    forced: Option<Forced>,
     last_token: u64,
     /// The last request, answered or not.
     asked: Option<(ViewToken, Subject)>,
@@ -141,6 +153,14 @@ pub(crate) struct Previews {
     /// The last request that needed a password.
     locked: Option<ViewToken>,
     shown: Option<Shown>,
+}
+
+/// The files the viewer shows when no pane's cursor gives them ([`Previews::forced`]): one or
+/// two, the one shown first. « Précédent » and « Suivant » go from one to the other.
+#[derive(Debug, Clone)]
+struct Forced {
+    files: Vec<Subject>,
+    on: usize,
 }
 
 /// Where the preview goes next.
@@ -229,6 +249,14 @@ impl Core {
     /// far as there are any; the pane's cursor goes with it.
     pub fn viewer_step(&mut self, delta: i32) -> Effects {
         let mut fx = Effects::default();
+        if let Some(forced) = &mut self.preview.forced {
+            // (two files at most: either way is the other one)
+            if delta != 0 && forced.files.len() > 1 {
+                forced.on = (forced.on + 1) % forced.files.len();
+                self.follow_preview(&mut fx);
+            }
+            return fx;
+        }
         if self.viewing()
             && let Some(row) = self.neighbour(delta)
         {
@@ -246,6 +274,7 @@ impl Core {
     pub fn viewer_close(&mut self) -> Effects {
         let mut fx = Effects::default();
         self.preview.viewer = None;
+        self.preview.forced = None;
         self.follow_preview(&mut fx);
         fx
     }
@@ -255,6 +284,16 @@ impl Core {
     /// list is read again and the entry shown has not come back.
     pub fn viewer_open_file(&mut self) -> Effects {
         let mut fx = Effects::default();
+        if let Some(path) = self.forced_file() {
+            let (p, t) = self.active();
+            fx.open.push(super::OpenJob {
+                tab: self.tab(p, t).id,
+                name: path::file_name(&path).unwrap_or_default().to_string(),
+                path,
+                from_archive: false,
+            });
+            return fx;
+        }
         if !self.viewing() || !self.cursor_is_in() {
             return fx;
         }
@@ -297,10 +336,16 @@ impl Core {
             Action::ViewerNext => return self.viewer_step(1),
             Action::ViewerOpen => return self.viewer_open_file(),
             Action::ViewerClose | Action::View | Action::QuickView => return self.viewer_close(),
-            Action::Edit => {
-                self.begin();
-                self.edit_cursor(&mut fx);
-            }
+            Action::Edit => match self.forced_file() {
+                Some(path) => {
+                    let (p, t) = self.active();
+                    self.edit(self.tab(p, t).id, path, &mut fx);
+                }
+                None => {
+                    self.begin();
+                    self.edit_cursor(&mut fx);
+                }
+            },
             Action::Quit => self.quit(&mut fx),
             // the zoom and the scroll are the view's
             _ => {}
@@ -310,6 +355,7 @@ impl Core {
 
     /// F3: the entry under the cursor, the marks not counting; nothing on `..`.
     pub(super) fn open_viewer(&mut self) {
+        self.preview.forced = None;
         if let Next::Entry(subject) = self.next_preview() {
             self.preview.viewer = Some(subject.folder);
             // (what an operation made just before does not take the cursor from the viewer)
@@ -318,13 +364,46 @@ impl Core {
         }
     }
 
+    /// The viewer opens on files of its own, `files[0]` first, the panes' cursors left where
+    /// they are; another viewer closes. « Précédent » and « Suivant » go to the other file.
+    pub(super) fn open_viewer_on(&mut self, files: Vec<(PathBuf, Entry)>, fx: &mut Effects) {
+        if files.is_empty() {
+            return;
+        }
+        let files = (files.into_iter())
+            .map(|(folder, entry)| Subject {
+                folder,
+                entry,
+                member: None,
+            })
+            .collect();
+        self.preview.viewer = None;
+        self.preview.forced = Some(Forced { files, on: 0 });
+        self.follow_preview(fx);
+    }
+
+    /// The file the viewer shows when it is open on files of its own.
+    fn forced_file(&self) -> Option<PathBuf> {
+        let forced = self.preview.forced.as_ref()?;
+        let s = &forced.files[forced.on];
+        Some(path::join(&s.folder, &s.entry.name))
+    }
+
     /// Whether the viewer is open.
     pub(super) fn viewing(&self) -> bool {
+        self.preview.viewer.is_some() || self.preview.forced.is_some()
+    }
+
+    /// Whether the viewer is open on the active pane's cursor (not on files of its own).
+    pub(super) fn viewing_cursor(&self) -> bool {
         self.preview.viewer.is_some()
     }
 
     /// The file or folder the viewer is on, while it is open.
     pub(super) fn viewed(&self) -> Option<PathBuf> {
+        if let Some(path) = self.forced_file() {
+            return Some(path);
+        }
         let folder = self.preview.viewer.as_ref()?;
         let (p, t) = self.active();
         match &self.tab(p, t).cursor.target {
@@ -509,6 +588,9 @@ impl Core {
     }
 
     fn next_preview(&self) -> Next {
+        if let Some(forced) = &self.preview.forced {
+            return Next::Entry(forced.files[forced.on].clone());
+        }
         let (p, t) = self.active();
         let tab = self.tab(p, t);
         let up = tab.up();
@@ -565,6 +647,16 @@ impl Core {
             return None;
         }
         let preview = self.preview_view()?;
+        if let Some(forced) = &self.preview.forced {
+            let other = forced.files.len() > 1;
+            return Some(ViewerView {
+                preview,
+                position: None,
+                can_previous: other,
+                can_next: other,
+                open_label: messages::OPEN.to_string(),
+            });
+        }
         let (p, t) = self.active();
         let tab = self.tab(p, t);
         let up = tab.up();

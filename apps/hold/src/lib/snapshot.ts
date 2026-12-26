@@ -422,6 +422,51 @@ export interface RenameLines {
   lines: RenameLineView[];
 }
 
+/** A kind of link of Ctrl Maj F5 (lot 8). */
+export type LinkKind = "shortcut" | "symbolic" | "junction" | "hard";
+
+/** A kind, as Ctrl Maj F5's window offers it. */
+export interface LinkKindView {
+  kind: LinkKind;
+  /** `Raccourci (.lnk)`. */
+  name: string;
+  /** Its sentence. */
+  says: string;
+  /** Why it is greyed out; `null` when it can be chosen. Empty while what Windows allows is not known yet. */
+  refusal: string | null;
+}
+
+/** An original and its link's name. */
+export interface LinkLine {
+  /** The original's name. */
+  from: string;
+  /** The link's name: `budget-2027 - Raccourci.lnk`. */
+  to: string;
+  /** « Ce nom existe déjà dans le dossier. », or another link of the list has the name; empty otherwise. */
+  refusal: string;
+}
+
+/** Ctrl Maj F5's window, « Créer un lien », while it is open (lot 8). */
+export interface LinkView {
+  /** The window's number, given back by its commands. */
+  id: number;
+  /** `Créer un lien vers 2 éléments`. */
+  title: string;
+  /** « Dans »: the other pane's folder, shown, not to be typed in (decision 86). */
+  dest: string;
+  /** The kind chosen. */
+  kind: LinkKind;
+  /** The four kinds, in order. */
+  kinds: LinkKindView[];
+  lines: LinkLine[];
+  /** The line at the bottom: `2 raccourcis dans E:\Sauvegarde. Ctrl Z les retire.`, or the names taken. */
+  summary: string;
+  /** `Créer 2 raccourcis`. */
+  button: string;
+  /** The button can be pressed: what Windows allows is known, the kind is allowed, no name is refused. */
+  canCreate: boolean;
+}
+
 /** What a line's sign of « Comparer les dossiers » says is done about it: `→`, `←`, `≠`, `=`, `×` (to the recycle bin on the right), `·` (nothing, only ever a way chosen). */
 export type Sign = "right" | "left" | "differs" | "equal" | "bin" | "nothing";
 
@@ -504,6 +549,45 @@ export interface CompareView {
   alert: string | null;
   /** How the last comparison ended; `null` while one runs. */
   end: CompareEndView | null;
+  /** What the last comparison left aside, in words, after the bilan (« Comparaison arrêtée : tout n’a pas été vu. 2 emplacements illisibles. »); `null` when it saw everything, or while one runs. */
+  endNote: string | null;
+  /** « Synchroniser… »'s confirmation, while it is open. */
+  confirm: SyncConfirmView | null;
+}
+
+/** A box of « Synchroniser… »'s confirmation (`compareSyncSet`): « Copier vers la droite », « Copier vers la gauche », « Envoyer à la corbeille, à droite ». */
+export type SyncPart = "right" | "left" | "bin";
+
+/** One box of « Synchroniser… »'s confirmation. */
+export interface SyncPartView {
+  /** `Copier vers la droite : 4 fichiers, 12,4 Mo`. */
+  label: string;
+  /** The small line under it (`Asymétrique : la gauche ne change pas.`). */
+  extra: string | null;
+  /** Checked (never while it is greyed). */
+  on: boolean;
+  /** It can be checked: greyed when there is nothing to do there, or in « Asymétrique » for the left. */
+  enabled: boolean;
+}
+
+/** « Synchroniser… »'s confirmation. */
+export interface SyncConfirmView {
+  /** « Copier vers la droite ». */
+  toRight: SyncPartView;
+  /** « Copier vers la gauche ». */
+  toLeft: SyncPartView;
+  /** « Envoyer à la corbeille, à droite »; `null` when nothing goes there. */
+  bin: SyncPartView | null;
+  /** The items sent to the recycle bin, name by name: their whole paths, on the right. */
+  binPaths: string[];
+  /** What the recycle bin refuses, one sentence by drive. */
+  notes: string[];
+  /** The recycle bin has not answered yet: the button waits. */
+  checking: boolean;
+  /** « Synchroniser », or « Synchroniser et supprimer 2 fichiers ». */
+  button: string;
+  /** The button can be pressed: something to do, and the recycle bin has answered. */
+  canGo: boolean;
 }
 
 /** One side of a line of « Comparer les dossiers ». */
@@ -667,6 +751,8 @@ export interface Snapshot {
   advanced: AdvancedWindow | null;
   /** Ctrl M's window, while it is open (lot 8): its lines come by slices (`multiRenameLines`). */
   multiRename: MultiRenameView | null;
+  /** Ctrl Maj F5's window, while it is open (lot 8). */
+  link: LinkView | null;
   /** « Comparer les dossiers », while it is open (lot 8): its lines come by slices (`compareLines`). */
   compare: CompareView | null;
   /** The settings as the Settings window shows them (lot 6). */
@@ -1367,6 +1453,26 @@ export interface OpCard {
   close: boolean;
 }
 
+/** A copy Hold stopped in the middle of (lot 8, decision 26): it waits for « Reprendre » or « Abandonner ». */
+export interface CutCard {
+  /** For `cut_resume` and `cut_discard`: not an operation's number. */
+  id: number;
+  /** `1 248 fichiers → E:\Sauvegarde\Photos`. */
+  title: string;
+  /** At the right, in coral: `coupée`. */
+  status: string;
+  /** The bar, 0 to 100: what is already copied. */
+  percent: number;
+  /** `812 sur 1 248 fichiers · coupée le 25/12 à 10:58`. */
+  detail: string;
+  /** The coral line, `F: n’est pas branché : branchez-le pour reprendre.`; `null` while every disk is there. */
+  missing: string | null;
+  /** « Reprendre » greyed, with this tip: `F: n’est pas branché`; `null` while it can resume. */
+  resumeOff: string | null;
+  /** Why its last « Reprendre » did nothing, the card having come back (decision 138), in coral: `E:\Photos est introuvable : rien n’a été repris, la copie reste coupée.`; `null` when it was not resumed. */
+  refused: string | null;
+}
+
 /** The indicator in the title bar, while the window is tucked away. */
 export interface Indicator {
   /** 0 to 100. */
@@ -1418,6 +1524,10 @@ export interface OpsView {
   /** The queue's cards, under « File d'attente (N) ». */
   waiting: OpCard[];
   waitingButton: string | null;
+  /** The copies cut short by Hold's stop, after the cards; empty without one. */
+  cut: CutCard[];
+  /** Above them: `Hold s’est arrêté pendant ces copies…`; `null` while `cut` is empty. */
+  cutNote: string | null;
   /** Shown while the window is tucked away. */
   indicator: Indicator | null;
   /** One window at a time, in order. */
@@ -1435,7 +1545,19 @@ export type AgentRowState = "approval" | "asking" | "running" | "waiting" | "don
 
 /** What an agent's operation does; the panel tells a permanent deletion by it, never by its words. */
 export type AgentOpKind =
-  "copy" | "move" | "duplicate" | "recycle" | "deletePermanently" | "rename" | "newFolder" | "newFile" | "extract" | "compress" | "check" | "undo";
+  | "copy"
+  | "move"
+  | "duplicate"
+  | "recycle"
+  | "deletePermanently"
+  | "rename"
+  | "newFolder"
+  | "newFile"
+  | "link"
+  | "extract"
+  | "compress"
+  | "check"
+  | "undo";
 
 /** An operation of an agent, as a line of the panel. */
 export interface AgentOpView {

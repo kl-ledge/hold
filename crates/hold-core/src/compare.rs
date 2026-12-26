@@ -38,6 +38,7 @@ use serde::{Deserialize, Serialize};
 use crate::entry::Entry;
 use crate::format::size_fr;
 use crate::messages::count_fr;
+use crate::sort::natural_cmp;
 
 /// Two times this close count as the same: FAT and exFAT keep a file's time to 2 seconds, so a
 /// copy on a USB stick would otherwise look older or newer than its original.
@@ -688,6 +689,9 @@ pub fn tally<'a>(lines: impl IntoIterator<Item = (&'a Line, Sign)>, asymmetric: 
     t
 }
 
+/// The alert line when a field of « Comparer les dossiers » is left empty.
+pub const TWO_FOLDERS_TYPED: &str = "Indiquez les deux dossiers à comparer.";
+
 /// What the window says while the walk runs: « Comparaison… 1 240 fichiers lus ».
 pub fn busy_text(seen: u64) -> String {
     if seen <= 1 {
@@ -786,7 +790,8 @@ fn join(parent: &str, name: &str) -> String {
 /// Walks the two trees of `source` from their roots, giving every name to `found` as one
 /// [`Line`], equal ones too (the window has an « Identiques » filter). A folder both sides have
 /// and that is entered is not a line: it is the [`Line::folder`] of the lines inside it, and a
-/// folder's lines come one after the other, before those of its subfolders (but for an
+/// folder's lines come one after the other, by name ([`pair_order`], both sides interleaved),
+/// before those of its subfolders, which are walked by name too (but for an
 /// unreadable subfolder's line, which comes when the walk tries to enter it). An unreadable
 /// root gives no line: [`Outcome::unreadable`] says it. `cancelled` is asked before every
 /// listing and every file read.
@@ -918,6 +923,26 @@ fn pair_line(
     }
 }
 
+/// The order of a folder's lines (decision 142): the panes' order by name, both sides' names
+/// interleaved as Total Commander does. Folders first, as in the panes; a name that is a
+/// folder on one side only counts as a folder. Then [`natural_cmp`] on the name, the left
+/// side's when it has one: the two names of a pair differ only by case, which it does not
+/// tell apart but for a tie.
+fn pair_order(a: Pair<'_>, b: Pair<'_>) -> std::cmp::Ordering {
+    fn dir(p: Pair<'_>) -> bool {
+        p.0.is_some_and(|t| t.dir) || p.1.is_some_and(|t| t.dir)
+    }
+    fn name(p: Pair<'_>) -> &str {
+        &p.0.or(p.1).expect("a line has a side").name
+    }
+    dir(b)
+        .cmp(&dir(a))
+        .then_with(|| natural_cmp(name(a), name(b)))
+}
+
+/// A name's two items in one folder, either side missing.
+type Pair<'a> = (Option<&'a TreeItem>, Option<&'a TreeItem>);
+
 /// Compares one pair of folders: each of their names goes to `emit` as a line, but for the
 /// subfolders both have (links left out), which are what the returned frame has still to walk.
 fn level(
@@ -976,14 +1001,27 @@ fn level(
         .map(|(i, t)| (name_key(&t.name), i))
         .collect();
     let mut matched = vec![false; r.len()];
-    for t in &l {
-        let key = name_key(&t.name);
-        let other = right_by_key.get(&key).map(|&i| {
-            matched[i] = true;
-            &r[i]
-        });
-        match other {
-            Some(o) if t.dir && o.dir => {
+    let mut pairs: Vec<Pair<'_>> = l
+        .iter()
+        .map(|t| {
+            let other = right_by_key.get(&name_key(&t.name)).map(|&i| {
+                matched[i] = true;
+                &r[i]
+            });
+            (Some(t), other)
+        })
+        .collect();
+    pairs.extend(
+        r.iter()
+            .zip(&matched)
+            .filter(|(_, m)| !**m)
+            .map(|(t, _)| (None, Some(t))),
+    );
+    // decision 142: both sides' names interleaved in the panes' order by name
+    pairs.sort_by(|a, b| pair_order(*a, *b));
+    for (left, right) in pairs {
+        match (left, right) {
+            (Some(t), Some(o)) if t.dir && o.dir => {
                 if !opts.subfolders {
                     continue;
                 }
@@ -1010,8 +1048,8 @@ fn level(
                 }
             }
             _ => {
-                let mut line = pair_line(&frame.left, Some(t), other, &checks, opts.ignore_date);
-                if failed.contains(&key) {
+                let mut line = pair_line(&frame.left, left, right, &checks, opts.ignore_date);
+                if left.is_some_and(|t| failed.contains(&name_key(&t.name))) {
                     line.base = Sign::Differs;
                     line.why = Some(Why::Unreadable);
                 }
@@ -1019,11 +1057,7 @@ fn level(
             }
         }
     }
-    for (t, _) in r.iter().zip(&matched).filter(|(_, m)| !**m) {
-        let line = pair_line(&frame.left, None, Some(t), &checks, opts.ignore_date);
-        emit(out, line);
-    }
-    // (walked in the order listed: `walk` takes them from the end)
+    // (walked by name, as their lines would come: `walk` takes them from the end)
     frame.pending.reverse();
     Ok(frame)
 }

@@ -47,6 +47,7 @@ use hold_core::listing::{FolderSize, ListError, TabId};
 use hold_core::messages::{self, OpenFailure};
 use hold_core::ops::queue::Lanes;
 use hold_core::ops::{OpId, Outcome};
+use hold_core::paste::Clipped;
 use hold_core::path;
 use hold_core::rows::RowsPage;
 use hold_core::search::{Hit, Query, RootState, is_system, rank};
@@ -489,6 +490,10 @@ impl Hub {
                 inner.apply_intent(move |core| core.set_kept(table));
             }));
         }
+        // the copies an earlier Hold left cut off (lot 8)
+        if let Some(ops) = &inner.ops {
+            ops.find_interrupted();
+        }
         let weak = Arc::downgrade(&inner);
         let _ = std::thread::Builder::new()
             .name("hold-intents".into())
@@ -621,6 +626,58 @@ impl Hub {
     /// The commands run, the most recent first.
     pub fn command_history(&self) -> Vec<String> {
         lock(&self.inner.core).command_history()
+    }
+
+    /// What the drag picture says while `items` hover tab `tab` (or `into`, a folder of its
+    /// list or of the sidebar) with `keys` held (lot 8): read under the lock, no disk.
+    pub fn drop_hint(
+        &self,
+        tab: TabId,
+        into: Option<PathBuf>,
+        items: &[PathBuf],
+        keys: hold_core::dnd::DropKeys,
+    ) -> hold_core::state::DropHint {
+        lock(&self.inner.core).drop_hint(tab, into, items, keys)
+    }
+
+    /// The paths a drag pressed on row `row` of tab `tab`'s list drawn at `generation` takes
+    /// out of Hold (lot 8): read under the lock, no disk.
+    pub fn drag_paths(&self, tab: TabId, generation: u64, row: u32) -> Vec<PathBuf> {
+        lock(&self.inner.core).drag_paths(tab, generation, row)
+    }
+
+    /// The folder a drag hovering row `row` of tab `tab`'s list drawn at `generation` would
+    /// drop into (lot 8): read under the lock, no disk.
+    pub fn row_folder(&self, tab: TabId, generation: u64, row: u32) -> Option<PathBuf> {
+        lock(&self.inner.core).row_folder(tab, generation, row)
+    }
+
+    /// `paths` dropped onto tab `tab` (or `into`) with `keys` held (lot 8): which of them are
+    /// folders is read on a thread of its own ([`Outside::is_dir`], the disk may be slow), then
+    /// the state starts the copy or the move. Returns at once.
+    pub fn drop_files(
+        &self,
+        tab: TabId,
+        into: Option<PathBuf>,
+        paths: Vec<PathBuf>,
+        keys: hold_core::dnd::DropKeys,
+    ) {
+        let me = self.inner.me.clone();
+        let out = self.inner.out.clone();
+        let _ = std::thread::Builder::new()
+            .name("hold-drop".into())
+            .spawn(move || {
+                let items: Vec<(PathBuf, bool)> = paths
+                    .into_iter()
+                    .map(|p| {
+                        let dir = out.is_dir(&p);
+                        (p, dir)
+                    })
+                    .collect();
+                if let Some(inner) = me.upgrade() {
+                    inner.intent(move |core| core.on_drop(tab, into, items, keys));
+                }
+            });
     }
 
     /// Where the drives go: into the state, then a snapshot.
@@ -1072,11 +1129,17 @@ impl Inner {
         for job in &fx.bin_checks {
             ops.check_bin(job.clone());
         }
+        for journal in &fx.cut_discard {
+            ops.discard(journal.clone());
+        }
         for job in &fx.dest_checks {
             ops.check_dest(job.clone());
         }
         for job in &fx.rename_checks {
             ops.check_rename(job.clone());
+        }
+        for job in &fx.link_checks {
+            ops.check_links(job.clone());
         }
         if !fx.ops.is_empty() {
             self.tick_on();
@@ -2098,6 +2161,15 @@ impl OpSink for OpsTo {
     fn rename_check(&self, tab: TabId, check: u64, existing: Option<String>) {
         self.intent(move |core| core.on_rename_check(tab, check, existing));
     }
+
+    fn interrupted(&self, found: Vec<hold_core::ops::CutCopy>) {
+        if !found.is_empty() {
+            self.intent(move |core| core.on_interrupted(found));
+        }
+    }
+    fn link_check(&self, id: u64, facts: hold_core::links::LinkFacts) {
+        self.intent(move |core| core.on_link_check(id, facts));
+    }
 }
 
 /// The clipboard's pastes, into the state: through the queue, as intents.
@@ -2107,6 +2179,12 @@ impl ClipSink for ClipTo {
     fn pasted(&self, tab: TabId, items: Vec<(PathBuf, bool)>, cut: bool) {
         if let Some(inner) = self.0.upgrade() {
             inner.intent(move |core| core.on_paste(tab, items, cut));
+        }
+    }
+
+    fn clipped(&self, tab: TabId, clipped: Clipped, at_ms: i64) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.intent(move |core| core.on_clipped(tab, clipped, at_ms));
         }
     }
 

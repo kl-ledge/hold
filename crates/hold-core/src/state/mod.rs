@@ -18,13 +18,18 @@ mod archives;
 mod clip;
 mod command;
 mod compare;
+mod cut;
 mod disk_usage;
+mod drops;
 mod favorites;
 mod filters;
 mod intents;
 mod jumps;
 mod kept;
 mod keys;
+mod links;
+#[cfg(test)]
+mod links_tests;
 mod multi_rename;
 mod ops;
 mod outside;
@@ -58,7 +63,11 @@ mod command_tests;
 #[cfg(test)]
 mod compare_tests;
 #[cfg(test)]
+mod cut_tests;
+#[cfg(test)]
 mod disk_usage_tests;
+#[cfg(test)]
+mod drop_tests;
 #[cfg(test)]
 mod extract_tests;
 #[cfg(test)]
@@ -87,6 +96,8 @@ mod pack_tests;
 mod pane_tests;
 #[cfg(test)]
 mod password_tests;
+#[cfg(test)]
+mod paste_tests;
 #[cfg(test)]
 mod path_tests;
 #[cfg(test)]
@@ -145,13 +156,15 @@ pub use clip::{
 };
 pub use compare::{
     CompareChoices, CompareCounts, CompareEnd, CompareEndView, CompareJob, CompareLineView,
-    CompareLines, CompareSideView, CompareView,
+    CompareLines, CompareSideView, CompareView, SyncConfirmView, SyncPart, SyncPartView,
 };
 pub use disk_usage::{DiskUsageJob, MAX_USAGE_ROWS, NO_DISK_USAGE};
+pub use drops::DropHint;
 pub use keys::{
     FileFault, KEYMAP_FILE_MAX, KeyCategoryView, KeyCell, KeyDone, KeyLoser, KeyRow, KeymapFileJob,
     KeymapPreview, KeymapState, KeysView, SchemeDiffRow,
 };
+pub use links::{LinkCheckJob, LinkKindView, LinkView, NO_LINK_HERE};
 pub use multi_rename::{MultiRenameView, NO_MULTI_RENAME, RenameLineView, RenameLines};
 pub use ops::{
     Asker, BinCheckJob, Conflict, ConflictChoice, DestCheckJob, DestRefused, Facts, OpAnswer,
@@ -383,6 +396,9 @@ pub struct Effects {
     pub op_control: Vec<(crate::ops::OpId, OpControl)>,
     /// Answers an operation's thread waits for.
     pub op_answers: Vec<(crate::ops::OpId, OpAnswer)>,
+    /// Journals of cut copies the person gave up (« Abandonner »): the engine removes their
+    /// temporary files, then them (lot 8).
+    pub cut_discard: Vec<std::path::PathBuf>,
     /// What the recycle bin refuses, for the Delete window.
     pub bin_checks: Vec<BinCheckJob>,
     /// Whether the Copy and Move windows' destination will do.
@@ -390,6 +406,8 @@ pub struct Effects {
     /// Whether the names committed in the rename field of results tabs are taken in their
     /// result's folder.
     pub rename_checks: Vec<RenameCheckJob>,
+    /// What Windows allows for Ctrl Maj F5's links (lot 8).
+    pub link_checks: Vec<LinkCheckJob>,
     /// Passwords typed, to try on their archives.
     pub passwords: Vec<PasswordJob>,
     /// Accounts to connect Windows to a server with.
@@ -501,6 +519,7 @@ impl Effects {
         self.bin_checks.extend(other.bin_checks);
         self.dest_checks.extend(other.dest_checks);
         self.rename_checks.extend(other.rename_checks);
+        self.link_checks.extend(other.link_checks);
         self.passwords.extend(other.passwords);
         self.accounts.extend(other.accounts);
         self.password_stops.extend(other.password_stops);
@@ -571,6 +590,7 @@ impl Effects {
             && self.bin_checks.is_empty()
             && self.dest_checks.is_empty()
             && self.rename_checks.is_empty()
+            && self.link_checks.is_empty()
             && self.passwords.is_empty()
             && self.accounts.is_empty()
             && self.password_stops.is_empty()
@@ -687,6 +707,9 @@ pub struct Core {
     /// Shift ↑ ↓ under way: they mark (`true`) or unmark, until Shift is let go or another
     /// intent comes.
     pub(crate) mark_run: Option<bool>,
+    /// A drag that selects under way (decision 161): the marks before it, kept here rather
+    /// than in the page, which does not know every row's.
+    pub(crate) drag: Option<intents::DragMarks>,
     /// Where letters typed in a pane go (`letters`).
     pub(crate) letters: Letters,
     /// The function key bar is shown (`functionBar`).
@@ -735,6 +758,8 @@ pub struct Core {
     pub(crate) known_folders: Vec<KnownFolder>,
     /// Ctrl M's window, while it is open (lot 8).
     pub(crate) multi_rename: Option<multi_rename::MultiRenameWin>,
+    /// Ctrl Maj F5's window, while it is open (lot 8).
+    pub(crate) link: Option<links::LinkWin>,
     /// Utilisation du disque, while it is open (lot 8).
     pub(crate) disk_usage: Option<disk_usage::Usage>,
     /// The last measure's token.
@@ -782,6 +807,7 @@ impl Core {
             env,
             update: UpdateView::default(),
             mark_run: None,
+            drag: None,
             letters: settings.letters,
             function_bar: settings.function_bar,
             editor: settings.editor.clone(),
@@ -806,6 +832,7 @@ impl Core {
             search: search::Searches::new(&settings.search_history, &settings.index_drives),
             advanced: None,
             multi_rename: None,
+            link: None,
             compare: None,
             compare_kept: settings.compare,
             disk_usage: None,

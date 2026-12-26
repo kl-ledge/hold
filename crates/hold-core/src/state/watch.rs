@@ -162,7 +162,7 @@ impl Core {
         renamed: &[(Arc<str>, Arc<str>)],
     ) {
         let filter = self.filter(p, t);
-        let viewing = self.viewing() && self.active() == (p, t);
+        let viewing = self.viewing_cursor() && self.active() == (p, t);
         let tab = self.tab_mut(p, t);
         let sizes = &tab.sizes;
         let folder_size = |e: &Entry| match sizes.get(&e.name) {
@@ -249,6 +249,8 @@ impl Core {
         if let Some(name) = tab.expect.clone() {
             self.expect(p, t, name);
         }
+        // a pasted file came: its rename in place opens
+        self.rename_made(p, t);
         self.bump(p, t);
     }
 }

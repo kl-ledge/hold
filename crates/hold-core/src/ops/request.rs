@@ -160,6 +160,16 @@ pub enum Work {
         /// Each entry's name and its new one; only names that change.
         names: Vec<(String, String)>,
     },
+    /// Ctrl Maj F5 (lot 8): links of one kind in `dest`, each to its original. A name taken
+    /// meanwhile is not replaced: that link fails. Ctrl Z sends the links to the recycle bin.
+    CreateLinks {
+        /// The kind.
+        kind: crate::links::LinkKind,
+        /// The folder of the links.
+        dest: PathBuf,
+        /// Each original and its link's name.
+        links: Vec<(Source, String)>,
+    },
     /// A new folder; with `\` in its name, the folders between made at once.
     NewFolder {
         /// The folder.
@@ -169,6 +179,15 @@ pub enum Work {
     NewFile {
         /// The file.
         path: PathBuf,
+    },
+    /// A text or a picture of the clipboard written as a new file (Ctrl V without files, lot 8).
+    /// Nothing that is there is replaced: when `path` is taken, the engine writes the first free
+    /// one of `nom (2).ext`, `nom (3).ext`… as it writes, and says which ([`Done::Created`]).
+    Paste {
+        /// The file wanted: « Texte collé 2026-12-25 11-40.txt » in the folder pasted into.
+        path: PathBuf,
+        /// What it holds.
+        content: crate::paste::Pasted,
     },
     /// Copies `members` out of an archive to `dest`, read as [`Work::Transfer`]'s.
     Extract {
@@ -232,8 +251,76 @@ pub enum Work {
         /// The archives.
         archives: Vec<PathBuf>,
     },
+    /// « Synchroniser » of « Comparer les dossiers » (lot 8): copies both ways, each to its own
+    /// folder, then items of the right side to the recycle bin, as one operation that one Ctrl Z
+    /// undoes. A file each copy replaces goes to the bin first, as « Remplacer » (lot 3): each
+    /// is answered beforehand for the file the comparison saw ([`OnConflict::ReplaceSame`]); one
+    /// that changed since, or a name taken since, is asked about.
+    Sync {
+        /// The left folder compared.
+        left: PathBuf,
+        /// The right folder compared.
+        right: PathBuf,
+        /// The copies, in order.
+        copies: Vec<SyncCopy>,
+        /// To the recycle bin on the right (« Asymétrique »), each with what the comparison saw: one
+        /// that changed since stays. Never deleted for good: what the bin refuses stays.
+        bin: Vec<(Source, Stamp)>,
+        /// The rule when a file exists: [`OnConflict::ReplaceSame`].
+        on_conflict: OnConflict,
+        /// The conflicts answered, by the path of the file that existed: at first one
+        /// « Remplacer » for each file the comparison saw at a copy's place.
+        answers: Vec<(PathBuf, Resolve)>,
+        /// What each of `answers` was given for.
+        asked: Vec<About>,
+    },
     /// The steps that undo an operation (Ctrl Z), in order.
     Steps(Vec<Step>),
+    /// Carries on a copy or a move that Hold's end cut off (lot 8), from the journal the engine
+    /// found at the start: nothing is asked again, and it is not undone (decision 130).
+    Resume {
+        /// Its journal, which names it to the engine.
+        journal: PathBuf,
+        /// Copy or move.
+        mode: Mode,
+        /// The entries, as the journal names them.
+        sources: Vec<Source>,
+        /// The folder they go into.
+        dest: PathBuf,
+        /// Each copy is read back and compared, as when it started.
+        verify: bool,
+    },
+}
+
+/// A copy or a move an earlier Hold left cut off, as the engine found its journal at the start
+/// (lot 8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CutCopy {
+    /// Its journal, which names it to the engine.
+    pub journal: PathBuf,
+    /// Copy or move.
+    pub mode: Mode,
+    /// What it copies or moves.
+    pub sources: Vec<PathBuf>,
+    /// The folder they go into.
+    pub dest: PathBuf,
+    /// The files and items of its plan.
+    pub files: usize,
+    /// How many of them were done.
+    pub done: usize,
+    /// When it was cut, in milliseconds since 1970; 0 when unknown.
+    pub cut_ms: i64,
+    /// Each copy is read back and compared.
+    pub verify: bool,
+}
+
+/// One copy of a synchronisation ([`Work::Sync`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncCopy {
+    /// The item copied.
+    pub source: Source,
+    /// The folder it is copied into, under the same name.
+    pub dest: PathBuf,
 }
 
 /// What the answer to a conflict was about.
@@ -254,7 +341,8 @@ impl Work {
         match self {
             Work::Transfer { answers, asked, .. }
             | Work::Extract { answers, asked, .. }
-            | Work::Unpack { answers, asked, .. } => Some((asked, answers)),
+            | Work::Unpack { answers, asked, .. }
+            | Work::Sync { answers, asked, .. } => Some((asked, answers)),
             _ => None,
         }
     }
@@ -282,7 +370,8 @@ impl Work {
     pub fn undone(&mut self, undo: &Outcome) {
         let (Work::Transfer { on_conflict, .. }
         | Work::Extract { on_conflict, .. }
-        | Work::Unpack { on_conflict, .. }) = self
+        | Work::Unpack { on_conflict, .. }
+        | Work::Sync { on_conflict, .. }) = self
         else {
             return;
         };
@@ -336,7 +425,9 @@ impl Work {
             Work::Rename { .. }
             | Work::MultiRename { .. }
             | Work::NewFolder { .. }
-            | Work::NewFile { .. } => true,
+            | Work::NewFile { .. }
+            | Work::Paste { .. }
+            | Work::CreateLinks { .. } => true,
             Work::Transfer {
                 mode: Mode::Move,
                 sources,
@@ -357,7 +448,10 @@ impl Work {
     pub fn copies(&self) -> bool {
         matches!(
             self,
-            Work::Transfer { .. } | Work::Duplicate { .. } | Work::Extract { .. }
+            Work::Transfer { .. }
+                | Work::Duplicate { .. }
+                | Work::Extract { .. }
+                | Work::Sync { .. }
         )
     }
 
@@ -392,14 +486,18 @@ impl Work {
                     false => path::parent(dest),
                 }
             }
-            Work::Unpack { dest, .. } => Some(dest.clone()),
+            Work::Unpack { dest, .. } | Work::Resume { dest, .. } => Some(dest.clone()),
+            Work::Sync { right, .. } => Some(right.clone()),
             Work::Compress { dest, .. } => path::parent(dest),
             Work::Duplicate { sources, .. }
             | Work::Recycle { sources }
             | Work::Delete { sources, .. } => of(sources),
             Work::Rename { to, .. } => path::parent(to),
             Work::MultiRename { dir, .. } => Some(dir.clone()),
-            Work::NewFolder { path } | Work::NewFile { path } => path::parent(path),
+            Work::CreateLinks { dest, .. } => Some(dest.clone()),
+            Work::NewFolder { path } | Work::NewFile { path } | Work::Paste { path, .. } => {
+                path::parent(path)
+            }
             Work::OpenMember { archive, .. } => path::parent(archive),
             Work::Check { archives } => path::parent(archives.first()?),
             Work::Steps(steps) => path::parent(match steps.first()? {
@@ -417,7 +515,7 @@ impl Work {
     pub fn paths(&self) -> Vec<PathBuf> {
         let of = |s: &[Source]| s.iter().map(|s| s.path.clone()).collect::<Vec<_>>();
         match self {
-            Work::Transfer { sources, dest, .. } => {
+            Work::Transfer { sources, dest, .. } | Work::Resume { sources, dest, .. } => {
                 let mut all = of(sources);
                 all.push(dest.clone());
                 all
@@ -439,9 +537,22 @@ impl Work {
                 all
             }
             Work::Check { archives } => archives.clone(),
+            Work::Sync {
+                left, right, bin, ..
+            } => {
+                let mut all = vec![left.clone(), right.clone()];
+                all.extend(bin.iter().map(|(s, _)| s.path.clone()));
+                all
+            }
             Work::Rename { from, to } => vec![from.clone(), to.clone()],
             Work::MultiRename { dir, names } => both_names(dir, names),
-            Work::NewFolder { path } | Work::NewFile { path } => vec![path.clone()],
+            // (the originals, then the links)
+            Work::CreateLinks { dest, links, .. } => (links.iter().map(|(s, _)| s.path.clone()))
+                .chain(links.iter().map(|(_, name)| dest.join(name)))
+                .collect(),
+            Work::NewFolder { path } | Work::NewFile { path } | Work::Paste { path, .. } => {
+                vec![path.clone()]
+            }
             Work::Steps(steps) => steps
                 .iter()
                 .flat_map(|s| match s {
@@ -718,6 +829,9 @@ pub struct Outcome {
     pub copy: Option<PathBuf>,
     /// Refused: what it would open is a program, by Windows' own word.
     pub program: bool,
+    /// A resume that did not happen ([`Work::Resume`]): its journal stays, and the cut copy is
+    /// offered again.
+    pub cut_kept: bool,
 }
 
 /// What an operation left out without an error, for who would take it for whole.

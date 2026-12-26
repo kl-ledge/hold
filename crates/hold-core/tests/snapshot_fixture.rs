@@ -428,6 +428,50 @@ fn agents_match_fixture() {
     check(&fixture("agents.json"), &got);
 }
 
+/// The copies an earlier Hold left cut off (lot 8): one whose drives are there, one whose
+/// destination drive is not plugged in. Their own fixture, for PR 13's cards; the copies window
+/// opens with them (decision 26).
+#[test]
+fn cut_copies_match_fixture() {
+    use hold_core::ops::{CutCopy, Mode};
+
+    let mut core = state();
+    core.show_cut_copies();
+    // (cut on 2026-12-25 at 10:58 UTC)
+    let cut_ms = 1_798_196_280_000;
+    core.on_interrupted(vec![
+        CutCopy {
+            journal: r"C:\Users\moi\AppData\Local\dev.hold.app\journal\4812-1798195000000-0.jrn"
+                .into(),
+            mode: Mode::Copy,
+            sources: vec![r"D:\Photos\2026".into()],
+            dest: r"C:\Sauvegarde".into(),
+            files: 1248,
+            done: 812,
+            cut_ms,
+            verify: false,
+        },
+        CutCopy {
+            journal: r"C:\Users\moi\AppData\Local\dev.hold.app\journal\4812-1798195600000-1.jrn"
+                .into(),
+            mode: Mode::Move,
+            sources: vec![
+                r"C:\Scans\2024".into(),
+                r"C:\Scans\2025".into(),
+                r"C:\Scans\factures.pdf".into(),
+            ],
+            dest: r"F:\Archives".into(),
+            files: 340,
+            done: 51,
+            cut_ms,
+            verify: true,
+        },
+    ]);
+    let all = serde_json::json!({ "ops": core.snapshot().ops });
+    let got = serde_json::to_string_pretty(&all).unwrap() + "\n";
+    check(&fixture("cut_copies.json"), &got);
+}
+
 #[test]
 fn rows_match_fixture() {
     let core = state();
@@ -435,6 +479,133 @@ fn rows_match_fixture() {
     let page = core.rows(tab.id, tab.generation, 0, 128).unwrap();
     let got = serde_json::to_string_pretty(&page).unwrap() + "\n";
     check(&fixture("rows.json"), &got);
+}
+
+/// « Comparer les dossiers » open on two panes, its comparison stopped with a line of each sign,
+/// « Asymétrique » checked, a way chosen by hand and a line with its reason: the window's head and
+/// a slice of its lines, their own fixture (the TypeScript guards read it, lot 8 PR 6).
+#[test]
+fn compare_matches_fixture() {
+    use hold_core::compare::{Facts, Line, Sign, Why};
+    use hold_core::keymap::Action;
+    use hold_core::state::{CompareChoices, CompareEnd};
+
+    let pane = |path: &str| PaneSession {
+        tabs: vec![TabSession {
+            path: path.into(),
+            sort: SortSpec::default(),
+            view: View::Details,
+            locked: false,
+        }],
+        active: 0,
+    };
+    let settings = Settings {
+        session: Session {
+            panes: vec![
+                pane(r"D:\Documents\Association"),
+                pane(r"E:\Sauvegarde\Association"),
+            ],
+            active_pane: 0,
+            split: true,
+        },
+        ..Settings::default()
+    };
+    let mut core = Core::new(settings, PathBuf::from(r"C:\Users\moi"), Env::plain());
+    let _ = core.start();
+    let job = core
+        .act(Action::CompareFolders, 20, 1)
+        .compare
+        .expect("a comparison");
+    let at = 1_797_586_860_000;
+    let facts = |name: &str, dir, size, modified_ms| Facts {
+        name: name.into(),
+        dir,
+        size,
+        modified_ms,
+    };
+    let line = |folder: &str, left, right, base, why| Line {
+        folder: folder.into(),
+        left,
+        right,
+        base,
+        why,
+    };
+    let lines = vec![
+        line(
+            "",
+            Some(facts("budget-2027.xlsx", false, 59_597, at + 60_000)),
+            Some(facts("budget-2027.xlsx", false, 53_145, at)),
+            Sign::Right,
+            None,
+        ),
+        line(
+            "",
+            None,
+            Some(facts("brouillon-ag.docx", false, 18_841, at)),
+            Sign::Left,
+            None,
+        ),
+        line(
+            "",
+            Some(facts("compte-rendu.docx", false, 31_744, at)),
+            Some(facts("compte-rendu.docx", false, 34_406, at + 60_000)),
+            Sign::Left,
+            None,
+        ),
+        line(
+            "",
+            Some(facts("membres.csv", false, 13_107, at)),
+            Some(facts("membres.csv", false, 13_107, at)),
+            Sign::Equal,
+            None,
+        ),
+        line(
+            "",
+            Some(facts("Archives", true, 0, at)),
+            Some(facts("Archives", false, 512, at)),
+            Sign::Differs,
+            Some(Why::KindDiffers),
+        ),
+        line(
+            "Photos",
+            Some(facts("repas.jpg", false, 3_040_870, at)),
+            Some(facts("repas.jpg", false, 3_040_870, at)),
+            Sign::Differs,
+            Some(Why::ContentDiffers),
+        ),
+    ];
+    core.on_compare_found(job.token, lines, 1240);
+    core.on_compare_done(
+        job.token,
+        CompareEnd {
+            cancelled: true,
+            unreadable_count: 2,
+            links_not_entered: 1,
+            too_deep: 1,
+            ..CompareEnd::default()
+        },
+    );
+    let head = core.snapshot().compare.unwrap();
+    let id = head.id;
+    // (« Asymétrique » only changes the signs: the lines stay, where any other option compares again)
+    let choices = CompareChoices {
+        asymmetric: true,
+        ..head.options
+    };
+    let _ = core.compare_set(id, choices);
+    // (`repas.jpg`, ≠: turned three times, → ← then nothing)
+    for _ in 0..3 {
+        let _ = core.compare_way(id, 5);
+    }
+    let mut filters = core.snapshot().compare.unwrap().filters;
+    filters.equal = true;
+    let _ = core.compare_filter(id, filters);
+    let all = serde_json::json!({
+        "compare": core.snapshot().compare,
+        "lines": core.compare_lines(id, 0, 200),
+    });
+    let got = serde_json::to_string_pretty(&all).unwrap() + "\n";
+    check(&fixture("compare.json"), &got);
 }
 
 #[test]
@@ -447,4 +618,74 @@ fn the_sort_in_the_fixture_is_the_default_one() {
             dir: SortDir::Asc
         }
     );
+}
+
+/// Ctrl Maj F5's window as the front draws it (lot 8): `Photos` and `budget-2027.xlsx` marked on
+/// `D:\Documents`, the links going to `E:\Sauvegarde` (another volume, NTFS, symbolic links
+/// allowed): the junction and the hard link greyed with their reason, and a shortcut's name
+/// already taken there.
+#[test]
+fn link_matches_fixture() {
+    use hold_core::links::LinkFacts;
+
+    let pane = |path: &str| PaneSession {
+        tabs: vec![TabSession {
+            path: path.into(),
+            sort: SortSpec::default(),
+            view: View::Details,
+            locked: false,
+        }],
+        active: 0,
+    };
+    let settings = Settings {
+        session: Session {
+            panes: vec![pane(r"D:\Documents"), pane(r"E:\Sauvegarde")],
+            active_pane: 0,
+            split: true,
+        },
+        ..Settings::default()
+    };
+    let mut core = Core::new(settings, PathBuf::from(r"C:\Users\moi"), Env::plain());
+    let fx = core.start();
+    let at = 1_797_586_860_000;
+    for job in &fx.list {
+        let entries: Arc<[Entry]> = if job.dir == Path::new(r"D:\Documents") {
+            vec![
+                Entry::new("Photos", EntryKind::Dir, 0, at, 0),
+                Entry::new("budget-2027.xlsx", EntryKind::File, 59_597, at, 0),
+            ]
+        } else {
+            vec![Entry::new(
+                "budget-2027 - Raccourci.lnk",
+                EntryKind::File,
+                1_024,
+                at,
+                0,
+            )]
+        }
+        .into();
+        let order: Arc<[u32]> = (0..entries.len() as u32).collect();
+        core.on_progress(job.tab, job.generation, entries, order, true);
+    }
+    core.act(Action::Down, 20, 1);
+    core.act(Action::MarkNoSize, 20, 1);
+    core.act(Action::MarkNoSize, 20, 1);
+    let job = core
+        .act(Action::CreateLink, 20, 1)
+        .link_checks
+        .pop()
+        .expect("the window asks what Windows allows");
+    core.on_link_check(
+        job.id,
+        LinkFacts {
+            dest_ntfs: true,
+            symlinks: true,
+            dest_volume: r"E:\".into(),
+            volumes: vec![r"D:\".into(), r"D:\".into()],
+            taken: vec!["budget-2027 - raccourci.lnk".into()],
+        },
+    );
+    let link = core.snapshot().link.expect("the window is open");
+    let got = serde_json::to_string_pretty(&serde_json::json!({ "link": link })).unwrap() + "\n";
+    check(&fixture("link.json"), &got);
 }
