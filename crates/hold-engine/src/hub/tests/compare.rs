@@ -57,10 +57,11 @@ fn the_comparison_runs_off_the_window_and_its_lines_come_by_slices() {
     assert_eq!(
         names,
         [
+            // (by name, folders first, as the panes: decision 142)
+            ("sous".to_string(), Sign::Right),
             ("a.txt".to_string(), Sign::Right),
             ("b.txt".to_string(), Sign::Right),
             ("rapport.xyz".to_string(), Sign::Right),
-            ("sous".to_string(), Sign::Right),
             ("setup.exe".to_string(), Sign::Left),
         ]
     );
@@ -157,10 +158,10 @@ fn synchroniser_sends_one_sync_with_the_lines_copies() {
     assert_eq!(
         copied,
         [
+            to(r"D:\x\sous", r"D:\programmes"),
             to(r"D:\x\a.txt", r"D:\programmes"),
             to(r"D:\x\b.txt", r"D:\programmes"),
             to(r"D:\x\rapport.xyz", r"D:\programmes"),
-            to(r"D:\x\sous", r"D:\programmes"),
             to(r"D:\programmes\setup.exe", r"D:\x"),
         ]
     );
