@@ -4,15 +4,35 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 ## Unreleased
 
-### Changes
-
-- agents: what Claude Code reads of Hold's tools as it starts is shorter
-
 ### Fixes
 
 - Ctrl Z after a copy or a move leaves a file changed while the others were still coming: it went to the Recycle Bin, or back, with the change
 - Ctrl Z after the copy of a folder leaves what was changed or added in it since: it went to the Recycle Bin with the folder
 - the temporary file of a copy that did not end, held by another program at that moment, is removed once the program lets it go, for 2 seconds after the copies
+
+## 0.9.6 - 2026-12-26
+
+Two folders can be compared and made the same: Maj F2 or Ctrl Maj S opens « Comparer les dossiers » on the two panes' folders, a line per name with the way each file would go, and « Synchroniser… » copies through the copies' queue, Ctrl Z included. Ctrl Maj U measures a folder in the other pane: a map of the sizes and the list from the biggest down, filled while the walk goes on. Ctrl Maj F5 makes links: shortcuts, symbolic links, junctions or hard links, each greyed with its reason when Windows would refuse it.
+
+Ctrl V in a folder writes a copied text or picture as a new file; Maj F7 makes a new file, as Maj F4 still does; the mouse's side buttons go back and forward, and a drag from the list's background selects. A copy cut short by a crash, a power cut or Hold closed comes back at the next start, as a card to resume or to discard.
+
+Prepared, not visible yet: drag and drop, video and sound in the preview, and the duplicates.
+
+Tried: the tests on Linux and on Windows, and the release's smoke test on Windows. Not tried by hand in Hold's window on Windows: Comparer and Synchroniser on a real disk, the measure of a big drive, the four kinds of link (a symbolic link with and without the developer mode), Ctrl V with a real clipboard, the mouse's side buttons, a copy resumed after a real crash.
+
+### Features
+
+- « Comparer les dossiers » (Maj F2, Ctrl Maj S) on the two panes' folders: « Sous-dossiers », « Par contenu (plus lent) », « Ignorer la date » and « Asymétrique » (unchecked at each opening); a line per name, left and right face to face, with `→`, `←`, `≠` (a click chooses a way), `=` and, asymmetric, `×`; the lines by name, both sides interleaved, folders first, numbers read as numbers; filters that show or hide; the summary at the bottom. « Synchroniser… » lists what will be copied each way and what goes to the recycle bin, then copies through the copies' queue; Ctrl Z undoes it. « Marquer dans les volets » marks what would be copied; F3 opens a line's files in the viewer
+- « Utilisation du disque » (Ctrl Maj U) measures the folder under the cursor in the other pane, as the quick preview does: the path, the total and the counts, a map of the sizes coloured by type, and the list from the biggest down with its share. The walk runs apart, at low priority, with « Arrêter »; junctions and symbolic links are not followed, an unreadable folder counts for 0 and is said. Tab gives it the keyboard, as a click in it does; Entrée enters a folder, Retour arrière goes up to the folder measured, Échap or Ctrl Maj U closes it
+- « Créer un lien » (Ctrl Maj F5) makes, in the other pane's folder, a shortcut (.lnk, by default), a symbolic link, a junction or a hard link of the marked entries; what Windows would refuse is greyed with its reason, a name already taken is refused on its line, Ctrl Z removes them. Hold never asks for elevation
+- Ctrl V in a folder, when the clipboard holds a text or a picture and no files: « Texte collé 2026-12-26 11-40.txt » (UTF-8) or « Image collée … .png », opened for renaming; the menu says « Coller le texte » or « Coller l'image »; Ctrl Z sends it to the recycle bin
+- copies cut short by a crash, a power cut or Hold closed come back at the next start: the copies window opens with a card for each, « 812 sur 1 248 fichiers · coupée le 25/12 à 10:58 », « Reprendre » (the choices already made kept, each file checked at the end) or « Abandonner » (what is copied stays, the temporary files go). A drive that is not plugged greys « Reprendre » and says so. Nothing starts again by itself
+- the mouse's side buttons go back and forward in the pane under the mouse, which becomes the active one; a drag of the left button from an unselected entry or from the list's background selects the entries it crosses (with Ctrl, it adds to the selection; Num / gives back the one before)
+- Maj F7 makes a new text file too; Maj F4 still does
+
+### Changes
+
+- agents: what Claude Code reads of Hold's tools as it starts is shorter
 
 ## 0.9.5 - 2026-12-25
 
