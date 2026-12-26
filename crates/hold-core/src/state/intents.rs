@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use super::archives::folder_on_disk;
 use super::passwords::Waiting;
-use super::tab::{Cursor, DirSize, Fallback, ListState, Listing, Missing, Target};
+use super::tab::{Cursor, DirSize, Fallback, ListState, Listing, Marks, Missing, Target};
 use super::{
     Core, Effects, ListJob, OpenJob, Pane, ResortJob, SizeJob, SortJob, Tab, TerminalJob, View,
 };
@@ -496,6 +496,86 @@ impl Core {
         }
         self.follow_preview(&mut fx);
         fx
+    }
+
+    /// A drag that selects, on the list drawn at `generation` (decisions 144, 161): pressed on
+    /// row `anchor`, now on row `row`. The rows from `anchor` to `row` are marked (never `..`),
+    /// on top of the marks before the drag with Ctrl (`add`); without Ctrl, alone (the marks
+    /// before are unmarked at its first step, as Ctrl Maj A, for Num /). A row the drag left is
+    /// as it was before it: the state keeps those marks, every row's, not only the rows the page
+    /// has. The cursor goes to `row`. Dropped, and the drag ended, for an older generation
+    /// (another order: the rows hold other entries).
+    pub fn drag_mark(
+        &mut self,
+        tab: TabId,
+        generation: u64,
+        anchor: u32,
+        row: u32,
+        add: bool,
+    ) -> Effects {
+        let mut fx = Effects::default();
+        let Some((p, t)) = self.drawn(tab, generation) else {
+            self.drag = None;
+            return fx;
+        };
+        self.focus(p, t, &mut fx);
+        self.begin();
+        let same = self
+            .drag
+            .as_ref()
+            .is_some_and(|d| d.tab == tab && d.anchor == anchor && d.add == add);
+        if !same {
+            if !add {
+                self.save_marks(p, t);
+                self.tab_mut(p, t).marks.unmark_all();
+                self.rows_changed(p, t);
+            }
+            self.drag = Some(DragMarks {
+                tab,
+                anchor,
+                add,
+                before: self.tab(p, t).marks.clone(),
+                reached: anchor,
+            });
+        }
+        self.move_cursor(p, t, |_, _| row);
+        let to = self.tab(p, t).cursor.row;
+        let Some(drag) = self.drag.as_mut() else {
+            return fx;
+        };
+        let (from, reached) = (drag.anchor, std::mem::replace(&mut drag.reached, to));
+        let swept = from.min(to)..=from.max(to);
+        let tab = &mut self.panes[p].tabs[t];
+        let up = tab.up();
+        let mut changed = false;
+        // the rows swept now, and those swept before that it no longer covers
+        for r in from.min(to).min(reached)..=from.max(to).max(reached) {
+            let Some(i) = tab.list.index_at(r, up) else {
+                continue;
+            };
+            let on = swept.contains(&r) || drag.before.is(i);
+            if tab.marks.is(i) == on {
+                continue;
+            }
+            if on {
+                tab.marks.set(i, true);
+            } else if let Some(e) = tab.list.entries.get(i as usize) {
+                let name = e.name.clone();
+                tab.marks.unmark(i, &name);
+            }
+            changed = true;
+        }
+        if changed {
+            self.rows_changed(p, t);
+        }
+        self.follow_preview(&mut fx);
+        fx
+    }
+
+    /// The drag that selects is over: the button let go, the window left, Échap.
+    pub fn drag_mark_end(&mut self) -> Effects {
+        self.drag = None;
+        Effects::default()
     }
 
     /// « Marquer » (`mark`) or « Démarquer » with the masks `text` (see [`Mask`]) on tab
@@ -1790,4 +1870,18 @@ fn line_down(row: u32, rows: u32, line: u32) -> u32 {
     } else {
         row
     }
+}
+
+/// A drag that selects under way ([`Core::drag_mark`]).
+#[derive(Debug, Clone)]
+pub(crate) struct DragMarks {
+    tab: TabId,
+    /// The row pressed.
+    anchor: u32,
+    /// With Ctrl: on top of the marks before.
+    add: bool,
+    /// The tab's marks before the drag (after the unmarking, without Ctrl).
+    before: Marks,
+    /// The row the last step reached.
+    reached: u32,
 }
