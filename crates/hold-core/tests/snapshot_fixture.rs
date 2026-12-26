@@ -605,7 +605,7 @@ fn link_matches_fixture() {
     let fx = core.start();
     let at = 1_797_586_860_000;
     for job in &fx.list {
-        let entries: Arc<[Entry]> = if job.dir == PathBuf::from(r"D:\Documents") {
+        let entries: Arc<[Entry]> = if job.dir == Path::new(r"D:\Documents") {
             vec![
                 Entry::new("Photos", EntryKind::Dir, 0, at, 0),
                 Entry::new("budget-2027.xlsx", EntryKind::File, 59_597, at, 0),
