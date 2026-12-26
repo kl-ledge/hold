@@ -127,6 +127,12 @@ impl Work {
                 sources,
                 dest,
                 ..
+            }
+            | Work::Resume {
+                mode,
+                sources,
+                dest,
+                ..
             } => {
                 t.written.push(dest.clone());
                 t.moved = sources.iter().map(|s| path::join(dest, &s.name)).collect();

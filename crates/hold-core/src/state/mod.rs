@@ -18,6 +18,7 @@ mod archives;
 mod clip;
 mod command;
 mod compare;
+mod cut;
 mod disk_usage;
 mod favorites;
 mod filters;
@@ -60,6 +61,8 @@ mod clip_tests;
 mod command_tests;
 #[cfg(test)]
 mod compare_tests;
+#[cfg(test)]
+mod cut_tests;
 #[cfg(test)]
 mod disk_usage_tests;
 #[cfg(test)]
@@ -389,6 +392,9 @@ pub struct Effects {
     pub op_control: Vec<(crate::ops::OpId, OpControl)>,
     /// Answers an operation's thread waits for.
     pub op_answers: Vec<(crate::ops::OpId, OpAnswer)>,
+    /// Journals of cut copies the person gave up (« Abandonner »): the engine removes their
+    /// temporary files, then them (lot 8).
+    pub cut_discard: Vec<std::path::PathBuf>,
     /// What the recycle bin refuses, for the Delete window.
     pub bin_checks: Vec<BinCheckJob>,
     /// Whether the Copy and Move windows' destination will do.
