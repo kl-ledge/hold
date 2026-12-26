@@ -264,6 +264,61 @@ fn mark_all_but_the_oldest_or_the_newest() {
     );
 }
 
+/// A measure with its search done on one group of `files`.
+fn searched_with(files: Vec<Dup>) -> Core {
+    let mut core = measured();
+    let job = core.duplicates_start().duplicates.unwrap();
+    let groups = vec![Group {
+        size: 4_000_000,
+        files,
+    }];
+    core.on_duplicates(
+        job.token,
+        DupNews::Done(DupOutcome {
+            groups,
+            skipped: 0,
+            cancelled: false,
+        }),
+    );
+    core
+}
+
+#[test]
+fn the_same_date_keeps_the_first_by_path_both_ways() {
+    let same = || {
+        searched_with(vec![
+            copy(r"D:\x\a\IMG_2041.jpg", 100, false),
+            copy(r"D:\x\b\IMG_2041.jpg", 100, false),
+            copy(r"D:\x\c\IMG_2041.jpg", 100, false),
+        ])
+    };
+    let rest = vec![p(r"D:\x\b\IMG_2041.jpg"), p(r"D:\x\c\IMG_2041.jpg")];
+    let mut core = same();
+    core.duplicates_mark_all_but(KeepCopy::Oldest);
+    assert_eq!(marked_paths(&core), rest, "sauf le plus ancien");
+    let mut core = same();
+    core.duplicates_mark_all_but(KeepCopy::Newest);
+    assert_eq!(marked_paths(&core), rest, "sauf le plus récent");
+}
+
+#[test]
+fn a_copy_with_other_names_frees_nothing_in_the_footer() {
+    let mut linked = copy(r"D:\x\b\IMG_2041.jpg", 200, false);
+    linked.links = vec![p(r"D:\x\b\IMG_2041 lien.jpg")];
+    let mut core = searched_with(vec![
+        copy(r"D:\x\a\IMG_2041.jpg", 100, false),
+        linked,
+        copy(r"D:\x\c\IMG_2041.jpg", 300, false),
+    ]);
+    core.duplicates_toggle(0, 1);
+    let v = core.duplicates_view().unwrap();
+    assert_eq!(v.marked, 1);
+    assert_eq!(v.marked_bytes, 0, "its file stays under its other name");
+    core.duplicates_toggle(0, 2);
+    let v = core.duplicates_view().unwrap();
+    assert_eq!((v.marked, v.marked_bytes), (2, 4_000_000));
+}
+
 #[test]
 fn f8_sends_the_marks_to_the_bin_and_ctrl_z_brings_them_back() {
     let mut core = searched();

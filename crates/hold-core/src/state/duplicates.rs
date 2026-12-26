@@ -408,8 +408,16 @@ impl Core {
         let marked_bytes: u64 = d
             .outcome
             .iter()
-            .flat_map(|o| d.marks.iter().filter_map(|&(g, _)| o.groups.get(g)))
-            .map(|g| g.size)
+            .flat_map(|o| {
+                d.marks.iter().filter_map(|&(g, c)| {
+                    let g = o.groups.get(g)?;
+                    // (a copy with other names frees nothing: its file stays, decision 180)
+                    g.files
+                        .get(c)
+                        .filter(|d| d.links.is_empty())
+                        .map(|_| g.size)
+                })
+            })
             .sum();
         let footer = match marked {
             0 => NOTHING_MARKED.to_string(),
