@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-drop-content"
+description = "Enables the drop_content command without any pre-configured scope."
+commands.allow = ["drop_content"]
+
+[[permission]]
+identifier = "deny-drop-content"
+description = "Denies the drop_content command without any pre-configured scope."
+commands.deny = ["drop_content"]
