@@ -247,6 +247,8 @@ export interface ViewKeys {
   covered: boolean;
   /** The quick view has the keyboard. */
   quick: boolean;
+  /** The viewer, or else the quick view, plays a video or a sound: the player's keys come first (decision 185). */
+  media?: boolean;
   /** The measure (Ctrl Maj U) has the keyboard, by Tab (decision 70): Rust takes the keys of the table, a character goes nowhere (decision 71). */
   usage?: boolean;
   /** Tab in the viewer: the next of its buttons, or the previous one. */
@@ -305,9 +307,18 @@ const ARROWS: Readonly<Record<string, readonly [number, number]>> = {
 };
 
 /** The viewer's actions a key held down repeats; the others open or close something, once. */
-const REPEATED: readonly unknown[] = ["viewerPrevious", "viewerNext", "zoomIn", "zoomOut", "scrollPageUp", "scrollPageDown"] satisfies Action[];
+const REPEATED: readonly unknown[] = [
+  "viewerPrevious",
+  "viewerNext",
+  "zoomIn",
+  "zoomOut",
+  "scrollPageUp",
+  "scrollPageDown",
+  "mediaBack",
+  "mediaForward",
+] satisfies Action[];
 
-/** The keys of the measure once Tab has given it the keyboard (decisions 70 and 71: `disk_usage_key` in Rust). */
+/** The keys of the measure once Tab has given it the keyboard (decisions 70 and 71: `disk_usage_key` in Rust); Space and F8 act only in its list of doublons (decision 202). */
 const USAGE_KEYS: readonly unknown[] = [
   "otherPane",
   "up",
@@ -320,6 +331,8 @@ const USAGE_KEYS: readonly unknown[] = [
   "parent",
   "searchStop",
   "diskUsage",
+  "mark",
+  "delete",
 ] satisfies Action[];
 
 /** The actions a key held down never repeats, wherever the keyboard is: an editor or a terminal per repeat, the quick view or the sidebar on and off, Paramètres opened again. */
@@ -356,13 +369,15 @@ function inText(): boolean {
 function viewerKey(event: KeyboardEvent, press: KeyPress, keymap: readonly KeyBinding[], run: (action: Action) => void, views: ViewKeys): void {
   const target = event.target instanceof Element ? event.target : null;
   if (isCopy(press)) return;
-  if ((press.key === "Enter" || press.key === " ") && target?.closest("button") && !event.repeat) return;
+  // (a player's keys first, before the focused button's: Espace plays even after a click on the bar or « Muet », decision 185)
+  const media = views.media ? matchKey(keymap, press, "media") : null;
+  if (media === null && (press.key === "Enter" || press.key === " ") && target?.closest("button") && !event.repeat) return;
   event.preventDefault();
   if (press.key === "Tab" && !press.ctrl && !press.alt) {
     views.tab(press.shift);
     return;
   }
-  const action = matchKey(keymap, press, "viewer");
+  const action = media ?? matchKey(keymap, press, "viewer");
   if (action !== null && (!event.repeat || REPEATED.includes(action))) run(action);
 }
 
@@ -378,6 +393,12 @@ function viewerKey(event: KeyboardEvent, press: KeyPress, keymap: readonly KeyBi
  * @returns `true` when it took the key; the others are the list's.
  */
 function quickViewKey(event: KeyboardEvent, press: KeyPress, keymap: readonly KeyBinding[], run: (action: Action) => void, views: ViewKeys): boolean {
+  const player = views.media ? matchKey(keymap, press, "media") : null;
+  if (player !== null) {
+    event.preventDefault();
+    if (!event.repeat || REPEATED.includes(player)) run(player);
+    return true;
+  }
   const letter = press.ctrl && !press.alt && !press.shift ? press.key.toLowerCase() : "";
   if (isCopy(press) || letter === "x") {
     // (the WebView copies what is selected)

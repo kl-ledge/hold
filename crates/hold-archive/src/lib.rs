@@ -47,14 +47,14 @@
 //! Errors are [`ArchiveError`]s, their French texts in [`messages`]. The Win32 calls are
 //! `hold-win`'s (`archive_sys`).
 //!
-//! Left out of rustyfiles' crate: editing an archive, converting one, and creating RAR through
-//! WinRAR.
+//! Left out of rustyfiles' crate: converting an archive, and creating RAR through WinRAR.
 
 #![warn(missing_docs)]
 
 mod check;
 mod disk;
 mod drive;
+mod edit;
 mod error;
 mod extract;
 mod format;
@@ -82,6 +82,7 @@ mod zipend;
 mod zipwrite;
 
 pub use check::{Checked, check, check_table};
+pub use edit::{EditStats, add, create_dir, delete, is_editable, rename};
 pub use error::{ArchiveError, Result};
 pub use extract::{Extract, LINKS_NAMED, Stats, clashes, extract};
 pub use format::{formats, is_numbered_tar_name, is_supported};
