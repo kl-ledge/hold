@@ -95,6 +95,7 @@ pub fn title(work: &Work) -> String {
         }
         Work::OpenMember { member, .. } => format!("Extraire {} pour l'ouvrir", member.name()),
         Work::Compress { dest, .. } => format!("Compresser → {}", name_of(dest)),
+        Work::EditArchive { archive, .. } => format!("Mise à jour de {}", name_of(archive)),
         Work::Unpack { archives, dest, .. } => {
             let what = what_archives(archives);
             format!("Extraire {what} → {}", dest.to_string_lossy())
@@ -167,6 +168,7 @@ pub fn done_detail(work: &Work, title: &str) -> String {
         }
         Work::Delete { sources, .. } => format!("Supprimé : {}", items_or_name(sources)),
         Work::Compress { dest, .. } => compressed(&name_of(dest)),
+        Work::EditArchive { archive, .. } => format!("Mis à jour : {}", name_of(archive)),
         Work::Unpack { archives, dest, .. } => {
             let what = what_archives(archives);
             format!("Extrait : {what} → {}", dest.to_string_lossy())
@@ -435,6 +437,22 @@ pub fn delete_prompt(sources: &[Source]) -> String {
         _ => items(sources.len()),
     };
     format!("Supprimer définitivement {what} ? Cette suppression ne s'annule pas.")
+}
+
+/// F8 in an archive Hold changes (lot 8): `Supprimer 3 éléments de photos.zip ? Ils ne vont pas à la
+/// corbeille.`
+pub fn delete_from_archive_prompt(sources: &[Source], archive: &Path) -> String {
+    let archive = name_of(archive);
+    match sources {
+        [one] => format!(
+            "Supprimer « {} » de {archive} ? Il ne va pas à la corbeille.",
+            one.name
+        ),
+        _ => format!(
+            "Supprimer {} de {archive} ? Ils ne vont pas à la corbeille.",
+            items(sources.len())
+        ),
+    }
 }
 
 /// What the recycle bin does not take, said before asking.

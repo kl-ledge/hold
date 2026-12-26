@@ -295,6 +295,7 @@ fn agents_match_fixture() {
     let disk = |n| Lanes {
         disks: vec![n],
         network: false,
+        connections: Vec::new(),
     };
     let made = |path: &str| Done::Created { path: path.into() };
     let did = |done| Outcome {

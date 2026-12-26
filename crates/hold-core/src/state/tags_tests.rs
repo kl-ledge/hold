@@ -134,6 +134,7 @@ fn the_bin_and_copies_leave_the_tags_where_they_are() {
             Done::Copied {
                 from: p(r"D:\x\c.txt"),
                 to: p(r"E:\S\c.txt"),
+                made: None,
             },
             Done::Binned {
                 from: p(r"D:\x\docs\n.md"),

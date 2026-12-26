@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { middle, pathRoot } from "../lib/middle";
 import type { DuplicatesView } from "../lib/snapshot";
 
 /** What the duplicates' controls ask Rust; the pane binds them to the commands. */
@@ -128,12 +129,6 @@ function monoPath(text: string, path: string) {
  * @returns The body of the pane.
  */
 export function DupBody({ dups, act }: { dups: DuplicatesView; act: DupActions }) {
-  const list = useRef<HTMLDivElement>(null);
-  const [cg, cc] = dups.cursor;
-  // (the copy under the cursor stays in sight)
-  useLayoutEffect(() => {
-    list.current?.querySelector<HTMLElement>(".l8-dup.is-cursor")?.scrollIntoView?.({ block: "nearest" });
-  }, [cg, cc]);
   // (a refusal, « Taille illisible » too, is said in every state: decision 200)
   const said = dups.say !== "" && <Alert text={dups.say} />;
   if (dups.running)
@@ -180,34 +175,82 @@ export function DupBody({ dups, act }: { dups: DuplicatesView; act: DupActions }
         </button>
       </div>
       {said}
-      <div ref={list} className="l8-ulist l8-dlist">
-        {dups.groups.map((group, g) => (
-          <div key={`${g}:${group.name}`} role="group" aria-label={group.name}>
-            <div className="l8-dgroup">{boldTitle(group.title, group.name)}</div>
-            {group.copies.map((copy, c) => (
-              <button
-                key={copy.path}
-                type="button"
-                tabIndex={-1}
-                className={`l8-dup${copy.marked ? " is-marked" : ""}${copy.protected ? " is-off" : ""}${g === cg && c === cc ? " is-cursor" : ""}`}
-                aria-pressed={copy.marked}
-                onClick={() => act.toggle(g, c)}
-              >
-                <span className="l8-dmark" />
-                <span className="l8-dpath" title={copy.path}>
-                  {copy.folder}
-                </span>
-                <span className="l8-ddate">{copy.date}</span>
-                {copy.protected && <span className="l8-dwhy">{PROTECTED}</span>}
-              </button>
-            ))}
-          </div>
-        ))}
-      </div>
+      <DupList dups={dups} act={act} />
       <div className="l8-dfoot" role="status">
         {dups.footer}
       </div>
     </>
+  );
+}
+
+/** A character of a copy's folder: Geist Mono at 12 px advances 7.2 px; a little more, so that the cut text never meets the end's ellipsis. */
+const PATH_CHAR = 7.5;
+
+/**
+ * How many characters fit the folders' column: they all have its width, whatever their text, so the first one is
+ * measured, again as the list is resized and as the groups change.
+ * @param list - The list.
+ * @param again - What changes the rows.
+ * @returns The characters, or `null` while nothing is laid out (and in tests): the folder is then shown whole.
+ */
+function usePathChars(list: RefObject<HTMLDivElement | null>, again: unknown): number | null {
+  const [chars, setChars] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    const read = () => {
+      const px = el.querySelector(".l8-dpath")?.getBoundingClientRect().width ?? 0;
+      setChars(px > 0 ? Math.floor(px / PATH_CHAR) : null);
+    };
+    read();
+    if (typeof ResizeObserver !== "function") return;
+    const observer = new ResizeObserver(read);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [list, again]);
+  return chars;
+}
+
+/**
+ * The groups and their copies. A copy's folder is cut by the middle with the search's `middle()`, only its root kept
+ * at the start (`C:\…s du téléphone\Marie`, decision 253): the copies of a group share the start of their folders,
+ * what tells them apart is at the end. The whole path is the tip.
+ * @param props - `dups`, the search with its groups; `act`, its commands.
+ * @returns The list.
+ */
+function DupList({ dups, act }: { dups: DuplicatesView; act: DupActions }) {
+  const list = useRef<HTMLDivElement>(null);
+  const [cg, cc] = dups.cursor;
+  const chars = usePathChars(list, dups.groups);
+  // (the copy under the cursor stays in sight)
+  useLayoutEffect(() => {
+    list.current?.querySelector<HTMLElement>(".l8-dup.is-cursor")?.scrollIntoView?.({ block: "nearest" });
+  }, [cg, cc]);
+  return (
+    <div ref={list} className="l8-ulist l8-dlist">
+      {dups.groups.map((group, g) => (
+        <div key={`${g}:${group.name}`} role="group" aria-label={group.name}>
+          <div className="l8-dgroup">{boldTitle(group.title, group.name)}</div>
+          {group.copies.map((copy, c) => (
+            <button
+              key={copy.path}
+              type="button"
+              tabIndex={-1}
+              className={`l8-dup${copy.marked ? " is-marked" : ""}${copy.protected ? " is-off" : ""}${g === cg && c === cc ? " is-cursor" : ""}`}
+              aria-pressed={copy.marked}
+              onClick={() => act.toggle(g, c)}
+            >
+              <span className="l8-dmark" />
+              <span className="l8-dpath" title={copy.path}>
+                {chars === null ? copy.folder : middle(copy.folder, chars, pathRoot(copy.folder) || undefined)}
+              </span>
+              <span className="l8-ddate">{copy.date}</span>
+              {copy.protected && <span className="l8-dwhy">{PROTECTED}</span>}
+            </button>
+          ))}
+        </div>
+      ))}
+    </div>
   );
 }
 
