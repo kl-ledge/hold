@@ -21,7 +21,7 @@ use hold_core::ops::{Done, Failure, Member, OnConflict, Progress, Stamp};
 use hold_core::path;
 use hold_core::state::RoomChoice;
 use hold_win::ops::fastcopy::{self, Seen};
-use hold_win::ops::fileops::{recycle_replaced, rename_no_replace};
+use hold_win::ops::fileops::{bin_out_of_reach, recycle_replaced, rename_no_replace};
 use hold_win::wide::verbatim;
 use hold_win::{drives, open, zone};
 
@@ -155,6 +155,10 @@ impl Replaced {
                 from: old.to_path_buf(),
                 bin,
             }));
+        }
+        if bin_out_of_reach(old) {
+            // ERROR_INVALID_NAME: only the shell could bin it, and it would take the one beside it
+            return Err(io::Error::from_raw_os_error(123));
         }
         // (the bin that would not take it may have been long to say so)
         self.still(old)?;
