@@ -3748,8 +3748,10 @@ mod tests {
             for d in [&src, &dst] {
                 std::fs::create_dir_all(d).unwrap();
             }
-            // (two big ones: a disk copied to by one thread takes them first)
-            let sizes = [("a.txt", 5), ("gros.bin", 8 << 20), ("gros 2.bin", 8 << 20)];
+            // (the small one comes first, however many threads copy: the others are under the size
+            // of those that go before it)
+            let big = (8 << 20) - 1;
+            let sizes = [("a.txt", 5), ("gros.bin", big), ("gros 2.bin", big)];
             for (name, size) in sizes {
                 let f = std::fs::File::create(src.join(name)).unwrap();
                 f.set_len(size).unwrap();
