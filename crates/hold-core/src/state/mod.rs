@@ -25,6 +25,7 @@ mod drops;
 mod duplicates;
 mod favorites;
 mod filters;
+mod git;
 mod intents;
 mod jumps;
 mod kept;
@@ -82,6 +83,8 @@ mod extract_tests;
 mod favorite_tests;
 #[cfg(test)]
 mod filter_tests;
+#[cfg(test)]
+mod git_tests;
 #[cfg(test)]
 mod jump_tests;
 #[cfg(test)]
@@ -173,6 +176,7 @@ pub use duplicates::{
     DupCopyView, DupGroupView, DuplicatesJob, DuplicatesView, KeepCopy, LOWER_THE_MINIMUM,
     MIN_UNREADABLE, NOTHING_MARKED, PROTECTED_TEXT, keep_one_text, parse_min,
 };
+pub use git::{GitJob, GitLine};
 pub use keys::{
     FileFault, KEYMAP_FILE_MAX, KeyCategoryView, KeyCell, KeyDone, KeyLoser, KeyRow, KeymapFileJob,
     KeymapPreview, KeymapState, KeysView, SchemeDiffRow,
@@ -394,6 +398,8 @@ pub struct Effects {
     /// Tabs whose folder walks are given up (a folder change, Ctrl R, the tab closed), before
     /// the walks to start.
     pub cancel_sizes: Vec<TabId>,
+    /// Folders whose Git state to read (lot 8): a new epoch of a tab makes its older runs late.
+    pub git: Vec<GitJob>,
     /// A measure to start (Ctrl Maj U); it replaces the one under way.
     pub disk_usage: Option<DiskUsageJob>,
     /// The measure to stop (Arrêter, the pane closed).
