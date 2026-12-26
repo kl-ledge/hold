@@ -9,20 +9,35 @@
 //! disks of a path are found by `hold-win` and given here as [`Lanes`].
 
 use super::request::OpId;
+use crate::remote::ConnectionId;
 
 /// The lanes an operation holds.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Lanes {
     /// The physical disks it reads or writes (`hold-win`'s disk numbers).
     pub disks: Vec<u32>,
-    /// It goes through the network.
+    /// It goes through the network by a UNC path (SMB): one such operation at a time.
     pub network: bool,
+    /// The remote connections it reads or writes (SFTP, FTP, S3): each is its own lane, one
+    /// operation at a time per connection, two connections together (decision 8 of the remote
+    /// sources).
+    pub connections: Vec<ConnectionId>,
 }
 
 impl Lanes {
     /// Whether two operations cannot run together.
     pub fn clash(&self, other: &Lanes) -> bool {
-        (self.network && other.network) || self.disks.iter().any(|d| other.disks.contains(d))
+        (self.network && other.network)
+            || self.disks.iter().any(|d| other.disks.contains(d))
+            || self.connection_with(other).is_some()
+    }
+
+    /// A connection both hold.
+    fn connection_with(&self, other: &Lanes) -> Option<ConnectionId> {
+        self.connections
+            .iter()
+            .copied()
+            .find(|c| other.connections.contains(c))
     }
 }
 
@@ -37,15 +52,32 @@ pub enum WaitReason {
     AfterOther,
     /// Behind another network operation: « réseau, une copie à la fois ».
     Network,
+    /// Behind another operation on the same remote connection: « vps-prod, une copie à la
+    /// fois » ([`WaitReason::text_named`]).
+    Connection(ConnectionId),
     /// The person's, behind agents' operations only: « après une opération d'un agent ». Their
     /// copies window does not show those.
     AfterAgent,
 }
 
 impl WaitReason {
-    /// The card's detail.
+    /// The card's detail, `name` giving a connection's name (`None`: removed meanwhile, its
+    /// identifier is said).
+    pub fn text_named(self, name: impl Fn(ConnectionId) -> Option<String>) -> String {
+        match self {
+            WaitReason::Connection(id) => {
+                let name = name(id).unwrap_or_else(|| id.to_string());
+                format!("{name}, une copie à la fois")
+            }
+            other => other.text().to_string(),
+        }
+    }
+
+    /// The card's detail; a connection's says its identifier: [`WaitReason::text_named`]
+    /// says its name.
     pub fn text(self) -> &'static str {
         match self {
+            WaitReason::Connection(_) => "une copie à la fois",
             WaitReason::AfterCurrent => "après la copie en cours",
             WaitReason::AfterOther => "après l'opération en cours",
             WaitReason::Network => "réseau, une copie à la fois",
@@ -148,17 +180,23 @@ impl Queue {
                 && theirs.is_some_and(|theirs| lanes.clash(theirs))
         };
         let (mut network, mut disk, mut agents) = (false, None, !item.agents);
+        let mut connection = None;
         for (_, other) in self.items.iter().enumerate().filter(holds) {
             agents &= other.agents;
             let theirs = other.lanes.as_ref();
             if theirs.is_some_and(|t| lanes.disks.iter().any(|d| t.disks.contains(d))) {
                 disk = Some(disk.unwrap_or(false) || other.copy);
+            } else if let Some(c) = theirs.and_then(|t| lanes.connection_with(t)) {
+                connection = connection.or(Some(c));
             } else {
                 network = true;
             }
         }
-        // (the same disk says so before the network)
-        let why = disk.map(after).or(network.then_some(WaitReason::Network))?;
+        // (the same disk says so before the network, the network before a connection)
+        let why = disk
+            .map(after)
+            .or(network.then_some(WaitReason::Network))
+            .or(connection.map(WaitReason::Connection))?;
         Some(if agents { WaitReason::AfterAgent } else { why })
     }
 
@@ -247,6 +285,16 @@ impl Queue {
     pub fn contains(&self, id: OpId) -> bool {
         self.items.iter().any(|i| i.id == id)
     }
+
+    /// The copies for the person, waiting or under way, that go through connection `id`.
+    pub fn copies_on(&self, id: ConnectionId) -> usize {
+        let on = |i: &&Item| {
+            i.lanes
+                .as_ref()
+                .is_some_and(|l| l.connections.contains(&id))
+        };
+        self.items.iter().filter(|i| i.copy).filter(on).count()
+    }
 }
 
 #[cfg(test)]
@@ -257,6 +305,7 @@ mod tests {
         Lanes {
             disks: d.to_vec(),
             network: false,
+            connections: Vec::new(),
         }
     }
 
@@ -264,6 +313,7 @@ mod tests {
         Lanes {
             disks: d.to_vec(),
             network: true,
+            connections: Vec::new(),
         }
     }
 
@@ -347,6 +397,56 @@ mod tests {
         // a network one and a local one on other disks run together
         let mut q = queue(&[(1, net(&[0]), false), (2, disks(&[1]), false)]);
         assert_eq!(q.start_ready(), [OpId(1), OpId(2)]);
+    }
+
+    fn remote(c: &[u32]) -> Lanes {
+        Lanes {
+            connections: c.iter().map(|n| ConnectionId::Saved(*n)).collect(),
+            ..Lanes::default()
+        }
+    }
+
+    #[test]
+    fn one_operation_at_a_time_per_connection_two_connections_together() {
+        let mut q = queue(&[
+            (1, remote(&[1]), false),
+            (2, remote(&[1]), false),
+            (3, remote(&[2]), false),
+        ]);
+        assert_eq!(q.start_ready(), [OpId(1), OpId(3)]);
+        let why = q.wait_reason(OpId(2)).unwrap();
+        assert_eq!(why, WaitReason::Connection(ConnectionId::Saved(1)));
+        let names = |id| (id == ConnectionId::Saved(1)).then(|| "vps-prod".to_string());
+        assert_eq!(why.text_named(names), "vps-prod, une copie à la fois");
+        assert_eq!(why.text_named(|_| None), "c1, une copie à la fois");
+        q.remove(OpId(1));
+        assert_eq!(q.start_ready(), [OpId(2)]);
+        // a connection and a UNC path do not share the network lane; a copy from a connection to a
+        // local disk holds both
+        let mut both = remote(&[1]);
+        both.disks = vec![0];
+        let mut q = queue(&[
+            (1, net(&[5]), false),
+            (2, both, false),
+            (3, disks(&[0]), false),
+        ]);
+        assert_eq!(q.start_ready(), [OpId(1), OpId(2)]);
+        assert_eq!(q.wait_reason(OpId(3)), Some(WaitReason::AfterCurrent));
+    }
+
+    #[test]
+    fn the_copies_on_a_connection_are_counted_waiting_or_under_way() {
+        let mut q = queue(&[
+            (1, remote(&[1]), false),
+            (2, remote(&[1]), false),
+            (3, remote(&[2]), false),
+        ]);
+        q.add(OpId(4), false, false);
+        q.set_lanes(OpId(4), remote(&[1]));
+        q.start_ready();
+        assert_eq!(q.copies_on(ConnectionId::Saved(1)), 2, "not a deletion");
+        assert_eq!(q.copies_on(ConnectionId::Saved(2)), 1);
+        assert_eq!(q.copies_on(ConnectionId::Saved(3)), 0);
     }
 
     #[test]

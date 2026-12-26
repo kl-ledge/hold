@@ -169,6 +169,7 @@ fn ops_forget_touched_and_parents() {
             done: vec![Done::Copied {
                 from: p(r"D:\x\a.rs"),
                 to: p(r"D:\x\docs\profond\a.rs"),
+                made: None,
             }],
             ..Outcome::default()
         },

@@ -64,6 +64,16 @@ pub struct EditStats {
     pub failed: Vec<Failure>,
 }
 
+/// The process that names `name` as the hidden file it rewrites an archive into
+/// (`.hold-<process>-e<n>.tmp`, decision 190); `None` for any other name. What a Hold ended badly
+/// leaves is told by it, and only it is removed.
+pub fn rewrite_process(name: &str) -> Option<u32> {
+    let (process, rest) = name.strip_prefix(".hold-")?.split_once('-')?;
+    let n = rest.strip_prefix('e')?.strip_suffix(".tmp")?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    (digits(process) && digits(n)).then(|| process.parse().ok())?
+}
+
 /// Whether Hold can change the archive: zip (and its kin, `.jar`…), 7z, tar, tar.gz, tar.zst,
 /// tar.xz and tar.bz2. Not RAR, ISO, a compressed file alone, nor a split archive (`.001`).
 pub fn is_editable(path: &Path) -> bool {
