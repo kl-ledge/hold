@@ -728,6 +728,34 @@ fn a_submodule_path_git_would_not_write_is_refused_unread() {
     let _ = std::fs::remove_dir_all(&far);
 }
 
+/// What git itself makes inside a repository's folder (branches with /, a linked worktree, a
+/// submodule's repository in modules/, packed refs, logs) holds no link: the guard lets it be.
+#[test]
+fn what_git_makes_in_a_repository_leads_nowhere() {
+    let dir = with_submodule("made", "sha1");
+    git(&dir, &["branch", "a/b/c/d"]);
+    git(&dir, &["pack-refs", "--all"]);
+    git(&dir, &["branch", "e/f"]);
+    let tree = dir.with_file_name(format!(
+        "{}-tree",
+        dir.file_name().unwrap().to_string_lossy()
+    ));
+    let _ = std::fs::remove_dir_all(&tree);
+    git(
+        &dir,
+        &["worktree", "add", "-q", &tree.to_string_lossy(), "e/f"],
+    );
+    std::fs::create_dir_all(dir.join(".git/modules/sub/refs/heads")).unwrap();
+    write(&dir, ".git/modules/sub/HEAD", "ref: refs/heads/main\n");
+    assert!(!leaves(&dir, &dir), "the repository");
+    assert!(!leaves(&tree, &tree), "its linked worktree");
+    git(
+        &dir,
+        &["worktree", "remove", "--force", &tree.to_string_lossy()],
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// On Linux, `//tmp/…` is `/tmp/…` and reads as a share: a link to it is a link to a share.
 #[cfg(unix)]
 fn on_a_share(path: &Path) -> PathBuf {
@@ -782,6 +810,42 @@ fn a_link_to_a_share_leads_out() {
     .unwrap();
     assert!(leaves(&dir, &dir), "objects/info linked to a share");
     let _ = std::fs::remove_dir_all(&dir);
+    // what git reads besides (review e0edf02b): HEAD, refs, packed-refs, logs, info/exclude, a
+    // branch deep in refs; linked to a share or not, a link inside the repository's folder
+    // leads out (git makes none there)
+    for (name, linked) in [
+        ("HEAD", "HEAD"),
+        ("refs", "refs"),
+        ("packed-refs", "packed-refs"),
+        ("logs", "logs"),
+        ("exclude", "info/exclude"),
+        ("deep", "refs/heads/a/b/c"),
+    ] {
+        for to_a_share in [true, false] {
+            let dir = repo(&format!("links-{name}-{to_a_share}"));
+            write(&dir, ".git/HEAD", "ref: refs/heads/main\n");
+            write(&dir, ".git/refs/heads/a/b/keep", "0\n");
+            write(&dir, ".git/info/keep", "");
+            write(&dir, ".git/logs/HEAD", "");
+            assert!(!leaves(&dir, &dir), "{name}: before");
+            let at = dir.join(".git").join(linked);
+            let _ = std::fs::remove_file(&at);
+            let _ = std::fs::remove_dir_all(&at);
+            let target = base.join("elsewhere").join(name);
+            std::fs::create_dir_all(&target).unwrap();
+            let target = if to_a_share {
+                on_a_share(&target)
+            } else {
+                target
+            };
+            symlink(&target, &at).unwrap();
+            assert!(
+                leaves(&dir, &dir),
+                "{linked} linked (to a share: {to_a_share})"
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
     // a loop
     std::fs::remove_file(root.join(".git")).unwrap();
     symlink("a", root.join("b")).unwrap();

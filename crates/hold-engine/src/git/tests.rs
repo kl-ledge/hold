@@ -326,6 +326,49 @@ fn a_sha256_repository_s_index_is_read_at_the_size_git_tells() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `.git/refs` a link (review e0edf02b): git reads `refs/heads/main` through it, here a FIFO
+/// that would hold git status past its time (« trop lent »). The guard sees the link: git does
+/// not run, nothing at once. The same refs kept as a folder, the state shows.
+#[cfg(unix)]
+#[test]
+fn git_never_runs_through_a_link_inside_the_repository() {
+    let dir = scratch("refs-link");
+    assert!(git(&dir, &["init", "-q"]));
+    write(&dir, "a.txt", "a");
+    assert!(git(&dir, &["add", "a.txt"]));
+    assert!(git(&dir, &["commit", "-qm", "a"]));
+    let trap = scratch("refs-link-trap");
+    let refs = dir.join(".git/refs");
+    std::fs::rename(&refs, trap.join("refs")).unwrap();
+    let main = trap.join("refs/heads/main");
+    let kept = trap.join("main");
+    std::fs::rename(&main, &kept).unwrap();
+    assert!(
+        Command::new("mkfifo")
+            .arg(&main)
+            .status()
+            .unwrap()
+            .success()
+    );
+    std::os::unix::fs::symlink(trap.join("refs"), &refs).unwrap();
+    let start = Instant::now();
+    assert_eq!(GitCommand::default().status(&dir), Outcome::Nothing);
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "git was waited for"
+    );
+    // (the negative control: the refs back as a folder of the repository)
+    std::fs::remove_file(&refs).unwrap();
+    std::fs::rename(trap.join("refs"), &refs).unwrap();
+    std::fs::remove_file(refs.join("heads/main")).unwrap();
+    std::fs::rename(&kept, refs.join("heads/main")).unwrap();
+    write(&dir, "a.txt", "changed");
+    let (_, st) = repo_of(GitCommand::default().status(&dir));
+    assert_eq!(st.state_of("", "a.txt"), Some(FileState::Modified));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&trap);
+}
+
 /// A submodule whose `.git` leads to a share: git reads its HEAD to refresh the index,
 /// whatever --ignore-submodules says, so git is never run; the same submodule kept here, it is.
 #[cfg(unix)]
