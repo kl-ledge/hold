@@ -1,9 +1,10 @@
 import { tintOf } from "./IconGrid";
-import { useEffect, useLayoutEffect, useRef, type MouseEvent as ReactMouseEvent, type ReactNode, type CSSProperties } from "react";
+import { GroupHead } from "./GroupHead";
+import { useEffect, useLayoutEffect, useRef, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { cellsOf, DEFAULT_COLUMNS, type Cell } from "../lib/columns";
 import { useFollowCursor, useKeptPlace, type Steer } from "../lib/followCursor";
 import { iconUrl, isTypeKey } from "../lib/icons";
-import { groupToggle, intents } from "../lib/ipc";
+import { intents } from "../lib/ipc";
 import { GIT_WORDS } from "../lib/gitTags";
 import { send } from "../lib/send";
 import { clickRow } from "../lib/clickRow";
@@ -13,7 +14,6 @@ import { rightClick } from "../lib/contextMenu";
 import { middle } from "../lib/middle";
 import type { RowCache } from "../lib/rowCache";
 import {
-  ROW_FOLDED,
   ROW_HIDDEN,
   ROW_MARKED,
   type FileState,
@@ -133,7 +133,18 @@ export function FileList({
     const generation = drawn?.generation ?? tab.generation;
     const renaming = tab.rename !== null && tab.rename.row === i ? tab.rename : null;
     if (drawn?.row[4] === "group") {
-      rows.push(<GroupHead key={i} tab={tab.id} row={i} cursor={cursor} drawn={drawn.row} generation={generation} steer={steer} />);
+      rows.push(
+        <GroupHead
+          key={i}
+          tab={tab.id}
+          row={i}
+          cursor={cursor}
+          drawn={drawn.row}
+          generation={generation}
+          steer={steer}
+          style={{ top: `${i * ROW_HEIGHT}px` }}
+        />,
+      );
       continue;
     }
     rows.push(
@@ -324,57 +335,5 @@ export function TagDots({ tags }: { tags: readonly TagColor[] }) {
         <span key={c} className={`hold-tag-dot is-${c}`} />
       ))}
     </span>
-  );
-}
-
-/**
- * A group's header (« Regrouper par », lot 8, decision 217): the chevron, the label in bold, the count. A click folds or
- * opens it (`group_toggle`); the keys do it from the cursor (← folds, → opens, Entrée toggles).
- * @param props - `tab`, `row` its index, `cursor` the cursor is on it, `drawn` the header's row, `generation`, `steer`.
- * @returns The header.
- */
-export function GroupHead({
-  tab,
-  row,
-  cursor,
-  drawn,
-  generation,
-  steer,
-  style,
-}: {
-  tab: TabId;
-  row: number;
-  cursor: boolean;
-  drawn: Row;
-  generation: number;
-  steer: Steer;
-  /** Where it goes: by default the list's row `row`; a band of the Icons view says its own place. */
-  style?: CSSProperties;
-}) {
-  const folded = (drawn[6] & ROW_FOLDED) !== 0;
-  return (
-    <div
-      role="option"
-      aria-selected={false}
-      aria-expanded={!folded}
-      aria-current={cursor ? "true" : undefined}
-      className={`hold-row hold-group-head${cursor ? " is-cursor" : ""}`}
-      style={style ?? { top: `${row * ROW_HEIGHT}px` }}
-      data-row={row}
-      data-generation={generation}
-      data-kind="group"
-      onMouseDown={(e) => {
-        if (e.button !== 0) return;
-        e.stopPropagation();
-        steer.current++;
-        send("group_toggle", groupToggle(tab, row));
-      }}
-    >
-      <svg aria-hidden="true" className="hold-group-chevron" width="10" height="10" viewBox="0 0 10 10">
-        <path d="M2 3.5l3 3 3-3" />
-      </svg>
-      <b className="hold-ellipsis">{drawn[0]}</b>
-      <span className="hold-group-count">{drawn[2]}</span>
-    </div>
   );
 }
