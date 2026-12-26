@@ -434,6 +434,14 @@ pub struct TabView {
     /// sort may be by it ([`SortKey::Folder`](crate::sort::SortKey)), `path` is the results'
     /// own path, `drive` and `crumbs` are empty.
     pub results: Option<ResultsTab>,
+    /// What the pane's line says of Git (lot 8, decision 109): the branch and how far it is,
+    /// or « Git trop lent ici ». Absent outside a repository, without Git, and until known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git: Option<crate::state::GitLine>,
+    /// « Regrouper par » (lot 8): the tab's grouping, for the check of its menu. Absent when
+    /// the tab is not grouped.
+    #[serde(default, skip_serializing_if = "crate::groups::GroupBy::is_none")]
+    pub group_by: crate::groups::GroupBy,
     /// The tab shows its folder flat (Ctrl B): its rows are those of `results`' kind, with the
     /// « Dossier » column under the folder it started from; `path`, `drive` and `crumbs` are that
     /// folder's, and `results` is `None`.
@@ -865,21 +873,20 @@ impl Core {
                 })
                 .collect(),
             rename: tab.rename.as_ref().and_then(|r| {
-                let at = list.order.iter().position(|&i| {
-                    list.entries
-                        .get(i as usize)
-                        .is_some_and(|e| e.name == r.name)
-                })?;
+                // (through the groups' layout, when the list is grouped)
+                let at = list.position(&r.name)?;
                 let name = crate::entry::shown_name(&r.name);
                 let (a, b) = names::selection(name, r.is_dir);
                 Some(RenameView {
-                    row: at as u32 + u32::from(up),
+                    row: at + u32::from(up),
                     value: name.to_string(),
                     select: [a, b],
                     refusal: r.refusal.clone(),
                 })
             }),
             results,
+            git: tab.git.line(),
+            group_by: tab.group_by,
             flat: flat.map(|root| FlatTab {
                 root: root.to_string_lossy().into_owned(),
             }),

@@ -1673,6 +1673,100 @@ fn a_copy_not_verified_carries_what_the_shell_left() {
     assert_eq!(n.left, 1, "the item the shell left");
 }
 
+/// Another program has the old file, or the new one, open for a moment (an antivirus): the « Replace »
+/// waits for it, a little, before the old file goes to the bin, and the shell's engine, which would ask
+/// again, is not called.
+#[test]
+fn a_replacement_held_for_a_moment_is_made_and_the_old_file_kept() {
+    let b = Scratch::new("replace-held");
+    let (src, dst, bin) = (b.0.join("source"), b.0.join("cible"), b.0.join("corbeille"));
+    for d in [&src, &dst, &bin] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let (from, to, old) = (src.join("a.txt"), dst.join("a.txt"), bin.join("a.txt"));
+    for (kind, held) in [
+        (Transfer::Copy, &to),
+        (Transfer::Move, &to),
+        (Transfer::Move, &from),
+    ] {
+        std::fs::write(&from, "neuf").unwrap();
+        std::fs::write(&to, "ancien").unwrap();
+        let _ = std::fs::remove_file(&old);
+        let mut t = answering(Resolve::Replace);
+        // (held from the answer on)
+        let at = held.clone();
+        t.ask = Some(Box::new(move |_| {
+            let file = held_open(&at);
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(100));
+                drop(file);
+            });
+            Some(vec![Resolve::Replace])
+        }));
+        let (binned, place) = (t.binned.clone(), old.clone());
+        t.on_replaced = Some(Box::new(move |old| {
+            std::fs::rename(old, &place).expect("the bin is offered a file nobody holds");
+            lock(&binned).push((old.to_path_buf(), place.clone()));
+            fileops::Kept::Elsewhere
+        }));
+        let t = Arc::new(t);
+        let r =
+            guard::with_no_shell(|| transfer(kind, std::slice::from_ref(&from), &dst, t.clone()));
+        assert!(r.unwrap(), "{kind:?} {held:?}");
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "neuf");
+        assert_eq!(std::fs::read_to_string(&old).unwrap(), "ancien");
+        assert_eq!(*lock(&t.binned), [(to.clone(), old.clone())]);
+        assert_eq!(from.exists(), kind == Transfer::Copy);
+        assert_eq!(std::fs::read_dir(&dst).unwrap().count(), 1);
+    }
+}
+
+/// Where every replacement is refused, the wait is that of the first ones: the others say so at once.
+#[test]
+fn replacements_refused_for_good_are_not_waited_for_one_by_one() {
+    let b = Scratch::new("replace-refused");
+    let (from, to) = (b.0.join("neuf.txt"), b.0.join("a.txt"));
+    std::fs::write(&from, "neuf").unwrap();
+    std::fs::write(&to, "ancien").unwrap();
+    let _held = held_open(&to);
+    let t = tracker();
+    let took = || {
+        let since = Instant::now();
+        let r = replace_into(&from, &to, None, &t);
+        assert!(matches!(r, Err(NotReplaced::Refused(_))), "{r:?}");
+        since.elapsed()
+    };
+    assert!(took() >= REPLACE_WAIT);
+    assert!(t.waits.load(Ordering::Relaxed) >= REPLACE_WAIT.as_millis() as u64);
+    t.waits
+        .store(REPLACE_WAIT_ALL.as_millis() as u64, Ordering::Relaxed);
+    assert!(took() < REPLACE_WAIT);
+}
+
+/// A file changed while its replacement waits is not the one that may be replaced any more: it stays.
+#[test]
+fn a_file_changed_while_its_replacement_waits_stays() {
+    let b = Scratch::new("replace-changed");
+    let (from, to) = (b.0.join("neuf.txt"), b.0.join("a.txt"));
+    std::fs::write(&from, "neuf").unwrap();
+    std::fs::write(&to, "ancien").unwrap();
+    let only = Seen::now(&to).unwrap();
+    let open = held_open(&to);
+    let at = to.clone();
+    let changes = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(60));
+        std::fs::write(&at, "un autre, plus long").unwrap();
+        drop(open);
+    });
+    let t = tracker();
+    let r = replace_into(&from, &to, only, &t);
+    changes.join().unwrap();
+    assert!(matches!(r, Err(NotReplaced::Changed)), "{r:?}");
+    assert_eq!(std::fs::read_to_string(&to).unwrap(), "un autre, plus long");
+    assert!(from.exists());
+    assert_eq!(*lock(&t.changed), [to]);
+}
+
 /// A replacement Windows refused goes to the shell's engine, which would replace whatever is there:
 /// not once another file took the name.
 #[test]

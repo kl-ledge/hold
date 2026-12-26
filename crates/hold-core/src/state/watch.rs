@@ -108,6 +108,8 @@ impl Core {
             }
         };
         let tab = self.tab_mut(p, t);
+        // (what changed may change the Git state: asked once the changes are in)
+        tab.git.stale();
         match tab.list.state {
             ListState::Ready if tab.reading.is_none() && tab.settled() => {}
             ListState::Reading | ListState::Ready => {
@@ -122,6 +124,7 @@ impl Core {
                 self.take_changes(p, t, &changed, &renamed);
                 // a folder that comes in with a kept size shows it (lot 3)
                 self.adopt_kept(p, t, &mut fx);
+                self.ask_git(p, t, &mut fx);
             }
         }
         self.follow_preview(&mut fx);
@@ -241,6 +244,7 @@ impl Core {
         tab.list = super::tab::Listing::new(applied.entries, applied.order, true);
         let up = tab.up();
         tab.cursor.resolve(&tab.list, up);
+        self.regroup(p, t);
         for gone in &forgotten {
             self.forget_kept(gone);
         }
