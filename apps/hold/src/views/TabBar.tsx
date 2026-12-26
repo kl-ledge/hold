@@ -42,6 +42,7 @@ export function TabBar({ pane, twoPanes = false, act }: { pane: PaneView; twoPan
             role="tab"
             aria-selected={n === pane.activeTab}
             className={`hold-tab${n === pane.activeTab ? " is-active" : ""}`}
+            data-tab={t.id}
             title={t.title}
             onClick={() => send("tab_select", intents.tabSelect(t.id))}
             onAuxClick={(e) => {
