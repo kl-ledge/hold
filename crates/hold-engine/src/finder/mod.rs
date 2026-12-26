@@ -578,6 +578,7 @@ impl Search {
             &*self.tz,
             content,
             self.cancel.clone(),
+            self.flat,
             tx,
         ));
         let roots = walk::roots(paths, self.rule.subfolders);

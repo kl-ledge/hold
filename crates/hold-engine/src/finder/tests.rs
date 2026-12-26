@@ -1223,6 +1223,50 @@ fn a_folder_asked_for_that_cannot_be_listed_is_said_unread() {
     assert!(!run(below).unread, "one under it is left out, as before");
 }
 
+/// A flat view reads the hidden files whatever Ctrl H says (the list shows them or not, as in a
+/// folder), but a hidden subfolder only when Ctrl H shows them (spec of the flat view, decision
+/// 11).
+#[test]
+fn a_flat_view_reads_hidden_files_and_hidden_folders_only_when_shown() {
+    let hidden_file = Entry::new("caché.txt", EntryKind::File, 1, 1_000, attrs::HIDDEN);
+    let hidden_dir = Entry::new(
+        "cachés",
+        EntryKind::Dir,
+        0,
+        1_000,
+        attrs::DIRECTORY | attrs::HIDDEN,
+    );
+    let fake = || {
+        Fake::new()
+            .dir(
+                "/d",
+                vec![file("x.txt", 1), hidden_file.clone(), hidden_dir.clone()],
+            )
+            .dir("/d/cachés", vec![file("dedans.txt", 1)])
+    };
+    let read = |shown: bool| {
+        let (finder, _) = finder(fake());
+        let mut r = rule("", "/d");
+        r.folders = false;
+        r.hidden = shown;
+        let (sink, rx) = sink();
+        finder.start_flat(TabId(1), 1, r, utc(), sink);
+        let mut got = collect(&rx).paths();
+        got.sort();
+        got
+    };
+    assert_eq!(read(false), paths(&["/d/caché.txt", "/d/x.txt"]));
+    assert_eq!(
+        read(true),
+        paths(&["/d/caché.txt", "/d/cachés/dedans.txt", "/d/x.txt"])
+    );
+    // a search keeps skipping both
+    let (finder, _) = finder(fake());
+    let mut r = rule("", "/d");
+    r.folders = false;
+    assert_eq!(search(&finder, r).paths(), paths(&["/d/x.txt"]));
+}
+
 /// The folders read and those that could not be (spec of the flat view, « La ligne grise »):
 /// counted, the root among them; a folder refused named with why, one gone since not.
 #[test]
