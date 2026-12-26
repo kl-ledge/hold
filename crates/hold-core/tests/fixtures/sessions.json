@@ -1,0 +1,98 @@
+{
+  "connections": {
+    "list": [
+      {
+        "id": "c1",
+        "name": "vps-prod",
+        "kind": "sftp",
+        "group": null
+      },
+      {
+        "id": "c2",
+        "name": "aws-perso",
+        "kind": "sftp",
+        "group": null
+      }
+    ],
+    "groups": [],
+    "sessions": [
+      {
+        "id": "c1",
+        "name": "vps-prod",
+        "state": {
+          "kind": "connecting",
+          "step": "Authentification par la clé id_ed25519"
+        },
+        "title": "Connexion à vps-prod…",
+        "target": "deploy@vps-prod.exemple.fr:22",
+        "line": null,
+        "note": null,
+        "button": null,
+        "question": {
+          "kind": "secret",
+          "attempt": 4,
+          "title": "Se connecter à vps-prod",
+          "warn": false,
+          "text": {
+            "before": "La clé id_ed25519 n'a pas suffi. Mot de passe de ",
+            "subject": "deploy@vps-prod.exemple.fr",
+            "after": " :"
+          },
+          "keys": [],
+          "note": null,
+          "field": true,
+          "refusal": null,
+          "remember": {
+            "label": "Retenir le mot de passe dans le Gestionnaire d'identification de Windows",
+            "checked": true
+          },
+          "busy": null,
+          "confirm": "Se connecter",
+          "cancel": "Annuler",
+          "cancelDefault": false,
+          "danger": false
+        },
+        "keep": null
+      },
+      {
+        "id": "c2",
+        "name": "aws-perso",
+        "state": {
+          "kind": "lost",
+          "tries": 1
+        },
+        "title": null,
+        "target": null,
+        "line": "La connexion à aws-perso est perdue. Nouvel essai dans 5 s.",
+        "note": null,
+        "button": "Reconnecter",
+        "question": null,
+        "keep": null
+      },
+      {
+        "id": "t1",
+        "name": "ftp-ops.exemple.fr",
+        "state": {
+          "kind": "open"
+        },
+        "title": null,
+        "target": null,
+        "line": null,
+        "note": null,
+        "button": null,
+        "question": null,
+        "keep": "Garder ftp-ops.exemple.fr comme connexion"
+      }
+    ],
+    "trial": {
+      "button": "Tester",
+      "busy": false,
+      "line": {
+        "before": "Connexion réussie en 0,4 s.",
+        "subject": "",
+        "after": ""
+      },
+      "failed": false
+    }
+  }
+}
