@@ -10,7 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::path;
+use crate::{messages, path};
 
 /// What a drop does with the items dropped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -49,6 +49,11 @@ pub enum DropTarget {
     },
     /// A list of search results: it holds no folder of its own.
     Results,
+    /// A server's list of shares (`\\nas`), or WSL's list of distributions: Hold makes none.
+    Shares {
+        /// WSL's distributions rather than a server's shares.
+        wsl: bool,
+    },
 }
 
 /// Why a drop is refused. The drag picture says it, and the drop does nothing.
@@ -63,6 +68,10 @@ pub enum DropRefusal {
     ReadOnlyArchive,
     /// Into a list of search results.
     Results,
+    /// Into a server's list of shares.
+    Shares,
+    /// Into WSL's list of distributions.
+    Distributions,
     /// Nothing was dragged.
     Nothing,
 }
@@ -73,8 +82,10 @@ impl DropRefusal {
     pub fn text(self) -> Option<&'static str> {
         match self {
             Self::IntoItself => Some("Un dossier ne va pas dans lui-même"),
-            Self::ReadOnlyArchive => Some("Cette archive est en lecture seule."),
+            Self::ReadOnlyArchive => Some(messages::ARCHIVE_READ_ONLY),
             Self::Results => Some("Les résultats de recherche ne reçoivent pas de fichiers."),
+            Self::Shares => Some(messages::SHARES_READ_ONLY),
+            Self::Distributions => Some(messages::DISTRIBUTIONS_READ_ONLY),
             Self::AlreadyThere | Self::Nothing => None,
         }
     }
@@ -137,6 +148,8 @@ pub fn plan(
     }
     let (dest, effect) = match target {
         DropTarget::Results => return Err(DropRefusal::Results),
+        DropTarget::Shares { wsl: false } => return Err(DropRefusal::Shares),
+        DropTarget::Shares { wsl: true } => return Err(DropRefusal::Distributions),
         DropTarget::Archive {
             writable: false, ..
         } => return Err(DropRefusal::ReadOnlyArchive),
@@ -361,6 +374,10 @@ mod tests {
         let target = DropTarget::Folder(p(r"D:\b"));
         assert_eq!(plan(&[], &target, NONE), Err(DropRefusal::Nothing));
         assert_eq!(DropRefusal::Nothing.text(), None);
+        let shares = DropTarget::Shares { wsl: false };
+        assert_eq!(plan(&src, &shares, NONE), Err(DropRefusal::Shares));
+        let wsl = DropTarget::Shares { wsl: true };
+        assert_eq!(plan(&src, &wsl, NONE), Err(DropRefusal::Distributions));
     }
 
     #[test]
