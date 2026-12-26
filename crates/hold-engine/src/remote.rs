@@ -14,6 +14,7 @@ use hold_core::archive::Place;
 use hold_core::entry::Entry;
 use hold_core::listing::ListError;
 use hold_core::remote::{Connection, ConnectionId, Health, Refusal, RemoteLocation, Secret};
+use hold_core::state::TrialFailure;
 
 use crate::lister::DirSource;
 
@@ -89,6 +90,27 @@ impl RemoteDirs {
         let session = self.source.connect(connection, secret, trust, on_step)?;
         lock(&self.sessions).insert(connection.id, session);
         Ok(())
+    }
+
+    /// « Tester »: opens a session of its own to `connection` (never the tabs'), lists its
+    /// start folder, and closes it; how long it took. It asks nothing and trusts no key.
+    ///
+    /// # Errors
+    ///
+    /// Why the session did not open, or the folder could not be listed.
+    pub fn trial(
+        &self,
+        connection: &Connection,
+        secret: Option<&Secret>,
+    ) -> Result<std::time::Duration, TrialFailure> {
+        let started = std::time::Instant::now();
+        let session = (self.source)
+            .connect(connection, secret, None, &mut |_| {})
+            .map_err(TrialFailure::Refused)?;
+        session
+            .list(&connection.start, 1000, &|| false, &mut |_| {})
+            .map_err(TrialFailure::List)?;
+        Ok(started.elapsed())
     }
 
     /// Closes the session of `id` (`Ctrl Maj F`, the connection removed); nothing when there

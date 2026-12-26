@@ -890,6 +890,9 @@ fn sessions_match_fixture() {
     );
     let day = open(&mut core, "sftp://ops@ftp-ops.exemple.fr/pub");
     core.on_remote_open(ConnectionId::Typed(1), day, Ok(()));
+    let form = core.connection(ConnectionId::Saved(1)).unwrap().clone();
+    let trial = core.connection_test(form, None).test[0].attempt;
+    core.on_connection_test(trial, Ok(std::time::Duration::from_millis(412)));
     let connections = core.snapshot().connections;
     let got = serde_json::to_string_pretty(&serde_json::json!({ "connections": connections }))
         .unwrap()

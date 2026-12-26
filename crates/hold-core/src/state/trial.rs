@@ -1,0 +1,171 @@
+//! « Tester » in the form of a connection (sources distantes, PR 2c, decision 167): the engine
+//! connects with the fields as they are, lists the start folder, and closes; the form says it
+//! on the line of the button (« Connexion réussie en 0,4 s. », or the error in coral). While it
+//! tries, the button says « Test… » and the window stays usable. A test opens no session the
+//! tabs would use, asks nothing (no secret, no key to trust) and keeps nothing.
+
+use std::path::Path;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+use super::{Core, Effects};
+use crate::listing::ListError;
+use crate::messages::{self, Alert};
+use crate::remote::address::Address;
+use crate::remote::book;
+use crate::remote::session::{self, Refusal};
+use crate::remote::{Connection, Secret, SecretSlot};
+
+/// Connects to `connection`, lists its start folder and closes, off the state's lock; the
+/// answer comes back through [`Core::on_connection_test`], with `attempt`.
+#[derive(Debug, Clone)]
+pub struct TrialJob {
+    /// The fields of the form, as they are (not applied).
+    pub connection: Connection,
+    /// The secret typed in the form, else the one kept for its server (decision 159).
+    pub secret: Option<Secret>,
+    /// Given back with the answer: an older test's is dropped.
+    pub attempt: u64,
+}
+
+/// Why a test did not do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TrialFailure {
+    /// The session did not open, or needed what a test does not give.
+    Refused(Refusal),
+    /// It opened, and the start folder could not be listed.
+    List(ListError),
+}
+
+/// « Tester » and its line, as the form shows them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrialView {
+    /// « Tester », « Test… » while it tries.
+    pub button: String,
+    /// It tries: the button waits.
+    pub busy: bool,
+    /// What it found, its subject in Geist Mono; `None` before an answer.
+    pub line: Option<Alert>,
+    /// The line is an error, in coral.
+    pub failed: bool,
+}
+
+/// A test, under way or answered.
+#[derive(Debug)]
+pub(crate) struct Trial {
+    attempt: u64,
+    /// The connection tried, for the words of its answer.
+    connection: Connection,
+    line: Option<Alert>,
+    failed: bool,
+}
+
+impl Core {
+    /// « Tester » in the form of `draft`: the engine tries its fields as they are, with the
+    /// secret `typed` in the form, else the one kept for its server. A test under way is
+    /// replaced.
+    pub fn connection_test(&mut self, draft: Connection, typed: Option<Secret>) -> Effects {
+        let mut fx = Effects::default();
+        let store = self.env.secrets.clone();
+        let slot = draft.secret_slot();
+        // (a store that does not answer keeps none: the server asks, and the line says so)
+        let secret = typed.or_else(|| {
+            let slot = slot?;
+            book::recall(store.as_ref(), &draft, slot).ok().flatten()
+        });
+        let attempt = self.sessions.next();
+        self.sessions.trial = Some(Trial {
+            attempt,
+            connection: draft.clone(),
+            line: None,
+            failed: false,
+        });
+        fx.test.push(TrialJob {
+            connection: draft,
+            secret,
+            attempt,
+        });
+        fx
+    }
+
+    /// The engine's answer to the test `attempt`: how long it took, or why it did not do.
+    /// Nothing for an older test, nor once the form has let it go.
+    pub fn on_connection_test(&mut self, attempt: u64, result: Result<Duration, TrialFailure>) {
+        let os_message = self.env.os_message.clone();
+        let Some(trial) = self.sessions.trial.as_mut() else {
+            return;
+        };
+        if trial.attempt != attempt || trial.line.is_some() {
+            return;
+        }
+        let (line, failed) = match result {
+            Ok(took) => (plain(&session::tried_ok(took.as_secs_f64())), false),
+            Err(failure) => (failure_line(&trial.connection, failure, &*os_message), true),
+        };
+        trial.line = Some(line);
+        trial.failed = failed;
+    }
+
+    /// The form closed, or its fields changed: « Tester » and its line start again.
+    pub fn connection_test_clear(&mut self) {
+        self.sessions.trial = None;
+    }
+
+    /// « Tester » for the snapshot.
+    pub(crate) fn trial_view(&self) -> Option<TrialView> {
+        let trial = self.sessions.trial.as_ref()?;
+        let busy = trial.line.is_none();
+        Some(TrialView {
+            button: if busy { session::TRYING } else { session::TRY }.to_string(),
+            busy,
+            line: trial.line.clone(),
+            failed: trial.failed,
+        })
+    }
+}
+
+/// What a test that did not do says.
+fn failure_line(
+    c: &Connection,
+    failure: TrialFailure,
+    os_message: &dyn Fn(u32) -> String,
+) -> Alert {
+    let name = if c.name.trim().is_empty() {
+        c.host()
+    } else {
+        c.name.clone()
+    };
+    let slot = c.secret_slot().unwrap_or(SecretSlot::Password);
+    let refusal = match failure {
+        TrialFailure::List(error) => {
+            let start = match c.start.as_str() {
+                "" => "/".to_string(),
+                s if s.starts_with('/') => s.to_string(),
+                s => format!("/{s}"),
+            };
+            let shown = Address::named(c.kind(), &name, &start).to_string();
+            return messages::list_failed(error, Path::new(&shown), os_message)
+                .unwrap_or_else(|| plain(""));
+        }
+        TrialFailure::Refused(refusal) => refusal,
+    };
+    if let Some(alert) = session::refusal_alert(&refusal, c) {
+        return alert;
+    }
+    plain(&match refusal {
+        Refusal::NeedsSecret { .. } => session::secret_asked(&name, slot),
+        Refusal::SecretRefused => session::secret_refused(&name, slot),
+        Refusal::UnknownHost { .. } => session::tried_host_new(&name),
+        _ => session::tried_key_changed(&name),
+    })
+}
+
+fn plain(text: &str) -> Alert {
+    Alert {
+        before: text.to_string(),
+        subject: String::new(),
+        after: String::new(),
+    }
+}

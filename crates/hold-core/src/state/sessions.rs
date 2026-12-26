@@ -194,10 +194,12 @@ impl Live {
 pub(crate) struct Sessions {
     live: BTreeMap<ConnectionId, Live>,
     attempts: u64,
+    /// « Tester » in the form, and its last answer.
+    pub(super) trial: Option<super::trial::Trial>,
 }
 
 impl Sessions {
-    fn next(&mut self) -> u64 {
+    pub(super) fn next(&mut self) -> u64 {
         self.attempts += 1;
         self.attempts
     }

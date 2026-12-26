@@ -4,9 +4,11 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use super::tests::{Feed, dir, file, tab_view};
 use super::*;
+use crate::listing::ListError;
 use crate::remote::connection::SftpAuth;
 use crate::remote::session::LOST_TRIES;
 use crate::remote::{
@@ -693,4 +695,104 @@ fn removing_a_connection_counts_its_tabs_and_sends_them_back() {
     assert_eq!(fx.disconnect, vec![C1]);
     assert_eq!(here(&core), PathBuf::from(r"D:\Projets"));
     assert!(core.snapshot().connections.sessions.is_empty());
+}
+
+/// vps-prod's form, as saved, starting at `/var/www`.
+fn vps_form() -> Connection {
+    let mut c = vps();
+    c.id = C1;
+    c.start = "/var/www".into();
+    c
+}
+
+fn trial(core: &Core) -> TrialView {
+    core.snapshot().connections.trial.expect("a test")
+}
+
+#[test]
+fn a_test_says_how_long_it_took_and_opens_no_session() {
+    let (mut core, _) = core();
+    assert_eq!(core.snapshot().connections.trial, None);
+    let fx = core.connection_test(vps_form(), None);
+    let job = &fx.test[0];
+    assert_eq!(
+        job.secret.as_ref().map(Secret::expose),
+        Some(PASSWORD),
+        "the password kept for its server"
+    );
+    let attempt = job.attempt;
+    let t = trial(&core);
+    assert_eq!(
+        (t.button.as_str(), t.busy, t.line.clone()),
+        ("Test…", true, None)
+    );
+    core.on_connection_test(attempt + 1, Ok(Duration::from_millis(900)));
+    assert!(trial(&core).busy, "an older test's answer is dropped");
+    core.on_connection_test(attempt, Ok(Duration::from_millis(412)));
+    let t = trial(&core);
+    assert_eq!(
+        (t.button.as_str(), t.busy, t.failed),
+        ("Tester", false, false)
+    );
+    assert_eq!(t.line.unwrap().text(), "Connexion réussie en 0,4 s.");
+    assert!(core.snapshot().connections.sessions.is_empty());
+    core.connection_test_clear();
+    assert_eq!(core.snapshot().connections.trial, None);
+}
+
+#[test]
+fn a_test_that_does_not_do_says_why_in_coral() {
+    let mut fresh = vps();
+    fresh.start = "/var/www".into();
+    let cases = [
+        (
+            vps_form(),
+            TrialFailure::Refused(Refusal::Unreachable),
+            "vps-prod.exemple.fr ne répond pas (délai de 15 s dépassé).",
+        ),
+        (
+            fresh.clone(),
+            TrialFailure::Refused(Refusal::NeedsSecret { tried: None }),
+            "Mot de passe demandé par vps-prod.",
+        ),
+        (
+            vps_form(),
+            TrialFailure::Refused(Refusal::SecretRefused),
+            "Mot de passe refusé par vps-prod.",
+        ),
+        (
+            fresh,
+            TrialFailure::Refused(Refusal::UnknownHost {
+                host: "vps-prod.exemple.fr".into(),
+                key: "ED25519 SHA256:k3J0".into(),
+                known_hosts: r"C:\Users\moi\.ssh\known_hosts".into(),
+            }),
+            "Première connexion à vps-prod : ouvrez-la dans le volet pour vérifier son empreinte.",
+        ),
+        (
+            vps_form(),
+            TrialFailure::List(ListError::NotFound),
+            "Ce dossier n'existe plus : sftp://vps-prod/var/www",
+        ),
+    ];
+    for (form, failure, said) in cases {
+        let (mut core, _) = core();
+        let attempt = core.connection_test(form, None).test[0].attempt;
+        core.on_connection_test(attempt, Err(failure));
+        let t = trial(&core);
+        assert!(t.failed, "{said}");
+        assert_eq!(t.line.unwrap().text(), said);
+    }
+}
+
+#[test]
+fn a_secret_typed_for_a_test_never_reaches_the_snapshot() {
+    let (mut core, _) = core();
+    let typed = "typed-in-the-form-7Xq";
+    let fx = core.connection_test(vps_form(), Some(Secret::new(typed)));
+    assert_eq!(fx.test[0].secret.as_ref().map(Secret::expose), Some(typed));
+    let attempt = fx.test[0].attempt;
+    core.on_connection_test(attempt, Err(TrialFailure::Refused(Refusal::SecretRefused)));
+    let shown = serde_json::to_string(&core.snapshot()).unwrap();
+    assert!(!shown.contains(typed) && !shown.contains(PASSWORD));
 }

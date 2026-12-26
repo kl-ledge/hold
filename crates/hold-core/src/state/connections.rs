@@ -38,6 +38,8 @@ pub struct ConnectionsView {
     /// The sessions open or opening, saved connections and connections of a day alike
     /// (PR 2c): what the tabs on them show. Never a secret.
     pub sessions: Vec<super::SessionView>,
+    /// « Tester » in the form, and its line (PR 2c).
+    pub trial: Option<super::TrialView>,
 }
 
 impl Core {
@@ -54,6 +56,7 @@ impl Core {
                 .collect(),
             groups: self.book.groups().to_vec(),
             sessions: self.sessions_view(),
+            trial: self.trial_view(),
         }
     }
 

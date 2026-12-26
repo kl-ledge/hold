@@ -1007,6 +1007,16 @@ export interface ConnectionsView {
   list: ConnectionView[];
   groups: string[];
   sessions: SessionView[];
+  /** « Tester » in the form, and its line. */
+  trial: TrialView | null;
+}
+
+/** « Tester » and its line: « Test… » while it tries, then what it found (in coral when it did not do). */
+export interface TrialView {
+  button: string;
+  busy: boolean;
+  line: Alert | null;
+  failed: boolean;
 }
 
 export type SectionId = "favorites" | "folders" | "drives" | "recents";
