@@ -263,7 +263,9 @@ mod tests {
     use super::*;
     use crate::shell::Apartment;
 
-    /// A folder of the test's own under the temporary folder, with `names` in it.
+    /// A folder of the test's own under the temporary folder, with `names` in it; by its long
+    /// name, as the shell gives it back: the temporary folder may be named in 8.3 form
+    /// (`C:\Users\RUNNER~1\…` on the CI's runner).
     fn scratch(tag: &str, names: &[&str]) -> PathBuf {
         let d = std::env::temp_dir().join(format!("hold-dnd-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
@@ -271,7 +273,24 @@ mod tests {
         for n in names {
             std::fs::write(d.join(n), b"x").unwrap();
         }
-        d
+        long_name(&d)
+    }
+
+    /// The long form of `path`, which exists.
+    fn long_name(path: &std::path::Path) -> PathBuf {
+        let short = crate::wide::wide(path);
+        let mut buf = vec![0u16; 1024];
+        // SAFETY: test only: `short` is NUL-terminated UTF-16; the slice says how much may be
+        // written.
+        // https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-getlongpathnamew
+        let n = unsafe {
+            windows::Win32::Storage::FileSystem::GetLongPathNameW(
+                PCWSTR(short.as_ptr()),
+                Some(&mut buf),
+            )
+        } as usize;
+        assert!(n > 0 && n < buf.len(), "a long name for {}", path.display());
+        PathBuf::from(String::from_utf16_lossy(&buf[..n]))
     }
 
     /// The paths the data object gives in `CF_HDROP`, as a program that takes the drop reads it.
@@ -306,6 +325,24 @@ mod tests {
         let items = vec![d.join("a.txt"), d.join("b é.txt")];
         let data = data_object(&items).expect("a data object");
         assert_eq!(dropped_paths(&data), items);
+        drop(data);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn files_named_in_8_3_form_are_given_by_their_long_names() {
+        // (the CI's case: its temporary folder is `C:\Users\RUNNER~1\…`; the shell gives the
+        // long names, as Explorer does, and Hold keeps what the shell gives)
+        let _com = Apartment::enter();
+        let d = scratch("short", &["un fichier long.txt"]);
+        let Some(short) = crate::open::short_path(&d.join("un fichier long.txt")) else {
+            eprintln!("no 8.3 names on this volume: the case is not tried");
+            std::fs::remove_dir_all(&d).unwrap();
+            return;
+        };
+        assert_ne!(short, d.join("un fichier long.txt"), "an 8.3 name");
+        let data = data_object(std::slice::from_ref(&short)).expect("a data object");
+        assert_eq!(dropped_paths(&data), [d.join("un fichier long.txt")]);
         drop(data);
         std::fs::remove_dir_all(&d).unwrap();
     }
