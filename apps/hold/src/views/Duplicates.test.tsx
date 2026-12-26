@@ -140,4 +140,6 @@ test("nothing found: Rust's sentence and the hint to lower the size", () => {
     "Aucun doublon de 1\u00a0Mo ou plus dans C:\\Users\\MoiBaissez la taille minimale pour chercher plus petit.",
   );
   expect(screen.queryByRole("button", { name: "Marquer tous sauf le plus ancien" })).toBeNull();
+  // (the folder in the monospace font, scene 20)
+  expect(document.querySelector(".l8-dnone .hold-mono")?.textContent).toBe("C:\\Users\\Moi");
 });

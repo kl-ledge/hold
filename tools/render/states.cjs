@@ -2329,7 +2329,9 @@ for (const [name, state] of [
 ])
   LOT6[name] = (s) => {
     measured(s, usageView(USAGE, BERTH));
-    s.duplicates = DUPS[state];
+    // (searched in the folder the measure shows)
+    const dups = DUPS[state];
+    s.duplicates = { ...dups, path: BERTH, noneText: dups.noneText.replace(dups.path, BERTH) };
   };
 for (const name of ["mesure", "mesure-clavier", "mesure-encours", "mesure-dossier", "doublons", "doublons-lecture", "doublons-aucun"])
   for (const size of [

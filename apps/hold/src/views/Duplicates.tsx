@@ -105,6 +105,23 @@ function boldWaste(summary: string) {
 }
 
 /**
+ * Rust's « nothing found » sentence, its folder in the monospace font (scene 20) when it ends
+ * with it.
+ * @param text - `noneText`.
+ * @param path - The folder searched.
+ * @returns The sentence.
+ */
+function monoPath(text: string, path: string) {
+  if (path === "" || !text.endsWith(path)) return text;
+  return (
+    <>
+      {text.slice(0, text.length - path.length)}
+      <span className="hold-mono">{path}</span>
+    </>
+  );
+}
+
+/**
  * The search below the line: the reading, nothing found, or the groups with their marks and the
  * footer that says what F8 sends to the bin.
  * @param props - `dups`, the search; `act`, its commands.
@@ -146,7 +163,7 @@ export function DupBody({ dups, act }: { dups: DuplicatesView; act: DupActions }
       <>
         {said}
         <div className="l8-dnone" role="status">
-          <span>{dups.noneText}</span>
+          <span>{monoPath(dups.noneText, dups.path)}</span>
           <small>Baissez la taille minimale pour chercher plus petit.</small>
         </div>
       </>
