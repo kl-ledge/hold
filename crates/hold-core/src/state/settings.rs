@@ -1476,6 +1476,10 @@ impl Core {
             self.favorites = read.favorites.clone();
             self.check_favorites(&mut fx);
         }
+        if changed!(connections) || changed!(connection_groups) || changed!(next_connection_id) {
+            touched.push("connections");
+            self.book = crate::remote::Book::read(&read);
+        }
         if changed!(advanced_names) {
             touched.push("searchHistory");
             self.advanced_names = read.advanced_names.clone();

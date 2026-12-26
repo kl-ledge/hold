@@ -20,6 +20,10 @@ use windows::core::{PCWSTR, PWSTR};
 
 use crate::wide::wide;
 
+/// Why a secret over `CRED_MAX_CREDENTIAL_BLOB_SIZE` (2 560 bytes, 1 280 UTF-16 units) is not
+/// kept, as the end of the alert line.
+const TOO_LONG: &str = "il est trop long pour Windows (1 280 caractères au plus)";
+
 /// Windows' Credential Manager, for Hold's targets.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct CredentialStore;
@@ -38,7 +42,7 @@ impl Drop for Units {
 fn answer(e: &windows::core::Error) -> StoreError {
     let words = e.message();
     let words = words.trim().trim_end_matches('.');
-    StoreError(format!("{words} ({})", e.code().0 & 0xFFFF))
+    StoreError::windows(&format!("{words} ({})", e.code().0 & 0xFFFF))
 }
 
 /// Whether `e` says there is no such target.
@@ -51,7 +55,7 @@ impl SecretStore for CredentialStore {
         let units = Units(secret.expose().encode_utf16().collect());
         let bytes = units.0.len() * 2;
         if bytes > CRED_MAX_CREDENTIAL_BLOB_SIZE as usize {
-            return Err(StoreError("le secret est trop long".to_string()));
+            return Err(StoreError(TOO_LONG.to_string()));
         }
         let mut name = wide(target);
         let mut comment = wide(server);
@@ -115,7 +119,7 @@ impl SecretStore for CredentialStore {
                 return Ok(None);
             }
             let text = String::from_utf16(&units.0)
-                .map_err(|_| StoreError("le secret retenu est illisible".to_string()))?;
+                .map_err(|_| StoreError("Windows a rendu un secret illisible".to_string()))?;
             Ok(Some(Secret::new(text)))
         }
     }
@@ -201,7 +205,29 @@ mod tests {
         let target = TestTarget::new("passphrase");
         let long = Secret::new("x".repeat(CRED_MAX_CREDENTIAL_BLOB_SIZE as usize));
         let e = CredentialStore.put(&target.0, SERVER, &long).unwrap_err();
-        assert_eq!(e.0, "le secret est trop long");
+        assert_eq!(e.0, TOO_LONG);
         assert_eq!(CredentialStore.get(&target.0, SERVER).unwrap(), None);
+        assert_eq!(
+            CRED_MAX_CREDENTIAL_BLOB_SIZE / 2,
+            1280,
+            "the limit the text gives"
+        );
+        // 1 280 units are kept
+        let most = Secret::new("x".repeat(1280));
+        CredentialStore.put(&target.0, SERVER, &most).unwrap();
+        let kept = CredentialStore.get(&target.0, SERVER).unwrap().unwrap();
+        assert_eq!(kept.expose().len(), 1280);
+    }
+
+    #[test]
+    fn a_server_at_the_longest_hold_writes_is_kept() {
+        let target = TestTarget::new("secret-key");
+        let server = format!("s3://{}", "é".repeat(hold_core::remote::SERVER_MAX - 5));
+        assert_eq!(server.encode_utf16().count(), hold_core::remote::SERVER_MAX);
+        CredentialStore
+            .put(&target.0, &server, &Secret::new("k"))
+            .unwrap();
+        let kept = CredentialStore.get(&target.0, &server).unwrap().unwrap();
+        assert_eq!(kept.expose(), "k");
     }
 }

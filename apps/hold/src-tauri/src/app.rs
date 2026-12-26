@@ -306,6 +306,7 @@ pub fn setup(app: &mut App, started: Instant, asked: OpenRequest) -> tauri::Resu
         os_message: Arc::new(hold_win::open::system_message),
         vars: Arc::new(hold_win::env::WindowsVars),
         icons: Arc::new(hold_win::thumbs::WindowsKinds),
+        secrets: Arc::new(hold_win::credentials::CredentialStore),
     };
     let mut core = Core::new(settings, home(), env);
     core.set_settings_file(loaded.file, loaded.notes);

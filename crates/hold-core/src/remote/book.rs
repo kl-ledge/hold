@@ -12,7 +12,7 @@ use serde_json::Value;
 use super::address::Address;
 use super::connection::{Connection, ConnectionSettings, Field, FieldError, check_name};
 use super::kind::{is_offered, refusal};
-use super::secret::{SecretSlot, SecretStore, StoreError, forget};
+use super::secret::{SecretSlot, SecretStore, StoreError, agreed, forget, named};
 use super::{ConnectionId, RemoteKind, RemoteLocation, Secret};
 use crate::settings::Settings;
 
@@ -239,7 +239,9 @@ impl Book {
     ) -> Result<(Connection, Option<String>), BookError> {
         let at = self.at(id)?;
         let gone = self.connections.remove(at);
-        let alert = forget(store, id).err().map(|e| forgotten_alert(&e));
+        let alert = forget(store, id)
+            .err()
+            .map(|(slots, e)| e.forgotten(&slots));
         Ok((gone, alert))
     }
 
@@ -477,7 +479,7 @@ fn check_group<'a>(
         .into_iter()
         .any(|o| o.to_lowercase() == name.to_lowercase())
     {
-        return Err(refuse("Ce groupe existe déjà."));
+        return Err(refuse("Un groupe porte déjà ce nom."));
     }
     Ok(name.to_string())
 }
@@ -515,14 +517,6 @@ pub fn recall(
     }
 }
 
-/// The alert when a removed connection's secret could not be forgotten (decision 44).
-fn forgotten_alert(e: &StoreError) -> String {
-    format!(
-        "Le secret retenu n'a pas pu être effacé : Windows a répondu {}",
-        e.0
-    )
-}
-
 /// « 2 onglets », « 1 copie »…
 fn count(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
@@ -556,16 +550,18 @@ pub fn delete_question(name: &str, tabs: usize, copies: usize, kept: &[SecretSlo
         out.push_str(&parts.join(", "));
         out.push('.');
     }
-    let secret = match kept {
-        [] => None,
-        [SecretSlot::Password] => Some("Son mot de passe retenu est effacé."),
-        [SecretSlot::SecretKey] => Some("Sa clé secrète retenue est effacée."),
-        [SecretSlot::Passphrase] => Some("Sa phrase de passe retenue est effacée."),
-        _ => Some("Ses secrets retenus sont effacés."),
-    };
+    let secret = (!kept.is_empty()).then(|| {
+        let (words, plural, feminine) = named(kept, true);
+        let verb = if plural { "sont" } else { "est" };
+        format!(
+            "{words} {} {verb} {}.",
+            agreed("retenu", plural, feminine),
+            agreed("effacé", plural, feminine)
+        )
+    });
     if let Some(s) = secret {
         out.push(' ');
-        out.push_str(s);
+        out.push_str(&s);
     }
     out
 }
