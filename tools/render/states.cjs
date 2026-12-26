@@ -2444,3 +2444,22 @@ for (const name of ["lien", "lien-refuse"])
     [720, 420],
   ])
     STATES.push({ name: `${name}-${size[0]}x${size[1]}`, state: "normal", split: true, ops6: name, size });
+
+// lot 8, PR 35: « Comparer les fichiers » over « Comparer les dossiers », as Rust writes it
+// (crates/hold-core/tests/fixtures/compare-files.json); its rows by slices (window.cjs `compare_files_lines`).
+// (« ignoring » has no rows in the fixture: not drawn here, vitest covers its bar)
+// « fichiers-modifie »: the left typed in, « ● modifié », « Copier vers… » greyed
+const COMPARE_FILES = require("../../crates/hold-core/tests/fixtures/compare-files.json");
+function comparingFiles(s, key, more = {}) {
+  comparing(s, false);
+  const view = COMPARE_FILES[key];
+  s.compareFiles = { ...view, ...more, left: { ...view.left, ...more.left }, right: { ...view.right, ...more.right } };
+  s.compareFilesLines = view.state === "lines" ? COMPARE_FILES.rows : null;
+}
+LOT6["fichiers-differences"] = (s) => comparingFiles(s, "differences");
+LOT6["fichiers-non-texte"] = (s) => comparingFiles(s, "notText");
+LOT6["fichiers-modifie"] = (s) => comparingFiles(s, "differences", { left: { modified: true } });
+LOT6["fichiers-identiques"] = (s) => comparingFiles(s, "same");
+LOT6["fichiers-trop-gros"] = (s) => comparingFiles(s, "tooBig");
+for (const name of ["fichiers-differences", "fichiers-non-texte", "fichiers-modifie", "fichiers-identiques", "fichiers-trop-gros"])
+  STATES.push({ name, state: "normal", split: true, ops6: name, size: [1180, 760] });
