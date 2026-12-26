@@ -20,8 +20,8 @@ use crate::path;
 use crate::settings::{FolderId, Letters, SectionId};
 use crate::sort::SortSpec;
 use crate::state::{
-    AdvancedWindow, AgentsView, Content, CopiedView, Core, ListState, ResultsTab, SearchView,
-    SettingsView, Tab, View, ViewToken,
+    AdvancedWindow, AgentsView, Content, CopiedView, Core, DuplicatesView, ListState, ResultsTab,
+    SearchView, SettingsView, Tab, View, ViewToken,
 };
 use crate::update::UpdateView;
 
@@ -67,6 +67,9 @@ pub struct Snapshot {
     /// Utilisation du disque (Ctrl Maj U), while it is open: in the place of the inactive
     /// pane, as the quick view, which it closes.
     pub disk_usage: Option<DiskUsageView>,
+    /// Les doublons of the measure open (lot 8, PR 21): `None` until « Chercher les doublons »
+    /// starts a search there, and again once the list is closed or the measure is.
+    pub duplicates: Option<DuplicatesView>,
     /// The viewer (F3), while it is open.
     pub viewer: Option<ViewerView>,
     /// « Rechercher partout » (Ctrl F), while it has the cursor or a text (lot 5).
@@ -665,6 +668,7 @@ impl Core {
             dialog: self.dialog_view(),
             preview: self.quick_view(),
             disk_usage: self.disk_usage_view(),
+            duplicates: self.duplicates_view(),
             viewer: self.viewer_view(),
             search: self.search_view(),
             index_tip: self.index_tip(),

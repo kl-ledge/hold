@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-duplicates-set-min"
+description = "Enables the duplicates_set_min command without any pre-configured scope."
+commands.allow = ["duplicates_set_min"]
+
+[[permission]]
+identifier = "deny-duplicates-set-min"
+description = "Denies the duplicates_set_min command without any pre-configured scope."
+commands.deny = ["duplicates_set_min"]
