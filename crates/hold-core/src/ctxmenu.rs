@@ -6,9 +6,11 @@
 //! and applies the answer to the live menu. Windows' rows are never reordered, only taken
 //! out; Hold's rows go in between.
 
+use crate::groups::GroupBy;
 use crate::messages::count_fr;
 use crate::paste::PasteKind;
 use crate::state::View;
+use crate::tags::TagColor;
 
 /// What a menu is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +35,9 @@ pub enum MenuFor {
     /// That many entries of an archive, none for its folder shown: Hold's rows alone, nothing of
     /// Windows'.
     Inside(usize),
+    /// A menu of Hold's own rows only, given with the job (« Étiquette » or « Regrouper par »
+    /// asked by a key, lot 8, decision 256): nothing of Windows'.
+    Alone,
 }
 
 /// What one of Hold's rows does. Its number ([`HoldAction::id`]) is the row's command id.
@@ -70,9 +75,15 @@ pub enum HoldAction {
     View,
     /// F5, in an archive.
     CopyToOther,
+    /// « Étiquette › <couleur> » (lot 8): on the menu's entries, off them when every one has it.
+    Tag(TagColor),
+    /// « Étiquette › Sans étiquette » (lot 8).
+    TagClear,
+    /// « Regrouper par › … » (lot 8), on the menu's tab.
+    GroupBy(GroupBy),
 }
 
-const ACTIONS: [HoldAction; 16] = [
+const ACTIONS: [HoldAction; 29] = [
     HoldAction::Cut,
     HoldAction::Copy,
     HoldAction::Paste,
@@ -89,6 +100,19 @@ const ACTIONS: [HoldAction; 16] = [
     HoldAction::Open,
     HoldAction::View,
     HoldAction::CopyToOther,
+    HoldAction::Tag(TagColor::Red),
+    HoldAction::Tag(TagColor::Orange),
+    HoldAction::Tag(TagColor::Yellow),
+    HoldAction::Tag(TagColor::Green),
+    HoldAction::Tag(TagColor::Blue),
+    HoldAction::Tag(TagColor::Purple),
+    HoldAction::TagClear,
+    HoldAction::GroupBy(GroupBy::None),
+    HoldAction::GroupBy(GroupBy::Type),
+    HoldAction::GroupBy(GroupBy::Date),
+    HoldAction::GroupBy(GroupBy::Size),
+    HoldAction::GroupBy(GroupBy::Tag),
+    HoldAction::GroupBy(GroupBy::Git),
 ];
 
 impl HoldAction {
@@ -148,6 +172,8 @@ pub struct ExtraItem {
     pub separator: bool,
     /// A submenu (« Affichage ▸ »).
     pub children: Vec<ExtraItem>,
+    /// A colour tag's dot drawn before the label (lot 8, « Étiquette ▸ »).
+    pub swatch: Option<TagColor>,
 }
 
 impl ExtraItem {
@@ -169,6 +195,7 @@ impl ExtraItem {
             checked: false,
             separator: false,
             children: Vec::new(),
+            swatch: None,
         }
     }
 
@@ -182,6 +209,7 @@ impl ExtraItem {
             checked: false,
             separator: true,
             children: Vec::new(),
+            swatch: None,
         }
     }
 
@@ -202,6 +230,92 @@ pub const REMOVED_VERBS: [&str; 7] = [
     "link",
     "copyaspath",
 ];
+
+/// The side, in pixels, of a colour's dot drawn in Windows' menu (« Étiquette ▸ »).
+pub const SWATCH_SIZE: usize = 16;
+
+/// A colour's dot for Windows' menu (lot 8, decision 254): [`SWATCH_SIZE`]² pixels, top row
+/// first, each `[b, g, r, a]` with the colour premultiplied by its alpha, as a 32-bit bitmap of
+/// a menu row wants. A 9 px disc in the middle, its edge smoothed; the light theme's colours of
+/// the mockup (`.l8-dot`), since Windows' menu follows Windows' theme, not Hold's.
+pub fn swatch_pixels(color: TagColor) -> Vec<[u8; 4]> {
+    let [r, g, b] = match color {
+        TagColor::Red => [0xd6, 0x4a, 0x3a],
+        TagColor::Orange => [0xe0, 0x86, 0x2a],
+        TagColor::Yellow => [0xd9, 0xb2, 0x2e],
+        TagColor::Green => [0x4e, 0x9a, 0x5b],
+        TagColor::Blue => [0x3f, 0x7c, 0xc6],
+        TagColor::Purple => [0x8c, 0x5a, 0xc2],
+    };
+    let centre = SWATCH_SIZE as f32 / 2.0;
+    let radius = 4.5_f32;
+    let mut out = Vec::with_capacity(SWATCH_SIZE * SWATCH_SIZE);
+    for y in 0..SWATCH_SIZE {
+        for x in 0..SWATCH_SIZE {
+            let (dx, dy) = (x as f32 + 0.5 - centre, y as f32 + 0.5 - centre);
+            let cover = (radius + 0.5 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0);
+            let a = (cover * 255.0).round() as u8;
+            let pre = |c: u8| ((c as u32 * a as u32 + 127) / 255) as u8;
+            out.push([pre(b), pre(g), pre(r), a]);
+        }
+    }
+    out
+}
+
+/// Where the lot 8 rows go: a block of their own right before « Propriétés » (mockup of lot 8,
+/// scenes 18 and 31); at the top of a menu of Hold's rows alone.
+fn before_properties() -> Place {
+    Place::Before(Anchor::Verb("properties".to_string()))
+}
+
+/// « Étiquette ▸ » (lot 8, decision 254): the six colours by their `names`, a dot each, ticked
+/// when every entry of the menu has it (`on`), then « Sans étiquette ».
+pub fn tag_rows(names: &[String; 6], on: [bool; 6]) -> Vec<ExtraItem> {
+    let mut rows: Vec<ExtraItem> = TagColor::ALL
+        .iter()
+        .zip(names)
+        .zip(on)
+        .map(|((&color, name), checked)| {
+            let mut row = ExtraItem::action(HoldAction::Tag(color), name, Place::Top);
+            row.checked = checked;
+            row.swatch = Some(color);
+            row
+        })
+        .collect();
+    rows.push(ExtraItem::separator(Place::Top));
+    rows.push(ExtraItem::action(
+        HoldAction::TagClear,
+        "Sans étiquette",
+        Place::Top,
+    ));
+    rows
+}
+
+/// « Regrouper par ▸ » (lot 8, decision 110): the choices, the tab's own ticked.
+pub fn group_rows(current: GroupBy) -> Vec<ExtraItem> {
+    [
+        (GroupBy::None, "Rien"),
+        (GroupBy::Type, "Type"),
+        (GroupBy::Date, "Date de modification"),
+        (GroupBy::Size, "Taille"),
+        (GroupBy::Tag, "Étiquette"),
+        (GroupBy::Git, "État Git"),
+    ]
+    .into_iter()
+    .map(|(by, label)| {
+        let mut row = ExtraItem::action(HoldAction::GroupBy(by), label, Place::Top);
+        row.checked = by == current;
+        row
+    })
+    .collect()
+}
+
+/// `children` under `label` as a submenu, a block of its own before « Propriétés ».
+pub fn submenu(label: &str, children: Vec<ExtraItem>) -> Vec<ExtraItem> {
+    let mut parent = ExtraItem::plain(label, before_properties());
+    parent.children = children;
+    vec![parent, ExtraItem::separator(before_properties())]
+}
 
 /// Hold's rows for a menu, in the mockup's order (spec, « Le menu contextuel »).
 pub fn extras_for(target: MenuFor) -> Vec<ExtraItem> {
@@ -227,6 +341,7 @@ pub fn extras_for(target: MenuFor) -> Vec<ExtraItem> {
         count
     };
     match target {
+        MenuFor::Alone => Vec::new(),
         MenuFor::File => edit(true, "Copier le chemin"),
         MenuFor::Many(n) => {
             let mut rows = vec![count(n)];

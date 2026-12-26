@@ -1509,7 +1509,8 @@ export interface ViewerView {
 export type OpsWindow = "closed" | "open" | "minimized";
 
 /** Where the right-click menu opens (lot 3): a row, under the rows, or the selection (Maj F10). */
-export type MenuAt = { row: number } | "background" | "selection";
+/** `tag` and `groupBy` (lot 8, decision 256): the actions « Étiquette » and « Regrouper par », their rows alone. */
+export type MenuAt = { row: number } | "background" | "selection" | "tag" | "groupBy";
 
 /** What a card shows. */
 export type CardState = "running" | "paused" | "waiting" | "asking" | "done" | "cancelled" | "errors";
