@@ -285,7 +285,15 @@ export interface TabView {
   rename: RenameView | null;
   /** The tab shows a search's results (lot 5): the rows then have the « Dossier » column, `drive` is empty. */
   results: ResultsTab | null;
+  /** Lot 8 (PR 30, decision 208): the pane line's Git part, beside the folder; absent without Git or out of a repository. */
+  git?: GitLine;
 }
+
+/** Lot 8 (PR 30): a file's Git state, or a folder's from what it holds (decision 208). */
+export type FileState = "modified" | "added" | "deleted" | "renamed" | "untracked" | "ignored" | "conflicted";
+
+/** Lot 8 (PR 30): « main · 2 ↑ 1 ↓ », or « Git trop lent ici : état non montré » (decision 109). */
+export type GitLine = { kind: "branch"; head: string; ahead: number; behind: number } | { kind: "slow" };
 
 /** A search's results tab (lot 5, Partie 3). */
 export interface ResultsTab {
@@ -1754,6 +1762,8 @@ export interface RowsPage {
   folders?: [shown: string, whole: string][];
   /** Once the view asked for them (`tags_show`, lot 8): each row's colour tags, in the menu's order; empty for `..` and an untagged row. */
   tags?: TagColor[][];
+  /** Lot 8 (PR 30): each row's Git state, `null` for a clean one; absent while it is not known (decision 208). */
+  git?: (FileState | null)[];
 }
 
 /** One of the six colour tags (lot 8), in the order of the « Étiquette » menu. */

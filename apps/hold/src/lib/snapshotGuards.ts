@@ -24,7 +24,9 @@ import type {
   DialogView,
   DriveView,
   FavoriteView,
+  FileState,
   FunctionKey,
+  GitLine,
   HistoryPlace,
   Indicator,
   KeyBinding,
@@ -292,8 +294,23 @@ function isTabView(value: unknown): value is TabView {
     Array.isArray(value.history) &&
     value.history.every(isHistoryPlace) &&
     (value.rename === null || isRename(value.rename)) &&
-    (value.results === null || isResultsTab(value.results))
+    (value.results === null || isResultsTab(value.results)) &&
+    (value.git === undefined || isGitLine(value.git))
   );
+}
+
+const FILE_STATES: readonly string[] = ["modified", "added", "deleted", "renamed", "untracked", "ignored", "conflicted"];
+
+/** A row's Git state (lot 8, PR 30), `null` for a clean row. */
+function isFileStateOrClean(value: unknown): value is FileState | null {
+  return value === null || (typeof value === "string" && FILE_STATES.includes(value));
+}
+
+/** The pane line's Git part (lot 8, PR 30): the branch, or too slow. */
+function isGitLine(value: unknown): value is GitLine {
+  if (!isRecord(value)) return false;
+  if (value.kind === "slow") return true;
+  return value.kind === "branch" && typeof value.head === "string" && isCount(value.ahead) && isCount(value.behind);
 }
 
 /** A results tab: its line, status, bar and gray line. */
@@ -1084,6 +1101,7 @@ export function isRowsPage(value: unknown): value is RowsPage {
     (value.folders === undefined ||
       (Array.isArray(value.folders) && value.folders.length === value.rows.length && value.folders.every(isFooterKey))) &&
     (value.tags === undefined ||
-      (Array.isArray(value.tags) && value.tags.length === value.rows.length && value.tags.every((t) => Array.isArray(t) && t.every(isTagColor))))
+      (Array.isArray(value.tags) && value.tags.length === value.rows.length && value.tags.every((t) => Array.isArray(t) && t.every(isTagColor)))) &&
+    (value.git === undefined || (Array.isArray(value.git) && value.git.length === value.rows.length && value.git.every(isFileStateOrClean)))
   );
 }
