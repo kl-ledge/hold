@@ -18,6 +18,7 @@ mod archives;
 mod clip;
 mod command;
 mod compare;
+mod compare_files;
 mod connections;
 mod cut;
 mod disk_usage;
@@ -43,9 +44,12 @@ mod passwords;
 mod preview;
 mod results;
 mod search;
+mod sessions;
 mod settings;
 mod tab;
 mod tags;
+mod trial;
+mod typed;
 mod watch;
 
 #[cfg(test)]
@@ -68,6 +72,8 @@ mod archive_tests;
 mod clip_tests;
 #[cfg(test)]
 mod command_tests;
+#[cfg(test)]
+mod compare_files_tests;
 #[cfg(test)]
 mod compare_tests;
 #[cfg(test)]
@@ -129,6 +135,8 @@ mod search_tests;
 #[cfg(test)]
 mod server_tests;
 #[cfg(test)]
+mod session_tests;
+#[cfg(test)]
 mod settings_tests;
 #[cfg(test)]
 mod sidebar_sources_tests;
@@ -178,6 +186,11 @@ pub use compare::{
     CompareChoices, CompareCounts, CompareEnd, CompareEndView, CompareJob, CompareLineView,
     CompareLines, CompareSideView, CompareView, SyncConfirmView, SyncPart, SyncPartView,
 };
+pub use compare_files::{
+    CompareFileSide, CompareFilesJob, CompareFilesLines, CompareFilesSave, CompareFilesSaved,
+    CompareFilesState, CompareFilesVerdict, CompareFilesView, FileFacts, FileSide, FilesRead,
+    SAVE_CLOSED, Written,
+};
 pub use connections::{ConnectionView, ConnectionsView};
 pub use disk_usage::{DiskUsageJob, MAX_USAGE_ROWS, NO_DISK_USAGE};
 pub use drops::DropHint;
@@ -201,11 +214,14 @@ pub use passwords::PasswordJob;
 pub use preview::{Content, EditJob, PreviewJob, ViewToken};
 pub use results::{
     AdvancedWindow, FindEnd, FindJob, FindProgress, PlaceChoice, PlaceKind, ResultCheckJob,
-    ResultFactsJob, ResultsStore, ResultsTab,
+    ResultFactsJob, ResultsStore, ResultsTab, Unreadable,
 };
 pub use search::{
     HereEnd, HereJob, IndexNotice, IndexRoots, MAX_HITS, PastSearch, SEARCH_ROWS, ScopeView,
     SearchJob, SearchRow, SearchView,
+};
+pub use sessions::{
+    ConnectJob, KeyLine, RememberView, RemoteQuestion, RemoteQuestionKind, SessionView,
 };
 pub use settings::{
     DriveChoice, DriveRow, FavoriteCheckJob, FolderSwitch, HistoryCount, LastChange, MoveTo,
@@ -214,6 +230,7 @@ pub use settings::{
     SettingsView, UiScaleStep,
 };
 pub use tab::View;
+pub use trial::{TrialFailure, TrialJob, TrialView};
 pub use watch::WatchJob;
 
 pub(crate) use pane::Pane;
@@ -444,6 +461,12 @@ pub struct Effects {
     pub passwords: Vec<PasswordJob>,
     /// Accounts to connect Windows to a server with.
     pub accounts: Vec<AccountJob>,
+    /// Sessions to open to remote connections (sources distantes).
+    pub connect: Vec<ConnectJob>,
+    /// Remote sessions to close: before the sessions to open.
+    pub disconnect: Vec<crate::remote::ConnectionId>,
+    /// « Tester » in a connection's form.
+    pub test: Vec<TrialJob>,
     /// Password windows closed: what was typed in them is no longer tried
     /// ([`PasswordJob::ask`]).
     pub password_stops: Vec<u64>,
@@ -474,6 +497,11 @@ pub struct Effects {
     /// The comparison under way is of no use any more (stopped, compared again, the window
     /// closed): stop it. Before [`compare`](Self::compare).
     pub compare_stop: bool,
+    /// The two files to read for « Comparer deux fichiers » (lot 8, PR 34).
+    pub compare_files: Option<CompareFilesJob>,
+    /// The reading under way is of no use any more (the screen closed): stop it. Before
+    /// [`compare_files`](Self::compare_files).
+    pub compare_files_stop: bool,
     /// The entries of the search's rows shown whose size and date to read, 2 s each at most
     /// ([`Core::on_search_facts`]).
     pub search_facts: Vec<PathBuf>,
@@ -554,6 +582,9 @@ impl Effects {
         self.link_checks.extend(other.link_checks);
         self.passwords.extend(other.passwords);
         self.accounts.extend(other.accounts);
+        self.connect.extend(other.connect);
+        self.disconnect.extend(other.disconnect);
+        self.test.extend(other.test);
         self.password_stops.extend(other.password_stops);
         self.clip.extend(other.clip);
         self.menus.extend(other.menus);
@@ -575,6 +606,10 @@ impl Effects {
             self.compare = other.compare;
         }
         self.compare_stop |= other.compare_stop;
+        if other.compare_files.is_some() {
+            self.compare_files = other.compare_files;
+        }
+        self.compare_files_stop |= other.compare_files_stop;
         self.search_facts.extend(other.search_facts);
         if other.index_roots.is_some() {
             self.index_roots = other.index_roots;
@@ -625,6 +660,9 @@ impl Effects {
             && self.link_checks.is_empty()
             && self.passwords.is_empty()
             && self.accounts.is_empty()
+            && self.connect.is_empty()
+            && self.disconnect.is_empty()
+            && self.test.is_empty()
             && self.password_stops.is_empty()
             && self.clip.is_empty()
             && self.menus.is_empty()
@@ -638,6 +676,8 @@ impl Effects {
             && !self.here_stop
             && self.compare.is_none()
             && !self.compare_stop
+            && self.compare_files.is_none()
+            && !self.compare_files_stop
             && self.search_facts.is_empty()
             && self.index_roots.is_none()
             && self.index_excluded.is_none()
@@ -700,6 +740,9 @@ pub struct Env {
     /// Where the remote connections' secrets are kept: Windows' Credential Manager, or the
     /// store in memory of the tests and of Linux (sources distantes, decision 161).
     pub secrets: Arc<dyn crate::remote::SecretStore>,
+    /// The remote kinds offered: Hold's [`OFFERED_KINDS`](crate::remote::OFFERED_KINDS), empty
+    /// until each kind's PR; tests give theirs.
+    pub offered: &'static [crate::remote::RemoteKind],
 }
 
 impl Env {
@@ -712,6 +755,7 @@ impl Env {
             vars: Arc::new(NoVars),
             icons: Arc::new(crate::icons::PlainKinds),
             secrets: Arc::new(crate::remote::MemoryStore::default()),
+            offered: crate::remote::OFFERED_KINDS,
         }
     }
 }
@@ -764,6 +808,10 @@ pub struct Core {
     pub(crate) asks: passwords::Asks,
     /// The servers' accounts asked for.
     pub(crate) accounts: accounts::Accounts,
+    /// The remote connections' sessions, open or opening.
+    pub(crate) sessions: sessions::Sessions,
+    /// The connections of a day, for addresses typed without a connection.
+    pub(crate) typed: typed::Typed,
     /// The agents connected.
     pub(crate) agents: agents::Agents,
     /// Agents may connect (`agents`).
@@ -794,6 +842,10 @@ pub struct Core {
     pub(crate) compare: Option<compare::CompareWin>,
     /// Its options kept for the next opening (`compare`).
     pub(crate) compare_kept: crate::settings::CompareOptions,
+    /// « Comparer deux fichiers », while it is open (lot 8, PR 34).
+    pub(crate) compare_files: Option<compare_files::CompareFilesWin>,
+    /// Its « Ignorer les espaces et fins de ligne », kept for the next opening.
+    pub(crate) compare_files_spaces: bool,
     /// The folders of the disk the tabs last arrived in, for the sidebar's Récents
     /// (`recentFolders`): the most recent first, kept in the settings.
     pub(crate) recent_folders: Vec<String>,
@@ -865,6 +917,8 @@ impl Core {
             ops: ops::Ops::default(),
             asks: passwords::Asks::default(),
             accounts: accounts::Accounts::default(),
+            sessions: sessions::Sessions::default(),
+            typed: typed::Typed::default(),
             agents: agents::Agents::default(),
             agents_access: settings::AgentsAccess::new(settings.agents),
             preview: preview::Previews::default(),
@@ -881,6 +935,8 @@ impl Core {
             link: None,
             compare: None,
             compare_kept: settings.compare,
+            compare_files: None,
+            compare_files_spaces: settings.compare.ignore_spaces,
             disk_usage: None,
             usage_token: 0,
             advanced_names: settings
@@ -1002,7 +1058,10 @@ impl Core {
             advanced_names: self.advanced_names.clone(),
             settings_window: self.settings_window,
             recent_folders: self.recent_folders.clone(),
-            compare: self.compare_kept,
+            compare: crate::settings::CompareOptions {
+                ignore_spaces: self.compare_files_spaces,
+                ..self.compare_kept
+            },
             prefs: self.prefs.clone(),
             ..Settings::default()
         };

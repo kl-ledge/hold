@@ -97,6 +97,8 @@ fn collect(rx: &Receiver<Told>) -> Run {
             rule_error: None,
             truncated: false,
             unread: false,
+            dirs: 0,
+            unreadable: Vec::new(),
         },
         batches: Vec::new(),
     };
@@ -217,6 +219,9 @@ impl FindSource for Disk {
         self.0.listed.lock().unwrap().push(dir.to_path_buf());
         if !self.0.delay.is_zero() {
             std::thread::sleep(self.0.delay);
+        }
+        if let Some(&skip) = self.0.skips.get(dir) {
+            return Err(skip);
         }
         self.0.dirs.get(dir).cloned().ok_or(FindSkip::Gone)
     }
@@ -1026,6 +1031,29 @@ fn past_the_most_results_a_walk_ends_truncated() {
     assert!(!run.end.truncated, "exactly as many is all of them");
 }
 
+/// A flat view (spec of the flat view, decision 10): every file of the folder, without the
+/// search's cap, walked even where the index knows the folder.
+#[test]
+fn a_flat_view_walks_every_file_without_the_cap_nor_the_index() {
+    let entries: Vec<Entry> = (0..MAX_FOUND + 50)
+        .map(|i| file(&format!("f{i}"), 1))
+        .collect();
+    let index = Arc::new(FakeIndex {
+        hits: vec![hit("/idx/indexed.txt", false)],
+        ..FakeIndex::default()
+    });
+    let (finder, _) = finder_with(Fake::new().dir("/idx", entries), index.clone());
+    let mut r = rule("", "/idx");
+    r.folders = false;
+    let (sink, rx) = sink();
+    finder.start_flat(TabId(1), 1, r, utc(), sink);
+    let run = collect(&rx);
+    assert!(!run.end.by_index && index.asked.lock().unwrap().is_empty());
+    assert_eq!(run.found.len(), MAX_FOUND + 50);
+    assert_eq!(run.end.found, (MAX_FOUND + 50) as u64);
+    assert!(!run.end.truncated && !run.end.stopped);
+}
+
 #[test]
 fn past_the_most_results_the_index_ends_truncated() {
     let many = |n: usize| -> Arc<FakeIndex> {
@@ -1193,4 +1221,76 @@ fn a_folder_asked_for_that_cannot_be_listed_is_said_unread() {
     assert!(!run(Fake::new().dir("/d", vec![])).unread, "empty is read");
     let below = Fake::new().dir("/d", vec![folder("refusé")]);
     assert!(!run(below).unread, "one under it is left out, as before");
+}
+
+/// A flat view reads the hidden files whatever Ctrl H says (the list shows them or not, as in a
+/// folder), but a hidden subfolder only when Ctrl H shows them (spec of the flat view, decision
+/// 11).
+#[test]
+fn a_flat_view_reads_hidden_files_and_hidden_folders_only_when_shown() {
+    let hidden_file = Entry::new("caché.txt", EntryKind::File, 1, 1_000, attrs::HIDDEN);
+    let hidden_dir = Entry::new(
+        "cachés",
+        EntryKind::Dir,
+        0,
+        1_000,
+        attrs::DIRECTORY | attrs::HIDDEN,
+    );
+    let fake = || {
+        Fake::new()
+            .dir(
+                "/d",
+                vec![file("x.txt", 1), hidden_file.clone(), hidden_dir.clone()],
+            )
+            .dir("/d/cachés", vec![file("dedans.txt", 1)])
+    };
+    let read = |shown: bool| {
+        let (finder, _) = finder(fake());
+        let mut r = rule("", "/d");
+        r.folders = false;
+        r.hidden = shown;
+        let (sink, rx) = sink();
+        finder.start_flat(TabId(1), 1, r, utc(), sink);
+        let mut got = collect(&rx).paths();
+        got.sort();
+        got
+    };
+    assert_eq!(read(false), paths(&["/d/caché.txt", "/d/x.txt"]));
+    assert_eq!(
+        read(true),
+        paths(&["/d/caché.txt", "/d/cachés/dedans.txt", "/d/x.txt"])
+    );
+    // a search keeps skipping both
+    let (finder, _) = finder(fake());
+    let mut r = rule("", "/d");
+    r.folders = false;
+    assert_eq!(search(&finder, r).paths(), paths(&["/d/x.txt"]));
+}
+
+/// The folders read and those that could not be (spec of the flat view, « La ligne grise »):
+/// counted, the root among them; a folder refused named with why, one gone since not.
+#[test]
+fn the_folders_read_are_counted_and_those_unreadable_named() {
+    let fake = Fake::new()
+        .dir(
+            "/d",
+            vec![
+                folder("a"),
+                folder("refusé"),
+                folder("parti"),
+                file("x.txt", 1),
+            ],
+        )
+        .dir("/d/a", vec![folder("b"), file("y.txt", 1)])
+        .dir("/d/a/b", vec![])
+        .skip("/d/refusé", FindSkip::Refused);
+    let (finder, _) = finder(fake);
+    let run = search(&finder, rule("", "/d"));
+    assert_eq!(run.end.dirs, 3, "/d, /d/a, /d/a/b");
+    assert_eq!(
+        run.end.unreadable,
+        vec![(PathBuf::from("/d/refusé"), FindSkip::Refused)]
+    );
+    assert!(!run.end.unread);
+    assert!(run.progress.iter().all(|(p, _)| p.dirs <= 3));
 }

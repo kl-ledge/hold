@@ -82,6 +82,8 @@ impl CompareChoices {
             subfolders: self.subfolders,
             contents: self.contents,
             ignore_date: self.ignore_date,
+            // (« Comparer deux fichiers »'s, kept beside: `Core::compare_files_spaces`)
+            ignore_spaces: false,
         }
     }
 
@@ -132,6 +134,9 @@ pub(crate) struct CompareWin {
     pub confirm: Option<SyncAsk>,
     /// Why the paths typed in the fields were refused, until the window compares again.
     pub refused: Option<String>,
+    /// What « Copier vers… » of « Comparer deux fichiers » did (decision 229), until the next
+    /// change of a way or the next comparison.
+    pub said: Option<String>,
 }
 
 /// A part of the synchronisation its confirmation can leave out.
@@ -289,7 +294,7 @@ fn by_drive(paths: &[PathBuf]) -> Vec<(String, usize)> {
 }
 
 /// The folder `folder` (a [`Line::folder`]) under `root`: the root itself for "".
-fn under(root: &Path, folder: &str) -> PathBuf {
+pub(super) fn under(root: &Path, folder: &str) -> PathBuf {
     if folder.is_empty() {
         root.to_path_buf()
     } else {
@@ -514,6 +519,9 @@ pub struct CompareView {
     pub end_note: Option<String>,
     /// « Synchroniser… »'s confirmation, while it is open.
     pub confirm: Option<SyncConfirmView>,
+    /// The status line's sentence after « Copier vers… » of « Comparer deux fichiers »:
+    /// « logo.svg : copié vers la droite à la synchronisation. » (decision 229).
+    pub said: Option<String>,
 }
 
 /// One box of « Synchroniser… »'s confirmation.
@@ -645,6 +653,7 @@ impl Core {
             end: None,
             confirm: None,
             refused: None,
+            said: None,
         });
         self.compare_start(&mut fx);
         fx
@@ -665,6 +674,7 @@ impl Core {
         win.seen = 0;
         win.end = None;
         win.refused = None;
+        win.said = None;
         win.version += 1;
         fx.compare = Some(CompareJob {
             token,
@@ -778,9 +788,30 @@ impl Core {
             let base = win.base(index);
             let next = compare::next_way(&win.lines[index], base, win.way(index));
             win.ways[index] = (next != base).then_some(next);
+            win.said = None;
             win.version += 1;
         }
         Effects::default()
+    }
+
+    /// « Copier vers… » of « Comparer deux fichiers » on line `index` (decision 229): its way
+    /// set to `way`, and `said` on the status line. `false`: the window is gone, its
+    /// confirmation open, or the line not there.
+    pub(super) fn compare_set_way(
+        &mut self,
+        id: u64,
+        index: usize,
+        way: Sign,
+        said: String,
+    ) -> bool {
+        let Some(win) = self.compare_free(id).filter(|w| index < w.lines.len()) else {
+            return false;
+        };
+        let base = win.base(index);
+        win.ways[index] = (way != base).then_some(way);
+        win.said = Some(said);
+        win.version += 1;
+        true
     }
 
     /// The filters changed: they show or hide lines, they change nothing that will be done.
@@ -1110,6 +1141,7 @@ impl Core {
             end_note: end.and_then(|e| e.note()),
             end,
             confirm: win.chosen().map(|c| confirm_view(win, &c)),
+            said: win.said.clone(),
         })
     }
 }

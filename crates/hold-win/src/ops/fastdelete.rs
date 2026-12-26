@@ -25,6 +25,7 @@ use windows::core::HRESULT;
 
 use super::fileops::{Left, NoErrorBox, Tracker, hresult, lock};
 use crate::disk::{DiskKind, disk_kind};
+use crate::exact;
 use crate::trace::trace;
 
 fn is_reparse(m: &std::fs::Metadata) -> bool {
@@ -41,16 +42,16 @@ fn dir_attr(m: &std::fs::Metadata) -> bool {
 
 /// Removes a file, clearing the read-only attribute if that is what stops it.
 fn remove_file(p: &Path) -> std::io::Result<()> {
-    match std::fs::remove_file(p) {
+    match exact::remove_file(p) {
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-            let mut perm = std::fs::symlink_metadata(p)?.permissions();
+            let mut perm = exact::symlink_metadata(p)?.permissions();
             if !perm.readonly() {
                 return Err(e);
             }
             #[allow(clippy::permissions_set_readonly_false)]
             perm.set_readonly(false);
-            std::fs::set_permissions(p, perm)?;
-            std::fs::remove_file(p)
+            exact::set_permissions(p, perm)?;
+            exact::remove_file(p)
         }
         r => r,
     }
@@ -58,16 +59,16 @@ fn remove_file(p: &Path) -> std::io::Result<()> {
 
 /// A folder entry: links / junctions to folders are removed with `remove_dir` (the link only).
 fn remove_link_or_dir(p: &Path) -> std::io::Result<()> {
-    std::fs::remove_dir(p).or_else(|e| {
+    exact::remove_dir(p).or_else(|e| {
         // a read-only folder can't be removed either
-        let mut perm = std::fs::symlink_metadata(p)?.permissions();
+        let mut perm = exact::symlink_metadata(p)?.permissions();
         if !perm.readonly() {
             return Err(e);
         }
         #[allow(clippy::permissions_set_readonly_false)]
         perm.set_readonly(false);
-        std::fs::set_permissions(p, perm)?;
-        std::fs::remove_dir(p)
+        exact::set_permissions(p, perm)?;
+        exact::remove_dir(p)
     })
 }
 
@@ -86,7 +87,7 @@ struct Walked {
 fn walk(root: &Path, out: &mut Walked) -> std::io::Result<()> {
     let mut stack = vec![root.to_path_buf()];
     while let Some(d) = stack.pop() {
-        for e in std::fs::read_dir(&d)? {
+        for e in exact::read_dir(&d)? {
             let e = e?;
             let m = e.metadata()?;
             let p = e.path();
@@ -185,7 +186,7 @@ fn delete_own(
     let mut trees: Vec<(&PathBuf, Walked)> = Vec::new();
     let mut unlisted = Vec::new();
     for p in paths {
-        let m = match std::fs::symlink_metadata(p) {
+        let m = match exact::symlink_metadata(p) {
             Ok(m) => m,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 tracker.no_longer(p);
@@ -283,7 +284,7 @@ fn delete_own(
     let left = paths
         .iter()
         .filter(|p| !changed.contains(*p))
-        .filter(|p| unlisted.contains(p) || std::fs::symlink_metadata(p).is_ok())
+        .filter(|p| unlisted.contains(p) || exact::symlink_metadata(p).is_ok())
         .cloned()
         .collect();
     let refused = std::mem::take(&mut *lock(&refused));
@@ -340,7 +341,7 @@ fn open(p: &Path, rights: u32, share: u32) -> std::io::Result<std::fs::File> {
         .access_mode(FILE_READ_ATTRIBUTES | rights)
         .share_mode(share)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(p)
+        .open(exact::exact(p))
 }
 
 /// Whether `e` is of a file system that does not know what was asked of it, and refuses nothing.
@@ -482,7 +483,7 @@ fn remove_open(f: &std::fs::File, p: &Path) -> std::io::Result<()> {
             }
             #[allow(clippy::permissions_set_readonly_false)]
             perm.set_readonly(false);
-            std::fs::set_permissions(p, perm)?;
+            exact::set_permissions(p, perm)?;
             plain()
         }
         done => done,
@@ -553,7 +554,7 @@ pub fn remove_verified(files: &[(PathBuf, Option<AsCopied>)], dirs: &[PathBuf]) 
         // remove_dir refuses a folder that isn't empty: whatever appeared there stays
         match remove_link_or_dir(d) {
             Err(e) if !absent(&e) => {
-                let holds = std::fs::read_dir(d).is_ok_and(|mut in_it| in_it.next().is_some());
+                let holds = exact::read_dir(d).is_ok_and(|mut in_it| in_it.next().is_some());
                 if holds {
                     stay.not_empty = true;
                 } else {
@@ -579,7 +580,7 @@ pub fn tell_what_stays(
     tracker: &Tracker,
 ) {
     let is_gone = |p: &Path| {
-        std::fs::symlink_metadata(p).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        exact::symlink_metadata(p).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
     };
     let (gone, stay): (Vec<_>, Vec<_>) = files.into_iter().partition(|(f, _)| is_gone(f));
     if gone.is_empty() && !dirs.iter().any(|d| is_gone(d)) {

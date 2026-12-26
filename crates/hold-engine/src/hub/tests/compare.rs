@@ -71,6 +71,58 @@ fn the_comparison_runs_off_the_window_and_its_lines_come_by_slices() {
     assert!(r.hub.compare_lines(view.id + 1, 0, 10).is_none());
 }
 
+/// « Comparer deux fichiers » (PR 34): the files are read off the window, on the real disk,
+/// where the fake disk's are not: the answer reaches the screen, which stops reading.
+#[test]
+fn the_two_files_are_read_off_the_window() {
+    let r = two(r"D:\x", r"D:\programmes");
+    r.ready();
+    r.hub.intent(|core| {
+        // `a.txt` on the left, `setup.exe` on the right
+        let mut fx = core.act(Action::Down, 10, 1);
+        fx.merge(core.act(Action::Down, 10, 1));
+        fx.merge(core.act(Action::OtherPane, 10, 1));
+        fx.merge(core.act(Action::Down, 10, 1));
+        fx.merge(core.act(Action::CompareFiles, 10, 1));
+        fx
+    });
+    let s = r.until(|s| {
+        s.compare_files
+            .as_ref()
+            .is_some_and(|c| c.state == hold_core::state::CompareFilesState::Verdict)
+    });
+    let view = s.compare_files.unwrap();
+    assert_eq!(view.title, "Comparer les fichiers : a.txt et setup.exe");
+    let verdict = view.verdict.unwrap();
+    assert_eq!(verdict.title, None);
+    assert_eq!(
+        verdict.text,
+        "Lecture impossible : « a.txt », à gauche, est introuvable."
+    );
+    assert!(r.hub.compare_files_lines(view.id, 0, 10).is_none());
+    // « Enregistrer » waits for the intents sent before it (dev-front, PR 34b): here the
+    // screen's closing, behind an intent that holds the queue
+    let id = view.id;
+    let left = hold_core::state::FileSide::Left;
+    assert_eq!(
+        r.hub.compare_files_save(id, left, false),
+        hold_core::state::CompareFilesSaved::Refused {
+            reason: "« a.txt », à gauche, n'est pas du texte.".into()
+        }
+    );
+    r.hub.intent(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        hold_core::state::Effects::default()
+    });
+    r.hub.intent(move |core| core.compare_files_close(id));
+    assert_eq!(
+        r.hub.compare_files_save(id, left, false),
+        hold_core::state::CompareFilesSaved::Refused {
+            reason: hold_core::state::SAVE_CLOSED.into()
+        }
+    );
+}
+
 #[test]
 fn an_unreadable_root_reaches_the_alert_line() {
     let r = two(r"D:\x", r"D:\interdit");

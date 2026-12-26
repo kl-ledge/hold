@@ -4889,6 +4889,11 @@ input:focus-visible {
   z-index: 14;
 }
 
+/* « Comparer les fichiers » covers the list (spec): the window is kept, not drawn. */
+.hold-modal-backdrop[hidden] {
+  display: none;
+}
+
 /* « Synchroniser… »'s confirmation (mockup `confirmHtml`, `.l8-confirm`, `.l8-dels`): 560 px, a box per part with its
    small line, a greyed one faded; the items to the recycle bin name by name, in the well, in red. */
 .hold-modal.hold-cmp-confirm {
@@ -5229,4 +5234,239 @@ input:focus-visible {
 
 .hold-menu-item.is-default {
   font-weight: 600;
+}
+
+/* ---- Lot 8: « Comparer deux fichiers » (docs/mockups/lot-8, scenes 33 to 41, `.l8-fd`): the two files' heads, the bar
+   of the differences, the two texts side by side around the arrows, the legend ---- */
+.hold-modal.hold-cmpf {
+  width: min(1060px, calc(100vw - 32px));
+  max-height: min(700px, calc(100vh - 32px));
+  overflow-y: auto;
+}
+.hold-cmpf > * {
+  flex-shrink: 0;
+}
+.hold-cmpf-heads {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+}
+.hold-cmpf-heads > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.hold-cmpf-heads .hold-mono {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+}
+.hold-cmpf-heads small {
+  color: var(--at-ink2);
+  font-size: var(--text-xs);
+}
+.hold-cmpf-dot {
+  color: var(--at-coral);
+  font-weight: 600;
+}
+.hold-cmpf-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.hold-cmpf-bar .hold-cmp-check {
+  margin-left: auto;
+}
+.hold-cmpf-count {
+  font-size: var(--text-sm);
+}
+.hold-cmpf-count small {
+  color: var(--at-ink2);
+  margin-left: 6px;
+}
+.hold-cmpf-ro {
+  font-size: var(--text-sm);
+  color: var(--at-ink2);
+}
+.hold-cmpf > .hold-cmpf-text {
+  flex: 1 1 auto;
+  min-height: 92px;
+  max-height: 360px;
+  overflow: auto;
+  border: 1px solid var(--at-line);
+  border-radius: var(--radius-sm);
+  background: var(--at-pane);
+  font: 12px/1.5 var(--hold-mono);
+}
+.hold-cmpf-text:focus {
+  outline: none;
+}
+.hold-cmpf-row {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) 46px 36px minmax(0, 1fr);
+}
+.hold-cmpf-row > span {
+  padding: 1px 8px;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-height: 20px;
+}
+.hold-cmpf-row > .hold-cmpf-n {
+  text-align: right;
+  padding-right: 6px;
+  color: var(--at-ink2);
+  background: var(--at-side);
+  font-variant-numeric: tabular-nums;
+}
+.hold-cmpf-row > span:nth-child(2) {
+  border-right: 1px solid var(--at-line);
+}
+.hold-cmpf-row > .hold-cmpf-g {
+  display: flex;
+  justify-content: center;
+  gap: 2px;
+  padding: 0 2px;
+  background: var(--at-side);
+  border-right: 1px solid var(--at-line);
+}
+.hold-cmpf-take {
+  border: 1px solid var(--at-line);
+  background: var(--at-pane);
+  color: var(--at-ink);
+  border-radius: 3px;
+  font: 600 11px/16px var(--hold-sans, inherit);
+  width: 19px;
+  height: 18px;
+  padding: 0;
+  margin-top: 1px;
+  cursor: pointer;
+}
+.hold-cmpf-take:hover {
+  border-color: var(--at-coral);
+  color: var(--at-coral);
+}
+.hold-cmpf-row.is-current .hold-cmpf-take {
+  border-color: var(--at-coral);
+}
+.hold-cmpf-row.is-mod > .hold-cmpf-t {
+  background: color-mix(in srgb, var(--warning) 13%, transparent);
+}
+.hold-cmpf-row.is-del > .hold-cmpf-t:nth-child(2) {
+  background: color-mix(in srgb, var(--at-coral) 15%, transparent);
+}
+.hold-cmpf-row.is-add > .hold-cmpf-t:nth-child(5) {
+  background: color-mix(in srgb, var(--success) 15%, transparent);
+}
+.hold-cmpf-row > .is-gap {
+  background: repeating-linear-gradient(135deg, transparent 0 5px, var(--at-line) 5px 6px);
+}
+.hold-cmpf-row.is-current > .hold-cmpf-n:first-child {
+  box-shadow: inset 3px 0 0 var(--at-coral);
+}
+.hold-cmpf-t[contenteditable] {
+  outline: none;
+  cursor: text;
+}
+.hold-cmpf-t[contenteditable]:focus {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--at-coral) 55%, transparent);
+}
+.hold-cmpf-t mark {
+  background: color-mix(in srgb, var(--warning) 38%, transparent);
+  color: inherit;
+  border-radius: 2px;
+}
+/* a changed blank: « · » for a space, « ⇥ » for a tab, over the real character, which stays the text's */
+.hold-cmpf-blank {
+  position: relative;
+}
+.hold-cmpf-blank::after {
+  content: attr(data-blank);
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1ch;
+  text-align: center;
+  color: var(--at-ink2);
+  pointer-events: none;
+}
+.hold-cmpf-legend {
+  display: flex;
+  gap: 14px;
+  font-size: var(--text-xs);
+  color: var(--at-ink2);
+}
+.hold-cmpf-legend i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  margin-right: 6px;
+  vertical-align: -1px;
+}
+.hold-cmpf-legend .is-del {
+  background: color-mix(in srgb, var(--at-coral) 30%, transparent);
+}
+.hold-cmpf-legend .is-add {
+  background: color-mix(in srgb, var(--success) 30%, transparent);
+}
+.hold-cmpf-legend .is-mod {
+  background: color-mix(in srgb, var(--warning) 35%, transparent);
+}
+.hold-cmpf-same {
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+  font-size: var(--text-sm);
+}
+.hold-cmpf-verdict {
+  display: grid;
+  gap: 12px;
+  justify-items: center;
+  padding: 28px 16px;
+  border: 1px solid var(--at-line);
+  border-radius: var(--radius-sm);
+  background: var(--at-pane);
+}
+.hold-cmpf-big {
+  font-size: 20px;
+  font-weight: 600;
+}
+.hold-cmpf-verdict p {
+  margin: 0;
+  color: var(--at-ink2);
+  font-size: var(--text-sm);
+}
+.hold-cmpf-facts {
+  display: grid;
+  grid-template-columns: auto auto auto;
+  gap: 6px 24px;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.hold-cmpf-facts > span:nth-child(3n + 1) {
+  color: var(--at-ink2);
+}
+.hold-cmpf-facts > .is-head {
+  color: var(--at-ink2);
+  font-size: var(--text-xs);
+}
+/* (« Fermer » on the left, « Copier vers… » and « Enregistrer » on the right; « Fermer » alone on the right) */
+.hold-cmpf .hold-modal-buttons {
+  justify-content: flex-start;
+}
+.hold-cmpf .hold-modal-buttons > .is-push {
+  margin-left: auto;
+}
+.hold-modal.hold-cmpf-ask {
+  width: min(460px, calc(100vw - 32px));
+}
+.hold-cmpf-ask p {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+.hold-cmpf-ask .hold-modal-buttons > .is-left {
+  margin-right: auto;
 }

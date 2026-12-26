@@ -2548,3 +2548,473 @@ fn a_long_name_s_temporary_name_is_stable() {
     let part = part_name(&dst, "1-2-3");
     assert_eq!(part.file_name().unwrap(), ".e1b611ea.1-2-3.holdpart");
 }
+
+/// An item gone since the request is named, and the others go all the same: through the shell's
+/// engine alone, and as what Hold's engine left to it.
+#[test]
+fn an_item_that_is_gone_does_not_stop_the_others() {
+    if guard::not_run_without_shell("an_item_that_is_gone_does_not_stop_the_others") {
+        return;
+    }
+    let quiet_shell = windows::Win32::UI::Shell::FOF_NOERRORUI.0;
+    for kind in [Transfer::Copy, Transfer::Move] {
+        for whole in [false, true] {
+            let b = Scratch::new("gone");
+            let (src, dst) = (b.0.join("source"), b.0.join("cible"));
+            std::fs::create_dir_all(&src).unwrap();
+            std::fs::create_dir(&dst).unwrap();
+            for n in ["a.txt", "c.txt"] {
+                std::fs::write(src.join(n), n).unwrap();
+            }
+            let all = ["a.txt", "parti.txt", "c.txt"].map(|n| src.join(n));
+            let t = Arc::new(never_asking());
+            fileops::SAYS_YES.set(quiet_shell);
+            let r = match whole {
+                true => across(kind, &all, &dst, &t),
+                false => fileops::transfer_tracked(kind, &all, &dst, t.clone()),
+            };
+            fileops::SAYS_YES.set(0);
+            let case = format!("{kind:?} {whole} {r:?}");
+            assert!(matches!(r, Ok(true)), "{case}");
+            for n in ["a.txt", "c.txt"] {
+                assert_eq!(std::fs::read_to_string(dst.join(n)).unwrap(), n, "{case}");
+                assert_eq!(src.join(n).exists(), kind == Transfer::Copy, "{case}");
+            }
+            let told: Vec<_> = lock(&t.gone).iter().map(|(p, _)| p.clone()).collect();
+            assert_eq!(told, [all[1].clone()], "{case}");
+        }
+    }
+}
+
+/// A file Hold's engine could not write, gone before the shell's has it: named too.
+#[test]
+fn a_leftover_that_is_gone_is_named() {
+    if guard::not_run_without_shell("a_leftover_that_is_gone_is_named") {
+        return;
+    }
+    let b = Scratch::new("gone-left");
+    let (src, dst) = (b.0.join("source"), b.0.join("cible"));
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::create_dir(&dst).unwrap();
+    std::fs::write(src.join("b.txt"), "b").unwrap();
+    let failed = |n: &str| Failed {
+        src: src.join(n),
+        dst: dst.join(n),
+        only: None,
+    };
+    let out = Outcome {
+        failed: vec![failed("parti.txt"), failed("b.txt")],
+        ..Outcome::default()
+    };
+    let t = Arc::new(tracker());
+    fileops::SAYS_YES.set(windows::Win32::UI::Shell::FOF_NOERRORUI.0);
+    let sources = ["parti.txt", "b.txt"].map(|n| src.join(n));
+    let r = finish(Transfer::Copy, &sources, &dst, &t, out);
+    fileops::SAYS_YES.set(0);
+    assert!(matches!(r, Ok(true)), "{r:?}");
+    assert_eq!(std::fs::read_to_string(dst.join("b.txt")).unwrap(), "b");
+    let told: Vec<_> = lock(&t.gone).iter().map(|(p, _)| p.clone()).collect();
+    assert_eq!(told, [src.join("parti.txt")]);
+}
+
+/// A move to another volume, one file of a folder gone before the shell's engine has it: what was
+/// copied goes from the source, what was not stays.
+#[test]
+fn a_move_with_a_leftover_that_is_gone_takes_only_what_was_copied() {
+    if guard::not_run_without_shell("a_move_with_a_leftover_that_is_gone") {
+        return;
+    }
+    let b = Scratch::new("gone-move");
+    let (src, dst) = (b.0.join("d"), b.0.join("cible"));
+    std::fs::create_dir_all(dst.join("d")).unwrap();
+    std::fs::create_dir(&src).unwrap();
+    let pair = |n: &str| (src.join(n), dst.join("d").join(n));
+    for n in ["a.txt", "arrive.txt"] {
+        std::fs::write(src.join(n), n).unwrap();
+    }
+    std::fs::copy(pair("a.txt").0, pair("a.txt").1).unwrap();
+    let failed = Failed {
+        src: src.join("parti.txt"),
+        dst: dst.join("d").join("parti.txt"),
+        only: None,
+    };
+    let out = Outcome {
+        copied: vec![pair("a.txt")],
+        was: vec![AsCopied::now(&src.join("a.txt")).ok()],
+        undo: vec![(src.clone(), dst.join("d"))],
+        failed: vec![failed],
+        ..Outcome::default()
+    };
+    let t = Arc::new(tracker());
+    let r = finish(Transfer::Move, std::slice::from_ref(&src), &dst, &t, out);
+    assert!(matches!(r, Ok(true)), "{r:?}");
+    assert_eq!(std::fs::read_to_string(pair("a.txt").1).unwrap(), "a.txt");
+    // (one nobody copied: it came meanwhile)
+    assert!(!pair("a.txt").0.exists() && pair("arrive.txt").0.exists());
+    let told: Vec<_> = lock(&t.gone).iter().map(|(p, _)| p.clone()).collect();
+    assert_eq!(told, [src.join("parti.txt")]);
+}
+
+/// A move from two volumes: an item gone from the first took no place, and the other's keeps its name.
+#[test]
+fn an_item_that_is_gone_takes_no_place() {
+    if guard::not_run_without_shell("an_item_that_is_gone_takes_no_place") {
+        return;
+    }
+    let b = Scratch::new("gone-place");
+    let (one, two) = (b.0.join("un"), b.0.join("deux"));
+    let dst = b.0.join("cible");
+    for d in [&one, &two, &dst] {
+        std::fs::create_dir(d).unwrap();
+    }
+    std::fs::write(two.join("x.txt"), "deux").unwrap();
+    let t = Arc::new(tracker());
+    let (here, there) = ([one.join("x.txt")], [two.join("x.txt")]);
+    let r = in_parts(Transfer::Move, &here, &there, &dst, &t);
+    assert!(matches!(r, Ok(true)), "{r:?}");
+    let names: Vec<_> = (std::fs::read_dir(&dst).unwrap())
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["x.txt"]);
+    assert_eq!(lock(&t.gone).len(), 1);
+}
+
+/// The files under `dir`, each path opened as it is written, with their text.
+fn texts(dir: &Path) -> Vec<(String, String)> {
+    let root = crate::wide::verbatim(dir);
+    let (mut out, mut stack) = (Vec::new(), vec![root.clone()]);
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).unwrap().flatten() {
+            match e.file_type().unwrap().is_dir() {
+                true => stack.push(e.path()),
+                false => {
+                    let name = e.path().strip_prefix(&root).unwrap().display().to_string();
+                    out.push((name, std::fs::read_to_string(e.path()).unwrap()));
+                }
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Windows drops the dot a name ends with: `photos.` as a plain path is `photos`. The item asked for
+/// is the one copied or moved, whether the other is there or not, and the other stays as it is.
+#[test]
+fn a_name_that_ends_in_a_dot_is_copied_and_moved_itself() {
+    let put = |at: PathBuf, text: &str| {
+        let at = crate::wide::verbatim(&at);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, text).unwrap();
+    };
+    let own = |list: &[(&str, &str)]| -> Vec<(String, String)> {
+        (list.iter().map(|(n, t)| (n.to_string(), t.to_string()))).collect()
+    };
+    let hold = |kind, src: PathBuf, dst: &Path, far: bool| {
+        // (nothing may reach the shell, which knows no such name)
+        fileops::NO_ENGINE.set(true);
+        let t = Arc::new(never_asking());
+        let r = match far {
+            true => across(kind, &[src], dst, &t),
+            false => transfer(kind, &[src], dst, t),
+        };
+        fileops::NO_ENGINE.set(false);
+        assert!(r.unwrap());
+    };
+    for twin in [false, true] {
+        for (kind, far) in [
+            (Transfer::Copy, false),
+            (Transfer::Move, false),
+            (Transfer::Move, true),
+        ] {
+            for (one, files) in [
+                (
+                    "photos.",
+                    &[(r"photos.\a.txt", "un"), (r"photos.\s \b.txt", "deux")][..],
+                ),
+                ("a.txt ", &[("a.txt ", "un")]),
+                ("x", &[(r"x\photos.\a.txt", "un")]),
+            ] {
+                let b = Scratch::new("dots");
+                let (src, dst) = (b.0.join("source"), b.0.join("cible."));
+                std::fs::create_dir(crate::wide::verbatim(&dst)).unwrap();
+                files.iter().for_each(|(n, text)| put(src.join(n), text));
+                // the item Windows would take for it, beside the source and beside the copy
+                let other = match one {
+                    "a.txt " => "a.txt",
+                    "photos." => r"photos\a.txt",
+                    _ => r"y\a.txt",
+                };
+                if twin {
+                    put(src.join(other), "autre");
+                    put(dst.join(other), "la");
+                    put(b.0.join(r"cible\garde.txt"), "garde");
+                }
+                hold(kind, src.join(one), &dst, far);
+                let with = |mut l: Vec<(String, String)>, text: &str| {
+                    if twin {
+                        l.push((other.into(), text.into()));
+                    }
+                    l.sort();
+                    l
+                };
+                let case = format!("{one:?} {kind:?} twin {twin} far {far}");
+                assert_eq!(texts(&dst), with(own(files), "la"), "{case}");
+                let left = if kind == Transfer::Copy {
+                    own(files)
+                } else {
+                    Vec::new()
+                };
+                assert_eq!(texts(&src), with(left, "autre"), "{case}");
+                assert!(!twin || b.0.join(r"cible\garde.txt").exists(), "{case}");
+            }
+        }
+    }
+}
+
+/// Both in one folder: each arrives with what it holds.
+#[test]
+fn a_folder_and_its_twin_with_a_dot_are_copied_both() {
+    let b = Scratch::new("dots-both");
+    let (src, dst) = (b.0.join("x"), b.0.join("cible"));
+    std::fs::create_dir(&dst).unwrap();
+    for (n, text) in [("photos.", "point"), ("photos", "sans")] {
+        let d = crate::wide::verbatim(&src.join(n));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("a.txt"), text).unwrap();
+    }
+    for far in [false, true] {
+        let t = Arc::new(never_asking());
+        let at = if far { b.0.join("loin") } else { dst.clone() };
+        let _ = std::fs::create_dir(&at);
+        let kind = if far { Transfer::Move } else { Transfer::Copy };
+        assert!(across(kind, std::slice::from_ref(&src), &at, &t).unwrap());
+        let want = [(r"x\photos.\a.txt", "point"), (r"x\photos\a.txt", "sans")];
+        let mut want = want.map(|(n, t)| (n.to_string(), t.to_string()));
+        want.sort();
+        assert_eq!(texts(&at), want, "{far}");
+    }
+    assert!(!src.exists());
+}
+
+/// The shell takes such a path for the item beside it: it is given none, and the others go.
+#[test]
+fn the_shell_is_not_given_a_name_that_ends_in_a_dot() {
+    if guard::not_run_without_shell("the_shell_is_not_given_a_name_that_ends_in_a_dot") {
+        return;
+    }
+    let b = Scratch::new("dots-shell");
+    let (one, dst) = (b.0.join("a.txt."), b.0.join("cible"));
+    std::fs::write(b.0.join("a.txt"), "autre").unwrap();
+    std::fs::write(b.0.join("b.txt"), "b").unwrap();
+    std::fs::write(crate::wide::verbatim(&one), "un").unwrap();
+    std::fs::create_dir(&dst).unwrap();
+    let mut t = tracker();
+    t.quiet = true;
+    let t = Arc::new(t);
+    let both = [one.clone(), b.0.join("b.txt")];
+    let r = fileops::transfer_tracked(Transfer::Copy, &both, &dst, t.clone());
+    assert!(r.unwrap());
+    assert_eq!(texts(&dst), [("b.txt".to_string(), "b".to_string())]);
+    let failed: Vec<_> = lock(&t.failures).iter().map(|(_, p)| p.clone()).collect();
+    assert_eq!(failed, [Some(one.clone())]);
+    // the person's: the same, into a folder of such a name too
+    std::fs::remove_file(dst.join("b.txt")).unwrap();
+    let t = Arc::new(tracker());
+    fileops::SAYS_YES.set(windows::Win32::UI::Shell::FOF_NOERRORUI.0);
+    let r = fileops::transfer_tracked(Transfer::Copy, &both, &dst, t.clone());
+    fileops::SAYS_YES.set(0);
+    assert!(r.unwrap());
+    assert_eq!(texts(&dst), [("b.txt".to_string(), "b".to_string())]);
+    let told =
+        |t: &Tracker| -> Vec<PathBuf> { lock(&t.gone).iter().map(|(p, _)| p.clone()).collect() };
+    assert_eq!(told(&t), [one]);
+    let (dotted, beside) = (b.0.join("d."), b.0.join("d"));
+    std::fs::create_dir(crate::wide::verbatim(&dotted)).unwrap();
+    std::fs::create_dir(&beside).unwrap();
+    let t = Arc::new(tracker());
+    let r = fileops::transfer_tracked(Transfer::Copy, &both[1..], &dotted, t.clone());
+    assert!(r.unwrap());
+    assert_eq!(told(&t), both[1..]);
+    assert!(texts(&beside).is_empty());
+}
+
+/// Nor a folder with such a name in it, which a link inside sends whole to the shell; a move that
+/// only renames it keeps all of it.
+#[test]
+fn the_shell_is_not_given_a_folder_that_holds_a_name_ending_in_a_dot() {
+    use crate::wide::verbatim;
+    if guard::not_run_without_shell(
+        "the_shell_is_not_given_a_folder_that_holds_a_name_ending_in_a_dot",
+    ) {
+        return;
+    }
+    for quiet in [false, true] {
+        let b = Scratch::new("dots-inside");
+        let (src, dst) = (b.0.join("x"), b.0.join("cible"));
+        let (inner, target) = (src.join("sous").join("photos."), b.0.join("but"));
+        std::fs::create_dir_all(verbatim(&inner)).unwrap();
+        std::fs::create_dir(src.join("sous").join("photos")).unwrap();
+        std::fs::write(verbatim(&inner.join("d.txt")), "d").unwrap();
+        for d in [&dst, &target] {
+            std::fs::create_dir(d).unwrap();
+        }
+        std::fs::write(b.0.join("b.txt"), "b").unwrap();
+        crate::links::create(
+            hold_core::links::LinkKind::Junction,
+            &target,
+            &src.join("lien"),
+        )
+        .unwrap();
+        let run = |kind, given: &[PathBuf]| {
+            let mut t = tracker();
+            t.quiet = quiet;
+            let t = Arc::new(t);
+            fileops::SAYS_YES.set(windows::Win32::UI::Shell::FOF_NOERRORUI.0);
+            let r = fileops::transfer_tracked(kind, given, &dst, t.clone());
+            fileops::SAYS_YES.set(0);
+            assert!(r.unwrap(), "{quiet}");
+            let gone = lock(&t.gone)
+                .iter()
+                .map(|(p, _)| p.clone())
+                .collect::<Vec<_>>();
+            let failed = lock(&t.failures)
+                .iter()
+                .filter_map(|(_, p)| p.clone())
+                .collect();
+            [gone, failed].concat()
+        };
+        let told = run(Transfer::Copy, &[src.clone(), b.0.join("b.txt")]);
+        assert_eq!(told, std::slice::from_ref(&src), "{quiet}");
+        assert_eq!(texts(&dst), [("b.txt".to_string(), "b".to_string())]);
+        assert!(run(Transfer::Move, std::slice::from_ref(&src)).is_empty());
+        let there = dst.join("x").join("sous").join("photos.").join("d.txt");
+        assert_eq!(std::fs::read_to_string(verbatim(&there)).unwrap(), "d");
+        assert!(!src.exists() && dst.join("x").join("lien").exists());
+    }
+}
+
+/// Between two volumes that folder stays whole where it is; so does one the bin does not take, which
+/// Windows would offer to delete for good. Looking into it stops with the operation.
+#[test]
+fn a_folder_the_shell_would_go_through_stays_whole() {
+    use crate::wide::verbatim;
+    let b = Scratch::new("dots-through");
+    let (src, dst) = (b.0.join("x"), b.0.join("cible"));
+    std::fs::create_dir_all(verbatim(&src.join("photos."))).unwrap();
+    std::fs::create_dir(&dst).unwrap();
+    std::fs::write(verbatim(&src.join("photos.").join("d.txt")), "d").unwrap();
+    let link = src.join("lien");
+    crate::links::create(hold_core::links::LinkKind::Junction, &dst, &link).unwrap();
+    let whole = || {
+        let there = verbatim(&src.join("photos.").join("d.txt"));
+        assert_eq!(std::fs::read_to_string(there).unwrap(), "d");
+        assert!(link.exists() && texts(&dst).is_empty());
+    };
+    let told =
+        |t: &Tracker| -> Vec<PathBuf> { lock(&t.gone).iter().map(|(p, _)| p.clone()).collect() };
+
+    let stopped = Arc::new(tracker());
+    stopped.cancel.store(true, Ordering::Relaxed);
+    let r = fileops::delete_through_engine(std::slice::from_ref(&src), true, stopped.clone());
+    assert!(!r.unwrap() && told(&stopped).is_empty());
+    whole();
+    if guard::not_run_without_shell("a_folder_the_shell_would_go_through_stays_whole") {
+        return;
+    }
+    let t = Arc::new(tracker());
+    let r = fileops::delete_through_engine(std::slice::from_ref(&src), true, t.clone());
+    assert!(r.unwrap());
+    assert_eq!(told(&t), std::slice::from_ref(&src));
+    whole();
+    // (a share is another volume, and has no bin)
+    let shared = PathBuf::from(format!(r"\\localhost\{}", src.display()).replacen(':', "$", 1));
+    if !shared.is_dir() {
+        eprintln!("NOT RUN: from another volume or without a bin, no administrative share");
+        return;
+    };
+    let t = Arc::new(tracker());
+    assert!(across(Transfer::Move, std::slice::from_ref(&shared), &dst, &t).unwrap());
+    assert_eq!(told(&t), std::slice::from_ref(&shared));
+    whole();
+    let t = Arc::new(tracker());
+    let r = fileops::delete_through_engine(std::slice::from_ref(&shared), false, t.clone());
+    assert!(r.unwrap());
+    assert_eq!(told(&t), [shared]);
+    whole();
+}
+
+/// Hold's own rename, tried again for a file held at first, is known to the undo; and one onto the
+/// item itself is no move.
+#[test]
+fn a_leftover_hold_renames_itself_is_in_the_results() {
+    use crate::wide::verbatim;
+    if guard::not_run_without_shell("a_leftover_hold_renames_itself_is_in_the_results") {
+        return;
+    }
+    let b = Scratch::new("dots-leftover");
+    let (src, dst) = (b.0.join("a.txt."), b.0.join("cible"));
+    std::fs::create_dir(&dst).unwrap();
+    std::fs::write(b.0.join("a.txt"), "autre").unwrap();
+    std::fs::write(verbatim(&src), "un").unwrap();
+    let at = dst.join("a.txt.");
+    let move_to = |from: &Path, to: &Path| {
+        let failed = Failed {
+            src: from.to_path_buf(),
+            dst: to.to_path_buf(),
+            only: None,
+        };
+        let out = Outcome {
+            failed: vec![failed],
+            ..Outcome::default()
+        };
+        let t = Arc::new(tracker());
+        let r = finish(Transfer::Move, &[from.to_path_buf()], &dst, &t, out);
+        assert!(matches!(r, Ok(true)), "{r:?}");
+        let (results, gone) = (lock(&t.results).clone(), lock(&t.gone).len());
+        (results, gone)
+    };
+    assert_eq!(move_to(&src, &at), (vec![(src.clone(), at.clone())], 0));
+    assert_eq!(std::fs::read_to_string(verbatim(&at)).unwrap(), "un");
+    assert_eq!(std::fs::read_to_string(b.0.join("a.txt")).unwrap(), "autre");
+    // (with another source, as the shell's part of a batch)
+    std::fs::write(b.0.join("b.txt"), "b").unwrap();
+    let t = Arc::new(tracker());
+    let both = [at.clone(), b.0.join("b.txt")];
+    assert!(fileops::transfer_tracked(Transfer::Move, &both, &dst, t.clone()).unwrap());
+    let told: Vec<_> = lock(&t.gone).iter().map(|(p, _)| p.clone()).collect();
+    assert_eq!(told, std::slice::from_ref(&at));
+    assert_eq!(std::fs::read_to_string(verbatim(&at)).unwrap(), "un");
+}
+
+/// The old file the bin may take, but only by the shell, is not lost to a "Replace".
+#[test]
+fn an_old_file_the_shell_cannot_bin_is_not_replaced() {
+    use crate::wide::verbatim;
+    let b = Scratch::new("dots-replace");
+    let (new, old) = (b.0.join("neuf"), b.0.join("a.txt."));
+    std::fs::write(&new, "neuf").unwrap();
+    std::fs::write(verbatim(&old), "ancien").unwrap();
+    let mut t = tracker();
+    t.on_replaced = Some(Box::new(|_| fileops::Kept::Refused));
+    let r = replace_into(&new, &old, None, &t);
+    assert!(
+        matches!(r, Err(NotReplaced::Refused(e)) if e.code() == ERROR_INVALID_NAME.to_hresult())
+    );
+    assert_eq!(std::fs::read_to_string(verbatim(&old)).unwrap(), "ancien");
+    assert!(new.exists());
+    // (nothing opens a window: such a name stops before the shell's engine)
+    let refused = super::super::fastrecycle::bin_refuses_any(std::slice::from_ref(&old));
+    let t = tracker().keeping_replaced_in_bin();
+    super::super::fastrecycle::GIVES_BACK.set(true);
+    let kept = t.replaced(&old);
+    super::super::fastrecycle::GIVES_BACK.set(false);
+    let want = if refused {
+        fileops::Kept::No
+    } else {
+        fileops::Kept::Refused
+    };
+    assert_eq!(kept, want);
+    assert_eq!(std::fs::read_to_string(verbatim(&old)).unwrap(), "ancien");
+    assert!(!fileops::bin_out_of_reach(&b.0.join("a.txt")));
+}

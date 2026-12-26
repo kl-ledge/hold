@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use windows::Win32::Foundation::{E_ABORT, E_FAIL, ERROR_CANCELLED};
+use windows::Win32::Foundation::{E_ABORT, E_FAIL, ERROR_CANCELLED, ERROR_INVALID_NAME};
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::System::Diagnostics::Debug::{
     GetThreadErrorMode, SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX, SetThreadErrorMode,
@@ -47,6 +47,7 @@ use windows_core::{HRESULT, Ref, implement};
 use super::engine_guard::{self as guard, Life, NoShellEngine, Op, PartlyDone, Plan};
 use super::fastcopy::{Conflict, Resolve};
 use super::fastrecycle::{NotForBin, Refused, not_for_bin};
+use crate::exact;
 use crate::shell::Apartment;
 use crate::trace::trace;
 use crate::wide::wide;
@@ -60,12 +61,107 @@ pub enum Transfer {
     Move,
 }
 
+/// The shell's item at `p`. A path with a name that ends in a dot or a space is refused: the shell
+/// drops them, and would give the item beside it (`photos` for `photos.`).
 fn item(p: &Path) -> anyhow::Result<IShellItem> {
+    if crate::wide::may_name_another(p) {
+        return Err(windows::core::Error::from_hresult(ERROR_INVALID_NAME.to_hresult()).into());
+    }
     let w = wide(p);
     // SAFETY: `w` is NUL-terminated UTF-16 that outlives the call; no bind context. Called
     // on a thread in a COM apartment (`engine`).
     // https://learn.microsoft.com/windows/win32/api/shobjidl_core/nf-shobjidl_core-shcreateitemfromparsingname
     Ok(unsafe { SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None)? })
+}
+
+/// Tells what the shell's engine is not given, and Windows' code for it: in [`Tracker::gone`], a quiet
+/// operation's in [`Tracker::failures`].
+fn not_given(p: &Path, code: HRESULT, tracker: &Tracker) {
+    match tracker.quiet {
+        true => lock(&tracker.failures).push((code, Some(p.to_path_buf()))),
+        false => lock(&tracker.gone).push((p.to_path_buf(), code)),
+    }
+}
+
+/// Whether the folder `p` has, at any depth, an item whose name ends in a dot or a space: the shell
+/// going through it would take that one for the one beside it. What a link leads to is not looked at,
+/// and a folder that does not let itself be read hides nothing: the shell has it as before.
+/// `None`: cancelled.
+fn has_misread(p: &Path, tracker: &Tracker) -> Option<bool> {
+    use super::fastcopy::is_reparse;
+    if !exact::symlink_metadata(p).is_ok_and(|m| m.is_dir() && !is_reparse(&m)) {
+        return Some(false);
+    }
+    let mut todo = vec![p.to_path_buf()];
+    while let Some(dir) = todo.pop() {
+        // (up to its first error: a share that is gone may give the same one for ever)
+        let items = exact::read_dir(&dir).into_iter().flatten();
+        for e in items.map_while(Result::ok) {
+            tracker.wait_if_paused();
+            if tracker.cancelled() {
+                return None;
+            }
+            if crate::wide::ends_in_dot_or_space(&e.file_name()) {
+                return Some(true);
+            }
+            if e.metadata().is_ok_and(|m| m.is_dir() && !is_reparse(&m)) {
+                todo.push(e.path());
+            }
+        }
+    }
+    Some(false)
+}
+
+/// Whether the shell's engine may have `p`: not a name it would take for the one beside it; nor, when
+/// it goes `through` it, a folder that holds one ([`has_misread`]). `None`: cancelled.
+fn shell_reads(p: &Path, through: bool, tracker: &Tracker) -> Option<bool> {
+    Some(!crate::wide::may_name_another(p) && !(through && has_misread(p, tracker)?))
+}
+
+/// Those of `paths` the shell's engine may have ([`shell_reads`]); the others are told
+/// ([`not_given`]). `None`: cancelled.
+fn for_the_shell(paths: &[PathBuf], through: bool, tracker: &Tracker) -> Option<Vec<PathBuf>> {
+    let mut given = Vec::new();
+    for p in paths {
+        match shell_reads(p, through, tracker)? {
+            true => given.push(p.clone()),
+            false => not_given(p, ERROR_INVALID_NAME.to_hresult(), tracker),
+        }
+    }
+    Some(given)
+}
+
+/// Whether the bin may take `old`, but only by the shell's engine, which would take the item beside
+/// it ([`recycle_replaced`] has left it): a "Replace" then leaves it.
+pub fn bin_out_of_reach(old: &Path) -> bool {
+    crate::wide::may_name_another(old) && !super::fastrecycle::bin_refuses_any(&[old.to_path_buf()])
+}
+
+/// [`item`] for one of several: `None` for one that is gone, or that the shell would take for the one
+/// beside it, which is told ([`not_given`]) and does not stop the others.
+///
+/// # Errors
+///
+/// One that is there and that the shell does not take, or whose drive or share does not answer.
+fn item_or_gone(p: &Path, tracker: &Tracker) -> anyhow::Result<Option<IShellItem>> {
+    if crate::wide::may_name_another(p) {
+        not_given(p, ERROR_INVALID_NAME.to_hresult(), tracker);
+        return Ok(None);
+    }
+    let e = match item(p) {
+        Ok(it) => return Ok(Some(it)),
+        Err(e) => e,
+    };
+    let is_gone = std::fs::symlink_metadata(crate::wide::verbatim(p))
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+    let root = p.ancestors().last();
+    if !is_gone || !root.is_some_and(|r| std::fs::metadata(r).is_ok()) {
+        return Err(e);
+    }
+    trace!("shell: {} is gone ({e})", p.display());
+    let code = (e.downcast_ref::<windows_core::Error>()).map_or(E_FAIL, |e| e.code());
+    not_given(p, code, tracker);
+    Ok(None)
 }
 
 /// What an operation of the shell's engine is given to open no window: no progress, no question
@@ -225,22 +321,59 @@ pub(super) fn transfer_through_engine(
         Op::Move
     };
     needs_shell(op_kind)?;
+    if crate::wide::may_name_another(dest_dir) {
+        // (nor would it be the folder meant)
+        let code = ERROR_INVALID_NAME.to_hresult();
+        sources.iter().for_each(|s| not_given(s, code, &tracker));
+        return Ok(!tracker.cancelled());
+    }
     #[cfg(test)]
     let flags = flags | SAYS_YES.get();
-    let (sources, dest_dir) = (sources.to_vec(), dest_dir.to_path_buf());
-    let wide_name = |n: &Option<OsString>| n.as_ref().map(wide);
-    let names: Vec<Option<Vec<u16>>> = names.iter().map(wide_name).collect();
+    let (mut kept, mut wide_names) = (Vec::new(), Vec::new());
+    for (i, s) in sources.iter().enumerate() {
+        let name = names.get(i).and_then(Option::as_ref);
+        match shell_reads(s, true, &tracker) {
+            None => return Ok(false),
+            Some(true) => {
+                kept.push(s.clone());
+                wide_names.push(name.map(wide));
+                continue;
+            }
+            Some(false) => {}
+        }
+        // (on one volume and to a free name it needs no shell: nothing goes through it)
+        let at = (name.map(OsString::as_os_str).or(s.file_name()))
+            .map(|n| dest_dir.join(n))
+            .filter(|at| kind == Transfer::Move && path_key(at) != path_key(s));
+        match at {
+            Some(at) if rename_no_replace(s, &at).is_ok() => {
+                tracker.lands(&at);
+                lock(&tracker.results).push((s.clone(), at));
+            }
+            _ => not_given(s, ERROR_INVALID_NAME.to_hresult(), &tracker),
+        }
+    }
+    let (sources, names, dest_dir) = (kept, wide_names, dest_dir.to_path_buf());
+    if sources.is_empty() {
+        return Ok(!tracker.cancelled());
+    }
     engine(op_kind, move |life| {
         let _no_box = NoErrorBox::when(tracker.quiet);
         let op = new_op(flags, tracker.quiet)?;
         let dest = item(&dest_dir)?;
         let mut asked = Vec::new();
+        let mut given = 0;
         for (i, s) in sources.iter().enumerate() {
-            let it = item(s)?;
+            if tracker.cancelled() {
+                return Ok(false);
+            }
+            let it = item_or_gone(s, &tracker)?;
+            life.beat();
+            let Some(it) = it else { continue };
+            given += 1;
             if tracker.quiet {
                 asked.extend(item_path(&it).map(|shell| (shell, s.clone())));
             }
-            life.beat();
             let name = names.get(i).and_then(Option::as_ref);
             let name = name.map_or(PCWSTR::null(), |n| PCWSTR(n.as_ptr()));
             // SAFETY: `op`, `it` and `dest` are live shell objects of this apartment; `name` is
@@ -254,6 +387,10 @@ pub(super) fn transfer_through_engine(
                     Transfer::Move => op.MoveItem(&it, &dest, name, None)?,
                 }
             }
+        }
+        if given == 0 {
+            // (an operation with nothing in it is an error of the engine)
+            return Ok(!tracker.cancelled());
         }
         perform_tracked(&op, tracker, life, AsAsked::of(asked))
     })
@@ -331,6 +468,9 @@ pub struct Tracker {
     pub ask: Option<Box<Ask>>,
     /// What the shell's engine said for each item it could not do, and the item.
     pub failures: Mutex<Vec<(HRESULT, Option<PathBuf>)>>,
+    /// Items the shell's engine was not given, with Windows' code (gone when it was to have them, or
+    /// that it would take for the one beside them): the others went on. Told apart from `failures`, which says that the engine named what it left.
+    pub gone: Mutex<Vec<(PathBuf, HRESULT)>>,
     /// Asked (on the worker thread, blocking) before a copy that does not fit. Without it
     /// the copy starts anyway.
     pub no_room: Option<Box<AskRoom>>,
@@ -436,6 +576,8 @@ pub enum Kept {
     Elsewhere,
     /// It was not kept: the replace removes it.
     No,
+    /// It was not kept, though the bin may take it ([`bin_out_of_reach`]): it is not replaced.
+    Refused,
 }
 
 impl Tracker {
@@ -451,6 +593,7 @@ impl Tracker {
             paused: Arc::default(),
             ask: None,
             failures: Mutex::default(),
+            gone: Mutex::default(),
             no_room: None,
             on_replaced: None,
             binned: Arc::default(),
@@ -488,7 +631,7 @@ impl Tracker {
     /// `made` of it is there: a code that is no error does not say so (« ignored » is one). The
     /// person's failures are told as they come.
     fn tried(&self, hr: HRESULT, item: Option<PathBuf>, made: Option<&Path>) {
-        let there = || made.is_some_and(|p| std::fs::symlink_metadata(p).is_ok());
+        let there = || made.is_some_and(|p| exact::symlink_metadata(p).is_ok());
         let mut failures = lock(&self.failures);
         if self.quiet && item.is_some() && !is_stop(hr) {
             let before = failures.iter().position(|(_, p)| *p == item);
@@ -528,7 +671,7 @@ impl Tracker {
         let Some(still) = &self.still else {
             return false;
         };
-        let now = std::fs::symlink_metadata(p);
+        let now = exact::symlink_metadata(p);
         let changed = match now {
             Ok(m) => !still(p, Some(&m)),
             Err(e) => e.kind() == std::io::ErrorKind::NotFound || !still(p, None),
@@ -547,8 +690,11 @@ impl Tracker {
         let (binned, quiet) = (self.binned.clone(), self.quiet);
         self.on_replaced = Some(Box::new(move |old| {
             let at = recycle_replaced(old, quiet);
-            if std::fs::symlink_metadata(old).is_ok() {
-                return Kept::No;
+            if exact::symlink_metadata(old).is_ok() {
+                return match bin_out_of_reach(old) {
+                    true => Kept::Refused,
+                    false => Kept::No,
+                };
             }
             if let Some(at) = at {
                 lock(&binned).push((old.to_path_buf(), at));
@@ -562,6 +708,13 @@ impl Tracker {
     #[cfg(test)]
     pub(crate) fn spares(&self, p: &Path) {
         lock(&self.unrecyclable).push(p.to_path_buf());
+    }
+
+    /// Holds this thread while the operation is paused and not cancelled.
+    fn wait_if_paused(&self) {
+        while self.paused.load(Ordering::Relaxed) && !self.cancelled() {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
     }
 
     /// Whether the operation was cancelled.
@@ -675,7 +828,7 @@ impl Sink {
         };
         let Some(name) = name else { return Ok(()) };
         let at = dir.join(name);
-        if std::fs::symlink_metadata(&at).is_ok() {
+        if exact::symlink_metadata(&at).is_ok() {
             if self.tracker.quiet {
                 let from = item.and_then(item_path);
                 return self.over(from.map(|p| self.asked.name(p)), &at);
@@ -704,9 +857,7 @@ impl Sink {
         // "Pause": the shell's engine has no pause of its own, but it calls its sink on the
         // thread that does the work, before and after every item and for its progress, so
         // waiting here holds it.
-        while self.tracker.paused.load(Ordering::Relaxed) && !self.tracker.cancelled() {
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
+        self.tracker.wait_if_paused();
         if self.tracker.cancelled() {
             Err(E_ABORT.into())
         } else {
@@ -996,7 +1147,7 @@ fn resolved(p: &Path) -> PathBuf {
     let mut tail: Vec<std::ffi::OsString> = Vec::new();
     let mut cur = p.to_path_buf();
     loop {
-        if let Ok(real) = std::fs::canonicalize(&cur) {
+        if let Ok(real) = exact::canonicalize(&cur) {
             return tail.iter().rev().fold(real, |acc, n| acc.join(n));
         }
         match (
@@ -1029,7 +1180,7 @@ pub fn real_path(p: &Path) -> Option<PathBuf> {
         .access_mode(0)
         .share_mode(7)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(p)
+        .open(exact::exact(p))
         .ok()?;
     let mut buf = vec![0u16; 1024];
     loop {
@@ -1060,7 +1211,7 @@ pub fn lands_inside(dest_dir: &Path, src: &Path) -> bool {
         return true;
     }
     // a link or junction at the destination (or `subst`, a mapped drive against its share, an 8.3 name) leading back into the source
-    match std::fs::symlink_metadata(src) {
+    match exact::symlink_metadata(src) {
         Ok(m) if m.is_dir() && !super::fastcopy::is_reparse(&m) => {
             name_inside(&resolved(dest_dir), &resolved(src))
         }
@@ -1076,7 +1227,7 @@ pub fn lands_inside(dest_dir: &Path, src: &Path) -> bool {
 /// [`IntoOwnFolder`] for the first source folder that `dest_dir` is in.
 pub fn refuse_into_own_folder(sources: &[PathBuf], dest_dir: &Path) -> anyhow::Result<()> {
     for s in sources {
-        let is_dir = std::fs::symlink_metadata(s)
+        let is_dir = exact::symlink_metadata(s)
             .map(|m| m.is_dir())
             .unwrap_or(false);
         if is_dir && lands_inside(dest_dir, s) {
@@ -1179,7 +1330,7 @@ pub fn new_staging(named: &dyn Fn(u32) -> PathBuf) -> std::io::Result<PathBuf> {
     loop {
         let at = named(NEXT.fetch_add(1, Ordering::Relaxed));
         tries += 1;
-        match std::fs::create_dir(&at) {
+        match exact::create_dir(&at) {
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < TRIES => {}
             made => return made.map(|()| at),
         }
@@ -1355,7 +1506,7 @@ fn recycle_sparing(
         &|p: &Path| {
             !super::fastrecycle::on_fixed_drive(p) || super::fastrecycle::bin_settings(p).disabled
         },
-        &|p: &Path| p.symlink_metadata().is_ok(),
+        &|p: &Path| exact::symlink_metadata(p).is_ok(),
         &mut spared,
     );
     tracker.spare_unrecyclable.store(false, Ordering::Relaxed);
@@ -1415,6 +1566,14 @@ pub(crate) fn delete_through_engine(
     } else {
         Op::RecycleDelete
     };
+    // (the engine would delete the item beside it; a folder that goes to the bin is only renamed)
+    let Some(paths) = for_the_shell(paths, permanent, &tracker) else {
+        return Ok(false);
+    };
+    if paths.is_empty() {
+        return Ok(!tracker.cancelled());
+    }
+    let paths = paths.as_slice();
     if tracker.quiet {
         // (Hold's own way has said why: `delete_permanent`)
         anyhow::ensure!(!permanent, "a quiet delete never calls the shell");
@@ -1454,7 +1613,11 @@ pub(crate) fn delete_through_engine(
     if spared.is_empty() || tracker.cancelled() || !matches!(result, Ok(true)) {
         return result;
     }
-    run(&spared, true)
+    // (what Windows asks about would go for good: it goes through a folder)
+    match for_the_shell(&spared, true, &tracker) {
+        Some(spared) if !spared.is_empty() => run(&spared, true),
+        _ => Ok(!tracker.cancelled()),
+    }
 }
 
 /// The engine's part of a quiet recycle: what the bin does not take stays where it is
@@ -1583,6 +1746,37 @@ pub fn recycle_replaced(old: &Path, quiet: bool) -> Option<PathBuf> {
         .iter()
         .find(|(o, _)| o == old)
         .map(|(_, at)| at.clone())
+}
+
+/// Puts on `new`, the file about to take the place of one whose attributes are `old`, that one's
+/// Hidden and System attributes: Explorer shows it as it showed the old one.
+///
+/// # Errors
+///
+/// Windows' refusal to read or to change `new`'s attributes.
+pub fn keep_hidden_system(old: u32, new: &Path) -> std::io::Result<()> {
+    use windows::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_SYSTEM,
+        FILE_FLAGS_AND_ATTRIBUTES, GetFileAttributesW, SetFileAttributesW,
+    };
+    let kept = old & (FILE_ATTRIBUTE_HIDDEN.0 | FILE_ATTRIBUTE_SYSTEM.0);
+    if kept == 0 {
+        return Ok(());
+    }
+    let w = wide(new);
+    // SAFETY: `w` is NUL-terminated and outlives both calls.
+    // https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-getfileattributesw
+    // https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-setfileattributesw
+    unsafe {
+        let now = GetFileAttributesW(PCWSTR(w.as_ptr()));
+        if now == u32::MAX {
+            return Err(std::io::Error::last_os_error());
+        }
+        // (« normal » is only ever alone)
+        let attributes = (now & !FILE_ATTRIBUTE_NORMAL.0) | kept;
+        SetFileAttributesW(PCWSTR(w.as_ptr()), FILE_FLAGS_AND_ATTRIBUTES(attributes))
+            .map_err(std::io::Error::from)
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1730,10 +1924,10 @@ fn make_folder(dir: &Path, name: &str, quiet: bool) -> anyhow::Result<NewFolder>
         cur.push(part);
         refuse_misread_name(&cur, part)?;
         let last = i + 1 == parts.len();
-        if !last && cur.is_dir() {
+        if !last && exact::is_dir(&cur) {
             continue;
         }
-        match std::fs::create_dir(&cur) {
+        match exact::create_dir(&cur) {
             Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && !quiet => {
                 new_item_by_shell(&cur, true)?;
             }
@@ -1784,7 +1978,7 @@ pub fn new_text_file_quietly(dir: &Path, name: &str) -> std::io::Result<PathBuf>
     std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(&p)?;
+        .open(exact::exact(&p))?;
     Ok(p)
 }
 
@@ -1804,10 +1998,10 @@ pub fn new_file_with(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<Pa
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(&p)?;
+        .open(exact::exact(&p))?;
     if let Err(e) = file.write_all(bytes).and_then(|()| file.flush()) {
         drop(file);
-        let _ = std::fs::remove_file(&p);
+        let _ = exact::remove_file(&p);
         return Err(e);
     }
     Ok(p)
@@ -1858,12 +2052,12 @@ fn new_item_by_shell(p: &Path, folder: bool) -> anyhow::Result<()> {
 /// `stem` + `ext` in `dir` if that is free, else `stem (2)` + `ext`, `stem (3)`…
 pub fn unique_name(dir: &Path, stem: &str, ext: &str) -> PathBuf {
     let first = dir.join(format!("{stem}{ext}"));
-    if std::fs::symlink_metadata(&first).is_err() {
+    if exact::symlink_metadata(&first).is_err() {
         return first;
     }
     (2u32..)
         .map(|i| dir.join(format!("{stem} ({i}){ext}")))
-        .find(|p| std::fs::symlink_metadata(p).is_err())
+        .find(|p| exact::symlink_metadata(p).is_err())
         .unwrap_or(first)
 }
 
