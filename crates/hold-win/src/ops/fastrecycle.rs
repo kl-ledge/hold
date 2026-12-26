@@ -42,9 +42,10 @@ use windows::core::{HRESULT, PCWSTR, PWSTR};
 
 use super::bin_reads::{READS, What};
 use super::fileops::{Tracker, hresult, lock, plain_key};
+use crate::exact;
 use crate::read::is_online_only;
 use crate::trace::trace;
-use crate::wide::{from_wide, long_path, wide};
+use crate::wide::{from_wide, long_path, may_name_another, wide};
 
 /// The `$I` file's content for an item of `size` bytes that came from `original`, recycled
 /// at `deleted` (FILETIME).
@@ -63,12 +64,12 @@ pub fn info_bytes(size: u64, deleted: u64, original: &str) -> Vec<u8> {
 
 /// The name an item gets in the bin, from six characters: `$R` + them + the item's
 /// extension (as Windows names them; a folder with a dot in its name keeps that "extension"
-/// too).
+/// too). Never one that ends in a dot or a space, which Windows would read as another.
 pub fn bin_names(item: &Path, six: &str) -> (String, String) {
-    let ext = item
-        .extension()
+    let ext = (item.extension())
         .map(|e| format!(".{}", e.to_string_lossy()))
         .unwrap_or_default();
+    let ext = ext.trim_end_matches(['.', ' ']);
     (format!("$R{six}{ext}"), format!("$I{six}{ext}"))
 }
 
@@ -93,7 +94,7 @@ fn attrs_of(m: &std::fs::Metadata) -> u32 {
 /// followed: their targets are not moved). The second answer says whether the item or
 /// anything under it lives only in the cloud. Such a folder is not entered.
 fn size_of(p: &Path) -> (u64, bool) {
-    let Ok(m) = std::fs::symlink_metadata(p) else {
+    let Ok(m) = exact::symlink_metadata(p) else {
         return (0, false);
     };
     let cloud = is_online_only(attrs_of(&m));
@@ -104,7 +105,7 @@ fn size_of(p: &Path) -> (u64, bool) {
     let mut cloud = false;
     let mut stack = vec![p.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&dir) else {
+        let Ok(rd) = exact::read_dir(&dir) else {
             continue;
         };
         for e in rd.flatten() {
@@ -124,14 +125,14 @@ fn size_of(p: &Path) -> (u64, bool) {
 
 /// [`size_of`] with a folder's subfolders shared among a few threads.
 pub(crate) fn size_of_parallel(p: &Path) -> (u64, bool) {
-    let Ok(m) = std::fs::symlink_metadata(p) else {
+    let Ok(m) = exact::symlink_metadata(p) else {
         return (0, false);
     };
     let cloud = is_online_only(attrs_of(&m));
     if !m.is_dir() || cloud {
         return (m.len(), cloud);
     }
-    let Ok(rd) = std::fs::read_dir(p) else {
+    let Ok(rd) = exact::read_dir(p) else {
         return (0, false);
     };
     let mut total = 0;
@@ -325,7 +326,7 @@ fn now_filetime() -> u64 {
 fn is_reparse(p: &Path) -> bool {
     use std::os::windows::fs::MetadataExt;
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-    std::fs::symlink_metadata(p).map_or(true, |m| {
+    exact::symlink_metadata(p).map_or(true, |m| {
         m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
     })
 }
@@ -481,6 +482,12 @@ fn wait_unless_cancelled(tracker: &Tracker, wait: std::time::Duration) -> bool {
 const THREADS: usize = 4;
 const PER_THREAD: usize = 8;
 
+#[cfg(test)]
+std::thread_local! {
+    /// Set by a test: on this thread [`recycle`] does nothing, as with a bin that is nearly full.
+    pub(crate) static GIVES_BACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Sends what it can of `paths` to the Recycle Bin by renaming (see the module notes) and
 /// returns the rest, for the shell's engine. Each item done is added to `tracker.results` as
 /// (original, its `$R` path), as the engine does; one that is no longer what the asker saw goes in
@@ -489,6 +496,10 @@ const PER_THREAD: usize = 8;
 /// come back) when the drive or the bin is not one this way is sure for.
 pub fn recycle(paths: &[PathBuf], tracker: &Arc<Tracker>) -> Vec<PathBuf> {
     let all = || paths.to_vec();
+    #[cfg(test)]
+    if GIVES_BACK.get() {
+        return all();
+    }
     let Some(root) = paths.first().and_then(|p| drive_root(p)) else {
         return all();
     };
@@ -581,7 +592,7 @@ pub fn recycle(paths: &[PathBuf], tracker: &Arc<Tracker>) -> Vec<PathBuf> {
             .filter(|(i, end)| matches!(end, End::Left(_)) && sizes.get(*i).is_some_and(|s| !s.1))
             .map(|(i, _)| i)
             // (one gone is not held: no wait for it)
-            .filter(|i| std::fs::symlink_metadata(&paths[*i]).is_ok())
+            .filter(|i| exact::symlink_metadata(&paths[*i]).is_ok())
             .collect();
         if again.is_empty() || !wait_unless_cancelled(tracker, wait) {
             break;
@@ -798,7 +809,7 @@ fn held(root: &str) -> Option<u64> {
 /// Bytes in a file or a folder, links not followed; 0 for nothing there. `None` when a part of it
 /// cannot be read or is only in the cloud (listing it would fetch it), or once `stop` says so.
 fn measure(p: &Path, stop: &dyn Fn() -> bool) -> Option<u64> {
-    let top = match std::fs::symlink_metadata(p) {
+    let top = match exact::symlink_metadata(p) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(0),
         top => top.ok()?,
     };
@@ -812,7 +823,7 @@ fn measure(p: &Path, stop: &dyn Fn() -> bool) -> Option<u64> {
     let mut total = 0u64;
     let mut stack = vec![p.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        for (n, e) in std::fs::read_dir(&dir).ok()?.enumerate() {
+        for (n, e) in exact::read_dir(&dir).ok()?.enumerate() {
             if n % 256 == 0 && stop() {
                 return None;
             }
@@ -899,7 +910,7 @@ fn recycle_one(
     seed: &mut u64,
     tracker: &Tracker,
 ) -> End {
-    let is_dir = match std::fs::symlink_metadata(p) {
+    let is_dir = match exact::symlink_metadata(p) {
         Ok(m) => m.is_dir(),
         Err(_) if tracker.no_longer(p) => return End::Changed,
         Err(e) => return End::Left(hresult(&e)),
@@ -1007,6 +1018,10 @@ pub(crate) fn notify_bin() {
 /// Tells open folder windows (Explorer's, the desktop) that the item is gone, as the engine
 /// does.
 fn notify_gone(p: &Path, is_dir: bool) {
+    // (Windows would take it for the one beside it, which is still there)
+    if may_name_another(p) {
+        return;
+    }
     use windows::Win32::UI::Shell::{SHCNE_DELETE, SHCNE_RMDIR, SHCNF_PATHW, SHChangeNotify};
     let w = wide(p);
     // SAFETY: a NUL-terminated path, read during the call.

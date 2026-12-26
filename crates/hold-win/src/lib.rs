@@ -28,6 +28,7 @@ pub mod dnd;
 pub mod drives;
 pub mod drop_target;
 pub mod env;
+pub mod exact;
 pub mod extpin;
 pub mod idle;
 pub mod index_dir;
