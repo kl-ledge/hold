@@ -190,18 +190,6 @@ impl Walk {
             git_dir.join("config.worktree"),
         ];
         configs.dedup();
-        // (the names of the objects, as git takes them: from the repository's own config
-        // alone, nothing it includes)
-        let sha256 = self
-            .read(&common.join("config"))
-            .ok()?
-            .is_some_and(|bytes| {
-                entries(&String::from_utf8_lossy(&bytes))
-                    .iter()
-                    .rev()
-                    .find(|(s, k, _)| s == "extensions" && k == "objectformat")
-                    .is_some_and(|(_, _, v)| v.trim().eq_ignore_ascii_case("sha256"))
-            });
         for file in configs {
             self.config(&file, &git_dir, root, 0)?;
         }
@@ -210,8 +198,7 @@ impl Walk {
             // (git reads a submodule's HEAD to refresh the index, whatever --ignore-submodules
             // says, and the index is the repository's: each submodule is checked the same way;
             // theirs are not read)
-            let hash = if sha256 { 32 } else { 20 };
-            for path in self.index_gitlinks(&git_dir, &common, hash)? {
+            for path in self.index_gitlinks(&git_dir, &common)? {
                 let sub = root.join(&path);
                 self.allowed(&sub)?;
                 self.links(&sub, 0)?;
@@ -244,7 +231,7 @@ impl Walk {
                 ("core", "excludesfile" | "attributesfile") => {
                     self.follow(root, &value)?;
                 }
-                ("include" | "includeif", "path") => {
+                (s, "path") if s == "include" || s.starts_with("includeif.") => {
                     let included = self.follow(here, &value)?;
                     if !value.trim().starts_with('~') {
                         self.config(&included, git_dir, root, depth + 1)?;
@@ -283,7 +270,8 @@ impl Walk {
     /// The submodules' paths in the index of `git_dir` and in the shared indexes a split
     /// index keeps beside it (`sharedindex.*`, all read: a superset). `None` when an index
     /// cannot be read as one (or is there and cannot be read at all): git is not to run on it.
-    fn index_gitlinks(&self, git_dir: &Path, common: &Path, hash: usize) -> Option<Vec<String>> {
+    /// Each is read by [`submodules`].
+    fn index_gitlinks(&self, git_dir: &Path, common: &Path) -> Option<Vec<String>> {
         let mut files = vec![git_dir.join("index")];
         for dir in [git_dir, common] {
             if let Ok(read) = std::fs::read_dir(dir) {
@@ -297,18 +285,40 @@ impl Walk {
         let mut out = Vec::new();
         for file in files {
             if let Some(bytes) = self.read(&file).ok()? {
-                out.extend(gitlinks(&bytes, hash)?);
+                out.extend(submodules(&bytes)?);
             }
         }
         Some(out)
     }
 }
 
-/// The paths of the submodule entries (mode 160000) of an index file, versions 2 to 4. The
-/// file comes from a folder someone else wrote: every length and count is checked against the
-/// bytes there are, and `None` (git is not run) for anything git itself would refuse: another
-/// version, a cut entry, an extension git must know and is not one of its own.
-pub(super) fn gitlinks(index: &[u8], hash: usize) -> Option<Vec<String>> {
+/// The submodules of an index file, to be looked at: what [`gitlinks`] finds with names of
+/// objects of either size (whichever git reads it with, its submodules are among them, however
+/// the repository's settings are read here). `None` when neither size reads it, or when one of
+/// the paths is not one git writes, from either read: the index is not read, and nothing is
+/// looked at where such a path leads.
+pub(super) fn submodules(index: &[u8]) -> Option<Vec<String>> {
+    let (sha1, sha256) = (gitlinks(index, 20), gitlinks(index, 32));
+    if sha1.is_none() && sha256.is_none() {
+        return None;
+    }
+    sha1.into_iter()
+        .chain(sha256)
+        .flatten()
+        .map(|name| {
+            path_ok(&name)
+                .then_some(name)
+                .and_then(|n| String::from_utf8(n).ok())
+        })
+        .collect()
+}
+
+/// The paths of the submodule entries (mode 160000) of an index file, versions 2 to 4, read
+/// with names of objects of `hash` bytes. The file comes from a folder someone else wrote:
+/// every length and count is checked against the bytes there are, and `None` for anything git
+/// itself would refuse: another version, a cut entry or name, an extension git must know and
+/// is not one of its own.
+pub(super) fn gitlinks(index: &[u8], hash: usize) -> Option<Vec<Vec<u8>>> {
     let u32_at = |at: usize| {
         index
             .get(at..at + 4)
@@ -333,12 +343,12 @@ pub(super) fn gitlinks(index: &[u8], hash: usize) -> Option<Vec<String>> {
         if version >= 3 && flags & 0x4000 != 0 {
             p += 2;
         }
-        // git takes the name's length from the flags (the whole name, in version 4 too), and
-        // looks for the NUL only when it is 0xFFF, too long to be told: the same here, and a
-        // name that holds a NUL or is not followed by one is refused, never read otherwise
+        // the name, cut where git cuts it: so many bytes as the flags tell (the whole name, in
+        // version 4 too), up to the NUL only when they tell 0xFFF, too long to be told; a NUL
+        // within is git's to keep (a submodule's path holding one is refused afterwards)
         let told = usize::from(flags & 0xFFF);
         if version == 4 {
-            // (the name: so many bytes cut from the previous one, then the rest)
+            // (so many bytes cut from the previous name, then the rest)
             let mut c = *index.get(p)?;
             p += 1;
             let mut cut = usize::from(c & 127);
@@ -358,26 +368,15 @@ pub(super) fn gitlinks(index: &[u8], hash: usize) -> Option<Vec<String>> {
             };
             let end = name_end(index, p, rest)?;
             name.extend_from_slice(&index[p..end]);
-            if told == 0xFFF && name.len() < 0xFFF {
-                return None;
-            }
             at = end + 1;
         } else {
             let end = name_end(index, p, (told != 0xFFF).then_some(told))?;
-            if told == 0xFFF && end - p < 0xFFF {
-                return None;
-            }
             name = index[p..end].to_vec();
             // (entries are padded with NULs to a multiple of 8 bytes)
             at += (end - at + 8) & !7;
         }
         if mode == 0o160000 {
-            // (a submodule's path is joined to the folder and looked at: only one git would
-            // write, else the index is not read; not UTF-8, it could not be looked at as is)
-            if !path_ok(&name) {
-                return None;
-            }
-            out.push(String::from_utf8(name.clone()).ok()?);
+            out.push(name.clone());
         }
     }
     // the extensions, up to the checksum: an unknown one in capitals is one git must know
@@ -398,14 +397,14 @@ pub(super) fn gitlinks(index: &[u8], hash: usize) -> Option<Vec<String>> {
     (at == end).then_some(out)
 }
 
-/// Where a name starting at `p` ends (its NUL): `len` bytes on, when told, with no NUL among
-/// them and one after; else at the first NUL.
+/// Where a name starting at `p` ends, as git reads it: `len` bytes on when told (the byte
+/// after it there, as git copies it), else at the first NUL.
 fn name_end(index: &[u8], p: usize, len: Option<usize>) -> Option<usize> {
     match len {
         Some(len) => {
             let end = p.checked_add(len)?;
-            let bytes = index.get(p..end)?;
-            (!bytes.contains(&0) && *index.get(end)? == 0).then_some(end)
+            index.get(end)?;
+            Some(end)
         }
         None => Some(p + index.get(p..)?.iter().position(|&b| b == 0)?),
     }
@@ -416,6 +415,7 @@ fn name_end(index: &[u8], p: usize, len: Option<usize>) -> Option<usize> {
 /// Windows). Anything else: the index was not written by git, and is not read.
 fn path_ok(name: &[u8]) -> bool {
     !name.is_empty()
+        && !name.contains(&0)
         && !name.contains(&b'\\')
         && !name.contains(&b':')
         && name.split(|&b| b == b'/').all(|part| {
@@ -450,8 +450,9 @@ fn unquote(line: &str) -> String {
     out
 }
 
-/// The settings of a git config file: (section, key, value), section and key in lower case, the
-/// subsection left out; the value as git reads it (quotes, escapes, `\` at the end of a line,
+/// The settings of a git config file: (section, key, value), section and key in lower case,
+/// as git names them: `[includeIf "x"]` is `includeif.x` (the subsection as written), and
+/// `[core "x"]` is not `core`; the value as git reads it (quotes, escapes, `\` at the end of a line,
 /// comments).
 pub(super) fn entries(text: &str) -> Vec<(String, String, String)> {
     let mut out = Vec::new();
@@ -475,26 +476,31 @@ pub(super) fn entries(text: &str) -> Vec<(String, String, String)> {
             '[' => {
                 chars.next();
                 let mut name = String::new();
+                let mut sub = None;
                 while let Some(c) = chars.next() {
                     match c {
                         ']' | '\n' => break,
                         '"' => {
-                            // (the subsection: read past, escapes and all)
+                            // (the subsection, as written, escapes taken)
+                            let mut text = String::new();
                             while let Some(c) = chars.next() {
                                 match c {
-                                    '\\' => {
-                                        chars.next();
-                                    }
+                                    '\\' => text.extend(chars.next()),
                                     '"' | '\n' => break,
-                                    _ => {}
+                                    c => text.push(c),
                                 }
                             }
+                            sub = Some(text);
                         }
                         c if c.is_whitespace() => {}
                         c => name.push(c),
                     }
                 }
                 section = name.to_lowercase();
+                if let Some(sub) = sub {
+                    section.push('.');
+                    section.push_str(&sub);
+                }
             }
             _ => {
                 let mut key = String::new();
