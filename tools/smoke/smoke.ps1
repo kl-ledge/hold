@@ -75,6 +75,7 @@ function Step([string]$Name, [scriptblock]$Body) {
 . (Join-Path $PSScriptRoot 'fixtures.ps1')
 . (Join-Path $PSScriptRoot 'agents.ps1')
 . (Join-Path $PSScriptRoot 'compare.ps1')
+. (Join-Path $PSScriptRoot 'links.ps1')
 . (Join-Path $PSScriptRoot 'installer.ps1')
 . (Join-Path $PSScriptRoot 'limit.ps1')
 
@@ -177,7 +178,7 @@ function Reset-Panes {
     for ($i = 0; $i -lt 12; $i++) {
         $s = Get-State
         $t = $s.panes[$s.activePane].tab
-        if ($s.viewer -or $s.dialog -or $s.ops.question -or (Test-Panel)) { Send-Keys 'Escape' }
+        if ($s.viewer -or $s.dialog -or $s.ops.question -or $s.link -or (Test-Panel)) { Send-Keys 'Escape' }
         elseif ($s.preview) { Send-Keys 'Ctrl+Q' }
         elseif ($s.diskUsage) { Send-Keys 'Ctrl+Shift+U' }
         elseif ($s.activePane -ne 0) { Send-Keys 'Tab' }
@@ -861,6 +862,8 @@ try {
 
     # ---- « Comparer les dossiers », on two folders of its own ----
     Test-Compare $Work
+    # ---- « Créer un lien » (lot 8): Ctrl Maj F5, two shortcuts ----
+    Test-Links $Work
 
     # ---- an agent, over hold-mcp.exe ----
     try { Test-Agents $Mcp $Work }

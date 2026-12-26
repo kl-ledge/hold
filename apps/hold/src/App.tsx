@@ -23,6 +23,7 @@ import { Summary } from "./views/Summary";
 import { useMedia } from "./lib/useNarrow";
 import { MaskDialog } from "./views/MaskDialog";
 import { CompareDialog } from "./views/CompareDialog";
+import { LinkDialog } from "./views/LinkDialog";
 import { MultiRenameDialog } from "./views/MultiRenameDialog";
 import { OpDialog, RoomDialog } from "./views/OpDialog";
 import { Pane } from "./views/Pane";
@@ -141,6 +142,7 @@ export function App() {
       snapshot.ops.question !== null ||
       snapshot.advanced !== null ||
       snapshot.multiRename !== null ||
+      snapshot.link !== null ||
       // (F3 in « Comparer les dossiers »: the viewer above it has the keyboard)
       (snapshot.compare !== null && snapshot.viewer === null));
   // the mask dialog: « Marquer » (true) or « Démarquer » (false), on the active tab then
@@ -742,6 +744,7 @@ export function App() {
       </div>
       {snapshot?.functionBar && <FunctionBar keys={snapshot.functionKeys} act={act} />}
       {snapshot?.multiRename && <MultiRenameDialog key={snapshot.multiRename.id} view={snapshot.multiRename} />}
+      {snapshot?.link && <LinkDialog key={snapshot.link.id} view={snapshot.link} />}
       {snapshot?.compare && <CompareDialog key={snapshot.compare.id} view={snapshot.compare} under={snapshot.viewer !== null} />}
       {maskOn && <MaskDialog key={`${maskOn.mark}`} tab={maskOn.tab} mark={maskOn.mark} onClose={closeMask} />}
       {snapshot && <CopiesWindow ops={snapshot.ops} />}
