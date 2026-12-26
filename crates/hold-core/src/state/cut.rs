@@ -22,6 +22,8 @@ pub(crate) const SHOW_CUT_COPIES: bool = false;
 pub(super) struct Cut {
     id: CutId,
     copy: CutCopy,
+    /// Why its last resume did nothing.
+    refused: Option<String>,
 }
 
 /// The band above the cut copies (mockup lot 8).
@@ -33,7 +35,11 @@ impl Core {
         for copy in found {
             self.ops.next_cut += 1;
             let id = CutId(self.ops.next_cut);
-            self.ops.cut.push(Cut { id, copy });
+            self.ops.cut.push(Cut {
+                id,
+                copy,
+                refused: None,
+            });
         }
         if SHOW_CUT_COPIES && !self.ops.cut.is_empty() {
             self.ops.window = OpsWindow::Open;
@@ -83,8 +89,9 @@ impl Core {
     }
 
     /// The resume of `work` ended (`kept`: it did not happen, its journal stays, or it left the
-    /// queue before it started): the cut copy comes back as it was, else it is forgotten.
-    pub(super) fn cut_resumed(&mut self, work: &Work, kept: bool) {
+    /// queue before it started): the cut copy comes back, saying why (`why`), else it is
+    /// forgotten.
+    pub(super) fn cut_resumed(&mut self, work: &Work, kept: bool, why: Option<String>) {
         let Work::Resume { journal, .. } = work else {
             return;
         };
@@ -96,8 +103,9 @@ impl Core {
         else {
             return;
         };
-        let cut = self.ops.resuming.remove(at);
+        let mut cut = self.ops.resuming.remove(at);
         if kept {
+            cut.refused = why;
             self.ops.cut.push(cut);
             self.ops.cut.sort_by_key(|c| c.id);
         }
@@ -110,7 +118,15 @@ impl Core {
         if let Some(at) = self.ops.cut.iter().position(|c| c.id == id) {
             fx.cut_discard.push(self.ops.cut.remove(at).copy.journal);
         }
+        // (the last card gone, the window closes)
+        self.tick_ops();
         fx
+    }
+
+    /// Whether cut copies' cards are in the copies window: some are left, and they show
+    /// ([`SHOW_CUT_COPIES`]).
+    pub(super) fn cuts_shown(&self) -> bool {
+        (SHOW_CUT_COPIES || self.ops.cut_shown) && !self.ops.cut.is_empty()
     }
 
     /// The cut copies' cards, the band above them and the window's header; `None` when there is
@@ -170,6 +186,7 @@ impl Core {
             missing: (missing.as_ref())
                 .map(|d| format!("{d} n’est pas branché : branchez-le pour reprendre.")),
             resume_off: missing.map(|d| format!("{d} n’est pas branché")),
+            refused: c.refused.clone(),
         }
     }
 
