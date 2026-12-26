@@ -551,6 +551,7 @@ fn rig_starting(index: impl FnOnce(Arc<Fake>) -> Arc<dyn FindIndex>) -> Rig {
             kept_sizes: None,
             search: Some(search),
             facts: None,
+            git: None,
             finder: None,
             measurer: None,
             berth: None,
