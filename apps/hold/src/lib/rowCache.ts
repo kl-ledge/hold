@@ -5,7 +5,7 @@
  * generation (Rust's `stale` refusal, or a late reply).
  */
 
-import type { Refusal, Row, RowsPage, TabId, View } from "./snapshot";
+import type { FileState, Refusal, Row, RowsPage, TabId, TagColor, View } from "./snapshot";
 
 /** Rows per page asked of Rust. */
 export const PAGE = 128;
@@ -31,12 +31,18 @@ export interface DrawnRow {
   generation: number;
   /** In a results tab: its « Dossier » column, `[shown, whole]`. */
   folder?: [shown: string, whole: string];
+  /** Its colour tags (lot 8), in the menu's order; absent when it has none. */
+  tags?: TagColor[];
+  /** Its Git state (lot 8): `null` for a clean row; absent while the state is not known. */
+  git?: FileState | null;
 }
 
-/** A page received: its rows, and their « Dossier » column in a results tab. */
+/** A page received: its rows, and their « Dossier » column in a results tab, their tags and Git states (lot 8). */
 interface Page {
   rows: Row[];
   folders: RowsPage["folders"];
+  tags: RowsPage["tags"];
+  git: RowsPage["git"];
 }
 
 /** The pages of one generation, by page number. */
@@ -149,7 +155,7 @@ export class RowCache {
     this.fetch(this.tab, generation, start, count).then(
       (page) => {
         if (typeof page === "string" || key !== this.key || page.generation !== this.generation) return;
-        this.pages.set(n, { rows: page.rows, folders: page.folders });
+        this.pages.set(n, { rows: page.rows, folders: page.folders, tags: page.tags, git: page.git });
         this.changed();
       },
       (error: unknown) => {
@@ -161,7 +167,8 @@ export class RowCache {
 }
 
 /**
- * Row `at` of a page, with its « Dossier » cell when the page has the column.
+ * Row `at` of a page, with its « Dossier » cell when the page has the column, its tags when it has some, its Git
+ * state when the page knows it.
  * @param page - The page.
  * @param at - The row's index in the page.
  * @param generation - The page's generation.
@@ -170,6 +177,11 @@ export class RowCache {
 function drawn(page: Page, at: number, generation: number): DrawnRow | undefined {
   const row = page.rows[at];
   if (!row) return undefined;
+  const out: DrawnRow = { row, generation };
   const folder = page.folders?.[at];
-  return folder ? { row, generation, folder } : { row, generation };
+  if (folder) out.folder = folder;
+  const tags = page.tags?.[at];
+  if (tags && tags.length > 0) out.tags = tags;
+  if (page.git) out.git = page.git[at] ?? null;
+  return out;
 }

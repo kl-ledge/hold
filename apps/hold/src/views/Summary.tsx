@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { gitLineText } from "../lib/gitTags";
 import type { TabView } from "../lib/snapshot";
 
 /** How long a listing runs before the summary says « Lecture… »: a folder read faster never flashes it. */
@@ -12,7 +13,9 @@ export const READING_DELAY = 100;
  * never shows the summary of the tab left. A search's results tab says where its search stands
  * instead: `Recherche… 12 430 fichiers lus · 37 trouvés · D:\Projets\2024\…`, then its end line.
  * Under 480 px of height the panes' lines fold and the active pane's is drawn at the right of the command line
- * (`className` `hold-cmdline-status`, spec 0.8.1).
+ * (`className` `hold-cmdline-status`, spec 0.8.1). In a Git repository the line starts with the branch, in full ink, and
+ * its ahead and behind: `main · 2 ↑ 1 ↓ · 3 dossiers · 9 fichiers`; past 3 s, `Git trop lent ici : état non montré · …`
+ * (lot 8, decision 257).
  * @param props - `tab`, the active tab's view; `className`, where it is drawn (`hold-summary` by default).
  * @returns The summary.
  */
@@ -48,5 +51,19 @@ function FolderSummary({ tab, className }: { tab: TabView; className: string }) 
     return () => clearTimeout(timer);
   }, [reading, key]);
   const holding = reading && !late && held.tab === tab.id;
-  return <div className={className}>{holding ? held.text : tab.summary}</div>;
+  const git = gitLineText(tab.git);
+  return (
+    <div className={className}>
+      {git &&
+        ("slow" in git ? (
+          `${git.slow} · `
+        ) : (
+          <>
+            <span className="hold-git-branch">{git.branch}</span>
+            {`${git.rest} · `}
+          </>
+        ))}
+      {holding ? held.text : tab.summary}
+    </div>
+  );
 }
