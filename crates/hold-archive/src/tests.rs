@@ -162,7 +162,7 @@ static N: AtomicU32 = AtomicU32::new(0);
 
 /// A fresh folder for a test, under one parent of the tests' own. The trees are not removed by the tests that make them, so
 /// the first call of a run removes those an earlier run left: every folder there older than an hour.
-fn tmp(tag: &str) -> PathBuf {
+pub(crate) fn tmp(tag: &str) -> PathBuf {
     static SWEEP: std::sync::Once = std::sync::Once::new();
     let base = std::env::temp_dir().join("hold-archive-tests");
     SWEEP.call_once(|| {
