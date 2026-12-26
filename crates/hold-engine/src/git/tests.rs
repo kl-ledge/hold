@@ -140,11 +140,20 @@ fn the_folder_s_path_from_the_root() {
     assert_eq!(rel_dir(Path::new("/r"), Path::new("/s")), None);
 }
 
+/// A script at `path`, written by a shell of its own: written here, a test running beside this
+/// one could fork while the file is open to write, and its child would keep it so till it runs
+/// its program, the script then refusing to run (« Text file busy », seen once in twelve runs).
 #[cfg(unix)]
 fn executable(path: &Path, text: &str) {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::write(path, text).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    use std::io::Write;
+    let mut sh = Command::new("sh")
+        .args(["-c", r#"cat > "$1" && chmod 755 "$1""#, "sh"])
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    sh.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+    assert!(sh.wait().unwrap().success());
 }
 
 #[cfg(unix)]
