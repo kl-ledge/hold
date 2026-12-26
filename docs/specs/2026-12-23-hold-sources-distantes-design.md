@@ -460,3 +460,17 @@ Toutes les questions des tours 1 et 2 sont tranchées comme recommandé, sauf la
 16. **Garder une adresse SFTP, FTP ou S3 tapée.** Décidé : proposer une fois, dans la ligne d'alerte, « Garder … comme connexion ». Écarté : ne rien proposer, ou l'enregistrer d'office.
 17. **Identifiants SMB retenus.** Décidé : l'identifiant Windows du serveur, partagé avec l'Explorateur (comme « Mémoriser mes informations »). Écarté : un secret propre à Hold, que l'Explorateur ne voit pas.
 18. **Création d'une connexion.** Décidé : le type d'abord (C), puis le formulaire du type. Non retenus : l'adresse d'abord (B), le sélecteur de type en fenêtre modale (A).
+
+## Décisions prises par Ledge
+
+Ajoutées le 2026-12-26. Le plan `docs/plans/2026-12-26-hold-sources-distantes.md` les détaille, et l'ADR 0008 donne les raisons et ce qui est écarté. Chaque PR ajoute les siennes, avec un numéro de son bloc.
+
+19. **Découpage** (confirmé par pilot-lead le 2026-12-26). Quatorze PR au lieu des quatre du « Découpage proposé » : back et front séparés ; le cadre commun coupé en socle, Paramètres › Connexions et barre latérale, juste après SMB ; F4 dans sa propre PR ; une PR de recette à la fin.
+20. **SMB** (confirmé par pilot-lead le 2026-12-26). Par l'API de Windows (`WNetAddConnection2W` avec `CONNECT_TEMPORARY`, `NetShareEnum`). Écarté : un client SMB en Rust. La case « Reconnecter la lettre à l'ouverture de session » est en question chez coord ; sa réponse sera la décision 28.
+21. **SFTP** (confirmé par pilot-lead le 2026-12-26). `russh` et `russh-sftp` sur `ring`, comme rustyfiles. Écarté : `ssh2`.
+22. **S3** (confirmé par pilot-lead le 2026-12-26). `aws-sdk-s3` et `aws-config`, sous trois conditions vérifiées au début de la PR 10 ; sinon un client mince, annoncé avant d'être écrit. Écartés : `rust-s3`, `object_store`.
+23. **Les secrets** (confirmé par pilot-lead le 2026-12-26, d'après la décision 3). Dans le Gestionnaire d'identification de Windows, cibles `Hold/<id>/password`, `Hold/<id>/secret-key`, `Hold/<id>/passphrase` ; SMB garde l'identifiant Windows du serveur (décision 17). Écarté : un fichier chiffré par DPAPI.
+24. **Hors du fil de la fenêtre** (confirmé par pilot-lead le 2026-12-26). Un runtime `tokio` à deux fils dans la crate `hold-remote`, une tâche par session, une interface bloquante pour `hold-engine`. Écart de forme avec « Ce qui tourne hors du fil de la fenêtre » : une tâche au lieu d'un fil du système, avec la même garantie. Écartés : un fil par session, un processus d'aide.
+25. **TLS et FTP** (confirmé par pilot-lead le 2026-12-26). `rustls` et `rustls-platform-verifier` (le magasin de certificats de Windows), enveloppés pour rendre la raison d'un échec et l'empreinte ; FTP par `suppaftp` avec rustls. Écartés : WinINet, `native-tls`.
+26. **Empreintes et sondes** (confirmé par pilot-lead le 2026-12-26). Empreintes SSH dans `~/.ssh/known_hosts` (décision 6) ; empreinte d'un certificat de confiance dans la connexion (`trustedCert`) ; ce que Hold sonde dans la connexion (`probed`) ; en mémoire pour une adresse tapée.
+27. **Modèle et touches** (confirmé par pilot-lead le 2026-12-26). `Location` distant désigné par l'`id` de connexion ; une voie par connexion (décision 8) ; `connections` dans `settings.json` sans changer `SETTINGS_VERSION`. Les touches entrent dans `docs/shortcuts.md` avec la PR qui les code.
