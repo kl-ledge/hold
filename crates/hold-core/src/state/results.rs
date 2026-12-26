@@ -910,7 +910,7 @@ impl Core {
             r.reached = Some(to.to_path_buf());
             r.back_to = match was {
                 Target::Entry(name) => Some(name.clone()),
-                Target::Top => None,
+                Target::Top | Target::Group(_) => None,
             };
         } else if r.reached.as_deref().is_some_and(|d| path::same(d, from)) {
             r.reached = None;
