@@ -37,6 +37,7 @@ pub mod passwords;
 pub mod preview;
 pub mod remote;
 pub mod remote_copy;
+pub mod remote_journal;
 pub mod remote_ops;
 pub mod results;
 pub mod search;

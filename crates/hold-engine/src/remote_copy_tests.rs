@@ -513,3 +513,60 @@ fn a_file_changed_since_the_question_is_asked_about_again() {
     assert!(outcome.kept_old.is_empty());
     assert!(temps(&s.server).is_empty());
 }
+
+#[test]
+fn a_send_cut_for_good_leaves_its_journal_for_the_reconnection() {
+    let mut s = setup();
+    s.ops.waits = Vec::new(); // (no try left: the cut stays)
+    let journals = scratch_dir("journals");
+    let ops = s.ops.with_journals(journals.clone());
+    let dir = scratch_dir("cut-for-good");
+    fs::write(dir.join("big.bin"), content()).unwrap();
+    s.server.cut_at(100 * 1024);
+    let work = transfer(
+        Mode::Copy,
+        dir.join("big.bin"),
+        "big.bin",
+        at("/srv"),
+        OnConflict::Ask,
+    );
+    let outcome = ops.run(&work, &ctl());
+    assert_eq!(outcome.failed.len(), 1);
+    assert_eq!(
+        fs::read_dir(&journals).unwrap().count(),
+        1,
+        "noted before it was written"
+    );
+
+    s.server.set_health(Health::Open);
+    let found = ops.reconcile(RemoteKind::Sftp, ConnectionId::Saved(1));
+    assert!(
+        matches!(
+            &found[..],
+            [crate::remote_journal::Reconciled::NotPublished { temp: Some(_), .. }]
+        ),
+        "{found:?}"
+    );
+    assert!(s.server.file("/srv/big.bin").is_none());
+    assert_eq!(fs::read_dir(&journals).unwrap().count(), 0);
+}
+
+#[test]
+fn a_finished_send_leaves_no_journal() {
+    let s = setup();
+    let journals = scratch_dir("journals-done");
+    let ops = s.ops.with_journals(journals.clone());
+    let dir = scratch_dir("send-journal");
+    fs::write(dir.join("a.txt"), b"a").unwrap();
+    s.server.put("/srv/a.txt", b"old");
+    let work = transfer(
+        Mode::Copy,
+        dir.join("a.txt"),
+        "a.txt",
+        at("/srv"),
+        OnConflict::Replace,
+    );
+    let outcome = ops.run(&work, &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(fs::read_dir(&journals).unwrap().count(), 0);
+}
