@@ -15,6 +15,8 @@ use crate::state::View;
 pub enum MenuFor {
     /// One file.
     File,
+    /// One file of a flat view (Ctrl B): a file's rows, and « Aller au dossier du fichier ».
+    FlatFile,
     /// One folder; `favorite` when it is already among the favourites.
     Folder {
         /// The folder is a favourite: « Retirer des favoris » instead of « Ajouter… ».
@@ -70,9 +72,11 @@ pub enum HoldAction {
     View,
     /// F5, in an archive.
     CopyToOther,
+    /// « Aller au dossier du fichier », in a flat view.
+    GoToFolder,
 }
 
-const ACTIONS: [HoldAction; 16] = [
+const ACTIONS: [HoldAction; 17] = [
     HoldAction::Cut,
     HoldAction::Copy,
     HoldAction::Paste,
@@ -89,6 +93,7 @@ const ACTIONS: [HoldAction; 16] = [
     HoldAction::Open,
     HoldAction::View,
     HoldAction::CopyToOther,
+    HoldAction::GoToFolder,
 ];
 
 impl HoldAction {
@@ -228,6 +233,16 @@ pub fn extras_for(target: MenuFor) -> Vec<ExtraItem> {
     };
     match target {
         MenuFor::File => edit(true, "Copier le chemin"),
+        MenuFor::FlatFile => {
+            // (at the very top: the flat view's own row, decision 8 of its spec)
+            let mut rows = vec![ExtraItem::action(
+                A::GoToFolder,
+                "Aller au dossier du fichier",
+                Place::Top,
+            )];
+            rows.extend(edit(true, "Copier le chemin"));
+            rows
+        }
         MenuFor::Many(n) => {
             let mut rows = vec![count(n)];
             rows.extend(edit(false, "Copier les chemins"));
