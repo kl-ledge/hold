@@ -14,6 +14,7 @@
 use std::path::{Path, PathBuf};
 
 use super::fileops::rename_no_replace;
+use crate::exact;
 use crate::trace::trace;
 
 /// What [`restore_moved`] did.
@@ -38,16 +39,16 @@ pub fn restore_moved(pairs: &[(PathBuf, PathBuf)], cancel: &dyn Fn() -> bool) ->
         if cancel() {
             break;
         }
-        if std::fs::symlink_metadata(bin).is_err() {
+        if exact::symlink_metadata(bin).is_err() {
             out.gone += 1;
             continue;
         }
-        if std::fs::symlink_metadata(orig).is_ok() {
+        if exact::symlink_metadata(orig).is_ok() {
             out.taken.push((orig.clone(), bin.clone()));
             continue;
         }
         if let Some(dir) = orig.parent() {
-            let _ = std::fs::create_dir_all(dir);
+            let _ = exact::create_dir_all(dir);
         }
         // (never over an item that took the place meanwhile)
         match rename_no_replace(bin, orig) {
