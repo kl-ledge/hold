@@ -203,6 +203,45 @@ fn ctrl_left_leaves_for_the_file_s_folder_ctrl_right_opens_it_beside() {
     assert_eq!(fx.list[0].dir, Path::new(r"D:\Projets\2024"));
 }
 
+/// 100 000 files, in the walk's batches of 200 (spec, decision 10): every one listed, the
+/// cursor kept on its row while they come, in a time this test prints and bounds.
+#[test]
+fn a_hundred_thousand_files_come_in_without_the_cursor_moving() {
+    const FILES: usize = 100_000;
+    const BATCH: usize = 200;
+    let mut core = listed(r"D:\Gros", vec![dir("a")]);
+    let mut served = Served::default();
+    let fx = act(&mut core, Action::FlatView);
+    served.serve(&mut core, &fx);
+    let run = run_of(&core);
+    let started = std::time::Instant::now();
+    let mut slowest = std::time::Duration::ZERO;
+    for b in 0..FILES / BATCH {
+        let batch = (0..BATCH)
+            .map(|i| {
+                let n = b * BATCH + i;
+                found(&format!(r"D:\Gros\d{:03}\f{n:06}.txt", n % 997), 1)
+            })
+            .collect();
+        let one = std::time::Instant::now();
+        arrive(&mut core, &mut served, run, batch);
+        slowest = slowest.max(one.elapsed());
+        if b == 0 {
+            // the cursor put on a row: it stays on it as the others come
+            on(&mut core, "f000150.txt");
+        }
+    }
+    let took = started.elapsed();
+    println!(
+        "100 000 files in {} batches: {took:?} in all, {slowest:?} for the slowest batch",
+        FILES / BATCH
+    );
+    let v = tab_view(&core);
+    assert_eq!(v.row_count as usize, FILES);
+    assert_eq!(under_cursor(&core), "f000150.txt");
+    assert!(took.as_secs() < 60, "{took:?}");
+}
+
 /// Leaving for a folder that cannot be listed: back on the folder the flat view started from,
 /// not on its results (gone with it), Backspace and Ctrl B working from there.
 #[test]
