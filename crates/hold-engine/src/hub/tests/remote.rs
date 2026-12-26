@@ -127,3 +127,29 @@ fn a_refused_connection_leaves_the_tab_where_it_was() {
     );
     assert!(s.connections.sessions.is_empty());
 }
+
+#[test]
+fn a_secret_asked_goes_to_the_server_then_the_folder_lists() {
+    let remote = source();
+    remote.answer(vec![RemoteRefusal::NeedsSecret { tried: None }]);
+    let (hub, rx) = rig(remote.clone());
+    let s = until(&rx, |s| s.panes[0].tab.listing == ListingState::Ready);
+    let tab = s.panes[0].tab.id;
+    hub.intent(move |core| core.navigate(tab, WWW));
+    let s = until(&rx, |s| {
+        s.connections
+            .sessions
+            .first()
+            .is_some_and(|x| x.question.is_some())
+    });
+    let attempt = s.connections.sessions[0].question.as_ref().unwrap().attempt;
+    hub.intent(move |core| {
+        let secret = hold_core::remote::Secret::new("tape-Xq7");
+        core.remote_submit(ConnectionId::Saved(1), attempt, secret, false)
+    });
+    let s = until(&rx, |s| {
+        s.panes[0].tab.path == WWW && s.panes[0].tab.listing == ListingState::Ready
+    });
+    assert_eq!(s.connections.sessions[0].question, None);
+    assert_eq!(remote.given(), [None, Some("tape-Xq7".to_string())]);
+}

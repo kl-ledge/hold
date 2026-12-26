@@ -848,3 +848,49 @@ fn duplicates_match_fixture() {
     let got = serde_json::to_string_pretty(&all).unwrap() + "\n";
     check(&fixture("duplicates.json"), &got);
 }
+
+/// The remote sessions (sources distantes, PR 2c): `vps-prod` connecting and asking for its
+/// password after its key did not do, `aws-perso` lost after a try. Their own fixture, for the
+/// views of the kinds; `snapshot.json` has no session.
+#[test]
+fn sessions_match_fixture() {
+    use hold_core::remote::{ConnectionId, Health, Refusal, RemoteKind};
+    let settings = Settings {
+        connections: serde_json::json!([
+            { "id": "c1", "name": "vps-prod", "kind": "sftp", "host": "vps-prod.exemple.fr",
+              "port": 22, "user": "deploy" },
+            { "id": "c2", "name": "aws-perso", "kind": "sftp", "host": "backup.exemple.fr",
+              "port": 22, "user": "moi" }
+        ]),
+        next_connection_id: serde_json::json!(3),
+        ..Settings::default()
+    };
+    let env = Env {
+        offered: &[RemoteKind::Sftp],
+        ..Env::plain()
+    };
+    let mut core = Core::new(settings, PathBuf::from(r"D:\Projets"), env);
+    let fx = core.start();
+    let tab = fx.list[0].tab;
+    let open = |core: &mut Core, to: &str| core.navigate(tab, to).connect[0].attempt;
+    let backup = open(&mut core, "<sftp c2>/srv");
+    core.on_remote_open(ConnectionId::Saved(2), backup, Ok(()));
+    core.on_remote_health(ConnectionId::Saved(2), Health::Lost { tries: 1 });
+    let vps = open(&mut core, "<sftp c1>/var/www");
+    core.on_remote_step(
+        ConnectionId::Saved(1),
+        vps,
+        "Authentification par la clé id_ed25519",
+    );
+    let tried = Some("La clé id_ed25519 n'a pas suffi.".to_string());
+    core.on_remote_open(
+        ConnectionId::Saved(1),
+        vps,
+        Err(Refusal::NeedsSecret { tried }),
+    );
+    let connections = core.snapshot().connections;
+    let got = serde_json::to_string_pretty(&serde_json::json!({ "connections": connections }))
+        .unwrap()
+        + "\n";
+    check(&fixture("sessions.json"), &got);
+}

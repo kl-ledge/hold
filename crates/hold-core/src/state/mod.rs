@@ -197,7 +197,9 @@ pub use search::{
     HereEnd, HereJob, IndexNotice, IndexRoots, MAX_HITS, PastSearch, SEARCH_ROWS, ScopeView,
     SearchJob, SearchRow, SearchView,
 };
-pub use sessions::{ConnectJob, SessionView};
+pub use sessions::{
+    ConnectJob, KeyLine, RememberView, RemoteQuestion, RemoteQuestionKind, SessionView,
+};
 pub use settings::{
     DriveChoice, DriveRow, FavoriteCheckJob, FolderSwitch, HistoryCount, LastChange, MoveTo,
     NotDefault, NoteKind, NoteTopic, SaveFailKind, SaveFailure, SearchHistory, SectionMove,

@@ -25,6 +25,8 @@ import type {
   DriveView,
   ConnectionView,
   ConnectionsView,
+  KeyLine,
+  RemoteQuestion,
   SessionState,
   SessionView,
   FavoriteView,
@@ -269,6 +271,36 @@ function isSessionState(value: unknown): value is SessionState {
   }
 }
 
+const REMOTE_QUESTION_KINDS = ["secret", "hostNew", "keyChanged"];
+
+function isKeyLine(value: unknown): value is KeyLine {
+  return isRecord(value) && typeof value.label === "string" && typeof value.value === "string" && typeof value.coral === "boolean";
+}
+
+function isRemoteQuestion(value: unknown): value is RemoteQuestion {
+  return (
+    isRecord(value) &&
+    typeof value.kind === "string" &&
+    REMOTE_QUESTION_KINDS.includes(value.kind) &&
+    typeof value.attempt === "number" &&
+    typeof value.title === "string" &&
+    typeof value.warn === "boolean" &&
+    isAlert(value.text) &&
+    Array.isArray(value.keys) &&
+    value.keys.every(isKeyLine) &&
+    (value.note === null || isAlert(value.note)) &&
+    typeof value.field === "boolean" &&
+    isNullableString(value.refusal) &&
+    (value.remember === null ||
+      (isRecord(value.remember) && typeof value.remember.label === "string" && typeof value.remember.checked === "boolean")) &&
+    isNullableString(value.busy) &&
+    typeof value.confirm === "string" &&
+    typeof value.cancel === "string" &&
+    typeof value.cancelDefault === "boolean" &&
+    typeof value.danger === "boolean"
+  );
+}
+
 function isSession(value: unknown): value is SessionView {
   return (
     isRecord(value) &&
@@ -276,9 +308,11 @@ function isSession(value: unknown): value is SessionView {
     typeof value.name === "string" &&
     isSessionState(value.state) &&
     isNullableString(value.title) &&
+    isNullableString(value.target) &&
     isNullableString(value.line) &&
     isNullableString(value.note) &&
-    isNullableString(value.button)
+    isNullableString(value.button) &&
+    (value.question === null || isRemoteQuestion(value.question))
   );
 }
 
