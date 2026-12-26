@@ -78,6 +78,8 @@ pub enum FilesRead {
 pub struct CompareFilesSave {
     /// The file written.
     pub path: PathBuf,
+    /// Its side, which the refusals name (the two files often bear one name).
+    pub side: FileSide,
     /// Its new bytes, in its encoding, BOM and line ends.
     pub bytes: Vec<u8>,
     /// The file as it was read: another size or date on the disk is a change made elsewhere.
@@ -318,9 +320,27 @@ fn other(side: FileSide) -> FileSide {
     }
 }
 
-/// « « logo.svg » est en lecture seule. »
-fn read_only_said(name: &str) -> String {
-    format!("« {name} » est en lecture seule.")
+/// « « logo.svg », à droite, »: the file and its side, as a refusal names it (the two files
+/// often bear one name).
+fn named(name: &str, side: FileSide) -> String {
+    let at = match side {
+        FileSide::Left => "à gauche",
+        FileSide::Right => "à droite",
+    };
+    format!("« {name} », {at},")
+}
+
+/// « « logo.svg », à droite, est en lecture seule. »
+fn read_only_said(name: &str, side: FileSide) -> String {
+    format!("{} est en lecture seule.", named(name, side))
+}
+
+impl CompareFilesSave {
+    /// The refusal of the file, named `name`, found « lecture seule » as it is written
+    /// (decision 241).
+    pub fn read_only(&self, name: &str) -> String {
+        read_only_said(name, self.side)
+    }
 }
 
 /// The screen is closed, or another: nothing to write.
@@ -742,27 +762,31 @@ impl Core {
         };
         let s = win.side_of(side);
         let name = name(&s.path);
+        let named = named(&name, side);
         let (Some(facts), Some(text)) = (&s.facts, &s.text) else {
             let why = match &win.shown {
                 Shown::Verdict(v) if v.why == Some(NoLines::TooBig) => {
-                    format!("« {name} » dépasse 16 Mo.")
+                    format!("{named} dépasse 16 Mo.")
                 }
-                _ => format!("« {name} » n'est pas du texte."),
+                _ => format!("{named} n'est pas du texte."),
             };
             return Err(refused(why));
         };
         if facts.read_only {
-            return Err(refused(read_only_said(&name)));
+            return Err(refused(read_only_said(&name, side)));
         }
         if !s.modified() {
             return Err(CompareFilesSaved::Saved);
         }
         let bytes = text.encode();
         if bytes.len() as u64 > cf::MAX_TEXT {
-            return Err(refused(format!("« {name} » dépasserait 16 Mo.")));
+            return Err(refused(format!(
+                "{named} dépasserait 16 Mo avec ces changements."
+            )));
         }
         Ok(CompareFilesSave {
             path: s.path.clone(),
+            side,
             bytes,
             facts: facts.clone(),
             force,
