@@ -342,6 +342,11 @@ pub(super) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Whether nothing is at `p` any more (one that cannot be looked at may be there).
+fn is_gone(p: &Path) -> bool {
+    std::fs::symlink_metadata(verbatim(p)).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
+
 pub(super) fn exists(p: &Path) -> bool {
     std::fs::symlink_metadata(p).is_ok()
 }
@@ -688,6 +693,9 @@ fn still_there(original: &Path, copy: &Path, stop: &dyn Fn() -> bool) -> bool {
 
 /// How many items go to the bin at once.
 const TOGETHER: usize = 500;
+
+/// Windows' code for an item that is not there.
+const ERROR_FILE_NOT_FOUND: i32 = 2;
 
 /// The files at the start of `steps` that go to the bin one after the other, at most
 /// [`TOGETHER`]. Not a folder, which may hold others of them, nor a file told twice.
@@ -1103,6 +1111,10 @@ impl<'a> Run<'a> {
         for p in std::mem::take(&mut *lock(&t.came)) {
             self.fail(name_of(&p), words::CAME_SINCE);
         }
+        let gone = std::mem::take(&mut *lock(&t.gone));
+        for (p, hr) in &gone {
+            self.fail(name_of(p), self.code(hr.0));
+        }
         for (hr, item) in lock(&t.failures).iter() {
             let name = item.as_deref().map(name_of).unwrap_or_default();
             self.fail(name, self.code(hr.0));
@@ -1141,6 +1153,9 @@ impl<'a> Run<'a> {
                 if !self.ctl.cancelled() && lock(&t.failures).is_empty() {
                     // the shell's engine left them: its window for the rights was declined
                     for s in sources {
+                        if gone.iter().any(|(p, _)| *p == s.path) {
+                            continue;
+                        }
                         self.fail(&s.name, words::ACCESS_DENIED);
                     }
                 }
@@ -1562,6 +1577,11 @@ impl<'a> Run<'a> {
             span.bytes += bytes;
         }
         if bin.is_empty() || self.ctl.cancelled() || self.out.fatal.is_some() {
+            return;
+        }
+        // (the folders are no longer what was compared: nothing goes to the bin for it)
+        if copies.iter().any(|c| is_gone(&c.source.path)) {
+            self.out.fatal = Some(self.code(ERROR_FILE_NOT_FOUND));
             return;
         }
         span.bytes = span.all_bytes;
@@ -2464,6 +2484,90 @@ mod tests {
             let out = engine().run(&work, &ctl);
             out_of_bin(&out);
             out
+        }
+
+        /// An item that is gone is named, the others are copied; all of them gone, each is named.
+        #[test]
+        fn a_copy_names_an_item_that_is_gone() {
+            let b = Scratch::new("copy-gone");
+            let dest = b.0.join("cible");
+            std::fs::create_dir(&dest).unwrap();
+            std::fs::write(b.0.join("a.txt"), "a").unwrap();
+            let copy = |given: &[&str]| {
+                let work = Work::Transfer {
+                    mode: Mode::Copy,
+                    sources: given.iter().map(|n| source(&b.0.join(n))).collect(),
+                    dest: dest.clone(),
+                    folder: true,
+                    on_conflict: OnConflict::Ask,
+                    answers: Vec::new(),
+                    asked: Vec::new(),
+                };
+                engine().run(&work, &OpCtl::answering(|_| Vec::new()))
+            };
+            // (without the shell's engine, nothing goes on from there: another error says so)
+            if hold_win::ops::engine_guard::not_run_without_shell(
+                "a_copy_names_an_item_that_is_gone",
+            ) {
+                return;
+            }
+            let out = copy(&["parti.txt", "a.txt"]);
+            assert_eq!((out.fatal, names(&dest)), (None, vec!["a.txt".into()]));
+            assert_eq!(out.failed.len(), 1);
+            assert_eq!(out.failed[0].name, "parti.txt");
+            assert!(!out.failed[0].message.is_empty());
+            let out = copy(&["parti.txt", "aussi.txt"]);
+            assert!(out.fatal.is_none() && out.done.is_empty());
+            let told: Vec<_> = out.failed.iter().map(|f| f.name.as_str()).collect();
+            assert_eq!(told, ["parti.txt", "aussi.txt"]);
+            // each source folder is a transfer of its own: one with nothing left stops no other
+            std::fs::create_dir(b.0.join("d")).unwrap();
+            let sources = vec![source(&b.0.join("d").join("x")), source(&b.0.join("a.txt"))];
+            let work = Work::Duplicate {
+                sources,
+                name: None,
+            };
+            let out = engine().run(&work, &OpCtl::answering(|_| Vec::new()));
+            assert_eq!((out.fatal, out.done.len()), (None, 1));
+            assert_eq!(out.failed.len(), 1);
+            assert_eq!(out.failed[0].name, "x");
+        }
+
+        /// A synchronisation whose left side lost an item since it was compared: it is named, the
+        /// others are copied, in every folder, and nothing of the right side goes to the bin.
+        #[test]
+        fn a_sync_with_an_item_gone_sends_nothing_to_the_bin() {
+            let name = "a_sync_with_an_item_gone_sends_nothing_to_the_bin";
+            if hold_win::ops::engine_guard::not_run_without_shell(name) {
+                return;
+            }
+            let b = Scratch::new("sync-gone");
+            let (left, right) = (b.0.join("gauche"), b.0.join("droite"));
+            for dir in [left.join("sous"), right.join("sous")] {
+                std::fs::create_dir_all(dir).unwrap();
+            }
+            std::fs::write(left.join("sous").join("a.txt"), "a").unwrap();
+            std::fs::write(right.join("droite.txt"), "d").unwrap();
+            let ops = engine();
+            let seen = ops.identity(&right.join("droite.txt")).unwrap();
+            let work = Work::Sync {
+                left: left.clone(),
+                right: right.clone(),
+                copies: vec![
+                    copy_to(&left.join("parti.txt"), &right),
+                    copy_to(&left.join("sous").join("a.txt"), &right.join("sous")),
+                ],
+                bin: vec![(source(&right.join("droite.txt")), seen)],
+                on_conflict: OnConflict::ReplaceSame,
+                answers: Vec::new(),
+                asked: Vec::new(),
+            };
+            let out = ops.run(&work, &OpCtl::answering(|_| Vec::new()));
+            assert!(out.fatal.is_some());
+            let told: Vec<_> = out.failed.iter().map(|f| f.name.as_str()).collect();
+            assert_eq!(told, ["parti.txt"]);
+            assert_eq!(names(&right.join("sous")), ["a.txt"]);
+            assert_eq!(names(&right), ["droite.txt", "sous"]);
         }
 
         /// A file that became a folder since it was shown, and the reverse, stay: all that a folder
