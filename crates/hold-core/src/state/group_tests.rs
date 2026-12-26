@@ -226,3 +226,20 @@ fn the_sizes_fall_in_their_band() {
     assert_eq!(size_band(1_048_576), SizeBand::Medium);
     assert_eq!(size_band(104_857_600), SizeBand::Large);
 }
+
+#[test]
+fn the_tab_view_says_its_grouping_and_leaves_it_out_when_there_is_none() {
+    let mut core = sample();
+    let json = serde_json::to_value(tab_view(&core)).unwrap();
+    assert!(json.get("groupBy").is_none());
+    group(&mut core, GroupBy::Date);
+    assert_eq!(tab_view(&core).group_by, GroupBy::Date);
+    let json = serde_json::to_value(tab_view(&core)).unwrap();
+    assert_eq!(json["groupBy"], "date");
+    let page = {
+        let v = tab_view(&core);
+        core.rows(v.id, v.generation, 0, 100).unwrap()
+    };
+    let row = serde_json::to_value(&page.rows[1]).unwrap();
+    assert_eq!(row[4], "group");
+}
