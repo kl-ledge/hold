@@ -21,28 +21,23 @@ fn soon<T: Send + 'static>(what: &str, f: impl FnOnce() -> T + Send + 'static) -
 /// The longest a step of [`step_by_step`] may take.
 const STEP: Duration = Duration::from_secs(60);
 
-/// As `soon` for what runs in steps: `f` names each before it starts it. A step has a minute, so
-/// that a slow machine does not fail a short one, and all of them together `total`: threads that
-/// are starved, but not for ever, end each step in time and the whole many times later.
-fn step_by_step(what: &str, total: Duration, f: impl FnOnce(&dyn Fn(String)) + Send + 'static) {
+/// As `soon` for what runs in steps: `f` names each before it starts it, and each has a minute. A
+/// thread that is starved for ever ends no step; one that is only slowed ends each in time, however
+/// long the whole then takes.
+fn step_by_step(what: &str, f: impl FnOnce(&dyn Fn(String)) + Send + 'static) {
     let (tx, rx) = channel();
     let thread = std::thread::spawn(move || f(&|step| tx.send(step).unwrap()));
     let mut step = String::from("the start");
     let begun = Instant::now();
-    let end = begun + total;
-    let mut since = begun;
     loop {
-        let left = end.saturating_duration_since(Instant::now());
-        match rx.recv_timeout(left.min(STEP)) {
-            Ok(next) => (step, since) = (next, Instant::now()),
+        match rx.recv_timeout(STEP) {
+            Ok(next) => step = next,
             // done, or ended by a panic: its own message is the failure's
             Err(RecvTimeoutError::Disconnected) => break,
             Err(e) => panic!(
-                "{what}, {step}: {e}, the step after {:.1} s of {} s at most, the whole after {:.1} s of {} s",
-                since.elapsed().as_secs_f64(),
+                "{what}, {step}: {e}, the step after {} s, the whole after {:.1} s",
                 STEP.as_secs(),
                 begun.elapsed().as_secs_f64(),
-                total.as_secs(),
             ),
         }
     }
@@ -472,9 +467,13 @@ impl Drop for Busy {
     }
 }
 
-/// On Windows, threads of a low priority do not run at all while others use all the processors:
-/// what decodes there has the priority of any other. And an archive whose decoder panicked leaves
-/// nothing behind that the next ones would wait for.
+/// A busy machine slows the reading and breaks nothing: each step ends in its minute, with what it
+/// should give, and an archive whose decoder panicked leaves nothing behind that the next ones
+/// would wait for. The whole is not timed: on a busy Windows, each wait for another thread costs a
+/// turn of the processor, and these small archives wait often, so that the whole was seen to take
+/// more than ten times as long as on a calm machine while each step ended within a second. The
+/// priority of the threads that read, which no time can tell (Windows runs even the lowest now and
+/// then), is asked of them: [`the_threads_that_read_have_a_normal_priority`].
 #[test]
 fn a_busy_machine_only_slows_the_reading() {
     let out = tmp("hostile-busy");
@@ -485,38 +484,96 @@ fn a_busy_machine_only_slows_the_reading() {
     let data = noise(1, 300_000);
     let items: [Item; 3] = [("a", &data), ("d/b", &data[1..]), ("c", b"c")];
     let good = ["x.7z", "x.rar", "x.zip"].map(|name| archive(&out.join(name), &items));
-    // the same rounds on a calm machine first: what the machine is busy with besides (the other
-    // tests, in parallel) slows both, and only the busy rounds' share of the processors may differ
-    let rounds = |dest: &'static str| {
-        let (o, bad, good, data) = (out.join(dest), bad.clone(), good.clone(), data.clone());
-        move |step: &dyn Fn(String)| {
-            let w = Hooked::new(&o, NOTHING);
-            for i in 0..2 {
-                step(format!("{dest}, round {i}, the hostile one"));
-                let e = check(&bad, None, &w).err();
-                assert!(matches!(e, Some(ArchiveError::Damaged(_))), "{e:?}");
-                for arch in &good {
-                    let name = |what| format!("{dest}, round {i}, {what} of {arch:?}");
-                    step(name("the check"));
-                    let c = check(arch, None, &w).unwrap();
-                    assert_eq!((c.files, c.damaged.len()), (3, 0), "{arch:?}");
-                    step(name("the extraction"));
-                    let st = run(arch, &o.join(format!("d{i}")), &[], None, &w).unwrap();
-                    assert_eq!((st.files, st.failed.len()), (3, 0), "{arch:?}");
-                    step(name("the reading of a file"));
-                    let got = read_member(arch, "d/b", 1 << 20, None, &|| false);
-                    assert!(got.unwrap() == data[1..], "{arch:?}");
-                }
+    let o = out.clone();
+    let busy = Busy::new();
+    step_by_step("busy", move |step| {
+        let w = Hooked::new(&o, NOTHING);
+        for i in 0..2 {
+            step(format!("round {i}, the hostile one"));
+            let e = check(&bad, None, &w).err();
+            assert!(matches!(e, Some(ArchiveError::Damaged(_))), "{e:?}");
+            for arch in &good {
+                let name = |what| format!("round {i}, {what} of {arch:?}");
+                step(name("the check"));
+                let c = check(arch, None, &w).unwrap();
+                assert_eq!((c.files, c.damaged.len()), (3, 0), "{arch:?}");
+                step(name("the extraction"));
+                let st = run(arch, &o.join(format!("d{i}")), &[], None, &w).unwrap();
+                assert_eq!((st.files, st.failed.len()), (3, 0), "{arch:?}");
+                step(name("the reading of a file"));
+                let got = read_member(arch, "d/b", 1 << 20, None, &|| false);
+                assert!(got.unwrap() == data[1..], "{arch:?}");
             }
         }
-    };
-    let begun = Instant::now();
-    step_by_step("calm", Duration::from_secs(120), rounds("calm"));
-    let calm = begun.elapsed();
-    let busy = Busy::new();
-    let total = (10 * calm).max(Duration::from_secs(120));
-    step_by_step("busy", total, rounds("busy"));
+    });
     drop(busy);
+    let _ = fs::remove_dir_all(&out);
+}
+
+/// On Windows, rarchive's threads run by default at the lowest priority, without the boost that
+/// Windows gives to those that waited: while other programs keep all the processors busy they
+/// hardly run, and hear a cancel late. What reads has the priority of any thread (`own::prepare`):
+/// asked of the threads that write the files themselves, so that no busy machine is needed.
+#[cfg(windows)]
+#[test]
+fn the_threads_that_read_have_a_normal_priority() {
+    use std::sync::Mutex;
+    use std::thread::ThreadId;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentThread() -> isize;
+        fn GetThreadPriority(thread: isize) -> i32;
+        fn GetThreadPriorityBoost(thread: isize, disabled: *mut i32) -> i32;
+    }
+    const THREAD_PRIORITY_NORMAL: i32 = 0;
+    /// Each thread that the reading calls back on: its priority, and whether its boost is off.
+    #[derive(Default)]
+    struct Seen(Mutex<Vec<(ThreadId, i32, i32)>>);
+    impl Seen {
+        fn note(&self) {
+            let mut off = 0;
+            // SAFETY: plain Win32 calls on the current thread's pseudo-handle
+            let (priority, read) = unsafe {
+                let me = GetCurrentThread();
+                (GetThreadPriority(me), GetThreadPriorityBoost(me, &mut off))
+            };
+            assert_ne!(read, 0, "GetThreadPriorityBoost");
+            let id = std::thread::current().id();
+            self.0.lock().unwrap().push((id, priority, off));
+        }
+    }
+    impl Watcher for Seen {
+        fn check(&self) -> Result<()> {
+            self.note();
+            Ok(())
+        }
+        fn progress(&self, _: u64, _: u64) {}
+        fn replacing(&self, _: &Path) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn wrote(&self, _: &Path, _: &Path) {
+            self.note();
+        }
+    }
+    let out = tmp("hostile-priority");
+    let data = noise(1, 300_000);
+    let items: [Item; 3] = [("a", &data), ("d/b", &data[1..]), ("c", b"c")];
+    let caller = std::thread::current().id();
+    for name in ["x.7z", "x.rar", "x.zip"] {
+        let arch = archive(&out.join(name), &items);
+        let seen = Seen::default();
+        let st = run(&arch, &out.join(format!("d-{name}")), &[], None, &seen).unwrap();
+        assert_eq!((st.files, st.failed.len()), (3, 0), "{name}");
+        let seen = seen.0.into_inner().unwrap();
+        let theirs: Vec<_> = seen.iter().filter(|s| s.0 != caller).collect();
+        assert!(
+            !theirs.is_empty(),
+            "{name}: read on threads of rarchive's own"
+        );
+        for (_, priority, off) in theirs {
+            assert_eq!((*priority, *off), (THREAD_PRIORITY_NORMAL, 0), "{name}");
+        }
+    }
     let _ = fs::remove_dir_all(&out);
 }
 
