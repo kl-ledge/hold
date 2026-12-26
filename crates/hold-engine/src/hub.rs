@@ -69,6 +69,7 @@ use crate::disk_usage::{Measurer, UsageSink};
 use crate::drives::DrivesSink;
 use crate::duplicates::DupSink;
 use crate::finder::{self, FindSink, Finder, Found};
+use crate::git::GitSource;
 use crate::icons::Icons;
 use crate::lister::{DirSource, Lister, ListingSink};
 use crate::menu::{MenuSink, MenuSource, Menus};
@@ -210,6 +211,8 @@ pub struct HubConfig {
     pub search: Option<SearchConfig>,
     /// Where the size and date of the search's rows are read; `None` leaves them empty.
     pub facts: Option<Arc<dyn FactSource>>,
+    /// Where the folders' Git state is read (lot 8, PR 30); `None` shows no Git state.
+    pub git: Option<Arc<dyn GitSource>>,
     /// Runs Alt F7's searches (lot 5); `None` runs none (a results tab stays « Recherche… »).
     pub finder: Option<Arc<Finder>>,
     /// Measures Utilisation du disque (Ctrl Maj U, lot 8); `None` measures nothing (the pane
@@ -308,6 +311,8 @@ struct Inner {
     search: Mutex<SearchSlot>,
     /// Where the search's rows' facts are read.
     facts: Option<Arc<dyn FactSource>>,
+    /// Where the folders' Git state is read (lot 8), when there is a source.
+    git: Option<Arc<dyn GitSource>>,
     /// How many batches of facts went back to the state, for the tests.
     facts_delivered: AtomicUsize,
     /// Alt F7's searches.
@@ -489,6 +494,7 @@ impl Hub {
                     ..SearchSlot::default()
                 }),
                 facts: config.facts,
+                git: config.git,
                 facts_delivered: AtomicUsize::new(0),
                 finder: config.finder,
                 measurer: config.measurer,
@@ -1101,6 +1107,21 @@ impl Inner {
         if let (Some(measurer), Some(job)) = (&self.measurer, fx.duplicates) {
             let sink: Arc<dyn DupSink> = Arc::new(DupsTo(self.me.clone()));
             measurer.find_duplicates(job, sink);
+        }
+        if let Some(source) = &self.git {
+            // (one run at a time per tab, the core says when; each on a thread of its own)
+            for job in fx.git {
+                let me = self.me.clone();
+                let source = source.clone();
+                let _ = std::thread::Builder::new()
+                    .name("hold-git".into())
+                    .spawn(move || {
+                        let outcome = source.status(&job.dir);
+                        if let Some(inner) = me.upgrade() {
+                            inner.intent(move |core| core.on_git(job.tab, job.epoch, outcome));
+                        }
+                    });
+            }
         }
         for job in fx.open {
             let me = self.me.clone();
