@@ -462,6 +462,9 @@ pub struct Effects {
     pub compare_stop: bool,
     /// The two files to read for « Comparer deux fichiers » (lot 8, PR 34).
     pub compare_files: Option<CompareFilesJob>,
+    /// The reading under way is of no use any more (the screen closed): stop it. Before
+    /// [`compare_files`](Self::compare_files).
+    pub compare_files_stop: bool,
     /// The entries of the search's rows shown whose size and date to read, 2 s each at most
     /// ([`Core::on_search_facts`]).
     pub search_facts: Vec<PathBuf>,
@@ -566,6 +569,7 @@ impl Effects {
         if other.compare_files.is_some() {
             self.compare_files = other.compare_files;
         }
+        self.compare_files_stop |= other.compare_files_stop;
         self.search_facts.extend(other.search_facts);
         if other.index_roots.is_some() {
             self.index_roots = other.index_roots;
@@ -630,6 +634,7 @@ impl Effects {
             && self.compare.is_none()
             && !self.compare_stop
             && self.compare_files.is_none()
+            && !self.compare_files_stop
             && self.search_facts.is_empty()
             && self.index_roots.is_none()
             && self.index_excluded.is_none()

@@ -464,10 +464,12 @@ impl Core {
 
     /// « Fermer », Escape. (Asking first when a side has changes comes with the PR 34b.)
     pub fn compare_files_close(&mut self, id: u64) -> Effects {
+        let mut fx = Effects::default();
         if self.compare_files.as_ref().is_some_and(|w| w.id == id) {
             self.compare_files = None;
+            fx.compare_files_stop = true;
         }
-        Effects::default()
+        fx
     }
 
     /// `count` rows from `start`; `None`: the screen is closed, another, or shows no lines.
