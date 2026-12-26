@@ -699,6 +699,9 @@ pub struct Core {
     /// Shift ↑ ↓ under way: they mark (`true`) or unmark, until Shift is let go or another
     /// intent comes.
     pub(crate) mark_run: Option<bool>,
+    /// A drag that selects under way (decision 161): the marks before it, kept here rather
+    /// than in the page, which does not know every row's.
+    pub(crate) drag: Option<intents::DragMarks>,
     /// Where letters typed in a pane go (`letters`).
     pub(crate) letters: Letters,
     /// The function key bar is shown (`functionBar`).
@@ -796,6 +799,7 @@ impl Core {
             env,
             update: UpdateView::default(),
             mark_run: None,
+            drag: None,
             letters: settings.letters,
             function_bar: settings.function_bar,
             editor: settings.editor.clone(),
