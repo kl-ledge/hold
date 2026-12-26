@@ -10,6 +10,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use hold_core::ctxmenu::{HoldAction, extras_for};
+use hold_core::paste::{Clipped, PasteKind};
 use hold_core::state::{MenuChoice, MenuJob, MenuTarget, PropertiesJob};
 use hold_win::clipboard;
 use hold_win::ctxmenu::{self, MenuOutcome, ShellTarget};
@@ -81,8 +82,16 @@ impl ClipSource for WinClip {
         answered(on_clipboard(clipboard::clear))
     }
 
-    fn can_paste(&self) -> bool {
-        clipboard::can_paste()
+    fn content(&self) -> Result<Clipped, String> {
+        match on_clipboard(clipboard::get_content) {
+            Some(Ok(clipped)) => Ok(clipped),
+            Some(Err(e)) => Err(e.to_string()),
+            None => Err("the clipboard did not answer".into()),
+        }
+    }
+
+    fn paste_kind(&self) -> PasteKind {
+        clipboard::paste_kind()
     }
 }
 

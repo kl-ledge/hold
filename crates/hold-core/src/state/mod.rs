@@ -18,6 +18,7 @@ mod archives;
 mod clip;
 mod command;
 mod compare;
+mod cut;
 mod disk_usage;
 mod favorites;
 mod filters;
@@ -61,6 +62,8 @@ mod command_tests;
 #[cfg(test)]
 mod compare_tests;
 #[cfg(test)]
+mod cut_tests;
+#[cfg(test)]
 mod disk_usage_tests;
 #[cfg(test)]
 mod extract_tests;
@@ -90,6 +93,8 @@ mod pack_tests;
 mod pane_tests;
 #[cfg(test)]
 mod password_tests;
+#[cfg(test)]
+mod paste_tests;
 #[cfg(test)]
 mod path_tests;
 #[cfg(test)]
@@ -387,6 +392,9 @@ pub struct Effects {
     pub op_control: Vec<(crate::ops::OpId, OpControl)>,
     /// Answers an operation's thread waits for.
     pub op_answers: Vec<(crate::ops::OpId, OpAnswer)>,
+    /// Journals of cut copies the person gave up (« Abandonner »): the engine removes their
+    /// temporary files, then them (lot 8).
+    pub cut_discard: Vec<std::path::PathBuf>,
     /// What the recycle bin refuses, for the Delete window.
     pub bin_checks: Vec<BinCheckJob>,
     /// Whether the Copy and Move windows' destination will do.
@@ -695,6 +703,9 @@ pub struct Core {
     /// Shift ↑ ↓ under way: they mark (`true`) or unmark, until Shift is let go or another
     /// intent comes.
     pub(crate) mark_run: Option<bool>,
+    /// A drag that selects under way (decision 161): the marks before it, kept here rather
+    /// than in the page, which does not know every row's.
+    pub(crate) drag: Option<intents::DragMarks>,
     /// Where letters typed in a pane go (`letters`).
     pub(crate) letters: Letters,
     /// The function key bar is shown (`functionBar`).
@@ -792,6 +803,7 @@ impl Core {
             env,
             update: UpdateView::default(),
             mark_run: None,
+            drag: None,
             letters: settings.letters,
             function_bar: settings.function_bar,
             editor: settings.editor.clone(),

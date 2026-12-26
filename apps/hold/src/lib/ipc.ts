@@ -73,6 +73,11 @@ export const intents = {
   markRow: (tab: TabId, generation: number, row: number) => intent<void>("mark_row", { tab, generation, row }),
   /** A Shift click on row `row` of tab `tab`, drawn at `generation`: marks the rows from the cursor's to it. */
   markRange: (tab: TabId, generation: number, row: number) => intent<void>("mark_range", { tab, generation, row }),
+  /** A drag that selects on tab `tab`, drawn at `generation`: pressed on row `anchor`, now on `row`, with Ctrl (`add`) or not; `first` on its first step. Rust keeps the marks from before it (decision 161). */
+  dragMark: (tab: TabId, generation: number, anchor: number, row: number, add: boolean, first: boolean) =>
+    intent<void>("drag_mark", { tab, generation, anchor, row, add, first }),
+  /** The drag that selects is over. */
+  dragMarkEnd: () => intent<void>("drag_mark_end"),
   /** « Marquer » (`mark`) or « Démarquer » in the mask dialog, with the masks typed. */
   markMask: (tab: TabId, mask: string, mark: boolean) => intent<void>("mark_mask", { tab, mask, mark }),
   /** Shift let go: the next Shift ↑ or ↓ starts a run of marks of its own. */
@@ -252,6 +257,20 @@ export const opDismiss = (id: number) => intent<void>("op_dismiss", { id });
  * @returns The command's pending result.
  */
 export const opsWindow = (window: OpsWindow) => intent<void>("ops_window", { window });
+
+/**
+ * « Reprendre » on a copy Hold stopped in the middle of: it goes on with the choices already made.
+ * @param id - The cut copy (`CutCard.id`).
+ * @returns The command's pending result.
+ */
+export const cutResume = (id: number) => intent<void>("cut_resume", { id });
+
+/**
+ * « Abandonner » on a cut copy: what is copied stays, its temporary files go.
+ * @param id - The cut copy (`CutCard.id`).
+ * @returns The command's pending result.
+ */
+export const cutDiscard = (id: number) => intent<void>("cut_discard", { id });
 
 // ---- The « Agents » panel ----
 
