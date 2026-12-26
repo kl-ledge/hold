@@ -1,0 +1,86 @@
+# ADR 0008 : les sources distantes par Windows pour SMB, par des crates Rust pour SFTP, S3 et FTP
+
+Date : 2026-12-26 · État : proposé
+
+## Contexte
+
+Les sources distantes ouvrent un partage SMB, un serveur SFTP, un bucket S3 (ou compatible) ou un serveur FTP/FTPS comme un dossier (`docs/specs/2026-12-23-hold-sources-distantes-design.md`, plan `docs/plans/2026-12-26-hold-sources-distantes.md`). Il faut choisir comment parler à chaque serveur, où faire tourner ces échanges sans bloquer la fenêtre, comment vérifier TLS et où garder les secrets et les empreintes.
+
+Les choix ci-dessous sont ceux du plan (« Laissé à l'équipe », choix 1 à 7), confirmés par pilot-lead le 2026-12-26. Les versions ont été lues sur crates.io le 2026-12-26 (`cargo search`). Ce qui n'est pas encore mesuré est marqué **à confirmer** : la PR qui ajoute la crate y note la version retenue et le poids mesuré sur `hold.exe`.
+
+## Décision
+
+### SMB : l'API de Windows
+
+- Chemins UNC, `WNetAddConnection2W` avec `CONNECT_TEMPORARY`, `WNetCancelConnection2W` à la fermeture, `NetShareEnum`. `hold-win/src/accounts.rs` et `shares.rs` le font déjà.
+- Jamais `CONNECT_UPDATE_PROFILE` : Hold n'écrit aucun lecteur persistant (voir « La lettre de lecteur SMB »).
+- Raisons : l'identifiant du serveur est partagé avec l'Explorateur (décision 17 du propriétaire) ; Kerberos, NTLM, la signature, DFS et le chiffrement SMB 3 viennent de Windows ; la copie et la suppression conditionnelles du lot 3 marchent telles quelles ; rien de plus à compiler.
+- Écarté : la crate `smb` (0.13, Rust pur). Jeune, elle doublerait l'authentification de Windows et ne donnerait pas les poignées NTFS dont dépend « contrôler, puis agir ».
+- Conséquence : SMB ne se teste que sous Windows.
+
+### SFTP : `russh` et `russh-sftp`
+
+- `russh` 0.66 sans les fonctions par défaut, avec `ring`, comme rustyfiles (dont le code est recopié selon l'ADR 0002) ; `russh-sftp` 4.0.0. Passage à la dernière version (0.67.1 sur crates.io) dans la même PR si les tests passent.
+- Raisons : Rust pur ; `ring` est déjà dans `Cargo.lock` par `rustls` ; ni CMake ni NASM (le défaut `aws-lc-rs` en demande) ; 1 100 lignes déjà éprouvées.
+- Écarté : `ssh2` (libssh2 en C, OpenSSL sous Windows), une chaîne C à construire sous MSVC.
+- **À confirmer dans la PR 7 :**
+  - `russh-sftp` expose les extensions `check-file` et `statvfs@openssh.com` (espace libre de la puce) ;
+  - l'agent OpenSSH de Windows (`\\.\pipe\openssh-ssh-agent`) marche comme dans rustyfiles ;
+  - version retenue et poids sur `hold.exe`.
+
+### S3 : le SDK d'AWS
+
+- `aws-sdk-s3` (1.167.0 sur crates.io) et `aws-config`, client HTTP sur `rustls` avec `ring`, vérification TLS ci-dessous.
+- Raisons : la spec demande `If-Match` sur `PutObject` et `DeleteObject`, `x-amz-copy-source-if-match`, `Range` avec `If-Match`, la reprise par `UploadId` et `ListParts`, les sommes de contrôle du service et `GetBucketVersioning` ; le SDK les porte tous. `aws-config` lit tous les profils de `%USERPROFILE%\.aws` (clés, SSO, rôle, `credential_process`) sans que Hold copie une clé.
+- Écartés : `rust-s3` (0.39.1 : en-têtes conditionnels et reprise mal couverts, pas de SSO) ; `object_store` (0.14.3 : pas de liste des buckets ni de suppression conditionnelle, et son abstraction cache les en-têtes dont dépendent les garanties).
+- **À confirmer au début de la PR 10 :**
+  - le SDK se construit sans `aws-lc-rs` ;
+  - il accepte un connecteur HTTP fourni par Hold (vérificateur de Windows, certificat de confiance) ;
+  - il ajoute moins de 6 Mo à `hold.exe`.
+- **Repli** si l'un des trois manque : un client mince sur `reqwest` (déjà dans `Cargo.lock`), la signature par `aws-sigv4` et `quick-xml`, avec les profils à clés et `credential_process` seulement. Il est annoncé à pilot-lead avant d'être écrit, et cet ADR est alors mis à jour.
+
+### FTP et FTPS : `suppaftp`
+
+- `suppaftp` 13.1.0, avec ses fonctions `rustls`. Jamais de repli de FTPS vers FTP en clair (décision 10 du propriétaire).
+- Écarté : WinINet (pas de FTPS, pas de tests sous Linux).
+- **À confirmer au début de la PR 12 :** la version asynchrone, sur le runtime ci-dessous, si elle accepte une `ClientConfig` fournie par Hold ; sinon la version synchrone sur un fil du moteur. Version retenue et poids sur `hold.exe`.
+
+### TLS : `rustls` et le vérificateur de Windows
+
+- `rustls` 0.23 avec `ring`, et `rustls-platform-verifier` 0.7, tous deux déjà dans `Cargo.lock` par `tauri-plugin-updater` : nom, date et autorité vérifiés par le magasin de certificats de Windows.
+- Hold enveloppe ce vérificateur. En cas d'échec, il rend la raison (« expiré le… », « émis pour… », « autorité inconnue ») et l'empreinte SHA-256 du certificat. Un certificat de confiance n'est accepté que si son empreinte est celle notée dans la connexion.
+- Écarté : `native-tls` (Schannel). Il vérifie aussi par Windows, mais rend mal la raison d'un échec et ne permet pas d'accepter un seul certificat par son empreinte.
+
+### Le runtime : `tokio` dans `hold-remote`, sans processus d'aide
+
+- Une nouvelle crate `hold-remote` démarre, à la première connexion distante, un runtime `tokio` à deux fils de travail (`tokio` est déjà dans l'espace de travail pour `hold-mcp`). Chaque session est une tâche qui possède la connexion, avec un canal pour le listage et un pour les transferts.
+- `hold-remote` présente une interface **bloquante** à `hold-engine` (`block_on` depuis un fil du moteur, jamais depuis le fil de la fenêtre). Ni `hold-engine` ni `hold-core` ne deviennent `async`.
+- SMB n'utilise pas ce runtime : il reste en Win32 synchrone sur les fils du moteur.
+- Écart de forme avec la spec (« une session par connexion, sur son propre fil ») : une tâche au lieu d'un fil du système. La garantie est la même : un serveur muet ne retient que sa tâche, et les délais s'appliquent par session.
+- Écartés : un fil du système par session (`russh` et le SDK d'AWS sont asynchrones : il faudrait un runtime par fil) ; un processus d'aide comme `--convert-helper` (rien de natif qui puisse planter, et les secrets passeraient d'un processus à l'autre).
+
+### Les secrets : le Gestionnaire d'identification de Windows
+
+- Décision 3 du propriétaire. `CredWriteW`, `CredReadW`, `CredDeleteW`, type `CRED_TYPE_GENERIC`, persistance `CRED_PERSIST_LOCAL_MACHINE`.
+- Cibles : `Hold/<id>/password`, `Hold/<id>/secret-key`, `Hold/<id>/passphrase`, où `<id>` est l'identifiant stable de la connexion, jamais son nom.
+- SMB garde son exception : l'identifiant Windows du serveur (`CRED_TYPE_DOMAIN_PASSWORD`), déjà écrit par `accounts.rs` (décision 17).
+- Dans le code, un type `Secret` dont `Debug` et `Serialize` écrivent `•••`, effacé de la mémoire à sa sortie. Il ne passe jamais dans l'instantané ni dans `settings.json`.
+- Sous Linux, le magasin est un trait de `hold-core` avec un double en mémoire pour les tests.
+- Écarté : un fichier chiffré par DPAPI, que l'utilisateur ne voit pas dans Windows et ne peut pas effacer sans Hold.
+
+### Les empreintes et ce que Hold apprend d'un serveur
+
+- Empreinte d'hôte SSH : `~/.ssh/known_hosts` d'OpenSSH, lu et écrit comme `ssh` (décision 6 du propriétaire). Écriture par fichier à côté puis remplacement d'un coup ; les lignes hachées (`|1|…`) se lisent.
+- Certificat TLS de confiance : son empreinte SHA-256 dans la connexion (`settings.json`, clé `trustedCert`). Une empreinte n'est pas un secret.
+- Ce que Hold sonde au premier usage (S3 accepte `If-Match`, le serveur refuse d'écraser au renommage, version annoncée) : dans la connexion, clé `probed`.
+- Pour une adresse tapée sans connexion : tout cela reste en mémoire jusqu'à la fermeture de Hold.
+
+## Conséquences
+
+- Nouvelles dépendances : `russh`, `russh-sftp`, `aws-sdk-s3`, `aws-config` (ou le repli), `suppaftp`. Leurs licences sont vérifiées par `cargo deny` dans la PR qui les ajoute ; une licence non permise remonte à pilot-lead.
+- Tout reste sur `ring` : aucune chaîne C de plus à construire sous MSVC, sauf si une PR le mesure autrement.
+- Les tests sans Windows passent par des doubles en mémoire et par des conteneurs locaux sur le sous-réseau `10.80.15.0/24`, déclaré à la main (règle de l'équipe).
+
+## La lettre de lecteur SMB (tranché)
+
+La spec du 2026-12-23 prévoyait une case « Reconnecter la lettre à l'ouverture de session », qui demandait `CONNECT_UPDATE_PROFILE`, donc un lecteur persistant écrit par Windows dans `HKCU\Network`. La règle de la propriétaire du 2026-12-25 l'interdit. Tranché par coord le 2026-12-26 (option A, décision 28 de la spec) : la case est retirée ; la lettre ne vaut que pendant la session de Hold, créée avec `CONNECT_TEMPORARY`. Jamais `CONNECT_UPDATE_PROFILE`.
