@@ -126,7 +126,7 @@ fn delete_forgets_its_secrets_and_only_its() {
     assert_eq!(
         alert.as_deref(),
         Some(
-            "Le secret retenu n'a pas pu être effacé : Windows a répondu élément introuvable (1168)"
+            "Les secrets retenus n'ont pas pu être effacés : Windows a répondu élément introuvable (1168). Ils restent dans le Gestionnaire d'identification de Windows."
         )
     );
     assert!(book.connections().is_empty());
@@ -142,7 +142,7 @@ fn a_store_error_does_not_block_and_gives_the_alert_line() {
     assert_eq!(
         alert.as_deref(),
         Some(
-            "Le mot de passe n'a pas pu être retenu : Windows a répondu le profil itinérant n'est pas disponible"
+            "Le mot de passe n'a pas pu être retenu : Windows a répondu le profil itinérant n'est pas disponible."
         )
     );
 }
@@ -175,7 +175,7 @@ fn arranging_and_groups() {
     assert_eq!(book.add_group("perso").unwrap(), "perso");
     assert_eq!(
         book.add_group(" PERSO ").unwrap_err().text,
-        "Ce groupe existe déjà."
+        "Un groupe porte déjà ce nom."
     );
     assert_eq!(book.add_group(" ").unwrap_err().text, "Indiquez un nom.");
     book.rename_group("TRAVAIL", "BUREAU").unwrap();
@@ -394,7 +394,7 @@ fn the_delete_question_and_the_applied_line() {
     );
     assert_eq!(
         delete_question("x", 0, 0, &[Password, Passphrase]),
-        "Supprimer x ? Ses secrets retenus sont effacés."
+        "Supprimer x ? Son mot de passe et sa phrase de passe retenus sont effacés."
     );
     assert_eq!(
         applied_line(true, 1),

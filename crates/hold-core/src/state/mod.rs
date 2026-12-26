@@ -18,12 +18,14 @@ mod archives;
 mod clip;
 mod command;
 mod compare;
+mod connections;
 mod cut;
 mod disk_usage;
 mod drops;
 mod duplicates;
 mod favorites;
 mod filters;
+mod flat;
 mod git;
 mod groups;
 mod intents;
@@ -69,6 +71,8 @@ mod command_tests;
 #[cfg(test)]
 mod compare_tests;
 #[cfg(test)]
+mod connection_tests;
+#[cfg(test)]
 mod cut_tests;
 #[cfg(test)]
 mod disk_usage_tests;
@@ -82,6 +86,8 @@ mod extract_tests;
 mod favorite_tests;
 #[cfg(test)]
 mod filter_tests;
+#[cfg(test)]
+mod flat_tests;
 #[cfg(test)]
 mod git_tests;
 #[cfg(test)]
@@ -172,6 +178,7 @@ pub use compare::{
     CompareChoices, CompareCounts, CompareEnd, CompareEndView, CompareJob, CompareLineView,
     CompareLines, CompareSideView, CompareView, SyncConfirmView, SyncPart, SyncPartView,
 };
+pub use connections::{ConnectionView, ConnectionsView};
 pub use disk_usage::{DiskUsageJob, MAX_USAGE_ROWS, NO_DISK_USAGE};
 pub use drops::DropHint;
 pub use duplicates::{
@@ -690,6 +697,9 @@ pub struct Env {
     pub vars: Arc<dyn ExpandVars>,
     /// Which types have an icon per file or a thumbnail, for the rows' icon keys.
     pub icons: Arc<dyn crate::icons::IconKinds>,
+    /// Where the remote connections' secrets are kept: Windows' Credential Manager, or the
+    /// store in memory of the tests and of Linux (sources distantes, decision 161).
+    pub secrets: Arc<dyn crate::remote::SecretStore>,
 }
 
 impl Env {
@@ -701,6 +711,7 @@ impl Env {
             os_message: Arc::new(|code| format!("erreur {code}")),
             vars: Arc::new(NoVars),
             icons: Arc::new(crate::icons::PlainKinds),
+            secrets: Arc::new(crate::remote::MemoryStore::default()),
         }
     }
 }
@@ -745,6 +756,8 @@ pub struct Core {
     pub(crate) command_history: Vec<String>,
     /// The settings' `favorites`, as written (see [`crate::favorites`]).
     pub(crate) favorites: serde_json::Value,
+    /// The saved remote connections (`connections`, sources distantes).
+    pub(crate) book: crate::remote::Book,
     /// The operations, their queue, the copies window, the questions, undo and redo.
     pub(crate) ops: ops::Ops,
     /// The archives' passwords asked for.
@@ -848,6 +861,7 @@ impl Core {
                 .cloned()
                 .collect(),
             favorites: settings.favorites.clone(),
+            book: crate::remote::Book::read(&settings),
             ops: ops::Ops::default(),
             asks: passwords::Asks::default(),
             accounts: accounts::Accounts::default(),
@@ -950,7 +964,7 @@ impl Core {
 
     /// The settings to keep: the hidden files, the session as it is now, the window.
     pub fn settings(&self) -> Settings {
-        Settings {
+        let mut settings = Settings {
             show_hidden: self.show_hidden,
             session: Session {
                 panes: self
@@ -991,7 +1005,9 @@ impl Core {
             compare: self.compare_kept,
             prefs: self.prefs.clone(),
             ..Settings::default()
-        }
+        };
+        self.book.write(&mut settings);
+        settings
     }
 
     /// The sort and view of a new tab that is not a copy of another (« Vue » and « Tri

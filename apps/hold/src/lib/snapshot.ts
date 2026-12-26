@@ -750,6 +750,8 @@ export interface Snapshot {
   functionKeys: FunctionKey[];
   /** The favourites menu (Ctrl D, the star), first level first. */
   favorites: FavoriteView[];
+  /** The saved remote connections and their groups (sources distantes): nothing shows them yet. Never a secret. */
+  connections: ConnectionsView;
   /** The operations: the copies window, its indicator, the question asked, undo and redo. */
   ops: OpsView;
   /** The « Agents » panel and its indicator, or `null` until an agent came: no indicator then. */
@@ -936,6 +938,25 @@ export type SidebarSide = "left" | "right";
 /** How a drive's room shows in the sidebar: a gauge and the numbers, the numbers, nothing. */
 export type DriveSpace = "gauge" | "number" | "none";
 /** A section of the sidebar Hold knows; an id Hold does not know (a newer Hold's `connections`) stays in `settings.json` and is shown nowhere. */
+/** The kinds of remote connections. */
+export type RemoteKind = "smb" | "sftp" | "ftp" | "s3";
+
+/** A saved connection, as the drives' window and Paramètres list it. */
+export interface ConnectionView {
+  /** Its identifier (`c1`). */
+  id: string;
+  name: string;
+  kind: RemoteKind;
+  /** Its group, or `null` among those without one. */
+  group: string | null;
+}
+
+/** The saved connections, those without a group first, then each group in its order; and the groups, empty ones included. */
+export interface ConnectionsView {
+  list: ConnectionView[];
+  groups: string[];
+}
+
 export type SectionId = "favorites" | "folders" | "drives" | "recents";
 /** One of Windows' folders the sidebar may show. */
 export type FolderId = "desktop" | "documents" | "downloads" | "pictures" | "music" | "videos";

@@ -750,6 +750,8 @@ pub(crate) struct Tab {
     pub asked: Option<(PathBuf, Arc<str>)>,
     /// The results of a search, kept as long as the tab is open (lot 5).
     pub results: Option<Box<super::results::Results>>,
+    /// What its flat view keeps of its own, while it shows one (Ctrl B): never in the session.
+    pub flat: Option<Box<super::flat::Flat>>,
     /// « Regrouper par » (lot 8), kept with the session.
     pub group_by: GroupBy,
     /// The groups folded, until the grouping changes.
@@ -793,6 +795,7 @@ impl Tab {
             rename_made: None,
             asked: None,
             results: None,
+            flat: None,
             group_by: GroupBy::None,
             folded: HashSet::new(),
         }

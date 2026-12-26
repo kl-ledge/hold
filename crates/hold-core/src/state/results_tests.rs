@@ -19,12 +19,12 @@ use crate::sort::SortKey;
 
 /// The listing service's copy of the results, by their number.
 #[derive(Default)]
-struct Served(HashMap<u64, Arc<[Entry]>>);
+pub(super) struct Served(HashMap<u64, Arc<[Entry]>>);
 
 impl Served {
     /// Takes the results `fx` hands over, then answers its listings of results as the listing
     /// service would; the other listings are left to the test.
-    fn serve(&mut self, core: &mut Core, fx: &Effects) -> Vec<ListJob> {
+    pub(super) fn serve(&mut self, core: &mut Core, fx: &Effects) -> Vec<ListJob> {
         for s in &fx.results {
             match &s.entries {
                 Some(e) => self.0.insert(s.id, e.clone()),
@@ -53,7 +53,7 @@ fn rule(text: &str) -> Advanced {
 }
 
 /// A result: the file `path`, of `size` bytes.
-fn found(path: &str, size: u64) -> (PathBuf, Entry) {
+pub(super) fn found(path: &str, size: u64) -> (PathBuf, Entry) {
     let name = path.rsplit('\\').next().unwrap();
     (
         path.into(),
@@ -88,7 +88,7 @@ fn results(core: &Core) -> ResultsTab {
 }
 
 /// `found` handed to the state as run `run`'s, and served.
-fn arrive(core: &mut Core, served: &mut Served, run: u64, found: Vec<(PathBuf, Entry)>) {
+pub(super) fn arrive(core: &mut Core, served: &mut Served, run: u64, found: Vec<(PathBuf, Entry)>) {
     let tab = tab_view(core).id;
     let fx = core.on_found(tab, run, found);
     served.serve(core, &fx);
@@ -112,13 +112,13 @@ fn four() -> (Core, Served, u64) {
 }
 
 /// The cursor on the row named `name`.
-fn on(core: &mut Core, name: &str) {
+pub(super) fn on(core: &mut Core, name: &str) {
     let v = tab_view(core);
     let row = names(core).iter().position(|n| n == name).expect("a row");
     core.cursor_to(v.id, v.generation, row as u32);
 }
 
-fn folders(core: &Core) -> Vec<[String; 2]> {
+pub(super) fn folders(core: &Core) -> Vec<[String; 2]> {
     let v = tab_view(core);
     core.rows(v.id, v.generation, 0, 100)
         .unwrap()
