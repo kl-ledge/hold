@@ -215,6 +215,28 @@ impl Connection {
         self.settings.kind()
     }
 
+    /// The server its secrets are kept for (not a secret): `sftp://deploy@vps:22`,
+    /// `ftp://anonymous@h:21`, `s3://AKIA…@Aws:/eu-west-3`, `smb://user@\\nas\photos`. A secret
+    /// read for another server is absent (decision 159).
+    pub fn server(&self) -> String {
+        match &self.settings {
+            ConnectionSettings::Smb { share, user, .. } => format!("smb://{user}@{share}"),
+            ConnectionSettings::Sftp {
+                host, port, user, ..
+            } => format!("sftp://{user}@{host}:{port}"),
+            ConnectionSettings::Ftp {
+                host, port, user, ..
+            } => format!("ftp://{user}@{host}:{port}"),
+            ConnectionSettings::S3 {
+                service,
+                endpoint,
+                region,
+                access_key_id,
+                ..
+            } => format!("s3://{access_key_id}@{service:?}:{endpoint}/{region}"),
+        }
+    }
+
     /// Whether `other` changes what its session uses (kind, host, port, user, sign-in, key,
     /// account, bucket, region…): then a session already open keeps the old settings until
     /// it is disconnected (spec, « Changements non appliqués, sessions ouvertes »). The name,
