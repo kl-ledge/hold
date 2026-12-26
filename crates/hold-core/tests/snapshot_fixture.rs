@@ -56,6 +56,7 @@ fn state() -> Core {
         sort: SortSpec::default(),
         view: View::Details,
         locked,
+        group_by: Default::default(),
     };
     let settings = Settings {
         session: Session {
@@ -294,6 +295,7 @@ fn agents_match_fixture() {
     let disk = |n| Lanes {
         disks: vec![n],
         network: false,
+        connections: Vec::new(),
     };
     let made = |path: &str| Done::Created { path: path.into() };
     let did = |done| Outcome {
@@ -496,6 +498,7 @@ fn compare_matches_fixture() {
             sort: SortSpec::default(),
             view: View::Details,
             locked: false,
+            group_by: Default::default(),
         }],
         active: 0,
     };
@@ -634,6 +637,7 @@ fn link_matches_fixture() {
             sort: SortSpec::default(),
             view: View::Details,
             locked: false,
+            group_by: Default::default(),
         }],
         active: 0,
     };
@@ -707,6 +711,7 @@ fn duplicates_match_fixture() {
                     sort: SortSpec::default(),
                     view: View::Details,
                     locked: false,
+                    group_by: Default::default(),
                 }],
                 active: 0,
             }],
@@ -862,6 +867,7 @@ fn compare_files_matches_fixture() {
             sort: SortSpec::default(),
             view: View::Details,
             locked: false,
+            group_by: Default::default(),
         }],
         active: 0,
     };
@@ -954,4 +960,79 @@ fn compare_files_matches_fixture() {
     });
     let got = serde_json::to_string_pretty(&all).unwrap() + "\n";
     check(&fixture("compare-files.json"), &got);
+}
+
+/// A folder of a Git repository (lot 8, PR 30): a page of rows with each row's state, the
+/// pane's line with the branch, and the line of a repository too slow; their own fixture, for
+/// the view of PR 32 and the TypeScript guards (decision 208). `snapshot.json` and `rows.json`
+/// stay without them: no Git known, nothing is sent.
+#[test]
+fn git_matches_fixture() {
+    use hold_core::git::{Outcome, parse_porcelain_v2};
+    use hold_core::state::GitLine;
+
+    let settings = Settings {
+        session: Session {
+            panes: vec![PaneSession {
+                tabs: vec![TabSession {
+                    path: r"D:\Projets\hold\src".into(),
+                    sort: SortSpec::default(),
+                    view: View::Details,
+                    locked: false,
+                    group_by: Default::default(),
+                }],
+                active: 0,
+            }],
+            active_pane: 0,
+            split: false,
+        },
+        ..Settings::default()
+    };
+    let mut core = Core::new(settings, PathBuf::from(r"C:\Users\moi"), Env::plain());
+    let fx = core.start();
+    let job = &fx.list[0];
+    let at = 1_797_586_860_000;
+    let entries: Arc<[Entry]> = vec![
+        Entry::new("views", EntryKind::Dir, 0, at, 0),
+        Entry::new("build", EntryKind::Dir, 0, at, 0),
+        Entry::new("main.rs", EntryKind::File, 2_048, at, 0),
+        Entry::new("new.rs", EntryKind::File, 512, at, 0),
+        Entry::new("lib.rs", EntryKind::File, 4_096, at, 0),
+        Entry::new("merge.rs", EntryKind::File, 1_024, at, 0),
+        Entry::new("clean.rs", EntryKind::File, 100, at, 0),
+    ]
+    .into();
+    let order: Arc<[u32]> = (0..entries.len() as u32).collect();
+    core.on_progress(job.tab, job.generation, entries, order, true);
+    let asked = core.on_listed(job.tab).git;
+    assert_eq!(asked.len(), 1, "the folder listed asks its Git state");
+    let h = "N... 100644 100644 100644 aaaaaaa bbbbbbb";
+    let raw: Vec<u8> = [
+        "# branch.oid 1234567".to_string(),
+        "# branch.head main".into(),
+        "# branch.ab +2 -1".into(),
+        format!("1 .M {h} src/main.rs"),
+        format!("2 R. {h} R100 src/lib.rs"),
+        "src/old.rs".into(),
+        "u UU N... 100644 100644 100644 100644 aaaaaaa bbbbbbb ccccccc src/merge.rs".into(),
+        "? src/new.rs".into(),
+        format!("1 A. {h} src/views/list.rs"),
+        "! src/build/".into(),
+    ]
+    .iter()
+    .flat_map(|r| r.bytes().chain([0]))
+    .collect();
+    core.on_git(
+        asked[0].tab,
+        asked[0].epoch,
+        Outcome::Repo {
+            dir: "src".into(),
+            status: parse_porcelain_v2(&raw),
+        },
+    );
+    let tab = core.snapshot().panes[0].tab.clone();
+    let rows = core.rows(tab.id, tab.generation, 0, 128).unwrap();
+    let all = serde_json::json!({ "rows": rows, "line": tab.git, "slow": GitLine::Slow });
+    let got = serde_json::to_string_pretty(&all).unwrap() + "\n";
+    check(&fixture("git.json"), &got);
 }

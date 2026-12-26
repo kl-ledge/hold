@@ -251,7 +251,7 @@ pub(crate) struct Results {
 }
 
 impl Results {
-    fn store(&self) -> ResultsStore {
+    pub(super) fn store(&self) -> ResultsStore {
         ResultsStore {
             id: self.place.id,
             entries: Some(self.hits.clone().into()),
@@ -314,6 +314,7 @@ impl Tab {
             file: file.clone(),
             inner: folder.to_string(),
             kind: String::new(),
+            editable: false,
         })
     }
 
@@ -376,7 +377,11 @@ impl Core {
         }
         let (p, t) = self.active();
         let tab = self.tab(p, t);
-        let filled = tab.results.as_ref().filter(|_| tab.shows_results());
+        // (a flat view's: the window for its folder, as from the folder)
+        let filled = tab
+            .results
+            .as_ref()
+            .filter(|_| tab.shows_results() && !tab.shows_flat());
         let (rule, from) = match filled {
             Some(r) => (r.place.rule.clone(), Some(tab.id)),
             None => {
@@ -846,6 +851,7 @@ impl Core {
             file: file.clone(),
             inner: inner.clone(),
             kind: String::new(),
+            editable: false,
         };
         let dir = PathBuf::from(&*e.name);
         self.go(p, t, Step::To(dir.clone()), fx);
@@ -898,7 +904,7 @@ impl Core {
             r.reached = Some(to.to_path_buf());
             r.back_to = match was {
                 Target::Entry(name) => Some(name.clone()),
-                Target::Top => None,
+                Target::Top | Target::Group(_) => None,
             };
         } else if r.reached.as_deref().is_some_and(|d| path::same(d, from)) {
             r.reached = None;
