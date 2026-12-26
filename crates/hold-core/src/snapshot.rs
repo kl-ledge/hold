@@ -54,6 +54,9 @@ pub struct Snapshot {
     pub function_keys: Vec<FunctionKey>,
     /// The favourites menu (Ctrl D, the star), first level first.
     pub favorites: Vec<FavoriteView>,
+    /// The saved remote connections and their groups (sources distantes): nothing shows them
+    /// before the views of the kinds' PRs. Never a secret.
+    pub connections: crate::state::ConnectionsView,
     /// The operations: the copies window, its indicator, the question asked, undo and redo
     /// (lot 3).
     pub ops: OpsView,
@@ -675,6 +678,7 @@ impl Core {
                 })
                 .collect(),
             favorites: self.favorite_views(&tree, &favorites::RESERVED),
+            connections: self.connections_view(),
             ops: self.ops_view(),
             agents: self.agents_view(),
             dialog: self.dialog_view(),
