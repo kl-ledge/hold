@@ -14,9 +14,11 @@ use serde::{Deserialize, Serialize};
 use super::ops::Origin;
 use super::{Core, Effects};
 use crate::dnd::{self, DropEffect, DropKeys, DropRefusal, DropTarget};
+use crate::entry::Entry;
+use crate::links::{self, LinkKind};
 use crate::listing::TabId;
 use crate::messages;
-use crate::ops::{Mode, OnConflict, Source, Work};
+use crate::ops::{Mode, OnConflict, Source, Work, names};
 use crate::path;
 
 /// What the drag picture says while a drag hovers a place of Hold.
@@ -92,8 +94,8 @@ impl Core {
 
     /// `items` (each with whether it is a folder) dropped onto tab `tab`, or `into`, with `keys`
     /// held: copied or moved into the queue at once, the alert line saying so. A refused drop
-    /// does nothing: the drag picture said why. Shortcuts (Alt) are not made yet: they come with
-    /// the shortcuts' operation (decision 147).
+    /// does nothing: the drag picture said why. With Alt, a shortcut of each in one operation
+    /// ([`drop_links`](Self::drop_links)).
     pub fn on_drop(
         &mut self,
         tab: TabId,
@@ -109,11 +111,6 @@ impl Core {
         let Ok(plan) = dnd::plan(&paths, &target, keys) else {
             return fx;
         };
-        let mode = match plan.effect {
-            DropEffect::Copy => Mode::Copy,
-            DropEffect::Move => Mode::Move,
-            DropEffect::Link => return fx,
-        };
         let sources: Vec<Source> = items
             .into_iter()
             .filter_map(|(at, is_dir)| {
@@ -126,6 +123,11 @@ impl Core {
             })
             .collect();
         let dest = plan.dest;
+        let mode = match plan.effect {
+            DropEffect::Copy => Mode::Copy,
+            DropEffect::Move => Mode::Move,
+            DropEffect::Link => return self.drop_links(tab, sources, dest),
+        };
         // those already in the folder: a copy makes « x (2) » beside them, a move leaves them
         let (here, elsewhere): (Vec<Source>, Vec<Source>) = sources
             .into_iter()
@@ -167,6 +169,83 @@ impl Core {
             self.say(p, t, text);
         }
         fx
+    }
+
+    /// Alt held: a shortcut of each of `sources` in `dest`, all in one operation that Ctrl Z
+    /// undoes, as « Créer » of Ctrl Maj F5 (decision 155): it starts at once, outside the copy
+    /// queue, and says what it made when done. No window: a name already in `dest`
+    /// as a tab lists it, or given to another of these links, takes ` (2)` as Explorer does;
+    /// one Hold has not listed fails the link alone, nothing is replaced.
+    fn drop_links(&mut self, tab: TabId, sources: Vec<Source>, dest: PathBuf) -> Effects {
+        let mut fx = Effects::default();
+        if sources.is_empty() {
+            return fx;
+        }
+        let listed: &[Entry] = (self.panes.iter())
+            .flat_map(|pane| pane.tabs.iter())
+            .find(|t| path::same(t.path(), &dest) && t.results.is_none())
+            .map_or(&[], |t| &t.list.entries);
+        let mut chosen: Vec<String> = Vec::new();
+        let links = (sources.into_iter())
+            .map(|s| {
+                let name = links::link_name(LinkKind::Shortcut, &s);
+                let name = names::free_name(&name, false, |n| {
+                    names::exists_here(listed, n, None).is_some()
+                        || chosen.iter().any(|c| c.eq_ignore_ascii_case(n))
+                });
+                chosen.push(name.clone());
+                (s, name)
+            })
+            .collect();
+        let work = Work::CreateLinks {
+            kind: LinkKind::Shortcut,
+            dest,
+            links,
+        };
+        self.start_op(work, tab, Origin::New, false, &mut fx);
+        self.follow_preview(&mut fx);
+        fx
+    }
+
+    /// What a drag pressed on row `row` of the list drawn at `generation` takes out of Hold
+    /// (decision 156): the marked entries the list shows when that row is marked, the row's own
+    /// entry when nothing is marked and the cursor is on it, as an operation takes them
+    /// ([`selection`](Self::selection)). Nothing for an older generation, a row neither marked
+    /// nor under the cursor, `..`, or the inside of an archive (its files are not on the disk
+    /// to be dragged).
+    pub fn drag_paths(&self, tab: TabId, generation: u64, row: u32) -> Vec<PathBuf> {
+        let Some((p, t)) = self.drawn(tab, generation) else {
+            return Vec::new();
+        };
+        let here = self.tab(p, t);
+        let Some(i) = here.list.index_at(row, here.up()) else {
+            return Vec::new();
+        };
+        if here.inside() {
+            return Vec::new();
+        }
+        let nothing_marked = !(here.list.order.iter()).any(|&j| here.marks.is(j));
+        let taken = here.marks.is(i) || (nothing_marked && here.cursor.row == row);
+        match taken {
+            true => (self.selection(p, t).into_iter()).map(|s| s.path).collect(),
+            false => Vec::new(),
+        }
+    }
+
+    /// The folder a drag hovering row `row` of the list drawn at `generation` would drop into
+    /// (decision 157): a folder's own path (inside an archive, its path in the archive), the
+    /// tab's parent folder for `..`. `None` for a file, past the end, or an older generation.
+    pub fn row_folder(&self, tab: TabId, generation: u64, row: u32) -> Option<PathBuf> {
+        let (p, t) = self.drawn(tab, generation)?;
+        let here = self.tab(p, t);
+        let up = here.up();
+        if up && row == 0 {
+            return path::parent(here.path());
+        }
+        let entry = here.list.entry_at(row, up)?;
+        entry
+            .is_dir()
+            .then(|| Source::new(here.path(), &entry.name, true).path)
     }
 
     /// The marks of `sources` go in every tab that shows their folder.
