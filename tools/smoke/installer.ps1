@@ -248,8 +248,8 @@ function Test-Installer([string]$Installer, [string]$Mcp, [string]$Exe, [string]
     Step 'the agent connects again, to the new Hold' {
         Start-Agent $Mcp 'agent de mise à jour' $environment
         Assert-That ((Invoke-AgentTool 'status').panes.Count -ge 1) 'status gives no pane'
-        # (the installer has just closed Hold and started it again: the hold.exe that ended can
-        # still be listed a moment)
+        # (a hold.exe the agent starts while Hold runs hands over and ends, as a second launch: it
+        # can still be listed a moment)
         Assert-OneHold
     }
     Step 'uninstalled while an agent is connected and another program has hold.exe open: nothing is left, it lives' {
