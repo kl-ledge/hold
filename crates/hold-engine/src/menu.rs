@@ -58,8 +58,8 @@ impl Menus {
         let _ = std::thread::Builder::new()
             .name("hold-menu".into())
             .spawn(move || {
-                if let MenuFor::Background { can_paste, .. } = &mut job.menu_for {
-                    *can_paste = clipboard.is_some_and(|c| c.can_paste());
+                if let MenuFor::Background { paste, .. } = &mut job.menu_for {
+                    *paste = clipboard.map(|c| c.paste_kind()).unwrap_or_default();
                 }
                 let choice = source.show(&job);
                 sink.chosen(job.menu, choice);

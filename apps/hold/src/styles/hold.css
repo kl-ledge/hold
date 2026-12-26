@@ -2483,6 +2483,24 @@ input:focus-visible {
   background: var(--at-card);
 }
 
+/* « Reprendre » on a cut copy whose disk is missing (lot 8's mockup, 31c965e): greyed, still in the Tab order. */
+.hold-copy-button[aria-disabled="true"],
+.hold-copy-button[aria-disabled="true"]:hover {
+  opacity: 0.45;
+  cursor: default;
+  color: var(--at-ink2);
+}
+
+/* Lot 8, the copies Hold stopped in the middle of: the note over them, and a missing disk's line in coral. */
+.l8-cut-say {
+  color: var(--at-ink2);
+  font-size: var(--text-sm);
+}
+
+.l8-cut-say.is-missing {
+  color: var(--at-coral);
+}
+
 /* The copies' indicator in the title bar (canvas/Main.dc.html): 28 px, the copy icon, the percent,
    a 64 × 4 bar, the time left, « +2 ». */
 .hold-chip {

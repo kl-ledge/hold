@@ -692,6 +692,9 @@ pub(crate) struct Tab {
     /// The entry an operation made, renamed or brought back: the cursor goes to it as soon
     /// as the watch brings it.
     pub expect: Option<Arc<str>>,
+    /// The file a paste of a text or a picture made here, and its folder: its rename in place
+    /// opens as soon as the list shows it (lot 8).
+    pub rename_made: Option<(PathBuf, Arc<str>)>,
     /// The entry a launch of `hold.exe` asked to show, and its folder: looked for once the
     /// folder's listing is done ([`look_for_asked`](Self::look_for_asked)).
     pub asked: Option<(PathBuf, Arc<str>)>,
@@ -732,6 +735,7 @@ impl Tab {
             unfiltered: None,
             rename: None,
             expect: None,
+            rename_made: None,
             asked: None,
             results: None,
         }

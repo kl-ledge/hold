@@ -107,7 +107,7 @@ test("off every target: the pile alone, and a drop there does nothing", async ()
   expect(deps.drop).not.toHaveBeenCalled();
 });
 
-test("a drag without paths (text from a browser) asks nothing, draws nothing and drops nothing (decision 149)", async () => {
+test("a drag without paths (text from a browser) asks nothing, draws nothing and drops nothing (decisions 149 and 184)", async () => {
   const { control, deps } = rig();
   control.enter([], 5, 5);
   control.over(6, 6);

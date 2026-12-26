@@ -258,6 +258,20 @@ export const opDismiss = (id: number) => intent<void>("op_dismiss", { id });
  */
 export const opsWindow = (window: OpsWindow) => intent<void>("ops_window", { window });
 
+/**
+ * « Reprendre » on a copy Hold stopped in the middle of: it goes on with the choices already made.
+ * @param id - The cut copy (`CutCard.id`).
+ * @returns The command's pending result.
+ */
+export const cutResume = (id: number) => intent<void>("cut_resume", { id });
+
+/**
+ * « Abandonner » on a cut copy: what is copied stays, its temporary files go.
+ * @param id - The cut copy (`CutCard.id`).
+ * @returns The command's pending result.
+ */
+export const cutDiscard = (id: number) => intent<void>("cut_discard", { id });
+
 // ---- The « Agents » panel ----
 
 /**
@@ -805,22 +819,18 @@ export const dropFiles = (tab: TabId, into: string | null, paths: string[], keys
  */
 export const dragOut = (paths: string[]) => invoke<DropEffect | null>("drag_out", { paths });
 
-// ---- Lot 8, PR 15: what the page asks while it drags (dev-rust2's PR that wires Alt) ----
-
-/** The keys held while a drag hovers, and the right button: Tauri's drop event does not carry them, and the drag's loop holds the keyboard. */
-export type DragKeys = DropKeys & { right: boolean };
+/** The keys and the button held now (`DragKeys` in Rust): `right` is the secondary button, which asks what to do at the drop. */
+export type DragKeys = { ctrl: boolean; shift: boolean; alt: boolean; right: boolean };
 
 const isDragKeys = (v: unknown): v is DragKeys => {
   if (typeof v !== "object" || v === null) return false;
   const k = v as Record<string, unknown>;
-  return typeof k.ctrl === "boolean" && typeof k.shift === "boolean" && typeof k.alt === "boolean" && typeof k.right === "boolean";
+  return [k.ctrl, k.shift, k.alt, k.right].every((b) => typeof b === "boolean");
 };
 
-const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((s) => typeof s === "string");
-
 /**
- * The keys held now, and whether the drag is the right button's.
- * @returns The keys.
+ * Ctrl, Shift, Alt and the secondary button as held now: asked at each step of a drag over Hold (the page's events do not carry them while Windows drags); the drop keeps the last.
+ * @returns The keys held.
  */
 export const dragKeys = async (): Promise<DragKeys> => {
   const keys = await invoke<unknown>("drag_keys");
@@ -829,24 +839,24 @@ export const dragKeys = async (): Promise<DragKeys> => {
 };
 
 /**
- * The paths a drag from row `row` takes: the marks the list shows; none when the list changed or the row is not marked (never `..`).
+ * The paths a drag pressed on row `row` takes out of Hold: the marked entries when the row is one of them (never `..`).
  * @param tab - The tab of the list.
- * @param generation - The list's generation, as pressed.
+ * @param generation - The generation the list was drawn at.
  * @param row - The row pressed.
- * @returns The paths.
+ * @returns The paths; empty for an older generation or a row not taken: then nothing is dragged.
  */
 export const dragPaths = async (tab: TabId, generation: number, row: number): Promise<string[]> => {
   const paths = await invoke<unknown>("drag_paths", { tab, generation, row });
-  if (!isStrings(paths)) throw new Error("invalid drag paths");
+  if (!Array.isArray(paths) || !paths.every((p) => typeof p === "string")) throw new Error("invalid drag paths");
   return paths;
 };
 
 /**
- * The folder row `row` stands for, a drop's `into`: its path, the parent for `..`; `null` for a file or once the list changed.
+ * The folder a drag hovering row `row` drops into: a folder's path (inside an archive, its path there), the parent folder for `..`.
  * @param tab - The tab of the list.
- * @param generation - The list's generation, as drawn.
+ * @param generation - The generation the list was drawn at.
  * @param row - The row under the pointer.
- * @returns The folder, or `null`.
+ * @returns The folder; `null` for a file, past the end or an older generation.
  */
 export const rowFolder = async (tab: TabId, generation: number, row: number): Promise<string | null> => {
   const folder = await invoke<unknown>("row_folder", { tab, generation, row });
