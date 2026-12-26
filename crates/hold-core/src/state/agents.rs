@@ -241,7 +241,7 @@ pub(crate) struct Agents {
     /// Their operations, the oldest first.
     pub(super) ops: Vec<Kept>,
     /// When their operations end.
-    wall: Wall,
+    pub(super) wall: Wall,
 }
 
 impl Agents {

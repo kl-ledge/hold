@@ -613,6 +613,7 @@ fn an_archive_in_the_hidden_pane_is_never_replaced() {
             sort: Default::default(),
             view: hold_core::state::View::Details,
             locked: false,
+            group_by: Default::default(),
         }],
         active: 0,
     };
