@@ -2,13 +2,29 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
-## Unreleased
+## 0.9.8 - 2026-12-26
+
+Duplicates can be found and cleared: in the disk usage (Ctrl Maj U), « Chercher les doublons » lists the files of the folder measured that have the same content, by groups, the biggest first; Espace marks a copy, F8 sends the marks to the Recycle Bin through the usual Supprimer window, Échap gives the map back. Ctrl Z after a copy now leaves what was changed since: a file changed while the others were still coming, or what was changed or added in a copied folder.
+
+Prepared, not visible yet: the remote sources' core (connections, their secrets in Windows' Credential Manager, a lane in the queue for each).
+
+Tried: TODO before the push.
+
+### Features
+
+- « Chercher les doublons » in the disk usage pane (Ctrl Maj U): the files of the folder measured with the same content (decision 31), by groups from the biggest, filled while the search goes on; « Taille minimale » leaves the small files out, « Arrêter » closes the list and gives the map back. ↑ ↓ (PgPréc, PgSuiv, Début, Fin) go from one copy to the next through the groups, Espace marks or unmarks, F8 sends the marks to the Recycle Bin through the usual Supprimer window, Échap closes the list, a second Échap the measure. It has no key by default; one can be given in Paramètres
 
 ### Fixes
 
 - Ctrl Z after a copy or a move leaves a file changed while the others were still coming: it went to the Recycle Bin, or back, with the change
 - Ctrl Z after the copy of a folder leaves what was changed or added in it since: it went to the Recycle Bin with the folder
 - the temporary file of a copy that did not end, held by another program at that moment, is removed once the program lets it go, for 2 seconds after the copies
+
+### Changes
+
+- copies run from the oldest file to the newest
+- a 7z decoder test is given a minute on a busy machine
+- docs: the « Comparer deux fichiers » mockup, spec and plan (lot 8, decisions 227 to 241), the « vue à plat » (Ctrl B) mockup, spec and plan, the remote sources' decisions 34 to 48
 
 ## 0.9.7 - 2026-12-26
 
