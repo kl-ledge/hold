@@ -28,6 +28,29 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+test("a copy's folder is cut by the middle to the width of its column, the drive and the last folder kept, the whole path in the tip (decision 253)", () => {
+  // (jsdom lays nothing out: the column is 105 px, 14 characters of 7.5 px)
+  const box = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return { width: this.classList.contains("l8-dpath") ? 105 : 0 } as DOMRect;
+  });
+  try {
+    render(<DiskUsagePane view={measure} dups={dups()} />);
+    const row = screen.getByRole("group", { name: "IMG_2041.jpg" }).querySelector(".l8-dup")!;
+    const path = row.querySelector(".l8-dpath")!;
+    expect(path.textContent).toBe("C:\\Use…léphone");
+    expect([...path.textContent!]).toHaveLength(14);
+    expect(path.getAttribute("title")).toBe(`${USERS}\\Pictures\\Téléphone\\IMG_2041.jpg`);
+  } finally {
+    box.mockRestore();
+  }
+});
+
+test("with room, or before anything is laid out, a copy's folder is shown whole", () => {
+  render(<DiskUsagePane view={measure} dups={dups()} />);
+  const row = screen.getByRole("group", { name: "IMG_2041.jpg" }).querySelector(".l8-dup")!;
+  expect(row.querySelector(".l8-dpath")!.textContent).toBe(`${USERS}\\Pictures\\Téléphone`);
+});
+
 test("without a search: the map and the list, only « Chercher les doublons », not pressed, which starts one", async () => {
   render(<DiskUsagePane view={measure} />);
   const button = screen.getByRole("button", { name: "Chercher les doublons" });
