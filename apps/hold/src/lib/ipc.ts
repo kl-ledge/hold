@@ -111,6 +111,18 @@ export const intents = {
   tabOpen: (tab: TabId, path: string) => intent<void>("tab_open", { tab, path }),
   /** A drive of a pane's drives popup: its root in that pane's tab `tab`. */
   driveOpen: (tab: TabId, root: string) => intent<void>("drive_open", { tab, root }),
+  /** A connection of the drives' window: it opens in the pane whose active tab is `tab`, at its start folder. */
+  connectionOpen: (tab: TabId, id: string) => intent<void>("connection_open", { tab, id }),
+  /** Suppr on a connection of the drives' window: the question asked before removing it, `null` for a connection gone. */
+  connectionDeleteQuestion: (id: string) => invoke<string | null>("connection_delete_question", { id }),
+  /** « Supprimer », the question answered: the connection goes, its tabs go back to a local folder. */
+  connectionDelete: (id: string) => intent<void>("connection_delete", { id }),
+  /** « Annuler » (or Échap) while connection `id` connects. */
+  remoteCancel: (id: string) => intent<void>("remote_cancel", { id }),
+  /** « Reconnecter », on a lost session. */
+  remoteReconnect: (id: string) => intent<void>("remote_reconnect", { id }),
+  /** « Réessayer », at the end of tab `tab`'s alert line, after a connection that did not open. */
+  alertRetry: (tab: TabId) => intent<void>("alert_retry", { tab }),
   /** A favourite chosen in the menu of the pane whose active tab is `tab`: its folder opens there. */
   favoriteOpen: (tab: TabId, path: string) => intent<void>("favorite_open", { tab, path }),
   /** « Ajouter le dossier courant »: tab `tab`'s folder, last of the first level. */
