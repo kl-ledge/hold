@@ -454,6 +454,39 @@ pub struct TabView {
 pub struct FlatTab {
     /// The folder it started from.
     pub root: String,
+    /// The gray line under the path: `Lecture… 7 fichiers dans 4 dossiers · Échap arrête`,
+    /// `Vue à plat arrêtée · …`, `Vue à plat · 19 fichiers dans 10 dossiers · Ctrl B ou Retour
+    /// arrière pour revenir · 3 marqués`. The folders skipped are not in it: [`skipped`](Self::skipped).
+    pub status: String,
+    /// It reads: the thin coral bar.
+    pub reading: bool,
+    /// Once read, the count of the folders skipped, the button that unfolds them: `2 dossiers
+    /// illisibles, sautés`. `None` without any.
+    pub skipped: Option<String>,
+    /// The folders skipped, in the order met, each with why.
+    pub skipped_folders: Vec<SkippedFolder>,
+    /// Once read, without a single file: what the pane says in place of its list.
+    pub empty: Option<FlatEmpty>,
+}
+
+/// A folder a flat view could not read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkippedFolder {
+    /// Its whole path.
+    pub path: String,
+    /// `accès refusé`…
+    pub reason: String,
+}
+
+/// A flat view without a file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlatEmpty {
+    /// `Aucun fichier`.
+    pub title: String,
+    /// `« Vide » et ses 3 sous-dossiers ne contiennent aucun fichier.`
+    pub text: String,
 }
 
 /// A folder of the history popup.
@@ -887,9 +920,7 @@ impl Core {
             results,
             git: tab.git.line(),
             group_by: tab.group_by,
-            flat: flat.map(|root| FlatTab {
-                root: root.to_string_lossy().into_owned(),
-            }),
+            flat: self.flat_view(tab),
         }
     }
 }

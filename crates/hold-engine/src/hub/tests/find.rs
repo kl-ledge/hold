@@ -189,6 +189,40 @@ fn a_search_started_fills_its_tab() {
     assert!(names.iter().any(|n| n.ends_with("sous")), "{names:?}");
 }
 
+/// Ctrl B through the hub: the walk of Alt F7 reads the folder flat, its files and the folders
+/// read reaching the gray line (spec of the flat view, decision 10).
+#[test]
+fn a_flat_view_reads_its_folder_through_the_walk() {
+    let r = rig(None);
+    r.ready();
+    r.hub.intent(|core| core.act(Action::FlatView, 10, 1));
+    // (`lent\bloque` takes 2 s: first the reading, then its end)
+    let reading = r.until(|s| {
+        s.panes[0]
+            .tab
+            .flat
+            .as_ref()
+            .is_some_and(|f| f.reading && f.status.starts_with("Lecture… "))
+    });
+    assert!(reading.panes[0].tab.results.is_none());
+    let s = r.until(|s| {
+        s.panes[0].tab.flat.as_ref().is_some_and(|f| !f.reading)
+            && s.panes[0].tab.listing == ListingState::Ready
+    });
+    let f = s.panes[0].tab.flat.as_ref().unwrap();
+    assert_eq!(
+        f.status,
+        "Vue à plat · 2 fichiers dans 3 dossiers · Ctrl B ou Retour arrière pour revenir"
+    );
+    let names: Vec<String> = r.result_rows(&s).into_iter().map(|(n, _)| n).collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+    assert!(names.iter().any(|n| n.ends_with("ailleurs 1")), "{names:?}");
+    assert!(
+        names.iter().any(|n| n.ends_with("lent/ailleurs 2")),
+        "{names:?}"
+    );
+}
+
 #[test]
 fn escape_stops_the_search_with_its_line() {
     let r = rig(None);
