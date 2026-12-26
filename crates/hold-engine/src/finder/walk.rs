@@ -35,6 +35,9 @@ pub(super) struct Shared {
     refused: AtomicU64,
     at: Mutex<PathBuf>,
     slow: Mutex<Vec<PathBuf>>,
+    /// A flat view's reading: the hidden files read whatever the rule says (the list shows
+    /// them or not), the hidden folders only when it shows them.
+    flat: bool,
     /// A folder asked for could not be listed.
     unread: AtomicBool,
     /// The folders listed.
@@ -52,6 +55,7 @@ impl Shared {
         tz: &dyn LocalOffset,
         content: Option<ContentMatcher>,
         cancel: Arc<AtomicBool>,
+        flat: bool,
         tx: Sender<Vec<Found>>,
     ) -> Shared {
         let since_ms = rule.modified.map(|d| d.since_ms(source.now_ms(), tz));
@@ -67,6 +71,7 @@ impl Shared {
             refused: AtomicU64::new(0),
             at: Mutex::new(PathBuf::new()),
             slow: Mutex::new(Vec::new()),
+            flat,
             unread: AtomicBool::new(false),
             dirs: AtomicU64::new(0),
             unreadable: Mutex::new(Vec::new()),
@@ -233,7 +238,7 @@ fn walk<'s>(sc: &rayon::Scope<'s>, sh: &'s Shared, dir: PathBuf, asked: bool) {
         if sh.stopped() {
             return;
         }
-        if e.is_hidden() && !rule.hidden {
+        if e.is_hidden() && !rule.hidden && !(sh.flat && !e.is_dir()) {
             continue;
         }
         let path = dir.join(&*e.name);
