@@ -97,8 +97,7 @@ impl Core {
         draft: Connection,
     ) -> Result<String, BookError> {
         let touched = self.book.apply(id, draft)?;
-        // (no session is open before the kinds' PRs: none keeps old settings yet)
-        let open = false;
+        let open = self.session_takes_names(id);
         Ok(book::applied_line(touched && open, self.copies_on(id)))
     }
 

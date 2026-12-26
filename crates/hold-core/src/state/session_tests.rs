@@ -830,3 +830,69 @@ fn a_secret_typed_for_a_test_never_reaches_the_snapshot() {
     let shown = serde_json::to_string(&core.snapshot()).unwrap();
     assert!(!shown.contains(typed) && !shown.contains(PASSWORD));
 }
+
+/// vps-prod's applied fields, with another host (`touch`) and the name `name`.
+fn vps_changed(core: &Core, name: &str, touch: bool) -> Connection {
+    let mut draft = core.connection(C1).unwrap().clone();
+    draft.name = name.into();
+    if touch && let ConnectionSettings::Sftp { host, .. } = &mut draft.settings {
+        *host = "vps-neuf.exemple.fr".into();
+    }
+    draft
+}
+
+fn host_of(connection: &Connection) -> String {
+    let ConnectionSettings::Sftp { host, .. } = &connection.settings else {
+        panic!("sftp")
+    };
+    host.clone()
+}
+
+#[test]
+fn applying_to_an_open_connection_keeps_its_session_on_the_old_settings() {
+    let (mut core, _) = core();
+    on_vps(&mut core);
+    let draft = vps_changed(&core, "vps-main", true);
+    assert_eq!(
+        core.connection_apply(C1, draft).unwrap(),
+        "Appliqué. La session ouverte garde les anciens réglages jusqu'à la déconnexion."
+    );
+    // the name changes at once, everywhere, the session's too
+    assert_eq!(session(&core).name, "vps-main");
+    assert_eq!(core.session_state(C1), Some(&SessionState::Open));
+    // « Reconnecter » goes on with the old host; once disconnected, the new one
+    let fx = core.remote_reconnect(C1);
+    assert_eq!(host_of(&fx.connect[0].connection), "vps-prod.exemple.fr");
+    core.on_remote_open(C1, fx.connect[0].attempt, Ok(()));
+    core.remote_disconnect();
+    let fx = go(&mut core, www("/var/www"));
+    assert_eq!(host_of(&fx.connect[0].connection), "vps-neuf.exemple.fr");
+}
+
+#[test]
+fn applying_a_new_name_only_to_an_open_connection_just_says_applied() {
+    let (mut core, _) = core();
+    on_vps(&mut core);
+    let draft = vps_changed(&core, "vps-main", false);
+    assert_eq!(core.connection_apply(C1, draft).unwrap(), "Appliqué.");
+    assert_eq!(session(&core).name, "vps-main");
+}
+
+#[test]
+fn applying_to_a_connection_with_a_copy_under_way_counts_it() {
+    let (mut core, _) = core();
+    copy_through_vps(&mut core);
+    on_vps(&mut core);
+    let draft = vps_changed(&core, "vps-prod", true);
+    assert_eq!(
+        core.connection_apply(C1, draft).unwrap(),
+        "Appliqué. La session ouverte garde les anciens réglages jusqu'à la déconnexion · 1 copie en cours continue."
+    );
+}
+
+#[test]
+fn applying_to_a_closed_connection_just_says_applied() {
+    let (mut core, _) = core();
+    let draft = vps_changed(&core, "vps-prod", true);
+    assert_eq!(core.connection_apply(C1, draft).unwrap(), "Appliqué.");
+}
