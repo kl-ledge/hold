@@ -58,6 +58,8 @@ fn rig(remote: Arc<MemoryRemote>) -> (Hub, Receiver<Snapshot>) {
             previews: None,
             kept_sizes: None,
             berth: None,
+            tags: None,
+            git: None,
         },
     );
     hub.intent(Core::start);
