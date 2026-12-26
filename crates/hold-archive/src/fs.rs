@@ -127,6 +127,29 @@ pub(crate) fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     Ok(renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE)?)
 }
 
+/// Puts the file `from` in the place of `to`, which it replaces, in one rename (the two are in the
+/// same folder): `to` is the old one or the new one, never half of either.
+#[cfg(windows)]
+pub(crate) fn replace(from: &Path, to: &Path) -> io::Result<()> {
+    let (from, to) = (system(from), system(to));
+    let mut tries = 0;
+    loop {
+        match std::fs::rename(&from, &to) {
+            // a file another program has open without letting it move (ERROR_SHARING_VIOLATION): again a moment later
+            Err(e) if e.raw_os_error() == Some(32) && tries < 10 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            r => return r,
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn replace(from: &Path, to: &Path) -> io::Result<()> {
+    std::fs::rename(from, to)
+}
+
 /// One item of a folder.
 pub(crate) struct Item {
     pub name: OsString,
