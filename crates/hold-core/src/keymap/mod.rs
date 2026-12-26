@@ -369,7 +369,8 @@ pub enum Action {
     CompareFiles,
     /// Arborescence (Ctrl F8), not yet.
     TreeView,
-    /// Vue à plat, sous-dossiers compris (Ctrl B), not yet.
+    /// Vue à plat, sous-dossiers compris (Ctrl B): done by `Core::act`, masked until its view
+    /// is real (flat view spec, decision 9).
     FlatView,
     /// Plein écran (F11), not yet.
     FullScreen,
@@ -481,6 +482,7 @@ impl Action {
             self,
             Action::CompareFiles
                 | Action::TreeView
+                // (done by `act`; masked until PR 5 makes its view real: flat view, decision 9)
                 | Action::FlatView
                 | Action::FullScreen
                 | Action::CommandPalette
