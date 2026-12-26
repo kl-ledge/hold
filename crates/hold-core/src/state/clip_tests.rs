@@ -672,3 +672,16 @@ fn a_colour_s_dot_is_a_disc_in_a_clear_square() {
     assert_eq!(px[0], [0, 0, 0, 0]);
     assert_eq!(px[SWATCH_SIZE * SWATCH_SIZE - 1], [0, 0, 0, 0]);
 }
+
+#[test]
+fn a_tag_name_with_an_ampersand_or_a_tab_reads_as_typed_in_windows_menu() {
+    use crate::tags::TagColor;
+    let mut core = sample();
+    core.tag_rename(TagColor::Red, "R&D");
+    core.tag_rename(TagColor::Blue, "À\trelire");
+    let fx = right_click(&mut core, MenuAt::Row(row("a.txt")));
+    let names = labels(&menu_of(&fx).more[0].children);
+    // (Windows draws « && » as one « & »; a tab would start the row's shortcut text)
+    assert_eq!(names[0], "R&&D");
+    assert_eq!(names[4], "Àrelire");
+}
