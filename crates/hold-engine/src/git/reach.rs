@@ -293,24 +293,43 @@ impl Walk {
 }
 
 /// The submodules of an index file, to be looked at: what [`gitlinks`] finds with names of
-/// objects of either size (whichever git reads it with, its submodules are among them, however
-/// the repository's settings are read here). `None` when neither size reads it, or when one of
-/// the paths is not one git writes, from either read: the index is not read, and nothing is
-/// looked at where such a path leads.
+/// objects of the size its checksum tells (see [`name_sizes`]; the repository's settings are
+/// not read for it). `None` when the checksum tells none, when a read fails, or when one of the
+/// paths is not one git writes: the index is not read, and nothing is looked at where such a
+/// path leads.
 pub(super) fn submodules(index: &[u8]) -> Option<Vec<String>> {
-    let (sha1, sha256) = (gitlinks(index, 20), gitlinks(index, 32));
-    if sha1.is_none() && sha256.is_none() {
-        return None;
+    let mut names = Vec::new();
+    for &hash in name_sizes(index)? {
+        names.extend(gitlinks(index, hash)?);
     }
-    sha1.into_iter()
-        .chain(sha256)
-        .flatten()
+    names
+        .into_iter()
         .map(|name| {
             path_ok(&name)
                 .then_some(name)
                 .and_then(|n| String::from_utf8(n).ok())
         })
         .collect()
+}
+
+/// The size of the names of objects in an index file, as its checksum tells it: the SHA-1 of
+/// all bytes before the last 20, then those 20 (a SHA-1 repository: git checks just that), or
+/// the SHA-256 of all before the last 32, then those 32. A checksum of zeros (`index.skipHash`)
+/// tells no size: both, and a read failing at either refuses the index. Any other end: git
+/// refuses the index, and so does this.
+fn name_sizes(index: &[u8]) -> Option<&'static [usize]> {
+    use sha1::Digest;
+    let split = |n: usize| index.len().checked_sub(n).map(|at| index.split_at(at));
+    if split(20).is_some_and(|(body, sum)| sha1::Sha1::digest(body).as_slice() == sum) {
+        return Some(&[20]);
+    }
+    if split(32).is_some_and(|(body, sum)| sha2::Sha256::digest(body).as_slice() == sum) {
+        return Some(&[32]);
+    }
+    if split(20).is_some_and(|(_, sum)| sum.iter().all(|&b| b == 0)) {
+        return Some(&[20, 32]);
+    }
+    None
 }
 
 /// The paths of the submodule entries (mode 160000) of an index file, versions 2 to 4, read
@@ -379,7 +398,9 @@ pub(super) fn gitlinks(index: &[u8], hash: usize) -> Option<Vec<Vec<u8>>> {
             out.push(name.clone());
         }
     }
-    // the extensions, up to the checksum: an unknown one in capitals is one git must know
+    // the extensions, up to the checksum: an unknown one in capitals is one git must know; and
+    // they end on it (git lets up to 7 bytes go before it: never written, here refused, and
+    // the index is read at one size only, so refusing hides nothing)
     let end = index.len().checked_sub(hash)?;
     while at < end {
         let signature = index.get(at..at + 4)?;
