@@ -468,7 +468,6 @@ impl Action {
                 | Action::NewWindow
                 | Action::MainMenu
                 | Action::Help
-                | Action::FindDuplicates // (decision 201: this line unmasks it)
         )
     }
 
@@ -1248,6 +1247,7 @@ mod tests {
         ("Filtrer le volet", Action::QuickFilter),
         ("Aperçu rapide", Action::QuickView),
         ("Utilisation du disque", Action::DiskUsage),
+        ("Chercher les doublons", Action::FindDuplicates),
         ("Voir", Action::View),
         ("Modifier", Action::Edit),
         ("Copier vers l’autre volet", Action::CopyToOther),
@@ -1563,9 +1563,7 @@ mod tests {
         // the lines not done yet: greyed, their keys those of the document, reserved
         let all = all_defaults(KeyScheme::Hold);
         let not_yet: Vec<&CatalogLine> = CATALOG.iter().filter(|l| l.not_yet()).collect();
-        // (« Chercher les doublons » is masked until PR 21's front, decision 201: not in DONE)
-        let unmasked = usize::from(Action::FindDuplicates.is_coded());
-        assert_eq!(not_yet.len(), lines.len() - DONE.len() - unmasked);
+        assert_eq!(not_yet.len(), lines.len() - DONE.len());
         for line in not_yet {
             let want: BTreeSet<String> = md[line.label].iter().map(|k| from_md(k)).collect();
             let got: BTreeSet<String> = all
