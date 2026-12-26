@@ -2,6 +2,13 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
+## Unreleased
+
+### Fixes
+
+- an item that is gone when Windows' own engine takes its turn is named, and the others are copied or moved: the whole batch stopped, without saying which
+- a file or a folder whose name ends in a dot or a space (made by WSL, Git or a network share: `photos.`) is itself, and no longer the one beside it (`photos`): it is copied, moved, replaced, sent to the Recycle Bin, deleted for good and brought back by Ctrl Z, where a delete for good could take `photos` instead. When only Windows' own engine could do it, the item is left where it is and named, and the others go on
+
 ## 0.9.9 - 2026-12-26
 
 Hold can be asked for an update: Paramètres › À propos shows the version installed, and « Rechercher » looks for a newer one at once instead of waiting for the next automatic look. When one is ready, the button becomes « Installer x.y.z ».

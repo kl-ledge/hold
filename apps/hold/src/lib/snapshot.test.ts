@@ -8,6 +8,7 @@ import duplicates from "../../../../crates/hold-core/tests/fixtures/duplicates.j
 import link from "../../../../crates/hold-core/tests/fixtures/link.json";
 import previews from "../../../../crates/hold-core/tests/fixtures/previews.json";
 import rows from "../../../../crates/hold-core/tests/fixtures/rows.json";
+import sessions from "../../../../crates/hold-core/tests/fixtures/sessions.json";
 import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
 import { isAction, isCompareLines, isCompareView, isRowsPage, isSnapshot } from "./snapshotGuards";
 
@@ -425,6 +426,7 @@ test("an open « Comparer les dossiers » and its confirmation are checked", () 
     alert: null,
     end: { stopped: true, unreadable: 2, linksNotEntered: 0, tooDeep: 0 },
     endNote: "Comparaison arrêtée : tout n’a pas été vu. 2 emplacements illisibles.",
+    said: null,
     confirm,
   };
   expect(isCompareView(compare)).toBe(true);
@@ -432,10 +434,30 @@ test("an open « Comparer les dossiers » and its confirmation are checked", () 
   expect(isSnapshot({ ...fixture, compare: { ...compare, confirm: null } })).toBe(true);
   expect(isSnapshot({ ...fixture, compare: { ...compare, confirm: { ...confirm, bin: null, checking: true, canGo: false } } })).toBe(true);
   expect(isCompareView({ ...compare, endNote: null })).toBe(true);
+  expect(isCompareView({ ...compare, said: "logo.svg : copié vers la droite à la synchronisation." })).toBe(true);
+  expect(isCompareView({ ...compare, said: 3 })).toBe(false);
   expect(isCompareView({ ...compare, endNote: undefined })).toBe(false);
   expect(isCompareView({ ...compare, confirm: undefined })).toBe(false);
   expect(isCompareView({ ...compare, confirm: { ...confirm, canGo: undefined } })).toBe(false);
   expect(isCompareView({ ...compare, confirm: { ...confirm, binPaths: [1] } })).toBe(false);
   expect(isCompareView({ ...compare, confirm: { ...confirm, toLeft: { ...confirm.toLeft, extra: 0 } } })).toBe(false);
   expect(isSnapshot({ ...fixture, compare: { ...compare, canSync: "oui" } })).toBe(false);
+});
+
+test("the remote sessions, their states and questions, pass the guard; a secret's never in them", () => {
+  expect(isSnapshot({ ...fixture, connections: sessions.connections })).toBe(true);
+  const asking = sessions.connections.sessions[0]!;
+  const lost = sessions.connections.sessions[1]!;
+  const bad = (session: object) => isSnapshot({ ...fixture, connections: { ...sessions.connections, sessions: [session] } });
+  expect(bad({ ...lost, state: { kind: "gone" } })).toBe(false);
+  expect(bad({ ...asking, question: { ...asking.question, kind: "pin" } })).toBe(false);
+  expect(bad({ ...asking, question: { ...asking.question, remember: { label: "x" } } })).toBe(false);
+  expect(bad({ ...asking, target: 22 })).toBe(false);
+  const day = sessions.connections.sessions[2]!;
+  expect(day.keep).toBe("Garder ftp-ops.exemple.fr comme connexion");
+  expect(bad({ ...day, keep: 1 })).toBe(false);
+  const trial = sessions.connections.trial!;
+  expect(trial.line?.before).toBe("Connexion réussie en 0,4 s.");
+  expect(isSnapshot({ ...fixture, connections: { ...sessions.connections, trial: { ...trial, busy: "non" } } })).toBe(false);
+  expect(isSnapshot({ ...fixture, connections: { ...sessions.connections, trial: null } })).toBe(true);
 });

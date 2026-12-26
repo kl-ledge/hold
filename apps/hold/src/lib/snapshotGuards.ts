@@ -13,6 +13,12 @@ import type {
   AgentsView,
   ApprovalItem,
   Alert,
+  CompareFileSide,
+  CompareFilesHalf,
+  CompareFilesLines,
+  CompareFilesRow,
+  CompareFilesSaved,
+  CompareFilesView,
   CompareLines,
   CompareLineView,
   CompareView,
@@ -25,6 +31,11 @@ import type {
   DriveView,
   ConnectionView,
   ConnectionsView,
+  KeyLine,
+  RemoteQuestion,
+  SessionState,
+  SessionView,
+  TrialView,
   FavoriteView,
   FileState,
   FunctionKey,
@@ -258,13 +269,87 @@ function isConnection(value: unknown): value is ConnectionView {
   );
 }
 
+function isSessionState(value: unknown): value is SessionState {
+  if (!isRecord(value)) return false;
+  switch (value.kind) {
+    case "connecting":
+      return isNullableString(value.step);
+    case "open":
+    case "slow":
+      return true;
+    case "lost":
+      return typeof value.tries === "number";
+    default:
+      return false;
+  }
+}
+
+const REMOTE_QUESTION_KINDS = ["secret", "hostNew", "keyChanged", "leave"];
+
+function isKeyLine(value: unknown): value is KeyLine {
+  return isRecord(value) && typeof value.label === "string" && typeof value.value === "string" && typeof value.coral === "boolean";
+}
+
+function isRemoteQuestion(value: unknown): value is RemoteQuestion {
+  return (
+    isRecord(value) &&
+    typeof value.kind === "string" &&
+    REMOTE_QUESTION_KINDS.includes(value.kind) &&
+    typeof value.attempt === "number" &&
+    typeof value.title === "string" &&
+    typeof value.warn === "boolean" &&
+    isAlert(value.text) &&
+    Array.isArray(value.keys) &&
+    value.keys.every(isKeyLine) &&
+    (value.note === null || isAlert(value.note)) &&
+    typeof value.field === "boolean" &&
+    isNullableString(value.refusal) &&
+    (value.remember === null ||
+      (isRecord(value.remember) && typeof value.remember.label === "string" && typeof value.remember.checked === "boolean")) &&
+    isNullableString(value.busy) &&
+    typeof value.confirm === "string" &&
+    typeof value.cancel === "string" &&
+    typeof value.cancelDefault === "boolean" &&
+    typeof value.danger === "boolean"
+  );
+}
+
+function isSession(value: unknown): value is SessionView {
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    typeof value.name === "string" &&
+    isSessionState(value.state) &&
+    isNullableString(value.title) &&
+    isNullableString(value.target) &&
+    isNullableString(value.line) &&
+    isNullableString(value.note) &&
+    isNullableString(value.button) &&
+    (value.question === null || isRemoteQuestion(value.question)) &&
+    isNullableString(value.keep)
+  );
+}
+
 function isConnections(value: unknown): value is ConnectionsView {
   return (
     isRecord(value) &&
     Array.isArray(value.list) &&
     value.list.every(isConnection) &&
     Array.isArray(value.groups) &&
-    value.groups.every((g) => typeof g === "string")
+    value.groups.every((g) => typeof g === "string") &&
+    Array.isArray(value.sessions) &&
+    value.sessions.every(isSession) &&
+    (value.trial === null || isTrial(value.trial))
+  );
+}
+
+function isTrial(value: unknown): value is TrialView {
+  return (
+    isRecord(value) &&
+    typeof value.button === "string" &&
+    typeof value.busy === "boolean" &&
+    (value.line === null || isAlert(value.line)) &&
+    typeof value.failed === "boolean"
   );
 }
 
@@ -541,6 +626,7 @@ export function isCompareView(value: unknown): value is CompareView {
     isNullableString(value.alert) &&
     (value.end === null || isCompareEnd(value.end)) &&
     isNullableString(value.endNote) &&
+    isNullableString(value.said) &&
     (value.confirm === null || isSyncConfirm(value.confirm))
   );
 }
@@ -568,6 +654,88 @@ export function isCompareLines(value: unknown): value is CompareLines {
     Array.isArray(value.lines) &&
     value.lines.every(isCompareLine)
   );
+}
+
+/** « Comparer deux fichiers » (lot 8, PR 34). */
+const isFileSide = (value: unknown): value is CompareFileSide =>
+  isRecord(value) &&
+  typeof value.path === "string" &&
+  typeof value.name === "string" &&
+  typeof value.size === "string" &&
+  typeof value.date === "string" &&
+  isNullableString(value.written) &&
+  isFlag(value.readOnly) &&
+  isFlag(value.modified);
+const isFilesVerdict = (value: unknown) =>
+  isRecord(value) &&
+  isNullableString(value.title) &&
+  typeof value.text === "string" &&
+  (value.why === null || value.why === "notText" || value.why === "tooBig") &&
+  isNullableString(value.firstDifference);
+export function isCompareFilesView(value: unknown): value is CompareFilesView {
+  return (
+    isRecord(value) &&
+    isCount(value.id) &&
+    isCount(value.version) &&
+    typeof value.title === "string" &&
+    isFileSide(value.left) &&
+    isFileSide(value.right) &&
+    (value.state === "reading" || value.state === "lines" || value.state === "verdict") &&
+    isNullableString(value.counter) &&
+    isCount(value.count) &&
+    (value.current === null || isCount(value.current)) &&
+    isNullableString(value.position) &&
+    Array.isArray(value.starts) &&
+    value.starts.every(isCount) &&
+    isFlag(value.ignoreSpaces) &&
+    (value.verdict === null || isFilesVerdict(value.verdict)) &&
+    isFlag(value.fromCompare)
+  );
+}
+const isFilesHalf = (value: unknown): value is CompareFilesHalf | null =>
+  value === null ||
+  (isRecord(value) &&
+    isCount(value.number) &&
+    typeof value.text === "string" &&
+    Array.isArray(value.changed) &&
+    value.changed.every((span) => Array.isArray(span) && span.length === 2 && span.every(isCount)));
+const FILE_ROWS: readonly unknown[] = ["same", "left", "right", "changed"];
+const isFilesRow = (value: unknown): value is CompareFilesRow =>
+  isRecord(value) &&
+  FILE_ROWS.includes(value.kind) &&
+  isFilesHalf(value.left) &&
+  isFilesHalf(value.right) &&
+  (value.diff === null || isCount(value.diff));
+/** A slice of « Comparer deux fichiers »'s rows (`compareFilesLines`). */
+export function isCompareFilesLines(value: unknown): value is CompareFilesLines {
+  return (
+    isRecord(value) &&
+    isCount(value.version) &&
+    isCount(value.start) &&
+    isCount(value.total) &&
+    Array.isArray(value.rows) &&
+    value.rows.every(isFilesRow)
+  );
+}
+
+/**
+ * What saving a side did (PR 34b).
+ * @param value - The answer to `compare_files_save`.
+ * @returns Whether it is a `CompareFilesSaved`.
+ */
+export function isCompareFilesSaved(value: unknown): value is CompareFilesSaved {
+  if (!isRecord(value)) return false;
+  switch (value.kind) {
+    case "saved":
+    case "noRecycleBin":
+      return true;
+    case "changedOnDisk":
+      return typeof value.at === "string";
+    case "refused":
+      return typeof value.reason === "string";
+    default:
+      return false;
+  }
 }
 
 const isSelect = (value: unknown) => Array.isArray(value) && value.length === 2 && value.every(isCount);
@@ -1005,6 +1173,7 @@ export function isSnapshot(value: unknown): value is Snapshot {
     (value.multiRename === null || isMultiRename(value.multiRename)) &&
     (value.link === null || isLinkView(value.link)) &&
     (value.compare === null || isCompareView(value.compare)) &&
+    (value.compareFiles === null || isCompareFilesView(value.compareFiles)) &&
     isSettings(value.settings) &&
     isTheme(value.theme) &&
     Array.isArray(value.fileColors) &&

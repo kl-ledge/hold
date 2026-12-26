@@ -853,6 +853,166 @@ fn duplicates_match_fixture() {
     check(&fixture("duplicates.json"), &got);
 }
 
+/// « Comparer deux fichiers » (lot 8, PR 34), opened from a line of « Comparer les dossiers »:
+/// the screen while it reads, two texts with their rows (the right one read only), « Ignorer
+/// les espaces » on, the same bytes, not text, too big, and a file not read.
+#[test]
+fn compare_files_matches_fixture() {
+    use hold_core::compare::{Facts, Line, Sign};
+    use hold_core::state::{FileFacts, FilesRead};
+
+    let pane = |path: &str| PaneSession {
+        tabs: vec![TabSession {
+            path: path.into(),
+            sort: SortSpec::default(),
+            view: View::Details,
+            locked: false,
+            group_by: Default::default(),
+        }],
+        active: 0,
+    };
+    let settings = Settings {
+        session: Session {
+            panes: vec![pane(r"D:\Site"), pane(r"E:\Sauvegarde\Site")],
+            active_pane: 0,
+            split: true,
+        },
+        ..Settings::default()
+    };
+    let mut core = Core::new(settings, PathBuf::from(r"C:\Users\moi"), Env::plain());
+    let _ = core.start();
+    let job = core.act(Action::CompareFolders, 20, 1).compare.unwrap();
+    let at = 1_797_586_860_000;
+    let facts = |size| Facts {
+        name: "logo.svg".into(),
+        dir: false,
+        size,
+        modified_ms: at,
+    };
+    let line = Line {
+        folder: "images".into(),
+        left: Some(facts(412)),
+        right: Some(facts(398)),
+        base: Sign::Differs,
+        why: None,
+    };
+    let _ = core.on_compare_found(job.token, vec![line], 1);
+    let compare = core.snapshot().compare.unwrap().id;
+    let open = |core: &mut Core| {
+        let job = core
+            .compare_files_from_compare(compare, 0)
+            .compare_files
+            .unwrap();
+        (job.token, core.snapshot().compare_files.unwrap().id)
+    };
+    let file = |size: usize, read_only| FileFacts {
+        size: size as u64,
+        modified_ms: at,
+        read_only,
+    };
+    let left = "\u{feff}<svg width=\"64\" height=\"64\">\n  <rect fill=\"#c8553d\"/>\n  <circle r=\"20\"/>\n  <title>Logo</title>\n  <g/>\n</svg>\n";
+    let right = "<svg width=\"64\" height=\"64\">\n  <rect fill=\"#2f6f5e\"/>\n  <desc>Berth</desc>\n  <title>Logo</title>\n  <g/> \n</svg>\n";
+    let texts = |l: &str, r: &str, ro| FilesRead::Both {
+        left: (file(l.len(), false), l.as_bytes().to_vec()),
+        right: (file(r.len(), ro), r.as_bytes().to_vec()),
+    };
+
+    let (token, id) = open(&mut core);
+    let reading = core.snapshot().compare_files;
+    core.on_compare_files_read(token, texts(left, right, true));
+    let _ = core.compare_files_next(id);
+    let differences = core.snapshot().compare_files;
+    let rows = core.compare_files_lines(id, 0, 200);
+    let _ = core.compare_files_ignore_spaces(id, true);
+    let ignoring = core.snapshot().compare_files;
+    let _ = core.compare_files_ignore_spaces(id, false);
+    let _ = core.compare_files_close(id);
+
+    let mut verdict = |read: FilesRead| {
+        let (token, id) = open(&mut core);
+        core.on_compare_files_read(token, read);
+        let shown = core.snapshot().compare_files;
+        let _ = core.compare_files_close(id);
+        shown
+    };
+    let same = verdict(texts(left, left, false));
+    let not_text = verdict(FilesRead::Both {
+        left: (file(6, false), b"PK\x03\x04\0\x01".to_vec()),
+        right: (file(6, false), b"PK\x03\x04\0\x02".to_vec()),
+    });
+    let too_big = verdict(FilesRead::TooBig {
+        left: file(20 << 20, false),
+        right: file(20 << 20, false),
+        first_difference: Some(1042),
+    });
+    let failed = verdict(FilesRead::Failed {
+        reason: "le fichier est utilisé par un autre programme.".into(),
+    });
+    let all = serde_json::json!({
+        "reading": reading,
+        "differences": differences,
+        "rows": rows,
+        "ignoring": ignoring,
+        "same": same,
+        "notText": not_text,
+        "tooBig": too_big,
+        "failed": failed,
+    });
+    let got = serde_json::to_string_pretty(&all).unwrap() + "\n";
+    check(&fixture("compare-files.json"), &got);
+}
+
+/// The remote sessions (sources distantes, PR 2c): `vps-prod` connecting and asking for its
+/// password after its key did not do, `aws-perso` lost after a try. Their own fixture, for the
+/// views of the kinds; `snapshot.json` has no session.
+#[test]
+fn sessions_match_fixture() {
+    use hold_core::remote::{ConnectionId, Health, Refusal, RemoteKind};
+    let settings = Settings {
+        connections: serde_json::json!([
+            { "id": "c1", "name": "vps-prod", "kind": "sftp", "host": "vps-prod.exemple.fr",
+              "port": 22, "user": "deploy" },
+            { "id": "c2", "name": "aws-perso", "kind": "sftp", "host": "backup.exemple.fr",
+              "port": 22, "user": "moi" }
+        ]),
+        next_connection_id: serde_json::json!(3),
+        ..Settings::default()
+    };
+    let env = Env {
+        offered: &[RemoteKind::Sftp],
+        ..Env::plain()
+    };
+    let mut core = Core::new(settings, PathBuf::from(r"D:\Projets"), env);
+    let fx = core.start();
+    let tab = fx.list[0].tab;
+    let open = |core: &mut Core, to: &str| core.navigate(tab, to).connect[0].attempt;
+    let backup = open(&mut core, "<sftp c2>/srv");
+    core.on_remote_open(ConnectionId::Saved(2), backup, Ok(()));
+    core.on_remote_health(ConnectionId::Saved(2), Health::Lost { tries: 1 });
+    let vps = open(&mut core, "<sftp c1>/var/www");
+    core.on_remote_step(
+        ConnectionId::Saved(1),
+        vps,
+        "Authentification par la clé id_ed25519",
+    );
+    let tried = Some("La clé id_ed25519 n'a pas suffi.".to_string());
+    core.on_remote_open(
+        ConnectionId::Saved(1),
+        vps,
+        Err(Refusal::NeedsSecret { tried }),
+    );
+    let day = open(&mut core, "sftp://ops@ftp-ops.exemple.fr/pub");
+    core.on_remote_open(ConnectionId::Typed(1), day, Ok(()));
+    let form = core.connection(ConnectionId::Saved(1)).unwrap().clone();
+    let trial = core.connection_test(form, None).test[0].attempt;
+    core.on_connection_test(trial, Ok(std::time::Duration::from_millis(412)));
+    let connections = core.snapshot().connections;
+    let got = serde_json::to_string_pretty(&serde_json::json!({ "connections": connections }))
+        .unwrap()
+        + "\n";
+    check(&fixture("sessions.json"), &got);
+}
+
 /// A folder of a Git repository (lot 8, PR 30): a page of rows with each row's state, the
 /// pane's line with the branch, and the line of a repository too slow; their own fixture, for
 /// the view of PR 32 and the TypeScript guards (decision 208). `snapshot.json` and `rows.json`

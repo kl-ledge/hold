@@ -28,7 +28,9 @@ use super::fileops::{
     Landed, Left, Tracker, Transfer, hresult, lock, new_staging, path_key, rename_no_replace,
     told_apart, transfer_through_engine, unique_name, unstage,
 };
+use crate::exact;
 use crate::trace::trace;
+use crate::wide::may_name_another;
 
 /// An item for the shell's engine: its source, its name in the destination, what it is.
 struct Item {
@@ -54,7 +56,7 @@ struct Tree {
 impl Tree {
     fn of(src: &Path, stop: &dyn Fn() -> bool) -> Self {
         let mut tree = Self::default();
-        let mut stack = vec![(src.to_path_buf(), std::fs::symlink_metadata(src))];
+        let mut stack = vec![(src.to_path_buf(), exact::symlink_metadata(src))];
         while let Some((at, meta)) = stack.pop() {
             if stop() {
                 break;
@@ -64,7 +66,7 @@ impl Tree {
                     tree.links.push(at.clone());
                 } else if m.is_dir() {
                     tree.dirs.push(at.clone());
-                    for e in std::fs::read_dir(&at)? {
+                    for e in exact::read_dir(&at)? {
                         let e = e?;
                         stack.push((e.path(), e.metadata()));
                     }
@@ -98,7 +100,7 @@ impl Drop for Stage {
         // (an antivirus may hold a file just written)
         for wait in [0, 50, 150, 400, 1000] {
             std::thread::sleep(Duration::from_millis(wait));
-            match std::fs::remove_dir_all(&self.0) {
+            match std::fs::remove_dir_all(exact::exact(&self.0)) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
                     trace!("staging: {} ({e})", self.0.display());
                 }
@@ -140,7 +142,7 @@ pub(super) fn transfer_quietly(
         if tracker.cancelled() {
             return Ok(false);
         }
-        if let Err(e) = std::fs::symlink_metadata(src) {
+        if let Err(e) = exact::symlink_metadata(src) {
             refuse(&e, src);
             continue;
         }
@@ -154,10 +156,11 @@ pub(super) fn transfer_quietly(
             continue;
         };
         let at = dest_dir.join(&name);
-        if !places.insert(path_key(&at)) || std::fs::symlink_metadata(&at).is_ok() {
+        if !places.insert(path_key(&at)) || exact::symlink_metadata(&at).is_ok() {
             leave(Left::Taken, src);
             continue;
         }
+        let lost_by_the_shell = may_name_another(src) || may_name_another(&at);
         if kind == Transfer::Move && !far(tracker) {
             let another_volume = match rename_no_replace(src, &at) {
                 Err(e) if is(&e, ERROR_NOT_SAME_DEVICE) => true,
@@ -169,6 +172,11 @@ pub(super) fn transfer_quietly(
             if !another_volume {
                 continue;
             }
+        }
+        // (the shell would take it for the item beside it)
+        if lost_by_the_shell {
+            refuse(&error(ERROR_INVALID_NAME), src);
+            continue;
         }
         if !shell {
             leave(Left::NoShell, src);
@@ -237,7 +245,9 @@ pub(super) fn transfer_quietly(
         let copy = stage.0.join(&item.name);
         let whole = || not_copied(item, &copy, &named).is_empty() && checks(item, &copy, tracker);
         if kind == Transfer::Move && (told.contains(&item.src) || !whole()) {
-            if !tracker.cancelled() {
+            // (one of which nothing came is told by its own refusal)
+            let said = named.contains(&item.src) && exact::symlink_metadata(&copy).is_err();
+            if !tracker.cancelled() && !said {
                 leave(Left::NotWhole, &item.src);
             }
             continue;
@@ -261,7 +271,7 @@ pub(super) fn transfer_quietly(
                 continue;
             }
         }
-        if std::fs::symlink_metadata(&copy).is_err() {
+        if exact::symlink_metadata(&copy).is_err() {
             continue;
         }
         let at = dest_dir.join(&item.name);
@@ -321,10 +331,10 @@ fn not_copied(item: &Item, copy: &Path, named: &HashSet<PathBuf>) -> Vec<(PathBu
         }
         let at = counterpart(p, &item.src, copy);
         let mut why = Left::NotCopied;
-        let there = match (std::fs::symlink_metadata(&at), file) {
+        let there = match (exact::symlink_metadata(&at), file) {
             (Ok(m), None) => m.is_dir(),
             (Ok(m), Some(size)) if m.is_file() && m.len() < size => {
-                if std::fs::remove_file(&at).is_err() {
+                if exact::remove_file(&at).is_err() {
                     why = Left::CutShort;
                 }
                 false
@@ -360,10 +370,10 @@ fn links_left(item: &Item, copy: &Path, named: &HashSet<PathBuf>, tracker: &Trac
     let above = item.src.parent().unwrap_or(&item.src);
     for link in &item.tree.links {
         let at = counterpart(link, &item.src, copy);
-        let left_out = match std::fs::symlink_metadata(&at) {
+        let left_out = match exact::symlink_metadata(&at) {
             Ok(m) if m.file_type().is_symlink() || !m.is_dir() => false,
             // (with something in it, it is what the link leads to)
-            Ok(_) => std::fs::remove_dir(&at).is_ok(),
+            Ok(_) => exact::remove_dir(&at).is_ok(),
             Err(_) => !named.contains(link),
         };
         if left_out {
@@ -423,7 +433,7 @@ fn take_away(item: &Item, at: PathBuf, tracker: &Tracker) {
 fn beside(src: &Path) -> PathBuf {
     let name = src.file_name().unwrap_or_default().to_string_lossy();
     let (stem, ext) = match name.rfind('.') {
-        Some(at) if at > 0 && !src.is_dir() => name.split_at(at),
+        Some(at) if at > 0 && !exact::is_dir(src) => name.split_at(at),
         _ => (&*name, ""),
     };
     unique_name(src.parent().unwrap_or(src), stem, ext)
