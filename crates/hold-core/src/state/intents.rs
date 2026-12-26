@@ -91,7 +91,7 @@ impl Core {
         let run = self.mark_run;
         self.begin();
         let mut fx = Effects::default();
-        if self.results_key(action, &mut fx) {
+        if self.flat_key(action, &mut fx) || self.results_key(action, &mut fx) {
             return fx;
         }
         let (p, t) = self.active();
@@ -438,10 +438,11 @@ impl Core {
             Action::CompareFolders | Action::SyncFolders => return self.compare_open(),
             // « Créer un lien » (`state/links.rs`, lot 8)
             Action::CreateLink => return self.link_open(),
+            // the flat view (`state/flat.rs`); in a flat view, taken before
+            Action::FlatView => self.flat_toggle(&mut fx),
             // announced, not done yet: never in the table the views match (lot 6, decision 15)
             Action::CompareFiles
             | Action::TreeView
-            | Action::FlatView
             | Action::FullScreen
             | Action::CommandPalette
             | Action::NewWindow
@@ -1267,12 +1268,17 @@ impl Core {
             return;
         }
         let was = self.tab(p, t).cursor.target.clone();
+        let flat = self.tab(p, t).shows_flat();
         let tab = self.tab_mut(p, t);
         // Going on from a folder whose first entries have not come in yet: the place to go
         // back to on failure stays the one before it.
         let unseen = tab.list.state != ListState::Ready && tab.list.entries.is_empty();
         if !(unseen && tab.fallback.is_some()) && tab.list.state != ListState::Idle {
             tab.fallback = Some(Fallback::Restore(Box::new(tab.saved())));
+        }
+        // (a flat view is not gone back to: its folder is)
+        if let Some(back) = tab.flat_saved() {
+            tab.fallback = Some(Fallback::Restore(Box::new(back)));
         }
         match step {
             Step::To(to) | Step::Into(to) => tab.history.navigate(to),
@@ -1288,6 +1294,9 @@ impl Core {
         }
         let to = tab.path().to_path_buf();
         self.results_went(p, t, &from, &to, &was);
+        if flat {
+            self.flat_gone(p, t, fx);
+        }
         let tab = self.tab_mut(p, t);
         tab.marks.clear();
         // another folder: no quick filter

@@ -54,6 +54,9 @@ pub struct Snapshot {
     pub function_keys: Vec<FunctionKey>,
     /// The favourites menu (Ctrl D, the star), first level first.
     pub favorites: Vec<FavoriteView>,
+    /// The saved remote connections and their groups (sources distantes): nothing shows them
+    /// before the views of the kinds' PRs. Never a secret.
+    pub connections: crate::state::ConnectionsView,
     /// The operations: the copies window, its indicator, the question asked, undo and redo
     /// (lot 3).
     pub ops: OpsView,
@@ -443,6 +446,18 @@ pub struct TabView {
     /// them out as bands across its width. Empty, and absent, when the tab is not grouped.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub group_rows: Vec<u32>,
+    /// The tab shows its folder flat (Ctrl B): its rows are those of `results`' kind, with the
+    /// « Dossier » column under the folder it started from; `path`, `drive` and `crumbs` are that
+    /// folder's, and `results` is `None`.
+    pub flat: Option<FlatTab>,
+}
+
+/// What a flat view shows besides its list (spec `2026-12-26-hold-vue-a-plat-design.md`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlatTab {
+    /// The folder it started from.
+    pub root: String,
 }
 
 /// A folder of the history popup.
@@ -675,6 +690,7 @@ impl Core {
                 })
                 .collect(),
             favorites: self.favorite_views(&tree, &favorites::RESERVED),
+            connections: self.connections_view(),
             ops: self.ops_view(),
             agents: self.agents_view(),
             dialog: self.dialog_view(),
@@ -752,8 +768,10 @@ impl Core {
 
     /// A pane's active tab; `tree`, the favourites, for its star.
     fn tab_view(&self, tab: &Tab, tree: &[Favorite]) -> TabView {
-        let dir = tab.path();
-        let results = self.results_view(tab);
+        // (a flat view shows the folder it started from, not its results' path)
+        let flat = tab.flat_root();
+        let dir = flat.unwrap_or(tab.path());
+        let results = self.results_view(tab).filter(|_| flat.is_none());
         let drive = match results {
             Some(_) => String::new(),
             None => path::drive_label(dir),
@@ -879,6 +897,9 @@ impl Core {
                 .as_ref()
                 .map(|g| g.head_rows(up))
                 .unwrap_or_default(),
+            flat: flat.map(|root| FlatTab {
+                root: root.to_string_lossy().into_owned(),
+            }),
         }
     }
 }

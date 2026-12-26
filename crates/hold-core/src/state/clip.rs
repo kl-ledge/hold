@@ -358,6 +358,8 @@ impl Core {
                     MenuFor::Folder {
                         favorite: self.is_favorite(&one.path),
                     }
+                } else if tab.shows_flat() {
+                    MenuFor::FlatFile
                 } else {
                     MenuFor::File
                 },
@@ -491,6 +493,13 @@ impl Core {
             HoldAction::Tag(color) => self.tag_paths(&paths(), Some(color)),
             HoldAction::TagClear => self.tag_paths(&paths(), None),
             HoldAction::GroupBy(by) => fx.merge(self.group_by(open.tab, by)),
+            HoldAction::GoToFolder => {
+                if let [one] = sources.as_slice()
+                    && self.cursor_on_name(p, t, &one.name)
+                {
+                    self.flat_to_file(p, t, &mut fx);
+                }
+            }
         }
         self.follow_preview(&mut fx);
         fx
