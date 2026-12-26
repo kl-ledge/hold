@@ -4,15 +4,20 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 ## 0.9.8 - 2026-12-26
 
-Duplicates can be found and cleared: in the disk usage (Ctrl Maj U), « Chercher les doublons » lists the files of the folder measured that have the same content, by groups, the biggest first; Espace marks a copy, F8 sends the marks to the Recycle Bin through the usual Supprimer window, Échap gives the map back. Ctrl Z after a copy now leaves what was changed since: a file changed while the others were still coming, or what was changed or added in a copied folder.
+Duplicates can be found and cleared: in the disk usage (Ctrl Maj U), « Chercher les doublons » lists the files of the folder measured that have the same content, by groups, the biggest first; Espace marks a copy, F8 sends the marks to the Recycle Bin through the usual Supprimer window, Échap gives the map back.
+
+A zip, 7z or tar Hold can change is changed in place: inside it, F7 makes a folder, F2 and Maj F6 rename, F8 and Maj Suppr delete (always asked, never to the Recycle Bin), and F5 or a drop copies into it from the other pane. Each change is a « Mise à jour de photos.zip » in the copies' queue; Ctrl Z does not undo it.
+
+Ctrl Z after a copy now leaves what was changed since: a file changed while the others were still coming, or what was changed or added in a copied folder.
 
 Prepared, not visible yet: the remote sources' core (connections, their secrets in Windows' Credential Manager, a lane in the queue for each).
 
-Tried: TODO before the push.
+Tried: the tests on Linux and on Windows, and the smoke test on Windows with the archive's gestures (a zip changed in place, F7 and F8 inside it: 107 steps passed, none failed). Not tried by hand in Hold's window on Windows: the duplicates of a big real disk, the archive's gestures on big or odd archives (7z, tar), Ctrl Z after the copy of a real folder changed meanwhile, the Recycle Bin of a person's own drive (the bin's reading was measured on a test drive).
 
 ### Features
 
-- « Chercher les doublons » in the disk usage pane (Ctrl Maj U): the files of the folder measured with the same content (decision 31), by groups from the biggest, filled while the search goes on; « Taille minimale » leaves the small files out, « Arrêter » closes the list and gives the map back. ↑ ↓ (PgPréc, PgSuiv, Début, Fin) go from one copy to the next through the groups, Espace marks or unmarks, F8 sends the marks to the Recycle Bin through the usual Supprimer window, Échap closes the list, a second Échap the measure. It has no key by default; one can be given in Paramètres
+- « Chercher les doublons » in the disk usage pane (Ctrl Maj U): the files of the folder measured with the same content (decision 31), by groups from the biggest, filled while the search goes on; « Taille minimale » leaves the small files out, « Arrêter » closes the list and gives the map back. ↑ ↓ (PgPréc, PgSuiv, Début, Fin) go from one copy to the next through the groups, Espace marks or unmarks, F8 sends the marks to the Recycle Bin through the usual Supprimer window, Échap closes the list, a second Échap the measure. A copy's folder too long for its column is cut by the middle, the drive and the last folders kept (decision 253); the whole path is its tip. It has no key by default; one can be given in Paramètres
+- the gestures inside a zip, 7z or tar Hold can change (decisions 221 to 226): F7, F2 and Maj F6, F8 and Maj Suppr, F5 into the archive open in the other pane (the window keeps the destination it proposes) and a drop each start one operation of the copies' queue, « Mise à jour de photos.zip », its card « Mis à jour : photos.zip ». F8 and Maj Suppr always ask « Supprimer 3 éléments de photos.zip ? Ils ne vont pas à la corbeille. ». What is not one of these gestures says « Pas dans une archive. », a read-only archive still « Cette archive est en lecture seule. », and an archive extracted into itself « Une archive ne s'extrait pas dans elle-même. ». Ctrl Z does not undo a change of an archive; agents cannot change one. A hidden file left by a Hold that ended badly is removed at the next start, and only the ones it noted
 
 ### Fixes
 
@@ -23,8 +28,9 @@ Tried: TODO before the push.
 ### Changes
 
 - copies run from the oldest file to the newest
+- an agent's Recycle reads what the bin holds once for its checks, instead of three times, and keeps it while the bin's folder does not change (about 1 s instead of 2.4 s for 10,400 items on a test drive)
 - a 7z decoder test is given a minute on a busy machine
-- docs: the « Comparer deux fichiers » mockup, spec and plan (lot 8, decisions 227 to 241), the « vue à plat » (Ctrl B) mockup, spec and plan, the remote sources' decisions 34 to 48
+- docs: the « Comparer deux fichiers » mockup, spec and plan (lot 8, decisions 227 to 241), the « vue à plat » (Ctrl B) mockup, spec and plan, the « arborescence » (Ctrl F8) mockup, spec and plan, the remote sources' decisions 34 to 48
 
 ## 0.9.7 - 2026-12-26
 
