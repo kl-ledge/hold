@@ -430,6 +430,12 @@ impl Hub {
             None => results.clone(),
         };
         let copies = core.prefs().copies;
+        // (the remote files' operations too, through the same sessions: PR 7)
+        let ops_source = config.ops.map(|source| match &remote {
+            Some(dirs) => Arc::new(crate::remote_ops::RemoteOps::new(source, dirs.clone()))
+                as Arc<dyn OpSource>,
+            None => source,
+        });
         let inner = Arc::new_cyclic(|me| {
             let clipboard = config.clipboard.map(|source| {
                 let sink: Arc<dyn ClipSink> = Arc::new(ClipTo(me.clone()));
@@ -480,7 +486,7 @@ impl Hub {
                     let sink: Arc<dyn WatchSink> = Arc::new(WatchTo(me.clone()));
                     Watcher::new(source, sink)
                 }),
-                ops: config.ops.map(|source| {
+                ops: ops_source.map(|source| {
                     let sink: Arc<dyn OpSink> = Arc::new(OpsTo(me.clone()));
                     let ops = Operations::new(source, sink);
                     ops.set_copies(copies);
