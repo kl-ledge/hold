@@ -8,6 +8,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use hold_core::links::LinkFacts;
 use hold_core::ops::queue::Lanes;
@@ -16,6 +17,7 @@ use hold_core::remote::RemoteLocation;
 
 use crate::ops::{Looked, OpCtl, OpSource};
 use crate::remote::{RemoteDirs, RemoteError, Session};
+use crate::remote_copy::{self, Scratch};
 
 /// A remote path's session, and the path on its server.
 type OnServer = (Arc<dyn Session>, String);
@@ -25,13 +27,47 @@ type OnServer = (Arc<dyn Session>, String);
 pub struct RemoteOps {
     inner: Arc<dyn OpSource>,
     dirs: Arc<RemoteDirs>,
+    /// The waits before trying again after a cut (2 s, 5 s, 15 s, as the session's).
+    pub(crate) waits: Vec<Duration>,
+    /// How a wait is waited (a sleep; nothing in the tests).
+    pub(crate) pause: Box<dyn Fn(Duration) + Send + Sync>,
+    /// Where copies between two servers pass; none: they are refused.
+    pub(crate) scratch: Option<Scratch>,
 }
 
 impl RemoteOps {
     /// Carries out the remote operations through the sessions of `dirs`, the others through
     /// `inner`.
     pub fn new(inner: Arc<dyn OpSource>, dirs: Arc<RemoteDirs>) -> Self {
-        Self { inner, dirs }
+        Self {
+            inner,
+            dirs,
+            waits: hold_core::remote::session::RETRY_SECONDS
+                .iter()
+                .map(|s| Duration::from_secs(*s))
+                .collect(),
+            pause: Box::new(std::thread::sleep),
+            scratch: None,
+        }
+    }
+
+    /// Copies from one server to another pass through `scratch`, whose leftovers (Hold ended
+    /// during one) are deleted now.
+    #[must_use]
+    pub fn with_scratch(mut self, scratch: Scratch) -> Self {
+        Scratch::clear_orphans(&scratch.dir);
+        self.scratch = Some(scratch);
+        self
+    }
+
+    /// The source of the disk's operations.
+    pub(crate) fn inner(&self) -> &Arc<dyn OpSource> {
+        &self.inner
+    }
+
+    /// The sessions.
+    pub(crate) fn dirs(&self) -> &Arc<RemoteDirs> {
+        &self.dirs
     }
 
     /// The session of the remote path `path`, and the path on its server.
@@ -144,6 +180,7 @@ fn run_remote(this: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
                 Err(e) => outcome.failed.push(failure(last_name(&at), &e)),
             }
         }
+        Work::Transfer { .. } => return remote_copy::transfer(this, work, ctl),
         Work::Delete { sources, seen } => {
             for Source { path, name, .. } in sources {
                 let (session, at) = match this.session(path) {
