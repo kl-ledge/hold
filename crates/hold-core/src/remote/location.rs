@@ -3,6 +3,8 @@
 //! remote source by this, never by the connection's name (spec, « Adresses, noms et
 //! identifiants »); the address is only how it is written for the person ([`super::address`]).
 
+use std::path::{Path, PathBuf};
+
 use super::{ConnectionId, RemoteKind};
 
 /// A folder or a file on a remote source.
@@ -26,6 +28,33 @@ impl RemoteLocation {
         }
         let first = self.path.trim_start_matches('/').split('/').next()?;
         (!first.is_empty()).then_some(first)
+    }
+
+    /// Its path in a tab, the history and the session: `<sftp c1>/var/www`, by the
+    /// connection's identifier and never its name, as `<résultats 3>` is the results' path
+    /// (decision 162). `None` for SMB, whose folders keep their UNC paths.
+    pub fn to_path(&self) -> Option<PathBuf> {
+        let scheme = self.kind.scheme()?;
+        Some(PathBuf::from(format!(
+            "<{scheme} {}>{}",
+            self.connection, self.path
+        )))
+    }
+
+    /// The location whose path `path` is ([`to_path`](Self::to_path)); `None` for any other.
+    pub fn from_path(path: &Path) -> Option<Self> {
+        let text = path.to_str()?.strip_prefix('<')?;
+        let (head, rest) = text.split_once('>')?;
+        let (scheme, id) = head.split_once(' ')?;
+        let (kind, false) = RemoteKind::from_scheme(scheme)? else {
+            return None;
+        };
+        let connection = ConnectionId::parse(id)?;
+        rest.starts_with('/').then(|| Self {
+            kind,
+            connection,
+            path: rest.to_string(),
+        })
     }
 }
 
@@ -51,5 +80,41 @@ mod tests {
             ..at("/var/www")
         };
         assert_eq!(sftp.bucket(), None);
+    }
+
+    #[test]
+    fn a_remote_folder_has_a_path_by_its_connection_s_id() {
+        let at = RemoteLocation {
+            kind: RemoteKind::Sftp,
+            connection: ConnectionId::Saved(1),
+            path: "/var/www/Noël été".into(),
+        };
+        let path = at.to_path().unwrap();
+        assert_eq!(path, PathBuf::from("<sftp c1>/var/www/Noël été"));
+        assert_eq!(RemoteLocation::from_path(&path), Some(at.clone()));
+        let typed = RemoteLocation {
+            kind: RemoteKind::S3,
+            connection: ConnectionId::Typed(2),
+            path: "/".into(),
+        };
+        assert_eq!(
+            RemoteLocation::from_path(&typed.to_path().unwrap()),
+            Some(typed)
+        );
+        let smb = RemoteLocation {
+            kind: RemoteKind::Smb,
+            ..at
+        };
+        assert_eq!(smb.to_path(), None, "SMB keeps its UNC paths");
+        for other in [
+            r"D:\Projets",
+            "<résultats 3>",
+            "<ftps c1>/x",
+            "<sftp vps>/x",
+            "<sftp c1>x",
+            "sftp://vps/x",
+        ] {
+            assert_eq!(RemoteLocation::from_path(Path::new(other)), None, "{other}");
+        }
     }
 }
