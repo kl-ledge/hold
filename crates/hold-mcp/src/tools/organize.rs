@@ -40,12 +40,12 @@ const NAMED: usize = 20;
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OrganizeArgs {
-    /// The folder whose files are sorted.
+    /// Absolute path of the folder whose files are sorted.
     pub from: String,
     #[schemars(length(min = 1, max = 25))]
     pub groups: Vec<Group>,
-    /// A taken name: ask the person in Hold (that group waits), skip the file, or keep_both under a
-    /// free name.
+    /// When a name is taken: ask the person in Hold (that group waits), skip the file, or
+    /// keep_both, under a free name.
     #[serde(default)]
     pub on_conflict: Clash,
 }
@@ -54,9 +54,9 @@ pub struct OrganizeArgs {
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
 pub struct Group {
-    /// Its name in from, or an absolute path.
+    /// Where they go: a folder in from, by its name, or an absolute path. Made when missing.
     folder: String,
-    /// Patterns of file names, in any case: ["*.jpg", "*.png"].
+    /// Patterns of file names: ["*.jpg", "*.png"].
     #[serde(default, rename = "match")]
     patterns: Vec<String>,
     /// Whole names.

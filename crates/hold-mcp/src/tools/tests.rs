@@ -318,6 +318,56 @@ fn the_tools_are_listed_with_their_words() {
     assert_eq!(schema["properties"]["timeout_s"]["default"], 30);
 }
 
+/// What a schema says for nothing goes, the arguments' names and what limits them stay.
+#[test]
+fn a_schema_is_plain_and_keeps_its_arguments() {
+    let mut schema = json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+            "format": { "type": "string", "enum": ["zip"], "default": "zip" },
+            "default": { "type": "integer", "format": "uint32", "minimum": 1, "default": 0 },
+            "wait": { "type": "boolean", "default": true },
+            "groups": {
+                "type": "array",
+                "default": [],
+                "items": {
+                    "type": "object",
+                    "properties": { "names": { "type": "array", "default": [] } },
+                    "required": ["names"]
+                }
+            }
+        },
+        "required": ["format"]
+    });
+    plain(schema.as_object_mut().unwrap());
+    assert_eq!(
+        schema,
+        json!({
+            "type": "object",
+            "properties": {
+                "format": { "type": "string", "enum": ["zip"], "default": "zip" },
+                "default": { "type": "integer", "minimum": 1 },
+                "wait": { "type": "boolean", "default": true },
+                "groups": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": { "names": { "type": "array" } },
+                        "required": ["names"]
+                    }
+                }
+            },
+            "required": ["format"]
+        })
+    );
+    // (those the server gives)
+    for tool in Server::tool_router().list_all() {
+        let schema = serde_json::to_value(&tool.input_schema).unwrap();
+        assert!(schema.get("$schema").is_none(), "{}", tool.name);
+    }
+}
+
 #[test]
 fn the_client_names_itself() {
     let (server, _asked) = server(Caller::Windows, Ok(Reply::Done));
