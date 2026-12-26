@@ -2,17 +2,30 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
-## Unreleased
+## 0.9.9 - 2026-12-26
+
+Hold can be asked for an update: Paramètres › À propos shows the version installed, and « Rechercher » looks for a newer one at once instead of waiting for the next automatic look. When one is ready, the button becomes « Installer x.y.z ».
+
+A text or a picture dragged from a browser is dropped in a folder, where it becomes a file, as Ctrl V does.
+
+Prepared, not visible yet: the Git state of the files, the colour tags and « Regrouper par » (« Étiquette » and « Regrouper par » are greyed in Paramètres › Raccourcis), the flat view (Ctrl B), and the remote connections kept in the settings.
+
+Tried: the tests on Linux and on Windows, and the smoke test on Windows, with a text dropped from another program. Not tried by hand in Hold's window on Windows: « Rechercher » and « Installer » in Paramètres › À propos with a real update (the next version will be the first it can find), a drop from a real browser, « Remplacer » with a real antivirus.
 
 ### Features
 
-- Paramètres › À propos: Hold's version, and « Rechercher » looks for an update at once; when one is ready the button becomes « Installer x.y.z », as « Mise à jour prête » in the title bar
+- Paramètres › À propos: Hold's version, and « Rechercher » looks for an update at once; when one is ready the button becomes « Installer x.y.z », as « Mise à jour prête » in the title bar. If copies are going on, Hold's question before the install is asked in the files window, which comes to the front
+- a text or a picture dragged from a browser or another program is written in the folder aimed at (« Coller dans Projets »), as Ctrl V does, and can be renamed at once when that folder is the open one. An attachment or a file of a zip dragged from another program is still refused
 - agents: `search_files` gives the paths alone, and sizes and dates when asked for (`details`) or when it searches by them
 
 ### Fixes
 
 - a window that nobody opened keeps its last place, maximized or not, when an agent's Hold closes by itself just as the taskbar opens it
 - a « Remplacer » waits a moment for an antivirus that has the file open, instead of letting Windows ask again
+
+### Changes
+
+- docs: the « Comparer deux fichiers » read-failure example, the resizable panes in the « arborescence » work, the remote sources' decisions
 
 ## 0.9.8 - 2026-12-26
 
