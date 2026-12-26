@@ -161,13 +161,20 @@ impl Bin for RecycleBin {
 /// the old version to the bin and puts the new one in its place. The file is the old one or the
 /// new one, never half of either, and nothing is lost that `job.force` did not let go.
 pub fn save(job: &CompareFilesSave, bin: &dyn Bin) -> Written {
-    match write(job, bin) {
+    save_with(job, bin, &mut |from, to| fs::rename(from, to))
+}
+
+/// [`save`], the new file put in its place by `rename`.
+fn save_with(job: &CompareFilesSave, bin: &dyn Bin, rename: &mut Rename) -> Written {
+    match write(job, bin, rename) {
         Ok(written) => written,
         Err(reason) => Written::Failed(reason),
     }
 }
 
-fn write(job: &CompareFilesSave, bin: &dyn Bin) -> Result<Written, String> {
+type Rename<'a> = dyn FnMut(&Path, &Path) -> io::Result<()> + 'a;
+
+fn write(job: &CompareFilesSave, bin: &dyn Bin, rename: &mut Rename) -> Result<Written, String> {
     let path = &job.path;
     let fail = |e: io::Error| reason(path, &e);
     let meta = fs::metadata(path).map_err(fail)?;
@@ -177,7 +184,7 @@ fn write(job: &CompareFilesSave, bin: &dyn Bin) -> Result<Written, String> {
     let now = facts(&meta);
     // (refusals, never forced: decision 241)
     if now.read_only {
-        return Err(format!("« {} » est en lecture seule.", name(path)));
+        return Err(job.read_only(&name(path)));
     }
     let changed = now.size != job.facts.size || now.modified_ms != job.facts.modified_ms;
     if changed && !job.force {
@@ -191,7 +198,7 @@ fn write(job: &CompareFilesSave, bin: &dyn Bin) -> Result<Written, String> {
         return Ok(Written::NoRecycleBin);
     }
     let hidden = beside(path);
-    if let Err(e) = put(&hidden, &job.bytes) {
+    if let Err(e) = put(&hidden, &job.bytes).and_then(|()| keep_attributes(&meta, &hidden)) {
         let _ = fs::remove_file(&hidden);
         return Err(fail(e));
     }
@@ -201,7 +208,9 @@ fn write(job: &CompareFilesSave, bin: &dyn Bin) -> Result<Written, String> {
         let _ = fs::remove_file(&hidden);
         return Ok(Written::NoRecycleBin);
     }
-    if let Err(e) = fs::rename(&hidden, path) {
+    // (a file another program holds for a moment, an indexer or an antivirus: tried again as
+    // the archives' replace does, decision 245)
+    if let Err(e) = hold_archive::again_while_in_use(|| rename(&hidden, path)) {
         if !binned {
             // (the old version is still in its place)
             let _ = fs::remove_file(&hidden);
@@ -213,6 +222,20 @@ fn write(job: &CompareFilesSave, bin: &dyn Bin) -> Result<Written, String> {
     }
     let meta = fs::metadata(path).map_err(fail)?;
     Ok(Written::Saved(facts(&meta)))
+}
+
+/// The old file's Hidden and System attributes on the new one, before it takes its place: the
+/// file Explorer shows stays as it was (decision 245; not its rights, which are the folder's).
+#[cfg(windows)]
+fn keep_attributes(old: &Metadata, new: &Path) -> io::Result<()> {
+    use std::os::windows::fs::MetadataExt;
+    hold_win::ops::fileops::keep_hidden_system(old.file_attributes(), new)
+}
+
+#[cfg(not(windows))]
+#[allow(clippy::unnecessary_wraps)]
+fn keep_attributes(_: &Metadata, _: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 /// `bytes` in a file made new at `hidden`, on the disk before it is named.

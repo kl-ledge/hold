@@ -219,6 +219,7 @@ impl Bin for FakeBin {
 fn save_job(path: &Path, bytes: &[u8], force: bool) -> CompareFilesSave {
     CompareFilesSave {
         path: path.to_path_buf(),
+        side: FileSide::Left,
         bytes: bytes.to_vec(),
         facts: facts(&fs::metadata(path).unwrap()),
         force,
@@ -310,7 +311,7 @@ fn a_save_refused_says_why_and_writes_nothing() {
     fs::set_permissions(&a, ro).unwrap();
     assert_eq!(
         save(&job, &bin),
-        Written::Failed("« a.txt » est en lecture seule.".into()),
+        Written::Failed("« a.txt », à gauche, est en lecture seule.".into()),
         "never, even forced"
     );
     assert_eq!(fs::read(&a).unwrap(), b"un\n");
@@ -323,4 +324,59 @@ fn a_save_refused_says_why_and_writes_nothing() {
         Written::Failed("« parti.txt » est introuvable.".into())
     );
     assert_eq!(names(&dir), ["a.txt"]);
+}
+
+#[test]
+fn a_rename_refused_for_a_moment_is_tried_again() {
+    // (a file another program holds without letting it move: an indexer, an antivirus…)
+    let dir = Dir::new("save-in-use");
+    let bin = FakeBin::new(&dir);
+    let a = dir.file("a.txt", b"un\n");
+    let job = save_job(&a, b"deux\n", false);
+    let mut tries = 0;
+    let mut rename = |from: &Path, to: &Path| {
+        tries += 1;
+        if tries == 1 {
+            // ERROR_SHARING_VIOLATION
+            return Err(io::Error::from_raw_os_error(32));
+        }
+        fs::rename(from, to)
+    };
+    assert!(matches!(
+        save_with(&job, &bin, &mut rename),
+        Written::Saved(_)
+    ));
+    assert_eq!(tries, 2);
+    assert_eq!(fs::read(&a).unwrap(), b"deux\n");
+    assert_eq!(names(&dir), ["a.txt"]);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_hidden_file_stays_hidden_once_saved() {
+    use std::os::windows::fs::MetadataExt;
+    use std::process::Command;
+    let attrs = |p: &Path| fs::metadata(p).unwrap().file_attributes() & 0x6;
+    let dir = Dir::new("save-hidden");
+    let bin = FakeBin::new(&dir);
+    let a = dir.file("a.txt", b"un\n");
+    let ok = Command::new("attrib")
+        .args(["+h", "+s"])
+        .arg(&a)
+        .status()
+        .unwrap();
+    assert!(ok.success());
+    // HIDDEN | SYSTEM
+    assert_eq!(attrs(&a), 0x6);
+    let job = save_job(&a, b"deux\n", false);
+    assert!(matches!(save(&job, &bin), Written::Saved(_)));
+    assert_eq!(fs::read(&a).unwrap(), b"deux\n");
+    assert_eq!(attrs(&a), 0x6);
+    // on a drive without a bin, « quand même »: the new file takes the old one's place
+    let mut bin = FakeBin::new(&dir);
+    bin.refuses = true;
+    let job = save_job(&a, b"trois\n", true);
+    assert!(matches!(save(&job, &bin), Written::Saved(_)));
+    assert_eq!(fs::read(&a).unwrap(), b"trois\n");
+    assert_eq!(attrs(&a), 0x6);
 }
