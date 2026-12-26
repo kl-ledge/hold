@@ -13,7 +13,7 @@ Les choix ci-dessous sont ceux du plan (« Laissé à l'équipe », choix 1 à 7
 ### SMB : l'API de Windows
 
 - Chemins UNC, `WNetAddConnection2W` avec `CONNECT_TEMPORARY`, `WNetCancelConnection2W` à la fermeture, `NetShareEnum`. `hold-win/src/accounts.rs` et `shares.rs` le font déjà.
-- Jamais `CONNECT_UPDATE_PROFILE` : Hold n'écrit aucun lecteur persistant (voir « Question ouverte »).
+- Jamais `CONNECT_UPDATE_PROFILE` : Hold n'écrit aucun lecteur persistant (voir « La lettre de lecteur SMB »).
 - Raisons : l'identifiant du serveur est partagé avec l'Explorateur (décision 17 du propriétaire) ; Kerberos, NTLM, la signature, DFS et le chiffrement SMB 3 viennent de Windows ; la copie et la suppression conditionnelles du lot 3 marchent telles quelles ; rien de plus à compiler.
 - Écarté : la crate `smb` (0.13, Rust pur). Jeune, elle doublerait l'authentification de Windows et ne donnerait pas les poignées NTFS dont dépend « contrôler, puis agir ».
 - Conséquence : SMB ne se teste que sous Windows.
@@ -81,6 +81,6 @@ Les choix ci-dessous sont ceux du plan (« Laissé à l'équipe », choix 1 à 7
 - Tout reste sur `ring` : aucune chaîne C de plus à construire sous MSVC, sauf si une PR le mesure autrement.
 - Les tests sans Windows passent par des doubles en mémoire et par des conteneurs locaux sur le sous-réseau `10.80.15.0/24`, déclaré à la main (règle de l'équipe).
 
-## Question ouverte
+## La lettre de lecteur SMB (tranché)
 
-La spec prévoit une case « Reconnecter la lettre à l'ouverture de session », qui demanderait `CONNECT_UPDATE_PROFILE`, donc un lecteur persistant écrit par Windows dans `HKCU\Network`. La règle de l'équipe l'interdit. La question est posée à coord le 2026-12-26, avec la recommandation de retirer la case. En attendant, cet ADR garde « jamais `CONNECT_UPDATE_PROFILE` ».
+La spec du 2026-12-23 prévoyait une case « Reconnecter la lettre à l'ouverture de session », qui demandait `CONNECT_UPDATE_PROFILE`, donc un lecteur persistant écrit par Windows dans `HKCU\Network`. La règle de la propriétaire du 2026-12-25 l'interdit. Tranché par coord le 2026-12-26 (option A, décision 28 de la spec) : la case est retirée ; la lettre ne vaut que pendant la session de Hold, créée avec `CONNECT_TEMPORARY`. Jamais `CONNECT_UPDATE_PROFILE`.

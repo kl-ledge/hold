@@ -41,7 +41,7 @@
 
 - **Pas de question au propriétaire.** Une question avec une recommandation va à pilot-lead, qui la tranche ; sans recommandation nette, à coord. Chaque décision entre dans une nouvelle section « Décisions prises par Ledge » de la spec, après « Décisions du propriétaire », dans la PR qui la met en œuvre, avec un numéro de son bloc (voir « Les numéros de décisions »).
 - **Aucun secret en clair.** Ni dans le dépôt, ni dans `settings.json`, ni dans le journal, l'instantané, la ligne de commande, un message d'erreur ou un test enregistré. Les secrets vont au Gestionnaire d'identification de Windows (choix 4).
-- **Aucune écriture dans le registre ni dans le shell.** Aucun `Reg*` écrit par Hold. Aucun lecteur réseau persistant : jamais `CONNECT_UPDATE_PROFILE` (voir la question à la fin). Aucun enregistrement d'extension, de protocole (`sftp:`, `s3:`) ni de menu de l'Explorateur.
+- **Aucune écriture dans le registre ni dans le shell.** Aucun `Reg*` écrit par Hold. Aucun lecteur réseau persistant : jamais `CONNECT_UPDATE_PROFILE` (décision 28 de la spec). Aucun enregistrement d'extension, de protocole (`sftp:`, `s3:`) ni de menu de l'Explorateur.
   - Lire `HKCU\…\Lxss` pour WSL (déjà sur main) reste une lecture.
   - Le Gestionnaire d'identification n'est pas le registre au sens de cette règle : c'est un coffre de Windows, chiffré par DPAPI dans le profil, que l'utilisateur voit et vide dans le Panneau de configuration. Hold n'y écrit que par `CredWriteW` et n'y lit que ses propres cibles.
 - **Aucune élévation.**
@@ -72,7 +72,7 @@ Chaque PR passe la CI seule. « Back » veut dire dev-rust, « front » dev-fron
 
 | PR | Branche | Qui | Contenu | Dépend de |
 |---|---|---|---|---|
-| 1 | `docs/sources-distantes-plan` | design-ux | Ce plan ; l'ADR 0008 (bibliothèques, runtime, secrets) d'après les choix 1 à 7 ; les décisions 19 à 27 de la spec | — |
+| 1 | `docs/sources-distantes-plan` | design-ux | Ce plan ; l'ADR 0008 (bibliothèques, runtime, secrets) d'après les choix 1 à 7 ; les décisions 19 à 28 de la spec | — |
 | 2 | `feat/remote-core` | back | Le socle : `Location` distant, adresses, `connections` et ses intentions (créer, modifier, dupliquer, supprimer, ranger, grouper), validation des noms, types proposés, voies par connexion, états et questions, magasin des secrets, `DirSource` distant et doubles en mémoire | 1 |
 | 3 | `feat/remote-smb` | back | Connexions SMB : `\\serveur` et `\\serveur\partage` enregistrés, autre compte, lettre de la session, conflit de comptes complet, accès de Hold fermés à sa fermeture, refus à l'enregistrement d'un second compte | 2 |
 | 4 | `feat/remote-view` | front | Le volet distant commun (onglet, puce, résumé, états, alertes) ; CONNEXIONS dans la fenêtre des lecteurs ; la fenêtre d'identifiants SMB complète ; les cartes de copie avec l'adresse | 2, 3 |
@@ -222,7 +222,7 @@ Prochain bloc libre après ce plan : 159. Un bloc épuisé se complète par pilo
 - [x] Ce plan.
 - [x] `docs/adr/0008-remote-sources.md` : les choix 1 à 7, avec ce qui est écarté et ce qui reste à confirmer ; les PR 7, 10 et 12 y ajoutent la version retenue et le poids mesuré sur `hold.exe`.
 - [x] Les choix confirmés entrent dans la spec, décisions 19 à 27.
-- [ ] La réponse à la question entre dans la spec, décision 28 (posée à coord le 2026-12-26).
+- [x] La réponse à la question entre dans la spec, décision 28 (tranchée par coord le 2026-12-26 : A).
 
 # PR 2 à 6 : le socle, SMB, Paramètres, la barre latérale
 
@@ -361,4 +361,4 @@ Prochain bloc libre après ce plan : 159. Un bloc épuisé se complète par pilo
 
 **Recommandation : A.** La règle est une limite forte de l'équipe, et B la contourne par Windows : le résultat est le même lecteur persistant, que Hold ne nettoie pas ensuite. A garde la lettre utile (des programmes qui ne comprennent pas les chemins UNC), et la spec le prévoit déjà sans la case (« sinon Hold la recrée quand il en a besoin »). C retire une fonction validée par le propriétaire sans raison. Aucune maquette ne dessine la case (`ReglagesSmb` n'a que « Lettre de lecteur ») : rien à redessiner. ~~Si A est tranché, la décision 19 l'écrit dans la spec.~~
 
-*Note du 2026-12-26 :* la case est dans la spec validée par le propriétaire ; pilot-lead pose donc la question à coord, avec la recommandation A. En attendant, le plan et l'ADR 0008 gardent « jamais `CONNECT_UPDATE_PROFILE` ». Si A est tranché, la décision 28 l'écrit dans la spec : « case retirée, la règle de ne rien écrire dans le registre l'emporte ». Si B l'est, le plan est corrigé.
+*Note du 2026-12-26 :* **tranchée : A, décision 28.** Coord l'a tranchée le 2026-12-26 : la case est retirée, la règle de la propriétaire de ne rien écrire dans le registre (2026-12-25) prime sur la spec du 2026-12-23. La spec (« Secrets », point SMB) et l'ADR 0008 sont à jour.
