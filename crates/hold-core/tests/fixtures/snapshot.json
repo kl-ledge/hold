@@ -68,7 +68,8 @@
           }
         ],
         "rename": null,
-        "results": null
+        "results": null,
+        "flat": null
       }
     }
   ],
@@ -422,6 +423,11 @@
     {
       "keys": "Ctrl+Shift+U",
       "action": "diskUsage",
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+B",
+      "action": "flatView",
       "context": "list"
     },
     {

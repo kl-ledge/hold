@@ -589,6 +589,7 @@ pub(crate) fn hold_pairs() -> Vec<(String, Action)> {
         ("Ctrl+S", QuickFilter),
         ("Ctrl+Q", QuickView),
         ("Ctrl+Shift+U", DiskUsage),
+        ("Ctrl+B", FlatView),
         ("F3", View),
         ("F4", Edit),
         ("F5", CopyToOther),
