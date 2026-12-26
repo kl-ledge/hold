@@ -367,13 +367,15 @@ function inText(): boolean {
 function viewerKey(event: KeyboardEvent, press: KeyPress, keymap: readonly KeyBinding[], run: (action: Action) => void, views: ViewKeys): void {
   const target = event.target instanceof Element ? event.target : null;
   if (isCopy(press)) return;
-  if ((press.key === "Enter" || press.key === " ") && target?.closest("button") && !event.repeat) return;
+  // (a player's keys first, before the focused button's: Espace plays even after a click on the bar or « Muet », decision 185)
+  const media = views.media ? matchKey(keymap, press, "media") : null;
+  if (media === null && (press.key === "Enter" || press.key === " ") && target?.closest("button") && !event.repeat) return;
   event.preventDefault();
   if (press.key === "Tab" && !press.ctrl && !press.alt) {
     views.tab(press.shift);
     return;
   }
-  const action = (views.media ? matchKey(keymap, press, "media") : null) ?? matchKey(keymap, press, "viewer");
+  const action = media ?? matchKey(keymap, press, "viewer");
   if (action !== null && (!event.repeat || REPEATED.includes(action))) run(action);
 }
 
