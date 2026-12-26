@@ -589,6 +589,22 @@ try {
             [void](Wait-Until 'the measure is closed' 5 { -not (Get-State).diskUsage })
         }
         finally { Remove-Item -Recurse -Force $many }
+        # (the next step starts on a pane that has taken the deletion in: run 51895264829 began
+        # the zip while it had not, and its first Down came after 5 s)
+        [void](Wait-Until 'the pane no longer lists « beaucoup »' 30 {
+                $t = Get-Tab; $t.path -eq $F.Left -and $t.listing -eq 'ready' -and $t.rowCount -eq $on - 1
+            })
+    }
+    Step 'a key right after 30 000 files are deleted moves the cursor at once' {
+        $t = Get-Tab
+        $from = $t.cursor -lt $t.rowCount - 1 ? $t.cursor : 0
+        if ($from -ne $t.cursor) { Send-Keys 'Home'; [void](Wait-Until 'the cursor is on the first row' 30 { (Get-Tab).cursor -eq 0 }) }
+        $sent = [datetime]::UtcNow
+        Send-Keys 'Down'
+        [void](Wait-Until 'the cursor goes down' 30 { (Get-Tab).cursor -eq $from + 1 })
+        $ms = [int]([datetime]::UtcNow - $sent).TotalMilliseconds
+        Write-Host "     a Down after the deletion took $ms ms"
+        if ($ms -gt 1500) { Add-Warning "a Down right after 30 000 files were deleted took $ms ms" }
     }
 
     # ---- the zip ----
