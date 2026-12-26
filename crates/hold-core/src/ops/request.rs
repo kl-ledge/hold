@@ -276,6 +276,42 @@ pub enum Work {
     },
     /// The steps that undo an operation (Ctrl Z), in order.
     Steps(Vec<Step>),
+    /// Carries on a copy or a move that Hold's end cut off (lot 8), from the journal the engine
+    /// found at the start: nothing is asked again, and it is not undone (decision 130).
+    Resume {
+        /// Its journal, which names it to the engine.
+        journal: PathBuf,
+        /// Copy or move.
+        mode: Mode,
+        /// The entries, as the journal names them.
+        sources: Vec<Source>,
+        /// The folder they go into.
+        dest: PathBuf,
+        /// Each copy is read back and compared, as when it started.
+        verify: bool,
+    },
+}
+
+/// A copy or a move an earlier Hold left cut off, as the engine found its journal at the start
+/// (lot 8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CutCopy {
+    /// Its journal, which names it to the engine.
+    pub journal: PathBuf,
+    /// Copy or move.
+    pub mode: Mode,
+    /// What it copies or moves.
+    pub sources: Vec<PathBuf>,
+    /// The folder they go into.
+    pub dest: PathBuf,
+    /// The files and items of its plan.
+    pub files: usize,
+    /// How many of them were done.
+    pub done: usize,
+    /// When it was cut, in milliseconds since 1970; 0 when unknown.
+    pub cut_ms: i64,
+    /// Each copy is read back and compared.
+    pub verify: bool,
 }
 
 /// One copy of a synchronisation ([`Work::Sync`]).
@@ -450,7 +486,7 @@ impl Work {
                     false => path::parent(dest),
                 }
             }
-            Work::Unpack { dest, .. } => Some(dest.clone()),
+            Work::Unpack { dest, .. } | Work::Resume { dest, .. } => Some(dest.clone()),
             Work::Sync { right, .. } => Some(right.clone()),
             Work::Compress { dest, .. } => path::parent(dest),
             Work::Duplicate { sources, .. }
@@ -479,7 +515,7 @@ impl Work {
     pub fn paths(&self) -> Vec<PathBuf> {
         let of = |s: &[Source]| s.iter().map(|s| s.path.clone()).collect::<Vec<_>>();
         match self {
-            Work::Transfer { sources, dest, .. } => {
+            Work::Transfer { sources, dest, .. } | Work::Resume { sources, dest, .. } => {
                 let mut all = of(sources);
                 all.push(dest.clone());
                 all
@@ -791,6 +827,9 @@ pub struct Outcome {
     pub copy: Option<PathBuf>,
     /// Refused: what it would open is a program, by Windows' own word.
     pub program: bool,
+    /// A resume that did not happen ([`Work::Resume`]): its journal stays, and the cut copy is
+    /// offered again.
+    pub cut_kept: bool,
 }
 
 /// What an operation left out without an error, for who would take it for whole.

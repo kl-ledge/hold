@@ -387,9 +387,11 @@ impl Core {
             | Work::Extract { .. }
             | Work::Compress { .. }
             | Work::Unpack { .. } => true,
-            Work::Delete { .. } | Work::OpenMember { .. } | Work::Check { .. } | Work::Steps(_) => {
-                false
-            }
+            Work::Delete { .. }
+            | Work::OpenMember { .. }
+            | Work::Check { .. }
+            | Work::Steps(_)
+            | Work::Resume { .. } => false,
         };
         let id = self.next_op();
         self.keep_agent_op(id, agent, &work, undoable && leaves_something);
@@ -838,7 +840,8 @@ fn not_allowed(work: &Work) -> Option<&'static str> {
         | Work::OpenMember { .. }
         | Work::Compress { .. }
         | Work::Check { .. }
-        | Work::Steps(_) => None,
+        | Work::Steps(_)
+        | Work::Resume { .. } => None,
     }
 }
 

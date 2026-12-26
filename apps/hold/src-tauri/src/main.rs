@@ -95,6 +95,8 @@ fn main() {
             commands::ops::op_resume,
             commands::ops::op_cancel,
             commands::ops::op_dismiss,
+            commands::ops::cut_resume,
+            commands::ops::cut_discard,
             commands::ops::ops_window,
             commands::ops::answer_conflict,
             commands::ops::answer_room,
