@@ -125,6 +125,39 @@ public static class Desk {
         mouse_event(4, 0, 0, 0, IntPtr.Zero);
     }
 
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr w, uint how);
+
+    // The top-level window under a point of the screen: what a real click there would reach.
+    public static IntPtr TopAt(int x, int y) { return GetAncestor(WindowFromPoint(new POINT { X = x, Y = y }), 2); }
+
+    // A side button of the mouse (1: XButton1, back; 2: XButton2, forward) pressed and let go at
+    // a point; the pointer then leaves for the corner.
+    public static void SideButton(int x, int y, uint which) {
+        Point(x, y);
+        mouse_event(0x80, 0, 0, which, IntPtr.Zero);
+        System.Threading.Thread.Sleep(50);
+        mouse_event(0x100, 0, 0, which, IntPtr.Zero);
+        System.Threading.Thread.Sleep(100);
+        SetCursorPos(0, 0);
+    }
+
+    // A left drag from one point to another, in steps the page hears as moves; the pointer then
+    // leaves for the corner.
+    public static void Drag(int x1, int y1, int x2, int y2, int steps) {
+        Point(x1, y1);
+        mouse_event(2, 0, 0, 0, IntPtr.Zero);
+        System.Threading.Thread.Sleep(60);
+        for (int i = 1; i <= steps; i++) {
+            SetCursorPos(x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps);
+            System.Threading.Thread.Sleep(40);
+        }
+        System.Threading.Thread.Sleep(100);
+        mouse_event(4, 0, 0, 0, IntPtr.Zero);
+        System.Threading.Thread.Sleep(100);
+        SetCursorPos(0, 0);
+    }
+
     // Windows gives the foreground to who had the last input: a lone Alt release is one.
     public static void Raise(IntPtr w) {
         Send(new[] { Input(0x12, 0, UP) });
