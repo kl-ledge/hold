@@ -1143,7 +1143,9 @@
     "indicator": null,
     "question": null,
     "canUndo": false,
-    "canRedo": false
+    "canRedo": false,
+    "cut": [],
+    "cutNote": null
   },
   "agents": null,
   "dialog": null,

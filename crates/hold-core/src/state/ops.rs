@@ -2549,6 +2549,8 @@ impl Core {
                 .and_then(|q| Some(self.agents.op(q.op())?.words.asks.tip.clone())),
             can_undo: self.ops.history.can_undo(),
             can_redo: self.ops.history.can_redo(),
+            cut: Vec::new(),
+            cut_note: None,
         }
     }
 
