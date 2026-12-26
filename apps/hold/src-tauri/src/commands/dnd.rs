@@ -1,18 +1,19 @@
 //! Drag and drop (lot 8, PR 14): the drag picture's words while a drag hovers Hold, a drop onto
 //! Hold, and a drag out of Hold to another program.
 //!
-//! Only the page calls these (PR 15). The window's drop handler is Tauri's own: it hands the page
-//! the paths, the place and the keys, and nothing in Rust listens to it, so a drop does nothing
-//! until the page asks (decision 146). All are `async`: `drop_hint`, `drag_paths` and
-//! `row_folder` read the state under its lock, `drop_files` reads the disk, `drag_out` waits for
-//! the drag to end, `drag_keys` asks Windows.
+//! Only the page calls these (PR 15). The files window's drop handler is Hold's own (`drop_in`,
+//! decision 211): it hands the page the paths or the content, the place and the keys, and does
+//! nothing itself, so a drop does nothing until the page asks (decision 146). All are `async`:
+//! `drop_hint`, `content_hint`, `drag_paths` and `row_folder` read the state under its lock,
+//! `drop_files` reads the disk, `drop_content` takes what the drop kept, `drag_out` waits for the
+//! drag to end, `drag_keys` asks Windows.
 
 use std::path::PathBuf;
 
 use hold_core::dnd::{DragKeys, DropEffect, DropKeys};
 use hold_core::listing::TabId;
 use hold_core::state::DropHint;
-use tauri::{AppHandle, WebviewWindow};
+use tauri::{AppHandle, Manager, WebviewWindow};
 
 use super::hub;
 
@@ -29,6 +30,13 @@ pub async fn drop_hint(
     hub(&app).drop_hint(tab, into, &items, keys)
 }
 
+/// What the drag picture says while a text or a picture without files (a browser's) hovers tab
+/// `tab`, or `into`: « Coller dans Projets », whatever the keys, or why it is refused (decision 213).
+#[tauri::command]
+pub async fn content_hint(app: AppHandle, tab: TabId, into: Option<PathBuf>) -> DropHint {
+    hub(&app).content_hint(tab, into)
+}
+
 /// `paths` dropped onto tab `tab`, or `into`, with `keys` held: copied or moved through the copy
 /// queue at once, without a window. Which are folders is read on a thread of the hub's.
 #[tauri::command]
@@ -40,6 +48,15 @@ pub async fn drop_files(
     keys: DropKeys,
 ) {
     hub(&app).drop_files(tab, into, paths, keys);
+}
+
+/// The text or picture the last drop without files brought (a browser's: decision 212), dropped
+/// onto tab `tab`, or `into`: written as Ctrl V writes it. Nothing when it was taken already.
+#[tauri::command]
+pub async fn drop_content(app: AppHandle, tab: TabId, into: Option<PathBuf>) {
+    if let Some(content) = app.state::<crate::drop_in::Dropped>().take() {
+        hub(&app).drop_content(tab, into, content);
+    }
 }
 
 /// Drags `paths` out of the window, the button still held: returns once they are dropped, with
@@ -101,10 +118,11 @@ mod tests {
         }
     }
 
-    /// The page's listener is the only switch (decision 146): nothing listens to Tauri's drop
-    /// event in Rust (the window's event of that name), and in the page only `DragDrop` does
-    /// (Tauri's drop listener; no `tauri://` event of its own anywhere), so a drop does only what
-    /// its picture said. Its own tests (`views/DragDrop.test.tsx`) say what it does.
+    /// The page's listener is the only switch (decisions 146, 211): Tauri's drop handler is off
+    /// on both windows and nothing listens to its event, in Rust (the window's event of that
+    /// name) or in the page (its listener, its `tauri://` events); only `DragDrop` listens to
+    /// Hold's own (`drop_in`), so a drop does only what its picture said. Its own tests
+    /// (`views/DragDrop.test.tsx`) say what it does.
     #[test]
     fn only_the_page_s_drag_drop_view_listens_to_a_drop() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -136,14 +154,21 @@ mod tests {
             &format!("on{rust_event}Event"),
             &mut found,
         );
+        assert!(found.is_empty(), "Tauri's drop listener: {found:?}");
+        holding(&page, &[".ts", ".tsx"], "\"hold-drop\"", &mut found);
         let listeners: Vec<String> = found
             .iter()
             .map(|f| f.replace('\\', "/"))
             .map(|f| f.rsplit("/src/").next().unwrap_or_default().to_string())
             .collect();
         assert_eq!(listeners, ["views/DragDrop.tsx"], "the page's listeners");
-        // the Settings window keeps its handler off: a drop there never reaches files
+        // the Settings window keeps Tauri's handler off: a drop there never reaches files; the
+        // files window too, where Hold's own takes its place
         let settings = include_str!("../settings_window.rs");
         assert!(settings.contains(".disable_drag_drop_handler()"));
+        let files = include_str!("../window.rs");
+        assert!(files.contains(".disable_drag_drop_handler()"));
+        assert!(files.contains("drop_in::listen("));
+        assert!(include_str!("../drop_in.rs").contains("pub const EVENT: &str = \"hold-drop\";"));
     }
 }
