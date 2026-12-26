@@ -11,8 +11,11 @@ use std::sync::atomic::AtomicBool;
 struct Scratch(PathBuf);
 
 impl Scratch {
+    /// A folder no other test has, even one that gives the same `name`.
     fn new(name: &str) -> Self {
-        let b = std::env::temp_dir().join(format!("hold-copy-{name}-{}", std::process::id()));
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        let b = std::env::temp_dir().join(format!("hold-copy-{name}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&b);
         std::fs::create_dir_all(&b).unwrap();
         Scratch(b)
@@ -2144,7 +2147,9 @@ fn a_move_whose_copy_gets_no_name_keeps_its_source() {
     for s in &sources {
         std::fs::write(s, vec![7; PART_MIN as usize]).unwrap();
     }
-    // a file of that name comes once the plan is made, as the first copy is under way
+    // a file of that name comes once the plan is made, as the first copy is under way (the second
+    // one after it: it could have its name before that file comes)
+    ONE_AT_A_TIME.set(true);
     let (taken, once) = (dst.join("pris.bin"), AtomicBool::new(false));
     let mut t = Tracker::new(
         Box::new(move |_, _, _| {
@@ -2157,6 +2162,7 @@ fn a_move_whose_copy_gets_no_name_keeps_its_source() {
     t.quiet = true;
     let t = Arc::new(t);
     let _ = across(Transfer::Move, &sources, &dst, &t);
+    ONE_AT_A_TIME.set(false);
     assert!(!sources[0].exists() && sources[1].exists());
     assert_eq!(
         std::fs::read(dst.join("bon.bin")).unwrap().len(),

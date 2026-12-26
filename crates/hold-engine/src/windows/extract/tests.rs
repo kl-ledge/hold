@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use hold_core::archive::Password;
@@ -34,8 +34,12 @@ pub(in crate::windows) struct Own {
 }
 
 impl Own {
+    /// A folder no other test has, even one that gives the same `name`.
     pub fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("hold-extract-{name}-{}", std::process::id()));
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        let own = format!("hold-extract-{name}-{}-{n}", std::process::id());
+        let dir = std::env::temp_dir().join(own);
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("sortie")).unwrap();
         let temp = TempDir::new(dir.join("Hold"), 1, 2);
