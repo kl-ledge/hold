@@ -1,12 +1,16 @@
 //! A connection chosen in the drives' window (sources distantes, PR 4): it opens in the pane,
 //! at its start folder (spec, « Lecteurs et connexions »).
 
+use std::path::PathBuf;
+
 use crate::listing::TabId;
 use crate::remote::connection::ConnectionSettings;
 use crate::remote::kind::is_offered;
+use crate::remote::session::{self, Refusal};
 use crate::remote::{Connection, ConnectionId, RemoteLocation};
 
-use super::{Core, Effects};
+use super::tab::Tab;
+use super::{Core, Effects, ListJob};
 
 /// Where connection `c` opens: its start folder (decision 64). SFTP and FTP without one open
 /// at `/`; S3 at its bucket, or at the list of the buckets; SMB at its share. The start folder
@@ -29,7 +33,75 @@ pub fn start_path(c: &Connection) -> String {
     }
 }
 
+/// The folders the tabs that waited for a connection were going to, when it did not open
+/// because the host does not answer or its name is not found: « Réessayer » goes there again
+/// (spec, « États »). None for another refusal.
+pub(super) fn retries(refusal: &Refusal, waiting: &[ListJob]) -> Vec<(TabId, PathBuf)> {
+    match refusal {
+        Refusal::Unreachable | Refusal::NameNotFound => {
+            (waiting.iter()).map(|j| (j.tab, j.dir.clone())).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
 impl Core {
+    /// Each tab of `retry` that shows the alert of its connection keeps where it was going,
+    /// for « Réessayer ». A locked tab's alert is in the tab it came from (its new tab
+    /// closed): that one keeps it.
+    pub(super) fn offer_retry(&mut self, retry: Vec<(TabId, PathBuf)>) {
+        let Some(first) = retry.first().map(|(_, dir)| dir.clone()) else {
+            return;
+        };
+        let mut done = false;
+        for (tab, dir) in retry {
+            if let Some((p, t)) = self.locate(tab) {
+                let tab = self.tab_mut(p, t);
+                if let Some(alert) = tab.alert.clone() {
+                    tab.retry = Some((dir, alert));
+                    done = true;
+                }
+            }
+        }
+        if done {
+            return;
+        }
+        // (the tab that waited is gone: the alert is in the active tab of its pane)
+        for p in 0..self.panes.len() {
+            let t = self.panes[p].active;
+            let tab = self.tab_mut(p, t);
+            if let Some(alert) = tab.alert.clone()
+                && tab.retry.is_none()
+            {
+                tab.retry = Some((first.clone(), alert));
+            }
+        }
+    }
+
+    /// « Réessayer », the button of the alert line of tab `tab`'s connection that did not
+    /// open: the tab goes to that remote folder again. Nothing once the alert has gone.
+    pub fn alert_retry(&mut self, tab: TabId) -> Effects {
+        let Some((p, t)) = self.locate(tab) else {
+            return Effects::default();
+        };
+        let tab = self.tab_mut(p, t);
+        let Some((dir, alert)) = tab.retry.take() else {
+            return Effects::default();
+        };
+        if tab.alert.as_ref() != Some(&alert) {
+            return Effects::default();
+        }
+        tab.alert = None;
+        let id = tab.id;
+        self.navigate(id, &dir.to_string_lossy())
+    }
+
+    /// « Réessayer » in the snapshot, while the alert of the connection shows.
+    pub(crate) fn retry_button(tab: &Tab) -> Option<String> {
+        let (_, alert) = tab.retry.as_ref()?;
+        (tab.alert.as_ref() == Some(alert)).then(|| session::RETRY.to_string())
+    }
+
     /// A connection of the drives' window, by its digit, a click or Entrée: it opens in the
     /// pane whose active tab is `tab`, at its start folder ([`start_path`]); a locked tab opens
     /// it in a new tab, as a drive does. Nothing for a connection gone or of a kind not offered.
