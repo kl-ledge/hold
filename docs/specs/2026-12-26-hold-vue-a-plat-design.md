@@ -96,7 +96,7 @@ La propriétaire a demandé, le 2026-12-26 : « Existe t'il un raccourcis pour v
 
 Retenues par pilot-lead le 2026-12-26 à 10:52Z, sauf mention contraire.
 
-1. **Un état du volet, pas un onglet.** La vue à plat est un état de l'onglet du volet actif. Le fil d'Ariane porte la pastille « À plat » et le masque `**\*.*`. Écarté : un onglet de plus, comme les résultats de recherche.
+1. **Un état du volet, pas un onglet.** La vue à plat est un état de l'onglet du volet actif. Le fil d'Ariane porte la pastille « À plat » et le masque `**\*.*`. Un onglet verrouillé entre donc dans la vue à plat sur place : il ne quitte pas son dossier (dev-rust2, PR 2). Écarté : un onglet de plus, comme les résultats de recherche.
 2. **L'allure des résultats de recherche.** La ligne grise, la barre corail pendant la lecture et la colonne en Geist Mono existent déjà : Hold n'a pas besoin d'un troisième style de liste.
 3. **Pas d'« Afficher aussi les dossiers ».** Les dossiers s'intercaleraient sans rien apporter à une copie ou à un tri, et « Aller au dossier du fichier » couvre ce besoin. La maquette garde la variante pour comparaison.
 4. **« Garder les sous-dossiers » décoché à chaque ouverture.** Le cas courant de la vue à plat est de rassembler des fichiers épars en un seul dossier, et un choix gardé d'une fois sur l'autre surprendrait.

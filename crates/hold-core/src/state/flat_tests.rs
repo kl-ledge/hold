@@ -192,6 +192,50 @@ fn ctrl_left_leaves_for_the_file_s_folder_ctrl_right_opens_it_beside() {
     assert_eq!(fx.list[0].dir, Path::new(r"D:\Projets\2024"));
 }
 
+/// Leaving for a folder that cannot be listed: back on the folder the flat view started from,
+/// not on its results (gone with it), Backspace and Ctrl B working from there.
+#[test]
+fn a_folder_that_fails_from_the_flat_view_comes_back_on_its_folder() {
+    let (mut core, mut served) = flat();
+    on(&mut core, "b.pdf");
+    let id = tab_view(&core).id;
+    let fx = core.navigate(id, r"D:\Absent");
+    assert!(fx.results.iter().any(|s| s.entries.is_none()));
+    let job = served.serve(&mut core, &fx).remove(0);
+    assert_eq!(job.dir, Path::new(r"D:\Absent"));
+    let fx = Feed::new(job).fail(&mut core, crate::listing::ListError::NotFound);
+    feed_back(&mut core, &mut served, &fx);
+    let v = tab_view(&core);
+    assert_eq!(v.path, r"D:\Projets");
+    assert!(v.flat.is_none() && v.results.is_none());
+    assert_eq!(
+        v.alert.unwrap().text(),
+        r"Ce dossier n'existe plus : D:\Absent"
+    );
+    assert_eq!(core.snapshot().prompt, r"D:\Projets>");
+    assert_eq!(
+        under_cursor(&core),
+        "2024",
+        "the subfolder of the file it was on"
+    );
+    let (p, t) = core.active();
+    let h = &core.tab(p, t).history;
+    assert!(
+        h.back_entries()
+            .chain(h.forward_entries())
+            .all(|at| results_id(at).is_none())
+    );
+    // Ctrl B reads it flat again
+    let fx = act(&mut core, Action::FlatView);
+    served.serve(&mut core, &fx);
+    assert!(tab_view(&core).flat.is_some());
+    // and Backspace, the flat view left, is the folder; Backspace there, its parent
+    let fx = act(&mut core, Action::Parent);
+    feed_back(&mut core, &mut served, &fx);
+    let fx = act(&mut core, Action::Parent);
+    assert_eq!(fx.list[0].dir, Path::new(r"D:\"));
+}
+
 #[test]
 fn the_prompt_shows_the_file_s_folder() {
     let (mut core, _) = flat();
