@@ -324,6 +324,32 @@ impl Finder {
         tz: Tz,
         sink: Arc<dyn FindSink>,
     ) {
+        self.start_with(tab, generation, rule, tz, sink, false);
+    }
+
+    /// Starts reading a flat view for `tab` (spec of the flat view, decision 10): `rule`'s
+    /// folders walked as [`start`](Self::start) does, every file sent, without the cap of a
+    /// search's results nor the index (which is capped and knows no folder it could not read).
+    pub fn start_flat(
+        &self,
+        tab: TabId,
+        generation: u64,
+        rule: Advanced,
+        tz: Tz,
+        sink: Arc<dyn FindSink>,
+    ) {
+        self.start_with(tab, generation, rule, tz, sink, true);
+    }
+
+    fn start_with(
+        &self,
+        tab: TabId,
+        generation: u64,
+        rule: Advanced,
+        tz: Tz,
+        sink: Arc<dyn FindSink>,
+        flat: bool,
+    ) {
         let cancel = Arc::new(AtomicBool::new(false));
         let quiet = Arc::new(AtomicBool::new(false));
         if let Some(old) = lock(&self.running).insert(
@@ -342,6 +368,7 @@ impl Finder {
             generation,
             rule,
             tz,
+            flat,
             sink: sink.clone(),
             source: self.source.clone(),
             index: self.index.clone(),
@@ -374,6 +401,8 @@ struct Search {
     generation: u64,
     rule: Advanced,
     tz: Tz,
+    /// A flat view's reading: no cap, no index.
+    flat: bool,
     sink: Arc<dyn FindSink>,
     source: Arc<dyn FindSource>,
     index: Arc<dyn FindIndex>,
@@ -396,9 +425,13 @@ impl Out<'_> {
         self.search.quiet.load(Ordering::Relaxed)
     }
 
-    /// Keeps `batch` to send, up to [`MAX_FOUND`] in all.
+    /// Keeps `batch` to send, up to [`MAX_FOUND`] in all (all of it for a flat view).
     fn add(&mut self, batch: Vec<Found>) {
-        let room = MAX_FOUND - (self.sent as usize + self.pending.len());
+        let room = if self.search.flat {
+            usize::MAX
+        } else {
+            MAX_FOUND - (self.sent as usize + self.pending.len())
+        };
         if batch.len() > room {
             self.truncated = true;
         }
@@ -483,8 +516,11 @@ impl Search {
     }
 
     /// The results of a name alone through the index; `None` when the folders must be
-    /// walked. « Tous les lecteurs indexés » always goes through the index.
+    /// walked. « Tous les lecteurs indexés » always goes through the index; a flat view never.
     fn by_index(&self) -> Option<Vec<Found>> {
+        if self.flat {
+            return None;
+        }
         let r = &self.rule;
         let name_alone = r.content.is_none() && r.size.is_none() && r.modified.is_none();
         let unders: Vec<Option<PathBuf>> = match &r.places {

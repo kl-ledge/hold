@@ -46,6 +46,9 @@ pub struct FindJob {
     pub rule: Advanced,
     /// The local time zone: « Ces derniers » days and months are counted in it.
     pub tz: Arc<dyn LocalOffset + Send + Sync>,
+    /// A flat view's reading ([`flat`](super::flat)): every file, without the cap of a
+    /// search's results nor the index.
+    pub flat: bool,
 }
 
 impl std::fmt::Debug for FindJob {
@@ -54,6 +57,7 @@ impl std::fmt::Debug for FindJob {
             .field("tab", &self.tab)
             .field("run", &self.run)
             .field("rule", &self.rule)
+            .field("flat", &self.flat)
             .finish_non_exhaustive()
     }
 }
@@ -500,6 +504,7 @@ impl Core {
             run,
             rule,
             tz: self.env.tz.clone(),
+            flat: false,
         });
         fx
     }
@@ -784,6 +789,7 @@ impl Core {
             run,
             rule,
             tz: self.env.tz.clone(),
+            flat: false,
         });
         self.list(p, t, fx);
     }

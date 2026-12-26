@@ -28,6 +28,17 @@ fn flat() -> (Core, Served) {
     let fx = act(&mut core, Action::FlatView);
     assert!(served.serve(&mut core, &fx).is_empty(), "no folder listed");
     let run = run_of(&core);
+    // its rows read by the walk of Alt F7, as a flat view (decision 10): the folder's files,
+    // its subfolders' too, hidden ones as Ctrl H says
+    let [job] = &fx.find[..] else {
+        panic!("one reading: {:?}", fx.find)
+    };
+    assert!(job.flat && job.run == run);
+    assert_eq!(
+        job.rule.places,
+        crate::search::Places::Folders(vec![PathBuf::from(r"D:\Projets")])
+    );
+    assert!(job.rule.subfolders && !job.rule.folders);
     arrive(
         &mut core,
         &mut served,

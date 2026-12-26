@@ -1409,7 +1409,11 @@ impl Inner {
                 me: self.me.clone(),
                 unknown: Mutex::default(),
             });
-            finder.start(job.tab, job.run, job.rule, job.tz, sink);
+            if job.flat {
+                finder.start_flat(job.tab, job.run, job.rule, job.tz, sink);
+            } else {
+                finder.start(job.tab, job.run, job.rule, job.tz, sink);
+            }
         }
     }
 

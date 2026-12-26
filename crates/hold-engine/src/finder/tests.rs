@@ -1026,6 +1026,29 @@ fn past_the_most_results_a_walk_ends_truncated() {
     assert!(!run.end.truncated, "exactly as many is all of them");
 }
 
+/// A flat view (spec of the flat view, decision 10): every file of the folder, without the
+/// search's cap, walked even where the index knows the folder.
+#[test]
+fn a_flat_view_walks_every_file_without_the_cap_nor_the_index() {
+    let entries: Vec<Entry> = (0..MAX_FOUND + 50)
+        .map(|i| file(&format!("f{i}"), 1))
+        .collect();
+    let index = Arc::new(FakeIndex {
+        hits: vec![hit("/idx/indexed.txt", false)],
+        ..FakeIndex::default()
+    });
+    let (finder, _) = finder_with(Fake::new().dir("/idx", entries), index.clone());
+    let mut r = rule("", "/idx");
+    r.folders = false;
+    let (sink, rx) = sink();
+    finder.start_flat(TabId(1), 1, r, utc(), sink);
+    let run = collect(&rx);
+    assert!(!run.end.by_index && index.asked.lock().unwrap().is_empty());
+    assert_eq!(run.found.len(), MAX_FOUND + 50);
+    assert_eq!(run.end.found, (MAX_FOUND + 50) as u64);
+    assert!(!run.end.truncated && !run.end.stopped);
+}
+
 #[test]
 fn past_the_most_results_the_index_ends_truncated() {
     let many = |n: usize| -> Arc<FakeIndex> {
