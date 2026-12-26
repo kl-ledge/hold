@@ -31,6 +31,11 @@ import type {
   DriveView,
   ConnectionView,
   ConnectionsView,
+  KeyLine,
+  RemoteQuestion,
+  SessionState,
+  SessionView,
+  TrialView,
   FavoriteView,
   FileState,
   FunctionKey,
@@ -264,13 +269,87 @@ function isConnection(value: unknown): value is ConnectionView {
   );
 }
 
+function isSessionState(value: unknown): value is SessionState {
+  if (!isRecord(value)) return false;
+  switch (value.kind) {
+    case "connecting":
+      return isNullableString(value.step);
+    case "open":
+    case "slow":
+      return true;
+    case "lost":
+      return typeof value.tries === "number";
+    default:
+      return false;
+  }
+}
+
+const REMOTE_QUESTION_KINDS = ["secret", "hostNew", "keyChanged", "leave"];
+
+function isKeyLine(value: unknown): value is KeyLine {
+  return isRecord(value) && typeof value.label === "string" && typeof value.value === "string" && typeof value.coral === "boolean";
+}
+
+function isRemoteQuestion(value: unknown): value is RemoteQuestion {
+  return (
+    isRecord(value) &&
+    typeof value.kind === "string" &&
+    REMOTE_QUESTION_KINDS.includes(value.kind) &&
+    typeof value.attempt === "number" &&
+    typeof value.title === "string" &&
+    typeof value.warn === "boolean" &&
+    isAlert(value.text) &&
+    Array.isArray(value.keys) &&
+    value.keys.every(isKeyLine) &&
+    (value.note === null || isAlert(value.note)) &&
+    typeof value.field === "boolean" &&
+    isNullableString(value.refusal) &&
+    (value.remember === null ||
+      (isRecord(value.remember) && typeof value.remember.label === "string" && typeof value.remember.checked === "boolean")) &&
+    isNullableString(value.busy) &&
+    typeof value.confirm === "string" &&
+    typeof value.cancel === "string" &&
+    typeof value.cancelDefault === "boolean" &&
+    typeof value.danger === "boolean"
+  );
+}
+
+function isSession(value: unknown): value is SessionView {
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    typeof value.name === "string" &&
+    isSessionState(value.state) &&
+    isNullableString(value.title) &&
+    isNullableString(value.target) &&
+    isNullableString(value.line) &&
+    isNullableString(value.note) &&
+    isNullableString(value.button) &&
+    (value.question === null || isRemoteQuestion(value.question)) &&
+    isNullableString(value.keep)
+  );
+}
+
 function isConnections(value: unknown): value is ConnectionsView {
   return (
     isRecord(value) &&
     Array.isArray(value.list) &&
     value.list.every(isConnection) &&
     Array.isArray(value.groups) &&
-    value.groups.every((g) => typeof g === "string")
+    value.groups.every((g) => typeof g === "string") &&
+    Array.isArray(value.sessions) &&
+    value.sessions.every(isSession) &&
+    (value.trial === null || isTrial(value.trial))
+  );
+}
+
+function isTrial(value: unknown): value is TrialView {
+  return (
+    isRecord(value) &&
+    typeof value.button === "string" &&
+    typeof value.busy === "boolean" &&
+    (value.line === null || isAlert(value.line)) &&
+    typeof value.failed === "boolean"
   );
 }
 
