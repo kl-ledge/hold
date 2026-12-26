@@ -320,6 +320,10 @@ pub struct Tracker {
     /// (source, result) for every item done: the new copy or the moved item. Used to build
     /// the undo.
     pub results: Mutex<Vec<(PathBuf, PathBuf)>>,
+    /// Each file and folder of `results`, those in a folder that was copied too, as it was once in
+    /// place: its path there, what Windows says of it, and its number ([`super::fastcopy::file_number`]). The others can take long after it, and the
+    /// person work on it meanwhile: the undo is not to take that for the copy.
+    pub landed: Mutex<Vec<Landed>>,
     /// The work waits while this is set: Hold's engine in its own loops, the shell's engine
     /// in its progress sink (`Sink::check`).
     pub paused: Arc<AtomicBool>,
@@ -441,6 +445,7 @@ impl Tracker {
             cancel,
             exiting: Arc::default(),
             results: Mutex::default(),
+            landed: Mutex::default(),
             paused: Arc::default(),
             ask: None,
             failures: Mutex::default(),
@@ -464,6 +469,13 @@ impl Tracker {
             far: false,
             #[cfg(test)]
             before_removal: None,
+        }
+    }
+
+    /// Notes the file or the folder that just came at `at`, in [`Tracker::landed`].
+    pub(super) fn lands(&self, at: &Path) {
+        if let Some((m, number)) = super::fastcopy::look(at) {
+            lock(&self.landed).push((at.to_path_buf(), m, number));
         }
     }
 
@@ -625,6 +637,9 @@ impl AsAsked {
     }
 }
 
+/// An item as it was once in place: its path, what Windows says of it, and its number.
+pub type Landed = (PathBuf, std::fs::Metadata, Option<u128>);
+
 /// A path as Windows compares it, for [`Sink::there_before`].
 pub(super) fn path_key(p: &Path) -> String {
     p.to_string_lossy().trim_end_matches('\\').to_lowercase()
@@ -693,6 +708,15 @@ impl Sink {
             Err(E_ABORT.into())
         } else {
             Ok(())
+        }
+    }
+
+    /// A copy, or an item moved, is `there`.
+    fn arrives(&self, hr: HRESULT, there: &Ref<IShellItem>) {
+        if hr.is_ok()
+            && let Some(at) = there.as_ref().and_then(item_path)
+        {
+            self.tracker.lands(&at);
         }
     }
 
@@ -784,6 +808,7 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
         hr: HRESULT,
         c: Ref<IShellItem>,
     ) -> windows_core::Result<()> {
+        self.arrives(hr, &c);
         self.record(hr, i, c);
         self.check()
     }
@@ -807,6 +832,7 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
         hr: HRESULT,
         c: Ref<IShellItem>,
     ) -> windows_core::Result<()> {
+        self.arrives(hr, &c);
         self.record(hr, i, c);
         self.check()
     }
@@ -1154,6 +1180,37 @@ pub fn new_staging(named: &dyn Fn(u32) -> PathBuf) -> std::io::Result<PathBuf> {
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < TRIES => {}
             made => return made.map(|()| at),
         }
+    }
+}
+
+/// Gives the items that `landed` as `copy`, or in it, in a staging folder their place now that it is
+/// `at`. The shell's engine may spell what is above the staging folder otherwise (`RUNNER~1`, or
+/// another case); that folder's own name is Hold's. What was seen of each stands, but for the number
+/// of the item renamed: some file systems give it by its place.
+pub fn unstage(landed: &mut [Landed], copy: &Path, at: &Path) {
+    let above = copy.components().count();
+    let key = |p: &Path| {
+        let own: PathBuf = p
+            .components()
+            .skip(above.saturating_sub(2))
+            .take(2)
+            .collect();
+        path_key(&own)
+    };
+    let own = key(copy);
+    let number = super::fastcopy::file_number(at);
+    for (p, _, id) in landed {
+        if key(p) != own {
+            continue;
+        }
+        let inside: PathBuf = p.components().skip(above).collect();
+        *p = match inside.as_os_str().is_empty() {
+            true => {
+                *id = number;
+                at.to_path_buf()
+            }
+            false => at.join(inside),
+        };
     }
 }
 
@@ -1810,6 +1867,34 @@ pub fn unique_name(dir: &Path, stem: &str, ext: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the shell's engine says of a staging folder is known as Hold's, whatever it calls the
+    /// folders above; another item of that folder is left alone.
+    #[test]
+    fn what_landed_in_a_staging_folder_follows_its_item() {
+        let m = std::fs::metadata(std::env::temp_dir()).unwrap();
+        let mut landed: Vec<Landed> = [
+            r"C:\Users\runneradmin\.1-0.holdstage\d",
+            r"C:\Users\runneradmin\.1-0.holdstage\d\Sous\a.txt",
+            r"C:\Users\runneradmin\.1-0.holdstage\d2\a.txt",
+        ]
+        .map(|p| (p.into(), m.clone(), Some(7)))
+        .into();
+        let copy = Path::new(r"C:\USERS\RUNNER~1\.1-0.holdstage\d");
+        unstage(&mut landed, copy, Path::new(r"C:\nulle part\e"));
+        let now: Vec<_> = landed
+            .iter()
+            .map(|(p, _, id)| (p.to_str().unwrap(), *id))
+            .collect();
+        assert_eq!(
+            now,
+            [
+                (r"C:\nulle part\e", None),
+                (r"C:\nulle part\e\Sous\a.txt", Some(7)),
+                (r"C:\Users\runneradmin\.1-0.holdstage\d2\a.txt", Some(7)),
+            ]
+        );
+    }
 
     /// No flag may be missing, and the elevation prompt none may bring; nor does an agent's work go
     /// on Explorer's own Ctrl Z. The person's flags are as asked.
