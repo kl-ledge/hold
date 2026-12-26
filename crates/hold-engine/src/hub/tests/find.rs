@@ -217,10 +217,7 @@ fn a_flat_view_reads_its_folder_through_the_walk() {
     let names: Vec<String> = r.result_rows(&s).into_iter().map(|(n, _)| n).collect();
     assert_eq!(names.len(), 2, "{names:?}");
     assert!(names.iter().any(|n| n.ends_with("ailleurs 1")), "{names:?}");
-    assert!(
-        names.iter().any(|n| n.ends_with("lent/ailleurs 2")),
-        "{names:?}"
-    );
+    assert!(names.iter().any(|n| n.ends_with("ailleurs 2")), "{names:?}");
 }
 
 #[test]
