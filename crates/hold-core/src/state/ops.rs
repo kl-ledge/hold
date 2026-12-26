@@ -2944,10 +2944,9 @@ fn how_it_ended(outcome: &Outcome) -> pace::Outcome {
     }
 }
 
-/// A destination as the Copy window's field proposes it: the folder and `\`, all selected.
 /// What window `d` changes in the archive Hold can change it writes into (lot 8), with `typed`, its
-/// field as typed and with its variables expanded: F7 a folder made there, F8 members removed, F5 the sources added to the folder of the
-/// other pane, as the window proposed it. `None` when it writes into none, or for a destination
+/// field as typed and with its variables expanded: F7 a folder made there, F8 members removed, F5
+/// the sources added to the folder of the other pane, as the window proposed it. `None` when it writes into none, or for a destination
 /// typed elsewhere, read as any other (one in an archive is refused, decision 224); `Err` refuses.
 fn into_archive(
     d: &Dialog,
@@ -2996,6 +2995,7 @@ fn into_archive(
     }))
 }
 
+/// A destination as the Copy window's field proposes it: the folder and `\`, all selected.
 fn destination(folder: &Path) -> FieldView {
     let folder = folder.to_string_lossy();
     let value = format!("{}\\", folder.trim_end_matches('\\'));
