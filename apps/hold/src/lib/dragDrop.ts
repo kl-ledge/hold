@@ -108,7 +108,7 @@ export function dropController(deps: DropDeps) {
 
   // (the last point drawn: a failed question draws there again, without its words)
   let last: { x: number; y: number } | null = null;
-  // (a drag without paths, text or a picture from a browser: refused without words, nothing drawn, decision 149)
+  // (a drag without paths, text or a picture from a browser: refused without words, nothing drawn, decisions 149 and 184)
   const draw = (x: number, y: number) => {
     last = { x, y };
     deps.show(

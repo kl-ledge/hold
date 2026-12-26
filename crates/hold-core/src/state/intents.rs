@@ -804,6 +804,11 @@ impl Core {
             };
             tab.cursor.place(first, &tab.list, up);
         }
+        // a listing again (the watch's rescan, Ctrl R) may bring a pasted file: its rename in
+        // place opens (a new listing of the folder has given it up already: `list`)
+        if done && read {
+            self.rename_made(p, t);
+        }
         true
     }
 
@@ -1113,6 +1118,8 @@ impl Core {
         let filter = self.filter(p, t);
         let place = self.place_known(p, t);
         let tab = self.tab_mut(p, t);
+        // (a pasted file's rename waits for this folder's watch, not for a later visit: decision 121)
+        tab.rename_made = None;
         tab.place = place;
         tab.awaiting = job;
         tab.generation = rows;
