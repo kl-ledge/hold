@@ -71,6 +71,7 @@ fn a_tab_of_the_session_never_read_is_read_when_asked() {
         sort: SortSpec::default(),
         view: View::Details,
         locked: false,
+        group_by: Default::default(),
     };
     let settings = Settings {
         session: Session {

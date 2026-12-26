@@ -185,6 +185,62 @@ function Get-DragShow {
     Read-Page "({ say: document.querySelector('.l8-drag-say')?.textContent ?? null, edge: !!document.querySelector('.l8-drop'), drag: !!document.querySelector('.l8-drag') })"
 }
 
+# A probe of a drag from a list, as the page lives it (step « Échap during a drag », issue ee1831bc): the
+# commands that take the marks out (drag_paths, how many paths it gave, not which; drag_out, the effect it
+# gave back), the mouse's presses, moves and buttons, Échap, and the smoke's own marks, each at the page's
+# time in ms. Nothing of the disk: no path, no name, no content.
+# (Tauri's invoke and ipc cannot be replaced, defineProperty made them read-only: the probe listens where
+# its custom protocol goes, window.fetch, and gives every answer back untouched; a promise of its own that
+# failed would make Tauri give up that protocol for the rest of the run)
+function Start-DragProbe {
+    $probe = @'
+(() => {
+    const w = window;
+    const now = () => Math.round(performance.now());
+    if (!w.__smokeDrag) {
+        const probe = { on: false, log: [], add: (line) => { if (probe.on && probe.log.length < 80) probe.log.push(now() + ' ' + line); } };
+        w.__smokeDrag = probe;
+        const fetch = w.fetch.bind(w);
+        w.fetch = (input, init) => {
+            const answer = fetch(input, init);
+            let cmd = null;
+            try {
+                const last = new URL(typeof input === 'string' ? input : input.url).pathname.split('/').pop();
+                if (last === 'drag_paths' || last === 'drag_out') cmd = last;
+            } catch {}
+            if (cmd === null) return answer;
+            probe.add(cmd + ' asked');
+            answer.then(
+                (r) => r.clone().json().then(
+                    (v) => probe.add(cmd + ' gave ' + (Array.isArray(v) ? v.length + ' paths' : String(v))),
+                    () => probe.add(cmd + ' gave no JSON'),
+                ),
+                () => probe.add(cmd + ' failed'),
+            ).catch(() => {});
+            return answer;
+        };
+        for (const kind of ['mousedown', 'mousemove', 'mouseup']) {
+            w.addEventListener(kind, (e) => probe.add(kind + ' buttons ' + e.buttons), true);
+        }
+        w.addEventListener('keydown', (e) => { if (e.key === 'Escape') probe.add('Escape'); }, true);
+    }
+    w.__smokeDrag.log.length = 0;
+    w.__smokeDrag.on = true;
+    return now();
+})()
+'@
+    [void](Read-Page $probe)
+}
+
+# A mark of the smoke's own in the probe: what it is about to do or has seen.
+function Add-DragMark([string]$What) { [void](Read-Page "window.__smokeDrag?.add($(ConvertTo-Json $What))") }
+
+# The probe's lines, one string, the probe stopped; what went wrong reading it, rather than an error.
+function Read-DragProbe {
+    try { (Read-Page "(() => { const p = window.__smokeDrag; if (!p) return 'not installed'; p.on = false; return p.log.join('; ') })()") }
+    catch { "not read: $_" }
+}
+
 # Explorer's window on $Path (Shell.Application knows them), opened if it is not.
 function Open-Explorer([string]$Path) {
     $shell = New-Object -ComObject Shell.Application
@@ -272,13 +328,22 @@ function Test-DragDrop([string]$Work) {
         $to = Get-ScreenPoint $list 'cible'
         Assert-HoldAt $from
         Assert-HoldAt $to
-        [Drop]::Hold($from.X, $from.Y, $to.X, $to.Y, 12, $false)
+        # (the probe goes to the log every run: a red one shows where the drag stopped)
+        Start-DragProbe
         try {
-            [void](Wait-Until 'the picture is drawn' 5 { (Get-DragShow).drag })
-            [Desk]::Chord([int[]]@($KeyCodes['Escape']))
-            [void](Wait-Until 'Échap takes the picture away' 5 { -not (Get-DragShow).drag })
+            Add-DragMark 'press sent'
+            [Drop]::Hold($from.X, $from.Y, $to.X, $to.Y, 12, $false)
+            Add-DragMark 'held on cible'
+            try {
+                [void](Wait-Until 'the picture is drawn' 5 { (Get-DragShow).drag })
+                Add-DragMark 'picture drawn'
+                [Desk]::Chord([int[]]@($KeyCodes['Escape']))
+                [void](Wait-Until 'Échap takes the picture away' 5 { -not (Get-DragShow).drag })
+                Add-DragMark 'picture gone'
+            }
+            finally { [Drop]::Let($false) }
         }
-        finally { [Drop]::Let($false) }
+        finally { Write-Host "drag probe (Échap during a drag): $(Read-DragProbe)" }
         Start-Sleep -Milliseconds 800
         Assert-That (Test-Path (Join-Path $D 'un')) '« un » left its folder'
         Assert-That (-not (Test-Path (Join-Path $In 'un'))) '« un » went into « cible »'
