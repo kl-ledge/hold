@@ -11,6 +11,7 @@ pub mod fastcopy;
 pub mod fastdelete;
 pub mod fastrecycle;
 pub mod fileops;
+pub mod journal;
 pub mod recycle;
 mod staging;
 

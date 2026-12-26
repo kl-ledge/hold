@@ -406,7 +406,7 @@ pub(crate) struct Ops {
     next_check: u64,
     list: Vec<Op>,
     queue: Queue,
-    window: OpsWindow,
+    pub(super) window: OpsWindow,
     questions: VecDeque<Question>,
     /// The agent's operation whose question the person opened (« Répondre »).
     opened: Option<OpId>,
@@ -414,6 +414,14 @@ pub(crate) struct Ops {
     dialog: Option<Dialog>,
     /// Operations that wait for their archive's password.
     held: Vec<Held>,
+    /// The copies an earlier Hold left cut off (lot 8), and the last id given one.
+    pub(super) cut: Vec<super::cut::Cut>,
+    pub(super) next_cut: u64,
+    /// The cut copies' cards show although [`super::cut::SHOW_CUT_COPIES`] is off: for the
+    /// snapshot's fixture only ([`Core::show_cut_copies`]).
+    pub(super) cut_shown: bool,
+    /// The cut copies resumed, until their operation ends: one that did not happen comes back.
+    pub(super) resuming: Vec<super::cut::Cut>,
 }
 
 /// An operation that did nothing, for want of its archive's password: to start again as it was.
@@ -529,7 +537,8 @@ impl Core {
                     OpsWindow::Open => OpsWindow::Minimized,
                     OpsWindow::Minimized => OpsWindow::Open,
                     OpsWindow::Closed
-                        if (self.ops.list.iter()).any(|o| o.persons() && !o.ended()) =>
+                        if (self.ops.list.iter()).any(|o| o.persons() && !o.ended())
+                            || self.cuts_shown() =>
                     {
                         OpsWindow::Open
                     }
@@ -916,7 +925,7 @@ impl Core {
 
     /// Whether a window of the person's is on screen: a question of theirs, an operation's, a
     /// password's, an account's, Alt F7's.
-    fn has_own_window(&self) -> bool {
+    pub(super) fn has_own_window(&self) -> bool {
         self.has_own_question() || self.advanced.is_some() || self.dialog_shown() != 0
     }
 
@@ -1303,7 +1312,7 @@ impl Core {
     }
 
     /// The sources' marks go when their operation starts.
-    fn unmark_sources(&mut self, p: usize, t: usize, sources: &[Source]) {
+    pub(super) fn unmark_sources(&mut self, p: usize, t: usize, sources: &[Source]) {
         let tab = self.tab_mut(p, t);
         let entries = tab.list.entries.clone();
         let mut changed = false;
@@ -1791,6 +1800,8 @@ impl Core {
             return fx;
         }
         if let Some(op) = self.leave_queue(id, &mut fx) {
+            // (a resume that never started: its journal is untouched)
+            self.cut_resumed(&op.work, true, None);
             self.give_back(op.origin);
         } else if self.ops.list.iter().any(|o| o.id == id && o.running()) {
             fx.op_control.push((id, OpControl::Cancel));
@@ -1962,6 +1973,9 @@ impl Core {
                 return fx;
             }
         };
+        // (a resume that did not happen: its cut copy comes back — review C6)
+        let work = self.ops.list[at].work.clone();
+        self.cut_resumed(&work, outcome.cut_kept, outcome.fatal.clone());
         // (closed without a card: a window or the alert line says it)
         let own = self.ops.list[at].work.archive();
         let archive = outcome.archive.as_deref().or(own).map(Path::to_path_buf);
@@ -2022,13 +2036,23 @@ impl Core {
         // (refused, or cancelled, before it did anything: it can be asked again)
         let unbegun = (outcome.fatal.is_some() || outcome.cancelled) && outcome.done.is_empty();
         match origin {
-            Origin::New if !matches!(work, Work::Delete { .. }) => {
+            // (a resume is not undone: decision 130)
+            Origin::New if !matches!(work, Work::Delete { .. } | Work::Resume { .. }) => {
                 self.ops.history.push(record(title.clone()));
                 // Shift F4's file opens in the editor (not when Ctrl Y makes it again)
                 if let (Work::NewFile { .. }, [Done::Created { path }, ..]) =
                     (&work, outcome.done.as_slice())
                 {
                     self.edit(tab, path.clone(), &mut fx);
+                }
+                // a pasted text or picture: its rename in place opens in the tab pasted into,
+                // once its list shows it (not when Ctrl Y writes it again)
+                if let (Work::Paste { .. }, [Done::Created { path }, ..]) =
+                    (&work, outcome.done.as_slice())
+                    && let (Some(dir), Some(name)) = (path::parent(path), path::file_name(path))
+                    && let Some((p, t)) = self.locate(tab)
+                {
+                    self.tab_mut(p, t).rename_made = Some((dir, name.into()));
                 }
                 // « Supprimer les fichiers compressés » (`archives.deleteAfter`): to the bin, once
                 // the archive is made whole
@@ -2075,6 +2099,9 @@ impl Core {
         self.op_alerts(&work, &outcome, tab);
         self.forget_touched_sizes(&work, &outcome.done, &mut fx);
         self.follow_done(&outcome.done, &work);
+        if let Some((p, t)) = self.locate(tab) {
+            self.rename_made(p, t);
+        }
         self.results_follow(&work, &outcome, &mut fx);
         self.run_queue(&mut fx);
         self.tick_ops();
@@ -2095,9 +2122,15 @@ impl Core {
             )),
             // (the sentence says it all: « « x » est ouvert dans un autre programme : … »)
             (Work::MultiRename { .. }, Some(message)) => Some(alerts::sentence(&message)),
-            (Work::NewFolder { path: at } | Work::NewFile { path: at }, Some(message)) => Some(
-                alerts::create_failed(path::file_name(at).unwrap_or_default(), &message),
-            ),
+            (
+                Work::NewFolder { path: at }
+                | Work::NewFile { path: at }
+                | Work::Paste { path: at, .. },
+                Some(message),
+            ) => Some(alerts::create_failed(
+                path::file_name(at).unwrap_or_default(),
+                &message,
+            )),
             (Work::Steps(_), _) if outcome.changed > 0 => {
                 Some(alerts::undo_incomplete(outcome.changed))
             }
@@ -2189,6 +2222,7 @@ impl Core {
             Work::Rename { .. }
             | Work::NewFolder { .. }
             | Work::NewFile { .. }
+            | Work::Paste { .. }
             | Work::Steps(_) => done
                 .iter()
                 .filter_map(|d| match d {
@@ -2455,8 +2489,10 @@ impl Core {
         let mut persons = self.ops.list.iter().filter(|o| o.persons());
         let visible = persons.clone().any(|o| o.seen != Stage::Hidden);
         let waiting = persons.any(|o| self.ops.queue.is_waiting(o.id));
+        // (a cut copy's card keeps the window — PR 13 review B1)
+        let cuts = self.cuts_shown();
         self.ops.window = match window {
-            _ if !visible && !waiting => OpsWindow::Closed,
+            _ if !visible && !waiting && !cuts => OpsWindow::Closed,
             OpsWindow::Closed if shows => OpsWindow::Open,
             OpsWindow::Minimized if reopen => OpsWindow::Open,
             w => w,
@@ -2501,7 +2537,19 @@ impl Core {
             .filter(|o| o.running() && cards.iter().any(|c| c.id == o.id))
             .collect();
         let all = cards.len() + waiting.len();
-        let indicator = (self.ops.window == OpsWindow::Minimized && all > 0).then(|| {
+        let minimized = self.ops.window == OpsWindow::Minimized;
+        // (only cut copies left: what waits there, not a copy stuck at 0 % — decision 140)
+        let cuts_only = (minimized && all == 0 && self.cuts_shown()).then(|| {
+            let n = self.ops.cut.len();
+            Indicator {
+                percent: 0,
+                percent_text: format!("{n} {}", if n == 1 { "coupée" } else { "coupées" }),
+                time: None,
+                more: None,
+                label: format!("Copies coupées · {n}"),
+            }
+        });
+        let indicator = (minimized && all > 0).then(|| {
             let (done, total) = running.iter().fold((0.0, 0.0), |(d, t), o| {
                 let (a, b) = if o.by_items() {
                     (o.progress.items, o.progress.total_items)
@@ -2539,19 +2587,25 @@ impl Core {
                 label: words::indicator_label(percent, waiting.len()),
             }
         });
+        let (cut, cut_note, cut_header) = match self.cut_view(self.cuts_shown()) {
+            Some((cards, note, header)) => (cards, Some(note), Some(header)),
+            None => (Vec::new(), None, None),
+        };
         OpsView {
             window: self.ops.window,
-            header: words::header(running.len(), all),
+            header: cut_header.unwrap_or_else(|| words::header(running.len(), all)),
             waiting_button: (!waiting.is_empty()).then(|| words::waiting_button(waiting.len())),
             cards,
             waiting,
-            indicator,
+            indicator: indicator.or(cuts_only),
             question: question.map(|q| self.question_view(q)),
             asked_by: agents.and_then(|q| self.agents.name_of(q.op())),
             asked_for: (agents.filter(|q| !matches!(q, Question::Approval { .. })))
                 .and_then(|q| Some(self.agents.op(q.op())?.words.asks.tip.clone())),
             can_undo: self.ops.history.can_undo(),
             can_redo: self.ops.history.can_redo(),
+            cut,
+            cut_note,
         }
     }
 
@@ -2559,7 +2613,10 @@ impl Core {
     /// (`copies.speedLimit`; not the extraction, nor the compression).
     fn limited(&self, work: &Work) -> bool {
         self.prefs.copies.speed_limit.is_some()
-            && matches!(work, Work::Transfer { .. } | Work::Duplicate { .. })
+            && matches!(
+                work,
+                Work::Transfer { .. } | Work::Duplicate { .. } | Work::Resume { .. }
+            )
     }
 
     fn card(&self, op: &Op, stage: Stage, now: Instant) -> OpCard {
