@@ -146,12 +146,16 @@ mod tests {
 
     impl TestTarget {
         fn new(what: &str) -> Self {
+            // (two tests in parallel can read the same clock tick: the counter keeps their
+            // targets apart, or one test's secret is read, or removed, by the other)
+            static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let nanos = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
             Self(format!(
-                "Hold/test-{:x}-{}/{what}",
+                "Hold/test-{:x}-{}-{n}/{what}",
                 nanos,
                 std::process::id()
             ))

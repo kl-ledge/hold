@@ -7,6 +7,10 @@ import type { ColorRule, ColorRules, LastChange, SettingChange, SettingsView, Th
 const applied: SettingChange[] = [];
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ minimize: () => Promise.resolve(), close: () => Promise.resolve() }) }));
 vi.mock("../lib/ipc", () => ({
+  tagNames: () => Promise.resolve(["Rouge", "Orange", "Jaune", "Vert", "Bleu", "Violet"]),
+  tagOrphans: () => Promise.resolve(0),
+  tagRename: () => Promise.resolve(),
+  tagForgetOrphans: () => Promise.resolve(0),
   settingsApply: (change: SettingChange) => (applied.push(change), Promise.resolve()),
   settingsUndo: () => Promise.resolve(),
   filesFocus: () => Promise.resolve(),

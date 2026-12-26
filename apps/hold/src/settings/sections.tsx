@@ -4,6 +4,7 @@ import type { ChangeDetail } from "./footer";
 import { about } from "./about";
 import { ColorRulesList } from "./colorRules";
 import { Columns } from "./columns";
+import { TagNames } from "./tags";
 import { KEYS_LEAD } from "./keys";
 import { archives, copies, favorites, search, viewer } from "./more";
 import { ACCENT_TINTS } from "../lib/accent";
@@ -55,12 +56,16 @@ export interface Row {
   live?: boolean;
   /** A list under the controls (drives, folders, favourites), before the hint. */
   below?: ReactNode;
+  /** Only `below`, across the block, without a label (lot 8, the tags' names): the label is for « Chercher un réglage ». */
+  wide?: boolean;
 }
 
 /** A block titled in small capitals. */
 export interface Block {
   name: string;
   rows: Row[];
+  /** A class of its own, for a block laid out apart (lot 8: `hold-set-tags`). */
+  className?: string;
 }
 
 /** A section of the window. */
@@ -301,6 +306,20 @@ const display: Section = {
               />
             ),
             below: <ColorRulesList ctx={ctx} />,
+          },
+        ],
+      },
+      {
+        name: "Étiquettes",
+        className: "hold-set-tags",
+        rows: [
+          {
+            id: "tagNames",
+            label: "Étiquettes",
+            wide: true,
+            live: true,
+            controls: null,
+            below: <TagNames />,
           },
         ],
       },

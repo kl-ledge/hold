@@ -128,7 +128,9 @@ const DROPPED: u8 = 2;
 impl MenuSource for WinMenu {
     fn show(&self, job: &MenuJob) -> MenuChoice {
         let target = shell_target(&job.target);
-        let extras = extras_for(job.menu_for);
+        let mut extras = extras_for(job.menu_for);
+        // (lot 8: « Étiquette ▸ », « Regrouper par ▸ », or their rows alone)
+        extras.extend(job.more.iter().cloned());
         let at = job.at.unwrap_or_else(ctxmenu::cursor_pos);
         let window = dialog_owner();
         let state = Arc::new(AtomicU8::new(WAITING));
