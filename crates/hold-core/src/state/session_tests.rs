@@ -691,7 +691,7 @@ fn removing_a_connection_counts_its_tabs_and_sends_them_back() {
         q.starts_with("Supprimer vps-prod ? 1 onglet y est ouvert."),
         "{q}"
     );
-    let fx = core.connection_delete(C1).unwrap();
+    let fx = core.connection_delete(C1, false).unwrap();
     assert_eq!(fx.disconnect, vec![C1]);
     assert_eq!(here(&core), PathBuf::from(r"D:\Projets"));
     assert!(core.snapshot().connections.sessions.is_empty());

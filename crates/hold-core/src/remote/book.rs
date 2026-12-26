@@ -608,7 +608,7 @@ pub fn applied_line(session_kept: bool, copies: usize) -> String {
 }
 
 /// The server and user of an SMB connection with « Un autre compte »; `None` for any other.
-fn smb_account(c: &Connection) -> Option<(&str, &str)> {
+pub(crate) fn smb_account(c: &Connection) -> Option<(&str, &str)> {
     let ConnectionSettings::Smb {
         share,
         account: SmbAccount::Other,
@@ -619,7 +619,7 @@ fn smb_account(c: &Connection) -> Option<(&str, &str)> {
         return None;
     };
     let server = share.strip_prefix(r"\\")?.split('\\').next()?;
-    Some((server, user.trim()))
+    (!server.is_empty()).then(|| (server, user.trim()))
 }
 
 #[cfg(test)]
