@@ -15,7 +15,7 @@ import {
   settingsUndo,
   uiScaleStep,
 } from "../lib/ipc";
-import type { FavoriteAddress, FavoriteRow, KeyBinding, SettingChange, SettingsSection, SettingsView, ThemeView } from "../lib/snapshot";
+import type { FavoriteAddress, FavoriteRow, KeyBinding, SettingChange, SettingsSection, SettingsView, ThemeView, UpdateView } from "../lib/snapshot";
 import { resetCountOf, resetList, SECTION_NAMES, type FactContext } from "./facts";
 import { afterRemoval, favoriteCount } from "./favorites";
 import { AT_REST, BROKEN, changeText, NO_DETAIL, RELOADED, TOAST_MS, type ChangeDetail } from "./footer";
@@ -84,6 +84,8 @@ function foundText(count: number, query: string): string {
 
 /** Under 560 px of height, Raccourcis clavier opens scrolled to its search, this many px under the top (mockup `Raccourcis683x384`). */
 const KEYS_SEARCH_GAP = 8;
+/** Hold's own update before the first check. */
+const NOT_CHECKED: UpdateView = { state: "idle" };
 /** Where the page scrolls with its head (settings.css, spec 0.8.1). */
 const LOW = "(height < 560px)";
 
@@ -98,7 +100,8 @@ const SCALE_STEPS = { uiScaleUp: "up", uiScaleDown: "down", uiScaleReset: "reset
  * read, the controls are greyed and the line says it in red.
  * Ctrl =, Ctrl - and Ctrl 0 (or the keys they were changed to) change Taille de l'interface here too, as in the files
  * window (decision of the owner, 2026-12-24); both windows follow, the bottom line says it.
- * @param props - `settings`, `theme` and `keymap`, from the snapshot; `pane`, the active pane's folder.
+ * @param props - `settings`, `theme` and `keymap`, from the snapshot; `pane`, the active pane's folder; `update`, where
+ * Hold's own update stands.
  * @returns The window's content.
  */
 export function SettingsWindow({
@@ -106,11 +109,13 @@ export function SettingsWindow({
   theme,
   keymap = [],
   pane = null,
+  update = NOT_CHECKED,
 }: {
   settings: SettingsView;
   theme: ThemeView;
   keymap?: readonly KeyBinding[];
   pane?: string | null;
+  update?: UpdateView;
 }) {
   const [current, setCurrent] = useState<SectionId>("general");
   const [query, setQuery] = useState("");
@@ -213,6 +218,7 @@ export function SettingsWindow({
       askRemoveGroup: setRemoving,
     },
     pane,
+    update,
   };
   const searching = query.trim() !== "";
   const [keysFoot, setKeysFoot] = useState<string | null>(null);

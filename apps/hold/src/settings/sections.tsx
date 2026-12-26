@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { FavoritesContext } from "./favorites";
 import type { ChangeDetail } from "./footer";
+import { about } from "./about";
 import { ColorRulesList } from "./colorRules";
 import { Columns } from "./columns";
 import { TagNames } from "./tags";
@@ -9,7 +10,17 @@ import { archives, copies, favorites, search, viewer } from "./more";
 import { ACCENT_TINTS } from "../lib/accent";
 import { effectiveTerminal, HOSTS, knownSections, sameDistro, scaleText, shellName, SIDEBAR_FOLDERS, sortText, UI_SCALES } from "./facts";
 import { SidebarSections } from "./sidebar";
-import type { NewTabSortBy, AccentName, Installed, SectionId as BarSection, SettingChange, SettingsView, Terminal, ThemeView } from "../lib/snapshot";
+import type {
+  NewTabSortBy,
+  AccentName,
+  Installed,
+  SectionId as BarSection,
+  SettingChange,
+  SettingsView,
+  Terminal,
+  ThemeView,
+  UpdateView,
+} from "../lib/snapshot";
 import { Check, RowButton, Segmented, Select, Swatches, Toggle, type Choice, type Swatch } from "./controls";
 
 /** What a section's rows read and send. */
@@ -26,6 +37,8 @@ export interface SectionContext {
   favorites: FavoritesContext;
   /** The folder of the files window's active pane (« Ajouter le dossier du volet »); `null` when unknown. */
   pane: string | null;
+  /** Where Hold's own update stands (À propos). */
+  update: UpdateView;
 }
 
 /** One line of a form: its label at left (240 px), its controls at right, a grey sentence under them. */
@@ -34,6 +47,8 @@ export interface Row {
   label: string;
   /** The grey text under the label, when it helps. */
   sub?: string | undefined;
+  /** Other words « Chercher un réglage » finds it by, not shown. */
+  words?: string;
   /** The grey sentence under the controls, when the setting has a consequence that does not show. */
   hint?: string | undefined;
   controls: ReactNode;
@@ -67,7 +82,7 @@ export interface Section {
 }
 
 export type SectionId =
-  "general" | "display" | "panes" | "sidebar" | "favorites" | "keys" | "copies" | "search" | "commandLine" | "archives" | "viewer";
+  "general" | "display" | "panes" | "sidebar" | "favorites" | "keys" | "copies" | "search" | "commandLine" | "archives" | "viewer" | "about";
 
 /** Hold's accents, Berth's five; each swatch shows the tint of the theme in front (`accent.css`). */
 export const ACCENTS: readonly Swatch<AccentName>[] = (Object.keys(ACCENT_TINTS) as (keyof typeof ACCENT_TINTS)[]).map((value) => ({
@@ -698,18 +713,18 @@ const keys: Section = {
 };
 
 /** The sections of the window, in the order of the list (mockup). */
-export const SECTIONS: readonly Section[] = [general, display, panes, sidebar, favorites, keys, copies, search, commandLine, archives, viewer];
+export const SECTIONS: readonly Section[] = [general, display, panes, sidebar, favorites, keys, copies, search, commandLine, archives, viewer, about];
 
 /**
- * Whether a row answers « Chercher un réglage »: its label or sub-text holds the words, case and accents ignored.
+ * Whether a row answers « Chercher un réglage »: its label, sub-text or `words` hold what was typed, case and accents ignored.
  * @param row - The row.
  * @param query - What was typed.
  * @returns It matches (an empty query matches everything).
  */
-export function rowMatches(row: Pick<Row, "label" | "sub">, query: string): boolean {
+export function rowMatches(row: Pick<Row, "label" | "sub" | "words">, query: string): boolean {
   const q = fold(query.trim());
   if (!q) return true;
-  return fold(`${row.label} ${row.sub ?? ""}`).includes(q);
+  return fold(`${row.label} ${row.sub ?? ""} ${row.words ?? ""}`).includes(q);
 }
 
 /**

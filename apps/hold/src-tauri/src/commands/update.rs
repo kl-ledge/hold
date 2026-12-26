@@ -1,5 +1,5 @@
-//! Hold's own update (ADR 0006): the title bar's « Mise à jour prête » pill, and a check on
-//! demand.
+//! Hold's own update (ADR 0006): the title bar's « Mise à jour prête » pill, and Paramètres ›
+//! À propos, which looks for one on demand and installs it too.
 
 use tauri::AppHandle;
 
