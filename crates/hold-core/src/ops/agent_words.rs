@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::messages::{counted, items};
-use super::request::{Done, LeftOut, Mode, Source, Work};
+use super::request::{ArchiveEdit, Done, LeftOut, Mode, Source, Work};
 use crate::format::size_fr;
 use crate::messages::count_fr;
 use crate::path;
@@ -128,6 +128,13 @@ impl AgentOpKind {
             Work::Extract { .. } | Work::Unpack { .. } | Work::OpenMember { .. } => Self::Extract,
             Work::Compress { .. } => Self::Compress,
             Work::Check { .. } => Self::Check,
+            // (a person's only: what it does to the archive, a deletion drawn apart)
+            Work::EditArchive { edit, .. } => match edit {
+                ArchiveEdit::Add { .. } => Self::Copy,
+                ArchiveEdit::NewFolder { .. } => Self::NewFolder,
+                ArchiveEdit::Rename { .. } => Self::Rename,
+                ArchiveEdit::Delete { .. } => Self::DeletePermanently,
+            },
             // (« Synchroniser » of « Comparer les dossiers »: copies both ways; its recycle bin, with
             // « Asymétrique » only, sends nothing away for good)
             Work::Sync { .. } => Self::Copy,
@@ -430,6 +437,7 @@ fn title(work: &Work, undoable: bool, whole: bool) -> String {
         }
         Work::OpenMember { member, .. } => format!("Extraire {}", name(member.name(), whole)),
         Work::Check { archives: all } => format!("Tester {}", archives(all, whole)),
+        Work::EditArchive { archive, .. } => format!("Mise à jour de {}", name_at(archive, whole)),
         Work::Steps(_) => "Annuler".to_string(),
     }
 }
@@ -478,6 +486,7 @@ fn action(work: &Work, whole: bool) -> String {
         | Work::OpenMember { .. }
         | Work::Check { .. }
         | Work::Sync { .. }
+        | Work::EditArchive { .. }
         | Work::Steps(_) => title(work, true, whole),
     }
 }
@@ -515,7 +524,9 @@ fn from(work: &Work) -> Option<PathBuf> {
         | Work::Recycle { sources }
         | Work::Delete { sources, .. }
         | Work::Compress { sources, .. } => of(sources),
-        Work::Extract { archive, .. } | Work::OpenMember { archive, .. } => path::parent(archive),
+        Work::Extract { archive, .. }
+        | Work::OpenMember { archive, .. }
+        | Work::EditArchive { archive, .. } => path::parent(archive),
         Work::Unpack { archives, .. } | Work::Check { archives } => one_folder(archives.iter()),
         Work::Sync { left, .. } => Some(left.clone()),
         Work::Rename { .. }
@@ -639,6 +650,7 @@ fn place(work: &Work, whole: bool) -> String {
         | Work::Recycle { sources } => from(of(sources), "depuis"),
         Work::Duplicate { sources, .. } | Work::Delete { sources, .. } => from(of(sources), "dans"),
         Work::Extract { archive, .. } => format!("depuis {}", name_at(archive, whole)),
+        Work::EditArchive { archive, .. } => format!("dans {}", name_at(archive, whole)),
         Work::Unpack { archives, .. } => from(folders(archives.iter()), "depuis"),
         Work::Rename { .. }
         | Work::MultiRename { .. }
@@ -789,6 +801,7 @@ fn participles(work: &Work) -> [&'static str; 3] {
         | Work::CreateLinks { .. } => ["créé", "créés", "créée"],
         Work::Steps(_) => ["annulé", "annulés", "annulée"],
         Work::Check { .. } => ["testé", "testés", "testée"],
+        Work::EditArchive { .. } => ["mis à jour", "mis à jour", "mise à jour"],
     }
 }
 
