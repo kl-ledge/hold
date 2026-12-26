@@ -347,6 +347,9 @@ pub struct TabTitle {
     pub title: String,
     /// Locked: a padlock before the title.
     pub locked: bool,
+    /// A remote folder's kind: its icon before the title (sources distantes); `None` for a
+    /// local folder and an SMB share.
+    pub kind: Option<crate::remote::RemoteKind>,
 }
 
 /// One segment of the path line, clickable.
@@ -678,9 +681,13 @@ impl Core {
                             id: t.id,
                             title: match t.place.results().filter(|_| t.shows_results()) {
                                 Some(r) => r.title.clone(),
-                                None => path::title(t.path()),
+                                None => self
+                                    .remote_pane(t.path())
+                                    .map_or_else(|| path::title(t.path()), |r| r.title),
                             },
                             locked: t.locked,
+                            kind: crate::remote::RemoteLocation::from_path(t.path())
+                                .map(|l| l.kind),
                         })
                         .collect(),
                     active_tab: pane.active,
@@ -715,10 +722,11 @@ impl Core {
             prompt: {
                 let tab = self.tab(ap, at);
                 let dir = tab.results_folder();
-                format!(
-                    "{}>",
-                    dir.as_deref().unwrap_or(tab.path()).to_string_lossy()
-                )
+                let dir = dir.as_deref().unwrap_or(tab.path());
+                match self.remote_pane(dir) {
+                    Some(r) => format!("{}>", r.address),
+                    None => format!("{}>", dir.to_string_lossy()),
+                }
             },
             letters: self.letters,
             function_bar: self.function_bar,
@@ -814,15 +822,35 @@ impl Core {
             .collect()
     }
 
+    /// The free space at the right of a drive's path line (`612,0 Go libres sur 1,8 To`, or
+    /// `612,0 Go libres` in two panes or beside the quick view); `None` inside an archive or
+    /// when the drive's size is not known.
+    fn drive_free(&self, drive: &str, in_archive: bool) -> Option<String> {
+        self.drives
+            .iter()
+            .filter(|_| !in_archive)
+            .find(|d| d.total > 0 && drive.eq_ignore_ascii_case(&format!("{}:", d.letter)))
+            .map(|d| {
+                if self.shown() == 2 || self.preview.quick {
+                    free_fr(d.free)
+                } else {
+                    free_of_fr(d.free, d.total)
+                }
+            })
+    }
+
     /// A pane's active tab; `tree`, the favourites, for its star.
     fn tab_view(&self, tab: &Tab, tree: &[Favorite]) -> TabView {
         // (a flat view shows the folder it started from, not its results' path)
         let flat = tab.flat_root();
         let dir = flat.unwrap_or(tab.path());
         let results = self.results_view(tab).filter(|_| flat.is_none());
-        let drive = match results {
-            Some(_) => String::new(),
-            None => path::drive_label(dir),
+        // (a remote folder: its connection's chip, path line, side and summary's end)
+        let remote = self.remote_pane(dir);
+        let drive = match (&results, &remote) {
+            (Some(_), _) => String::new(),
+            (None, Some(r)) => r.name.clone(),
+            (None, None) => path::drive_label(dir),
         };
         let archive = tab.place.archive();
         let up = tab.up();
@@ -833,25 +861,27 @@ impl Core {
         TabView {
             id: tab.id,
             path: dir.to_string_lossy().into_owned(),
-            crumbs: path::breadcrumb(dir)
-                .into_iter()
-                .map(|s| Crumb {
-                    name: s.name,
-                    path: s.path.to_string_lossy().into_owned(),
-                })
-                .collect(),
-            free: self
-                .drives
-                .iter()
-                .filter(|_| archive.is_none())
-                .find(|d| d.total > 0 && drive.eq_ignore_ascii_case(&format!("{}:", d.letter)))
-                .map(|d| {
-                    if self.shown() == 2 || self.preview.quick {
-                        free_fr(d.free)
-                    } else {
-                        free_of_fr(d.free, d.total)
-                    }
-                }),
+            crumbs: match &remote {
+                Some(r) => r
+                    .crumbs
+                    .iter()
+                    .map(|(name, path)| Crumb {
+                        name: name.clone(),
+                        path: path.clone(),
+                    })
+                    .collect(),
+                None => path::breadcrumb(dir)
+                    .into_iter()
+                    .map(|s| Crumb {
+                        name: s.name,
+                        path: s.path.to_string_lossy().into_owned(),
+                    })
+                    .collect(),
+            },
+            free: match &remote {
+                Some(r) => Some(r.side.clone()),
+                None => self.drive_free(&drive, archive.is_some()),
+            },
             archive: archive
                 .filter(|a| !a.kind.is_empty())
                 .map(|a| messages::archive_label(&a.kind, a.editable)),
@@ -889,6 +919,10 @@ impl Core {
                 };
                 let summary = match &tab.filter {
                     Some(f) => messages::summary_filtered(&summary, &f.text),
+                    None => summary,
+                };
+                let summary = match &remote {
+                    Some(r) => format!("{summary} · {}", r.tail),
                     None => summary,
                 };
                 match archive {

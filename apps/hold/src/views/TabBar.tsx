@@ -1,3 +1,5 @@
+import { KIND_NAMES } from "../lib/remote";
+import { KIND_ICONS } from "./DrivesMenu";
 import { useCallback, useState } from "react";
 import { intents } from "../lib/ipc";
 import { send } from "../lib/send";
@@ -57,6 +59,11 @@ export function TabBar({ pane, twoPanes = false, act }: { pane: PaneView; twoPan
               <svg role="img" aria-label="Verrouillé" width="12" height="12" viewBox="0 0 24 24" className="hold-tab-lock">
                 <rect x="5" y="11" width="14" height="10" rx="2" />
                 <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+              </svg>
+            )}
+            {t.kind !== null && (
+              <svg role="img" aria-label={KIND_NAMES[t.kind]} width="12" height="12" viewBox="0 0 24 24" className="hold-tab-kind">
+                {KIND_ICONS[t.kind]}
               </svg>
             )}
             {isResults(pane, n) && (

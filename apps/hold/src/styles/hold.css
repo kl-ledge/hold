@@ -921,6 +921,16 @@ input:focus-visible {
   stroke-linecap: round;
 }
 
+/* A remote folder's tab (sources distantes): its kind's icon before its title, after the padlock. */
+.hold-tab-kind {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 /* A search's results tab (lot 5): the magnifier before its title. */
 .hold-tab-search {
   flex: none;
@@ -1142,6 +1152,28 @@ input:focus-visible {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* A remote folder's chip: its kind's icon, the connection's name, a coral dot while it is lost. */
+.hold-crumb.is-root.is-remote {
+  gap: 5px;
+}
+
+.hold-crumb-kind {
+  flex: none;
+  fill: none;
+  stroke: var(--at-ink2);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hold-crumb-lost {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--at-coral);
 }
 
 .hold-crumb-chevron {

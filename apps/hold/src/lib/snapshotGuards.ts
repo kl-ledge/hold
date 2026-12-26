@@ -381,7 +381,13 @@ function isCrumb(value: unknown): value is Crumb {
 }
 
 function isTabTitle(value: unknown): value is TabTitle {
-  return isRecord(value) && isCount(value.id) && typeof value.title === "string" && typeof value.locked === "boolean";
+  return (
+    isRecord(value) &&
+    isCount(value.id) &&
+    typeof value.title === "string" &&
+    typeof value.locked === "boolean" &&
+    (value.kind === null || REMOTE_KINDS.includes(value.kind as string))
+  );
 }
 
 function isTabView(value: unknown): value is TabView {
