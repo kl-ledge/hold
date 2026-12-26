@@ -336,14 +336,18 @@ enum Virtual {
     Other,
 }
 
-/// The kind of the drag's first virtual file, read from its descriptor (a block of 596 bytes
-/// in memory: readable from the entry on); `None` without one.
+/// The kind of the drag's virtual file, read from its descriptor (a block of 596 bytes in
+/// memory: readable from the entry on); `None` without one. Several are [`Virtual::Other`].
 fn virtual_kind(data: &IDataObject) -> Option<Virtual> {
     let group = bytes(data, file_descriptor_format(), -1, false)?;
     // (FILEGROUPDESCRIPTORW: the count, then descriptors of 592 bytes, the name at 72)
     let count = u32::from_le_bytes(group.get(..4)?.try_into().ok()?);
     if count == 0 {
         return None;
+    }
+    // (several, a mail's attachments: Hold would write only one, the others lost without a word)
+    if count > 1 {
+        return Some(Virtual::Other);
     }
     let name: Vec<u16> = group
         .get(4 + 72..4 + 72 + 520)?
@@ -591,6 +595,22 @@ mod tests {
             assert!(!has_content(&d), "with a text: {with_text}");
             assert_eq!(content_of(&d), None, "with a text: {with_text}");
         }
+    }
+
+    #[test]
+    fn several_virtual_files_are_refused_even_when_the_first_is_a_picture() {
+        let d = data();
+        let mut group = vec![0u8; 4 + 2 * 592];
+        group[..4].copy_from_slice(&2u32.to_le_bytes());
+        for (at, name) in [(4, "photo.png"), (4 + 592, "contrat.pdf")] {
+            for (i, u) in name.encode_utf16().enumerate() {
+                group[at + 72 + i * 2..at + 72 + i * 2 + 2].copy_from_slice(&u.to_le_bytes());
+            }
+        }
+        put(&d, file_descriptor_format(), -1, &group);
+        put(&d, file_contents_format(), 0, &png_of(1, 1));
+        assert!(!has_content(&d));
+        assert_eq!(content_of(&d), None);
     }
 
     #[test]
