@@ -208,6 +208,9 @@ pub enum Action {
     /// the inactive pane, or that pane back (lot 8). With the keyboard in the measure (Tab),
     /// the state takes ↑ ↓, Entrée, Retour arrière, Échap there.
     DiskUsage,
+    /// « Chercher les doublons » (lot 8, PR 21), no key by default: the search in the measure
+    /// open, as its button. Masked until the front's PR (decision 201).
+    FindDuplicates,
     /// F3: the viewer on the entry under the cursor; nothing on `..`.
     View,
     /// F4: the file under the cursor in the editor; in the viewer, its file.
@@ -1263,6 +1266,7 @@ mod tests {
         ("Filtrer le volet", Action::QuickFilter),
         ("Aperçu rapide", Action::QuickView),
         ("Utilisation du disque", Action::DiskUsage),
+        ("Chercher les doublons", Action::FindDuplicates),
         ("Voir", Action::View),
         ("Modifier", Action::Edit),
         ("Copier vers l’autre volet", Action::CopyToOther),
@@ -1434,8 +1438,8 @@ mod tests {
     #[test]
     fn shortcuts_md_counts_its_actions() {
         let text = include_str!("../../../../docs/shortcuts.md");
-        assert!(text.contains("137 actions au total."));
-        assert_eq!(shortcuts_md().len(), 137, "one line per action");
+        assert!(text.contains("138 actions au total."));
+        assert_eq!(shortcuts_md().len(), 138, "one line per action");
         for label in ["Annuler", "Rétablir", "Menu contextuel"] {
             assert!(shortcuts_md().contains_key(label), "{label}");
         }
