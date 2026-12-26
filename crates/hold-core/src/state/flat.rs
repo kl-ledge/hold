@@ -10,8 +10,10 @@
 //! A flat view is never kept: in the session the tab is its folder ([`Tab::kept_path`]), and
 //! once the tab leaves it, by any way, it is gone; Ctrl B there reads the folder again.
 //!
-//! The reading itself (the walk of the disk usage's, its rows as they come, Escape, the counts)
-//! is PR 3's: here the rows come through [`Core::on_found`], as a search's do.
+//! It is read by Alt F7's walk, as a flat view (decision 10: [`FindJob::flat`], without the
+//! cap of a search's results nor the index): its rows come through [`Core::on_found`] as a
+//! search's do, Escape stops it, and [`Core::flat_view`] gives its gray line, the folders it
+//! skipped and its empty state.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
