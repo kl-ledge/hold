@@ -210,6 +210,8 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     link: null,
     // lot 8: « Comparer les dossiers » closed
     compare: null,
+    // lot 8: « Utilisation du disque » closed
+    diskUsage: null,
     // lot 6: the settings as Rust's fixture has them, and Hold's coral (the theme is the URL's)
     // (saved: the fixture pins a disk full in `notSaved`, the « non-enregistre » states put theirs with `ops6`)
     settings: { ...structuredClone(FIXTURE.settings), notSaved: null },
