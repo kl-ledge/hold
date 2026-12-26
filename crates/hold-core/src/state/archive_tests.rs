@@ -595,7 +595,6 @@ fn every_refused_action_says_so() {
         Action::Delete,
         Action::DeletePermanent,
         Action::ClipCut,
-        Action::ClipPaste,
     ];
     for mut core in both_inside() {
         let tab = tab_view(&core).id;
@@ -616,6 +615,17 @@ fn every_refused_action_says_so() {
         let fx = core.on_paste(tab, paste, false);
         did_nothing(&core, &fx, "paste");
         assert_eq!(said(&core).as_deref(), Some(READ_ONLY), "paste");
+        // Ctrl V inside reads the clipboard first (lot 8): its files are refused as above, a text
+        // or a picture is « Pas de collage ici. »
+        act(&mut core, Action::First);
+        let fx = act(&mut core, Action::ClipPaste);
+        assert_eq!(fx.clip, [crate::state::ClipJob::Paste { tab }]);
+        // (only the clipboard is read: nothing written, no operation, before the refusal)
+        assert!(fx.ops.is_empty() && !core.has_ops(), "{fx:?}");
+        let text = crate::paste::Pasted::Text("bonjour".into());
+        let fx = core.on_clipped(tab, crate::paste::Clipped::Content(text), 0);
+        did_nothing(&core, &fx, "paste a text");
+        assert_eq!(said(&core).as_deref(), Some("Pas de collage ici."));
     }
     // from the viewer too, which shows the alert
     let mut core = entered();

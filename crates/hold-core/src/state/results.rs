@@ -738,8 +738,6 @@ impl Core {
             }
             Action::NewFolder if showing => self.say(p, t, text::NO_NEW_FOLDER),
             Action::NewFile if showing => self.say(p, t, text::NO_NEW_FILE),
-            // (nothing is pasted into results)
-            Action::ClipPaste if showing => {}
             _ => return false,
         }
         true

@@ -180,6 +180,15 @@ pub enum Work {
         /// The file.
         path: PathBuf,
     },
+    /// A text or a picture of the clipboard written as a new file (Ctrl V without files, lot 8).
+    /// Nothing that is there is replaced: when `path` is taken, the engine writes the first free
+    /// one of `nom (2).ext`, `nom (3).ext`… as it writes, and says which ([`Done::Created`]).
+    Paste {
+        /// The file wanted: « Texte collé 2026-12-25 11-40.txt » in the folder pasted into.
+        path: PathBuf,
+        /// What it holds.
+        content: crate::paste::Pasted,
+    },
     /// Copies `members` out of an archive to `dest`, read as [`Work::Transfer`]'s.
     Extract {
         /// The archive.
@@ -381,6 +390,7 @@ impl Work {
             | Work::MultiRename { .. }
             | Work::NewFolder { .. }
             | Work::NewFile { .. }
+            | Work::Paste { .. }
             | Work::CreateLinks { .. } => true,
             Work::Transfer {
                 mode: Mode::Move,
@@ -449,7 +459,9 @@ impl Work {
             Work::Rename { to, .. } => path::parent(to),
             Work::MultiRename { dir, .. } => Some(dir.clone()),
             Work::CreateLinks { dest, .. } => Some(dest.clone()),
-            Work::NewFolder { path } | Work::NewFile { path } => path::parent(path),
+            Work::NewFolder { path } | Work::NewFile { path } | Work::Paste { path, .. } => {
+                path::parent(path)
+            }
             Work::OpenMember { archive, .. } => path::parent(archive),
             Work::Check { archives } => path::parent(archives.first()?),
             Work::Steps(steps) => path::parent(match steps.first()? {
@@ -502,7 +514,9 @@ impl Work {
             Work::CreateLinks { dest, links, .. } => (links.iter().map(|(s, _)| s.path.clone()))
                 .chain(links.iter().map(|(_, name)| dest.join(name)))
                 .collect(),
-            Work::NewFolder { path } | Work::NewFile { path } => vec![path.clone()],
+            Work::NewFolder { path } | Work::NewFile { path } | Work::Paste { path, .. } => {
+                vec![path.clone()]
+            }
             Work::Steps(steps) => steps
                 .iter()
                 .flat_map(|s| match s {

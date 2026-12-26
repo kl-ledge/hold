@@ -82,6 +82,7 @@ pub fn title(work: &Work) -> String {
             dest.to_string_lossy()
         ),
         Work::NewFolder { path } | Work::NewFile { path } => format!("Créer {}", name_of(path)),
+        Work::Paste { path, .. } => format!("Coller « {} »", name_of(path)),
         Work::Extract { members, dest, .. } => {
             format!("{} → {}", what_members(members), dest.to_string_lossy())
         }
@@ -153,6 +154,7 @@ pub fn done_detail(work: &Work, title: &str) -> String {
         | Work::Sync { .. }
         | Work::NewFolder { .. }
         | Work::NewFile { .. }
+        | Work::Paste { .. }
         | Work::CreateLinks { .. } => "fini".to_string(),
     }
 }
