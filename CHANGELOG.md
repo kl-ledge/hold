@@ -8,6 +8,7 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 - an item that is gone when Windows' own engine takes its turn is named, and the others are copied or moved: the whole batch stopped, without saying which
 - a file or a folder whose name ends in a dot or a space (made by WSL, Git or a network share: `photos.`) is itself, and no longer the one beside it (`photos`): it is copied, moved, replaced, sent to the Recycle Bin, deleted for good and brought back by Ctrl Z, where a delete for good could take `photos` instead. When only Windows' own engine could do it, the item is left where it is and named, and the others go on
+- a file replaced where there is no Recycle Bin while another program, such as an antivirus, reads the old one: Hold tries again for a moment, where Windows asked its own question again at once after « Remplacer »; it still does when the file stays open and cannot be replaced so
 
 ## 0.9.9 - 2026-12-26
 
