@@ -288,12 +288,19 @@ impl Queue {
 
     /// The copies for the person, waiting or under way, that go through connection `id`.
     pub fn copies_on(&self, id: ConnectionId) -> usize {
+        self.copy_ids_on(id).len()
+    }
+
+    /// Those copies, by their operation.
+    pub fn copy_ids_on(&self, id: ConnectionId) -> Vec<OpId> {
         let on = |i: &&Item| {
             i.lanes
                 .as_ref()
                 .is_some_and(|l| l.connections.contains(&id))
         };
-        self.items.iter().filter(|i| i.copy).filter(on).count()
+        (self.items.iter().filter(|i| i.copy).filter(on))
+            .map(|i| i.id)
+            .collect()
     }
 }
 

@@ -949,10 +949,86 @@ export interface ConnectionView {
   group: string | null;
 }
 
-/** The saved connections, those without a group first, then each group in its order; and the groups, empty ones included. */
+/** How a remote connection's session is: connecting at a step (as the kind words it), open, slow, lost with the tries made (3: only « Reconnecter » is left). */
+export type SessionState = { kind: "connecting"; step: string | null } | { kind: "open" } | { kind: "slow" } | { kind: "lost"; tries: number };
+
+/** A connection's session, open or opening: what the tabs on it show. Never a secret. */
+export interface SessionView {
+  /** The connection (`c1`, or `t1` for an address typed without a connection). */
+  id: string;
+  name: string;
+  state: SessionState;
+  /** « Connexion à vps-prod… », while it connects. */
+  title: string | null;
+  /** `deploy@vps-prod.exemple.fr:22`, in Geist Mono, while it connects. */
+  target: string | null;
+  /** The alert line of a lost session (« La connexion à vps-prod est perdue. Nouvel essai dans 5 s. »). */
+  line: string | null;
+  /** « · vps-prod répond lentement », after the listing's count. */
+  note: string | null;
+  /** « Reconnecter », while it is lost. */
+  button: string | null;
+  /** What it asks, answered by an intent with its `attempt`. */
+  question: RemoteQuestion | null;
+  /** « Garder vps-prod.exemple.fr comme connexion », once an address typed without a connection has opened. */
+  keep: string | null;
+}
+
+/** What a session asks: a secret (« Se connecter à vps-prod »), a new host's key, a key that changed. */
+export type RemoteQuestionKind = "secret" | "hostNew" | "keyChanged" | "leave";
+
+/** A line of the keys' box (« Hôte », « Clé », « Connue », « Reçue »), the value in Geist Mono. */
+export interface KeyLine {
+  label: string;
+  value: string;
+  /** The key received when it changed. */
+  coral: boolean;
+}
+
+/** What a session asks the person, as its window shows it. The secret typed is never in it. */
+export interface RemoteQuestion {
+  kind: RemoteQuestionKind;
+  /** Given back with the answer. */
+  attempt: number;
+  title: string;
+  /** The coral triangle: the key changed. */
+  warn: boolean;
+  /** The sentence, its subject in Geist Mono. */
+  text: Alert;
+  keys: KeyLine[];
+  /** The line under the box (« Faire confiance l'ajoute à … »). */
+  note: Alert | null;
+  /** A password field under the sentence. */
+  field: boolean;
+  /** « Mot de passe refusé par vps-prod. », in coral. */
+  refusal: string | null;
+  /** « Retenir … », or `null` for a connection of a day. */
+  remember: { label: string; checked: boolean } | null;
+  /** « Connexion à vps-prod… » while the answer is tried. */
+  busy: string | null;
+  confirm: string;
+  cancel: string;
+  /** Enter and Escape give up. */
+  cancelDefault: boolean;
+  /** The answering button is red (« Remplacer »). */
+  danger: boolean;
+}
+
+/** The saved connections, those without a group first, then each group in its order; the groups, empty ones included; and the sessions open or opening. */
 export interface ConnectionsView {
   list: ConnectionView[];
   groups: string[];
+  sessions: SessionView[];
+  /** « Tester » in the form, and its line. */
+  trial: TrialView | null;
+}
+
+/** « Tester » and its line: « Test… » while it tries, then what it found (in coral when it did not do). */
+export interface TrialView {
+  button: string;
+  busy: boolean;
+  line: Alert | null;
+  failed: boolean;
 }
 
 export type SectionId = "favorites" | "folders" | "drives" | "recents";
