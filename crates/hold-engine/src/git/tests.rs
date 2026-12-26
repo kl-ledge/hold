@@ -140,11 +140,20 @@ fn the_folder_s_path_from_the_root() {
     assert_eq!(rel_dir(Path::new("/r"), Path::new("/s")), None);
 }
 
+/// A script at `path`, written by a shell of its own: written here, a test running beside this
+/// one could fork while the file is open to write, and its child would keep it so till it runs
+/// its program, the script then refusing to run (« Text file busy », seen once in twelve runs).
 #[cfg(unix)]
 fn executable(path: &Path, text: &str) {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::write(path, text).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    use std::io::Write;
+    let mut sh = Command::new("sh")
+        .args(["-c", r#"cat > "$1" && chmod 755 "$1""#, "sh"])
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    sh.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+    assert!(sh.wait().unwrap().success());
 }
 
 #[cfg(unix)]
@@ -253,4 +262,157 @@ fn the_repository_s_filters_are_switched_off_and_the_person_s_kept() {
     // without scopes, all are the repository's
     let o = overrides_from(b"filter.lfs.clean\0", false).unwrap();
     assert!(o.args.iter().any(|a| a == "filter.lfs.clean="));
+}
+
+/// Decision 209: a repository whose worktree is on a share gets no git at all, not even
+/// `git config` (which already goes to the worktree); a repository that leads nowhere does.
+#[cfg(unix)]
+#[test]
+fn git_never_runs_for_a_repository_that_leads_to_a_share() {
+    let dir = scratch("unc");
+    std::fs::create_dir_all(dir.join(".git")).unwrap();
+    write(
+        &dir,
+        ".git/config",
+        "[core]\n\tworktree = //srv/partage/wt\n",
+    );
+    let bin = scratch("unc-bin");
+    let fired = bin.join("fired");
+    executable(
+        &bin.join("git"),
+        &format!("#!/bin/sh\ntouch '{}'\nexit 1\n", fired.display()),
+    );
+    let fake = GitCommand::with(Some(bin.clone().into_os_string()), Duration::from_secs(3));
+    assert_eq!(fake.status(&dir), Outcome::Nothing);
+    assert!(!fired.exists(), "git ran for a repository on a share");
+    // (the negative control: the same fake git runs for a repository that stays here)
+    write(&dir, ".git/config", "[core]\n\tbare = false\n");
+    assert_eq!(fake.status(&dir), Outcome::Nothing);
+    assert!(fired.exists(), "the fake git is run otherwise");
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&bin);
+}
+
+/// A SHA-256 repository: its index is read with the size git tells (32), a submodule whose
+/// `.git` leads to a share is seen and git status does not run; without it, the state shows.
+#[cfg(unix)]
+#[test]
+fn a_sha256_repository_s_index_is_read_at_the_size_git_tells() {
+    let dir = scratch("sha256");
+    assert!(git(&dir, &["init", "-q", "--object-format=sha256"]));
+    write(&dir, "a.txt", "a");
+    assert!(git(&dir, &["add", "a.txt"]));
+    assert!(git(&dir, &["commit", "-qm", "a"]));
+    let head = String::from_utf8(
+        Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(&dir)
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    let entry = format!("160000,{},sub", head.trim());
+    assert!(git(
+        &dir,
+        &["update-index", "--add", "--cacheinfo", entry.as_str()]
+    ));
+    write(&dir, "a.txt", "changed");
+    write(&dir, "sub/.git", "gitdir: //srv/partage/sub.git\n");
+    assert_eq!(GitCommand::default().status(&dir), Outcome::Nothing);
+    std::fs::remove_file(dir.join("sub/.git")).unwrap();
+    let (_, st) = repo_of(GitCommand::default().status(&dir));
+    assert_eq!(st.state_of("", "a.txt"), Some(FileState::Modified));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `.git/refs` a link (review e0edf02b): git reads `refs/heads/main` through it, here a FIFO
+/// that would hold git status past its time (« trop lent »). The guard sees the link: git does
+/// not run, nothing at once. The same refs kept as a folder, the state shows.
+#[cfg(unix)]
+#[test]
+fn git_never_runs_through_a_link_inside_the_repository() {
+    let dir = scratch("refs-link");
+    assert!(git(&dir, &["init", "-q"]));
+    write(&dir, "a.txt", "a");
+    assert!(git(&dir, &["add", "a.txt"]));
+    assert!(git(&dir, &["commit", "-qm", "a"]));
+    let trap = scratch("refs-link-trap");
+    let refs = dir.join(".git/refs");
+    std::fs::rename(&refs, trap.join("refs")).unwrap();
+    let main = trap.join("refs/heads/main");
+    let kept = trap.join("main");
+    std::fs::rename(&main, &kept).unwrap();
+    assert!(
+        Command::new("mkfifo")
+            .arg(&main)
+            .status()
+            .unwrap()
+            .success()
+    );
+    std::os::unix::fs::symlink(trap.join("refs"), &refs).unwrap();
+    let start = Instant::now();
+    assert_eq!(GitCommand::default().status(&dir), Outcome::Nothing);
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "git was waited for"
+    );
+    // (the negative control: the refs back as a folder of the repository)
+    std::fs::remove_file(&refs).unwrap();
+    std::fs::rename(trap.join("refs"), &refs).unwrap();
+    std::fs::remove_file(refs.join("heads/main")).unwrap();
+    std::fs::rename(&kept, refs.join("heads/main")).unwrap();
+    write(&dir, "a.txt", "changed");
+    let (_, st) = repo_of(GitCommand::default().status(&dir));
+    assert_eq!(st.state_of("", "a.txt"), Some(FileState::Modified));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&trap);
+}
+
+/// A submodule whose `.git` leads to a share: git reads its HEAD to refresh the index,
+/// whatever --ignore-submodules says, so git is never run; the same submodule kept here, it is.
+#[cfg(unix)]
+#[test]
+fn git_never_runs_for_a_submodule_that_leads_to_a_share() {
+    let dir = scratch("unc-sub");
+    assert!(git(&dir, &["init", "-q"]));
+    write(&dir, "a.txt", "a");
+    assert!(git(&dir, &["add", "a.txt"]));
+    assert!(git(&dir, &["commit", "-qm", "a"]));
+    let head = String::from_utf8(
+        Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(&dir)
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    let entry = format!("160000,{},sub", head.trim());
+    assert!(git(
+        &dir,
+        &["update-index", "--add", "--cacheinfo", entry.as_str()]
+    ));
+    write(&dir, "sub/.git", "gitdir: //srv/partage/sub.git\n");
+    let bin = scratch("unc-sub-bin");
+    let fired = bin.join("fired");
+    // (the size of names is asked first, once all but the index is checked: `rev-parse` reads
+    // the config and HEAD, not the index nor a submodule; any other git is what must not run)
+    executable(
+        &bin.join("git"),
+        &format!(
+            "#!/bin/sh\ncase \"$*\" in *rev-parse*--show-object-format*) echo sha1; exit 0;; esac\ntouch '{}'\nexit 1\n",
+            fired.display()
+        ),
+    );
+    let fake = GitCommand::with(Some(bin.clone().into_os_string()), Duration::from_secs(3));
+    assert_eq!(fake.status(&dir), Outcome::Nothing);
+    assert!(!fired.exists(), "git ran for a submodule on a share");
+    // (the negative control: the submodule's .git kept here)
+    std::fs::create_dir_all(dir.join(".git/modules/sub")).unwrap();
+    write(&dir, "sub/.git", "gitdir: ../.git/modules/sub\n");
+    assert_eq!(fake.status(&dir), Outcome::Nothing);
+    assert!(fired.exists(), "the fake git is run otherwise");
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&bin);
 }
