@@ -31,10 +31,10 @@ Les mêmes qu'au lot 8 :
 | PR | Branche | Qui | Contenu | Dépend de |
 |---|---|---|---|---|
 | 1 | `docs/vue-a-plat` | design-ux | La maquette, la spec, ce plan, le README des maquettes | — |
-| 2 | `feat/flat-view-core` | back | L'état « à plat » d'un onglet ; `Action::FlatView` codée (`is_coded`) ; entrer, sortir, le curseur au retour ; les refus (archive, source distante, résultats, F7, Maj F4) ; « Aller au dossier du fichier » ; `Ctrl ←` `Ctrl →` ; l'invite de la ligne de commande | 1 |
+| 2 | `feat/flat-view-core` | back | L'état « à plat » d'un onglet ; `Action::FlatView` faite par `Core::act`, sa touche `Ctrl B` encore réservée (`is_coded`, `NOT_YET`, décision 9 de la spec) ; entrer, sortir, le curseur au retour ; les refus (archive, source distante, résultats, F7, Maj F4) ; « Aller au dossier du fichier » ; `Ctrl ←` `Ctrl →` ; l'invite de la ligne de commande | 1 |
 | 3 | `feat/flat-view-walk` | back | La lecture dans le moteur, sur le parcours de la mesure du disque : lignes au fil de l'eau, `Échap`, compteurs, dossiers illisibles et leur raison, `Ctrl H` ; le report des changements faits par Hold | 2 |
 | 4 | `feat/flat-view-copy` | back | « Garder les sous-dossiers » pour F5 et F6 : destination relative par fichier, dossiers créés par la file, conflits habituels, `Ctrl Z` | 2 |
-| 5 | `feat/flat-view-view` | front | La pastille « À plat », le masque, la ligne grise et sa barre, la colonne Chemin raccourcie par le milieu, le compte dépliable, l'état vide, la case de la fenêtre de copie, l'accès | 2, 3 (4 pour la case) |
+| 5 | `feat/flat-view-view` | front | La pastille « À plat », le masque, la ligne grise et sa barre, la colonne Chemin raccourcie par le milieu, le compte dépliable, l'état vide, la case de la fenêtre de copie, l'accès ; démasque `Ctrl B` (retire `FlatView` de `is_coded` et de `NOT_YET`), une fois la ligne de `Ctrl M` livrée (décision 9) | 2, 3 (4 pour la case) |
 
 **En parallèle :** après la PR 2, les PR 3 et 4 avancent en même temps. La PR 5 peut commencer sur les lignes de l'instantané de la PR 2 avec de fausses données.
 
@@ -47,7 +47,7 @@ Pilot-lead confirme chaque point ou le fait trancher.
 3. **Le tri.** Il se fait dans le cœur, sur toute la liste, avec la clé du volet ; à égalité, l'ordre suit le chemin. L'ajout d'un lot garde le curseur sur son fichier.
 4. **La copie qui garde les sous-dossiers.** Elle se traduit par une destination par fichier dans `Work::Copy` / `Work::Move`, et non par plusieurs opérations. La file crée les dossiers manquants, et `Ctrl Z` défait une seule opération.
 5. **Le report des changements.** F6, F8 et F2 faits dans la vue à plat la mettent à jour par le même chemin que les résultats de recherche (« un fichier supprimé ou déplacé sort de la liste ; renommé, il se met à jour »).
-6. **`docs/shortcuts.md`.** La ligne « Vue à plat, sous-dossiers compris » existe déjà. La PR 2 la garde et rend l'action codée. « Aller au dossier du fichier » est une action de menu sans touche : elle n'entre pas dans la table des raccourcis.
+6. **`docs/shortcuts.md`.** La ligne « Vue à plat, sous-dossiers compris » existe déjà. La PR 2 la garde et code l'action, sa touche encore réservée ; la PR 5 la démasque (décision 9 de la spec). « Aller au dossier du fichier » est une action de menu sans touche : elle n'entre pas dans la table des raccourcis.
 
 ## Tests
 

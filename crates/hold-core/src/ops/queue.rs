@@ -285,6 +285,16 @@ impl Queue {
     pub fn contains(&self, id: OpId) -> bool {
         self.items.iter().any(|i| i.id == id)
     }
+
+    /// The copies for the person, waiting or under way, that go through connection `id`.
+    pub fn copies_on(&self, id: ConnectionId) -> usize {
+        let on = |i: &&Item| {
+            i.lanes
+                .as_ref()
+                .is_some_and(|l| l.connections.contains(&id))
+        };
+        self.items.iter().filter(|i| i.copy).filter(on).count()
+    }
 }
 
 #[cfg(test)]
@@ -422,6 +432,21 @@ mod tests {
         ]);
         assert_eq!(q.start_ready(), [OpId(1), OpId(2)]);
         assert_eq!(q.wait_reason(OpId(3)), Some(WaitReason::AfterCurrent));
+    }
+
+    #[test]
+    fn the_copies_on_a_connection_are_counted_waiting_or_under_way() {
+        let mut q = queue(&[
+            (1, remote(&[1]), false),
+            (2, remote(&[1]), false),
+            (3, remote(&[2]), false),
+        ]);
+        q.add(OpId(4), false, false);
+        q.set_lanes(OpId(4), remote(&[1]));
+        q.start_ready();
+        assert_eq!(q.copies_on(ConnectionId::Saved(1)), 2, "not a deletion");
+        assert_eq!(q.copies_on(ConnectionId::Saved(2)), 1);
+        assert_eq!(q.copies_on(ConnectionId::Saved(3)), 0);
     }
 
     #[test]
