@@ -91,6 +91,15 @@ fn a_cut_copy_s_card_says_what_was_done_and_when() {
     let moved = core_with(vec![cut(r"E:\Sauvegarde", Mode::Move)]);
     let (cards, ..) = moved.cut_view(true).unwrap();
     assert_eq!(cards[0].title, r"Déplacer Photos → E:\Sauvegarde");
+    // several: the journal does not say which are folders
+    let mut three = cut(r"F:\Archives", Mode::Move);
+    three.sources = vec![
+        PathBuf::from(r"C:\Scans\2024"),
+        PathBuf::from(r"C:\Scans\2025"),
+        PathBuf::from(r"C:\Scans\factures.pdf"),
+    ];
+    let (cards, ..) = core_with(vec![three]).cut_view(true).unwrap();
+    assert_eq!(cards[0].title, r"Déplacer 3 éléments → F:\Archives");
 }
 
 /// Decision 128: a drive that is not there greys « Reprendre », and says so; not before the
