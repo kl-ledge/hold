@@ -60,7 +60,7 @@ use hold_core::state::{
     ConnectError, ConnectJob, Content, CopiedFrom, Core, DestRefused, EditJob, Effects,
     FavoriteCheckJob, FileFault, FindJob, FindProgress, HereEnd, HereJob, IndexRoots,
     KEYMAP_FILE_MAX, KeymapFileJob, ListJob, LookJob, PasswordJob, Refusal, SearchJob,
-    SettingsFile, SortJob, TerminalJob, ViewToken, WatchJob,
+    SettingsFile, SortJob, TerminalJob, TrialFailure, TrialJob, ViewToken, WatchJob,
 };
 use hold_core::terminal::Installed;
 
@@ -1027,6 +1027,9 @@ impl Inner {
         for job in fx.connect {
             self.open_session(job);
         }
+        for job in fx.test {
+            self.try_connection(job);
+        }
         for tab in fx.cancel {
             self.lister.cancel(tab);
         }
@@ -1614,6 +1617,40 @@ impl Inner {
         if started.is_err() {
             self.intent(move |core| {
                 core.on_remote_open(id, attempt, Err(RemoteRefusal::Unreachable))
+            });
+        }
+    }
+
+    /// « Tester » a connection's form on a thread of its own (never the window's, nor under the
+    /// state's lock), and gives the state the answer.
+    fn try_connection(&self, job: TrialJob) {
+        let attempt = job.attempt;
+        let unreachable = || Err(TrialFailure::Refused(RemoteRefusal::Unreachable));
+        let Some(remote) = self.remote.clone() else {
+            self.intent(move |core| {
+                core.on_connection_test(attempt, unreachable());
+                Effects::default()
+            });
+            return;
+        };
+        let me = self.me.clone();
+        let started = std::thread::Builder::new()
+            .name("hold-remote-test".into())
+            .spawn(move || {
+                let result = remote.trial(&job.connection, job.secret.as_ref());
+                // (the secret goes before the state hears the answer)
+                drop(job);
+                if let Some(inner) = me.upgrade() {
+                    inner.intent(move |core| {
+                        core.on_connection_test(attempt, result);
+                        Effects::default()
+                    });
+                }
+            });
+        if started.is_err() {
+            self.intent(move |core| {
+                core.on_connection_test(attempt, unreachable());
+                Effects::default()
             });
         }
     }

@@ -342,6 +342,39 @@ pub fn leave_text(name: &str, copies: usize) -> String {
     }
 }
 
+/// « Tester », in the form of a connection.
+pub const TRY: &str = "Tester";
+
+/// « Test… », while it tries.
+pub const TRYING: &str = "Test…";
+
+/// « Connexion réussie en 0,4 s. », what « Tester » says once it has listed the start folder.
+pub fn tried_ok(secs: f64) -> String {
+    let tenths = format!("{secs:.1}").replace('.', ",");
+    format!("Connexion réussie en {tenths} s.")
+}
+
+/// « Mot de passe demandé par vps-prod. », when « Tester » had no secret to give.
+pub fn secret_asked(name: &str, slot: SecretSlot) -> String {
+    let asked = match slot {
+        SecretSlot::Password => "Mot de passe demandé",
+        SecretSlot::Passphrase => "Phrase de passe demandée",
+        SecretSlot::SecretKey => "Clé secrète demandée",
+    };
+    format!("{asked} par {name}.")
+}
+
+/// « Première connexion à vps-prod : ouvrez-la dans le volet pour vérifier son empreinte. »,
+/// when « Tester » meets a server whose key is not known yet: it trusts nothing itself.
+pub fn tried_host_new(name: &str) -> String {
+    format!("Première connexion à {name} : ouvrez-la dans le volet pour vérifier son empreinte.")
+}
+
+/// « L'empreinte de vps-prod a changé : Hold ne s'est pas connecté. »
+pub fn tried_key_changed(name: &str) -> String {
+    format!("L'empreinte de {name} a changé : Hold ne s'est pas connecté.")
+}
+
 /// « Réessayer », the button of a connection that did not open.
 pub const RETRY: &str = "Réessayer";
 

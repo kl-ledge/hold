@@ -153,3 +153,38 @@ fn a_secret_asked_goes_to_the_server_then_the_folder_lists() {
     assert_eq!(s.connections.sessions[0].question, None);
     assert_eq!(remote.given(), [None, Some("tape-Xq7".to_string())]);
 }
+
+#[test]
+fn a_test_lists_the_start_folder_and_says_so_without_a_session() {
+    let remote = source();
+    let (hub, rx) = rig(remote.clone());
+    until(&rx, |s| s.panes[0].tab.listing == ListingState::Ready);
+    hub.intent(|core| {
+        let mut form = core.connection(ConnectionId::Saved(1)).unwrap().clone();
+        form.start = "/var/www".into();
+        core.connection_test(form, None)
+    });
+    let s = until(&rx, |s| {
+        s.connections.trial.as_ref().is_some_and(|t| !t.busy)
+    });
+    let t = s.connections.trial.unwrap();
+    assert!(!t.failed, "{t:?}");
+    assert!(t.line.unwrap().text().starts_with("Connexion réussie en "));
+    assert!(s.connections.sessions.is_empty(), "no session for the tabs");
+    // a start folder that is not there
+    hub.intent(|core| {
+        let mut form = core.connection(ConnectionId::Saved(1)).unwrap().clone();
+        form.start = "/srv".into();
+        core.connection_test(form, None)
+    });
+    let s = until(&rx, |s| {
+        s.connections
+            .trial
+            .as_ref()
+            .is_some_and(|t| !t.busy && t.failed)
+    });
+    assert_eq!(
+        s.connections.trial.unwrap().line.unwrap().text(),
+        "Ce dossier n'existe plus : sftp://vps-prod/srv"
+    );
+}

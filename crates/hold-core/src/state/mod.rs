@@ -43,6 +43,7 @@ mod search;
 mod sessions;
 mod settings;
 mod tab;
+mod trial;
 mod typed;
 mod watch;
 
@@ -208,6 +209,7 @@ pub use settings::{
     SettingsView, UiScaleStep,
 };
 pub use tab::View;
+pub use trial::{TrialFailure, TrialJob, TrialView};
 pub use watch::WatchJob;
 
 pub(crate) use pane::Pane;
@@ -440,6 +442,8 @@ pub struct Effects {
     pub connect: Vec<ConnectJob>,
     /// Remote sessions to close: before the sessions to open.
     pub disconnect: Vec<crate::remote::ConnectionId>,
+    /// « Tester » in a connection's form.
+    pub test: Vec<TrialJob>,
     /// Password windows closed: what was typed in them is no longer tried
     /// ([`PasswordJob::ask`]).
     pub password_stops: Vec<u64>,
@@ -552,6 +556,7 @@ impl Effects {
         self.accounts.extend(other.accounts);
         self.connect.extend(other.connect);
         self.disconnect.extend(other.disconnect);
+        self.test.extend(other.test);
         self.password_stops.extend(other.password_stops);
         self.clip.extend(other.clip);
         self.menus.extend(other.menus);
@@ -625,6 +630,7 @@ impl Effects {
             && self.accounts.is_empty()
             && self.connect.is_empty()
             && self.disconnect.is_empty()
+            && self.test.is_empty()
             && self.password_stops.is_empty()
             && self.clip.is_empty()
             && self.menus.is_empty()
