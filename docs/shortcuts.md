@@ -96,6 +96,8 @@ Une case vide veut dire « pas de touche par défaut » : l’action existe, à 
 | Calculer la taille des dossiers | `Alt Maj Entrée` |  |  |
 | Comparer deux fichiers par contenu |  |  |  |
 
+« Comparer deux fichiers par contenu » n’a pas de touche par défaut, comme dans Total Commander : elle prend les deux fichiers marqués du volet actif, sinon le fichier sous le curseur de chaque volet (lot 8, décision 235). Dans Comparer les dossiers, `Entrée` sur une ligne présente des deux côtés ouvre la même comparaison (décision 234). Dans l’écran « Comparer les fichiers », les touches de contexte prévues sont `Alt ↓` et `Alt ↑` (différence suivante, précédente), `Alt →` et `Alt ←` (reprendre la différence à droite, à gauche), `Ctrl S` (enregistrer le côté du curseur), `Ctrl Z` et `Ctrl Y` (annuler, refaire dans l’écran) et `Échap` (fermer) ; elles ne valent que là et entrent dans les tableaux avec la PR qui les code (décisions 228, 239 et 240).
+
 ## Archives
 
 | Action | Raccourci | Autre combinaison | Explorateur |
