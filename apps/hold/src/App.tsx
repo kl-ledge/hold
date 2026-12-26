@@ -675,7 +675,7 @@ export function App() {
   // (one key: the same view when it changes side)
   const quick = snapshot?.preview ? <PreviewPane key="preview" ref={quickView} preview={snapshot.preview} paused={snapshot.viewer !== null} /> : null;
   // the measure (Ctrl Maj U) takes the same place; never with the quick view (decision 72)
-  const side = quick ?? (snapshot?.diskUsage ? <DiskUsagePane key="usage" view={snapshot.diskUsage} /> : null);
+  const side = quick ?? (snapshot?.diskUsage ? <DiskUsagePane key="usage" view={snapshot.diskUsage} dups={snapshot.duplicates ?? null} /> : null);
   // decision 127: a click in the measure gives it the keyboard, as in the quick view; a click in
   // the other pane gives the keyboard back to it (Rust's Tab, decision 70, either way)
   const clickKeys = (event: PointerEvent) => {

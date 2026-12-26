@@ -576,16 +576,18 @@ test("while the measure has the keyboard (Tab, decision 70), only its keys go to
     [{ key: "Tab", code: "Tab" }, "otherPane"],
     [{ key: "Escape", code: "Escape" }, "searchStop"],
     [{ key: "Enter", code: "Enter" }, "open"],
+    // (Space and F8 go to Rust, which acts on them only in the list of doublons, decision 202)
+    [{ key: " ", code: "Space" }, "mark"],
+    [{ key: "F8", code: "F8" }, "delete"],
   ] as const) {
     const { ran, event } = keydownIn(usage, init);
     expect(ran, init.key).toEqual([action]);
     expect(event.defaultPrevented, init.key).toBe(true);
   }
-  // (F8 never aims at a hidden cursor; nor do the keys the window handles itself: Maj F10, Ctrl S, Alt F1)
+  // (nor do the keys the window handles itself: Maj F10, Ctrl S, Alt F1)
   for (const init of [
     { key: "a", code: "KeyA" },
     { key: "é", code: "Digit2" },
-    { key: "F8", code: "F8" },
     { key: "F10", code: "F10", shiftKey: true },
     { key: "s", code: "KeyS", ctrlKey: true },
     { key: "F1", code: "F1", altKey: true },

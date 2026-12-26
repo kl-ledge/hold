@@ -24,7 +24,7 @@
       {
         "id": "files",
         "label": "Fichiers",
-        "count": 25,
+        "count": 26,
         "notYet": 1
       },
       {
@@ -941,6 +941,28 @@
           },
           {
             "action": "diskUsage",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "findDuplicates",
+        "label": "Chercher les doublons",
+        "category": "files",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "findDuplicates",
+            "slot": 0,
+            "keys": null,
+            "shown": null
+          },
+          {
+            "action": "findDuplicates",
             "slot": 1,
             "keys": null,
             "shown": null
