@@ -275,12 +275,12 @@ test("both sides changed: the question names both, « Enregistrer » saves each,
 });
 
 test("a refused save is said, the screen stays with its changes; the second side is not tried (review-qa, M3)", async () => {
-  saves = [{ kind: "refused", reason: "Écriture refusée : le fichier est utilisé par un autre programme." }];
+  saves = [{ kind: "refused", reason: "Windows refuse l'accès à « logo.svg »." }];
   render(<CompareFilesDialog view={bothChanged()} />);
   await waitFor(() => expect(rows()).toHaveLength(6));
   fireEvent.click(screen.getByRole("button", { name: "Fermer" }));
   fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Enregistrer" }));
-  await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Écriture refusée : le fichier est utilisé par un autre programme."));
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Enregistrement impossible : Windows refuse l'accès à « logo.svg »."));
   expect(calls("compare_files_save")).toEqual([{ id: 4, side: "left", force: false }]);
   expect(calls("compare_files_close")).toEqual([]);
   expect(screen.queryByRole("alertdialog")).toBeNull();
@@ -321,8 +321,8 @@ test("changed on the disk: « Recharger le fichier » reloads that side, saves t
   fireEvent.click(screen.getByRole("button", { name: "Fermer" }));
   fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Enregistrer" }));
   const disk = await screen.findByRole("alertdialog", { name: "« logo.svg » a changé sur le disque" });
-  // (another day: « le 25/12/2026 10:42 »)
-  expect(disk.querySelector("p")?.textContent).toMatch(/^À gauche, le fichier a été modifié le 25\/12\/2026 10:42 par un autre programme/);
+  // (another day: « le 25/12/2026 à 10:42 »)
+  expect(disk.querySelector("p")?.textContent).toMatch(/^À gauche, le fichier a été modifié le 25\/12\/2026 à 10:42 par un autre programme/);
   fireEvent.click(within(disk).getByRole("button", { name: "Recharger le fichier" }));
   await waitFor(() => expect(calls("compare_files_save")).toHaveLength(2));
   expect(calls("compare_files_reload")).toEqual([{ id: 4, side: "left" }]);
