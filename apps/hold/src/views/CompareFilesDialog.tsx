@@ -9,6 +9,7 @@ import {
   compareFilesNext,
   compareFilesPrev,
   compareFilesRedo,
+  compareFilesReload,
   compareFilesSave,
   compareFilesTake,
   compareFilesUndo,
@@ -249,6 +250,105 @@ function Bar({ view }: { view: CompareFilesView }) {
   );
 }
 
+/** A question over the screen: closing with changes, a file changed on the disk, a drive without a recycle bin. */
+type Ask =
+  | { kind: "close"; sides: FileSide[] }
+  | { kind: "disk"; side: FileSide; at: string; rest: FileSide[]; thenClose: boolean }
+  | { kind: "noBin"; side: FileSide; rest: FileSide[]; thenClose: boolean };
+
+/** « à gauche », « à droite ». */
+const SIDE = { left: "à gauche", right: "à droite" } as const;
+
+/**
+ * The question (scene 40, `fdAskHtml`; decision 242 for the drive without a recycle bin): « Annuler » on the left, then the
+ * choices. Closing asks « Enregistrer » in front; the file changed on the disk and the drive without a recycle bin put no
+ * button in front, as both choices lose something.
+ */
+function Question({
+  ask,
+  view,
+  onCancel,
+  onDrop,
+  onSave,
+  onReload,
+}: {
+  ask: Ask;
+  view: CompareFilesView;
+  onCancel: () => void;
+  onDrop: () => void;
+  onSave: (sides: FileSide[], thenClose: boolean, force: boolean) => void;
+  onReload: (side: FileSide, rest: FileSide[]) => void;
+}) {
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => button.current?.focus(), [ask]);
+  let title: string;
+  let text: string;
+  if (ask.kind === "close") {
+    const [one, two] = ask.sides.map((side) => view[side]);
+    title = "Enregistrer les changements ?";
+    text =
+      two === undefined
+        ? `« ${one!.name} », ${SIDE[ask.sides[0]!]}, a des changements qui ne sont pas enregistrés.`
+        : one!.name === two.name
+          ? `« ${one!.name} » a des changements qui ne sont pas enregistrés, à gauche et à droite.`
+          : `« ${one!.name} », à gauche, et « ${two.name} », à droite, ont des changements qui ne sont pas enregistrés.`;
+  } else if (ask.kind === "disk") {
+    const side = SIDE[ask.side];
+    title = `« ${view[ask.side].name} » a changé sur le disque`;
+    text = `${side[0]!.toUpperCase()}${side.slice(1)}, le fichier a été modifié ${ask.at.includes("/") ? "le" : "à"} ${ask.at} par un autre programme, après l’ouverture de cet écran. L’enregistrer remplacerait ce changement ; l’ancienne version irait à la corbeille.`;
+  } else {
+    title = `Enregistrer « ${view[ask.side].name} » ?`;
+    text = `Ce lecteur n’a pas de corbeille : l’ancienne version de « ${view[ask.side].name} », ${SIDE[ask.side]}, sera remplacée pour de bon.`;
+  }
+  return (
+    <div className="hold-modal-backdrop">
+      <div
+        className="hold-modal hold-cmpf-ask"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="hold-cmpf-ask-title"
+        onKeyDown={(event) => {
+          if (event.key !== "Escape") return;
+          event.preventDefault();
+          event.stopPropagation();
+          onCancel();
+        }}
+      >
+        <div className="hold-modal-title" id="hold-cmpf-ask-title">
+          {title}
+        </div>
+        <p>{text}</p>
+        <div className="hold-modal-buttons">
+          <button ref={button} type="button" className="hold-modal-button is-left" onClick={onCancel}>
+            Annuler
+          </button>
+          {ask.kind === "close" ? (
+            <>
+              <button type="button" className="hold-modal-button" onClick={onDrop}>
+                Ne pas enregistrer
+              </button>
+              <button type="button" className="hold-modal-button is-primary" onClick={() => onSave(ask.sides, true, false)}>
+                Enregistrer
+              </button>
+            </>
+          ) : (
+            <>
+              {ask.kind === "disk" && (
+                <button type="button" className="hold-modal-button" onClick={() => onReload(ask.side, ask.rest)}>
+                  Recharger le fichier
+                </button>
+              )}
+              <button type="button" className="hold-modal-button" onClick={() => onSave([ask.side, ...ask.rest], ask.thenClose, true)}>
+                Enregistrer quand même
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /**
  * « Comparer deux fichiers » (lot 8, PR 35; mockup `docs/mockups/lot-8`, scenes 33 to 41, `fdHtml`): the two files' heads,
  * then the two texts side by side, each difference coloured and its changed parts marked, with the bar to go from one
@@ -271,26 +371,35 @@ export function CompareFilesDialog({ view }: { view: CompareFilesView }) {
     return () => clearTimeout(wait);
   }, [view.state]);
 
-  /** Rows from `start`, at least up to `upTo`, of the snapshot's version; an older slice is asked again by the next version. */
+  /**
+   * Rows from `start`, at least up to `upTo`, of the snapshot's version; an older slice is asked again by the next version.
+   * The rows of a new version wait while something typed is not sent yet: they were counted from an older text, and the
+   * text on screen is the one the next sending gives Rust, which makes a newer version (review-qa, M2).
+   */
   const fetch = (start: number, upTo = 0) => {
     asking.current = true;
     void compareFilesLines(view.id, start, Math.max(SLICE, upTo + 1 - start))
       .then((slice) => {
         if (slice === null || slice.version < view.version) return;
+        const had = shown.current;
         // (an answer older than the rows on screen never replaces them; a later slice of another version is left too)
-        setRows((had) =>
-          slice.version < had.version || (start > 0 && slice.version !== had.version)
-            ? had
-            : { version: slice.version, total: slice.total, rows: start === 0 ? slice.rows : [...had.rows.slice(0, start), ...slice.rows] },
-        );
+        if (slice.version < had.version || (start > 0 && slice.version !== had.version)) return;
+        const redrawn = slice.version !== had.version;
+        if (redrawn && typing.current.size > 0) return;
+        // (where the caret is, as an offset in its whole side, before the rows are drawn again)
+        if (redrawn) caret.current = caretWhole();
+        const next = { version: slice.version, total: slice.total, rows: start === 0 ? slice.rows : [...had.rows.slice(0, start), ...slice.rows] };
+        shown.current = next;
+        setRows(next);
       })
       .catch(() => {})
       .finally(() => (asking.current = false));
   };
   const target = view.current === null ? null : (view.starts[view.current] ?? null);
   useEffect(() => {
-    // (each new version: from the first row again, as far as the current difference)
-    if (lines) fetch(0, target ?? 0);
+    // (each new version: from the first row again, as far as the current difference; all of them once typed in, as the
+    // next sending is the whole side)
+    if (lines) fetch(0, Math.max(target ?? 0, typedIn.current ? shown.current.total + SLICE : 0));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view.id, view.version, lines]);
   const fresh = rows.version === view.version;
@@ -315,44 +424,83 @@ export function CompareFilesDialog({ view }: { view: CompareFilesView }) {
       ? other
       : lastSide;
   const dirty = view.left.modified || view.right.modified;
-  const [question, setQuestion] = useState(false);
+  // (a question over the screen: before closing with changes (scene 40), the file changed on the disk, the drive without a
+  // recycle bin (decision 242); `rest`, the sides still to save after this one, and whether the screen closes then)
+  const [ask, setAsk] = useState<Ask | null>(null);
+  // (why Rust did not write a side: the screen stays, with its changes)
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const saving = useRef(false);
 
-  // (typing: each cell's text typed in, by « row:side », until it is sent; where the caret was, to put it back at the next
-  // version)
-  const typed = useRef(new Map<string, string>());
+  // (typing: the sides typed in and not sent yet; the text on screen is the one sent. Where the caret was, in its whole side,
+  // to put it back once the next version is drawn)
+  const typing = useRef(new Set<FileSide>());
+  const typedIn = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const caret = useRef<{ cell: string; at: number } | null>(null);
+  const caret = useRef<{ side: FileSide; at: number } | null>(null);
   const shown = useRef(rows);
-  shown.current = rows;
+  const reading = useRef<Promise<void> | null>(null);
   useEffect(() => () => clearTimeout(timer.current), []);
+  /** The cells of a side on screen, in order. */
+  const cells = (side: FileSide) => [...(text.current?.querySelectorAll<HTMLElement>(`[data-edit$=":${side}"]`) ?? [])];
+  /** Where the caret is: its side, and its offset in the whole side (each line and its `\n`); `null` outside a cell. */
+  const caretWhole = (): { side: FileSide; at: number } | null => {
+    const active = text.current?.ownerDocument.activeElement;
+    const side = active instanceof HTMLElement ? active.dataset.edit?.split(":")[1] : undefined;
+    if (side !== "left" && side !== "right") return null;
+    let at = 0;
+    for (const cell of cells(side)) {
+      if (cell === active) return { side, at: at + caretIn(cell) };
+      at += (cell.textContent ?? "").length + 1;
+    }
+    return null;
+  };
+  /** The rows not read yet, of the version on screen, before the side is sent whole. */
+  const readAll = (): Promise<void> => {
+    const all = shown.current;
+    if (all.rows.length >= all.total) return Promise.resolve();
+    reading.current ??= compareFilesLines(view.id, all.rows.length, all.total - all.rows.length)
+      .then((rest) => {
+        const had = shown.current;
+        if (rest === null || rest.version !== had.version || rest.start !== had.rows.length) return;
+        shown.current = { ...had, rows: [...had.rows, ...rest.rows] };
+        setRows(shown.current);
+      })
+      .catch(() => {})
+      .finally(() => (reading.current = null));
+    return reading.current;
+  };
   /**
-   * Sends what was typed: each side typed in, whole, its lines joined by `\n` (dev-rust, 12:30Z), the rows not read yet asked
-   * first. Rust counts again, and the next version comes with its rows.
+   * Sends what was typed: each side typed in, whole, as on screen, its lines joined by `\n` (dev-rust, 12:30Z), all its rows
+   * read first. Rust counts again, and the next version comes with its rows.
    * @returns Whether something was sent.
    */
   const flush = async (): Promise<boolean> => {
     clearTimeout(timer.current);
-    if (typed.current.size === 0) return false;
-    const edits = new Map(typed.current);
-    typed.current.clear();
-    let all = shown.current;
+    if (typing.current.size === 0) return false;
+    await readAll();
+    await new Promise<void>((drawn) => setTimeout(drawn));
+    const all = shown.current;
     if (all.rows.length < all.total) {
-      const rest = await compareFilesLines(view.id, all.rows.length, all.total - all.rows.length).catch(() => null);
-      if (rest === null || rest.version !== all.version) return false;
-      all = { ...all, rows: [...all.rows, ...rest.rows] };
+      // (the rest could not be read for this version: try again after the pause, the text on screen kept)
+      timer.current = setTimeout(() => void flush(), TYPING_PAUSE);
+      return false;
     }
-    for (const side of new Set([...edits.keys()].map((key) => key.split(":")[1] as FileSide))) {
-      const whole = all.rows.flatMap((row, i) => edits.get(`${i}:${side}`) ?? (row[side] ? [row[side].text] : [])).join("\n");
+    const sides = [...typing.current];
+    typing.current.clear();
+    for (const side of sides) {
+      const byCell = new Map(cells(side).map((cell) => [cell.dataset.edit, cell.textContent ?? ""]));
+      const whole = all.rows.flatMap((row, i) => (row[side] ? [byCell.get(`${i}:${side}`) ?? row[side].text] : [])).join("\n");
       send("compare_files_edit", compareFilesEdit(view.id, side, whole));
     }
     return true;
   };
   const onInput = (event: React.FormEvent<HTMLDivElement>) => {
-    const cell = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>("[data-edit]") : null;
-    if (!cell?.dataset.edit) return;
-    typed.current.set(cell.dataset.edit, cell.textContent ?? "");
-    caret.current = { cell: cell.dataset.edit, at: caretIn(cell) };
-    setLastSide(cell.dataset.edit.split(":")[1] as FileSide);
+    const side = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>("[data-edit]")?.dataset.edit?.split(":")[1] : undefined;
+    if (side !== "left" && side !== "right") return;
+    typing.current.add(side);
+    typedIn.current = true;
+    void readAll();
+    setLastSide(side);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => void flush(), TYPING_PAUSE);
   };
@@ -362,46 +510,84 @@ export function CompareFilesDialog({ view }: { view: CompareFilesView }) {
     if (side === "left" || side === "right") setLastSide(side);
   };
   useLayoutEffect(() => {
-    // (the rows of a new version are drawn again: what was typed since is put back, then the caret)
-    const box = text.current;
-    if (!box) return;
-    for (const [key, typedText] of typed.current) {
-      const cell = box.querySelector<HTMLElement>(`[data-edit="${key}"]`);
-      if (cell) cell.textContent = typedText;
+    // (the rows of a new version are drawn again: the caret goes back to its place in its whole side)
+    const at = caret.current;
+    caret.current = null;
+    if (!at) return;
+    let left = at.at;
+    for (const cell of cells(at.side)) {
+      const length = (cell.textContent ?? "").length;
+      if (left <= length) return putCaret(cell, left);
+      left -= length + 1;
     }
-    const cell = caret.current && box.querySelector<HTMLElement>(`[data-edit="${caret.current.cell}"]`);
-    if (cell && caret.current) putCaret(cell, caret.current.at);
   }, [rows.version]);
 
   const close = () => {
     clearTimeout(timer.current);
-    typed.current.clear();
+    typing.current.clear();
     send("compare_files_close", compareFilesClose(view.id));
   };
-  /** Échap or « Fermer »: with changes not saved, the question first (scene 40). */
+  /** The sides with changes not saved: « modifié », or typed in and not sent yet. */
+  const unsaved = (): FileSide[] => (["left", "right"] as const).filter((side) => view[side].modified || typing.current.has(side));
+  /** Échap or « Fermer »: with changes not saved, the question first (scene 40), naming each side changed (review-qa, M1). */
   const leave = () => {
-    if (typed.current.size > 0) {
-      void flush();
-      setQuestion(true);
-    } else if (dirty) setQuestion(true);
-    else close();
+    const sides = unsaved();
+    if (sides.length === 0) return close();
+    void flush();
+    setAsk({ kind: "close", sides });
   };
   /** What was typed sent first, then `then`; at once when nothing was. */
-  const after = (then: () => void) => (typed.current.size === 0 ? then() : void flush().then(then));
+  const after = (then: () => void) => (typing.current.size === 0 ? then() : void flush().then(then));
   const take = (diff: number, toward: FileSide) => {
     if (view[toward].readOnly) return;
     setLastSide(toward);
     after(() => send("compare_files_take", compareFilesTake(view.id, diff, toward)));
   };
+  /**
+   * Saves `sides` one after the other, each answer awaited (review-qa, M3; contract of the PR 34b): on `saved` the next one,
+   * and the screen closes after the last when `thenClose`; a file changed on the disk or a drive without a recycle bin asks
+   * first; a refusal is said, and the screen stays with its changes.
+   * @param sides - The sides to save.
+   * @param thenClose - Whether the screen closes once all are saved.
+   * @param force - « Enregistrer quand même », for the first side.
+   */
+  const saveSides = async (sides: FileSide[], thenClose: boolean, force = false) => {
+    if (saving.current) return;
+    saving.current = true;
+    setAsk(null);
+    setRefusal(null);
+    try {
+      for (const [n, side] of sides.entries()) {
+        const saved = await compareFilesSave(view.id, side, force && n === 0);
+        if (saved.kind === "saved") continue;
+        const rest = sides.slice(n + 1);
+        if (saved.kind === "refused") setRefusal(saved.reason);
+        else if (saved.kind === "changedOnDisk") setAsk({ kind: "disk", side, at: saved.at, rest, thenClose });
+        else setAsk({ kind: "noBin", side, rest, thenClose });
+        return;
+      }
+      if (thenClose) close();
+    } catch (error: unknown) {
+      console.error("compare_files_save failed", error);
+    } finally {
+      saving.current = false;
+    }
+  };
   /** « Enregistrer » and Ctrl S: the side just typed in, or the one « Enregistrer » names; nothing when nothing changed. */
   const save = () => {
-    const typing = typed.current.size > 0 && caret.current !== null;
-    const side = typing ? (caret.current!.cell.split(":")[1] as FileSide) : saveSide;
-    if (!typing && !view[side].modified) return;
-    after(() => send("compare_files_save", compareFilesSave(view.id, side)));
+    const typed = typing.current.has(lastSide);
+    const side = typed ? lastSide : saveSide;
+    if (!typed && !view[side].modified) return;
+    after(() => void saveSides([side], false));
+  };
+  /** « Recharger le fichier »: the file read again, its changes here lost; the sides after it are still saved, the screen stays. */
+  const reload = (side: FileSide, rest: FileSide[]) => {
+    setAsk(null);
+    send("compare_files_reload", compareFilesReload(view.id, side));
+    if (rest.length > 0) void saveSides(rest, false);
   };
   const onKeyDown = (event: React.KeyboardEvent) => {
-    if (question) return;
+    if (ask) return;
     const inCell = event.target instanceof HTMLElement && event.target.dataset.edit !== undefined;
     const plain = !event.shiftKey && !event.metaKey;
     if (event.altKey && !event.ctrlKey && plain && lines) {
@@ -489,7 +675,8 @@ export function CompareFilesDialog({ view }: { view: CompareFilesView }) {
               onInput={onInput}
               onFocus={onFocus}
             >
-              {(fresh ? rows.rows : []).map((row, i) => (
+              {/* (the rows of an older version stay until the next ones come: the text typed in, its caret and the focus with them) */}
+              {rows.rows.map((row, i) => (
                 <div
                   // (a new version draws every row again: the text the browser changed is never React's to patch)
                   key={`${rows.version}:${i}`}
@@ -499,7 +686,7 @@ export function CompareFilesDialog({ view }: { view: CompareFilesView }) {
                   <Half half={row.left} edit={view.left.readOnly ? null : `${i}:left`} />
                   <span className="hold-cmpf-g">
                     {/* (the arrows on a difference's first row: → gives the left block to the right, ← the right one to the left; none toward a side read only) */}
-                    {row.diff !== null && view.starts[row.diff] === i && (
+                    {fresh && row.diff !== null && view.starts[row.diff] === i && (
                       <>
                         {!view.right.readOnly && (
                           <button
@@ -540,6 +727,11 @@ export function CompareFilesDialog({ view }: { view: CompareFilesView }) {
             </div>
           </>
         )}
+        {refusal && (
+          <div className="hold-cmpf-ro" role="alert">
+            {refusal}
+          </div>
+        )}
         {note && <div className="hold-modal-note">{note}</div>}
         <div className="hold-modal-buttons">
           <button type="button" className={copy || lines ? "hold-modal-button" : "hold-modal-button is-push"} onClick={leave}>
@@ -574,33 +766,15 @@ export function CompareFilesDialog({ view }: { view: CompareFilesView }) {
           )}
         </div>
       </div>
-      {question && (
-        <div className="hold-modal-backdrop">
-          <div className="hold-modal hold-cmpf-ask" role="alertdialog" aria-modal="true" aria-labelledby="hold-cmpf-ask-title">
-            <div className="hold-modal-title" id="hold-cmpf-ask-title">
-              Enregistrer les changements ?
-            </div>
-            <p>{`« ${view[saveSide].name} », ${saveSide === "left" ? "à gauche" : "à droite"}, a des changements qui ne sont pas enregistrés.`}</p>
-            <div className="hold-modal-buttons">
-              <button type="button" className="hold-modal-button is-left" onClick={() => setQuestion(false)}>
-                Annuler
-              </button>
-              <button type="button" className="hold-modal-button" onClick={close}>
-                Ne pas enregistrer
-              </button>
-              <button
-                type="button"
-                className="hold-modal-button is-primary"
-                onClick={() => {
-                  save();
-                  close();
-                }}
-              >
-                Enregistrer
-              </button>
-            </div>
-          </div>
-        </div>
+      {ask && (
+        <Question
+          ask={ask}
+          view={view}
+          onCancel={() => setAsk(null)}
+          onDrop={close}
+          onSave={(sides, thenClose, force) => void saveSides(sides, thenClose, force)}
+          onReload={reload}
+        />
       )}
     </div>
   );

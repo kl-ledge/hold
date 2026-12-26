@@ -732,6 +732,14 @@ export interface CompareFilesLines {
   rows: CompareFilesRow[];
 }
 
+/**
+ * What saving a side did (`compareFilesSave`, PR 34b): written; not written because the file changed on the disk since the
+ * opening (`at`, its time on the disk: « 10:42 », or « 25/12/2026 10:42 » another day), or because its drive has no recycle
+ * bin (decision 242); both asked, then saved again with `force`. Or refused, with why (the screen keeps the changes).
+ */
+export type CompareFilesSaved =
+  { kind: "saved" } | { kind: "changedOnDisk"; at: string } | { kind: "noRecycleBin" } | { kind: "refused"; reason: string };
+
 /** A line of « Dans »'s list: choosing it puts its `text` in the field. */
 export interface PlaceChoice {
   kind: "indexed" | "drive" | "otherPane" | "selection";

@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import fixture from "../../../../crates/hold-core/tests/fixtures/compare-files.json";
-import type { CompareFilesView } from "../lib/snapshot";
+import type { CompareFilesSaved, CompareFilesView } from "../lib/snapshot";
 import { isCompareFilesLines, isCompareFilesView } from "../lib/snapshotGuards";
 
 const invoke = vi.fn();
@@ -12,13 +12,19 @@ const { CompareFilesDialog, marked } = await import("./CompareFilesDialog");
 
 const view = (key: keyof typeof fixture) => fixture[key] as CompareFilesView;
 
+/** What `compare_files_save` answers next (PR 34b), one per call; `saved` once none is left. */
+let saves: CompareFilesSaved[] = [];
+
 beforeEach(() => {
+  saves = [];
   invoke.mockReset();
   invoke.mockImplementation((cmd: string, args: { start: number; count: number }) =>
     Promise.resolve(
       cmd === "compare_files_lines"
         ? { ...fixture.rows, start: args.start, rows: fixture.rows.rows.slice(args.start, args.start + args.count) }
-        : undefined,
+        : cmd === "compare_files_save"
+          ? (saves.shift() ?? { kind: "saved" })
+          : undefined,
     ),
   );
 });
@@ -121,10 +127,16 @@ test("a side changed: « ● modifié », Enregistrer and Ctrl S on it, « Copie
   expect(screen.getByTitle(changed.left.path).nextSibling?.textContent).toMatch(/^● modifié · /);
   const text = screen.getByRole("table");
   fireEvent.keyDown(text, { key: "s", ctrlKey: true });
+  // (a save under way: a second one waits for its answer, never two at once)
   fireEvent.click(screen.getByRole("button", { name: "Enregistrer à gauche" }));
+  expect(calls("compare_files_save")).toHaveLength(1);
+  await waitFor(() => expect(document.querySelector(".hold-cmpf-ro[role=alert]")).toBeNull());
+  await new Promise((r) => setTimeout(r));
+  fireEvent.click(screen.getByRole("button", { name: "Enregistrer à gauche" }));
+  await waitFor(() => expect(calls("compare_files_save")).toHaveLength(2));
   expect(calls("compare_files_save")).toEqual([
-    { id: 4, side: "left" },
-    { id: 4, side: "left" },
+    { id: 4, side: "left", force: false },
+    { id: 4, side: "left", force: false },
   ]);
   const copyLeft = screen.getByRole("button", { name: "Copier vers la gauche" });
   expect(copyLeft.getAttribute("aria-disabled")).toBe("true");
@@ -143,11 +155,11 @@ test("a side changed: « ● modifié », Enregistrer and Ctrl S on it, « Copie
   fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Ne pas enregistrer" }));
   expect(calls("compare_files_close")).toEqual([{ id: 4 }]);
   expect(calls("compare_files_save")).toHaveLength(2);
-  // (« Enregistrer » in the question: saved, then closed)
+  // (« Enregistrer » in the question: saved, then closed once Rust says it is)
   fireEvent.click(screen.getByRole("button", { name: "Fermer" }));
   fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Enregistrer" }));
   expect(calls("compare_files_save")).toHaveLength(3);
-  expect(invoke.mock.calls.map(([c]) => c).slice(-2)).toEqual(["compare_files_save", "compare_files_close"]);
+  await waitFor(() => expect(invoke.mock.calls.map(([c]) => c).slice(-2)).toEqual(["compare_files_save", "compare_files_close"]));
 });
 
 /** Types `text` in the left side of row `i`, as the browser does: the cell's text changes, then `input`. */
@@ -185,7 +197,7 @@ test("typing, then Ctrl S, Ctrl Z or Échap at once: what was typed is sent firs
   await waitFor(() => expect(rows()).toHaveLength(6));
   const cell = typeLeft(4, "<g>");
   fireEvent.keyDown(cell, { key: "s", ctrlKey: true });
-  await waitFor(() => expect(calls("compare_files_save")).toEqual([{ id: 4, side: "left" }]));
+  await waitFor(() => expect(calls("compare_files_save")).toEqual([{ id: 4, side: "left", force: false }]));
   const order = () => invoke.mock.calls.map(([c]) => c).filter((c) => c !== "compare_files_lines");
   expect(order()).toEqual(["compare_files_edit", "compare_files_save"]);
   typeLeft(4, "<g/>");
@@ -232,6 +244,180 @@ test("a new version draws the rows again: what was typed since is put back", asy
   rerender(<CompareFilesDialog view={{ ...view("differences"), version: 3 }} />);
   await waitFor(() => expect(rows()).toHaveLength(6));
   expect(rows()[1]!.querySelector('[data-edit$=":left"]')?.textContent).toBe("<still typing");
+});
+
+/** Both sides « modifié », the right not read only. */
+const bothChanged = () => {
+  const d = view("differences");
+  return { ...d, left: { ...d.left, modified: true }, right: { ...d.right, readOnly: false, modified: true } };
+};
+
+test("both sides changed: the question names both, « Enregistrer » saves each, and closes once both are saved (review-qa, M1)", async () => {
+  render(<CompareFilesDialog view={bothChanged()} />);
+  await waitFor(() => expect(rows()).toHaveLength(6));
+  fireEvent.keyDown(screen.getByRole("table"), { key: "Escape" });
+  const ask = screen.getByRole("alertdialog", { name: "Enregistrer les changements ?" });
+  expect(ask.querySelector("p")?.textContent).toBe("« logo.svg » a des changements qui ne sont pas enregistrés, à gauche et à droite.");
+  fireEvent.click(within(ask).getByRole("button", { name: "Enregistrer" }));
+  await waitFor(() => expect(calls("compare_files_close")).toEqual([{ id: 4 }]));
+  expect(calls("compare_files_save")).toEqual([
+    { id: 4, side: "left", force: false },
+    { id: 4, side: "right", force: false },
+  ]);
+  cleanup();
+  // (two names: each with its side)
+  const named = bothChanged();
+  render(<CompareFilesDialog view={{ ...named, right: { ...named.right, name: "logo-v2.svg" } }} />);
+  fireEvent.click(screen.getByRole("button", { name: "Fermer" }));
+  expect(screen.getByRole("alertdialog").querySelector("p")?.textContent).toBe(
+    "« logo.svg », à gauche, et « logo-v2.svg », à droite, ont des changements qui ne sont pas enregistrés.",
+  );
+});
+
+test("a refused save is said, the screen stays with its changes; the second side is not tried (review-qa, M3)", async () => {
+  saves = [{ kind: "refused", reason: "Écriture refusée : le fichier est utilisé par un autre programme." }];
+  render(<CompareFilesDialog view={bothChanged()} />);
+  await waitFor(() => expect(rows()).toHaveLength(6));
+  fireEvent.click(screen.getByRole("button", { name: "Fermer" }));
+  fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Enregistrer" }));
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Écriture refusée : le fichier est utilisé par un autre programme."));
+  expect(calls("compare_files_save")).toEqual([{ id: 4, side: "left", force: false }]);
+  expect(calls("compare_files_close")).toEqual([]);
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  // (the next try clears it)
+  fireEvent.keyDown(screen.getByRole("table"), { key: "s", ctrlKey: true });
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+});
+
+test("changed on the disk: the question of scene 40, nothing in front; « Enregistrer quand même » forces, then closes (M3)", async () => {
+  saves = [{ kind: "changedOnDisk", at: "10:42" }];
+  render(<CompareFilesDialog view={bothChanged()} />);
+  await waitFor(() => expect(rows()).toHaveLength(6));
+  fireEvent.click(screen.getByRole("button", { name: "Fermer" }));
+  fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Enregistrer" }));
+  const disk = await screen.findByRole("alertdialog", { name: "« logo.svg » a changé sur le disque" });
+  expect(disk.querySelector("p")?.textContent).toBe(
+    "À gauche, le fichier a été modifié à 10:42 par un autre programme, après l’ouverture de cet écran. L’enregistrer remplacerait ce changement ; l’ancienne version irait à la corbeille.",
+  );
+  expect([...disk.querySelectorAll("button")].map((b) => [b.textContent, b.className])).toEqual([
+    ["Annuler", "hold-modal-button is-left"],
+    ["Recharger le fichier", "hold-modal-button"],
+    ["Enregistrer quand même", "hold-modal-button"],
+  ]);
+  expect(calls("compare_files_close")).toEqual([]);
+  fireEvent.click(within(disk).getByRole("button", { name: "Enregistrer quand même" }));
+  await waitFor(() => expect(calls("compare_files_close")).toEqual([{ id: 4 }]));
+  expect(calls("compare_files_save")).toEqual([
+    { id: 4, side: "left", force: false },
+    { id: 4, side: "left", force: true },
+    { id: 4, side: "right", force: false },
+  ]);
+});
+
+test("changed on the disk: « Recharger le fichier » reloads that side, saves the other, and the screen stays; Annuler, Échap", async () => {
+  saves = [{ kind: "changedOnDisk", at: "25/12/2026 10:42" }];
+  render(<CompareFilesDialog view={bothChanged()} />);
+  await waitFor(() => expect(rows()).toHaveLength(6));
+  fireEvent.click(screen.getByRole("button", { name: "Fermer" }));
+  fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Enregistrer" }));
+  const disk = await screen.findByRole("alertdialog", { name: "« logo.svg » a changé sur le disque" });
+  // (another day: « le 25/12/2026 10:42 »)
+  expect(disk.querySelector("p")?.textContent).toMatch(/^À gauche, le fichier a été modifié le 25\/12\/2026 10:42 par un autre programme/);
+  fireEvent.click(within(disk).getByRole("button", { name: "Recharger le fichier" }));
+  await waitFor(() => expect(calls("compare_files_save")).toHaveLength(2));
+  expect(calls("compare_files_reload")).toEqual([{ id: 4, side: "left" }]);
+  expect(calls("compare_files_save")[1]).toEqual({ id: 4, side: "right", force: false });
+  expect(calls("compare_files_close")).toEqual([]);
+  // (Ctrl S again, changed on the disk again: Échap is « Annuler », nothing saved, nothing closed)
+  saves = [{ kind: "changedOnDisk", at: "10:42" }];
+  fireEvent.keyDown(screen.getByRole("table"), { key: "s", ctrlKey: true });
+  const again = await screen.findByRole("alertdialog");
+  fireEvent.keyDown(within(again).getByRole("button", { name: "Annuler" }), { key: "Escape" });
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(calls("compare_files_save")).toHaveLength(3);
+  expect(calls("compare_files_close")).toEqual([]);
+});
+
+test("a drive without a recycle bin (decision 242): asked, « Enregistrer quand même » forces; Ctrl S does not close", async () => {
+  saves = [{ kind: "noRecycleBin" }];
+  const changed = { ...view("differences"), left: { ...view("differences").left, modified: true } };
+  render(<CompareFilesDialog view={changed} />);
+  await waitFor(() => expect(rows()).toHaveLength(6));
+  fireEvent.keyDown(screen.getByRole("table"), { key: "s", ctrlKey: true });
+  const ask = await screen.findByRole("alertdialog", { name: "Enregistrer « logo.svg » ?" });
+  expect(ask.querySelector("p")?.textContent).toBe(
+    "Ce lecteur n’a pas de corbeille : l’ancienne version de « logo.svg », à gauche, sera remplacée pour de bon.",
+  );
+  expect([...ask.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Annuler", "Enregistrer quand même"]);
+  fireEvent.click(within(ask).getByRole("button", { name: "Enregistrer quand même" }));
+  await waitFor(() => expect(calls("compare_files_save")).toHaveLength(2));
+  expect(calls("compare_files_save")[1]).toEqual({ id: 4, side: "left", force: true });
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(calls("compare_files_close")).toEqual([]);
+});
+
+test("typing on through a recount (Entrée, then a key before the new rows): the text sent is the one on screen (review-qa, M2)", async () => {
+  const { rerender } = render(<CompareFilesDialog view={view("differences")} />);
+  await waitFor(() => expect(rows()).toHaveLength(6));
+  typeLeft(1, "A\nB");
+  await waitFor(() => expect(calls("compare_files_edit")).toHaveLength(1));
+  const cell = typeLeft(1, "A\nBC");
+  // (Rust's recount of « A\nB »: row 1 is « A », a new row « B » on the left alone; the others move down)
+  const r = fixture.rows.rows;
+  const v3 = [
+    r[0],
+    { ...r[1], left: { ...r[1]!.left!, text: "A", changed: [] } },
+    { kind: "left", left: { number: 3, text: "B", changed: [] }, right: null, diff: 0 },
+    ...r.slice(2).map((row) => ({ ...row, left: row.left && { ...row.left, number: row.left.number + 1 } })),
+  ];
+  invoke.mockImplementation((cmd: string, args: { start: number; count: number }) =>
+    Promise.resolve(
+      cmd === "compare_files_lines"
+        ? { version: 3, start: args.start, total: v3.length, rows: v3.slice(args.start, args.start + args.count) }
+        : undefined,
+    ),
+  );
+  rerender(<CompareFilesDialog view={{ ...view("differences"), version: 3 }} />);
+  // (the recount's rows wait: the text on screen stays, and goes whole)
+  await waitFor(() => expect(calls("compare_files_edit")).toHaveLength(2));
+  expect(rows()[1]!.querySelector('[data-edit$=":left"]')).toBe(cell);
+  const want = ['<svg width="64" height="64">', "A", "BC", ...r.slice(2).flatMap((row) => (row.left ? [row.left.text] : []))].join("\n");
+  expect(calls("compare_files_edit")[1]!.text).toBe(want);
+});
+
+test("the caret goes back to its place in the whole side once the next version is drawn", async () => {
+  const { rerender } = render(<CompareFilesDialog view={view("differences")} />);
+  await waitFor(() => expect(rows()).toHaveLength(6));
+  // (the caret in row 3's left, at 5: once the recount splits a row before it in two, the same place is in row 4)
+  const r = fixture.rows.rows;
+  const cell = rows()[3]!.querySelector<HTMLElement>('[data-edit$=":left"]')!;
+  // (jsdom gives the focus to a contenteditable only with a tabindex; the WebView without)
+  cell.tabIndex = -1;
+  cell.focus();
+  const range = document.createRange();
+  range.setStart(cell.firstChild!, 5);
+  range.collapse(true);
+  document.getSelection()!.removeAllRanges();
+  document.getSelection()!.addRange(range);
+  const v3 = [
+    r[0],
+    { kind: "left", left: { number: 2, text: r[1]!.left!.text, changed: [] }, right: null, diff: 0 },
+    { ...r[1], left: null },
+    ...r.slice(2),
+  ];
+  invoke.mockImplementation((cmd: string, args: { start: number; count: number }) =>
+    Promise.resolve(
+      cmd === "compare_files_lines"
+        ? { version: 3, start: args.start, total: v3.length, rows: v3.slice(args.start, args.start + args.count) }
+        : undefined,
+    ),
+  );
+  rerender(<CompareFilesDialog view={{ ...view("differences"), version: 3 }} />);
+  await waitFor(() => expect(rows()).toHaveLength(7));
+  const now = rows()[4]!.querySelector<HTMLElement>('[data-edit$=":left"]')!;
+  expect(now.textContent).toBe("  <title>Logo</title>");
+  expect(now.contains(document.getSelection()!.anchorNode)).toBe(true);
+  expect(document.getSelection()!.anchorOffset).toBe(5);
 });
 
 test("spaces ignored: the count in bold, what is ignored and the place after it", () => {
@@ -298,9 +484,10 @@ test("a new version asks the rows again; an older slice never replaces newer row
   const { rerender } = render(<CompareFilesDialog view={view("differences")} />);
   await waitFor(() => expect(rows()).toHaveLength(6));
   rerender(<CompareFilesDialog view={{ ...view("differences"), version: 3 }} />);
-  // (the slice answered is still of version 2: older than the screen's, not shown)
+  // (the slice answered is still of version 2: older than the screen's; the rows on screen stay, without their arrows)
   await waitFor(() => expect(calls("compare_files_lines")).toHaveLength(2));
-  expect(screen.queryAllByRole("row")).toHaveLength(0);
+  expect(rows()).toHaveLength(6);
+  expect(screen.queryAllByRole("button", { name: "←" })).toHaveLength(0);
 });
 
 test("marked: the changed parts in UTF-16 units, overlapping or empty ones left", () => {
