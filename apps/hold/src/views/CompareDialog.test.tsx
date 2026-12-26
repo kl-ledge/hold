@@ -381,6 +381,20 @@ test("under the viewer (F3), the window waits below it; the list has the keyboar
   expect(document.activeElement).toBe(list);
 });
 
+test("under « Comparer les fichiers », the window is not drawn; it comes back as it was, the list with the keyboard", () => {
+  const { rerender, container } = render(<CompareDialog view={view()} />);
+  const list = screen.getByRole("table", { name: "Comparaison" });
+  rerender(<CompareDialog view={view()} under covered />);
+  const backdrop = container.querySelector<HTMLElement>(".hold-modal-backdrop")!;
+  expect(backdrop.hidden).toBe(true);
+  // (kept, not drawn again: the same list, its cursor where it was)
+  expect(screen.getByRole("table", { name: "Comparaison", hidden: true })).toBe(list);
+  list.blur();
+  rerender(<CompareDialog view={view()} />);
+  expect(backdrop.hidden).toBe(false);
+  expect(document.activeElement).toBe(list);
+});
+
 /** A confirmation as Rust publishes it (`SyncConfirmView`). */
 const confirm = (over: Partial<SyncConfirmView> = {}): SyncConfirmView => ({
   toRight: { label: "Copier vers la droite : 2 fichiers, 470 Ko", extra: null, on: true, enabled: true },

@@ -286,9 +286,11 @@ test("the verdict alone: the same bytes, not text, too big, a file not read; no 
   expect(calls("compare_files_lines")).toEqual([]);
 });
 
-test("while reading: the heads and a status, no bar", () => {
+test("while reading: the heads, then after 300 ms a status, no bar", async () => {
   render(<CompareFilesDialog view={view("reading")} />);
-  expect(screen.getByRole("status").textContent).toBe("Lecture des deux fichiers…");
+  // (not at once: no flash on a quick opening)
+  expect(screen.queryByRole("status")).toBeNull();
+  await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Lecture des deux fichiers…"));
   expect(screen.queryByRole("table")).toBeNull();
 });
 
@@ -315,4 +317,27 @@ test("marked: the changed parts in UTF-16 units, overlapping or empty ones left"
   const m = screen.getByTestId("m");
   expect(m.textContent).toBe("a😀bc");
   expect([...m.querySelectorAll("mark")].map((x) => x.textContent)).toEqual(["😀"]);
+});
+
+test("marked: a changed blank shows « · » or « ⇥ », its text the real character", () => {
+  render(
+    <div data-testid="m">
+      {marked({
+        number: 1,
+        text: "a \tb c d",
+        changed: [
+          [1, 3],
+          [4, 7],
+        ],
+      })}
+    </div>,
+  );
+  const m = screen.getByTestId("m");
+  expect(m.textContent).toBe("a \tb c d");
+  // (a part of blanks alone shows them; « c d », changed words, keeps its space plain)
+  expect([...m.querySelectorAll(".hold-cmpf-blank")].map((x) => [x.textContent, x.getAttribute("data-blank")])).toEqual([
+    [" ", "·"],
+    ["\t", "⇥"],
+  ]);
+  expect(m.querySelectorAll("mark")[1]?.textContent).toBe(" c ");
 });
