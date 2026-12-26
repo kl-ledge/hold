@@ -314,6 +314,7 @@ impl Tab {
             file: file.clone(),
             inner: folder.to_string(),
             kind: String::new(),
+            editable: false,
         })
     }
 
@@ -846,6 +847,7 @@ impl Core {
             file: file.clone(),
             inner: inner.clone(),
             kind: String::new(),
+            editable: false,
         };
         let dir = PathBuf::from(&*e.name);
         self.go(p, t, Step::To(dir.clone()), fx);

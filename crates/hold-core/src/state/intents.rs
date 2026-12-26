@@ -1206,6 +1206,7 @@ impl Core {
                 file: file.clone(),
                 inner: String::new(),
                 kind: String::new(),
+                editable: false,
             })),
             _ => None,
         };
