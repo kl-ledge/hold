@@ -2048,6 +2048,7 @@ const CUT = [
     detail: "812 sur 1\u00a0248 fichiers · coupée le 25/12 à 10:58",
     missing: null,
     resumeOff: null,
+    refused: null,
   },
   {
     id: 2,
@@ -2057,6 +2058,7 @@ const CUT = [
     detail: "1 sur 3 éléments · coupée le 25/12 à 10:58",
     missing: "F: n’est pas branché : branchez-le pour reprendre.",
     resumeOff: "F: n’est pas branché",
+    refused: null,
   },
 ];
 LOT6.reprise = (s) => {

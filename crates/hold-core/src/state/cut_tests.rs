@@ -251,7 +251,10 @@ fn the_window_stays_while_a_cut_copy_waits() {
         },
     ]);
     core.show_cut_copies();
-    core.act(Action::ShowQueue, 10, 1);
+    if !super::cut::SHOW_CUT_COPIES {
+        // (the window did not open by itself at the start: ShowQueue opens it on its cards)
+        core.act(Action::ShowQueue, 10, 1);
+    }
     assert_eq!(core.ops.window, OpsWindow::Open, "opened on its cards");
     let ids: Vec<_> = (core.cut_view(true).unwrap().0.iter())
         .map(|c| c.id)

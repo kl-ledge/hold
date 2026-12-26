@@ -1422,6 +1422,8 @@ export interface CutCard {
   missing: string | null;
   /** « Reprendre » greyed, with this tip: `F: n’est pas branché`; `null` while it can resume. */
   resumeOff: string | null;
+  /** Why its last « Reprendre » did nothing, the card having come back (decision 138), in coral: `E:\Photos est introuvable : rien n'a été repris, la copie reste coupée.`; `null` when it was not resumed. */
+  refused: string | null;
 }
 
 /** The indicator in the title bar, while the window is tucked away. */

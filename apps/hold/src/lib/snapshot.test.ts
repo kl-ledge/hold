@@ -52,6 +52,10 @@ test("the copies cut short Rust writes (lot 8, PR 12) pass the check, the window
   expect(isSnapshot(withCard({ percent: 101 }))).toBe(false);
   expect(isSnapshot(withCard({ id: -1 }))).toBe(false);
   expect(isSnapshot(withCard({ missing: 3 }))).toBe(false);
+  expect(cutCopies.ops.cut.map((c) => c.refused)).toEqual([null, null]);
+  expect(isSnapshot(withCard({ refused: "E:\\Photos est introuvable : rien n'a été repris, la copie reste coupée." }))).toBe(true);
+  expect(isSnapshot(withCard({ refused: 1 }))).toBe(false);
+  expect(isSnapshot(withCard({ refused: undefined }))).toBe(false);
   expect(isSnapshot(withCard({ title: undefined }))).toBe(false);
   expect(isSnapshot({ ...cut, ops: { ...cutCopies.ops, cutNote: 1 } })).toBe(false);
 });

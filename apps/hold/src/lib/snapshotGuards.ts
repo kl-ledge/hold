@@ -523,7 +523,8 @@ function isCut(value: unknown): value is CutCard {
     value.percent <= 100 &&
     typeof value.detail === "string" &&
     isNullableString(value.missing) &&
-    isNullableString(value.resumeOff)
+    isNullableString(value.resumeOff) &&
+    isNullableString(value.refused)
   );
 }
 

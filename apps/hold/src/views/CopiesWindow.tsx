@@ -111,6 +111,7 @@ function Cut({ cut }: { cut: CutCard }) {
       </span>
       <span className="hold-copy-detail">{cut.detail}</span>
       {cut.missing !== null && <span className="l8-cut-say is-missing">{cut.missing}</span>}
+      {cut.refused !== null && <span className="l8-cut-say is-missing">{cut.refused}</span>}
       <div className="hold-copy-buttons">
         <button
           type="button"
