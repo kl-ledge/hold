@@ -1,8 +1,11 @@
 //! The secrets of the connections (spec, « Secrets »; choice 4): a password, an S3 secret key
 //! or a key's passphrase, kept by Windows' Credential Manager, one target per connection and
 //! per secret (`Hold/<id>/password`…). The store is a trait: `hold-win` has Windows' one
-//! (`credentials.rs`), the tests [`MemoryStore`]. A [`Secret`] never shows: its `Debug` and its
-//! `Serialize` write `•••`, and it is wiped from memory when it goes (`zeroize`).
+//! (`credentials.rs`), the tests [`MemoryStore`]. A [`Secret`] never shows: its `Debug` writes
+//! `•••`, it has no `Serialize` (writing one is a compile error, not a wrong value), and it is
+//! wiped from memory when it goes (`zeroize`). Every secret kept carries the server it was
+//! typed for ([`Connection::server`](super::Connection::server)): read for another one, it is
+//! absent (decision 159).
 
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
@@ -41,12 +44,6 @@ impl std::fmt::Debug for Secret {
     }
 }
 
-impl serde::Serialize for Secret {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(HIDDEN)
-    }
-}
-
 impl<'de> serde::Deserialize<'de> for Secret {
     /// From the view's intent, the text typed.
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -76,13 +73,18 @@ impl SecretSlot {
     pub const ALL: [SecretSlot; 3] = [Self::Password, Self::SecretKey, Self::Passphrase];
 
     /// Its target in the Credential Manager: `Hold/<id>/password`, never the connection's name.
-    pub fn target(self, id: ConnectionId) -> String {
+    /// `None` for a connection of a day (`t<n>`): its identifiers start again at each launch, so
+    /// its secret stays in memory and is never kept (decision 159).
+    pub fn target(self, id: ConnectionId) -> Option<String> {
+        if matches!(id, ConnectionId::Typed(_)) {
+            return None;
+        }
         let what = match self {
             Self::Password => "password",
             Self::SecretKey => "secret-key",
             Self::Passphrase => "passphrase",
         };
-        format!("Hold/{id}/{what}")
+        Some(format!("Hold/{id}/{what}"))
     }
 
     /// « Le mot de passe », « La clé secrète », « La phrase de passe », for the alert line.
@@ -116,19 +118,22 @@ impl StoreError {
 
 /// Where the secrets are kept. Every call may block on Windows: off the window's thread.
 pub trait SecretStore: Send + Sync {
-    /// Writes `secret` at `target`, replacing what was there.
+    /// Writes `secret` at `target` for `server` (not a secret: `sftp://deploy@vps:22`),
+    /// replacing what was there.
     ///
     /// # Errors
     ///
     /// What Windows answered.
-    fn put(&self, target: &str, secret: &Secret) -> Result<(), StoreError>;
+    fn put(&self, target: &str, server: &str, secret: &Secret) -> Result<(), StoreError>;
 
-    /// The secret at `target`; `None` when there is none.
+    /// The secret at `target`, if it was kept for `server`; `None` when there is none, or when
+    /// it was kept for another server (an identifier given again after `settings.json` was
+    /// reset or restored): that one is then removed, never sent (decision 159).
     ///
     /// # Errors
     ///
     /// What Windows answered (the secret is then asked again).
-    fn get(&self, target: &str) -> Result<Option<Secret>, StoreError>;
+    fn get(&self, target: &str, server: &str) -> Result<Option<Secret>, StoreError>;
 
     /// Removes the secret at `target`; none there is not an error.
     ///
@@ -146,8 +151,8 @@ pub trait SecretStore: Send + Sync {
 /// What Windows answered.
 pub fn forget(store: &dyn SecretStore, id: ConnectionId) -> Result<(), StoreError> {
     let mut first = Ok(());
-    for slot in SecretSlot::ALL {
-        if let Err(e) = store.delete(&slot.target(id)) {
+    for target in SecretSlot::ALL.iter().filter_map(|slot| slot.target(id)) {
+        if let Err(e) = store.delete(&target) {
             first = first.and(Err(e));
         }
     }
@@ -158,7 +163,7 @@ pub fn forget(store: &dyn SecretStore, id: ConnectionId) -> Result<(), StoreErro
 /// be told to fail, as Windows may.
 #[derive(Default)]
 pub struct MemoryStore {
-    kept: Mutex<HashMap<String, Secret>>,
+    kept: Mutex<HashMap<String, (String, Secret)>>,
     failing: Mutex<Option<String>>,
 }
 
@@ -175,7 +180,7 @@ impl MemoryStore {
         t
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Secret>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, (String, Secret)>> {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -188,15 +193,24 @@ impl MemoryStore {
 }
 
 impl SecretStore for MemoryStore {
-    fn put(&self, target: &str, secret: &Secret) -> Result<(), StoreError> {
+    fn put(&self, target: &str, server: &str, secret: &Secret) -> Result<(), StoreError> {
         self.check()?;
-        self.lock().insert(target.to_string(), secret.clone());
+        self.lock()
+            .insert(target.to_string(), (server.to_string(), secret.clone()));
         Ok(())
     }
 
-    fn get(&self, target: &str) -> Result<Option<Secret>, StoreError> {
+    fn get(&self, target: &str, server: &str) -> Result<Option<Secret>, StoreError> {
         self.check()?;
-        Ok(self.lock().get(target).cloned())
+        let mut kept = self.lock();
+        match kept.get(target) {
+            Some((for_server, secret)) if for_server == server => Ok(Some(secret.clone())),
+            Some(_) => {
+                kept.remove(target);
+                Ok(None)
+            }
+            None => Ok(None),
+        }
     }
 
     fn delete(&self, target: &str) -> Result<(), StoreError> {
@@ -217,7 +231,6 @@ mod tests {
         let s = Secret::new(TYPED);
         assert_eq!(format!("{s:?}"), "•••");
         assert_eq!(format!("{:?}", Some(&s)), "Some(•••)");
-        assert_eq!(serde_json::to_string(&s).unwrap(), "\"•••\"");
         let read: Secret = serde_json::from_str(&format!("\"{TYPED}\"")).unwrap();
         assert_eq!(read.expose(), TYPED);
     }
@@ -225,27 +238,65 @@ mod tests {
     #[test]
     fn targets_name_the_id_never_the_name() {
         let id = ConnectionId::Saved(3);
-        assert_eq!(SecretSlot::Password.target(id), "Hold/c3/password");
-        assert_eq!(SecretSlot::SecretKey.target(id), "Hold/c3/secret-key");
-        assert_eq!(SecretSlot::Passphrase.target(id), "Hold/c3/passphrase");
+        assert_eq!(
+            SecretSlot::Password.target(id).as_deref(),
+            Some("Hold/c3/password")
+        );
+        assert_eq!(
+            SecretSlot::SecretKey.target(id).as_deref(),
+            Some("Hold/c3/secret-key")
+        );
+        assert_eq!(
+            SecretSlot::Passphrase.target(id).as_deref(),
+            Some("Hold/c3/passphrase")
+        );
+        // a connection of a day keeps nothing: its t1 is another server at the next launch
+        for slot in SecretSlot::ALL {
+            assert_eq!(slot.target(ConnectionId::Typed(1)), None);
+        }
+    }
+
+    #[test]
+    fn a_secret_kept_for_another_server_is_absent_and_removed() {
+        let store = MemoryStore::default();
+        let target = "Hold/c1/password";
+        store
+            .put(target, "sftp://deploy@vps-old:22", &Secret::new(TYPED))
+            .unwrap();
+        assert_eq!(
+            store
+                .get(target, "sftp://deploy@vps-old:22")
+                .unwrap()
+                .unwrap()
+                .expose(),
+            TYPED
+        );
+        // settings.json reset: c1 is given again, to another server
+        assert_eq!(store.get(target, "sftp://root@other:22").unwrap(), None);
+        assert!(store.targets().is_empty(), "the old secret is removed");
+        assert_eq!(store.get(target, "sftp://deploy@vps-old:22").unwrap(), None);
     }
 
     #[test]
     fn two_connections_have_their_own_secrets_and_forgetting_one_keeps_the_other() {
         let store = MemoryStore::default();
         let (a, b) = (ConnectionId::Saved(1), ConnectionId::Saved(2));
+        let t = |slot: SecretSlot, id| slot.target(id).unwrap();
         store
-            .put(&SecretSlot::Password.target(a), &Secret::new("a"))
+            .put(&t(SecretSlot::Password, a), "s", &Secret::new("a"))
             .unwrap();
         store
-            .put(&SecretSlot::Password.target(b), &Secret::new("b"))
+            .put(&t(SecretSlot::Password, b), "s", &Secret::new("b"))
             .unwrap();
         store
-            .put(&SecretSlot::Passphrase.target(a), &Secret::new("p"))
+            .put(&t(SecretSlot::Passphrase, a), "s", &Secret::new("p"))
             .unwrap();
         forget(&store, a).unwrap();
         assert_eq!(store.targets(), vec!["Hold/c2/password".to_string()]);
-        let kept = store.get(&SecretSlot::Password.target(b)).unwrap().unwrap();
+        let kept = store
+            .get(&t(SecretSlot::Password, b), "s")
+            .unwrap()
+            .unwrap();
         assert_eq!(kept.expose(), "b");
     }
 
@@ -254,7 +305,7 @@ mod tests {
         let store = MemoryStore::default();
         store.fail_with(Some("accès refusé (5)"));
         let e = store
-            .put("Hold/c1/password", &Secret::new(TYPED))
+            .put("Hold/c1/password", "s", &Secret::new(TYPED))
             .unwrap_err();
         assert_eq!(
             e.alert(SecretSlot::Password),
@@ -266,6 +317,6 @@ mod tests {
         );
         assert!(!format!("{e:?}").contains(TYPED));
         store.fail_with(None);
-        assert_eq!(store.get("Hold/c1/password").unwrap(), None);
+        assert_eq!(store.get("Hold/c1/password", "s").unwrap(), None);
     }
 }
