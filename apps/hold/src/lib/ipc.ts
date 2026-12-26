@@ -10,7 +10,7 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
-import { intent } from "./intentOrder";
+import { afterIntents, intent } from "./intentOrder";
 import type {
   Action,
   Advanced,
@@ -890,15 +890,17 @@ export const compareFilesRedo = (id: number) => intent<void>("compare_files_redo
 export const compareFilesCopyTo = (id: number, side: FileSide) => intent<void>("compare_files_copy_to", { id, side });
 
 /**
- * « Enregistrer à gauche » (or à droite), Ctrl S: the side written, its old version to the recycle bin (decision 240). It
- * goes after the intents sent before it (the last edit first), and answers what it did: the screen closes on `saved` only.
+ * « Enregistrer à gauche » (or à droite), Ctrl S: the side written, its old version to the recycle bin (decision 240). A
+ * command that waits for the writing (dev-rust, 14:16Z), not an intent: it is asked once the intents sent before it are in
+ * Hold's queue (the last edit first), and answers what it did. The screen closes on `saved` only.
  * @param id - The screen's number.
  * @param side - The file saved.
  * @param force - « Enregistrer quand même », after `changedOnDisk` or `noRecycleBin`: written anyway (never past a refusal).
  * @returns What it did.
  */
 export const compareFilesSave = async (id: number, side: FileSide, force: boolean): Promise<CompareFilesSaved> => {
-  const saved = await intent<unknown>("compare_files_save", { id, side, force });
+  await new Promise<void>((queued) => afterIntents(queued));
+  const saved = await invoke<unknown>("compare_files_save", { id, side, force });
   if (!isCompareFilesSaved(saved)) throw new Error("invalid compare files saved");
   return saved;
 };
