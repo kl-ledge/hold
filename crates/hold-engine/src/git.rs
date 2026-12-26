@@ -134,7 +134,9 @@ const STATUS: [&str; 7] = [
     "-z",
     "--untracked-files=normal",
     "--ignored=matching",
-    "--ignore-submodules=dirty",
+    // (decision 209: a submodule's state is not shown; git still reads its HEAD, which
+    // reach::leaves checks first)
+    "--ignore-submodules=all",
 ];
 
 /// Added to [`STATUS`] in a partial clone: identical contents only.
