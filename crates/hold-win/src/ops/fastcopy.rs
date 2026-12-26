@@ -241,23 +241,41 @@ struct Plan {
 
 /// The volume serial and file index of `p` (a file or a folder; links are not followed).
 fn file_id(p: &Path) -> Option<(u32, u64)> {
+    crate::archive_sys::file_id(&look_at(p).ok()?).ok()
+}
+
+/// `p` (a file, a folder or a link itself) open for what Windows says of it, not for its bytes.
+fn look_at(p: &Path) -> std::io::Result<std::fs::File> {
     use std::os::windows::fs::OpenOptionsExt;
     // (std opens long paths and resolves `..`; no access rights needed, folders too)
     const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
     const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-    let f = std::fs::OpenOptions::new()
+    std::fs::OpenOptions::new()
         .access_mode(0)
         .share_mode(7)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(p)
-        .ok()?;
-    crate::archive_sys::file_id(&f).ok()
 }
 
 /// The volume serial and file index of `p` as one number (links are not followed): what
 /// tells an item from another that took its name. `None` where the file system gives none.
 pub fn file_number(p: &Path) -> Option<u128> {
-    let (volume, index) = file_id(p)?;
+    number(file_id(p)?)
+}
+
+/// What Windows says of `p`, and its [`file_number`], by opening it once.
+pub fn look(p: &Path) -> Option<(std::fs::Metadata, Option<u128>)> {
+    let p = crate::wide::verbatim(p);
+    if let Ok(f) = look_at(&p)
+        && let Ok(m) = f.metadata()
+    {
+        return Some((m, crate::archive_sys::file_id(&f).ok().and_then(number)));
+    }
+    // (one that does not open can still be listed)
+    Some((std::fs::symlink_metadata(&p).ok()?, None))
+}
+
+fn number((volume, index): (u32, u64)) -> Option<u128> {
     (index != 0 && index != u64::MAX).then_some((u128::from(volume) << 64) | u128::from(index))
 }
 
@@ -720,6 +738,8 @@ struct Run<'a> {
     /// The folders where a new file could not be given its name: they take files, and let none be
     /// renamed. Files are written there under their own name.
     no_rename: Mutex<HashSet<PathBuf>>,
+    /// The temporary files another program held when they were to go: tried again at the end.
+    parts: Mutex<Vec<PathBuf>>,
     total: u64,
     done: AtomicU64,
     /// Turned non-zero to stop CopyFile2 (it removes the partial file).
@@ -738,6 +758,7 @@ impl Run<'_> {
             stem: None,
             tracker,
             no_rename: Mutex::default(),
+            parts: Mutex::default(),
             total: total.max(1),
             done: AtomicU64::new(0),
             cancel: AtomicI32::new(0),
@@ -807,23 +828,7 @@ impl Run<'_> {
     /// starts the clock again, as does none: the bytes before it do not count at the new one.
     fn throttle(&self, bytes: u64) {
         let limit = self.tracker.limit.load(Ordering::Relaxed);
-        let wait = {
-            let mut c = lock(&self.clock);
-            if limit != c.2 {
-                *c = (Instant::now(), 0, limit);
-            }
-            if limit == 0 {
-                return;
-            }
-            c.1 += bytes;
-            let due = Duration::from_secs_f64(c.1 as f64 / limit as f64);
-            let wait = due.saturating_sub(c.0.elapsed());
-            // (a late clock, after a long stall, gives no burst: at most a second ahead)
-            if c.0.elapsed() > due + Duration::from_secs(1) {
-                *c = (Instant::now(), 0, limit);
-            }
-            wait
-        };
+        let wait = self.owe(bytes, limit);
         let until = Instant::now() + wait;
         loop {
             let left = until.saturating_duration_since(Instant::now());
@@ -836,6 +841,25 @@ impl Run<'_> {
             }
             std::thread::sleep(left.min(Duration::from_millis(100)));
         }
+    }
+
+    /// `bytes` more on the clock of the speed `limit`: how long they are to be waited for.
+    fn owe(&self, bytes: u64, limit: u64) -> Duration {
+        let mut c = lock(&self.clock);
+        if limit != c.2 {
+            *c = (Instant::now(), 0, limit);
+        }
+        if limit == 0 {
+            return Duration::ZERO;
+        }
+        c.1 += bytes;
+        let due = Duration::from_secs_f64(c.1 as f64 / limit as f64);
+        let wait = due.saturating_sub(c.0.elapsed());
+        // (a late clock, after a long stall, gives no burst: at most a second ahead)
+        if c.0.elapsed() > due + Duration::from_secs(1) {
+            *c = (Instant::now(), 0, limit);
+        }
+        wait
     }
 
     fn report(&self, name: Option<&Path>) {
@@ -918,8 +942,11 @@ fn copy_file(src: &Path, dst: &Path, size: u64, run: &Run) -> windows::core::Res
     // an i32 the run owns for as long.
     // https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-copyfile2
     let r = unsafe { CopyFile2(PCWSTR(s.as_ptr()), PCWSTR(d.as_ptr()), Some(&params)) };
-    // whatever the callback didn't count (an empty file reports no chunk)
-    run.add(size.max(1).saturating_sub(ctx.sent.get()), None);
+    // whatever the callback didn't count (an empty file reports no chunk); waited for once the
+    // file is noted (`run_jobs`): it is the person's from now on
+    let rest = size.max(1).saturating_sub(ctx.sent.get());
+    run.owe(rest, run.tracker.limit.load(Ordering::Relaxed));
+    run.count(rest, None);
     r
 }
 
@@ -1065,7 +1092,7 @@ fn part_name(dst: &Path, tag: &str) -> PathBuf {
 }
 
 /// Removes the temporary file of a copy that did not get its place, read-only as its source or not.
-fn drop_part(tmp: &Path) {
+fn remove_part(tmp: &Path) -> std::io::Result<()> {
     if std::fs::remove_file(tmp).is_err()
         && let Ok(m) = std::fs::symlink_metadata(tmp)
     {
@@ -1073,9 +1100,60 @@ fn drop_part(tmp: &Path) {
         #[allow(clippy::permissions_set_readonly_false)]
         perm.set_readonly(false);
         let _ = std::fs::set_permissions(tmp, perm);
-        if let Err(e) = std::fs::remove_file(tmp) {
-            trace!("fastcopy: {} is left: {e}", tmp.display());
+        std::fs::remove_file(tmp)?;
+    }
+    Ok(())
+}
+
+/// Whether another program holds the file `r` says could not go. (« Access denied » stays so: a
+/// folder where nothing may be deleted.)
+fn is_held(r: &std::io::Result<()>) -> bool {
+    let held = ERROR_SHARING_VIOLATION.0.cast_signed();
+    matches!(r, Err(e) if e.raw_os_error() == Some(held))
+}
+
+/// [`remove_part`] of what a run that was cut left: tried once.
+fn drop_old_part(tmp: &Path) {
+    if let Err(e) = remove_part(tmp) {
+        trace!("fastcopy: {} is left: {e}", tmp.display());
+    }
+}
+
+/// [`remove_part`]; one that another program holds waits for [`drop_parts_left`].
+fn drop_part(tmp: &Path, run: &Run) {
+    let gone = remove_part(tmp);
+    if is_held(&gone) {
+        lock(&run.parts).push(tmp.to_path_buf());
+    } else if let Err(e) = gone {
+        trace!("fastcopy: {} is left: {e}", tmp.display());
+    }
+}
+
+/// How long, in all, the temporary files left are tried again; and once the copies are cancelled,
+/// which Hold's end does too, and does not wait for long.
+const PARTS_WAIT: Duration = Duration::from_secs(2);
+const PARTS_WAIT_CANCELLED: Duration = Duration::from_millis(500);
+
+/// The end of a run: removes the temporary files that could not go when their copy ended.
+fn drop_parts_left(run: &Run) {
+    let since = Instant::now();
+    let mut left = std::mem::take(&mut *lock(&run.parts));
+    loop {
+        left.retain(|tmp| is_held(&remove_part(tmp)));
+        if left.is_empty() {
+            return;
         }
+        let wait = match run.cancelled() {
+            true => PARTS_WAIT_CANCELLED,
+            false => PARTS_WAIT,
+        };
+        if since.elapsed() >= wait {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    for tmp in left {
+        trace!("fastcopy: {} is left", tmp.display());
     }
 }
 
@@ -1083,8 +1161,8 @@ fn drop_part(tmp: &Path) {
 /// there by an older process of the same number goes first.)
 fn copy_to_part(j: &Job, tag: &str, run: &Run) -> windows::core::Result<PathBuf> {
     let tmp = part_name(&j.dst, tag);
-    drop_part(&tmp);
-    copy_file(&j.src, &tmp, j.size, run).inspect_err(|_| drop_part(&tmp))?;
+    drop_part(&tmp, run);
+    copy_file(&j.src, &tmp, j.size, run).inspect_err(|_| drop_part(&tmp, run))?;
     Ok(tmp)
 }
 
@@ -1100,7 +1178,7 @@ fn copy_new(j: &Job, tag: &str, run: &Run) -> windows::core::Result<()> {
     let Err(e) = give_name(&tmp, &j.dst, &|| run.cancelled()) else {
         return Ok(());
     };
-    drop_part(&tmp);
+    drop_part(&tmp, run);
     let denied = e.code() == ERROR_ACCESS_DENIED.to_hresult();
     let held = e.code() == ERROR_SHARING_VIOLATION.to_hresult();
     if !(denied || held) || run.cancelled() || std::fs::symlink_metadata(&j.dst).is_ok() {
@@ -1158,7 +1236,7 @@ fn run_job(j: &Job, tag: &str, run: &Run) -> Result<(), NotReplaced> {
         Op::Copy if j.replace => {
             let tmp = copy_to_part(j, tag, run)?;
             // the new content is whole beside it: only now is the old one let go
-            replace_into(&tmp, &j.dst, j.only, run.tracker).inspect_err(|_| drop_part(&tmp))
+            replace_into(&tmp, &j.dst, j.only, run.tracker).inspect_err(|_| drop_part(&tmp, run))
         }
         Op::Copy => Ok(copy_new(j, tag, run)?),
     }
@@ -1335,11 +1413,13 @@ fn run_jobs(
 ) -> Outcome {
     let mut unmade = Vec::new();
     for d in &p.dirs {
-        if let Err(e) = std::fs::create_dir(d)
-            && e.kind() != std::io::ErrorKind::AlreadyExists
-        {
-            trace!("fastcopy: mkdir {}: {e}", d.display());
-            unmade.push((d.clone(), fileops::hresult(&e)));
+        match std::fs::create_dir(d) {
+            Ok(()) if !moving => tracker.lands(d),
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+                trace!("fastcopy: mkdir {}: {e}", d.display());
+                unmade.push((d.clone(), fileops::hresult(&e)));
+            }
+            _ => {}
         }
     }
     let from: HashMap<&PathBuf, &PathBuf> = match unmade.is_empty() {
@@ -1356,6 +1436,8 @@ fn run_jobs(
     let next = AtomicUsize::new(0);
     let failed = Mutex::new(Vec::new());
     let done = Mutex::new(Vec::new());
+    // (a folder that is only renamed is undone whole)
+    let results: HashSet<&Path> = p.undo.iter().map(|(_, to)| to.as_path()).collect();
     std::thread::scope(|s| {
         for _ in 0..threads.clamp(1, jobs.len().max(1)) {
             s.spawn(|| {
@@ -1372,6 +1454,9 @@ fn run_jobs(
                     let was = copies.then(|| AsCopied::now(&j.src).ok()).flatten();
                     match run_job(j, &run.tag(index(i)), &run) {
                         Ok(()) => {
+                            if j.op == Op::Copy || results.contains(j.dst.as_path()) {
+                                tracker.lands(&j.dst);
+                            }
                             if let Some((jr, ix)) = &journal {
                                 jr.done(ix[i]);
                             }
@@ -1388,11 +1473,16 @@ fn run_jobs(
                             }
                         }
                     }
+                    if j.op == Op::Copy {
+                        // (what the end of the file left to wait for, at the speed limit)
+                        run.throttle(0);
+                    }
                 }
             });
         }
     });
     run.report(None);
+    drop_parts_left(&run);
     if let Some((jr, _)) = &journal {
         jr.sync();
     }
@@ -1644,11 +1734,21 @@ fn finish(
     }
     for (d, fs) in by_dir {
         let t = leftover_tracker(tracker);
-        ok &= absorb_no_shell(
-            fileops::transfer_to_places(kind, &fs, d, t),
-            fs.len(),
-            &mut left,
-        )?;
+        let done = fileops::transfer_to_places(kind, &fs, d, t.clone());
+        // (the shell's engine may spell `d` otherwise: `RUNNER~1`, or another case; what is in a
+        // folder it moved goes with that folder)
+        let landed = std::mem::take(&mut *lock(&t.landed));
+        let depth = d.components().count() + 1;
+        let there = |(p, m, id): fileops::Landed| {
+            let name = p.file_name().filter(|_| p.components().count() == depth)?;
+            Some((d.join(name), m, id))
+        };
+        lock(&tracker.landed).extend(landed.into_iter().filter_map(there));
+        ok &= absorb_no_shell(done, fs.len(), &mut left)?;
+    }
+    if kind == Transfer::Copy {
+        // (those the shell's engine made for the files in them)
+        out.unmade.iter().for_each(|(_, to, _)| tracker.lands(to));
     }
     // the checks: asked for, or a move about to delete its sources (size and time)
     let checked = check(&out.copied, tracker.verify, kind, tracker);
@@ -2130,7 +2230,7 @@ pub fn discard(journal: &Path) {
     let records = super::journal::read(journal).unwrap_or_default();
     for (i, r) in records.iter().filter(|r| r[0] == "J").enumerate() {
         if r.len() >= 6 && r[1] == "c" {
-            drop_part(&part_name(Path::new(&r[5]), &format!("{stem}-{i}")));
+            drop_old_part(&part_name(Path::new(&r[5]), &format!("{stem}-{i}")));
         }
     }
     let _ = std::fs::remove_file(journal);
@@ -2230,7 +2330,7 @@ pub fn resume(journal: &Path, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
     for (i, j) in jobs.into_iter().enumerate() {
         let (src_there, dst_there) = (there(&j.src), there(&j.dst));
         if j.op == Op::Copy {
-            drop_part(&part_name(&j.dst, &format!("{stem}-{i}")));
+            drop_old_part(&part_name(&j.dst, &format!("{stem}-{i}")));
         }
         if !src_there {
             // renamed, or copied and its source removed by the move, before the cut
@@ -2249,7 +2349,7 @@ pub fn resume(journal: &Path, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
                     continue;
                 }
                 // a small file the cut left written in part under its name: copied again
-                drop_part(&j.dst);
+                drop_old_part(&j.dst);
             }
         }
         index.push(i);
