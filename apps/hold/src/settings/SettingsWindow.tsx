@@ -19,7 +19,7 @@ import type { FavoriteAddress, FavoriteRow, KeyBinding, SettingChange, SettingsS
 import { resetCountOf, resetList, SECTION_NAMES, type FactContext } from "./facts";
 import { afterRemoval, favoriteCount } from "./favorites";
 import { AT_REST, BROKEN, changeText, NO_DETAIL, RELOADED, TOAST_MS, type ChangeDetail } from "./footer";
-import { orphansText, useTagOrphans } from "./tags";
+import { CLEARED, orphansText, useTagOrphans } from "./tags";
 import { GEAR } from "./gear";
 import { NOT_SAVED_REST, NOT_YET_SAVED, notSavedDetail, notSavedTitle } from "./notSaved";
 import { keysRestText, KeysSection, rowFound } from "./keys";
@@ -273,7 +273,7 @@ export function SettingsWindow({
   });
 
   // (Affichage's tags on files not found: counted while it is the section shown)
-  const { orphans, forget } = useTagOrphans(shown?.section.id === "display");
+  const { orphans, forget, cleared } = useTagOrphans(shown?.section.id === "display");
 
   if (!shown) return null;
 
@@ -315,7 +315,9 @@ export function SettingsWindow({
             ? NOT_SAVED_REST
             : lost
               ? orphansText(orphans)
-              : (shown.section.rest ?? AT_REST);
+              : cleared && section === "display"
+                ? CLEARED
+                : (shown.section.rest ?? AT_REST);
   const notes = section === "general" ? settings.notes.filter((n) => n.topic === "general") : [];
   return (
     <div className="hold-settings">
@@ -437,7 +439,7 @@ export function SettingsWindow({
             )}
             <div ref={mainRef} hidden={section === "keys"} className="hold-set-form" data-locked={broken ? true : undefined}>
               {shown.blocks.map((block) => (
-                <section key={block.name || "_"} className="hold-set-block">
+                <section key={block.name || "_"} className={block.className ? `hold-set-block ${block.className}` : "hold-set-block"}>
                   {block.name && <h2 className="hold-set-cap">{block.name}</h2>}
                   {block.rows.map((row) => (
                     <SettingRow key={row.id} row={row} found={searching} locked={broken !== null} />
@@ -675,6 +677,12 @@ function ConfirmDialog({
  * @returns The line.
  */
 function SettingRow({ row, found, locked }: { row: Row; found: boolean; locked: boolean }) {
+  if (row.wide)
+    return (
+      <div className="hold-set-wide" data-row={row.id} data-found={found || undefined} aria-disabled={(locked && !row.live) || undefined}>
+        {row.below}
+      </div>
+    );
   return (
     <div className="hold-set-row" data-row={row.id} data-found={found || undefined} aria-disabled={(locked && !row.live) || undefined}>
       <span className="hold-set-label">

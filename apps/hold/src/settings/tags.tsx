@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { TAG_COLORS, TAG_DEFAULT_NAMES } from "../lib/gitTags";
 import { tagForgetOrphans, tagNames, tagOrphans, tagRename } from "../lib/ipc";
 import { send } from "../lib/send";
+import { TOAST_MS } from "./footer";
 import type { TagColor } from "../lib/snapshot";
 
 /**
@@ -29,7 +30,7 @@ export function TagNames() {
     send("tag_rename", tagRename(color, text.trim()));
   };
   return (
-    <div role="list" aria-label="Étiquettes" className="hold-set-list hold-set-tagnames">
+    <div role="list" aria-label="Étiquettes" className="hold-set-list">
       {TAG_COLORS.map((color, i) => (
         <div role="listitem" key={color} className="hold-set-item">
           <span className={`hold-tag-dot is-${color}`} aria-hidden="true" />
@@ -57,13 +58,25 @@ export function TagNames() {
   );
 }
 
+/** How long the bottom line says the tags were removed (as a change's line). */
+export const CLEARED_MS = TOAST_MS;
+
+/** The bottom line once « Les retirer » is done (mockup, scene 24). */
+export const CLEARED = "Les étiquettes des fichiers introuvables sont retirées.";
+
 /**
  * The tags on paths not found, counted while Affichage is shown (spec, « Où elles sont gardées »), and « Les retirer ».
  * @param shown - Affichage is the section shown: counted when it opens.
- * @returns The count (0 while not known) and the removal.
+ * @returns The count (0 while not known), the removal, and `cleared` for a moment once it is done.
  */
-export function useTagOrphans(shown: boolean): { orphans: number; forget: () => void } {
+export function useTagOrphans(shown: boolean): { orphans: number; forget: () => void; cleared: boolean } {
   const [orphans, setOrphans] = useState(0);
+  const [cleared, setCleared] = useState(false);
+  useEffect(() => {
+    if (!cleared) return;
+    const timer = window.setTimeout(() => setCleared(false), CLEARED_MS);
+    return () => window.clearTimeout(timer);
+  }, [cleared]);
   useEffect(() => {
     if (!shown) return;
     let live = true;
@@ -77,11 +90,14 @@ export function useTagOrphans(shown: boolean): { orphans: number; forget: () => 
   }, [shown]);
   const forget = useCallback(() => {
     tagForgetOrphans().then(
-      () => setOrphans(0),
+      () => {
+        setOrphans(0);
+        setCleared(true);
+      },
       (error: unknown) => console.error("tag_forget_orphans failed", error),
     );
   }, []);
-  return { orphans, forget };
+  return { orphans, forget, cleared };
 }
 
 /**
