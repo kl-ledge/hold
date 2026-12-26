@@ -724,6 +724,27 @@ fn an_encrypted_7z_keeps_its_password() {
 
 /// A rename writes a new header only: the 7z's packed data is the same, byte for byte.
 #[test]
+fn the_hidden_file_of_a_rewrite_names_its_process() {
+    let dir = tmp("rewrite-process");
+    let (_file, at) = create_hidden(&dir.join("a.zip"), 'e').unwrap();
+    let name = at.file_name().unwrap().to_string_lossy().into_owned();
+    assert_eq!(rewrite_process(&name), Some(std::process::id()));
+    for other in [
+        ".hold-12-a3.tmp",
+        ".hold-12-3.tmp",
+        ".hold-12-e3.part",
+        ".hold--e3.tmp",
+        ".hold-12-e.tmp",
+        ".hold-x-e3.tmp",
+        "hold-12-e3.tmp",
+        ".hold-12-e3.tmp.old",
+    ] {
+        assert_eq!(rewrite_process(other), None, "{other}");
+    }
+    assert_eq!(rewrite_process(".hold-12-e3.tmp"), Some(12));
+}
+
+#[test]
 fn a_7z_renamed_keeps_its_packed_data() {
     let (_out, arch) = build("t.7z", None);
     let packed = |p: &Path| {

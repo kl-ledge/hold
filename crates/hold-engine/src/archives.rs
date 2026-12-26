@@ -21,7 +21,7 @@ use hold_core::archive::{ArchiveFault, ArchivePlace, Password, Place, opens_on_e
 use hold_core::entry::{Entry, EntryKind};
 use hold_core::listing::{FolderSize, ListError};
 use hold_core::messages;
-use hold_core::ops::Work;
+use hold_core::ops::{Mode, Work};
 use hold_core::state::DestRefused;
 
 use crate::lister::DirSource;
@@ -551,6 +551,7 @@ impl ArchiveFinder for Tables {
                     file: file.to_path_buf(),
                     inner: names.join("/"),
                     kind: String::new(),
+                    editable: hold_archive::is_editable(file),
                 });
             }
         }
@@ -667,7 +668,37 @@ pub(crate) fn refused_as_typed(work: &Work) -> Option<DestRefused> {
         let is_one = opens_on_enter(&name) && std::fs::metadata(dest).ok()?.is_file();
         is_one.then(|| read_only(dest))
     };
-    refused(work).or_else(archive)
+    refused(work)
+        .or_else(archive)
+        .map(|r| in_the_window(r, work))
+}
+
+/// What the window says of `refused`: an archive Hold changes is written in, but only by the
+/// destination the Copy window proposes, and never by a move (lot 8, decisions 223 and 224); one it
+/// does not change stays read only.
+fn in_the_window(refused: DestRefused, work: &Work) -> DestRefused {
+    let editable = refused
+        .archive
+        .as_deref()
+        .is_some_and(hold_archive::is_editable);
+    if !editable {
+        return refused;
+    }
+    let copy = matches!(
+        work,
+        Work::Transfer {
+            mode: Mode::Copy,
+            ..
+        }
+    );
+    let text = match copy {
+        true => messages::COPY_INTO_ARCHIVE_AS_PROPOSED,
+        false => messages::NOT_IN_ARCHIVE,
+    };
+    DestRefused {
+        text: text.to_string(),
+        ..refused
+    }
 }
 
 /// The folders of the disk and, where it has none, those of archives.
