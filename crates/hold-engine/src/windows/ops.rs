@@ -4728,6 +4728,56 @@ mod tests {
             assert_eq!(read(&r("seul-droite.txt")), "d");
         }
 
+        /// The undo of a synchronisation leaves what was changed or added since in the folders it
+        /// copied, whatever side each went to, and takes the rest.
+        #[test]
+        fn an_undo_of_a_sync_leaves_what_changed_in_its_folders() {
+            let b = Scratch::new("sync-undo");
+            let (left, right) = (b.0.join("gauche"), b.0.join("droite"));
+            for dir in [left.join("à droite"), right.join("à gauche")] {
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(dir.join("a.txt"), "a").unwrap();
+                std::fs::write(dir.join("b.txt"), "b").unwrap();
+            }
+            std::fs::write(left.join("seul.txt"), "s").unwrap();
+            let work = Work::Sync {
+                left: left.clone(),
+                right: right.clone(),
+                copies: vec![
+                    copy_to(&left.join("à droite"), &right),
+                    copy_to(&left.join("seul.txt"), &right),
+                    copy_to(&right.join("à gauche"), &left),
+                ],
+                bin: Vec::new(),
+                on_conflict: OnConflict::ReplaceSame,
+                answers: Vec::new(),
+                asked: Vec::new(),
+            };
+            let ctl = OpCtl::answering(|list| panic!("asked: {list:?}"));
+            let out = engine().run(&work, &ctl);
+            assert_eq!(out.done.len(), 3, "{out:?}");
+            std::fs::write(right.join(r"à droite\a.txt"), "de la personne").unwrap();
+            std::fs::write(left.join(r"à gauche\ajouté.txt"), "de la personne").unwrap();
+            let undo = Work::Steps(inverse(&out.done, &out.seen));
+            let back = engine().run(&undo, &OpCtl::answering(|_| Vec::new()));
+            out_of_bin(&back);
+            let names = |dir: PathBuf| {
+                let mut all: Vec<String> = (std::fs::read_dir(dir).unwrap())
+                    .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                    .collect();
+                all.sort();
+                all
+            };
+            assert_eq!(names(right.join("à droite")), ["a.txt"], "{back:?}");
+            assert_eq!(names(left.join("à gauche")), ["ajouté.txt"], "{back:?}");
+            assert!(!right.join("seul.txt").exists());
+            let kept = std::fs::read_to_string(right.join(r"à droite\a.txt")).unwrap();
+            assert_eq!(kept, "de la personne");
+            // (what it copied from is whole)
+            assert_eq!(names(left.join("à droite")), ["a.txt", "b.txt"]);
+            assert_eq!(names(right.join("à gauche")), ["a.txt", "b.txt"]);
+        }
+
         /// The card of a synchronisation goes over all of it, whatever folder each copy goes to:
         /// one total, and what is done never goes back. Nothing goes to the bin.
         #[test]
