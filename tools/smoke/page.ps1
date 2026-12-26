@@ -96,6 +96,22 @@ function Invoke-CardButton([string]$Title, [string]$Label) {
     [Desk]::Click([int]($o.X + $r.x * $r.s), [int]($o.Y + $r.y * $r.s))
 }
 
+# Clicks the button $Label inside $Selector, where the page has it.
+function Invoke-Button([string]$Selector, [string]$Label) {
+    $r = Read-Page @"
+(() => {
+    const button = [...document.querySelectorAll('$Selector button')].find((b) => b.textContent === $(ConvertTo-Json $Label));
+    if (!button) return null;
+    const r = button.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2, s: devicePixelRatio };
+})()
+"@
+    if (-not $r) { throw "no button « $Label » in « $Selector »" }
+    Assert-Front
+    $o = [Desk]::Client($script:Window)
+    [Desk]::Click([int]($o.X + $r.x * $r.s), [int]($o.Y + $r.y * $r.s))
+}
+
 # The colour the last picture has inside the element, at a share of its width and height.
 function Get-Colour([string]$Selector, [double]$Across, [double]$Down) {
     $r = Read-Page "(() => { const e = document.querySelector('$Selector'); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, s: devicePixelRatio }; })()"

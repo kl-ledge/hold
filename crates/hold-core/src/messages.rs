@@ -175,8 +175,22 @@ pub const SHARES_READ_ONLY: &str =
     "Un partage ne se crée ni ne se supprime depuis Hold : ouvrez-le pour en gérer le contenu.";
 /// The same for WSL's distributions.
 pub const DISTRIBUTIONS_READ_ONLY: &str = "Une distribution Linux ne se crée ni ne se supprime depuis Hold : ouvrez-la pour en gérer le contenu.";
+/// The alert line once a drop has started a copy (lot 8, « Au lâcher »).
+pub const DROP_COPY_STARTED: &str =
+    "Copie lancée : elle passe par la file des copies. Ctrl Z l'annule.";
+/// The same for a move.
+pub const DROP_MOVE_STARTED: &str =
+    "Déplacement lancé : il passe par la file des copies. Ctrl Z l'annule.";
 /// Why nothing is written in an archive.
 pub const ARCHIVE_READ_ONLY: &str = "Cette archive est en lecture seule.";
+
+/// Why Ctrl V writes no text nor picture in an archive or in a search's results (lot 8).
+pub const NO_PASTE_HERE: &str = "Pas de collage ici.";
+/// What Ctrl V says when the clipboard holds nothing at all (lot 8).
+pub const CLIPBOARD_EMPTY: &str = "Le presse-papiers est vide.";
+/// What Ctrl V says when the clipboard holds only formats Hold does not write (lot 8).
+pub const CLIPBOARD_UNKNOWN: &str =
+    "Le presse-papiers ne contient ni fichiers, ni texte, ni image.";
 
 /// What Ctrl C says in an archive, whose files no other program can be given.
 pub const COPY_OUT_INSTEAD: &str =
@@ -528,6 +542,15 @@ pub fn dimensions_fact(width: u32, height: u32) -> [String; 2] {
     ]
 }
 
+/// A video or a sound of an archive past what is unpacked to be played (decision 171), of `size`
+/// bytes: `Trop gros pour l’aperçu dans une archive (2,1 Go).`
+pub fn member_media_too_big(size: u64) -> String {
+    format!(
+        "Trop gros pour l’aperçu dans une archive ({}).",
+        crate::format::size_short_fr(size)
+    )
+}
+
 /// How many pages a PDF has, in the details.
 pub fn pages_fact(pages: usize) -> [String; 2] {
     ["Pages".into(), count_fr(pages as u64)]
@@ -559,6 +582,24 @@ pub fn archive_summary(kind: &str, folders: u64, files: u64, locked: bool) -> St
 
 /// What an empty folder shows in the middle of the list.
 pub const EMPTY_FOLDER: &str = "Ce dossier est vide.";
+
+#[cfg(test)]
+mod media_tests {
+    use super::*;
+
+    #[test]
+    fn a_media_too_big_in_an_archive_says_its_size() {
+        let size = 2_254_857_830; // 2,1 Go
+        assert_eq!(
+            member_media_too_big(size),
+            "Trop gros pour l’aperçu dans une archive (2,1\u{a0}Go)."
+        );
+        assert_eq!(
+            member_media_too_big(3 << 30),
+            "Trop gros pour l’aperçu dans une archive (3\u{a0}Go)."
+        );
+    }
+}
 
 #[cfg(test)]
 mod tests {

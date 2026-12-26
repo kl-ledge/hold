@@ -134,6 +134,7 @@ export function Pane({
     <section
       ref={section}
       aria-label={name}
+      data-pane={index}
       className={`hold-pane${split ? (active ? " is-active" : " is-inactive") : ""}${tab.results ? " is-results" : ""}`}
       style={{ "--hold-tracks": tracksOf(cells, aside.length > 0) } as CSSProperties}
       onMouseDown={() => {

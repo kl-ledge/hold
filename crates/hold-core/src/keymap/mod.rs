@@ -204,10 +204,9 @@ pub enum Action {
     /// Ctrl Q: the quick view in the place of the inactive pane, or that pane back; in the
     /// viewer, closes it.
     QuickView,
-    /// Ctrl Maj U: Utilisation du disque, not yet: its pane comes with lot 8's PR 8 (the core's is
-    /// in `state/disk_usage.rs`: the folder under the cursor measured in the place of the inactive
-    /// pane, or that pane back; with the keyboard in the measure (Tab), the state takes ↑ ↓,
-    /// Entrée, Retour arrière, Échap there).
+    /// Ctrl Maj U: Utilisation du disque, the folder under the cursor measured in the place of
+    /// the inactive pane, or that pane back (lot 8). With the keyboard in the measure (Tab),
+    /// the state takes ↑ ↓, Entrée, Retour arrière, Échap there.
     DiskUsage,
     /// F3: the viewer on the entry under the cursor; nothing on `..`.
     View,
@@ -366,10 +365,9 @@ pub enum Action {
     CommandPalette,
     /// Nouvelle fenêtre (Ctrl N), not yet.
     NewWindow,
-    /// Comparer les dossiers (Maj F2), not yet: its window comes with lot 8's PR 6 (the core's is
-    /// in `state/compare.rs`).
+    /// Comparer les dossiers (Maj F2): the window, its comparison started (lot 8).
     CompareFolders,
-    /// Synchroniser les dossiers (Ctrl Maj S), not yet: the same window.
+    /// Synchroniser les dossiers (Ctrl Maj S): the same window (lot 8).
     SyncFolders,
     /// Menu principal (F10), not yet.
     MainMenu,
@@ -459,11 +457,7 @@ impl Action {
     pub fn is_coded(self) -> bool {
         !matches!(
             self,
-            Action::CreateLink
-                | Action::CompareFolders
-                | Action::SyncFolders
-                | Action::DiskUsage
-                | Action::CompareFiles
+            Action::CompareFiles
                 | Action::TreeView
                 | Action::FlatView
                 | Action::FullScreen
@@ -577,6 +571,7 @@ pub(crate) fn hold_pairs() -> Vec<(String, Action)> {
         ("Alt+ArrowDown", History),
         ("Ctrl+S", QuickFilter),
         ("Ctrl+Q", QuickView),
+        ("Ctrl+Shift+U", DiskUsage),
         ("F3", View),
         ("F4", Edit),
         ("F5", CopyToOther),
@@ -584,11 +579,13 @@ pub(crate) fn hold_pairs() -> Vec<(String, Action)> {
         ("F7", NewFolder),
         ("F8", Delete),
         ("Delete", Delete),
+        ("Shift+F7", NewFile),
         ("Shift+F4", NewFile),
         ("Shift+F5", Duplicate),
         ("Shift+F6", RenameInPlace),
         ("F2", RenameInPlace),
         ("Ctrl+M", MultiRename),
+        ("Ctrl+Shift+F5", CreateLink),
         ("Shift+Delete", DeletePermanent),
         ("Ctrl+C", ClipCopy),
         ("Ctrl+X", ClipCut),
@@ -610,6 +607,8 @@ pub(crate) fn hold_pairs() -> Vec<(String, Action)> {
         ("Ctrl+/", CommandLine),
         ("Ctrl+,", Settings),
         ("Ctrl+Shift+B", ToggleSidebar),
+        ("Shift+F2", CompareFolders),
+        ("Ctrl+Shift+S", SyncFolders),
         ("Ctrl+Alt+T", OpenTerminal),
         ("Ctrl+=", UiScaleUp),
         ("Ctrl+-", UiScaleDown),
@@ -1244,6 +1243,7 @@ mod tests {
         ("Saut rapide par nom", Action::QuickJump('A')),
         ("Filtrer le volet", Action::QuickFilter),
         ("Aperçu rapide", Action::QuickView),
+        ("Utilisation du disque", Action::DiskUsage),
         ("Voir", Action::View),
         ("Modifier", Action::Edit),
         ("Copier vers l’autre volet", Action::CopyToOther),
@@ -1254,6 +1254,7 @@ mod tests {
         ("Dupliquer sur place", Action::Duplicate),
         ("Renommer sur place", Action::RenameInPlace),
         ("Renommage multiple", Action::MultiRename),
+        ("Créer un lien", Action::CreateLink),
         ("Supprimer définitivement", Action::DeletePermanent),
         ("Copier dans le presse-papiers", Action::ClipCopy),
         ("Couper", Action::ClipCut),
@@ -1332,6 +1333,8 @@ mod tests {
         ("Interface à 100 %", Action::UiScaleReset),
         ("Rechercher dans le contenu", Action::AdvancedSearchContent),
         ("Arrêter la recherche", Action::SearchStop),
+        ("Comparer les dossiers", Action::CompareFolders),
+        ("Synchroniser les dossiers", Action::SyncFolders),
     ];
 
     /// A key of `docs/shortcuts.md` (`Ctrl Maj F3`, `Retour arrière`) in the table's form.
@@ -3051,6 +3054,43 @@ mod tests {
         assert_eq!(
             match_key_in(&table, &press, KeyContext::CopyDialog),
             Some(Action::Queue)
+        );
+    }
+
+    /// Maj F7 makes a new file as Maj F4 does (decision 145); a user keymap that gives it to
+    /// something else keeps it, and the new file keeps Maj F4.
+    #[test]
+    fn shift_f7_makes_a_file_unless_a_user_keymap_takes_it() {
+        let shift_f7 = KeyPress {
+            key: "F7".into(),
+            code: "F7".into(),
+            shift: true,
+            ..KeyPress::default()
+        };
+        let (table, notes) = effective(KeyScheme::Hold, &serde_json::json!([]));
+        assert_eq!(keys_of(&table, Action::NewFile), ["Shift+F7", "Shift+F4"]);
+        assert_eq!(match_key(&table, &shift_f7), Some(Action::NewFile));
+        assert!(notes.is_empty());
+        let (table, notes) = effective(
+            KeyScheme::Explorer,
+            &serde_json::json!([{"action": "refresh", "keys": ["Ctrl+R", "Shift+F7"]}]),
+        );
+        assert_eq!(match_key(&table, &shift_f7), Some(Action::Refresh));
+        assert_eq!(keys_of(&table, Action::NewFile), ["Shift+F4"]);
+        assert_eq!(notes, ["Shift+F7 now does something else, not NewFile"]);
+        // F7 stays the new folder's, Alt Maj F7 the content search's
+        let f7 = KeyPress {
+            shift: false,
+            ..shift_f7.clone()
+        };
+        assert_eq!(match_key(&table, &f7), Some(Action::NewFolder));
+        let alt_shift_f7 = KeyPress {
+            alt: true,
+            ..shift_f7
+        };
+        assert_eq!(
+            match_key(&table, &alt_shift_f7),
+            Some(Action::AdvancedSearchContent)
         );
     }
 

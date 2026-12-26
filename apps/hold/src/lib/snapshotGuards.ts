@@ -16,8 +16,11 @@ import type {
   CompareLines,
   CompareLineView,
   CompareView,
+  SyncConfirmView,
+  SyncPartView,
   Content,
   Crumb,
+  CutCard,
   DialogView,
   DriveView,
   FavoriteView,
@@ -379,6 +382,31 @@ function isMultiRename(value: unknown): boolean {
   );
 }
 
+/** Ctrl Maj F5's window. */
+const LINK_KINDS: readonly string[] = ["shortcut", "symbolic", "junction", "hard"];
+const isLinkKind = (value: unknown) => typeof value === "string" && LINK_KINDS.includes(value);
+const isLinkKindView = (value: unknown) =>
+  isRecord(value) && isLinkKind(value.kind) && typeof value.name === "string" && typeof value.says === "string" && isNullableString(value.refusal);
+const isLinkLine = (value: unknown) =>
+  isRecord(value) && typeof value.from === "string" && typeof value.to === "string" && typeof value.refusal === "string";
+
+function isLinkView(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isCount(value.id) &&
+    typeof value.title === "string" &&
+    typeof value.dest === "string" &&
+    isLinkKind(value.kind) &&
+    Array.isArray(value.kinds) &&
+    value.kinds.every(isLinkKindView) &&
+    Array.isArray(value.lines) &&
+    value.lines.every(isLinkLine) &&
+    typeof value.summary === "string" &&
+    typeof value.button === "string" &&
+    isFlag(value.canCreate)
+  );
+}
+
 /** Alt F7's window. */
 const PLACE_KINDS: readonly string[] = ["indexed", "drive", "otherPane", "selection"];
 const isPlaceChoice = (value: unknown) =>
@@ -423,6 +451,18 @@ const isCompareCounts = (value: unknown) =>
   isRecord(value) && isCount(value.right) && isCount(value.left) && isCount(value.differs) && isCount(value.equal) && isCount(value.bin);
 const isCompareEnd = (value: unknown) =>
   isRecord(value) && isFlag(value.stopped) && isCount(value.unreadable) && isCount(value.linksNotEntered) && isCount(value.tooDeep);
+const isSyncPart = (value: unknown): value is SyncPartView =>
+  isRecord(value) && typeof value.label === "string" && isNullableString(value.extra) && isFlag(value.on) && isFlag(value.enabled);
+const isSyncConfirm = (value: unknown): value is SyncConfirmView =>
+  isRecord(value) &&
+  isSyncPart(value.toRight) &&
+  isSyncPart(value.toLeft) &&
+  (value.bin === null || isSyncPart(value.bin)) &&
+  isStrings(value.binPaths) &&
+  isStrings(value.notes) &&
+  isFlag(value.checking) &&
+  typeof value.button === "string" &&
+  isFlag(value.canGo);
 export function isCompareView(value: unknown): value is CompareView {
   return (
     isRecord(value) &&
@@ -438,7 +478,9 @@ export function isCompareView(value: unknown): value is CompareView {
     isNullableString(value.busy) &&
     isFlag(value.canSync) &&
     isNullableString(value.alert) &&
-    (value.end === null || isCompareEnd(value.end))
+    (value.end === null || isCompareEnd(value.end)) &&
+    isNullableString(value.endNote) &&
+    (value.confirm === null || isSyncConfirm(value.confirm))
   );
 }
 const isCompareSide = (value: unknown) =>
@@ -496,6 +538,21 @@ function isCard(value: unknown): value is OpCard {
   );
 }
 
+function isCut(value: unknown): value is CutCard {
+  return (
+    isRecord(value) &&
+    isCount(value.id) &&
+    typeof value.title === "string" &&
+    typeof value.status === "string" &&
+    isCount(value.percent) &&
+    value.percent <= 100 &&
+    typeof value.detail === "string" &&
+    isNullableString(value.missing) &&
+    isNullableString(value.resumeOff) &&
+    isNullableString(value.refused)
+  );
+}
+
 function isIndicator(value: unknown): value is Indicator {
   return (
     isRecord(value) &&
@@ -539,6 +596,9 @@ function isOps(value: unknown): value is OpsView {
     Array.isArray(value.waiting) &&
     value.waiting.every(isCard) &&
     isNullableString(value.waitingButton) &&
+    Array.isArray(value.cut) &&
+    value.cut.every(isCut) &&
+    isNullableString(value.cutNote) &&
     (value.indicator === null || isIndicator(value.indicator)) &&
     (value.question === null || isQuestion(value.question)) &&
     (value.askedBy === undefined || typeof value.askedBy === "string") &&
@@ -559,6 +619,7 @@ const AGENT_OP_KINDS: readonly unknown[] = [
   "rename",
   "newFolder",
   "newFile",
+  "link",
   "extract",
   "compress",
   "check",
@@ -828,6 +889,7 @@ export function isSnapshot(value: unknown): value is Snapshot {
     typeof value.indexTip === "string" &&
     (value.advanced === null || isAdvancedWindow(value.advanced)) &&
     (value.multiRename === null || isMultiRename(value.multiRename)) &&
+    (value.link === null || isLinkView(value.link)) &&
     (value.compare === null || isCompareView(value.compare)) &&
     isSettings(value.settings) &&
     isTheme(value.theme) &&
