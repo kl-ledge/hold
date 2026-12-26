@@ -77,6 +77,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
+name = "arrayvec"
+version = "0.7.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
+
+[[package]]
 name = "async-broadcast"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -276,6 +282,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 dependencies = [
  "serde_core",
+]
+
+[[package]]
+name = "blake3"
+version = "1.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68fe79e887dd9b3d00ffb29973ff39df3d99b81e6fefbde49636989bd56264d6"
+dependencies = [
+ "arrayvec",
+ "cc",
+ "cfg-if",
+ "constant_time_eq",
+ "cpufeatures 0.3.2",
 ]
 
 [[package]]
@@ -1863,7 +1882,7 @@ dependencies = [
 
 [[package]]
 name = "hold"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "hold-core",
  "hold-engine",
@@ -1879,7 +1898,7 @@ dependencies = [
 
 [[package]]
 name = "hold-archive"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "bzip2",
  "chrono",
@@ -1903,7 +1922,7 @@ dependencies = [
 
 [[package]]
 name = "hold-core"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "proptest",
  "regex",
@@ -1914,9 +1933,10 @@ dependencies = [
 
 [[package]]
 name = "hold-engine"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "anyhow",
+ "blake3",
  "hold-archive",
  "hold-core",
  "hold-win",
@@ -1926,7 +1946,7 @@ dependencies = [
 
 [[package]]
 name = "hold-mcp"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "hold-core",
  "hold-win",
@@ -1939,7 +1959,7 @@ dependencies = [
 
 [[package]]
 name = "hold-win"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "anyhow",
  "crc32fast",

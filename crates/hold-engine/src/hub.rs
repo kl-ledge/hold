@@ -67,6 +67,7 @@ use crate::archives::{ArchiveFinder, InArchive};
 use crate::clip::{ClipSink, ClipSource, Clipboard};
 use crate::disk_usage::{Measurer, UsageSink};
 use crate::drives::DrivesSink;
+use crate::duplicates::DupSink;
 use crate::finder::{self, FindSink, Finder, Found};
 use crate::git::GitSource;
 use crate::icons::Icons;
@@ -623,6 +624,12 @@ impl Hub {
         lock(&self.inner.core).compare_lines(id, start, count)
     }
 
+    /// Les doublons of the measure open (lot 8, PR 20), read under the lock: nothing changes,
+    /// no disk. Nothing calls it before the front of PR 21.
+    pub fn duplicates_view(&self) -> Option<hold_core::state::DuplicatesView> {
+        lock(&self.inner.core).duplicates_view()
+    }
+
     /// Tab in the command line: the lines `text` completes to, read from the active tab's
     /// listing under the lock (no disk).
     pub fn complete(&self, text: &str) -> Vec<String> {
@@ -1024,6 +1031,13 @@ impl Inner {
         if let (Some(measurer), Some(job)) = (&self.measurer, fx.disk_usage) {
             let sink: Arc<dyn UsageSink> = Arc::new(UsageTo(self.me.clone()));
             measurer.start(job.token, job.root, sink);
+        }
+        if let (Some(measurer), Some(token)) = (&self.measurer, fx.stop_duplicates) {
+            measurer.stop_duplicates(token);
+        }
+        if let (Some(measurer), Some(job)) = (&self.measurer, fx.duplicates) {
+            let sink: Arc<dyn DupSink> = Arc::new(DupsTo(self.me.clone()));
+            measurer.find_duplicates(job, sink);
         }
         if let Some(source) = &self.git {
             // (one run at a time per tab, the core says when; each on a thread of its own)
@@ -2126,6 +2140,17 @@ impl UsageSink for UsageTo {
     fn news(&self, token: u64, news: hold_core::disk_tree::UsageNews) {
         if let Some(inner) = self.0.upgrade() {
             inner.intent(move |core| core.on_disk_usage(token, news));
+        }
+    }
+}
+
+/// Les doublons' news, into the state: through the queue, as intents.
+struct DupsTo(Weak<Inner>);
+
+impl DupSink for DupsTo {
+    fn news(&self, token: u64, news: hold_core::duplicates::DupNews) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.intent(move |core| core.on_duplicates(token, news));
         }
     }
 }
