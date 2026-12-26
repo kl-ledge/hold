@@ -17,6 +17,7 @@ import { CopiedLight } from "./CopiedLight";
 import { RenameField } from "./RenameField";
 import { RowIcon } from "./RowIcon";
 import { GroupHead } from "./GroupHead";
+import { TagDots } from "./TagDots";
 
 export { TILE };
 /** The box a tile's picture fits in: a 72 px icon (the mockup's folder), or a thumbnail fitted in it whole (crates/hold-core/src/icons.rs). */
@@ -193,8 +194,11 @@ export function IconGrid({
             {renaming ? (
               <RenameField tab={tab.id} rename={renaming} />
             ) : (
-              <span className="hold-tile-label" style={marked ? undefined : tintOf(drawn.row, colors)}>
-                {label(drawn.row)}
+              <span className="hold-tile-name">
+                {drawn.tags && <TagDots tags={drawn.tags} />}
+                <span className="hold-tile-label" style={marked ? undefined : tintOf(drawn.row, colors)}>
+                  {label(drawn.row)}
+                </span>
               </span>
             )}
           </>

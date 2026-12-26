@@ -247,3 +247,28 @@ test("grouped (decision 258): each header is a band across the width, its tiles 
   fireEvent.mouseDown(band, { button: 0 });
   expect(invoke).toHaveBeenCalledWith("group_toggle", { tab: tab.id, row: 5 });
 });
+
+test("a tile's tags (lot 8): their dots before its name, as in Détails; none without tags", async () => {
+  const tab: TabView = { ...base, rowCount: 3, cursor: 0, generation: 9 };
+  const cache = new RowCache(
+    async (_tab, generation, start, count) => ({
+      generation,
+      start,
+      rows: Array.from({ length: count }, (_, n) => row(start + n)),
+      tags: [[], ["red", "blue"], []],
+    }),
+    () => {},
+  );
+  cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
+  cache.ensure(0, 2);
+  await act(async () => {});
+  const { container } = render(<IconGrid tab={tab} cache={cache} onLayout={() => {}} steer={{ current: 0 }} />);
+  await act(async () => {});
+  const name = container.querySelector<HTMLElement>('[data-row="1"] .hold-tile-name')!;
+  const dots = [...name.querySelectorAll(".hold-tag-dot")].map((d) => d.className);
+  expect(dots).toEqual(["hold-tag-dot is-red", "hold-tag-dot is-blue"]);
+  // the dots first, then the name
+  expect(name.firstElementChild?.classList.contains("hold-tag-dots")).toBe(true);
+  expect(name.lastElementChild?.classList.contains("hold-tile-label")).toBe(true);
+  expect(container.querySelector('[data-row="2"] .hold-tag-dots')).toBeNull();
+});

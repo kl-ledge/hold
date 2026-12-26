@@ -30,6 +30,7 @@ import { useViewport } from "../lib/useViewport";
 import { CopiedLight } from "./CopiedLight";
 import { RenameField } from "./RenameField";
 import { RowIcon } from "./RowIcon";
+import { TagDots } from "./TagDots";
 
 /** A row's height in Détails, fixed: the list knows which rows to ask for without having them. */
 export const ROW_HEIGHT = 28;
@@ -321,19 +322,4 @@ function cellOf(cell: Cell, at: number, d: Drawn): ReactNode {
         </span>
       );
   }
-}
-
-/**
- * The colour dots before a name (lot 8, « Les étiquettes de couleur »), one per tag, in the menu's order.
- * @param props - `tags`, the row's tags.
- * @returns The dots.
- */
-export function TagDots({ tags }: { tags: readonly TagColor[] }) {
-  return (
-    <span className="hold-tag-dots" aria-hidden="true">
-      {tags.map((c) => (
-        <span key={c} className={`hold-tag-dot is-${c}`} />
-      ))}
-    </span>
-  );
 }

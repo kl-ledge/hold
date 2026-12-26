@@ -1590,7 +1590,18 @@ input:focus-visible {
   place-items: center;
 }
 
+/* A tile's name under its picture: its tag dots before it, the whole centred; a long name gives way, not the dots. */
+.hold-tile-name {
+  max-width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
 .hold-tile-label {
+  min-width: 0;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
