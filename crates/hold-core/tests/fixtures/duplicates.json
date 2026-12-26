@@ -60,20 +60,20 @@
         "wasted": 432013312,
         "copies": [
           {
-            "folder": "C:\\Users\\Moi\\Downloads",
-            "path": "C:\\Users\\Moi\\Downloads\\demo-berth.mp4",
-            "date": "05/11/2026 09:12",
-            "modifiedMs": 1793869920000,
-            "marked": true,
-            "protected": false,
-            "links": 0
-          },
-          {
             "folder": "C:\\Users\\Moi\\Videos",
             "path": "C:\\Users\\Moi\\Videos\\demo-berth.mp4",
             "date": "03/11/2026 18:40",
             "modifiedMs": 1793731200000,
             "marked": false,
+            "protected": false,
+            "links": 0
+          },
+          {
+            "folder": "C:\\Users\\Moi\\Downloads",
+            "path": "C:\\Users\\Moi\\Downloads\\demo-berth.mp4",
+            "date": "05/11/2026 09:12",
+            "modifiedMs": 1793869920000,
+            "marked": true,
             "protected": false,
             "links": 0
           }
@@ -85,24 +85,6 @@
         "size": 3984588,
         "wasted": 11953764,
         "copies": [
-          {
-            "folder": "C:\\Users\\Moi\\Desktop\\à trier",
-            "path": "C:\\Users\\Moi\\Desktop\\à trier\\IMG_2041.jpg",
-            "date": "02/09/2026 10:44",
-            "modifiedMs": 1788345840000,
-            "marked": true,
-            "protected": false,
-            "links": 0
-          },
-          {
-            "folder": "C:\\Users\\Moi\\Downloads",
-            "path": "C:\\Users\\Moi\\Downloads\\IMG_2041.jpg",
-            "date": "14/11/2026 08:30",
-            "modifiedMs": 1794645000000,
-            "marked": true,
-            "protected": false,
-            "links": 0
-          },
           {
             "folder": "C:\\Users\\Moi\\Pictures\\Téléphone",
             "path": "C:\\Users\\Moi\\Pictures\\Téléphone\\IMG_2041.jpg",
@@ -117,6 +99,24 @@
             "path": "C:\\Users\\Moi\\Pictures\\Vacances 2026\\IMG_2041.jpg",
             "date": "20/08/2026 21:15",
             "modifiedMs": 1787260500000,
+            "marked": true,
+            "protected": false,
+            "links": 0
+          },
+          {
+            "folder": "C:\\Users\\Moi\\Desktop\\à trier",
+            "path": "C:\\Users\\Moi\\Desktop\\à trier\\IMG_2041.jpg",
+            "date": "02/09/2026 10:44",
+            "modifiedMs": 1788345840000,
+            "marked": true,
+            "protected": false,
+            "links": 0
+          },
+          {
+            "folder": "C:\\Users\\Moi\\Downloads",
+            "path": "C:\\Users\\Moi\\Downloads\\IMG_2041.jpg",
+            "date": "14/11/2026 08:30",
+            "modifiedMs": 1794645000000,
             "marked": true,
             "protected": false,
             "links": 0
@@ -168,7 +168,7 @@
     "markedBytes": 443967076,
     "cursor": [
       1,
-      2
+      0
     ]
   }
 }
