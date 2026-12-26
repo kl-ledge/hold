@@ -208,6 +208,54 @@ fn the_biggest_waste_comes_first_and_copies_go_by_path() {
 }
 
 #[test]
+fn copies_go_from_the_oldest_to_the_newest_then_by_path() {
+    // (the mockup, scene 15: Videos before Downloads, by date, the reverse of the paths)
+    let at = |path: &str, modified_ms| Dup {
+        modified_ms,
+        ..dup(path, 0, false)
+    };
+    let mut groups = vec![Group {
+        size: 10,
+        files: vec![
+            at(r"C:\Users\Moi\Downloads\demo.mp4", 200),
+            at(r"C:\Users\Moi\Videos\demo.mp4", 100),
+            at(r"C:\Users\Moi\Desktop\demo.mp4", 200),
+        ],
+    }];
+    order(&mut groups);
+    let paths: Vec<&Path> = groups[0].files.iter().map(|d| d.path.as_path()).collect();
+    assert_eq!(
+        paths,
+        vec![
+            Path::new(r"C:\Users\Moi\Videos\demo.mp4"),
+            Path::new(r"C:\Users\Moi\Desktop\demo.mp4"),
+            Path::new(r"C:\Users\Moi\Downloads\demo.mp4"),
+        ]
+    );
+}
+
+#[test]
+fn groups_of_the_same_waste_go_by_their_smallest_path() {
+    let at = |path: &str, modified_ms| Dup {
+        modified_ms,
+        ..dup(path, 0, false)
+    };
+    let mut groups = vec![
+        Group {
+            size: 10,
+            files: vec![at("b", 1), at("c", 2)],
+        },
+        Group {
+            size: 10,
+            // (its oldest copy is `d`, but its smallest path `a`)
+            files: vec![at("d", 1), at("a", 2)],
+        },
+    ];
+    order(&mut groups);
+    assert_eq!(groups[0].files[1].path, PathBuf::from("a"));
+}
+
+#[test]
 fn what_windows_and_programs_keep_is_protected() {
     let roots = vec![
         PathBuf::from(r"C:\Windows"),

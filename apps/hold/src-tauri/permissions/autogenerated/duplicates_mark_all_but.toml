@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-duplicates-mark-all-but"
+description = "Enables the duplicates_mark_all_but command without any pre-configured scope."
+commands.allow = ["duplicates_mark_all_but"]
+
+[[permission]]
+identifier = "deny-duplicates-mark-all-but"
+description = "Denies the duplicates_mark_all_but command without any pre-configured scope."
+commands.deny = ["duplicates_mark_all_but"]
