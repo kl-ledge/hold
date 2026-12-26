@@ -58,10 +58,11 @@ use windows::Win32::Foundation::{E_FAIL, ERROR_ACCESS_DENIED, ERROR_SHARING_VIOL
 use windows::Win32::Storage::FileSystem::{
     COPY_FILE_FAIL_IF_EXISTS, COPYFILE_FLAGS, COPYFILE2_CALLBACK_CHUNK_FINISHED,
     COPYFILE2_EXTENDED_PARAMETERS, COPYFILE2_MESSAGE, COPYFILE2_MESSAGE_ACTION,
-    COPYFILE2_PROGRESS_CANCEL, COPYFILE2_PROGRESS_CONTINUE, CopyFile2, FILE_ATTRIBUTE_COMPRESSED,
-    FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAGS_AND_ATTRIBUTES,
-    GetFileAttributesW, MOVE_FILE_FLAGS, MOVEFILE_REPLACE_EXISTING, MoveFileExW,
-    SetFileAttributesW,
+    COPYFILE2_PROGRESS_CANCEL, COPYFILE2_PROGRESS_CONTINUE, CopyFile2, DELETE,
+    FILE_ATTRIBUTE_COMPRESSED, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAGS_AND_ATTRIBUTES,
+    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileAttributesW, MOVE_FILE_FLAGS,
+    MOVEFILE_REPLACE_EXISTING, MoveFileExW, SetFileAttributesW,
 };
 use windows::core::{HRESULT, PCWSTR};
 
@@ -1043,6 +1044,9 @@ fn replace_into(
     if !there()? {
         return Ok(move_into_place(from, to, false)?);
     }
+    if waited_for(&[from, to], tracker) && !there()? {
+        return Ok(move_into_place(from, to, false)?);
+    }
     let kept = tracker.replaced(to);
     // (the bin that would not take it may have been long to say so)
     let over = kept == fileops::Kept::No && there()?;
@@ -1199,6 +1203,50 @@ fn copy_new(j: &Job, tag: &str, run: &Run) -> windows::core::Result<()> {
 /// nothing may be renamed.
 const HELD_WAIT: Duration = Duration::from_secs(5);
 const DENIED_WAIT: Duration = Duration::from_millis(300);
+
+/// How long a replacement waits for a program that has the old file or the new one open for a moment.
+/// Short: one that keeps it (a document being edited) says the same, and then the shell's engine asks
+/// the person. (Longer in this crate's tests, for a machine that is slow to let go.)
+const REPLACE_WAIT: Duration = Duration::from_millis(if cfg!(test) { 2000 } else { 300 });
+/// How long the replacements of one operation wait in vain, in all: where every file is held for good,
+/// the first ones alone are waited for.
+const REPLACE_WAIT_ALL: Duration = Duration::from_secs(if cfg!(test) { 60 } else { 3 });
+
+/// Whether another program has `p` open and lets nobody move it. (« Access denied » is not that: no
+/// wait gives a right.)
+fn is_kept_open(p: &Path) -> bool {
+    use std::os::windows::{ffi::OsStringExt, fs::OpenOptionsExt};
+    let mut wide = long_path(p);
+    wide.pop();
+    let open = std::fs::OpenOptions::new()
+        .access_mode(DELETE.0)
+        .share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE).0)
+        .custom_flags((FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).0)
+        .open(OsString::from_wide(&wide));
+    let held = ERROR_SHARING_VIOLATION.0.cast_signed();
+    open.is_err_and(|e| e.raw_os_error() == Some(held))
+}
+
+/// Before a replacement, and before the bin is offered the old file: waits until no other program
+/// keeps `files` open, [`REPLACE_WAIT`] at most. Whether it waited.
+fn waited_for(files: &[&Path], tracker: &Tracker) -> bool {
+    let since = Instant::now();
+    let mut waited = false;
+    while files.iter().any(|f| is_kept_open(f)) {
+        let in_vain = Duration::from_millis(tracker.waits.load(Ordering::Relaxed));
+        if since.elapsed() >= REPLACE_WAIT {
+            let ms = since.elapsed().as_millis() as u64;
+            tracker.waits.fetch_add(ms, Ordering::Relaxed);
+            break;
+        }
+        if in_vain >= REPLACE_WAIT_ALL || tracker.cancelled() {
+            break;
+        }
+        waited = true;
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    waited
+}
 
 /// Gives `tmp`, whole, its name `dst`, which nothing has: a file that came there meanwhile stays.
 /// `stop` ends the wait.
