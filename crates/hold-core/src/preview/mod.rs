@@ -166,6 +166,12 @@ mod tests {
             kind("a.heic", b"\0\0\0\x20ftypheic\0\0\0\0"),
             Kind::ShellImage
         );
+        // (review of PR 16, B1: a Canon RAW is an ISO file too, and keeps its picture)
+        let cr3 = b"\0\0\0\x18ftypcrx \0\0\0\x01crx isom";
+        assert_eq!(kind_of("IMG_0001.CR3", 30 << 20, cr3), Kind::ShellImage);
+        // (and m1: a text that begins with the letters of a tag stays a text)
+        let notes = "ID3 : les balises à vérifier\r\n".as_bytes();
+        assert_eq!(kind("notes.txt", notes), Kind::Text);
     }
 
     #[test]
