@@ -17,12 +17,14 @@ use hold_core::multi_rename::{self, Stopped};
 use hold_core::ops::check::quoted;
 use hold_core::ops::dest::{self, Found};
 use hold_core::ops::messages;
+use hold_core::ops::names;
 use hold_core::ops::queue::Lanes;
 use hold_core::ops::request::same_volume;
 use hold_core::ops::{
-    About, CheckFailed, Done, Failure, Mode, OnConflict, Outcome, Progress, Resolve, Source, Stamp,
-    Step, SyncCopy, Work,
+    About, CheckFailed, CutCopy, Done, Failure, Mode, OnConflict, Outcome, Progress, Resolve,
+    Source, Stamp, Step, SyncCopy, Work,
 };
+use hold_core::paste::Pasted;
 use hold_core::path;
 use hold_core::state::{Conflict, Facts, RoomChoice};
 use hold_win::ops::engine_guard::{EngineStalled, NoShellEngine, PartlyDone};
@@ -42,12 +44,18 @@ pub struct WinOps {
     pub(super) tables: Arc<Tables>,
     /// Where a file of an archive goes to be opened.
     pub(super) temp: Arc<TempDir>,
+    /// Set while Hold closes: the copies stopped then keep their journal (lot 8, decision 129).
+    exiting: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl WinOps {
     /// Reading the archives through `tables`, and opening their files from `temp`.
     pub fn new(tables: Arc<Tables>, temp: Arc<TempDir>) -> Self {
-        Self { tables, temp }
+        Self {
+            tables,
+            temp,
+            exiting: Arc::default(),
+        }
     }
 }
 
@@ -100,6 +108,7 @@ impl OpSource for WinOps {
             Work::MultiRename { dir, names } => run.rename_all(dir, names),
             Work::NewFolder { path } => run.new_folder(path),
             Work::NewFile { path } => run.new_file(path),
+            Work::Paste { path, content } => run.paste(path, content),
             Work::CreateLinks { kind, dest, links } => run.create_links(*kind, dest, links),
             Work::Extract {
                 archive,
@@ -139,6 +148,13 @@ impl OpSource for WinOps {
                 ..
             } => run.sync(copies, bin, (*on_conflict, &given(asked, answers))),
             Work::Steps(steps) => run.steps(steps),
+            Work::Resume {
+                journal,
+                mode,
+                sources,
+                verify,
+                ..
+            } => run.resume(journal, *mode, sources, *verify),
         }
         run.stamp();
         let unanswered = std::mem::take(&mut *lock(&run.unanswered));
@@ -209,6 +225,40 @@ impl OpSource for WinOps {
             path::file_name(path)
                 .map_or_else(|| path.to_string_lossy().into_owned(), |n| n.to_string()),
         )
+    }
+
+    fn exiting(&self, yes: bool) {
+        let was = self.exiting.swap(yes, std::sync::atomic::Ordering::Relaxed);
+        if was && !yes {
+            // (not closing after all: the copies it stopped were seen cancelled — review C4)
+            fastcopy::forget_kept();
+        }
+    }
+
+    fn interrupted(&self) -> Vec<CutCopy> {
+        let ms = |t: Option<std::time::SystemTime>| {
+            t.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0))
+        };
+        (fastcopy::interrupted().into_iter())
+            .map(|i| CutCopy {
+                mode: match i.kind {
+                    Transfer::Copy => Mode::Copy,
+                    Transfer::Move => Mode::Move,
+                },
+                cut_ms: ms(i.cut),
+                journal: i.journal,
+                sources: i.sources,
+                dest: i.dest,
+                files: i.files,
+                done: i.done,
+                verify: i.verify,
+            })
+            .collect()
+    }
+
+    fn discard(&self, journal: &Path) {
+        fastcopy::discard(journal);
     }
 }
 
@@ -544,6 +594,7 @@ fn merge(all: &mut Outcome, part: Outcome) {
         skipped,
         copy,
         program,
+        cut_kept,
     } = part;
     all.done.extend(done);
     all.failed.extend(failed);
@@ -562,6 +613,7 @@ fn merge(all: &mut Outcome, part: Outcome) {
     all.skipped += skipped;
     all.copy = all.copy.take().or(copy);
     all.program |= program;
+    all.cut_kept |= cut_kept;
 }
 
 /// Whether all that is in `copy`, a file or a folder, is at `original` and reads: some of each file
@@ -829,6 +881,7 @@ impl<'a> Run<'a> {
     fn tracker(&mut self, questions: Option<(OnConflict, &Given)>) -> Arc<Tracker> {
         self.skips = matches!(questions, Some((OnConflict::Skip, _)));
         let mut t = Tracker::new(Box::new(|_, _, _| {}), self.ctl.cancel_flag());
+        t.exiting = self.on.exiting.clone();
         t.paused = self.ctl.pause_flag();
         t.limit = self.ctl.limit_flag();
         t.verify = self.ctl.verify();
@@ -946,6 +999,9 @@ impl<'a> Run<'a> {
         for p in std::mem::take(&mut *lock(&t.itself)) {
             self.fail(name_of(&p), words::LOOKS_THE_SAME);
         }
+        for p in std::mem::take(&mut *lock(&t.came)) {
+            self.fail(name_of(&p), words::CAME_SINCE);
+        }
         for (hr, item) in lock(&t.failures).iter() {
             let name = item.as_deref().map(name_of).unwrap_or_default();
             self.fail(name, self.code(hr.0));
@@ -1027,9 +1083,24 @@ impl<'a> Run<'a> {
             }
         } else if e.downcast_ref::<EngineStalled>().is_some() {
             self.out.fatal = Some(words::STALLED.into());
+        } else if let Some(n) = e.downcast_ref::<fastcopy::NotResumed>() {
+            self.out.fatal = Some(match n {
+                fastcopy::NotResumed::NotThere(p) => words::cut_not_there(&p.to_string_lossy()),
+                fastcopy::NotResumed::GoingOn => words::CUT_GOING_ON.into(),
+                fastcopy::NotResumed::Unreadable => words::CUT_UNREADABLE.into(),
+            });
+            self.out.cut_kept = n.kept();
         } else {
             self.out.fatal = Some(self.why(e));
         }
+    }
+
+    /// Carries on a copy or a move an earlier Hold left cut off (lot 8): nothing is asked, each copy
+    /// checked as when it started (`verify`).
+    fn resume(&mut self, journal: &Path, mode: Mode, sources: &[Source], verify: bool) {
+        let t = resume_tracker(self.tracker(None), verify);
+        let result = fastcopy::resume(journal, t.clone());
+        self.collect(&t, mode, result, sources);
     }
 
     fn transfer(&mut self, mode: Mode, sources: &[Source], dest: &Path, how: (OnConflict, &Given)) {
@@ -1513,6 +1584,41 @@ impl<'a> Run<'a> {
             Ok(p) => self.out.done.push(Done::Created { path: p }),
             Err(e) => self.fail(name_of(at), self.why(&e)),
         }
+    }
+
+    /// A text or a picture of the clipboard written as the new file `at` (lot 8), or as the first
+    /// free one of `nom (2).ext`, `nom (3).ext`… beside it: each name is taken by the creation
+    /// itself, so that nothing that is there, or comes meanwhile, is ever written over. No shell,
+    /// no rights asked for: Windows' refusal is the card's error.
+    fn paste(&mut self, at: &Path, content: &Pasted) {
+        /// Names tried before giving up.
+        const TRIES: u32 = 10_000;
+        let wanted = name_of(at);
+        let dir = path::parent(at).unwrap_or_default();
+        if let Err(gone) = folder_there(&dir) {
+            self.fail(wanted, gone);
+            return;
+        }
+        let (stem, ext) = names::stem_and_ext(&wanted, false);
+        let candidates = std::iter::once(wanted.clone())
+            .chain((2..=TRIES).map(|i| format!("{stem} ({i}){ext}")));
+        for name in candidates {
+            match fileops::new_file_with(&dir, &name, content.bytes()) {
+                Ok(made) => {
+                    self.out.done.push(Done::Created { path: made });
+                    return;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => {
+                    let why = self.why(&e.into());
+                    self.fail(name, why);
+                    return;
+                }
+            }
+        }
+        // ERROR_FILE_EXISTS
+        let why = self.code(80);
+        self.fail(wanted, why);
     }
 
     /// Ctrl Maj F5: each link in turn; a name taken meanwhile is not replaced, that link fails.
@@ -2043,9 +2149,32 @@ fn conflict_of(c: &fastcopy::Conflict, id: Option<u128>) -> Conflict {
     }
 }
 
+/// The tracker of a resume: `t`, without questions (the choices were made), checking as the copy
+/// did (`verify`), and the files a « Remplacer » writes over sent to the bin, as in any copy.
+fn resume_tracker(t: Arc<Tracker>, verify: bool) -> Arc<Tracker> {
+    match Arc::try_unwrap(t) {
+        Ok(mut t) => {
+            t.verify = verify;
+            Arc::new(t.keeping_replaced_in_bin())
+        }
+        // (never: the tracker was just made)
+        Err(t) => t,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A resume keeps the files it replaces in the bin, as the copy it carries on (review C1).
+    #[test]
+    fn a_resume_sends_what_it_replaces_to_the_bin() {
+        let fresh = || Arc::new(Tracker::new(Box::new(|_, _, _| {}), Arc::default()));
+        let t = resume_tracker(fresh(), true);
+        assert!(t.on_replaced.is_some(), "the bin takes the replaced files");
+        assert!(t.verify);
+        assert!(!resume_tracker(fresh(), false).verify);
+    }
 
     #[test]
     fn names_split_at_their_last_dot() {
@@ -2104,6 +2233,7 @@ mod tests {
             skipped: 3,
             copy: (n == 1).then(|| "copie".into()),
             program: n == 1,
+            cut_kept: n == 1,
         };
         let mut all = Outcome::default();
         merge(&mut all, part(1));
@@ -2113,7 +2243,7 @@ mod tests {
         assert_eq!((all.changed, all.files, all.skipped), (2, 4, 6));
         assert_eq!((all.links, all.links_named.len()), (30, LINKS_NAMED));
         assert_eq!(all.links_named[..15], one.links_named);
-        assert!(all.cancelled && all.unverified && all.open_ended && all.program);
+        assert!(all.cancelled && all.unverified && all.open_ended && all.program && all.cut_kept);
         let once = (all.fatal, all.locked, all.archive, all.copy);
         assert_eq!(once, (one.fatal, one.locked, one.archive, one.copy));
     }
@@ -3951,6 +4081,87 @@ mod tests {
                 }
                 assert_eq!(names(&b.0), ["ferme.txt"]);
             });
+        }
+
+        /// A pasted text is written as its bytes, without a BOM; a name taken gets « (2) », then
+        /// « (3) », and nothing there is written over; a picture keeps its PNG's bytes. Its undo is
+        /// one step to the bin (not run: the real bin is not used here).
+        #[test]
+        fn a_pasted_text_or_picture_is_written_whole_under_a_free_name() {
+            let b = Scratch::new("paste");
+            let at = |n: &str| b.0.join(n);
+            let text = "été\r\nligne 2";
+            let work = Work::Paste {
+                path: at("Texte collé 2026-12-25 11-40.txt"),
+                content: Pasted::Text(text.into()),
+            };
+            let ctl = OpCtl::answering(|_| Vec::new());
+            let made: Vec<Outcome> = (0..3).map(|_| engine().run(&work, &ctl)).collect();
+            let names_made: Vec<String> = made
+                .iter()
+                .map(|out| match out.done.as_slice() {
+                    [Done::Created { path }] => name_of(path),
+                    other => panic!("{other:?} {:?}", out.failed),
+                })
+                .collect();
+            assert_eq!(
+                names_made,
+                [
+                    "Texte collé 2026-12-25 11-40.txt",
+                    "Texte collé 2026-12-25 11-40 (2).txt",
+                    "Texte collé 2026-12-25 11-40 (3).txt",
+                ]
+            );
+            for name in &names_made {
+                let bytes = std::fs::read(at(name)).unwrap();
+                assert_eq!(
+                    bytes,
+                    text.as_bytes(),
+                    "{name}: the bytes as they are, no BOM"
+                );
+            }
+            // a picture
+            let png: Arc<[u8]> = Arc::from(&b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"[..]);
+            let work = Work::Paste {
+                path: at("Image collée 2026-12-25 11-40.png"),
+                content: Pasted::Png(png.clone()),
+            };
+            let out = engine().run(&work, &ctl);
+            assert!(out.failed.is_empty() && out.fatal.is_none(), "{out:?}");
+            let bytes = std::fs::read(at("Image collée 2026-12-25 11-40.png")).unwrap();
+            assert_eq!(bytes, &*png);
+            // Ctrl Z: one step, to the bin
+            let steps = inverse(&out.done, &out.seen);
+            assert!(
+                matches!(steps.as_slice(), [Step::Recycle(p, Some(_))]
+                    if *p == at("Image collée 2026-12-25 11-40.png")),
+                "{steps:?}"
+            );
+        }
+
+        /// A folder gone meanwhile: the paste is refused with the file's name, nothing is made.
+        #[test]
+        fn a_paste_into_a_folder_gone_is_refused_with_its_name() {
+            let b = Scratch::new("paste-gone");
+            let gone = b.0.join("parti");
+            let work = Work::Paste {
+                path: gone.join("Texte collé 2026-12-25 11-40.txt"),
+                content: Pasted::Text("x".into()),
+            };
+            let out = engine().run(&work, &OpCtl::answering(|_| Vec::new()));
+            assert!(out.done.is_empty(), "{out:?}");
+            let said = said_of(&out);
+            assert_eq!(said.len(), 1, "{said:?}");
+            assert_eq!(said[0].0, "Texte collé 2026-12-25 11-40.txt");
+            assert!(said[0].1.contains("parti"), "{said:?}");
+            assert!(!gone.exists());
+            assert!(names(&b.0).is_empty());
+        }
+
+        fn said_of(out: &Outcome) -> Vec<(String, String)> {
+            (out.failed.iter())
+                .map(|f| (f.name.clone(), f.message.clone()))
+                .collect()
         }
 
         /// The shell's own codes for its refusals, which Windows has no words for.
