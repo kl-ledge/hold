@@ -6,14 +6,16 @@ const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 
 type Payload =
-  | { type: "enter"; paths: string[]; position: { x: number; y: number } }
-  | { type: "over" | "drop"; position: { x: number; y: number } }
+  | { type: "enter"; paths: string[]; position: { x: number; y: number }; content?: boolean }
+  | { type: "over" | "drop"; position: { x: number; y: number }; paths?: string[]; content?: boolean }
   | { type: "leave" };
 let handler: ((event: { payload: Payload }) => void) | null = null;
+let listened: string | null = null;
 const unlisten = vi.fn();
 vi.mock("@tauri-apps/api/webview", () => ({
   getCurrentWebview: () => ({
-    onDragDropEvent: (h: (event: { payload: Payload }) => void) => {
+    listen: (event: string, h: (event: { payload: Payload }) => void) => {
+      listened = event;
       handler = h;
       return Promise.resolve(unlisten);
     },
@@ -32,6 +34,7 @@ beforeEach(() => {
   invoke.mockImplementation(async (cmd: string) => {
     if (cmd === "drag_keys") return keys;
     if (cmd === "drop_hint") return hint;
+    if (cmd === "content_hint") return { kind: "will", effect: "copy", label: "Coller dans Association" };
     if (cmd === "row_folder") return "D:\\Projets\\Association";
     return undefined;
   });
@@ -50,10 +53,11 @@ const fire = async (payload: Payload) => {
   });
 };
 
-test("the page listens to Tauri's drop events once, and stops when it goes (decision 146)", async () => {
+test("the page listens to Hold's drop events once, and stops when it goes (decisions 146, 211)", async () => {
   const { unmount } = render(<DragDrop />);
   await act(async () => undefined);
   expect(handler).not.toBeNull();
+  expect(listened).toBe("hold-drop");
   unmount();
   expect(unlisten).toHaveBeenCalled();
 });
@@ -82,6 +86,33 @@ test("a drag over a folder row draws the pile, the words with the verb in bold, 
   expect(document.querySelector(".l8-drag")).toBeNull();
   expect(document.querySelector(".l8-drop")).toBeNull();
   vi.unstubAllGlobals();
+});
+
+test("a text or a picture from a browser is one item that says « Coller dans »; its drop writes it as Ctrl V does (decisions 212, 213)", async () => {
+  keys = { ctrl: true, shift: false, alt: false, right: true };
+  render(<DragDrop />);
+  await act(async () => undefined);
+  await fire({ type: "enter", paths: [], position: { x: 20, y: 20 }, content: true });
+  const picture = document.querySelector<HTMLElement>(".l8-drag")!;
+  expect(picture.querySelector(".l8-drag-pile b")?.textContent).toBe("1");
+  expect(picture.querySelector(".l8-drag-say")?.textContent).toBe("Collerdans Association");
+  expect(document.querySelector(".l8-drop")).not.toBeNull();
+  expect(invoke).toHaveBeenCalledWith("content_hint", { tab: 2, into: "D:\\Projets\\Association" });
+  await fire({ type: "drop", position: { x: 20, y: 20 }, paths: [], content: true });
+  // (whatever the keys and the button: no menu, no copy queue)
+  expect(invoke).toHaveBeenCalledWith("drop_content", { tab: 2, into: "D:\\Projets\\Association" });
+  expect(invoke.mock.calls.some(([cmd]) => cmd === "drag_keys" || cmd === "drop_hint" || cmd === "drop_files")).toBe(false);
+  expect(document.querySelector(".l8-drop-menu, [role=menu]")).toBeNull();
+  expect(document.querySelector(".l8-drag")).toBeNull();
+});
+
+test("a drag that brings neither files nor content draws nothing and drops nothing (decision 149)", async () => {
+  render(<DragDrop />);
+  await act(async () => undefined);
+  await fire({ type: "enter", paths: [], position: { x: 20, y: 20 }, content: false });
+  expect(document.querySelector(".l8-drag")).toBeNull();
+  await fire({ type: "drop", position: { x: 20, y: 20 }, paths: [], content: false });
+  expect(invoke.mock.calls.some(([cmd]) => cmd === "drop_content" || cmd === "drop_files")).toBe(false);
 });
 
 test("a drag that leaves, or Échap during it, draws nothing and drops nothing", async () => {

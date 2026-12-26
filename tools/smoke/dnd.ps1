@@ -1,6 +1,7 @@
 # Drag and drop (lot 8, PR 15): inside Hold, with Échap and the right button's menu, out to Explorer and the Desktop,
-# in from Explorer, and to a new mail of Outlook when Outlook is installed. Real presses, on folders of their own under
-# $Work; the Desktop's file is made by the drop and taken away after it. Runner only: never on someone's own machine.
+# in from Explorer, a text from another program (decisions 211 to 213), and to a new mail of Outlook when Outlook is
+# installed. Real presses, on folders of their own under $Work; the Desktop's file is made by the drop and taken away
+# after it. Runner only: never on someone's own machine.
 # Dot-sourced by smoke.ps1, after mouse.ps1 (Get-ScreenPoint, Assert-HoldAt).
 
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -46,6 +47,79 @@ public static class Drop {
         var s = new StringBuilder(256);
         GetClassNameW(w, s, s.Capacity);
         return s.ToString();
+    }
+}
+'@
+
+# A text dragged as a browser drags one (decisions 184, 211 to 213): a small window of the smoke's own, the button pressed
+# on it, an OLE drag of a text alone (no file) started from it, the pointer taken in steps to a point, held there until End
+# lets the button go. Real presses too: runner only.
+# (pwsh 7 references only what is named: threads and WinForms' parts too)
+$TextDragRefs = if ($PSVersionTable.PSEdition -eq 'Core') {
+    'System.Windows.Forms', 'System.Windows.Forms.Primitives', 'System.Drawing', 'System.Drawing.Primitives', 'System.Threading',
+    'System.Threading.Thread', 'System.Runtime', 'System.ComponentModel.Primitives', 'System.Runtime.InteropServices'
+}
+else { 'System.Windows.Forms', 'System.Drawing' }
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -ReferencedAssemblies $TextDragRefs -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows.Forms;
+
+public static class TextDrag {
+    [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint x, uint y, uint data, IntPtr extra);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+
+    static Thread drag;
+    static ManualResetEvent let;
+    static string effect;
+
+    static void To(int x, int y) {
+        uint ax = (uint)(x * 65535 / (GetSystemMetrics(0) - 1)), ay = (uint)(y * 65535 / (GetSystemMetrics(1) - 1));
+        mouse_event(0x8001, ax, ay, 0, IntPtr.Zero);
+    }
+
+    public static void Begin(string text, int x1, int y1, int x2, int y2, int steps) {
+        let = new ManualResetEvent(false);
+        effect = null;
+        drag = new Thread(() => {
+            var form = new Form { FormBorderStyle = FormBorderStyle.None, ShowInTaskbar = false, TopMost = true,
+                StartPosition = FormStartPosition.Manual, Left = x1 - 40, Top = y1 - 20, Width = 80, Height = 40 };
+            form.Show();
+            Application.DoEvents();
+            To(x1, y1);
+            Thread.Sleep(150);
+            mouse_event(2, 0, 0, 0, IntPtr.Zero);
+            Thread.Sleep(80);
+            var mover = new Thread(() => {
+                Thread.Sleep(300);
+                for (int i = 1; i <= steps; i++) {
+                    To(x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps);
+                    Thread.Sleep(50);
+                }
+                To(x2 + 1, y2);
+                Thread.Sleep(150);
+                To(x2, y2);
+                let.WaitOne(15000);
+                mouse_event(4, 0, 0, 0, IntPtr.Zero);
+            });
+            mover.Start();
+            var data = new DataObject();
+            data.SetData(DataFormats.UnicodeText, text);
+            effect = form.DoDragDrop(data, DragDropEffects.Copy | DragDropEffects.Move).ToString();
+            mover.Join();
+            form.Close();
+        });
+        drag.SetApartmentState(ApartmentState.STA);
+        drag.Start();
+    }
+
+    // Lets the button go; what the place dropped on did (None when it refused).
+    public static string End() {
+        let.Set();
+        drag.Join(20000);
+        return effect;
     }
 }
 '@
@@ -214,6 +288,33 @@ function Test-DragDrop([string]$Work) {
             [void](Wait-Until '« trois » goes into « cible »' 10 { Test-Path (Join-Path $In 'trois') })
         }
         finally { Close-Explorer $x }
+    }
+
+    Step 'a text dragged from another program onto a folder of Hold is written there as Ctrl V writes it, its picture saying « Coller dans » (decisions 211 to 213)' {
+        $screen = [Desk]::Screen()
+        [Desk]::Place($script:Window, 0, 0, [int]($screen[0] / 2), $screen[1] - 60)
+        Assert-Front
+        Send-Keys 'Ctrl+Shift+A'
+        $to = Get-ScreenPoint $list 'cible'
+        Assert-HoldAt $to
+        $from = [pscustomobject]@{ X = [int]($screen[0] * 3 / 4); Y = [int]($screen[1] / 2) }
+        $before = @(Get-ChildItem -LiteralPath $In -Filter '*.txt').Count
+        [TextDrag]::Begin('bonjour du navigateur', $from.X, $from.Y, $to.X, $to.Y, 16)
+        $effect = $null
+        try {
+            $show = Wait-Until 'the picture says it pastes' 8 { $s = Get-DragShow; if ($s.say -eq 'Collerdans cible') { $s } }
+            Assert-That $show.edge 'the folder aimed at has no coral edge'
+            Save-Shot 'dnd-text'
+        }
+        finally { $effect = [TextDrag]::End() }
+        Assert-That ($effect -eq 'Copy') "the drop's effect is « $effect »"
+        $made = Wait-Until 'a « Texte collé » file comes into « cible »' 10 {
+            Get-ChildItem -LiteralPath $In -Filter 'Texte coll*.txt' | Select-Object -First 1
+        }
+        Assert-That (@(Get-ChildItem -LiteralPath $In -Filter '*.txt').Count -eq $before + 1) 'more than one file was written'
+        $text = [System.IO.File]::ReadAllText($made.FullName)
+        Assert-That ($text -eq 'bonjour du navigateur') "the file holds « $text »"
+        Remove-Item -LiteralPath $made.FullName
     }
 
     Step 'a drag out to the Desktop puts the file there' {
