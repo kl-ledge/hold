@@ -139,6 +139,7 @@ impl OpSource for WinOps {
                 asked,
             } => run.unpack(archives, dest, (*on_conflict, &given(asked, answers))),
             Work::Check { archives } => run.check(archives),
+            Work::EditArchive { archive, edit } => run.edit_archive(archive, edit),
             Work::Sync {
                 copies,
                 bin,
