@@ -220,10 +220,12 @@ function SyncConfirm({ id, confirm }: { id: number; confirm: SyncConfirmView }) 
  * The two folders can be typed: « Comparer » or Entrée in a field compares them (decision 61).
  * The list has a cursor (↑ ↓ Début Fin, a click on a line): F3 opens its file in the viewer, above the window, which goes
  * under it (`under`) and takes the keyboard back when it closes (decision 60).
- * @param props - `view`, the snapshot's `compare`; `under`, the viewer is open over it.
+ * « Comparer les fichiers » covers it (`covered`): it is not drawn, and comes back as it was, its cursor on the same line.
+ * @param props - `view`, the snapshot's `compare`; `under`, the viewer or « Comparer les fichiers » is open over it;
+ * `covered`, « Comparer les fichiers » is.
  * @returns The window over the panes.
  */
-export function CompareDialog({ view, under = false }: { view: CompareView; under?: boolean }) {
+export function CompareDialog({ view, under = false, covered = false }: { view: CompareView; under?: boolean; covered?: boolean }) {
   const [lines, setLines] = useState<{ version: number; lines: CompareLineView[] }>({ version: -1, lines: [] });
   const [cursor, setCursor] = useState(0);
   // (what is typed in the two fields; the folders Rust compares again once they change: a refused path keeps the text)
@@ -317,7 +319,7 @@ export function CompareDialog({ view, under = false }: { view: CompareView; unde
   );
   return (
     <>
-      <div className={under ? "hold-modal-backdrop hold-cmp-under" : "hold-modal-backdrop"} onMouseDown={keepFocus}>
+      <div className={under ? "hold-modal-backdrop hold-cmp-under" : "hold-modal-backdrop"} hidden={covered} onMouseDown={keepFocus}>
         <div ref={box} role="dialog" aria-modal="true" aria-labelledby="hold-cmp-title" className="hold-modal hold-cmp" onKeyDown={onKeyDown}>
           <div className="hold-modal-title" id="hold-cmp-title">
             Comparer les dossiers

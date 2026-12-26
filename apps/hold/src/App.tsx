@@ -773,7 +773,12 @@ export function App() {
       {snapshot?.multiRename && <MultiRenameDialog key={snapshot.multiRename.id} view={snapshot.multiRename} />}
       {snapshot?.link && <LinkDialog key={snapshot.link.id} view={snapshot.link} />}
       {snapshot?.compare && (
-        <CompareDialog key={snapshot.compare.id} view={snapshot.compare} under={snapshot.viewer !== null || snapshot.compareFiles !== null} />
+        <CompareDialog
+          key={snapshot.compare.id}
+          view={snapshot.compare}
+          under={snapshot.viewer !== null || snapshot.compareFiles !== null}
+          covered={snapshot.compareFiles !== null}
+        />
       )}
       {snapshot?.compareFiles && <CompareFilesDialog key={snapshot.compareFiles.id} view={snapshot.compareFiles} />}
       {maskOn && <MaskDialog key={`${maskOn.mark}`} tab={maskOn.tab} mark={maskOn.mark} onClose={closeMask} />}
