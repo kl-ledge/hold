@@ -53,17 +53,17 @@ function Test-Compare([string]$Work) {
         $c = (Get-State).compare
         Assert-That ($c.counts.right -eq 1 -and $c.counts.left -eq 1 -and $c.counts.equal -eq 1 -and $c.counts.differs -eq 0) "the counts are $($c.counts | ConvertTo-Json -Compress)"
         $rows = Get-CompareRows | ForEach-Object { "$($_.left)|$($_.sign)|$($_.right)" }
-        # (« = » is not shown at first; the lines come in the walk's order: the left side's, then what is on the right only)
-        Assert-That (($rows -join ' ; ') -eq 'gauche seule.txt|→|— ; —|←|droite seule.txt') "the lines are « $($rows -join ' ; ') »"
+        # (« = » is not shown at first; the lines come by name, both sides interleaved: decision 142)
+        Assert-That (($rows -join ' ; ') -eq '—|←|droite seule.txt ; gauche seule.txt|→|—') "the lines are « $($rows -join ' ; ') »"
         Assert-That ((Get-Text '.hold-cmp-note') -match '1 copie vers la droite') "the bilan says « $(Get-Text '.hold-cmp-note') »"
         Assert-That (Read-Page "document.activeElement === document.querySelector('.hold-cmp-table')") 'the list does not have the keyboard'
     }
     Step 'F3 on a line opens the viewer over the window; Escape comes back to the list' {
         Assert-That ([bool](Get-State).compare) 'the window is not open'
-        # (the cursor is on the first line: gauche seule.txt, which has no right side)
+        # (the cursor is on the first line: droite seule.txt, which has no left side: the viewer shows the right one)
         Send-Keys 'Home'
         Send-Keys 'F3'
-        [void](Wait-Until 'the viewer shows gauche seule.txt' 10 { (Get-Text '.hold-viewer .hold-view-text') -match 'à gauche seulement' })
+        [void](Wait-Until 'the viewer shows droite seule.txt' 10 { (Get-Text '.hold-viewer .hold-view-text') -match 'à droite seulement' })
         Save-Shot 'compare-viewer'
         Assert-That ([bool](Get-State).compare) 'the window closed under the viewer'
         Assert-That (Read-Page "!!document.querySelector('.hold-cmp-under')") 'the window is not under the viewer'
