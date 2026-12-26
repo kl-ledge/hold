@@ -29,21 +29,44 @@ const Alert = ({ text }: { text: string }) => (
 );
 
 /**
- * The line above the list: « Chercher les doublons », « Taille minimale » and, once found, the
- * groups and what they waste.
+ * « Taille minimale », shown with the search only (the mockup): it reads the size Rust keeps in
+ * the measure (decisions 179, 201), so nothing is written here.
+ * @param props - `shown`, Rust's `minText`; `setMin`, sends what was typed.
+ * @returns The field.
+ */
+function MinField({ shown, setMin: send }: { shown: string; setMin: (text: string) => void }) {
+  const [min, setMin] = useState(shown);
+  // (a size Rust wrote, or read back from what was typed, replaces the field)
+  useEffect(() => setMin(shown), [shown]);
+  const commit = () => {
+    if (min.trim() !== "" && min !== shown) send(min.trim());
+  };
+  return (
+    <label className="l8-check">
+      Taille minimale{" "}
+      <input
+        className="hold-modal-field"
+        value={min}
+        aria-label="Taille minimale"
+        spellCheck={false}
+        onChange={(e) => setMin(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") commit();
+          else if (e.key === "Escape") setMin(shown);
+        }}
+      />
+    </label>
+  );
+}
+
+/**
+ * The line above the list: « Chercher les doublons » (decision 31) and, with the search,
+ * « Taille minimale » and, once found, the groups and what they waste.
  * @param props - `dups`, the search or `null` while the map shows; `busy`, the measure still walks.
  * @returns The line.
  */
 export function DupTools({ dups, busy, act }: { dups: DuplicatesView | null; busy: boolean; act: DupActions }) {
-  const [min, setMin] = useState(dups?.minText ?? "1 Mo");
-  const shown = dups?.minText;
-  // (a size Rust wrote, or read back from what was typed, replaces the field)
-  useEffect(() => {
-    if (shown !== undefined) setMin(shown);
-  }, [shown]);
-  const commit = () => {
-    if (min.trim() !== "" && min !== (shown ?? "1 Mo")) act.setMin(min.trim());
-  };
   const found = dups !== null && !dups.running && dups.summary !== "";
   return (
     <div className="l8-dtools">
@@ -57,21 +80,7 @@ export function DupTools({ dups, busy, act }: { dups: DuplicatesView | null; bus
       >
         Chercher les doublons
       </button>
-      <label className="l8-check">
-        Taille minimale{" "}
-        <input
-          className="hold-modal-field"
-          value={min}
-          aria-label="Taille minimale"
-          spellCheck={false}
-          onChange={(e) => setMin(e.target.value)}
-          onBlur={commit}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") commit();
-            else if (e.key === "Escape") setMin(shown ?? "1 Mo");
-          }}
-        />
-      </label>
+      {dups !== null && <MinField shown={dups.minText} setMin={act.setMin} />}
       {found && (
         <span className="l8-dsum">
           {boldWaste(dups.summary)}
