@@ -465,6 +465,11 @@
       "context": "list"
     },
     {
+      "keys": "Shift+F7",
+      "action": "newFile",
+      "context": "list"
+    },
+    {
       "keys": "Shift+F4",
       "action": "newFile",
       "context": "list"
