@@ -28,6 +28,7 @@ use hold_core::settings::{self, LoadOutcome, Settings, Unreadable};
 use hold_core::state::{Core, Effects, Env, SettingsFile};
 use hold_engine::agents::AgentSources;
 use hold_engine::archives::{ArchiveDirs, ArchiveSizes, Tables};
+use hold_engine::disk_usage::Measurer;
 use hold_engine::drives::{DrivesRefresher, REFRESH_EVERY};
 use hold_engine::finder::{FindIndex, Finder, LateIndex, NoIndex};
 use hold_engine::hub::{FRAME, Hub, HubConfig, SearchConfig};
@@ -87,6 +88,13 @@ fn thumbs_dir_in(local: &Path, debug: bool) -> PathBuf {
 /// beside the thumbnails (`Hold-dev\index` for a debug build). A cache: losing it costs a walk.
 fn index_dir() -> Option<PathBuf> {
     thumbs_dir()?.parent().map(|d| d.join("index"))
+}
+
+/// The folder of the copies' journals (lot 8): `%LOCALAPPDATA%\dev.hold.app\journal` beside the
+/// thumbnails, on this machine only (a journal names its drives by letter), and out of the
+/// installer's folder, which an update empties. Without %LOCALAPPDATA% nothing is journaled.
+fn journal_dir() -> Option<PathBuf> {
+    thumbs_dir()?.parent().map(|d| d.join("journal"))
 }
 
 /// How long Hold waits, as it exits, for its operations to stop between two chunks.
@@ -306,6 +314,11 @@ pub fn setup(app: &mut App, started: Instant, asked: OpenRequest) -> tauri::Resu
     }
     // (no disk here: the folder is made by the first thumbnail written, on a worker)
     hold_win::thumb_disk::configure(thumbs_dir(), true, hold_win::thumb_disk::DEFAULT_LIMIT_MB);
+    // (the copies' journals, which the next start finds when one is cut off: lot 8; before the
+    // hub, which looks for them as it starts)
+    if let Some(dir) = journal_dir() {
+        hold_win::ops::fastcopy::set_journal_dir(dir);
+    }
     let icons = Arc::new(Icons::new(Arc::new(ShellPainter::new())));
     app.manage(icons.clone());
     let out = Arc::new(out);
@@ -362,6 +375,7 @@ pub fn setup(app: &mut App, started: Instant, asked: OpenRequest) -> tauri::Resu
             }),
             facts: Some(Arc::new(WinFacts)),
             finder: Some(finder),
+            measurer: Some(Arc::new(Measurer::new(Arc::new(WinFind)))),
             // (« Comme Berth »: Berth's file, whether Berth is there or not)
             berth: berth_settings(),
         },

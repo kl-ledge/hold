@@ -75,6 +75,7 @@ impl Real {
                 search: None,
                 facts: None,
                 finder: None,
+                measurer: None,
                 berth: None,
             },
         );

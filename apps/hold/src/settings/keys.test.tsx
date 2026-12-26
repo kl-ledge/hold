@@ -161,10 +161,10 @@ test("the section shows the real lines: categories, counts, changes, keys as cap
   // under 840 px the word goes: « 4 », its tip says the rest (spec 0.8.1)
   expect(badge?.title).toBe("4 modifiés");
   expect(badge?.querySelector(".hold-set-nav-badge-word")?.textContent).toBe(" modifiés");
-  expect(screen.getByText("132 actions")).toBeTruthy();
+  expect(screen.getByText("133 actions")).toBeTruthy();
   expect(screen.getByText("+ 4 changements")).toBeTruthy();
   expect(screen.getAllByRole("button", { pressed: false }).some((b) => b.textContent === "Recherche 16")).toBe(true);
-  expect(document.querySelectorAll(".hold-keys-row")).toHaveLength(132);
+  expect(document.querySelectorAll(".hold-keys-row")).toHaveLength(133);
   const favorites = line("Dossiers favoris");
   expect([...favorites.querySelectorAll("kbd")].map((k) => k.textContent)).toEqual(["Ctrl", "Maj", "D"]);
   expect(favorites.querySelector(".hold-keys-dot")).toBeTruthy();
@@ -176,14 +176,14 @@ test("the section shows the real lines: categories, counts, changes, keys as cap
   fireEvent.click(screen.getByRole("button", { name: /^Fenêtre et outils/ }));
   expect(document.querySelectorAll(".hold-keys-row")).toHaveLength(9);
   expect(document.querySelector(".hold-set-foot-text")?.textContent).toBe(
-    "6 actions de cette catégorie ne sont pas encore dans Hold : leurs touches sont montrées, pas modifiables.",
+    "4 actions de cette catégorie ne sont pas encore dans Hold : leurs touches sont montrées, pas modifiables.",
   );
 });
 
-test("narrow (0.8.1): the categories' list « Tout 132 » filters like the pills; « ou » before the other combination", () => {
+test("narrow (0.8.1): the categories' list « Tout 133 » filters like the pills; « ou » before the other combination", () => {
   openKeys();
   const list = screen.getByRole("button", { name: "Catégorie" });
-  expect(list.textContent).toBe("Tout132");
+  expect(list.textContent).toBe("Tout133");
   fireEvent.click(list);
   const options = screen.getAllByRole("option");
   expect(options).toHaveLength(12);
@@ -195,7 +195,7 @@ test("narrow (0.8.1): the categories' list « Tout 132 » filters like the pills
   expect(screen.getByRole("button", { name: /^Fenêtre et outils/, pressed: true })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Catégorie" }));
   fireEvent.click(screen.getAllByRole("option")[0]!);
-  expect(document.querySelectorAll(".hold-keys-row")).toHaveLength(132);
+  expect(document.querySelectorAll(".hold-keys-row")).toHaveLength(133);
   // « ou » only in the second cell; an empty one reads « ou — », where to click to add one (owner's decision A)
   const parent = line("Dossier parent");
   const cells = parent.querySelectorAll(".hold-keys-cell");
