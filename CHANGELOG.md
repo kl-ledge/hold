@@ -4,6 +4,10 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 ## Unreleased
 
+### Features
+
+- agents: `search_files` gives the paths alone, and sizes and dates when asked for (`details`) or when it searches by them
+
 ### Fixes
 
 - a window that nobody opened keeps its last place, maximized or not, when an agent's Hold closes by itself just as the taskbar opens it
