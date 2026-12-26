@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::{Core, Effects};
+use crate::compare::Sign;
 use crate::compare_files::{self as cf, Diff, Encoding, LineEnds, NoLines, Row, Text};
 use crate::format::{datetime_fr, size_fr};
 use crate::messages::count_fr;
@@ -166,13 +167,25 @@ pub struct CompareFilesLines {
     pub rows: Vec<Row>,
 }
 
+/// A side of the screen, in the commands that change one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FileSide {
+    /// The left file.
+    Left,
+    /// The right file.
+    Right,
+}
+
 /// One side, read.
 #[derive(Debug, Clone)]
 pub(crate) struct Side {
     path: PathBuf,
     facts: Option<FileFacts>,
+    /// The text as it is in the screen.
     text: Option<Text>,
-    modified: bool,
+    /// The text as it was read: the side is « modifié » when they differ.
+    read: Option<Text>,
 }
 
 impl Side {
@@ -181,7 +194,19 @@ impl Side {
             path,
             facts: None,
             text: None,
-            modified: false,
+            read: None,
+        }
+    }
+
+    fn modified(&self) -> bool {
+        self.text != self.read
+    }
+
+    /// Its text, when it may change: read as text, and not « lecture seule » (decision 241).
+    fn changeable(&mut self) -> Option<&mut Text> {
+        match self.facts.as_ref().is_some_and(|f| f.read_only) {
+            true => None,
+            false => self.text.as_mut(),
         }
     }
 }
@@ -200,9 +225,23 @@ pub(crate) struct CompareFilesWin {
     version: u64,
     left: Side,
     right: Side,
-    from_compare: bool,
+    /// Opened from line `.1` of « Comparer les dossiers » `.0`: « Copier vers… » sets its way.
+    from_compare: Option<(u64, usize)>,
     shown: Shown,
     current: Option<usize>,
+    /// Each change's side and its text before, for Ctrl Z; then what Ctrl Z took back, for
+    /// Ctrl Y.
+    undo: Vec<(FileSide, Text)>,
+    redo: Vec<(FileSide, Text)>,
+}
+
+impl CompareFilesWin {
+    fn side(&mut self, side: FileSide) -> &mut Side {
+        match side {
+            FileSide::Left => &mut self.left,
+            FileSide::Right => &mut self.right,
+        }
+    }
 }
 
 fn name(path: &Path) -> String {
@@ -278,7 +317,7 @@ impl Core {
             self.say(p, t, ONLY_DISK_FILES);
             return fx;
         }
-        self.compare_files_open(files[0].path.clone(), files[1].path.clone(), false, &mut fx);
+        self.compare_files_open(files[0].path.clone(), files[1].path.clone(), None, &mut fx);
         fx
     }
 
@@ -305,7 +344,7 @@ impl Core {
         else {
             return fx;
         };
-        self.compare_files_open(left, right, true, &mut fx);
+        self.compare_files_open(left, right, Some((id, index)), &mut fx);
         fx
     }
 
@@ -324,7 +363,7 @@ impl Core {
         &mut self,
         left: PathBuf,
         right: PathBuf,
-        from_compare: bool,
+        from_compare: Option<(u64, usize)>,
         fx: &mut Effects,
     ) {
         let token = self.next_window();
@@ -336,6 +375,8 @@ impl Core {
             from_compare,
             shown: Shown::Reading(token),
             current: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
         });
         fx.compare_files = Some(CompareFilesJob { token, left, right });
     }
@@ -388,6 +429,8 @@ impl Core {
                     }),
                     (Some(l), Some(r)) => {
                         let diff = cf::diff(&l, &r, ignoring);
+                        win.left.read = Some(l.clone());
+                        win.right.read = Some(r.clone());
                         win.left.text = Some(l);
                         win.right.text = Some(r);
                         win.current = (diff.count > 0).then_some(0);
@@ -462,12 +505,129 @@ impl Core {
         win.version += 1;
     }
 
-    /// « Fermer », Escape. (Asking first when a side has changes comes with the PR 34b.)
-    pub fn compare_files_close(&mut self, id: u64) -> Effects {
-        if self.compare_files.as_ref().is_some_and(|w| w.id == id) {
-            self.compare_files = None;
+    /// `→` or `←` in the gutter, `Alt →`, `Alt ←` on the current one (decision 239): the side
+    /// `toward` takes difference `diff`'s lines from the other.
+    pub fn compare_files_take(&mut self, id: u64, diff: usize, toward: FileSide) -> Effects {
+        let lines = (self.compare_files.as_mut())
+            .filter(|w| w.id == id)
+            .and_then(|win| {
+                let Shown::Lines(d) = &win.shown else {
+                    return None;
+                };
+                let (l, r) = d.blocks.get(diff)?.clone();
+                let (from, at, other) = match toward {
+                    FileSide::Right => (l, r, FileSide::Left),
+                    FileSide::Left => (r, l, FileSide::Right),
+                };
+                let lines = win.side(other).text.as_ref()?.lines.get(from)?.to_vec();
+                Some((at, lines))
+            });
+        if let Some((at, lines)) = lines {
+            self.compare_files_change(id, toward, |t| t.splice(at, lines));
         }
         Effects::default()
+    }
+
+    /// Typing (decision 239): `text`, the whole side, its lines joined by `\n`, sent after a
+    /// short pause; its ends stay those of the file.
+    pub fn compare_files_edit(&mut self, id: u64, side: FileSide, text: String) -> Effects {
+        self.compare_files_change(id, side, |t| t.replace_all(&text));
+        Effects::default()
+    }
+
+    /// A change to `side`, kept for Ctrl Z; the differences counted again. Nothing for a side
+    /// that may not change, a verdict, or a change that changes nothing.
+    fn compare_files_change(&mut self, id: u64, side: FileSide, change: impl FnOnce(&mut Text)) {
+        let Some(win) = self.compare_files.as_mut().filter(|w| w.id == id) else {
+            return;
+        };
+        if !matches!(win.shown, Shown::Lines(_)) {
+            return;
+        }
+        let Some(text) = win.side(side).changeable() else {
+            return;
+        };
+        let before = text.clone();
+        change(text);
+        if *text == before {
+            return;
+        }
+        win.undo.push((side, before));
+        win.redo.clear();
+        self.compare_files_recount();
+    }
+
+    /// Ctrl Z in the screen: the last change undone, arrows taken included.
+    pub fn compare_files_undo(&mut self, id: u64) -> Effects {
+        self.compare_files_back(id, true);
+        Effects::default()
+    }
+
+    /// Ctrl Y in the screen: what Ctrl Z undid, done again.
+    pub fn compare_files_redo(&mut self, id: u64) -> Effects {
+        self.compare_files_back(id, false);
+        Effects::default()
+    }
+
+    fn compare_files_back(&mut self, id: u64, undo: bool) {
+        let Some(win) = self.compare_files.as_mut().filter(|w| w.id == id) else {
+            return;
+        };
+        let from = if undo { &mut win.undo } else { &mut win.redo };
+        let Some((side, mut text)) = from.pop() else {
+            return;
+        };
+        if let Some(now) = win.side(side).text.as_mut() {
+            std::mem::swap(now, &mut text);
+        }
+        let to = if undo { &mut win.redo } else { &mut win.undo };
+        to.push((side, text));
+        self.compare_files_recount();
+    }
+
+    /// « Copier vers la gauche », « Copier vers la droite » (decision 229): only opened from
+    /// « Comparer les dossiers », the files different and neither side modified. The line's
+    /// way is set toward `side`, the status line says so, and the screen closes: nothing is
+    /// copied before « Synchroniser… ».
+    pub fn compare_files_copy_to(&mut self, id: u64, side: FileSide) -> Effects {
+        let mut fx = Effects::default();
+        let Some(win) = self.compare_files.as_ref().filter(|w| w.id == id) else {
+            return fx;
+        };
+        let differ = match &win.shown {
+            Shown::Lines(_) => true,
+            Shown::Verdict(v) => v.title.as_deref() == Some("Différents"),
+            Shown::Reading(_) => false,
+        };
+        let Some((compare, index)) = win.from_compare.filter(|_| differ) else {
+            return fx;
+        };
+        if win.left.modified() || win.right.modified() {
+            return fx;
+        }
+        let (way, from, toward) = match side {
+            FileSide::Right => (Sign::Right, &win.left, "la droite"),
+            FileSide::Left => (Sign::Left, &win.right, "la gauche"),
+        };
+        let said = format!(
+            "{} : copié vers {toward} à la synchronisation.",
+            name(&from.path)
+        );
+        if self.compare_set_way(compare, index, way, said) {
+            self.compare_files = None;
+            fx.compare_files_stop = true;
+        }
+        fx
+    }
+
+    /// « Fermer », Escape. (Asking first when a side has changes comes with the PR 34b.)
+    pub fn compare_files_close(&mut self, id: u64) -> Effects {
+        let mut fx = Effects::default();
+        if self.compare_files.as_ref().is_some_and(|w| w.id == id) {
+            self.compare_files = None;
+            fx.compare_files_stop = true;
+        }
+        fx
     }
 
     /// `count` rows from `start`; `None`: the screen is closed, another, or shows no lines.
@@ -505,7 +665,7 @@ impl Core {
                 .unwrap_or_default(),
             written: s.text.as_ref().map(written),
             read_only: s.facts.as_ref().is_some_and(|f| f.read_only),
-            modified: s.modified,
+            modified: s.modified(),
         };
         let (l, r) = (name(&win.left.path), name(&win.right.path));
         let title = match l == r {
@@ -538,7 +698,7 @@ impl Core {
             starts: diff.map(|d| d.starts.clone()).unwrap_or_default(),
             ignore_spaces: self.compare_files_spaces,
             verdict,
-            from_compare: win.from_compare,
+            from_compare: win.from_compare.is_some(),
         })
     }
 }
