@@ -48,6 +48,12 @@ Juste après la vue à plat, la propriétaire a demandé, le 2026-12-26 : « Lan
 **L'arbre.**
 - La racine est le lecteur (`D:\`), et chaque niveau est décalé de 16 px.
 - Une ligne fait 28 px, comme la liste. Elle porte un triangle quand le dossier a des sous-dossiers ou n'a pas encore été lu, l'icône de dossier et le nom.
+- Les lignes de l'arbre relient chaque dossier à son parent, comme dans `tree` (ajouté le 2026-12-26 à la demande de la propriétaire) :
+  - le trait vertical d'un niveau part sous le triangle du parent, dans sa colonne, et continue tant que ce parent a d'autres sous-dossiers plus bas ;
+  - un coude `├` mène à chaque sous-dossier, et `└` au dernier ; le coude s'arrête avant le triangle, ou avant l'icône quand il n'y a pas de triangle ;
+  - « Lecture… » est relié comme un dernier sous-dossier ;
+  - les traits font 1 px, de la couleur des filets forts du thème (`--at-line3`), en sombre comme en clair. Ils sont dessinés, et non écrits avec des caractères ;
+  - ils tiennent dans l'indentation de 16 px, et la hauteur des lignes ne change pas. Ils restent visibles sous le curseur et au survol.
 - Le dossier du volet est en gras, suivi d'un point corail (« Le dossier du volet »).
 - Le curseur a l'allure du curseur de la liste.
 - Les sous-dossiers sont triés par nom, comme dans la liste triée par nom, quel que soit le tri du volet.
@@ -95,6 +101,7 @@ Retenues par pilot-lead le 2026-12-26 à 10:59Z, comme Ledge les recommandait ; 
 2. **L'arbre prend la place de la liste, dans le volet.** C'est la demande. L'arbre séparé reste une idée pour plus tard, et la barre latérale ne reçoit pas d'arbre.
 3. **Une jonction se déplie à la demande, un niveau à la fois.** Elle ne se déplie jamais toute seule, et jamais en suivant une boucle. Écarté : ne jamais déplier un lien, ce qui forcerait à ouvrir la liste pour voir ce qu'il contient.
 4. **`F7` garde la fenêtre « Nouveau dossier ».** On ne tape pas le nom dans l'arbre : la fenêtre, ses refus et `a\b\c` sont ceux de la liste. Écarté : un champ dans une ligne de l'arbre, un second chemin de création avec ses propres refus.
+5. **La forme des lignes de l'arbre** (Ledge, 2026-12-26, à confirmer ; pilot-lead a fixé les traits fins, l'indentation et la hauteur inchangées, et des traits visibles sous le curseur). Les traits prennent `--at-line3`, qui se lit d'un coup d'œil sur quatre ou cinq niveaux. `--at-line2`, essayé, reste visible mais plus pâle, surtout en sombre : c'est l'autre choix si les traits paraissent trop présents. Les triangles et la jonction ne changent pas : la jonction se reconnaît à son icône et à sa cible, et ses sous-dossiers ont les mêmes traits que les autres. Écarté : des traits en pointillé sous une jonction, un signe de plus pour une chose déjà marquée.
 
 ## Laissé à l'équipe
 
