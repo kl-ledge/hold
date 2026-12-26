@@ -16,7 +16,7 @@ import { useViewport } from "../lib/useViewport";
 import { CopiedLight } from "./CopiedLight";
 import { RenameField } from "./RenameField";
 import { RowIcon } from "./RowIcon";
-import { GroupHead } from "./FileList";
+import { GroupHead } from "./GroupHead";
 
 export { TILE };
 /** The box a tile's picture fits in: a 72 px icon (the mockup's folder), or a thumbnail fitted in it whole (crates/hold-core/src/icons.rs). */

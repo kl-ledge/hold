@@ -58,9 +58,6 @@ export function TagNames() {
   );
 }
 
-/** How long the bottom line says the tags were removed (as a change's line). */
-export const CLEARED_MS = TOAST_MS;
-
 /** The bottom line once « Les retirer » is done (mockup, scene 24). */
 export const CLEARED = "Les étiquettes des fichiers introuvables sont retirées.";
 
@@ -74,7 +71,8 @@ export function useTagOrphans(shown: boolean): { orphans: number; forget: () => 
   const [cleared, setCleared] = useState(false);
   useEffect(() => {
     if (!cleared) return;
-    const timer = window.setTimeout(() => setCleared(false), CLEARED_MS);
+    // (as long as a change's line; read here, not when the module loads: footer.ts and this file import each other)
+    const timer = window.setTimeout(() => setCleared(false), TOAST_MS);
     return () => window.clearTimeout(timer);
   }, [cleared]);
   useEffect(() => {
