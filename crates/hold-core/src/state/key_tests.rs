@@ -133,7 +133,7 @@ fn the_snapshot_has_the_keys_while_the_window_is_open() {
     );
     core.settings_window_open(true);
     let keys = core.snapshot().settings.keys.expect("the window is open");
-    assert_eq!(keys.rows.len(), 138);
+    assert_eq!(keys.rows.len(), 140);
     assert_eq!(keys.scheme, KeyScheme::Hold);
     assert_eq!(keys.changes, 0);
     let counts: Vec<(String, usize, usize)> = keys

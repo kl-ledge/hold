@@ -56,6 +56,7 @@ fn state() -> Core {
         sort: SortSpec::default(),
         view: View::Details,
         locked,
+        group_by: Default::default(),
     };
     let settings = Settings {
         session: Session {
@@ -497,6 +498,7 @@ fn compare_matches_fixture() {
             sort: SortSpec::default(),
             view: View::Details,
             locked: false,
+            group_by: Default::default(),
         }],
         active: 0,
     };
@@ -635,6 +637,7 @@ fn link_matches_fixture() {
             sort: SortSpec::default(),
             view: View::Details,
             locked: false,
+            group_by: Default::default(),
         }],
         active: 0,
     };
@@ -708,6 +711,7 @@ fn duplicates_match_fixture() {
                     sort: SortSpec::default(),
                     view: View::Details,
                     locked: false,
+                    group_by: Default::default(),
                 }],
                 active: 0,
             }],
@@ -866,6 +870,7 @@ fn git_matches_fixture() {
                     sort: SortSpec::default(),
                     view: View::Details,
                     locked: false,
+                    group_by: Default::default(),
                 }],
                 active: 0,
             }],

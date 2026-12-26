@@ -29,6 +29,7 @@ import type {
   FileState,
   FunctionKey,
   GitLine,
+  GroupBy,
   HistoryPlace,
   Indicator,
   KeyBinding,
@@ -47,6 +48,7 @@ import type {
   ResultsTab,
   Row,
   RowsPage,
+  TagColor,
   SearchView,
   Sign,
   Snapshot,
@@ -213,6 +215,8 @@ const UNIT_ACTIONS: readonly string[] = [
   "syncFolders",
   "mainMenu",
   "help",
+  "groupBy",
+  "tag",
 ];
 
 const KEY_CONTEXTS: readonly unknown[] = ["list", "line", "both", "copyDialog", "preview", "viewer", "search", "media"];
@@ -327,7 +331,8 @@ function isTabView(value: unknown): value is TabView {
     value.history.every(isHistoryPlace) &&
     (value.rename === null || isRename(value.rename)) &&
     (value.results === null || isResultsTab(value.results)) &&
-    (value.git === undefined || isGitLine(value.git))
+    (value.git === undefined || isGitLine(value.git)) &&
+    (value.groupBy === undefined || isGroupBy(value.groupBy))
   );
 }
 
@@ -339,6 +344,12 @@ function isFileStateOrClean(value: unknown): value is FileState | null {
 }
 
 /** The pane line's Git part (lot 8, PR 30): the branch, or too slow. */
+const GROUP_BYS: readonly string[] = ["none", "type", "date", "size", "tag", "git"];
+
+function isGroupBy(value: unknown): value is GroupBy {
+  return typeof value === "string" && GROUP_BYS.includes(value);
+}
+
 function isGitLine(value: unknown): value is GitLine {
   if (!isRecord(value)) return false;
   if (value.kind === "slow") return true;
@@ -1146,7 +1157,7 @@ function isSearch(value: unknown): value is SearchView {
   );
 }
 
-const ROW_KINDS: readonly string[] = ["up", "dir", "file"];
+const ROW_KINDS: readonly string[] = ["up", "dir", "file", "group"];
 
 function isRow(value: unknown): value is Row {
   return (
@@ -1162,6 +1173,15 @@ function isRow(value: unknown): value is Row {
   );
 }
 
+const TAG_COLORS: readonly unknown[] = ["red", "orange", "yellow", "green", "blue", "purple"];
+
+/**
+ * Whether `value` is a {@link TagColor}.
+ * @param value - What Rust sent.
+ * @returns Whether it is one of the six colours.
+ */
+const isTagColor = (value: unknown): value is TagColor => TAG_COLORS.includes(value);
+
 /**
  * Whether `value` has the shape of a {@link RowsPage}.
  * @param value - The answer of the `rows` command.
@@ -1176,6 +1196,8 @@ export function isRowsPage(value: unknown): value is RowsPage {
     value.rows.every(isRow) &&
     (value.folders === undefined ||
       (Array.isArray(value.folders) && value.folders.length === value.rows.length && value.folders.every(isFooterKey))) &&
+    (value.tags === undefined ||
+      (Array.isArray(value.tags) && value.tags.length === value.rows.length && value.tags.every((t) => Array.isArray(t) && t.every(isTagColor)))) &&
     (value.git === undefined || (Array.isArray(value.git) && value.git.length === value.rows.length && value.git.every(isFileStateOrClean)))
   );
 }

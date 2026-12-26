@@ -72,6 +72,7 @@ impl Real {
                 menus: None,
                 previews: None,
                 kept_sizes: None,
+                tags: None,
                 search: None,
                 facts: None,
                 git: None,
