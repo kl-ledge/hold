@@ -129,7 +129,7 @@ test("a side changed: « ● modifié », Enregistrer and Ctrl S on it, « Copie
   fireEvent.keyDown(text, { key: "s", ctrlKey: true });
   // (a save under way: a second one waits for its answer, never two at once)
   fireEvent.click(screen.getByRole("button", { name: "Enregistrer à gauche" }));
-  expect(calls("compare_files_save")).toHaveLength(1);
+  await waitFor(() => expect(calls("compare_files_save")).toHaveLength(1));
   await waitFor(() => expect(document.querySelector(".hold-cmpf-ro[role=alert]")).toBeNull());
   await new Promise((r) => setTimeout(r));
   fireEvent.click(screen.getByRole("button", { name: "Enregistrer à gauche" }));
@@ -158,7 +158,7 @@ test("a side changed: « ● modifié », Enregistrer and Ctrl S on it, « Copie
   // (« Enregistrer » in the question: saved, then closed once Rust says it is)
   fireEvent.click(screen.getByRole("button", { name: "Fermer" }));
   fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Enregistrer" }));
-  expect(calls("compare_files_save")).toHaveLength(3);
+  await waitFor(() => expect(calls("compare_files_save")).toHaveLength(3));
   await waitFor(() => expect(invoke.mock.calls.map(([c]) => c).slice(-2)).toEqual(["compare_files_save", "compare_files_close"]));
 });
 
@@ -383,6 +383,43 @@ test("typing on through a recount (Entrée, then a key before the new rows): the
   expect(rows()[1]!.querySelector('[data-edit$=":left"]')).toBe(cell);
   const want = ['<svg width="64" height="64">', "A", "BC", ...r.slice(2).flatMap((row) => (row.left ? [row.left.text] : []))].join("\n");
   expect(calls("compare_files_edit")[1]!.text).toBe(want);
+});
+
+test("a second sending Rust finds unchanged: the recount's rows left while typing are asked again (review-qa, m1)", async () => {
+  const { rerender } = render(<CompareFilesDialog view={view("differences")} />);
+  await waitFor(() => expect(rows()).toHaveLength(6));
+  typeLeft(1, "X");
+  await waitFor(() => expect(calls("compare_files_edit")).toHaveLength(1));
+  // (a key and its undoing before the recount's rows: the text on screen is the one already sent)
+  typeLeft(1, "X");
+  const r = fixture.rows.rows;
+  const v3 = [r[0], { ...r[1], left: { ...r[1]!.left!, text: "X", changed: [] } }, ...r.slice(2)];
+  invoke.mockImplementation((cmd: string, args: { start: number; count: number }) =>
+    Promise.resolve(
+      cmd === "compare_files_lines"
+        ? { version: 3, start: args.start, total: v3.length, rows: v3.slice(args.start, args.start + args.count) }
+        : undefined,
+    ),
+  );
+  rerender(<CompareFilesDialog view={{ ...view("differences"), version: 3 }} />);
+  // (the second sending: the same text; Rust's `compare_files_change` returns without a new version)
+  await waitFor(() => expect(calls("compare_files_edit")).toHaveLength(2));
+  await waitFor(() => expect(document.querySelectorAll(".hold-cmpf-take").length).toBeGreaterThan(0));
+  expect(rows()[1]!.querySelector('[data-edit$=":left"]')?.textContent).toBe("X");
+});
+
+test("« Enregistrer » in the question right after Échap: the edit goes first, then the save", async () => {
+  render(<CompareFilesDialog view={view("differences")} />);
+  await waitFor(() => expect(rows()).toHaveLength(6));
+  const cell = typeLeft(4, "<g>");
+  fireEvent.keyDown(cell, { key: "Escape" });
+  fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Enregistrer" }));
+  await waitFor(() => expect(calls("compare_files_close")).toEqual([{ id: 4 }]));
+  expect(invoke.mock.calls.map(([c]) => c).filter((c) => c !== "compare_files_lines")).toEqual([
+    "compare_files_edit",
+    "compare_files_save",
+    "compare_files_close",
+  ]);
 });
 
 test("the caret goes back to its place in the whole side once the next version is drawn", async () => {
