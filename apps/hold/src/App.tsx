@@ -738,6 +738,8 @@ export function App() {
                   split={snapshot.split || side !== null}
                   twoPanes={snapshot.split && side === null}
                   drives={snapshot.drives}
+                  connections={snapshot.connections}
+                  offeredKinds={snapshot.offeredKinds}
                   index={i}
                   drivesOpen={drivesOn === i}
                   onDrives={(open) => showDrives(open ? i : null)}

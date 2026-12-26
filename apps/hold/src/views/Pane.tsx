@@ -8,10 +8,10 @@ import { intents } from "../lib/ipc";
 import { send } from "../lib/send";
 import type { Steer } from "../lib/followCursor";
 import { RowCache, listKeyOf } from "../lib/rowCache";
-import type { Action, Column, ColumnId, Copied, DriveView, FavoriteView, PaneView, TabView } from "../lib/snapshot";
+import type { Action, Column, ColumnId, ConnectionsView, Copied, DriveView, FavoriteView, PaneView, RemoteKind, TabView } from "../lib/snapshot";
 import { AlertLine } from "./AlertLine";
 import { ColumnHeaders } from "./ColumnHeaders";
-import { DrivesMenu } from "./DrivesMenu";
+import { DrivesMenu, NO_CONNECTIONS } from "./DrivesMenu";
 import { FavoritesMenu } from "./FavoritesMenu";
 import { FileList } from "./FileList";
 import { HistoryMenu } from "./HistoryMenu";
@@ -61,6 +61,8 @@ export function Pane({
   split = false,
   twoPanes = false,
   drives = [],
+  connections = NO_CONNECTIONS,
+  offeredKinds = [],
   drivesOpen = false,
   onDrives = () => {},
   favorites = [],
@@ -86,6 +88,10 @@ export function Pane({
   split?: boolean;
   twoPanes?: boolean;
   drives?: DriveView[];
+  /** The saved connections and their sessions (sources distantes): CONNEXIONS in the drives' window. */
+  connections?: ConnectionsView;
+  /** The remote kinds offered: a connection of another kind has no line. */
+  offeredKinds?: readonly RemoteKind[];
   drivesOpen?: boolean;
   onDrives?: (open: boolean) => void;
   favorites?: readonly FavoriteView[];
@@ -160,7 +166,19 @@ export function Pane({
         starRef={star}
         flash={flash}
       />
-      {drivesOpen && <DrivesMenu drives={drives} current={tab.drive} tab={tab.id} pane={name} left={left} onClose={close} />}
+      {drivesOpen && (
+        <DrivesMenu
+          drives={drives}
+          current={tab.drive}
+          tab={tab.id}
+          path={tab.path}
+          connections={connections}
+          offered={offeredKinds}
+          pane={name}
+          left={left}
+          onClose={close}
+        />
+      )}
       {favoritesOpen && (
         <FavoritesMenu
           favorites={favorites}
