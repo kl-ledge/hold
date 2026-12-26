@@ -40,6 +40,7 @@ pub(super) fn copied(name: &str, dest: &str) -> Done {
     Done::Copied {
         from: path::join(Path::new(r"D:\y"), name),
         to: path::join(Path::new(dest), name),
+        made: None,
     }
 }
 
