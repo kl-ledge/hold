@@ -433,3 +433,170 @@ fn a_late_reading_is_dropped() {
     core.on_compare_files_read(job.token, both("a", "b"));
     assert_eq!(view(&core).state, CompareFilesState::Reading);
 }
+
+fn refused(reason: &str) -> CompareFilesSaved {
+    CompareFilesSaved::Refused {
+        reason: reason.into(),
+    }
+}
+
+#[test]
+fn a_side_saved_is_written_as_read_and_no_longer_modified() {
+    let (mut core, job) = opened();
+    core.on_compare_files_read(job.token, both("a\r\nb\r\n", "a\r\nc\r\n"));
+    let id = view(&core).id;
+    // nothing changed: nothing to write
+    assert_eq!(
+        core.compare_files_save_job(id, FileSide::Right, false),
+        Err(CompareFilesSaved::Saved)
+    );
+    core.compare_files_take(id, 0, FileSide::Right);
+    let save = core
+        .compare_files_save_job(id, FileSide::Right, false)
+        .expect("a save");
+    assert_eq!(save.path, PathBuf::from(r"E:\b\b.txt"));
+    assert_eq!(save.bytes, b"a\r\nb\r\n", "its line ends kept");
+    assert_eq!((save.facts.size, save.force), (6, false));
+    // typed again while it is written: that stays « modifié »
+    core.compare_files_edit(id, FileSide::Right, "a\nb\nz".into());
+    let mut now = facts(6);
+    now.modified_ms += 60_000;
+    let answer =
+        core.on_compare_files_saved(id, FileSide::Right, save.text.clone(), Written::Saved(now));
+    assert_eq!(answer, CompareFilesSaved::Saved);
+    assert!(view(&core).right.modified);
+    core.compare_files_undo(id);
+    let v = view(&core);
+    assert!(!v.right.modified, "the text written is the one read now");
+    assert_eq!(v.right.date, "20/12/2025 15:34");
+    // its answer, as the view reads it
+    let json = |a: &CompareFilesSaved| serde_json::to_string(a).unwrap();
+    assert_eq!(json(&CompareFilesSaved::Saved), r#"{"kind":"saved"}"#);
+    assert_eq!(
+        json(&CompareFilesSaved::ChangedOnDisk { at: "10:42".into() }),
+        r#"{"kind":"changedOnDisk","at":"10:42"}"#
+    );
+    assert_eq!(
+        json(&CompareFilesSaved::NoRecycleBin),
+        r#"{"kind":"noRecycleBin"}"#
+    );
+    assert_eq!(json(&refused("x")), r#"{"kind":"refused","reason":"x"}"#);
+}
+
+#[test]
+fn a_save_not_written_says_why_and_changes_nothing() {
+    let (mut core, job) = opened();
+    core.on_compare_files_read(job.token, both("a\nb\n", "a\nc\n"));
+    let id = view(&core).id;
+    core.compare_files_take(id, 0, FileSide::Right);
+    let save = core
+        .compare_files_save_job(id, FileSide::Right, false)
+        .unwrap();
+    let version = view(&core).version;
+    let day = 1_766_744_520_000; // 26/12/2025 10:22 UTC
+    let mut answer =
+        |written| core.on_compare_files_saved(id, FileSide::Right, save.text.clone(), written);
+    assert_eq!(
+        answer(Written::ChangedOnDisk {
+            modified_ms: day,
+            now_ms: day + 3_600_000
+        }),
+        CompareFilesSaved::ChangedOnDisk { at: "10:22".into() }
+    );
+    assert_eq!(
+        answer(Written::ChangedOnDisk {
+            modified_ms: day - 86_400_000,
+            now_ms: day
+        }),
+        CompareFilesSaved::ChangedOnDisk {
+            at: "25/12/2025 10:22".into()
+        }
+    );
+    assert_eq!(
+        answer(Written::NoRecycleBin),
+        CompareFilesSaved::NoRecycleBin
+    );
+    let why = "Windows refuse l'accès à « b.txt ».";
+    assert_eq!(answer(Written::Failed(why.into())), refused(why));
+    let v = view(&core);
+    assert!(v.right.modified);
+    assert_eq!(v.version, version);
+}
+
+#[test]
+fn a_save_is_refused_read_only_not_text_or_too_big() {
+    let (mut core, job) = opened();
+    let mut ro = facts(4);
+    ro.read_only = true;
+    core.on_compare_files_read(
+        job.token,
+        FilesRead::Both {
+            left: (facts(4), b"a\nb\n".to_vec()),
+            right: (ro, b"a\nc\n".to_vec()),
+        },
+    );
+    let id = view(&core).id;
+    assert_eq!(
+        core.compare_files_save_job(id, FileSide::Right, true),
+        Err(refused("« b.txt » est en lecture seule.")),
+        "never, even « quand même »"
+    );
+    assert_eq!(
+        core.compare_files_save_job(id + 1, FileSide::Left, false),
+        Err(refused("la comparaison est fermée."))
+    );
+    let (mut core, job) = opened();
+    core.on_compare_files_read(job.token, both("a\0", "b\0"));
+    let id = view(&core).id;
+    assert_eq!(
+        core.compare_files_save_job(id, FileSide::Left, false),
+        Err(refused("« a.txt » n'est pas du texte."))
+    );
+    let (mut core, job) = opened();
+    let big = || facts(crate::compare_files::MAX_TEXT + 1);
+    let read = FilesRead::TooBig {
+        left: big(),
+        right: big(),
+        first_difference: Some(3),
+    };
+    core.on_compare_files_read(job.token, read);
+    let id = view(&core).id;
+    assert_eq!(
+        core.compare_files_save_job(id, FileSide::Left, false),
+        Err(refused("« a.txt » dépasse 16 Mo."))
+    );
+}
+
+#[test]
+fn reload_reads_both_again_and_keeps_the_other_side_s_changes() {
+    let (mut core, job) = opened();
+    core.on_compare_files_read(job.token, both("a\nb\n", "a\nc\n"));
+    let id = view(&core).id;
+    core.compare_files_edit(id, FileSide::Left, "a\nb\nL".into());
+    core.compare_files_edit(id, FileSide::Right, "a\nc\nR".into());
+    let again = core
+        .compare_files_reload(id, FileSide::Right)
+        .compare_files
+        .expect("both read again");
+    assert_ne!(again.token, job.token);
+    assert_eq!((again.left, again.right), (job.left, job.right));
+    assert_eq!(view(&core).state, CompareFilesState::Reading);
+    // the right changed on the disk
+    core.on_compare_files_read(again.token, both("a\nb\n", "a\nc\nd\n"));
+    let v = view(&core);
+    assert!(v.left.modified && !v.right.modified);
+    assert_eq!(side_text(&core, id, true), ["a", "b", "L"]);
+    assert_eq!(side_text(&core, id, false), ["a", "c", "d"]);
+    // Ctrl Z takes back the left's change, never the right's lost one
+    core.compare_files_undo(id);
+    assert!(!view(&core).left.modified);
+    core.compare_files_undo(id);
+    assert_eq!(side_text(&core, id, false), ["a", "c", "d"]);
+    // without changes on the other side: as a first reading
+    let again = core
+        .compare_files_reload(id, FileSide::Left)
+        .compare_files
+        .unwrap();
+    core.on_compare_files_read(again.token, both("x\n", "x\n"));
+    assert_eq!(view(&core).state, CompareFilesState::Verdict);
+}

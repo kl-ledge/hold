@@ -3,14 +3,16 @@
 //! when neither is over [`MAX_TEXT`]; else both are read side by side, a piece at a time, up to
 //! their first byte that differs (decision 230). The differences are [`hold_core::compare_files`]'s.
 
-use std::fs::{File, Metadata};
-use std::io::{self, BufRead, BufReader, Read};
-use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::UNIX_EPOCH;
+use std::fs::{self, File, Metadata, OpenOptions};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use hold_core::compare_files::MAX_TEXT;
-use hold_core::state::{CompareFilesJob, FileFacts, FileSide, FilesRead};
+use hold_core::state::{
+    CompareFilesJob, CompareFilesSave, FileFacts, FileSide, FilesRead, Written,
+};
 
 use crate::ops::words;
 
@@ -118,13 +120,136 @@ fn first_difference(
     }
 }
 
+/// Where an old version goes before its file is replaced (decision 240).
+pub trait Bin {
+    /// Whether the bin will not take `path`: no bin on its drive, switched off, too small
+    /// (decision 242).
+    fn refuses(&self, path: &Path) -> bool;
+    /// Sends `path` to the bin; whether it went (it is no longer at its place).
+    fn recycle(&self, path: &Path) -> bool;
+}
+
+/// Windows' Recycle Bin.
+pub struct RecycleBin;
+
+#[cfg(windows)]
+impl Bin for RecycleBin {
+    fn refuses(&self, path: &Path) -> bool {
+        hold_win::ops::fastrecycle::bin_refuses_any(&[path.to_path_buf()])
+    }
+
+    fn recycle(&self, path: &Path) -> bool {
+        hold_win::ops::fileops::recycle_replaced(path, false);
+        // (its place in the bin is not always known: gone from its own is what counts)
+        !path.exists()
+    }
+}
+
+#[cfg(not(windows))]
+impl Bin for RecycleBin {
+    fn refuses(&self, _: &Path) -> bool {
+        true
+    }
+
+    fn recycle(&self, _: &Path) -> bool {
+        false
+    }
+}
+
+/// Writes `job` (decision 240): checks the file has not changed on the disk and its drive takes
+/// it to the bin (unless forced), writes the new bytes in a hidden file made new beside it, sends
+/// the old version to the bin and puts the new one in its place. The file is the old one or the
+/// new one, never half of either, and nothing is lost that `job.force` did not let go.
+pub fn save(job: &CompareFilesSave, bin: &dyn Bin) -> Written {
+    match write(job, bin) {
+        Ok(written) => written,
+        Err(reason) => Written::Failed(reason),
+    }
+}
+
+fn write(job: &CompareFilesSave, bin: &dyn Bin) -> Result<Written, String> {
+    let path = &job.path;
+    let fail = |e: io::Error| reason(path, &e);
+    let meta = fs::metadata(path).map_err(fail)?;
+    if meta.is_dir() {
+        return Err(fail(io::Error::from(io::ErrorKind::IsADirectory)));
+    }
+    let now = facts(&meta);
+    // (refusals, never forced: decision 241)
+    if now.read_only {
+        return Err(format!("« {} » est en lecture seule.", name(path)));
+    }
+    let changed = now.size != job.facts.size || now.modified_ms != job.facts.modified_ms;
+    if changed && !job.force {
+        return Ok(Written::ChangedOnDisk {
+            modified_ms: now.modified_ms,
+            now_ms: now_ms(),
+        });
+    }
+    let refused = bin.refuses(path);
+    if refused && !job.force {
+        return Ok(Written::NoRecycleBin);
+    }
+    let hidden = beside(path);
+    if let Err(e) = put(&hidden, &job.bytes) {
+        let _ = fs::remove_file(&hidden);
+        return Err(fail(e));
+    }
+    // (the bin that would take it may still not: then the old version is kept, unless forced)
+    let binned = !refused && bin.recycle(path);
+    if !binned && !job.force {
+        let _ = fs::remove_file(&hidden);
+        return Ok(Written::NoRecycleBin);
+    }
+    if let Err(e) = fs::rename(&hidden, path) {
+        if !binned {
+            // (the old version is still in its place)
+            let _ = fs::remove_file(&hidden);
+            return Err(fail(e));
+        }
+        // (the old version is in the bin: the new one is kept, never lost)
+        let kept = format!("Il est gardé sous le nom « {} ».", name(&hidden));
+        return Err(format!("{} {kept}", fail(e)));
+    }
+    let meta = fs::metadata(path).map_err(fail)?;
+    Ok(Written::Saved(facts(&meta)))
+}
+
+/// `bytes` in a file made new at `hidden`, on the disk before it is named.
+fn put(hidden: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(hidden)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+/// A hidden name beside `path`, as the other operations make theirs (decision 190).
+fn beside(path: &Path) -> PathBuf {
+    static N: AtomicU64 = AtomicU64::new(0);
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    let name = format!(".hold-{}-{n}.tmp", std::process::id());
+    path.with_file_name(name)
+}
+
+fn now_ms() -> i64 {
+    (SystemTime::now().duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// A file's name, as the panes write it.
+fn name(path: &Path) -> String {
+    (hold_core::path::file_name(path).map(str::to_string))
+        .or_else(|| path.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| path.to_string_lossy().into_owned())
+}
+
 /// Why `path` could not be read, as « Les erreurs de Windows » says it: with its name, never a
 /// code alone.
 pub(crate) fn reason(path: &Path, e: &io::Error) -> String {
     // (a Windows path as the panes write it, else one of this system)
-    let name = (hold_core::path::file_name(path).map(str::to_string))
-        .or_else(|| path.file_name().map(|n| n.to_string_lossy().into_owned()))
-        .unwrap_or_else(|| path.to_string_lossy().into_owned());
+    let name = name(path);
     // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
     if cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33)) {
         return format!("« {name} » est ouvert dans un autre programme.");

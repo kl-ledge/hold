@@ -179,3 +179,148 @@ fn a_reading_stopped_gives_nothing() {
     assert_eq!(read(&job(&a, &a), &stop), None);
     assert_eq!(read(&job(&big, &big), &stop), None);
 }
+
+/// A bin of the test's own, a folder of its `hold-*` folder: never the owner's Recycle Bin.
+struct FakeBin {
+    at: PathBuf,
+    refuses: bool,
+    takes: bool,
+}
+
+impl FakeBin {
+    fn new(dir: &Dir) -> Self {
+        let at = dir.0.join("bin");
+        fs::create_dir_all(&at).unwrap();
+        Self {
+            at,
+            refuses: false,
+            takes: true,
+        }
+    }
+
+    fn held(&self) -> Vec<Vec<u8>> {
+        (fs::read_dir(&self.at).unwrap().flatten())
+            .map(|e| fs::read(e.path()).unwrap())
+            .collect()
+    }
+}
+
+impl Bin for FakeBin {
+    fn refuses(&self, _: &Path) -> bool {
+        self.refuses
+    }
+
+    fn recycle(&self, path: &Path) -> bool {
+        self.takes && fs::rename(path, self.at.join(path.file_name().unwrap())).is_ok()
+    }
+}
+
+/// What « Enregistrer » writes of `path`, read as it is now.
+fn save_job(path: &Path, bytes: &[u8], force: bool) -> CompareFilesSave {
+    CompareFilesSave {
+        path: path.to_path_buf(),
+        bytes: bytes.to_vec(),
+        facts: facts(&fs::metadata(path).unwrap()),
+        force,
+        text: hold_core::compare_files::decode(bytes).unwrap(),
+    }
+}
+
+/// The names in `dir` (its bin aside).
+fn names(dir: &Dir) -> Vec<String> {
+    let mut names: Vec<String> = (fs::read_dir(&dir.0).unwrap().flatten())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n != "bin")
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_save_puts_the_new_bytes_in_place_and_the_old_ones_in_the_bin() {
+    let dir = Dir::new("save");
+    let bin = FakeBin::new(&dir);
+    let a = dir.file("a.txt", b"un\r\ndeux\r\n");
+    let job = save_job(&a, b"un\r\nDEUX\r\ntrois\r\n", false);
+    let Written::Saved(now) = save(&job, &bin) else {
+        panic!("not written");
+    };
+    assert_eq!(fs::read(&a).unwrap(), b"un\r\nDEUX\r\ntrois\r\n");
+    assert_eq!(now, facts(&fs::metadata(&a).unwrap()));
+    assert_eq!(bin.held(), [b"un\r\ndeux\r\n".to_vec()]);
+    assert_eq!(names(&dir), ["a.txt"], "no hidden file left");
+}
+
+#[test]
+fn a_file_changed_on_the_disk_is_not_written_unless_forced() {
+    let dir = Dir::new("save-changed");
+    let bin = FakeBin::new(&dir);
+    let a = dir.file("a.txt", b"un\n");
+    let job = save_job(&a, b"deux\n", false);
+    fs::write(&a, b"autre chose\n").unwrap();
+    let Written::ChangedOnDisk {
+        modified_ms,
+        now_ms,
+    } = save(&job, &bin)
+    else {
+        panic!("written over a change");
+    };
+    assert_eq!(modified_ms, facts(&fs::metadata(&a).unwrap()).modified_ms);
+    assert!(now_ms >= modified_ms);
+    assert_eq!(fs::read(&a).unwrap(), b"autre chose\n");
+    assert!(bin.held().is_empty());
+    // « Enregistrer quand même »: the version changed elsewhere goes to the bin
+    let forced = CompareFilesSave { force: true, ..job };
+    assert!(matches!(save(&forced, &bin), Written::Saved(_)));
+    assert_eq!(fs::read(&a).unwrap(), b"deux\n");
+    assert_eq!(bin.held(), [b"autre chose\n".to_vec()]);
+}
+
+#[test]
+fn a_drive_without_a_bin_asks_first_then_loses_the_old_version() {
+    let dir = Dir::new("save-no-bin");
+    let mut bin = FakeBin::new(&dir);
+    bin.refuses = true;
+    let a = dir.file("a.txt", b"un\n");
+    let job = save_job(&a, b"deux\n", false);
+    assert_eq!(save(&job, &bin), Written::NoRecycleBin);
+    assert_eq!(fs::read(&a).unwrap(), b"un\n");
+    assert_eq!(names(&dir), ["a.txt"]);
+    let forced = CompareFilesSave { force: true, ..job };
+    assert!(matches!(save(&forced, &bin), Written::Saved(_)));
+    assert_eq!(fs::read(&a).unwrap(), b"deux\n");
+    assert!(bin.held().is_empty());
+    assert_eq!(names(&dir), ["a.txt"]);
+    // a bin that says it takes it, then does not: the old version is kept
+    let (mut bin, job) = (FakeBin::new(&dir), save_job(&a, b"trois\n", false));
+    bin.takes = false;
+    assert_eq!(save(&job, &bin), Written::NoRecycleBin);
+    assert_eq!(fs::read(&a).unwrap(), b"deux\n");
+    assert_eq!(names(&dir), ["a.txt"]);
+}
+
+#[test]
+fn a_save_refused_says_why_and_writes_nothing() {
+    let dir = Dir::new("save-refused");
+    let bin = FakeBin::new(&dir);
+    let a = dir.file("a.txt", b"un\n");
+    let job = save_job(&a, b"deux\n", true);
+    let mut ro = fs::metadata(&a).unwrap().permissions();
+    ro.set_readonly(true);
+    fs::set_permissions(&a, ro).unwrap();
+    assert_eq!(
+        save(&job, &bin),
+        Written::Failed("« a.txt » est en lecture seule.".into()),
+        "never, even forced"
+    );
+    assert_eq!(fs::read(&a).unwrap(), b"un\n");
+    let gone = CompareFilesSave {
+        path: dir.0.join("parti.txt"),
+        ..job
+    };
+    assert_eq!(
+        save(&gone, &bin),
+        Written::Failed("« parti.txt » est introuvable.".into())
+    );
+    assert_eq!(names(&dir), ["a.txt"]);
+}

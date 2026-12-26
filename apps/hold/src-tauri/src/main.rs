@@ -162,6 +162,8 @@ fn main() {
             commands::compare_files::compare_files_undo,
             commands::compare_files::compare_files_redo,
             commands::compare_files::compare_files_copy_to,
+            commands::compare_files::compare_files_reload,
+            commands::compare_files::compare_files_save,
             commands::compare_files::compare_files_lines,
             commands::dnd::drop_hint,
             commands::dnd::drop_files,

@@ -120,6 +120,8 @@
     "allow-compare-files-undo",
     "allow-compare-files-redo",
     "allow-compare-files-copy-to",
+    "allow-compare-files-reload",
+    "allow-compare-files-save",
     "allow-compare-files-lines",
     "allow-drop-hint",
     "allow-drop-files",

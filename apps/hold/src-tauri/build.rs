@@ -111,6 +111,8 @@ fn main() {
             "compare_files_undo",
             "compare_files_redo",
             "compare_files_copy_to",
+            "compare_files_reload",
+            "compare_files_save",
             "compare_files_lines",
             "drop_hint",
             "drop_files",
