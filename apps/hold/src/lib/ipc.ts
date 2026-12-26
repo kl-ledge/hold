@@ -17,6 +17,7 @@ import type {
   ColumnId,
   CompareChoices,
   CompareFilters,
+  CompareFilesLines,
   CompareLines,
   FavoriteEdit,
   JumpFrom,
@@ -38,7 +39,7 @@ import type {
   SyncPart,
   TabId,
 } from "./snapshot";
-import { isCompareLines, isRowsPage } from "./snapshotGuards";
+import { isCompareFilesLines, isCompareLines, isRowsPage } from "./snapshotGuards";
 
 const REFUSALS: readonly unknown[] = ["stale", "unknownTab"] satisfies Refusal[];
 
@@ -798,6 +799,60 @@ export const compareView = (id: number, index: number) => intent<void>("compare_
 export const compareLines = async (id: number, start: number, count: number): Promise<CompareLines | null> => {
   const slice = await invoke<unknown>("compare_lines", { id, start, count });
   if (slice !== null && !isCompareLines(slice)) throw new Error("invalid compare lines");
+  return slice;
+};
+
+// ---- Lot 8, PR 34 and 35: « Comparer deux fichiers » (crates/hold-core/src/state/compare_files.rs) ----
+
+/**
+ * « Comparer les fichiers » or a double click on a line of « Comparer les dossiers » (decision 234): the screen opens on the
+ * line's two files. Nothing on a folder or a line with one side.
+ * @param compareId - « Comparer les dossiers »'s number.
+ * @param index - The line's `index`, its place among all the lines.
+ * @returns The command's pending result.
+ */
+export const compareFilesFromCompare = (compareId: number, index: number) => intent<void>("compare_files_from_compare", { compareId, index });
+
+/**
+ * « Fermer » or Échap: the screen closes.
+ * @param id - The screen's number.
+ * @returns The command's pending result.
+ */
+export const compareFilesClose = (id: number) => intent<void>("compare_files_close", { id });
+
+/**
+ * « ↓ Suivante » or Alt ↓: the next difference; nothing after the last one.
+ * @param id - The screen's number.
+ * @returns The command's pending result.
+ */
+export const compareFilesNext = (id: number) => intent<void>("compare_files_next", { id });
+
+/**
+ * « ↑ Précédente » or Alt ↑: the previous difference; nothing before the first one.
+ * @param id - The screen's number.
+ * @returns The command's pending result.
+ */
+export const compareFilesPrev = (id: number) => intent<void>("compare_files_prev", { id });
+
+/**
+ * « Ignorer les espaces et fins de ligne » (decision 233), kept for the next opening.
+ * @param id - The screen's number.
+ * @param on - Checked.
+ * @returns The command's pending result.
+ */
+export const compareFilesIgnoreSpaces = (id: number, on: boolean) => intent<void>("compare_files_ignore_spaces", { id, on });
+
+/**
+ * Rows `start..start + count` of the two files side by side (decision 243); `null` once the screen is closed or without
+ * lines. A slice whose `version` is older than the snapshot's `compareFiles.version` is of an older state: ask again.
+ * @param id - The screen's number.
+ * @param start - The first row.
+ * @param count - How many.
+ * @returns The slice.
+ */
+export const compareFilesLines = async (id: number, start: number, count: number): Promise<CompareFilesLines | null> => {
+  const slice = await invoke<unknown>("compare_files_lines", { id, start, count });
+  if (slice !== null && !isCompareFilesLines(slice)) throw new Error("invalid compare files lines");
   return slice;
 };
 

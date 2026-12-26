@@ -640,6 +640,96 @@ export interface CompareLines {
   lines: CompareLineView[];
 }
 
+/** One side of « Comparer deux fichiers »'s header (lot 8, PR 34). */
+export interface CompareFileSide {
+  /** Its full path, in the monospace font. */
+  path: string;
+  /** Its name. */
+  name: string;
+  /** `24,0 Ko`; empty until read. */
+  size: string;
+  /** `26/12/2026 11:31`; empty until read. */
+  date: string;
+  /** `UTF-8 · LF`, `UTF-8 avec BOM · CRLF`: for a text only. */
+  written: string | null;
+  /** Windows' « lecture seule »: it compares, it does not change (decision 241). */
+  readOnly: boolean;
+  /** « ● modifié »: changed in the screen, not saved. */
+  modified: boolean;
+}
+
+/** Why a verdict comes without the lines. */
+export type CompareFilesWhy = "notText" | "tooBig";
+
+/** The verdict alone (decisions 230, 232). */
+export interface CompareFilesVerdict {
+  /** « Identiques » or « Différents »; `null` when a file could not be read. */
+  title: string | null;
+  /** The sentence under it. */
+  text: string;
+  /** What it is; `null` for the same bytes or a file not read. */
+  why: CompareFilesWhy | null;
+  /** « Premier octet qui diffère : à la position 1 042 », when they differ. */
+  firstDifference: string | null;
+}
+
+/** « Comparer deux fichiers », while it is open (lot 8): its rows come by slices (`compareFilesLines`). */
+export interface CompareFilesView {
+  /** The screen's number, which the answers give back. */
+  id: number;
+  /** The rows of this state: those of another are old (ask again). */
+  version: number;
+  /** « Comparer les fichiers : logo.svg ». */
+  title: string;
+  left: CompareFileSide;
+  right: CompareFileSide;
+  /** Reading, the lines, or the verdict alone. */
+  state: "reading" | "lines" | "verdict";
+  /** « 6 différences », « 4 différences, 2 d'espaces ignorées »: with the lines only. */
+  counter: string | null;
+  /** How many differences. */
+  count: number;
+  /** The difference the cursor is on (from 0); `null` when there is none. */
+  current: number | null;
+  /** « Différence 3 sur 6 ». */
+  position: string | null;
+  /** The row of each difference. */
+  starts: number[];
+  /** « Ignorer les espaces et fins de ligne », kept from one opening to the next. */
+  ignoreSpaces: boolean;
+  /** The verdict, when it is all the screen shows. */
+  verdict: CompareFilesVerdict | null;
+  /** Opened from « Comparer les dossiers »: « Copier vers… » are there (decision 229). */
+  fromCompare: boolean;
+}
+
+/** One side of a row: its line's number, its text, the parts changed (`[start, end)` in UTF-16 units, decision 236). */
+export interface CompareFilesHalf {
+  number: number;
+  text: string;
+  changed: [number, number][];
+}
+
+/** A row of the two files side by side: the same line, one side only, or a line changed. */
+export interface CompareFilesRow {
+  kind: "same" | "left" | "right" | "changed";
+  left: CompareFilesHalf | null;
+  right: CompareFilesHalf | null;
+  /** The difference it belongs to (from 0); `null` for a row the same on both sides. */
+  diff: number | null;
+}
+
+/** A slice of the rows (`compareFilesLines`). */
+export interface CompareFilesLines {
+  /** The state they are of (`CompareFilesView.version`). */
+  version: number;
+  /** The first one's place. */
+  start: number;
+  /** How many rows. */
+  total: number;
+  rows: CompareFilesRow[];
+}
+
 /** A line of « Dans »'s list: choosing it puts its `text` in the field. */
 export interface PlaceChoice {
   kind: "indexed" | "drive" | "otherPane" | "selection";
@@ -762,6 +852,8 @@ export interface Snapshot {
   link: LinkView | null;
   /** « Comparer les dossiers », while it is open (lot 8): its lines come by slices (`compareLines`). */
   compare: CompareView | null;
+  /** « Comparer deux fichiers », while it is open (lot 8): its rows come by slices (`compareFilesLines`). */
+  compareFiles: CompareFilesView | null;
   /** The settings as the Settings window shows them (lot 6). */
   settings: SettingsView;
   /** The theme, accent and text size both windows wear (lot 6). */
