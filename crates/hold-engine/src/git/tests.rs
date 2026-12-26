@@ -293,6 +293,39 @@ fn git_never_runs_for_a_repository_that_leads_to_a_share() {
     let _ = std::fs::remove_dir_all(&bin);
 }
 
+/// A SHA-256 repository: its index is read with the size git tells (32), a submodule whose
+/// `.git` leads to a share is seen and git status does not run; without it, the state shows.
+#[cfg(unix)]
+#[test]
+fn a_sha256_repository_s_index_is_read_at_the_size_git_tells() {
+    let dir = scratch("sha256");
+    assert!(git(&dir, &["init", "-q", "--object-format=sha256"]));
+    write(&dir, "a.txt", "a");
+    assert!(git(&dir, &["add", "a.txt"]));
+    assert!(git(&dir, &["commit", "-qm", "a"]));
+    let head = String::from_utf8(
+        Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(&dir)
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    let entry = format!("160000,{},sub", head.trim());
+    assert!(git(
+        &dir,
+        &["update-index", "--add", "--cacheinfo", entry.as_str()]
+    ));
+    write(&dir, "a.txt", "changed");
+    write(&dir, "sub/.git", "gitdir: //srv/partage/sub.git\n");
+    assert_eq!(GitCommand::default().status(&dir), Outcome::Nothing);
+    std::fs::remove_file(dir.join("sub/.git")).unwrap();
+    let (_, st) = repo_of(GitCommand::default().status(&dir));
+    assert_eq!(st.state_of("", "a.txt"), Some(FileState::Modified));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A submodule whose `.git` leads to a share: git reads its HEAD to refresh the index,
 /// whatever --ignore-submodules says, so git is never run; the same submodule kept here, it is.
 #[cfg(unix)]
@@ -320,9 +353,14 @@ fn git_never_runs_for_a_submodule_that_leads_to_a_share() {
     write(&dir, "sub/.git", "gitdir: //srv/partage/sub.git\n");
     let bin = scratch("unc-sub-bin");
     let fired = bin.join("fired");
+    // (the size of names is asked first, once all but the index is checked: `rev-parse` reads
+    // the config and HEAD, not the index nor a submodule; any other git is what must not run)
     executable(
         &bin.join("git"),
-        &format!("#!/bin/sh\ntouch '{}'\nexit 1\n", fired.display()),
+        &format!(
+            "#!/bin/sh\ncase \"$*\" in *rev-parse*--show-object-format*) echo sha1; exit 0;; esac\ntouch '{}'\nexit 1\n",
+            fired.display()
+        ),
     );
     let fake = GitCommand::with(Some(bin.clone().into_os_string()), Duration::from_secs(3));
     assert_eq!(fake.status(&dir), Outcome::Nothing);

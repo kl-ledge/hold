@@ -6,7 +6,31 @@ use std::process::Command;
 
 #[cfg(unix)]
 use super::submodules;
-use super::{Place, entries, gitlinks, leaves, place};
+use super::{Place, entries, gitlinks, place};
+
+/// The guard as the engine runs it: all but the index; then the index, at the size of names
+/// git tells for the repository (20 when git does not take the folder for one, as the bare
+/// `.git` folders of these tests: its index is not there to read).
+fn leaves(dir: &Path, root: &Path) -> bool {
+    if super::leaves(dir, root, None) {
+        return true;
+    }
+    let told = Command::new("git")
+        .args(["rev-parse", "--show-object-format"])
+        .current_dir(root)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| o.stdout);
+    let hash = if told.as_deref().map(<[u8]>::trim_ascii) == Some(b"sha256".as_slice()) {
+        32
+    } else {
+        20
+    };
+    super::leaves(dir, root, Some(hash))
+}
 
 /// Runs the test machine's git in `dir`, without the person's settings.
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -323,7 +347,19 @@ fn the_submodule_entries_of_every_index_git_writes() {
 fn a_hostile_index_is_not_read() {
     let dir = with_submodule("hostile", "sha1");
     let good = index_of(&dir);
-    let _ = std::fs::remove_dir_all(&dir);
+    // (git's own reading of an index: it lists it or refuses it)
+    let git_reads = |index: &[u8]| {
+        std::fs::write(dir.join(".git/index"), index).unwrap();
+        Command::new("git")
+            .args(["ls-files", "-s"])
+            .current_dir(&dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
     let with = |at: usize, bytes: &[u8]| {
         let mut i = good.clone();
         i[at..at + bytes.len()].copy_from_slice(bytes);
@@ -342,20 +378,20 @@ fn a_hostile_index_is_not_read() {
         None,
         "a count too large"
     );
-    // an extension git must know and does not, before the checksum
-    let mut unknown = good[..good.len() - 20].to_vec();
-    unknown.extend_from_slice(b"ZZZZ\0\0\0\0");
-    unknown.extend_from_slice(&good[good.len() - 20..]);
+    // an extension git must know and does not, before the checksum: not starting with a
+    // capital (git: « index uses zzzz extension, which we do not understand »)
+    let ext = |bytes: &[u8]| with_checksum([&good[..good.len() - 20], bytes].concat());
+    let unknown = ext(b"zzzz\0\0\0\0");
     assert_eq!(gitlinks(&unknown, 20), None);
-    // an optional one is passed over; a size past the end is not
-    let mut optional = good[..good.len() - 20].to_vec();
-    optional.extend_from_slice(b"zzzz\0\0\0\x02ab");
-    optional.extend_from_slice(&good[good.len() - 20..]);
-    assert!(gitlinks(&optional, 20).is_some());
-    let mut huge = good[..good.len() - 20].to_vec();
-    huge.extend_from_slice(b"zzzz\xff\xff\xff\xff");
-    huge.extend_from_slice(&good[good.len() - 20..]);
+    assert!(!git_reads(&unknown), "git refuses it too");
+    // an optional one, starting with a capital, is passed over (git: « ignoring ZZZZ
+    // extension »); a size past the end is not
+    let optional = ext(b"ZZZZ\0\0\0\x02ab");
+    assert_eq!(gitlinks(&optional, 20), Some(vec![b"sub".to_vec()]));
+    assert!(git_reads(&optional), "git reads it too");
+    let huge = ext(b"ZZZZ\xff\xff\xff\xff");
     assert_eq!(gitlinks(&huge, 20), None);
+    let _ = std::fs::remove_dir_all(&dir);
     // version 4: a cut longer than the name before, a length that never ends
     let mut v4 = b"DIRC\0\0\0\x04\0\0\0\x01".to_vec();
     v4.extend_from_slice(&[0; 62]);
@@ -401,19 +437,20 @@ fn entry(mode: u32, hash: &[u8], flags: u16) -> Vec<u8> {
     e
 }
 
-/// `body` with its SHA-1 after it, as git checks it.
-#[cfg(unix)]
+/// `body` with its SHA-1 after it, as git writes it.
 fn with_checksum(mut body: Vec<u8>) -> Vec<u8> {
-    use std::io::Write;
-    let mut sum = Command::new("sha1sum")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    sum.stdin.take().unwrap().write_all(&body).unwrap();
-    let out = String::from_utf8(sum.wait_with_output().unwrap().stdout).unwrap();
-    let hex = &out[..40];
-    body.extend((0..20).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()));
+    use sha1::Digest;
+    let sum = sha1::Sha1::digest(&body);
+    body.extend_from_slice(&sum);
+    body
+}
+
+/// `body` with its SHA-256 after it.
+#[cfg(unix)]
+fn with_sha256(mut body: Vec<u8>) -> Vec<u8> {
+    use sha1::Digest;
+    let sum = sha2::Sha256::digest(&body);
+    body.extend_from_slice(&sum);
     body
 }
 
@@ -438,7 +475,7 @@ fn out_of_step(head: &[u8]) -> Vec<u8> {
     name[2 + 60..2 + 62].copy_from_slice(&1u16.to_be_bytes());
     name[2 + 62] = b'x';
     // (and, past it, an optional extension running up to git's end of the entries)
-    name[66..70].copy_from_slice(b"zzzz");
+    name[66..70].copy_from_slice(b"ZZZZ");
     name[70..74].copy_from_slice(&104u32.to_be_bytes());
     first.extend_from_slice(&name);
     first.resize(168, 0);
@@ -467,13 +504,35 @@ fn one_submodule(head: &[u8], name: &[u8]) -> Vec<u8> {
 /// files and an optional extension running to the end, all inside the first name.
 #[cfg(unix)]
 fn out_of_step_by_hash(head: &[u8]) -> Vec<u8> {
-    out_of_step_by_hash_then(head, 0)
+    with_checksum(by_hash_entries(head, 156))
 }
 
 /// The same, with `junk` bytes (fewer than 8) after the entries, before the checksum: git lets
 /// them go (review-qa's `hashjunk`); read with 32, the extension runs over them.
 #[cfg(unix)]
 fn out_of_step_by_hash_then(head: &[u8], junk: usize) -> Vec<u8> {
+    let mut out = by_hash_entries(head, u32::try_from(156 + junk).unwrap());
+    out.extend(std::iter::repeat_n(0xab, junk));
+    with_checksum(out)
+}
+
+/// Review-qa's `sha256sum` (M1 of b64911ba): the same entries in a SHA-1 repository, then an
+/// optional extension git passes over, running into the end; the file ends with the SHA-256 of
+/// what comes before, so that read with 32 it is whole: two files and an extension, no
+/// submodule. git does not check the checksum: it reads with 20 and sees `sub`.
+#[cfg(unix)]
+fn sha256_ended(head: &[u8]) -> Vec<u8> {
+    let mut out = by_hash_entries(head, 180);
+    out.extend_from_slice(b"ZZZZ");
+    out.extend_from_slice(&16u32.to_be_bytes());
+    out.resize(360, 0);
+    with_sha256(out)
+}
+
+/// The 348 bytes of entries of [`out_of_step_by_hash`], its extension read with 32 being
+/// `size` bytes long.
+#[cfg(unix)]
+fn by_hash_entries(head: &[u8], size: u32) -> Vec<u8> {
     let mut out = b"DIRC\0\0\0\x02\0\0\0\x02".to_vec();
     let mut first = entry(0o100644, &[0x11; 20], 200);
     let mut name = vec![b'q'; 200];
@@ -486,8 +545,8 @@ fn out_of_step_by_hash_then(head: &[u8], junk: usize) -> Vec<u8> {
     name[18 + 72..18 + 74].copy_from_slice(&1u16.to_be_bytes());
     name[18 + 74] = b'x';
     name[18 + 75] = 0;
-    name[98..102].copy_from_slice(b"zzzz");
-    name[102..106].copy_from_slice(&u32::try_from(156 + junk).unwrap().to_be_bytes());
+    name[98..102].copy_from_slice(b"ZZZZ");
+    name[102..106].copy_from_slice(&size.to_be_bytes());
     first.extend_from_slice(&name);
     first.resize(264, 0);
     out.extend_from_slice(&first);
@@ -495,60 +554,69 @@ fn out_of_step_by_hash_then(head: &[u8], junk: usize) -> Vec<u8> {
     sub.extend_from_slice(b"sub");
     sub.resize(72, 0);
     out.extend_from_slice(&sub);
-    out.extend(std::iter::repeat_n(0xab, junk));
-    assert_eq!(out.len(), 348 + junk);
-    with_checksum(out)
+    assert_eq!(out.len(), 348);
+    out
 }
 
-/// The size of names is the one the index's checksum tells, not one of two reads: bytes git
-/// lets go before its checksum (review-qa's `hashjunk`, M1 of 9a65b1ee) fail the read at that
-/// size, and the index is refused, its submodule never hidden by the read at the other size.
+/// The size of names is the one git reads the index with, which it takes from the
+/// repository's format, not from the index's checksum (git does not check it): an index of a
+/// SHA-1 repository ending with a SHA-256 (review-qa's `sha256sum`, M1 of b64911ba) is read
+/// with 20, its checksum is not one of that size, and it is refused, its submodule never
+/// hidden by a read with 32.
 #[cfg(unix)]
 #[test]
-fn bytes_git_lets_go_refuse_the_index_rather_than_hide_a_submodule() {
-    let dir = with_submodule("hashjunk", "sha1");
+fn the_size_of_names_is_git_s_and_a_checksum_of_another_size_refuses() {
+    let dir = with_submodule("sha256sum", "sha1");
     let head = hex(&git(&dir, &["rev-parse", "HEAD"]));
-    let index = out_of_step_by_hash_then(&head, 4);
-    // (read with 32, the extension runs to the end: what the union of 9a65b1ee kept)
+    let index = sha256_ended(&head);
+    // (read with 32, whole and without a submodule: what a size taken from the checksum read)
     assert_eq!(gitlinks(&index, 32), Some(vec![]));
-    assert_eq!(gitlinks(&index, 20), None);
+    assert_eq!(gitlinks(&index, 20), Some(vec![b"sub".to_vec()]));
     std::fs::write(dir.join(".git/index"), &index).unwrap();
     assert!(
         git(&dir, &["ls-files", "-s"]).contains("160000"),
         "git sees the submodule"
     );
-    assert_eq!(submodules(&index), None);
+    assert_eq!(git(&dir, &["rev-parse", "--show-object-format"]), "sha1");
+    assert_eq!(submodules(&index, 20), None);
     write(&dir, "sub/.git", "gitdir: //srv/partage/sub.git\n");
     assert!(leaves(&dir, &dir), "its .git on a share");
     std::fs::remove_file(dir.join("sub/.git")).unwrap();
     assert!(leaves(&dir, &dir), "refused, whatever lies there");
-    // (a checksum that is neither: refused too)
-    let mut wrong = index_of(&dir);
+    // (bytes git lets go before its checksum, review-qa's `hashjunk`: the read fails, refused)
+    let junk = out_of_step_by_hash_then(&head, 4);
+    assert_eq!(gitlinks(&junk, 20), None);
+    assert_eq!(submodules(&junk, 20), None);
+    // (a checksum of the right size, but wrong: refused too)
+    let mut wrong = out_of_step_by_hash(&head);
+    assert_eq!(submodules(&wrong, 20), Some(vec!["sub".to_string()]));
     let last = wrong.len() - 1;
     wrong[last] ^= 1;
-    assert_eq!(submodules(&wrong), None);
+    assert_eq!(submodules(&wrong, 20), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A SHA-256 repository: its index's checksum tells 32, and a submodule whose `.git` leads to
-/// a share is seen (review-qa's m1 of 9a65b1ee: no test held the read with 32).
+/// A SHA-256 repository: git tells 32, and a submodule whose `.git` leads to a share is seen
+/// (review-qa's m1 of 9a65b1ee: no test held the read with 32).
 #[cfg(unix)]
 #[test]
 fn a_submodule_of_a_sha256_repository_on_a_share_leads_out() {
     let dir = with_submodule("sha256-sub", "sha256");
     assert_eq!(gitlinks(&index_of(&dir), 20), None);
-    assert_eq!(submodules(&index_of(&dir)), Some(vec!["sub".to_string()]));
+    assert_eq!(
+        submodules(&index_of(&dir), 32),
+        Some(vec!["sub".to_string()])
+    );
     assert!(!leaves(&dir, &dir), "a submodule without its folder's .git");
     write(&dir, "sub/.git", "gitdir: //srv/partage/sub.git\n");
     assert!(leaves(&dir, &dir), "its .git on a share");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `index.skipHash`: git writes a checksum of zeros, which tells no size. Both reads are made,
-/// and one failing refuses the index (it could hide what git sees at its size).
+/// `index.skipHash`: git writes a checksum of zeros; the index is read at git's size.
 #[cfg(unix)]
 #[test]
-fn an_index_without_its_checksum_is_read_at_both_sizes() {
+fn an_index_without_its_checksum_is_read_at_git_s_size() {
     let dir = with_submodule("skiphash", "sha1");
     git(
         &dir,
@@ -565,41 +633,23 @@ fn an_index_without_its_checksum_is_read_at_both_sizes() {
         "git skips it"
     );
     assert!(git(&dir, &["ls-files", "-s"]).contains("160000"));
-    let (sha1, sha256) = (gitlinks(&index, 20), gitlinks(&index, 32));
-    assert!(sha1.is_some());
-    let expected = sha256.map(|more| {
-        [sha1.unwrap(), more]
-            .concat()
-            .into_iter()
-            .map(|n| String::from_utf8(n).unwrap())
-            .collect::<Vec<_>>()
-    });
-    // (in practice the read with 32 of a SHA-1 index fails: refused, no Git state there)
-    assert_eq!(submodules(&index), expected);
-    // (no entry, and an optional extension the read with 20 needs and the read with 32 takes
-    // for its checksum: both read it, and it is read)
-    let both = [
-        b"DIRC\0\0\0\x02\0\0\0\0".as_slice(),
-        b"zzzz\0\0\0\x04",
-        &[0; 4],
-        &[0; 20],
-    ]
-    .concat();
-    assert_eq!(gitlinks(&both, 20), Some(vec![]));
-    assert_eq!(gitlinks(&both, 32), Some(vec![]));
-    assert_eq!(submodules(&both), Some(vec![]));
-    // (review-qa's index, its checksum zeroed: the read with 20 fails, refused)
+    assert_eq!(submodules(&index, 20), Some(vec!["sub".to_string()]));
+    write(&dir, "sub/.git", "gitdir: //srv/partage/sub.git\n");
+    assert!(leaves(&dir, &dir), "its .git on a share");
+    std::fs::remove_file(dir.join("sub/.git")).unwrap();
+    assert!(!leaves(&dir, &dir), "read: a submodule without its .git");
+    // (review-qa's `hashjunk`, its checksum zeroed: the read fails, refused)
     let head = hex(&git(&dir, &["rev-parse", "HEAD"]));
     let mut junk = out_of_step_by_hash_then(&head, 4);
     let at = junk.len() - 20;
     junk[at..].fill(0);
-    assert_eq!(submodules(&junk), None);
+    assert_eq!(submodules(&junk, 20), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// An index is cut where git cuts it, by the lengths its flags tell (a NUL within a name is
-/// git's to keep), and read with names of objects of the size its checksum tells: the
-/// submodules git sees are seen, however the repository's settings say the size here
+/// git's to keep), and read with names of objects of the size git tells: the submodules git
+/// sees are seen, whatever is written in the config that git does not take for the size
 /// (review-qa's two indexes made to be read otherwise than git).
 #[cfg(unix)]
 #[test]
@@ -616,7 +666,7 @@ fn an_index_is_read_where_git_cuts_it_whatever_the_size_of_names() {
             "{name}: git sees the submodule"
         );
         assert!(
-            submodules(&index_of(&dir)).is_some_and(|s| s.contains(&"sub".to_string())),
+            submodules(&index_of(&dir), 20).is_some_and(|s| s.contains(&"sub".to_string())),
             "{name}: and so does Hold"
         );
         // (whatever the config says of the names' size, in a subsection or not)
@@ -635,7 +685,7 @@ fn an_index_is_read_where_git_cuts_it_whatever_the_size_of_names() {
     let mut long = one_submodule(&head, b"sub");
     long[72..74].copy_from_slice(&0xFFFu16.to_be_bytes());
     assert_eq!(gitlinks(&long, 20), Some(vec![b"sub".to_vec()]));
-    assert_eq!(submodules(&one_submodule(&head, b"s\0b")), None);
+    assert_eq!(submodules(&one_submodule(&head, b"s\0b"), 20), None);
 }
 
 /// M2: a submodule's path git would never write (absolute, on a share, through `..`, with a
@@ -663,7 +713,7 @@ fn a_submodule_path_git_would_not_write_is_refused_unread() {
         "a/.GIT",
     ] {
         let index = one_submodule(&head, name.as_bytes());
-        assert_eq!(submodules(&index), None, "{name}");
+        assert_eq!(submodules(&index, 20), None, "{name}");
         std::fs::write(dir.join(".git/index"), &index).unwrap();
         // (with a .git there or none: the same answer, so it was not looked at)
         std::fs::write(far.join("sub/.git"), "nothing\n").unwrap();
