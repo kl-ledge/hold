@@ -27,6 +27,7 @@ mod archives;
 mod clip;
 mod compare;
 mod disk_usage;
+mod drops;
 mod find;
 mod ops;
 mod preview;
