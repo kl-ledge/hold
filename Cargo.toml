@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/hold-archive", "crates/hold-core", "crates/hold-engine", "crates/hold-mcp", "crates/hold-win", "apps/hold/src-tauri"]
+members = ["crates/hold-archive", "crates/hold-core", "crates/hold-engine", "crates/hold-mcp", "crates/hold-remote", "crates/hold-win", "apps/hold/src-tauri"]
 
 [workspace.package]
 version = "0.9.10"
