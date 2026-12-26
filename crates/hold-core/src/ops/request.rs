@@ -241,8 +241,40 @@ pub enum Work {
         /// The archives.
         archives: Vec<PathBuf>,
     },
+    /// « Synchroniser » of « Comparer les dossiers » (lot 8): copies both ways, each to its own
+    /// folder, then items of the right side to the recycle bin, as one operation that one Ctrl Z
+    /// undoes. A file each copy replaces goes to the bin first, as « Remplacer » (lot 3): each
+    /// is answered beforehand for the file the comparison saw ([`OnConflict::ReplaceSame`]); one
+    /// that changed since, or a name taken since, is asked about.
+    Sync {
+        /// The left folder compared.
+        left: PathBuf,
+        /// The right folder compared.
+        right: PathBuf,
+        /// The copies, in order.
+        copies: Vec<SyncCopy>,
+        /// To the recycle bin on the right (« Asymétrique »), each with what the comparison saw: one
+        /// that changed since stays. Never deleted for good: what the bin refuses stays.
+        bin: Vec<(Source, Stamp)>,
+        /// The rule when a file exists: [`OnConflict::ReplaceSame`].
+        on_conflict: OnConflict,
+        /// The conflicts answered, by the path of the file that existed: at first one
+        /// « Remplacer » for each file the comparison saw at a copy's place.
+        answers: Vec<(PathBuf, Resolve)>,
+        /// What each of `answers` was given for.
+        asked: Vec<About>,
+    },
     /// The steps that undo an operation (Ctrl Z), in order.
     Steps(Vec<Step>),
+}
+
+/// One copy of a synchronisation ([`Work::Sync`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncCopy {
+    /// The item copied.
+    pub source: Source,
+    /// The folder it is copied into, under the same name.
+    pub dest: PathBuf,
 }
 
 /// What the answer to a conflict was about.
@@ -263,7 +295,8 @@ impl Work {
         match self {
             Work::Transfer { answers, asked, .. }
             | Work::Extract { answers, asked, .. }
-            | Work::Unpack { answers, asked, .. } => Some((asked, answers)),
+            | Work::Unpack { answers, asked, .. }
+            | Work::Sync { answers, asked, .. } => Some((asked, answers)),
             _ => None,
         }
     }
@@ -291,7 +324,8 @@ impl Work {
     pub fn undone(&mut self, undo: &Outcome) {
         let (Work::Transfer { on_conflict, .. }
         | Work::Extract { on_conflict, .. }
-        | Work::Unpack { on_conflict, .. }) = self
+        | Work::Unpack { on_conflict, .. }
+        | Work::Sync { on_conflict, .. }) = self
         else {
             return;
         };
@@ -367,7 +401,10 @@ impl Work {
     pub fn copies(&self) -> bool {
         matches!(
             self,
-            Work::Transfer { .. } | Work::Duplicate { .. } | Work::Extract { .. }
+            Work::Transfer { .. }
+                | Work::Duplicate { .. }
+                | Work::Extract { .. }
+                | Work::Sync { .. }
         )
     }
 
@@ -403,6 +440,7 @@ impl Work {
                 }
             }
             Work::Unpack { dest, .. } => Some(dest.clone()),
+            Work::Sync { right, .. } => Some(right.clone()),
             Work::Compress { dest, .. } => path::parent(dest),
             Work::Duplicate { sources, .. }
             | Work::Recycle { sources }
@@ -451,6 +489,13 @@ impl Work {
                 all
             }
             Work::Check { archives } => archives.clone(),
+            Work::Sync {
+                left, right, bin, ..
+            } => {
+                let mut all = vec![left.clone(), right.clone()];
+                all.extend(bin.iter().map(|(s, _)| s.path.clone()));
+                all
+            }
             Work::Rename { from, to } => vec![from.clone(), to.clone()],
             Work::MultiRename { dir, names } => both_names(dir, names),
             Work::NewFolder { path } | Work::NewFile { path } | Work::Paste { path, .. } => {

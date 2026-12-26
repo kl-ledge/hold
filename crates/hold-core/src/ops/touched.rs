@@ -141,6 +141,15 @@ impl Work {
                     .collect();
             }
             Work::Recycle { sources } => t.moved = paths(sources),
+            Work::Sync { copies, bin, .. } => {
+                for c in copies {
+                    if !t.written.iter().any(|w| path::same(w, &c.dest)) {
+                        t.written.push(c.dest.clone());
+                    }
+                    t.moved.push(path::join(&c.dest, &c.source.name));
+                }
+                t.moved.extend(bin.iter().map(|(s, _)| s.path.clone()));
+            }
             Work::Rename { from, to } => t.moved = vec![from.clone(), to.clone()],
             Work::MultiRename { dir, names } => t.moved = renamed(dir, names).collect(),
             Work::NewFolder { path } | Work::NewFile { path } => t.written.push(path.clone()),

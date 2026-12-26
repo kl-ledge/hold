@@ -204,6 +204,11 @@ pub enum Action {
     /// Ctrl Q: the quick view in the place of the inactive pane, or that pane back; in the
     /// viewer, closes it.
     QuickView,
+    /// Ctrl Maj U: Utilisation du disque, not yet: its pane comes with lot 8's PR 8 (the core's is
+    /// in `state/disk_usage.rs`: the folder under the cursor measured in the place of the inactive
+    /// pane, or that pane back; with the keyboard in the measure (Tab), the state takes ↑ ↓,
+    /// Entrée, Retour arrière, Échap there).
+    DiskUsage,
     /// F3: the viewer on the entry under the cursor; nothing on `..`.
     View,
     /// F4: the file under the cursor in the editor; in the viewer, its file.
@@ -361,10 +366,9 @@ pub enum Action {
     CommandPalette,
     /// Nouvelle fenêtre (Ctrl N), not yet.
     NewWindow,
-    /// Comparer les dossiers (Maj F2), not yet: its window comes with lot 8's PR 6 (the core's is
-    /// in `state/compare.rs`).
+    /// Comparer les dossiers (Maj F2): the window, its comparison started (lot 8).
     CompareFolders,
-    /// Synchroniser les dossiers (Ctrl Maj S), not yet: the same window.
+    /// Synchroniser les dossiers (Ctrl Maj S): the same window (lot 8).
     SyncFolders,
     /// Menu principal (F10), not yet.
     MainMenu,
@@ -455,8 +459,7 @@ impl Action {
         !matches!(
             self,
             Action::CreateLink
-                | Action::CompareFolders
-                | Action::SyncFolders
+                | Action::DiskUsage
                 | Action::CompareFiles
                 | Action::TreeView
                 | Action::FlatView
@@ -604,6 +607,8 @@ pub(crate) fn hold_pairs() -> Vec<(String, Action)> {
         ("Ctrl+/", CommandLine),
         ("Ctrl+,", Settings),
         ("Ctrl+Shift+B", ToggleSidebar),
+        ("Shift+F2", CompareFolders),
+        ("Ctrl+Shift+S", SyncFolders),
         ("Ctrl+Alt+T", OpenTerminal),
         ("Ctrl+=", UiScaleUp),
         ("Ctrl+-", UiScaleDown),
@@ -1326,6 +1331,8 @@ mod tests {
         ("Interface à 100 %", Action::UiScaleReset),
         ("Rechercher dans le contenu", Action::AdvancedSearchContent),
         ("Arrêter la recherche", Action::SearchStop),
+        ("Comparer les dossiers", Action::CompareFolders),
+        ("Synchroniser les dossiers", Action::SyncFolders),
     ];
 
     /// A key of `docs/shortcuts.md` (`Ctrl Maj F3`, `Retour arrière`) in the table's form.
@@ -1399,8 +1406,8 @@ mod tests {
     #[test]
     fn shortcuts_md_counts_its_actions() {
         let text = include_str!("../../../../docs/shortcuts.md");
-        assert!(text.contains("132 actions au total."));
-        assert_eq!(shortcuts_md().len(), 132, "one line per action");
+        assert!(text.contains("133 actions au total."));
+        assert_eq!(shortcuts_md().len(), 133, "one line per action");
         for label in ["Annuler", "Rétablir", "Menu contextuel"] {
             assert!(shortcuts_md().contains_key(label), "{label}");
         }
