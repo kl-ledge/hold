@@ -420,6 +420,8 @@ pub(crate) struct Ops {
     /// The cut copies' cards show although [`super::cut::SHOW_CUT_COPIES`] is off: for the
     /// snapshot's fixture only ([`Core::show_cut_copies`]).
     pub(super) cut_shown: bool,
+    /// The cut copies resumed, until their operation ends: one that did not happen comes back.
+    pub(super) resuming: Vec<super::cut::Cut>,
 }
 
 /// An operation that did nothing, for want of its archive's password: to start again as it was.
@@ -807,6 +809,9 @@ impl Core {
     /// (`delete.confirmRecycle` off): the bin takes everything and it goes at once, else the
     /// window shows.
     pub fn on_bin_check(&mut self, check: u64, refused: Vec<PathBuf>) -> Effects {
+        if self.on_sync_bin_check(check, &refused) {
+            return Effects::default();
+        }
         if let Some(d) = &mut self.ops.dialog
             && d.check == check
             && d.kind == DialogKind::Recycle
@@ -1794,6 +1799,8 @@ impl Core {
             return fx;
         }
         if let Some(op) = self.leave_queue(id, &mut fx) {
+            // (a resume that never started: its journal is untouched)
+            self.cut_resumed(&op.work, true);
             self.give_back(op.origin);
         } else if self.ops.list.iter().any(|o| o.id == id && o.running()) {
             fx.op_control.push((id, OpControl::Cancel));
@@ -1965,6 +1972,9 @@ impl Core {
                 return fx;
             }
         };
+        // (a resume that did not happen: its cut copy comes back — review C6)
+        let work = self.ops.list[at].work.clone();
+        self.cut_resumed(&work, outcome.cut_kept);
         // (closed without a card: a window or the alert line says it)
         let own = self.ops.list[at].work.archive();
         let archive = outcome.archive.as_deref().or(own).map(Path::to_path_buf);
@@ -2179,7 +2189,7 @@ impl Core {
     /// Under the viewer, the active tab's cursor stays on the file shown, or follows its new
     /// name.
     fn follow_done(&mut self, done: &[Done], work: &Work) {
-        let viewing = self.viewing().then(|| self.active());
+        let viewing = self.viewing_cursor().then(|| self.active());
         if let (Some((p, t)), Some(viewed)) = (viewing, self.viewed()) {
             let name = done.iter().find_map(|d| match d {
                 Done::Renamed { from, to } if path::same(from, &viewed) => path::file_name(to),

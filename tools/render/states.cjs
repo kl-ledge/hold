@@ -210,6 +210,8 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     multiRename: null,
     // lot 8: « Comparer les dossiers » closed
     compare: null,
+    // lot 8: « Utilisation du disque » closed
+    diskUsage: null,
     // lot 6: the settings as Rust's fixture has them, and Hold's coral (the theme is the URL's)
     // (saved: the fixture pins a disk full in `notSaved`, the « non-enregistre » states put theirs with `ops6`)
     settings: { ...structuredClone(FIXTURE.settings), notSaved: null },
@@ -2077,3 +2079,241 @@ for (const name of ["reprise", "reprise-encours"])
     [720, 760],
   ])
     STATES.push({ name: `${name}-${size[0]}`, state: "normal", split: true, ops6: name, size });
+// ---- Lot 8: Ctrl Maj U, « Utilisation du disque » (docs/mockups/lot-8, scene « Utilisation du disque ») ----
+// The view as `disk_usage_view` writes it (crates/hold-core/src/state/disk_usage.rs): sizes in bytes, the map in 0..1.
+
+const MiB = 1024 * 1024;
+const GiB = 1024 * MiB;
+/** berth as the left pane lists it (its folders and files), with sizes of the mockup's order; files counted roughly. */
+const USAGE = {
+  name: "berth",
+  items: [
+    {
+      name: "apps",
+      items: [
+        {
+          name: "hold",
+          items: [
+            { name: "target", size: 0.95 * GiB },
+            { name: "src", size: 0.16 * GiB },
+          ],
+        },
+        {
+          name: "berth",
+          items: [
+            { name: "target", size: 0.17 * GiB },
+            { name: "src", size: 0.05 * GiB },
+          ],
+        },
+      ],
+    },
+    {
+      name: "packages",
+      items: [
+        { name: ".pnpm", size: 588 * MiB },
+        { name: "@tauri-apps", size: 21 * MiB },
+        { name: "typescript", size: 9 * MiB },
+      ],
+    },
+    {
+      name: "crates",
+      items: [
+        { name: "hold-core", size: 200 * MiB },
+        { name: "hold-win", size: 37 * MiB },
+      ],
+    },
+    { name: "docs", size: 18 * MiB },
+    { name: "tools", size: 3.2 * MiB },
+    { name: ".github", size: 0.05 * MiB },
+    { name: "Cargo.lock", file: true, size: 123 * 1024 },
+    { name: "pnpm-lock.yaml", file: true, size: 151_859 },
+    { name: "AGENTS.md", file: true, size: 24 * 1024 },
+    { name: "CHANGELOG.md", file: true, size: 11_162 },
+    { name: "README.md", file: true, size: 10_138 },
+    { name: "package.json", file: true, size: 818 },
+    { name: "Cargo.toml", file: true, size: 260 },
+  ],
+};
+const usageSize = (n) => Math.round(n.size ?? n.items.reduce((sum, x) => sum + usageSize(x), 0));
+const usageFiles = (n) => (n.items ? n.items.reduce((sum, x) => sum + usageFiles(x), 0) : n.file ? 1 : Math.max(3, Math.round(n.size / 190000)));
+const usageFolders = (n) => (n.items ? n.items.reduce((sum, x) => sum + (x.file ? 0 : 1) + usageFolders(x), 0) : 0);
+/** Squarify in the unit square, as the core does (the mockup's, in 0..1). */
+function usageSquarify(weights) {
+  const out = [];
+  const total = weights.reduce((sum, v) => sum + v, 0);
+  let [x, y, w, h] = [0, 0, 1, 1];
+  let rest = weights.map((v, i) => ({ i, a: v / total }));
+  while (rest.length) {
+    const short = Math.min(w, h);
+    let row = [rest[0]];
+    let worst = Infinity;
+    for (let k = 1; k <= rest.length; k++) {
+      const r = rest.slice(0, k);
+      const sum = r.reduce((t, it) => t + it.a, 0);
+      const wr = Math.max(...r.map((it) => Math.max((short * short * it.a) / (sum * sum), (sum * sum) / (short * short * it.a))));
+      if (wr > worst) break;
+      worst = wr;
+      row = r;
+    }
+    const sum = row.reduce((t, it) => t + it.a, 0);
+    const thick = sum / short;
+    let off = 0;
+    for (const it of row) {
+      const len = it.a / thick;
+      out.push(w >= h ? { i: it.i, x, y: y + off, w: thick, h: len } : { i: it.i, x: x + off, y, w: len, h: thick });
+      off += len;
+    }
+    if (w >= h) [x, w] = [x + thick, w - thick];
+    else [y, h] = [y + thick, h - thick];
+    rest = rest.slice(row.length);
+  }
+  return out;
+}
+/**
+ * The measure of `node`, seen at `path`.
+ * @param node - A folder of USAGE.
+ * @param path - Its path.
+ * @param more - The fields a scene changes.
+ * @returns The `DiskUsageView`.
+ */
+function usageView(node, path, more = {}) {
+  const total = usageSize(node);
+  const lines = node.items
+    .map((it) => ({ name: it.name, size: usageSize(it), files: usageFiles(it), dir: !it.file }))
+    .sort((a, b) => b.size - a.size || a.name.localeCompare(b.name));
+  const big = lines.filter((l) => l.size / total >= 0.004).length;
+  const rest = lines.slice(big).reduce((sum, l) => sum + l.size, 0);
+  const weights = [...lines.slice(0, big).map((l) => l.size), ...(rest > 0 ? [rest] : [])];
+  const cells = usageSquarify(weights).map((c) => ({
+    row: c.i < big ? c.i : null,
+    rest: c.i < big ? 0 : lines.length - big,
+    x: c.x,
+    y: c.y,
+    w: c.w,
+    h: c.h,
+  }));
+  return {
+    path,
+    running: false,
+    filesSoFar: usageFiles(node),
+    total,
+    files: usageFiles(node),
+    folders: usageFolders(node),
+    rows: lines.map((l) => ({ ...l, share: total ? l.size / total : 0 })),
+    cells,
+    cursor: 0,
+    keys: false,
+    canGoUp: false,
+    unreadable: 0,
+    onlineOnly: 0,
+    stopped: false,
+    gone: false,
+    ...more,
+  };
+}
+const BERTH = "D:\\Projets\\berth";
+/** The measure in the right pane, Ctrl Maj U pressed on `..` of the left one: berth itself (decision 72). */
+function measured(s, view) {
+  Object.assign(s.panes[0].tab, { cursor: 0, cursorName: ".." });
+  s.diskUsage = view;
+}
+LOT6.mesure = (s) => measured(s, usageView(USAGE, BERTH));
+// Tab: the keyboard in the measure, its cursor on packages
+LOT6["mesure-clavier"] = (s) => measured(s, usageView(USAGE, BERTH, { keys: true, cursor: 1 }));
+// the walk goes on: only the measured folder's entries, those finished so far (decisions 75, 78)
+LOT6["mesure-encours"] = (s) => {
+  const seen = { ...USAGE, items: USAGE.items.filter((it) => !["apps", "packages"].includes(it.name)) };
+  measured(s, usageView(seen, BERTH, { running: true, filesSoFar: 4200, files: 4200, folders: 0 }));
+};
+// into apps, stopped, with what it could not count
+LOT6["mesure-dossier"] = (s) =>
+  measured(s, usageView(USAGE.items[0], `${BERTH}\\apps`, { canGoUp: true, stopped: true, unreadable: 3, onlineOnly: 12 }));
+for (const name of ["mesure", "mesure-clavier", "mesure-encours", "mesure-dossier"])
+  for (const size of [
+    [1180, 760],
+    [720, 760],
+  ])
+    STATES.push({ name: `${name}-${size[0]}`, state: "normal", split: true, ops6: name, size });
+// ---- Lot 8: « Comparer les dossiers » (docs/mockups/lot-8, variant B, « Comparer (B) » and « Comparer, asymétrique ») ----
+
+/** The mockup's two folders (`SYNC`): a name, its left and right sides, its starting sign. */
+const COMPARED = [
+  ["", "statuts-2027.pdf", ["412 Ko", "22/12/2026 10:14"], null, "right"],
+  ["", "budget-2027.xlsx", ["58,2 Ko", "24/12/2026 16:40"], ["51,9 Ko", "02/12/2026 09:12"], "right"],
+  ["", "membres.csv", ["12,8 Ko", "20/12/2026 08:03"], ["12,8 Ko", "20/12/2026 08:03"], "equal"],
+  ["", "logo.svg", ["9,1 Ko", "10/11/2026 14:00"], ["9,4 Ko", "10/11/2026 14:00"], "differs"],
+  ["", "compte-rendu-novembre.docx", ["31,0 Ko", "28/11/2026 19:22"], ["33,6 Ko", "15/12/2026 21:05"], "left"],
+  ["", "brouillon-ag.docx", null, ["18,4 Ko", "01/12/2026 18:20"], "left"],
+  ["Photos", "assemblee-01.jpg", ["3,8 Mo", "14/12/2026 15:31"], null, "right"],
+  ["Photos", "assemblee-02.jpg", ["4,1 Mo", "14/12/2026 15:33"], null, "right"],
+  ["Photos", "affiche.png", null, ["1,2 Mo", "18/12/2026 11:47"], "left"],
+  ["Photos", "repas.jpg", ["2,9 Mo", "02/10/2026 12:10"], ["2,9 Mo", "02/10/2026 12:10"], "equal"],
+];
+/** The window over the panes, its lines as Rust sends them by slices (window.cjs `compare_lines`); `asym`: « Asymétrique » checked. */
+function comparing(s, asym) {
+  const lines = COMPARED.map(([folder, name, l, r, sign], index) => {
+    const base = asym && !l ? "bin" : sign;
+    const held = asym && base === "left";
+    return {
+      index,
+      folder,
+      left: l && { name, dir: false, size: l[0], date: l[1] },
+      right: r && { name, dir: false, size: r[0], date: r[1] },
+      base,
+      way: base,
+      held,
+      why: null,
+      fixed: base === "equal",
+    };
+  });
+  const shown = lines.filter((x) => x.base !== "equal");
+  const count = (sign) => lines.filter((x) => x.base === sign).length;
+  s.compare = {
+    id: 1,
+    version: 2,
+    left: "D:\\Documents\\Association",
+    right: "E:\\Sauvegarde\\Association",
+    options: { subfolders: true, contents: false, ignoreDate: false, asymmetric: asym },
+    filters: { right: true, left: true, differs: true, equal: false, bin: true, bothSides: true, oneSide: true },
+    counts: { right: count("right"), left: count("left"), differs: count("differs"), equal: count("equal"), bin: count("bin") },
+    shown: shown.length,
+    note: asym
+      ? "4 copies vers la droite (8,3 Mo), aucune vers la gauche (asymétrique). 2 à la corbeille, à droite (1,2 Mo). 1 à choisir (≠) : un clic donne un sens."
+      : "4 copies vers la droite (8,3 Mo), 3 vers la gauche (1,3 Mo). 1 à choisir (≠) : un clic donne un sens. Rien n’est supprimé.",
+    busy: null,
+    canSync: true,
+    alert: null,
+    end: { stopped: false, unreadable: 0, linksNotEntered: 0, tooDeep: 0 },
+    endNote: null,
+    confirm: null,
+  };
+  s.compareLines = shown;
+}
+/** « Synchroniser… » over the window in « Asymétrique » (decision 59, mockup `confirmHtml`): the left greyed, two to the bin. */
+function confirming(s) {
+  comparing(s, true);
+  s.compare.confirm = {
+    toRight: { label: "Copier vers la droite : 4 fichiers, 8,3 Mo", extra: null, on: true, enabled: true },
+    toLeft: { label: "Copier vers la gauche : aucun fichier", extra: "Asymétrique : la gauche ne change pas.", on: false, enabled: false },
+    bin: {
+      label: "Envoyer à la corbeille, à droite : 2 fichiers, 1,2 Mo",
+      extra: "Ils n’existent qu’à droite. Ctrl Z les rend.",
+      on: true,
+      enabled: true,
+    },
+    binPaths: ["E:\\Sauvegarde\\Association\\brouillon-ag.docx", "E:\\Sauvegarde\\Association\\Photos\\affiche.png"],
+    notes: [],
+    checking: false,
+    button: "Synchroniser et supprimer 2 fichiers",
+    canGo: true,
+  };
+}
+LOT6.comparer = (s) => comparing(s, false);
+LOT6["comparer-asymetrique"] = (s) => comparing(s, true);
+LOT6["comparer-confirmation"] = confirming;
+for (const name of ["comparer", "comparer-asymetrique", "comparer-confirmation"])
+  for (const size of [
+    [1180, 760],
+    [720, 420],
+  ])
+    STATES.push({ name: `${name}-${size[0]}x${size[1]}`, state: "normal", split: true, ops6: name, size });
