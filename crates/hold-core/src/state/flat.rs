@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::intents::Step;
-use super::results::{FindJob, FindProgress, Results, ResultsStore, Run};
+use super::results::{FindJob, FindProgress, Pace, Results, ResultsStore, Run};
 use super::tab::{Cursor, Listing, Saved, Target};
 use super::{Core, Effects, Tab};
 use crate::archive::{Place, ResultsPlace, results_id, results_path};
@@ -217,6 +217,7 @@ impl Core {
             back_to: None,
             members: HashMap::new(),
             before: root.clone(),
+            paced: Some(Pace::default()),
         };
         let job = FindJob {
             tab: self.tab(p, t).id,
