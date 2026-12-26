@@ -76,6 +76,7 @@ function Step([string]$Name, [scriptblock]$Body) {
 . (Join-Path $PSScriptRoot 'agents.ps1')
 . (Join-Path $PSScriptRoot 'compare.ps1')
 . (Join-Path $PSScriptRoot 'mouse.ps1')
+. (Join-Path $PSScriptRoot 'dnd.ps1')
 . (Join-Path $PSScriptRoot 'links.ps1')
 . (Join-Path $PSScriptRoot 'installer.ps1')
 . (Join-Path $PSScriptRoot 'limit.ps1')
@@ -895,6 +896,9 @@ try {
 
     # ---- the mouse: its side buttons, a drag that marks ----
     Test-Mouse $Work
+
+    # ---- drag and drop (lot 8, PR 15): inside Hold, Échap, the right button, Explorer, the Desktop, Outlook ----
+    Test-DragDrop $Work
 
     # ---- an agent, over hold-mcp.exe ----
     try { Test-Agents $Mcp $Work }

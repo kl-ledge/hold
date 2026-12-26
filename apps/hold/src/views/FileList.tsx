@@ -6,7 +6,8 @@ import { iconUrl, isTypeKey } from "../lib/icons";
 import { intents } from "../lib/ipc";
 import { send } from "../lib/send";
 import { clickRow } from "../lib/clickRow";
-import { onRows, pressToDrag } from "../lib/dragSelect";
+import { carryOut } from "../lib/dragDrop";
+import { clickWaits, onRows, pressToDrag } from "../lib/dragSelect";
 import { rightClick } from "../lib/contextMenu";
 import { middle } from "../lib/middle";
 import type { RowCache } from "../lib/rowCache";
@@ -80,7 +81,8 @@ export function FileList({
   });
   const press = (e: ReactMouseEvent<HTMLDivElement>) => {
     const list = ref.current;
-    if (e.button !== 0 || !list || !onRows(e, list)) return;
+    // (the right button only carries marks out, PR 15)
+    if ((e.button !== 0 && e.button !== 2) || !list || !onRows(e, list)) return;
     pressToDrag(e, {
       list,
       tab: tab.id,
@@ -96,6 +98,7 @@ export function FileList({
         return drawn === undefined ? undefined : (drawn.row[6] & ROW_MARKED) !== 0;
       },
       steer,
+      carry: (row) => send("drag_out", carryOut(tab.id, now.current.generation, row)),
     });
   };
   useKeptPlace(ref, view.measured, steer, tab.id, { list: `details:${tab.path}:${tab.generation}`, cursor: tab.cursor }, put);
@@ -123,8 +126,11 @@ export function FileList({
         aria-current={cursor ? "true" : undefined}
         className={`hold-row${cursor ? " is-cursor" : ""}${hidden ? " is-hidden" : ""}${marked ? " is-marked" : ""}${renaming ? " is-renaming" : ""}`}
         style={{ top: `${i * rowHeight}px` }}
+        data-row={i}
+        data-generation={generation}
+        data-kind={drawn?.row[4]}
         onMouseDown={(e) => {
-          if (e.button !== 0) return;
+          if (e.button !== 0 || clickWaits(e, marked)) return;
           steer.current++;
           clickRow(e, tab.id, generation, i);
         }}

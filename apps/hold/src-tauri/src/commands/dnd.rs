@@ -76,12 +76,12 @@ mod tests {
         }
     }
 
-    /// Main stays deliverable without the page's part (PR 15): a drop from Explorer onto the
-    /// window does nothing, since nothing listens to Tauri's drop event, neither in Rust (the
-    /// window's event of that name) nor in the page (Tauri's drop listener, its `tauri://` event).
-    /// When the page starts listening (PR 15), its own test takes over from the second half.
+    /// The page's listener is the only switch (decision 146): nothing listens to Tauri's drop
+    /// event in Rust (the window's event of that name), and in the page only `DragDrop` does
+    /// (Tauri's drop listener; no `tauri://` event of its own anywhere), so a drop does only what
+    /// its picture said. Its own tests (`views/DragDrop.test.tsx`) say what it does.
     #[test]
-    fn nothing_listens_to_a_drop_but_the_page_s_own_calls() {
+    fn only_the_page_s_drag_drop_view_listens_to_a_drop() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         // (the words split, or this file would hold them)
         let rust_event = ["Drag", "Drop"].concat();
@@ -100,13 +100,20 @@ mod tests {
         );
         assert!(found.is_empty(), "a listener in Rust: {found:?}");
         let page = root.join("../src");
-        for needle in [format!("on{rust_event}Event"), "tauri://drag".to_string()] {
-            holding(&page, &[".ts", ".tsx"], &needle, &mut found);
-        }
-        assert!(
-            found.is_empty(),
-            "a listener in the page before PR 15: {found:?}"
+        holding(&page, &[".ts", ".tsx"], "tauri://drag", &mut found);
+        assert!(found.is_empty(), "Tauri's drop events by name: {found:?}");
+        holding(
+            &page,
+            &[".ts", ".tsx"],
+            &format!("on{rust_event}Event"),
+            &mut found,
         );
+        let listeners: Vec<String> = found
+            .iter()
+            .map(|f| f.replace('\\', "/"))
+            .map(|f| f.rsplit("/src/").next().unwrap_or_default().to_string())
+            .collect();
+        assert_eq!(listeners, ["views/DragDrop.tsx"], "the page's listeners");
         // the Settings window keeps its handler off: a drop there never reaches files
         let settings = include_str!("../settings_window.rs");
         assert!(settings.contains(".disable_drag_drop_handler()"));

@@ -805,6 +805,55 @@ export const dropFiles = (tab: TabId, into: string | null, paths: string[], keys
  */
 export const dragOut = (paths: string[]) => invoke<DropEffect | null>("drag_out", { paths });
 
+// ---- Lot 8, PR 15: what the page asks while it drags (dev-rust2's PR that wires Alt) ----
+
+/** The keys held while a drag hovers, and the right button: Tauri's drop event does not carry them, and the drag's loop holds the keyboard. */
+export type DragKeys = DropKeys & { right: boolean };
+
+const isDragKeys = (v: unknown): v is DragKeys => {
+  if (typeof v !== "object" || v === null) return false;
+  const k = v as Record<string, unknown>;
+  return typeof k.ctrl === "boolean" && typeof k.shift === "boolean" && typeof k.alt === "boolean" && typeof k.right === "boolean";
+};
+
+const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((s) => typeof s === "string");
+
+/**
+ * The keys held now, and whether the drag is the right button's.
+ * @returns The keys.
+ */
+export const dragKeys = async (): Promise<DragKeys> => {
+  const keys = await invoke<unknown>("drag_keys");
+  if (!isDragKeys(keys)) throw new Error("invalid drag keys");
+  return keys;
+};
+
+/**
+ * The paths a drag from row `row` takes: the marks the list shows; none when the list changed or the row is not marked (never `..`).
+ * @param tab - The tab of the list.
+ * @param generation - The list's generation, as pressed.
+ * @param row - The row pressed.
+ * @returns The paths.
+ */
+export const dragPaths = async (tab: TabId, generation: number, row: number): Promise<string[]> => {
+  const paths = await invoke<unknown>("drag_paths", { tab, generation, row });
+  if (!isStrings(paths)) throw new Error("invalid drag paths");
+  return paths;
+};
+
+/**
+ * The folder row `row` stands for, a drop's `into`: its path, the parent for `..`; `null` for a file or once the list changed.
+ * @param tab - The tab of the list.
+ * @param generation - The list's generation, as drawn.
+ * @param row - The row under the pointer.
+ * @returns The folder, or `null`.
+ */
+export const rowFolder = async (tab: TabId, generation: number, row: number): Promise<string | null> => {
+  const folder = await invoke<unknown>("row_folder", { tab, generation, row });
+  if (folder !== null && typeof folder !== "string") throw new Error("invalid row folder");
+  return folder;
+};
+
 /**
  * The address of a preview's image (the `hold-view` protocol, `apps/hold/src-tauri/src/view.rs`); a 404 once another content is shown.
  * @param token - The preview's token.

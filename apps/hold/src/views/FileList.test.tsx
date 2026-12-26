@@ -330,7 +330,7 @@ test("a drag from an unmarked row replaces the marks with the rows it crosses (d
   expect(invoke).toHaveBeenCalledWith("drag_mark", { tab: tab.id, generation: 9, anchor: 1, row: 3, add: false, first: true });
 });
 
-test("a press that moves less than 4 px stays a click; one on a marked row starts no selection", async () => {
+test("a press that moves less than 4 px stays a click; one on a marked row starts no selection but carries the marks out (PR 15)", async () => {
   noScroll();
   const tab: TabView = { ...base, rowCount: 6, cursor: 0, generation: 9 };
   const cache = new RowCache(
@@ -361,10 +361,17 @@ test("a press that moves less than 4 px stays a click; one on a marked row start
   letGo();
   expect(invoke.mock.calls.map(([c]) => c)).toEqual(["cursor_to"]);
   invoke.mockClear();
+  invoke.mockImplementation(async (c: string) => (c === "drag_paths" ? [] : undefined));
   fireEvent.mouseDown(options[4]!, { button: 0, clientX: 40, clientY: yOf(4) });
   pointer(yOf(1));
   letGo();
-  expect(invoke.mock.calls.map(([c]) => c)).toEqual(["cursor_to"]);
+  expect(invoke.mock.calls).toEqual([
+    ["cursor_to", { tab: tab.id, generation: 9, row: 4 }],
+    ["drag_paths", { tab: tab.id, generation: 9, row: 4 }],
+  ]);
+  // (no paths: no drag)
+  await act(async () => {});
+  expect(invoke.mock.calls.some(([c]) => c === "drag_out")).toBe(false);
 });
 
 test("Ctrl drag adds to the marks; a drag from the background starts at the nearest row", async () => {
