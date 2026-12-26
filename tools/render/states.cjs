@@ -1312,6 +1312,17 @@ LOT6["copies-limitee"] = (s) => {
 };
 STATES.push({ name: "parametres-copies-limitee", state: "normal", ops6: "copies-limitee", settingsSection: "Copies" });
 
+// À propos (mockup a-propos/index.html, a page of its own that mockup.cjs does not draw)
+for (const [scene, update] of [
+  ["a-propos", { state: "upToDate" }],
+  ["a-propos-prete", { state: "ready", version: "9.9.9" }],
+]) {
+  LOT6[scene] = (s) => {
+    s.update = update;
+  };
+  STATES.push({ name: `parametres-${scene}`, state: "normal", ops6: scene, settingsSection: "À propos" });
+}
+
 // Taille de l'interface (decision of the owner, 2026-12-24: 100 to 200 %, the whole window and Settings): the render
 // zooms as the webview does (window.cjs); no mockup draws it
 LOT6["echelle-100"] = (s) => {

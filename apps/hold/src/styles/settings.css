@@ -372,6 +372,39 @@
   opacity: 0.6;
 }
 
+/* À propos (mockup docs/mockups/a-propos/index.html) */
+.hold-settings .hold-set-button[aria-disabled="true"] {
+  color: var(--at-ink2);
+  opacity: 0.6;
+}
+.hold-settings .hold-set-button[data-primary] {
+  background: var(--at-coral);
+  color: var(--at-coral-ink);
+  font-weight: 600;
+}
+.hold-set-version {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+.hold-set-version svg {
+  flex: none;
+  color: var(--at-coral);
+}
+.hold-set-update {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--at-ink2);
+}
+.hold-set-update[data-tone="ok"] {
+  color: var(--at-ink);
+}
+.hold-set-update[data-tone="error"] {
+  color: var(--set-err);
+}
+
 .hold-set-swatches {
   display: flex;
   gap: 8px;

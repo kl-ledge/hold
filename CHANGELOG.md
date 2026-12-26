@@ -2,6 +2,12 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
+## Unreleased
+
+### Features
+
+- Paramètres › À propos: Hold's version, and « Rechercher » looks for an update at once; when one is ready the button becomes « Installer x.y.z », as « Mise à jour prête » in the title bar
+
 ## 0.9.6 - 2026-12-26
 
 Two folders can be compared and made the same: Maj F2 or Ctrl Maj S opens « Comparer les dossiers » on the two panes' folders, a line per name with the way each file would go, and « Synchroniser… » copies through the copies' queue, Ctrl Z included. Ctrl Maj U measures a folder in the other pane: a map of the sizes and the list from the biggest down, filled while the walk goes on. Ctrl Maj F5 makes links: shortcuts, symbolic links, junctions or hard links, each greyed with its reason when Windows would refuse it.
