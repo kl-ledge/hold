@@ -101,6 +101,8 @@ pub struct FindProgress {
     pub refused: u64,
     /// The folder being read.
     pub at: PathBuf,
+    /// The folders read, those asked for among them (a flat view counts them).
+    pub dirs: u64,
 }
 
 /// How a search ended.
@@ -124,6 +126,34 @@ pub struct FindEnd {
     /// It stopped at [`MAX_HITS`] results, with more to find: « Les 10 000 premiers
     /// résultats : précisez la recherche. » in place of the end line.
     pub truncated: bool,
+    /// The folders read, those asked for among them.
+    pub dirs: u64,
+    /// The folders that could not be read, and why, in the order met (a flat view names them:
+    /// « 2 dossiers illisibles, sautés »).
+    pub unreadable: Vec<(PathBuf, Unreadable)>,
+}
+
+/// Why a folder could not be read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unreadable {
+    /// Windows refused it, or could not reach it.
+    Refused,
+    /// Another program holds it.
+    Locked,
+    /// Its content lives only in the cloud.
+    OnlineOnly,
+}
+
+impl Unreadable {
+    /// What follows its path in a flat view's list of the folders skipped: « D:\x : accès
+    /// refusé ».
+    pub fn text(self) -> &'static str {
+        match self {
+            Unreadable::Refused => "accès refusé",
+            Unreadable::Locked => "utilisé par un autre programme",
+            Unreadable::OnlineOnly => "en ligne seulement",
+        }
+    }
 }
 
 /// The results the listing service serves under [`results_path`]`(id)`: all of them, as they

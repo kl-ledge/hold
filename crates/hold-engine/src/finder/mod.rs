@@ -217,6 +217,8 @@ pub struct Progress {
     pub online: u64,
     /// The files refused or locked (« 3 refusés »).
     pub refused: u64,
+    /// The folders listed so far, those asked for among them.
+    pub dirs: u64,
 }
 
 /// How a search ended: the state writes its line from it.
@@ -246,6 +248,11 @@ pub struct FindEnd {
     pub truncated: bool,
     /// A folder asked for could not be listed (gone, refused, its share cut).
     pub unread: bool,
+    /// The folders listed, those asked for among them.
+    pub dirs: u64,
+    /// The folders that could not be listed, and why, in the order met; not those gone since
+    /// (a flat view names them: « 2 dossiers illisibles, sautés »).
+    pub unreadable: Vec<(PathBuf, FindSkip)>,
 }
 
 impl FindEnd {
@@ -263,6 +270,8 @@ impl FindEnd {
             rule_error: None,
             truncated: false,
             unread: false,
+            dirs: 0,
+            unreadable: Vec::new(),
         }
     }
 }
@@ -476,6 +485,8 @@ impl Search {
             rule_error: None,
             truncated: false,
             unread: false,
+            dirs: 0,
+            unreadable: Vec::new(),
         };
         // (compiled once: every file and thread of the walk share it)
         let compiled = self
@@ -612,6 +623,8 @@ impl Search {
         end.refused = p.refused;
         end.slow = shared.slow();
         end.unread = shared.unread();
+        end.dirs = p.dirs;
+        end.unreadable = shared.unreadable();
         true
     }
 }

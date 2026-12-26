@@ -97,6 +97,8 @@ fn collect(rx: &Receiver<Told>) -> Run {
             rule_error: None,
             truncated: false,
             unread: false,
+            dirs: 0,
+            unreadable: Vec::new(),
         },
         batches: Vec::new(),
     };
@@ -217,6 +219,9 @@ impl FindSource for Disk {
         self.0.listed.lock().unwrap().push(dir.to_path_buf());
         if !self.0.delay.is_zero() {
             std::thread::sleep(self.0.delay);
+        }
+        if let Some(&skip) = self.0.skips.get(dir) {
+            return Err(skip);
         }
         self.0.dirs.get(dir).cloned().ok_or(FindSkip::Gone)
     }
@@ -1216,4 +1221,32 @@ fn a_folder_asked_for_that_cannot_be_listed_is_said_unread() {
     assert!(!run(Fake::new().dir("/d", vec![])).unread, "empty is read");
     let below = Fake::new().dir("/d", vec![folder("refusé")]);
     assert!(!run(below).unread, "one under it is left out, as before");
+}
+
+/// The folders read and those that could not be (spec of the flat view, « La ligne grise »):
+/// counted, the root among them; a folder refused named with why, one gone since not.
+#[test]
+fn the_folders_read_are_counted_and_those_unreadable_named() {
+    let fake = Fake::new()
+        .dir(
+            "/d",
+            vec![
+                folder("a"),
+                folder("refusé"),
+                folder("parti"),
+                file("x.txt", 1),
+            ],
+        )
+        .dir("/d/a", vec![folder("b"), file("y.txt", 1)])
+        .dir("/d/a/b", vec![])
+        .skip("/d/refusé", FindSkip::Refused);
+    let (finder, _) = finder(fake);
+    let run = search(&finder, rule("", "/d"));
+    assert_eq!(run.end.dirs, 3, "/d, /d/a, /d/a/b");
+    assert_eq!(
+        run.end.unreadable,
+        vec![(PathBuf::from("/d/refusé"), FindSkip::Refused)]
+    );
+    assert!(!run.end.unread);
+    assert!(run.progress.iter().all(|(p, _)| p.dirs <= 3));
 }
