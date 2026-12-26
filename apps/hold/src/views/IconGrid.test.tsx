@@ -23,6 +23,8 @@ beforeEach(() => {
   invoke.mockResolvedValue(undefined);
 });
 afterEach(() => {
+  // (a press the test did not let go ends here, as the button would)
+  fireEvent.mouseUp(window, { button: 0 });
   cleanup();
   vi.restoreAllMocks();
 });
@@ -180,4 +182,37 @@ test("a right-click opens Windows' menu for the tile, or under the tiles for the
   expect(invoke).toHaveBeenCalledTimes(1);
   fireEvent.contextMenu(container.querySelector(".hold-grid")!, { clientX: 1, clientY: 2 });
   expect(invoke).toHaveBeenCalledWith("context_menu", { tab: tab.id, generation: 9, at: "background", x: 1, y: 2 });
+});
+
+test("a drag across tiles marks them in their order (decision 144)", async () => {
+  // (jsdom draws the grid 0 px tall: every pointer is past its edge; the scrolling has its own tests)
+  vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
+  const tab: TabView = { ...base, rowCount: 40, cursor: 0, generation: 9 };
+  const cache = instant(tab);
+  cache.ensure(0, 39);
+  await act(async () => {});
+  let across = 0;
+  const { container } = render(
+    <IconGrid
+      tab={tab}
+      cache={cache}
+      onLayout={(_page, columns) => {
+        across = columns;
+      }}
+      steer={{ current: 0 }}
+    />,
+  );
+  const tiles = container.querySelectorAll('[role="option"]');
+  const at = (line: number, column: number) => ({ clientX: TILE.pad + column * pitchX + 10, clientY: TILE.pad + line * pitchY + TILE.height / 2 });
+  fireEvent.mouseDown(tiles[1]!, { button: 0, ...at(0, 1) });
+  fireEvent.mouseMove(window, { ...at(1, 0), buttons: 1 });
+  fireEvent.mouseUp(window, { button: 0 });
+  expect(across).toBeGreaterThan(1);
+  // the tile under the pointer, a line down: all the tiles between, in their order
+  expect(invoke.mock.calls.map(([c, args]) => [c, (args as { row?: number }).row])).toEqual([
+    ["cursor_to", 1],
+    ["act", undefined],
+    ["cursor_to", 1],
+    ["mark_range", across],
+  ]);
 });

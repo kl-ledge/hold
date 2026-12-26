@@ -1,10 +1,11 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, type MouseEvent as ReactMouseEvent } from "react";
 import { useFollowCursor, useKeptPlace, type Steer } from "../lib/followCursor";
 import { iconUrl, isTypeKey } from "../lib/icons";
 import { intents } from "../lib/ipc";
 import type { RowCache } from "../lib/rowCache";
 import { send } from "../lib/send";
 import { clickRow } from "../lib/clickRow";
+import { onRows, pressToDrag } from "../lib/dragSelect";
 import { rightClick } from "../lib/contextMenu";
 import { ROW_HIDDEN, ROW_MARKED, type Row, type Copied, type TabView } from "../lib/snapshot";
 import { lights } from "../lib/copyFlash";
@@ -80,6 +81,31 @@ export function IconGrid({
   useEffect(() => onLayout(pageLines * columns, columns), [pageLines, columns, onLayout]);
   useEffect(() => cache.ensure(first, last), [cache, first, last, tab.generation, tab.rowCount]);
   const put = useFollowCursor(ref, listKey, TILE.pad + Math.floor(tab.cursor / columns) * pitchY, TILE.height, view.height, steer, scrolled);
+  // (a drag reads the grid as it is when the pointer moves, not as it was pressed)
+  const now = useRef({ tab, columns });
+  useLayoutEffect(() => {
+    now.current = { tab, columns };
+  });
+  const press = (e: ReactMouseEvent<HTMLDivElement>) => {
+    const grid = ref.current;
+    if (e.button !== 0 || !grid || !onRows(e, grid)) return;
+    pressToDrag(e, {
+      list: grid,
+      tab: tab.id,
+      generation: () => now.current.tab.generation,
+      // (in the order of the tiles: the line under the pointer, the column nearest it)
+      rowAt: (x, y) => {
+        const { tab: drawn, columns: across } = now.current;
+        if (drawn.rowCount === 0) return null;
+        const box = grid.getBoundingClientRect();
+        const line = Math.max(0, Math.floor((y - box.top + grid.scrollTop - TILE.pad) / pitchY));
+        const column = Math.min(across - 1, Math.max(0, Math.floor((x - box.left + grid.scrollLeft - TILE.pad) / pitchX)));
+        return Math.min(drawn.rowCount - 1, line * across + column);
+      },
+      marked: (i) => ((cache.get(i)?.row[6] ?? 0) & ROW_MARKED) !== 0,
+      steer,
+    });
+  };
   useKeptPlace(ref, view.measured, steer, tab.id, { list: `icons:${tab.path}:${tab.generation}`, cursor: tab.cursor }, put);
 
   // only the tiles in view ask for a picture: a type's at once, a file's own once the grid
@@ -150,6 +176,7 @@ export function IconGrid({
       aria-label="Fichiers"
       aria-multiselectable="true"
       className="hold-grid"
+      onMouseDown={press}
       onContextMenu={(e) => rightClick(e, tab.id, tab.generation, "background")}
     >
       <div className="hold-grid-body" style={{ height: `${lines > 0 ? 2 * TILE.pad + lines * pitchY - TILE.gap : 0}px` }}>
