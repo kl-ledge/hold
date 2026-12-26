@@ -14,6 +14,10 @@ vi.mock("@tauri-apps/api/window", () => ({
   }),
 }));
 vi.mock("../lib/ipc", () => ({
+  tagNames: () => Promise.resolve(["Rouge", "Orange", "Jaune", "Vert", "Bleu", "Violet"]),
+  tagOrphans: () => Promise.resolve(0),
+  tagRename: () => Promise.resolve(),
+  tagForgetOrphans: () => Promise.resolve(0),
   settingsApply: (change: SettingChange) => (applied.push(change), Promise.resolve()),
   uiScaleStep: (step: string) => (steps.push(step), Promise.resolve()),
   settingsUndo: () => (calls.push("undo"), Promise.resolve()),
