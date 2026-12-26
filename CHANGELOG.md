@@ -10,7 +10,7 @@ Ctrl V in a folder writes a copied text or picture as a new file; Maj F7 makes a
 
 Prepared, not visible yet: drag and drop, video and sound in the preview, and the duplicates.
 
-Tried: the tests on Linux and on Windows. Not tried by hand in Hold's window on Windows: Comparer and Synchroniser on a real disk, the measure of a big drive, the four kinds of link (a symbolic link with and without the developer mode), Ctrl V with a real clipboard, the mouse's side buttons, a copy resumed after a real crash.
+Tried: the tests on Linux and on Windows, and the release's smoke test on Windows. Not tried by hand in Hold's window on Windows: Comparer and Synchroniser on a real disk, the measure of a big drive, the four kinds of link (a symbolic link with and without the developer mode), Ctrl V with a real clipboard, the mouse's side buttons, a copy resumed after a real crash.
 
 ### Features
 
