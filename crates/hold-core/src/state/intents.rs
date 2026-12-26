@@ -373,6 +373,12 @@ impl Core {
                 }
             }
             Action::DiskUsage => fx = self.disk_usage_toggle(),
+            // (masked until PR 21's front: decision 201)
+            Action::FindDuplicates => {
+                if Action::FindDuplicates.is_coded() {
+                    fx = self.duplicates_start();
+                }
+            }
             Action::View => self.open_viewer(),
             Action::Edit => self.edit_cursor(&mut fx),
             // the viewer's, closed; the zoom, the scroll and who has the keyboard are the view's
@@ -387,6 +393,10 @@ impl Core {
             | Action::ScrollPageDown
             | Action::ScrollTop
             | Action::ScrollBottom
+            | Action::MediaPlay
+            | Action::MediaBack
+            | Action::MediaForward
+            | Action::MediaMute
             | Action::FocusPreview => {}
             // « Rechercher partout », taken by `act` (`state/search.rs`)
             Action::SearchEverywhere
