@@ -31,7 +31,10 @@ Les mêmes qu'au lot 8 :
 | 3 | `feat/tree-view-load` | back | La lecture par niveau dans le moteur, « Lecture… » au-delà d'un délai, l'abandon et la relecture, les dossiers illisibles, les jonctions (cible, dépli à la demande, boucle), la surveillance des dossiers dépliés | 2 |
 | 4 | `feat/tree-view-view` | front | L'arbre dans le volet : lignes, triangle, point du dossier du volet, pastille, ligne grise, indicateur, cachés plus pâles, menu contextuel, accès (`tree`, `treeitem`), animations réduites | 2, 3 |
 
-**En parallèle :** après la PR 2, les PR 3 et 4 avancent en même temps. La PR 4 peut commencer avec de faux niveaux servis par l'instantané.
+| 5 | `feat/pane-split-core` | back | La largeur des volets (spec, « La largeur des volets », décisions 6 à 11) : la proportion dans `settings.json` (par exemple `panes.split`, de 0 à 100, 50 au départ), gardée et relue ; les actions « Élargir le volet gauche » (`Ctrl Maj →`), « Élargir le volet droit » (`Ctrl Maj ←`) et « Volets à parts égales » (sans touche), codées (`is_coded`) ; le pas de 5 points avec l'arrêt à 50 ; `Ctrl U` qui emporte la proportion ; la proportion dans l'instantané | 1 |
+| 6 | `feat/pane-split-view` | front | La séparation : zone de 8 px, pointeur ↔, trait corail, info-bulle, tirer, double-clic ; le minimum de 240 px et la moitié chacun quand la place manque, sans réécrire la proportion ; la barre latérale, le volet seul ; `separator` et l'annonce dans la région d'état | 5 |
+
+**En parallèle :** après la PR 2, les PR 3 et 4 avancent en même temps. La PR 4 peut commencer avec de faux niveaux servis par l'instantané. Les PR 5 et 6 ne dépendent pas de l'arbre : elles peuvent passer avant ou après les PR 2 à 4. Les développeurs passent après Comparer et la vue à plat (pilot-lead).
 
 ## Ce que je tranche pour l'équipe
 
@@ -49,6 +52,8 @@ Pilot-lead confirme chaque point ou le fait trancher.
 3. **La boucle.** Une jonction n'est pas dépliée quand sa cible résolue (`GetFinalPathNameByHandleW`) est déjà dépliée parmi ses ancêtres. La comparaison se fait sans tenir compte de la casse.
 4. **L'ouverture.** `Entrée` et `Ctrl F8` passent par le changement de dossier existant (`Navigate`). L'historique, le verrou de l'onglet et la surveillance suivent ainsi d'eux-mêmes.
 5. **`docs/shortcuts.md`.** La ligne « Arborescence » existe déjà. La PR 2 rend l'action codée et ajoute, sous la table, une phrase sur les touches de l'arbre : les flèches, `Entrée`, `Échap`, `Ctrl F8`, F7, F5, F6, F8 et F2 sur le dossier sous le curseur. La phrase est en prose, sans nouvelle action dans la table.
+6. **La proportion pendant qu'on tire.** Le front montre la séparation qui suit la souris, et n'envoie la proportion au moteur qu'au relâché. Le moteur l'écrit alors dans `settings.json`, une fois. Au clavier, chaque pas est une action du moteur. Écarté : une écriture des réglages à chaque mouvement de la souris.
+7. **`docs/shortcuts.md` pour la largeur.** La PR 1 décrit les deux touches en prose, sous la table Navigation. La PR 5 ajoute les trois actions à la table, avec leurs touches, et retire la phrase « prévues ». Elle lance `cargo test -p hold-core` comme toute PR qui change ce fichier.
 
 ## Tests
 
@@ -60,7 +65,9 @@ Pilot-lead confirme chaque point ou le fait trancher.
   - une jonction qui boucle, sur de faux arbres ;
   - F7 et le curseur sur le nouveau dossier ;
   - les refus dans une archive, une source distante et des résultats.
-- **Front :** le rendu des états des 7 scènes de la maquette, en sombre et en clair.
+- **Front :** le rendu des états des scènes de la maquette, en sombre et en clair : les 8 de l'arbre, plus les 3 de la largeur des volets.
+- **La largeur des volets, sous Linux :** le pas et l'arrêt à 50 ; les bornes ; `Ctrl U` qui inverse la proportion ; la relecture de `settings.json`, y compris sans la clé (50) ou avec une valeur hors bornes (ignorée et notée).
+- **La largeur des volets, sous Windows :** tirer à la souris, le double-clic, une fenêtre agrandie puis rétrécie, la barre latérale ouverte à 360 px dans une fenêtre de 800 px.
 - **Sous Windows :**
   - un vrai lecteur `C:` déplié jusqu'à un dossier profond ;
   - une jonction de profil (`Application Data`) qui boucle sur elle-même ;
