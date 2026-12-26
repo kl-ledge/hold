@@ -31,6 +31,7 @@ use hold_engine::archives::{ArchiveDirs, ArchiveSizes, Tables};
 use hold_engine::disk_usage::Measurer;
 use hold_engine::drives::{DrivesRefresher, REFRESH_EVERY};
 use hold_engine::finder::{FindIndex, Finder, LateIndex, NoIndex};
+use hold_engine::git::GitCommand;
 use hold_engine::hub::{FRAME, Hub, HubConfig, SearchConfig};
 use hold_engine::icons::Icons;
 use hold_engine::settings_file::SettingsStart;
@@ -374,6 +375,7 @@ pub fn setup(app: &mut App, started: Instant, asked: OpenRequest) -> tauri::Resu
                 dir,
             }),
             facts: Some(Arc::new(WinFacts)),
+            git: Some(Arc::new(GitCommand::default())),
             finder: Some(finder),
             measurer: Some(Arc::new(Measurer::new(Arc::new(WinFind)))),
             // (« Comme Berth »: Berth's file, whether Berth is there or not)
