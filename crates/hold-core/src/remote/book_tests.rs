@@ -1,7 +1,7 @@
 use serde_json::json;
 
 use super::*;
-use crate::remote::connection::{ConnectionSettings, SftpAuth};
+use crate::remote::connection::{ConnectionSettings, SftpAuth, SmbAccount};
 use crate::remote::{MemoryStore, Secret};
 use crate::settings::{Settings, merged};
 
@@ -25,7 +25,47 @@ fn s3(name: &str, bucket: &str) -> Connection {
     c
 }
 
+fn smb(name: &str, share: &str, account: SmbAccount, user: &str) -> Connection {
+    let mut c = Connection::new(ConnectionId::Saved(0), name, RemoteKind::Smb);
+    c.settings = ConnectionSettings::Smb {
+        share: share.into(),
+        account,
+        user: user.into(),
+        letter: None,
+    };
+    c
+}
+
 const ALL: &[RemoteKind] = &RemoteKind::ALL;
+
+/// Windows takes one account a server (decision 50).
+#[test]
+fn a_second_account_on_the_same_server_is_refused() {
+    let mut book = Book::default();
+    let other = SmbAccount::Other;
+    let first = book
+        .create(smb("photos", r"\\nas\photos", other, r"NAS\jdupont"))
+        .unwrap();
+    let refused = book.create(smb("films", r"\\NAS\films", other, r"NAS\autre"));
+    let Err(BookError::Fields(errors)) = refused else {
+        panic!("refused")
+    };
+    assert_eq!(errors[0].field, Field::Share);
+    assert_eq!(
+        errors[0].text,
+        r"\\NAS a déjà une connexion avec NAS\jdupont : Windows n'accepte qu'un compte par serveur."
+    );
+    // the same account (whatever its case), the Windows account, another server: taken
+    (book.create(smb("films", r"\\nas\films", other, r"nas\JDUPONT"))).unwrap();
+    let windows = smb("nas", r"\\nas", SmbAccount::Windows, "");
+    book.create(windows).unwrap();
+    (book.create(smb("dev", r"\\dev\depot", other, r"DEV\autre"))).unwrap();
+    // « photos » may not change its account while « films » keeps NAS\jdupont
+    let changed = smb("photos", r"\\nas\photos", other, r"NAS\autre");
+    let Err(BookError::Fields(_)) = book.apply(first, changed) else {
+        panic!("refused")
+    };
+}
 
 #[test]
 fn ids_are_given_in_order_and_never_reused() {

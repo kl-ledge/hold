@@ -10,7 +10,9 @@
 use serde_json::Value;
 
 use super::address::Address;
-use super::connection::{Connection, ConnectionSettings, Field, FieldError, check_name};
+use super::connection::{
+    Connection, ConnectionSettings, Field, FieldError, SmbAccount, check_name,
+};
 use super::kind::{is_offered, refusal};
 use super::secret::{SecretSlot, SecretStore, StoreError, agreed, forget, named};
 use super::{ConnectionId, RemoteKind, RemoteLocation, Secret};
@@ -408,10 +410,28 @@ impl Book {
             .filter(|g| !g.is_empty())
             .map(String::from);
         errors.extend(draft.field_errors());
+        errors.extend(self.second_account(draft, me));
         match errors.is_empty() {
             true => Ok(()),
             false => Err(BookError::Fields(errors)),
         }
+    }
+
+    /// Windows takes one account a server: another SMB connection to `draft`'s server with
+    /// another account is refused under the share (decision 50).
+    fn second_account(&self, draft: &Connection, me: Option<ConnectionId>) -> Option<FieldError> {
+        let (server, user) = smb_account(draft)?;
+        let other = (self.connections.iter())
+            .filter(|c| Some(c.id) != me)
+            .filter_map(smb_account)
+            .find(|(s, u)| s.eq_ignore_ascii_case(server) && !u.eq_ignore_ascii_case(user))?;
+        Some(FieldError {
+            field: Field::Share,
+            text: format!(
+                r"\\{server} a déjà une connexion avec {} : Windows n'accepte qu'un compte par serveur.",
+                other.1
+            ),
+        })
     }
 
     /// `name` mended to the rules, for an entry written by hand.
@@ -585,6 +605,21 @@ pub fn applied_line(session_kept: bool, copies: usize) -> String {
     }
     out.push('.');
     out
+}
+
+/// The server and user of an SMB connection with « Un autre compte »; `None` for any other.
+fn smb_account(c: &Connection) -> Option<(&str, &str)> {
+    let ConnectionSettings::Smb {
+        share,
+        account: SmbAccount::Other,
+        user,
+        ..
+    } = &c.settings
+    else {
+        return None;
+    };
+    let server = share.strip_prefix(r"\\")?.split('\\').next()?;
+    Some((server, user.trim()))
 }
 
 #[cfg(test)]
