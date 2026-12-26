@@ -96,6 +96,7 @@ La séparation entre les deux volets se tire à la souris, et un double-clic rem
 | Menu contextuel | `Maj F10` | `Menu` |  |
 | Propriétés | `Alt Entrée` |  |  |
 | Calculer la taille des dossiers | `Alt Maj Entrée` |  |  |
+| Étiquette |  |  |  |
 | Comparer deux fichiers par contenu |  |  |  |
 
 « Comparer deux fichiers par contenu » n’a pas de touche par défaut, comme dans Total Commander : elle prend les deux fichiers marqués du volet actif, sinon le fichier sous le curseur de chaque volet (lot 8, décision 235). Dans Comparer les dossiers, `Entrée` sur une ligne présente des deux côtés ouvre la même comparaison (décision 234). Dans l’écran « Comparer les fichiers », les touches de contexte prévues sont `Alt ↓` et `Alt ↑` (différence suivante, précédente), `Alt →` et `Alt ←` (reprendre la différence à droite, à gauche), `Ctrl S` (enregistrer le côté du curseur), `Ctrl Z` et `Ctrl Y` (annuler, refaire dans l’écran) et `Échap` (fermer) ; elles ne valent que là et entrent dans les tableaux avec la PR qui les code (décisions 228, 239 et 240).
@@ -129,6 +130,7 @@ Dans une archive, `Entrée` ouvre une copie temporaire du fichier, en lecture se
 | Trier par taille | `Ctrl F6` |  |  |
 | Sans tri | `Ctrl F7` |  |  |
 | Inverser l’ordre du tri | `Ctrl Maj F3` |  |  |
+| Regrouper par |  |  |  |
 | Afficher les fichiers cachés | `Ctrl H` |  |  |
 | Vue à plat, sous-dossiers compris | `Ctrl B` |  |  |
 | Actualiser | `Ctrl R` |  |  |
@@ -250,7 +252,7 @@ Sur une vidéo ou un son que l’aperçu lit, dans l’aperçu rapide qui a le c
 - `Menu` est la touche Menu du clavier (à droite de la barre d’espace).
 - Les touches du pavé numérique (`Num+`, `Num-`, `Num*`, `Num/`) ne servent qu’avec Verr Num ; `+` et `*` du clavier principal se tapent comme des lettres. `Ctrl /` vaut avec le `/` de l’un ou de l’autre.
 
-138 actions au total.
+140 actions au total.
 
 ## Changer les touches dans `settings.json`
 

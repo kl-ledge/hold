@@ -454,6 +454,7 @@ pub static CATALOG: &[CatalogLine] = &[
         Action::FolderSizes,
         None,
     ),
+    line("Étiquette", KeyCategory::Files, Action::Tag, None),
     line(
         "Comparer deux fichiers par contenu",
         KeyCategory::Files,
@@ -524,6 +525,7 @@ pub static CATALOG: &[CatalogLine] = &[
         Action::SortReverse,
         None,
     ),
+    line("Regrouper par", KeyCategory::Display, Action::GroupBy, None),
     line(
         "Afficher les fichiers cachés",
         KeyCategory::Display,
