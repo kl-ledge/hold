@@ -417,6 +417,10 @@ const STATES = [
   { name: "volets", state: "normal", split: true },
   { name: "lecteursdroit", state: "normal", split: true, popup: "lecteurs", popupPane: "droit" },
   { name: "favoris", state: "normal", popup: "favoris" },
+  // lot 8, PR 15: three files dragged over a folder row (the picture, the coral edge), and let go with the right
+  // button (the menu, « Copier ici » in bold); window.cjs `act` drives Tauri's drop events
+  { name: "glisser", state: "normal" },
+  { name: "glisser-bouton-droit", state: "normal" },
   // lot 2, against the canvas mockups (1440 × 900, dark only, Berth's colours): marked rows,
   // two panes, the command line and the function key bar (canvas/Main.dc.html)
   {
