@@ -59,7 +59,7 @@ use hold_core::state::{
     ConnectError, Content, CopiedFrom, Core, DestRefused, EditJob, Effects, FavoriteCheckJob,
     FileFault, FindJob, FindProgress, HereEnd, HereJob, IndexRoots, KEYMAP_FILE_MAX, KeymapFileJob,
     ListJob, LookJob, PasswordJob, Refusal, SearchJob, SettingsFile, SortJob, TerminalJob,
-    ViewToken, WatchJob,
+    Unreadable, ViewToken, WatchJob,
 };
 use hold_core::terminal::Installed;
 
@@ -68,7 +68,7 @@ use crate::clip::{ClipSink, ClipSource, Clipboard};
 use crate::disk_usage::{Measurer, UsageSink};
 use crate::drives::DrivesSink;
 use crate::duplicates::DupSink;
-use crate::finder::{self, FindSink, Finder, Found};
+use crate::finder::{self, FindSink, FindSkip, Finder, Found};
 use crate::git::GitSource;
 use crate::icons::Icons;
 use crate::lister::{DirSource, Lister, ListingSink};
@@ -2153,6 +2153,7 @@ impl FindSink for FindTo {
                 online: p.online,
                 refused: p.refused,
                 at: p.at,
+                dirs: p.dirs,
             };
             inner.intent(move |core| {
                 core.on_find_progress(tab, generation, progress);
@@ -2176,6 +2177,20 @@ impl FindSink for FindTo {
             by_index,
             slow: end.slow,
             truncated: end.truncated,
+            dirs: end.dirs,
+            unreadable: end
+                .unreadable
+                .into_iter()
+                .filter_map(|(dir, why)| {
+                    let why = match why {
+                        FindSkip::Refused => Unreadable::Refused,
+                        FindSkip::Locked => Unreadable::Locked,
+                        FindSkip::OnlineOnly => Unreadable::OnlineOnly,
+                        FindSkip::Gone => return None,
+                    };
+                    Some((dir, why))
+                })
+                .collect(),
         };
         inner.intent(move |core| {
             core.on_find_done(tab, generation, done);
