@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import agents from "../../../../crates/hold-core/tests/fixtures/agents.json";
 import compare from "../../../../crates/hold-core/tests/fixtures/compare.json";
+import cutCopies from "../../../../crates/hold-core/tests/fixtures/cut_copies.json";
 import diskUsage from "../../../../crates/hold-core/tests/fixtures/disk_usage.json";
 import link from "../../../../crates/hold-core/tests/fixtures/link.json";
 import previews from "../../../../crates/hold-core/tests/fixtures/previews.json";
@@ -38,6 +39,26 @@ test("no agent, then a panel in every state and each question of an agent, pass 
   expect(isSnapshot(withAgent({ nth: 1 }))).toBe(false);
   expect(isSnapshot(withAgent({ client: undefined }))).toBe(false);
   expect(isSnapshot({ ...fixture, ops: { ...agents.delete.ops, question: { kind: "delete", op: 1, count: 1, paths: [1] } } })).toBe(false);
+});
+
+test("the copies cut short Rust writes (lot 8, PR 12) pass the check, the window open with their cards", () => {
+  const cut = { ...fixture, ...cutCopies };
+  expect(isSnapshot(cut)).toBe(true);
+  expect(cutCopies.ops.window).toBe("open");
+  expect(cutCopies.ops.cut).toHaveLength(2);
+  expect(cutCopies.ops.cut[1]!.resumeOff).toBe("F: n’est pas branché");
+  expect(cutCopies.ops.cutNote).not.toBeNull();
+  const withCard = (more: object) => ({ ...cut, ops: { ...cutCopies.ops, cut: [{ ...cutCopies.ops.cut[0]!, ...more }] } });
+  expect(isSnapshot(withCard({}))).toBe(true);
+  expect(isSnapshot(withCard({ percent: 101 }))).toBe(false);
+  expect(isSnapshot(withCard({ id: -1 }))).toBe(false);
+  expect(isSnapshot(withCard({ missing: 3 }))).toBe(false);
+  expect(cutCopies.ops.cut.map((c) => c.refused)).toEqual([null, null]);
+  expect(isSnapshot(withCard({ refused: "E:\\Photos est introuvable : rien n’a été repris, la copie reste coupée." }))).toBe(true);
+  expect(isSnapshot(withCard({ refused: 1 }))).toBe(false);
+  expect(isSnapshot(withCard({ refused: undefined }))).toBe(false);
+  expect(isSnapshot(withCard({ title: undefined }))).toBe(false);
+  expect(isSnapshot({ ...cut, ops: { ...cutCopies.ops, cutNote: 1 } })).toBe(false);
 });
 
 test("Utilisation du disque, while it walks and once stopped, passes the check; a bad cell does not", () => {

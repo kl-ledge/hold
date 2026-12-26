@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-drop-hint"
+description = "Enables the drop_hint command without any pre-configured scope."
+commands.allow = ["drop_hint"]
+
+[[permission]]
+identifier = "deny-drop-hint"
+description = "Denies the drop_hint command without any pre-configured scope."
+commands.deny = ["drop_hint"]

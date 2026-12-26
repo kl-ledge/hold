@@ -21,7 +21,7 @@ use hold_core::links::LinkFacts;
 use hold_core::listing::{ListError, TabId};
 use hold_core::open_request::OpenRequest;
 use hold_core::ops::queue::Lanes;
-use hold_core::ops::{OpId, Outcome, Progress, Resolve, Stamp, Work};
+use hold_core::ops::{CutCopy, OpId, Outcome, Progress, Resolve, Stamp, Work};
 use hold_core::settings::Copies;
 use hold_core::state::{
     BinCheckJob, Conflict, DestCheckJob, DestRefused, LinkCheckJob, OpAnswer, OpControl, OpJob,
@@ -101,6 +101,20 @@ pub trait OpSource: Send + Sync + 'static {
     /// case, as Windows does): the name as typed, which may differ in case from the disk's.
     /// Blocks: called on a worker, left behind past [`RENAME_CHECK_LIMIT`].
     fn name_taken(&self, path: &Path) -> Option<String>;
+    /// Hold is closing (`true`), or does not after all: the copies it stops then keep their journal, to
+    /// be offered again at the next start (lot 8, decision 129).
+    fn exiting(&self, yes: bool) {
+        let _ = yes;
+    }
+    /// The copies and moves an earlier Hold left cut off (lot 8). Blocks: called on a worker.
+    fn interrupted(&self) -> Vec<CutCopy> {
+        Vec::new()
+    }
+    /// Forgets the cut copy of `journal`: its temporary files, then its journal. Blocks: called on a
+    /// worker.
+    fn discard(&self, journal: &Path) {
+        let _ = journal;
+    }
     /// What Windows allows for links to `sources` in `dest` (Ctrl Maj F5), of `names` those
     /// already there. Blocks: called on a worker. Elsewhere than on Windows, nothing but the
     /// shortcut.
@@ -127,6 +141,10 @@ pub trait OpSink: Send + Sync + 'static {
     /// The name found where the rename field of results tab `tab` would put its result, if
     /// one is there.
     fn rename_check(&self, tab: TabId, check: u64, existing: Option<String>);
+    /// The copies an earlier Hold left cut off, found at the start.
+    fn interrupted(&self, found: Vec<CutCopy>) {
+        let _ = found;
+    }
     /// What Windows allows for the links of Ctrl Maj F5's window `id`.
     fn link_check(&self, id: u64, facts: LinkFacts) {
         let _ = (id, facts);
@@ -327,6 +345,22 @@ impl Operations {
         }
     }
 
+    /// Looks for the copies an earlier Hold left cut off, on a `hold-cut` thread, and tells the sink.
+    pub fn find_interrupted(&self) {
+        let (source, sink) = (self.source.clone(), self.sink.clone());
+        let _ = std::thread::Builder::new()
+            .name("hold-cut".into())
+            .spawn(move || sink.interrupted(source.interrupted()));
+    }
+
+    /// Forgets the cut copy of `journal`, on a `hold-cut` thread.
+    pub fn discard(&self, journal: PathBuf) {
+        let source = self.source.clone();
+        let _ = std::thread::Builder::new()
+            .name("hold-cut".into())
+            .spawn(move || source.discard(&journal));
+    }
+
     /// Asks the source what the recycle bin refuses, on a `hold-bin-check` thread.
     pub fn check_bin(&self, job: BinCheckJob) {
         let (source, sink) = (self.source.clone(), self.sink.clone());
@@ -435,12 +469,15 @@ impl Operations {
             let _slots = lock(&self.shared.slots);
             self.shared.shut.store(true, Ordering::SeqCst);
         }
+        // (before the cancel: the copies it stops keep their journal)
+        self.source.exiting(true);
         self.cancel_all();
         self.wait_idle(limit)
     }
 
     /// Hold does not end after all: operations start again.
     pub fn reopen(&self) {
+        self.source.exiting(false);
         self.shared.shut.store(false, Ordering::SeqCst);
     }
 
@@ -762,6 +799,17 @@ pub mod words {
     /// A « Remplacer » found another file than the one its question showed.
     pub const NOT_REPLACED: &str =
         "Ce fichier a changé depuis la question : il n'a pas été remplacé.";
+    /// A resume found another file at this one's place, come there since Hold stopped (lot 8).
+    pub const CAME_SINCE: &str = "Un autre fichier a pris sa place depuis l’arrêt de Hold : il est gardé, et celui-ci n’est pas copié.";
+    /// A resume found its journal open: the copy goes on elsewhere.
+    pub const CUT_GOING_ON: &str = "Cette copie est déjà en cours dans un autre Hold.";
+    /// A resume found its journal unreadable: the cut copy is forgotten.
+    pub const CUT_UNREADABLE: &str =
+        "Cette copie ne peut plus être reprise : son journal est illisible.";
+    /// A resume whose source or destination is not there: nothing is done, the card stays.
+    pub fn cut_not_there(path: &str) -> String {
+        format!("{path} est introuvable : rien n’a été repris, la copie reste coupée.")
+    }
     /// What has that name there has the item's number: the same one by another path, most often.
     pub const LOOKS_THE_SAME: &str = "Cet élément et celui qui porte son nom dans le dossier de destination semblent être le même : il est laissé tel quel.";
     /// A question got no answer for this item.

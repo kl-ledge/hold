@@ -159,7 +159,7 @@ fn clipboard_round_trip_copy_and_cut() {
         set_files(owner, &given, Transfer::Copy).unwrap();
         (get_files(owner).unwrap(), drop_effect(owner))
     });
-    assert!(has_files() && can_paste());
+    assert!(has_files() && paste_kind() == PasteKind::Files);
     assert_eq!(read, Some((files.clone(), Transfer::Copy)));
     assert_eq!(
         effect,
@@ -182,7 +182,7 @@ fn clipboard_round_trip_copy_and_cut() {
     let before = sequence();
     on_clipboard(|owner| clear(owner).unwrap());
     assert_ne!(sequence(), before, "the clipboard changed");
-    assert!(!has_files() && !can_paste());
+    assert!(!has_files() && paste_kind() == PasteKind::Nothing);
     assert_eq!(on_clipboard(|owner| get_files(owner).unwrap()), None);
 }
 

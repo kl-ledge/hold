@@ -31,6 +31,8 @@ Une case vide veut dire « pas de touche par défaut » : l’action existe, à 
 | Entrée à gauche / à droite (vue Icônes) | `←` | `→` |  |
 | Saut rapide par nom | `Ctrl Alt lettre` |  |  |
 
+À la souris, les boutons Précédent et Suivant font `Alt ←` et `Alt →` dans le volet sous la souris, qui devient le volet actif. Sous la visionneuse ou une fenêtre ouverte par-dessus les volets, ils ne font rien.
+
 ## Onglets
 
 | Action | Raccourci | Autre combinaison | Explorateur |
@@ -60,6 +62,8 @@ Une case vide veut dire « pas de touche par défaut » : l’action existe, à 
 | Inverser la sélection | `Num*` |  |  |
 | Sélectionner la même extension | `Alt Num+` |  |  |
 | Restaurer la sélection précédente | `Num/` |  |  |
+
+À la souris, un glisser du bouton gauche parti d’une entrée non sélectionnée ou du fond de la liste sélectionne les entrées traversées : il remplace la sélection (`Num/` rend la précédente), et avec `Ctrl` il s’y ajoute. La liste défile près de ses bords. Un glisser parti d’une entrée sélectionnée ne fait rien pour l’instant.
 
 ## Fichiers
 

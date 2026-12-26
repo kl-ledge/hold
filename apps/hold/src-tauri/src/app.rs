@@ -90,6 +90,13 @@ fn index_dir() -> Option<PathBuf> {
     thumbs_dir()?.parent().map(|d| d.join("index"))
 }
 
+/// The folder of the copies' journals (lot 8): `%LOCALAPPDATA%\dev.hold.app\journal` beside the
+/// thumbnails, on this machine only (a journal names its drives by letter), and out of the
+/// installer's folder, which an update empties. Without %LOCALAPPDATA% nothing is journaled.
+fn journal_dir() -> Option<PathBuf> {
+    thumbs_dir()?.parent().map(|d| d.join("journal"))
+}
+
 /// How long Hold waits, as it exits, for its operations to stop between two chunks.
 pub(crate) const OPS_STOP: Duration = Duration::from_secs(3);
 /// How much longer it waits, its window hidden, for an operation that has not stopped by
@@ -307,6 +314,11 @@ pub fn setup(app: &mut App, started: Instant, asked: OpenRequest) -> tauri::Resu
     }
     // (no disk here: the folder is made by the first thumbnail written, on a worker)
     hold_win::thumb_disk::configure(thumbs_dir(), true, hold_win::thumb_disk::DEFAULT_LIMIT_MB);
+    // (the copies' journals, which the next start finds when one is cut off: lot 8; before the
+    // hub, which looks for them as it starts)
+    if let Some(dir) = journal_dir() {
+        hold_win::ops::fastcopy::set_journal_dir(dir);
+    }
     let icons = Arc::new(Icons::new(Arc::new(ShellPainter::new())));
     app.manage(icons.clone());
     let out = Arc::new(out);

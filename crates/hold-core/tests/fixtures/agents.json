@@ -1095,7 +1095,9 @@
       },
       "askedBy": "claude-code",
       "canUndo": false,
-      "canRedo": false
+      "canRedo": false,
+      "cut": [],
+      "cutNote": null
     }
   },
   "conflict": {
@@ -1386,7 +1388,9 @@
       "askedBy": "claude-code",
       "askedFor": "copie 12 fichiers vers E:\\Sauvegarde",
       "canUndo": false,
-      "canRedo": false
+      "canRedo": false,
+      "cut": [],
+      "cutNote": null
     }
   }
 }
