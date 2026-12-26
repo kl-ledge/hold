@@ -58,10 +58,20 @@ function Get-DragShow {
 # Explorer's window on $Path (Shell.Application knows them), opened if it is not.
 function Open-Explorer([string]$Path) {
     $shell = New-Object -ComObject Shell.Application
-    $find = { @($shell.Windows()) | Where-Object { try { $_.Document.Folder.Self.Path -eq $Path } catch { $false } } | Select-Object -First 1 }
+    # (a window being closed is still listed a moment, without its HWND: it does not count)
+    $find = { @($shell.Windows()) | Where-Object { try { $_.HWND -and $_.Document.Folder.Self.Path -eq $Path } catch { $false } } | Select-Object -First 1 }
     if (-not (& $find)) { Start-Process explorer.exe "`"$Path`"" }
     $w = Wait-Until "Explorer shows $Path" 15 $find
-    [pscustomobject]@{ Com = $w; Window = [IntPtr]$w.HWND }
+    [pscustomobject]@{ Com = $w; Window = [IntPtr][int64]$w.HWND }
+}
+
+# Closes the Explorer window Open-Explorer gave, and waits until the shell no longer lists it: the next Open-Explorer of the
+# same folder would find it as it goes.
+function Close-Explorer($Explorer) {
+    $hwnd = $Explorer.Window.ToInt64()
+    $Explorer.Com.Quit()
+    $shell = New-Object -ComObject Shell.Application
+    [void](Wait-Until 'Explorer closes' 10 { -not (@($shell.Windows()) | Where-Object { try { [int64]$_.HWND -eq $hwnd } catch { $false } }) })
 }
 
 # Where on the screen Explorer's item $Name has its middle (UI Automation).
@@ -117,6 +127,12 @@ function Test-DragDrop([string]$Work) {
         Assert-That (-not (Get-DragShow).drag) 'the picture stays after the drop'
         Send-Keys 'Ctrl+Z'
         [void](Wait-Until 'Ctrl Z brings them back' 10 { (Test-Path (Join-Path $D 'un')) -and (Test-Path (Join-Path $D 'deux')) })
+        # (the list too: the cursor goes to what the undo brought back as the watch brings it, which would move it under
+        # the next step's Set-Cursor; `..`, cible, deux, trois, un)
+        [void](Wait-Until 'the list shows them again, the cursor on one of them' 10 {
+                $t = Get-Tab
+                $t.rowCount -eq 5 -and $t.cursorName -in 'un', 'deux'
+            })
     }
 
     Step 'Échap during a drag drops nothing' {
@@ -178,7 +194,7 @@ function Test-DragDrop([string]$Work) {
             [Drop]::Let($false)
             [void](Wait-Until '« trois » goes to the folder Explorer shows' 10 { Test-Path (Join-Path $E 'trois') })
         }
-        finally { $x.Com.Quit() }
+        finally { Close-Explorer $x }
     }
 
     Step 'a drag from Explorer onto a folder of Hold puts the file there, its picture saying so' {
@@ -197,7 +213,7 @@ function Test-DragDrop([string]$Work) {
             finally { [Drop]::Let($false) }
             [void](Wait-Until '« trois » goes into « cible »' 10 { Test-Path (Join-Path $In 'trois') })
         }
-        finally { $x.Com.Quit() }
+        finally { Close-Explorer $x }
     }
 
     Step 'a drag out to the Desktop puts the file there' {
