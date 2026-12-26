@@ -213,6 +213,7 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     compare: null,
     // lot 8: « Utilisation du disque » closed
     diskUsage: null,
+    // lot 8: « Chercher les doublons » not started (the « doublons » states put theirs)
     duplicates: null,
     // lot 6: the settings as Rust's fixture has them, and Hold's coral (the theme is the URL's)
     // (saved: the fixture pins a disk full in `notSaved`, the « non-enregistre » states put theirs with `ops6`)
@@ -2319,7 +2320,20 @@ LOT6["mesure-encours"] = (s) => {
 // into apps, stopped, with what it could not count
 LOT6["mesure-dossier"] = (s) =>
   measured(s, usageView(USAGE.items[0], `${BERTH}\\apps`, { canGoUp: true, stopped: true, unreadable: 3, onlineOnly: 12 }));
-for (const name of ["mesure", "mesure-clavier", "mesure-encours", "mesure-dossier"])
+// « Chercher les doublons » in the measure (lot 8, PR 21; mockup scenes 15, 19, 20): dev-rust3's three states, as Rust writes them
+const DUPS = JSON.parse(fs.readFileSync(path.join(root, "crates/hold-core/tests/fixtures/duplicates.json"), "utf8"));
+for (const [name, state] of [
+  ["doublons", "found"],
+  ["doublons-lecture", "reading"],
+  ["doublons-aucun", "none"],
+])
+  LOT6[name] = (s) => {
+    measured(s, usageView(USAGE, BERTH));
+    // (searched in the folder the measure shows)
+    const dups = DUPS[state];
+    s.duplicates = { ...dups, path: BERTH, noneText: dups.noneText.replace(dups.path, BERTH) };
+  };
+for (const name of ["mesure", "mesure-clavier", "mesure-encours", "mesure-dossier", "doublons", "doublons-lecture", "doublons-aucun"])
   for (const size of [
     [1180, 760],
     [720, 760],
