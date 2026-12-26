@@ -140,3 +140,23 @@ test("the operations' intents (lot 3) name the Core method in snake_case, with i
     expect(invoke).toHaveBeenCalledWith(...(args === undefined ? [command] : [command, args]));
   }
 });
+
+test("drag and drop (lot 8) asks with the core's own shapes, and a hint that is not one is refused", async () => {
+  const keys = { ctrl: true, shift: false, alt: false };
+  invoke.mockResolvedValueOnce({ kind: "will", effect: "copy", label: "Copier dans Projets" });
+  expect(await ipc.dropHint(3, "D:\\Projets", ["E:\\a.txt"], keys)).toEqual({
+    kind: "will",
+    effect: "copy",
+    label: "Copier dans Projets",
+  });
+  expect(invoke).toHaveBeenCalledWith("drop_hint", { tab: 3, into: "D:\\Projets", items: ["E:\\a.txt"], keys });
+  invoke.mockResolvedValueOnce({ kind: "refused", refusal: "intoItself", text: "Un dossier ne va pas dans lui-même" });
+  expect((await ipc.dropHint(3, null, ["D:\\x"], keys)).kind).toBe("refused");
+  invoke.mockResolvedValueOnce({ kind: "will", label: 3 });
+  await expect(ipc.dropHint(3, null, ["D:\\x"], keys)).rejects.toThrow("invalid drop hint");
+  invoke.mockClear();
+  await ipc.dropFiles(3, null, ["E:\\a.txt"], keys);
+  expect(invoke).toHaveBeenCalledWith("drop_files", { tab: 3, into: null, paths: ["E:\\a.txt"], keys });
+  await ipc.dragOut(["D:\\x\\a.txt"]);
+  expect(invoke).toHaveBeenCalledWith("drag_out", { paths: ["D:\\x\\a.txt"] });
+});
