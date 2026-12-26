@@ -1,0 +1,832 @@
+//! The remote sessions in the state (sources distantes, PR 2c): a tab sent to a remote folder
+//! waits for its connection to open, then lists it; refused, it goes back with the alert of the
+//! spec; the session's states are in the snapshot, never a secret.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use super::tests::{Feed, dir, file, tab_view};
+use super::*;
+use crate::listing::ListError;
+use crate::remote::connection::SftpAuth;
+use crate::remote::session::LOST_TRIES;
+use crate::remote::{
+    Connection, ConnectionId, ConnectionSettings, Health, MemoryStore, Refusal, RemoteKind,
+    RemoteLocation, Secret, SecretSlot, SecretStore, SessionState,
+};
+use crate::settings::Settings;
+
+const PASSWORD: &str = "hunter2-Zq9";
+const C1: ConnectionId = ConnectionId::Saved(1);
+
+fn vps() -> Connection {
+    let mut c = Connection::new(ConnectionId::Saved(0), "vps-prod", RemoteKind::Sftp);
+    c.settings = ConnectionSettings::Sftp {
+        host: "vps-prod.exemple.fr".into(),
+        port: 22,
+        user: "deploy".into(),
+        auth: SftpAuth::Password,
+        key: String::new(),
+    };
+    c
+}
+
+fn www(path: &str) -> PathBuf {
+    RemoteLocation {
+        kind: RemoteKind::Sftp,
+        connection: C1,
+        path: path.into(),
+    }
+    .to_path()
+    .unwrap()
+}
+
+/// A state on `D:\Projets`, listed, with connection `c1` (vps-prod) whose password the store
+/// keeps.
+fn core() -> (Core, Arc<MemoryStore>) {
+    let store = Arc::new(MemoryStore::default());
+    let env = Env {
+        secrets: store.clone(),
+        offered: &[RemoteKind::Sftp],
+        ..Env::plain()
+    };
+    let mut core = Core::new(Settings::default(), PathBuf::from(r"D:\Projets"), env);
+    let mut feed = Feed::of(&core.start());
+    feed.batch(&mut core, vec![dir("berth"), file("a.txt", 3)], true);
+    let password = Some((SecretSlot::Password, Secret::new(PASSWORD)));
+    let (id, _) = core.connection_create(vps(), password).unwrap();
+    assert_eq!(id, C1);
+    (core, store)
+}
+
+/// The active tab goes to `to`, by its path (as the history and the favourites keep it).
+fn go(core: &mut Core, to: PathBuf) -> Effects {
+    let tab = tab_view(core).id;
+    core.navigate(tab, to.to_str().unwrap())
+}
+
+fn session(core: &Core) -> SessionView {
+    let mut sessions = core.snapshot().connections.sessions;
+    assert_eq!(sessions.len(), 1, "{sessions:?}");
+    sessions.remove(0)
+}
+
+#[test]
+fn a_remote_folder_waits_for_its_session_then_lists() {
+    let (mut core, _) = core();
+    let fx = go(&mut core, www("/var/www"));
+    assert!(fx.list.is_empty(), "nothing lists before the session opens");
+    let job = &fx.connect[0];
+    assert_eq!(job.connection.id, C1);
+    assert_eq!(
+        job.secret.as_ref().map(Secret::expose),
+        Some(PASSWORD),
+        "the password kept for its server"
+    );
+    let attempt = job.attempt;
+    let s = session(&core);
+    assert_eq!(s.state, SessionState::Connecting { step: None });
+    assert_eq!(s.title.as_deref(), Some("Connexion à vps-prod…"));
+    core.on_remote_step(C1, attempt, "Authentification par mot de passe");
+    assert_eq!(
+        session(&core).state,
+        SessionState::Connecting {
+            step: Some("Authentification par mot de passe".into())
+        }
+    );
+    let fx = core.on_remote_open(C1, attempt, Ok(()));
+    let job = &fx.list[0];
+    assert_eq!(job.dir, www("/var/www"));
+    assert_eq!(session(&core).state, SessionState::Open);
+    assert_eq!(session(&core).title, None);
+    // open, the next folder lists at once
+    let fx = go(&mut core, www("/var/www/css"));
+    assert!(fx.connect.is_empty());
+    assert_eq!(fx.list[0].dir, www("/var/www/css"));
+}
+
+#[test]
+fn an_older_attempt_s_answer_is_dropped() {
+    let (mut core, _) = core();
+    let first = go(&mut core, www("/var/www")).connect[0].attempt;
+    core.on_remote_open(C1, first, Err(Refusal::Unreachable));
+    let second = go(&mut core, www("/var/www")).connect[0].attempt;
+    assert_ne!(first, second);
+    assert!(core.on_remote_open(C1, first, Ok(())).list.is_empty());
+    core.on_remote_step(C1, first, "Connexion");
+    assert_eq!(
+        session(&core).state,
+        SessionState::Connecting { step: None }
+    );
+}
+
+#[test]
+fn an_unreachable_host_leaves_the_tab_where_it_was() {
+    let (mut core, _) = core();
+    let attempt = go(&mut core, www("/var/www")).connect[0].attempt;
+    core.on_remote_open(C1, attempt, Err(Refusal::Unreachable));
+    let tab = tab_view(&core);
+    assert_eq!(tab.path, r"D:\Projets");
+    assert_eq!(
+        tab.alert.map(|a| a.text()).as_deref(),
+        Some("vps-prod.exemple.fr ne répond pas (délai de 15 s dépassé).")
+    );
+    assert!(core.snapshot().connections.sessions.is_empty());
+    let attempt = go(&mut core, www("/var/www")).connect[0].attempt;
+    core.on_remote_open(C1, attempt, Err(Refusal::NameNotFound));
+    let alert = tab_view(&core).alert.unwrap();
+    assert_eq!(
+        alert.subject, "vps-prod.exemple.fr",
+        "the host in Geist Mono"
+    );
+    assert_eq!(alert.text(), "Nom d'hôte introuvable : vps-prod.exemple.fr");
+}
+
+#[test]
+fn a_lost_session_says_its_tries_and_the_listings_wait_for_its_return() {
+    let (mut core, _) = core();
+    let attempt = go(&mut core, www("/var/www")).connect[0].attempt;
+    core.on_remote_open(C1, attempt, Ok(()));
+    core.on_remote_health(C1, Health::Lost { tries: 1 });
+    let s = session(&core);
+    assert_eq!(s.state, SessionState::Lost { tries: 1 });
+    assert_eq!(
+        s.line.as_deref(),
+        Some("La connexion à vps-prod est perdue. Nouvel essai dans 5 s.")
+    );
+    assert_eq!(
+        s.button.as_deref(),
+        Some("Reconnecter"),
+        "beside the next try"
+    );
+    let fx = go(&mut core, www("/var/www/img"));
+    assert!(fx.list.is_empty() && fx.connect.is_empty(), "it waits");
+    let fx = core.on_remote_health(C1, Health::Open);
+    assert_eq!(fx.list[0].dir, www("/var/www/img"));
+    core.on_remote_health(C1, Health::Lost { tries: LOST_TRIES });
+    let s = session(&core);
+    assert_eq!(
+        s.line.as_deref(),
+        Some("La connexion à vps-prod est perdue.")
+    );
+    assert_eq!(s.button.as_deref(), Some("Reconnecter"));
+    let fx = core.remote_reconnect(C1);
+    assert_eq!(fx.disconnect, [C1]);
+    assert_eq!(fx.connect[0].connection.id, C1);
+    assert_eq!(
+        session(&core).state,
+        SessionState::Connecting { step: None }
+    );
+}
+
+#[test]
+fn a_slow_session_says_so_after_the_count() {
+    let (mut core, _) = core();
+    let attempt = go(&mut core, www("/var/www")).connect[0].attempt;
+    core.on_remote_open(C1, attempt, Ok(()));
+    core.on_remote_health(C1, Health::Slow);
+    let s = session(&core);
+    assert_eq!(s.state, SessionState::Slow);
+    assert_eq!(s.note.as_deref(), Some(" · vps-prod répond lentement"));
+    assert_eq!(go(&mut core, www("/tmp")).list.len(), 1, "slow still lists");
+}
+
+#[test]
+fn no_secret_reaches_the_snapshot_or_the_settings() {
+    let (mut core, _) = core();
+    let attempt = go(&mut core, www("/var/www")).connect[0].attempt;
+    core.on_remote_step(C1, attempt, "Authentification par mot de passe");
+    let connecting = serde_json::to_string(&core.snapshot()).unwrap();
+    core.on_remote_open(
+        C1,
+        attempt,
+        Err(Refusal::Refused {
+            why: "compte bloqué".into(),
+        }),
+    );
+    let refused = serde_json::to_string(&core.snapshot()).unwrap();
+    let settings = serde_json::to_string(&core.settings()).unwrap();
+    for (what, text) in [
+        ("connecting", connecting),
+        ("refused", refused),
+        ("settings", settings),
+    ] {
+        assert!(!text.contains(PASSWORD), "{what}");
+        assert!(!text.contains("hunter2"), "{what}");
+    }
+}
+
+#[test]
+fn inert_while_its_kind_is_not_offered() {
+    let (mut core, _) = core();
+    core.env.offered = crate::remote::OFFERED_KINDS;
+    let fx = go(&mut core, www("/var/www"));
+    assert!(fx.connect.is_empty() && fx.list.is_empty());
+    let tab = tab_view(&core);
+    assert_eq!(tab.path, r"D:\Projets");
+    assert!(
+        tab.alert
+            .unwrap()
+            .text()
+            .starts_with("Ce chemin n'est pas valide")
+    );
+    assert!(core.snapshot().connections.sessions.is_empty());
+}
+
+fn question(core: &Core) -> RemoteQuestion {
+    session(core).question.expect("a question")
+}
+
+#[test]
+fn a_secret_asked_is_tried_then_kept_once_the_server_takes_it() {
+    let (mut core, store) = core();
+    let attempt = go(&mut core, www("/var/www")).connect[0].attempt;
+    let tried = Some("La clé id_ed25519 n'a pas suffi.".to_string());
+    assert!(
+        core.on_remote_open(C1, attempt, Err(Refusal::NeedsSecret { tried }))
+            .is_empty()
+    );
+    let q = question(&core);
+    assert_eq!(q.kind, RemoteQuestionKind::Secret);
+    assert_eq!(q.title, "Se connecter à vps-prod");
+    assert_eq!(
+        q.text.text(),
+        "La clé id_ed25519 n'a pas suffi. Mot de passe de deploy@vps-prod.exemple.fr :"
+    );
+    assert!(q.field && q.refusal.is_none() && q.busy.is_none());
+    assert_eq!(
+        (q.confirm.as_str(), q.cancel.as_str(), q.cancel_default),
+        ("Se connecter", "Annuler", false)
+    );
+    let remember = q.remember.unwrap();
+    assert_eq!(
+        remember.label,
+        "Retenir le mot de passe dans le Gestionnaire d'identification de Windows"
+    );
+    // a wrong one: refused, asked again
+    let fx = core.remote_submit(C1, q.attempt, Secret::new("faux-1"), true);
+    let again = fx.connect[0].attempt;
+    assert_eq!(
+        fx.connect[0].secret.as_ref().map(Secret::expose),
+        Some("faux-1")
+    );
+    assert_eq!(
+        question(&core).busy.as_deref(),
+        Some("Connexion à vps-prod…")
+    );
+    assert!(
+        core.remote_submit(C1, again, Secret::new("x"), true)
+            .is_empty(),
+        "not while it is tried"
+    );
+    core.on_remote_open(C1, again, Err(Refusal::SecretRefused));
+    let q = question(&core);
+    assert_eq!(
+        q.refusal.as_deref(),
+        Some("Mot de passe refusé par vps-prod.")
+    );
+    assert_eq!(q.busy, None);
+    // the right one, kept: the tab lists
+    let fx = core.remote_submit(C1, q.attempt, Secret::new("bon-2"), true);
+    let last = fx.connect[0].attempt;
+    let fx = core.on_remote_open(C1, last, Ok(()));
+    assert_eq!(fx.list[0].dir, www("/var/www"));
+    assert_eq!(session(&core).question, None);
+    let target = SecretSlot::Password.target(C1).unwrap();
+    let kept = store.get(&target, &vps_server(&core)).unwrap();
+    assert_eq!(kept.as_ref().map(Secret::expose), Some("bon-2"));
+}
+
+fn vps_server(core: &Core) -> String {
+    core.connection(C1).unwrap().server()
+}
+
+#[test]
+fn a_secret_not_ticked_is_not_kept() {
+    let (mut core, store) = core();
+    let target = SecretSlot::Password.target(C1).unwrap();
+    store.delete(&target).unwrap();
+    let attempt = go(&mut core, www("/var/www")).connect[0].attempt;
+    assert!(
+        go(&mut core, www("/var/www")).connect.is_empty(),
+        "one at a time"
+    );
+    core.on_remote_open(C1, attempt, Err(Refusal::NeedsSecret { tried: None }));
+    let q = question(&core);
+    assert_eq!(
+        q.text.text(),
+        "Mot de passe de deploy@vps-prod.exemple.fr :"
+    );
+    let last = core
+        .remote_submit(C1, q.attempt, Secret::new("bon-2"), false)
+        .connect[0]
+        .attempt;
+    core.on_remote_open(C1, last, Ok(()));
+    assert_eq!(store.get(&target, &vps_server(&core)).unwrap(), None);
+}
+
+#[test]
+fn a_new_host_is_trusted_then_connected() {
+    let (mut core, _) = core();
+    let attempt = go(&mut core, www("/var/www")).connect[0].attempt;
+    let key = "ED25519 SHA256:k3J0wqQ8m2vZx9TfL4bN7cR1yU6pE5sA0dH8gK2jW3o";
+    core.on_remote_open(
+        C1,
+        attempt,
+        Err(Refusal::UnknownHost {
+            host: "vps-prod.exemple.fr:22 (203.0.113.10)".into(),
+            key: key.into(),
+            known_hosts: r"C:\Users\moi\.ssh\known_hosts".into(),
+        }),
+    );
+    let q = question(&core);
+    assert_eq!(q.kind, RemoteQuestionKind::HostNew);
+    assert_eq!(q.title, "Première connexion à vps-prod");
+    assert_eq!(
+        q.text.text(),
+        "Hold ne connaît pas encore ce serveur. Vérifiez que son empreinte est bien celle que donne son administrateur :"
+    );
+    assert_eq!(q.keys[0].label, "Hôte");
+    assert_eq!(q.keys[1].value, key);
+    assert_eq!(
+        q.note.unwrap().text(),
+        r"Faire confiance l'ajoute à C:\Users\moi\.ssh\known_hosts, comme le fait ssh."
+    );
+    assert_eq!(q.confirm, "Faire confiance et se connecter");
+    assert!(
+        core.remote_trust(C1, q.attempt + 99).is_empty(),
+        "an older question"
+    );
+    let fx = core.remote_trust(C1, q.attempt);
+    assert_eq!(fx.connect[0].trust.as_deref(), Some(key));
+    assert_eq!(session(&core).question, None);
+}
+
+#[test]
+fn a_changed_key_is_replaced_only_after_a_second_confirmation() {
+    let (mut core, _) = core();
+    let attempt = go(&mut core, www("/var/www")).connect[0].attempt;
+    core.on_remote_open(
+        C1,
+        attempt,
+        Err(Refusal::KeyChanged {
+            known: "ED25519 SHA256:ancienne".into(),
+            received: "ED25519 SHA256:nouvelle".into(),
+        }),
+    );
+    let q = question(&core);
+    assert_eq!(q.kind, RemoteQuestionKind::KeyChanged);
+    assert_eq!(q.title, "L'empreinte de vps-prod a changé");
+    assert!(q.warn && q.cancel_default && !q.danger);
+    assert_eq!(
+        (q.confirm.as_str(), q.cancel.as_str()),
+        ("Remplacer l'empreinte…", "Ne pas se connecter")
+    );
+    assert!(q.keys[1].coral && !q.keys[0].coral);
+    assert!(
+        core.remote_trust(C1, q.attempt).connect.is_empty(),
+        "asks again"
+    );
+    let q = question(&core);
+    assert_eq!((q.confirm.as_str(), q.danger), ("Remplacer", true));
+    let fx = core.remote_trust(C1, q.attempt);
+    assert_eq!(
+        fx.connect[0].trust.as_deref(),
+        Some("ED25519 SHA256:nouvelle")
+    );
+}
+
+#[test]
+fn cancelling_leaves_the_tab_where_it_was_without_an_alert() {
+    let (mut core, _) = core();
+    let attempt = go(&mut core, www("/var/www")).connect[0].attempt;
+    core.on_remote_open(C1, attempt, Err(Refusal::NeedsSecret { tried: None }));
+    let fx = core.remote_cancel(C1);
+    assert_eq!(fx.disconnect, [C1]);
+    let tab = tab_view(&core);
+    assert_eq!((tab.path.as_str(), tab.alert), (r"D:\Projets", None));
+    assert!(core.snapshot().connections.sessions.is_empty());
+    // while it connects too; nothing for a session open
+    go(&mut core, www("/var/www"));
+    core.remote_cancel(C1);
+    assert_eq!(tab_view(&core).path, r"D:\Projets");
+    let attempt = go(&mut core, www("/var/www")).connect[0].attempt;
+    core.on_remote_open(C1, attempt, Ok(()));
+    assert!(core.remote_cancel(C1).is_empty());
+}
+
+#[test]
+fn a_secret_typed_never_reaches_the_snapshot() {
+    let (mut core, _) = core();
+    let attempt = go(&mut core, www("/var/www")).connect[0].attempt;
+    core.on_remote_open(C1, attempt, Err(Refusal::NeedsSecret { tried: None }));
+    let q = question(&core);
+    core.remote_submit(C1, q.attempt, Secret::new("tape-Xq7"), true);
+    let snapshot = serde_json::to_string(&core.snapshot()).unwrap();
+    assert!(!snapshot.contains("tape-Xq7"));
+    assert!(!snapshot.contains(PASSWORD));
+}
+
+#[test]
+fn a_password_typed_after_the_agent_is_kept_and_sent_next_time() {
+    let (mut core, store) = core();
+    let mut agent = core.connection(C1).unwrap().clone();
+    if let ConnectionSettings::Sftp { auth, .. } = &mut agent.settings {
+        *auth = SftpAuth::Agent;
+    }
+    core.connection_apply(C1, agent).unwrap();
+    let target = SecretSlot::Password.target(C1).unwrap();
+    store.delete(&target).unwrap();
+    let attempt = go(&mut core, www("/var/www")).connect[0].attempt;
+    core.on_remote_open(C1, attempt, Err(Refusal::NeedsSecret { tried: None }));
+    let q = question(&core);
+    let last = core
+        .remote_submit(C1, q.attempt, Secret::new("repli-3"), true)
+        .connect[0]
+        .attempt;
+    core.on_remote_open(C1, last, Ok(()));
+    let kept = store.get(&target, &vps_server(&core)).unwrap();
+    assert_eq!(kept.as_ref().map(Secret::expose), Some("repli-3"));
+    let fx = core.remote_reconnect(C1);
+    assert_eq!(
+        fx.connect[0].secret.as_ref().map(Secret::expose),
+        Some("repli-3")
+    );
+}
+
+const T1: ConnectionId = ConnectionId::Typed(1);
+
+/// The active tab gets `text` typed in its path line.
+fn type_in(core: &mut Core, text: &str) -> Effects {
+    let tab = tab_view(core).id;
+    core.navigate(tab, text)
+}
+
+#[test]
+fn a_typed_address_opens_as_a_connection_of_a_day_then_offers_to_keep_it_once() {
+    let (mut core, _) = core();
+    let fx = type_in(&mut core, "sftp://ops@backup.exemple.fr:2222/srv");
+    let job = &fx.connect[0];
+    assert_eq!(job.connection.id, T1);
+    assert_eq!(job.connection.name, "backup.exemple.fr");
+    assert_eq!(job.connection.target(), "ops@backup.exemple.fr:2222");
+    assert!(job.secret.is_none(), "a day keeps no secret");
+    let attempt = job.attempt;
+    assert_eq!(session(&core).keep, None, "not before it opens");
+    let fx = core.on_remote_open(T1, attempt, Ok(()));
+    let at = RemoteLocation::from_path(&fx.list[0].dir).unwrap();
+    assert_eq!((at.connection, at.path.as_str()), (T1, "/srv"));
+    assert_eq!(
+        session(&core).keep.as_deref(),
+        Some("Garder backup.exemple.fr comme connexion")
+    );
+    assert!(
+        core.snapshot().connections.list.len() == 1,
+        "nothing saved by opening"
+    );
+    // the same server typed again is the same day, and offers nothing more
+    let fx = type_in(&mut core, "sftp://ops@backup.exemple.fr:2222/srv/www");
+    assert!(fx.connect.is_empty(), "its session is open");
+    let at = RemoteLocation::from_path(&fx.list[0].dir).unwrap();
+    assert_eq!(at.connection, T1);
+    // « Garder » gives « Nouvelle connexion » filled in, once
+    let draft = core.remote_keep(T1).unwrap();
+    assert_eq!(draft.name, "backup.exemple.fr");
+    assert_eq!(draft.target(), "ops@backup.exemple.fr:2222");
+    assert_eq!(session(&core).keep, None);
+    assert!(core.remote_keep(T1).is_none());
+    let (id, _) = core.connection_create(draft, None).unwrap();
+    assert_eq!(id, ConnectionId::Saved(2));
+    // kept, the address is its connection's
+    let fx = type_in(&mut core, "sftp://ops@backup.exemple.fr:2222/srv");
+    assert_eq!(fx.connect[0].connection.id, ConnectionId::Saved(2));
+}
+
+#[test]
+fn the_offer_closed_does_not_come_back() {
+    let (mut core, _) = core();
+    let attempt = type_in(&mut core, "sftp://backup.exemple.fr/").connect[0].attempt;
+    core.on_remote_open(T1, attempt, Ok(()));
+    core.remote_keep_dismiss(T1);
+    assert_eq!(session(&core).keep, None);
+    assert!(core.remote_keep(T1).is_none());
+    // closed and opened again: still nothing
+    let attempt = core.remote_reconnect(T1).connect[0].attempt;
+    core.on_remote_open(T1, attempt, Ok(()));
+    assert_eq!(session(&core).keep, None);
+}
+
+#[test]
+fn a_typed_address_of_a_saved_server_opens_its_connection_without_an_offer() {
+    for text in [
+        "sftp://deploy@vps-prod.exemple.fr/var/www",
+        "sftp://vps-prod/var/www",
+    ] {
+        let (mut core, _) = core();
+        let fx = type_in(&mut core, text);
+        let job = &fx.connect[0];
+        assert_eq!(job.connection.id, C1, "{text}");
+        assert_eq!(job.secret.as_ref().map(Secret::expose), Some(PASSWORD));
+        let fx = core.on_remote_open(C1, job.attempt, Ok(()));
+        assert_eq!(fx.list[0].dir, www("/var/www"));
+        assert_eq!(session(&core).keep, None, "{text}");
+    }
+}
+
+#[test]
+fn a_typed_address_of_a_kind_not_offered_is_a_path() {
+    let (mut core, _) = core();
+    core.env.offered = &[];
+    let fx = type_in(&mut core, "sftp://ops@backup.exemple.fr/srv");
+    assert!(fx.connect.is_empty());
+    assert!(core.snapshot().connections.sessions.is_empty());
+}
+
+#[test]
+fn a_connection_of_a_day_takes_what_its_address_says() {
+    let at = |text: &str| crate::remote::Address::parse(text).unwrap();
+    let ftp = Connection::typed(T1, &at("ftp://ftp.exemple.org/pub"));
+    let ConnectionSettings::Ftp {
+        host,
+        port,
+        anonymous,
+        tls,
+        ..
+    } = &ftp.settings
+    else {
+        panic!("{ftp:?}")
+    };
+    assert_eq!(
+        (host.as_str(), *port, *anonymous),
+        ("ftp.exemple.org", 21, true)
+    );
+    assert_eq!(
+        *tls,
+        crate::remote::connection::FtpTls::None,
+        "ftp:// is plain, as typed"
+    );
+    let ftps = Connection::typed(T1, &at("ftps://moi@ovh.exemple.fr:990/"));
+    let ConnectionSettings::Ftp {
+        user,
+        anonymous,
+        tls,
+        ..
+    } = &ftps.settings
+    else {
+        panic!("{ftps:?}")
+    };
+    assert_eq!((user.as_str(), *anonymous), ("moi", false));
+    assert_eq!(*tls, crate::remote::connection::FtpTls::Explicit);
+    let s3 = Connection::typed(T1, &at("s3://photos-famille/2026"));
+    let ConnectionSettings::S3 { bucket, .. } = &s3.settings else {
+        panic!("{s3:?}")
+    };
+    assert_eq!(bucket, "photos-famille");
+    let sftp = Connection::typed(T1, &at("sftp://vps.exemple.fr/"));
+    assert_eq!(sftp.secret_slot(), None, "the SSH agent first, as ssh");
+}
+
+/// The active tab's folder.
+fn here(core: &Core) -> PathBuf {
+    let (p, t) = core.active();
+    core.tab(p, t).path().to_path_buf()
+}
+
+/// `D:\Projets`, then vps-prod's `/var/www` then `/var/www/css`, its session open.
+fn on_vps(core: &mut Core) {
+    let attempt = go(core, www("/var/www")).connect[0].attempt;
+    core.on_remote_open(C1, attempt, Ok(()));
+    go(core, www("/var/www/css"));
+}
+
+/// A copy of the person through vps-prod, under way.
+fn copy_through_vps(core: &mut Core) -> crate::ops::OpId {
+    core.act(crate::keymap::Action::Down, 10, 1); // (off `..`)
+    let job = super::ops_tests::copy_to(core, r"E:\sauvegarde");
+    let lanes = crate::ops::queue::Lanes {
+        disks: vec![1],
+        network: false,
+        connections: vec![C1],
+    };
+    assert!(core.on_op_lanes(job.id, lanes).op_run.contains(&job.id));
+    job.id
+}
+
+#[test]
+fn leaving_a_connection_sends_its_tabs_back_to_their_last_local_folder() {
+    let (mut core, _) = core();
+    on_vps(&mut core);
+    // a locked tab goes back too, in its place
+    let (p, t) = core.active();
+    core.tab_mut(p, t).locked = true;
+    let fx = core.remote_disconnect();
+    assert_eq!(fx.disconnect, vec![C1]);
+    assert_eq!(here(&core), PathBuf::from(r"D:\Projets"));
+    assert_eq!(core.panes[p].tabs.len(), 1, "no tab opened beside it");
+    assert!(core.tab(p, t).locked);
+    assert!(core.snapshot().connections.sessions.is_empty());
+    assert!(tab_view(&core).alert.is_none());
+    // its remote places stay: Alt ← goes back, connecting again
+    let back: Vec<_> = core.tab(p, t).history.back_entries().collect();
+    assert_eq!(back[0], www("/var/www/css"));
+    // nothing on a local folder
+    let fx = core.remote_disconnect();
+    assert!(fx.disconnect.is_empty() && fx.list.is_empty());
+}
+
+#[test]
+fn leaving_with_copies_under_way_asks_first() {
+    let (mut core, _) = core();
+    let op = copy_through_vps(&mut core);
+    on_vps(&mut core);
+    let fx = core.remote_disconnect();
+    assert!(fx.disconnect.is_empty(), "asked first");
+    let q = question(&core);
+    assert_eq!(q.kind, RemoteQuestionKind::Leave);
+    assert_eq!(q.title, "Se déconnecter de vps-prod");
+    assert_eq!(q.text.before, "1 copie avec vps-prod est en cours.");
+    assert_eq!(
+        (q.confirm.as_str(), q.cancel.as_str(), q.cancel_default),
+        (
+            "Mettre en pause et se déconnecter",
+            "Continuer les copies",
+            true
+        )
+    );
+    // « Continuer les copies »: nothing changes
+    core.remote_cancel(C1);
+    assert_eq!(session(&core).question, None);
+    assert_eq!(session(&core).state, SessionState::Open);
+    assert_eq!(here(&core), www("/var/www/css"));
+    // « Mettre en pause et se déconnecter »
+    core.remote_disconnect();
+    let attempt = question(&core).attempt;
+    assert!(
+        core.remote_leave(C1, attempt + 1).disconnect.is_empty(),
+        "an older question"
+    );
+    let fx = core.remote_leave(C1, attempt);
+    assert_eq!(fx.disconnect, vec![C1]);
+    assert!(fx.op_control.contains(&(op, OpControl::Pause)));
+    assert_eq!(here(&core), PathBuf::from(r"D:\Projets"));
+}
+
+#[test]
+fn leaving_while_it_connects_gives_it_up() {
+    let (mut core, _) = core();
+    go(&mut core, www("/var/www"));
+    let fx = core.remote_disconnect();
+    assert_eq!(fx.disconnect, vec![C1]);
+    assert_eq!(here(&core), PathBuf::from(r"D:\Projets"));
+    assert!(tab_view(&core).alert.is_none());
+}
+
+#[test]
+fn removing_a_connection_counts_its_tabs_and_sends_them_back() {
+    let (mut core, _) = core();
+    on_vps(&mut core);
+    let q = core.connection_delete_question(C1).unwrap();
+    assert!(
+        q.starts_with("Supprimer vps-prod ? 1 onglet y est ouvert."),
+        "{q}"
+    );
+    let fx = core.connection_delete(C1).unwrap();
+    assert_eq!(fx.disconnect, vec![C1]);
+    assert_eq!(here(&core), PathBuf::from(r"D:\Projets"));
+    assert!(core.snapshot().connections.sessions.is_empty());
+}
+
+/// vps-prod's form, as saved, starting at `/var/www`.
+fn vps_form() -> Connection {
+    let mut c = vps();
+    c.id = C1;
+    c.start = "/var/www".into();
+    c
+}
+
+fn trial(core: &Core) -> TrialView {
+    core.snapshot().connections.trial.expect("a test")
+}
+
+#[test]
+fn a_test_says_how_long_it_took_and_opens_no_session() {
+    let (mut core, _) = core();
+    assert_eq!(core.snapshot().connections.trial, None);
+    let fx = core.connection_test(vps_form(), None);
+    let job = &fx.test[0];
+    assert_eq!(
+        job.secret.as_ref().map(Secret::expose),
+        Some(PASSWORD),
+        "the password kept for its server"
+    );
+    let attempt = job.attempt;
+    let t = trial(&core);
+    assert_eq!(
+        (t.button.as_str(), t.busy, t.line.clone()),
+        ("Test…", true, None)
+    );
+    core.on_connection_test(attempt + 1, Ok(Duration::from_millis(900)));
+    assert!(trial(&core).busy, "an older test's answer is dropped");
+    core.on_connection_test(attempt, Ok(Duration::from_millis(412)));
+    let t = trial(&core);
+    assert_eq!(
+        (t.button.as_str(), t.busy, t.failed),
+        ("Tester", false, false)
+    );
+    assert_eq!(t.line.unwrap().text(), "Connexion réussie en 0,4 s.");
+    assert!(core.snapshot().connections.sessions.is_empty());
+    core.connection_test_clear();
+    assert_eq!(core.snapshot().connections.trial, None);
+}
+
+#[test]
+fn a_test_that_does_not_do_says_why_in_coral() {
+    let mut fresh = vps();
+    fresh.start = "/var/www".into();
+    // a key's passphrase has no field in the form: the line says what was asked, no more
+    let mut keyed = fresh.clone();
+    if let ConnectionSettings::Sftp { auth, .. } = &mut keyed.settings {
+        *auth = SftpAuth::Key;
+    }
+    let cases = [
+        (
+            keyed,
+            TrialFailure::Refused(Refusal::NeedsSecret { tried: None }),
+            "Phrase de passe demandée par vps-prod.",
+        ),
+        (
+            vps_form(),
+            TrialFailure::Refused(Refusal::Unreachable),
+            "vps-prod.exemple.fr ne répond pas (délai de 15 s dépassé).",
+        ),
+        (
+            fresh.clone(),
+            TrialFailure::Refused(Refusal::NeedsSecret { tried: None }),
+            "Mot de passe demandé par vps-prod : indiquez-le ci-dessus pour tester.",
+        ),
+        (
+            vps_form(),
+            TrialFailure::Refused(Refusal::SecretRefused),
+            "Mot de passe refusé par vps-prod.",
+        ),
+        (
+            fresh,
+            TrialFailure::Refused(Refusal::UnknownHost {
+                host: "vps-prod.exemple.fr".into(),
+                key: "ED25519 SHA256:k3J0".into(),
+                known_hosts: r"C:\Users\moi\.ssh\known_hosts".into(),
+            }),
+            "Première connexion à vps-prod : ouvrez-la dans le volet pour vérifier son empreinte.",
+        ),
+        (
+            vps_form(),
+            TrialFailure::List(ListError::NotFound),
+            "Ce dossier n'existe plus : sftp://vps-prod/var/www",
+        ),
+    ];
+    for (form, failure, said) in cases {
+        let (mut core, _) = core();
+        let attempt = core.connection_test(form, None).test[0].attempt;
+        core.on_connection_test(attempt, Err(failure));
+        let t = trial(&core);
+        assert!(t.failed, "{said}");
+        assert_eq!(t.line.unwrap().text(), said);
+    }
+}
+
+#[test]
+fn a_test_of_a_form_changed_to_another_server_keeps_the_saved_secret() {
+    // the form of vps-prod (saved, its password kept), its host changed and not applied:
+    // « Tester » gives it no secret, and erases none (review-qa, M1)
+    let (mut core, _store) = core();
+    let mut form = vps_form();
+    if let ConnectionSettings::Sftp { host, .. } = &mut form.settings {
+        *host = "autre.exemple.fr".into();
+    }
+    let fx = core.connection_test(form, None);
+    assert!(fx.test[0].secret.is_none(), "no secret for another server");
+    core.connection_test_clear();
+    // the form closed without applying: vps-prod opens with its password, as before
+    let fx = go(&mut core, www("/var/www"));
+    let kept = fx.connect[0].secret.as_ref().map(Secret::expose);
+    assert_eq!(kept, Some(PASSWORD), "« Tester » erased the saved password");
+    // and the form as saved is tried with it
+    let fx = core.connection_test(vps_form(), None);
+    assert_eq!(
+        fx.test[0].secret.as_ref().map(Secret::expose),
+        Some(PASSWORD)
+    );
+}
+
+#[test]
+fn a_secret_typed_for_a_test_never_reaches_the_snapshot() {
+    let (mut core, _) = core();
+    let typed = "typed-in-the-form-7Xq";
+    let fx = core.connection_test(vps_form(), Some(Secret::new(typed)));
+    assert_eq!(fx.test[0].secret.as_ref().map(Secret::expose), Some(typed));
+    let attempt = fx.test[0].attempt;
+    core.on_connection_test(attempt, Err(TrialFailure::Refused(Refusal::SecretRefused)));
+    let shown = serde_json::to_string(&core.snapshot()).unwrap();
+    assert!(!shown.contains(typed) && !shown.contains(PASSWORD));
+}

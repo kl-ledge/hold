@@ -35,6 +35,7 @@ pub mod multi_rename;
 pub mod ops;
 pub mod passwords;
 pub mod preview;
+pub mod remote;
 pub mod results;
 pub mod search;
 pub mod settings_file;
