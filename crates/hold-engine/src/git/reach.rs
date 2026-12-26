@@ -5,6 +5,8 @@
 //! (`include.path`, `includeIf.*.path`, followed) or its `objects/info/alternates` (followed)
 //! lead to a UNC path (`\\serveur\…`, `//serveur/…`, `\\?\UNC\…`) or, on Windows, to a network
 //! drive; unless that share is the one the folder itself is on: the person is there already.
+//! The submodules of the index (read here too, as a file someone else wrote) are checked the
+//! same way, and so is every link on the way to a file read.
 //!
 //! Read here from the files, never by git: `git config` already goes to `core.worktree`. Only
 //! the repository's own files are read; the person's global settings are theirs.
@@ -87,8 +89,9 @@ pub(super) fn leaves(dir: &Path, root: &Path) -> bool {
     let mut walk = Walk {
         here,
         seen: HashSet::new(),
+        sha256: false,
     };
-    walk.repository(root).is_none()
+    walk.repository(root, true).is_none()
 }
 
 /// The checks of one folder; `None` as soon as something leads out.
@@ -96,6 +99,8 @@ struct Walk {
     here: Place,
     /// Files already read (includes, alternates), for loops.
     seen: HashSet<PathBuf>,
+    /// The repository's objects are named by SHA-256 (`extensions.objectFormat`).
+    sha256: bool,
 }
 
 impl Walk {
@@ -112,17 +117,61 @@ impl Walk {
             base.join(target)
         };
         // (a relative path from a base on a share is on that share)
-        match place(&at.to_string_lossy()) {
-            Place::Local => Some(at),
-            there if there == self.here => Some(at),
+        self.allowed(&at)?;
+        self.links(&at, 0)?;
+        Some(at)
+    }
+
+    /// `path` lies here or on the folder's own share.
+    fn allowed(&self, path: &Path) -> Option<()> {
+        match place(&path.to_string_lossy()) {
+            Place::Local => Some(()),
+            there if there == self.here => Some(()),
             Place::Share(_) => None,
         }
     }
 
-    fn repository(&mut self, root: &Path) -> Option<()> {
+    /// No link on the way to `path` (a symbolic link, or on Windows a junction) leads out:
+    /// each folder of it and itself are looked at without following them, and a link's target
+    /// is checked the same way, so deep. Never `canonicalize`: on Windows it opens the share.
+    fn links(&self, path: &Path, depth: usize) -> Option<()> {
+        for at in path.ancestors() {
+            let Ok(meta) = std::fs::symlink_metadata(at) else {
+                continue;
+            };
+            if !meta.file_type().is_symlink() {
+                continue;
+            }
+            if depth >= DEPTH {
+                return None;
+            }
+            let target = std::fs::read_link(at).ok()?;
+            let target = match at.parent() {
+                Some(parent) if !is_rooted(&target.to_string_lossy()) => parent.join(target),
+                _ => target,
+            };
+            self.allowed(&target)?;
+            self.links(&target, depth + 1)?;
+        }
+        Some(())
+    }
+
+    /// The bytes of a file of the repository, `Ok(None)` when it is not there; `Err` when a
+    /// link leads it out or it is there and cannot be read.
+    fn read(&self, file: &Path) -> Result<Option<Vec<u8>>, ()> {
+        self.links(file, 0).ok_or(())?;
+        match std::fs::read(file) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(_) => Err(()),
+        }
+    }
+
+    fn repository(&mut self, root: &Path, submodules: bool) -> Option<()> {
         let dot = root.join(".git");
+        self.links(&dot, 0)?;
         let git_dir = if dot.is_file() {
-            let text = std::fs::read_to_string(&dot).ok()?;
+            let text = String::from_utf8(self.read(&dot).ok()??).ok()?;
             let line = text
                 .lines()
                 .find_map(|l| l.trim_start().strip_prefix("gitdir:"))?;
@@ -130,9 +179,12 @@ impl Walk {
         } else {
             dot
         };
-        let common = match std::fs::read_to_string(git_dir.join("commondir")) {
-            Ok(text) => self.follow(&git_dir, text.lines().next().unwrap_or_default())?,
-            Err(_) => git_dir.clone(),
+        let common = match self.read(&git_dir.join("commondir")).ok()? {
+            Some(bytes) => {
+                let text = String::from_utf8_lossy(&bytes);
+                self.follow(&git_dir, text.lines().next().unwrap_or_default())?
+            }
+            None => git_dir.clone(),
         };
         let mut configs = vec![
             common.join("config"),
@@ -141,10 +193,25 @@ impl Walk {
             git_dir.join("config.worktree"),
         ];
         configs.dedup();
+        self.sha256 = false;
         for file in configs {
             self.config(&file, &git_dir, root, 0)?;
         }
-        self.alternates(&common.join("objects"), 0)
+        self.alternates(&common.join("objects"), 0)?;
+        if submodules {
+            // (git reads a submodule's HEAD to refresh the index, whatever --ignore-submodules
+            // says, and the index is the repository's: each submodule is checked the same way;
+            // theirs are not read)
+            let hash = if self.sha256 { 32 } else { 20 };
+            for path in self.index_gitlinks(&git_dir, &common, hash)? {
+                let sub = root.join(&path);
+                self.links(&sub, 0)?;
+                if sub.join(".git").symlink_metadata().is_ok() {
+                    self.repository(&sub, false)?;
+                }
+            }
+        }
+        Some(())
     }
 
     /// The settings of `file` that lead somewhere, and the files it includes.
@@ -152,7 +219,7 @@ impl Walk {
         if !self.seen.insert(file.to_path_buf()) {
             return Some(());
         }
-        let Ok(bytes) = std::fs::read(file) else {
+        let Some(bytes) = self.read(file).ok()? else {
             return Some(());
         };
         if depth > DEPTH {
@@ -162,6 +229,9 @@ impl Walk {
         let here = file.parent().unwrap_or(Path::new(""));
         for (section, key, value) in entries(&text) {
             match (section.as_str(), key.as_str()) {
+                ("extensions", "objectformat") => {
+                    self.sha256 = value.trim().eq_ignore_ascii_case("sha256");
+                }
                 ("core", "worktree") => {
                     self.follow(git_dir, &value)?;
                 }
@@ -186,13 +256,13 @@ impl Walk {
         if !self.seen.insert(file.clone()) {
             return Some(());
         }
-        let Ok(text) = std::fs::read_to_string(&file) else {
+        let Some(bytes) = self.read(&file).ok()? else {
             return Some(());
         };
         if depth > DEPTH {
             return None;
         }
-        for line in text.lines() {
+        for line in String::from_utf8_lossy(&bytes).lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
                 continue;
@@ -203,6 +273,103 @@ impl Walk {
         }
         Some(())
     }
+
+    /// The submodules' paths in the index of `git_dir` and in the shared indexes a split
+    /// index keeps beside it (`sharedindex.*`, all read: a superset). `None` when an index
+    /// cannot be read as one (or is there and cannot be read at all): git is not to run on it.
+    fn index_gitlinks(&self, git_dir: &Path, common: &Path, hash: usize) -> Option<Vec<String>> {
+        let mut files = vec![git_dir.join("index")];
+        for dir in [git_dir, common] {
+            if let Ok(read) = std::fs::read_dir(dir) {
+                files.extend(read.flatten().map(|e| e.path()).filter(|p| {
+                    p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with("sharedindex."))
+                }));
+            }
+        }
+        let mut out = Vec::new();
+        for file in files {
+            if let Some(bytes) = self.read(&file).ok()? {
+                out.extend(gitlinks(&bytes, hash)?);
+            }
+        }
+        Some(out)
+    }
+}
+
+/// The paths of the submodule entries (mode 160000) of an index file, versions 2 to 4. The
+/// file comes from a folder someone else wrote: every length and count is checked against the
+/// bytes there are, and `None` (git is not run) for anything git itself would refuse: another
+/// version, a cut entry, an extension git must know and is not one of its own.
+pub(super) fn gitlinks(index: &[u8], hash: usize) -> Option<Vec<String>> {
+    let u32_at = |at: usize| {
+        index
+            .get(at..at + 4)
+            .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    if index.get(..4)? != b"DIRC" {
+        return None;
+    }
+    let version = u32_at(4)?;
+    if !(2..=4).contains(&version) {
+        return None;
+    }
+    let count = u32_at(8)?;
+    let mut at = 12;
+    let mut name: Vec<u8> = Vec::new();
+    let mut out = Vec::new();
+    for _ in 0..count {
+        let mode = u32_at(at + 24)?;
+        let flags_at = at + 40 + hash;
+        let flags = u16::from_be_bytes(index.get(flags_at..flags_at + 2)?.try_into().ok()?);
+        let mut p = flags_at + 2;
+        if version >= 3 && flags & 0x4000 != 0 {
+            p += 2;
+        }
+        if version == 4 {
+            // (the name: so many bytes cut from the previous one, then the rest up to a NUL)
+            let mut c = *index.get(p)?;
+            p += 1;
+            let mut cut = usize::from(c & 127);
+            while c & 128 != 0 {
+                c = *index.get(p)?;
+                p += 1;
+                cut = cut
+                    .checked_add(1)?
+                    .checked_mul(128)?
+                    .checked_add(usize::from(c & 127))?;
+            }
+            name.truncate(name.len().checked_sub(cut)?);
+            let end = p + index.get(p..)?.iter().position(|&b| b == 0)?;
+            name.extend_from_slice(&index[p..end]);
+            at = end + 1;
+        } else {
+            let end = p + index.get(p..)?.iter().position(|&b| b == 0)?;
+            name = index[p..end].to_vec();
+            // (entries are padded with NULs to a multiple of 8 bytes)
+            at += (end - at + 8) & !7;
+        }
+        if mode == 0o160000 {
+            out.push(String::from_utf8_lossy(&name).into_owned());
+        }
+    }
+    // the extensions, up to the checksum: an unknown one in capitals is one git must know
+    let end = index.len().checked_sub(hash)?;
+    while at < end {
+        let signature = index.get(at..at + 4)?;
+        let size = usize::try_from(u32_at(at + 4)?).ok()?;
+        let known = [
+            b"TREE", b"REUC", b"link", b"UNTR", b"FSMN", b"EOIE", b"IEOT", b"sdir",
+        ]
+        .iter()
+        .any(|k| k.as_slice() == signature);
+        if !known && signature[0].is_ascii_uppercase() {
+            return None;
+        }
+        at = at.checked_add(8)?.checked_add(size)?;
+    }
+    (at == end).then_some(out)
 }
 
 /// `/…`, `\…` or `X:…`: not to be joined to a folder.
