@@ -17,6 +17,7 @@ import type {
   CompareFilesHalf,
   CompareFilesLines,
   CompareFilesRow,
+  CompareFilesSaved,
   CompareFilesView,
   CompareLines,
   CompareLineView,
@@ -583,6 +584,26 @@ export function isCompareFilesLines(value: unknown): value is CompareFilesLines 
     Array.isArray(value.rows) &&
     value.rows.every(isFilesRow)
   );
+}
+
+/**
+ * What saving a side did (PR 34b).
+ * @param value - The answer to `compare_files_save`.
+ * @returns Whether it is a `CompareFilesSaved`.
+ */
+export function isCompareFilesSaved(value: unknown): value is CompareFilesSaved {
+  if (!isRecord(value)) return false;
+  switch (value.kind) {
+    case "saved":
+    case "noRecycleBin":
+      return true;
+    case "changedOnDisk":
+      return typeof value.at === "string";
+    case "refused":
+      return typeof value.reason === "string";
+    default:
+      return false;
+  }
 }
 
 const isSelect = (value: unknown) => Array.isArray(value) && value.length === 2 && value.every(isCount);

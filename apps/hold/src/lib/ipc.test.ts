@@ -143,12 +143,29 @@ test("the operations' intents (lot 3) name the Core method in snake_case, with i
     [() => ipc.compareFilesUndo(7), "compare_files_undo", { id: 7 }],
     [() => ipc.compareFilesRedo(7), "compare_files_redo", { id: 7 }],
     [() => ipc.compareFilesCopyTo(7, "right"), "compare_files_copy_to", { id: 7, side: "right" }],
-    [() => ipc.compareFilesSave(7, "left"), "compare_files_save", { id: 7, side: "left" }],
+    [() => ipc.compareFilesReload(7, "left"), "compare_files_reload", { id: 7, side: "left" }],
   ];
   for (const [call, command, args] of calls) {
     invoke.mockClear();
     await call();
     expect(invoke).toHaveBeenCalledWith(...(args === undefined ? [command] : [command, args]));
+  }
+});
+
+test("saving a side (PR 34b) answers what it did, and an answer that is not one is refused", async () => {
+  for (const saved of [
+    { kind: "saved" },
+    { kind: "changedOnDisk", at: "10:42" },
+    { kind: "noRecycleBin" },
+    { kind: "refused", reason: "Accès refusé" },
+  ]) {
+    invoke.mockResolvedValueOnce(saved);
+    expect(await ipc.compareFilesSave(7, "left", false)).toEqual(saved);
+  }
+  expect(invoke).toHaveBeenLastCalledWith("compare_files_save", { id: 7, side: "left", force: false });
+  for (const bad of [undefined, { kind: "changedOnDisk" }, { kind: "refused" }, { kind: "written" }]) {
+    invoke.mockResolvedValueOnce(bad);
+    await expect(ipc.compareFilesSave(7, "right", true)).rejects.toThrow("invalid compare files saved");
   }
 });
 
