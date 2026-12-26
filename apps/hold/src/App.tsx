@@ -5,6 +5,7 @@ import { intents, opsWindow } from "./lib/ipc";
 import { installKeyboard, matchKey, pressOf, type CommandLineKeys, type JumpKey, type ViewKeys } from "./lib/keyboard";
 import type { Steer } from "./lib/followCursor";
 import { menuKey } from "./lib/contextMenu";
+import { installMouseNav } from "./lib/mouseNav";
 import { send } from "./lib/send";
 import type { Action, Letters, TabId, TabView } from "./lib/snapshot";
 import { useSnapshot } from "./lib/useSnapshot";
@@ -127,6 +128,8 @@ export function App() {
   const viewer = useRef<ViewerHandle>(null);
   const viewing = useRef(false);
   const coveredNow = useRef(false);
+  // each pane's tab shown, for the mouse's side buttons
+  const paneTabs = useRef<TabId[]>([]);
   // « Rechercher partout » (Ctrl F)
   const searchField = useRef<SearchFieldHandle>(null);
   // Paramètres › Ligne de commande: hidden, the line is neither drawn nor reached by its keys
@@ -151,6 +154,7 @@ export function App() {
     letters.current = lettersFor(snapshot?.letters ?? "quickFilter", lineShown);
     lineOn.current = lineShown;
     activeView.current = snapshot ? (snapshot.panes[snapshot.activePane]?.tab ?? null) : null;
+    paneTabs.current = snapshot?.panes.map((pane) => pane.tab.id) ?? [];
     viewing.current = !!snapshot?.viewer;
     coveredNow.current = covered || maskOn !== null;
   }, [snapshot, covered, maskOn, lineShown]);
@@ -616,6 +620,21 @@ export function App() {
       search: { field: searchField.current?.field() ?? null },
     }));
   }, [act, released]);
+  // the mouse's side buttons: back and forward in the pane under the pointer (decision 143)
+  useEffect(
+    () =>
+      installMouseNav(document, () => ({
+        blocked: viewing.current || coveredNow.current,
+        run: (pane, action) => {
+          const tab = paneTabs.current[pane];
+          if (tab === undefined) return;
+          // (Rust takes the intents in order: the pane is active when the action comes)
+          if (pane !== activePane.current) send("tab_select", intents.tabSelect(tab));
+          act(action);
+        },
+      })),
+    [act],
+  );
   const closeMask = useCallback(() => setMaskOn(null), []);
   const closeHistory = useCallback(() => {
     setHistory(null);

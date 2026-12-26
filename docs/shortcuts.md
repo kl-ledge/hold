@@ -12,8 +12,8 @@ Une case vide veut dire « pas de touche par défaut » : l’action existe, à 
 |---|---|---|---|
 | Ouvrir le fichier ou entrer dans le dossier | `Entrée` |  |  |
 | Dossier parent | `Retour arrière` | `Ctrl PgPréc` | `Retour arrière`, `Alt ↑` |
-| Précédent dans l’historique | `Alt ←` |  |  |
-| Suivant dans l’historique | `Alt →` |  |  |
+| Précédent dans l’historique | `Alt ←` | Bouton Précédent de la souris, dans le volet sous la souris |  |
+| Suivant dans l’historique | `Alt →` | Bouton Suivant de la souris, dans le volet sous la souris |  |
 | Racine du lecteur | `Ctrl \` |  |  |
 | Passer à l’autre volet | `Tab` |  |  |
 | Choisir le lecteur, volet gauche | `Alt F1` |  |  |
@@ -60,6 +60,7 @@ Une case vide veut dire « pas de touche par défaut » : l’action existe, à 
 | Inverser la sélection | `Num*` |  |  |
 | Sélectionner la même extension | `Alt Num+` |  |  |
 | Restaurer la sélection précédente | `Num/` |  |  |
+| Sélectionner les entrées traversées | Glisser du bouton gauche, parti d’une entrée non sélectionnée ou du fond | `Ctrl` en glissant : ajouter à la sélection | Glisser |
 
 ## Fichiers
 
