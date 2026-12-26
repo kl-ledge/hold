@@ -456,7 +456,7 @@ impl Core {
         self.clock = Clock(clock);
     }
 
-    fn now(&self) -> Instant {
+    pub(super) fn now(&self) -> Instant {
         (self.clock.0)()
     }
 
@@ -2109,6 +2109,14 @@ impl Core {
             // (an agent's: gone above)
             Origin::New | Origin::Agent { .. } => {}
             Origin::Undo(_) | Origin::Redo(..) if unbegun => self.give_back(origin),
+            // (a copy or a move whose every item was refused, gone for one: nothing would be left of it)
+            Origin::Redo(..)
+                if matches!(work, Work::Transfer { .. } | Work::Duplicate { .. })
+                    && outcome.done.is_empty()
+                    && !outcome.failed.is_empty() =>
+            {
+                self.give_back(origin);
+            }
             Origin::Undo(mut undone) => {
                 if !outcome.done.is_empty() {
                     undone.work.undone(&outcome);
@@ -3041,5 +3049,10 @@ impl Core {
     /// The copies for the person, waiting or under way, that go through connection `id`.
     pub(super) fn copies_on(&self, id: crate::remote::ConnectionId) -> usize {
         self.ops.queue.copies_on(id)
+    }
+
+    /// The copies for the person that go through connection `id`, by their operation.
+    pub(super) fn copy_ids_on(&self, id: crate::remote::ConnectionId) -> Vec<OpId> {
+        self.ops.queue.copy_ids_on(id)
     }
 }

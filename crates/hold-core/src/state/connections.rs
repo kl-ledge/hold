@@ -35,6 +35,11 @@ pub struct ConnectionsView {
     pub list: Vec<ConnectionView>,
     /// The groups, in their order, empty ones included.
     pub groups: Vec<String>,
+    /// The sessions open or opening, saved connections and connections of a day alike
+    /// (PR 2c): what the tabs on them show. Never a secret.
+    pub sessions: Vec<super::SessionView>,
+    /// « Tester » in the form, and its line (PR 2c).
+    pub trial: Option<super::TrialView>,
 }
 
 impl Core {
@@ -50,6 +55,8 @@ impl Core {
                 })
                 .collect(),
             groups: self.book.groups().to_vec(),
+            sessions: self.sessions_view(),
+            trial: self.trial_view(),
         }
     }
 
@@ -109,8 +116,7 @@ impl Core {
     pub fn connection_delete_question(&self, id: ConnectionId) -> Option<String> {
         let c = self.book.find(id)?;
         let kept = self.kept_slots(c);
-        // (no tab opens a connection before the kinds' PRs)
-        let tabs = 0;
+        let tabs = self.tabs_on(id).len();
         Some(book::delete_question(
             &c.name,
             tabs,
@@ -120,7 +126,8 @@ impl Core {
     }
 
     /// « Supprimer », once the question is answered: the connection goes, its secrets are
-    /// forgotten, its identifier is never given again. A secret Windows did not forget gives
+    /// forgotten, its identifier is never given again; each tab on it goes back to the last
+    /// local folder of its history. A secret Windows did not forget gives
     /// the alert line, and the connection is removed all the same (decision 44).
     ///
     /// # Errors
@@ -130,6 +137,13 @@ impl Core {
         let secrets = self.env.secrets.clone();
         let (_, alert) = self.book.delete(id, secrets.as_ref())?;
         let mut fx = Effects::default();
+        // its tabs go back to a local folder, as with Ctrl Maj F; its session closes once
+        // its copies have ended (the engine's, PR 7)
+        if self.copies_on(id) == 0 && self.session_state(id).is_some() {
+            fx.disconnect.push(id);
+        }
+        self.end_session(id, None, &mut fx);
+        self.tabs_back(id, &mut fx);
         if let Some(text) = alert {
             self.alert_line(&text, &mut fx);
         }
@@ -203,7 +217,7 @@ impl Core {
     }
 
     /// `text` on the alert line of the active tab.
-    fn alert_line(&mut self, text: &str, fx: &mut Effects) {
+    pub(super) fn alert_line(&mut self, text: &str, fx: &mut Effects) {
         self.begin();
         let (p, t) = self.active();
         self.say(p, t, text);

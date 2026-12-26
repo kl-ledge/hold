@@ -1182,7 +1182,9 @@
   ],
   "connections": {
     "list": [],
-    "groups": []
+    "groups": [],
+    "sessions": [],
+    "trial": null
   },
   "ops": {
     "window": "closed",
@@ -1209,6 +1211,7 @@
   "multiRename": null,
   "link": null,
   "compare": null,
+  "compareFiles": null,
   "settings": {
     "file": {
       "state": "ok"

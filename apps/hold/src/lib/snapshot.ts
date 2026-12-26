@@ -570,6 +570,8 @@ export interface CompareView {
   end: CompareEndView | null;
   /** What the last comparison left aside, in words, after the bilan (« Comparaison arrêtée : tout n’a pas été vu. 2 emplacements illisibles. »); `null` when it saw everything, or while one runs. */
   endNote: string | null;
+  /** What « Copier vers… » of « Comparer les fichiers » did, after the bilan (« logo.svg : copié vers la droite à la synchronisation. »); `null` from the next change of way or comparison. */
+  said: string | null;
   /** « Synchroniser… »'s confirmation, while it is open. */
   confirm: SyncConfirmView | null;
 }
@@ -653,6 +655,104 @@ export interface CompareLines {
   total: number;
   lines: CompareLineView[];
 }
+
+/** One side of « Comparer deux fichiers »'s header (lot 8, PR 34). */
+export interface CompareFileSide {
+  /** Its full path, in the monospace font. */
+  path: string;
+  /** Its name. */
+  name: string;
+  /** `24,0 Ko`; empty until read. */
+  size: string;
+  /** `26/12/2026 11:31`; empty until read. */
+  date: string;
+  /** `UTF-8 · LF`, `UTF-8 avec BOM · CRLF`: for a text only. */
+  written: string | null;
+  /** Windows' « lecture seule »: it compares, it does not change (decision 241). */
+  readOnly: boolean;
+  /** « ● modifié »: changed in the screen, not saved. */
+  modified: boolean;
+}
+
+/** Why a verdict comes without the lines. */
+export type CompareFilesWhy = "notText" | "tooBig";
+
+/** The verdict alone (decisions 230, 232). */
+export interface CompareFilesVerdict {
+  /** « Identiques » or « Différents »; `null` when a file could not be read. */
+  title: string | null;
+  /** The sentence under it. */
+  text: string;
+  /** What it is; `null` for the same bytes or a file not read. */
+  why: CompareFilesWhy | null;
+  /** « Premier octet qui diffère : à la position 1 042 », when they differ. */
+  firstDifference: string | null;
+}
+
+/** « Comparer deux fichiers », while it is open (lot 8): its rows come by slices (`compareFilesLines`). */
+export interface CompareFilesView {
+  /** The screen's number, which the answers give back. */
+  id: number;
+  /** The rows of this state: those of another are old (ask again). */
+  version: number;
+  /** « Comparer les fichiers : logo.svg ». */
+  title: string;
+  left: CompareFileSide;
+  right: CompareFileSide;
+  /** Reading, the lines, or the verdict alone. */
+  state: "reading" | "lines" | "verdict";
+  /** « 6 différences », « 4 différences, 2 d'espaces ignorées »: with the lines only. */
+  counter: string | null;
+  /** How many differences. */
+  count: number;
+  /** The difference the cursor is on (from 0); `null` when there is none. */
+  current: number | null;
+  /** « Différence 3 sur 6 ». */
+  position: string | null;
+  /** The row of each difference. */
+  starts: number[];
+  /** « Ignorer les espaces et fins de ligne », kept from one opening to the next. */
+  ignoreSpaces: boolean;
+  /** The verdict, when it is all the screen shows. */
+  verdict: CompareFilesVerdict | null;
+  /** Opened from « Comparer les dossiers »: « Copier vers… » are there (decision 229). */
+  fromCompare: boolean;
+}
+
+/** One side of a row: its line's number, its text, the parts changed (`[start, end)` in UTF-16 units, decision 236). */
+export interface CompareFilesHalf {
+  number: number;
+  text: string;
+  changed: [number, number][];
+}
+
+/** A row of the two files side by side: the same line, one side only, or a line changed. */
+export interface CompareFilesRow {
+  kind: "same" | "left" | "right" | "changed";
+  left: CompareFilesHalf | null;
+  right: CompareFilesHalf | null;
+  /** The difference it belongs to (from 0); `null` for a row the same on both sides. */
+  diff: number | null;
+}
+
+/** A slice of the rows (`compareFilesLines`). */
+export interface CompareFilesLines {
+  /** The state they are of (`CompareFilesView.version`). */
+  version: number;
+  /** The first one's place. */
+  start: number;
+  /** How many rows. */
+  total: number;
+  rows: CompareFilesRow[];
+}
+
+/**
+ * What saving a side did (`compareFilesSave`, PR 34b): written; not written because the file changed on the disk since the
+ * opening (`at`, its time on the disk: « 10:42 », or « 25/12/2026 10:42 » another day), or because its drive has no recycle
+ * bin (decision 242); both asked, then saved again with `force`. Or refused, with why (the screen keeps the changes).
+ */
+export type CompareFilesSaved =
+  { kind: "saved" } | { kind: "changedOnDisk"; at: string } | { kind: "noRecycleBin" } | { kind: "refused"; reason: string };
 
 /** A line of « Dans »'s list: choosing it puts its `text` in the field. */
 export interface PlaceChoice {
@@ -778,6 +878,8 @@ export interface Snapshot {
   link: LinkView | null;
   /** « Comparer les dossiers », while it is open (lot 8): its lines come by slices (`compareLines`). */
   compare: CompareView | null;
+  /** « Comparer deux fichiers », while it is open (lot 8): its rows come by slices (`compareFilesLines`). */
+  compareFiles: CompareFilesView | null;
   /** The settings as the Settings window shows them (lot 6). */
   settings: SettingsView;
   /** The theme, accent and text size both windows wear (lot 6). */
@@ -951,10 +1053,86 @@ export interface ConnectionView {
   group: string | null;
 }
 
-/** The saved connections, those without a group first, then each group in its order; and the groups, empty ones included. */
+/** How a remote connection's session is: connecting at a step (as the kind words it), open, slow, lost with the tries made (3: only « Reconnecter » is left). */
+export type SessionState = { kind: "connecting"; step: string | null } | { kind: "open" } | { kind: "slow" } | { kind: "lost"; tries: number };
+
+/** A connection's session, open or opening: what the tabs on it show. Never a secret. */
+export interface SessionView {
+  /** The connection (`c1`, or `t1` for an address typed without a connection). */
+  id: string;
+  name: string;
+  state: SessionState;
+  /** « Connexion à vps-prod… », while it connects. */
+  title: string | null;
+  /** `deploy@vps-prod.exemple.fr:22`, in Geist Mono, while it connects. */
+  target: string | null;
+  /** The alert line of a lost session (« La connexion à vps-prod est perdue. Nouvel essai dans 5 s. »). */
+  line: string | null;
+  /** « · vps-prod répond lentement », after the listing's count. */
+  note: string | null;
+  /** « Reconnecter », while it is lost. */
+  button: string | null;
+  /** What it asks, answered by an intent with its `attempt`. */
+  question: RemoteQuestion | null;
+  /** « Garder vps-prod.exemple.fr comme connexion », once an address typed without a connection has opened. */
+  keep: string | null;
+}
+
+/** What a session asks: a secret (« Se connecter à vps-prod »), a new host's key, a key that changed. */
+export type RemoteQuestionKind = "secret" | "hostNew" | "keyChanged" | "leave";
+
+/** A line of the keys' box (« Hôte », « Clé », « Connue », « Reçue »), the value in Geist Mono. */
+export interface KeyLine {
+  label: string;
+  value: string;
+  /** The key received when it changed. */
+  coral: boolean;
+}
+
+/** What a session asks the person, as its window shows it. The secret typed is never in it. */
+export interface RemoteQuestion {
+  kind: RemoteQuestionKind;
+  /** Given back with the answer. */
+  attempt: number;
+  title: string;
+  /** The coral triangle: the key changed. */
+  warn: boolean;
+  /** The sentence, its subject in Geist Mono. */
+  text: Alert;
+  keys: KeyLine[];
+  /** The line under the box (« Faire confiance l'ajoute à … »). */
+  note: Alert | null;
+  /** A password field under the sentence. */
+  field: boolean;
+  /** « Mot de passe refusé par vps-prod. », in coral. */
+  refusal: string | null;
+  /** « Retenir … », or `null` for a connection of a day. */
+  remember: { label: string; checked: boolean } | null;
+  /** « Connexion à vps-prod… » while the answer is tried. */
+  busy: string | null;
+  confirm: string;
+  cancel: string;
+  /** Enter and Escape give up. */
+  cancelDefault: boolean;
+  /** The answering button is red (« Remplacer »). */
+  danger: boolean;
+}
+
+/** The saved connections, those without a group first, then each group in its order; the groups, empty ones included; and the sessions open or opening. */
 export interface ConnectionsView {
   list: ConnectionView[];
   groups: string[];
+  sessions: SessionView[];
+  /** « Tester » in the form, and its line. */
+  trial: TrialView | null;
+}
+
+/** « Tester » and its line: « Test… » while it tries, then what it found (in coral when it did not do). */
+export interface TrialView {
+  button: string;
+  busy: boolean;
+  line: Alert | null;
+  failed: boolean;
 }
 
 export type SectionId = "favorites" | "folders" | "drives" | "recents";

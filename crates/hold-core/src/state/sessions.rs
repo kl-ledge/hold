@@ -1,0 +1,771 @@
+//! The remote connections' sessions (sources distantes, PR 2c), as « Se connecter à nas »
+//! ([`super::accounts`]) does for a share: a tab sent to a remote folder (`<sftp c1>/var/www`,
+//! decision 162) whose connection is not open waits while the engine connects, off the
+//! window's thread and the state's lock ([`ConnectJob`]); open, its listing starts; refused,
+//! the tab goes back to where it was with the alert of the spec. What the server asks (a
+//! secret, a key to trust) is a question of the session, which the view answers by an intent.
+//! The states and the questions are in the snapshot, by connection, never a secret.
+//!
+//! Inert while no kind is offered ([`crate::remote::OFFERED_KINDS`]): no tab reaches a remote
+//! folder, so no session opens.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use super::{Core, Effects, ListJob};
+use crate::listing::ListError;
+use crate::messages::Alert;
+use crate::remote::book;
+use crate::remote::session::{self, Health, Refusal, SessionState};
+use crate::remote::{Connection, ConnectionId, RemoteLocation, Secret, SecretSlot};
+
+/// Opens a session to `connection` off the state's lock; the steps come back through
+/// [`Core::on_remote_step`], the end through [`Core::on_remote_open`], with `attempt`.
+#[derive(Debug, Clone)]
+pub struct ConnectJob {
+    /// The connection, as it is now: an open session keeps these settings until it closes.
+    pub connection: Connection,
+    /// The secret it signs in with: typed in the question, or kept in the store for its
+    /// server (decision 159).
+    pub secret: Option<Secret>,
+    /// The server's key the person trusted in the question (« Faire confiance », « Remplacer
+    /// »), which the kind adds where `ssh` keeps them before it connects.
+    pub trust: Option<String>,
+    /// Given back with the answers: an older attempt's are dropped.
+    pub attempt: u64,
+}
+
+/// What a question is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RemoteQuestionKind {
+    /// « Se connecter à vps-prod »: a password, a passphrase, a secret key.
+    Secret,
+    /// « Première connexion à vps-prod ».
+    HostNew,
+    /// « L'empreinte de vps-prod a changé ».
+    KeyChanged,
+    /// `Ctrl Maj F` while copies of the connection go on: « 2 copies avec vps-prod sont en
+    /// cours. »
+    Leave,
+}
+
+/// A line of the keys' box: « Hôte », « Clé », « Connue », « Reçue ».
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyLine {
+    /// « Hôte ».
+    pub label: String,
+    /// `ED25519 SHA256:k3J0…`, in Geist Mono.
+    pub value: String,
+    /// In coral: the key received when it changed.
+    pub coral: bool,
+}
+
+/// « Retenir … dans le Gestionnaire d'identification de Windows ».
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RememberView {
+    /// Its words.
+    pub label: String,
+    /// Ticked.
+    pub checked: bool,
+}
+
+/// What a session asks the person, as its window shows it. The secret typed is never in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteQuestion {
+    /// Which window.
+    pub kind: RemoteQuestionKind,
+    /// Given back with the answer: an answer to an older question is dropped.
+    pub attempt: u64,
+    /// Its title.
+    pub title: String,
+    /// A warning (coral triangle): the key changed.
+    pub warn: bool,
+    /// Its sentence, its subject in Geist Mono.
+    pub text: Alert,
+    /// The keys' box.
+    pub keys: Vec<KeyLine>,
+    /// The line under the box (« Faire confiance l'ajoute à … »).
+    pub note: Option<Alert>,
+    /// The secret's field: a password field under the sentence.
+    pub field: bool,
+    /// Why the last answer did not do (« Mot de passe refusé par vps-prod. »), in coral.
+    pub refusal: Option<String>,
+    /// The box to keep the secret; `None` for a connection of a day, which keeps none.
+    pub remember: Option<RememberView>,
+    /// « Connexion à vps-prod… » while the answer is tried: the window waits.
+    pub busy: Option<String>,
+    /// The button that answers (« Se connecter », « Faire confiance et se connecter »,
+    /// « Remplacer l'empreinte… », then « Remplacer »).
+    pub confirm: String,
+    /// The button that gives up (« Annuler », « Ne pas se connecter »).
+    pub cancel: String,
+    /// Enter and Escape give up: the safe answer is the default.
+    pub cancel_default: bool,
+    /// The answering button is red (« Remplacer »).
+    pub danger: bool,
+}
+
+/// A connection's session, as the snapshot gives it: what the tabs on it show.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionView {
+    /// The connection (`c1`, `t1`).
+    pub id: ConnectionId,
+    /// Its name.
+    pub name: String,
+    /// How it is.
+    pub state: SessionState,
+    /// « Connexion à vps-prod… », while it connects.
+    pub title: Option<String>,
+    /// `deploy@vps-prod.exemple.fr:22`, in Geist Mono, while it connects.
+    pub target: Option<String>,
+    /// The alert line of a lost session (« La connexion à vps-prod est perdue. Nouvel essai
+    /// dans 5 s. »).
+    pub line: Option<String>,
+    /// « · vps-prod répond lentement », after the listing's count.
+    pub note: Option<String>,
+    /// « Reconnecter », while it is lost.
+    pub button: Option<String>,
+    /// What it asks, if it does.
+    pub question: Option<RemoteQuestion>,
+    /// « Garder vps-prod.exemple.fr comme connexion », once an address typed without a
+    /// connection has opened (decision 16), until it is used or closed.
+    pub keep: Option<String>,
+}
+
+/// What a session asks.
+#[derive(Debug)]
+enum Ask {
+    Secret {
+        tried: Option<String>,
+        refused: bool,
+        remember: bool,
+        /// A secret was typed, and the engine is connecting with it.
+        trying: bool,
+    },
+    HostNew {
+        host: String,
+        key: String,
+        known_hosts: String,
+    },
+    KeyChanged {
+        known: String,
+        received: String,
+        /// « Remplacer l'empreinte… » was pressed: « Remplacer » confirms.
+        confirming: bool,
+    },
+    /// `Ctrl Maj F` with copies under way.
+    Leave { copies: usize },
+}
+
+/// A session, open or opening.
+#[derive(Debug)]
+struct Live {
+    connection: Connection,
+    state: SessionState,
+    attempt: u64,
+    /// The listings that wait for it to open (or to come back).
+    waiting: Vec<ListJob>,
+    ask: Option<Ask>,
+    /// The secret typed, until the server takes it (then kept, when the box was ticked) or
+    /// refuses it.
+    typed: Option<(Secret, bool)>,
+    /// « Garder … comme connexion » is offered.
+    keep: bool,
+}
+
+impl Live {
+    /// The secret its server signs in with: its connection's, else a password (the SSH
+    /// agent's keys did not do, as `ssh` falls back).
+    fn slot(&self) -> SecretSlot {
+        self.connection
+            .secret_slot()
+            .unwrap_or(SecretSlot::Password)
+    }
+}
+
+/// The sessions, by connection.
+#[derive(Debug, Default)]
+pub(crate) struct Sessions {
+    live: BTreeMap<ConnectionId, Live>,
+    attempts: u64,
+    /// « Tester » in the form, and its last answer.
+    pub(super) trial: Option<super::trial::Trial>,
+}
+
+impl Sessions {
+    pub(super) fn next(&mut self) -> u64 {
+        self.attempts += 1;
+        self.attempts
+    }
+}
+
+impl Core {
+    /// Starts `job`: at once, or once its connection's session lists.
+    pub(super) fn send_list(&mut self, job: ListJob, fx: &mut Effects) {
+        let Some(at) = RemoteLocation::from_path(&job.dir) else {
+            fx.list.push(job);
+            return;
+        };
+        if let Some(live) = self.sessions.live.get_mut(&at.connection) {
+            if live.state.lists() {
+                fx.list.push(job);
+            } else {
+                live.waiting.retain(|j| j.tab != job.tab);
+                live.waiting.push(job);
+            }
+            return;
+        }
+        // (a connection removed meanwhile: the engine has no session, the listing fails)
+        let Some(connection) = self.any_connection(at.connection).cloned() else {
+            fx.list.push(job);
+            return;
+        };
+        let attempt = self.sessions.next();
+        self.sessions.live.insert(
+            connection.id,
+            Live {
+                connection,
+                state: SessionState::Connecting { step: None },
+                attempt,
+                waiting: vec![job],
+                ask: None,
+                typed: None,
+                keep: false,
+            },
+        );
+        self.connect(at.connection, None, None, fx);
+    }
+
+    /// Asks the engine for the session of `id` again, with `typed` (else the secret kept for
+    /// its server) and the key `trust`ed, as a new attempt.
+    fn connect(
+        &mut self,
+        id: ConnectionId,
+        typed: Option<Secret>,
+        trust: Option<String>,
+        fx: &mut Effects,
+    ) {
+        let attempt = self.sessions.next();
+        let store = self.env.secrets.clone();
+        let Some(live) = self.sessions.live.get_mut(&id) else {
+            return;
+        };
+        live.attempt = attempt;
+        live.state = SessionState::Connecting { step: None };
+        // (a store that does not answer keeps none: the server asks, as without one)
+        let slot = live.slot();
+        let secret = typed.or_else(|| {
+            book::recall(store.as_ref(), &live.connection, slot)
+                .ok()
+                .flatten()
+        });
+        fx.connect.push(ConnectJob {
+            connection: live.connection.clone(),
+            secret,
+            trust,
+            attempt,
+        });
+    }
+
+    /// The session of `id` opening, for `attempt`: the engine reached `step`.
+    pub fn on_remote_step(&mut self, id: ConnectionId, attempt: u64, step: &str) {
+        if let Some(live) = self.sessions.live.get_mut(&id)
+            && live.attempt == attempt
+            && matches!(live.state, SessionState::Connecting { .. })
+        {
+            live.state = SessionState::Connecting {
+                step: Some(step.to_string()),
+            };
+        }
+    }
+
+    /// The engine's answer for the session of `id`, `attempt`. Open, the listings that wait
+    /// start, and a secret typed with the box ticked is kept; a secret or a key to trust
+    /// asked, the session asks the person; refused, each tab that waited goes back to where
+    /// it was, with the alert of the spec. Late (another attempt since, the session closed):
+    /// nothing.
+    pub fn on_remote_open(
+        &mut self,
+        id: ConnectionId,
+        attempt: u64,
+        result: Result<(), Refusal>,
+    ) -> Effects {
+        let mut fx = Effects::default();
+        let Some(live) = self.sessions.live.get_mut(&id) else {
+            return fx;
+        };
+        if live.attempt != attempt || !matches!(live.state, SessionState::Connecting { .. }) {
+            return fx;
+        }
+        let typed = live.typed.take();
+        let asked = match result {
+            Ok(()) => {
+                live.state = SessionState::Open;
+                live.ask = None;
+                let waiting = std::mem::take(&mut live.waiting);
+                let (connection, slot) = (live.connection.clone(), live.slot());
+                if let Some((secret, true)) = typed {
+                    self.keep_secret(&connection, slot, &secret, &mut fx);
+                }
+                if self.offers_keep(id)
+                    && let Some(live) = self.sessions.live.get_mut(&id)
+                {
+                    live.keep = true;
+                }
+                self.resume_listings(waiting, &mut fx);
+                self.follow_preview(&mut fx);
+                return fx;
+            }
+            Err(Refusal::NeedsSecret { tried }) => Ask::Secret {
+                tried,
+                refused: false,
+                remember: live.connection.remember && live.connection.id.is_saved(),
+                trying: false,
+            },
+            Err(Refusal::SecretRefused) => match live.ask.take() {
+                Some(Ask::Secret {
+                    tried, remember, ..
+                }) => Ask::Secret {
+                    tried,
+                    refused: true,
+                    remember,
+                    trying: false,
+                },
+                _ => Ask::Secret {
+                    tried: None,
+                    refused: true,
+                    remember: live.connection.remember && live.connection.id.is_saved(),
+                    trying: false,
+                },
+            },
+            Err(Refusal::UnknownHost {
+                host,
+                key,
+                known_hosts,
+            }) => Ask::HostNew {
+                host,
+                key,
+                known_hosts,
+            },
+            Err(Refusal::KeyChanged { known, received }) => Ask::KeyChanged {
+                known,
+                received,
+                confirming: false,
+            },
+            Err(refusal) => {
+                let connection = live.connection.clone();
+                let alert = session::refusal_alert(&refusal, &connection);
+                self.end_session(id, alert, &mut fx);
+                return fx;
+            }
+        };
+        live.ask = Some(asked);
+        fx
+    }
+
+    /// « Se connecter » in the secret's question of `id`, `attempt`: the engine connects
+    /// again with `secret`, kept once the server takes it when `remember`. Nothing for an
+    /// older question, nor while the last secret is tried.
+    pub fn remote_submit(
+        &mut self,
+        id: ConnectionId,
+        attempt: u64,
+        secret: Secret,
+        remember: bool,
+    ) -> Effects {
+        let mut fx = Effects::default();
+        let Some(live) = self.sessions.live.get_mut(&id) else {
+            return fx;
+        };
+        let Some(Ask::Secret {
+            trying,
+            remember: kept,
+            ..
+        }) = &mut live.ask
+        else {
+            return fx;
+        };
+        if live.attempt != attempt || *trying {
+            return fx;
+        }
+        *trying = true;
+        *kept = remember;
+        let remember = remember && live.connection.id.is_saved();
+        live.typed = Some((secret.clone(), remember));
+        self.connect(id, Some(secret), None, &mut fx);
+        fx
+    }
+
+    /// The answering button of a key's question of `id`, `attempt`: « Faire confiance et se
+    /// connecter » connects, trusting the key shown; « Remplacer l'empreinte… » asks to
+    /// confirm in the same window, and « Remplacer » then connects, trusting the key
+    /// received. Nothing for an older question.
+    pub fn remote_trust(&mut self, id: ConnectionId, attempt: u64) -> Effects {
+        let mut fx = Effects::default();
+        let Some(live) = self.sessions.live.get_mut(&id) else {
+            return fx;
+        };
+        if live.attempt != attempt {
+            return fx;
+        }
+        let trust = match &mut live.ask {
+            Some(Ask::HostNew { key, .. }) => key.clone(),
+            Some(Ask::KeyChanged { confirming, .. }) if !*confirming => {
+                *confirming = true;
+                return fx;
+            }
+            Some(Ask::KeyChanged { received, .. }) => received.clone(),
+            _ => return fx,
+        };
+        live.ask = None;
+        self.connect(id, None, Some(trust), &mut fx);
+        fx
+    }
+
+    /// « Annuler » while the session of `id` connects, Escape, « Annuler » or « Ne pas se
+    /// connecter » in its question: it is given up, and each tab that waited goes back to
+    /// where it was, without an alert. « Continuer les copies » (Escape, Enter) in `Ctrl Maj
+    /// F`'s question: it stays open. Nothing else for a session open.
+    pub fn remote_cancel(&mut self, id: ConnectionId) -> Effects {
+        let mut fx = Effects::default();
+        // « Continuer les copies »: nothing changes
+        if let Some(live) = self.sessions.live.get_mut(&id)
+            && matches!(live.ask, Some(Ask::Leave { .. }))
+        {
+            live.ask = None;
+            return fx;
+        }
+        let connecting = (self.sessions.live.get(&id))
+            .is_some_and(|l| matches!(l.state, SessionState::Connecting { .. }));
+        if connecting {
+            // (an answer still coming opens a session the state no longer waits for)
+            fx.disconnect.push(id);
+            self.end_session(id, None, &mut fx);
+        }
+        fx
+    }
+
+    /// `Ctrl Maj F`: the connection of the active tab's folder is left (spec, « Déconnexion et
+    /// sessions partagées »). Its session closes and each tab on it, in both panes, goes back
+    /// to the last local folder of its history, its remote places kept (Alt ← comes back to
+    /// them, connecting again). With copies of the connection under way, its question asks
+    /// first. While it connects, it is given up. Nothing on a local folder.
+    pub fn remote_disconnect(&mut self) -> Effects {
+        let mut fx = Effects::default();
+        let (p, t) = self.active();
+        let Some(at) = RemoteLocation::from_path(self.tab(p, t).path()) else {
+            return fx;
+        };
+        let id = at.connection;
+        let copies = self.copies_on(id);
+        if let Some(live) = self.sessions.live.get_mut(&id) {
+            if matches!(live.state, SessionState::Connecting { .. }) {
+                return self.remote_cancel(id);
+            }
+            if copies > 0 {
+                live.ask = Some(Ask::Leave { copies });
+                return fx;
+            }
+        }
+        self.leave(id, &mut fx);
+        fx
+    }
+
+    /// « Mettre en pause et se déconnecter » in `Ctrl Maj F`'s question of `id`, `attempt`:
+    /// the copies of the connection under way pause, and it is left. Nothing for an older
+    /// question.
+    pub fn remote_leave(&mut self, id: ConnectionId, attempt: u64) -> Effects {
+        let mut fx = Effects::default();
+        let asked = (self.sessions.live.get(&id))
+            .is_some_and(|l| l.attempt == attempt && matches!(l.ask, Some(Ask::Leave { .. })));
+        if !asked {
+            return fx;
+        }
+        for op in self.copy_ids_on(id) {
+            fx.merge(self.op_pause(op));
+        }
+        self.leave(id, &mut fx);
+        fx
+    }
+
+    /// The connection `id` is left: its session closes, and each tab on it goes back to a
+    /// local folder.
+    fn leave(&mut self, id: ConnectionId, fx: &mut Effects) {
+        if self.sessions.live.contains_key(&id) {
+            fx.disconnect.push(id);
+        }
+        self.end_session(id, None, fx);
+        self.tabs_back(id, fx);
+    }
+
+    /// The tabs open on connection `id`.
+    pub(super) fn tabs_on(&self, id: ConnectionId) -> Vec<(usize, usize)> {
+        let on = |path: &std::path::Path| {
+            RemoteLocation::from_path(path).is_some_and(|at| at.connection == id)
+        };
+        (self.panes.iter().enumerate())
+            .flat_map(|(p, pane)| {
+                (pane.tabs.iter().enumerate())
+                    .filter(|(_, tab)| on(tab.path()))
+                    .map(move |(t, _)| (p, t))
+            })
+            .collect()
+    }
+
+    /// Each tab on connection `id` goes back to the last local folder of its history, else to
+    /// the folder of the other pane, its history kept; a locked one too, in its place. With
+    /// neither, it stays.
+    pub(super) fn tabs_back(&mut self, id: ConnectionId, fx: &mut Effects) {
+        let local = |path: &std::path::Path| RemoteLocation::from_path(path).is_none();
+        for (p, t) in self.tabs_on(id) {
+            let other = (self.panes.len() > 1).then(|| {
+                let pane = &self.panes[1 - p.min(1)];
+                pane.tabs[pane.active].path().to_path_buf()
+            });
+            let to = (self.tab(p, t).history.back_entries())
+                .find(|path| local(path))
+                .map(std::path::Path::to_path_buf)
+                .or(other.filter(|path| local(path)));
+            let Some(to) = to else { continue };
+            let locked = std::mem::take(&mut self.tab_mut(p, t).locked);
+            self.go(p, t, super::intents::Step::To(to), fx);
+            self.tab_mut(p, t).locked = locked;
+        }
+        self.follow_preview(fx);
+    }
+
+    /// The session of `id` goes; each tab that waited for it goes back to where it was, with
+    /// `alert`.
+    pub(super) fn end_session(&mut self, id: ConnectionId, alert: Option<Alert>, fx: &mut Effects) {
+        let Some(live) = self.sessions.live.remove(&id) else {
+            return;
+        };
+        for job in live.waiting {
+            let more = self.take_failure(job.tab, job.generation, ListError::ServerSilent);
+            fx.merge(more);
+            if let Some((p, t)) = self.locate(job.tab) {
+                self.tab_mut(p, t).alert = alert.clone();
+            }
+        }
+        self.follow_preview(fx);
+    }
+
+    /// Keeps `secret`, which the server took, for `connection`; Windows' refusal gives the
+    /// alert line, as « Créer » does.
+    fn keep_secret(
+        &mut self,
+        connection: &Connection,
+        slot: SecretSlot,
+        secret: &Secret,
+        fx: &mut Effects,
+    ) {
+        let store = self.env.secrets.clone();
+        if let Some(text) = book::remember(store.as_ref(), connection, slot, secret) {
+            self.alert_line(&text, fx);
+        }
+    }
+
+    /// The session of `id`, open, is now `health`: back to answering, the listings that waited
+    /// start. Nothing for a session still connecting or closed.
+    pub fn on_remote_health(&mut self, id: ConnectionId, health: Health) -> Effects {
+        let mut fx = Effects::default();
+        let Some(live) = self.sessions.live.get_mut(&id) else {
+            return fx;
+        };
+        if matches!(live.state, SessionState::Connecting { .. }) {
+            return fx;
+        }
+        live.state = SessionState::of(health);
+        if live.state.lists() {
+            let waiting = std::mem::take(&mut live.waiting);
+            self.resume_listings(waiting, &mut fx);
+            self.follow_preview(&mut fx);
+        }
+        fx
+    }
+
+    /// « Reconnecter » on connection `id`: its session closes and opens again, the listings
+    /// that waited for it still waiting. Nothing while it connects.
+    pub fn remote_reconnect(&mut self, id: ConnectionId) -> Effects {
+        let mut fx = Effects::default();
+        match self.sessions.live.get(&id) {
+            Some(live) if matches!(live.state, SessionState::Connecting { .. }) => return fx,
+            Some(_) => {}
+            None => {
+                let Some(connection) = self.any_connection(id).cloned() else {
+                    return fx;
+                };
+                self.sessions.live.insert(
+                    id,
+                    Live {
+                        connection,
+                        state: SessionState::Connecting { step: None },
+                        attempt: 0,
+                        waiting: Vec::new(),
+                        ask: None,
+                        typed: None,
+                        keep: false,
+                    },
+                );
+            }
+        }
+        fx.disconnect.push(id);
+        self.connect(id, None, None, &mut fx);
+        fx
+    }
+
+    /// The listings of `waiting` whose tab still waits for them start.
+    fn resume_listings(&mut self, waiting: Vec<ListJob>, fx: &mut Effects) {
+        for job in waiting {
+            let Some((p, t)) = self.locate(job.tab) else {
+                continue;
+            };
+            if self.tab(p, t).awaiting == job.generation {
+                fx.list.push(job);
+            }
+        }
+    }
+
+    /// Closes the offer to keep `id`; whether it was offered.
+    pub(super) fn take_keep(&mut self, id: ConnectionId) -> bool {
+        (self.sessions.live.get_mut(&id)).is_some_and(|l| std::mem::take(&mut l.keep))
+    }
+
+    /// How the session of `id` is; `None` when none is open or opening.
+    pub fn session_state(&self, id: ConnectionId) -> Option<&SessionState> {
+        self.sessions.live.get(&id).map(|l| &l.state)
+    }
+
+    /// The sessions for the snapshot, by connection.
+    pub(crate) fn sessions_view(&self) -> Vec<SessionView> {
+        self.sessions.live.values().map(session_view).collect()
+    }
+}
+
+fn session_view(live: &Live) -> SessionView {
+    let name = live.connection.name.clone();
+    let state = live.state.clone();
+    let (mut title, mut target, mut line, mut note, mut button) = (None, None, None, None, None);
+    match state {
+        SessionState::Connecting { .. } => {
+            title = Some(session::connecting_title(&name));
+            target = Some(live.connection.target());
+        }
+        SessionState::Open => {}
+        SessionState::Slow => note = Some(session::slow_note(&name)),
+        SessionState::Lost { tries } => {
+            line = Some(session::lost_line(&name, tries));
+            button = Some(session::RECONNECT.to_string());
+        }
+    }
+    SessionView {
+        id: live.connection.id,
+        name,
+        state,
+        title,
+        target,
+        line,
+        note,
+        button,
+        question: live.ask.as_ref().map(|ask| question_view(live, ask)),
+        keep: live
+            .keep
+            .then(|| session::keep_label(&live.connection.name)),
+    }
+}
+
+fn question_view(live: &Live, ask: &Ask) -> RemoteQuestion {
+    let c = &live.connection;
+    let plain = |text: &str| Alert {
+        before: text.to_string(),
+        subject: String::new(),
+        after: String::new(),
+    };
+    let key = |label: &str, value: &str, coral: bool| KeyLine {
+        label: label.to_string(),
+        value: value.to_string(),
+        coral,
+    };
+    let mut view = RemoteQuestion {
+        kind: RemoteQuestionKind::Secret,
+        attempt: live.attempt,
+        title: format!("Se connecter à {}", c.name),
+        warn: false,
+        text: plain(""),
+        keys: Vec::new(),
+        note: None,
+        field: false,
+        refusal: None,
+        remember: None,
+        busy: None,
+        confirm: "Se connecter".to_string(),
+        cancel: "Annuler".to_string(),
+        cancel_default: false,
+        danger: false,
+    };
+    match ask {
+        Ask::Secret {
+            tried,
+            refused,
+            remember,
+            trying,
+        } => {
+            let slot = live.slot();
+            view.text = session::secret_prompt(c, slot, tried.as_deref());
+            view.field = true;
+            view.refusal = refused.then(|| session::secret_refused(&c.name, slot));
+            view.remember = c.id.is_saved().then(|| RememberView {
+                label: session::remember_label(slot),
+                checked: *remember,
+            });
+            view.busy = trying.then(|| session::connecting_title(&c.name));
+        }
+        Ask::HostNew {
+            host,
+            key: k,
+            known_hosts,
+        } => {
+            view.kind = RemoteQuestionKind::HostNew;
+            view.title = session::host_new_title(&c.name);
+            view.text = plain(session::HOST_NEW_TEXT);
+            view.keys = vec![key("Hôte", host, false), key("Clé", k, false)];
+            view.note = Some(session::host_new_note(known_hosts));
+            view.confirm = "Faire confiance et se connecter".to_string();
+        }
+        Ask::KeyChanged {
+            known,
+            received,
+            confirming,
+        } => {
+            view.kind = RemoteQuestionKind::KeyChanged;
+            view.title = session::key_changed_title(&c.name);
+            view.warn = true;
+            view.text = plain(session::KEY_CHANGED_TEXT);
+            view.keys = vec![key("Connue", known, false), key("Reçue", received, true)];
+            view.note = Some(plain(session::KEY_CHANGED_ADVICE));
+            view.confirm = if *confirming {
+                "Remplacer".to_string()
+            } else {
+                "Remplacer l'empreinte…".to_string()
+            };
+            view.danger = *confirming;
+            view.cancel = "Ne pas se connecter".to_string();
+            view.cancel_default = true;
+        }
+        Ask::Leave { copies } => {
+            view.kind = RemoteQuestionKind::Leave;
+            view.title = session::leave_title(&c.name);
+            view.text = plain(&session::leave_text(&c.name, *copies));
+            view.confirm = "Mettre en pause et se déconnecter".to_string();
+            view.cancel = "Continuer les copies".to_string();
+            view.cancel_default = true;
+        }
+    }
+    view
+}

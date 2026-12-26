@@ -54,7 +54,9 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicI32, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
-use windows::Win32::Foundation::{E_FAIL, ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
+use windows::Win32::Foundation::{
+    E_FAIL, ERROR_ACCESS_DENIED, ERROR_INVALID_NAME, ERROR_SHARING_VIOLATION,
+};
 use windows::Win32::Storage::FileSystem::{
     COPY_FILE_FAIL_IF_EXISTS, COPYFILE_FLAGS, COPYFILE2_CALLBACK_CHUNK_FINISHED,
     COPYFILE2_EXTENDED_PARAMETERS, COPYFILE2_MESSAGE, COPYFILE2_MESSAGE_ACTION,
@@ -70,8 +72,9 @@ use super::engine_guard::{self as guard, NoShellEngine, PartlyDone};
 use super::fastdelete::{AsCopied, Stay, remove_verified, tell_what_stays};
 use super::fileops::{self, Left, NoRoom, Tracker, Transfer, lock};
 use crate::disk::{DiskKind, disk_kind};
+use crate::exact;
 use crate::trace::trace;
-use crate::wide::long_path;
+use crate::wide::{long_path, may_name_another};
 
 /// Files above this size are started first (they set the pace; small ones fill the gaps).
 const BIG: u64 = 8 << 20;
@@ -150,7 +153,7 @@ impl Seen {
     ///
     /// It cannot be looked at.
     pub fn now(p: &Path) -> std::io::Result<Option<Self>> {
-        match std::fs::symlink_metadata(crate::wide::verbatim(p)) {
+        match exact::symlink_metadata(crate::wide::verbatim(p)) {
             Ok(m) => Ok(Some(Self {
                 dir: m.is_dir(),
                 size: if m.is_dir() { 0 } else { m.len() },
@@ -255,7 +258,7 @@ fn look_at(p: &Path) -> std::io::Result<std::fs::File> {
         .access_mode(0)
         .share_mode(7)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(p)
+        .open(exact::exact(p))
 }
 
 /// The volume serial and file index of `p` as one number (links are not followed): what
@@ -273,7 +276,7 @@ pub fn look(p: &Path) -> Option<(std::fs::Metadata, Option<u128>)> {
         return Some((m, crate::archive_sys::file_id(&f).ok().and_then(number)));
     }
     // (one that does not open can still be listed)
-    Some((std::fs::symlink_metadata(&p).ok()?, None))
+    Some((exact::symlink_metadata(&p).ok()?, None))
 }
 
 fn number((volume, index): (u32, u64)) -> Option<u128> {
@@ -303,7 +306,7 @@ fn listed_ids(dir: &Path) -> Option<(u32, Option<HashMap<OsString, u128>>)> {
         .access_mode(FILE_LIST_DIRECTORY)
         .share_mode(7)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
-        .open(dir)
+        .open(exact::exact(dir))
         .ok()?;
     let h = HANDLE(f.as_raw_handle());
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
@@ -371,7 +374,7 @@ impl Plan {
             self.whole.push(src.to_path_buf());
             return;
         };
-        let meta = match std::fs::symlink_metadata(src) {
+        let meta = match exact::symlink_metadata(src) {
             Ok(m) if !is_reparse(&m) => m,
             _ => {
                 self.whole.push(src.to_path_buf());
@@ -441,7 +444,7 @@ impl Plan {
         let (there, same) = match known {
             Some((d, same)) => (Some(d), same),
             None => {
-                let there = std::fs::symlink_metadata(dst).ok();
+                let there = exact::symlink_metadata(dst).ok();
                 let same = there.is_some() && same_file(src, dst);
                 (there, same)
             }
@@ -523,7 +526,7 @@ impl Plan {
     /// A folder onto a folder of its name: each item planned on its own.
     fn merge(&mut self, src: &Path, dst: &Path, rename: bool) -> Result<(), HasLink> {
         self.src_dirs.push(src.into());
-        let items: Vec<(OsString, std::io::Result<std::fs::Metadata>)> = std::fs::read_dir(src)
+        let items: Vec<(OsString, std::io::Result<std::fs::Metadata>)> = exact::read_dir(src)
             .map_err(|_| HasLink)?
             .flatten()
             .map(|e| (e.file_name(), e.metadata()))
@@ -531,7 +534,7 @@ impl Plan {
         // each folder listed once instead of up to four opens per item, unless the destination
         // holds far more than comes in; an item the listings can't answer for is looked at on its own
         let most = items.len().saturating_mul(64);
-        let listed: HashMap<OsString, std::fs::Metadata> = std::fs::read_dir(dst)
+        let listed: HashMap<OsString, std::fs::Metadata> = exact::read_dir(dst)
             .map(|r| {
                 r.take(most + 1)
                     .flatten()
@@ -572,7 +575,7 @@ impl Plan {
         self.new_dirs.push((src.into(), dst.into()));
         let mut stack = vec![(src.to_path_buf(), dst.to_path_buf())];
         while let Some((from, to)) = stack.pop() {
-            let rd = std::fs::read_dir(&from).map_err(|_| HasLink)?;
+            let rd = exact::read_dir(&from).map_err(|_| HasLink)?;
             for e in rd.flatten() {
                 let m = e.metadata().map_err(|_| HasLink)?;
                 if is_reparse(&m) {
@@ -637,7 +640,7 @@ impl Plan {
                     let dst = match wanted {
                         Some(w)
                             if !self.taken.contains(&key(&w))
-                                && std::fs::symlink_metadata(&w).is_err() =>
+                                && exact::symlink_metadata(&w).is_err() =>
                         {
                             w
                         }
@@ -669,7 +672,7 @@ impl Plan {
         };
         (2..)
             .map(|n| dir.join(format!("{stem} ({n}){ext}")))
-            .find(|p| !self.taken.contains(&key(p)) && std::fs::symlink_metadata(p).is_err())
+            .find(|p| !self.taken.contains(&key(p)) && exact::symlink_metadata(p).is_err())
             .expect("a free name")
     }
 }
@@ -678,7 +681,7 @@ impl Plan {
 fn check_tree(dir: &Path) -> Result<(), HasLink> {
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
-        for e in std::fs::read_dir(&d).map_err(|_| HasLink)?.flatten() {
+        for e in exact::read_dir(&d).map_err(|_| HasLink)?.flatten() {
             let m = e.metadata().map_err(|_| HasLink)?;
             if is_reparse(&m) {
                 return Err(HasLink);
@@ -916,7 +919,7 @@ fn hold_source(src: &Path) -> Option<std::fs::File> {
     std::fs::OpenOptions::new()
         .read(true)
         .share_mode(FILE_SHARE_READ_WRITE)
-        .open(src)
+        .open(exact::exact(src))
         .ok()
 }
 
@@ -1048,6 +1051,9 @@ fn replace_into(
         return Ok(move_into_place(from, to, false)?);
     }
     let kept = tracker.replaced(to);
+    if kept == fileops::Kept::Refused {
+        return Err(windows::core::Error::from(ERROR_INVALID_NAME.to_hresult()).into());
+    }
     // (the bin that would not take it may have been long to say so)
     let over = kept == fileops::Kept::No && there()?;
     let r = move_into_place(from, to, over);
@@ -1097,14 +1103,14 @@ fn part_name(dst: &Path, tag: &str) -> PathBuf {
 
 /// Removes the temporary file of a copy that did not get its place, read-only as its source or not.
 fn remove_part(tmp: &Path) -> std::io::Result<()> {
-    if std::fs::remove_file(tmp).is_err()
-        && let Ok(m) = std::fs::symlink_metadata(tmp)
+    if exact::remove_file(tmp).is_err()
+        && let Ok(m) = exact::symlink_metadata(tmp)
     {
         let mut perm = m.permissions();
         #[allow(clippy::permissions_set_readonly_false)]
         perm.set_readonly(false);
-        let _ = std::fs::set_permissions(tmp, perm);
-        std::fs::remove_file(tmp)?;
+        let _ = exact::set_permissions(tmp, perm);
+        exact::remove_file(tmp)?;
     }
     Ok(())
 }
@@ -1185,7 +1191,7 @@ fn copy_new(j: &Job, tag: &str, run: &Run) -> windows::core::Result<()> {
     drop_part(&tmp, run);
     let denied = e.code() == ERROR_ACCESS_DENIED.to_hresult();
     let held = e.code() == ERROR_SHARING_VIOLATION.to_hresult();
-    if !(denied || held) || run.cancelled() || std::fs::symlink_metadata(&j.dst).is_ok() {
+    if !(denied || held) || run.cancelled() || exact::symlink_metadata(&j.dst).is_ok() {
         return Err(e);
     }
     trace!("fastcopy: {} written under its name: {e}", j.dst.display());
@@ -1261,7 +1267,7 @@ fn give_name(tmp: &Path, dst: &Path, stop: &dyn Fn() -> bool) -> windows::core::
             c if c == ERROR_ACCESS_DENIED.to_hresult() => DENIED_WAIT,
             _ => return Err(e),
         };
-        if since.elapsed() >= wait || std::fs::symlink_metadata(dst).is_ok() || stop() {
+        if since.elapsed() >= wait || exact::symlink_metadata(dst).is_ok() || stop() {
             return Err(e);
         }
         std::thread::sleep(Duration::from_millis(30));
@@ -1424,8 +1430,8 @@ fn short_of_room(need: u64, sources: &[PathBuf], dir: &Path) -> Option<u64> {
     if free >= need || total == 0 {
         return None;
     }
-    let compressed = std::fs::metadata(dir)
-        .is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_COMPRESSED.0 != 0);
+    let compressed =
+        exact::metadata(dir).is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_COMPRESSED.0 != 0);
     let root = format!("{}\\", volume_key(dir));
     let shared = sources.iter().all(|s| same_volume(s, dir)) && file_system(&root) == "ReFS";
     (!compressed && !shared).then_some(free)
@@ -1461,7 +1467,7 @@ fn run_jobs(
 ) -> Outcome {
     let mut unmade = Vec::new();
     for d in &p.dirs {
-        match std::fs::create_dir(d) {
+        match exact::create_dir(d) {
             Ok(()) if !moving => tracker.lands(d),
             Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
                 trace!("fastcopy: mkdir {}: {e}", d.display());
@@ -1537,7 +1543,7 @@ fn run_jobs(
     let cancelled = run.cancelled();
     // folder attributes (hidden, read-only, …) once their contents are in
     for (src, dst) in &p.new_dirs {
-        if let Ok(m) = std::fs::metadata(src) {
+        if let Ok(m) = exact::metadata(src) {
             use std::os::windows::fs::MetadataExt;
             let w = long_path(dst);
             // SAFETY: `w` is NUL-terminated UTF-16 that outlives the call.
@@ -1635,8 +1641,8 @@ pub fn transfer(
     fileops::refuse_into_own_folder(sources, dest_dir)?;
     // A destination that is gone is made again: the undo of a move that merged folders moves
     // files back into the source folder the merge removed once it was empty.
-    if !dest_dir.exists() && local_fs(dest_dir) {
-        let _ = std::fs::create_dir_all(dest_dir);
+    if exact::metadata(dest_dir).is_err() && local_fs(dest_dir) {
+        let _ = exact::create_dir_all(dest_dir);
     }
     let same_dir = sources.iter().all(|s| s.parent() == Some(dest_dir));
     if kind == Transfer::Move && same_dir {
@@ -1693,6 +1699,18 @@ fn in_parts(
         end_journal(jr, tracker);
         ok &= r?;
         taken.extend(lock(&tracker.results).iter().map(|(_, to)| key(to)));
+        // (one that was gone before the shell's engine had it took no place)
+        let mut never: HashSet<PathBuf> = (lock(&tracker.gone).iter())
+            .map(|(p, _)| p.clone())
+            .collect();
+        if tracker.quiet {
+            never.extend(
+                lock(&tracker.failures)
+                    .iter()
+                    .filter_map(|(_, p)| p.clone()),
+            );
+        }
+        left.retain(|(src, _)| !src.ancestors().any(|up| never.contains(up)));
         taken.extend(moved_since(&left));
     }
     if !there.is_empty() && !tracker.cancelled() {
@@ -1712,7 +1730,7 @@ fn in_parts(
 /// ([`leftover_tracker`]) and without what replaced a file that was there.
 fn moved_since(left: &[(PathBuf, PathBuf)]) -> impl Iterator<Item = String> {
     let gone = |src: &Path| {
-        std::fs::symlink_metadata(src).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        exact::symlink_metadata(src).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
     };
     (left.iter().filter(move |(src, _)| gone(src))).map(|(_, place)| key(place))
 }
@@ -1723,10 +1741,10 @@ fn files_under(src: &Path, dest_dir: &Path, out: &mut Vec<(PathBuf, PathBuf)>) {
     let Some(name) = src.file_name() else { return };
     let mut stack = vec![(src.to_path_buf(), dest_dir.join(name))];
     while let Some((at, place)) = stack.pop() {
-        let folder = std::fs::symlink_metadata(&at).is_ok_and(|m| m.is_dir() && !is_reparse(&m));
+        let folder = exact::symlink_metadata(&at).is_ok_and(|m| m.is_dir() && !is_reparse(&m));
         if !folder {
             out.push((at, place));
-        } else if let Ok(rd) = std::fs::read_dir(&at) {
+        } else if let Ok(rd) = exact::read_dir(&at) {
             stack.extend((rd.flatten()).map(|e| (e.path(), place.join(e.file_name()))));
         } else {
             // (the shell may have the rights to move it: then its place is taken as a whole)
@@ -1792,6 +1810,12 @@ fn finish(
             Some((d.join(name), m, id))
         };
         lock(&tracker.landed).extend(landed.into_iter().filter_map(there));
+        lock(&tracker.gone).append(&mut lock(&t.gone));
+        // (moved by Hold's own rename after all: the shell is not given such a name)
+        let moved = std::mem::take(&mut *lock(&t.results));
+        lock(&tracker.results).extend((moved.into_iter()).filter(|(from, _)| {
+            kind == Transfer::Move && may_name_another(from) && sources.contains(from)
+        }));
         ok &= absorb_no_shell(done, fs.len(), &mut left)?;
     }
     if kind == Transfer::Copy {
@@ -1813,7 +1837,7 @@ fn finish(
         // folders emptied by the move: merged ones, and whole ones copied across volumes
         let mut dirs: Vec<PathBuf> = out.src_dirs.clone();
         for (s, _) in &out.undo {
-            if s.is_dir() && sources.iter().any(|t| s.starts_with(t)) {
+            if exact::is_dir(s) && sources.iter().any(|t| s.starts_with(t)) {
                 walk_dirs(s, &mut dirs);
             }
         }
@@ -1872,7 +1896,7 @@ fn tell_stays(out: &Outcome, dirs: &[PathBuf], stay: Stay, tracker: &Tracker) {
     }
     // (with those the shell's engine moved)
     let by_shell = out.failed.iter().map(|f| (&f.src, &f.dst));
-    let by_shell = by_shell.filter(|(_, to)| std::fs::symlink_metadata(to).is_ok());
+    let by_shell = by_shell.filter(|(_, to)| exact::symlink_metadata(to).is_ok());
     for (s, t) in out.copied.iter().map(|(s, t)| (s, t)).chain(by_shell) {
         for up in s.ancestors() {
             if let Some((files, _)) = held.get_mut(up) {
@@ -2317,7 +2341,7 @@ pub fn resume(journal: &Path, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
         discard(journal);
         return Err(NotResumed::Unreadable.into());
     };
-    let there = |p: &Path| std::fs::symlink_metadata(crate::wide::verbatim(p)).is_ok();
+    let there = |p: &Path| exact::symlink_metadata(crate::wide::verbatim(p)).is_ok();
     // a drive not plugged in, a share gone, a folder renamed: nothing is done, the journal stays
     // (a move's source may be gone, moved before the cut: its name is then in the destination,
     // and its parent where it was; a folder's name is made there first, so the name alone does
@@ -2344,8 +2368,7 @@ pub fn resume(journal: &Path, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
         let (Some(from), Some(to)) = (started, l.info.cut) else {
             return false;
         };
-        let written =
-            std::fs::symlink_metadata(crate::wide::verbatim(p)).and_then(|m| m.modified());
+        let written = exact::symlink_metadata(crate::wide::verbatim(p)).and_then(|m| m.modified());
         written.is_ok_and(|w| w + slack >= from && w <= to + slack)
     };
     let mut p = Plan::default();
@@ -2406,7 +2429,7 @@ pub fn resume(journal: &Path, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
     let moving = l.info.kind == Transfer::Move;
     if moving && !l.rename {
         for s in &l.info.sources {
-            if s.is_dir() && !p.whole.contains(s) {
+            if exact::is_dir(s) && !p.whole.contains(s) {
                 walk_dirs(s, &mut p.src_dirs);
             }
         }
@@ -2472,7 +2495,7 @@ impl std::error::Error for NotVerified {}
 fn walk_dirs(dir: &Path, out: &mut Vec<PathBuf>) {
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
-        if let Ok(rd) = std::fs::read_dir(&d) {
+        if let Ok(rd) = exact::read_dir(&d) {
             for e in rd.flatten() {
                 if e.file_type().is_ok_and(|t| t.is_dir()) {
                     stack.push(e.path());
@@ -2501,7 +2524,7 @@ pub(super) fn check(
     }
     let next = AtomicUsize::new(0);
     // « Vérification · n % » counts the bytes compared, of the sources' sizes in all
-    let size = |p: &Path| std::fs::metadata(p).map_or(0, |m| m.len());
+    let size = |p: &Path| exact::metadata(p).map_or(0, |m| m.len());
     let total = pairs.iter().map(|(a, _)| size(a)).sum::<u64>().max(1);
     let done = AtomicU64::new(0);
     // the last value told: held while it is told, so that two threads never tell out of order
@@ -2674,7 +2697,7 @@ impl Drop for Aligned {
 
 /// Same size and modification time (CopyFile2 keeps it; 2 s of slack for FAT and exFAT).
 fn same_meta(a: &Path, b: &Path) -> bool {
-    let (Ok(ma), Ok(mb)) = (std::fs::metadata(a), std::fs::metadata(b)) else {
+    let (Ok(ma), Ok(mb)) = (exact::metadata(a), exact::metadata(b)) else {
         return false;
     };
     if ma.len() != mb.len() {

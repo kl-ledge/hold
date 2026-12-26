@@ -10,13 +10,15 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
-import { intent } from "./intentOrder";
+import { afterIntents, intent } from "./intentOrder";
 import type {
   Action,
   Advanced,
   ColumnId,
   CompareChoices,
   CompareFilters,
+  CompareFilesLines,
+  CompareFilesSaved,
   CompareLines,
   FavoriteEdit,
   JumpFrom,
@@ -40,7 +42,7 @@ import type {
   TagColor,
   GroupBy,
 } from "./snapshot";
-import { isCompareLines, isRowsPage } from "./snapshotGuards";
+import { isCompareFilesLines, isCompareFilesSaved, isCompareLines, isRowsPage } from "./snapshotGuards";
 
 const REFUSALS: readonly unknown[] = ["stale", "unknownTab"] satisfies Refusal[];
 
@@ -869,6 +871,131 @@ export const compareView = (id: number, index: number) => intent<void>("compare_
 export const compareLines = async (id: number, start: number, count: number): Promise<CompareLines | null> => {
   const slice = await invoke<unknown>("compare_lines", { id, start, count });
   if (slice !== null && !isCompareLines(slice)) throw new Error("invalid compare lines");
+  return slice;
+};
+
+// ---- Lot 8, PR 34 and 35: « Comparer deux fichiers » (crates/hold-core/src/state/compare_files.rs) ----
+
+/**
+ * « Comparer les fichiers » or a double click on a line of « Comparer les dossiers » (decision 234): the screen opens on the
+ * line's two files. Nothing on a folder or a line with one side.
+ * @param compareId - « Comparer les dossiers »'s number.
+ * @param index - The line's `index`, its place among all the lines.
+ * @returns The command's pending result.
+ */
+export const compareFilesFromCompare = (compareId: number, index: number) => intent<void>("compare_files_from_compare", { compareId, index });
+
+/**
+ * « Fermer » or Échap: the screen closes.
+ * @param id - The screen's number.
+ * @returns The command's pending result.
+ */
+export const compareFilesClose = (id: number) => intent<void>("compare_files_close", { id });
+
+/**
+ * « ↓ Suivante » or Alt ↓: the next difference; nothing after the last one.
+ * @param id - The screen's number.
+ * @returns The command's pending result.
+ */
+export const compareFilesNext = (id: number) => intent<void>("compare_files_next", { id });
+
+/**
+ * « ↑ Précédente » or Alt ↑: the previous difference; nothing before the first one.
+ * @param id - The screen's number.
+ * @returns The command's pending result.
+ */
+export const compareFilesPrev = (id: number) => intent<void>("compare_files_prev", { id });
+
+/**
+ * « Ignorer les espaces et fins de ligne » (decision 233), kept for the next opening.
+ * @param id - The screen's number.
+ * @param on - Checked.
+ * @returns The command's pending result.
+ */
+export const compareFilesIgnoreSpaces = (id: number, on: boolean) => intent<void>("compare_files_ignore_spaces", { id, on });
+
+/** A side of « Comparer deux fichiers ». */
+export type FileSide = "left" | "right";
+
+/**
+ * An arrow of the middle, or Alt → / Alt ←: the difference `diff` takes the other side's block, on `toward`, the side that
+ * receives it (→ gives `"right"`). A new version follows: the rows are asked again.
+ * @param id - The screen's number.
+ * @param diff - The difference (from 0).
+ * @param toward - The side that receives.
+ * @returns The command's pending result.
+ */
+export const compareFilesTake = (id: number, diff: number, toward: FileSide) => intent<void>("compare_files_take", { id, diff, toward });
+
+/**
+ * A side typed in: its whole text, its lines joined by `\n` (Rust puts back the file's own line ends), 400 ms after the last
+ * key. Rust counts again, the side is « modifié », and a new version follows.
+ * @param id - The screen's number.
+ * @param side - The side typed in.
+ * @param text - Its whole text.
+ * @returns The command's pending result.
+ */
+export const compareFilesEdit = (id: number, side: FileSide, text: string) => intent<void>("compare_files_edit", { id, side, text });
+
+/**
+ * Ctrl Z in the screen: the last change undone.
+ * @param id - The screen's number.
+ * @returns The command's pending result.
+ */
+export const compareFilesUndo = (id: number) => intent<void>("compare_files_undo", { id });
+
+/**
+ * Ctrl Y in the screen: the change undone done again.
+ * @param id - The screen's number.
+ * @returns The command's pending result.
+ */
+export const compareFilesRedo = (id: number) => intent<void>("compare_files_redo", { id });
+
+/**
+ * « Copier vers la gauche » or « Copier vers la droite » (decision 229, from « Comparer les dossiers » only): the whole file
+ * copied onto the other at the synchronisation.
+ * @param id - The screen's number.
+ * @param side - The destination.
+ * @returns The command's pending result.
+ */
+export const compareFilesCopyTo = (id: number, side: FileSide) => intent<void>("compare_files_copy_to", { id, side });
+
+/**
+ * « Enregistrer à gauche » (or à droite), Ctrl S: the side written, its old version to the recycle bin (decision 240). A
+ * command that waits for the writing (dev-rust, 14:16Z), not an intent: it is asked once the intents sent before it are in
+ * Hold's queue (the last edit first), and answers what it did. The screen closes on `saved` only.
+ * @param id - The screen's number.
+ * @param side - The file saved.
+ * @param force - « Enregistrer quand même », after `changedOnDisk` or `noRecycleBin`: written anyway (never past a refusal).
+ * @returns What it did.
+ */
+export const compareFilesSave = async (id: number, side: FileSide, force: boolean): Promise<CompareFilesSaved> => {
+  await new Promise<void>((queued) => afterIntents(queued));
+  const saved = await invoke<unknown>("compare_files_save", { id, side, force });
+  if (!isCompareFilesSaved(saved)) throw new Error("invalid compare files saved");
+  return saved;
+};
+
+/**
+ * « Recharger le fichier », after `changedOnDisk`: both files read from the disk again, `side` losing its changes and its
+ * undo; the other keeps its own.
+ * @param id - The screen's number.
+ * @param side - The file reloaded.
+ * @returns The command's pending result.
+ */
+export const compareFilesReload = (id: number, side: FileSide) => intent<void>("compare_files_reload", { id, side });
+
+/**
+ * Rows `start..start + count` of the two files side by side (decision 243); `null` once the screen is closed or without
+ * lines. A slice whose `version` is older than the snapshot's `compareFiles.version` is of an older state: ask again.
+ * @param id - The screen's number.
+ * @param start - The first row.
+ * @param count - How many.
+ * @returns The slice.
+ */
+export const compareFilesLines = async (id: number, start: number, count: number): Promise<CompareFilesLines | null> => {
+  const slice = await invoke<unknown>("compare_files_lines", { id, start, count });
+  if (slice !== null && !isCompareFilesLines(slice)) throw new Error("invalid compare files lines");
   return slice;
 };
 

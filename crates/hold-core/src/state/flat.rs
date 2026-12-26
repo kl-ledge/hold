@@ -10,21 +10,25 @@
 //! A flat view is never kept: in the session the tab is its folder ([`Tab::kept_path`]), and
 //! once the tab leaves it, by any way, it is gone; Ctrl B there reads the folder again.
 //!
-//! The reading itself (the walk of the disk usage's, its rows as they come, Escape, the counts)
-//! is PR 3's: here the rows come through [`Core::on_found`], as a search's do.
+//! It is read by Alt F7's walk, as a flat view (decision 10: [`FindJob::flat`], without the
+//! cap of a search's results nor the index): its rows come through [`Core::on_found`] as a
+//! search's do, Escape stops it, and [`Core::flat_view`] gives its gray line, the folders it
+//! skipped and its empty state.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::intents::Step;
-use super::results::{FindProgress, Results, ResultsStore, Run};
+use super::results::{FindJob, FindProgress, Pace, Results, ResultsStore, Run};
 use super::tab::{Cursor, Listing, Saved, Target};
 use super::{Core, Effects, Tab};
 use crate::archive::{Place, ResultsPlace, results_id, results_path};
 use crate::keymap::Action;
+use crate::messages::count_fr;
 use crate::path;
 use crate::search::{Advanced, Places};
+use crate::snapshot::{FlatEmpty, FlatTab, SkippedFolder};
 
 /// Ctrl B where there is no folder of the disk: in an archive, a remote source, a results tab,
 /// the shares of a server.
@@ -35,6 +39,79 @@ pub const NO_NEW_FOLDER: &str = "Pas de nouveau dossier dans une vue à plat.";
 
 /// Shift F4 in a flat view.
 pub const NO_NEW_FILE: &str = "Pas de nouveau fichier dans une vue à plat.";
+
+/// The gray line while it reads: `Lecture… 7 fichiers dans 4 dossiers · Échap arrête`.
+pub fn reading_line(files: u64, dirs: u64) -> String {
+    format!(
+        "Lecture… {} dans {} · Échap arrête",
+        counted(files, "fichier", "fichiers"),
+        counted(dirs, "dossier", "dossiers")
+    )
+}
+
+/// Escape stopped it: `Vue à plat arrêtée · 5 fichiers lus, la suite n'est pas listée · Ctrl B
+/// deux fois relance`.
+pub fn stopped_line(files: u64) -> String {
+    format!(
+        "Vue à plat arrêtée · {}, la suite n'est pas listée · Ctrl B deux fois relance",
+        counted(files, "fichier lu", "fichiers lus")
+    )
+}
+
+/// Once read: `Vue à plat · 19 fichiers dans 10 dossiers · Ctrl B ou Retour arrière pour
+/// revenir`, then `· 3 marqués`; `Vue à plat · aucun fichier · …` without a file.
+pub fn read_line(files: u64, dirs: u64, marked: u64) -> String {
+    let counts = if files == 0 {
+        "aucun fichier".to_string()
+    } else {
+        format!(
+            "{} dans {}",
+            counted(files, "fichier", "fichiers"),
+            counted(dirs, "dossier", "dossiers")
+        )
+    };
+    let mut line = format!("Vue à plat · {counts} · Ctrl B ou Retour arrière pour revenir");
+    if marked > 0 {
+        line.push_str(&format!(" · {}", counted(marked, "marqué", "marqués")));
+    }
+    line
+}
+
+/// The folders skipped: `2 dossiers illisibles, sautés`, `1 dossier illisible, sauté`.
+pub fn skipped_line(n: u64) -> String {
+    if n <= 1 {
+        format!("{} dossier illisible, sauté", count_fr(n))
+    } else {
+        format!("{} dossiers illisibles, sautés", count_fr(n))
+    }
+}
+
+/// The pane without a file, under « Aucun fichier »: `« Vide » et ses 3 sous-dossiers ne
+/// contiennent aucun fichier.`, `« Vide » et son sous-dossier …`, `« Vide » ne contient aucun
+/// fichier.` When folders could not be read, a second sentence says so (spec, decision 12):
+/// `2 dossiers n'ont pas pu être lus.`, `1 dossier n'a pas pu être lu.`
+pub fn empty_text(title: &str, subfolders: u64, skipped: u64) -> String {
+    let none = match subfolders {
+        0 => format!("« {title} » ne contient aucun fichier."),
+        1 => format!("« {title} » et son sous-dossier ne contiennent aucun fichier."),
+        n => format!(
+            "« {title} » et ses {} sous-dossiers ne contiennent aucun fichier.",
+            count_fr(n)
+        ),
+    };
+    match skipped {
+        0 => none,
+        1 => format!("{none} 1 dossier n'a pas pu être lu."),
+        n => format!("{none} {} dossiers n'ont pas pu être lus.", count_fr(n)),
+    }
+}
+
+/// The pane without a file.
+pub const NO_FILE: &str = "Aucun fichier";
+
+fn counted(n: u64, singular: &str, plural: &str) -> String {
+    format!("{} {}", count_fr(n), if n <= 1 { singular } else { plural })
+}
 
 /// What a tab's flat view keeps of its own; its rows are its [`Results`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -140,6 +217,14 @@ impl Core {
             back_to: None,
             members: HashMap::new(),
             before: root.clone(),
+            paced: Some(Pace::default()),
+        };
+        let job = FindJob {
+            tab: self.tab(p, t).id,
+            run,
+            rule: place.rule.clone(),
+            tz: self.env.tz.clone(),
+            flat: true,
         };
         let tab = self.tab_mut(p, t);
         tab.history.navigate(results_path(place.id));
@@ -154,6 +239,7 @@ impl Core {
         tab.cursor = Cursor::on(Target::Top);
         fx.results
             .push(tab.results.as_ref().expect("results").store());
+        fx.find.push(job);
         self.list(p, t, fx);
     }
 
@@ -230,6 +316,55 @@ impl Core {
             _ => return false,
         }
         true
+    }
+
+    /// What a flat view shows besides its list; `None` when the tab shows none.
+    pub(crate) fn flat_view(&self, tab: &Tab) -> Option<FlatTab> {
+        let root = tab.flat_root()?;
+        let r = tab.results.as_ref()?;
+        let files = r.hits.len() as u64;
+        let mut view = FlatTab {
+            root: root.to_string_lossy().into_owned(),
+            status: String::new(),
+            reading: false,
+            skipped: None,
+            skipped_folders: Vec::new(),
+            empty: None,
+        };
+        match &r.state {
+            Run::Running(p) => {
+                view.status = reading_line(files, p.dirs);
+                view.reading = true;
+            }
+            Run::Stopped(_) => view.status = stopped_line(files),
+            Run::Done(end) => {
+                view.status = read_line(files, end.dirs, tab.marked().0);
+                if !end.unreadable.is_empty() {
+                    view.skipped = Some(skipped_line(end.unreadable.len() as u64));
+                    view.skipped_folders = end
+                        .unreadable
+                        .iter()
+                        .map(|(dir, why)| SkippedFolder {
+                            path: dir.to_string_lossy().into_owned(),
+                            reason: why.text().to_string(),
+                        })
+                        .collect();
+                }
+                if files == 0 {
+                    view.empty = Some(FlatEmpty {
+                        title: NO_FILE.to_string(),
+                        text: empty_text(
+                            &path::title(root),
+                            end.dirs.saturating_sub(1),
+                            end.unreadable.len() as u64,
+                        ),
+                    });
+                }
+            }
+            // (not a flat view's: a flat view is read, never Ctrl F's)
+            Run::Index { .. } => view.status = read_line(files, 0, tab.marked().0),
+        }
+        Some(view)
     }
 
     /// « Aller au dossier du fichier », in the menu of a file of a flat view: the tab goes to the
