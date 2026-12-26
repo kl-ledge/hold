@@ -71,7 +71,8 @@ export function pressToDrag(event: { clientX: number; clientY: number; ctrlKey: 
   const follow = () => {
     const row = view.rowAt(x, y);
     if (row === null || row === at) return;
-    go("drag_mark", intents.dragMark(view.tab, view.generation, anchor, row, add));
+    // (`first`: Rust starts from the marks as they are, even if an earlier drag's end was lost)
+    go("drag_mark", intents.dragMark(view.tab, view.generation, anchor, row, add, at === null));
     at = row;
   };
   const scroll = () => {

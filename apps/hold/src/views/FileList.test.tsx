@@ -327,7 +327,7 @@ test("a drag from an unmarked row replaces the marks with the rows it crosses (d
   letGo();
   // (Rust unmarks the others at the drag's first step: decision 161)
   expect(invoke.mock.calls.map(([c]) => c)).toEqual(["cursor_to", "drag_mark", "drag_mark_end"]);
-  expect(invoke).toHaveBeenCalledWith("drag_mark", { tab: tab.id, generation: 9, anchor: 1, row: 3, add: false });
+  expect(invoke).toHaveBeenCalledWith("drag_mark", { tab: tab.id, generation: 9, anchor: 1, row: 3, add: false, first: true });
 });
 
 test("a press that moves less than 4 px stays a click; one on a marked row starts no selection", async () => {
@@ -380,14 +380,14 @@ test("Ctrl drag adds to the marks; a drag from the background starts at the near
   pointer(yOf(4));
   letGo();
   expect(invoke.mock.calls.map(([c]) => c)).toEqual(["mark_row", "drag_mark", "drag_mark_end"]);
-  expect(invoke).toHaveBeenCalledWith("drag_mark", { tab: tab.id, generation: 9, anchor: 2, row: 4, add: true });
+  expect(invoke).toHaveBeenCalledWith("drag_mark", { tab: tab.id, generation: 9, anchor: 2, row: 4, add: true, first: true });
   invoke.mockClear();
   // under the last row: the drag goes up from it
   fireEvent.mouseDown(list, { button: 0, clientX: 40, clientY: yOf(9) });
   expect(invoke).not.toHaveBeenCalled();
   pointer(yOf(3));
   letGo();
-  expect(invoke.mock.calls).toEqual([["drag_mark", { tab: tab.id, generation: 9, anchor: 5, row: 3, add: false }], ["drag_mark_end"]]);
+  expect(invoke.mock.calls).toEqual([["drag_mark", { tab: tab.id, generation: 9, anchor: 5, row: 3, add: false, first: true }], ["drag_mark_end"]]);
 });
 
 test("a drag keeps the generation it was pressed at: after the list changed, Rust drops its steps", async () => {
@@ -404,5 +404,5 @@ test("a drag keeps the generation it was pressed at: after the list changed, Rus
   rerender(<FileList tab={{ ...tab, generation: 10, rowCount: 7 }} cache={cache} onLayout={() => {}} steer={steer} />);
   pointer(yOf(3));
   letGo();
-  expect(invoke).toHaveBeenCalledWith("drag_mark", { tab: tab.id, generation: 9, anchor: 1, row: 3, add: false });
+  expect(invoke).toHaveBeenCalledWith("drag_mark", { tab: tab.id, generation: 9, anchor: 1, row: 3, add: false, first: true });
 });

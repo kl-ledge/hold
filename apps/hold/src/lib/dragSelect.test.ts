@@ -40,7 +40,7 @@ const move = (x: number, y: number) => window.dispatchEvent(new MouseEvent("mous
 const up = () => window.dispatchEvent(new MouseEvent("mouseup", {}));
 const calls = () =>
   invoke.mock.calls.map(([c, args]) => (args === undefined ? [c] : [c, (args as { row: number }).row, (args as { add: boolean }).add]));
-const step = (anchor: number, row: number, add = false) => ["drag_mark", { tab: 7, generation: 3, anchor, row, add }];
+const step = (anchor: number, row: number, add = false, first = false) => ["drag_mark", { tab: 7, generation: 3, anchor, row, add, first }];
 
 test("under 4 px a press stays a click; past it each row reached sends Rust the row pressed and that one", () => {
   const { view, steer } = fakeList();
@@ -49,12 +49,12 @@ test("under 4 px a press stays a click; past it each row reached sends Rust the 
   move(50, 28);
   expect(invoke).not.toHaveBeenCalled();
   move(50, 29);
-  expect(invoke.mock.calls).toEqual([step(2, 2)]);
+  expect(invoke.mock.calls).toEqual([step(2, 2, false, true)]);
   // (the same row again sends nothing)
   move(50, 27);
   move(50, 55);
   move(50, 35);
-  expect(invoke.mock.calls).toEqual([step(2, 2), step(2, 5), step(2, 3)]);
+  expect(invoke.mock.calls).toEqual([step(2, 2, false, true), step(2, 5), step(2, 3)]);
   expect(steer.current).toBe(3);
   up();
   expect(calls().at(-1)).toEqual(["drag_mark_end"]);
@@ -73,6 +73,19 @@ test("with Ctrl the steps say so: Rust adds to the marks it kept from before the
   // the page no longer turns rows over itself, nor unmarks: Rust does, knowing every row
   expect(invoke).not.toHaveBeenCalledWith("mark_row", expect.anything());
   expect(invoke).not.toHaveBeenCalledWith("act", expect.anything());
+});
+
+test("each drag's first step says so: Rust starts it from the marks as they are, even if the last drag's end was lost", () => {
+  const { view } = fakeList();
+  pressToDrag({ clientX: 50, clientY: 25, ctrlKey: true, shiftKey: false }, view);
+  move(50, 45);
+  move(50, 55);
+  up();
+  pressToDrag({ clientX: 50, clientY: 25, ctrlKey: true, shiftKey: false }, view);
+  move(50, 65);
+  up();
+  const firsts = invoke.mock.calls.filter(([c]) => c === "drag_mark").map(([, args]) => (args as { first: boolean }).first);
+  expect(firsts).toEqual([true, false, true]);
 });
 
 test("a click that never became a drag tells Rust nothing at the button up", () => {
