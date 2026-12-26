@@ -21,6 +21,7 @@ pub mod history;
 pub mod icons;
 pub mod jump;
 pub mod keymap;
+pub mod links;
 pub mod listing;
 pub mod look;
 pub mod mask;
