@@ -31,6 +31,8 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 crossbeam-channel = "0.5"
 # (hold-engine's name index: its walk and its search on all cores, as rustyfiles)
 rayon = "1"
+# (hold-engine's doublons: the hash of decision 31, as rustyfiles; `pure`: no C nor assembly to build)
+blake3 = { version = "1", default-features = false, features = ["std", "pure"] }
 # (hold-core: the content rule of Alt F7, size-limited)
 regex = "1"
 # (hold-core: the names of an agent's question, told from their look-alikes)
