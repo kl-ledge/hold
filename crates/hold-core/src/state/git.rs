@@ -135,6 +135,11 @@ impl Core {
         if git.shown != shown {
             git.shown = shown;
             self.rows_changed(p, t);
+            if self.tab(p, t).group_by == crate::groups::GroupBy::Git {
+                self.regroup(p, t);
+                let tab = self.tab_mut(p, t);
+                tab.order_from = tab.generation;
+            }
         }
         self.ask_git(p, t, &mut fx);
         fx

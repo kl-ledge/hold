@@ -20,11 +20,14 @@ pub const HIDDEN: u8 = 1;
 pub const LINK: u8 = 2;
 /// Flag of a row: the entry is marked (written in coral, weight 600).
 pub const MARKED: u8 = 4;
+/// Flag of a group's header: the group is folded (lot 8).
+pub const FOLDED: u8 = 8;
 
 /// One row: `[name, ext, size, modified, kind, icon, flags, attributes, color]`. A folder's size is
 /// `<DOSSIER>`, `…` while it is walked, then its size (`1,2 Mo`, `1,2 Mo+` when a subfolder
-/// could not be read). `kind` is `up` (`..`), `dir`
-/// or `file`; `icon` is the key of its picture for the `hold-icon` protocol (see
+/// could not be read). `kind` is `up` (`..`), `dir`, `file`, or `group`: the header of a group
+/// of « Regrouper par » (lot 8), its label as `name`, its count of entries as `size`, the flag
+/// [`FOLDED`] when folded, the other cells empty; `icon` is the key of its picture for the `hold-icon` protocol (see
 /// [`icons`]; `..` has a plain folder's); `flags` are [`HIDDEN`], [`LINK`] and [`MARKED`];
 /// `attributes`, while the Attr. column is shown (`display.columns`), the letters of
 /// [`attributes`] (empty for `..`). With Ext. not shown, the name keeps its extension and
@@ -110,6 +113,8 @@ pub enum RowKind {
     Dir,
     /// A file.
     File,
+    /// A group's header (« Regrouper par », lot 8).
+    Group,
 }
 
 /// A page of rows of a tab's list.
@@ -187,6 +192,19 @@ impl Core {
         let mut paths = Vec::new();
         let rows = (start..end)
             .map(|row| {
+                if let Some(head) = tab.list.head_at(row, up) {
+                    return (
+                        head.label.clone(),
+                        String::new(),
+                        head.count.to_string(),
+                        String::new(),
+                        RowKind::Group,
+                        None,
+                        if head.folded { FOLDED } else { 0 },
+                        with_attrs.then(String::new),
+                        None,
+                    );
+                }
                 match tab
                     .list
                     .index_at(row, up)

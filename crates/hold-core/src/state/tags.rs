@@ -21,6 +21,7 @@ impl Core {
     pub fn set_tags(&mut self, tags: TagStore) {
         self.tags = tags;
         self.tag_rows_changed();
+        self.regroup_by(crate::groups::GroupBy::Tag);
     }
 
     /// The view shows the tags in its rows (PR 32): from now on, the pages of rows carry them
@@ -39,6 +40,7 @@ impl Core {
         f(&mut self.tags);
         if self.tags.revision() != before {
             self.tag_rows_changed();
+            self.regroup_by(crate::groups::GroupBy::Tag);
         }
     }
 
@@ -109,6 +111,8 @@ impl Core {
     /// Paramètres › Affichage › Étiquettes: `color` is named `text` (empty: its default name).
     pub fn tag_rename(&mut self, color: TagColor, text: &str) -> Effects {
         self.tags.rename(color, text);
+        // (a group by colour is headed by its name)
+        self.regroup_by(crate::groups::GroupBy::Tag);
         Effects::default()
     }
 

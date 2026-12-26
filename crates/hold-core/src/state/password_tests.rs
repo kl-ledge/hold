@@ -114,6 +114,7 @@ fn asks_however_the_archive_is_entered() {
                     sort: SortSpec::default(),
                     view: View::Details,
                     locked: false,
+                    group_by: Default::default(),
                 }],
                 active: 0,
             }],
