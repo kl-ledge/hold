@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-duplicates-close"
+description = "Enables the duplicates_close command without any pre-configured scope."
+commands.allow = ["duplicates_close"]
+
+[[permission]]
+identifier = "deny-duplicates-close"
+description = "Denies the duplicates_close command without any pre-configured scope."
+commands.deny = ["duplicates_close"]

@@ -1,0 +1,174 @@
+{
+  "reading": {
+    "path": "C:\\Users\\Moi",
+    "min": 1048576,
+    "minText": "1 Mo",
+    "running": true,
+    "read": 1288490188,
+    "toRead": 9019431321,
+    "readingText": "Lecture… 1,2 Go sur 8,4 Go",
+    "cancelled": false,
+    "groups": [],
+    "summary": "",
+    "skippedText": "",
+    "noneText": "",
+    "say": "",
+    "footer": "Espace marque un exemplaire.",
+    "marked": 0,
+    "markedBytes": 0,
+    "cursor": [
+      0,
+      0
+    ]
+  },
+  "none": {
+    "path": "C:\\Users\\Moi",
+    "min": 1048576,
+    "minText": "1 Mo",
+    "running": false,
+    "read": 1288490188,
+    "toRead": 9019431321,
+    "readingText": "Lecture… 1,2 Go sur 8,4 Go",
+    "cancelled": false,
+    "groups": [],
+    "summary": "",
+    "skippedText": "",
+    "noneText": "Aucun doublon de 1 Mo ou plus dans C:\\Users\\Moi",
+    "say": "",
+    "footer": "Espace marque un exemplaire.",
+    "marked": 0,
+    "markedBytes": 0,
+    "cursor": [
+      0,
+      0
+    ]
+  },
+  "found": {
+    "path": "C:\\Users\\Moi",
+    "min": 1048576,
+    "minText": "1 Mo",
+    "running": false,
+    "read": 0,
+    "toRead": 0,
+    "readingText": "Lecture… 0 o sur 0 o",
+    "cancelled": false,
+    "groups": [
+      {
+        "title": "2 exemplaires de demo-berth.mp4, 412,0 Mo chacun · 412,0 Mo à gagner",
+        "name": "demo-berth.mp4",
+        "size": 432013312,
+        "wasted": 432013312,
+        "copies": [
+          {
+            "folder": "C:\\Users\\Moi\\Videos",
+            "path": "C:\\Users\\Moi\\Videos\\demo-berth.mp4",
+            "date": "03/11/2026 18:40",
+            "modifiedMs": 1793731200000,
+            "marked": false,
+            "protected": false,
+            "links": 0
+          },
+          {
+            "folder": "C:\\Users\\Moi\\Downloads",
+            "path": "C:\\Users\\Moi\\Downloads\\demo-berth.mp4",
+            "date": "05/11/2026 09:12",
+            "modifiedMs": 1793869920000,
+            "marked": true,
+            "protected": false,
+            "links": 0
+          }
+        ]
+      },
+      {
+        "title": "4 exemplaires de IMG_2041.jpg, 3,8 Mo chacun · 11,4 Mo à gagner",
+        "name": "IMG_2041.jpg",
+        "size": 3984588,
+        "wasted": 11953764,
+        "copies": [
+          {
+            "folder": "C:\\Users\\Moi\\Pictures\\Téléphone",
+            "path": "C:\\Users\\Moi\\Pictures\\Téléphone\\IMG_2041.jpg",
+            "date": "12/08/2026 14:03",
+            "modifiedMs": 1786543380000,
+            "marked": false,
+            "protected": false,
+            "links": 0
+          },
+          {
+            "folder": "C:\\Users\\Moi\\Pictures\\Vacances 2026",
+            "path": "C:\\Users\\Moi\\Pictures\\Vacances 2026\\IMG_2041.jpg",
+            "date": "20/08/2026 21:15",
+            "modifiedMs": 1787260500000,
+            "marked": true,
+            "protected": false,
+            "links": 0
+          },
+          {
+            "folder": "C:\\Users\\Moi\\Desktop\\à trier",
+            "path": "C:\\Users\\Moi\\Desktop\\à trier\\IMG_2041.jpg",
+            "date": "02/09/2026 10:44",
+            "modifiedMs": 1788345840000,
+            "marked": true,
+            "protected": false,
+            "links": 0
+          },
+          {
+            "folder": "C:\\Users\\Moi\\Downloads",
+            "path": "C:\\Users\\Moi\\Downloads\\IMG_2041.jpg",
+            "date": "14/11/2026 08:30",
+            "modifiedMs": 1794645000000,
+            "marked": true,
+            "protected": false,
+            "links": 0
+          }
+        ]
+      },
+      {
+        "title": "3 exemplaires de ffmpeg.dll, 2,8 Mo chacun · 2,8 Mo à gagner",
+        "name": "ffmpeg.dll",
+        "size": 2936012,
+        "wasted": 2936012,
+        "copies": [
+          {
+            "folder": "C:\\Program Files (x86)\\Lecteur",
+            "path": "C:\\Program Files (x86)\\Lecteur\\ffmpeg.dll",
+            "date": "15/06/2025 09:00",
+            "modifiedMs": 1749978000000,
+            "marked": false,
+            "protected": true,
+            "links": 0
+          },
+          {
+            "folder": "C:\\Program Files\\Berth",
+            "path": "C:\\Program Files\\Berth\\ffmpeg.dll",
+            "date": "01/10/2026 12:00",
+            "modifiedMs": 1790856000000,
+            "marked": false,
+            "protected": true,
+            "links": 0
+          },
+          {
+            "folder": "C:\\Users\\Moi\\Downloads",
+            "path": "C:\\Users\\Moi\\Downloads\\ffmpeg.dll",
+            "date": "20/12/2026 16:05",
+            "modifiedMs": 1797782700000,
+            "marked": false,
+            "protected": false,
+            "links": 0
+          }
+        ]
+      }
+    ],
+    "summary": "3 groupes · 426,2 Mo à gagner",
+    "skippedText": "3 fichiers illisibles : sautés.",
+    "noneText": "",
+    "say": "Gardez au moins un exemplaire de IMG_2041.jpg.",
+    "footer": "4 exemplaires marqués · 423,4 Mo · F8 les envoie à la corbeille",
+    "marked": 4,
+    "markedBytes": 443967076,
+    "cursor": [
+      1,
+      0
+    ]
+  }
+}

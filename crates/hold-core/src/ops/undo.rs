@@ -10,7 +10,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use super::request::{Done, Outcome, Stamp, Step, Work};
+use super::request::{Done, Made, Outcome, Stamp, Step, Work};
 use crate::path;
 
 /// How many operations the history keeps.
@@ -41,6 +41,16 @@ pub fn inverse(done: &[Done], seen: &[(PathBuf, Stamp)]) -> Vec<Step> {
     done.iter()
         .rev()
         .map(|d| match d {
+            Done::Copied {
+                to: path,
+                made: Some(made),
+                ..
+            }
+            | Done::Unpacked { path, made } => Step::RecycleMade {
+                path: path.clone(),
+                seen: at(path),
+                made: made.clone(),
+            },
             Done::Copied { to, .. } => Step::Recycle(to.clone(), at(to)),
             Done::Stayed { from, to } => Step::RecycleCopy {
                 path: to.clone(),
@@ -72,11 +82,6 @@ pub fn inverse(done: &[Done], seen: &[(PathBuf, Stamp)]) -> Vec<Step> {
             },
             Done::Restored { to, .. } => Step::Recycle(to.clone(), at(to)),
             Done::Created { path } => Step::Recycle(path.clone(), at(path)),
-            Done::Unpacked { path, made } => Step::RecycleMade {
-                path: path.clone(),
-                seen: at(path),
-                made: made.clone(),
-            },
         })
         .collect()
 }
@@ -224,17 +229,29 @@ pub fn left_to_undo(done: &[Done], seen: &[(PathBuf, Stamp)], undo: &Outcome) ->
         if !undone.around.0.contains(&path::key(path)) {
             return Fate::Left(d.clone());
         }
+        // (only what it made there goes: not what the undo put back beside it)
+        let ours = |made: &Made| {
+            (made.iter())
+                .filter(|(rel, _)| {
+                    let at = path::join(path, &rel.to_string_lossy());
+                    !undone.placed.hold(&at)
+                })
+                .cloned()
+                .collect()
+        };
         match d {
-            // (only what it made there goes: not what the undo put back beside it)
             Done::Unpacked { path, made } => Fate::Left(Done::Unpacked {
                 path: path.clone(),
-                made: (made.iter())
-                    .filter(|(rel, _)| {
-                        let at = path::join(path, &rel.to_string_lossy());
-                        !undone.placed.hold(&at)
-                    })
-                    .cloned()
-                    .collect(),
+                made: ours(made),
+            }),
+            Done::Copied {
+                from,
+                to,
+                made: Some(made),
+            } => Fate::Left(Done::Copied {
+                from: from.clone(),
+                to: to.clone(),
+                made: Some(ours(made)),
             }),
             _ => Fate::Lost,
         }
@@ -451,11 +468,13 @@ mod tests {
                 },
                 Done::Copied {
                     from: p(r"D:\r.pdf"),
-                    to: p(r"E:\r.pdf")
+                    to: p(r"E:\r.pdf"),
+                    made: None,
                 },
                 Done::Copied {
                     from: p(r"D:\s.pdf"),
-                    to: p(r"E:\s.pdf")
+                    to: p(r"E:\s.pdf"),
+                    made: None,
                 },
             ]),
             [
@@ -524,6 +543,7 @@ mod tests {
             Done::Copied {
                 from: p("a"),
                 to: p("b"),
+                made: None,
             },
             Done::Moved {
                 from: p("a"),
@@ -573,6 +593,7 @@ mod tests {
         Done::Copied {
             from: p(r"D:\from"),
             to: p(to),
+            made: None,
         }
     }
 
@@ -826,6 +847,7 @@ mod tests {
                 Done::Copied {
                     from: p(r"D:\a.txt"),
                     to: p(r"E:\a.txt"),
+                    made: None,
                 },
                 Done::Moved {
                     from: p(r"D:\d"),
@@ -868,6 +890,35 @@ mod tests {
                 made
             }]
         );
+    }
+
+    #[test]
+    fn a_folder_copied_is_undone_as_one_unpacked() {
+        let (root, file) = (stamp(true, 0, 10, Some(1)), stamp(false, 4, 20, Some(2)));
+        let copied = |made: &[&str]| Done::Copied {
+            from: p(r"D:\d"),
+            to: p(r"E:\d"),
+            made: Some(made.iter().map(|m| (p(m), file)).collect()),
+        };
+        let done = [copied(&["new", "Old"])];
+        let steps = inverse(&done, &[(p(r"E:\d"), root)]);
+        let [Step::RecycleMade { path, seen, made }] = steps.as_slice() else {
+            panic!("{steps:?}");
+        };
+        assert_eq!((path, seen), (&p(r"E:\d"), &Some(root)));
+        assert_eq!(made.len(), 2);
+        // whole in the bin; in part: what is left can still go; not what the undo put back there
+        let binned = |path: &str| Done::Binned {
+            from: p(path),
+            bin: p(r"C:\$R1"),
+        };
+        assert_eq!(left(&done, &[binned(r"E:\d")]), (vec![], true));
+        assert_eq!(left(&done, &[binned(r"E:\d\new")]), (done.to_vec(), false));
+        let back = Done::Restored {
+            bin: p(r"C:\$R2"),
+            to: p(r"E:\d\old"),
+        };
+        assert_eq!(left(&done, &[back]), (vec![copied(&["new"])], false));
     }
 
     #[test]
