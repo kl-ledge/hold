@@ -34,11 +34,31 @@ export function marked(half: CompareFilesHalf): React.ReactNode[] {
   for (const [start, end] of half.changed) {
     if (start < at || end <= start) continue;
     if (start > at) pieces.push(half.text.slice(at, start));
-    pieces.push(<mark key={start}>{half.text.slice(start, end)}</mark>);
+    pieces.push(<mark key={start}>{shownBlanks(half.text.slice(start, end))}</mark>);
     at = end;
   }
   if (at < half.text.length) pieces.push(half.text.slice(at));
   return pieces;
+}
+
+/**
+ * A changed part's blanks made visible, as the mockup's « ·· » and « ⇥ »: each space or tab in a span that keeps the real
+ * character, its sign drawn over it by the style. The text, read, typed in and saved, is unchanged.
+ * @param text - A changed part.
+ * @returns Its pieces.
+ */
+function shownBlanks(text: string): React.ReactNode[] {
+  // (only a part made of blanks alone, as the mockup's: a space between changed words stays a space)
+  if (!/^[ \t]+$/.test(text)) return [text];
+  return text.split(/([ \t])/).map((piece, i) =>
+    piece === " " || piece === "\t" ? (
+      <span key={i} className="hold-cmpf-blank" data-blank={piece === " " ? "·" : "⇥"}>
+        {piece}
+      </span>
+    ) : (
+      piece
+    ),
+  );
 }
 
 /** One file's head: its path, then « ● modifié », its size, its date, how it is written, « lecture seule ». */
@@ -131,6 +151,9 @@ function putCaret(cell: HTMLElement, at: number): void {
   sel?.removeAllRanges();
   sel?.addRange(range);
 }
+
+/** How long the reading lasts before « Lecture des deux fichiers… » shows (design-ux, 13:03Z). */
+const READING_SHOWN_AFTER = 300;
 
 /** The pause after the last key before a side typed in is counted again (the mockup's 400 ms). */
 const TYPING_PAUSE = 400;
@@ -240,6 +263,13 @@ export function CompareFilesDialog({ view }: { view: CompareFilesView }) {
   const text = useRef<HTMLDivElement>(null);
   const asking = useRef(false);
   const lines = view.state === "lines";
+  // (« Lecture des deux fichiers… » after 300 ms only, as a slow folder's in the panes: no flash on a quick opening)
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (view.state !== "reading") return setSlow(false);
+    const wait = setTimeout(() => setSlow(true), READING_SHOWN_AFTER);
+    return () => clearTimeout(wait);
+  }, [view.state]);
 
   /** Rows from `start`, at least up to `upTo`, of the snapshot's version; an older slice is asked again by the next version. */
   const fetch = (start: number, upTo = 0) => {
@@ -435,7 +465,7 @@ export function CompareFilesDialog({ view }: { view: CompareFilesView }) {
           <Head side={view.left} />
           <Head side={view.right} />
         </div>
-        {view.state === "reading" && (
+        {view.state === "reading" && slow && (
           <div className="hold-cmpf-ro" role="status">
             Lecture des deux fichiers…
           </div>

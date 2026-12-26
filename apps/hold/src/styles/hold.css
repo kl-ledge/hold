@@ -4760,6 +4760,11 @@ input:focus-visible {
   z-index: 14;
 }
 
+/* « Comparer les fichiers » covers the list (spec): the window is kept, not drawn. */
+.hold-modal-backdrop[hidden] {
+  display: none;
+}
+
 /* « Synchroniser… »'s confirmation (mockup `confirmHtml`, `.l8-confirm`, `.l8-dels`): 560 px, a box per part with its
    small line, a greyed one faded; the items to the recycle bin name by name, in the well, in red. */
 .hold-modal.hold-cmp-confirm {
@@ -5243,6 +5248,20 @@ input:focus-visible {
   background: color-mix(in srgb, var(--warning) 38%, transparent);
   color: inherit;
   border-radius: 2px;
+}
+/* a changed blank: « · » for a space, « ⇥ » for a tab, over the real character, which stays the text's */
+.hold-cmpf-blank {
+  position: relative;
+}
+.hold-cmpf-blank::after {
+  content: attr(data-blank);
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1ch;
+  text-align: center;
+  color: var(--at-ink2);
+  pointer-events: none;
 }
 .hold-cmpf-legend {
   display: flex;
