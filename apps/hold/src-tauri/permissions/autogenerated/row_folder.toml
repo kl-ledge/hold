@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-row-folder"
+description = "Enables the row_folder command without any pre-configured scope."
+commands.allow = ["row_folder"]
+
+[[permission]]
+identifier = "deny-row-folder"
+description = "Denies the row_folder command without any pre-configured scope."
+commands.deny = ["row_folder"]

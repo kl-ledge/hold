@@ -31,6 +31,8 @@ Une case vide veut dire « pas de touche par défaut » : l’action existe, à 
 | Entrée à gauche / à droite (vue Icônes) | `←` | `→` |  |
 | Saut rapide par nom | `Ctrl Alt lettre` |  |  |
 
+À la souris, les boutons Précédent et Suivant font `Alt ←` et `Alt →` dans le volet sous la souris, qui devient le volet actif. Sous la visionneuse ou une fenêtre ouverte par-dessus les volets, ils ne font rien.
+
 ## Onglets
 
 | Action | Raccourci | Autre combinaison | Explorateur |
@@ -61,14 +63,17 @@ Une case vide veut dire « pas de touche par défaut » : l’action existe, à 
 | Sélectionner la même extension | `Alt Num+` |  |  |
 | Restaurer la sélection précédente | `Num/` |  |  |
 
+À la souris, un glisser du bouton gauche parti d’une entrée non sélectionnée ou du fond de la liste sélectionne les entrées traversées : il remplace la sélection (`Num/` rend la précédente), et avec `Ctrl` il s’y ajoute. La liste défile près de ses bords. Un glisser parti d’une entrée sélectionnée ne fait rien pour l’instant.
+
 ## Fichiers
 
 | Action | Raccourci | Autre combinaison | Explorateur |
 |---|---|---|---|
 | Aperçu rapide | `Ctrl Q` |  |  |
+| Utilisation du disque | `Ctrl Maj U` |  |  |
 | Voir | `F3` |  |  |
 | Modifier | `F4` |  |  |
-| Nouveau fichier texte | `Maj F4` |  |  |
+| Nouveau fichier texte | `Maj F7` | `Maj F4` |  |
 | Copier vers l’autre volet | `F5` |  |  |
 | Dupliquer sur place | `Maj F5` |  |  |
 | Déplacer vers l’autre volet | `F6` |  |  |
@@ -164,7 +169,7 @@ Dans l’onglet de résultats d’une recherche (`Alt F7`, ou `Maj Entrée` dans
 |---|---|---|---|
 | Arrêter la recherche | `Échap` |  |  |
 
-Les autres touches y gardent leur action, à leur façon : `Entrée` ouvre le résultat comme partout ; `Ctrl PgPréc` va au dossier du résultat, le curseur dessus (`Retour arrière`, la même action, aussi) ; `Ctrl ←` et `Ctrl →` ouvrent le dossier du résultat dans le volet gauche ou droit ; dans le dossier atteint, `Retour arrière` ou `Ctrl PgPréc` revient aux résultats tant qu’on ne l’a pas quitté ; `Ctrl R` relance la recherche ; `Alt F7` rouvre sa fenêtre remplie. `F7` et `Maj F4` y sont refusés dans la ligne d’alerte.
+Les autres touches y gardent leur action, à leur façon : `Entrée` ouvre le résultat comme partout ; `Ctrl PgPréc` va au dossier du résultat, le curseur dessus (`Retour arrière`, la même action, aussi) ; `Ctrl ←` et `Ctrl →` ouvrent le dossier du résultat dans le volet gauche ou droit ; dans le dossier atteint, `Retour arrière` ou `Ctrl PgPréc` revient aux résultats tant qu’on ne l’a pas quitté ; `Ctrl R` relance la recherche ; `Alt F7` rouvre sa fenêtre remplie. `F7`, `Maj F7` et `Maj F4` y sont refusés dans la ligne d’alerte.
 
 ## Ligne de commande
 
@@ -229,10 +234,11 @@ Les autres touches y gardent leur action, à leur façon : `Entrée` ouvre le r�
 - `Ctrl S` ouvre le badge du saut rapide en mode « Filtre » : la liste ne montre que les noms qui contiennent le texte tapé. Dans le badge, `Ctrl S` passe de « Filtre » à « Saut rapide » et retour, le texte gardé ; `Échap` enlève le filtre, `Entrée` ouvre l’entrée et l’enlève.
 - AltGr tape son caractère : une touche qui donne avec AltGr autre chose que sa simple lettre (`\` et `@` sur AZERTY, `€`) écrit ce caractère là où vont les lettres, sans raccourci (AltGr 8 n’est pas `Ctrl \`). Une lettre seule avec AltGr vaut `Ctrl Alt lettre` : le saut rapide, jamais `Ctrl A`.
 - `Ctrl Alt C` (copier les noms seuls), `Ctrl Alt P` (mettre les copies en pause) et `Ctrl Alt T` (ouvrir un terminal ici) ne font pas le saut rapide.
+- `Ctrl Maj U` mesure le dossier sous le curseur (ou le dossier affiché) à la place de l’autre volet, comme l’aperçu rapide. `Tab` y fait passer le clavier, comme vers l’autre volet : `↑` `↓` choisissent une ligne, `Entrée` entre dans un dossier, `Retour arrière` remonte sans dépasser le dossier mesuré, `Échap` ou `Ctrl Maj U` ferment, `Tab` rend le clavier à la liste. Tant que la mesure a le clavier, les autres touches ne font rien. Sans `Tab`, la liste garde toutes ses touches.
 - `Menu` est la touche Menu du clavier (à droite de la barre d’espace).
 - Les touches du pavé numérique (`Num+`, `Num-`, `Num*`, `Num/`) ne servent qu’avec Verr Num ; `+` et `*` du clavier principal se tapent comme des lettres. `Ctrl /` vaut avec le `/` de l’un ou de l’autre.
 
-132 actions au total.
+133 actions au total.
 
 ## Changer les touches dans `settings.json`
 

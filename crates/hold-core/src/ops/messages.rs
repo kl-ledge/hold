@@ -63,19 +63,33 @@ pub fn title(work: &Work) -> String {
             sources,
             dest,
             ..
+        } => transfer_title(*mode, &what(sources), dest),
+        // (the journal does not say which are folders: `3 éléments`)
+        Work::Resume {
+            mode,
+            sources,
+            dest,
+            ..
         } => {
-            let body = format!("{} → {}", what(sources), dest.to_string_lossy());
-            match mode {
-                Mode::Copy => body,
-                Mode::Move => format!("Déplacer {body}"),
-            }
+            let what = match &sources[..] {
+                [one] => one.name.clone(),
+                _ => items(sources.len()),
+            };
+            transfer_title(*mode, &what, dest)
         }
         Work::Duplicate { sources, .. } => format!("Dupliquer {}", what(sources)),
         Work::Recycle { sources } => format!("Corbeille : {}", items_or_name(sources)),
         Work::Delete { sources, .. } => format!("Supprimer : {}", items_or_name(sources)),
         Work::Rename { from, .. } => format!("Renommer {}", name_of(from)),
         Work::MultiRename { names, .. } => crate::multi_rename::title(names.len()),
+        Work::Sync { left, right, .. } => sync_title(left, right),
+        Work::CreateLinks { kind, dest, links } => format!(
+            "{} → {}",
+            crate::links::button(*kind, links.len()),
+            dest.to_string_lossy()
+        ),
         Work::NewFolder { path } | Work::NewFile { path } => format!("Créer {}", name_of(path)),
+        Work::Paste { path, .. } => format!("Coller « {} »", name_of(path)),
         Work::Extract { members, dest, .. } => {
             format!("{} → {}", what_members(members), dest.to_string_lossy())
         }
@@ -87,6 +101,15 @@ pub fn title(work: &Work) -> String {
         }
         Work::Check { archives } => format!("Tester {}", what_archives(archives)),
         Work::Steps(_) => "Annuler".to_string(),
+    }
+}
+
+/// `rapport.pdf → E:\Sauvegarde`, `Déplacer 3 éléments → D:\Archives`.
+fn transfer_title(mode: Mode, what: &str, dest: &Path) -> String {
+    let body = format!("{what} → {}", dest.to_string_lossy());
+    match mode {
+        Mode::Copy => body,
+        Mode::Move => format!("Déplacer {body}"),
     }
 }
 
@@ -103,6 +126,12 @@ fn name_of(path: &Path) -> String {
         .unwrap_or_else(|| path.to_string_lossy().into_owned())
 }
 
+/// A synchronisation's title: `Synchroniser Photos ↔ Sauvegarde`, the two folders' names.
+pub fn sync_title(left: &Path, right: &Path) -> String {
+    let (l, r) = (crate::path::title(left), crate::path::title(right));
+    format!("Synchroniser {l} ↔ {r}")
+}
+
 /// An undo's title: `Annuler : ` and the title of the operation undone.
 pub fn undo_title(undone: &str) -> String {
     format!("Annuler : {undone}")
@@ -115,9 +144,18 @@ pub fn done_detail(work: &Work, title: &str) -> String {
         Work::Transfer {
             mode: Mode::Copy, ..
         }
+        | Work::Resume {
+            mode: Mode::Copy, ..
+        }
         | Work::Extract { .. } => format!("Copié : {title}"),
         Work::OpenMember { member, .. } => format!("Extrait : {}", member.name()),
         Work::Transfer {
+            mode: Mode::Move,
+            sources,
+            dest,
+            ..
+        }
+        | Work::Resume {
             mode: Mode::Move,
             sources,
             dest,
@@ -138,8 +176,11 @@ pub fn done_detail(work: &Work, title: &str) -> String {
         Work::Steps(_) => "Annulé".to_string(),
         Work::Rename { .. }
         | Work::MultiRename { .. }
+        | Work::Sync { .. }
         | Work::NewFolder { .. }
-        | Work::NewFile { .. } => "fini".to_string(),
+        | Work::NewFile { .. }
+        | Work::Paste { .. }
+        | Work::CreateLinks { .. } => "fini".to_string(),
     }
 }
 

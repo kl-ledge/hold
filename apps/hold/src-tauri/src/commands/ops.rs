@@ -5,7 +5,7 @@
 use hold_core::archive::Password;
 use hold_core::listing::TabId;
 use hold_core::ops::pack::with_format;
-use hold_core::ops::view::OpsWindow;
+use hold_core::ops::view::{CutId, OpsWindow};
 use hold_core::ops::{OnConflict, OpId, PackFormat};
 use hold_core::state::{ConflictChoice, Effects, MenuAt, RoomChoice};
 use tauri::{AppHandle, WebviewWindow};
@@ -109,6 +109,18 @@ pub fn op_resume(app: AppHandle, id: OpId) {
 #[tauri::command]
 pub fn op_cancel(app: AppHandle, id: OpId) {
     hub(&app).intent(move |core| core.op_cancel(id));
+}
+
+/// « Reprendre » on cut copy `id`'s card (lot 8): it carries on as an operation of its own.
+#[tauri::command]
+pub fn cut_resume(app: AppHandle, id: CutId) {
+    hub(&app).intent(move |core| core.cut_resume(id));
+}
+
+/// « Abandonner » on cut copy `id`'s card: forgotten, what it copied staying.
+#[tauri::command]
+pub fn cut_discard(app: AppHandle, id: CutId) {
+    hub(&app).intent(move |core| core.cut_discard(id));
 }
 
 /// « Fermer » on operation `id`'s card in error.

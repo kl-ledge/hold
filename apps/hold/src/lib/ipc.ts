@@ -23,6 +23,7 @@ import type {
   KeyResolve,
   KeyScheme,
   KeyTry,
+  LinkKind,
   MenuAt,
   OnConflict,
   OpsWindow,
@@ -34,6 +35,7 @@ import type {
   SettingChange,
   Snapshot,
   SortKey,
+  SyncPart,
   TabId,
 } from "./snapshot";
 import { isCompareLines, isRowsPage } from "./snapshotGuards";
@@ -71,6 +73,11 @@ export const intents = {
   markRow: (tab: TabId, generation: number, row: number) => intent<void>("mark_row", { tab, generation, row }),
   /** A Shift click on row `row` of tab `tab`, drawn at `generation`: marks the rows from the cursor's to it. */
   markRange: (tab: TabId, generation: number, row: number) => intent<void>("mark_range", { tab, generation, row }),
+  /** A drag that selects on tab `tab`, drawn at `generation`: pressed on row `anchor`, now on `row`, with Ctrl (`add`) or not; `first` on its first step. Rust keeps the marks from before it (decision 161). */
+  dragMark: (tab: TabId, generation: number, anchor: number, row: number, add: boolean, first: boolean) =>
+    intent<void>("drag_mark", { tab, generation, anchor, row, add, first }),
+  /** The drag that selects is over. */
+  dragMarkEnd: () => intent<void>("drag_mark_end"),
   /** « Marquer » (`mark`) or « Démarquer » in the mask dialog, with the masks typed. */
   markMask: (tab: TabId, mask: string, mark: boolean) => intent<void>("mark_mask", { tab, mask, mark }),
   /** Shift let go: the next Shift ↑ or ↓ starts a run of marks of its own. */
@@ -250,6 +257,20 @@ export const opDismiss = (id: number) => intent<void>("op_dismiss", { id });
  * @returns The command's pending result.
  */
 export const opsWindow = (window: OpsWindow) => intent<void>("ops_window", { window });
+
+/**
+ * « Reprendre » on a copy Hold stopped in the middle of: it goes on with the choices already made.
+ * @param id - The cut copy (`CutCard.id`).
+ * @returns The command's pending result.
+ */
+export const cutResume = (id: number) => intent<void>("cut_resume", { id });
+
+/**
+ * « Abandonner » on a cut copy: what is copied stays, its temporary files go.
+ * @param id - The cut copy (`CutCard.id`).
+ * @returns The command's pending result.
+ */
+export const cutDiscard = (id: number) => intent<void>("cut_discard", { id });
 
 // ---- The « Agents » panel ----
 
@@ -542,6 +563,28 @@ export const advancedStart = (rule: Advanced) => intent<void>("advanced_start", 
  */
 export const advancedStop = () => intent<void>("advanced_stop");
 
+// ---- Lot 8: Ctrl Maj U, Utilisation du disque ----
+// Ctrl Maj U and the pane's keys (Tab, decision 70) go through `intents.act`; these are its clicks.
+
+/**
+ * A click on a row of the measure's list or on its cell of the map: into it when it is a folder of the finished measure.
+ * @param row - The row (`diskUsage.rows` index, `cells[i].row`).
+ * @returns The command's pending result.
+ */
+export const diskUsageEnter = (row: number) => intent<void>("disk_usage_enter", { row });
+
+/**
+ * The pane's « remonter »: up one folder, never above the one measured (`diskUsage.canGoUp`).
+ * @returns The command's pending result.
+ */
+export const diskUsageUp = () => intent<void>("disk_usage_up");
+
+/**
+ * « Arrêter »: the walk ends with what it found (`diskUsage.stopped`).
+ * @returns The command's pending result.
+ */
+export const diskUsageStop = () => intent<void>("disk_usage_stop");
+
 // ---- Lot 8: Ctrl M, the multi-rename ----
 // Ctrl M goes through `intents.act`; these are the window's fields, buttons and lines.
 
@@ -577,6 +620,31 @@ export const multiRenameCancel = (id: number) => intent<void>("multi_rename_canc
  * @returns The slice.
  */
 export const multiRenameLines = (id: number, start: number, count: number) => invoke<RenameLines | null>("multi_rename_lines", { id, start, count });
+// ---- Lot 8: Ctrl Maj F5, « Créer un lien » ----
+// Ctrl Maj F5 goes through `intents.act`; these are the window's kinds and buttons.
+
+/**
+ * A kind chosen, in the next snapshot's `link`. A greyed one (`refusal` not null) is not taken.
+ * @param id - The window's number (`link.id`).
+ * @param kind - The kind.
+ * @returns The command's pending result.
+ */
+export const linkSetKind = (id: number, kind: LinkKind) => intent<void>("link_set_kind", { id, kind });
+
+/**
+ * « Créer »: the links, in one operation that Ctrl Z undoes; the window closes. Nothing is done while `canCreate` is
+ * false.
+ * @param id - The window's number.
+ * @returns The command's pending result.
+ */
+export const linkConfirm = (id: number) => intent<void>("link_confirm", { id });
+
+/**
+ * « Annuler », Échap: the window closes, nothing is made.
+ * @param id - The window's number.
+ * @returns The command's pending result.
+ */
+export const linkCancel = (id: number) => intent<void>("link_cancel", { id });
 // ---- Lot 8: « Comparer les dossiers » ----
 // Maj F2 and Ctrl Maj S go through `intents.act`; these are the window's options, buttons, signs, filters and lines.
 
@@ -595,6 +663,17 @@ export const compareSet = (id: number, choices: CompareChoices) => intent<void>(
  * @returns The command's pending result.
  */
 export const compareRun = (id: number) => intent<void>("compare_run", { id });
+
+/**
+ * « Comparer » with the folders typed in the window's fields (`%NOM%` expanded, one not from a root read from the folder
+ * it replaces): compared from nothing. A path that cannot be a folder is refused in `alert`; a folder that does not exist
+ * is said there by the comparison. The window stays open either way.
+ * @param id - The window's number.
+ * @param left - What the « Dossier de gauche » field holds.
+ * @param right - What the « Dossier de droite » field holds.
+ * @returns The command's pending result.
+ */
+export const compareSetPaths = (id: number, left: string, right: string) => intent<void>("compare_set_paths", { id, left, right });
 
 /**
  * « Arrêter »: the comparison stops; what it found stays.
@@ -627,6 +706,54 @@ export const compareFilter = (id: number, filters: CompareFilters) => intent<voi
 export const compareClose = (id: number) => intent<void>("compare_close", { id });
 
 /**
+ * « Synchroniser… »: its confirmation opens (`compare.confirm`), and the recycle bin is asked what it refuses. Nothing while
+ * the comparison runs, or with nothing to do.
+ * @param id - The window's number.
+ * @returns The command's pending result.
+ */
+export const compareSync = (id: number) => intent<void>("compare_sync", { id });
+
+/**
+ * A box of the confirmation is checked or unchecked.
+ * @param id - The window's number.
+ * @param part - The box: `right` (« Copier vers la droite »), `left` (« Copier vers la gauche »), `bin` (« Envoyer à la corbeille, à droite »).
+ * @param on - Checked.
+ * @returns The command's pending result.
+ */
+export const compareSyncSet = (id: number, part: SyncPart, on: boolean) => intent<void>("compare_sync_set", { id, part, on });
+
+/**
+ * « Retour »: the confirmation closes, the window stays.
+ * @param id - The window's number.
+ * @returns The command's pending result.
+ */
+export const compareSyncBack = (id: number) => intent<void>("compare_sync_back", { id });
+
+/**
+ * « Synchroniser » (or « Synchroniser et supprimer N fichiers »): one operation with what is checked, through the queue, one
+ * Ctrl Z undoes it; the window closes. Nothing while the recycle bin has not answered (`confirm.canGo`).
+ * @param id - The window's number.
+ * @returns The command's pending result.
+ */
+export const compareSyncGo = (id: number) => intent<void>("compare_sync_go", { id });
+
+/**
+ * « Marquer dans les volets »: the window closes, and each pane still on its folder marks what would be copied to the other side.
+ * @param id - The window's number.
+ * @returns The command's pending result.
+ */
+export const compareMark = (id: number) => intent<void>("compare_mark", { id });
+
+/**
+ * F3 on a line: the viewer opens above the window on its left file, or on its right one when the left is missing; « Précédent »
+ * and « Suivant » go to the other side. Nothing on a folder.
+ * @param id - The window's number.
+ * @param index - The line's `index`, its place among all the lines.
+ * @returns The command's pending result.
+ */
+export const compareView = (id: number, index: number) => intent<void>("compare_view", { id, index });
+
+/**
  * Lines `start..start + count` of those the filters show; `null` once the window is closed. A slice whose `version` is
  * older than the snapshot's `compare.version` is of an older state: ask again.
  * @param id - The window's number.
@@ -638,6 +765,103 @@ export const compareLines = async (id: number, start: number, count: number): Pr
   const slice = await invoke<unknown>("compare_lines", { id, start, count });
   if (slice !== null && !isCompareLines(slice)) throw new Error("invalid compare lines");
   return slice;
+};
+
+// ---- Lot 8, PR 14: drag and drop (crates/hold-core/src/dnd.rs, src-tauri/src/commands/dnd.rs) ----
+
+/** What a drop does (`DropEffect` in Rust). */
+export type DropEffect = "copy" | "move" | "link";
+
+/** The keys held while a drag hovers or drops (`DropKeys` in Rust): Ctrl copies, Shift moves, Alt makes shortcuts. */
+export type DropKeys = { ctrl: boolean; shift: boolean; alt: boolean };
+
+/** Why a drop is refused (`DropRefusal` in Rust). */
+export type DropRefusal = "intoItself" | "alreadyThere" | "readOnlyArchive" | "results" | "shares" | "distributions" | "nothing";
+
+/** What the drag picture says (`DropHint` in Rust): what the drop will do, or why it is refused (`text` null: nothing is said). */
+export type DropHint = { kind: "will"; effect: DropEffect; label: string } | { kind: "refused"; refusal: DropRefusal; text: string | null };
+
+const isDropHint = (v: unknown): v is DropHint => {
+  if (typeof v !== "object" || v === null) return false;
+  const h = v as Record<string, unknown>;
+  if (h.kind === "will") return typeof h.effect === "string" && typeof h.label === "string";
+  return h.kind === "refused" && typeof h.refusal === "string" && (h.text === null || typeof h.text === "string");
+};
+
+/**
+ * What the drag picture says while `items` hover tab `tab`, or `into` (a folder of its list or of the sidebar).
+ * @param tab - The tab under the pointer (the active tab for the sidebar).
+ * @param into - The folder under the pointer; `null` for the tab's own folder.
+ * @param items - The paths dragged.
+ * @param keys - The keys held.
+ * @returns The picture's words.
+ */
+export const dropHint = async (tab: TabId, into: string | null, items: string[], keys: DropKeys): Promise<DropHint> => {
+  const hint = await invoke<unknown>("drop_hint", { tab, into, items, keys });
+  if (!isDropHint(hint)) throw new Error("invalid drop hint");
+  return hint;
+};
+
+/**
+ * `paths` dropped onto tab `tab`, or `into`: copied or moved through the copy queue at once, without a window; Ctrl Z undoes it.
+ * @param tab - The tab dropped on (the active tab for the sidebar).
+ * @param into - The folder dropped on; `null` for the tab's own folder.
+ * @param paths - The paths dropped.
+ * @param keys - The keys held at the drop.
+ * @returns The command's pending result.
+ */
+export const dropFiles = (tab: TabId, into: string | null, paths: string[], keys: DropKeys) => invoke<void>("drop_files", { tab, into, paths, keys });
+
+/**
+ * Drags `paths` out of the window, the button still held (once the pointer has gone 4 px from an entry already selected).
+ * @param paths - The entries dragged.
+ * @returns What the place dropped on did, or `null` (Échap, refused, the button up again).
+ */
+export const dragOut = (paths: string[]) => invoke<DropEffect | null>("drag_out", { paths });
+
+/** The keys and the button held now (`DragKeys` in Rust): `right` is the secondary button, which asks what to do at the drop. */
+export type DragKeys = { ctrl: boolean; shift: boolean; alt: boolean; right: boolean };
+
+const isDragKeys = (v: unknown): v is DragKeys => {
+  if (typeof v !== "object" || v === null) return false;
+  const k = v as Record<string, unknown>;
+  return [k.ctrl, k.shift, k.alt, k.right].every((b) => typeof b === "boolean");
+};
+
+/**
+ * Ctrl, Shift, Alt and the secondary button as held now: asked at each step of a drag over Hold (the page's events do not carry them while Windows drags); the drop keeps the last.
+ * @returns The keys held.
+ */
+export const dragKeys = async (): Promise<DragKeys> => {
+  const keys = await invoke<unknown>("drag_keys");
+  if (!isDragKeys(keys)) throw new Error("invalid drag keys");
+  return keys;
+};
+
+/**
+ * The paths a drag pressed on row `row` takes out of Hold: the marked entries when the row is one of them (never `..`).
+ * @param tab - The tab of the list.
+ * @param generation - The generation the list was drawn at.
+ * @param row - The row pressed.
+ * @returns The paths; empty for an older generation or a row not taken: then nothing is dragged.
+ */
+export const dragPaths = async (tab: TabId, generation: number, row: number): Promise<string[]> => {
+  const paths = await invoke<unknown>("drag_paths", { tab, generation, row });
+  if (!Array.isArray(paths) || !paths.every((p) => typeof p === "string")) throw new Error("invalid drag paths");
+  return paths;
+};
+
+/**
+ * The folder a drag hovering row `row` drops into: a folder's path (inside an archive, its path there), the parent folder for `..`.
+ * @param tab - The tab of the list.
+ * @param generation - The generation the list was drawn at.
+ * @param row - The row under the pointer.
+ * @returns The folder; `null` for a file, past the end or an older generation.
+ */
+export const rowFolder = async (tab: TabId, generation: number, row: number): Promise<string | null> => {
+  const folder = await invoke<unknown>("row_folder", { tab, generation, row });
+  if (folder !== null && typeof folder !== "string") throw new Error("invalid row folder");
+  return folder;
 };
 
 /**

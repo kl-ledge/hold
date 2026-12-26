@@ -2,6 +2,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import agentsFixture from "../../../crates/hold-core/tests/fixtures/agents.json";
+import diskUsage from "../../../crates/hold-core/tests/fixtures/disk_usage.json";
+import linkFixture from "../../../crates/hold-core/tests/fixtures/link.json";
 import rows from "../../../crates/hold-core/tests/fixtures/rows.json";
 import fixture from "../../../crates/hold-core/tests/fixtures/snapshot.json";
 import type { Snapshot } from "./lib/snapshot";
@@ -674,6 +676,52 @@ test("the quick view takes the place of the inactive pane, or the right of the o
     expect(getByRole("region", { name: "Volet gauche" }).classList.contains("is-active")).toBe(true);
     act(() => listeners["hold://snapshot"]!({ payload: split() }));
     expect(names()).toEqual(["Volet gauche", "Volet droit"]);
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+test("the measure (Ctrl Maj U) takes the same place; with the keyboard (Tab), a letter is typed nowhere", async () => {
+  const measured = (keys: boolean, more: object = {}) => ({
+    ...withLine(true, { letters: "commandLine" }),
+    ...more,
+    diskUsage: { ...diskUsage.stopped, keys },
+  });
+  answers.get_snapshot = { ...(split() as object), diskUsage: diskUsage.stopped };
+  try {
+    const { container, getByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("region", { name: "Utilisation du disque" })).toBeTruthy());
+    const names = () => [...container.querySelectorAll(".hold-bench > section")].map((s) => s.getAttribute("aria-label"));
+    expect(names()).toEqual(["Volet gauche", "Utilisation du disque"]);
+    act(() => listeners["hold://snapshot"]!({ payload: measured(true) }));
+    expect(names()).toEqual(["Volet gauche", "Utilisation du disque"]);
+    down({ key: "n", code: "KeyN" });
+    expect((getByRole("textbox", { name: "Ligne de commande" }) as HTMLInputElement).value).toBe("");
+    act(() => listeners["hold://snapshot"]!({ payload: measured(false) }));
+    down({ key: "n", code: "KeyN" });
+    expect((getByRole("textbox", { name: "Ligne de commande" }) as HTMLInputElement).value).toBe("n");
+    act(() => listeners["hold://snapshot"]!({ payload: split() }));
+    expect(names()).toEqual(["Volet gauche", "Volet droit"]);
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+test("a click in the measure gives it the keyboard, a click in the list gives it back (decision 127)", async () => {
+  answers.get_snapshot = { ...(split() as object), diskUsage: { ...diskUsage.stopped, keys: false } };
+  try {
+    const { container, getByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("region", { name: "Utilisation du disque" })).toBeTruthy());
+    const acts = () => invoke.mock.calls.filter(([c]) => c === "act").map(([, a]) => (a as { action: string }).action);
+    invoke.mockClear();
+    // (in the list of the pane that has the keyboard: nothing to give)
+    fireEvent.pointerDown(container.querySelector(".hold-pane:not(.l8-usage) .hold-row")!);
+    fireEvent.pointerDown(container.querySelector(".l8-urow")!);
+    await waitFor(() => expect(acts()).toEqual(["otherPane"]));
+    act(() => listeners["hold://snapshot"]!({ payload: { ...(split() as object), diskUsage: { ...diskUsage.stopped, keys: true } } }));
+    fireEvent.pointerDown(container.querySelector(".l8-cell")!);
+    fireEvent.pointerDown(container.querySelector(".hold-pane:not(.l8-usage) .hold-row")!);
+    await waitFor(() => expect(acts()).toEqual(["otherPane", "otherPane"]));
   } finally {
     answers.get_snapshot = fixture;
   }
@@ -1500,6 +1548,98 @@ test("Ctrl M's window: drawn from the snapshot, it keeps the keys from the panes
   expect(invoke.mock.calls.filter(([command]) => command === "act")).toEqual([]);
   fireEvent.keyDown(dialog.querySelector("input")!, { key: "Escape" });
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("multi_rename_cancel", { id: 3 }));
+  act(() => listeners["hold://snapshot"]!({ payload: fixture }));
+  await waitFor(() => expect(queryByRole("dialog")).toBeNull());
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", cancelable: true }));
+  expect(invoke).toHaveBeenCalledWith("act", { action: "down", pageRows: expect.any(Number), columns: 1 });
+});
+
+/** A side button of the mouse pressed and let go on `on` (or let go on `upOn`); the events, to read whether the page let them through. */
+function sideButton(button: 3 | 4, on: Element, upOn: Element = on) {
+  const events = [
+    new MouseEvent("mousedown", { button, bubbles: true, cancelable: true }),
+    new MouseEvent("mouseup", { button, bubbles: true, cancelable: true }),
+    new MouseEvent("auxclick", { button, bubbles: true, cancelable: true }),
+  ];
+  act(() => {
+    on.dispatchEvent(events[0]!);
+    upOn.dispatchEvent(events[1]!);
+    upOn.dispatchEvent(events[2]!);
+  });
+  return events;
+}
+
+test("the mouse's side buttons: back and forward in the pane under the pointer, which becomes active; the WebView does nothing with them", async () => {
+  answers.get_snapshot = split();
+  try {
+    const { getByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("region", { name: "Volet droit" })).toBeTruthy());
+    const left = getByRole("region", { name: "Volet gauche" });
+    const right = getByRole("region", { name: "Volet droit" });
+    invoke.mockClear();
+    // in the active pane: its history, nothing else
+    const events = sideButton(4, left.querySelector(".hold-list")!);
+    expect(events.map((e) => e.defaultPrevented)).toEqual([true, true, true]);
+    expect(invoke.mock.calls.map(([c, args]) => [c, (args as { action?: string } | undefined)?.action])).toEqual([["act", "forward"]]);
+    invoke.mockClear();
+    // in the other pane: it becomes active first (in Rust's order), then goes back
+    sideButton(3, right.querySelector(".hold-list")!);
+    expect(invoke.mock.calls.map(([c]) => c)).toEqual(["tab_select", "act"]);
+    expect(invoke).toHaveBeenNthCalledWith(1, "tab_select", { tab: 9 });
+    expect(lastOf("act")).toMatchObject({ action: "back" });
+    invoke.mockClear();
+    // pressed in one pane, let go in the other: nothing; out of the panes: nothing, and still stopped
+    sideButton(3, left.querySelector(".hold-list")!, right.querySelector(".hold-list")!);
+    const out = sideButton(3, document.querySelector("header")!);
+    expect(out.map((e) => e.defaultPrevented)).toEqual([true, true, true]);
+    expect(invoke).not.toHaveBeenCalled();
+    // (control: the left button is not theirs)
+    const plain = new MouseEvent("mouseup", { button: 0, bubbles: true, cancelable: true });
+    left.dispatchEvent(plain);
+    expect(plain.defaultPrevented).toBe(false);
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+test("the mouse's side buttons do nothing under the viewer, nor under a window over the panes", async () => {
+  answers.get_snapshot = { ...(split() as object), viewer };
+  try {
+    const { getByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("dialog", { name: "Aperçu de README.md" })).toBeTruthy());
+    invoke.mockClear();
+    const events = sideButton(3, getByRole("region", { name: "Volet droit" }).querySelector(".hold-list")!);
+    expect(events.map((e) => e.defaultPrevented)).toEqual([true, true, true]);
+    expect(invoke).not.toHaveBeenCalled();
+    cleanup();
+    // a window over the panes: a question of the copies
+    answers.get_snapshot = ownConflict();
+    const app = render(<App />);
+    await app.findByRole("dialog");
+    invoke.mockClear();
+    sideButton(4, app.getByRole("region", { name: "Volet gauche" }).querySelector(".hold-list")!);
+    expect(invoke).not.toHaveBeenCalled();
+    // (control: the window gone, the same press goes forward)
+    act(() => listeners["hold://snapshot"]!({ payload: fixture }));
+    await waitFor(() => expect(app.queryByRole("dialog")).toBeNull());
+    sideButton(4, app.getByRole("region", { name: "Volet gauche" }).querySelector(".hold-list")!);
+    expect(lastOf("act")).toMatchObject({ action: "forward" });
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+test("Ctrl Maj F5's window: drawn from the snapshot, it keeps the keys from the panes; Échap cancels it", async () => {
+  const { getByRole, queryByRole } = render(<App />);
+  await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+  act(() => listeners["hold://snapshot"]!({ payload: { ...fixture, link: linkFixture.link } }));
+  const dialog = await waitFor(() => getByRole("dialog", { name: "Créer un lien vers 2 éléments" }));
+  invoke.mockClear();
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", cancelable: true }));
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "F5", code: "F5", cancelable: true }));
+  expect(invoke.mock.calls.filter(([command]) => command === "act")).toEqual([]);
+  fireEvent.keyDown(dialog.querySelector("input")!, { key: "Escape" });
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("link_cancel", { id: 1 }));
   act(() => listeners["hold://snapshot"]!({ payload: fixture }));
   await waitFor(() => expect(queryByRole("dialog")).toBeNull());
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", cancelable: true }));

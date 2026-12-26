@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use super::archives::folder_on_disk;
 use super::passwords::Waiting;
-use super::tab::{Cursor, DirSize, Fallback, ListState, Listing, Missing, Target};
+use super::tab::{Cursor, DirSize, Fallback, ListState, Listing, Marks, Missing, Target};
 use super::{
     Core, Effects, ListJob, OpenJob, Pane, ResortJob, SizeJob, SortJob, Tab, TerminalJob, View,
 };
@@ -64,9 +64,12 @@ impl Core {
     /// A key, a button or a menu, on the active pane. `page_rows` is how many rows the
     /// list shows, for PgUp and PgDn; `columns` how many tiles a line of the Icons view
     /// holds, for ↑ and ↓ there. While the viewer is open, only its own keys act; while Alt
-    /// F7's window is, none: it has its own (« Rechercher », « Annuler »).
+    /// F7's window is, none: it has its own (« Rechercher », « Annuler »). « Comparer les
+    /// dossiers » takes none either, but for the viewer F3 opens above it.
     pub fn act(&mut self, action: Action, page_rows: u32, columns: u32) -> Effects {
-        if self.advanced.is_some() || self.multi_rename.is_some() || self.compare.is_some() {
+        let compare = self.compare.is_some() && !self.viewing();
+        if self.advanced.is_some() || self.multi_rename.is_some() || compare || self.link.is_some()
+        {
             return Effects::default();
         }
         if let Some(fx) = self.search_action(action) {
@@ -74,6 +77,8 @@ impl Core {
         }
         let mut fx = if self.viewing() {
             self.viewer_action(action)
+        } else if let Some(fx) = self.disk_usage_key(action, page_rows) {
+            fx
         } else {
             self.pane_action(action, page_rows, columns)
         };
@@ -228,8 +233,8 @@ impl Core {
                     self.show_right(None, &mut fx);
                 }
             }
-            // (nothing to swap while the quick view hides a pane)
-            Action::SwapPanes if self.preview.quick => {}
+            // (nothing to swap while the quick view or the measure hides a pane: lot 8, decision 15)
+            Action::SwapPanes if self.preview.quick || self.disk_usage.is_some() => {}
             Action::SwapPanes => {
                 if self.shown() == 1 {
                     self.show_right(None, &mut fx);
@@ -344,7 +349,7 @@ impl Core {
             // one pane, both popups are that pane's)
             Action::DrivesLeft | Action::DrivesRight => {
                 if self.shown() == 2 {
-                    self.uncover(usize::from(action == Action::DrivesRight));
+                    self.uncover(usize::from(action == Action::DrivesRight), &mut fx);
                 }
             }
             // the view's popups, dialogs and command line
@@ -361,7 +366,13 @@ impl Core {
             | Action::History
             | Action::QuickJump(_)
             | Action::QuickFilter => {}
-            Action::QuickView => self.preview.quick = !self.preview.quick,
+            Action::QuickView => {
+                self.preview.quick = !self.preview.quick;
+                if self.preview.quick {
+                    self.disk_usage_close(&mut fx);
+                }
+            }
+            Action::DiskUsage => fx = self.disk_usage_toggle(),
             Action::View => self.open_viewer(),
             Action::Edit => self.edit_cursor(&mut fx),
             // the viewer's, closed; the zoom, the scroll and who has the keyboard are the view's
@@ -396,12 +407,12 @@ impl Core {
             Action::ShowAgents => {}
             // Ctrl M's window (`state/multi_rename.rs`, lot 8)
             Action::MultiRename => self.multi_rename_open(),
-            // « Comparer les dossiers » (`state/compare.rs`, lot 8); no key, menu or palette gives
-            // it until its window comes (lot 8's PR 6: see `Action::is_coded`)
+            // « Comparer les dossiers » (`state/compare.rs`, lot 8), Maj F2 and Ctrl Maj S
             Action::CompareFolders | Action::SyncFolders => return self.compare_open(),
+            // « Créer un lien » (`state/links.rs`, lot 8)
+            Action::CreateLink => return self.link_open(),
             // announced, not done yet: never in the table the views match (lot 6, decision 15)
-            Action::CreateLink
-            | Action::CompareFiles
+            Action::CompareFiles
             | Action::TreeView
             | Action::FlatView
             | Action::FullScreen
@@ -485,6 +496,90 @@ impl Core {
         }
         self.follow_preview(&mut fx);
         fx
+    }
+
+    /// A drag that selects, on the list drawn at `generation` (decisions 144, 161): pressed on
+    /// row `anchor`, now on row `row`. The rows from `anchor` to `row` are marked (never `..`),
+    /// on top of the marks before the drag with Ctrl (`add`); without Ctrl, alone (the marks
+    /// before are unmarked at its first step, as Ctrl Maj A, for Num /). A row the drag left is
+    /// as it was before it: the state keeps those marks, every row's, not only the rows the page
+    /// has. The cursor goes to `row`. Dropped, and the drag ended, for an older generation
+    /// (another order: the rows hold other entries). `first` is the drag's first step: it starts
+    /// from the marks as they are, even when a drag from the same row was left without its end
+    /// (the page reloaded under it).
+    pub fn drag_mark(
+        &mut self,
+        tab: TabId,
+        generation: u64,
+        anchor: u32,
+        row: u32,
+        add: bool,
+        first: bool,
+    ) -> Effects {
+        let mut fx = Effects::default();
+        let Some((p, t)) = self.drawn(tab, generation) else {
+            self.drag = None;
+            return fx;
+        };
+        self.focus(p, t, &mut fx);
+        self.begin();
+        let same = !first
+            && self
+                .drag
+                .as_ref()
+                .is_some_and(|d| d.tab == tab && d.anchor == anchor && d.add == add);
+        if !same {
+            if !add {
+                self.save_marks(p, t);
+                self.tab_mut(p, t).marks.unmark_all();
+                self.rows_changed(p, t);
+            }
+            self.drag = Some(DragMarks {
+                tab,
+                anchor,
+                add,
+                before: self.tab(p, t).marks.clone(),
+                reached: anchor,
+            });
+        }
+        self.move_cursor(p, t, |_, _| row);
+        let to = self.tab(p, t).cursor.row;
+        let Some(drag) = self.drag.as_mut() else {
+            return fx;
+        };
+        let (from, reached) = (drag.anchor, std::mem::replace(&mut drag.reached, to));
+        let swept = from.min(to)..=from.max(to);
+        let tab = &mut self.panes[p].tabs[t];
+        let up = tab.up();
+        let mut changed = false;
+        // the rows swept now, and those swept before that it no longer covers
+        for r in from.min(to).min(reached)..=from.max(to).max(reached) {
+            let Some(i) = tab.list.index_at(r, up) else {
+                continue;
+            };
+            let on = swept.contains(&r) || drag.before.is(i);
+            if tab.marks.is(i) == on {
+                continue;
+            }
+            if on {
+                tab.marks.set(i, true);
+            } else if let Some(e) = tab.list.entries.get(i as usize) {
+                let name = e.name.clone();
+                tab.marks.unmark(i, &name);
+            }
+            changed = true;
+        }
+        if changed {
+            self.rows_changed(p, t);
+        }
+        self.follow_preview(&mut fx);
+        fx
+    }
+
+    /// The drag that selects is over: the button let go, the window left, Échap.
+    pub fn drag_mark_end(&mut self) -> Effects {
+        self.drag = None;
+        Effects::default()
     }
 
     /// « Marquer » (`mark`) or « Démarquer » with the masks `text` (see [`Mask`]) on tab
@@ -708,6 +803,11 @@ impl Core {
                 u32::from(up)
             };
             tab.cursor.place(first, &tab.list, up);
+        }
+        // a listing again (the watch's rescan, Ctrl R) may bring a pasted file: its rename in
+        // place opens (a new listing of the folder has given it up already: `list`)
+        if done && read {
+            self.rename_made(p, t);
         }
         true
     }
@@ -1003,7 +1103,7 @@ impl Core {
         if p >= self.shown() {
             return;
         }
-        self.uncover(p);
+        self.uncover(p, fx);
         self.active_pane = p;
         if self.panes[p].active != t || self.tab(p, t).list.state == ListState::Idle {
             self.show(p, t, fx);
@@ -1018,6 +1118,8 @@ impl Core {
         let filter = self.filter(p, t);
         let place = self.place_known(p, t);
         let tab = self.tab_mut(p, t);
+        // (a pasted file's rename waits for this folder's watch, not for a later visit: decision 121)
+        tab.rename_made = None;
         tab.place = place;
         tab.awaiting = job;
         tab.generation = rows;
@@ -1439,7 +1541,7 @@ impl Core {
     /// does (the menu's « Ouvrir dans l'autre volet »).
     pub(super) fn open_dir_in_pane(&mut self, to: usize, dir: PathBuf, fx: &mut Effects) {
         let (p, _) = self.active();
-        self.uncover(to);
+        self.uncover(to, fx);
         if to == 1 && self.shown() == 1 {
             if self.panes.len() < 2 {
                 // the first time: the right pane opens on the folder
@@ -1779,4 +1881,18 @@ fn line_down(row: u32, rows: u32, line: u32) -> u32 {
     } else {
         row
     }
+}
+
+/// A drag that selects under way ([`Core::drag_mark`]).
+#[derive(Debug, Clone)]
+pub(crate) struct DragMarks {
+    tab: TabId,
+    /// The row pressed.
+    anchor: u32,
+    /// With Ctrl: on top of the marks before.
+    add: bool,
+    /// The tab's marks before the drag (after the unmarking, without Ctrl).
+    before: Marks,
+    /// The row the last step reached.
+    reached: u32,
 }

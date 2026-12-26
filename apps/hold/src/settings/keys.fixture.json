@@ -24,8 +24,8 @@
       {
         "id": "files",
         "label": "Fichiers",
-        "count": 24,
-        "notYet": 2
+        "count": 25,
+        "notYet": 1
       },
       {
         "id": "archives",
@@ -67,7 +67,7 @@
         "id": "windowTools",
         "label": "Fenêtre et outils",
         "count": 9,
-        "notYet": 6
+        "notYet": 4
       }
     ],
     "rows": [
@@ -926,6 +926,28 @@
         ]
       },
       {
+        "action": "diskUsage",
+        "label": "Utilisation du disque",
+        "category": "files",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "diskUsage",
+            "slot": 0,
+            "keys": "Ctrl+Shift+U",
+            "shown": "Ctrl Maj U"
+          },
+          {
+            "action": "diskUsage",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
         "action": "view",
         "label": "Voir",
         "category": "files",
@@ -980,14 +1002,14 @@
           {
             "action": "newFile",
             "slot": 0,
-            "keys": "Shift+F4",
-            "shown": "Maj F4"
+            "keys": "Shift+F7",
+            "shown": "Maj F7"
           },
           {
             "action": "newFile",
             "slot": 1,
-            "keys": null,
-            "shown": null
+            "keys": "Shift+F4",
+            "shown": "Maj F4"
           }
         ]
       },
@@ -1281,7 +1303,7 @@
         "action": "createLink",
         "label": "Créer un lien",
         "category": "files",
-        "notYet": true,
+        "notYet": false,
         "changed": false,
         "parametric": null,
         "cells": [
@@ -2865,7 +2887,7 @@
         "action": "compareFolders",
         "label": "Comparer les dossiers",
         "category": "windowTools",
-        "notYet": true,
+        "notYet": false,
         "changed": false,
         "parametric": null,
         "cells": [
@@ -2887,7 +2909,7 @@
         "action": "syncFolders",
         "label": "Synchroniser les dossiers",
         "category": "windowTools",
-        "notYet": true,
+        "notYet": false,
         "changed": false,
         "parametric": null,
         "cells": [
