@@ -1002,14 +1002,14 @@
           {
             "action": "newFile",
             "slot": 0,
-            "keys": "Shift+F4",
-            "shown": "Maj F4"
+            "keys": "Shift+F7",
+            "shown": "Maj F7"
           },
           {
             "action": "newFile",
             "slot": 1,
-            "keys": null,
-            "shown": null
+            "keys": "Shift+F4",
+            "shown": "Maj F4"
           }
         ]
       },
