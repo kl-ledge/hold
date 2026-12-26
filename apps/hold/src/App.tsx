@@ -586,6 +586,10 @@ export function App() {
         case "zoomIn":
         case "zoomOut":
         case "zoomReset":
+        case "mediaPlay":
+        case "mediaBack":
+        case "mediaForward":
+        case "mediaMute":
           (viewer.current ?? quickView.current)?.run(action);
           return;
         case "contextMenu":
@@ -614,6 +618,7 @@ export function App() {
       viewer: viewing.current,
       covered: coveredNow.current,
       quick: quickView.current?.hasKeyboard() ?? false,
+      media: viewing.current ? (viewer.current?.hasMedia() ?? false) : (quickView.current?.hasMedia() ?? false),
       usage: usageKeys.current,
       tab: (back) => viewer.current?.tab(back),
       scroll: (dx, dy) => quickView.current?.scroll(dx, dy),

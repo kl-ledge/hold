@@ -14,6 +14,8 @@ export interface ViewerHandle {
   run: (action: Action) => void;
   /** Tab: the next button, or the previous one, the first after the last. */
   tab: (back: boolean) => void;
+  /** It plays a video or a sound. */
+  hasMedia: () => boolean;
 }
 
 /**
@@ -77,6 +79,7 @@ export function Viewer({
     ref,
     () => ({
       run: (action) => content.current?.run(action),
+      hasMedia: () => content.current?.hasMedia() ?? false,
       tab: (back) => {
         const buttons = [...(card.current?.querySelectorAll("button") ?? [])];
         const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
