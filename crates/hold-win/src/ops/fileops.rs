@@ -314,6 +314,9 @@ pub struct Tracker {
     pub on_progress: Box<OnProgress>,
     /// The operation stops when this is set.
     pub cancel: Arc<AtomicBool>,
+    /// Set with [`Tracker::cancel`] when Hold closes (spec, decision 129): a copy stopped so keeps
+    /// its journal, and is offered again at the next start. Shared by the operations of one Hold.
+    pub exiting: Arc<AtomicBool>,
     /// (source, result) for every item done: the new copy or the moved item. Used to build
     /// the undo.
     pub results: Mutex<Vec<(PathBuf, PathBuf)>>,
@@ -348,6 +351,9 @@ pub struct Tracker {
     /// The sources Hold's engine left because what has their name in the destination has their
     /// number too: they are taken for one item, reached by two paths.
     pub itself: Mutex<Vec<PathBuf>>,
+    /// The files a resume found at the place of a new file, come there since the cut: they stay,
+    /// and the file meant for their place is not copied ([`super::fastcopy::resume`]).
+    pub came: Mutex<Vec<PathBuf>>,
     /// The fastest Hold's engine may copy, in bytes per second; 0 without limit. Shared, so
     /// that a change holds for the copies under way (`copies.speedLimit`).
     pub limit: Arc<AtomicU64>,
@@ -433,6 +439,7 @@ impl Tracker {
             bytes: Arc::default(),
             on_progress,
             cancel,
+            exiting: Arc::default(),
             results: Mutex::default(),
             paused: Arc::default(),
             ask: None,
@@ -445,6 +452,7 @@ impl Tracker {
             still: None,
             changed: Mutex::default(),
             itself: Mutex::default(),
+            came: Mutex::default(),
             limit: Arc::default(),
             verify: false,
             on_verify: None,
@@ -1717,6 +1725,31 @@ pub fn new_text_file_quietly(dir: &Path, name: &str) -> std::io::Result<PathBuf>
         .write(true)
         .create_new(true)
         .open(&p)?;
+    Ok(p)
+}
+
+/// A new file `name` in `dir` holding `bytes` (a text or a picture pasted, lot 8), never over
+/// anything there: a name taken is `AlreadyExists`, for the caller to try another. Without the
+/// shell and without asking for rights: what Windows refuses is the error. A file that could
+/// not be written whole is taken away again (it is the one just made).
+///
+/// # Errors
+///
+/// Windows' refusal; `AlreadyExists` for a taken name; `ERROR_INVALID_NAME` for a name Windows
+/// would read otherwise.
+pub fn new_file_with(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    use std::io::Write;
+    let p = dir.join(name);
+    refuse_misread_name(&p, name)?;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&p)?;
+    if let Err(e) = file.write_all(bytes).and_then(|()| file.flush()) {
+        drop(file);
+        let _ = std::fs::remove_file(&p);
+        return Err(e);
+    }
     Ok(p)
 }
 

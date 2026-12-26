@@ -175,8 +175,22 @@ pub const SHARES_READ_ONLY: &str =
     "Un partage ne se crée ni ne se supprime depuis Hold : ouvrez-le pour en gérer le contenu.";
 /// The same for WSL's distributions.
 pub const DISTRIBUTIONS_READ_ONLY: &str = "Une distribution Linux ne se crée ni ne se supprime depuis Hold : ouvrez-la pour en gérer le contenu.";
+/// The alert line once a drop has started a copy (lot 8, « Au lâcher »).
+pub const DROP_COPY_STARTED: &str =
+    "Copie lancée : elle passe par la file des copies. Ctrl Z l'annule.";
+/// The same for a move.
+pub const DROP_MOVE_STARTED: &str =
+    "Déplacement lancé : il passe par la file des copies. Ctrl Z l'annule.";
 /// Why nothing is written in an archive.
 pub const ARCHIVE_READ_ONLY: &str = "Cette archive est en lecture seule.";
+
+/// Why Ctrl V writes no text nor picture in an archive or in a search's results (lot 8).
+pub const NO_PASTE_HERE: &str = "Pas de collage ici.";
+/// What Ctrl V says when the clipboard holds nothing at all (lot 8).
+pub const CLIPBOARD_EMPTY: &str = "Le presse-papiers est vide.";
+/// What Ctrl V says when the clipboard holds only formats Hold does not write (lot 8).
+pub const CLIPBOARD_UNKNOWN: &str =
+    "Le presse-papiers ne contient ni fichiers, ni texte, ni image.";
 
 /// What Ctrl C says in an archive, whose files no other program can be given.
 pub const COPY_OUT_INSTEAD: &str =

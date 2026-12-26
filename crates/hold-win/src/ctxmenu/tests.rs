@@ -148,7 +148,7 @@ fn hold_rows_come_back_as_custom_and_the_background_has_its_view_menu() {
     let (items, chosen) = on_menu_thread(move |owner| {
         let extras = extras_for(MenuFor::Background {
             view: View::Icons,
-            can_paste: false,
+            paste: hold_core::paste::PasteKind::Nothing,
         });
         let (session, items) = build(owner, &ShellTarget::Background(dir), false, &extras).unwrap();
         let refresh = items
