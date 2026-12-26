@@ -2,7 +2,45 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
-## Unreleased
+## 0.9.7 - 2026-12-26
+
+Files can be dragged and dropped: between the two panes, onto a folder, a tab, a drive or a favourite, and to or from the Explorer, the Desktop or any program that takes files. As in the Explorer, the same drive moves and another drive copies; Ctrl copies, Maj moves, Alt makes shortcuts. The folder aimed at takes a coral border and the dragged picture says what the drop will do, or why it is refused. The drop goes through the copies' queue and Ctrl Z undoes it; with the right button, a menu asks what to do; Échap cancels.
+
+The preview plays videos and sounds, in the quick preview and in the viewer: Espace plays and pauses, ← and → go back and forward 5 seconds, M cuts the sound. Nothing starts by itself, and a format the WebView cannot read is said.
+
+Prepared, not visible yet: adding, deleting, renaming and making folders inside an archive; still the duplicates.
+
+Tried: the tests on Linux and on Windows, and the release's smoke test on Windows. Not tried by hand in Hold's window on Windows: a real OLE drag outside the test machine (with the Explorer, the Desktop, a mail), the right button's menu and Alt with a real mouse, video and sound playback outside the test machine.
+
+### Features
+
+- drag and drop, in Hold and with other programs: one or several entries (the marks when the dragged entry is one of them, otherwise itself alone) to the other pane, a folder of a pane, a tab, or a drive or favourite of the sidebar; out to the Explorer, the Desktop, a mail or any program that takes files, and in from them. The rule is the Explorer's: the same drive moves, another drive copies; Ctrl copies, Maj moves, Alt makes `.lnk` shortcuts. The dragged picture says « Copier dans Projets », « Déplacer dans Projets » or « Créer des raccourcis dans Projets », and the folder aimed at takes a coral border; a folder into itself, a read-only archive and search results are refused with the reason. The drop goes straight to the copies' queue, without F5's window; conflicts ask as usual, and Ctrl Z undoes it. With the right button, the drop opens « Copier ici », « Déplacer ici », « Créer des raccourcis ici », « Annuler », the left button's choice in bold. Échap cancels the drag
+- a video or a sound in the quick preview (Ctrl Q) and in the viewer (F3) has a player: Espace plays and pauses, ← and → go back and forward 5 seconds, M cuts and gives back the sound; there, they go to the player before scrolling or the next file, and ↑ ↓ still change files in the viewer. The preview opens paused on the first picture. A codec the WebView lacks shows the file as a format not read
+
+### Changes
+
+- the reading threads are asked their priority, so an archive test no longer fails on a busy machine
+- docs: the remote sources plan and ADR 0008; lot 8's tab sets, detached tabs and conversion become later ideas
+
+## 0.9.6 - 2026-12-26
+
+Two folders can be compared and made the same: Maj F2 or Ctrl Maj S opens « Comparer les dossiers » on the two panes' folders, a line per name with the way each file would go, and « Synchroniser… » copies through the copies' queue, Ctrl Z included. Ctrl Maj U measures a folder in the other pane: a map of the sizes and the list from the biggest down, filled while the walk goes on. Ctrl Maj F5 makes links: shortcuts, symbolic links, junctions or hard links, each greyed with its reason when Windows would refuse it.
+
+Ctrl V in a folder writes a copied text or picture as a new file; Maj F7 makes a new file, as Maj F4 still does; the mouse's side buttons go back and forward, and a drag from the list's background selects. A copy cut short by a crash, a power cut or Hold closed comes back at the next start, as a card to resume or to discard.
+
+Prepared, not visible yet: drag and drop, video and sound in the preview, and the duplicates.
+
+Tried: the tests on Linux and on Windows, and the release's smoke test on Windows. Not tried by hand in Hold's window on Windows: Comparer and Synchroniser on a real disk, the measure of a big drive, the four kinds of link (a symbolic link with and without the developer mode), Ctrl V with a real clipboard, the mouse's side buttons, a copy resumed after a real crash.
+
+### Features
+
+- « Comparer les dossiers » (Maj F2, Ctrl Maj S) on the two panes' folders: « Sous-dossiers », « Par contenu (plus lent) », « Ignorer la date » and « Asymétrique » (unchecked at each opening); a line per name, left and right face to face, with `→`, `←`, `≠` (a click chooses a way), `=` and, asymmetric, `×`; the lines by name, both sides interleaved, folders first, numbers read as numbers; filters that show or hide; the summary at the bottom. « Synchroniser… » lists what will be copied each way and what goes to the recycle bin, then copies through the copies' queue; Ctrl Z undoes it. « Marquer dans les volets » marks what would be copied; F3 opens a line's files in the viewer
+- « Utilisation du disque » (Ctrl Maj U) measures the folder under the cursor in the other pane, as the quick preview does: the path, the total and the counts, a map of the sizes coloured by type, and the list from the biggest down with its share. The walk runs apart, at low priority, with « Arrêter »; junctions and symbolic links are not followed, an unreadable folder counts for 0 and is said. Tab gives it the keyboard, as a click in it does; Entrée enters a folder, Retour arrière goes up to the folder measured, Échap or Ctrl Maj U closes it
+- « Créer un lien » (Ctrl Maj F5) makes, in the other pane's folder, a shortcut (.lnk, by default), a symbolic link, a junction or a hard link of the marked entries; what Windows would refuse is greyed with its reason, a name already taken is refused on its line, Ctrl Z removes them. Hold never asks for elevation
+- Ctrl V in a folder, when the clipboard holds a text or a picture and no files: « Texte collé 2026-12-26 11-40.txt » (UTF-8) or « Image collée … .png », opened for renaming; the menu says « Coller le texte » or « Coller l'image »; Ctrl Z sends it to the recycle bin
+- copies cut short by a crash, a power cut or Hold closed come back at the next start: the copies window opens with a card for each, « 812 sur 1 248 fichiers · coupée le 25/12 à 10:58 », « Reprendre » (the choices already made kept, each file checked at the end) or « Abandonner » (what is copied stays, the temporary files go). A drive that is not plugged greys « Reprendre » and says so. Nothing starts again by itself
+- the mouse's side buttons go back and forward in the pane under the mouse, which becomes the active one; a drag of the left button from an unselected entry or from the list's background selects the entries it crosses (with Ctrl, it adds to the selection; Num / gives back the one before)
+- Maj F7 makes a new text file too; Maj F4 still does
 
 ### Changes
 

@@ -174,7 +174,7 @@ pub use disk_usage::{DiskUsageJob, MAX_USAGE_ROWS, NO_DISK_USAGE};
 pub use drops::DropHint;
 pub use duplicates::{
     DupCopyView, DupGroupView, DuplicatesJob, DuplicatesView, KeepCopy, LOWER_THE_MINIMUM,
-    NOTHING_MARKED, PROTECTED_TEXT, keep_one_text,
+    MIN_UNREADABLE, NOTHING_MARKED, PROTECTED_TEXT, keep_one_text, parse_min,
 };
 pub use git::{GitJob, GitLine};
 pub use keys::{

@@ -107,16 +107,17 @@ fn why(e: io::Error) -> String {
 }
 
 /// Whether the last part of `name` is one that Hold gives to a file it is writing:
-/// `.hold-<process>-<number>.tmp`, an `a` before the number for an archive, `.part` for a member. (Not
+/// `.hold-<process>-<number>.tmp`, an `a` before the number for an archive, an `e` for an archive
+/// being rewritten ([`edit`](crate::edit)), `.part` for a member. (Not
 /// `.old`: a person's file, set aside while another takes its place.)
-fn is_own_temporary(name: &str) -> bool {
+pub(crate) fn is_own_temporary(name: &str) -> bool {
     let name = name.rsplit('/').next().unwrap_or_default();
     let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
     let ours = || {
         let (process, rest) = name.strip_prefix(".hold-")?.split_once('-')?;
         let (n, kind) = rest.split_once('.')?;
         let n = match kind {
-            "tmp" => n.strip_prefix('a').unwrap_or(n),
+            "tmp" => n.strip_prefix(['a', 'e']).unwrap_or(n),
             "part" => n,
             _ => return None,
         };
@@ -291,8 +292,18 @@ impl<'a> CompressCtx<'a> {
         self.wrote.push((name, item.is_dir, size));
     }
 
+    /// What is in the archive so far, to read it back: emptied.
+    pub(crate) fn take_wrote(&mut self) -> Vec<(String, bool, u64)> {
+        std::mem::take(&mut self.wrote)
+    }
+
+    /// What could not be read and is not in the archive: emptied.
+    pub(crate) fn take_left_out(&mut self) -> Vec<Failure> {
+        self.left_out.drain(..).map(|(_, f)| f).collect()
+    }
+
     /// How many files and how many folders of `items` are in the archive.
-    fn packed(&self, items: &[Item]) -> (u64, u64) {
+    pub(crate) fn packed(&self, items: &[Item]) -> (u64, u64) {
         let out: HashSet<&Path> = self.left_out.iter().map(|(p, _)| p.as_path()).collect();
         let packed = items.iter().filter(|i| !out.contains(&*i.path));
         let (dirs, files): (Vec<&Item>, Vec<&Item>) = packed.partition(|i| i.is_dir);
@@ -320,7 +331,7 @@ impl<'a> CompressCtx<'a> {
 }
 
 /// A member's name as the readers all give it.
-fn as_compared(name: &str) -> String {
+pub(crate) fn as_compared(name: &str) -> String {
     name.replace('\\', "/").trim_end_matches('/').to_string()
 }
 
@@ -391,7 +402,7 @@ fn zstd_level(level: u32) -> i32 {
 }
 
 /// The zstd encoder a tar.zst is written through, for `level` 0 to 9.
-fn zstd_encoder<W: Write>(out: W, level: u32) -> io::Result<zstd::Encoder<'static, W>> {
+pub(crate) fn zstd_encoder<W: Write>(out: W, level: u32) -> io::Result<zstd::Encoder<'static, W>> {
     let mut enc = zstd::Encoder::new(out, zstd_level(level))?;
     // (without it a changed byte gives other files, and nothing tells)
     enc.include_checksum(true)?;
@@ -543,7 +554,7 @@ fn write_archive(
         let (mut part, hidden) = match volume {
             Some(v) => (Part::Split(volume::VolumeWriter::new(final_path, v)?), None),
             None => {
-                let (file, hidden) = create_hidden(final_path).at(final_path)?;
+                let (file, hidden) = create_hidden(final_path, 'a').at(final_path)?;
                 (Part::One(file, final_path.to_path_buf()), Some(hidden))
             }
         };
@@ -639,12 +650,13 @@ fn write_archive(
 const BEGUN_AGAIN: usize = 20;
 
 /// A new file beside `archive`, under a name that nothing has, for the archive to be written into;
-/// and its path. An open that finds anything at the name, a link too, fails.
-fn create_hidden(archive: &Path) -> io::Result<(File, PathBuf)> {
+/// and its path. An open that finds anything at the name, a link too, fails. `tag`: `a` for a new
+/// archive, `e` for one rewritten.
+pub(crate) fn create_hidden(archive: &Path, tag: char) -> io::Result<(File, PathBuf)> {
     static N: AtomicU32 = AtomicU32::new(0);
     loop {
         let n = N.fetch_add(1, Ordering::Relaxed);
-        let name = format!(".hold-{}-a{n}.tmp", std::process::id());
+        let name = format!(".hold-{}-{tag}{n}.tmp", std::process::id());
         let at = archive.with_file_name(name);
         match fs::create_new(&at) {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
@@ -1021,7 +1033,6 @@ fn write_7z(
     dict: Option<u64>,
     ctx: &mut CompressCtx,
 ) -> Result<()> {
-    use sevenz_rust2::{ArchiveEntry, SourceReader};
     let cancelled = ctx.cancelled;
     let out = CancelOnWrite {
         inner: part,
@@ -1029,6 +1040,24 @@ fn write_7z(
     };
     let mut sw = sevenz_rust2::ArchiveWriter::new(out)?;
     sw.set_content_methods(sz_content_methods(level, password, true, dict));
+    sz_put_items(&mut sw, items, ctx)?;
+    let finished = sw.finish();
+    if cancelled() {
+        ctx.was_cancelled = true;
+        return Err(ArchiveError::Cancelled);
+    }
+    finished?.flush()?;
+    Ok(())
+}
+
+/// Writes `items` into `sw`, with the methods it has: folders and empty files first, the others in
+/// solid blocks.
+pub(crate) fn sz_put_items<W: Write + Seek>(
+    sw: &mut sevenz_rust2::ArchiveWriter<W>,
+    items: &[Item],
+    ctx: &mut CompressCtx,
+) -> Result<()> {
+    use sevenz_rust2::{ArchiveEntry, SourceReader};
     // folders and empty files carry no data
     // (asked again: an empty log may have been written to since it was collected)
     let holds_data =
@@ -1104,12 +1133,6 @@ fn write_7z(
         }
         r?;
     }
-    let finished = sw.finish();
-    if cancelled() {
-        cell.borrow_mut().was_cancelled = true;
-        return Err(ArchiveError::Cancelled);
-    }
-    finished?.flush()?;
     Ok(())
 }
 
@@ -1183,7 +1206,7 @@ fn tar_metadata(header: &mut tar::Header, meta: &Metadata) -> Option<i64> {
 /// Adds an entry named `name`. One that has more than ASCII is said to be UTF-8, in a header of its own
 /// (pax): Windows' `tar.exe` takes the bytes of the entry's header for letters of the PC's code page.
 /// `date`: the one that has to be there too ([`tar_metadata`]).
-fn tar_add<W: Write>(
+pub(crate) fn tar_add<W: Write>(
     tb: &mut tar::Builder<W>,
     header: &mut tar::Header,
     name: &str,

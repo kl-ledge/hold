@@ -19,6 +19,7 @@ import { AgentsPanel } from "./views/AgentsPanel";
 import { AccountDialog } from "./views/AccountDialog";
 import { ConflictDialog } from "./views/ConflictDialog";
 import { CopiesWindow } from "./views/CopiesWindow";
+import { DragDrop } from "./views/DragDrop";
 import { FunctionBar } from "./views/FunctionBar";
 import { Summary } from "./views/Summary";
 import { useMedia } from "./lib/useNarrow";
@@ -585,6 +586,10 @@ export function App() {
         case "zoomIn":
         case "zoomOut":
         case "zoomReset":
+        case "mediaPlay":
+        case "mediaBack":
+        case "mediaForward":
+        case "mediaMute":
           (viewer.current ?? quickView.current)?.run(action);
           return;
         case "contextMenu":
@@ -613,6 +618,7 @@ export function App() {
       viewer: viewing.current,
       covered: coveredNow.current,
       quick: quickView.current?.hasKeyboard() ?? false,
+      media: viewing.current ? (viewer.current?.hasMedia() ?? false) : (quickView.current?.hasMedia() ?? false),
       usage: usageKeys.current,
       tab: (back) => viewer.current?.tab(back),
       scroll: (dx, dy) => quickView.current?.scroll(dx, dy),
@@ -669,7 +675,7 @@ export function App() {
   // (one key: the same view when it changes side)
   const quick = snapshot?.preview ? <PreviewPane key="preview" ref={quickView} preview={snapshot.preview} paused={snapshot.viewer !== null} /> : null;
   // the measure (Ctrl Maj U) takes the same place; never with the quick view (decision 72)
-  const side = quick ?? (snapshot?.diskUsage ? <DiskUsagePane key="usage" view={snapshot.diskUsage} /> : null);
+  const side = quick ?? (snapshot?.diskUsage ? <DiskUsagePane key="usage" view={snapshot.diskUsage} dups={snapshot.duplicates ?? null} /> : null);
   // decision 127: a click in the measure gives it the keyboard, as in the quick view; a click in
   // the other pane gives the keyboard back to it (Rust's Tab, decision 70, either way)
   const clickKeys = (event: PointerEvent) => {
@@ -767,6 +773,7 @@ export function App() {
       {snapshot?.compare && <CompareDialog key={snapshot.compare.id} view={snapshot.compare} under={snapshot.viewer !== null} />}
       {maskOn && <MaskDialog key={`${maskOn.mark}`} tab={maskOn.tab} mark={maskOn.mark} onClose={closeMask} />}
       {snapshot && <CopiesWindow ops={snapshot.ops} />}
+      {snapshot && <DragDrop />}
       {agents && agentsOn && (
         <AgentsPanel view={agents} byKey={agentsOn.byKey} covered={covered || maskOn !== null} closes={closesAgents} onClose={closeAgents} />
       )}

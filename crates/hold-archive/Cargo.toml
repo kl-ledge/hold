@@ -11,7 +11,8 @@ tar.workspace = true
 flate2.workspace = true
 zstd.workspace = true
 bzip2.workspace = true
-lzma-rust2.workspace = true
+# (the encoder too: a tar.xz is written again when it is changed)
+lzma-rust2 = { workspace = true, features = ["encoder"] }
 zip.workspace = true
 sevenz-rust2.workspace = true
 rarchive.workspace = true
@@ -36,8 +37,6 @@ rustix = { workspace = true, features = ["fs"] }
 hadris-iso = { workspace = true, features = ["write"] }
 hadris-fs = { workspace = true, features = ["std"] }
 hadris-udf = { workspace = true, features = ["write"] }
-# (so does the xz writer: Hold only reads that format)
-lzma-rust2 = { workspace = true, features = ["encoder"] }
 
 [lints]
 workspace = true

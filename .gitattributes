@@ -1,5 +1,6 @@
 * text=auto eol=lf
 *.png binary
+tools/smoke/media/** binary
 crates/hold-archive/tests/data/** -text
 vendor/** linguist-vendored
 docs/mockups/canvas/** linguist-documentation
