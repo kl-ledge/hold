@@ -16,6 +16,8 @@ import type {
   CompareLines,
   CompareLineView,
   CompareView,
+  SyncConfirmView,
+  SyncPartView,
   Content,
   Crumb,
   CutCard,
@@ -30,6 +32,9 @@ import type {
   OpsView,
   PaneView,
   PreviewView,
+  DiskUsageView,
+  UsageRowView,
+  UsageCellView,
   QuestionView,
   RenameView,
   ResultsTab,
@@ -150,6 +155,7 @@ const UNIT_ACTIONS: readonly string[] = [
   "complete",
   "clearLine",
   "quickView",
+  "diskUsage",
   "viewerPrevious",
   "viewerNext",
   "viewerOpen",
@@ -420,6 +426,18 @@ const isCompareCounts = (value: unknown) =>
   isRecord(value) && isCount(value.right) && isCount(value.left) && isCount(value.differs) && isCount(value.equal) && isCount(value.bin);
 const isCompareEnd = (value: unknown) =>
   isRecord(value) && isFlag(value.stopped) && isCount(value.unreadable) && isCount(value.linksNotEntered) && isCount(value.tooDeep);
+const isSyncPart = (value: unknown): value is SyncPartView =>
+  isRecord(value) && typeof value.label === "string" && isNullableString(value.extra) && isFlag(value.on) && isFlag(value.enabled);
+const isSyncConfirm = (value: unknown): value is SyncConfirmView =>
+  isRecord(value) &&
+  isSyncPart(value.toRight) &&
+  isSyncPart(value.toLeft) &&
+  (value.bin === null || isSyncPart(value.bin)) &&
+  isStrings(value.binPaths) &&
+  isStrings(value.notes) &&
+  isFlag(value.checking) &&
+  typeof value.button === "string" &&
+  isFlag(value.canGo);
 export function isCompareView(value: unknown): value is CompareView {
   return (
     isRecord(value) &&
@@ -435,7 +453,9 @@ export function isCompareView(value: unknown): value is CompareView {
     isNullableString(value.busy) &&
     isFlag(value.canSync) &&
     isNullableString(value.alert) &&
-    (value.end === null || isCompareEnd(value.end))
+    (value.end === null || isCompareEnd(value.end)) &&
+    isNullableString(value.endNote) &&
+    (value.confirm === null || isSyncConfirm(value.confirm))
   );
 }
 const isCompareSide = (value: unknown) =>
@@ -704,6 +724,49 @@ function isContent(value: unknown): value is Content {
   }
 }
 
+function isDiskUsage(value: unknown): value is DiskUsageView {
+  return (
+    isRecord(value) &&
+    typeof value.path === "string" &&
+    typeof value.running === "boolean" &&
+    isCount(value.filesSoFar) &&
+    isCount(value.total) &&
+    isCount(value.files) &&
+    isCount(value.folders) &&
+    Array.isArray(value.rows) &&
+    value.rows.every(isUsageRow) &&
+    Array.isArray(value.cells) &&
+    value.cells.every(isUsageCell) &&
+    isCount(value.cursor) &&
+    typeof value.keys === "boolean" &&
+    typeof value.canGoUp === "boolean" &&
+    isCount(value.unreadable) &&
+    isCount(value.onlineOnly) &&
+    typeof value.stopped === "boolean" &&
+    typeof value.gone === "boolean"
+  );
+}
+
+function isUsageRow(value: unknown): value is UsageRowView {
+  return (
+    isRecord(value) &&
+    typeof value.name === "string" &&
+    isCount(value.size) &&
+    typeof value.share === "number" &&
+    isCount(value.files) &&
+    typeof value.dir === "boolean"
+  );
+}
+
+function isUsageCell(value: unknown): value is UsageCellView {
+  return (
+    isRecord(value) &&
+    (value.row === null || isCount(value.row)) &&
+    isCount(value.rest) &&
+    [value.x, value.y, value.w, value.h].every((n) => typeof n === "number")
+  );
+}
+
 function isPreview(value: unknown): value is PreviewView {
   return (
     isRecord(value) &&
@@ -793,6 +856,7 @@ export function isSnapshot(value: unknown): value is Snapshot {
     (value.agents === null || isAgents(value.agents)) &&
     (value.dialog === null || isDialog(value.dialog)) &&
     (value.preview === null || isPreview(value.preview)) &&
+    (value.diskUsage === null || isDiskUsage(value.diskUsage)) &&
     (value.viewer === null || isViewer(value.viewer)) &&
     (value.search === null || isSearch(value.search)) &&
     typeof value.indexTip === "string" &&

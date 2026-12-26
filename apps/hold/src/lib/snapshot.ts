@@ -123,6 +123,7 @@ export type Action =
   | "complete"
   | "clearLine"
   | "quickView"
+  | "diskUsage"
   | "viewerPrevious"
   | "viewerNext"
   | "viewerOpen"
@@ -503,6 +504,45 @@ export interface CompareView {
   alert: string | null;
   /** How the last comparison ended; `null` while one runs. */
   end: CompareEndView | null;
+  /** What the last comparison left aside, in words, after the bilan (« Comparaison arrêtée : tout n’a pas été vu. 2 emplacements illisibles. »); `null` when it saw everything, or while one runs. */
+  endNote: string | null;
+  /** « Synchroniser… »'s confirmation, while it is open. */
+  confirm: SyncConfirmView | null;
+}
+
+/** A box of « Synchroniser… »'s confirmation (`compareSyncSet`): « Copier vers la droite », « Copier vers la gauche », « Envoyer à la corbeille, à droite ». */
+export type SyncPart = "right" | "left" | "bin";
+
+/** One box of « Synchroniser… »'s confirmation. */
+export interface SyncPartView {
+  /** `Copier vers la droite : 4 fichiers, 12,4 Mo`. */
+  label: string;
+  /** The small line under it (`Asymétrique : la gauche ne change pas.`). */
+  extra: string | null;
+  /** Checked (never while it is greyed). */
+  on: boolean;
+  /** It can be checked: greyed when there is nothing to do there, or in « Asymétrique » for the left. */
+  enabled: boolean;
+}
+
+/** « Synchroniser… »'s confirmation. */
+export interface SyncConfirmView {
+  /** « Copier vers la droite ». */
+  toRight: SyncPartView;
+  /** « Copier vers la gauche ». */
+  toLeft: SyncPartView;
+  /** « Envoyer à la corbeille, à droite »; `null` when nothing goes there. */
+  bin: SyncPartView | null;
+  /** The items sent to the recycle bin, name by name: their whole paths, on the right. */
+  binPaths: string[];
+  /** What the recycle bin refuses, one sentence by drive. */
+  notes: string[];
+  /** The recycle bin has not answered yet: the button waits. */
+  checking: boolean;
+  /** « Synchroniser », or « Synchroniser et supprimer 2 fichiers ». */
+  button: string;
+  /** The button can be pressed: something to do, and the recycle bin has answered. */
+  canGo: boolean;
 }
 
 /** One side of a line of « Comparer les dossiers ». */
@@ -654,6 +694,8 @@ export interface Snapshot {
   dialog: DialogView | null;
   /** The quick view (Ctrl Q), or `null` while closed: in the place of the inactive pane, or at the right of the only one. `panes` keeps the pane it hides. */
   preview: PreviewView | null;
+  /** Utilisation du disque (Ctrl Maj U, lot 8), or `null` while closed: in the place of the inactive pane, as the quick view, which it closes. */
+  diskUsage: DiskUsageView | null;
   /** The viewer (F3), or `null` while closed. */
   viewer: ViewerView | null;
   /** « Rechercher partout » (Ctrl F), while it has the cursor or a text; `null` otherwise. */
@@ -1236,6 +1278,65 @@ export type Content =
   /** It could not be read: the whole sentence. */
   | { kind: "failed"; message: string };
 
+/** Utilisation du disque (lot 8): the folder seen, its map and its list. Tab gives it the keyboard (decision 70), which Rust routes. */
+export interface DiskUsageView {
+  /** The folder seen: the one measured, or one below it. */
+  path: string;
+  /** The walk goes on: « Mesure… N fichiers » and « Arrêter ». */
+  running: boolean;
+  /** Files found so far. */
+  filesSoFar: number;
+  /** The folder seen: its total in bytes. */
+  total: number;
+  /** Files below the folder seen. */
+  files: number;
+  /** Folders below the folder seen, at every depth. */
+  folders: number;
+  /** Its entries, the biggest first (500 at most). */
+  rows: UsageRowView[];
+  /** The map, in 0..1 both ways: one cell a row, the smallest entries in one last cell. */
+  cells: UsageCellView[];
+  /** The row under the pane's cursor. */
+  cursor: number;
+  /** The pane has the keyboard (Tab). */
+  keys: boolean;
+  /** Retour arrière goes up: the folder seen is below the one measured. */
+  canGoUp: boolean;
+  /** Folders that could not be listed: « 3 dossiers illisibles : non comptés. » */
+  unreadable: number;
+  /** OneDrive files online only, counted by their size, never read. */
+  onlineOnly: number;
+  /** The walk was stopped (Arrêter, or the drive went away): the totals are what it found. */
+  stopped: boolean;
+  /** The drive went away during the walk. */
+  gone: boolean;
+}
+
+/** A line of the measure's list. */
+export interface UsageRowView {
+  name: string;
+  /** A file's size, a folder's total, in bytes. */
+  size: number;
+  /** Its part of the folder seen, 0..1. */
+  share: number;
+  /** Files in it; 1 for a file. */
+  files: number;
+  /** A folder: Entrée goes into it. */
+  dir: boolean;
+}
+
+/** A cell of the measure's map, in 0..1. */
+export interface UsageCellView {
+  /** The row it draws; `null` for the cell of the smallest entries. */
+  row: number | null;
+  /** How many entries the last cell holds (« 50 autres »); 0 for a row's cell. */
+  rest: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 /** What the quick view or the viewer shows of an entry. */
 export interface PreviewView {
   /** What to ask the text or the bytes with. */
@@ -1716,7 +1817,7 @@ export interface KeysView {
   /** Lines changed: « + 2 changements ». */
   changes: number;
   categories: KeyCategoryView[];
-  /** The 132 lines, in order. */
+  /** The 133 lines, in order. */
   rows: KeyRow[];
   schemeDiff: SchemeDiffRow[];
   /** From the last `keymapPreview`; `null` before one, after an import, once the window closes. */

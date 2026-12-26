@@ -9,6 +9,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use hold_core::disk_tree::{
+    Chunk, DiskTree, Listed, TopEntry, Uncounted, UsageNews, UsageProgress,
+};
 use hold_core::drive::{Drive, DriveKind};
 use hold_core::entry::{Entry, EntryKind, attrs};
 use hold_core::favorites::{Favorite, written};
@@ -196,6 +199,67 @@ fn previews_match_fixture() {
     let all = serde_json::json!({ "previews": previews, "viewer": viewer });
     let got = serde_json::to_string_pretty(&all).unwrap() + "\n";
     check(&fixture("previews.json"), &got);
+}
+
+/// Utilisation du disque while it walks and once stopped, with the cell of the smallest entries,
+/// folders unreadable and files online only: their own fixture, `snapshot.json` keeping it closed.
+#[test]
+fn disk_usage_matches_fixture() {
+    let mut core = state();
+    // (on `..`: the folder shown, a path the same on Linux and Windows)
+    core.act(Action::First, 20, 1);
+    let job = core.disk_usage_toggle().disk_usage.unwrap();
+    let top = |name: &str, size, dir, done| TopEntry {
+        name: name.into(),
+        size,
+        files: 3,
+        dir,
+        done,
+    };
+    let progress = UsageProgress {
+        files: 1234,
+        uncounted: Uncounted::default(),
+        top: vec![
+            top("target", 900, true, false),
+            top("Cargo.toml", 1, false, true),
+        ],
+    };
+    core.on_disk_usage(job.token, UsageNews::Progress(progress));
+    let running = core.snapshot().disk_usage.unwrap();
+    let listed = |name: &str, size, dir| Listed {
+        name: name.into(),
+        size,
+        dir,
+    };
+    let mut entries = vec![
+        listed("target", 0, true),
+        listed("Cargo.toml", 4_000, false),
+    ];
+    entries.extend((0..3).map(|i| listed(&format!("note{i}.md"), 2, false)));
+    let n = entries.len();
+    let chunks = vec![
+        Chunk::new(1, 0, &entries),
+        Chunk::new(
+            n as u32 + 1,
+            1,
+            &[listed("debug", 0, true), listed("app.exe", 96_000, false)],
+        ),
+    ];
+    let uncounted = Uncounted {
+        unreadable: 3,
+        online_only: 2,
+    };
+    let tree = DiskTree::assemble(&job.root, n + 3, chunks, uncounted, true);
+    let done = UsageNews::Done {
+        tree: Arc::new(tree),
+        gone: false,
+    };
+    core.on_disk_usage(job.token, done);
+    core.act(Action::OtherPane, 20, 1);
+    let stopped = core.snapshot().disk_usage.unwrap();
+    let all = serde_json::json!({ "running": running, "stopped": stopped });
+    let got = serde_json::to_string_pretty(&all).unwrap() + "\n";
+    check(&fixture("disk_usage.json"), &got);
 }
 
 /// The « Agents » panel with a line in each state, and each question of an agent on screen: their
@@ -415,6 +479,133 @@ fn rows_match_fixture() {
     let page = core.rows(tab.id, tab.generation, 0, 128).unwrap();
     let got = serde_json::to_string_pretty(&page).unwrap() + "\n";
     check(&fixture("rows.json"), &got);
+}
+
+/// « Comparer les dossiers » open on two panes, its comparison stopped with a line of each sign,
+/// « Asymétrique » checked, a way chosen by hand and a line with its reason: the window's head and
+/// a slice of its lines, their own fixture (the TypeScript guards read it, lot 8 PR 6).
+#[test]
+fn compare_matches_fixture() {
+    use hold_core::compare::{Facts, Line, Sign, Why};
+    use hold_core::keymap::Action;
+    use hold_core::state::{CompareChoices, CompareEnd};
+
+    let pane = |path: &str| PaneSession {
+        tabs: vec![TabSession {
+            path: path.into(),
+            sort: SortSpec::default(),
+            view: View::Details,
+            locked: false,
+        }],
+        active: 0,
+    };
+    let settings = Settings {
+        session: Session {
+            panes: vec![
+                pane(r"D:\Documents\Association"),
+                pane(r"E:\Sauvegarde\Association"),
+            ],
+            active_pane: 0,
+            split: true,
+        },
+        ..Settings::default()
+    };
+    let mut core = Core::new(settings, PathBuf::from(r"C:\Users\moi"), Env::plain());
+    let _ = core.start();
+    let job = core
+        .act(Action::CompareFolders, 20, 1)
+        .compare
+        .expect("a comparison");
+    let at = 1_797_586_860_000;
+    let facts = |name: &str, dir, size, modified_ms| Facts {
+        name: name.into(),
+        dir,
+        size,
+        modified_ms,
+    };
+    let line = |folder: &str, left, right, base, why| Line {
+        folder: folder.into(),
+        left,
+        right,
+        base,
+        why,
+    };
+    let lines = vec![
+        line(
+            "",
+            Some(facts("budget-2027.xlsx", false, 59_597, at + 60_000)),
+            Some(facts("budget-2027.xlsx", false, 53_145, at)),
+            Sign::Right,
+            None,
+        ),
+        line(
+            "",
+            None,
+            Some(facts("brouillon-ag.docx", false, 18_841, at)),
+            Sign::Left,
+            None,
+        ),
+        line(
+            "",
+            Some(facts("compte-rendu.docx", false, 31_744, at)),
+            Some(facts("compte-rendu.docx", false, 34_406, at + 60_000)),
+            Sign::Left,
+            None,
+        ),
+        line(
+            "",
+            Some(facts("membres.csv", false, 13_107, at)),
+            Some(facts("membres.csv", false, 13_107, at)),
+            Sign::Equal,
+            None,
+        ),
+        line(
+            "",
+            Some(facts("Archives", true, 0, at)),
+            Some(facts("Archives", false, 512, at)),
+            Sign::Differs,
+            Some(Why::KindDiffers),
+        ),
+        line(
+            "Photos",
+            Some(facts("repas.jpg", false, 3_040_870, at)),
+            Some(facts("repas.jpg", false, 3_040_870, at)),
+            Sign::Differs,
+            Some(Why::ContentDiffers),
+        ),
+    ];
+    core.on_compare_found(job.token, lines, 1240);
+    core.on_compare_done(
+        job.token,
+        CompareEnd {
+            cancelled: true,
+            unreadable_count: 2,
+            links_not_entered: 1,
+            too_deep: 1,
+            ..CompareEnd::default()
+        },
+    );
+    let head = core.snapshot().compare.unwrap();
+    let id = head.id;
+    // (« Asymétrique » only changes the signs: the lines stay, where any other option compares again)
+    let choices = CompareChoices {
+        asymmetric: true,
+        ..head.options
+    };
+    let _ = core.compare_set(id, choices);
+    // (`repas.jpg`, ≠: turned three times, → ← then nothing)
+    for _ in 0..3 {
+        let _ = core.compare_way(id, 5);
+    }
+    let mut filters = core.snapshot().compare.unwrap().filters;
+    filters.equal = true;
+    let _ = core.compare_filter(id, filters);
+    let all = serde_json::json!({
+        "compare": core.snapshot().compare,
+        "lines": core.compare_lines(id, 0, 200),
+    });
+    let got = serde_json::to_string_pretty(&all).unwrap() + "\n";
+    check(&fixture("compare.json"), &got);
 }
 
 #[test]

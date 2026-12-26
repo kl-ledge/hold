@@ -351,6 +351,9 @@ pub struct Tracker {
     /// The sources Hold's engine left because what has their name in the destination has their
     /// number too: they are taken for one item, reached by two paths.
     pub itself: Mutex<Vec<PathBuf>>,
+    /// The files a resume found at the place of a new file, come there since the cut: they stay,
+    /// and the file meant for their place is not copied ([`super::fastcopy::resume`]).
+    pub came: Mutex<Vec<PathBuf>>,
     /// The fastest Hold's engine may copy, in bytes per second; 0 without limit. Shared, so
     /// that a change holds for the copies under way (`copies.speedLimit`).
     pub limit: Arc<AtomicU64>,
@@ -449,6 +452,7 @@ impl Tracker {
             still: None,
             changed: Mutex::default(),
             itself: Mutex::default(),
+            came: Mutex::default(),
             limit: Arc::default(),
             verify: false,
             on_verify: None,

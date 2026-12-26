@@ -688,6 +688,9 @@ pub fn tally<'a>(lines: impl IntoIterator<Item = (&'a Line, Sign)>, asymmetric: 
     t
 }
 
+/// The alert line when a field of « Comparer les dossiers » is left empty.
+pub const TWO_FOLDERS_TYPED: &str = "Indiquez les deux dossiers à comparer.";
+
 /// What the window says while the walk runs: « Comparaison… 1 240 fichiers lus ».
 pub fn busy_text(seen: u64) -> String {
     if seen <= 1 {
