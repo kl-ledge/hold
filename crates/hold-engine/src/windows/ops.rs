@@ -19,8 +19,8 @@ use hold_core::ops::messages;
 use hold_core::ops::queue::Lanes;
 use hold_core::ops::request::same_volume;
 use hold_core::ops::{
-    About, CheckFailed, Done, Failure, Mode, OnConflict, Outcome, Progress, Resolve, Source, Stamp,
-    Step, Work,
+    About, CheckFailed, CutCopy, Done, Failure, Mode, OnConflict, Outcome, Progress, Resolve,
+    Source, Stamp, Step, Work,
 };
 use hold_core::path;
 use hold_core::state::{Conflict, Facts, RoomChoice};
@@ -41,12 +41,18 @@ pub struct WinOps {
     pub(super) tables: Arc<Tables>,
     /// Where a file of an archive goes to be opened.
     pub(super) temp: Arc<TempDir>,
+    /// Set while Hold closes: the copies stopped then keep their journal (lot 8, decision 129).
+    exiting: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl WinOps {
     /// Reading the archives through `tables`, and opening their files from `temp`.
     pub fn new(tables: Arc<Tables>, temp: Arc<TempDir>) -> Self {
-        Self { tables, temp }
+        Self {
+            tables,
+            temp,
+            exiting: Arc::default(),
+        }
     }
 }
 
@@ -129,6 +135,13 @@ impl OpSource for WinOps {
             } => run.unpack(archives, dest, (*on_conflict, &given(asked, answers))),
             Work::Check { archives } => run.check(archives),
             Work::Steps(steps) => run.steps(steps),
+            Work::Resume {
+                journal,
+                mode,
+                sources,
+                verify,
+                ..
+            } => run.resume(journal, *mode, sources, *verify),
         }
         run.stamp();
         let unanswered = std::mem::take(&mut *lock(&run.unanswered));
@@ -189,6 +202,37 @@ impl OpSource for WinOps {
             path::file_name(path)
                 .map_or_else(|| path.to_string_lossy().into_owned(), |n| n.to_string()),
         )
+    }
+
+    fn exiting(&self, yes: bool) {
+        self.exiting
+            .store(yes, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn interrupted(&self) -> Vec<CutCopy> {
+        let ms = |t: Option<std::time::SystemTime>| {
+            t.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0))
+        };
+        (fastcopy::interrupted().into_iter())
+            .map(|i| CutCopy {
+                mode: match i.kind {
+                    Transfer::Copy => Mode::Copy,
+                    Transfer::Move => Mode::Move,
+                },
+                cut_ms: ms(i.cut),
+                journal: i.journal,
+                sources: i.sources,
+                dest: i.dest,
+                files: i.files,
+                done: i.done,
+                verify: i.verify,
+            })
+            .collect()
+    }
+
+    fn discard(&self, journal: &Path) {
+        fastcopy::discard(journal);
     }
 }
 
@@ -776,6 +820,7 @@ impl<'a> Run<'a> {
     fn tracker(&mut self, questions: Option<(OnConflict, &Given)>) -> Arc<Tracker> {
         self.skips = matches!(questions, Some((OnConflict::Skip, _)));
         let mut t = Tracker::new(Box::new(|_, _, _| {}), self.ctl.cancel_flag());
+        t.exiting = self.on.exiting.clone();
         t.paused = self.ctl.pause_flag();
         t.limit = self.ctl.limit_flag();
         t.verify = self.ctl.verify();
@@ -966,6 +1011,17 @@ impl<'a> Run<'a> {
         } else {
             self.out.fatal = Some(self.why(e));
         }
+    }
+
+    /// Carries on a copy or a move an earlier Hold left cut off (lot 8): nothing is asked, each copy
+    /// checked as when it started (`verify`).
+    fn resume(&mut self, journal: &Path, mode: Mode, sources: &[Source], verify: bool) {
+        let mut t = self.tracker(None);
+        if let Some(t) = Arc::get_mut(&mut t) {
+            t.verify = verify;
+        }
+        let result = fastcopy::resume(journal, t.clone());
+        self.collect(&t, mode, result, sources);
     }
 
     fn transfer(&mut self, mode: Mode, sources: &[Source], dest: &Path, how: (OnConflict, &Given)) {

@@ -158,8 +158,14 @@ mod tests {
                 fields(&["F", "1"])
             ]
         );
-        // appending after a reopen keeps the earlier records
+        // appending after a reopen keeps the earlier records; what comes after the corrupt tail is
+        // not read (a resume appends only after `rewrite`)
         let mut w = Writer::append(&p).unwrap();
+        w.record(&["F", "9"]).unwrap();
+        w.sync().unwrap();
+        drop(w);
+        assert_eq!(read(&p).unwrap(), r);
+        let mut w = rewrite(&p, &r).unwrap();
         w.record(&["F", "9"]).unwrap();
         w.sync().unwrap();
         drop(w);
