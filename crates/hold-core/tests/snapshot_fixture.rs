@@ -364,6 +364,50 @@ fn agents_match_fixture() {
     check(&fixture("agents.json"), &got);
 }
 
+/// The copies an earlier Hold left cut off (lot 8): one whose drives are there, one whose
+/// destination drive is not plugged in. Their own fixture, for PR 13's cards, shown before
+/// `SHOW_CUT_COPIES` is on.
+#[test]
+fn cut_copies_match_fixture() {
+    use hold_core::ops::{CutCopy, Mode};
+
+    let mut core = state();
+    core.show_cut_copies();
+    // (cut on 2026-12-25 at 10:58 UTC)
+    let cut_ms = 1_798_196_280_000;
+    core.on_interrupted(vec![
+        CutCopy {
+            journal: r"C:\Users\moi\AppData\Local\dev.hold.app\journal\4812-1798195000000-0.jrn"
+                .into(),
+            mode: Mode::Copy,
+            sources: vec![r"D:\Photos\2026".into()],
+            dest: r"C:\Sauvegarde".into(),
+            files: 1248,
+            done: 812,
+            cut_ms,
+            verify: false,
+        },
+        CutCopy {
+            journal: r"C:\Users\moi\AppData\Local\dev.hold.app\journal\4812-1798195600000-1.jrn"
+                .into(),
+            mode: Mode::Move,
+            sources: vec![
+                r"C:\Scans\2024".into(),
+                r"C:\Scans\2025".into(),
+                r"C:\Scans\factures.pdf".into(),
+            ],
+            dest: r"F:\Archives".into(),
+            files: 340,
+            done: 51,
+            cut_ms,
+            verify: true,
+        },
+    ]);
+    let all = serde_json::json!({ "ops": core.snapshot().ops });
+    let got = serde_json::to_string_pretty(&all).unwrap() + "\n";
+    check(&fixture("cut_copies.json"), &got);
+}
+
 #[test]
 fn rows_match_fixture() {
     let core = state();
