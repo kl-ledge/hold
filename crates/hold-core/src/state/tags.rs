@@ -4,7 +4,8 @@
 //! ([`Core::tags_follow`]); what goes to the bin or is deleted keeps them too, as orphans
 //! (« Les retirer »), so that a file brought back finds its colours again.
 //!
-//! Masked on main until PR 32 (decision 216): nothing here reaches the snapshot or the rows.
+//! Masked on main until PR 32 (decision 216): nothing here reaches the snapshot, and the rows
+//! carry the tags only once the view asked for them ([`Core::tags_show`]).
 
 use std::path::PathBuf;
 
@@ -19,6 +20,38 @@ impl Core {
     /// The tags read from disk, once at start.
     pub fn set_tags(&mut self, tags: TagStore) {
         self.tags = tags;
+        self.tag_rows_changed();
+    }
+
+    /// The view shows the tags in its rows (PR 32): from now on, the pages of rows carry them
+    /// (`RowsPage::tags`) and the lists are asked again when they change.
+    pub fn tags_show(&mut self) -> Effects {
+        if !self.tags_shown {
+            self.tags_shown = true;
+            self.tag_rows_changed();
+        }
+        Effects::default()
+    }
+
+    /// `f` changes the tags; when it did, the lists shown are asked again.
+    fn tags_edit(&mut self, f: impl FnOnce(&mut TagStore)) {
+        let before = self.tags.revision();
+        f(&mut self.tags);
+        if self.tags.revision() != before {
+            self.tag_rows_changed();
+        }
+    }
+
+    /// The tags changed: the lists shown are asked again, when the view shows tags.
+    fn tag_rows_changed(&mut self) {
+        if !self.tags_shown {
+            return;
+        }
+        for p in 0..self.panes.len() {
+            for t in 0..self.panes[p].tabs.len() {
+                self.rows_changed(p, t);
+            }
+        }
     }
 
     /// Changes each time the tags do: the writer compares it.
@@ -42,18 +75,19 @@ impl Core {
         if self.tags.is_empty() {
             return;
         }
-        for d in done {
-            match d {
-                Done::Moved { from, to } | Done::Renamed { from, to } => self.tags.moved(from, to),
-                Done::RenamedAll { dir, names } => {
-                    for (from, to) in names {
-                        self.tags
-                            .moved(&path::join(dir, from), &path::join(dir, to));
+        self.tags_edit(|tags| {
+            for d in done {
+                match d {
+                    Done::Moved { from, to } | Done::Renamed { from, to } => tags.moved(from, to),
+                    Done::RenamedAll { dir, names } => {
+                        for (from, to) in names {
+                            tags.moved(&path::join(dir, from), &path::join(dir, to));
+                        }
                     }
+                    _ => {}
                 }
-                _ => {}
             }
-        }
+        });
     }
 
     /// « Étiquette › <couleur> » in tab `tab`: on the marked entries, else the one under the
@@ -61,14 +95,14 @@ impl Core {
     /// are no files of the disk).
     pub fn tag_toggle(&mut self, tab: TabId, color: TagColor) -> Effects {
         let paths = self.tag_targets(tab);
-        self.tags.toggle(&paths, color);
+        self.tags_edit(|tags| tags.toggle(&paths, color));
         Effects::default()
     }
 
     /// « Étiquette › Sans étiquette » in tab `tab`: their colours come off.
     pub fn tag_clear(&mut self, tab: TabId) -> Effects {
         let paths = self.tag_targets(tab);
-        self.tags.clear(&paths);
+        self.tags_edit(|tags| tags.clear(&paths));
         Effects::default()
     }
 
@@ -80,7 +114,7 @@ impl Core {
 
     /// « Les retirer »: the tags of `paths`, found missing off the state's lock, are forgotten.
     pub fn tags_forget(&mut self, paths: &[PathBuf]) -> Effects {
-        self.tags.forget(paths);
+        self.tags_edit(|tags| tags.forget(paths));
         Effects::default()
     }
 

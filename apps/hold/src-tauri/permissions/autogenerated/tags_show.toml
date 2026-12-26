@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tags-show"
+description = "Enables the tags_show command without any pre-configured scope."
+commands.allow = ["tags_show"]
+
+[[permission]]
+identifier = "deny-tags-show"
+description = "Denies the tags_show command without any pre-configured scope."
+commands.deny = ["tags_show"]

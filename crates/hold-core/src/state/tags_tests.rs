@@ -241,3 +241,43 @@ fn tags_reach_neither_the_snapshot_nor_the_rows() {
     assert!(core.tags_revision() > 0, "the tags did change");
     assert_eq!(shown(&core), before);
 }
+
+/// Once the view asks (PR 32), the rows carry their colours, and a change asks the list again.
+#[test]
+fn once_shown_the_rows_carry_the_tags_and_a_change_asks_for_them_again() {
+    let mut core = sample();
+    core.set_tags(tagged());
+    let tags_of_rows = |core: &Core| {
+        let v = tab_view(core);
+        core.rows(v.id, v.generation, 0, 100).expect("rows").tags
+    };
+    assert_eq!(tags_of_rows(&core), None, "not asked: absent");
+    let before = tab_view(&core).generation;
+    core.tags_show();
+    assert_ne!(tab_view(&core).generation, before, "asked again");
+    // `..`, docs, a.txt, b.txt, c.txt
+    let none = Vec::new();
+    assert_eq!(
+        tags_of_rows(&core),
+        Some(vec![
+            none.clone(),
+            none.clone(),
+            none.clone(),
+            none.clone(),
+            vec![TagColor::Red]
+        ])
+    );
+    let before = tab_view(&core).generation;
+    act(&mut core, Action::Last);
+    let tab = tab_view(&core).id;
+    core.tag_toggle(tab, TagColor::Blue);
+    assert_ne!(tab_view(&core).generation, before, "asked again");
+    assert_eq!(
+        tags_of_rows(&core).unwrap()[4],
+        [TagColor::Red, TagColor::Blue]
+    );
+    // a name changed: the rows do not
+    let before = tab_view(&core).generation;
+    core.tag_rename(TagColor::Blue, "Urgent");
+    assert_eq!(tab_view(&core).generation, before);
+}

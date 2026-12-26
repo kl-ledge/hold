@@ -74,6 +74,7 @@ fn main() {
             "disk_usage_enter",
             "disk_usage_up",
             "disk_usage_stop",
+            "tags_show",
             "tag_toggle",
             "tag_clear",
             "tag_rename",
