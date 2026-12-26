@@ -160,3 +160,25 @@ test("drag and drop (lot 8) asks with the core's own shapes, and a hint that is 
   await ipc.dragOut(["D:\\x\\a.txt"]);
   expect(invoke).toHaveBeenCalledWith("drag_out", { paths: ["D:\\x\\a.txt"] });
 });
+
+test("what the page asks while it drags (PR 15): the keys, the paths carried, a row's folder; anything else is refused", async () => {
+  invoke.mockResolvedValueOnce({ ctrl: false, shift: true, alt: false, right: true });
+  expect(await ipc.dragKeys()).toEqual({ ctrl: false, shift: true, alt: false, right: true });
+  expect(invoke).toHaveBeenLastCalledWith("drag_keys");
+  invoke.mockResolvedValueOnce({ ctrl: false, shift: true, alt: false });
+  await expect(ipc.dragKeys()).rejects.toThrow("invalid drag keys");
+
+  invoke.mockResolvedValueOnce(["D:\\a", "D:\\b"]);
+  expect(await ipc.dragPaths(3, 8, 2)).toEqual(["D:\\a", "D:\\b"]);
+  expect(invoke).toHaveBeenLastCalledWith("drag_paths", { tab: 3, generation: 8, row: 2 });
+  invoke.mockResolvedValueOnce(["D:\\a", 4]);
+  await expect(ipc.dragPaths(3, 8, 2)).rejects.toThrow("invalid drag paths");
+
+  invoke.mockResolvedValueOnce("D:\\Projets");
+  expect(await ipc.rowFolder(3, 8, 1)).toBe("D:\\Projets");
+  expect(invoke).toHaveBeenLastCalledWith("row_folder", { tab: 3, generation: 8, row: 1 });
+  invoke.mockResolvedValueOnce(null);
+  expect(await ipc.rowFolder(3, 8, 5)).toBeNull();
+  invoke.mockResolvedValueOnce(7);
+  await expect(ipc.rowFolder(3, 8, 5)).rejects.toThrow("invalid row folder");
+});
