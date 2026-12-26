@@ -5232,6 +5232,13 @@ input:focus-visible {
 .hold-cmpf-row.is-current > .hold-cmpf-n:first-child {
   box-shadow: inset 3px 0 0 var(--at-coral);
 }
+.hold-cmpf-t[contenteditable] {
+  outline: none;
+  cursor: text;
+}
+.hold-cmpf-t[contenteditable]:focus {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--at-coral) 55%, transparent);
+}
 .hold-cmpf-t mark {
   background: color-mix(in srgb, var(--warning) 38%, transparent);
   color: inherit;
