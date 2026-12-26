@@ -47,7 +47,7 @@ use hold_core::listing::{FolderSize, ListError, TabId};
 use hold_core::messages::{self, OpenFailure};
 use hold_core::ops::queue::Lanes;
 use hold_core::ops::{OpId, Outcome};
-use hold_core::paste::Clipped;
+use hold_core::paste::{Clipped, Pasted};
 use hold_core::path;
 use hold_core::rows::RowsPage;
 use hold_core::search::{Hit, Query, RootState, is_system, rank};
@@ -647,6 +647,12 @@ impl Hub {
         lock(&self.inner.core).drop_hint(tab, into, items, keys)
     }
 
+    /// What the drag picture says while a text or a picture without files (a browser's) hovers
+    /// tab `tab`, or `into` (decision 213): read under the lock, no disk.
+    pub fn content_hint(&self, tab: TabId, into: Option<PathBuf>) -> hold_core::state::DropHint {
+        lock(&self.inner.core).content_hint(tab, into)
+    }
+
     /// The paths a drag pressed on row `row` of tab `tab`'s list drawn at `generation` takes
     /// out of Hold (lot 8): read under the lock, no disk.
     pub fn drag_paths(&self, tab: TabId, generation: u64, row: u32) -> Vec<PathBuf> {
@@ -685,6 +691,13 @@ impl Hub {
                     inner.intent(move |core| core.on_drop(tab, into, items, keys));
                 }
             });
+    }
+
+    /// A text or a picture dropped onto tab `tab`, or `into`, from a program that gives no
+    /// files (a browser: decision 212): written as Ctrl V writes it.
+    pub fn drop_content(&self, tab: TabId, into: Option<PathBuf>, content: Pasted) {
+        let at_ms = crate::clip::now_ms();
+        self.intent(move |core| core.on_dropped_content(tab, into, content, at_ms));
     }
 
     /// Where the drives go: into the state, then a snapshot.

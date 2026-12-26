@@ -161,6 +161,16 @@ test("drag and drop (lot 8) asks with the core's own shapes, and a hint that is 
   expect(invoke).toHaveBeenCalledWith("drag_out", { paths: ["D:\\x\\a.txt"] });
 });
 
+test("a text or a picture from a browser (decisions 212, 213): the picture's words, then the drop, by tab and folder only", async () => {
+  invoke.mockResolvedValueOnce({ kind: "will", effect: "copy", label: "Coller dans Projets" });
+  expect(await ipc.contentHint(3, "D:\\Projets")).toEqual({ kind: "will", effect: "copy", label: "Coller dans Projets" });
+  expect(invoke).toHaveBeenLastCalledWith("content_hint", { tab: 3, into: "D:\\Projets" });
+  invoke.mockResolvedValueOnce({ kind: "refused" });
+  await expect(ipc.contentHint(3, null)).rejects.toThrow("invalid drop hint");
+  await ipc.dropContent(3, null);
+  expect(invoke).toHaveBeenLastCalledWith("drop_content", { tab: 3, into: null });
+});
+
 test("what the page asks while it drags (PR 15): the keys, the paths carried, a row's folder; anything else is refused", async () => {
   invoke.mockResolvedValueOnce({ ctrl: false, shift: true, alt: false, right: true });
   expect(await ipc.dragKeys()).toEqual({ ctrl: false, shift: true, alt: false, right: true });
