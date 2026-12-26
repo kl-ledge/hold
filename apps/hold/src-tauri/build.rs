@@ -42,6 +42,8 @@ fn main() {
             "op_resume",
             "op_cancel",
             "op_dismiss",
+            "cut_resume",
+            "cut_discard",
             "ops_window",
             "answer_conflict",
             "answer_room",
