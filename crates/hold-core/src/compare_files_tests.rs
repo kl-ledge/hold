@@ -192,6 +192,17 @@ fn a_text_is_written_back_as_it_was_read() {
     let mut t = text("\u{feff}a\r\nb\r\n");
     t.splice(1..2, vec!["é".into()]);
     assert_eq!(t.encode(), "\u{feff}a\r\né\r\n".as_bytes());
+    // (review, M1 of 0bfd5199) a line added after the last one of a text without an end after
+    // it: the old last line takes an end, the new one has none
+    let mut t = text("a\r\nb\nc");
+    t.replace_all("a\nb\nc\nd");
+    assert_eq!(t.encode(), b"a\r\nb\nc\r\nd");
+    let mut t = text("a\nb");
+    t.splice(2..2, vec!["c".into()]);
+    assert_eq!(t.encode(), b"a\nb\nc");
+    let mut t = text("a");
+    t.replace_all("x\na");
+    assert_eq!(t.encode(), b"x\na");
 }
 
 #[test]
