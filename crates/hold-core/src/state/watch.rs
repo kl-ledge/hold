@@ -244,6 +244,7 @@ impl Core {
         tab.list = super::tab::Listing::new(applied.entries, applied.order, true);
         let up = tab.up();
         tab.cursor.resolve(&tab.list, up);
+        self.regroup(p, t);
         for gone in &forgotten {
             self.forget_kept(gone);
         }

@@ -70,6 +70,9 @@ pub struct TabSession {
     /// Locked (« Verrouiller l'onglet »).
     #[serde(default)]
     pub locked: bool,
+    /// « Regrouper par » (lot 8); not written while « Rien ».
+    #[serde(default, skip_serializing_if = "crate::groups::GroupBy::is_none")]
+    pub group_by: crate::groups::GroupBy,
 }
 
 /// One pane's tabs.
@@ -421,6 +424,7 @@ mod tests {
             sort: SortSpec::default(),
             view: View::Details,
             locked: false,
+            group_by: Default::default(),
         }
     }
 

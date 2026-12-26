@@ -295,48 +295,50 @@ fn run(source: &Arc<dyn SizeSource>, shared: &Arc<Mutex<Inner>>, walk: &Walk) {
 /// Shift Enter, the checks of a folder) is one write.
 pub const KEPT_WRITE_AFTER: Duration = Duration::from_secs(2);
 
-struct KeptShared {
-    path: PathBuf,
-    /// The table waiting to be written.
-    pending: Mutex<Option<Vec<(PathBuf, Kept)>>>,
+/// What writes the content of a [`LaterWriter`] to its file.
+type Save<T> = Box<dyn Fn(&T) -> std::io::Result<()> + Send + Sync>;
+
+/// A file written on a thread of its own, the latest content only, a while after a change, so
+/// that a burst of changes is one write: `sizes.json` ([`KeptWriter`]) and `tags.json`.
+struct LaterShared<T> {
+    /// What to write, and where; what failed goes to `log`.
+    save: Save<T>,
+    /// The content waiting to be written.
+    pending: Mutex<Option<T>>,
     wake: Condvar,
     /// Held while writing.
     writing: Mutex<()>,
     log: Box<dyn Fn(&str) + Send + Sync>,
 }
 
-impl KeptShared {
+impl<T> LaterShared<T> {
     fn write_pending(&self) {
         let _writing = lock(&self.writing);
-        let Some(entries) = lock(&self.pending).take() else {
+        let Some(content) = lock(&self.pending).take() else {
             return;
         };
-        if let Err(e) = sizes_cache::save(&self.path, &entries) {
-            (self.log)(&format!("sizes: save failed: {e}"));
+        if let Err(e) = (self.save)(&content) {
+            (self.log)(&format!("save failed: {e}"));
         }
     }
 }
 
-/// Writes the kept folder sizes (`sizes.json`) on a `hold-sizes-file` thread: the latest
-/// table only, [`KEPT_WRITE_AFTER`] after a change.
-pub struct KeptWriter {
-    shared: Arc<KeptShared>,
+/// Writes a file on a thread named `name`: the latest content offered only, `after` a change.
+pub struct LaterWriter<T> {
+    shared: Arc<LaterShared<T>>,
 }
 
-impl KeptWriter {
-    /// A writer to `path`; `log` takes what failed.
-    pub fn start(path: PathBuf, log: impl Fn(&str) + Send + Sync + 'static) -> Self {
-        Self::start_after(path, KEPT_WRITE_AFTER, log)
-    }
-
-    /// [`start`](Self::start), waiting `after` before each write.
-    pub fn start_after(
-        path: PathBuf,
+impl<T: Send + 'static> LaterWriter<T> {
+    /// A writer that `save`s, waiting `after` before each write, on a thread named `name`;
+    /// `log` takes what failed.
+    pub fn start(
+        name: &str,
         after: Duration,
+        save: impl Fn(&T) -> std::io::Result<()> + Send + Sync + 'static,
         log: impl Fn(&str) + Send + Sync + 'static,
     ) -> Self {
-        let shared = Arc::new(KeptShared {
-            path,
+        let shared = Arc::new(LaterShared {
+            save: Box::new(save),
             pending: Mutex::new(None),
             wake: Condvar::new(),
             writing: Mutex::new(()),
@@ -344,7 +346,7 @@ impl KeptWriter {
         });
         let weak = Arc::downgrade(&shared);
         let _ = std::thread::Builder::new()
-            .name("hold-sizes-file".into())
+            .name(name.into())
             .spawn(move || {
                 loop {
                     let Some(shared) = weak.upgrade() else {
@@ -376,15 +378,50 @@ impl KeptWriter {
         Self { shared }
     }
 
-    /// Hands the table to write (the most recent first); returns at once.
-    pub fn offer(&self, entries: Vec<(PathBuf, Kept)>) {
-        *lock(&self.shared.pending) = Some(entries);
+    /// Hands the content to write; returns at once.
+    pub fn offer(&self, content: T) {
+        *lock(&self.shared.pending) = Some(content);
         self.shared.wake.notify_one();
     }
 
     /// Writes what waits now, on this thread: before Hold exits.
     pub fn flush(&self) {
         self.shared.write_pending();
+    }
+}
+
+/// Writes the kept folder sizes (`sizes.json`) on a `hold-sizes-file` thread: the latest
+/// table only, [`KEPT_WRITE_AFTER`] after a change.
+pub struct KeptWriter(LaterWriter<Vec<(PathBuf, Kept)>>);
+
+impl KeptWriter {
+    /// A writer to `path`; `log` takes what failed.
+    pub fn start(path: PathBuf, log: impl Fn(&str) + Send + Sync + 'static) -> Self {
+        Self::start_after(path, KEPT_WRITE_AFTER, log)
+    }
+
+    /// [`start`](Self::start), waiting `after` before each write.
+    pub fn start_after(
+        path: PathBuf,
+        after: Duration,
+        log: impl Fn(&str) + Send + Sync + 'static,
+    ) -> Self {
+        Self(LaterWriter::start(
+            "hold-sizes-file",
+            after,
+            move |entries: &Vec<(PathBuf, Kept)>| sizes_cache::save(&path, entries),
+            move |line| log(&format!("sizes: {line}")),
+        ))
+    }
+
+    /// Hands the table to write (the most recent first); returns at once.
+    pub fn offer(&self, entries: Vec<(PathBuf, Kept)>) {
+        self.0.offer(entries);
+    }
+
+    /// Writes what waits now, on this thread: before Hold exits.
+    pub fn flush(&self) {
+        self.0.flush();
     }
 }
 
