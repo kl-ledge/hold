@@ -372,6 +372,9 @@ export function CompareFilesDialog({ view }: { view: CompareFilesView }) {
   const box = useRef<HTMLDivElement>(null);
   const text = useRef<HTMLDivElement>(null);
   const asking = useRef(false);
+  // (the snapshot's last view, for what answers later than its render)
+  const latest = useRef(view);
+  latest.current = view;
   const lines = view.state === "lines";
   // (« Lecture des deux fichiers… » after 300 ms only, as a slow folder's in the panes: no flash on a quick opening)
   const [slow, setSlow] = useState(false);
@@ -390,7 +393,7 @@ export function CompareFilesDialog({ view }: { view: CompareFilesView }) {
     asking.current = true;
     void compareFilesLines(view.id, start, Math.max(SLICE, upTo + 1 - start))
       .then((slice) => {
-        if (slice === null || slice.version < view.version) return;
+        if (slice === null || slice.version < latest.current.version) return;
         const had = shown.current;
         // (an answer older than the rows on screen never replaces them; a later slice of another version is left too)
         if (slice.version < had.version || (start > 0 && slice.version !== had.version)) return;
@@ -449,6 +452,9 @@ export function CompareFilesDialog({ view }: { view: CompareFilesView }) {
   const caret = useRef<{ side: FileSide; at: number } | null>(null);
   const shown = useRef(rows);
   const reading = useRef<Promise<void> | null>(null);
+  const flushing = useRef<Promise<boolean>>(Promise.resolve(false));
+  // (each side's text last sent)
+  const sent = useRef<Partial<Record<FileSide, string>>>({});
   useEffect(() => () => clearTimeout(timer.current), []);
   /** The cells of a side on screen, in order. */
   const cells = (side: FileSide) => [...(text.current?.querySelectorAll<HTMLElement>(`[data-edit$=":${side}"]`) ?? [])];
@@ -484,7 +490,11 @@ export function CompareFilesDialog({ view }: { view: CompareFilesView }) {
    * read first. Rust counts again, and the next version comes with its rows.
    * @returns Whether something was sent.
    */
-  const flush = async (): Promise<boolean> => {
+  const flush = (): Promise<boolean> => {
+    flushing.current = sendTyped();
+    return flushing.current;
+  };
+  const sendTyped = async (): Promise<boolean> => {
     clearTimeout(timer.current);
     if (typing.current.size === 0) return false;
     await readAll();
@@ -497,11 +507,17 @@ export function CompareFilesDialog({ view }: { view: CompareFilesView }) {
     }
     const sides = [...typing.current];
     typing.current.clear();
+    let unchanged = true;
     for (const side of sides) {
       const byCell = new Map(cells(side).map((cell) => [cell.dataset.edit, cell.textContent ?? ""]));
       const whole = all.rows.flatMap((row, i) => (row[side] ? [byCell.get(`${i}:${side}`) ?? row[side].text] : [])).join("\n");
+      unchanged &&= sent.current[side] === whole;
+      sent.current[side] = whole;
       send("compare_files_edit", compareFilesEdit(view.id, side, whole));
     }
+    // (the text sent before, again: Rust makes no newer version, so the recount's rows left while typing are asked again
+    // (review-qa, m1); another text brings its own version)
+    if (unchanged && shown.current.version < latest.current.version) fetch(0, shown.current.total + SLICE);
     return true;
   };
   const onInput = (event: React.FormEvent<HTMLDivElement>) => {
@@ -567,6 +583,8 @@ export function CompareFilesDialog({ view }: { view: CompareFilesView }) {
     setAsk(null);
     setRefusal(null);
     try {
+      // (a sending under way first: the save never goes before the last edit)
+      await flushing.current;
       for (const [n, side] of sides.entries()) {
         const saved = await compareFilesSave(view.id, side, force && n === 0);
         if (saved.kind === "saved") continue;
