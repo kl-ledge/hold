@@ -12,16 +12,20 @@
 
 use std::path::{Path, PathBuf};
 
-use hold_core::dnd::{DragKeys, DropEffect};
-use windows::Win32::Foundation::HWND;
+use hold_core::dnd::{DragKeys, DragNext, DropEffect, drag_next};
+use windows::Win32::Foundation::{
+    DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, HWND, S_OK,
+};
 use windows::Win32::System::Com::{CoTaskMemFree, IDataObject};
 use windows::Win32::System::Ole::{
-    DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, OleInitialize, OleUninitialize,
+    DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, IDropSource, IDropSource_Impl,
+    OleInitialize, OleUninitialize,
 };
+use windows::Win32::System::SystemServices::{MK_LBUTTON, MK_RBUTTON, MODIFIERKEYS_FLAGS};
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetKeyboardState, SetKeyboardState, VK_CONTROL, VK_LBUTTON, VK_MENU,
-    VK_RBUTTON, VK_SHIFT,
+    GetAsyncKeyState, GetKeyboardState, SetKeyboardState, VK_CONTROL, VK_ESCAPE, VK_LBUTTON,
+    VK_MENU, VK_RBUTTON, VK_SHIFT,
 };
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
@@ -31,6 +35,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetSystemMetrics, GetWindowThreadProcessId, SM_SWAPBUTTON,
 };
 use windows::core::PCWSTR;
+use windows_core::{BOOL, HRESULT, implement};
 
 use crate::trace::trace;
 use crate::wide::wide;
@@ -179,16 +184,58 @@ fn drag_data(owner: HWND, data: &IDataObject) -> anyhow::Result<Option<DropEffec
     let attached = ui != 0 && ui != me && unsafe { AttachThreadInput(me, ui, true) }.as_bool();
     buttons_into_key_state();
     let allowed = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
-    // SAFETY: `data` is a live data object of this apartment; no drop source of our own (the
-    // shell makes one), and the call returns once the drag ends.
+    // SAFETY: reads the asynchronous state of one key, for nothing but to clear its « pressed
+    // since » bit: an Échap pressed before the drag must not cancel it at the loop's first
+    // question.
+    // https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-getasynckeystate
+    let _ = unsafe { GetAsyncKeyState(i32::from(VK_ESCAPE.0)) };
+    let source: IDropSource = Source.into();
+    // SAFETY: `data` is a live data object of this apartment and `source` a live drop source;
+    // the call returns once the drag ends.
     // https://learn.microsoft.com/windows/win32/api/shlobj_core/nf-shlobj_core-shdodragdrop
-    let done = unsafe { SHDoDragDrop(Some(owner), data, None, allowed) };
+    let done = unsafe { SHDoDragDrop(Some(owner), data, &source, allowed) };
     if attached {
         // SAFETY: undoes the join above, between the same threads.
         // https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-attachthreadinput
         let _ = unsafe { AttachThreadInput(me, ui, false) };
     }
     Ok(effect_of(done?))
+}
+
+/// The drag's source, which Windows' loop asks whether to go on, drop or stop.
+///
+/// The shell's own source cancels on the Échap its loop hears, and the loop hears only the keys
+/// of the drag's thread: the page has the keyboard, so Échap went to the page and the drag went
+/// on until the button was let go, which dropped (the smoke's « Échap during a drag », run
+/// 51921184632). This one also reads Échap from the keyboard's state, whichever window has it.
+#[implement(IDropSource)]
+struct Source;
+
+impl IDropSource_Impl for Source_Impl {
+    fn QueryContinueDrag(&self, escape: BOOL, keys: MODIFIERKEYS_FLAGS) -> HRESULT {
+        // SAFETY: reads the asynchronous state of one key; no memory is handed over. The high
+        // bit: down now; the low bit: pressed since the last call (a press and release between
+        // two of the loop's questions).
+        // https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-getasynckeystate
+        let state = unsafe { GetAsyncKeyState(i32::from(VK_ESCAPE.0)) } as u16;
+        let held = state & 0x8001 != 0;
+        let button = keys.0 & (MK_LBUTTON.0 | MK_RBUTTON.0) != 0;
+        match drag_next(escape.as_bool(), held, button) {
+            DragNext::Go => S_OK,
+            DragNext::Drop => DRAGDROP_S_DROP,
+            DragNext::Cancel => {
+                trace!(
+                    "drag: Échap, heard by the loop {}, read from the keyboard {held}",
+                    escape.as_bool()
+                );
+                DRAGDROP_S_CANCEL
+            }
+        }
+    }
+
+    fn GiveFeedback(&self, _effect: DROPEFFECT) -> HRESULT {
+        DRAGDROP_S_USEDEFAULTCURSORS
+    }
 }
 
 /// What the place dropped on did, from the effect Windows returns.

@@ -208,6 +208,9 @@ pub enum Action {
     /// the inactive pane, or that pane back (lot 8). With the keyboard in the measure (Tab),
     /// the state takes ↑ ↓, Entrée, Retour arrière, Échap there.
     DiskUsage,
+    /// « Chercher les doublons » (lot 8, PR 21), no key by default: the search in the measure
+    /// open, as its button. Masked until the front's PR (decision 201).
+    FindDuplicates,
     /// F3: the viewer on the entry under the cursor; nothing on `..`.
     View,
     /// F4: the file under the cursor in the editor; in the viewer, its file.
@@ -465,6 +468,7 @@ impl Action {
                 | Action::NewWindow
                 | Action::MainMenu
                 | Action::Help
+                | Action::FindDuplicates // (decision 201: this line unmasks it)
         )
     }
 
@@ -1408,8 +1412,8 @@ mod tests {
     #[test]
     fn shortcuts_md_counts_its_actions() {
         let text = include_str!("../../../../docs/shortcuts.md");
-        assert!(text.contains("133 actions au total."));
-        assert_eq!(shortcuts_md().len(), 133, "one line per action");
+        assert!(text.contains("134 actions au total."));
+        assert_eq!(shortcuts_md().len(), 134, "one line per action");
         for label in ["Annuler", "Rétablir", "Menu contextuel"] {
             assert!(shortcuts_md().contains_key(label), "{label}");
         }
@@ -1559,7 +1563,9 @@ mod tests {
         // the lines not done yet: greyed, their keys those of the document, reserved
         let all = all_defaults(KeyScheme::Hold);
         let not_yet: Vec<&CatalogLine> = CATALOG.iter().filter(|l| l.not_yet()).collect();
-        assert_eq!(not_yet.len(), lines.len() - DONE.len());
+        // (« Chercher les doublons » is masked until PR 21's front, decision 201: not in DONE)
+        let unmasked = usize::from(Action::FindDuplicates.is_coded());
+        assert_eq!(not_yet.len(), lines.len() - DONE.len() - unmasked);
         for line in not_yet {
             let want: BTreeSet<String> = md[line.label].iter().map(|k| from_md(k)).collect();
             let got: BTreeSet<String> = all

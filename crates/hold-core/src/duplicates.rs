@@ -55,7 +55,7 @@ pub struct Dup {
 pub struct Group {
     /// The size of each copy.
     pub size: u64,
-    /// The copies, by path.
+    /// The copies, the oldest first, then by path ([`order`]).
     pub files: Vec<Dup>,
 }
 
@@ -194,17 +194,23 @@ pub fn merge_links<T, K: PartialEq>(
     out
 }
 
-/// Groups by waste, biggest first; then by size and the first path, so that the order is the
-/// same every time. The copies of a group go by path.
+/// Groups by waste, biggest first; then by size and their smallest path, so that the order is
+/// the same every time. The copies of a group go from the oldest to the newest (last write),
+/// then by path, as the mockup draws them (scene 15).
 pub fn order(groups: &mut [Group]) {
     for g in groups.iter_mut() {
-        g.files.sort_by(|a, b| a.path.cmp(&b.path));
+        g.files.sort_by(|a, b| {
+            a.modified_ms
+                .cmp(&b.modified_ms)
+                .then_with(|| a.path.cmp(&b.path))
+        });
     }
+    let smallest = |g: &Group| g.files.iter().map(|d| d.path.clone()).min();
     groups.sort_by(|a, b| {
         b.wasted()
             .cmp(&a.wasted())
             .then(b.size.cmp(&a.size))
-            .then_with(|| a.files[0].path.cmp(&b.files[0].path))
+            .then_with(|| smallest(a).cmp(&smallest(b)))
     });
 }
 
