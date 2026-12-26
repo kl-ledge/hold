@@ -215,6 +215,23 @@ fn away_and_back_opens_no_late_rename() {
 }
 
 #[test]
+fn the_rename_opens_when_the_watch_s_rescan_brings_the_file() {
+    // (review-qa2's remark: the watch overflowed right after the paste, so the file comes by
+    // the listing again, not by a change)
+    let mut core = sample();
+    let tab = tab_view(&core).id;
+    let job = paste(&mut core, text("bonjour")).unwrap();
+    created(&mut core, &job, &format!(r"D:\x\{TEXT_NAME}"));
+    assert_eq!(tab_view(&core).rename, None, "not listed yet");
+    let w = core.watches().into_iter().find(|w| w.tab == tab).unwrap();
+    let fx = core.on_changes(w.tab, w.epoch, Changes::Rescan);
+    Feed::of(&fx).batch(&mut core, vec![file("a.txt", 1), file(TEXT_NAME, 7)], true);
+    let rename = tab_view(&core).rename.expect("the rename field opens");
+    assert_eq!(rename.value, TEXT_NAME);
+    assert_eq!(under_cursor(&core), TEXT_NAME);
+}
+
+#[test]
 fn ctrl_z_sends_the_pasted_file_to_the_bin_in_one_step() {
     let mut core = sample();
     let job = paste(&mut core, text("bonjour")).unwrap();
