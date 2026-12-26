@@ -1385,7 +1385,7 @@ export interface DuplicatesView {
   summary: string;
   /** « 3 fichiers illisibles : sautés. »; empty when none was. */
   skippedText: string;
-  /** « Aucun doublon de 1 Mo ou plus dans C:\ »; empty unless it found nothing. */
+  /** « Aucun doublon de 1 Mo ou plus dans C: »; empty unless it found nothing. */
   noneText: string;
   /** The refusal said: « Gardez au moins un exemplaire de IMG_2041.jpg. »; empty when none. */
   say: string;
