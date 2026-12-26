@@ -490,6 +490,11 @@
       "context": "list"
     },
     {
+      "keys": "Ctrl+Shift+F5",
+      "action": "createLink",
+      "context": "list"
+    },
+    {
       "keys": "Shift+Delete",
       "action": "deletePermanent",
       "context": "list"
@@ -1171,6 +1176,7 @@
   "indexTip": "",
   "advanced": null,
   "multiRename": null,
+  "link": null,
   "compare": null,
   "settings": {
     "file": {
