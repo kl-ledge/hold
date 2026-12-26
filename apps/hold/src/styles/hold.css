@@ -1245,6 +1245,27 @@ input:focus-visible {
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--at-coral) 45%, transparent);
 }
 
+/* A remote source's line ends with its button (« Réessayer », « Reconnecter »). */
+.hold-alert-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.hold-alert-button {
+  flex: none;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  background: var(--at-raise);
+  font-size: var(--text-sm);
+}
+
+/* A pane whose connection is lost keeps its list, at half (sources distantes). */
+.hold-pane.is-offline .hold-list,
+.hold-pane.is-offline .hold-grid {
+  opacity: 0.5;
+}
+
 .hold-alert svg {
   flex: none;
   fill: none;
