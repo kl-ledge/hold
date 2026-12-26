@@ -442,6 +442,18 @@ pub struct TabView {
     /// the tab is not grouped.
     #[serde(default, skip_serializing_if = "crate::groups::GroupBy::is_none")]
     pub group_by: crate::groups::GroupBy,
+    /// The tab shows its folder flat (Ctrl B): its rows are those of `results`' kind, with the
+    /// « Dossier » column under the folder it started from; `path`, `drive` and `crumbs` are that
+    /// folder's, and `results` is `None`.
+    pub flat: Option<FlatTab>,
+}
+
+/// What a flat view shows besides its list (spec `2026-12-26-hold-vue-a-plat-design.md`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlatTab {
+    /// The folder it started from.
+    pub root: String,
 }
 
 /// A folder of the history popup.
@@ -752,8 +764,10 @@ impl Core {
 
     /// A pane's active tab; `tree`, the favourites, for its star.
     fn tab_view(&self, tab: &Tab, tree: &[Favorite]) -> TabView {
-        let dir = tab.path();
-        let results = self.results_view(tab);
+        // (a flat view shows the folder it started from, not its results' path)
+        let flat = tab.flat_root();
+        let dir = flat.unwrap_or(tab.path());
+        let results = self.results_view(tab).filter(|_| flat.is_none());
         let drive = match results {
             Some(_) => String::new(),
             None => path::drive_label(dir),
@@ -873,6 +887,9 @@ impl Core {
             results,
             git: tab.git.line(),
             group_by: tab.group_by,
+            flat: flat.map(|root| FlatTab {
+                root: root.to_string_lossy().into_owned(),
+            }),
         }
     }
 }
