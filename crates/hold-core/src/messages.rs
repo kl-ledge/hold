@@ -175,6 +175,12 @@ pub const SHARES_READ_ONLY: &str =
     "Un partage ne se crée ni ne se supprime depuis Hold : ouvrez-le pour en gérer le contenu.";
 /// The same for WSL's distributions.
 pub const DISTRIBUTIONS_READ_ONLY: &str = "Une distribution Linux ne se crée ni ne se supprime depuis Hold : ouvrez-la pour en gérer le contenu.";
+/// The alert line once a drop has started a copy (lot 8, « Au lâcher »).
+pub const DROP_COPY_STARTED: &str =
+    "Copie lancée : elle passe par la file des copies. Ctrl Z l'annule.";
+/// The same for a move.
+pub const DROP_MOVE_STARTED: &str =
+    "Déplacement lancé : il passe par la file des copies. Ctrl Z l'annule.";
 /// Why nothing is written in an archive.
 pub const ARCHIVE_READ_ONLY: &str = "Cette archive est en lecture seule.";
 
