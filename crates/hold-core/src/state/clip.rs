@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::ops::Origin;
 use super::tab::{Cursor, Target};
 use super::{Core, Effects};
-use crate::ctxmenu::{HoldAction, MenuFor};
+use crate::ctxmenu::{self, ExtraItem, HoldAction, MenuFor};
 use crate::dnd::DropTarget;
 use crate::listing::TabId;
 use crate::messages;
@@ -118,6 +118,9 @@ pub struct MenuJob {
     pub menu_for: MenuFor,
     /// Where it opens.
     pub at: Option<(i32, i32)>,
+    /// Hold's rows of lot 8, after those of `menu_for`: « Étiquette ▸ », « Regrouper par ▸ », or
+    /// a menu of their rows alone ([`MenuFor::Alone`]).
+    pub more: Vec<ExtraItem>,
 }
 
 /// Opens Windows' properties of `target` (Alt Enter).
@@ -152,6 +155,17 @@ pub enum MenuAt {
     /// Shift F10, the menu key: the selection (the marks, else the cursor's entry); the open
     /// folder's on `..`.
     Selection,
+    /// The action « Étiquette » (lot 8, decision 256): its rows alone, for the selection.
+    Tag,
+    /// The action « Regrouper par » (lot 8, decision 256): its rows alone, for the tab.
+    GroupBy,
+}
+
+/// A menu of one block of Hold's rows alone (lot 8, decision 256).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Only {
+    Tag,
+    GroupBy,
 }
 
 /// The menu open: what its rows act on.
@@ -213,9 +227,18 @@ impl Core {
         };
         self.focus(p, t, &mut fx);
         self.begin();
+        let mut only = None;
         let sources = match at {
             MenuAt::Background => Vec::new(),
             MenuAt::Selection => self.selection(p, t),
+            MenuAt::Tag => {
+                only = Some(Only::Tag);
+                self.selection(p, t)
+            }
+            MenuAt::GroupBy => {
+                only = Some(Only::GroupBy);
+                Vec::new()
+            }
             MenuAt::Row(row) => {
                 let list_tab = self.tab(p, t);
                 let up = list_tab.up();
@@ -240,7 +263,7 @@ impl Core {
                 }
             }
         };
-        self.open_menu(p, t, sources, screen, &mut fx);
+        self.open_menu_of(p, t, sources, screen, only, &mut fx);
         self.follow_preview(&mut fx);
         fx
     }
@@ -254,14 +277,70 @@ impl Core {
         at: Option<(i32, i32)>,
         fx: &mut Effects,
     ) {
+        self.open_menu_of(p, t, sources, at, None, fx);
+    }
+
+    /// The action « Étiquette » (`tag`) or « Regrouper par » on tab `t`, from a key: its rows
+    /// alone, for the selection or the tab, where the mouse is (lot 8, decision 256).
+    pub(super) fn only_menu(&mut self, p: usize, t: usize, tag: bool, fx: &mut Effects) {
+        let (sources, only) = if tag {
+            (self.selection(p, t), Only::Tag)
+        } else {
+            (Vec::new(), Only::GroupBy)
+        };
+        self.open_menu_of(p, t, sources, None, Some(only), fx);
+    }
+
+    /// Asks for the menu of `sources` of tab `t`, or for the rows of `only` alone (lot 8).
+    fn open_menu_of(
+        &mut self,
+        p: usize,
+        t: usize,
+        sources: Vec<Source>,
+        at: Option<(i32, i32)>,
+        only: Option<Only>,
+        fx: &mut Effects,
+    ) {
         // (a share is no file of Windows' menu, and none of Hold's rows acts on it)
         if self.on_server(p, t) {
             return;
         }
         let tab = self.tab(p, t);
-        let (dir, view, tab_id) = (tab.path().to_path_buf(), tab.view, tab.id);
+        let (dir, view, tab_id, grouped) = (tab.path().to_path_buf(), tab.view, tab.id, tab.group_by);
         let members = self.selects_members(p, t, &sources);
         let inside = (tab.inside() || members).then(|| dir.clone());
+        // lot 8 (decision 254): « Étiquette ▸ » for entries of the disk, « Regrouper par ▸ » for the
+        // list's background; nothing of them in an archive (its paths are no files of the disk)
+        let paths: Vec<PathBuf> = sources.iter().map(|s| s.path.clone()).collect();
+        let tag_rows = || ctxmenu::tag_rows(&self.tags.names(), self.tag_ticks(&paths));
+        if let Some(only) = only {
+            let rows = match only {
+                Only::Tag if inside.is_some() || sources.is_empty() => return,
+                Only::Tag => tag_rows(),
+                Only::GroupBy => ctxmenu::group_rows(grouped),
+            };
+            self.next_menu += 1;
+            let id = self.next_menu;
+            self.menu = Some(OpenMenu {
+                id,
+                tab: tab_id,
+                sources,
+                inside,
+            });
+            fx.menus.push(MenuJob {
+                menu: id,
+                target: MenuTarget::Own,
+                menu_for: MenuFor::Alone,
+                at,
+                more: rows,
+            });
+            return;
+        }
+        let more = match (inside.is_some(), sources.is_empty()) {
+            (true, _) => Vec::new(),
+            (false, true) => ctxmenu::submenu("Regrouper par", ctxmenu::group_rows(grouped)),
+            (false, false) => ctxmenu::submenu("Étiquette", tag_rows()),
+        };
         let (target, menu_for) = match sources.as_slice() {
             // (no path of an archive goes to the shell)
             of if inside.is_some() => (MenuTarget::Own, MenuFor::Inside(of.len())),
@@ -300,6 +379,7 @@ impl Core {
             target,
             menu_for,
             at,
+            more,
         });
     }
 
@@ -407,6 +487,9 @@ impl Core {
                 }
             }
             HoldAction::CopyToOther => self.copy_out(p, t, sources.clone()),
+            HoldAction::Tag(color) => self.tag_paths(&paths(), Some(color)),
+            HoldAction::TagClear => self.tag_paths(&paths(), None),
+            HoldAction::GroupBy(by) => fx.merge(self.group_by(open.tab, by)),
         }
         self.follow_preview(&mut fx);
         fx

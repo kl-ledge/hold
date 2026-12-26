@@ -595,11 +595,15 @@ export function App() {
           (viewer.current ?? quickView.current)?.run(action);
           return;
         case "contextMenu":
-          // (the menu opens under the cursor's row: the view knows where it is drawn)
+        case "tag":
+        case "groupBy":
+          // (the menu opens under the cursor's row: the view knows where it is drawn; « Étiquette » and « Regrouper
+          // par » open their rows alone, lot 8)
           if (tab) {
             const pane = document.querySelectorAll(".hold-pane")[activePane.current];
             const list = pane?.querySelector('[role="listbox"]') ?? null;
-            menuKey(tab.id, tab.generation, list?.querySelector('[role="option"][aria-current="true"]') ?? null, list);
+            const at = action === "contextMenu" ? "selection" : action;
+            menuKey(tab.id, tab.generation, list?.querySelector('[role="option"][aria-current="true"]') ?? null, list, at);
           }
           return;
       }
