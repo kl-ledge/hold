@@ -1,7 +1,7 @@
 import { useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { PreviewView } from "../lib/snapshot";
 import { usePreview } from "../lib/usePreview";
-import { Facts, mediaNote, PreviewContent, type ContentHandle } from "./PreviewContent";
+import { Facts, PreviewContent, type ContentHandle } from "./PreviewContent";
 
 /** What the window's keyboard asks of the quick view. */
 export interface PreviewPaneHandle extends ContentHandle {
@@ -43,22 +43,38 @@ export function PreviewPane({ preview, paused = false, ref }: { preview: Preview
     }),
     [],
   );
-  const { name, facts, content: drawnContent } = (shown.drawn ?? { preview: held }).preview;
+  // (a video or a sound: its icon in the head, as in the mockup)
+  const { name, facts, content: kind } = (shown.drawn ?? { preview: held }).preview;
   // a video or a sound the WebView does not read: the sentence under the facts, as in the mockup
-  const note = mediaNote(drawnContent);
+  const [note, setNote] = useState<string | null>(null);
   return (
     <section ref={root} tabIndex={-1} aria-label="Aperçu rapide" className="hold-pane hold-preview">
       <div className="hold-preview-head">
         <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24">
-          <path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z" />
-          <circle cx="12" cy="12" r="3" />
+          {kind?.kind === "media" && kind.video ? (
+            <>
+              <rect x="3" y="5" width="18" height="14" rx="2" />
+              <path d="M10 9.5v5l4.5-2.5z" />
+            </>
+          ) : kind?.kind === "media" ? (
+            <>
+              <path d="M9 18V5l11-2v13" />
+              <circle cx="6.5" cy="18" r="2.5" />
+              <circle cx="17.5" cy="16" r="2.5" />
+            </>
+          ) : (
+            <>
+              <path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z" />
+              <circle cx="12" cy="12" r="3" />
+            </>
+          )}
         </svg>
         <span className="hold-preview-name" title={name}>
           {name}
         </span>
         <span className="hold-preview-what">Aperçu rapide</span>
       </div>
-      <PreviewContent ref={content} shown={shown} note={false} paused={paused} />
+      <PreviewContent ref={content} shown={shown} paused={paused} onNote={setNote} />
       <Facts facts={facts} />
       {note && <div className="hold-view-note is-media">{note}</div>}
     </section>
