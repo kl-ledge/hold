@@ -10,7 +10,9 @@ use std::sync::Arc;
 
 use hold_archive::{ArchiveError, CompressOptions, Format, LINKS_NAMED, Table, Watcher};
 use hold_core::messages::{ARCHIVE_LOCKED, WRONG_PASSWORD};
-use hold_core::ops::{Done, Failure, OnConflict, Outcome, PackFormat, Progress, Source, Stamp};
+use hold_core::ops::{
+    ArchiveEdit, Done, Failure, OnConflict, Outcome, PackFormat, Progress, Source, Stamp,
+};
 use hold_core::path;
 use hold_core::settings::PackLevel;
 use hold_win::wide::verbatim;
@@ -124,6 +126,58 @@ impl Run<'_> {
             Err(ArchiveError::NothingPacked(failed)) => failed,
             Err(e) => {
                 self.out.fatal = Some(e.to_string());
+                return;
+            }
+        };
+        for f in failed {
+            self.fail(f.name.replace('/', "\\"), f.message);
+        }
+    }
+
+    /// Changes `archive` (lot 8): written again beside it in a hidden file of Hold's, read back,
+    /// and put in its place at once. Before that, the journal names the archive's folder and this
+    /// process: what a hard end leaves there is removed at the next start, and only that
+    /// (decision 190). The archive's own password, as for extracting.
+    pub(super) fn edit_archive(&mut self, archive: &Path, edit: &ArchiveEdit) {
+        let ctl = self.ctl;
+        let mut tell = |p: hold_archive::Progress| {
+            ctl.progress(Progress {
+                bytes: p.done_bytes,
+                total_bytes: p.total_bytes,
+                ..Progress::default()
+            });
+        };
+        let stop = || stopped(ctl);
+        let password = self.password(archive);
+        let pw = password.as_ref();
+        let noted = crate::edits::note(archive);
+        let done = match edit {
+            ArchiveEdit::Add { sources, inner } => {
+                let paths: Vec<PathBuf> = sources.iter().map(|s| s.path.clone()).collect();
+                hold_archive::add(archive, &paths, inner, pw, &mut tell, &stop)
+            }
+            ArchiveEdit::NewFolder { inner, name } => {
+                hold_archive::create_dir(archive, inner, name, pw, &mut tell, &stop)
+            }
+            ArchiveEdit::Rename { from, name } => {
+                hold_archive::rename(archive, from, name, pw, &mut tell, &stop)
+            }
+            ArchiveEdit::Delete { members } => {
+                hold_archive::delete(archive, members, pw, &mut tell, &stop)
+            }
+        };
+        crate::edits::done(noted);
+        let failed = match done {
+            Ok(stats) => {
+                self.left_out(stats.skipped_links, stats.links_named);
+                stats.failed
+            }
+            Err(ArchiveError::NothingPacked(failed)) => failed,
+            Err(e) => {
+                if matches!(e, ArchiveError::PasswordWrong) {
+                    self.forget_password(archive);
+                }
+                self.stopped(archive, Stop::from(e), false);
                 return;
             }
         };
