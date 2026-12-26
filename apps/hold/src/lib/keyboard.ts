@@ -247,6 +247,8 @@ export interface ViewKeys {
   covered: boolean;
   /** The quick view has the keyboard. */
   quick: boolean;
+  /** The measure (Ctrl Maj U) has the keyboard, by Tab (decision 70): Rust takes the keys of the table, a character goes nowhere (decision 71). */
+  usage?: boolean;
   /** Tab in the viewer: the next of its buttons, or the previous one. */
   tab: (back: boolean) => void;
   /** An arrow in the quick view: its content moves by so many pixels. */
@@ -304,6 +306,21 @@ const ARROWS: Readonly<Record<string, readonly [number, number]>> = {
 
 /** The viewer's actions a key held down repeats; the others open or close something, once. */
 const REPEATED: readonly unknown[] = ["viewerPrevious", "viewerNext", "zoomIn", "zoomOut", "scrollPageUp", "scrollPageDown"] satisfies Action[];
+
+/** The keys of the measure once Tab has given it the keyboard (decisions 70 and 71: `disk_usage_key` in Rust). */
+const USAGE_KEYS: readonly unknown[] = [
+  "otherPane",
+  "up",
+  "down",
+  "pageUp",
+  "pageDown",
+  "first",
+  "last",
+  "open",
+  "parent",
+  "searchStop",
+  "diskUsage",
+] satisfies Action[];
 
 /** The actions a key held down never repeats, wherever the keyboard is: an editor or a terminal per repeat, the quick view or the sidebar on and off, Paramètres opened again. */
 const ONCE: readonly unknown[] = ["edit", "quickView", "diskUsage", "openTerminal", "settings", "showAgents", "toggleSidebar"] satisfies Action[];
@@ -449,7 +466,7 @@ function inWindow(target: EventTarget | null): boolean {
  * its keys; anywhere else every key is swallowed but Tab (the focus moves), a key of the table
  * runs its action, and a character goes to the command line (or the quick jump). While the quick
  * jump shows, its keys go to it first. While a window waits for an answer, a key pressed out of it does nothing. The viewer, open, takes every key; the quick view its own
- * while it has the keyboard. A key held down opens the editor or the quick view once. The field
+ * while it has the keyboard; the measure, once Tab has given it the keyboard, sends the keys of the table to Rust and types nothing. A key held down opens the editor or the quick view once. The field
  * of « Rechercher partout » takes its keys before all of them.
  * @param event - The `keydown`.
  * @param keymap - The key table of the snapshot.
@@ -511,6 +528,15 @@ export function handleKey(
   if (event.target instanceof Element && event.target.closest('[role="menu"], [role="dialog"], [role="alertdialog"]')) return;
   if (views?.quick && !line?.jumping && quickViewKey(event, press, keymap, run, views)) return;
   const action = matchKey(keymap, press);
+  if (views?.usage) {
+    // (only the measure's keys act, as Rust's `disk_usage_key` takes them; every other key, a
+    // file's key the window would handle itself (Maj F10, Ctrl S…) included, does nothing, and
+    // nothing is typed in the command line)
+    if (action === null && press.key === "Tab" && !press.ctrl && !press.alt) return;
+    event.preventDefault();
+    if (action !== null && USAGE_KEYS.includes(action)) run(action);
+    return;
+  }
   if (line?.jumping) {
     if (MODIFIER_KEYS.has(press.key)) return;
     if (jumpKey(press, action, line)) {
