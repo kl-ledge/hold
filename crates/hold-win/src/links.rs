@@ -85,12 +85,14 @@ fn shortcut(target: &Path, link: &Path) -> io::Result<()> {
     })
 }
 
+/// The `<n>` of the next temporary shortcut name.
+static TEMP_N: AtomicU64 = AtomicU64::new(0);
+
 /// A `~hold-<pid>-<n>.lnk` in `dir` that did not exist, created empty so that the shortcut saved
 /// over it and its removal on failure only ever touch Hold's own file.
 fn reserve(dir: &Path) -> io::Result<PathBuf> {
-    static N: AtomicU64 = AtomicU64::new(0);
     loop {
-        let n = N.fetch_add(1, Ordering::Relaxed);
+        let n = TEMP_N.fetch_add(1, Ordering::Relaxed);
         let temp = hold_core::path::join(dir, &format!("~hold-{}-{n}.lnk", std::process::id()));
         let made = std::fs::OpenOptions::new()
             .write(true)
@@ -306,7 +308,10 @@ mod tests {
     fn a_shortcut_never_touches_a_file_named_like_its_temporary() {
         let dir = scratch("lnk-temp");
         let pid = std::process::id();
-        let theirs: Vec<PathBuf> = (0..200)
+        // from the next name Hold would take, whatever the other tests have taken before; 200
+        // leaves room for the ones running alongside
+        let from = TEMP_N.load(Ordering::Relaxed);
+        let theirs: Vec<PathBuf> = (from..from + 200)
             .map(|n| dir.join(format!("~hold-{pid}-{n}.lnk")))
             .collect();
         for (n, p) in theirs.iter().enumerate() {
@@ -316,6 +321,8 @@ mod tests {
         std::fs::write(&target, b"a").unwrap();
         let link = dir.join("a.lnk");
         create(LinkKind::Shortcut, &target, &link).unwrap();
+        // every name of theirs was met and skipped
+        assert!(TEMP_N.load(Ordering::Relaxed) > from + 200);
         // the name is taken: it fails, and still leaves their files
         assert!(create(LinkKind::Shortcut, &target, &link).is_err());
         for (n, p) in theirs.iter().enumerate() {
