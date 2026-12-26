@@ -538,7 +538,7 @@ fn a_save_is_refused_read_only_not_text_or_too_big() {
     let id = view(&core).id;
     assert_eq!(
         core.compare_files_save_job(id, FileSide::Right, true),
-        Err(refused("« b.txt » est en lecture seule.")),
+        Err(refused("« b.txt », à droite, est en lecture seule.")),
         "never, even « quand même »"
     );
     assert_eq!(
@@ -550,7 +550,7 @@ fn a_save_is_refused_read_only_not_text_or_too_big() {
     let id = view(&core).id;
     assert_eq!(
         core.compare_files_save_job(id, FileSide::Left, false),
-        Err(refused("« a.txt » n'est pas du texte."))
+        Err(refused("« a.txt », à gauche, n'est pas du texte."))
     );
     let (mut core, job) = opened();
     let big = || facts(crate::compare_files::MAX_TEXT + 1);
@@ -563,7 +563,7 @@ fn a_save_is_refused_read_only_not_text_or_too_big() {
     let id = view(&core).id;
     assert_eq!(
         core.compare_files_save_job(id, FileSide::Left, false),
-        Err(refused("« a.txt » dépasse 16 Mo."))
+        Err(refused("« a.txt », à gauche, dépasse 16 Mo."))
     );
 }
 
