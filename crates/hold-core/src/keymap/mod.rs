@@ -369,7 +369,8 @@ pub enum Action {
     CompareFiles,
     /// Arborescence (Ctrl F8), not yet.
     TreeView,
-    /// Vue à plat, sous-dossiers compris (Ctrl B).
+    /// Vue à plat, sous-dossiers compris (Ctrl B): done by `Core::act`, masked until its view
+    /// is real (flat view spec, decision 9).
     FlatView,
     /// Plein écran (F11), not yet.
     FullScreen,
@@ -477,6 +478,8 @@ impl Action {
             self,
             Action::CompareFiles
                 | Action::TreeView
+                // (done by `act`; masked until PR 5 makes its view real: flat view, decision 9)
+                | Action::FlatView
                 | Action::FullScreen
                 | Action::CommandPalette
                 | Action::NewWindow
@@ -589,7 +592,6 @@ pub(crate) fn hold_pairs() -> Vec<(String, Action)> {
         ("Ctrl+S", QuickFilter),
         ("Ctrl+Q", QuickView),
         ("Ctrl+Shift+U", DiskUsage),
-        ("Ctrl+B", FlatView),
         ("F3", View),
         ("F4", Edit),
         ("F5", CopyToOther),
@@ -1278,7 +1280,6 @@ mod tests {
         ("Renommer sur place", Action::RenameInPlace),
         ("Renommage multiple", Action::MultiRename),
         ("Créer un lien", Action::CreateLink),
-        ("Vue à plat, sous-dossiers compris", Action::FlatView),
         ("Supprimer définitivement", Action::DeletePermanent),
         ("Copier dans le presse-papiers", Action::ClipCopy),
         ("Couper", Action::ClipCut),

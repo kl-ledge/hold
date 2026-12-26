@@ -248,7 +248,21 @@ fn the_entry_that_holds_a_file() {
     assert_eq!(holder(r"E:\b.pdf"), None);
 }
 
+/// Decision 9: Ctrl B stays reserved until PR 5 makes the view real; the action works on its
+/// intent all the same (the tests above go through `act`).
 #[test]
-fn ctrl_b_is_coded() {
-    assert!(Action::FlatView.is_coded());
+fn ctrl_b_stays_reserved_until_the_view_is_real() {
+    use crate::keymap::{KeyScheme, effective, effective_all};
+    assert!(!Action::FlatView.is_coded());
+    let none = serde_json::json!([]);
+    for scheme in [KeyScheme::Hold, KeyScheme::Explorer] {
+        let (matched, _) = effective(scheme, &none);
+        assert!(matched.iter().all(|b| b.action != Action::FlatView));
+        assert!(matched.iter().all(|b| b.keys != "Ctrl+B"));
+        let (all, _) = effective_all(scheme, &none);
+        assert!(
+            all.iter()
+                .any(|b| b.action == Action::FlatView && b.keys == "Ctrl+B")
+        );
+    }
 }

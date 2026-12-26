@@ -37,7 +37,7 @@
         "id": "display",
         "label": "Affichage",
         "count": 17,
-        "notYet": 2
+        "notYet": 3
       },
       {
         "id": "search",
@@ -1809,7 +1809,7 @@
         "action": "flatView",
         "label": "Vue à plat, sous-dossiers compris",
         "category": "display",
-        "notYet": false,
+        "notYet": true,
         "changed": false,
         "parametric": null,
         "cells": [
