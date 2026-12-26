@@ -585,6 +585,40 @@ export const diskUsageUp = () => intent<void>("disk_usage_up");
  */
 export const diskUsageStop = () => intent<void>("disk_usage_stop");
 
+/**
+ * « Chercher les doublons » (lot 8, PR 21): the folder measured is searched, once its measure is done (`duplicates` becomes non-null).
+ */
+export const duplicatesStart = () => intent<void>("duplicates_start");
+
+/**
+ * « Arrêter »: the reading ends, with nothing shown (`duplicates.cancelled`).
+ */
+export const duplicatesStop = () => intent<void>("duplicates_stop");
+
+/**
+ * The second press on « Chercher les doublons » (`aria-pressed`): the list closes, a reading under way stops, `duplicates` is null again and the map is back (decision 201).
+ */
+export const duplicatesClose = () => intent<void>("duplicates_close");
+
+/**
+ * The field « Taille minimale »: the text typed, read by Rust (« 1 Mo », « 500 Ko », « 1,5 Go », base 1024, decision 200). Read, the list shown is searched again with it; not read, the value stays and `duplicates.say` says why.
+ * @param text - What the field holds.
+ */
+export const duplicatesSetMin = (text: string) => intent<void>("duplicates_set_min", { text });
+
+/**
+ * A click on a copy: the cursor goes there, then the copy is marked or unmarked (a refusal lands in `duplicates.say`).
+ * @param group - The group (`duplicates.groups` index).
+ * @param copy - The copy (`groups[group].copies` index).
+ */
+export const duplicatesToggle = (group: number, copy: number) => intent<void>("duplicates_toggle", { group, copy });
+
+/**
+ * « Marquer tous sauf le plus ancien » (`oldest`) or « … sauf le plus récent » (`newest`).
+ * @param keep - The copy each group keeps.
+ */
+export const duplicatesMarkAllBut = (keep: "oldest" | "newest") => intent<void>("duplicates_mark_all_but", { keep });
+
 // ---- Lot 8: Ctrl M, the multi-rename ----
 // Ctrl M goes through `intents.act`; these are the window's fields, buttons and lines.
 

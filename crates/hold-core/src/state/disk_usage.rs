@@ -69,7 +69,7 @@ impl Usage {
     }
 
     /// The doublons' search under way, to stop with the measure.
-    fn stop_dups(&self, fx: &mut Effects) {
+    pub(super) fn stop_dups(&self, fx: &mut Effects) {
         if let Some(d) = self.dups.as_ref().filter(|d| d.running()) {
             fx.stop_duplicates = Some(d.token());
         }
@@ -235,6 +235,10 @@ impl Core {
             return Some(Effects::default());
         }
         let page = i64::from(page_rows.max(1));
+        if let Some(fx) = self.duplicates_key(action, page) {
+            return Some(fx);
+        }
+        let usage = self.disk_usage.as_mut()?;
         match action {
             Action::OtherPane => usage.keys = false,
             Action::Up => self.disk_usage_move(-1),

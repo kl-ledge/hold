@@ -380,3 +380,184 @@ fn the_snapshot_says_duplicates_only_once_a_search_is_started() {
     assert_eq!(json["duplicates"]["groups"][0]["name"], "IMG_2041.jpg");
     assert_eq!(json["duplicates"]["cursor"], serde_json::json!([0, 0]));
 }
+
+// PR 21: the commands, the cursor and the keys of the list.
+
+#[test]
+fn the_minimum_size_is_read_from_the_text_typed() {
+    use crate::state::duplicates::parse_min;
+    let mib = 1_048_576;
+    for (text, bytes) in [
+        ("1 Mo", mib),
+        ("500 Ko", 500 * 1024),
+        ("1,5 Go", 3 * 512 * mib),
+        ("1.5 go", 3 * 512 * mib),
+        ("2", 2 * mib),
+        ("  10\u{a0}mo ", 10 * mib),
+        ("700ko", 700 * 1024),
+        ("4096 o", 4096),
+        ("1 To", 1024 * 1024 * mib),
+        ("3 MB", 3 * mib),
+    ] {
+        assert_eq!(parse_min(text), Some(bytes), "{text:?}");
+    }
+    for text in [
+        "",
+        "Mo",
+        "abc",
+        "-1 Mo",
+        "1,5,2 Mo",
+        "1 Mio de plus",
+        "99999999999 To",
+    ] {
+        assert_eq!(parse_min(text), None, "{text:?}");
+    }
+}
+
+#[test]
+fn a_minimum_typed_starts_the_search_again_and_a_bad_one_is_refused() {
+    let mut core = searched();
+    let fx = core.duplicates_set_min_text("500 Ko");
+    let job = fx.duplicates.expect("the list shown: searched again");
+    assert_eq!(job.min, 500 * 1024);
+    let v = core.duplicates_view().unwrap();
+    assert!(v.running);
+    assert_eq!(v.min_text, "500\u{a0}Ko");
+    let fx = core.duplicates_set_min_text("beaucoup");
+    assert!(fx.duplicates.is_none() && fx.stop_duplicates.is_none());
+    let v = core.duplicates_view().unwrap();
+    assert_eq!(v.min, 500 * 1024, "unchanged");
+    assert_eq!(v.say, MIN_UNREADABLE);
+    // no search yet: kept for the first one
+    let mut core = measured();
+    let fx = core.duplicates_set_min_text("2 Mo");
+    assert!(fx.duplicates.is_none());
+    assert!(core.duplicates_view().is_none());
+    assert_eq!(
+        core.duplicates_start().duplicates.unwrap().min,
+        2 * 1_048_576
+    );
+}
+
+#[test]
+fn closing_the_list_stops_the_reading_and_goes_back_to_the_map() {
+    let mut core = measured();
+    let token = core.duplicates_start().duplicates.unwrap().token;
+    let running = core
+        .duplicates_set_min_text("3 Mo")
+        .duplicates
+        .expect("searched again")
+        .token;
+    assert_ne!(running, token);
+    let fx = core.duplicates_close();
+    assert_eq!(fx.stop_duplicates, Some(running), "the reading is stopped");
+    assert!(core.duplicates_view().is_none(), "back to the map");
+    assert!(core.snapshot().disk_usage.is_some(), "the measure stays");
+    assert_eq!(
+        core.duplicates_start().duplicates.unwrap().min,
+        3 * 1_048_576,
+        "the minimum stays"
+    );
+    let mut core = searched();
+    assert!(
+        core.duplicates_close().stop_duplicates.is_none(),
+        "done: nothing to stop"
+    );
+    assert!(core.snapshot().duplicates.is_none());
+}
+
+/// The measure has the keyboard (Tab).
+fn keyed() -> Core {
+    let mut core = searched();
+    act(&mut core, Action::OtherPane);
+    assert!(core.snapshot().disk_usage.unwrap().keys);
+    core
+}
+
+fn cursor(core: &Core) -> (u32, u32) {
+    core.duplicates_view().unwrap().cursor
+}
+
+#[test]
+fn the_arrows_go_from_copy_to_copy_through_the_groups() {
+    let mut core = keyed();
+    act(&mut core, Action::Up);
+    assert_eq!(cursor(&core), (0, 0), "stays at the first");
+    act(&mut core, Action::Down);
+    act(&mut core, Action::Down);
+    assert_eq!(cursor(&core), (0, 2));
+    act(&mut core, Action::Down);
+    assert_eq!(cursor(&core), (1, 0), "into the next group");
+    act(&mut core, Action::Down);
+    act(&mut core, Action::Down);
+    assert_eq!(cursor(&core), (1, 1), "stays at the last");
+    act(&mut core, Action::Up);
+    assert_eq!(cursor(&core), (1, 0));
+    act(&mut core, Action::Up);
+    assert_eq!(cursor(&core), (0, 2), "back into the group above");
+    act(&mut core, Action::First);
+    assert_eq!(cursor(&core), (0, 0));
+    act(&mut core, Action::Last);
+    assert_eq!(cursor(&core), (1, 1));
+    act(&mut core, Action::PageUp);
+    assert_eq!(cursor(&core), (0, 0));
+    assert_eq!(
+        core.snapshot().disk_usage.unwrap().cursor,
+        0,
+        "the measure's cursor does not move"
+    );
+}
+
+#[test]
+fn space_marks_the_copy_under_the_cursor_and_f8_sends_the_marks() {
+    let mut core = keyed();
+    act(&mut core, Action::Mark);
+    assert_eq!(
+        core.duplicates_view().unwrap().say,
+        PROTECTED_TEXT,
+        "C:\\Windows: refused"
+    );
+    act(&mut core, Action::Down);
+    act(&mut core, Action::Mark);
+    assert_eq!(marked_paths(&core), vec![p(r"D:\x\a\IMG_2041.jpg")]);
+    act(&mut core, Action::Mark);
+    assert!(marked_paths(&core).is_empty(), "Space again unmarks");
+    act(&mut core, Action::Mark);
+    let fx = act(&mut core, Action::Delete);
+    assert_eq!(fx.bin_checks.len(), 1, "the usual Delete window");
+    assert!(core.snapshot().dialog.is_some());
+}
+
+#[test]
+fn escape_closes_the_list_then_the_measure() {
+    let mut core = keyed();
+    act(&mut core, Action::SearchStop);
+    assert!(core.snapshot().duplicates.is_none(), "the list is closed");
+    assert!(core.snapshot().disk_usage.is_some(), "the map is back");
+    act(&mut core, Action::SearchStop);
+    assert!(core.snapshot().disk_usage.is_none(), "then the measure");
+    // Ctrl Maj U closes the measure at once
+    let mut core = keyed();
+    act(&mut core, Action::DiskUsage);
+    assert!(core.snapshot().disk_usage.is_none());
+}
+
+#[test]
+fn without_the_list_space_and_f8_do_nothing_in_the_measure() {
+    let mut core = measured();
+    act(&mut core, Action::OtherPane);
+    let fx = act(&mut core, Action::Delete);
+    assert!(fx.bin_checks.is_empty() && fx.ops.is_empty());
+    act(&mut core, Action::Mark);
+    assert!(core.snapshot().dialog.is_none(), "no Delete window");
+    assert!(core.snapshot().duplicates.is_none());
+}
+
+#[test]
+fn find_duplicates_is_masked_until_the_front_comes() {
+    // (decision 201: one line in `Action::is_coded` unmasks it)
+    assert!(!Action::FindDuplicates.is_coded());
+    let mut core = measured();
+    assert!(act(&mut core, Action::FindDuplicates).duplicates.is_none());
+    assert!(core.snapshot().duplicates.is_none());
+}

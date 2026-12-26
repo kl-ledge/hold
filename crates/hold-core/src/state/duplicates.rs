@@ -5,8 +5,9 @@
 //! a group nor a copy Windows or a program keeps; F8 sends the marks to the recycle bin through
 //! the usual Delete window, and Ctrl Z brings them back as any F8 does.
 //!
-//! The front is PR 21: until then no key, button, command or snapshot field reaches these
-//! intents (as decision 146 did for PR 14). [`Core::duplicates_view`] is ready for it.
+//! PR 21 exposes them: `Snapshot.duplicates`, the Tauri commands, Space, F8, the arrows and
+//! Échap in the list (decision 202), and the action « Chercher les doublons », masked until the
+//! front comes (decision 201). Nothing can start a search before the page calls a command.
 
 use std::collections::BTreeSet;
 #[cfg(test)]
@@ -19,6 +20,7 @@ use super::{Core, Effects};
 use crate::disk_tree::DiskTree;
 use crate::duplicates::{DEFAULT_MIN, DupNews, DupOutcome};
 use crate::format::{datetime_fr, size_fr, size_short_fr};
+use crate::keymap::Action;
 use crate::ops::Source;
 
 /// The refusal to mark every copy of a group (spec, « Agir »).
@@ -34,6 +36,40 @@ pub const NOTHING_MARKED: &str = "Espace marque un exemplaire.";
 
 /// The hint under « Aucun doublon… ».
 pub const LOWER_THE_MINIMUM: &str = "Baissez la taille minimale pour chercher plus petit.";
+
+/// The minimum size typed could not be read (decision 200): the value stays.
+pub const MIN_UNREADABLE: &str = "Taille illisible : écrivez par exemple 1 Mo, 500 Ko ou 1,5 Go.";
+
+/// The field « Taille minimale » read (decision 200): a number, its decimals after a comma or a
+/// point, then a unit of base 1024 (o, Ko, Mo, Go, To; their English and `Kio` spellings, any
+/// case, with or without a space). No unit is Mo, the field's. `None`: not a size.
+pub fn parse_min(text: &str) -> Option<u64> {
+    let text: String = text
+        .trim()
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '\u{a0}' && *c != '\u{202f}')
+        .collect();
+    let end = text
+        .find(|c: char| !(c.is_ascii_digit() || c == ',' || c == '.'))
+        .unwrap_or(text.len());
+    let (number, unit) = text.split_at(end);
+    let number = number.replace(',', ".");
+    if number.is_empty() || number.starts_with('.') || number.matches('.').count() > 1 {
+        return None;
+    }
+    let value: f64 = number.parse().ok()?;
+    let power = match unit.to_lowercase().as_str() {
+        "o" | "octet" | "octets" | "b" => 0,
+        "k" | "ko" | "kio" | "kb" | "kib" => 1,
+        "" | "m" | "mo" | "mio" | "mb" | "mib" => 2,
+        "g" | "go" | "gio" | "gb" | "gib" => 3,
+        "t" | "to" | "tio" | "tb" | "tib" => 4,
+        _ => return None,
+    };
+    let bytes = (value * 1024f64.powi(power)).round();
+    // (beyond a petabyte is no size of a file anyone types)
+    (bytes.is_finite() && bytes <= 1024f64.powi(5)).then_some(bytes as u64)
+}
 
 /// A search to start: the engine reads the files of `tree` under `under`, of `min` bytes or
 /// more, and answers as `token`.
@@ -215,6 +251,87 @@ impl Core {
                 d.min = usage.min;
             }
         }
+    }
+
+    /// The field « Taille minimale » (decision 200): the text typed, read by [`parse_min`]. Read,
+    /// it becomes the minimum, and the list shown is searched again with it; not read, the
+    /// minimum stays and the list says [`MIN_UNREADABLE`].
+    pub fn duplicates_set_min_text(&mut self, text: &str) -> Effects {
+        let Some(usage) = self.disk_usage.as_mut() else {
+            return Effects::default();
+        };
+        let Some(bytes) = parse_min(text) else {
+            if let Some(d) = usage.dups.as_mut() {
+                d.say = Some(MIN_UNREADABLE.into());
+            }
+            return Effects::default();
+        };
+        let shown = usage.dups.is_some();
+        self.duplicates_set_min(bytes);
+        if shown {
+            self.duplicates_start()
+        } else {
+            Effects::default()
+        }
+    }
+
+    /// The second press on « Chercher les doublons » (decision 201): the list closes, a reading
+    /// under way stops, and the map is back. The minimum stays for the next search.
+    pub fn duplicates_close(&mut self) -> Effects {
+        let mut fx = Effects::default();
+        if let Some(usage) = self.disk_usage.as_mut() {
+            usage.stop_dups(&mut fx);
+            usage.dups = None;
+        }
+        fx
+    }
+
+    /// The cursor of the list moved by `by` copies, from group to group, held at the first and
+    /// the last (decision 202).
+    pub(super) fn duplicates_move(&mut self, by: i64) {
+        let Some(d) = self.disk_usage.as_mut().and_then(|u| u.dups.as_mut()) else {
+            return;
+        };
+        let Some(o) = d.outcome.as_ref() else {
+            return;
+        };
+        let sizes: Vec<usize> = o.groups.iter().map(|g| g.files.len()).collect();
+        let n: usize = sizes.iter().sum();
+        if n == 0 {
+            return;
+        }
+        let at: usize = sizes[..d.cursor.0.min(sizes.len())].iter().sum::<usize>() + d.cursor.1;
+        let mut to = (at as i64).saturating_add(by).clamp(0, n as i64 - 1) as usize;
+        for (g, &size) in sizes.iter().enumerate() {
+            if to < size {
+                d.cursor = (g, to);
+                break;
+            }
+            to -= size;
+        }
+    }
+
+    /// The keys of the measure while its list of doublons is shown (decision 202): the arrows,
+    /// PgUp, PgDn, Début and Fin move from copy to copy; Space marks the one under the cursor;
+    /// F8 sends the marks to the bin; Échap closes the list. `None`: no list, the measure's keys.
+    pub(super) fn duplicates_key(&mut self, action: Action, page: i64) -> Option<Effects> {
+        let d = self.disk_usage.as_ref()?.dups.as_ref()?;
+        let cursor = d.cursor;
+        match action {
+            Action::Up => self.duplicates_move(-1),
+            Action::Down => self.duplicates_move(1),
+            Action::PageUp => self.duplicates_move(-page),
+            Action::PageDown => self.duplicates_move(page),
+            Action::First => self.duplicates_move(i64::MIN / 2),
+            Action::Last => self.duplicates_move(i64::MAX / 2),
+            Action::Mark => self.duplicates_toggle(cursor.0, cursor.1),
+            Action::Delete => return Some(self.duplicates_recycle()),
+            Action::SearchStop => return Some(self.duplicates_close()),
+            // (Tab and Ctrl Maj U are the measure's; Entrée and Retour arrière do nothing here)
+            Action::OtherPane | Action::DiskUsage => return None,
+            _ => {}
+        }
+        Some(Effects::default())
     }
 
     /// News of the search `token`; those of a search stopped, replaced or closed are dropped.
