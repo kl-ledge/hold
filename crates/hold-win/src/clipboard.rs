@@ -286,7 +286,7 @@ pub fn paste_kind() -> PasteKind {
 }
 
 /// The registered "PNG" format, which browsers and image programs put a picture in.
-fn png_format() -> u32 {
+pub(crate) fn png_format() -> u32 {
     // SAFETY: the format's name is a static string.
     // https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-registerclipboardformatw
     unsafe { RegisterClipboardFormatW(w!("PNG")) }
@@ -297,7 +297,7 @@ fn png_format() -> u32 {
 /// # Safety
 ///
 /// The clipboard is open and `h` is a memory block it gave for one of its formats.
-unsafe fn block_bytes(h: HANDLE) -> Vec<u8> {
+pub(crate) unsafe fn block_bytes(h: HANDLE) -> Vec<u8> {
     // SAFETY: as the caller promises; the block is locked while it is copied.
     // https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-globallock
     unsafe {

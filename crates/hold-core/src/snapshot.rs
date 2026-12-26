@@ -54,6 +54,9 @@ pub struct Snapshot {
     pub function_keys: Vec<FunctionKey>,
     /// The favourites menu (Ctrl D, the star), first level first.
     pub favorites: Vec<FavoriteView>,
+    /// The saved remote connections and their groups (sources distantes): nothing shows them
+    /// before the views of the kinds' PRs. Never a secret.
+    pub connections: crate::state::ConnectionsView,
     /// The operations: the copies window, its indicator, the question asked, undo and redo
     /// (lot 3).
     pub ops: OpsView,
@@ -434,6 +437,26 @@ pub struct TabView {
     /// sort may be by it ([`SortKey::Folder`](crate::sort::SortKey)), `path` is the results'
     /// own path, `drive` and `crumbs` are empty.
     pub results: Option<ResultsTab>,
+    /// What the pane's line says of Git (lot 8, decision 109): the branch and how far it is,
+    /// or « Git trop lent ici ». Absent outside a repository, without Git, and until known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git: Option<crate::state::GitLine>,
+    /// « Regrouper par » (lot 8): the tab's grouping, for the check of its menu. Absent when
+    /// the tab is not grouped.
+    #[serde(default, skip_serializing_if = "crate::groups::GroupBy::is_none")]
+    pub group_by: crate::groups::GroupBy,
+    /// The tab shows its folder flat (Ctrl B): its rows are those of `results`' kind, with the
+    /// « Dossier » column under the folder it started from; `path`, `drive` and `crumbs` are that
+    /// folder's, and `results` is `None`.
+    pub flat: Option<FlatTab>,
+}
+
+/// What a flat view shows besides its list (spec `2026-12-26-hold-vue-a-plat-design.md`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlatTab {
+    /// The folder it started from.
+    pub root: String,
 }
 
 /// A folder of the history popup.
@@ -666,6 +689,7 @@ impl Core {
                 })
                 .collect(),
             favorites: self.favorite_views(&tree, &favorites::RESERVED),
+            connections: self.connections_view(),
             ops: self.ops_view(),
             agents: self.agents_view(),
             dialog: self.dialog_view(),
@@ -744,8 +768,10 @@ impl Core {
 
     /// A pane's active tab; `tree`, the favourites, for its star.
     fn tab_view(&self, tab: &Tab, tree: &[Favorite]) -> TabView {
-        let dir = tab.path();
-        let results = self.results_view(tab);
+        // (a flat view shows the folder it started from, not its results' path)
+        let flat = tab.flat_root();
+        let dir = flat.unwrap_or(tab.path());
+        let results = self.results_view(tab).filter(|_| flat.is_none());
         let drive = match results {
             Some(_) => String::new(),
             None => path::drive_label(dir),
@@ -780,7 +806,7 @@ impl Core {
                 }),
             archive: archive
                 .filter(|a| !a.kind.is_empty())
-                .map(|a| messages::archive_label(&a.kind)),
+                .map(|a| messages::archive_label(&a.kind, a.editable)),
             drive,
             sort: tab.sort,
             view: tab.view,
@@ -851,21 +877,23 @@ impl Core {
                 })
                 .collect(),
             rename: tab.rename.as_ref().and_then(|r| {
-                let at = list.order.iter().position(|&i| {
-                    list.entries
-                        .get(i as usize)
-                        .is_some_and(|e| e.name == r.name)
-                })?;
+                // (through the groups' layout, when the list is grouped)
+                let at = list.position(&r.name)?;
                 let name = crate::entry::shown_name(&r.name);
                 let (a, b) = names::selection(name, r.is_dir);
                 Some(RenameView {
-                    row: at as u32 + u32::from(up),
+                    row: at + u32::from(up),
                     value: name.to_string(),
                     select: [a, b],
                     refusal: r.refusal.clone(),
                 })
             }),
             results,
+            git: tab.git.line(),
+            group_by: tab.group_by,
+            flat: flat.map(|root| FlatTab {
+                root: root.to_string_lossy().into_owned(),
+            }),
         }
     }
 }

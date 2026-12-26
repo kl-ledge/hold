@@ -303,22 +303,23 @@ fn a_decoder_that_failed_is_not_read_again() {
     packed[at] = 0x55;
     let (arch, dest) = (with(&packed), out.join("d"));
     let o = out.clone();
-    let (checked, stats, last) = soon("a 7z", move || {
+    // (in steps: a busy machine slows each, a decoder read again for ever ends none)
+    step_by_step("a 7z", move |step| {
         let w = Hooked::new(&o, NOTHING);
-        (
-            check(&arch, None, &w),
-            run(&arch, &dest, &[], None, &w),
-            read_member(&arch, "f3", 1 << 20, None, &|| false),
-        )
+        let names = |f: &[crate::Failure]| f.iter().map(|f| f.name.clone()).collect::<Vec<_>>();
+        step("the check".into());
+        let checked = check(&arch, None, &w).unwrap();
+        assert_eq!(names(&checked.damaged), ["f1", "f2", "f3"]);
+        step("the extraction".into());
+        let stats = run(&arch, &dest, &[], None, &w).unwrap();
+        assert_eq!(
+            (stats.files, names(&stats.failed)),
+            (1, names(&checked.damaged))
+        );
+        step("the reading of a file".into());
+        let last = read_member(&arch, "f3", 1 << 20, None, &|| false);
+        assert_eq!(last.err(), Some(ArchiveError::Damaged(Some("f3".into()))));
     });
-    let names = |f: &[crate::Failure]| f.iter().map(|f| f.name.clone()).collect::<Vec<_>>();
-    let (checked, stats) = (checked.unwrap(), stats.unwrap());
-    assert_eq!(names(&checked.damaged), ["f1", "f2", "f3"]);
-    assert_eq!(
-        (stats.files, names(&stats.failed)),
-        (1, names(&checked.damaged))
-    );
-    assert_eq!(last.err(), Some(ArchiveError::Damaged(Some("f3".into()))));
     let _ = fs::remove_dir_all(&out);
 }
 
@@ -411,23 +412,21 @@ fn a_decoder_that_panics_is_not_waited_for() {
     fs::write(&arch, sevenz_of(&packed, &header)).unwrap();
     assert!(packed.len() < 20_000);
     let (o, dest) = (out.clone(), out.join("d"));
-    let (checked, stats, read) = soon("a 7z", move || {
+    // (in steps: a busy machine slows each, a panic waited for ends none)
+    step_by_step("a 7z", move |step| {
         let w = Hooked::new(&o, NOTHING);
-        let stats = run(&arch, &dest, &[], None, &w);
+        let damaged = |what: &str, e: Option<ArchiveError>| {
+            assert!(matches!(e, Some(ArchiveError::Damaged(_))), "{what}: {e:?}");
+        };
+        step("the extraction".into());
+        damaged("extract", run(&arch, &dest, &[], None, &w).err());
         assert!(is_empty(&dest));
-        (
-            check(&arch, None, &w),
-            stats,
-            read_member(&arch, "f0", 64 << 20, None, &|| false),
-        )
+        step("the check".into());
+        damaged("check", check(&arch, None, &w).err());
+        step("the reading of a file".into());
+        let read = read_member(&arch, "f0", 64 << 20, None, &|| false);
+        damaged("read", read.err());
     });
-    for (what, e) in [
-        ("check", checked.err()),
-        ("extract", stats.err()),
-        ("read", read.err()),
-    ] {
-        assert!(matches!(e, Some(ArchiveError::Damaged(_))), "{what}: {e:?}");
-    }
     let _ = fs::remove_dir_all(&out);
 }
 

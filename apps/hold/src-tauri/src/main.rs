@@ -10,6 +10,7 @@
 mod agents;
 mod app;
 mod commands;
+mod drop_in;
 mod icons;
 mod instance;
 mod once;
@@ -125,6 +126,15 @@ fn main() {
             commands::disk_usage::disk_usage_enter,
             commands::disk_usage::disk_usage_up,
             commands::disk_usage::disk_usage_stop,
+            commands::groups::group_by,
+            commands::groups::group_toggle,
+            commands::tags::tags_show,
+            commands::tags::tag_toggle,
+            commands::tags::tag_clear,
+            commands::tags::tag_rename,
+            commands::tags::tag_names,
+            commands::tags::tag_orphans,
+            commands::tags::tag_forget_orphans,
             commands::duplicates::duplicates_start,
             commands::duplicates::duplicates_stop,
             commands::duplicates::duplicates_close,
@@ -166,7 +176,9 @@ fn main() {
             commands::compare_files::compare_files_save,
             commands::compare_files::compare_files_lines,
             commands::dnd::drop_hint,
+            commands::dnd::content_hint,
             commands::dnd::drop_files,
+            commands::dnd::drop_content,
             commands::dnd::drag_out,
             commands::dnd::drag_keys,
             commands::dnd::drag_paths,

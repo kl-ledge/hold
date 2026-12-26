@@ -1892,7 +1892,7 @@ dependencies = [
 
 [[package]]
 name = "hold"
-version = "0.9.7"
+version = "0.9.9"
 dependencies = [
  "hold-core",
  "hold-engine",
@@ -1908,7 +1908,7 @@ dependencies = [
 
 [[package]]
 name = "hold-archive"
-version = "0.9.7"
+version = "0.9.9"
 dependencies = [
  "bzip2",
  "chrono",
@@ -1932,19 +1932,21 @@ dependencies = [
 
 [[package]]
 name = "hold-core"
-version = "0.9.7"
+version = "0.9.9"
 dependencies = [
+ "blake3",
  "proptest",
  "regex",
  "serde",
  "serde_json",
  "similar",
  "unicode-normalization",
+ "zeroize",
 ]
 
 [[package]]
 name = "hold-engine"
-version = "0.9.7"
+version = "0.9.9"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1953,11 +1955,13 @@ dependencies = [
  "hold-win",
  "rayon",
  "serde_json",
+ "sha1 0.10.7",
+ "sha2 0.10.9",
 ]
 
 [[package]]
 name = "hold-mcp"
-version = "0.9.7"
+version = "0.9.9"
 dependencies = [
  "hold-core",
  "hold-win",
@@ -1970,7 +1974,7 @@ dependencies = [
 
 [[package]]
 name = "hold-win"
-version = "0.9.7"
+version = "0.9.9"
 dependencies = [
  "anyhow",
  "crc32fast",

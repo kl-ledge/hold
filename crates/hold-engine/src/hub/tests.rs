@@ -33,6 +33,7 @@ mod ops;
 mod preview;
 mod search;
 mod settings_file;
+mod tags;
 
 /// Folders: `D:\x` has three files and a folder `sous`; `D:\x\sous` one file;
 /// `D:\programmes` a program; `D:\interdit`
@@ -404,6 +405,7 @@ fn rig_ops(
                 dir: PathBuf::from(r"C:\index"),
             }),
             facts: Some(fake_facts.clone()),
+            git: None,
             finder: Some(Arc::new(finder)),
             measurer: Some(Arc::new(crate::disk_usage::Measurer::new(Arc::new(
                 find::SlowDisk,
@@ -420,6 +422,8 @@ fn rig_ops(
             clipboard: Some(fake_clip.clone()),
             menus: Some(fake_menus.clone()),
             previews: Some(Arc::new(preview::Reader)),
+            // (`tags.json` beside the kept sizes, when they are kept)
+            tags: kept_sizes.as_ref().map(|f| f.with_file_name("tags.json")),
             kept_sizes,
             berth: None,
         },

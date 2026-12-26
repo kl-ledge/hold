@@ -12,6 +12,7 @@ use super::ops::Origin;
 use super::tab::{Cursor, Target};
 use super::{Core, Effects};
 use crate::ctxmenu::{HoldAction, MenuFor};
+use crate::dnd::DropTarget;
 use crate::listing::TabId;
 use crate::messages;
 use crate::ops::dest;
@@ -277,6 +278,8 @@ impl Core {
                     MenuFor::Folder {
                         favorite: self.is_favorite(&one.path),
                     }
+                } else if tab.shows_flat() {
+                    MenuFor::FlatFile
                 } else {
                     MenuFor::File
                 },
@@ -406,6 +409,13 @@ impl Core {
                 }
             }
             HoldAction::CopyToOther => self.copy_out(p, t, sources.clone()),
+            HoldAction::GoToFolder => {
+                if let [one] = sources.as_slice()
+                    && self.cursor_on_name(p, t, &one.name)
+                {
+                    self.flat_to_file(p, t, &mut fx);
+                }
+            }
         }
         self.follow_preview(&mut fx);
         fx
@@ -416,12 +426,8 @@ impl Core {
     fn copy_text(&self, p: usize, t: usize, sources: &[Source], names: bool) -> ClipJob {
         let tab = self.tab(p, t);
         let dir = tab.path().to_path_buf();
-        let row_of = |name: &str| {
-            let list = &tab.list;
-            let at = (list.order.iter())
-                .position(|&i| (list.entries.get(i as usize)).is_some_and(|e| *e.name == *name))?;
-            u32::try_from(at).ok().map(|n| n + u32::from(tab.up()))
-        };
+        // (the drawn row: group headers counted, `None` in a folded group)
+        let row_of = |name: &str| tab.list.position(name).map(|n| n + u32::from(tab.up()));
         let what = match sources {
             [] => CopiedWhat::Folder,
             [one] => row_of(&one.name).map_or(CopiedWhat::Marked, |row| CopiedWhat::Row { row }),
@@ -571,17 +577,49 @@ impl Core {
             self.say(p, t, messages::NO_PASTE_HERE);
             return fx;
         }
-        let name = paste::file_name(&content, at_ms, &*self.env.tz);
-        let path = path::join(shown.path(), &name);
-        self.start_op(
-            Work::Paste { path, content },
-            tab,
-            Origin::New,
-            false,
-            &mut fx,
-        );
-        self.tick_ops();
+        let dir = shown.path().to_path_buf();
+        self.write_pasted(p, t, &dir, content, at_ms, &mut fx);
         fx
+    }
+
+    /// A text or a picture dropped onto tab `tab` from a program that gives no files (a
+    /// browser: decisions 184, 212), or onto `into` (a folder of its list or of the sidebar),
+    /// read at `at_ms`: written as Ctrl V writes it, « Texte collé … » or « Image collée … »,
+    /// in that folder. Its rename in place opens only when that folder is the tab's. Where a drop
+    /// of files is refused (a server's shares, an archive, a search's results) it does nothing:
+    /// the drag picture said why ([`content_hint`](Self::content_hint)).
+    pub fn on_dropped_content(
+        &mut self,
+        tab: TabId,
+        into: Option<PathBuf>,
+        content: Pasted,
+        at_ms: i64,
+    ) -> Effects {
+        let mut fx = Effects::default();
+        let Some((p, t)) = self.locate(tab) else {
+            return fx;
+        };
+        if let Some(DropTarget::Folder(dir)) = self.drop_target(tab, into.as_deref()) {
+            self.write_pasted(p, t, &dir, content, at_ms, &mut fx);
+        }
+        fx
+    }
+
+    /// Writes `content` as a new file in `dir`, for tab `t`.
+    fn write_pasted(
+        &mut self,
+        p: usize,
+        t: usize,
+        dir: &Path,
+        content: Pasted,
+        at_ms: i64,
+        fx: &mut Effects,
+    ) {
+        let tab = self.tab(p, t).id;
+        let name = paste::file_name(&content, at_ms, &*self.env.tz);
+        let path = path::join(dir, &name);
+        self.start_op(Work::Paste { path, content }, tab, Origin::New, false, fx);
+        self.tick_ops();
     }
 
     /// The rename in place of the file a paste made in tab `t` opens, if the list shows it now

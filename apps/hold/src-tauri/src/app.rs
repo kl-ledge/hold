@@ -31,6 +31,7 @@ use hold_engine::archives::{ArchiveDirs, ArchiveSizes, Tables};
 use hold_engine::disk_usage::Measurer;
 use hold_engine::drives::{DrivesRefresher, REFRESH_EVERY};
 use hold_engine::finder::{FindIndex, Finder, LateIndex, NoIndex};
+use hold_engine::git::GitCommand;
 use hold_engine::hub::{FRAME, Hub, HubConfig, SearchConfig};
 use hold_engine::icons::Icons;
 use hold_engine::settings_file::SettingsStart;
@@ -306,6 +307,7 @@ pub fn setup(app: &mut App, started: Instant, asked: OpenRequest) -> tauri::Resu
         os_message: Arc::new(hold_win::open::system_message),
         vars: Arc::new(hold_win::env::WindowsVars),
         icons: Arc::new(hold_win::thumbs::WindowsKinds),
+        secrets: Arc::new(hold_win::credentials::CredentialStore),
     };
     let mut core = Core::new(settings, home(), env);
     core.set_settings_file(loaded.file, loaded.notes);
@@ -317,7 +319,11 @@ pub fn setup(app: &mut App, started: Instant, asked: OpenRequest) -> tauri::Resu
     // (the copies' journals, which the next start finds when one is cut off: lot 8; before the
     // hub, which looks for them as it starts)
     if let Some(dir) = journal_dir() {
-        hold_win::ops::fastcopy::set_journal_dir(dir);
+        hold_win::ops::fastcopy::set_journal_dir(dir.clone());
+        // (and the archives being changed: what an end cut off left goes, on a worker; decision
+        // 190)
+        hold_engine::edits::set_dir(dir);
+        std::thread::spawn(hold_engine::edits::sweep);
     }
     let icons = Arc::new(Icons::new(Arc::new(ShellPainter::new())));
     app.manage(icons.clone());
@@ -368,12 +374,14 @@ pub fn setup(app: &mut App, started: Instant, asked: OpenRequest) -> tauri::Resu
             menus: Some(Arc::new(WinMenu)),
             previews: Some(Arc::new(WinPreview::new(tables, temp.clone()))),
             kept_sizes: kept_sizes_file(),
+            tags: settings_dir().map(|d| d.join("tags.json")),
             // (no %LOCALAPPDATA%: nothing is indexed)
             search: index_dir.map(|dir| SearchConfig {
                 start: search_start(late),
                 dir,
             }),
             facts: Some(Arc::new(WinFacts)),
+            git: Some(Arc::new(GitCommand::default())),
             finder: Some(finder),
             // (the doublons' reading is ready, but nothing asks for it before PR 21)
             measurer: Some(Arc::new(
@@ -450,7 +458,13 @@ pub fn setup(app: &mut App, started: Instant, asked: OpenRequest) -> tauri::Resu
             }
             instance::announce(&handle);
             let kept = handle.state::<Hub>().settings();
-            let place = window::place_of(&follower, kept.window);
+            // (closing by itself, Hold may have its window opened from the taskbar at that very
+            // moment: nobody placed it)
+            let place = if window::never_opened() {
+                kept.window
+            } else {
+                window::place_of(&follower, kept.window)
+            };
             // (the Settings window, if open, closes with Hold: its place is kept too)
             let settings_place = crate::settings_window::place_now(&handle, kept.settings_window);
             let _ = follower.hide();
