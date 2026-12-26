@@ -10,6 +10,7 @@
 mod agents;
 mod app;
 mod commands;
+mod drop_in;
 mod icons;
 mod instance;
 mod once;
@@ -162,7 +163,9 @@ fn main() {
             commands::compare::compare_view,
             commands::compare::compare_lines,
             commands::dnd::drop_hint,
+            commands::dnd::content_hint,
             commands::dnd::drop_files,
+            commands::dnd::drop_content,
             commands::dnd::drag_out,
             commands::dnd::drag_keys,
             commands::dnd::drag_paths,

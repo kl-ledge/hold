@@ -5039,6 +5039,17 @@ input:focus-visible {
 @keyframes tree-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .tree-wait i { animation: none; } .tree-twist svg { transition: none; } }
 .win .hold-modal-backdrop { position: absolute; }
+/* The edge between the two panes: the 6 px gap itself, 8 px to the pointer, a 2 px coral line when hovered or pulled — the sidebar's edge. */
+.hold-bench.has-edge { gap: 0; }
+.pane-edge { position: relative; flex: none; width: 6px; cursor: col-resize; touch-action: none; }
+.pane-edge::before { content: ""; position: absolute; top: 0; bottom: 0; left: -1px; right: -1px; }
+.pane-edge::after { content: ""; position: absolute; top: 0; bottom: 0; left: 2px; width: 2px; border-radius: 1px; }
+.pane-edge:hover::after, .pane-edge.is-hover::after, .pane-edge.is-dragged::after { background: var(--at-coral); }
+.pane-edge-tip { position: absolute; z-index: 6; top: 50%; left: 14px; transform: translateY(-50%); padding: 5px 9px; border-radius: 6px; background: var(--at-card); box-shadow: 0 0 0 1px var(--at-line2), 0 8px 20px -8px rgba(0,0,0,.45); color: var(--at-ink); font-size: var(--text-sm); white-space: nowrap; pointer-events: none; }
+.pane-edge-tip b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.pane-edge-pointer { position: absolute; z-index: 7; top: calc(50% - 9px); left: -9px; pointer-events: none; }
+.pane-edge-pointer path { fill: var(--at-ink); stroke: var(--at-pane); stroke-width: 1.2; stroke-linejoin: round; }
+.hold-columns .col-more { color: var(--at-ink2); text-align: right; }
 .tree-new { width: 420px; }
 .tree-new .hold-modal-line .hold-mono { display: inline; white-space: nowrap; }
 .tree-new input { width: 100%; box-sizing: border-box; margin-top: 6px; height: 32px; padding: 0 10px; border-radius: 6px; background: var(--at-well); box-shadow: inset 0 0 0 1px var(--at-line2); color: var(--at-ink); font: inherit; }
@@ -5092,6 +5103,7 @@ kbd { font: 500 .88em var(--hold-mono); padding: 1px 5px; border-radius: 4px; ba
 <div><dt>Le chargement</dt><dd>Niveau par niveau, quand on déplie. Un dossier qui tarde affiche « Lecture… » sous lui sans figer l’arbre ; <kbd>Échap</kbd> abandonne ce dossier, <kbd>→</kbd> le relit.</dd></div>
 <div><dt>Liens et cachés</dt><dd>Une jonction ou un lien vers un dossier est affiché avec sa cible et ne se déplie jamais tout seul ; <kbd>→</kbd> le déplie à la demande. Les dossiers cachés suivent <kbd>Ctrl H</kbd>, comme la liste.</dd></div>
 <div><dt>Agir sur un dossier</dt><dd><kbd>F7</kbd> crée un sous-dossier du dossier sous le curseur, avec la fenêtre habituelle. <kbd>F5</kbd>, <kbd>F6</kbd>, <kbd>F8</kbd> et <kbd>F2</kbd> agissent sur ce dossier par la file des copies, <kbd>Ctrl Z</kbd> compris. L’autre volet n’est pas touché.</dd></div>
+<div><dt>La largeur des volets</dt><dd>Pour toutes les vues. On tire la séparation entre les volets ; un double-clic remet 50 / 50. <kbd>Ctrl Maj ←</kbd> et <kbd>Ctrl Maj →</kbd> la déplacent de 5 points, avec un arrêt au milieu. Chaque volet garde au moins 240 px ; un volet réduit prend la disposition étroite. Hold garde la proportion, en pourcentage, et la retrouve au lancement.</dd></div>
 <div><dt>Ce qui n’a pas d’arbre</dt><dd>L’intérieur d’une archive, une source distante et les résultats d’une recherche : <kbd>Ctrl F8</kbd> y dit « L’arborescence montre les dossiers d’un lecteur. »</dd></div>
 </dl>
 
@@ -5146,9 +5158,13 @@ const join = (p, n) => `${p}\\${n}`;
 const parentOf = (p) => (p.includes("\\") ? p.slice(0, p.lastIndexOf("\\")) : null);
 
 /* ---- state ---- */
-let drive, here, mode, open, cursor, hidden, slow, given, dialog, say0, made;
+let drive, here, mode, open, cursor, hidden, slow, given, dialog, say0, made, split, edgeHover;
 const PRISTINE = JSON.stringify(DRIVES);
-function reset() { for (const [k, v] of Object.entries(JSON.parse(PRISTINE))) DRIVES[k].tree = v.tree; drive = "D:"; here = "D:\\Projets\\2026\\berth"; mode = "tree"; hidden = false; slow = null; given = new Set(); dialog = false; made = new Set(); openTo(here); cursor = here; }
+/* The split: the left pane's share of the panes' room, in %. Room = window 1180 − 2 × 6 (bench padding) − 6 (edge). */
+const ROOM = 1180 - 12 - 6, MIN = 240;
+const shown = () => Math.max(MIN / ROOM * 100, Math.min(100 - MIN / ROOM * 100, split));
+const leftPx = () => Math.round(ROOM * shown() / 100);
+function reset() { for (const [k, v] of Object.entries(JSON.parse(PRISTINE))) DRIVES[k].tree = v.tree; split = 50; edgeHover = false; drive = "D:"; here = "D:\\Projets\\2026\\berth"; mode = "tree"; hidden = false; slow = null; given = new Set(); dialog = false; made = new Set(); openTo(here); cursor = here; }
 function openTo(p) { open = new Set(); for (let q = parentOf(p); q; q = parentOf(q)) open.add(q); open.add(drive); }
 function visible() {
   const out = [];
@@ -5205,7 +5221,11 @@ function listRows(path) {
 function paneHtml(p) {
   const isTree = p === 0 && mode === "tree", path = p === 0 ? (isTree ? cursor : here) : RIGHT;
   const nav = (label, d, on = true) => `<button type="button" class="hold-nav" aria-label="${label}" title="${label}"${on ? "" : " disabled"}>${svg(d, 14, "")}</button>`;
-  const tracks = "minmax(0, 1fr) 64px 84px 128px";
+  /* The 0.8.1 narrow rule, by the pane's width: ≥ 456 all, 414–455 no Ext., 278–413 Name and Size, < 278 Name alone. */
+  const width = p === 0 ? leftPx() : ROOM - leftPx();
+  const cols = width >= 456 ? ["ext", "size", "date"] : width >= 414 ? ["size", "date"] : width >= 278 ? ["size"] : [];
+  const gone = 3 - cols.length, W = { ext: "64px", size: "84px", date: "128px" };
+  const tracks = ["minmax(0, 1fr)", ...cols.map((c) => W[c]), ...(gone ? ["30px"] : [])].join(" ");
   let body, sum, columns = "";
   if (isTree) {
     const rows = treeRows();
@@ -5214,15 +5234,18 @@ function paneHtml(p) {
     sum = `${n} dossier${n > 1 ? "s" : ""} affiché${n > 1 ? "s" : ""}${hidden ? " · cachés montrés" : ""}`;
   } else {
     const list = p === 0 ? listRows(here) : RIGHT_ROWS;
-    columns = `<div class="hold-columns" style="--hold-tracks:${tracks}"><span class="hold-column is-sorted">Nom ↑</span><span class="hold-column">Ext.</span><span class="hold-column" style="text-align:right">Taille</span><span class="hold-column">Modifié</span></div>`;
-    const row = (r, i) => `<div role="option" data-row="${p}:${i}" class="hold-row${p === 0 && i === listCursor ? " is-cursor" : ""}" style="top:${i * 28}px;--hold-tracks:${tracks}"><span class="hold-row-name"><span class="hold-pic" style="width:16px;height:16px">${r.isdir || r.up ? svg(FOLDER, 16, "hold-icon-folder") : svg(FILE, 16, "hold-icon-file")}</span><span class="hold-ellipsis">${esc(r.name)}</span></span><span class="hold-row-ext">${esc(r.ext)}</span><span class="hold-row-size">${esc(r.size)}</span><span class="hold-row-date">${r.date}</span></div>`;
+    const HEAD = { ext: '<span class="hold-column">Ext.</span>', size: '<span class="hold-column" style="text-align:right">Taille</span>', date: '<span class="hold-column">Modifié</span>' };
+    const hiddenNames = ["Ext.", "Modifié", "Taille"].slice(0, gone).join(", ");
+    columns = `<div class="hold-columns" style="--hold-tracks:${tracks}"><span class="hold-column is-sorted">Nom ↑</span>${cols.map((c) => HEAD[c]).join("")}${gone ? `<span class="hold-column col-more" title="Masqué faute de place : ${hiddenNames}. Élargir le volet ou passer à un volet (Ctrl F11) les rend.">⋯ ${gone}</span>` : ""}</div>`;
+    const CELL = { ext: (r) => `<span class="hold-row-ext">${esc(r.ext)}</span>`, size: (r) => `<span class="hold-row-size">${esc(r.size)}</span>`, date: (r) => `<span class="hold-row-date">${r.date}</span>` };
+    const row = (r, i) => `<div role="option" data-row="${p}:${i}" class="hold-row${p === 0 && i === listCursor ? " is-cursor" : ""}" style="top:${i * 28}px;--hold-tracks:${tracks}"><span class="hold-row-name"><span class="hold-pic" style="width:16px;height:16px">${r.isdir || r.up ? svg(FOLDER, 16, "hold-icon-folder") : svg(FILE, 16, "hold-icon-file")}</span><span class="hold-ellipsis">${esc(r.name)}${!cols.includes("ext") && r.ext ? "." + esc(r.ext) : ""}</span></span>${cols.map((c) => CELL[c](r)).join("")}${gone ? "<span></span>" : ""}</div>`;
     body = `<div role="listbox" aria-label="Fichiers" class="hold-list" style="position:relative"><div class="hold-list-body" style="height:${list.length * 28}px">${list.map(row).join("")}</div></div>`;
     const files = list.filter((r) => !r.isdir && !r.up).length, dirs = list.filter((r) => r.isdir).length;
     sum = `${dirs} dossier${dirs > 1 ? "s" : ""} · ${files} fichier${files > 1 ? "s" : ""}`;
   }
   const tab = path.length > 2 ? path.slice(path.lastIndexOf("\\") + 1) : path + "\\";
-  const note = isTree ? `<div class="tree-note">${slow ? `<b>${esc(slow)}</b> ne répond pas encore · <kbd>Échap</kbd> abandonne ce dossier` : `<b>Arborescence de ${drive}</b> · <kbd>Entrée</kbd> ouvre · <kbd>Échap</kbd> revient à « ${esc(here.slice(here.lastIndexOf("\\") + 1))} »`}</div>` : "";
-  return `<section class="hold-pane ${p === 0 ? "is-active" : "is-inactive"}" data-pane="${p}" aria-label="${p ? "Volet droit" : "Volet gauche"}">
+  const note = isTree ? `<div class="tree-note">${slow ? `<b>${esc(slow)}</b> ne répond pas encore · <kbd>Échap</kbd> abandonne ce dossier` : `<b>Arborescence de ${drive}</b> · <kbd>Entrée</kbd> ouvre · <kbd>Échap</kbd> revient à <span style="white-space:nowrap">« ${esc(here.slice(here.lastIndexOf("\\") + 1))} »</span>`}</div>` : "";
+  return `<section class="hold-pane ${p === 0 ? "is-active" : "is-inactive"}" data-pane="${p}" aria-label="${p ? "Volet droit" : "Volet gauche"}" style="flex:0 0 ${width}px;min-width:0">
 <div role="tablist" aria-label="Onglets" class="hold-tabbar"><button type="button" role="tab" aria-selected="true" class="hold-tab is-active"><span class="hold-ellipsis">${esc(p === 0 ? (isTree ? here.slice(here.lastIndexOf("\\") + 1) : tab) : "2026-12")}</span></button><button type="button" class="hold-tab-new" aria-label="Nouvel onglet" title="Nouvel onglet">+</button></div>
 <div class="hold-pathline"><div role="group" aria-label="Navigation" class="hold-navs">${nav("Précédent", '<path d="M15 18l-6-6 6-6"/>')}${nav("Suivant", '<path d="M9 18l6-6-6-6"/>', false)}${nav("Dossier parent", '<path d="M12 19V5M5 12l7-7 7 7"/>')}</div>
 <span class="hold-crumbs">${isTree ? `<span class="tree-chip" title="Arborescence (Ctrl F8)">${svg(TREE, 12, "")}Arborescence</span>` : ""}${crumbsOf(path)}${isTree ? "" : '<span class="hold-crumb-sep hold-crumb-tail">*.*</span>'}</span><span class="hold-free">${p ? "21,4 Go" : DRIVES[drive].free} libres</span></div>
@@ -5239,8 +5262,15 @@ function dialogHtml() {
 <div class="hold-modal-buttons"><button type="button" class="hold-modal-button" data-act="cancel" style="margin-left:auto">Annuler</button><button type="button" class="hold-modal-button is-primary" data-act="create">Créer</button></div>
 </div></div>`;
 }
+const pct = () => Math.round(shown());
+function edgeHtml() {
+  const tip = edgeHover ? `<span class="pane-edge-tip">Tirer pour changer la largeur · double-clic : 50/50 · <b>${pct()} / ${100 - pct()}</b></span><svg class="pane-edge-pointer" width="20" height="18" viewBox="0 0 20 18" aria-hidden="true"><path d="M1 9l5-5v3h8V4l5 5-5 5v-3H6v3z"/></svg>` : "";
+  return `<div class="pane-edge${edgeHover ? " is-hover" : ""}" role="separator" aria-orientation="vertical" aria-label="Largeur des volets" aria-valuemin="${Math.round(MIN / ROOM * 100)}" aria-valuemax="${100 - Math.round(MIN / ROOM * 100)}" aria-valuenow="${pct()}" title="Tirer pour changer la largeur · double-clic : 50/50">${tip}</div>`;
+}
+/* Ctrl Maj ← / →: 5 points a press, with a stop at 50. */
+function stepSplit(d) { const s = Math.round(shown()), n = s + d * 5; split = (s < 50 && n > 50) || (s > 50 && n < 50) ? 50 : Math.max(MIN / ROOM * 100, Math.min(100 - MIN / ROOM * 100, n)); }
 function windowHtml() {
-  return `<div class="hold-window">${PARTS.titlebar}<div class="hold-main"><div class="hold-body"><div class="hold-bench">${paneHtml(0)}${paneHtml(1)}</div><div class="hold-cmdline-place"><label class="hold-cmdline"><span class="hold-cmdline-field"><span class="hold-cmdline-prompt">${esc(here.length > 2 ? here : here + "\\")}&gt;</span><input aria-label="Ligne de commande" spellcheck="false" autocomplete="off"></span></label></div></div></div>${PARTS.fkeys}${dialogHtml()}</div>`;
+  return `<div class="hold-window">${PARTS.titlebar}<div class="hold-main"><div class="hold-body"><div class="hold-bench has-edge">${paneHtml(0)}${edgeHtml()}${paneHtml(1)}</div><div class="hold-cmdline-place"><label class="hold-cmdline"><span class="hold-cmdline-field"><span class="hold-cmdline-prompt">${esc(here.length > 2 ? here : here + "\\")}&gt;</span><input aria-label="Ligne de commande" spellcheck="false" autocomplete="off"></span></label></div></div></div>${PARTS.fkeys}${dialogHtml()}</div>`;
 }
 
 /* ---- drawing ---- */
@@ -5289,6 +5319,9 @@ const CASES = [
   ["Dossiers cachés masqués", "Ctrl H coupé : « .cache » et « Brouillons », cachés, ne sont pas dans l’arbre, comme dans la liste.", () => { cursor = "D:\\Projets\\2026"; }],
   ["Dossiers cachés montrés", "Ctrl H : les dossiers cachés apparaissent, en plus pâle, à leur place.", () => { hidden = true; cursor = "D:\\Projets\\.cache"; }],
   ["F7 dans l’arbre", "F7 sur « berth » : la fenêtre habituelle « Nouveau dossier » crée un sous-dossier de « berth » ; il apparaît déplié, sous le curseur.", () => { dialog = true; }],
+  ["Volets redimensionnés", "La séparation tirée vers la gauche : l’arbre garde 30 % de la place, le volet droit a toute la largeur de ses colonnes. Hold garde la proportion et la retrouve au lancement.", () => { split = 30; open.add("D:\\Projets\\2026\\berth"); }],
+  ["La poignée sous la souris", "Au survol, la séparation devient un trait corail et le pointeur ↔ : on la tire, un double-clic remet 50 / 50. Au clavier, Ctrl Maj ← et Ctrl Maj → la déplacent de 5 points, avec un arrêt au milieu.", () => { split = 30; edgeHover = true; open.add("D:\\Projets\\2026\\berth"); }],
+  ["Un volet réduit, la liste étroite", "La liste à gauche réduite à 26 % : elle prend la disposition étroite de la 0.8.1, Nom et Taille, et « ⋯ 2 » dit ce qui est masqué. Aucune règle nouvelle.", () => { split = 26; mode = "list"; listCursor = 1; }],
   ["Retour à la liste", "Entrée sur « src » : le volet ouvre « D:\\Projets\\2026\\berth\\src » dans la liste. Échap serait revenu à « berth » sans rien changer.", () => { open.add("D:\\Projets\\2026\\berth"); cursor = "D:\\Projets\\2026\\berth\\src"; openHere("Entrée"); }],
 ];
 $("#cases").innerHTML = CASES.map(([n], i) => `<button type="button" data-case="${i}">${n}</button>`).join("");
@@ -5306,12 +5339,23 @@ document.addEventListener("click", (e) => {
   const d = el?.dataset ?? {};
   if (d.themeSet) { document.documentElement.dataset.theme = d.themeSet; return draw(); }
   if (d.case) return show(+d.case);
+  if (e.target.closest(".pane-edge")) return;
   if (d.node) { cursor = d.node; if (e.target.closest(".tree-twist")) open.has(cursor) ? open.delete(cursor) : unfold(cursor); }
   else if (d.act === "cancel") dialog = false;
   else if (d.act === "create") return create();
   else return;
   draw();
 });
+document.addEventListener("pointerdown", (e) => {
+  const edge = e.target.closest(".pane-edge"); if (!edge) return;
+  const from = e.clientX, was = leftPx(); let moved = false;
+  edge.classList.add("is-dragged");
+  /* followed on the document: draw() replaces the edge while it is pulled */
+  const move = (m) => { if (Math.abs(m.clientX - from) < 2 && !moved) return; moved = true; split = Math.max(MIN / ROOM * 100, Math.min(100 - MIN / ROOM * 100, (was + m.clientX - from) / ROOM * 100)); edgeHover = false; draw(); win.querySelector(".pane-edge").classList.add("is-dragged"); };
+  const up = () => { document.removeEventListener("pointermove", move); document.removeEventListener("pointerup", up); win.querySelector(".pane-edge")?.classList.remove("is-dragged"); if (moved) { tell(`Volets à ${pct()} / ${100 - pct()} : Hold s’en souvient au prochain lancement.`); draw(); } };
+  document.addEventListener("pointermove", move); document.addEventListener("pointerup", up);
+});
+document.addEventListener("dblclick", (e) => { if (e.target.closest(".pane-edge")) { split = 50; tell("Double-clic sur la séparation : les volets reviennent à 50 / 50."); draw(); return; } });
 document.addEventListener("dblclick", (e) => { const n = e.target.closest("[data-node]"); if (n && mode === "tree") { cursor = n.dataset.node; openHere("Double-clic"); draw(); } });
 function create() {
   const name = (win.querySelector("[data-newname]")?.value || "").trim() || "Nouveau dossier";
@@ -5322,7 +5366,8 @@ function create() {
 document.addEventListener("keydown", (e) => {
   if (dialog) { if (e.key === "Escape") { dialog = false; draw(); } else if (e.key === "Enter") { e.preventDefault(); create(); } return; }
   if (!document.querySelector("#stage:hover, .scroll:focus-within") && !win.contains(document.activeElement) && document.activeElement !== document.body) return;
-  if (e.ctrlKey && e.key === "F8") { e.preventDefault(); if (mode === "tree") openHere("Ctrl F8"); else { mode = "tree"; openTo(here); cursor = here; tell("Ctrl F8 : l’arbre s’ouvre sur le dossier du volet."); } }
+  if (e.ctrlKey && e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) { e.preventDefault(); stepSplit(e.key === "ArrowRight" ? 1 : -1); edgeHover = false; tell(`Ctrl Maj ${e.key === "ArrowRight" ? "→" : "←"} : volets à ${pct()} / ${100 - pct()}${pct() === 50 ? ", l’arrêt du milieu" : ""}.`); }
+  else if (e.ctrlKey && e.key === "F8") { e.preventDefault(); if (mode === "tree") openHere("Ctrl F8"); else { mode = "tree"; openTo(here); cursor = here; tell("Ctrl F8 : l’arbre s’ouvre sur le dossier du volet."); } }
   else if (e.ctrlKey && (e.key === "h" || e.key === "H")) { e.preventDefault(); hidden = !hidden; if (!hidden && visible().every((r) => r.path !== cursor)) cursor = parentOf(cursor) || drive; tell(hidden ? "Ctrl H : les dossiers cachés sont montrés." : "Ctrl H : les dossiers cachés sont masqués."); }
   else if (mode !== "tree") { if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); listCursor = Math.max(0, Math.min(listRows(here).length - 1, listCursor + (e.key === "ArrowDown" ? 1 : -1))); } else return; }
   else if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); move(e.key === "ArrowDown" ? 1 : -1); }

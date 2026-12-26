@@ -33,6 +33,8 @@ Une case vide veut dire « pas de touche par défaut » : l’action existe, à 
 
 À la souris, les boutons Précédent et Suivant font `Alt ←` et `Alt →` dans le volet sous la souris, qui devient le volet actif. Sous la visionneuse ou une fenêtre ouverte par-dessus les volets, ils ne font rien.
 
+La séparation entre les deux volets se tire à la souris, et un double-clic remet 50 / 50. Au clavier, les touches prévues sont `Ctrl Maj →` (élargir le volet gauche) et `Ctrl Maj ←` (élargir le volet droit), par 5 points, avec un arrêt à 50 / 50. « Volets à parts égales » n'aura pas de touche par défaut. Ces actions entrent dans le tableau avec la PR qui les code (arborescence, décision 8).
+
 ## Onglets
 
 | Action | Raccourci | Autre combinaison | Explorateur |

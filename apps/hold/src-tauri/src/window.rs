@@ -125,7 +125,10 @@ pub fn create_main(
         // every key, and `keyboard.ts` turns it into Hold's actions.
         .browser_accelerator_keys(false)
         .zoom_hotkeys_enabled(false)
+        // (Tauri's drop handler takes only files: Hold's own takes its place, `drop_in`)
+        .disable_drag_drop_handler()
         .build()?;
+    crate::drop_in::listen(&window);
     // (« Taille de l'interface » before it shows; a later one comes with the snapshots)
     let _ = window.set_zoom(crate::publish::zoom_of(look.ui_scale));
     dress(&window);
