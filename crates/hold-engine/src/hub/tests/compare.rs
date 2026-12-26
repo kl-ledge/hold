@@ -70,6 +70,37 @@ fn the_comparison_runs_off_the_window_and_its_lines_come_by_slices() {
     assert!(r.hub.compare_lines(view.id + 1, 0, 10).is_none());
 }
 
+/// « Comparer deux fichiers » (PR 34): the files are read off the window, on the real disk,
+/// where the fake disk's are not: the answer reaches the screen, which stops reading.
+#[test]
+fn the_two_files_are_read_off_the_window() {
+    let r = two(r"D:\x", r"D:\programmes");
+    r.ready();
+    r.hub.intent(|core| {
+        // `a.txt` on the left, `setup.exe` on the right
+        let mut fx = core.act(Action::Down, 10, 1);
+        fx.merge(core.act(Action::Down, 10, 1));
+        fx.merge(core.act(Action::OtherPane, 10, 1));
+        fx.merge(core.act(Action::Down, 10, 1));
+        fx.merge(core.act(Action::CompareFiles, 10, 1));
+        fx
+    });
+    let s = r.until(|s| {
+        s.compare_files
+            .as_ref()
+            .is_some_and(|c| c.state == hold_core::state::CompareFilesState::Verdict)
+    });
+    let view = s.compare_files.unwrap();
+    assert_eq!(view.title, "Comparer les fichiers : a.txt et setup.exe");
+    let verdict = view.verdict.unwrap();
+    assert_eq!(verdict.title, None);
+    assert_eq!(
+        verdict.text,
+        "Lecture impossible : « a.txt » est introuvable."
+    );
+    assert!(r.hub.compare_files_lines(view.id, 0, 10).is_none());
+}
+
 #[test]
 fn an_unreadable_root_reaches_the_alert_line() {
     let r = two(r"D:\x", r"D:\interdit");

@@ -166,7 +166,7 @@ pub use compare::{
 };
 pub use compare_files::{
     CompareFileSide, CompareFilesJob, CompareFilesLines, CompareFilesState, CompareFilesVerdict,
-    CompareFilesView, FileFacts, FilesRead,
+    CompareFilesView, FileFacts, FileSide, FilesRead,
 };
 pub use disk_usage::{DiskUsageJob, MAX_USAGE_ROWS, NO_DISK_USAGE};
 pub use drops::DropHint;
@@ -462,6 +462,9 @@ pub struct Effects {
     pub compare_stop: bool,
     /// The two files to read for « Comparer deux fichiers » (lot 8, PR 34).
     pub compare_files: Option<CompareFilesJob>,
+    /// The reading under way is of no use any more (the screen closed): stop it. Before
+    /// [`compare_files`](Self::compare_files).
+    pub compare_files_stop: bool,
     /// The entries of the search's rows shown whose size and date to read, 2 s each at most
     /// ([`Core::on_search_facts`]).
     pub search_facts: Vec<PathBuf>,
@@ -566,6 +569,7 @@ impl Effects {
         if other.compare_files.is_some() {
             self.compare_files = other.compare_files;
         }
+        self.compare_files_stop |= other.compare_files_stop;
         self.search_facts.extend(other.search_facts);
         if other.index_roots.is_some() {
             self.index_roots = other.index_roots;
@@ -630,6 +634,7 @@ impl Effects {
             && self.compare.is_none()
             && !self.compare_stop
             && self.compare_files.is_none()
+            && !self.compare_files_stop
             && self.search_facts.is_empty()
             && self.index_roots.is_none()
             && self.index_excluded.is_none()
@@ -864,7 +869,7 @@ impl Core {
             compare: None,
             compare_kept: settings.compare,
             compare_files: None,
-            compare_files_spaces: false,
+            compare_files_spaces: settings.compare.ignore_spaces,
             disk_usage: None,
             usage_token: 0,
             advanced_names: settings
@@ -983,7 +988,10 @@ impl Core {
             advanced_names: self.advanced_names.clone(),
             settings_window: self.settings_window,
             recent_folders: self.recent_folders.clone(),
-            compare: self.compare_kept,
+            compare: crate::settings::CompareOptions {
+                ignore_spaces: self.compare_files_spaces,
+                ..self.compare_kept
+            },
             prefs: self.prefs.clone(),
             ..Settings::default()
         }
