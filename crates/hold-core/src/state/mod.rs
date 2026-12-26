@@ -20,6 +20,7 @@ mod command;
 mod compare;
 mod cut;
 mod disk_usage;
+mod drops;
 mod favorites;
 mod filters;
 mod intents;
@@ -65,6 +66,8 @@ mod compare_tests;
 mod cut_tests;
 #[cfg(test)]
 mod disk_usage_tests;
+#[cfg(test)]
+mod drop_tests;
 #[cfg(test)]
 mod extract_tests;
 #[cfg(test)]
@@ -156,6 +159,7 @@ pub use compare::{
     CompareLines, CompareSideView, CompareView, SyncConfirmView, SyncPart, SyncPartView,
 };
 pub use disk_usage::{DiskUsageJob, MAX_USAGE_ROWS, NO_DISK_USAGE};
+pub use drops::DropHint;
 pub use keys::{
     FileFault, KEYMAP_FILE_MAX, KeyCategoryView, KeyCell, KeyDone, KeyLoser, KeyRow, KeymapFileJob,
     KeymapPreview, KeymapState, KeysView, SchemeDiffRow,
