@@ -18,6 +18,7 @@ use super::archives::Out;
 use super::passwords::Waiting;
 use super::tab::Target;
 use super::{Core, Effects, OpenJob};
+use crate::archive::ArchivePlace;
 use crate::archive::opens_on_enter;
 use crate::format::datetime_fr;
 use crate::keymap::Action;
@@ -37,7 +38,8 @@ use crate::ops::view::{
     OpsView, OpsWindow, QuestionView,
 };
 use crate::ops::{
-    About, Done, Failure, Mode, OnConflict, OpId, Outcome, Progress, Resolve, Source, Stamp, Work,
+    About, ArchiveEdit, Done, Failure, Mode, OnConflict, OpId, Outcome, Progress, Resolve, Source,
+    Stamp, Work,
 };
 use crate::path;
 use crate::plain;
@@ -370,6 +372,9 @@ struct Dialog {
     sources: Vec<Source>,
     /// The sources are in an archive: what comes out of it.
     out: Option<Out>,
+    /// The window changes this archive Hold can change, in this folder of it (lot 8): F7, F8 in
+    /// it; F5 into it from the other pane.
+    into: Option<ArchivePlace>,
     field: Option<FieldView>,
     /// « Compresser »'s.
     format: Option<PackFormat>,
@@ -642,8 +647,13 @@ impl Core {
             DialogKind::Unpack => None,
             _ => self.members(p, t, &sources),
         };
+        let into = match kind {
+            DialogKind::NewFolder | DialogKind::Delete => self.editing(p, t),
+            _ => None,
+        };
         self.ops.dialog = Some(Dialog {
             out,
+            into,
             kind,
             tab: self.tab(p, t).id,
             base: self.tab(p, t).path().to_path_buf(),
@@ -678,12 +688,25 @@ impl Core {
         if sources.is_empty() {
             return;
         }
-        let dir = self.other_folder(p);
+        let other = if self.panes.len() > 1 { 1 - p } else { p };
+        // (F5 copies into the archive Hold changes that the other pane is in; F6 never moves into
+        // one: its folder, as for any archive)
+        let into = match mode {
+            Mode::Copy if !self.in_archive(p, t) => self.editing(other, self.panes[other].active),
+            _ => None,
+        };
+        let dir = match &into {
+            Some(place) => path::join(&place.file, &place.inner.replace('/', "\\")),
+            None => self.other_folder(p),
+        };
         let kind = match mode {
             Mode::Copy => DialogKind::Copy,
             Mode::Move => DialogKind::Move,
         };
         self.open_dialog(p, t, kind, sources, Some(destination(&dir)));
+        if let Some(d) = &mut self.ops.dialog {
+            d.into = into;
+        }
     }
 
     /// The folder of the disk F5, F6, Alt F5 and Alt F9 propose: the other pane's, even hidden
@@ -784,6 +807,8 @@ impl Core {
         if sources.is_empty() {
             return;
         }
+        // (an archive has no recycle bin: always asked, for good; decision 32)
+        let permanent = permanent || self.editing(p, t).is_some();
         let kind = if permanent {
             DialogKind::Delete
         } else {
@@ -1110,6 +1135,14 @@ impl Core {
                 d.refusal = Some(refusal);
             }
         };
+        let typed = [text.to_string(), self.env.vars.expand(text)];
+        if let Some(made) = into_archive(&d, &typed, &exists) {
+            match made {
+                Ok(work) => self.start_asked(vec![work], queued, &mut fx),
+                Err(refusal) => refuse(self, refusal),
+            }
+            return fx;
+        }
         let work = match d.kind {
             DialogKind::Copy | DialogKind::Move => {
                 let mode = if d.kind == DialogKind::Copy {
@@ -2301,7 +2334,7 @@ impl Core {
 
     /// Shift F6: the entry under the cursor is renamed in the list.
     pub(super) fn rename_begin(&mut self, p: usize, t: usize) {
-        if self.refused_inside(p, t) {
+        if self.editing(p, t).is_none() && self.refused_inside(p, t) {
             return;
         }
         let tab = self.tab(p, t);
@@ -2369,7 +2402,18 @@ impl Core {
                 fx.rename_checks.push(RenameCheckJob { tab, check, to });
                 return fx;
             }
-            self.start_op(Work::Rename { from, to }, tab, Origin::New, false, &mut fx);
+            let work = match self.editing(p, t) {
+                // (in an archive Hold changes: through the queue, « Mise à jour de a.zip »)
+                Some(place) => Work::EditArchive {
+                    edit: ArchiveEdit::Rename {
+                        from: super::archives::member(&place, &r.name, r.is_dir, 0).path,
+                        name: text.to_string(),
+                    },
+                    archive: place.file,
+                },
+                None => Work::Rename { from, to },
+            };
+            self.start_op(work, tab, Origin::New, false, &mut fx);
         }
         self.rename_done(p, t, next, &mut fx);
         fx
@@ -2823,6 +2867,17 @@ impl Core {
             DialogKind::NewFile => {
                 plain("Nouveau fichier texte", "Nom du fichier :".into(), "Créer")
             }
+            DialogKind::Delete if d.into.is_some() => DialogView {
+                danger: true,
+                ..plain(
+                    "Supprimer",
+                    words::delete_from_archive_prompt(
+                        &d.sources,
+                        &d.into.as_ref().map(|a| a.file.clone()).unwrap_or_default(),
+                    ),
+                    "Supprimer",
+                )
+            },
             DialogKind::Delete => DialogView {
                 danger: true,
                 ..plain(
@@ -2887,6 +2942,57 @@ fn how_it_ended(outcome: &Outcome) -> pace::Outcome {
     } else {
         pace::Outcome::Done
     }
+}
+
+/// What window `d` changes in the archive Hold can change it writes into (lot 8), with `typed`, its
+/// field as typed and with its variables expanded: F7 a folder made there, F8 members removed, F5
+/// the sources added to the folder of the other pane, as the window proposed it. `None` when it writes into none, or for a destination
+/// typed elsewhere, read as any other (one in an archive is refused, decision 224); `Err` refuses.
+fn into_archive(
+    d: &Dialog,
+    [typed, expanded]: &[String; 2],
+    exists: &dyn Fn(&str) -> Option<String>,
+) -> Option<Result<Work, String>> {
+    let place = d.into.clone()?;
+    let edit = match d.kind {
+        DialogKind::Copy => {
+            let folder = path::join(&place.file, &place.inner.replace('/', "\\"));
+            let typed = expanded.trim().trim_end_matches(['\\', '/']);
+            if !path::same(Path::new(typed), &folder) {
+                return None;
+            }
+            ArchiveEdit::Add {
+                sources: d.sources.clone(),
+                inner: place.inner,
+            }
+        }
+        // (one folder only: `\` makes no folders between in an archive)
+        DialogKind::NewFolder => {
+            let name = typed.trim_end_matches(['\r', '\n']);
+            let refusal = match names::check(name, false) {
+                Err(e) => Some(e),
+                Ok(()) => exists(name).map(NameRefusal::Exists),
+            };
+            if let Some(r) = refusal {
+                return Some(Err(r.text()));
+            }
+            ArchiveEdit::NewFolder {
+                inner: place.inner,
+                name: name.to_string(),
+            }
+        }
+        DialogKind::Delete => {
+            let member = |s: &Source| super::archives::member(&place, &s.name, s.is_dir, 0).path;
+            ArchiveEdit::Delete {
+                members: d.sources.iter().map(member).collect(),
+            }
+        }
+        _ => return None,
+    };
+    Some(Ok(Work::EditArchive {
+        archive: place.file,
+        edit,
+    }))
 }
 
 /// A destination as the Copy window's field proposes it: the folder and `\`, all selected.
