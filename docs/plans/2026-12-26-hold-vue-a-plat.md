@@ -13,7 +13,7 @@
 - **Pas de nouvelle validation de l'écran.** Tout écart visible avec la maquette remonte à pilot-lead.
 - **Une seule source de vérité.** La vue à plat réutilise ce qui existe déjà :
   - l'état d'un onglet de résultats (`state/results.rs`, `Tab::results`) pour la liste, la colonne Dossier, la ligne d'état et le report des changements faits par Hold ;
-  - le parcours de la mesure du disque (`hold-engine/src/disk_usage`) pour la lecture, avec ses garde-fous : jonctions et liens non suivis, dossiers illisibles comptés, basse priorité, arrêt.
+  - le parcours de la recherche avancée (Alt F7, `hold-engine/src/finder`) pour la lecture, avec ses garde-fous : jonctions et liens non suivis, fichiers OneDrive en ligne seulement non lus, dossiers illisibles comptés, basse priorité, arrêt (décision 10 de la spec, qui remplace la mesure du disque prévue ici).
 
   Écarté : un troisième parcours ou une troisième liste.
 - **Rien sur le fil de la fenêtre.** La lecture se fait dans le moteur ; l'instantané ne porte que les lignes et les compteurs.
@@ -32,7 +32,7 @@ Les mêmes qu'au lot 8 :
 |---|---|---|---|---|
 | 1 | `docs/vue-a-plat` | design-ux | La maquette, la spec, ce plan, le README des maquettes | — |
 | 2 | `feat/flat-view-core` | back | L'état « à plat » d'un onglet ; `Action::FlatView` faite par `Core::act`, sa touche `Ctrl B` encore réservée (`is_coded`, `NOT_YET`, décision 9 de la spec) ; entrer, sortir, le curseur au retour ; les refus (archive, source distante, résultats, F7, Maj F4) ; « Aller au dossier du fichier » ; `Ctrl ←` `Ctrl →` ; l'invite de la ligne de commande | 1 |
-| 3 | `feat/flat-view-walk` | back | La lecture dans le moteur, sur le parcours de la mesure du disque : lignes au fil de l'eau, `Échap`, compteurs, dossiers illisibles et leur raison, `Ctrl H` ; le report des changements faits par Hold | 2 |
+| 3 | `feat/flat-view-walk` | back | La lecture dans le moteur, sur le parcours de la recherche avancée (décision 10) : lignes au fil de l'eau, `Échap`, compteurs, dossiers illisibles et leur raison, `Ctrl H` ; le report des changements faits par Hold | 2 |
 | 4 | `feat/flat-view-copy` | back | « Garder les sous-dossiers » pour F5 et F6 : destination relative par fichier, dossiers créés par la file, conflits habituels, `Ctrl Z` | 2 |
 | 5 | `feat/flat-view-view` | front | La pastille « À plat », le masque, la ligne grise et sa barre, la colonne Chemin raccourcie par le milieu, le compte dépliable, l'état vide, la case de la fenêtre de copie, l'accès ; démasque `Ctrl B` (retire `FlatView` de `is_coded` et de `NOT_YET`), une fois la ligne de `Ctrl M` livrée (décision 9) | 2, 3 (4 pour la case) |
 
@@ -43,7 +43,7 @@ Les mêmes qu'au lot 8 :
 Pilot-lead confirme chaque point ou le fait trancher.
 
 1. **L'état.** Un `Tab::flat: Option<Box<Flat>>` à côté de `Tab::results`. Il partage la forme des lignes de résultats : nom, extension, taille, date et chemin relatif. Il garde le dossier de départ et l'élément à retrouver au retour. Un onglet à plat n'est jamais gardé dans la session.
-2. **Le parcours.** Il se branche sur `disk_usage` par un mode « fichiers » qui envoie des lots de lignes, par exemple 500 lignes ou 100 ms. Les compteurs (fichiers, dossiers, illisibles avec leur raison) vont dans le même message. L'arrêt passe par le jeton d'annulation de la mesure.
+2. **Le parcours.** C'est celui de la recherche avancée (Alt F7), dans un mode « vue à plat » sans plafond de lignes : ses lots (200 lignes ou 100 ms) arrivent par `on_found` comme ceux d'une recherche, et l'arrêt passe par son jeton. Les compteurs (fichiers, dossiers, illisibles avec leur raison) viennent avec sa progression et sa fin. Écarté : un mode « fichiers » de la mesure du disque, qui n'émet aucune ligne et n'admet qu'une mesure à la fois (décision 10 de la spec, pilot-lead 2026-12-26 13:17Z).
 3. **Le tri.** Il se fait dans le cœur, sur toute la liste, avec la clé du volet ; à égalité, l'ordre suit le chemin. L'ajout d'un lot garde le curseur sur son fichier.
 4. **La copie qui garde les sous-dossiers.** Elle se traduit par une destination par fichier dans `Work::Copy` / `Work::Move`, et non par plusieurs opérations. La file crée les dossiers manquants, et `Ctrl Z` défait une seule opération.
 5. **Le report des changements.** F6, F8 et F2 faits dans la vue à plat la mettent à jour par le même chemin que les résultats de recherche (« un fichier supprimé ou déplacé sort de la liste ; renommé, il se met à jour »).

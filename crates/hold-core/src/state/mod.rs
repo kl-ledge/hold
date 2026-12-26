@@ -206,7 +206,7 @@ pub use passwords::PasswordJob;
 pub use preview::{Content, EditJob, PreviewJob, ViewToken};
 pub use results::{
     AdvancedWindow, FindEnd, FindJob, FindProgress, PlaceChoice, PlaceKind, ResultCheckJob,
-    ResultFactsJob, ResultsStore, ResultsTab,
+    ResultFactsJob, ResultsStore, ResultsTab, Unreadable,
 };
 pub use search::{
     HereEnd, HereJob, IndexNotice, IndexRoots, MAX_HITS, PastSearch, SEARCH_ROWS, ScopeView,

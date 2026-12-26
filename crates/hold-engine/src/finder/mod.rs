@@ -217,6 +217,8 @@ pub struct Progress {
     pub online: u64,
     /// The files refused or locked (« 3 refusés »).
     pub refused: u64,
+    /// The folders listed so far, those asked for among them.
+    pub dirs: u64,
 }
 
 /// How a search ended: the state writes its line from it.
@@ -246,6 +248,11 @@ pub struct FindEnd {
     pub truncated: bool,
     /// A folder asked for could not be listed (gone, refused, its share cut).
     pub unread: bool,
+    /// The folders listed, those asked for among them.
+    pub dirs: u64,
+    /// The folders that could not be listed, and why, in the order met; not those gone since
+    /// (a flat view names them: « 2 dossiers illisibles, sautés »).
+    pub unreadable: Vec<(PathBuf, FindSkip)>,
 }
 
 impl FindEnd {
@@ -263,6 +270,8 @@ impl FindEnd {
             rule_error: None,
             truncated: false,
             unread: false,
+            dirs: 0,
+            unreadable: Vec::new(),
         }
     }
 }
@@ -324,6 +333,32 @@ impl Finder {
         tz: Tz,
         sink: Arc<dyn FindSink>,
     ) {
+        self.start_with(tab, generation, rule, tz, sink, false);
+    }
+
+    /// Starts reading a flat view for `tab` (spec of the flat view, decision 10): `rule`'s
+    /// folders walked as [`start`](Self::start) does, every file sent, without the cap of a
+    /// search's results nor the index (which is capped and knows no folder it could not read).
+    pub fn start_flat(
+        &self,
+        tab: TabId,
+        generation: u64,
+        rule: Advanced,
+        tz: Tz,
+        sink: Arc<dyn FindSink>,
+    ) {
+        self.start_with(tab, generation, rule, tz, sink, true);
+    }
+
+    fn start_with(
+        &self,
+        tab: TabId,
+        generation: u64,
+        rule: Advanced,
+        tz: Tz,
+        sink: Arc<dyn FindSink>,
+        flat: bool,
+    ) {
         let cancel = Arc::new(AtomicBool::new(false));
         let quiet = Arc::new(AtomicBool::new(false));
         if let Some(old) = lock(&self.running).insert(
@@ -342,6 +377,7 @@ impl Finder {
             generation,
             rule,
             tz,
+            flat,
             sink: sink.clone(),
             source: self.source.clone(),
             index: self.index.clone(),
@@ -374,6 +410,8 @@ struct Search {
     generation: u64,
     rule: Advanced,
     tz: Tz,
+    /// A flat view's reading: no cap, no index.
+    flat: bool,
     sink: Arc<dyn FindSink>,
     source: Arc<dyn FindSource>,
     index: Arc<dyn FindIndex>,
@@ -396,9 +434,13 @@ impl Out<'_> {
         self.search.quiet.load(Ordering::Relaxed)
     }
 
-    /// Keeps `batch` to send, up to [`MAX_FOUND`] in all.
+    /// Keeps `batch` to send, up to [`MAX_FOUND`] in all (all of it for a flat view).
     fn add(&mut self, batch: Vec<Found>) {
-        let room = MAX_FOUND - (self.sent as usize + self.pending.len());
+        let room = if self.search.flat {
+            usize::MAX
+        } else {
+            MAX_FOUND - (self.sent as usize + self.pending.len())
+        };
         if batch.len() > room {
             self.truncated = true;
         }
@@ -443,6 +485,8 @@ impl Search {
             rule_error: None,
             truncated: false,
             unread: false,
+            dirs: 0,
+            unreadable: Vec::new(),
         };
         // (compiled once: every file and thread of the walk share it)
         let compiled = self
@@ -483,8 +527,11 @@ impl Search {
     }
 
     /// The results of a name alone through the index; `None` when the folders must be
-    /// walked. « Tous les lecteurs indexés » always goes through the index.
+    /// walked. « Tous les lecteurs indexés » always goes through the index; a flat view never.
     fn by_index(&self) -> Option<Vec<Found>> {
+        if self.flat {
+            return None;
+        }
         let r = &self.rule;
         let name_alone = r.content.is_none() && r.size.is_none() && r.modified.is_none();
         let unders: Vec<Option<PathBuf>> = match &r.places {
@@ -531,6 +578,7 @@ impl Search {
             &*self.tz,
             content,
             self.cancel.clone(),
+            self.flat,
             tx,
         ));
         let roots = walk::roots(paths, self.rule.subfolders);
@@ -576,6 +624,8 @@ impl Search {
         end.refused = p.refused;
         end.slow = shared.slow();
         end.unread = shared.unread();
+        end.dirs = p.dirs;
+        end.unreadable = shared.unreadable();
         true
     }
 }
