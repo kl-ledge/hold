@@ -3040,4 +3040,9 @@ impl Core {
     pub(super) fn copies_on(&self, id: crate::remote::ConnectionId) -> usize {
         self.ops.queue.copies_on(id)
     }
+
+    /// The copies for the person that go through connection `id`, by their operation.
+    pub(super) fn copy_ids_on(&self, id: crate::remote::ConnectionId) -> Vec<OpId> {
+        self.ops.queue.copy_ids_on(id)
+    }
 }

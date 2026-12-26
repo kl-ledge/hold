@@ -963,7 +963,7 @@ export interface SessionView {
 }
 
 /** What a session asks: a secret (« Se connecter à vps-prod »), a new host's key, a key that changed. */
-export type RemoteQuestionKind = "secret" | "hostNew" | "keyChanged";
+export type RemoteQuestionKind = "secret" | "hostNew" | "keyChanged" | "leave";
 
 /** A line of the keys' box (« Hôte », « Clé », « Connue », « Reçue »), the value in Geist Mono. */
 export interface KeyLine {

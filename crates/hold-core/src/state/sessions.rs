@@ -46,6 +46,9 @@ pub enum RemoteQuestionKind {
     HostNew,
     /// « L'empreinte de vps-prod a changé ».
     KeyChanged,
+    /// `Ctrl Maj F` while copies of the connection go on: « 2 copies avec vps-prod sont en
+    /// cours. »
+    Leave,
 }
 
 /// A line of the keys' box: « Hôte », « Clé », « Connue », « Reçue ».
@@ -156,6 +159,8 @@ enum Ask {
         /// « Remplacer l'empreinte… » was pressed: « Remplacer » confirms.
         confirming: bool,
     },
+    /// `Ctrl Maj F` with copies under way.
+    Leave { copies: usize },
 }
 
 /// A session, open or opening.
@@ -423,9 +428,17 @@ impl Core {
 
     /// « Annuler » while the session of `id` connects, Escape, « Annuler » or « Ne pas se
     /// connecter » in its question: it is given up, and each tab that waited goes back to
-    /// where it was, without an alert. Nothing for a session open.
+    /// where it was, without an alert. « Continuer les copies » (Escape, Enter) in `Ctrl Maj
+    /// F`'s question: it stays open. Nothing else for a session open.
     pub fn remote_cancel(&mut self, id: ConnectionId) -> Effects {
         let mut fx = Effects::default();
+        // « Continuer les copies »: nothing changes
+        if let Some(live) = self.sessions.live.get_mut(&id)
+            && matches!(live.ask, Some(Ask::Leave { .. }))
+        {
+            live.ask = None;
+            return fx;
+        }
         let connecting = (self.sessions.live.get(&id))
             .is_some_and(|l| matches!(l.state, SessionState::Connecting { .. }));
         if connecting {
@@ -436,9 +449,98 @@ impl Core {
         fx
     }
 
+    /// `Ctrl Maj F`: the connection of the active tab's folder is left (spec, « Déconnexion et
+    /// sessions partagées »). Its session closes and each tab on it, in both panes, goes back
+    /// to the last local folder of its history, its remote places kept (Alt ← comes back to
+    /// them, connecting again). With copies of the connection under way, its question asks
+    /// first. While it connects, it is given up. Nothing on a local folder.
+    pub fn remote_disconnect(&mut self) -> Effects {
+        let mut fx = Effects::default();
+        let (p, t) = self.active();
+        let Some(at) = RemoteLocation::from_path(self.tab(p, t).path()) else {
+            return fx;
+        };
+        let id = at.connection;
+        let copies = self.copies_on(id);
+        if let Some(live) = self.sessions.live.get_mut(&id) {
+            if matches!(live.state, SessionState::Connecting { .. }) {
+                return self.remote_cancel(id);
+            }
+            if copies > 0 {
+                live.ask = Some(Ask::Leave { copies });
+                return fx;
+            }
+        }
+        self.leave(id, &mut fx);
+        fx
+    }
+
+    /// « Mettre en pause et se déconnecter » in `Ctrl Maj F`'s question of `id`, `attempt`:
+    /// the copies of the connection under way pause, and it is left. Nothing for an older
+    /// question.
+    pub fn remote_leave(&mut self, id: ConnectionId, attempt: u64) -> Effects {
+        let mut fx = Effects::default();
+        let asked = (self.sessions.live.get(&id))
+            .is_some_and(|l| l.attempt == attempt && matches!(l.ask, Some(Ask::Leave { .. })));
+        if !asked {
+            return fx;
+        }
+        for op in self.copy_ids_on(id) {
+            fx.merge(self.op_pause(op));
+        }
+        self.leave(id, &mut fx);
+        fx
+    }
+
+    /// The connection `id` is left: its session closes, and each tab on it goes back to a
+    /// local folder.
+    fn leave(&mut self, id: ConnectionId, fx: &mut Effects) {
+        if self.sessions.live.contains_key(&id) {
+            fx.disconnect.push(id);
+        }
+        self.end_session(id, None, fx);
+        self.tabs_back(id, fx);
+    }
+
+    /// The tabs open on connection `id`.
+    pub(super) fn tabs_on(&self, id: ConnectionId) -> Vec<(usize, usize)> {
+        let on = |path: &std::path::Path| {
+            RemoteLocation::from_path(path).is_some_and(|at| at.connection == id)
+        };
+        (self.panes.iter().enumerate())
+            .flat_map(|(p, pane)| {
+                (pane.tabs.iter().enumerate())
+                    .filter(|(_, tab)| on(tab.path()))
+                    .map(move |(t, _)| (p, t))
+            })
+            .collect()
+    }
+
+    /// Each tab on connection `id` goes back to the last local folder of its history, else to
+    /// the folder of the other pane, its history kept; a locked one too, in its place. With
+    /// neither, it stays.
+    pub(super) fn tabs_back(&mut self, id: ConnectionId, fx: &mut Effects) {
+        let local = |path: &std::path::Path| RemoteLocation::from_path(path).is_none();
+        for (p, t) in self.tabs_on(id) {
+            let other = (self.panes.len() > 1).then(|| {
+                let pane = &self.panes[1 - p.min(1)];
+                pane.tabs[pane.active].path().to_path_buf()
+            });
+            let to = (self.tab(p, t).history.back_entries())
+                .find(|path| local(path))
+                .map(std::path::Path::to_path_buf)
+                .or(other.filter(|path| local(path)));
+            let Some(to) = to else { continue };
+            let locked = std::mem::take(&mut self.tab_mut(p, t).locked);
+            self.go(p, t, super::intents::Step::To(to), fx);
+            self.tab_mut(p, t).locked = locked;
+        }
+        self.follow_preview(fx);
+    }
+
     /// The session of `id` goes; each tab that waited for it goes back to where it was, with
     /// `alert`.
-    fn end_session(&mut self, id: ConnectionId, alert: Option<Alert>, fx: &mut Effects) {
+    pub(super) fn end_session(&mut self, id: ConnectionId, alert: Option<Alert>, fx: &mut Effects) {
         let Some(live) = self.sessions.live.remove(&id) else {
             return;
         };
@@ -652,6 +754,14 @@ fn question_view(live: &Live, ask: &Ask) -> RemoteQuestion {
             };
             view.danger = *confirming;
             view.cancel = "Ne pas se connecter".to_string();
+            view.cancel_default = true;
+        }
+        Ask::Leave { copies } => {
+            view.kind = RemoteQuestionKind::Leave;
+            view.title = session::leave_title(&c.name);
+            view.text = plain(&session::leave_text(&c.name, *copies));
+            view.confirm = "Mettre en pause et se déconnecter".to_string();
+            view.cancel = "Continuer les copies".to_string();
             view.cancel_default = true;
         }
     }
