@@ -489,3 +489,20 @@ test("the bilan's counts in bold, the sizes between parentheses plain (mockup)",
     "4 copies vers la droite (8,3 Mo), 3 vers la gauche (1,3 Mo). 1 à choisir (≠) : un clic donne un sens. 1 248 identiques.",
   );
 });
+
+test("« Comparer les fichiers », a double click or Entrée on a line opens the two files' screen on it (decision 234)", async () => {
+  render(<CompareDialog view={view()} />);
+  await waitFor(() => expect(rows()).toHaveLength(5));
+  fireEvent.click(screen.getByRole("button", { name: "Comparer les fichiers" }));
+  fireEvent.doubleClick(rows()[4]!);
+  const list = screen.getByRole("table", { name: "Comparaison" });
+  fireEvent.keyDown(list, { key: "ArrowDown" });
+  fireEvent.keyDown(list, { key: "Enter" });
+  expect(calls("compare_files_from_compare")).toEqual([
+    { compareId: 4, index: 0 },
+    { compareId: 4, index: 5 },
+    { compareId: 4, index: 2 },
+  ]);
+  // (Entrée on the list does not close nor press anything else)
+  expect(calls("compare_close")).toEqual([]);
+});

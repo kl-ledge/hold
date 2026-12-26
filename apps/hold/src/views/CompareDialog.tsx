@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import {
   compareClose,
+  compareFilesFromCompare,
   compareFilter,
   compareLines,
   compareMark,
@@ -273,6 +274,8 @@ export function CompareDialog({ view, under = false }: { view: CompareView; unde
   const filter = (key: keyof CompareFilters) => send("compare_filter", compareFilter(view.id, { ...view.filters, [key]: !view.filters[key] }));
   const turn = (line: CompareLineView) => !line.fixed && send("compare_way", compareWay(view.id, line.index));
   const sync = () => view.canSync && send("compare_sync", compareSync(view.id));
+  /** « Comparer les fichiers » or a double click on a line: the screen on its two files (decision 234); Rust leaves a folder or a line with one side. */
+  const openFiles = (line: CompareLineView) => send("compare_files_from_compare", compareFilesFromCompare(view.id, line.index));
   /** « Comparer »: the folders typed, compared from nothing (decision 61); Rust says in the alert line what it refuses. */
   const compare = () => send("compare_set_paths", compareSetPaths(view.id, typed.left, typed.right));
   const type = (side: "left" | "right") => (event: React.ChangeEvent<HTMLInputElement>) => setTyped({ ...typed, [side]: event.target.value });
@@ -290,6 +293,12 @@ export function CompareDialog({ view, under = false }: { view: CompareView; unde
     if (move !== undefined) {
       event.preventDefault();
       setCursor(Math.max(0, Math.min(move, last)));
+    } else if (event.key === "Enter") {
+      // (Entrée on a line: its two files compared; F3 still views one)
+      event.preventDefault();
+      event.stopPropagation();
+      const line = lines.lines[at];
+      if (line) openFiles(line);
     } else if (event.key === "F3") {
       event.preventDefault();
       const line = lines.lines[at];
@@ -398,6 +407,8 @@ export function CompareDialog({ view, under = false }: { view: CompareView; unde
                     role="row"
                     aria-selected={i === at}
                     onMouseDown={() => setCursor(i)}
+                    onDoubleClick={() => openFiles(line)}
+                    title={line.left && line.right && !line.left.dir ? "Double-clic : comparer les fichiers" : undefined}
                   >
                     <Side side={line.left} line={line} at="left" />
                     <span role="cell" className="is-sign">
@@ -427,8 +438,11 @@ export function CompareDialog({ view, under = false }: { view: CompareView; unde
             )}
           </div>
           <div className="hold-modal-buttons">
-            <button type="button" className="hold-modal-button hold-cmp-mark" onClick={() => send("compare_mark", compareMark(view.id))}>
+            <button type="button" className="hold-modal-button" onClick={() => send("compare_mark", compareMark(view.id))}>
               Marquer dans les volets
+            </button>
+            <button type="button" className="hold-modal-button hold-cmp-mark" onClick={() => lines.lines[at] && openFiles(lines.lines[at])}>
+              Comparer les fichiers
             </button>
             <button type="button" className="hold-modal-button" onClick={close}>
               Fermer

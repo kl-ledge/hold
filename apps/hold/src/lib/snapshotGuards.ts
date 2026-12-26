@@ -13,6 +13,11 @@ import type {
   AgentsView,
   ApprovalItem,
   Alert,
+  CompareFileSide,
+  CompareFilesHalf,
+  CompareFilesLines,
+  CompareFilesRow,
+  CompareFilesView,
   CompareLines,
   CompareLineView,
   CompareView,
@@ -517,6 +522,68 @@ export function isCompareLines(value: unknown): value is CompareLines {
   );
 }
 
+/** « Comparer deux fichiers » (lot 8, PR 34). */
+const isFileSide = (value: unknown): value is CompareFileSide =>
+  isRecord(value) &&
+  typeof value.path === "string" &&
+  typeof value.name === "string" &&
+  typeof value.size === "string" &&
+  typeof value.date === "string" &&
+  isNullableString(value.written) &&
+  isFlag(value.readOnly) &&
+  isFlag(value.modified);
+const isFilesVerdict = (value: unknown) =>
+  isRecord(value) &&
+  isNullableString(value.title) &&
+  typeof value.text === "string" &&
+  (value.why === null || value.why === "notText" || value.why === "tooBig") &&
+  isNullableString(value.firstDifference);
+export function isCompareFilesView(value: unknown): value is CompareFilesView {
+  return (
+    isRecord(value) &&
+    isCount(value.id) &&
+    isCount(value.version) &&
+    typeof value.title === "string" &&
+    isFileSide(value.left) &&
+    isFileSide(value.right) &&
+    (value.state === "reading" || value.state === "lines" || value.state === "verdict") &&
+    isNullableString(value.counter) &&
+    isCount(value.count) &&
+    (value.current === null || isCount(value.current)) &&
+    isNullableString(value.position) &&
+    Array.isArray(value.starts) &&
+    value.starts.every(isCount) &&
+    isFlag(value.ignoreSpaces) &&
+    (value.verdict === null || isFilesVerdict(value.verdict)) &&
+    isFlag(value.fromCompare)
+  );
+}
+const isFilesHalf = (value: unknown): value is CompareFilesHalf | null =>
+  value === null ||
+  (isRecord(value) &&
+    isCount(value.number) &&
+    typeof value.text === "string" &&
+    Array.isArray(value.changed) &&
+    value.changed.every((span) => Array.isArray(span) && span.length === 2 && span.every(isCount)));
+const FILE_ROWS: readonly unknown[] = ["same", "left", "right", "changed"];
+const isFilesRow = (value: unknown): value is CompareFilesRow =>
+  isRecord(value) &&
+  FILE_ROWS.includes(value.kind) &&
+  isFilesHalf(value.left) &&
+  isFilesHalf(value.right) &&
+  (value.diff === null || isCount(value.diff));
+/** A slice of « Comparer deux fichiers »'s rows (`compareFilesLines`). */
+export function isCompareFilesLines(value: unknown): value is CompareFilesLines {
+  return (
+    isRecord(value) &&
+    isCount(value.version) &&
+    isCount(value.start) &&
+    isCount(value.total) &&
+    Array.isArray(value.rows) &&
+    value.rows.every(isFilesRow)
+  );
+}
+
 const isSelect = (value: unknown) => Array.isArray(value) && value.length === 2 && value.every(isCount);
 const isStrings = (value: unknown) => Array.isArray(value) && value.every((s) => typeof s === "string");
 
@@ -951,6 +1018,7 @@ export function isSnapshot(value: unknown): value is Snapshot {
     (value.multiRename === null || isMultiRename(value.multiRename)) &&
     (value.link === null || isLinkView(value.link)) &&
     (value.compare === null || isCompareView(value.compare)) &&
+    (value.compareFiles === null || isCompareFilesView(value.compareFiles)) &&
     isSettings(value.settings) &&
     isTheme(value.theme) &&
     Array.isArray(value.fileColors) &&
