@@ -351,6 +351,12 @@ pub static CATALOG: &[CatalogLine] = &[
         Action::DiskUsage,
         None,
     ),
+    line(
+        "Chercher les doublons",
+        KeyCategory::Files,
+        Action::FindDuplicates,
+        None,
+    ),
     line("Voir", KeyCategory::Files, Action::View, None),
     line("Modifier", KeyCategory::Files, Action::Edit, None),
     line(
@@ -793,6 +799,30 @@ pub static CATALOG: &[CatalogLine] = &[
         "Fin du contenu",
         KeyCategory::Preview,
         Action::ScrollBottom,
+        None,
+    ),
+    line(
+        "Lire une vidéo ou un son, la mettre en pause",
+        KeyCategory::Preview,
+        Action::MediaPlay,
+        None,
+    ),
+    line(
+        "Reculer de 5 secondes",
+        KeyCategory::Preview,
+        Action::MediaBack,
+        None,
+    ),
+    line(
+        "Avancer de 5 secondes",
+        KeyCategory::Preview,
+        Action::MediaForward,
+        None,
+    ),
+    line(
+        "Couper le son, le rendre",
+        KeyCategory::Preview,
+        Action::MediaMute,
         None,
     ),
     line(
