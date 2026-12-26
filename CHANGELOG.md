@@ -6,6 +6,7 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 ### Features
 
+- Paramètres › À propos: Hold's version, and « Rechercher » looks for an update at once; when one is ready the button becomes « Installer x.y.z », as « Mise à jour prête » in the title bar
 - agents: `search_files` gives the paths alone, and sizes and dates when asked for (`details`) or when it searches by them
 
 ### Fixes
