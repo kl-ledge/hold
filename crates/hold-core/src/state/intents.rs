@@ -661,6 +661,35 @@ impl Core {
         self.focus(p, t, &mut fx);
         self.begin();
         self.tab_mut(p, t).editing = false;
+        // an address typed (`sftp://vps-prod/var/www`), its kind offered (decision 165)
+        match self.typed_address(text) {
+            Some(super::typed::Typing::To(dir)) => {
+                if !path::same(&dir, self.tab(p, t).path()) {
+                    self.go(p, t, Step::To(dir), &mut fx);
+                }
+                self.follow_preview(&mut fx);
+                return fx;
+            }
+            Some(super::typed::Typing::Refused(alert)) => {
+                self.tab_mut(p, t).alert = Some(alert);
+                return fx;
+            }
+            // (the list of the candidates is the view's, PR 9)
+            Some(super::typed::Typing::Choose) => return fx,
+            None => {}
+        }
+        // a remote folder by its path (`<sftp c1>/var/www`: history, favourites), its kind
+        // offered (PR 2c)
+        let remote = crate::remote::RemoteLocation::from_path(Path::new(text.trim()))
+            .filter(|at| crate::remote::kind::is_offered(self.env.offered, at.kind))
+            .and_then(|at| at.to_path());
+        if let Some(dir) = remote {
+            if !path::same(&dir, self.tab(p, t).path()) {
+                self.go(p, t, Step::To(dir), &mut fx);
+            }
+            self.follow_preview(&mut fx);
+            return fx;
+        }
         let expanded = self.env.vars.expand(text.trim());
         match path::clean(&expanded) {
             Some(dir) => {
@@ -1155,13 +1184,14 @@ impl Core {
         tab.list = Listing::reading();
         let up = tab.up();
         tab.cursor.resolve(&tab.list, up);
-        fx.list.push(ListJob {
+        let job = ListJob {
             tab: tab.id,
             generation: job,
             dir: tab.path().to_path_buf(),
             sort: tab.sort,
             filter,
-        });
+        };
+        self.send_list(job, fx);
     }
 
     /// Lists the tab's folder again with the list and the cursor kept as they are, until the
@@ -1188,13 +1218,14 @@ impl Core {
             self.tab_mut(p, t).generation = g;
         }
         let tab = self.tab(p, t);
-        fx.list.push(ListJob {
+        let job = ListJob {
             tab: tab.id,
             generation: job,
             dir: tab.path().to_path_buf(),
             sort: tab.sort,
             filter,
-        });
+        };
+        self.send_list(job, fx);
     }
 
     /// A new generation for the rows, the content having changed without a listing; nothing

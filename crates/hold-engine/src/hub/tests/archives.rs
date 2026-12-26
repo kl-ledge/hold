@@ -566,6 +566,7 @@ fn real_hub_in(core: Core, temp: PathBuf) -> (Hub, Receiver<Snapshot>, Arc<App>)
         Arc::new(ArchiveDirs::new(Arc::new(WinDirs), tables.clone())),
         app.clone(),
         HubConfig {
+            remote: None,
             settings: None,
             trace: false,
             started: Instant::now(),
