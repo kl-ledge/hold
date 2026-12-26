@@ -1357,6 +1357,7 @@ mod tests {
             file: "a.zip".into(),
             inner: String::new(),
             kind: kind.into(),
+            editable: true,
         })
     }
 

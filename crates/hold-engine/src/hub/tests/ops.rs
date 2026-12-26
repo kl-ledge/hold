@@ -114,6 +114,7 @@ impl OpSource for FakeOps {
             network: work_paths
                 .iter()
                 .any(|p| p.to_string_lossy().starts_with(r"\\")),
+            connections: Vec::new(),
         }
     }
 
@@ -345,6 +346,7 @@ fn an_agent_s_copy_runs_out_of_sight() {
             done: vec![Done::Copied {
                 from: PathBuf::from(r"D:\y\a.txt"),
                 to: hold_core::path::join(&to, "a.txt"),
+                made: None,
             }],
             ..Outcome::default()
         }
@@ -811,6 +813,7 @@ fn undo_runs_inverse_through_queue() {
                 .map(|s| Done::Copied {
                     from: s.path.clone(),
                     to: dest.join(&s.name),
+                    made: None,
                 })
                 .collect(),
             ..Outcome::default()
@@ -920,6 +923,7 @@ fn ops_forget_sizes_of_touched_folders() {
         done: vec![Done::Copied {
             from: PathBuf::from(r"E:\un\a.txt"),
             to: PathBuf::from(r"D:\x\sous\profond\a.txt"),
+            made: None,
         }],
         ..Outcome::default()
     });
