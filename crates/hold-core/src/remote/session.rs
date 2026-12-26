@@ -322,6 +322,12 @@ pub const KEY_CHANGED_ADVICE: &str =
 /// « Reconnecter », the button of a lost session.
 pub const RECONNECT: &str = "Reconnecter";
 
+/// « Garder vps-prod.exemple.fr comme connexion », the button of an address typed without a
+/// connection, once it has opened (decision 16).
+pub fn keep_label(host: &str) -> String {
+    format!("Garder {host} comme connexion")
+}
+
 /// « Réessayer », the button of a connection that did not open.
 pub const RETRY: &str = "Réessayer";
 

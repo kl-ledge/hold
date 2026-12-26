@@ -51,7 +51,8 @@
           "cancel": "Annuler",
           "cancelDefault": false,
           "danger": false
-        }
+        },
+        "keep": null
       },
       {
         "id": "c2",
@@ -65,7 +66,22 @@
         "line": "La connexion à aws-perso est perdue. Nouvel essai dans 5 s.",
         "note": null,
         "button": "Reconnecter",
-        "question": null
+        "question": null,
+        "keep": null
+      },
+      {
+        "id": "t1",
+        "name": "ftp-ops.exemple.fr",
+        "state": {
+          "kind": "open"
+        },
+        "title": null,
+        "target": null,
+        "line": null,
+        "note": null,
+        "button": null,
+        "question": null,
+        "keep": "Garder ftp-ops.exemple.fr comme connexion"
       }
     ]
   }

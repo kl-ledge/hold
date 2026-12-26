@@ -312,7 +312,8 @@ function isSession(value: unknown): value is SessionView {
     isNullableString(value.line) &&
     isNullableString(value.note) &&
     isNullableString(value.button) &&
-    (value.question === null || isRemoteQuestion(value.question))
+    (value.question === null || isRemoteQuestion(value.question)) &&
+    isNullableString(value.keep)
   );
 }
 
