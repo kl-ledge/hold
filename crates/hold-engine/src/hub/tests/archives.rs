@@ -579,6 +579,7 @@ fn real_hub_in(core: Core, temp: PathBuf) -> (Hub, Receiver<Snapshot>, Arc<App>)
             menus: None,
             previews: None,
             kept_sizes: None,
+            tags: None,
             berth: None,
             search: None,
             facts: None,
@@ -614,6 +615,7 @@ fn an_archive_in_the_hidden_pane_is_never_replaced() {
             sort: Default::default(),
             view: hold_core::state::View::Details,
             locked: false,
+            group_by: Default::default(),
         }],
         active: 0,
     };

@@ -248,6 +248,7 @@ fn two_pane_session(split: bool) -> Settings {
         sort: SortSpec::default(),
         view: View::Details,
         locked: false,
+        group_by: Default::default(),
     };
     Settings {
         session: Session {
