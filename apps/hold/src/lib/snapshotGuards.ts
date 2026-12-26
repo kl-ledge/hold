@@ -36,6 +36,9 @@ import type {
   PaneView,
   PreviewView,
   DiskUsageView,
+  DupCopyView,
+  DupGroupView,
+  DuplicatesView,
   UsageRowView,
   UsageCellView,
   QuestionView,
@@ -160,6 +163,7 @@ const UNIT_ACTIONS: readonly string[] = [
   "clearLine",
   "quickView",
   "diskUsage",
+  "findDuplicates",
   "viewerPrevious",
   "viewerNext",
   "viewerOpen",
@@ -171,6 +175,10 @@ const UNIT_ACTIONS: readonly string[] = [
   "scrollPageDown",
   "scrollTop",
   "scrollBottom",
+  "mediaPlay",
+  "mediaBack",
+  "mediaForward",
+  "mediaMute",
   "focusPreview",
   "searchEverywhere",
   "searchUp",
@@ -207,7 +215,7 @@ const UNIT_ACTIONS: readonly string[] = [
   "help",
 ];
 
-const KEY_CONTEXTS: readonly unknown[] = ["list", "line", "both", "copyDialog", "preview", "viewer", "search"];
+const KEY_CONTEXTS: readonly unknown[] = ["list", "line", "both", "copyDialog", "preview", "viewer", "search", "media"];
 
 function isSort(value: unknown): value is SortSpec {
   return isRecord(value) && typeof value.key === "string" && SORT_KEYS.includes(value.key) && (value.dir === "asc" || value.dir === "desc");
@@ -770,6 +778,8 @@ function isContent(value: unknown): value is Content {
       return Array.isArray(value.pages) && value.pages.every((page) => isPair(page, (v) => typeof v === "number"));
     case "info":
       return isNullableString(value.line);
+    case "media":
+      return typeof value.mime === "string" && typeof value.video === "boolean";
     case "failed":
       return typeof value.message === "string";
     default:
@@ -797,6 +807,55 @@ function isDiskUsage(value: unknown): value is DiskUsageView {
     isCount(value.onlineOnly) &&
     typeof value.stopped === "boolean" &&
     typeof value.gone === "boolean"
+  );
+}
+
+function isDuplicates(value: unknown): value is DuplicatesView {
+  return (
+    isRecord(value) &&
+    typeof value.path === "string" &&
+    isCount(value.min) &&
+    typeof value.minText === "string" &&
+    typeof value.running === "boolean" &&
+    isCount(value.read) &&
+    isCount(value.toRead) &&
+    typeof value.readingText === "string" &&
+    typeof value.cancelled === "boolean" &&
+    Array.isArray(value.groups) &&
+    value.groups.every(isDupGroup) &&
+    typeof value.summary === "string" &&
+    typeof value.skippedText === "string" &&
+    typeof value.noneText === "string" &&
+    typeof value.say === "string" &&
+    typeof value.footer === "string" &&
+    isCount(value.marked) &&
+    isCount(value.markedBytes) &&
+    isPair(value.cursor, isCount)
+  );
+}
+
+function isDupGroup(value: unknown): value is DupGroupView {
+  return (
+    isRecord(value) &&
+    typeof value.title === "string" &&
+    typeof value.name === "string" &&
+    isCount(value.size) &&
+    isCount(value.wasted) &&
+    Array.isArray(value.copies) &&
+    value.copies.every(isDupCopy)
+  );
+}
+
+function isDupCopy(value: unknown): value is DupCopyView {
+  return (
+    isRecord(value) &&
+    typeof value.folder === "string" &&
+    typeof value.path === "string" &&
+    typeof value.date === "string" &&
+    isInteger(value.modifiedMs) &&
+    typeof value.marked === "boolean" &&
+    typeof value.protected === "boolean" &&
+    isCount(value.links)
   );
 }
 
@@ -910,6 +969,7 @@ export function isSnapshot(value: unknown): value is Snapshot {
     (value.dialog === null || isDialog(value.dialog)) &&
     (value.preview === null || isPreview(value.preview)) &&
     (value.diskUsage === null || isDiskUsage(value.diskUsage)) &&
+    (value.duplicates === null || isDuplicates(value.duplicates)) &&
     (value.viewer === null || isViewer(value.viewer)) &&
     (value.search === null || isSearch(value.search)) &&
     typeof value.indexTip === "string" &&
