@@ -75,6 +75,7 @@ pub fn title(work: &Work) -> String {
         Work::Delete { sources, .. } => format!("Supprimer : {}", items_or_name(sources)),
         Work::Rename { from, .. } => format!("Renommer {}", name_of(from)),
         Work::MultiRename { names, .. } => crate::multi_rename::title(names.len()),
+        Work::Sync { left, right, .. } => sync_title(left, right),
         Work::CreateLinks { kind, dest, links } => format!(
             "{} → {}",
             crate::links::button(*kind, links.len()),
@@ -106,6 +107,12 @@ fn name_of(path: &Path) -> String {
     crate::path::file_name(path)
         .map(str::to_string)
         .unwrap_or_else(|| path.to_string_lossy().into_owned())
+}
+
+/// A synchronisation's title: `Synchroniser Photos ↔ Sauvegarde`, the two folders' names.
+pub fn sync_title(left: &Path, right: &Path) -> String {
+    let (l, r) = (crate::path::title(left), crate::path::title(right));
+    format!("Synchroniser {l} ↔ {r}")
 }
 
 /// An undo's title: `Annuler : ` and the title of the operation undone.
@@ -143,6 +150,7 @@ pub fn done_detail(work: &Work, title: &str) -> String {
         Work::Steps(_) => "Annulé".to_string(),
         Work::Rename { .. }
         | Work::MultiRename { .. }
+        | Work::Sync { .. }
         | Work::NewFolder { .. }
         | Work::NewFile { .. }
         | Work::CreateLinks { .. } => "fini".to_string(),

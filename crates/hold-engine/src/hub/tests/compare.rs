@@ -108,3 +108,67 @@ fn arreter_stops_the_comparison_and_keeps_out_what_it_finds_after() {
         "nothing found after « Arrêter »"
     );
 }
+
+/// « Synchroniser » through the hub: the confirmation waits for the recycle bin's word, then one
+/// operation, one `Work::Sync`, reaches the disk with every copy of the lines, each into its own
+/// folder; the window closes.
+#[test]
+fn synchroniser_sends_one_sync_with_the_lines_copies() {
+    use hold_core::ops::{SyncCopy, Work};
+
+    let r = two(r"D:\x", r"D:\programmes");
+    r.ready();
+    r.hub.intent(|core| core.act(Action::CompareFolders, 10, 1));
+    let s = r.until(|s| s.compare.as_ref().is_some_and(|c| c.end.is_some()));
+    let id = s.compare.unwrap().id;
+    r.hub.intent(move |core| core.compare_sync(id));
+    let s = r.until(|s| {
+        let confirm = s.compare.as_ref().and_then(|c| c.confirm.as_ref());
+        confirm.is_some_and(|c| !c.checking && c.can_go)
+    });
+    let confirm = s.compare.unwrap().confirm.unwrap();
+    assert_eq!(confirm.button, "Synchroniser");
+    assert!(confirm.bin.is_none());
+    r.hub.intent(move |core| core.compare_sync_go(id));
+    r.until(|s| s.compare.is_none());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let syncs = loop {
+        let runs = r.ops.runs.lock().unwrap().clone();
+        let syncs: Vec<Work> = (runs.into_iter())
+            .map(|(w, _)| w)
+            .filter(|w| matches!(w, Work::Sync { .. }))
+            .collect();
+        if !syncs.is_empty() || std::time::Instant::now() > deadline {
+            break syncs;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    let [Work::Sync { copies, bin, .. }] = syncs.as_slice() else {
+        panic!("one synchronisation: {syncs:?}");
+    };
+    assert!(bin.is_empty());
+    let copied: Vec<(String, String)> = (copies.iter())
+        .map(|SyncCopy { source, dest }| {
+            let source = source.path.to_string_lossy().into_owned();
+            (source, dest.to_string_lossy().into_owned())
+        })
+        .collect();
+    let to = |from: &str, dest: &str| (from.to_string(), dest.to_string());
+    assert_eq!(
+        copied,
+        [
+            to(r"D:\x\a.txt", r"D:\programmes"),
+            to(r"D:\x\b.txt", r"D:\programmes"),
+            to(r"D:\x\rapport.xyz", r"D:\programmes"),
+            to(r"D:\x\sous", r"D:\programmes"),
+            to(r"D:\programmes\setup.exe", r"D:\x"),
+        ]
+    );
+    // (and nothing deleted, for good or not)
+    let runs = r.ops.runs.lock().unwrap();
+    assert!(
+        !runs
+            .iter()
+            .any(|(w, _)| matches!(w, Work::Delete { .. } | Work::Recycle { .. }))
+    );
+}
