@@ -18,6 +18,7 @@ mod archives;
 mod clip;
 mod command;
 mod compare;
+mod compare_files;
 mod cut;
 mod disk_usage;
 mod drops;
@@ -61,6 +62,8 @@ mod archive_tests;
 mod clip_tests;
 #[cfg(test)]
 mod command_tests;
+#[cfg(test)]
+mod compare_files_tests;
 #[cfg(test)]
 mod compare_tests;
 #[cfg(test)]
@@ -160,6 +163,10 @@ pub use clip::{
 pub use compare::{
     CompareChoices, CompareCounts, CompareEnd, CompareEndView, CompareJob, CompareLineView,
     CompareLines, CompareSideView, CompareView, SyncConfirmView, SyncPart, SyncPartView,
+};
+pub use compare_files::{
+    CompareFileSide, CompareFilesJob, CompareFilesLines, CompareFilesState, CompareFilesVerdict,
+    CompareFilesView, FileFacts, FilesRead,
 };
 pub use disk_usage::{DiskUsageJob, MAX_USAGE_ROWS, NO_DISK_USAGE};
 pub use drops::DropHint;
@@ -453,6 +460,8 @@ pub struct Effects {
     /// The comparison under way is of no use any more (stopped, compared again, the window
     /// closed): stop it. Before [`compare`](Self::compare).
     pub compare_stop: bool,
+    /// The two files to read for « Comparer deux fichiers » (lot 8, PR 34).
+    pub compare_files: Option<CompareFilesJob>,
     /// The entries of the search's rows shown whose size and date to read, 2 s each at most
     /// ([`Core::on_search_facts`]).
     pub search_facts: Vec<PathBuf>,
@@ -554,6 +563,9 @@ impl Effects {
             self.compare = other.compare;
         }
         self.compare_stop |= other.compare_stop;
+        if other.compare_files.is_some() {
+            self.compare_files = other.compare_files;
+        }
         self.search_facts.extend(other.search_facts);
         if other.index_roots.is_some() {
             self.index_roots = other.index_roots;
@@ -617,6 +629,7 @@ impl Effects {
             && !self.here_stop
             && self.compare.is_none()
             && !self.compare_stop
+            && self.compare_files.is_none()
             && self.search_facts.is_empty()
             && self.index_roots.is_none()
             && self.index_excluded.is_none()
@@ -762,6 +775,10 @@ pub struct Core {
     pub(crate) compare: Option<compare::CompareWin>,
     /// Its options kept for the next opening (`compare`).
     pub(crate) compare_kept: crate::settings::CompareOptions,
+    /// « Comparer deux fichiers », while it is open (lot 8, PR 34).
+    pub(crate) compare_files: Option<compare_files::CompareFilesWin>,
+    /// Its « Ignorer les espaces et fins de ligne », kept for the next opening.
+    pub(crate) compare_files_spaces: bool,
     /// The folders of the disk the tabs last arrived in, for the sidebar's Récents
     /// (`recentFolders`): the most recent first, kept in the settings.
     pub(crate) recent_folders: Vec<String>,
@@ -846,6 +863,8 @@ impl Core {
             link: None,
             compare: None,
             compare_kept: settings.compare,
+            compare_files: None,
+            compare_files_spaces: false,
             disk_usage: None,
             usage_token: 0,
             advanced_names: settings

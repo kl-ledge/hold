@@ -417,8 +417,9 @@ impl Core {
             // « Créer un lien » (`state/links.rs`, lot 8)
             Action::CreateLink => return self.link_open(),
             // announced, not done yet: never in the table the views match (lot 6, decision 15)
-            Action::CompareFiles
-            | Action::TreeView
+            // « Comparer deux fichiers » (`state/compare_files.rs`, lot 8)
+            Action::CompareFiles => return self.compare_files_from_panes(),
+            Action::TreeView
             | Action::FlatView
             | Action::FullScreen
             | Action::CommandPalette

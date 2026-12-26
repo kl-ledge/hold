@@ -1204,6 +1204,7 @@
   "multiRename": null,
   "link": null,
   "compare": null,
+  "compareFiles": null,
   "settings": {
     "file": {
       "state": "ok"

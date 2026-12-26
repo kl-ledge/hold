@@ -1,0 +1,317 @@
+//! « Comparer deux fichiers » (lot 8, PR 34): what the two files are, then their differences, line
+//! by line and, in a changed line, word by word (decisions 230, 232, 233, 236). Pure: the engine
+//! reads the files and calls [`compare`] off the window's thread (decision 237).
+
+use serde::{Deserialize, Serialize};
+use similar::{Algorithm, ChangeTag, DiffOp, TextDiff, capture_diff_slices};
+
+/// Beyond this, for either file, no line by line view: the verdict only (decision 230).
+pub const MAX_TEXT: u64 = 16 << 20;
+/// The bytes looked at for a nul, which says a file is not text (decision 232).
+const SNIFF: usize = 8 << 10;
+
+/// How a text file is written (decision 232).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Encoding {
+    /// UTF-8 without a BOM.
+    Utf8,
+    /// UTF-8 with its BOM.
+    Utf8Bom,
+    /// UTF-16, little end first, with its BOM.
+    Utf16Le,
+    /// UTF-16, big end first, with its BOM.
+    Utf16Be,
+}
+
+/// The ends of a text's lines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LineEnds {
+    /// `\r\n` only.
+    Crlf,
+    /// `\n` only.
+    Lf,
+    /// Both.
+    Mixed,
+    /// One line, or none.
+    None,
+}
+
+/// Why only the verdict is shown (decisions 230, 232).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NoLines {
+    /// One of the two is over [`MAX_TEXT`].
+    TooBig,
+    /// One of the two is not text.
+    NotText,
+}
+
+/// A text read: its lines, each without its end, and how it is written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Text {
+    /// How it is written.
+    pub encoding: Encoding,
+    /// Its lines' ends.
+    pub line_ends: LineEnds,
+    /// Its lines, each without its end.
+    pub lines: Vec<String>,
+    /// Each line's end (`"\r\n"`, `"\n"` or nothing for the last).
+    pub ends: Vec<&'static str>,
+}
+
+/// `bytes` as text, when they are (decision 232): UTF-8, with or without its BOM and without a nul
+/// in their first 8 KB, or UTF-16 with its BOM.
+pub fn decode(bytes: &[u8]) -> Option<Text> {
+    let (encoding, text) = if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        (Encoding::Utf8Bom, String::from_utf8(rest.to_vec()).ok()?)
+    } else if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        (Encoding::Utf16Le, utf16(rest, u16::from_le_bytes)?)
+    } else if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        (Encoding::Utf16Be, utf16(rest, u16::from_be_bytes)?)
+    } else {
+        if bytes[..bytes.len().min(SNIFF)].contains(&0) {
+            return None;
+        }
+        (Encoding::Utf8, String::from_utf8(bytes.to_vec()).ok()?)
+    };
+    let (mut lines, mut ends) = (Vec::new(), Vec::new());
+    let (mut crlf, mut lf) = (false, false);
+    let mut rest = text.as_str();
+    while let Some(at) = rest.find('\n') {
+        let line = &rest[..at];
+        let (line, end) = match line.strip_suffix('\r') {
+            Some(line) => (line, "\r\n"),
+            None => (line, "\n"),
+        };
+        crlf |= end == "\r\n";
+        lf |= end == "\n";
+        lines.push(line.to_string());
+        ends.push(end);
+        rest = &rest[at + 1..];
+    }
+    if !rest.is_empty() {
+        lines.push(rest.to_string());
+        ends.push("");
+    }
+    let line_ends = match (crlf, lf) {
+        (true, true) => LineEnds::Mixed,
+        (true, false) => LineEnds::Crlf,
+        (false, true) => LineEnds::Lf,
+        (false, false) => LineEnds::None,
+    };
+    Some(Text {
+        encoding,
+        line_ends,
+        lines,
+        ends,
+    })
+}
+
+fn utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> Option<String> {
+    let (pairs, odd) = bytes.as_chunks::<2>();
+    if !odd.is_empty() {
+        return None;
+    }
+    let units = pairs.iter().map(|&pair| unit(pair));
+    char::decode_utf16(units)
+        .collect::<Result<String, _>>()
+        .ok()
+}
+
+/// What a row of the two texts side by side is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RowKind {
+    /// The same on both sides.
+    Same,
+    /// Only on the left: a hatched cell on the right.
+    Left,
+    /// Only on the right.
+    Right,
+    /// On both sides, changed: its words changed are said.
+    Changed,
+}
+
+/// One side of a row: its line's number (from 1), its text, and what changed in it, as ranges of
+/// UTF-16 units (as a JavaScript string counts them), `[start, end)`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Half {
+    /// Its line's number, from 1.
+    pub number: usize,
+    /// The line, without its end.
+    pub text: String,
+    /// What changed in it.
+    pub changed: Vec<[usize; 2]>,
+}
+
+/// A row of the two texts side by side.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Row {
+    /// What it is.
+    pub kind: RowKind,
+    /// The left side; `None`: a hatched cell.
+    pub left: Option<Half>,
+    /// The right side; `None`: a hatched cell.
+    pub right: Option<Half>,
+    /// The difference it is in (from 0), for a row that is not the same.
+    pub diff: Option<usize>,
+}
+
+/// The differences of two texts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diff {
+    /// The rows side by side.
+    pub rows: Vec<Row>,
+    /// How many differences: runs of rows that are not the same.
+    pub count: usize,
+    /// With spaces ignored: how many differences that ignores (decision 233).
+    pub ignored: usize,
+    /// The first row of each difference.
+    pub starts: Vec<usize>,
+}
+
+/// What a line is compared by: with spaces ignored, without its spaces and tabs (its end is
+/// never in it: a different end alone makes a difference only through [`Text::ends`]).
+fn key(line: &str, end: &str, ignore_spaces: bool) -> String {
+    match ignore_spaces {
+        true => line.chars().filter(|c| !matches!(c, ' ' | '\t')).collect(),
+        false => format!("{line}{end}"),
+    }
+}
+
+fn ops(left: &Text, right: &Text, ignore_spaces: bool) -> Vec<DiffOp> {
+    let keys = |t: &Text| -> Vec<String> {
+        t.lines
+            .iter()
+            .zip(&t.ends)
+            // (the last line's missing end is no difference)
+            .map(|(l, e)| key(l, if e.is_empty() { "\n" } else { e }, ignore_spaces))
+            .collect()
+    };
+    capture_diff_slices(Algorithm::Myers, &keys(left), &keys(right))
+}
+
+fn differences(ops: &[DiffOp]) -> usize {
+    ops.iter()
+        .filter(|op| !matches!(op, DiffOp::Equal { .. }))
+        .count()
+}
+
+/// The differences of `left` and `right`, with spaces and line ends ignored or not.
+pub fn diff(left: &Text, right: &Text, ignore_spaces: bool) -> Diff {
+    let ops = ops(left, right, ignore_spaces);
+    let count = differences(&ops);
+    let ignored = match ignore_spaces {
+        true => differences(&self::ops(left, right, false)).saturating_sub(count),
+        false => 0,
+    };
+    let half = |t: &Text, i: usize| Half {
+        number: i + 1,
+        text: t.lines[i].clone(),
+        changed: Vec::new(),
+    };
+    let (mut rows, mut starts) = (Vec::new(), Vec::new());
+    let mut n = 0;
+    for op in &ops {
+        let (_, old, new) = op.as_tag_tuple();
+        if matches!(op, DiffOp::Equal { .. }) {
+            for (i, j) in old.zip(new) {
+                rows.push(Row {
+                    kind: RowKind::Same,
+                    left: Some(half(left, i)),
+                    right: Some(half(right, j)),
+                    diff: None,
+                });
+            }
+            continue;
+        }
+        starts.push(rows.len());
+        let (old, new): (Vec<usize>, Vec<usize>) = (old.collect(), new.collect());
+        for k in 0..old.len().max(new.len()) {
+            let (l, r) = (
+                old.get(k).map(|&i| half(left, i)),
+                new.get(k).map(|&j| half(right, j)),
+            );
+            let row = match (l, r) {
+                (Some(mut l), Some(mut r)) => {
+                    (l.changed, r.changed) = words(&l.text, &r.text);
+                    Row {
+                        kind: RowKind::Changed,
+                        left: Some(l),
+                        right: Some(r),
+                        diff: Some(n),
+                    }
+                }
+                (l, r) => Row {
+                    kind: if l.is_some() {
+                        RowKind::Left
+                    } else {
+                        RowKind::Right
+                    },
+                    left: l,
+                    right: r,
+                    diff: Some(n),
+                },
+            };
+            rows.push(row);
+        }
+        n += 1;
+    }
+    Diff {
+        rows,
+        count,
+        ignored,
+        starts,
+    }
+}
+
+/// The words changed of a changed line, on each side, in UTF-16 units.
+fn words(left: &str, right: &str) -> (Vec<[usize; 2]>, Vec<[usize; 2]>) {
+    let diff = TextDiff::from_words(left, right);
+    let (mut l, mut r) = (Vec::new(), Vec::new());
+    let (mut at_l, mut at_r) = (0, 0);
+    for change in diff.iter_all_changes() {
+        let len = change.value().encode_utf16().count();
+        match change.tag() {
+            ChangeTag::Equal => {
+                at_l += len;
+                at_r += len;
+            }
+            ChangeTag::Delete => {
+                push(&mut l, at_l, len);
+                at_l += len;
+            }
+            ChangeTag::Insert => {
+                push(&mut r, at_r, len);
+                at_r += len;
+            }
+        }
+    }
+    (l, r)
+}
+
+/// Adds `[at, at + len)`, joined to the range before when they touch.
+fn push(ranges: &mut Vec<[usize; 2]>, at: usize, len: usize) {
+    match ranges.last_mut() {
+        Some(last) if last[1] == at => last[1] += len,
+        _ => ranges.push([at, at + len]),
+    }
+}
+
+/// The first byte where `left` and `right` differ, `None` when they are the same.
+pub fn first_difference(left: &[u8], right: &[u8]) -> Option<u64> {
+    let at = left.iter().zip(right).position(|(a, b)| a != b);
+    match at {
+        Some(at) => Some(at as u64),
+        None if left.len() == right.len() => None,
+        None => Some(left.len().min(right.len()) as u64),
+    }
+}
+
+#[cfg(test)]
+#[path = "compare_files_tests.rs"]
+mod tests;
