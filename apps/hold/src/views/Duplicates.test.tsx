@@ -93,6 +93,15 @@ test("a refusal is said above the groups, and nothing when there is none", () =>
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+test("« Taille illisible » is said while the files are read and when nothing was found too", () => {
+  const say = "Taille illisible : écrivez par exemple 1 Mo, 500 Ko ou 1,5 Go.";
+  for (const state of ["reading", "none"] as const) {
+    render(<DiskUsagePane view={measure} dups={dups(state, { say })} />);
+    expect(screen.getByRole("alert").textContent).toBe(say);
+    cleanup();
+  }
+});
+
 test("« Taille minimale »: Entrée sends the text typed, Échap puts back the size Rust wrote, the same text sends nothing", () => {
   render(<DiskUsagePane view={measure} dups={dups()} />);
   const field = screen.getByRole("textbox", { name: "Taille minimale" });
