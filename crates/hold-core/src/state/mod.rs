@@ -42,6 +42,7 @@ mod outside;
 mod pane;
 mod passwords;
 mod preview;
+mod remote_open;
 mod results;
 mod search;
 mod sessions;
@@ -128,6 +129,8 @@ mod path_tests;
 mod prefs_tests;
 #[cfg(test)]
 mod preview_tests;
+#[cfg(test)]
+mod remote_open_tests;
 #[cfg(test)]
 mod results_tests;
 #[cfg(test)]
