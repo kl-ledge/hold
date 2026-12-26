@@ -201,7 +201,7 @@ pub struct CutCard {
     /// « Reprendre » greyed, with this tip: `F: n’est pas branché`; `None` when it can resume.
     pub resume_off: Option<String>,
     /// Why its last « Reprendre » did nothing, the card having come back (decision 138):
-    /// `E:\Photos est introuvable : rien n'a été repris, la copie reste coupée.`; `None` when it
+    /// `E:\Photos est introuvable : rien n’a été repris, la copie reste coupée.`; `None` when it
     /// was not resumed.
     pub refused: Option<String>,
 }

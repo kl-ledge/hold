@@ -283,7 +283,7 @@ test("a missing disk: its coral line, « Reprendre » greyed with Rust's tip and
 });
 
 test("a card back from a refused « Reprendre » says why, in coral, under its detail (decisions 138 and 140)", () => {
-  const why = "E:\\Sauvegarde\\Photos est introuvable : rien n'a été repris, la copie reste coupée.";
+  const why = "E:\\Sauvegarde\\Photos est introuvable : rien n’a été repris, la copie reste coupée.";
   render(<CopiesWindow ops={cutOnly([{ ...photos, refused: why }, archives])} />);
   const card = screen.getByRole("group", { name: photos.title });
   const say = card.querySelector(".l8-cut-say.is-missing");
