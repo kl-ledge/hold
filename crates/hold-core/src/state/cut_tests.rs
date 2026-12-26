@@ -7,6 +7,7 @@ use super::ops_tests::ops;
 use super::tests::{file, listed};
 use super::*;
 use crate::drive::{Drive, DriveKind};
+use crate::keymap::Action;
 use crate::messages::count_fr;
 use crate::ops::view::OpsWindow;
 use crate::ops::{CutCopy, Mode, Outcome, Work};
@@ -197,6 +198,11 @@ fn a_resume_that_did_not_happen_brings_its_card_back() {
     core.on_op_done(job.id, refused);
     let (cards, ..) = core.cut_view(true).expect("back");
     assert_eq!(cards[0].id, id, "the same card");
+    assert_eq!(
+        cards[0].refused.as_deref(),
+        Some("E:\\Sauvegarde est introuvable"),
+        "saying why"
+    );
     // resumed again, and run this time: forgotten
     let job = core.cut_resume(id).ops.remove(0);
     core.on_op_done(job.id, Outcome::default());
@@ -230,6 +236,47 @@ fn a_resume_taken_out_of_the_queue_brings_its_card_back() {
     core.op_cancel(second.id);
     let (cards, ..) = core.cut_view(true).expect("back");
     assert_eq!(cards.iter().map(|c| c.id).collect::<Vec<_>>(), [ids[1]]);
+}
+
+/// The copies window stays while a cut copy's card is in it, whatever else ends there; it closes
+/// with the last card abandoned (PR 13 review B1, M1).
+#[test]
+fn the_window_stays_while_a_cut_copy_waits() {
+    use crate::ops::queue::Lanes;
+    let mut core = core_with(vec![
+        cut(r"E:\Sauvegarde", Mode::Copy),
+        CutCopy {
+            journal: PathBuf::from(r"C:\Hold\journaux\12-35-1.jrn"),
+            ..cut(r"E:\Autre", Mode::Copy)
+        },
+    ]);
+    core.show_cut_copies();
+    core.act(Action::ShowQueue, 10, 1);
+    assert_eq!(core.ops.window, OpsWindow::Open, "opened on its cards");
+    let ids: Vec<_> = (core.cut_view(true).unwrap().0.iter())
+        .map(|c| c.id)
+        .collect();
+    // one resumed and run to its end: the other's card keeps the window
+    let job = core.cut_resume(ids[0]).ops.remove(0);
+    let lanes = Lanes {
+        disks: vec![1],
+        network: false,
+    };
+    core.on_op_lanes(job.id, lanes);
+    core.on_op_done(job.id, Outcome::default());
+    core.op_dismiss(job.id);
+    core.tick_ops();
+    assert_eq!(core.ops.window, OpsWindow::Open, "a card is left");
+    // tucked away: the indicator says what waits there
+    core.act(Action::ShowQueue, 10, 1);
+    let tucked = ops(&core).indicator.expect("an indicator");
+    assert_eq!(tucked.label, "Copies coupées · 1");
+    assert_eq!(tucked.percent_text, "1 coupée", "not a copy stuck at 0 %");
+    assert_eq!((tucked.time, tucked.more), (None, None));
+    core.act(Action::ShowQueue, 10, 1);
+    // the last abandoned: it closes
+    core.cut_discard(ids[1]);
+    assert_eq!(core.ops.window, OpsWindow::Closed, "nothing left");
 }
 
 /// « Abandonner »: forgotten here, and the engine removes its journal and temporary files.

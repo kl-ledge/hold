@@ -537,7 +537,8 @@ impl Core {
                     OpsWindow::Open => OpsWindow::Minimized,
                     OpsWindow::Minimized => OpsWindow::Open,
                     OpsWindow::Closed
-                        if (self.ops.list.iter()).any(|o| o.persons() && !o.ended()) =>
+                        if (self.ops.list.iter()).any(|o| o.persons() && !o.ended())
+                            || self.cuts_shown() =>
                     {
                         OpsWindow::Open
                     }
@@ -1800,7 +1801,7 @@ impl Core {
         }
         if let Some(op) = self.leave_queue(id, &mut fx) {
             // (a resume that never started: its journal is untouched)
-            self.cut_resumed(&op.work, true);
+            self.cut_resumed(&op.work, true, None);
             self.give_back(op.origin);
         } else if self.ops.list.iter().any(|o| o.id == id && o.running()) {
             fx.op_control.push((id, OpControl::Cancel));
@@ -1974,7 +1975,7 @@ impl Core {
         };
         // (a resume that did not happen: its cut copy comes back — review C6)
         let work = self.ops.list[at].work.clone();
-        self.cut_resumed(&work, outcome.cut_kept);
+        self.cut_resumed(&work, outcome.cut_kept, outcome.fatal.clone());
         // (closed without a card: a window or the alert line says it)
         let own = self.ops.list[at].work.archive();
         let archive = outcome.archive.as_deref().or(own).map(Path::to_path_buf);
@@ -2469,8 +2470,10 @@ impl Core {
         let mut persons = self.ops.list.iter().filter(|o| o.persons());
         let visible = persons.clone().any(|o| o.seen != Stage::Hidden);
         let waiting = persons.any(|o| self.ops.queue.is_waiting(o.id));
+        // (a cut copy's card keeps the window — PR 13 review B1)
+        let cuts = self.cuts_shown();
         self.ops.window = match window {
-            _ if !visible && !waiting => OpsWindow::Closed,
+            _ if !visible && !waiting && !cuts => OpsWindow::Closed,
             OpsWindow::Closed if shows => OpsWindow::Open,
             OpsWindow::Minimized if reopen => OpsWindow::Open,
             w => w,
@@ -2515,7 +2518,19 @@ impl Core {
             .filter(|o| o.running() && cards.iter().any(|c| c.id == o.id))
             .collect();
         let all = cards.len() + waiting.len();
-        let indicator = (self.ops.window == OpsWindow::Minimized && all > 0).then(|| {
+        let minimized = self.ops.window == OpsWindow::Minimized;
+        // (only cut copies left: what waits there, not a copy stuck at 0 % — decision 140)
+        let cuts_only = (minimized && all == 0 && self.cuts_shown()).then(|| {
+            let n = self.ops.cut.len();
+            Indicator {
+                percent: 0,
+                percent_text: format!("{n} {}", if n == 1 { "coupée" } else { "coupées" }),
+                time: None,
+                more: None,
+                label: format!("Copies coupées · {n}"),
+            }
+        });
+        let indicator = (minimized && all > 0).then(|| {
             let (done, total) = running.iter().fold((0.0, 0.0), |(d, t), o| {
                 let (a, b) = if o.by_items() {
                     (o.progress.items, o.progress.total_items)
@@ -2553,18 +2568,17 @@ impl Core {
                 label: words::indicator_label(percent, waiting.len()),
             }
         });
-        let (cut, cut_note, cut_header) =
-            match self.cut_view(super::cut::SHOW_CUT_COPIES || self.ops.cut_shown) {
-                Some((cards, note, header)) => (cards, Some(note), Some(header)),
-                None => (Vec::new(), None, None),
-            };
+        let (cut, cut_note, cut_header) = match self.cut_view(self.cuts_shown()) {
+            Some((cards, note, header)) => (cards, Some(note), Some(header)),
+            None => (Vec::new(), None, None),
+        };
         OpsView {
             window: self.ops.window,
             header: cut_header.unwrap_or_else(|| words::header(running.len(), all)),
             waiting_button: (!waiting.is_empty()).then(|| words::waiting_button(waiting.len())),
             cards,
             waiting,
-            indicator,
+            indicator: indicator.or(cuts_only),
             question: question.map(|q| self.question_view(q)),
             asked_by: agents.and_then(|q| self.agents.name_of(q.op())),
             asked_for: (agents.filter(|q| !matches!(q, Question::Approval { .. })))
