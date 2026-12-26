@@ -769,7 +769,7 @@ fn duplicates_match_fixture() {
     let demo = "demo-berth.mp4";
     let img = "IMG_2041.jpg";
     let dll = "ffmpeg.dll";
-    let outcome = DupOutcome {
+    let mut outcome = DupOutcome {
         groups: vec![
             Group {
                 size: mib(4120),
@@ -834,9 +834,12 @@ fn duplicates_match_fixture() {
         skipped: 3,
         cancelled: false,
     };
+    // (as the engine gives them: the copies from the oldest, as the mockup)
+    hold_core::duplicates::order(&mut outcome.groups);
     let search = core.duplicates_start().duplicates.unwrap();
     core.on_duplicates(search.token, DupNews::Done(outcome));
-    for (group, copy) in [(0, 0), (1, 0), (1, 1), (1, 3), (1, 2)] {
+    // (the mockup's marks, then Space on the last copy of IMG_2041.jpg not marked: refused)
+    for (group, copy) in [(0, 1), (1, 1), (1, 2), (1, 3), (1, 0)] {
         core.duplicates_toggle(group, copy);
     }
     let found = core.snapshot().duplicates.unwrap();
