@@ -1,10 +1,10 @@
 //! « Comparer deux fichiers » (lot 8, PR 34): opening it from a line of « Comparer les
 //! dossiers », « ↓ Suivante » and « ↑ Précédente », « Ignorer les espaces et fins de ligne »,
 //! « Fermer », the arrows, typing, Ctrl Z and Ctrl Y, « Copier vers… », and its rows by slices
-//! (decision 243). From the panes, it opens through `act`
+//! (decision 243), and « Enregistrer » and « Recharger » (decision 240, PR 34b). From the panes, it opens through `act`
 //! (`compareFiles`) like the other actions.
 
-use hold_core::state::{CompareFilesLines, FileSide};
+use hold_core::state::{CompareFilesLines, CompareFilesSaved, FileSide, SAVE_CLOSED};
 use tauri::AppHandle;
 
 use super::hub;
@@ -70,6 +70,30 @@ pub fn compare_files_redo(app: AppHandle, id: u64) {
 #[tauri::command]
 pub fn compare_files_copy_to(app: AppHandle, id: u64, side: FileSide) {
     hub(&app).intent(move |core| core.compare_files_copy_to(id, side));
+}
+
+/// « Recharger » (a file changed on the disk): both files read again; `side` loses its changes,
+/// the other keeps its own.
+#[tauri::command]
+pub fn compare_files_reload(app: AppHandle, id: u64, side: FileSide) {
+    hub(&app).intent(move |core| core.compare_files_reload(id, side));
+}
+
+/// `Ctrl S` on `side` (decision 240): waits for the file written. `force`: « Enregistrer quand
+/// même », past a change on the disk or a drive without a bin, never past a refusal. The screen
+/// closes nothing: the view closes it on `saved` when it asked to close.
+#[tauri::command]
+pub async fn compare_files_save(
+    app: AppHandle,
+    id: u64,
+    side: FileSide,
+    force: bool,
+) -> CompareFilesSaved {
+    let saved =
+        tauri::async_runtime::spawn_blocking(move || hub(&app).compare_files_save(id, side, force));
+    saved.await.unwrap_or_else(|_| CompareFilesSaved::Refused {
+        reason: SAVE_CLOSED.into(),
+    })
 }
 
 /// `count` rows from `start` of screen `id`; `None` once it is closed, or while it reads or

@@ -72,6 +72,64 @@ pub enum FilesRead {
     },
 }
 
+/// The engine's work for « Enregistrer » (decision 240): the bytes beside, then in the file's
+/// place; its old version to the bin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompareFilesSave {
+    /// The file written.
+    pub path: PathBuf,
+    /// Its new bytes, in its encoding, BOM and line ends.
+    pub bytes: Vec<u8>,
+    /// The file as it was read: another size or date on the disk is a change made elsewhere.
+    pub facts: FileFacts,
+    /// « Enregistrer quand même »: neither a change on the disk nor a drive without a bin
+    /// stops it (a refusal still does).
+    pub force: bool,
+    /// The text written, which becomes the side's text as read.
+    pub text: Text,
+}
+
+/// What the engine did of a [`CompareFilesSave`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Written {
+    /// Written; the file as it is now.
+    Saved(FileFacts),
+    /// Changed on the disk since it was read: nothing written.
+    ChangedOnDisk {
+        /// Its date on the disk now, Unix milliseconds.
+        modified_ms: i64,
+        /// The time now, to say the date without the day when it is today's.
+        now_ms: i64,
+    },
+    /// Its drive takes nothing to the bin (decision 242): nothing written.
+    NoRecycleBin,
+    /// Not written: why, as « Les erreurs de Windows » says it (the cause alone).
+    Failed(String),
+}
+
+/// The answer to « Enregistrer »; the screen closes nothing by itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum CompareFilesSaved {
+    /// Written: the side is no longer « modifié ».
+    Saved,
+    /// Changed on the disk since it was read: « Annuler », « Recharger » or « Enregistrer quand
+    /// même ».
+    #[serde(rename_all = "camelCase")]
+    ChangedOnDisk {
+        /// « 10:42 », or « 25/12/2026 10:42 » for another day.
+        at: String,
+    },
+    /// A drive without a bin (decision 242): « Enregistrer quand même » loses the old version.
+    NoRecycleBin,
+    /// Not written, never written (decision 241, or Windows' refusal): the cause alone, which
+    /// the view puts after « Enregistrement impossible : ».
+    Refused {
+        /// « Windows refuse l'accès à « logo.svg ». ».
+        reason: String,
+    },
+}
+
 /// One side of the screen's header.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -233,6 +291,8 @@ pub(crate) struct CompareFilesWin {
     /// Ctrl Y.
     undo: Vec<(FileSide, Text)>,
     redo: Vec<(FileSide, Text)>,
+    /// « Recharger » one side: the other's changes, put back on its text read again.
+    kept: Option<(FileSide, Text)>,
 }
 
 impl CompareFilesWin {
@@ -241,6 +301,37 @@ impl CompareFilesWin {
             FileSide::Left => &mut self.left,
             FileSide::Right => &mut self.right,
         }
+    }
+
+    fn side_of(&self, side: FileSide) -> &Side {
+        match side {
+            FileSide::Left => &self.left,
+            FileSide::Right => &self.right,
+        }
+    }
+}
+
+fn other(side: FileSide) -> FileSide {
+    match side {
+        FileSide::Left => FileSide::Right,
+        FileSide::Right => FileSide::Left,
+    }
+}
+
+/// « « logo.svg » est en lecture seule. »
+fn read_only_said(name: &str) -> String {
+    format!("« {name} » est en lecture seule.")
+}
+
+/// The screen is closed, or another: nothing to write.
+pub const SAVE_CLOSED: &str = "la comparaison est fermée.";
+
+/// « 10:42 » when `at` is of the day of `now`, else « 25/12/2026 10:42 ».
+fn when(at: i64, now: i64, tz: &dyn crate::format::LocalOffset) -> String {
+    let (a, n) = (datetime_fr(at, tz), datetime_fr(now, tz));
+    match a.get(..10).is_some_and(|day| n.starts_with(day)) {
+        true => a[11..].to_string(),
+        false => a,
     }
 }
 
@@ -377,6 +468,7 @@ impl Core {
             current: None,
             undo: Vec::new(),
             redo: Vec::new(),
+            kept: None,
         });
         fx.compare_files = Some(CompareFilesJob { token, left, right });
     }
@@ -394,6 +486,7 @@ impl Core {
             first.map(|at| format!("Premier octet qui diffère : à la position {}", count_fr(at)))
         };
         let title = |same: bool| Some(if same { "Identiques" } else { "Différents" }.to_string());
+        let kept = win.kept.take();
         win.shown = match read {
             FilesRead::Failed { reason } => Shown::Verdict(CompareFilesVerdict {
                 title: None,
@@ -421,16 +514,23 @@ impl Core {
                 win.left.facts = Some(left.0);
                 win.right.facts = Some(right.0);
                 match texts {
-                    _ if first.is_none() => Shown::Verdict(CompareFilesVerdict {
+                    _ if first.is_none() && kept.is_none() => Shown::Verdict(CompareFilesVerdict {
                         title: title(true),
                         text: SAME_BYTES.into(),
                         why: None,
                         first_difference: None,
                     }),
                     (Some(l), Some(r)) => {
-                        let diff = cf::diff(&l, &r, ignoring);
                         win.left.read = Some(l.clone());
                         win.right.read = Some(r.clone());
+                        let (mut l, mut r) = (l, r);
+                        // (« Recharger »: the other side's changes stay)
+                        match kept {
+                            Some((FileSide::Left, text)) => l = text,
+                            Some((FileSide::Right, text)) => r = text,
+                            None => {}
+                        }
+                        let diff = cf::diff(&l, &r, ignoring);
                         win.left.text = Some(l);
                         win.right.text = Some(r);
                         win.current = (diff.count > 0).then_some(0);
@@ -445,6 +545,14 @@ impl Core {
                 }
             }
         };
+        // (read again as a verdict: no text left to change, nothing to undo)
+        if !matches!(win.shown, Shown::Lines(_)) {
+            for side in [&mut win.left, &mut win.right] {
+                (side.text, side.read) = (None, None);
+            }
+            win.undo.clear();
+            win.redo.clear();
+        }
         win.version += 1;
     }
 
@@ -620,7 +728,114 @@ impl Core {
         fx
     }
 
-    /// « Fermer », Escape. (Asking first when a side has changes comes with the PR 34b.)
+    /// `Ctrl S` on `side` (decision 240): what the engine is to write, or the answer at once: a
+    /// refusal (decision 241), or [`CompareFilesSaved::Saved`] for a side without changes.
+    pub fn compare_files_save_job(
+        &self,
+        id: u64,
+        side: FileSide,
+        force: bool,
+    ) -> Result<CompareFilesSave, CompareFilesSaved> {
+        let refused = |reason: String| CompareFilesSaved::Refused { reason };
+        let Some(win) = self.compare_files.as_ref().filter(|w| w.id == id) else {
+            return Err(refused(SAVE_CLOSED.into()));
+        };
+        let s = win.side_of(side);
+        let name = name(&s.path);
+        let (Some(facts), Some(text)) = (&s.facts, &s.text) else {
+            let why = match &win.shown {
+                Shown::Verdict(v) if v.why == Some(NoLines::TooBig) => {
+                    format!("« {name} » dépasse 16 Mo.")
+                }
+                _ => format!("« {name} » n'est pas du texte."),
+            };
+            return Err(refused(why));
+        };
+        if facts.read_only {
+            return Err(refused(read_only_said(&name)));
+        }
+        if !s.modified() {
+            return Err(CompareFilesSaved::Saved);
+        }
+        let bytes = text.encode();
+        if bytes.len() as u64 > cf::MAX_TEXT {
+            return Err(refused(format!("« {name} » dépasserait 16 Mo.")));
+        }
+        Ok(CompareFilesSave {
+            path: s.path.clone(),
+            bytes,
+            facts: facts.clone(),
+            force,
+            text: text.clone(),
+        })
+    }
+
+    /// What the engine did of `side`'s save: once written, the text written is the side's as
+    /// read (its later changes stay « modifié »), with the file's new size and date.
+    pub fn on_compare_files_saved(
+        &mut self,
+        id: u64,
+        side: FileSide,
+        text: Text,
+        written: Written,
+    ) -> CompareFilesSaved {
+        let tz = self.env.tz.clone();
+        let Some(win) = self.compare_files.as_mut().filter(|w| w.id == id) else {
+            // (closed while written: the file is written all the same)
+            return match written {
+                Written::Saved(_) => CompareFilesSaved::Saved,
+                _ => CompareFilesSaved::Refused {
+                    reason: SAVE_CLOSED.into(),
+                },
+            };
+        };
+        match written {
+            Written::Saved(facts) => {
+                let s = win.side(side);
+                s.read = Some(text);
+                s.facts = Some(facts);
+                win.version += 1;
+                CompareFilesSaved::Saved
+            }
+            Written::ChangedOnDisk {
+                modified_ms,
+                now_ms,
+            } => CompareFilesSaved::ChangedOnDisk {
+                at: when(modified_ms, now_ms, &*tz),
+            },
+            Written::NoRecycleBin => CompareFilesSaved::NoRecycleBin,
+            Written::Failed(reason) => CompareFilesSaved::Refused { reason },
+        }
+    }
+
+    /// « Recharger » (a file changed on the disk): both files read again; `side` loses its
+    /// changes and what Ctrl Z would take back of them, the other keeps its own.
+    pub fn compare_files_reload(&mut self, id: u64, side: FileSide) -> Effects {
+        let mut fx = Effects::default();
+        let token = self.next_window();
+        let Some(win) = self.compare_files.as_mut().filter(|w| w.id == id) else {
+            return fx;
+        };
+        let keep = other(side);
+        let s = win.side_of(keep);
+        win.kept = s
+            .modified()
+            .then(|| s.text.clone())
+            .flatten()
+            .map(|t| (keep, t));
+        win.undo.retain(|(s, _)| *s == keep);
+        win.redo.retain(|(s, _)| *s == keep);
+        win.shown = Shown::Reading(token);
+        win.version += 1;
+        fx.compare_files = Some(CompareFilesJob {
+            token,
+            left: win.left.path.clone(),
+            right: win.right.path.clone(),
+        });
+        fx
+    }
+
+    /// « Fermer », Escape: the view asks first when a side has changes.
     pub fn compare_files_close(&mut self, id: u64) -> Effects {
         let mut fx = Effects::default();
         if self.compare_files.as_ref().is_some_and(|w| w.id == id) {
