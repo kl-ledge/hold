@@ -83,6 +83,7 @@
     "allow-disk-usage-enter",
     "allow-disk-usage-up",
     "allow-disk-usage-stop",
+    "allow-tags-show",
     "allow-tag-toggle",
     "allow-tag-clear",
     "allow-tag-rename",

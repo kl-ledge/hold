@@ -752,6 +752,9 @@ pub struct Core {
     pub(crate) kept: crate::sizes_cache::KeptSizes,
     /// The colour tags (lot 8), read from `tags.json` once at start.
     pub(crate) tags: crate::tags::TagStore,
+    /// The view asked for the tags in the rows ([`Core::tags_show`]): masked on main until
+    /// PR 32 (decision 216).
+    pub(crate) tags_shown: bool,
     /// The right-click menu open, and the last menu number given out.
     pub(crate) menu: Option<clip::OpenMenu>,
     next_menu: u64,
@@ -843,6 +846,7 @@ impl Core {
             clock: ops::Clock(Arc::new(std::time::Instant::now)),
             kept: crate::sizes_cache::KeptSizes::default(),
             tags: crate::tags::TagStore::default(),
+            tags_shown: false,
             menu: None,
             next_menu: 0,
             copied: None,
