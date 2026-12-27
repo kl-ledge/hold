@@ -1313,6 +1313,11 @@
             "id": "recents",
             "shown": false,
             "folded": false
+          },
+          {
+            "id": "connections",
+            "shown": false,
+            "folded": false
           }
         ],
         "folders": {
@@ -1441,6 +1446,11 @@
             "id": "recents",
             "shown": false,
             "folded": false
+          },
+          {
+            "id": "connections",
+            "shown": false,
+            "folded": false
           }
         ],
         "folders": {
@@ -1554,6 +1564,11 @@
         },
         {
           "id": "recents",
+          "shown": false,
+          "folded": false
+        },
+        {
+          "id": "connections",
           "shown": false,
           "folded": false
         }

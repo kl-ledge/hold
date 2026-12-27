@@ -724,8 +724,8 @@ export function App() {
             onSettings={() => act("settings")}
             connections={snapshot.connections}
             offeredKinds={snapshot.offeredKinds}
-            // (« + » opens Paramètres › Connexions: with the PR 5, which brings that section)
-            onNewConnection={null}
+            // (« + »: Paramètres › Connexions on a new connection, as « Nouvelle connexion… » of the drives' window)
+            onNewConnection={() => send("settings_go_connections", intents.settingsGoConnections({ kind: "new" }))}
           />
         )}
         <div className="hold-body">
