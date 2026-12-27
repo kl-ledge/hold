@@ -4,6 +4,10 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 ## Unreleased
 
+### Features
+
+- moving files to a disk that cannot keep the extra data other programs added to them (FAT32, exFAT, some shares; not WSL, which writes it to a file beside): « Données annexes perdues » asks first, « Annuler » or « Déplacer quand même »; a copy there says in the alert line that they are without it, and an agent's move is refused with the reason. The mark « came from the Internet » alone is not told
+
 ### Fixes
 
 - an item that is gone when Windows' own engine sends the others to the Recycle Bin is named, and they go: the whole batch stopped, without saying which

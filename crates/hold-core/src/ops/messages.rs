@@ -560,10 +560,78 @@ pub fn send_back_replace(why: crate::ops::SendBackQuestion) -> &'static str {
     }
 }
 
+/// `3 fichiers`, `1 fichier`.
+fn files(n: u64) -> String {
+    let n = usize::try_from(n).unwrap_or(usize::MAX);
+    counted(n, "fichier", "fichiers")
+}
+
+/// « Données annexes perdues », before a move of `n` files to `drive`, which cannot keep the extra
+/// data they have.
+pub fn streams_text(n: u64, drive: &str) -> String {
+    let of = if n == 1 { "du fichier" } else { "des fichiers" };
+    format!(
+        "{drive} ne peut pas garder les données annexes de {}, comme des notes ajoutées par un autre programme. Le contenu {of} sera déplacé, mais ces données seront perdues, même avec Ctrl+Z.",
+        files(n)
+    )
+}
+
+/// After a copy of `n` files to `drive`, which cannot keep the extra data they have.
+pub fn streams_not_copied(n: u64, drive: &str) -> String {
+    let (copied, their, originals) = match n {
+        1 => ("copié", "ses", "L'original les a encore."),
+        _ => ("copiés", "leurs", "Les originaux les ont encore."),
+    };
+    format!(
+        "{} {copied} sans {their} données annexes : {drive} ne peut pas les garder. {originals}",
+        files(n)
+    )
+}
+
+/// An agent's move of `n` files to `drive`, which cannot keep the extra data they have: not done.
+pub fn streams_kept_from_agent(n: u64, drive: &str) -> String {
+    let copy = match n {
+        1 => "Copiez-le, l'original gardera ces données.",
+        _ => "Copiez-les, les originaux garderont ces données.",
+    };
+    format!(
+        "Rien n'a été déplacé : {drive} ne peut pas garder les données annexes de {}. {copy}",
+        files(n)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ops::request::OnConflict;
+
+    #[test]
+    fn the_extra_data_a_disk_cannot_keep() {
+        assert_eq!(
+            streams_text(3, "E:"),
+            "E: ne peut pas garder les données annexes de 3 fichiers, comme des notes ajoutées par un autre programme. Le contenu des fichiers sera déplacé, mais ces données seront perdues, même avec Ctrl+Z."
+        );
+        assert_eq!(
+            streams_text(1, "E:"),
+            "E: ne peut pas garder les données annexes de 1 fichier, comme des notes ajoutées par un autre programme. Le contenu du fichier sera déplacé, mais ces données seront perdues, même avec Ctrl+Z."
+        );
+        assert_eq!(
+            streams_not_copied(3, "E:"),
+            "3 fichiers copiés sans leurs données annexes : E: ne peut pas les garder. Les originaux les ont encore."
+        );
+        assert_eq!(
+            streams_not_copied(1, "E:"),
+            "1 fichier copié sans ses données annexes : E: ne peut pas les garder. L'original les a encore."
+        );
+        assert_eq!(
+            streams_kept_from_agent(3, "E:"),
+            "Rien n'a été déplacé : E: ne peut pas garder les données annexes de 3 fichiers. Copiez-les, les originaux garderont ces données."
+        );
+        assert_eq!(
+            streams_kept_from_agent(1, "E:"),
+            "Rien n'a été déplacé : E: ne peut pas garder les données annexes de 1 fichier. Copiez-le, l'original gardera ces données."
+        );
+    }
 
     fn srcs(names: &[(&str, bool)]) -> Vec<Source> {
         names

@@ -28,7 +28,7 @@ import { CompareDialog } from "./views/CompareDialog";
 import { CompareFilesDialog } from "./views/CompareFilesDialog";
 import { LinkDialog } from "./views/LinkDialog";
 import { MultiRenameDialog } from "./views/MultiRenameDialog";
-import { OpDialog, RoomDialog } from "./views/OpDialog";
+import { OpDialog, RoomDialog, StreamsDialog } from "./views/OpDialog";
 import { Pane } from "./views/Pane";
 import { DiskUsagePane } from "./views/DiskUsagePane";
 import { PreviewPane, type PreviewPaneHandle } from "./views/PreviewPane";
@@ -100,7 +100,7 @@ export function lettersFor(letters: Letters, lineShown: boolean): Letters {
  * modes, Ctrl S between them) stays here too, Rust moving the cursor (`quick_jump`) or filtering
  * the list (`quick_filter`), and a folder change, a click or a key not its own closes it (the
  * filter stays: Échap takes it away). The operations' windows are Rust's: the one open
- * (`dialog`: Copier, Supprimer…), the question asked (a conflict, the room), the copies window
+ * (`dialog`: Copier, Supprimer…), the question asked (a conflict, the room, extra data lost), the copies window
  * and its indicator in the title bar (`ops`). The quick view (Ctrl Q) is drawn in the place of the
  * inactive pane, or at the right of the only one, and Tab gives it the keyboard; the viewer (F3)
  * is over everything but the operations' windows, and nothing reaches the panes while it is open.
@@ -812,6 +812,7 @@ export function App() {
         <ConflictDialog key={`${snapshot.ops.question.op}:${snapshot.ops.question.at}`} question={snapshot.ops.question} agent={asker} />
       )}
       {snapshot?.ops.question?.kind === "room" && <RoomDialog key={snapshot.ops.question.op} question={snapshot.ops.question} agent={asker} />}
+      {snapshot?.ops.question?.kind === "streams" && <StreamsDialog key={snapshot.ops.question.op} question={snapshot.ops.question} />}
       {snapshot?.ops.question?.kind === "delete" && agents?.approval?.op === snapshot.ops.question.op && (
         <AgentApproval
           key={agents.approval.op}

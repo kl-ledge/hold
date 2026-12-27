@@ -916,6 +916,9 @@ pub struct Outcome {
     pub links_named: Vec<String>,
     /// Items left where they were, their name being taken: « Ignorer », or the rule.
     pub skipped: u64,
+    /// Files copied to a disk that cannot keep the extra data they have
+    /// ([`streams_not_copied`](super::messages::streams_not_copied)).
+    pub no_streams: Option<String>,
     /// The temporary copy to open ([`Work::OpenMember`]).
     pub copy: Option<PathBuf>,
     /// Refused: what it would open is a program, by Windows' own word.
@@ -974,6 +977,9 @@ pub struct LeftOut {
     pub links_named: Vec<String>,
     /// Items skipped, their name being taken.
     pub skipped: u64,
+    /// Files copied without the extra data they have, in a sentence.
+    #[serde(default)]
+    pub no_streams: Option<String>,
 }
 
 impl From<&Outcome> for LeftOut {
@@ -982,6 +988,7 @@ impl From<&Outcome> for LeftOut {
             links: outcome.links,
             links_named: outcome.links_named.clone(),
             skipped: outcome.skipped,
+            no_streams: outcome.no_streams.clone(),
         }
     }
 }

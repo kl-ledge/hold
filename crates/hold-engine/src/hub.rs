@@ -2696,6 +2696,10 @@ impl OpSink for OpsTo {
         self.intent(move |core| core.on_op_send_back(id, why, &free_name));
     }
 
+    fn streams(&self, id: OpId, files: u64, drive: String) {
+        self.intent(move |core| core.on_op_streams(id, files, &drive));
+    }
+
     fn done(&self, id: OpId, outcome: Outcome) {
         self.intent(move |core| core.on_op_done(id, outcome));
     }

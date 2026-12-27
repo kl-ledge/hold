@@ -1810,7 +1810,7 @@ export interface Indicator {
   label: string;
 }
 
-/** The question asked: a name that exists, not enough room, or the permanent deletion an agent asks for. */
+/** The question asked: a name that exists, not enough room, extra data a move would lose, or the permanent deletion an agent asks for. */
 export type QuestionView =
   | {
       kind: "conflict";
@@ -1827,6 +1827,7 @@ export type QuestionView =
       refusal: string | null;
     }
   | { kind: "room"; op: number; text: string }
+  | { kind: "streams"; op: number; text: string }
   /** `items`: every one of them. */
   | { kind: "delete"; op: number; count: number; items: ApprovalItem[] };
 
