@@ -11,7 +11,9 @@ import {
 } from "react";
 import { intents, settingsApply, favoriteEdit } from "../lib/ipc";
 import { send } from "../lib/send";
-import type { DriveView, FavoriteView, FolderId, SectionId, SidebarChange, SidebarView, TabId } from "../lib/snapshot";
+import { KIND_NAMES, shownConnections } from "../lib/remote";
+import type { ConnectionsView, DriveView, FavoriteView, FolderId, RemoteKind, SectionId, SidebarChange, SidebarView, TabId } from "../lib/snapshot";
+import { KIND_ICONS } from "./DrivesMenu";
 
 /** The sections' titles (mockup `SECTIONS`). */
 export const SECTION_TITLES: Record<SectionId, string> = {
@@ -19,6 +21,7 @@ export const SECTION_TITLES: Record<SectionId, string> = {
   folders: "Dossiers",
   drives: "Lecteurs",
   recents: "Récents",
+  connections: "Connexions",
 };
 /** The bar's width by default, and its bounds, in px at 100 %. */
 const WIDTH = { usual: 220, least: 160, most: 360, step: 10 };
@@ -151,7 +154,9 @@ const apply = (change: SidebarChange) => send("settings_apply", settingsApply(ch
  * @param props - `view`, the snapshot's sidebar; `favorites` and `drives`, the snapshot's; `tab`, the active pane's tab;
  * `other`, the other pane's tab with two panes, else `null`; `over`, drawn over the panes (a narrow window);
  * `onDone`, a row or an item chosen (the narrow window's bar closes); `onHide`, « Masquer la barre latérale »;
- * `onSettings`, « Tous les réglages… ».
+ * `onSettings`, « Tous les réglages… »; `connections` and `offeredKinds`, the snapshot's, for Connexions (sources
+ * distantes, PR 6: a click opens the connection in the active pane, at its start folder); `onNewConnection`, its « + »
+ * (Paramètres › Connexions), `null` while that section is not there.
  * @returns The bar.
  */
 export function Sidebar({
@@ -163,6 +168,9 @@ export function Sidebar({
   onDone = () => {},
   onHide,
   onSettings,
+  connections = null,
+  offeredKinds = [],
+  onNewConnection = null,
 }: {
   view: SidebarView;
   favorites: readonly FavoriteView[];
@@ -172,6 +180,9 @@ export function Sidebar({
   onDone?: () => void;
   onHide: () => void;
   onSettings: () => void;
+  connections?: ConnectionsView | null;
+  offeredKinds?: readonly RemoteKind[];
+  onNewConnection?: (() => void) | null;
 }) {
   const { settings, lit } = view;
   // the favourites' groups unfolded, by address: for the session, folded at launch (plan, decision 5)
@@ -277,6 +288,30 @@ export function Sidebar({
       }),
     recents: () =>
       view.recents.length ? view.recents.map((r, i) => row(`recent:${i}`, r.path, r.name, <Folder />)) : empty("Aucun dossier récent."),
+    connections: () => {
+      const list = connections === null ? [] : shownConnections(connections, offeredKinds);
+      // (design-ux, PR 6: the « + » is the bar's only way to make one, as for Favoris)
+      if (list.length === 0) return empty("Aucune connexion. « + » en crée une.");
+      return list.map((c) => (
+        <button
+          key={`connection:${c.id}`}
+          type="button"
+          tabIndex={-1}
+          className={`hold-side-row${isLit(`connection:${c.id}`)}`}
+          title={`${c.name} · ${c.address}`}
+          style={{ paddingLeft: 8 }}
+          onClick={() => {
+            if (tab === null) return;
+            send("connection_open", intents.connectionOpen(tab, c.id));
+            onDone();
+          }}
+        >
+          <Line>{KIND_ICONS[c.kind]}</Line>
+          <span className="hold-side-name">{c.name}</span>
+          <span className="hold-side-free">{KIND_NAMES[c.kind]}</span>
+        </button>
+      ));
+    },
   };
 
   const openMenu = (x: number, y: number, more: { path: string } | { section: SectionId | null }) => setMenu({ x, y, ...more });
@@ -362,6 +397,18 @@ export function Sidebar({
                         aria-label="Ajouter le dossier du volet actif"
                         title="Ajouter le dossier du volet actif"
                         onClick={() => tab !== null && send("favorite_add", intents.favoriteAdd(tab))}
+                      >
+                        <Act d={PLUS} />
+                      </button>
+                    )}
+                    {id === "connections" && onNewConnection !== null && (
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        className="hold-side-act"
+                        aria-label="Nouvelle connexion"
+                        title="Nouvelle connexion"
+                        onClick={onNewConnection}
                       >
                         <Act d={PLUS} />
                       </button>

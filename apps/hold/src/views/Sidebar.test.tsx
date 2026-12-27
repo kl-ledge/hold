@@ -347,3 +347,44 @@ test("favoriteAt finds a favourite in a group, by Windows' comparison", () => {
   expect(favoriteAt(FAVORITES, "c:\\users\\camille\\images\\")).toEqual([2, 1]);
   expect(favoriteAt(FAVORITES, "D:\\Ailleurs")).toBeNull();
 });
+
+test("Connexions: kind icon, name and kind; a click opens the connection in the active pane; its row lit; « + » when given", () => {
+  const connections = {
+    list: [
+      { id: "c1", name: "vps-prod", kind: "sftp" as const, group: null, address: "deploy@vps-prod.exemple.fr" },
+      { id: "c2", name: "photos", kind: "smb" as const, group: null, address: "\\\\nas\\photos" },
+    ],
+    groups: [],
+    sessions: [],
+    trial: null,
+  };
+  const onNew = vi.fn();
+  const { container } = render(
+    <Sidebar
+      {...props}
+      view={filled({ lit: "connection:c1" }, { sections: [section("connections")] })}
+      connections={connections}
+      offeredKinds={["sftp"]}
+      onNewConnection={onNew}
+    />,
+  );
+  const part = within(container.querySelector<HTMLElement>('section[aria-label="Connexions"]')!);
+  // (a kind not offered is not listed, as in the drives' window)
+  const rows = part.getAllByRole("button").filter((b) => b.classList.contains("hold-side-row"));
+  expect(rows.map((r) => r.textContent)).toEqual(["vps-prodSFTP"]);
+  expect(rows[0]!.classList.contains("is-current")).toBe(true);
+  fireEvent.click(rows[0]!);
+  expect(sent("connection_open")).toEqual([{ tab: 2, id: "c1" }]);
+  fireEvent.click(part.getByRole("button", { name: "Nouvelle connexion" }));
+  expect(onNew).toHaveBeenCalled();
+});
+
+test("Connexions has no « + » until Paramètres has its section", () => {
+  const { container } = render(<Sidebar {...props} view={filled({}, { sections: [section("connections")] })} />);
+  expect(container.querySelector('[aria-label="Nouvelle connexion"]')).toBeNull();
+});
+
+test("Connexions without a connection says how to make one", () => {
+  const { container } = render(<Sidebar {...props} view={filled({}, { sections: [section("connections")] })} />);
+  expect(container.querySelector('section[aria-label="Connexions"] .hold-side-empty')?.textContent).toBe("Aucune connexion. « + » en crée une.");
+});

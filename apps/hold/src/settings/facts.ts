@@ -134,6 +134,7 @@ export const SIDEBAR_SECTIONS: Record<SectionId, { name: string; note: string }>
   folders: { name: "Dossiers", note: "Ceux de Windows : Bureau, Documents…" },
   drives: { name: "Lecteurs", note: "Disques, clés, réseau et WSL" },
   recents: { name: "Récents", note: "Les derniers dossiers ouverts" },
+  connections: { name: "Connexions", note: "SFTP, S3, FTP et partages enregistrés" },
 };
 
 /** Windows' folders the sidebar may show, in the spec's order, by their French names. */
