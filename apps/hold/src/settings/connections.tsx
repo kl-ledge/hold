@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react";
 import { intents } from "../lib/ipc";
+import { digitOf } from "../lib/keyboard";
 import type { Alert, ConnectionsView, ConnectionView, FieldError, FormAnswer, FormField, RemoteKind, SettingsGo, Span } from "../lib/snapshot";
 import { Check, Segmented, Select, type Choice } from "./controls";
 
-/** Section Connexions' lead (mockup `Reglages.dc.html`, without « Importer depuis Total Commander », a later PR). */
+/** Section Connexions' lead (mockup `Reglages.dc.html`, without « Importer depuis Total Commander », abandoned on 2026-12-25). */
 export const CONNECTIONS_LEAD =
   "Les serveurs que Hold ouvre comme des dossiers. Ils s’ouvrent sous la puce du lecteur (Alt F1, Alt F2) ; un partage \\\\serveur s’ouvre aussi sans connexion, en tapant son adresse.";
 
@@ -200,9 +201,15 @@ export function ConnectionsSection({
   const filterRef = useRef<HTMLInputElement>(null);
 
   const savedId = chosen?.kind === "saved" ? chosen.id : null;
+  const focusAfter = useRef<string | null>(null);
+  useEffect(() => {
+    if (savedId === null || focusAfter.current !== savedId) return;
+    focusAfter.current = null;
+    listRef.current?.querySelector<HTMLElement>(`[data-id="${savedId}"]`)?.focus();
+  }, [savedId]);
   const saved = savedId ? (connections.list.find((c) => c.id === savedId) ?? null) : null;
   const isNew = chosen?.kind === "new";
-  const dirty = draft !== null && (isNew ? filled(draft, password) : JSON.stringify(sent(draft)) !== base || password !== "" || forgetServer);
+  const dirty = draft !== null && (isNew ? filled(draft, password) : shape(draft) !== base || password !== "" || forgetServer);
   // the account kept for the share's server, read again as the server changes; only under « Mon compte Windows »
   const keptFor = draft?.kind === "smb" && draft.account !== "other" ? smbServer(typeof draft.share === "string" ? draft.share : "") : "";
   useEffect(() => {
@@ -230,7 +237,7 @@ export function ConnectionsSection({
       .then((form) => {
         if (!live) return;
         setDraft(form);
-        setBase(JSON.stringify(form ? sent(form) : null));
+        setBase(form ? shape(form) : "null");
       })
       .catch((error: unknown) => console.error("connection_form failed", error));
     return () => {
@@ -289,6 +296,10 @@ export function ConnectionsSection({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [goSeq]);
 
+  // leaving the section (another section, Paramètres closed) closes the form, so its « Tester » line goes (decision 167,
+  // review-qa M5): Rust keeps it until told
+  useEffect(() => () => send("connection_test_clear", intents.connectionTestClear()), []);
+
   // at the type's step, the focus is on the cards (1 to 4 choose one, they do not go into « Filtrer »)
   useEffect(() => {
     if (chosen?.kind === "type") cardsRef.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
@@ -326,7 +337,7 @@ export function ConnectionsSection({
       // « Créé. », and what Windows keeps (decision of the owner, e91df7b6, B), when Rust says it
       setLine(answerLine(answer));
     } else if (draft) {
-      setBase(JSON.stringify(sent(draft)));
+      setBase(shape(draft));
       setPassword("");
       if (forgetServer) {
         setForgetServer(false);
@@ -398,7 +409,8 @@ export function ConnectionsSection({
   };
 
   const onRootKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (ask || deleting || menu) return;
+    // (a key a control already took, such as Échap closing « Groupe »'s list, is not the form's: review-qa M4)
+    if (ask || deleting || menu || e.defaultPrevented) return;
     if (e.key === "Escape") {
       if (chosen?.kind === "type" || isNew) {
         e.preventDefault();
@@ -407,8 +419,9 @@ export function ConnectionsSection({
         e.preventDefault();
         leave(close);
       }
-    } else if (chosen?.kind === "type" && /^[1-9]$/.test(e.key) && !(e.target instanceof HTMLInputElement)) {
-      const card = cards.find((c) => c.key === e.key);
+    } else if (chosen?.kind === "type" && digitOf(e) !== null && !(e.target instanceof HTMLInputElement)) {
+      // by the key's place, as the rest of Hold: AZERTY's top row gives & é " ' (review-qa M3)
+      const card = cards.find((c) => c.key === String(digitOf(e)));
       if (card) {
         e.preventDefault();
         show({ kind: "new", of: card.kind });
@@ -418,13 +431,15 @@ export function ConnectionsSection({
 
   // the list, filtered: those without a group first, then each group, empty ones included
   const q = fold(filter.trim());
-  const shownRows = connections.list.filter((c) => !q || fold(`${c.name} ${c.address}`).includes(q));
+  const shownRows = connections.list.filter((c) => !q || fold(`${c.name} ${c.address} ${KIND_NAMES[c.kind]}`).includes(q)); // name, address, type (spec)
   const ungrouped = shownRows.filter((c) => c.group === null);
   const groups = connections.groups.map((g) => ({ name: g, rows: shownRows.filter((c) => c.group === g) }));
 
   const onRowKey = (e: KeyboardEvent<HTMLElement>, c: ConnectionView) => {
     if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
       e.preventDefault();
+      // settings.json unreadable: nothing moves (review-qa m-i)
+      if (locked) return;
       send("connection_move", intents.connectionMove(c.id, e.key === "ArrowUp" ? -1 : 1));
       return;
     }
@@ -435,17 +450,23 @@ export function ConnectionsSection({
       const i = onScreen.findIndex((r) => r.id === c.id);
       const next = onScreen[i + (e.key === "ArrowUp" ? -1 : 1)];
       if (next) {
+        // the focus follows once the row is chosen: after the answer to « pas appliqués », not under « Rester » (review-qa m-k)
+        focusAfter.current = next.id;
         choose(next.id);
-        listRef.current?.querySelector<HTMLElement>(`[data-id="${next.id}"]`)?.focus();
       }
     }
   };
 
   const drop = (e: DragEvent, group: string | null, index: number) => {
     const id = e.dataTransfer.getData("text/x-hold-connection");
-    if (!id) return;
+    if (!id || locked) return;
     e.preventDefault();
-    send("connection_place", intents.connectionPlace(id, group, index));
+    // `index` counts the rows on screen; Rust counts all the group's, those a filter hides too (review-qa m-h)
+    const all = connections.list.filter((c) => c.group === group);
+    const onScreen = shownRows.filter((c) => c.group === group);
+    const before = onScreen[index];
+    const at = before ? all.findIndex((c) => c.id === before.id) : all.length;
+    send("connection_place", intents.connectionPlace(id, group, at));
   };
 
   const addGroup = (after: string | null) => {
@@ -696,7 +717,7 @@ export function ConnectionsSection({
         </div>
       </div>
 
-      {menu && (
+      {menu && !locked && (
         <GroupMenu
           at={menu}
           onClose={() => setMenu(null)}
@@ -927,6 +948,18 @@ function ConnectionForm({
       </div>
     </>
   );
+}
+
+/**
+ * A form as compared to the one saved: what Rust reads, « Aucun » group or none the same (Rust writes no `group` for
+ * none, review-qa m-f).
+ * @param d - The form.
+ * @returns Its comparable text.
+ */
+function shape(d: Draft): string {
+  const s = { ...sent(d) };
+  if (s.group === null) delete s.group;
+  return JSON.stringify(s);
 }
 
 /**

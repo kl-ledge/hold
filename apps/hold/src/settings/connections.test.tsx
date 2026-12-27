@@ -46,7 +46,7 @@ vi.mock("../lib/ipc", () => ({
     ),
     connectionGroupRemove: (name: string) => (calls.push(["groupRemove", name]), Promise.resolve()),
     connectionTest: (form: unknown, password: unknown) => (calls.push(["test", form, password]), Promise.resolve()),
-    connectionTestClear: () => Promise.resolve(),
+    connectionTestClear: () => (calls.push(["testClear"]), Promise.resolve()),
     connectionDeleteQuestion: () => Promise.resolve("Supprimer photos (nas) ?"),
     connectionDeleteForget: () => Promise.resolve("Oublier aussi le mot de passe de nas retenu par Windows"),
     connectionDelete: (id: string, forget: boolean) => (calls.push(["delete", id, forget]), Promise.resolve()),
@@ -144,9 +144,9 @@ test("« Nouvelle connexion »: the type first, then the SMB form with Nom; « C
   expect(screen.getAllByRole("radio").map((r) => r.textContent)).toEqual(["1Partage SMBWindows, NAS, Samba\\\\nas\\photos"]);
   expect(screen.getByText("type à choisir")).toBeTruthy();
   // 2, 3, 4 do nothing; 1 chooses SMB
-  fireEvent.keyDown(screen.getByRole("radio"), { key: "2" });
+  fireEvent.keyDown(screen.getByRole("radio"), { key: "é", code: "Digit2" });
   expect(screen.getByRole("button", { name: "Continuer" })).toBeTruthy();
-  fireEvent.keyDown(screen.getByRole("radio"), { key: "1" });
+  fireEvent.keyDown(screen.getByRole("radio"), { key: "&", code: "Digit1" });
   expect(screen.getByRole("button", { name: "Créer" })).toBeTruthy();
   expect(screen.getByRole("status").textContent).toBe("Pas encore testée.");
   // « Ouvrir dans le volet » greyed before Créer (design-ux 6)
@@ -253,7 +253,7 @@ test("« Ouvrir dans le volet » stays greyed on a new connection until « Crée
   await shown({ openIn });
   const open = () => screen.getByRole("button", { name: "Ouvrir dans le volet" });
   fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
-  fireEvent.keyDown(screen.getByRole("radio"), { key: "1" });
+  fireEvent.keyDown(screen.getByRole("radio"), { key: "&", code: "Digit1" });
   expect(open()).toHaveProperty("disabled", true);
   // a refused « Créer »: still new, still greyed
   answer.next = { id: null, line: null, refusals: [{ field: "share", text: "Adresse à compléter." }], gone: false };
@@ -270,7 +270,7 @@ test("« Ouvrir dans le volet » stays greyed on a new connection until « Crée
 test("« Créer » shows the line Rust gives, as « Appliquer » does (owner, e91df7b6, B)", async () => {
   await shown();
   fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
-  fireEvent.keyDown(screen.getByRole("radio"), { key: "1" });
+  fireEvent.keyDown(screen.getByRole("radio"), { key: "&", code: "Digit1" });
   fireEvent.change(screen.getByRole("textbox", { name: "Adresse" }), { target: { value: "\\\\nas\\photos" } });
   answer.next = {
     id: null,
@@ -364,7 +364,7 @@ test("« Créer » and « Dupliquer » show the new connection before the snapsh
   forms.c9 = { ...forms.c1, id: "c9", name: "photos 2 (nas)", group: null };
   const { again } = await shown();
   fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
-  fireEvent.keyDown(screen.getByRole("radio"), { key: "1" });
+  fireEvent.keyDown(screen.getByRole("radio"), { key: "&", code: "Digit1" });
   fireEvent.change(screen.getByRole("textbox", { name: "Adresse" }), { target: { value: "\\\\nas\\photos2" } });
   answer.next = { id: null, line: "Créé.", refusals: [], gone: false };
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Créer" })));
@@ -424,14 +424,45 @@ test("↑ ↓ pass over a folded group's rows (review-qa2 m3)", async () => {
 test("at the type's step, a digit typed in « Filtrer » is written, not a choice (review-qa2 d1)", async () => {
   await shown();
   fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
-  fireEvent.keyDown(screen.getByRole("searchbox", { name: "Filtrer" }), { key: "1" });
+  fireEvent.keyDown(screen.getByRole("searchbox", { name: "Filtrer" }), { key: "&", code: "Digit1" });
   expect(screen.getByRole("status").textContent).toBe("Choisissez un type : 1 ou un clic.");
+});
+
+test("at the type's step, the digit is read by its key: AZERTY's top row and the keypad choose, a & typed elsewhere does not (review-qa M3)", async () => {
+  await shown();
+  fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
+  // the key alone (no physical place) is not a digit
+  fireEvent.keyDown(screen.getByRole("radio"), { key: "1" });
+  expect(screen.getByRole("status").textContent).toBe("Choisissez un type : 1 ou un clic.");
+  fireEvent.keyDown(screen.getByRole("radio"), { key: "1", code: "Numpad1" });
+  expect(screen.getByRole("button", { name: "Créer" })).toBeTruthy();
+});
+
+test("Échap closing « Groupe »'s list stays in the form (review-qa M4)", async () => {
+  await shown();
+  fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
+  fireEvent.keyDown(screen.getByRole("radio"), { key: "&", code: "Digit1" });
+  fireEvent.click(screen.getByRole("button", { name: "Groupe" }));
+  expect(screen.getByRole("listbox", { name: "Groupe" })).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("listbox", { name: "Groupe" }), { key: "Escape" });
+  expect(screen.queryByRole("listbox", { name: "Groupe" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Créer" })).toBeTruthy();
+  // a second Échap, on the form, goes back as before
+  fireEvent.keyDown(screen.getByRole("button", { name: "Groupe" }), { key: "Escape" });
+  expect(screen.queryByRole("button", { name: "Créer" })).toBeNull();
+});
+
+test("leaving the section (another section, Paramètres closed) clears « Tester »'s line in Rust (decision 167, review-qa M5)", async () => {
+  const { unmount } = await shown();
+  calls.length = 0;
+  unmount();
+  expect(calls).toEqual([["testClear"]]);
 });
 
 test("« Créer » clicked twice sends one (review-qa2 d2)", async () => {
   await shown();
   fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
-  fireEvent.keyDown(screen.getByRole("radio"), { key: "1" });
+  fireEvent.keyDown(screen.getByRole("radio"), { key: "&", code: "Digit1" });
   fireEvent.change(screen.getByRole("textbox", { name: "Adresse" }), { target: { value: "\\\\nas\\photos" } });
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Créer" }));

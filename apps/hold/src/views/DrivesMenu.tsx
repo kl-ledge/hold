@@ -1,21 +1,10 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { intents } from "../lib/ipc";
+import { digitOf } from "../lib/keyboard";
 import { KIND_NAMES, liveWords, remotePlace, shownConnections } from "../lib/remote";
 import { send } from "../lib/send";
 import { ConnectionDeleteDialog } from "./ConnectionDeleteDialog";
 import type { ConnectionView, ConnectionsGo, ConnectionsView, DriveView, RemoteKind, TabId } from "../lib/snapshot";
-
-/**
- * The digit 1 to 9 of a key, by its place, as the rest of Hold reads them (`lib/keyboard.ts`): AZERTY's top row
- * gives & é " without Shift; the keypad's, with Verr Num.
- * @param event - The key.
- * @returns The digit, or `null`.
- */
-function digitOf(event: { code: string; key: string }): number | null {
-  const d = /^(Digit|Numpad)([1-9])$/.exec(event.code);
-  if (d === null || (d[1] === "Numpad" && event.key !== d[2])) return null;
-  return Number(d[2]);
-}
 
 /**
  * A drive's name cut before its letter: « work (\\srvfichier1) » and « (W:) ». The label alone
