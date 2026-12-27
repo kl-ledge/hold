@@ -133,7 +133,7 @@ fn the_snapshot_has_the_keys_while_the_window_is_open() {
     );
     core.settings_window_open(true);
     let keys = core.snapshot().settings.keys.expect("the window is open");
-    assert_eq!(keys.rows.len(), 140);
+    assert_eq!(keys.rows.len(), 141);
     assert_eq!(keys.scheme, KeyScheme::Hold);
     assert_eq!(keys.changes, 0);
     let counts: Vec<(String, usize, usize)> = keys
@@ -141,7 +141,7 @@ fn the_snapshot_has_the_keys_while_the_window_is_open() {
         .iter()
         .map(|c| (c.label.clone(), c.count, c.not_yet))
         .collect();
-    assert_eq!(counts[0], ("Navigation".into(), 20, 0));
+    assert_eq!(counts[0], ("Navigation".into(), 21, 0));
     assert_eq!(counts[10], ("Fenêtre et outils".into(), 9, 4));
     let row = |label: &str| keys.rows.iter().find(|r| r.label == label).unwrap().clone();
     let parent = row("Dossier parent");

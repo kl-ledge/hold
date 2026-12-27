@@ -369,6 +369,7 @@ impl Core {
             }
             // the popup is the view's; over a hidden pane, the quick view leaves its place (with
             // one pane, both popups are that pane's)
+            Action::Disconnect => fx.merge(self.remote_disconnect()),
             Action::DrivesLeft | Action::DrivesRight => {
                 if self.shown() == 2 {
                     self.uncover(usize::from(action == Action::DrivesRight), &mut fx);

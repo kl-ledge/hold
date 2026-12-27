@@ -636,6 +636,18 @@ fn leaving_a_connection_sends_its_tabs_back_to_their_last_local_folder() {
 }
 
 #[test]
+fn ctrl_shift_f_leaves_the_connection_of_the_pane() {
+    let (mut core, _) = core();
+    on_vps(&mut core);
+    let fx = core.act(crate::keymap::Action::Disconnect, 10, 1);
+    assert_eq!(fx.disconnect, vec![C1]);
+    assert_eq!(here(&core), PathBuf::from(r"D:\Projets"));
+    // nothing on a local folder
+    let fx = core.act(crate::keymap::Action::Disconnect, 10, 1);
+    assert!(fx.disconnect.is_empty());
+}
+
+#[test]
 fn leaving_with_copies_under_way_asks_first() {
     let (mut core, _) = core();
     let op = copy_through_vps(&mut core);
