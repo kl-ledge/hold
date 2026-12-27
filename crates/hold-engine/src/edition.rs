@@ -24,8 +24,16 @@ use sha2::{Digest, Sha256};
 
 /// The journal's name, in an edition's folder.
 pub const JOURNAL: &str = "edition.json";
+/// The journal while it is written, beside it, before it takes its place.
+const JOURNAL_NEW: &str = "edition.json.new";
 /// The file the Hold that made an edition keeps locked.
 pub const INSTANCE: &str = ".instance";
+/// What a send takes of the copy, in the edition's folder: the copy as it was when its turn
+/// came, which goes as it is whatever the editor does meanwhile. Left there by a Hold that
+/// ended during a send, it keeps the folder for the next start.
+pub const SNAPSHOT: &str = ".renvoi";
+/// The names Hold's own files take in an edition's folder: a copy never takes one.
+const OWN_NAMES: [&str; 4] = [JOURNAL, JOURNAL_NEW, INSTANCE, SNAPSHOT];
 
 /// What a file on a server was, to tell later whether it changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -190,7 +198,7 @@ impl Journal {
     ///
     /// The system's: then the journal is as it was, and what was to follow is not to be done.
     pub fn write(&self, dir: &Path) -> io::Result<()> {
-        let beside = dir.join(format!("{JOURNAL}.new"));
+        let beside = dir.join(JOURNAL_NEW);
         let mut file = File::create(&beside)?;
         file.write_all(&serde_json::to_vec_pretty(&self.to_json())?)?;
         file.sync_all()?;
@@ -212,9 +220,25 @@ fn is_plain_name(name: &str) -> bool {
     !name.is_empty()
         && name != "."
         && name != ".."
-        && name != JOURNAL
-        && name != INSTANCE
+        && !is_own_name(name)
         && !name.contains(['/', '\\', ':'])
+}
+
+/// Whether `name` is one of Hold's own files in an edition's folder; in any case, as Windows
+/// does not tell `Edition.JSON` from `edition.json`.
+fn is_own_name(name: &str) -> bool {
+    OWN_NAMES.iter().any(|own| own.eq_ignore_ascii_case(name))
+}
+
+/// The name the copy of a server's file named `name` (already a plain local name) takes in its
+/// edition's folder: the same, but `_` before one of Hold's own (review-qa M2: a copy named
+/// `.renvoi` or `edition.json.new` would be overwritten by the send or the journal).
+pub fn copy_name(name: &str) -> String {
+    if is_own_name(name) {
+        format!("_{name}")
+    } else {
+        name.to_string()
+    }
 }
 
 fn hex(hash: &[u8; 32]) -> String {
@@ -278,6 +302,14 @@ impl Edition {
     pub fn finish(self) -> Finished {
         let Self { dir, _instance, .. } = self;
         settle(&dir, Some(_instance))
+    }
+
+    /// Gives up an edition whose copy was never given to the person (its receiving stopped or
+    /// failed): its folder goes, with all in it.
+    pub(crate) fn abandon(self) {
+        let Self { dir, _instance, .. } = self;
+        drop(_instance);
+        let _ = fs::remove_dir_all(&dir);
     }
 }
 

@@ -127,7 +127,7 @@ impl AgentOpKind {
             Work::CreateLinks { .. } => Self::Link,
             Work::Extract { .. } | Work::Unpack { .. } | Work::OpenMember { .. } => Self::Extract,
             // (a person's only: what it is closest to)
-            Work::Receive { .. } => Self::Copy,
+            Work::Receive { .. } | Work::ReceiveToEdit { .. } | Work::SendBack { .. } => Self::Copy,
             Work::Compress { .. } => Self::Compress,
             Work::Check { .. } => Self::Check,
             // (a person's only: what it does to the archive, a deletion drawn apart)
@@ -438,7 +438,10 @@ fn title(work: &Work, undoable: bool, whole: bool) -> String {
             format!("Compresser {} → {to}", what(sources, whole))
         }
         Work::OpenMember { member, .. } => format!("Extraire {}", name(member.name(), whole)),
-        Work::Receive { file, .. } => format!("Recevoir {}", name_at(file, whole)),
+        Work::Receive { file, .. } | Work::ReceiveToEdit { file, .. } => {
+            format!("Recevoir {}", name_at(file, whole))
+        }
+        Work::SendBack { file, .. } => format!("Renvoyer {}", name_at(file, whole)),
         Work::Check { archives: all } => format!("Tester {}", archives(all, whole)),
         Work::EditArchive { archive, .. } => format!("Mise à jour de {}", name_at(archive, whole)),
         Work::Steps(_) => "Annuler".to_string(),
@@ -488,6 +491,8 @@ fn action(work: &Work, whole: bool) -> String {
         | Work::Delete { .. }
         | Work::OpenMember { .. }
         | Work::Receive { .. }
+        | Work::ReceiveToEdit { .. }
+        | Work::SendBack { .. }
         | Work::Check { .. }
         | Work::Sync { .. }
         | Work::EditArchive { .. }
@@ -531,7 +536,9 @@ fn from(work: &Work) -> Option<PathBuf> {
         Work::Extract { archive, .. }
         | Work::OpenMember { archive, .. }
         | Work::EditArchive { archive, .. } => path::parent(archive),
-        Work::Receive { file, .. } => path::parent(file),
+        Work::Receive { file, .. }
+        | Work::ReceiveToEdit { file, .. }
+        | Work::SendBack { file, .. } => path::parent(file),
         Work::Unpack { archives, .. } | Work::Check { archives } => one_folder(archives.iter()),
         Work::Sync { left, .. } => Some(left.clone()),
         Work::Rename { .. }
@@ -665,9 +672,12 @@ fn place(work: &Work, whole: bool) -> String {
         | Work::Paste { .. }
         | Work::CreateLinks { .. }
         | Work::Compress { .. } => from(work.place().into_iter().collect(), "dans"),
-        Work::OpenMember { .. } | Work::Receive { .. } | Work::Check { .. } | Work::Steps(_) => {
-            String::new()
-        }
+        Work::OpenMember { .. }
+        | Work::Receive { .. }
+        | Work::ReceiveToEdit { .. }
+        | Work::SendBack { .. }
+        | Work::Check { .. }
+        | Work::Steps(_) => String::new(),
     }
 }
 
@@ -730,6 +740,8 @@ fn no_undo(work: &Work) -> String {
         | Work::Steps(_)
         | Work::OpenMember { .. }
         | Work::Receive { .. }
+        | Work::ReceiveToEdit { .. }
+        | Work::SendBack { .. }
         | Work::Check { .. } => {
             return String::new();
         }
@@ -804,7 +816,8 @@ fn participles(work: &Work) -> [&'static str; 3] {
         Work::Extract { .. } | Work::Unpack { .. } | Work::OpenMember { .. } => {
             ["extrait", "extraits", "extraite"]
         }
-        Work::Receive { .. } => ["reçu", "reçus", "reçue"],
+        Work::Receive { .. } | Work::ReceiveToEdit { .. } => ["reçu", "reçus", "reçue"],
+        Work::SendBack { .. } => ["renvoyé", "renvoyés", "renvoyée"],
         Work::Compress { .. } => ["compressé", "compressés", "compressée"],
         Work::Rename { .. } | Work::MultiRename { .. } => ["renommé", "renommés", "renommée"],
         Work::NewFolder { .. }
