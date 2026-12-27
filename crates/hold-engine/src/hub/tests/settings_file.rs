@@ -488,7 +488,7 @@ fn a_connection_created_is_in_the_file_when_create_answers() {
     let form = serde_json::json!({ "name": "nas", "kind": "smb", "share": r"\\nas\photos",
         "account": "windows", "user": "", "letter": null, "remember": true });
     let draft = hold_core::state::connection_draft(&form).unwrap();
-    let answer = r.hub.connection_create(draft, None).unwrap();
+    let answer = r.hub.connection_create(draft, None, false).unwrap();
     let id = answer.id.expect("created");
     // written by the call itself, not by the settings thread's next round
     let written = json(&path);
@@ -500,7 +500,7 @@ fn a_connection_created_is_in_the_file_when_create_answers() {
     assert_eq!(written["mine"], serde_json::json!({ "kept": true }));
     // a refusal writes nothing more
     let again = hold_core::state::connection_draft(&form).unwrap();
-    let refused = r.hub.connection_create(again, None).unwrap();
+    let refused = r.hub.connection_create(again, None, false).unwrap();
     assert!(refused.id.is_none());
     assert_eq!(json(&path)["connections"].as_array().unwrap().len(), 1);
     cleanup(&path);

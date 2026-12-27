@@ -302,3 +302,38 @@ fn a_test_of_a_share_names_another_account() {
     );
     assert!(trial_line(&w.core).1);
 }
+
+/// The form (PR 5, A + B): the box ticked at « Créer » forgets the server's password once the
+/// connection is saved, unticked at « Appliquer » forgets nothing; the line Windows gives takes
+/// the place of the form's own, which stays otherwise.
+#[test]
+fn the_form_forgets_when_ticked_and_says_the_windows_line() {
+    let mut w = world();
+    w.store
+        .keep_server("nas", JDUPONT, &Secret::new("x"))
+        .unwrap();
+    let (created, _) =
+        w.core
+            .connection_create_form(smb(r"\\nas\photos", SmbAccount::Windows), None, true);
+    let id = created.id.unwrap();
+    assert_eq!(w.store.servers_forgotten(), ["nas"]);
+    assert_eq!(created.line, None, "no connection of Windows: no line");
+    w.windows.add("nas", other_program(JDUPONT, Some('Z')));
+    let draft = w.core.connection(id).unwrap().clone();
+    let (applied, _) = w.core.connection_apply_form(id, draft.clone(), None, false);
+    assert_eq!(
+        w.store.servers_forgotten().len(),
+        1,
+        "unticked: nothing more"
+    );
+    assert!(
+        (applied.line.as_deref())
+            .is_some_and(|l| l.starts_with("Appliqué. Windows reste connecté à nas")),
+        "{applied:?}"
+    );
+    // ticked for « Un autre compte »: nothing forgotten
+    let mut other = smb(r"\\nas\docs", SmbAccount::Other);
+    other.name = "docs".into();
+    w.core.connection_create_form(other, None, true);
+    assert_eq!(w.store.servers_forgotten().len(), 1);
+}

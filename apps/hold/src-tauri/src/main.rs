@@ -83,6 +83,7 @@ fn main() {
             commands::remote::connection_form,
             commands::remote::connection_create,
             commands::remote::connection_apply,
+            commands::remote::connection_server_kept,
             commands::remote::connection_duplicate,
             commands::remote::connection_move,
             commands::remote::connection_place,

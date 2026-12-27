@@ -879,6 +879,13 @@ impl Hub {
         lock(&self.inner.core).connection_delete_forget(id)
     }
 
+    /// The account Windows keeps a password for, for the server of `draft`'s share (PR 5, A):
+    /// what the form's box « Oublier le mot de passe de nas retenu par Windows » names, read
+    /// under the lock; `None` when there is no box.
+    pub fn connection_server_kept(&self, draft: &hold_core::remote::Connection) -> Option<String> {
+        lock(&self.inner.core).connection_server_kept(draft)
+    }
+
     /// Connection `id` as `settings.json` writes it, for Paramètres › Connexions' form, read
     /// under the lock; `None` for a connection gone. Never a secret.
     pub fn connection_form(
@@ -913,8 +920,10 @@ impl Hub {
         &self,
         draft: hold_core::remote::Connection,
         password: Option<hold_core::remote::Secret>,
+        forget_server: bool,
     ) -> Option<hold_core::state::FormAnswer> {
-        let answer = self.ask(move |core| core.connection_create_form(draft, password))?;
+        let answer =
+            self.ask(move |core| core.connection_create_form(draft, password, forget_server))?;
         if answer.id.is_some() {
             self.settings_save_now();
         }

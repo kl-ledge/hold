@@ -31,6 +31,7 @@ fn main() {
             "connection_form",
             "connection_create",
             "connection_apply",
+            "connection_server_kept",
             "connection_duplicate",
             "connection_move",
             "connection_place",

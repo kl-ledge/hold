@@ -130,10 +130,17 @@ export const intents = {
   /** Paramètres › Connexions' form: connection `id` as `settings.json` writes it, `null` for a connection gone. Never a secret. */
   connectionForm: (id: string) => invoke<Record<string, unknown> | null>("connection_form", { id }),
   /** « Créer »: `form`, a connection as `settings.json` writes it without its `id`, and the password typed; `settings.json` is written before the answer. `null`: the form is not a connection. */
-  connectionCreate: (form: Record<string, unknown>, password: string | null) => invoke<FormAnswer | null>("connection_create", { form, password }),
+  connectionCreate: (form: Record<string, unknown>, password: string | null, forgetServer: boolean) =>
+    invoke<FormAnswer | null>("connection_create", { form, password, forgetServer }),
   /** « Appliquer » on connection `id`: the line, or the refusals under the fields. */
-  connectionApply: (id: string, form: Record<string, unknown>, password: string | null) =>
-    invoke<FormAnswer | null>("connection_apply", { id, form, password }),
+  connectionApply: (id: string, form: Record<string, unknown>, password: string | null, forgetServer: boolean) =>
+    invoke<FormAnswer | null>("connection_apply", { id, form, password, forgetServer }),
+  /**
+   * The account Windows keeps a password for, for the server of `form`'s share, when it is not the session's (owner,
+   * e91df7b6, A): `null` when there is none, or it is the session's, or the form is not SMB. Its own call, as the address
+   * changes (Rust: `Core::connection_server_kept`).
+   */
+  connectionServerKept: (form: Record<string, unknown>) => invoke<string | null>("connection_server_kept", { form }),
   /** « Dupliquer »: the copy's identifier, `null` for a connection gone. */
   connectionDuplicate: (id: string) => invoke<string | null>("connection_duplicate", { id }),
   /** `Alt ↑` (`by` = -1) and `Alt ↓` (1) on connection `id`, within its group. */

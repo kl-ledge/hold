@@ -183,6 +183,7 @@ impl Core {
         &mut self,
         draft: Connection,
         password: Option<Secret>,
+        forget_server: bool,
     ) -> (FormAnswer, Effects) {
         let keep = password.filter(|_| draft.remember);
         match self.connection_create(draft, None) {
@@ -192,9 +193,11 @@ impl Core {
                 if let Some(secret) = keep {
                     fx.merge(self.connection_remember(id, secret));
                 }
+                fx.merge(self.forget_server_of(id, forget_server));
                 (
                     FormAnswer {
                         id: Some(id),
+                        line: self.connection_windows_line(id, true),
                         ..FormAnswer::default()
                     },
                     fx,
@@ -212,11 +215,15 @@ impl Core {
         id: ConnectionId,
         draft: Connection,
         password: Option<Secret>,
+        forget_server: bool,
     ) -> (FormAnswer, Effects) {
         let keep = password.filter(|_| draft.remember);
         match self.connection_apply(id, draft) {
             Ok(line) => {
-                let fx = keep.map_or_else(Effects::default, |s| self.connection_remember(id, s));
+                let mut fx =
+                    keep.map_or_else(Effects::default, |s| self.connection_remember(id, s));
+                fx.merge(self.forget_server_of(id, forget_server));
+                let line = self.connection_windows_line(id, false).unwrap_or(line);
                 (
                     FormAnswer {
                         line: Some(line),
@@ -227,6 +234,20 @@ impl Core {
             }
             Err(e) => (FormAnswer::refused(e), Effects::default()),
         }
+    }
+
+    /// The box « Oublier le mot de passe de nas retenu par Windows » ticked at « Créer » or
+    /// « Appliquer » (PR 5, A), once connection `id` is saved: Windows forgets the password it
+    /// keeps for its server, and Hold's accesses to it close. Nothing when unticked, or for a
+    /// connection that is not SMB with « Mon compte Windows ».
+    fn forget_server_of(&mut self, id: ConnectionId, forget_server: bool) -> Effects {
+        let server = forget_server
+            .then(|| {
+                self.connection(id)
+                    .and_then(super::windows_account::windows_server)
+            })
+            .flatten();
+        server.map_or_else(Effects::default, |s| self.connection_forget_server(&s))
     }
 
     /// « Créer »: saves `draft` as a new connection, and keeps `secret` for it when the person
