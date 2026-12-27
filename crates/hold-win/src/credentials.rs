@@ -13,7 +13,7 @@
 use hold_core::remote::{Secret, SecretStore, StoreError};
 use windows::Win32::Foundation::{ERROR_NOT_FOUND, FILETIME};
 use windows::Win32::Security::Credentials::{
-    CRED_FLAGS, CRED_MAX_CREDENTIAL_BLOB_SIZE, CRED_PERSIST_LOCAL_MACHINE,
+    CRED_FLAGS, CRED_MAX_CREDENTIAL_BLOB_SIZE, CRED_PERSIST_ENTERPRISE, CRED_PERSIST_LOCAL_MACHINE,
     CRED_TYPE_DOMAIN_PASSWORD, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredFree, CredReadW,
     CredWriteW,
 };
@@ -145,6 +145,35 @@ impl SecretStore for CredentialStore {
             Err(e) if not_found(&e) => Ok(()),
             Err(e) => Err(answer(&e)),
         }
+    }
+
+    fn keep_server(&self, server: &str, user: &str, secret: &Secret) -> Result<(), StoreError> {
+        let units = Units(secret.expose().encode_utf16().collect());
+        let bytes = units.0.len() * 2;
+        if bytes > CRED_MAX_CREDENTIAL_BLOB_SIZE as usize {
+            return Err(StoreError(TOO_LONG.to_string()));
+        }
+        let mut target = wide(server);
+        let mut name = wide(crate::accounts::full_user(server, user));
+        // (as Explorer's « Mémoriser » and the account window write it: it follows the profile)
+        let credential = CREDENTIALW {
+            Flags: CRED_FLAGS(0),
+            Type: CRED_TYPE_DOMAIN_PASSWORD,
+            TargetName: PWSTR(target.as_mut_ptr()),
+            Comment: PWSTR::null(),
+            LastWritten: FILETIME::default(),
+            CredentialBlobSize: bytes as u32,
+            CredentialBlob: units.0.as_ptr().cast_mut().cast(),
+            Persist: CRED_PERSIST_ENTERPRISE,
+            AttributeCount: 0,
+            Attributes: std::ptr::null_mut(),
+            TargetAlias: PWSTR::null(),
+            UserName: PWSTR(name.as_mut_ptr()),
+        };
+        // SAFETY: `credential` and the buffers it points at (`target`, `name`, `units`) outlive
+        // the call, which only reads them; the blob's size is within `units`.
+        // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-credwritew
+        unsafe { CredWriteW(&credential, 0) }.map_err(|e| answer(&e))
     }
 }
 

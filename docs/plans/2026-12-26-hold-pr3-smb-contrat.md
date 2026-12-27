@@ -107,6 +107,18 @@ Vrai dès qu'un changement qui touche la session a été appliqué pendant qu'el
 perdue ; faux à nouveau quand la session se ferme. Le libellé « connectée · anciens réglages » est celui de la spec
 (ligne « Appliquer sur une connexion ouverte ») ; le front le compose avec l'état comme pour « connectée ».
 
+## 4 bis. Le mot de passe tapé dans le formulaire : `connection_remember`
+
+`Core::connection_remember(id, secret: Secret) -> Effects` garde le mot de passe tapé avec « Retenir » cochée, à
+« Créer » (après `connection_create`) comme à « Appliquer » :
+- SMB avec « Un autre compte » : l'identifiant Windows **du serveur** pour l'utilisateur de la connexion
+  (`SecretStore::keep_server`, `CRED_TYPE_DOMAIN_PASSWORD`, décision 17), jamais une cible `Hold/<id>` ;
+- les autres types : la cible `Hold/<id>/<slot>` de la connexion, comme `connection_create(draft, Some(secret))` ;
+- rien pour un mot de passe vide, SMB avec « Mon compte Windows » ou sans utilisateur, ou une connexion supprimée.
+
+Un refus de Windows ne bloque pas : la ligne d'alerte dit « Le mot de passe de nas n'a pas pu être retenu par
+Windows : Windows a répondu … ». La PR 5 l'appelle depuis `connection_create_form` et `connection_apply_form`.
+
 ## 5. Ce qui ne demande rien de nouveau au front
 
 - **Le refus d'un second compte sur le même serveur** : `connection_create` et `connection_apply` rendent un

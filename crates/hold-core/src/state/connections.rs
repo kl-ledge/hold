@@ -84,6 +84,34 @@ impl Core {
         Ok((id, fx))
     }
 
+    /// Keeps `secret`, typed in the form with « Retenir » ticked, for connection `id` (« Créer »
+    /// or « Appliquer »): for an SMB connection with « Un autre compte », as Windows' password of
+    /// its user for the server (decision 17); for the others, at its `Hold/<id>/…` target.
+    /// Nothing for an empty secret, an SMB connection with « Mon compte Windows » or without a
+    /// user, or a connection removed. Windows refusing does not block: the alert line says so.
+    pub fn connection_remember(&mut self, id: ConnectionId, secret: Secret) -> Effects {
+        let mut fx = Effects::default();
+        let Some(c) = self.book.find(id).filter(|_| !secret.is_empty()) else {
+            return fx;
+        };
+        if matches!(c.settings, crate::remote::ConnectionSettings::Smb { .. }) {
+            let Some((server, user)) = book::smb_account(c).filter(|(_, u)| !u.is_empty()) else {
+                return fx;
+            };
+            let (server, user) = (server.to_string(), user.to_string());
+            let secrets = self.env.secrets.clone();
+            if let Err(e) = secrets.keep_server(&server, &user, &secret) {
+                let line = crate::remote::secret::server_not_kept(&server, &e);
+                self.alert_line(&line, &mut fx);
+            }
+            return fx;
+        }
+        if let Some(slot) = c.secret_slot() {
+            self.remember_secret(id, slot, &secret, &mut fx);
+        }
+        fx
+    }
+
     /// « Appliquer » on connection `id`: its name and group change everywhere at once; an open
     /// session keeps its old settings until it is disconnected. Returns the result line
     /// (« Appliqué. »…).
