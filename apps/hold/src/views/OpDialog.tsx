@@ -42,6 +42,8 @@ export const LOOKING_DELAY = 300;
  */
 export function OpDialog({ dialog, keymap, behind = false }: { dialog: DialogView; keymap: readonly KeyBinding[]; behind?: boolean }) {
   const [text, setText] = useState(dialog.field?.value ?? "");
+  // Copy's and Move's note goes under « Si un fichier existe » : `Sur vps-prod, un fichier remplacé ne va pas à la corbeille : il est perdu.`
+  const under = dialog.note !== null && (dialog.kind === "copy" || dialog.kind === "move");
   const [onConflict, setOnConflict] = useState<OnConflict>(dialog.onConflict ?? "ask");
   const field = useRef<HTMLInputElement>(null);
   const main = useRef<HTMLButtonElement>(null);
@@ -204,7 +206,7 @@ export function OpDialog({ dialog, keymap, behind = false }: { dialog: DialogVie
             {dialog.busy}
           </div>
         )}
-        {dialog.note !== null && (
+        {dialog.note !== null && !under && (
           <div className="hold-modal-note">
             <div className="hold-modal-text">{dialog.note}</div>
             {dialog.names.length > 0 && (
@@ -247,6 +249,7 @@ export function OpDialog({ dialog, keymap, behind = false }: { dialog: DialogVie
             </select>
           </label>
         )}
+        {under && <div className="hold-modal-after">{dialog.note}</div>}
         <div className="hold-modal-buttons">
           <button ref={stay} type="button" className={`hold-modal-button${quit ? " is-primary" : ""}`} onClick={cancel}>
             {dialog.cancel}

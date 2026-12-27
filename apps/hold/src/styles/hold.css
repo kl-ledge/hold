@@ -2529,6 +2529,12 @@ input:focus-visible {
   font: inherit;
 }
 
+/* Under « Si un fichier existe », for a destination on a server (sources distantes). */
+.hold-modal-after {
+  color: var(--at-ink2);
+  font-size: var(--text-sm);
+}
+
 .hold-modal-note {
   display: flex;
   flex-direction: column;

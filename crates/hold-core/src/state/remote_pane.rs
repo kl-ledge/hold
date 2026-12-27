@@ -4,8 +4,9 @@
 
 use std::path::Path;
 
+use crate::ops::Work;
 use crate::remote::connection::{ConnectionSettings, FtpTls};
-use crate::remote::{Address, RemoteKind, RemoteLocation, SessionState};
+use crate::remote::{Address, ConnectionId, RemoteKind, RemoteLocation, SessionState};
 
 use super::Core;
 
@@ -54,14 +55,7 @@ impl Core {
             )
         }));
         let settings = connection.map(|c| &c.settings);
-        let scheme = match (at.kind, settings) {
-            (RemoteKind::Ftp, Some(ConnectionSettings::Ftp { tls, .. }))
-                if *tls != FtpTls::None =>
-            {
-                "ftps"
-            }
-            (kind, _) => kind.scheme().unwrap_or_default(),
-        };
+        let scheme = self.scheme_of(at.kind, at.connection);
         let side = match settings {
             _ if lost => format!("{scheme} · hors ligne"),
             Some(ConnectionSettings::S3 { region, .. }) if !region.trim().is_empty() => {
@@ -84,5 +78,88 @@ impl Core {
             side,
             tail,
         })
+    }
+}
+
+impl Core {
+    /// `text` with each remote path written as its address, for the person: `3 dossiers →
+    /// <sftp c1>/var/www/site` is `3 dossiers → sftp://vps-prod/var/www/site` (spec, « Copier
+    /// entre local et distant »). The state keeps the paths; only what is shown changes.
+    pub(crate) fn with_addresses(&self, text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(at) = rest.find('<') {
+            out.push_str(&rest[..at]);
+            let tail = &rest[at..];
+            let head = tail[1..].split_once('>').and_then(|(head, _)| {
+                let (scheme, id) = head.split_once(' ')?;
+                let (kind, false) = RemoteKind::from_scheme(scheme)? else {
+                    return None;
+                };
+                let id = ConnectionId::parse(id)?;
+                Some((head.len() + 2, kind, id))
+            });
+            match head {
+                Some((len, kind, id)) => {
+                    let name = self
+                        .book
+                        .find(id)
+                        .map_or_else(|| id.to_string(), |c| c.name.clone());
+                    out.push_str(&format!("{}://{name}", self.scheme_of(kind, id)));
+                    rest = &tail[len..];
+                }
+                None => {
+                    out.push('<');
+                    rest = &tail[1..];
+                }
+            }
+        }
+        out.push_str(rest);
+        out
+    }
+
+    /// The scheme an address shows: `ftps` for an FTP connection over TLS, else the kind's.
+    fn scheme_of(&self, kind: RemoteKind, id: ConnectionId) -> &'static str {
+        match (kind, self.book.find(id).map(|c| &c.settings)) {
+            (RemoteKind::Ftp, Some(ConnectionSettings::Ftp { tls, .. }))
+                if *tls != FtpTls::None =>
+            {
+                "ftps"
+            }
+            (kind, _) => kind.scheme().unwrap_or_default(),
+        }
+    }
+
+    /// The connection a copy receives from, for the head of its card's detail (`depuis
+    /// aws-perso`); `None` when its sources are not remote.
+    pub(crate) fn received_from(&self, work: &Work) -> Option<String> {
+        let source = match work {
+            Work::Transfer { sources, .. } => sources.first().map(|s| s.path.as_path()),
+            _ => None,
+        }?;
+        let at = RemoteLocation::from_path(source)?;
+        Some(
+            self.book
+                .find(at.connection)
+                .map_or_else(|| at.connection.to_string(), |c| c.name.clone()),
+        )
+    }
+
+    /// Under « Si un fichier existe », when the Copy or Move window's destination is on a server:
+    /// `Sur vps-prod, un fichier remplacé ne va pas à la corbeille : il est perdu.` (spec, « Copier
+    /// entre local et distant »).
+    pub(crate) fn replaced_is_lost(
+        &self,
+        field: Option<&crate::ops::view::FieldView>,
+    ) -> Option<String> {
+        let typed = field?.value.trim().trim_end_matches('\\');
+        let at = RemoteLocation::from_path(Path::new(typed))?;
+        let name = self
+            .book
+            .find(at.connection)
+            .map_or_else(|| at.connection.to_string(), |c| c.name.clone());
+        Some(format!(
+            "Sur {name}, un fichier remplacé ne va pas à la corbeille : il est perdu."
+        ))
     }
 }
