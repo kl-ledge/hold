@@ -453,6 +453,9 @@ struct Held {
     asker: Asker,
     origin: Origin,
     queued: bool,
+    /// The paste of a cut: the clipboard is emptied once it is done, under its new id
+    /// (review-qa, PR 3).
+    clear_clip: bool,
 }
 
 /// The clock the operations' times are read on: [`Instant::now`], or a test's.
@@ -1529,7 +1532,10 @@ impl Core {
             let h = self.ops.held.remove(at);
             match h.asker {
                 Asker::Person(tab) => {
-                    self.start_op(h.work, tab, h.origin, h.queued, fx);
+                    let again = self.start_op(h.work, tab, h.origin, h.queued, fx);
+                    if h.clear_clip {
+                        self.clears_clipboard(again);
+                    }
                 }
                 // (never held: it failed)
                 Asker::Agent(_) => {}
@@ -1869,6 +1875,7 @@ impl Core {
         } else if self.ops.list.iter().any(|o| o.id == id && o.running()) {
             fx.op_control.push((id, OpControl::Cancel));
         }
+        self.close_when_free(&mut fx);
         self.tick_ops();
         fx
     }
@@ -1889,6 +1896,13 @@ impl Core {
     /// Stops the agent's operation `id`, not over yet: at once if it has not begun, else when its
     /// thread says so, with what it did, its question or its answer gone meanwhile.
     pub(super) fn stop_agent_op(&mut self, id: OpId, fx: &mut Effects) {
+        self.stop_agent_op_now(id, fx);
+        // (an operation taken out of the queue may have been the last one a close of Hold's
+        // access waited for: review-qa, PR 3)
+        self.close_when_free(fx);
+    }
+
+    fn stop_agent_op_now(&mut self, id: OpId, fx: &mut Effects) {
         if let Some(work) = self.take_approval(id) {
             self.agent_op_unstarted(id, work, AgentOpState::Cancelled, Outcome::default());
             return;
@@ -2021,6 +2035,12 @@ impl Core {
     /// goes to what it made, renamed or brought back in the folder open. An agent's does none of
     /// that ([`agent_op`](Self::agent_op) says how it went).
     pub fn on_op_done(&mut self, id: OpId, outcome: Outcome) -> Effects {
+        let mut fx = self.op_over(id, outcome);
+        self.close_when_free(&mut fx);
+        fx
+    }
+
+    fn op_over(&mut self, id: OpId, outcome: Outcome) -> Effects {
         let mut fx = Effects::default();
         let now = self.now();
         self.ops.queue.remove(id);
@@ -2058,10 +2078,30 @@ impl Core {
                     asker: op.asker,
                     origin: op.origin,
                     queued: op.queued,
+                    clear_clip: op.clear_clip,
                 });
                 let wrong = outcome.locked == Some(true);
                 self.ask_password(archive, wrong, Waiting::Op(id));
             }
+            self.run_queue(&mut fx);
+            self.tick_ops();
+            return fx;
+        }
+        // (once: with an account taken for that server, the share refusing again is the
+        // operation's own failure, on its card; so is a share on no server)
+        if let Some(share) = outcome.account.clone().filter(|_| !outcome.cancelled)
+            && self.may_ask_account(&share)
+        {
+            let op = self.ops.list.remove(at);
+            self.ops.held.push(Held {
+                id,
+                work: op.work,
+                asker: op.asker,
+                origin: op.origin,
+                queued: op.queued,
+                clear_clip: op.clear_clip,
+            });
+            self.ask_account_for_op(&share, tab, id);
             self.run_queue(&mut fx);
             self.tick_ops();
             return fx;
@@ -2654,7 +2694,7 @@ impl Core {
                 if let Some(reason) = self.ops.queue.wait_reason(op.id) {
                     waiting.push(OpCard {
                         id: op.id,
-                        title: op.title.clone(),
+                        title: self.with_addresses(&op.title),
                         state: CardState::Waiting,
                         percent: 0,
                         status: words::WAITING.to_string(),
@@ -2806,7 +2846,12 @@ impl Core {
                                 true => words::limited(&speed),
                                 false => speed,
                             };
-                            words::running_detail(&speed, eta.as_deref())
+                            let detail = words::running_detail(&speed, eta.as_deref());
+                            // (a reception says its source first: `depuis aws-perso · …`)
+                            match self.received_from(&op.work) {
+                                Some(from) => format!("depuis {from} · {detail}"),
+                                None => detail,
+                            }
                         }
                         None => words::PREPARING.to_string(),
                     }
@@ -2822,11 +2867,12 @@ impl Core {
         };
         OpCard {
             id: op.id,
-            title: op.title.clone(),
+            // (a remote path is written as its address: `→ sftp://vps-prod/var/www/site`)
+            title: self.with_addresses(&op.title),
             state,
             percent,
             status,
-            detail,
+            detail: self.with_addresses(&detail),
             errors: op.failures.clone(),
             close: state == CardState::Errors || (state == CardState::Done && op.stays()),
         }
@@ -2923,6 +2969,7 @@ impl Core {
         Some(match d.kind {
             DialogKind::Copy => DialogView {
                 on_conflict: Some(OnConflict::Ask),
+                note: self.replaced_is_lost(d.field.as_ref()),
                 ..plain(
                     "Copier",
                     words::transfer_prompt(Mode::Copy, &d.sources),
@@ -2931,6 +2978,7 @@ impl Core {
             },
             DialogKind::Move => DialogView {
                 on_conflict: Some(OnConflict::Ask),
+                note: self.replaced_is_lost(d.field.as_ref()),
                 ..plain(
                     "Déplacer",
                     words::transfer_prompt(Mode::Move, &d.sources),
@@ -3136,6 +3184,17 @@ impl Core {
     /// The copies for the person, waiting or under way, that go through connection `id`.
     pub(super) fn copies_on(&self, id: crate::remote::ConnectionId) -> usize {
         self.ops.queue.copies_on(id)
+    }
+
+    /// The operations under way or waiting that read or write on the SMB server `server` (in
+    /// lower case): Hold's access to it still serves them.
+    pub(super) fn copies_on_server(&self, server: &str) -> usize {
+        let on = |p: &PathBuf| {
+            super::accounts::address_of(p).is_some_and(|(_, s)| s.to_lowercase() == server)
+        };
+        (self.ops.list.iter())
+            .filter(|op| !op.ended() && op.work.paths().iter().any(on))
+            .count()
     }
 
     /// The copies for the person that go through connection `id`, by their operation.

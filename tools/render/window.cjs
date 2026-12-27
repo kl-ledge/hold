@@ -64,6 +64,10 @@ function mediaBytes(video) {
  * @param name - The state's name.
  */
 async function act(page, name) {
+  // the drives' window's complement: the cursor on raspberry; « /vp »; « /vpx », which finds nothing
+  if (name === "connexionsbeaucoup") await page.locator('[data-connection="c10"]').focus();
+  if (name === "connexionsfrappe" || name === "connexionsrien")
+    for (const key of name === "connexionsrien" ? ["/", "v", "p", "x"] : ["/", "v", "p"]) await page.keyboard.press(key);
   // drag and drop (PR 15, mockups `glisser`, `glisser-bouton-droit`): three files from elsewhere over the first folder row,
   // through Tauri's own drop events; with the right button, let go there
   if (name.startsWith("glisser")) {

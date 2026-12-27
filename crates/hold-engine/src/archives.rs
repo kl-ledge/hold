@@ -777,9 +777,21 @@ impl DirSource for ArchiveDirs {
         on_place: &mut dyn FnMut(Place),
         on_batch: &mut dyn FnMut(Vec<Entry>),
     ) -> Result<usize, ListError> {
+        self.list_stepped(dir, batch, cancelled, &mut |_| {}, on_place, on_batch)
+    }
+
+    fn list_stepped(
+        &self,
+        dir: &Path,
+        batch: usize,
+        cancelled: &dyn Fn() -> bool,
+        on_step: &mut dyn FnMut(&'static str),
+        on_place: &mut dyn FnMut(Place),
+        on_batch: &mut dyn FnMut(Vec<Entry>),
+    ) -> Result<usize, ListError> {
         let error = match self
             .disk
-            .list_placed(dir, batch, cancelled, on_place, on_batch)
+            .list_stepped(dir, batch, cancelled, on_step, on_place, on_batch)
         {
             // (a name the disk does not take may be one an archive has)
             Err(e @ (ListError::NotADirectory | ListError::NotFound | ListError::InvalidName)) => e,

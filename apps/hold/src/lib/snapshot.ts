@@ -225,6 +225,8 @@ export interface TabTitle {
   title: string;
   /** A padlock before the title. */
   locked: boolean;
+  /** A remote folder's kind, its icon before the title (sources distantes); `null` for a local folder and an SMB share. */
+  kind: RemoteKind | null;
 }
 
 /** A segment of the path line. */
@@ -236,6 +238,21 @@ export interface Crumb {
 }
 
 /** The active tab of a pane. */
+/** « Connexion à nas… » in a pane, with the address and the step. */
+export interface ConnectingView {
+  /** « Connexion à srv.exemple.lan… ». */
+  title: string;
+  /** `\\srv.exemple.lan\depot`, `deploy@vps-prod.exemple.fr:22`, in Geist Mono. */
+  target: string;
+  /** « Sonde du serveur », « Windows demande des identifiants », « Lecture des partages », or the session's; `null` before the first. */
+  step: string | null;
+  /** The connection whose session it waits for, for « Annuler » (`remote_cancel`); `null` on an SMB server, where Back leaves the folder. */
+  connection: string | null;
+}
+
+/** Who holds the other account Windows is connected to a server with: Hold (« Fermer cet accès et réessayer ») or another program (« Ouvrir avec le compte déjà connecté »). */
+export type AccountConflict = { kind: "hold"; user: string } | { kind: "other"; drive: string | null };
+
 export interface TabView {
   /** The tab, for intents and `rows`. */
   id: TabId;
@@ -287,6 +304,8 @@ export interface TabView {
   favorite: boolean;
   /** The alert line, until the next action. */
   alert: Alert | null;
+  /** « Réessayer » at the end of the alert line, when a connection did not open (the host does not answer, its name is not found). */
+  retry: string | null;
   /** The history popup (Alt ↓): the tab's last 20 distinct folders, the most recent first, the open one at step 0. */
   history: HistoryPlace[];
   /** The entry being renamed in the list (Shift F6), or `null`. */
@@ -299,6 +318,8 @@ export interface TabView {
   groupBy?: GroupBy;
   /** Lot 8 (decision 258): the rows of the groups' headers, in order; the Icons view draws them as bands. Absent when it is not grouped. */
   groupRows?: number[];
+  /** A server is reached for this folder (SMB steps, or the session it waits for); shown from 300 ms. Absent otherwise. */
+  connecting?: ConnectingView;
 }
 
 /** Lot 8 (PR 30): a file's Git state, or a folder's from what it holds (decision 208). */
@@ -853,6 +874,10 @@ export interface Snapshot {
   favorites: FavoriteView[];
   /** The saved remote connections and their groups (sources distantes): nothing shows them yet. Never a secret. */
   connections: ConnectionsView;
+  /** The remote kinds offered: a saved connection of another kind has no line in the drives' window. */
+  offeredKinds: RemoteKind[];
+  /** Paramètres › Connexions is there: « Nouvelle connexion… », « Gérer les connexions… » and F4 in the drives' window open it. */
+  connectionsSettings: boolean;
   /** The operations: the copies window, its indicator, the question asked, undo and redo. */
   ops: OpsView;
   /** The « Agents » panel and its indicator, or `null` until an agent came: no indicator then. */
@@ -1052,6 +1077,8 @@ export interface ConnectionView {
   kind: RemoteKind;
   /** Its group, or `null` among those without one. */
   group: string | null;
+  /** Its line under the name in the drives' window (`deploy@vps-prod.exemple.fr`, `photos-famille · eu-west-3`). Never a secret. */
+  address: string;
 }
 
 /** How a remote connection's session is: connecting at a step (as the kind words it), open, slow, lost with the tries made (3: only « Reconnecter » is left). */
@@ -1077,6 +1104,8 @@ export interface SessionView {
   question: RemoteQuestion | null;
   /** « Garder vps-prod.exemple.fr comme connexion », once an address typed without a connection has opened. */
   keep: string | null;
+  /** It runs on settings « Appliquer » has changed since (decision 49): « connectée · anciens réglages ». */
+  oldSettings: boolean;
 }
 
 /** What a session asks: a secret (« Se connecter à vps-prod »), a new host's key, a key that changed. */
@@ -1953,7 +1982,7 @@ export interface DialogView {
   /** The field is a password's: masked, never filled from here, sent with `password_submit`. */
   secret: boolean;
   /** The fields of « Se connecter à nas », sent with `account_submit`, or `null`. The password is never there. */
-  account: { user: string; remember: boolean } | null;
+  account: { user: string; remember: boolean; conflict: AccountConflict | null } | null;
   /** `Vérification…`: what was asked is being looked at, the window waiting for the answer; or `null`. */
   busy: string | null;
   /** « Si un fichier existe » of the Copy, Move and Unpack windows, or `null`. */
