@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { ConnectionsView, FormAnswer, SettingsGo } from "../lib/snapshot";
+import type { ConnectionsView, FormAnswer, RemoteKind, SettingsGo } from "../lib/snapshot";
 
 const calls: [string, ...unknown[]][] = [];
 /** What « Créer » or « Appliquer » answers. */
@@ -24,6 +24,9 @@ const forms: Record<string, Record<string, unknown>> = {
 const duplicated: { id: string | null } = { id: null };
 /** The account Windows keeps for a share's server, by share. */
 const keptBy: Record<string, string> = {};
+/** What « Parcourir… » picks. */
+const picked: { path: string | null } = { path: null };
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: () => Promise.resolve(picked.path) }));
 vi.mock("../lib/ipc", () => ({
   intents: {
     connectionForm: (id: string) => Promise.resolve(forms[id] ?? null),
@@ -54,7 +57,7 @@ vi.mock("../lib/ipc", () => ({
   },
 }));
 
-const { ConnectionsSection, CONNECTIONS_LEAD, CONNECTIONS_LEAD_SHOWN, chooseText, cardsOf, smbName } = await import("./connections");
+const { sftpName, ConnectionsSection, CONNECTIONS_LEAD, CONNECTIONS_LEAD_SHOWN, chooseText, cardsOf, smbName } = await import("./connections");
 
 const connections: ConnectionsView = {
   list: [
@@ -95,7 +98,7 @@ async function shown(more: Props = {}) {
   const element = (props: Props) => (
     <ConnectionsSection
       connections={props.view ?? connections}
-      offered={["smb"]}
+      offered={props.offered ?? ["smb"]}
       go={props.go ?? null}
       locked={false}
       openIn={props.openIn ?? null}
@@ -112,7 +115,7 @@ async function shown(more: Props = {}) {
   };
   return { ...view, close, guard, again };
 }
-type Props = { go?: SettingsGo | null; openIn?: ((id: string) => void) | null; view?: ConnectionsView };
+type Props = { go?: SettingsGo | null; openIn?: ((id: string) => void) | null; view?: ConnectionsView; offered?: RemoteKind[] };
 
 beforeEach(() => {
   calls.length = 0;
@@ -589,4 +592,113 @@ test("the lead as shown: \\\\serveur in Geist Mono, the same words as its text (
   const { container } = render(<p>{CONNECTIONS_LEAD_SHOWN}</p>);
   expect(container.textContent).toBe(CONNECTIONS_LEAD);
   expect([...container.querySelectorAll(".hold-conn-mono")].map((m) => m.textContent)).toEqual(["\\\\serveur"]);
+});
+
+/** A saved SFTP connection, as Rust gives its form: the address composed, the host key read (dev-back2, aee5c62d). */
+const sftpForm = {
+  id: "c5",
+  name: "vps-prod",
+  kind: "sftp",
+  group: null,
+  remember: true,
+  host: "vps-prod.exemple.fr",
+  port: 22,
+  user: "deploy",
+  start: "/var/www/site",
+  address: "sftp://deploy@vps-prod.exemple.fr:22/var/www/site",
+  auth: "key",
+  key: "C:\\Users\\moi\\.ssh\\id_ed25519",
+  hostKey: {
+    key: "ED25519 SHA256:k3J0wqQ8m2vZx9TfL4bN7cR1yU6pE5sA0dH8gK2jW3o",
+    file: "C:\\Users\\moi\\.ssh\\known_hosts",
+    accepted: "23/12/2026",
+    help: "Acceptée le 23/12/2026, lue dans C:\\Users\\moi\\.ssh\\known_hosts.",
+  },
+};
+const withSftp: ConnectionsView = {
+  ...connections,
+  list: [
+    ...connections.list,
+    { id: "c5", name: "vps-prod", kind: "sftp", group: null, address: "deploy@vps-prod.exemple.fr", letter: null, inDrives: false, ftps: false },
+  ],
+};
+const hintOf = (label: string) => screen.getByLabelText(label).closest(".hold-conn-cell")?.querySelector(".hold-conn-hint")?.textContent;
+
+test("the name proposed for SFTP: the host as written, whole (design-ux, 47acd491, 5)", () => {
+  expect(sftpName("sftp://deploy@vps-prod.exemple.fr:22/var/www")).toBe("vps-prod.exemple.fr");
+  expect(sftpName("sftp://vps-prod.exemple.fr")).toBe("vps-prod.exemple.fr");
+  expect(sftpName("vps-prod")).toBe("vps-prod");
+  expect(sftpName("sftp://deploy@[2001:db8::1]:22/")).toBe("[2001:db8::1]");
+  expect(sftpName("")).toBe("");
+});
+
+test("an SFTP connection: Adresse, Authentification « Clé » with Parcourir…, the host key read only with Rust's line", async () => {
+  forms.c5 = sftpForm;
+  await shown({ view: withSftp, offered: ["smb", "sftp"] });
+  await act(async () => fireEvent.click(screen.getByText("vps-prod")));
+  expect(screen.getByRole("textbox", { name: "Adresse" })).toHaveProperty("value", "sftp://deploy@vps-prod.exemple.fr:22/var/www/site");
+  expect(hintOf("Adresse")).toBe(
+    "Le type, l’hôte, le port, l’utilisateur et le dossier de départ se lisent dans l’adresse. Un nom de ~/.ssh/config marche aussi.",
+  );
+  expect(screen.getByRole("radio", { name: "Clé" }).getAttribute("aria-checked")).toBe("true");
+  expect(screen.getByRole("textbox", { name: "Clé" })).toHaveProperty("value", "C:\\Users\\moi\\.ssh\\id_ed25519");
+  const hostKey = screen.getByRole("textbox", { name: "Empreinte de l’hôte" });
+  expect(hostKey).toHaveProperty("value", "ED25519 SHA256:k3J0wqQ8m2vZx9TfL4bN7cR1yU6pE5sA0dH8gK2jW3o");
+  expect(hostKey).toHaveProperty("readOnly", true);
+  expect(hintOf("Empreinte de l’hôte")).toBe("Acceptée le 23/12/2026, lue dans C:\\Users\\moi\\.ssh\\known_hosts.");
+  // Parcourir… puts the file picked in Clé
+  picked.path = "C:\\Users\\moi\\.ssh\\id_rsa";
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Parcourir…" })));
+  expect(screen.getByRole("textbox", { name: "Clé" })).toHaveProperty("value", "C:\\Users\\moi\\.ssh\\id_rsa");
+  // Appliquer sends the address, not the host key
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Appliquer" })));
+  const apply = calls.find((c) => c[0] === "apply");
+  expect(apply?.[2]).toMatchObject({ address: "sftp://deploy@vps-prod.exemple.fr:22/var/www/site", key: "C:\\Users\\moi\\.ssh\\id_rsa" });
+  expect(apply?.[2]).not.toHaveProperty("hostKey");
+  expect(apply?.[3]).toBeNull();
+  delete forms.c5;
+  picked.path = null;
+});
+
+test("SFTP « Mot de passe »: the field and « Retenir … », ticked; « Agent SSH » shows neither and drops what was typed", async () => {
+  forms.c5 = { ...sftpForm, auth: "agent" };
+  await shown({ view: withSftp, offered: ["smb", "sftp"] });
+  await act(async () => fireEvent.click(screen.getByText("vps-prod")));
+  expect(screen.queryByRole("textbox", { name: "Clé" })).toBeNull();
+  expect(screen.queryByLabelText("Mot de passe")).toBeNull();
+  fireEvent.click(screen.getByRole("radio", { name: "Mot de passe" }));
+  fireEvent.change(screen.getByLabelText("Mot de passe"), { target: { value: "secret" } });
+  const keep = screen.getByRole("checkbox", { name: "Retenir le mot de passe dans le Gestionnaire d’identification de Windows" });
+  expect(keep.getAttribute("aria-checked")).toBe("true");
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Appliquer" })));
+  expect(calls.find((c) => c[0] === "apply")?.[3]).toBe("secret");
+  fireEvent.click(screen.getByRole("radio", { name: "Agent SSH" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Mot de passe" }));
+  expect(screen.getByLabelText("Mot de passe")).toHaveProperty("value", "");
+  delete forms.c5;
+});
+
+test("a new SFTP connection: the example in the empty address, Nom from the host, the host key not checked yet (design-ux, 47acd491)", async () => {
+  await shown({ offered: ["smb", "sftp"] });
+  fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
+  fireEvent.keyDown(screen.getAllByRole("radio")[0]!, { key: "2" });
+  const address = screen.getByRole("textbox", { name: "Adresse" });
+  expect(address.getAttribute("placeholder")).toBe("sftp://utilisateur@serveur/dossier");
+  expect(document.activeElement).toBe(address);
+  expect(screen.getByRole("radio", { name: "Agent SSH" }).getAttribute("aria-checked")).toBe("true");
+  expect(screen.getByRole("textbox", { name: "Empreinte de l’hôte" })).toHaveProperty("value", "Pas encore vérifiée");
+  expect(hintOf("Empreinte de l’hôte")).toBe("Vous la vérifierez à la première ouverture dans le volet.");
+  fireEvent.change(address, { target: { value: "sftp://deploy@vps-prod.exemple.fr/var/www" } });
+  expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", "vps-prod.exemple.fr");
+  expect(screen.getByRole("status").textContent).toBe("Pas encore testée.");
+  expect(screen.getByRole("button", { name: "Ouvrir dans le volet" })).toHaveProperty("disabled", true);
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Créer" })));
+  const create = calls.find((c) => c[0] === "create");
+  expect(create?.[1]).toMatchObject({
+    kind: "sftp",
+    name: "vps-prod.exemple.fr",
+    address: "sftp://deploy@vps-prod.exemple.fr/var/www",
+    auth: "agent",
+  });
+  expect(create?.[2]).toBeNull();
 });
