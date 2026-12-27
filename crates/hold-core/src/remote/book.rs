@@ -463,19 +463,23 @@ impl Book {
     }
 }
 
-/// Whether `c` is on the server `address` names: same kind, host (without case), port and user.
+/// Whether `c` is on the server `address` names: same kind, host (without case), port and user;
+/// an address without a port is on `c`'s default one (990 for implicit FTPS).
 fn same_server(c: &Connection, address: &Address) -> bool {
     let a = &address.authority;
-    let (host, port, user) = match &c.settings {
+    let (host, port, user, default) = match &c.settings {
         ConnectionSettings::Sftp {
             host, port, user, ..
-        }
-        | ConnectionSettings::Ftp {
-            host, port, user, ..
-        } => (host, *port, user),
+        } => (host, *port, user, 22),
+        ConnectionSettings::Ftp {
+            host,
+            port,
+            user,
+            tls,
+            ..
+        } => (host, *port, user, tls.default_port()),
         ConnectionSettings::S3 { .. } | ConnectionSettings::Smb { .. } => return false,
     };
-    let default = if c.kind() == RemoteKind::Sftp { 22 } else { 21 };
     c.kind() == address.kind
         && host.eq_ignore_ascii_case(&a.host)
         && port == a.port.unwrap_or(default)

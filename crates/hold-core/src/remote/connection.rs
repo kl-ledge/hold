@@ -33,6 +33,17 @@ pub enum FtpTls {
     None,
 }
 
+impl FtpTls {
+    /// Its port when none is written: 990 in implicit FTPS, 21 otherwise (rule validated by
+    /// Ledge for PR 12). A port written is always kept, `:21` included.
+    pub fn default_port(self) -> u16 {
+        match self {
+            Self::Implicit => 990,
+            Self::Explicit | Self::None => 21,
+        }
+    }
+}
+
 /// Which S3 service.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum S3Service {
@@ -91,7 +102,7 @@ pub enum ConnectionSettings {
     Ftp {
         /// The host.
         host: String,
-        /// 21 by default.
+        /// [`FtpTls::default_port`] when none is written: 21, or 990 in implicit FTPS.
         port: u16,
         /// The user; empty with `anonymous`.
         user: String,
@@ -244,7 +255,6 @@ impl Connection {
                 ..
             } => {
                 *host = a.host.clone();
-                *port = a.port.unwrap_or(21);
                 *anonymous = a.user.is_none();
                 *u = user;
                 *tls = if address.tls {
@@ -252,6 +262,7 @@ impl Connection {
                 } else {
                     FtpTls::None
                 };
+                *port = a.port.unwrap_or(tls.default_port());
             }
             ConnectionSettings::S3 { bucket, .. } => *bucket = a.host.clone(),
             ConnectionSettings::Smb { .. } => {}
@@ -354,18 +365,21 @@ impl Connection {
                 },
                 key: text("key"),
             },
-            RemoteKind::Ftp => ConnectionSettings::Ftp {
-                host: text("host"),
-                port: port(21),
-                user: text("user"),
-                anonymous: flag("anonymous", false),
-                tls: match text("tls").as_str() {
+            RemoteKind::Ftp => {
+                let tls = match text("tls").as_str() {
                     "implicit" => FtpTls::Implicit,
                     "none" => FtpTls::None,
                     _ => FtpTls::Explicit,
-                },
-                passive: flag("passive", true),
-            },
+                };
+                ConnectionSettings::Ftp {
+                    host: text("host"),
+                    port: port(tls.default_port()),
+                    user: text("user"),
+                    anonymous: flag("anonymous", false),
+                    tls,
+                    passive: flag("passive", true),
+                }
+            }
             RemoteKind::S3 => ConnectionSettings::S3 {
                 service: match text("service").as_str() {
                     "compatible" => S3Service::Compatible,
