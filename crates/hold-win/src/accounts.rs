@@ -27,7 +27,8 @@ const CLOSE_WITHIN: Duration = Duration::from_secs(2);
 struct Opened {
     /// The server, in lower case.
     server: String,
-    /// What was connected: the share, or `\\server\IPC$`.
+    /// What was connected: the share, or `\\server\IPC$`; or the drive letter given to the share
+    /// (`Z:`), which closing removes for the session (decision 28).
     remote: String,
     /// The account.
     user: String,
@@ -104,6 +105,48 @@ pub fn connect(
     Ok(!remember || keep(server, user, &secret))
 }
 
+/// Gives `share` (`\\nas\photos`) the drive letter `letter` for the session only
+/// (`CONNECT_TEMPORARY`, never `CONNECT_UPDATE_PROFILE`: decision 28), with the account Windows
+/// already uses for its server; closing Hold removes it. A letter already given to that share
+/// (by Explorer, or before) is left as it is. Blocks for as long as the server takes: off the
+/// window's thread.
+///
+/// # Errors
+///
+/// Windows' error code: the letter taken by another drive (`ERROR_ALREADY_ASSIGNED`, 85), the
+/// server refusing…
+pub fn map_letter(share: &Path, letter: char) -> Result<(), u32> {
+    let drive = format!("{}:", letter.to_ascii_uppercase());
+    let remote = share.to_string_lossy().into_owned();
+    if remote_of(&drive).is_some_and(|r| r.eq_ignore_ascii_case(&remote)) {
+        return Ok(());
+    }
+    let (mut to, mut local) = (wide(&remote), wide(&drive));
+    let resource = NETRESOURCEW {
+        dwType: RESOURCETYPE_ANY,
+        lpLocalName: PWSTR(local.as_mut_ptr()),
+        lpRemoteName: PWSTR(to.as_mut_ptr()),
+        ..Default::default()
+    };
+    // SAFETY: `resource` and the NUL-terminated UTF-16 strings it points at outlive the call,
+    // which writes to none of them. No user or password: the account of the server's connection
+    // (or the session's); without CONNECT_INTERACTIVE no window of Windows opens.
+    // https://learn.microsoft.com/windows/win32/api/winnetwk/nf-winnetwk-wnetaddconnection2w
+    let code = unsafe {
+        WNetAddConnection2W(&resource, PCWSTR::null(), PCWSTR::null(), CONNECT_TEMPORARY)
+    };
+    if code.0 != 0 {
+        return Err(code.0);
+    }
+    let server = (crate::netprobe::server_of(share)).map_or_else(String::new, |s| s.to_lowercase());
+    opened().push(Opened {
+        server,
+        remote: drive,
+        user: String::new(),
+    });
+    Ok(())
+}
+
 fn failure(code: u32) -> ConnectError {
     match code {
         // ERROR_ACCESS_DENIED, ERROR_INVALID_PASSWORD, ERROR_LOGON_FAILURE and the accounts that
@@ -122,7 +165,10 @@ fn failure(code: u32) -> ConnectError {
 /// still serves (it was not closed), or another program, with the drive on that server if
 /// there is one.
 fn conflict(server: &str) -> AccountConflict {
-    if let Some(o) = opened().iter().find(|o| o.server == server) {
+    if let Some(o) = opened()
+        .iter()
+        .find(|o| o.server == server && !o.user.is_empty())
+    {
         return AccountConflict::Hold {
             user: o.user.clone(),
         };

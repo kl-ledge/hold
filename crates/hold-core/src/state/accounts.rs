@@ -34,6 +34,17 @@ pub struct AccountJob {
     pub remember: bool,
 }
 
+/// Gives an SMB share the drive letter of its saved connection, for Hold's session only
+/// (`CONNECT_TEMPORARY`, decision 28), with the account Windows already uses for its server; the
+/// answer comes back through [`Core::on_letter`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LetterJob {
+    /// The share (`\\nas\photos`).
+    pub share: PathBuf,
+    /// The letter (`Z`).
+    pub letter: char,
+}
+
 /// Why Windows did not connect.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConnectError {
@@ -226,6 +237,44 @@ impl Core {
         fx
     }
 
+    /// The drive letter of the saved SMB connection `id`, to give its share when it opens (PR 4
+    /// opens it): `None` for another kind, a connection without a letter, or the server alone.
+    pub fn connection_letter(&self, id: crate::remote::ConnectionId) -> Option<LetterJob> {
+        let c = self.book.find(id)?;
+        let crate::remote::ConnectionSettings::Smb {
+            share,
+            letter: Some(letter),
+            ..
+        } = &c.settings
+        else {
+            return None;
+        };
+        let share = PathBuf::from(share.trim());
+        path::server(&share).is_none().then_some(LetterJob {
+            share,
+            letter: letter.to_ascii_uppercase(),
+        })
+    }
+
+    /// Windows' answer to [`LetterJob`] `job`: refused (Windows' error code), the alert line says
+    /// so; the share is open by its address all the same (design-ux, PR 3).
+    pub fn on_letter(&mut self, job: &LetterJob, result: Result<(), u32>) -> Effects {
+        let mut fx = Effects::default();
+        if let Err(code) = result {
+            let words = (self.env.os_message)(code);
+            let line = messages::letter_not_given(job.letter, &job.share, &words, code);
+            self.alert_line(&line, &mut fx);
+        }
+        fx
+    }
+
+    /// The letter to give the share `address` once connected: that of its saved SMB connection.
+    fn book_letter(&self, address: &Path) -> Option<LetterJob> {
+        (self.book.connections().iter())
+            .filter_map(|c| self.connection_letter(c.id))
+            .find(|job| path::same(&job.share, address))
+    }
+
     /// Windows' answer to the account typed in window `ask`. Connected (`Ok`: whether the password
     /// was kept as asked), every tab that waits for that server reads its folder again; refused,
     /// the window stays. Late, the window closed: nothing.
@@ -257,6 +306,10 @@ impl Core {
         };
         self.accounts.users.retain(|(s, _)| *s != server);
         self.accounts.users.push((server.clone(), user));
+        // (its letter after the connection, never with it: a letter taken does not keep the
+        // share from opening)
+        let address = self.accounts.asks[at].address.clone();
+        fx.letters.extend(self.book_letter(&address));
         self.read_server_again(&server, ask, kept, &mut fx);
         fx
     }

@@ -473,3 +473,58 @@ fn a_copy_started_again_says_the_password_was_not_kept() {
         "Connecté à nas, mais Windows n'a pas retenu le mot de passe."
     );
 }
+
+/// A saved SMB connection with `letter`, on `share`, with « Un autre compte ».
+fn smb_with_letter(
+    core: &mut Core,
+    share: &str,
+    letter: Option<char>,
+) -> crate::remote::ConnectionId {
+    use crate::remote::connection::SmbAccount;
+    use crate::remote::{Connection, ConnectionId, ConnectionSettings, RemoteKind};
+    let name = share.trim_start_matches('\\').replace('\\', "-");
+    let mut c = Connection::new(ConnectionId::Saved(0), &name, RemoteKind::Smb);
+    c.settings = ConnectionSettings::Smb {
+        share: share.into(),
+        account: SmbAccount::Other,
+        user: r"NAS\moi".into(),
+        letter,
+    };
+    core.connection_create(c, None).unwrap().0
+}
+
+/// The drive letter of an SMB connection, for the session only (decision 28): given once the
+/// account typed for its share connects, or asked of the engine when the connection opens (PR 4); a
+/// letter Windows does not give is said, and the share opens by its address.
+#[test]
+fn an_smb_connection_s_letter_goes_with_its_share() {
+    let mut core = refused(r"\\nas\photos\2026");
+    let with = smb_with_letter(&mut core, r"\\NAS\photos", Some('z'));
+    let job = core.connection_letter(with).expect("a letter");
+    assert_eq!(
+        (job.share.clone(), job.letter),
+        (PathBuf::from(r"\\NAS\photos"), 'Z')
+    );
+    let without = smb_with_letter(&mut core, r"\\nas\films", None);
+    assert_eq!(core.connection_letter(without), None);
+    let server = smb_with_letter(&mut core, r"\\nas", Some('Y'));
+    assert_eq!(
+        core.connection_letter(server),
+        None,
+        "a server alone has no letter"
+    );
+    // the account typed for \\nas\photos: its letter once connected, never with the account
+    let fx = submit(&mut core, r"NAS\moi", "bon");
+    assert!(fx.letters.is_empty());
+    let fx = core.on_account(fx.accounts[0].ask, Ok(true));
+    assert_eq!(fx.letters, std::slice::from_ref(&job));
+    // refused (ERROR_ALREADY_ASSIGNED): the alert line, the share open all the same
+    let fx = core.on_letter(&job, Err(85));
+    assert!(fx.letters.is_empty());
+    assert_eq!(
+        tab_view(&core).alert.map(|a| a.text()).as_deref(),
+        Some(
+            r"La lettre Z: n'a pas pu être donnée à \\NAS\photos : Windows a répondu erreur 85 (85). Le partage est ouvert sans lettre."
+        )
+    );
+}

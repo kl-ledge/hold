@@ -59,7 +59,7 @@ use hold_core::state::{
     AccountJob, CommandJob, CommandKind, CompareEnd, CompareFilesJob, CompareJob, CompareLines,
     Conflict, ConnectError, ConnectJob, Content, CopiedFrom, Core, DestRefused, EditJob, Effects,
     FavoriteCheckJob, FileFault, FilesRead, FindJob, FindProgress, HereEnd, HereJob, IndexRoots,
-    KEYMAP_FILE_MAX, KeymapFileJob, ListJob, LookJob, PasswordJob, Refusal, SearchJob,
+    KEYMAP_FILE_MAX, KeymapFileJob, LetterJob, ListJob, LookJob, PasswordJob, Refusal, SearchJob,
     SettingsFile, SortJob, TerminalJob, TrialFailure, TrialJob, Unreadable, ViewToken, WatchJob,
 };
 use hold_core::terminal::Installed;
@@ -142,6 +142,15 @@ pub trait Outside: Send + Sync + 'static {
     ///
     /// Why Windows did not connect, for the window.
     fn connect(&self, job: &AccountJob) -> Result<bool, ConnectError>;
+    /// Gives an SMB share its connection's drive letter for the session only (decision 28).
+    /// Blocks: called on a worker thread. By default nothing is given, and nothing is said.
+    ///
+    /// # Errors
+    ///
+    /// Windows' words, for the alert line.
+    fn map_letter(&self, _job: &LetterJob) -> Result<(), u32> {
+        Ok(())
+    }
     /// Closes the connections [`connect`](Self::connect) opened, before Hold exits. Blocks for a
     /// short while.
     fn disconnect(&self);
@@ -1258,6 +1267,9 @@ impl Inner {
         for job in fx.accounts {
             self.connect(job);
         }
+        for job in fx.letters {
+            self.map_letter(job);
+        }
         for job in fx.commands {
             self.command(job);
         }
@@ -1791,6 +1803,22 @@ impl Inner {
         if started.is_err() {
             self.intent(move |core| core.on_account(ask, Err(ConnectError::Os(8))));
         }
+    }
+
+    /// Gives an SMB share its drive letter on a `hold-letter` thread, and tells the state how it
+    /// went.
+    fn map_letter(&self, job: LetterJob) {
+        let (me, out) = (self.me.clone(), self.out.clone());
+        let started = std::thread::Builder::new()
+            .name("hold-letter".into())
+            .spawn(move || {
+                let result = out.map_letter(&job);
+                if let Some(inner) = me.upgrade() {
+                    inner.intent(move |core| core.on_letter(&job, result));
+                }
+            });
+        // (no thread: the share is read by its address, without its letter)
+        drop(started);
     }
 
     /// Opens a remote session on a thread of its own, never the window's nor under the state's
