@@ -3,11 +3,24 @@
 //! sessions run on one `tokio` runtime of two workers (choice 5), started at the first
 //! connection; `hold-engine` calls them blocking, from its own threads, never the window's.
 //!
-//! Inert while no kind is offered (`OFFERED_KINDS` is empty).
+//! Inert while its kinds are not offered (`OFFERED_KINDS`): [`sources`] gives them to the
+//! application, which opens only those offered.
 
-use std::sync::OnceLock;
+use std::path::Path;
+use std::sync::{Arc, OnceLock};
+
+use hold_core::remote::RemoteKind;
+use hold_engine::remote::KindSources;
 
 pub mod sftp;
+
+/// The sources of the kinds this crate speaks, for the application's hub: each kind's PR adds
+/// its line. `beside` is the folder of `hold.exe`, where a kind's companion program is (S3's
+/// `hold-s3.exe`). A kind given a source is still not shown while it is not offered.
+pub fn sources(beside: &Path) -> KindSources {
+    let _ = beside;
+    KindSources::default().with(RemoteKind::Sftp, Arc::new(sftp::Sftp))
+}
 
 /// The runtime of the remote sessions, started at the first connection (choice 5).
 fn runtime() -> &'static tokio::runtime::Runtime {

@@ -19,7 +19,9 @@ use hold_core::archive::Place;
 use hold_core::entry::Entry;
 use hold_core::listing::ListError;
 use hold_core::ops::Stamp;
-use hold_core::remote::{Connection, ConnectionId, Health, Refusal, RemoteLocation, Secret};
+use hold_core::remote::{
+    Connection, ConnectionId, Health, Refusal, RemoteKind, RemoteLocation, Secret,
+};
 use hold_core::state::TrialFailure;
 
 use crate::lister::DirSource;
@@ -213,6 +215,48 @@ pub trait RemoteSource: Send + Sync {
         trust: Option<&str>,
         on_step: &mut dyn FnMut(&str),
     ) -> Result<Arc<dyn Session>, Refusal>;
+}
+
+/// The sessions' sources, one per kind: a connection goes to its kind's. Each kind's PR adds
+/// its own (`hold_remote::sources`); a kind none was given for is refused, which the state never
+/// asks, since it opens only the kinds offered.
+#[derive(Default, Clone)]
+pub struct KindSources {
+    by_kind: Vec<(RemoteKind, Arc<dyn RemoteSource>)>,
+}
+
+impl KindSources {
+    /// `source` opens the sessions of `kind`'s connections (it replaces one given before).
+    #[must_use]
+    pub fn with(mut self, kind: RemoteKind, source: Arc<dyn RemoteSource>) -> Self {
+        self.by_kind.retain(|(k, _)| *k != kind);
+        self.by_kind.push((kind, source));
+        self
+    }
+
+    /// The kinds given a source.
+    pub fn kinds(&self) -> Vec<RemoteKind> {
+        self.by_kind.iter().map(|(k, _)| *k).collect()
+    }
+}
+
+impl RemoteSource for KindSources {
+    fn connect(
+        &self,
+        connection: &Connection,
+        secret: Option<&Secret>,
+        trust: Option<&str>,
+        on_step: &mut dyn FnMut(&str),
+    ) -> Result<Arc<dyn Session>, Refusal> {
+        let kind = connection.settings.kind();
+        match self.by_kind.iter().find(|(k, _)| *k == kind) {
+            Some((_, source)) => source.connect(connection, secret, trust, on_step),
+            // (never shown: the state opens only the kinds offered)
+            None => Err(Refusal::Refused {
+                why: format!("pas de source pour {kind:?}"),
+            }),
+        }
+    }
 }
 
 /// The [`DirSource`] of the remote folders: their paths go to their connection's session,
