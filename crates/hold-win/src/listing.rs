@@ -677,6 +677,17 @@ mod tests {
         assert_eq!(r, Err(ListError::NotFound));
     }
 
+    /// Before an operation into a folder: a local folder, WSL or a silent server never ask for
+    /// an account (the operation says itself what fails).
+    #[test]
+    fn only_a_share_that_answers_can_refuse_the_account() {
+        assert!(!share_refuses_account(&std::env::temp_dir()));
+        assert!(!share_refuses_account(Path::new(
+            r"\\wsl.localhost\Ubuntu\home"
+        )));
+        assert!(!share_refuses_account(Path::new(r"C:\")));
+    }
+
     #[test]
     #[ignore = "real TCP to a documentation address: a VPN or a proxy on a TUN adapter answers it; run in ci-windows.yml"]
     fn a_silent_server_is_told_in_less_than_two_and_a_half_seconds() {
