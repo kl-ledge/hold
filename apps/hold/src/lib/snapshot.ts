@@ -1816,8 +1816,21 @@ export interface OpCard {
   detail: string;
   /** What could not be done, for « Détails ». */
   errors: Failure[];
-  /** It stays until « Fermer », which it shows: an error, or the result of a test. */
+  /** It stays until « Fermer », which it shows: an error, the result of a test, or a card with an action. */
   close: boolean;
+  /** The end line under the detail, plain text that wraps: what a copy with a server kept there, the files sent again from their start; `null` when none. */
+  end: string | null;
+  /** Its buttons left of « Fermer », in this order: delete the sources kept, then the old files. */
+  actions: CardAction[];
+}
+
+/** What a copy with a server left there for the person to delete. */
+export type KeptKind = "sources" | "olds";
+
+/** A button of a finished card (« Supprimer les sources sur vps-prod… »), which opens « Supprimer définitivement » with the server's limit. */
+export interface CardAction {
+  kind: KeptKind;
+  label: string;
 }
 
 /** A copy Hold stopped in the middle of (lot 8, decision 26): it waits for « Reprendre » or « Abandonner ». */

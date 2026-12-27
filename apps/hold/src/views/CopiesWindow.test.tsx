@@ -23,6 +23,8 @@ const running: OpCard = {
   detail: "184 Mo/s · encore 0:41",
   errors: [],
   close: false,
+  end: null,
+  actions: [],
 };
 const waiting: OpCard[] = [
   {
@@ -34,6 +36,8 @@ const waiting: OpCard[] = [
     detail: "après la copie en cours",
     errors: [],
     close: false,
+    end: null,
+    actions: [],
   },
   {
     id: 3,
@@ -44,6 +48,8 @@ const waiting: OpCard[] = [
     detail: "réseau, une copie à la fois",
     errors: [],
     close: false,
+    end: null,
+    actions: [],
   },
 ];
 
@@ -120,6 +126,8 @@ test("a card in error: « erreurs » in coral, « Détails » unfolds the list, 
     status: "erreurs",
     detail: "3 éléments non copiés",
     close: true,
+    end: null,
+    actions: [],
     errors: [
       { name: "a.txt", message: "Accès refusé.", check: null },
       { name: "b.txt", message: "Le fichier est utilisé par un autre processus.", check: null },
@@ -152,6 +160,44 @@ test("a card done has no button", () => {
   expect(card.textContent).toContain("fini");
 });
 
+test("a copy with a server: its end line under the detail, its buttons left of « Fermer », in Rust's order", () => {
+  render(
+    <CopiesWindow
+      ops={ops({
+        cards: [
+          {
+            ...running,
+            state: "done",
+            percent: 100,
+            status: "vérifié",
+            detail: "Déplacé : 3 éléments → sftp://vps-prod/var/www",
+            close: true,
+            end: "Copie faite. Les 3 sources et les 2 anciens remplacés sont gardés sur vps-prod. · 1 fichier repris depuis le début",
+            actions: [
+              { kind: "sources", label: "Supprimer les sources sur vps-prod…" },
+              { kind: "olds", label: "Supprimer les 2 anciens…" },
+            ],
+          },
+        ],
+        waiting: [],
+        waitingButton: null,
+      })}
+    />,
+  );
+  const card = screen.getByRole("group", { name: running.title });
+  expect(card.querySelector(".hold-copy-end")?.textContent).toBe(
+    "Copie faite. Les 3 sources et les 2 anciens remplacés sont gardés sur vps-prod. · 1 fichier repris depuis le début",
+  );
+  expect(card.querySelector(".hold-copy-detail")?.nextElementSibling?.className).toBe("hold-copy-end");
+  expect(
+    within(card)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["Supprimer les sources sur vps-prod…", "Supprimer les 2 anciens…", "Fermer"]);
+  fireEvent.click(within(card).getByRole("button", { name: "Supprimer les 2 anciens…" }));
+  expect(invoke).toHaveBeenCalledWith("op_delete_kept", { op: running.id, kind: "olds" });
+});
+
 test("Réduire tucks it into the title bar; Échap too, and gives the keyboard back", () => {
   render(<CopiesWindow ops={ops()} />);
   const tuck = screen.getByRole("button", { name: "Réduire dans la barre de titre" });
@@ -181,6 +227,8 @@ test("a test that found nothing wrong stays, with « Fermer » alone", () => {
     status: "fini",
     detail: "Archive en bon état : 1 204 fichiers",
     close: true,
+    end: null,
+    actions: [],
   };
   render(<CopiesWindow ops={ops({ cards: [tested], waiting: [], waitingButton: null })} />);
   const card = screen.getByRole("group", { name: "Tester photos.zip" });
@@ -202,6 +250,8 @@ test("a test that found damaged files names them under « Détails »", () => {
     status: "erreurs",
     detail: "2 fichiers abîmés",
     close: true,
+    end: null,
+    actions: [],
     errors: [
       { name: "photos\\a.jpg", message: "Ce fichier est abîmé dans l'archive.", check: null },
       { name: "photos\\b.jpg", message: "Ce fichier est abîmé dans l'archive.", check: null },
