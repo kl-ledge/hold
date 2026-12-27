@@ -95,7 +95,7 @@ fn browse(s: &dyn Session) -> Result<(), String> {
 fn say(bad: &BadCertificate) {
     let [first, second] = bad.fingerprint_lines();
     println!("refusé : {}", bad.title());
-    println!("{}", bad.text(CertFor::Other));
+    println!("{}", bad.text(CertFor::Ftp));
     println!(
         "  Nom      {}{}",
         bad.name,

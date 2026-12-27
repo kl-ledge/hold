@@ -39,6 +39,9 @@ Le `proftpd` (FTPS explicite) n'a pas été joint depuis Windows : son adresse p
 | Le même, son empreinte en confiance | `… implicit 61:B4:B7:32:…:7E:B8` | Accepté (code 0) : `/`, `/pub`, `/pub/docs` listés, 3 fichiers lus (25, 2 et 200 000 octets) ; « 6 connexion(s) des fichiers chiffrées, toutes ouvertes » |
 | Une autre empreinte en confiance | `… implicit 00:00:…:00` | Refusé (code 1) : « Ce n'est plus le certificat auquel vous aviez fait confiance. Le certificat est signé par le serveur lui-même. » |
 
+Les textes cités sont ceux de `CertFor::Other`, que l'outil affichait lors de l'essai ; il affiche depuis ceux de FTPS (`CertFor::Ftp`),
+que la fenêtre dira : « Hold ne s'est pas connecté, et ne passe jamais en FTP sans chiffrement à votre place. »
+
 Six connexions des fichiers ont repris la session TLS de la connexion de contrôle : c'est ce que TLS 1.2 permet, là où un
 ticket TLS 1.3 ne sert qu'une fois (le troisième transfert était refusé par `proftpd`, d'où le choix de TLS 1.2 pour FTPS).
 

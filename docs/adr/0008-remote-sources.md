@@ -60,6 +60,7 @@ Les choix ci-dessous sont ceux du plan (« Laissé à l'équipe », choix 1 à 7
 
 - `rustls` 0.23 avec `ring`, et `rustls-platform-verifier` 0.7, tous deux déjà dans `Cargo.lock` par `tauri-plugin-updater` : nom, date et autorité vérifiés par le magasin de certificats de Windows.
 - Hold enveloppe ce vérificateur. En cas d'échec, il rend la raison (« expiré le… », « émis pour… », « autorité inconnue ») et l'empreinte SHA-256 du certificat. Un certificat de confiance n'est accepté que si son empreinte est celle notée dans la connexion.
+- FTPS est en TLS 1.2 seul (`tls::config_tls12`) : les connexions des fichiers reprennent la session TLS de la connexion de contrôle, ce que `proftpd` et `vsftpd` exigent par défaut, et `rustls` ne sert chaque ticket TLS 1.3 qu'une fois (le troisième transfert était refusé). S3 garde les versions par défaut. Un serveur FTPS en TLS 1.3 seul serait refusé.
 - Écarté : `native-tls` (Schannel). Il vérifie aussi par Windows, mais rend mal la raison d'un échec et ne permet pas d'accepter un seul certificat par son empreinte.
 
 ### Le runtime : `tokio` dans `hold-remote`, sans processus d'aide
