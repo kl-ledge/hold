@@ -1935,6 +1935,7 @@
 }
 .hold-conn-bar {
   display: flex;
+  flex-wrap: wrap; /* (narrow, or the text enlarged: the buttons go under the line, never out of sight; spec) */
   align-items: center;
   gap: 8px;
   padding: 12px 32px;
@@ -1942,7 +1943,7 @@
   background: var(--at-side);
 }
 .hold-conn-status {
-  flex: 1;
+  flex: 1 1 160px;
   min-width: 0;
   padding-left: 4px;
   overflow: hidden;
