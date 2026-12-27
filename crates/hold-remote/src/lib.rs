@@ -1,5 +1,5 @@
-//! The remote sources that speak a network protocol (sources distantes, ADR 0008): SFTP now,
-//! FTP and S3 later. Each kind is a [`RemoteSource`](hold_engine::remote::RemoteSource) whose
+//! The remote sources that speak a network protocol (sources distantes, ADR 0008): SFTP and
+//! S3 now, FTP later. Each kind is a [`RemoteSource`](hold_engine::remote::RemoteSource) whose
 //! sessions run on one `tokio` runtime of two workers (choice 5), started at the first
 //! connection; `hold-engine` calls them blocking, from its own threads, never the window's.
 //!
@@ -7,6 +7,8 @@
 
 use std::sync::OnceLock;
 
+mod https;
+pub mod s3;
 pub mod sftp;
 
 /// The runtime of the remote sessions, started at the first connection (choice 5).

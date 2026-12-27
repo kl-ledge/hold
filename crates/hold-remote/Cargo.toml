@@ -12,6 +12,13 @@ hold-engine.workspace = true
 # russh's default, wants CMake and NASM
 russh = { version = "0.67", default-features = false, features = ["ring", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
 russh-sftp = "4"
+# S3 (choice 3): the AWS SDK without its default HTTPS client, which is on aws-lc-rs; rustls on
+# ring instead (choice 6). aws-config reads the profiles of %USERPROFILE%\.aws (keys, SSO,
+# credential_process) without Hold copying a key.
+aws-sdk-s3 = { version = "1", default-features = false, features = ["rt-tokio", "http-1x"] }
+aws-config = { version = "1", default-features = false, features = ["rt-tokio", "credentials-process", "sso"] }
+aws-smithy-http-client = { version = "1", default-features = false, features = ["rustls-ring"] }
+aws-smithy-runtime-api = { version = "1", default-features = false, features = ["client"] }
 sha2.workspace = true
 # (the runtime of choice 5: two workers, started at the first remote connection)
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros"] }
