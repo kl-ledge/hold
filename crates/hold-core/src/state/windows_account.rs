@@ -9,7 +9,7 @@ use std::path::Path;
 
 use super::accounts::address_of;
 use super::{Core, Effects};
-use crate::messages;
+use crate::messages::{self, Span};
 use crate::remote::connection::SmbAccount;
 use crate::remote::secret::server_not_forgotten;
 use crate::remote::windows::same_account;
@@ -54,8 +54,8 @@ impl Core {
             return fx;
         }
         let key = server.to_lowercase();
-        let hold_s = self.env.windows.uses_of(&key).iter().any(|u| u.hold);
-        if !hold_s {
+        // (Hold's own list: Windows may not list Hold's connections without a drive letter)
+        if !self.env.windows.hold_has(&key) {
             return fx;
         }
         if self.copies_on_server(&key) > 0 {
@@ -92,8 +92,8 @@ impl Core {
     /// Hold's, with another account than the session's. « Appliqué. Windows reste connecté à nas
     /// avec NAS\jdupont par le lecteur Z: : Hold utilisera ce compte tant que cet accès est
     /// ouvert. » `None` otherwise, or when Windows does not say the session's account: the form
-    /// keeps its own line.
-    pub fn connection_windows_line(&self, id: ConnectionId, created: bool) -> Option<String> {
+    /// keeps its own line. In pieces: the server, the account and the letter in Geist Mono.
+    pub fn connection_windows_line(&self, id: ConnectionId, created: bool) -> Option<Vec<Span>> {
         let server = windows_server(self.connection(id)?)?;
         let session = self.env.windows.session_account()?;
         let others: Vec<_> = (self.env.windows.uses_of(&server).into_iter())

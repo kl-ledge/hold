@@ -304,6 +304,11 @@ impl WindowsUses for WindowsConnections {
             })
             .collect()
     }
+
+    fn hold_has(&self, server: &str) -> bool {
+        let key = server.to_lowercase();
+        opened().iter().any(|o| o.server == key)
+    }
 }
 
 /// The session's account as `DOMAINE\moi` (`PC\moi` without a domain).

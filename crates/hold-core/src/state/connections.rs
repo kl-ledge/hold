@@ -59,6 +59,11 @@ pub struct FormAnswer {
     pub id: Option<ConnectionId>,
     /// « Appliqué. »…, after « Appliquer ».
     pub line: Option<String>,
+    /// The line after « Créer » or « Appliquer » while Windows stays connected to the server with
+    /// another account (PR 5, B), in pieces: the server, the account and the letter in Geist
+    /// Mono. The view shows it rather than `line`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spans: Option<Vec<crate::messages::Span>>,
     /// The refusals under the fields, the form staying open.
     pub refusals: Vec<FieldError>,
     /// The connection was removed meanwhile.
@@ -197,7 +202,7 @@ impl Core {
                 (
                     FormAnswer {
                         id: Some(id),
-                        line: self.connection_windows_line(id, true),
+                        spans: self.connection_windows_line(id, true),
                         ..FormAnswer::default()
                     },
                     fx,
@@ -223,10 +228,10 @@ impl Core {
                 let mut fx =
                     keep.map_or_else(Effects::default, |s| self.connection_remember(id, s));
                 fx.merge(self.forget_server_of(id, forget_server));
-                let line = self.connection_windows_line(id, false).unwrap_or(line);
                 (
                     FormAnswer {
                         line: Some(line),
+                        spans: self.connection_windows_line(id, false),
                         ..FormAnswer::default()
                     },
                     fx,

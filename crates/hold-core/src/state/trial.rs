@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Core, Effects};
 use crate::listing::ListError;
-use crate::messages::{self, Alert};
+use crate::messages::{self, Alert, Span};
 use crate::remote::address::Address;
 use crate::remote::book;
 use crate::remote::session::{self, Refusal};
@@ -57,6 +57,10 @@ pub enum TrialFailure {
     Refused(Refusal),
     /// It opened, and the start folder could not be listed.
     List(ListError),
+    /// Windows did not connect to the SMB server with the account typed (« Un autre compte »,
+    /// PR 5): the user or the password, another account Windows is connected with, or another
+    /// error.
+    Connect(super::ConnectError),
 }
 
 /// « Tester » and its line, as the form shows them.
@@ -71,6 +75,10 @@ pub struct TrialView {
     pub line: Option<Alert>,
     /// The line is an error, in coral.
     pub failed: bool,
+    /// The line in pieces, for an SMB connection: the server, the account, the share and the
+    /// drive letter in Geist Mono (PR 5). The view shows them rather than `line`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spans: Option<Vec<Span>>,
 }
 
 /// A test, under way or answered.
@@ -81,6 +89,7 @@ pub(crate) struct Trial {
     connection: Connection,
     line: Option<Alert>,
     failed: bool,
+    spans: Option<Vec<Span>>,
 }
 
 impl Core {
@@ -111,6 +120,7 @@ impl Core {
             connection: draft.clone(),
             line: None,
             failed: false,
+            spans: None,
         });
         fx.test.push(TrialJob {
             connection: draft,
@@ -136,7 +146,7 @@ impl Core {
         if trial.attempt != attempt || trial.line.is_some() {
             return;
         }
-        let (line, failed) = match result.map(Into::into) {
+        let ((line, spans), failed) = match result.map(Into::into) {
             Ok(tried) => (
                 success_line(&trial.connection, &tried, session_account.as_deref()),
                 false,
@@ -144,6 +154,7 @@ impl Core {
             Err(failure) => (failure_line(&trial.connection, failure, &*os_message), true),
         };
         trial.line = Some(line);
+        trial.spans = spans;
         trial.failed = failed;
     }
 
@@ -161,15 +172,20 @@ impl Core {
             busy,
             line: trial.line.clone(),
             failed: trial.failed,
+            spans: trial.spans.clone(),
         })
     }
 }
 
 /// What a test that did says: « Connexion réussie en 0,4 s. », or, for an SMB share Windows
 /// opened with another account than the session's, « Connexion réussie avec NAS\jdupont :
-/// 2 312 éléments dans \\nas\photos. » (PR 5, C).
-fn success_line(c: &Connection, tried: &Tried, session_account: Option<&str>) -> Alert {
-    let ok = || plain(&session::tried_ok(tried.took.as_secs_f64()));
+/// 2 312 éléments dans \\nas\photos. » (PR 5, C), with its pieces.
+fn success_line(
+    c: &Connection,
+    tried: &Tried,
+    session_account: Option<&str>,
+) -> (Alert, Option<Vec<Span>>) {
+    let ok = || (plain(&session::tried_ok(tried.took.as_secs_f64())), None);
     let crate::remote::ConnectionSettings::Smb { share, .. } = &c.settings else {
         return ok();
     };
@@ -179,28 +195,37 @@ fn success_line(c: &Connection, tried: &Tried, session_account: Option<&str>) ->
     if session_account.is_some_and(|s| crate::remote::windows::same_account(s, account)) {
         return ok();
     }
-    Alert {
-        before: messages::tried_with_account(account, count),
+    let spans = messages::tried_with_account(account, count, share.trim());
+    let line = Alert {
+        before: messages::joined(&spans[..3]),
         subject: share.trim().to_string(),
         after: ".".to_string(),
-    }
+    };
+    (line, Some(spans))
 }
 
-/// What a test that did not do says.
+/// What a test that did not do says, with its pieces when it names an SMB server.
 fn failure_line(
     c: &Connection,
     failure: TrialFailure,
     os_message: &dyn Fn(u32) -> String,
-) -> Alert {
+) -> (Alert, Option<Vec<Span>>) {
     let name = if c.name.trim().is_empty() {
         c.host()
     } else {
         c.name.clone()
     };
     // the form has a field for a password and an S3 secret key, none for a key's passphrase
+    // (and an SMB share's password with « Un autre compte », which has no slot of its own)
     let in_form = matches!(
         c.secret_slot(),
         Some(SecretSlot::Password | SecretSlot::SecretKey)
+    ) || matches!(
+        c.settings,
+        crate::remote::ConnectionSettings::Smb {
+            account: crate::remote::connection::SmbAccount::Other,
+            ..
+        }
     );
     let slot = c.secret_slot().unwrap_or(SecretSlot::Password);
     let refusal = match failure {
@@ -211,20 +236,35 @@ fn failure_line(
                 s => format!("/{s}"),
             };
             let shown = Address::named(c.kind(), &name, &start).to_string();
-            return messages::list_failed(error, Path::new(&shown), os_message)
+            let line = messages::list_failed(error, Path::new(&shown), os_message)
                 .unwrap_or_else(|| plain(""));
+            return (line, None);
         }
         TrialFailure::Refused(refusal) => refusal,
+        TrialFailure::Connect(super::ConnectError::Refused) => Refusal::SecretRefused,
+        // the words of the window « Se connecter à nas », as they are (design-ux, 1464f2b5)
+        TrialFailure::Connect(error) => {
+            let server = match &c.settings {
+                crate::remote::ConnectionSettings::Smb { share, .. } => {
+                    super::accounts::address_of(Path::new(share.trim())).map(|(_, s)| s)
+                }
+                _ => None,
+            }
+            .unwrap_or_else(|| c.host());
+            let spans = messages::connect_failed_spans(&error, &server, os_message);
+            return (plain(&messages::joined(&spans)), Some(spans));
+        }
     };
     if let Some(alert) = session::refusal_alert(&refusal, c) {
-        return alert;
+        return (alert, None);
     }
-    plain(&match refusal {
+    let line = plain(&match refusal {
         Refusal::NeedsSecret { .. } => session::secret_asked(&name, slot, in_form),
         Refusal::SecretRefused => session::secret_refused(&name, slot),
         Refusal::UnknownHost { .. } => session::tried_host_new(&name),
         _ => session::tried_key_changed(&name),
-    })
+    });
+    (line, None)
 }
 
 fn plain(text: &str) -> Alert {

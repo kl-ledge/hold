@@ -24,8 +24,14 @@ pub trait WindowsUses: Send + Sync {
     /// The session's account (`PC\moi`, `DOMAINE\moi`); `None` when Windows does not say.
     fn session_account(&self) -> Option<String>;
 
-    /// The connections Windows has to `server` (its name, any case) now.
+    /// The connections Windows has to `server` (its name, any case) now. Windows may leave out
+    /// a connection without a drive letter, or one whose account it does not say: never the
+    /// way to know whether Hold has an access ([`hold_has`](Self::hold_has) is).
     fn uses_of(&self, server: &str) -> Vec<ServerUse>;
+
+    /// Whether Hold opened a connection to `server` (its name, any case) that is still open:
+    /// from Hold's own list, not from what Windows lists (spec l.133, « l'accès est à Hold »).
+    fn hold_has(&self, server: &str) -> bool;
 }
 
 /// Whether `a` and `b` name the same account, as Windows compares them: without case.
@@ -41,6 +47,8 @@ pub fn same_account(a: &str, b: &str) -> bool {
 pub struct MemoryUses {
     session: Mutex<Option<String>>,
     uses: Mutex<Vec<(String, ServerUse)>>,
+    /// The servers Hold opened a connection to, in lower case, listed by Windows or not.
+    hold_s: Mutex<Vec<String>>,
 }
 
 impl MemoryUses {
@@ -49,10 +57,19 @@ impl MemoryUses {
         *self.session.lock().unwrap_or_else(PoisonError::into_inner) = account.map(String::from);
     }
 
-    /// Windows is connected to `server` by `one`.
+    /// Windows is connected to `server` by `one`; Hold's (`one.hold`) is in Hold's list too.
     pub fn add(&self, server: &str, one: ServerUse) {
+        if one.hold {
+            self.hold_opened(server);
+        }
         (self.uses.lock().unwrap_or_else(PoisonError::into_inner))
             .push((server.to_lowercase(), one));
+    }
+
+    /// Hold opened a connection to `server` that Windows does not list (one without a drive
+    /// letter, or whose account Windows does not say).
+    pub fn hold_opened(&self, server: &str) {
+        (self.hold_s.lock().unwrap_or_else(PoisonError::into_inner)).push(server.to_lowercase());
     }
 
     /// Windows' connections to `server` closed, Hold's only (`hold_only`) or all.
@@ -60,6 +77,7 @@ impl MemoryUses {
         let server = server.to_lowercase();
         (self.uses.lock().unwrap_or_else(PoisonError::into_inner))
             .retain(|(s, u)| *s != server || (hold_only && !u.hold));
+        (self.hold_s.lock().unwrap_or_else(PoisonError::into_inner)).retain(|s| *s != server);
     }
 }
 
@@ -78,6 +96,11 @@ impl WindowsUses for MemoryUses {
             .filter(|(s, _)| *s == server)
             .map(|(_, u)| u.clone())
             .collect()
+    }
+
+    fn hold_has(&self, server: &str) -> bool {
+        let server = server.to_lowercase();
+        (self.hold_s.lock().unwrap_or_else(PoisonError::into_inner)).contains(&server)
     }
 }
 
@@ -104,8 +127,12 @@ mod tests {
         w.add("nas", one(true));
         w.add("other", one(false));
         assert_eq!(w.uses_of("Nas").len(), 2);
+        assert!(w.hold_has("NAS") && !w.hold_has("other"));
         w.close("nas", true);
         assert_eq!(w.uses_of("nas"), vec![one(false)]);
+        assert!(!w.hold_has("nas"));
+        w.hold_opened("Other");
+        assert!(w.hold_has("other") && w.uses_of("other").len() == 1);
         assert_eq!(w.session_account(), None);
         w.set_session(Some(r"PC\moi"));
         assert_eq!(w.session_account().as_deref(), Some(r"PC\moi"));
