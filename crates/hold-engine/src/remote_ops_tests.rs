@@ -519,7 +519,16 @@ fn a_reception_tells_its_progress_tries_again_after_a_cut_and_asks_for_room_firs
     let film = vec![7u8; 300_000];
     s.server.put("/var/www/film.mkv", &film);
     // (no room said free: « Pas assez de place » is asked, answered « Continuer quand même »)
-    let mut ops = s.ops.with_received(received(&dir, Some(10)));
+    let looked = Arc::new(Mutex::new(0));
+    let count = looked.clone();
+    let mut ops = s.ops.with_received(Received {
+        temp: dir.clone(),
+        mark: Box::new(|_| Ok(())),
+        free: Box::new(move |_| {
+            *count.lock().unwrap() += 1;
+            Some(10)
+        }),
+    });
     let mending = s.server.clone();
     ops.pause = Box::new(move |_| mending.set_health(hold_core::remote::Health::Open));
     ops.waits = vec![Duration::ZERO; 3];
@@ -531,6 +540,11 @@ fn a_reception_tells_its_progress_tries_again_after_a_cut_and_asks_for_room_firs
     let told = ctl.last_progress().expect("its progress told");
     assert_eq!(told.total_bytes, film.len() as u64);
     assert_eq!(told.bytes, film.len() as u64);
+    assert_eq!(
+        *looked.lock().unwrap(),
+        1,
+        "the room looked at before receiving"
+    );
     dir.clear();
     let _ = std::fs::remove_dir_all(&root);
 }
