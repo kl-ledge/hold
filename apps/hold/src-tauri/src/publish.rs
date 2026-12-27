@@ -13,7 +13,7 @@ use hold_core::messages::OpenFailure;
 use hold_core::ops::OpId;
 use hold_core::settings::{Terminal, UiScale};
 use hold_core::snapshot::Snapshot;
-use hold_core::state::{AccountJob, AgentRowState, AgentsView, ConnectError};
+use hold_core::state::{AccountJob, AgentRowState, AgentsView, ConnectError, LetterJob};
 use hold_core::terminal::Installed;
 use hold_engine::hub::Outside;
 use hold_win::open::{OpenError, open_document, open_with_default};
@@ -248,6 +248,10 @@ impl Outside for TauriOut {
             job.password.expose(),
             job.remember,
         )
+    }
+
+    fn map_letter(&self, job: &LetterJob) -> Result<(), u32> {
+        hold_win::accounts::map_letter(&job.share, job.letter)
     }
 
     fn disconnect(&self) {

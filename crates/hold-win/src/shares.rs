@@ -30,14 +30,22 @@ const TYPE_MASK: u32 = 0xFF;
 
 /// What `dir`, the server `server` alone, holds, as folders. May block on a slow server: off the
 /// window's thread. The server is asked first whether it answers, as for a share's folder.
-pub(crate) fn list(dir: &Path, server: &str) -> Result<Vec<Entry>, ListError> {
+pub(crate) fn list(
+    dir: &Path,
+    server: &str,
+    on_step: &mut dyn FnMut(&'static str),
+) -> Result<Vec<Entry>, ListError> {
     if hold_core::path::is_wsl(dir) {
         let found = distributions();
         return Ok(found.iter().map(|name| folder(name, false)).collect());
     }
-    if crate::netprobe::server_of(dir).is_some_and(|s| !crate::netprobe::answers(&s)) {
-        return Err(ListError::ServerSilent);
+    if let Some(s) = crate::netprobe::server_of(dir) {
+        on_step(hold_core::listing::STEP_PROBE);
+        if !crate::netprobe::answers(&s) {
+            return Err(ListError::ServerSilent);
+        }
     }
+    on_step(hold_core::listing::STEP_SHARES);
     shares(server)
 }
 
