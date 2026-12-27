@@ -784,7 +784,12 @@ function ConnectionForm({
             {!other && kept && smbServer(text("share")) && (
               <FormRow
                 label=""
-                hint={`Windows l’a retenu pour ${kept} : tant qu’il est là, Hold et l’Explorateur se connectent à ${smbServer(text("share"))} avec ce compte, pas avec le vôtre.`}
+                hint={
+                  <>
+                    Windows l’a retenu pour <Mono>{kept}</Mono> : tant qu’il est là, Hold et l’Explorateur se connectent à{" "}
+                    <Mono>{smbServer(text("share"))}</Mono> avec ce compte, pas avec le vôtre.
+                  </>
+                }
               >
                 <Check
                   text={`Oublier le mot de passe de ${smbServer(text("share"))} retenu par Windows`}
@@ -819,7 +824,13 @@ function ConnectionForm({
                 </FormRow>
                 <FormRow
                   label=""
-                  hint={smbServer(text("share")) ? `C’est l’identifiant de ${smbServer(text("share"))} que l’Explorateur utilise aussi.` : undefined}
+                  hint={
+                    smbServer(text("share")) ? (
+                      <>
+                        C’est l’identifiant de <Mono>{smbServer(text("share"))}</Mono> que l’Explorateur utilise aussi.
+                      </>
+                    ) : undefined
+                  }
                 >
                   <Check
                     text="Retenir pour ce serveur dans le Gestionnaire d’identification de Windows"
@@ -873,11 +884,21 @@ function ConnectionForm({
 }
 
 /**
+ * A server, an account or a letter in a hint or a status line: Geist Mono (design-ux, PR 5: in the help and state
+ * sentences of the SMB form; never in a control's label).
+ * @param props - `children`.
+ * @returns The span.
+ */
+function Mono({ children }: { children: ReactNode }) {
+  return <span className="hold-conn-mono">{children}</span>;
+}
+
+/**
  * A line of the form: its label at left (128 px), its control, the hint under it (in coral for a refusal).
  * @param props - `label`; `hint`; `refused`; `children`.
  * @returns The line.
  */
-function FormRow({ label, hint, refused, children }: { label: string; hint?: string | undefined; refused?: boolean; children: ReactNode }) {
+function FormRow({ label, hint, refused, children }: { label: string; hint?: ReactNode; refused?: boolean; children: ReactNode }) {
   return (
     <>
       <span className="hold-conn-label">{label}</span>

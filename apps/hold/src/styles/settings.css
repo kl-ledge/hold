@@ -1920,6 +1920,10 @@
   line-height: 16px;
   color: var(--at-ink2);
 }
+/* the server, the account and the letter in a hint or a status line (design-ux, PR 5: Geist Mono, at the text's size) */
+.hold-conn-mono {
+  font-family: var(--hold-mono);
+}
 .hold-conn-hint[data-refused],
 .hold-conn-refusal,
 .hold-conn-status[data-failed] {
