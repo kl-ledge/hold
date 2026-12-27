@@ -139,12 +139,12 @@ impl Core {
         self.navigate(tab, &text)
     }
 
-    /// Tab `tab` has read its folder (`read`) or failed to: a letter waiting for the share of
-    /// that folder is given ([`Effects::letters`]) or dropped. Never with the connection: a share
-    /// that asks for an account has its letter given by [`on_account`](Self::on_account), once
-    /// connected; one that does not answer gets none, and its alert keeps « Réessayer »
-    /// (review-qa2, PR 4).
-    pub(super) fn letter_after(&mut self, tab: TabId, read: bool, fx: &mut Effects) {
+    /// Tab `tab` has read its folder: a letter waiting for the share of that folder is given
+    /// ([`Effects::letters`]). Never with the connection: a share that asks for an account has
+    /// its letter given by [`on_account`](Self::on_account), once connected; one that does not
+    /// answer gets none, its alert stays the listing's, and the letter waits for the share's
+    /// next reading (F5, or going back to it) (review-qa2, PR 4).
+    pub(super) fn letter_after(&mut self, tab: TabId, fx: &mut Effects) {
         let Some((p, t)) = self.locate(tab) else {
             return;
         };
@@ -155,9 +155,8 @@ impl Core {
         let Some(at) = self.letters_after.iter().position(|j| under(&j.share)) else {
             return;
         };
-        let job = self.letters_after.remove(at);
-        if read && self.tab(p, t).list.state == super::tab::ListState::Ready {
-            fx.letters.push(job);
+        if self.tab(p, t).list.state == super::tab::ListState::Ready {
+            fx.letters.push(self.letters_after.remove(at));
         }
     }
 }
