@@ -114,10 +114,11 @@ impl Core {
     /// the session once its share is read (decision 28, [`letter_after`](Self::letter_after); the
     /// share still opens by its address). Nothing for a connection gone or of a kind not offered.
     pub fn connection_open(&mut self, tab: TabId, id: ConnectionId) -> Effects {
-        match self.connection_start(id) {
-            Some(text) => self.navigate(tab, &text),
-            None => Effects::default(),
-        }
+        let Some(text) = self.connection_start(id) else {
+            return Effects::default();
+        };
+        self.letter_waits(id);
+        self.navigate(tab, &text)
     }
 
     /// Ctrl click, the middle button or « Ouvrir dans un nouvel onglet » on a connection of the
@@ -138,6 +139,8 @@ impl Core {
         let Some(dir) = dir else {
             return fx;
         };
+        // (a letter waits only for a share that opens, review-qa2)
+        self.letter_waits(id);
         self.focus(p, t, &mut fx);
         self.begin();
         self.open_dir_in_new_tab(p, t, dir, &mut fx);
@@ -145,9 +148,8 @@ impl Core {
         fx
     }
 
-    /// Where connection `id` opens, its letter waiting for its share's first reading; `None` for
-    /// a connection gone or of a kind not offered.
-    fn connection_start(&mut self, id: ConnectionId) -> Option<String> {
+    /// Where connection `id` opens; `None` for a connection gone or of a kind not offered.
+    fn connection_start(&self, id: ConnectionId) -> Option<String> {
         let c = self.connection(id)?;
         if !is_offered(self.env.offered, c.kind()) {
             return None;
@@ -163,12 +165,16 @@ impl Core {
             Some(p) => p.to_string_lossy().into_owned(),
             None => path,
         };
+        Some(text)
+    }
+
+    /// Connection `id`'s letter waits for its share's first reading ([`letter_after`](Self::letter_after)).
+    fn letter_waits(&mut self, id: ConnectionId) {
         if let Some(job) = self.connection_letter(id) {
             self.letters_after
                 .retain(|j| !path::same(&j.share, &job.share));
             self.letters_after.push(job);
         }
-        Some(text)
     }
 
     /// Tab `tab` has read its folder: a letter waiting for the share of that folder is given
