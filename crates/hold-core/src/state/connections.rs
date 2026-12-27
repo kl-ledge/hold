@@ -157,6 +157,14 @@ impl Core {
     /// is Windows' own for the server (decision 17); `None` for any other connection.
     pub fn connection_delete_forget(&self, id: ConnectionId) -> Option<String> {
         let server = smb_server(self.book.find(id)?)?;
+        // (another connection to that server still uses it: no box, review-qa PR 3)
+        let shared = (self.book.connections().iter())
+            .filter(|c| c.id != id)
+            .filter_map(smb_server)
+            .any(|s| s.eq_ignore_ascii_case(&server));
+        if shared {
+            return None;
+        }
         Some(format!(
             "Oublier aussi le mot de passe de {server} retenu par Windows"
         ))
@@ -178,7 +186,9 @@ impl Core {
         forget: bool,
     ) -> Result<Effects, BookError> {
         let secrets = self.env.secrets.clone();
-        let server = (self.book.find(id)).and_then(smb_server).filter(|_| forget);
+        let server = (self.connection_delete_forget(id).and(self.book.find(id)))
+            .and_then(smb_server)
+            .filter(|_| forget);
         let (_, mut alert) = self.book.delete(id, secrets.as_ref())?;
         if let Some(server) = server
             && let Err(e) = secrets.forget_server(&server)

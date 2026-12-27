@@ -273,8 +273,11 @@ pub(crate) fn asks_again_plainly(code: u32) -> bool {
 }
 
 /// Whether the SMB share of `dir` refuses the session's account, before an operation goes
-/// there: another account is then asked for. `false` off a share, on a silent server (the
-/// operation says so itself) and when the share opens. Blocks on the network: off the
+/// there: another account is then asked for. The deepest folder of `dir` that exists is looked
+/// at, not the share's root, which a personal share (`\\nas\homes`) may not let list while the
+/// folder written to is open (review-qa, PR 3). `false` off a share, on a silent server (the
+/// operation says so itself), when that folder opens, and when it is denied below a root that
+/// opens (that folder's own rights, which the operation reports). Blocks on the network: off the
 /// window's thread.
 pub fn share_refuses_account(dir: &Path) -> bool {
     let Some(share) = hold_core::path::root(dir) else {
@@ -286,16 +289,30 @@ pub fn share_refuses_account(dir: &Path) -> bool {
     if crate::netprobe::server_of(&share).is_some_and(|s| !crate::netprobe::answers(&s)) {
         return false;
     }
-    let mut data = WIN32_FIND_DATAW::default();
-    let pattern = long_path(&share.join("*"));
-    match find_first(&pattern, &mut data, FindExInfoBasic, FIND_FIRST_EX_FLAGS(0)) {
-        Ok(handle) => {
-            // SAFETY: closes the search opened above, once.
-            // https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-findclose
-            let _ = unsafe { FindClose(handle) };
-            false
+    let mut at = dir.to_path_buf();
+    loop {
+        let mut data = WIN32_FIND_DATAW::default();
+        let pattern = long_path(&at.join("*"));
+        let code = match find_first(&pattern, &mut data, FindExInfoBasic, FIND_FIRST_EX_FLAGS(0)) {
+            Ok(handle) => {
+                // SAFETY: closes the search opened above, once.
+                // https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-findclose
+                let _ = unsafe { FindClose(handle) };
+                return false;
+            }
+            Err(code) => code,
+        };
+        let root = hold_core::path::same(&at, &share);
+        // ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND: not there yet, its parent is looked at
+        if matches!(code, 2 | 3) && !root {
+            match at.parent() {
+                Some(parent) => at = parent.to_path_buf(),
+                None => return false,
+            }
+            continue;
         }
-        Err(code) => refuses_the_account(&share, code),
+        // (denied to a folder of a share whose root opens: that folder's own rights)
+        return refuses_the_account(&at, code);
     }
 }
 

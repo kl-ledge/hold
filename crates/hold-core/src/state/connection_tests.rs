@@ -175,15 +175,17 @@ fn deleting_an_smb_connection_forgets_the_server_s_password_only_when_asked() {
         .connection_create(smb("dev", r"\\dev", SmbAccount::Windows), None)
         .unwrap();
     let (vps, _) = core.connection_create(sftp("vps", "vps"), None).unwrap();
+    // no box while another connection to nas still uses its password
+    assert_eq!(core.connection_delete_forget(kept), None);
+    core.connection_delete(kept, true).unwrap();
+    assert!(store.servers_forgotten().is_empty(), "still used by films");
     assert_eq!(
-        core.connection_delete_forget(kept).as_deref(),
+        core.connection_delete_forget(gone).as_deref(),
         Some("Oublier aussi le mot de passe de nas retenu par Windows")
     );
     // no box: the session's account, or a secret of Hold's own
     assert_eq!(core.connection_delete_forget(windows), None);
     assert_eq!(core.connection_delete_forget(vps), None);
-    core.connection_delete(kept, false).unwrap();
-    assert!(store.servers_forgotten().is_empty());
     core.connection_delete(windows, true).unwrap();
     assert!(store.servers_forgotten().is_empty());
     core.connection_delete(gone, true).unwrap();

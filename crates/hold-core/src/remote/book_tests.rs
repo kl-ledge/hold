@@ -486,3 +486,14 @@ fn a_connection_of_a_day_keeps_no_secret() {
     assert!(store.targets().is_empty(), "{:?}", store.targets());
     assert_eq!(recall(&store, &day, SecretSlot::Password).unwrap(), None);
 }
+
+/// « jdupont », « NAS\\jdupont » and « jdupont@nas.lan » are one account on « nas »: not a second
+/// one (review-qa, PR 3, finding 4).
+#[test]
+fn one_account_written_three_ways_is_not_a_second_one() {
+    use super::same_account;
+    assert!(same_account("nas", "jdupont", r"NAS\jdupont"));
+    assert!(same_account("nas", "JDupont@dom.lan", r"DOM\jdupont"));
+    assert!(!same_account("nas", "jdupont", r"DOM\jdupont"));
+    assert!(!same_account("nas", r"NAS\jdupont", r"NAS\autre"));
+}
