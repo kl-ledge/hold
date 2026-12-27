@@ -27,6 +27,12 @@ Les choix ci-dessous sont ceux du plan (« Laissé à l'équipe », choix 1 à 7
   - `russh-sftp` expose les extensions `check-file` et `statvfs@openssh.com` (espace libre de la puce) ;
   - l'agent OpenSSH de Windows (`\\.\pipe\openssh-ssh-agent`) marche comme dans rustyfiles ;
   - version retenue et poids sur `hold.exe`.
+- **Constaté dans la PR 7 (2026-12-27) :**
+  - retenus : `russh` **0.67.1** (sans les fonctions par défaut : `ring`, AES-CTR et AES-GCM, ECDH et ML-KEM, clés ECDSA et RSA, clés chiffrées, SHA-1 pour les vieux serveurs) et `russh-sftp` **4.0.0** ; les tests passent avec 0.67.1, 0.66 n'a pas été gardée. Ils ajoutent 76 crates à `Cargo.lock`, toutes de licences permises par `deny.toml` ;
+  - `russh-sftp` n'expose pas `check-file` en propre : Hold l'envoie par sa requête `extended` (« check-file-name », SHA-256) et lit la réponse lui-même. `statvfs@openssh.com` est exposé. OpenSSH (atmoz/sftp, `tools/remote-test`) a `statvfs` mais pas `check-file` : sans lui, un envoi coupé repart du début (« repris depuis le début »), jamais d'une reprise non vérifiée ;
+  - le renommage simple d'OpenSSH refuse un nom pris : le sondage par connexion se fait dans le dossier du premier renommage (le dossier personnel d'un compte chrooté n'est pas inscriptible) ; `posix-rename@openssh.com`, qui remplace, n'est jamais appelé ;
+  - **poids sur `hold.exe` : non mesuré.** Il ne se mesure qu'en construisant `hold.exe` sous Windows, et l'application ne dépend pas encore de `hold-remote` (la PR 7 est inerte) : le poids arrivera avec la PR qui l'y branche (PR 9, qui met SFTP dans `offered_kinds`), mesuré par sa construction `ci-windows` ;
+  - **non vérifié ici :** l'agent OpenSSH de Windows (`\\.\pipe\openssh-ssh-agent`), faute de Windows sur la machine de l'équipe ; `ci-windows` compile ce chemin, la recette l'essaie.
 
 ### S3 : le SDK d'AWS
 

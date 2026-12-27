@@ -3,7 +3,7 @@
 #
 # Linux checks: what does not need Windows.
 #
-# hold-core, hold-engine, hold-archive and hold-mcp (without their Windows calls) run here. hold-win is empty off
+# hold-core, hold-engine, hold-archive, hold-mcp and hold-remote (without their Windows calls) run here. hold-win is empty off
 # Windows and the app (Tauri) needs GTK on Linux: both are built and tested by
 # ci-windows.yml. Do not install GTK or WebKit to widen this job.
 name: CI
@@ -67,10 +67,10 @@ jobs:
 
       # --locked fails if Cargo.lock is stale for any workspace crate.
       - name: Clippy
-        run: cargo clippy -p hold-core -p hold-engine -p hold-archive -p hold-mcp --all-targets --locked -- -D warnings
+        run: cargo clippy -p hold-core -p hold-engine -p hold-archive -p hold-mcp -p hold-remote --all-targets --locked -- -D warnings
 
       - name: Test
-        run: cargo test -p hold-core -p hold-engine -p hold-archive -p hold-mcp --locked
+        run: cargo test -p hold-core -p hold-engine -p hold-archive -p hold-mcp -p hold-remote --locked
 
       - name: Typecheck
         run: pnpm -r exec tsc --noEmit
@@ -113,6 +113,39 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           overwrite: true
+
+  # The remote sources against real servers in containers (tools/remote-test): what the
+  # doubles in memory of `linux` cannot show, a real server's rename, cut and host keys.
+  remote:
+    name: remote
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, 2026-12
+        with:
+          toolchain: stable
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      # (on its subnet, 10.80.15.0/24, which up.sh checks is free; never one Docker picks)
+      - name: Start the test servers
+        run: tools/remote-test/up.sh
+
+      - name: Test against them
+        env:
+          HOLD_REMOTE_TESTS: "1"
+        run: cargo test -p hold-remote --locked -- --ignored
+
+      - name: Stop them
+        if: always()
+        run: tools/remote-test/up.sh down
 
   deny:
     name: cargo-deny

@@ -159,6 +159,11 @@
       "context": "list"
     },
     {
+      "keys": "Ctrl+Shift+F",
+      "action": "disconnect",
+      "context": "list"
+    },
+    {
       "keys": "Ctrl+L",
       "action": "editPath",
       "context": "list"

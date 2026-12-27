@@ -660,6 +660,10 @@ fn merge(all: &mut Outcome, part: Outcome) {
         copy,
         program,
         cut_kept,
+        verified,
+        kept_sources,
+        kept_old,
+        restarted,
         account,
     } = part;
     all.done.extend(done);
@@ -680,6 +684,11 @@ fn merge(all: &mut Outcome, part: Outcome) {
     all.copy = all.copy.take().or(copy);
     all.program |= program;
     all.cut_kept |= cut_kept;
+    // (a server's: the disk's parts never set them)
+    all.verified |= verified;
+    all.kept_sources.extend(kept_sources);
+    all.kept_old.extend(kept_old);
+    all.restarted += restarted;
     all.account = all.account.take().or(account);
 }
 
@@ -2397,6 +2406,10 @@ mod tests {
             copy: (n == 1).then(|| "copie".into()),
             program: n == 1,
             cut_kept: n == 1,
+            verified: n == 1,
+            kept_sources: vec![PathBuf::from(format!("source {n}"))],
+            kept_old: vec![PathBuf::from(format!("ancien {n}"))],
+            restarted: 1,
             account: (n == 1).then(|| r"\\nas\photos".into()),
         };
         let mut all = Outcome::default();
@@ -2408,6 +2421,11 @@ mod tests {
         assert_eq!((all.links, all.links_named.len()), (30, LINKS_NAMED));
         assert_eq!(all.links_named[..15], one.links_named);
         assert!(all.cancelled && all.unverified && all.open_ended && all.program && all.cut_kept);
+        assert!(all.verified);
+        assert_eq!(
+            (all.kept_sources.len(), all.kept_old.len(), all.restarted),
+            (2, 2, 2)
+        );
         let once = (all.fatal, all.locked, all.archive, all.copy, all.account);
         assert_eq!(
             once,

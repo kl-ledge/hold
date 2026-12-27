@@ -209,8 +209,12 @@ impl Core {
             Action::OpenTerminal => {
                 let at = self.tab(p, t);
                 let (tab, results) = (at.id, at.results_disk_folder());
-                // (a terminal cannot start inside an archive: beside it; nor in results)
-                let dir = results.unwrap_or_else(|| self.disk_folder(p, t));
+                // (a terminal cannot start inside an archive: beside it; nor in results; nor on
+                // a server, where SFTP's is `ssh` and the local folder one of the history)
+                let (dir, ssh) = match self.remote_terminal(p, t) {
+                    Some(remote) => remote,
+                    None => (results.unwrap_or_else(|| self.disk_folder(p, t)), None),
+                };
                 let chosen = self.prefs.command_line.terminal.as_ref();
                 // (none chosen: the default that is there, without alert; not found yet:
                 // the one chosen as it is, or Windows Terminal and PowerShell 7)
@@ -233,6 +237,7 @@ impl Core {
                     dir,
                     terminal,
                     fell_back,
+                    ssh,
                 });
             }
             Action::OtherPane => {
@@ -369,6 +374,7 @@ impl Core {
             }
             // the popup is the view's; over a hidden pane, the quick view leaves its place (with
             // one pane, both popups are that pane's)
+            Action::Disconnect => fx.merge(self.remote_disconnect()),
             Action::DrivesLeft | Action::DrivesRight => {
                 if self.shown() == 2 {
                     self.uncover(usize::from(action == Action::DrivesRight), &mut fx);
@@ -1944,6 +1950,54 @@ impl Core {
         } else {
             self.panes[p].active = next;
         }
+    }
+}
+
+impl Core {
+    /// Ctrl Alt T on a remote pane: the local folder the terminal starts in (the last local one
+    /// of the tab's history, else the other pane's, else none: empty) and, on SFTP, `ssh` on
+    /// its server in its folder. `None` on a local pane.
+    fn remote_terminal(
+        &self,
+        p: usize,
+        t: usize,
+    ) -> Option<(PathBuf, Option<crate::terminal::Ssh>)> {
+        use crate::remote::connection::SftpAuth;
+        use crate::remote::{ConnectionSettings, RemoteKind, RemoteLocation};
+        let at = RemoteLocation::from_path(self.tab(p, t).path())?;
+        let local = |path: &Path| RemoteLocation::from_path(path).is_none();
+        let other = (self.panes.len() > 1).then(|| {
+            let pane = &self.panes[1 - p.min(1)];
+            pane.tabs[pane.active].path().to_path_buf()
+        });
+        let dir = (self.tab(p, t).history.back_entries())
+            .find(|path| local(path))
+            .map(Path::to_path_buf)
+            .or(other.filter(|path| local(path)))
+            .unwrap_or_default();
+        let ssh = match (
+            at.kind,
+            self.any_connection(at.connection).map(|c| &c.settings),
+        ) {
+            (
+                RemoteKind::Sftp,
+                Some(ConnectionSettings::Sftp {
+                    host,
+                    port,
+                    user,
+                    auth,
+                    key,
+                }),
+            ) => Some(crate::terminal::Ssh {
+                host: host.clone(),
+                port: *port,
+                user: user.clone(),
+                key: (*auth == SftpAuth::Key && !key.is_empty()).then(|| key.clone()),
+                dir: at.path.clone(),
+            }),
+            _ => None,
+        };
+        Some((dir, ssh))
     }
 }
 

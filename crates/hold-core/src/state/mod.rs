@@ -575,6 +575,9 @@ pub struct TerminalJob {
     pub terminal: crate::settings::Terminal,
     /// The one chosen was not there: the one opened is the default.
     pub fell_back: bool,
+    /// On an SFTP pane: `ssh` on its server, in its folder; `dir` is then a local folder of the
+    /// tab's history, or the other pane's, or none (empty).
+    pub ssh: Option<crate::terminal::Ssh>,
 }
 
 impl Effects {

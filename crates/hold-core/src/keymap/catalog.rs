@@ -185,6 +185,12 @@ pub static CATALOG: &[CatalogLine] = &[
         None,
     ),
     line(
+        "Se déconnecter de la source du volet",
+        KeyCategory::Navigation,
+        Action::Disconnect,
+        None,
+    ),
+    line(
         "Aller à la barre d’adresse",
         KeyCategory::Navigation,
         Action::EditPath,

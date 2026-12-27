@@ -636,6 +636,157 @@ fn leaving_a_connection_sends_its_tabs_back_to_their_last_local_folder() {
 }
 
 #[test]
+fn ctrl_shift_f_leaves_the_connection_of_the_pane() {
+    let (mut core, _) = core();
+    on_vps(&mut core);
+    let fx = core.act(crate::keymap::Action::Disconnect, 10, 1);
+    assert_eq!(fx.disconnect, vec![C1]);
+    assert_eq!(here(&core), PathBuf::from(r"D:\Projets"));
+    // nothing on a local folder
+    let fx = core.act(crate::keymap::Action::Disconnect, 10, 1);
+    assert!(fx.disconnect.is_empty());
+}
+
+#[test]
+fn ctrl_alt_t_on_an_sftp_pane_is_ssh_in_its_folder() {
+    let (mut core, _) = core();
+    on_vps(&mut core);
+    let job = core
+        .act(crate::keymap::Action::OpenTerminal, 10, 1)
+        .terminal
+        .unwrap();
+    // the terminal starts in the last local folder of the tab
+    assert_eq!(job.dir, PathBuf::from(r"D:\Projets"));
+    let ssh = job.ssh.expect("ssh on the server");
+    assert_eq!(
+        (
+            ssh.host.as_str(),
+            ssh.port,
+            ssh.user.as_str(),
+            ssh.key,
+            ssh.dir.as_str()
+        ),
+        ("vps-prod.exemple.fr", 22, "deploy", None, "/var/www/css")
+    );
+    // on a local folder, the terminal as before
+    core.act(crate::keymap::Action::Disconnect, 10, 1);
+    let job = core
+        .act(crate::keymap::Action::OpenTerminal, 10, 1)
+        .terminal
+        .unwrap();
+    assert!(job.ssh.is_none());
+    assert_eq!(job.dir, PathBuf::from(r"D:\Projets"));
+}
+
+#[test]
+fn ctrl_z_of_a_folder_made_on_a_server_asks_its_permanent_deletion() {
+    use crate::keymap::Action;
+    use crate::ops::{Done, OnConflict, Outcome, Stamp, Work};
+    let (mut core, _) = core();
+    on_vps(&mut core);
+    core.act(Action::NewFolder, 10, 1);
+    let fx = core.dialog_submit("img", OnConflict::Ask, false, core.dialog_shown());
+    let job = fx.ops[0].clone();
+    let img = www("/var/www/css/img");
+    assert_eq!(job.work, Work::NewFolder { path: img.clone() });
+    let stamp = Stamp {
+        dir: true,
+        size: 0,
+        modified_ms: 7,
+        id: None,
+    };
+    core.on_op_done(
+        job.id,
+        Outcome {
+            done: vec![Done::Created { path: img.clone() }],
+            seen: vec![(img.clone(), stamp)],
+            ..Outcome::default()
+        },
+    );
+    // no recycle bin there: the « Supprimer définitivement » window, nothing started yet
+    let fx = core.act(Action::Undo, 10, 1);
+    assert!(fx.ops.is_empty());
+    let d = core.snapshot().dialog.expect("the window");
+    assert_eq!(d.kind, crate::ops::view::DialogKind::Delete);
+    // closed without deleting: the undo can be asked again
+    core.dialog_cancel(core.dialog_shown());
+    assert!(core.snapshot().ops.can_undo);
+    core.act(Action::Undo, 10, 1);
+    let fx = core.dialog_submit("", OnConflict::Ask, false, core.dialog_shown());
+    // (the undo's steps, the folder's with what it was left as: the server deletes it only so)
+    assert_eq!(
+        fx.ops[0].work,
+        Work::Steps(vec![crate::ops::Step::Recycle(img, Some(stamp))])
+    );
+    assert!(!core.snapshot().ops.can_undo);
+}
+
+/// A folder `img` made on vps-prod, its operation done, with `stamp` if any.
+fn made_on_vps(core: &mut Core, stamp: Option<crate::ops::Stamp>) -> PathBuf {
+    use crate::keymap::Action;
+    use crate::ops::{Done, OnConflict, Outcome};
+    core.act(Action::NewFolder, 10, 1);
+    let fx = core.dialog_submit("img", OnConflict::Ask, false, core.dialog_shown());
+    let img = www("/var/www/css/img");
+    core.on_op_done(
+        fx.ops[0].id,
+        Outcome {
+            done: vec![Done::Created { path: img.clone() }],
+            seen: stamp.into_iter().map(|s| (img.clone(), s)).collect(),
+            ..Outcome::default()
+        },
+    );
+    img
+}
+
+#[test]
+fn ctrl_z_of_a_server_s_folder_never_deletes_in_the_archive_of_the_active_tab() {
+    use crate::keymap::Action;
+    use crate::ops::{OnConflict, Stamp, Work};
+    let (mut core, _) = core();
+    on_vps(&mut core);
+    made_on_vps(
+        &mut core,
+        Some(Stamp {
+            dir: true,
+            size: 0,
+            modified_ms: 7,
+            id: None,
+        }),
+    );
+    // the active tab now in an archive that can be changed, with an `img` in it
+    let (p, t) = core.active();
+    let tab = core.tab_mut(p, t);
+    tab.place = crate::archive::Place::Archive(crate::archive::ArchivePlace {
+        file: PathBuf::from(r"D:\a.zip"),
+        inner: "css".into(),
+        kind: "zip".into(),
+        editable: true,
+    });
+    core.act(Action::Undo, 10, 1);
+    let fx = core.dialog_submit("", OnConflict::Ask, false, core.dialog_shown());
+    assert_eq!(fx.ops.len(), 1, "{fx:?}");
+    assert!(
+        matches!(&fx.ops[0].work, Work::Steps(_)),
+        "never the archive's: {:?}",
+        fx.ops[0].work
+    );
+}
+
+#[test]
+fn ctrl_z_of_what_a_server_gave_no_trace_of_still_moves_the_history_on() {
+    use crate::keymap::Action;
+    let (mut core, _) = core();
+    on_vps(&mut core);
+    made_on_vps(&mut core, None);
+    // nothing to ask about: the steps go, and say what they left
+    let fx = core.act(Action::Undo, 10, 1);
+    assert!(core.snapshot().dialog.is_none());
+    assert!(matches!(&fx.ops[0].work, crate::ops::Work::Steps(_)));
+    assert!(!core.snapshot().ops.can_undo, "not given back for ever");
+}
+
+#[test]
 fn leaving_with_copies_under_way_asks_first() {
     let (mut core, _) = core();
     let op = copy_through_vps(&mut core);

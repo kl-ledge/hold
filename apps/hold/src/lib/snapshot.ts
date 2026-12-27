@@ -110,6 +110,7 @@ export type Action =
   | "contextMenu"
   | "undo"
   | "redo"
+  | "disconnect"
   | "showQueue"
   | "showAgents"
   | "pauseAll"

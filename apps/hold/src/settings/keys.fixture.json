@@ -6,7 +6,7 @@
       {
         "id": "navigation",
         "label": "Navigation",
-        "count": 20,
+        "count": 21,
         "notYet": 0
       },
       {
@@ -241,6 +241,28 @@
           },
           {
             "action": "drivesRight",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "disconnect",
+        "label": "Se déconnecter de la source du volet",
+        "category": "navigation",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "disconnect",
+            "slot": 0,
+            "keys": "Ctrl+Shift+F",
+            "shown": "Ctrl Maj F"
+          },
+          {
+            "action": "disconnect",
             "slot": 1,
             "keys": null,
             "shown": null
