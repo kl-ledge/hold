@@ -115,6 +115,7 @@ fn list_drives_except(skip: u32) -> Vec<Drive> {
                 total: 0,
                 free: 0,
                 no_media: false,
+                share: None,
             })
         })
         .collect();
@@ -122,13 +123,11 @@ fn list_drives_except(skip: u32) -> Vec<Drive> {
     if drives.iter().any(|d| d.kind == DriveKind::Network) {
         let mapped = mapped_drives();
         for d in drives.iter_mut().filter(|d| d.kind == DriveKind::Network) {
-            if let Some(name) = mapped
-                .iter()
-                .find(|(l, _)| *l == d.letter)
-                .and_then(|(_, share)| share_label(share))
-            {
+            let share = mapped.iter().find(|(l, _)| *l == d.letter);
+            if let Some(name) = share.and_then(|(_, share)| share_label(share)) {
                 d.label = name;
             }
+            d.share = share.map(|(_, share)| share.clone());
         }
     }
     drives
@@ -229,6 +228,7 @@ fn volume_of(letter: char, kind: DriveKind) -> Drive {
         total,
         free,
         no_media,
+        share: None,
     }
 }
 

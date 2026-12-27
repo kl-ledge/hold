@@ -298,6 +298,7 @@ fn drive(root: &Path, kind: DriveKind) -> Drive {
         total: 0,
         free: 0,
         no_media: false,
+        share: None,
     }
 }
 

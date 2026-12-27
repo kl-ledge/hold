@@ -934,6 +934,7 @@ fn drives_show_their_free_space_and_the_current_one() {
         total,
         free,
         no_media: false,
+        share: None,
     };
     let drives = vec![
         d('C', "Système", 1000, 250),
