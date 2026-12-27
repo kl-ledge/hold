@@ -224,6 +224,8 @@ export interface TabTitle {
   title: string;
   /** A padlock before the title. */
   locked: boolean;
+  /** A remote folder's kind, its icon before the title (sources distantes); `null` for a local folder and an SMB share. */
+  kind: RemoteKind | null;
 }
 
 /** A segment of the path line. */
@@ -286,6 +288,8 @@ export interface TabView {
   favorite: boolean;
   /** The alert line, until the next action. */
   alert: Alert | null;
+  /** « Réessayer » at the end of the alert line, when a connection did not open (the host does not answer, its name is not found). */
+  retry: string | null;
   /** The history popup (Alt ↓): the tab's last 20 distinct folders, the most recent first, the open one at step 0. */
   history: HistoryPlace[];
   /** The entry being renamed in the list (Shift F6), or `null`. */
@@ -852,6 +856,10 @@ export interface Snapshot {
   favorites: FavoriteView[];
   /** The saved remote connections and their groups (sources distantes): nothing shows them yet. Never a secret. */
   connections: ConnectionsView;
+  /** The remote kinds offered: a saved connection of another kind has no line in the drives' window. */
+  offeredKinds: RemoteKind[];
+  /** Paramètres › Connexions is there: « Nouvelle connexion… », « Gérer les connexions… » and F4 in the drives' window open it. */
+  connectionsSettings: boolean;
   /** The operations: the copies window, its indicator, the question asked, undo and redo. */
   ops: OpsView;
   /** The « Agents » panel and its indicator, or `null` until an agent came: no indicator then. */
@@ -1051,6 +1059,8 @@ export interface ConnectionView {
   kind: RemoteKind;
   /** Its group, or `null` among those without one. */
   group: string | null;
+  /** Its line under the name in the drives' window (`deploy@vps-prod.exemple.fr`, `photos-famille · eu-west-3`). Never a secret. */
+  address: string;
 }
 
 /** How a remote connection's session is: connecting at a step (as the kind words it), open, slow, lost with the tries made (3: only « Reconnecter » is left). */

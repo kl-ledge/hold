@@ -5,13 +5,15 @@
         "id": "c1",
         "name": "vps-prod",
         "kind": "sftp",
-        "group": null
+        "group": null,
+        "address": "deploy@vps-prod.exemple.fr"
       },
       {
         "id": "c2",
         "name": "aws-perso",
         "kind": "sftp",
-        "group": null
+        "group": null,
+        "address": "moi@backup.exemple.fr"
       }
     ],
     "groups": [],

@@ -461,3 +461,17 @@ test("the remote sessions, their states and questions, pass the guard; a secret'
   expect(isSnapshot({ ...fixture, connections: { ...sessions.connections, trial: { ...trial, busy: "non" } } })).toBe(false);
   expect(isSnapshot({ ...fixture, connections: { ...sessions.connections, trial: null } })).toBe(true);
 });
+
+test("each connection has its address line; the kinds offered and Paramètres › Connexions pass the guard", () => {
+  const list = sessions.connections.list;
+  expect(list.length).toBeGreaterThan(0);
+  expect(list.every((c) => typeof c.address === "string")).toBe(true);
+  const noAddress = Object.fromEntries(Object.entries(list[0]!).filter(([k]) => k !== "address"));
+  expect(isSnapshot({ ...fixture, connections: { ...sessions.connections, list: [noAddress] } })).toBe(false);
+  expect(fixture.offeredKinds).toEqual([]);
+  expect(fixture.connectionsSettings).toBe(false);
+  expect(isSnapshot({ ...fixture, offeredKinds: ["sftp", "smb"] })).toBe(true);
+  expect(isSnapshot({ ...fixture, offeredKinds: ["webdav"] })).toBe(false);
+  expect(isSnapshot({ ...fixture, offeredKinds: undefined })).toBe(false);
+  expect(isSnapshot({ ...fixture, connectionsSettings: "non" })).toBe(false);
+});

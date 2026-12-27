@@ -13,6 +13,10 @@ use super::{Core, Effects};
 use crate::remote::book::{self, BookError};
 use crate::remote::{Connection, ConnectionId, RemoteKind, Secret, SecretSlot};
 
+/// Paramètres › Connexions is there (plan, PR 5): until then the drives' window has neither
+/// « Nouvelle connexion… » nor « Gérer les connexions… », and F4 there does nothing.
+pub const CONNECTIONS_SETTINGS: bool = false;
+
 /// A saved connection, as the drives' window and Paramètres list it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -25,6 +29,8 @@ pub struct ConnectionView {
     pub kind: RemoteKind,
     /// Its group; `None`, among those without one.
     pub group: Option<String>,
+    /// Its line under the name in the drives' window ([`Connection::address_line`]).
+    pub address: String,
 }
 
 /// The saved connections, in the order they are shown (decision 38), and the groups.
@@ -52,6 +58,7 @@ impl Core {
                     name: c.name.clone(),
                     kind: c.kind(),
                     group: c.group.clone(),
+                    address: c.address_line(),
                 })
                 .collect(),
             groups: self.book.groups().to_vec(),

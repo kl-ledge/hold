@@ -2567,7 +2567,7 @@ impl Core {
                 if let Some(reason) = self.ops.queue.wait_reason(op.id) {
                     waiting.push(OpCard {
                         id: op.id,
-                        title: op.title.clone(),
+                        title: self.with_addresses(&op.title),
                         state: CardState::Waiting,
                         percent: 0,
                         status: words::WAITING.to_string(),
@@ -2719,7 +2719,12 @@ impl Core {
                                 true => words::limited(&speed),
                                 false => speed,
                             };
-                            words::running_detail(&speed, eta.as_deref())
+                            let detail = words::running_detail(&speed, eta.as_deref());
+                            // (a reception says its source first: `depuis aws-perso · …`)
+                            match self.received_from(&op.work) {
+                                Some(from) => format!("depuis {from} · {detail}"),
+                                None => detail,
+                            }
                         }
                         None => words::PREPARING.to_string(),
                     }
@@ -2735,11 +2740,12 @@ impl Core {
         };
         OpCard {
             id: op.id,
-            title: op.title.clone(),
+            // (a remote path is written as its address: `→ sftp://vps-prod/var/www/site`)
+            title: self.with_addresses(&op.title),
             state,
             percent,
             status,
-            detail,
+            detail: self.with_addresses(&detail),
             errors: op.failures.clone(),
             close: state == CardState::Errors || (state == CardState::Done && op.stays()),
         }
@@ -2836,6 +2842,7 @@ impl Core {
         Some(match d.kind {
             DialogKind::Copy => DialogView {
                 on_conflict: Some(OnConflict::Ask),
+                note: self.replaced_is_lost(d.field.as_ref()),
                 ..plain(
                     "Copier",
                     words::transfer_prompt(Mode::Copy, &d.sources),
@@ -2844,6 +2851,7 @@ impl Core {
             },
             DialogKind::Move => DialogView {
                 on_conflict: Some(OnConflict::Ask),
+                note: self.replaced_is_lost(d.field.as_ref()),
                 ..plain(
                     "Déplacer",
                     words::transfer_prompt(Mode::Move, &d.sources),

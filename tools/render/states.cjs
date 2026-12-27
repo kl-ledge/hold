@@ -159,11 +159,12 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     summary,
     filter: null,
     alert: state === "alerte" ? { before: "Accès refusé : ", subject: "D:\\System Volume Information", after: "" } : null,
+    retry: null,
   };
   if (more.split) tab.free = free.split(" sur ")[0];
   Object.assign(tab, { marked: marked.size, cursorName: null, favorite: p === "D:\\Projets\\berth", history: HISTORY });
   const right = more.split ? rightPane(view) : null;
-  const left = { tabs: tabs.map((title, n) => ({ id: n + 1, title, locked: state === "verrou" && n === 0 })), activeTab: 0, tab };
+  const left = { tabs: tabs.map((title, n) => ({ id: n + 1, title, locked: state === "verrou" && n === 0, kind: null })), activeTab: 0, tab };
   const rows = (id, i) => (id === RIGHT_TAB ? right.rows(i) : withKey(markOf(plain(i)), view));
   const active = more.active ?? 0;
   const folders = [p, ...(right ? [right.pane.tab.path] : [])];
@@ -177,6 +178,9 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     functionKeys: fixture.functionKeys,
     favorites: favorites(folders),
     connections: { list: [], groups: [], sessions: [], trial: null },
+    compareFiles: null,
+    offeredKinds: [],
+    connectionsSettings: false,
     drives: drives.map(([r, name, f, total, used, kind]) => ({
       root: r,
       name,
@@ -282,13 +286,14 @@ function rightPane(view) {
     // « Sauvegarde du mois » of the favourites
     favorite: true,
     alert: null,
+    retry: null,
     history: [{ name: "2026-12", path: p, step: 0 }],
   };
   return {
     pane: {
       tabs: [
-        { id: RIGHT_TAB, title: "2026-12", locked: false },
-        { id: RIGHT_TAB + 1, title: "Sauvegarde", locked: false },
+        { id: RIGHT_TAB, title: "2026-12", locked: false, kind: null },
+        { id: RIGHT_TAB + 1, title: "Sauvegarde", locked: false, kind: null },
       ],
       activeTab: 0,
       tab,
@@ -509,6 +514,83 @@ const DIALOG = (kind, title, text, button, more = {}) => ({
 
 /** What each lot 3 state puts in the snapshot (`ops3` of its entry in STATES). */
 const LOT3 = {
+  // remote sources, PR 4: the four connections of the mockup (Distant.dc.html, conns()), vps-prod connected
+  connexions: (s) => {
+    const conn = (id, name, kind, address) => ({ id, name, kind, group: null, address });
+    s.offeredKinds = ["smb", "sftp", "ftp", "s3"];
+    s.connections = {
+      list: [
+        conn("c1", "vps-prod", "sftp", "deploy@vps-prod.exemple.fr"),
+        conn("c2", "aws-perso", "s3", "photos-famille · eu-west-3"),
+        conn("c3", "ovh-perso", "ftp", "moiperso@ftp.cluster021.hosting.ovh.net"),
+        conn("c4", "photos (nas)", "smb", "\\\\nas\\photos · NAS\\jdupont"),
+      ],
+      groups: [],
+      sessions: [
+        {
+          id: "c1",
+          name: "vps-prod",
+          state: { kind: "open" },
+          title: null,
+          target: null,
+          line: null,
+          note: null,
+          button: null,
+          question: null,
+          keep: null,
+          oldSettings: false,
+        },
+      ],
+      trial: null,
+    };
+  },
+  // fourteen connections in groups (fenetre-lecteurs/index.html, MANY; validated 2026-12-26)
+  connexionsbeaucoup: (s) => {
+    LOT3.connexions(s);
+    const conn = (id, name, kind, address, group = null) => ({ id, name, kind, group, address });
+    const clients = "Clients, sauvegardes de fin de mois des serveurs de fichiers";
+    s.connections.list = [
+      conn("c1", "vps-prod", "sftp", "deploy@vps-prod.exemple.fr"),
+      conn("c4", "photos (nas)", "smb", "\\\\nas\\photos · NAS\\jdupont"),
+      conn("c5", "bxl-build", "sftp", "ci@bxl-build01.dev.speos.lan", "TRAVAIL"),
+      conn("c6", "bxl-recette", "sftp", "ci@bxl-rec01.dev.speos.lan", "TRAVAIL"),
+      conn("c7", "livrables", "s3", "speos-livrables · eu-central-1", "TRAVAIL"),
+      conn("c8", "archives clients", "s3", "speos-archives · eu-central-1", "TRAVAIL"),
+      conn("c9", "pdvipw01", "smb", "\\\\pdvipw01.dev.speos.lan", "TRAVAIL"),
+      conn("c2", "aws-perso", "s3", "photos-famille · eu-west-3", "PERSO"),
+      conn("c3", "ovh-perso", "ftp", "moiperso@ftp.cluster021.hosting.ovh.net", "PERSO"),
+      conn("c10", "raspberry", "sftp", "pi@192.168.1.20", "PERSO"),
+      conn("c11", "vps-prod2", "sftp", "deploy@vps-prod2.exemple.fr", "PERSO"),
+      conn("c12", "vps-preprod", "sftp", "deploy@vps-preprod.exemple.fr", "PERSO"),
+      conn("c13", "sauvegarde-mensuelle-serveur-de-fichiers-bruxelles", "ftp", "backup@ftp.client-bruxelles.example.be", clients),
+      conn("c14", "wasabi", "s3", "hold-test · s3.eu-central-2.wasabisys.com", clients),
+    ];
+    s.connections.groups = ["TRAVAIL", "PERSO", clients];
+  },
+  // the right pane on vps-prod (Distant.dc.html, scene « sftp »; lost: « perdue »): chip, segments, side,
+  // summary and tab; the rows stay the fixture's
+  distant: (s, lost = false) => {
+    LOT3.connexions(s);
+    const pane = s.panes[1];
+    const base = "<sftp c1>";
+    pane.tabs[0] = { ...pane.tabs[0], title: "site", kind: "sftp" };
+    pane.tab = {
+      ...pane.tab,
+      path: `${base}/var/www/site`,
+      drive: "vps-prod",
+      crumbs: [
+        { name: "vps-prod", path: `${base}/` },
+        { name: "var", path: `${base}/var` },
+        { name: "www", path: `${base}/var/www` },
+        { name: "site", path: `${base}/var/www/site` },
+      ],
+      free: lost ? "sftp · hors ligne" : "sftp",
+      summary: `${pane.tab.summary} · ${lost ? "hors ligne" : "sur vps-prod"}`,
+    };
+    if (lost) s.connections.sessions[0].state = { kind: "lost", tries: 1 };
+    s.prompt = "sftp://vps-prod/var/www/site>";
+  },
+  distantperdu: (s) => LOT3.distant(s, true),
   compte: (s) => {
     s.dialog = DIALOG(
       "account",
@@ -615,6 +697,35 @@ STATES.push(
     },
   },
   { name: "copierrefus", state: "normal", ops3: "copierrefus" },
+  // remote sources, PR 4: CONNEXIONS in the drives' window (docs/mockups/sources-distantes/Distant.dc.html, scene « connexions »)
+  {
+    name: "connexions",
+    state: "normal",
+    popup: "lecteurs",
+    ops3: "connexions",
+    mockup: { file: "sources-distantes/Distant.dc.html", props: { scene: "connexions" }, themes: true },
+  },
+  // the complement of the drives' window (fenetre-lecteurs/index.html): fourteen connections, scrolled to raspberry; « /vp »
+  { name: "connexionsbeaucoup", state: "normal", popup: "lecteurs", ops3: "connexionsbeaucoup" },
+  { name: "connexionsfrappe", state: "normal", popup: "lecteurs", ops3: "connexionsbeaucoup" },
+  { name: "connexionsrien", state: "normal", popup: "lecteurs", ops3: "connexionsbeaucoup" },
+  // remote sources, PR 4: a pane on vps-prod, and its connection lost
+  {
+    name: "distant",
+    state: "normal",
+    split: true,
+    popupPane: "droit",
+    ops3: "distant",
+    mockup: { file: "sources-distantes/Distant.dc.html", props: { scene: "sftp" }, themes: true },
+  },
+  {
+    name: "distantperdu",
+    state: "normal",
+    split: true,
+    popupPane: "droit",
+    ops3: "distantperdu",
+    mockup: { file: "sources-distantes/Distant.dc.html", props: { scene: "perdue" }, themes: true },
+  },
   // remote sources: the account a server asks for (docs/mockups/sources-distantes/SmbIdentifiants.dc.html)
   {
     name: "compte",
@@ -969,8 +1080,8 @@ function results(s, done) {
   const left = s.panes[0];
   const rows = FOUND.map(([name, , size, date]) => withKey(F(name, "pdf", size, date), "details"));
   left.tabs = [
-    { id: 1, title: "Projets", locked: false },
-    { id: RESULTS_TAB, title: "Recherche : *.pdf", locked: false },
+    { id: 1, title: "Projets", locked: false, kind: null },
+    { id: RESULTS_TAB, title: "Recherche : *.pdf", locked: false, kind: null },
   ];
   left.activeTab = 1;
   left.tab = {

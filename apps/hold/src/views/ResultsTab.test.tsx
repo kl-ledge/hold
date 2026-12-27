@@ -16,7 +16,7 @@ const LONG = "2024\\client-moreau\\factures\\trimestre-1\\envoyées";
 function results(more: Partial<ResultsTab> = {}): PaneView {
   return {
     ...base,
-    tabs: [base.tabs[0]!, { id: 99, title: "Recherche : *.pdf", locked: false }],
+    tabs: [base.tabs[0]!, { id: 99, title: "Recherche : *.pdf", locked: false, kind: null }],
     activeTab: 1,
     tab: {
       ...base.tab,

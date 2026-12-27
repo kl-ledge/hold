@@ -363,8 +363,10 @@ impl Core {
             },
             Err(refusal) => {
                 let connection = live.connection.clone();
+                let retry = super::remote_open::retries(&refusal, &live.waiting);
                 let alert = session::refusal_alert(&refusal, &connection);
                 self.end_session(id, alert, &mut fx);
+                self.offer_retry(retry);
                 return fx;
             }
         };

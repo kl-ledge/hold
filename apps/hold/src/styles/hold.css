@@ -921,6 +921,16 @@ input:focus-visible {
   stroke-linecap: round;
 }
 
+/* A remote folder's tab (sources distantes): its kind's icon before its title, after the padlock. */
+.hold-tab-kind {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 /* A search's results tab (lot 5): the magnifier before its title. */
 .hold-tab-search {
   flex: none;
@@ -1144,6 +1154,28 @@ input:focus-visible {
   text-overflow: ellipsis;
 }
 
+/* A remote folder's chip: its kind's icon, the connection's name, a coral dot while it is lost. */
+.hold-crumb.is-root.is-remote {
+  gap: 5px;
+}
+
+.hold-crumb-kind {
+  flex: none;
+  fill: none;
+  stroke: var(--at-ink2);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hold-crumb-lost {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--at-coral);
+}
+
 .hold-crumb-chevron {
   flex: none;
   fill: none;
@@ -1211,6 +1243,27 @@ input:focus-visible {
   border-radius: 8px;
   background: color-mix(in oklab, var(--at-coral) 12%, var(--at-pane));
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--at-coral) 45%, transparent);
+}
+
+/* A remote source's line ends with its button (« Réessayer », « Reconnecter »). */
+.hold-alert-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.hold-alert-button {
+  flex: none;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  background: var(--at-raise);
+  font-size: var(--text-sm);
+}
+
+/* A pane whose connection is lost keeps its list, at half (sources distantes). */
+.hold-pane.is-offline .hold-list,
+.hold-pane.is-offline .hold-grid {
+  opacity: 0.5;
 }
 
 .hold-alert svg {
@@ -1619,6 +1672,7 @@ input:focus-visible {
 .hold-set-nav::-webkit-scrollbar,
 .hold-modal::-webkit-scrollbar,
 .hold-copies::-webkit-scrollbar,
+.hold-drives-scroll::-webkit-scrollbar,
 .hold-copy-errors::-webkit-scrollbar,
 .hold-modal-names::-webkit-scrollbar,
 .hold-cmp-table::-webkit-scrollbar,
@@ -1637,6 +1691,7 @@ input:focus-visible {
 .hold-set-nav::-webkit-scrollbar-thumb,
 .hold-modal::-webkit-scrollbar-thumb,
 .hold-copies::-webkit-scrollbar-thumb,
+.hold-drives-scroll::-webkit-scrollbar-thumb,
 .hold-copy-errors::-webkit-scrollbar-thumb,
 .hold-modal-names::-webkit-scrollbar-thumb,
 .hold-cmp-table::-webkit-scrollbar-thumb,
@@ -1658,6 +1713,7 @@ input:focus-visible {
 .hold-set-nav::-webkit-scrollbar-track,
 .hold-modal::-webkit-scrollbar-track,
 .hold-copies::-webkit-scrollbar-track,
+.hold-drives-scroll::-webkit-scrollbar-track,
 .hold-copy-errors::-webkit-scrollbar-track,
 .hold-modal-names::-webkit-scrollbar-track,
 .hold-cmp-table::-webkit-scrollbar-track,
@@ -1936,6 +1992,118 @@ input:focus-visible {
   font-size: var(--text-xs);
   color: var(--at-ink2);
   font-variant-numeric: tabular-nums;
+}
+
+/* With CONNEXIONS (sources distantes): 340 px; the whole window scrolls, its bottom 8 px at
+   least above the pane's, each part's title stays at the top of its part. */
+.hold-drives.has-connections {
+  width: 340px;
+  max-height: calc(100% - 80px);
+}
+
+.hold-drives-scroll {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.hold-drives-part {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.hold-drives.has-connections .hold-menu-title {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  gap: 8px;
+  background: var(--at-card);
+}
+
+/* A group's title: its name as written, aligned on the icons, cut with an ellipsis. */
+.hold-connection-group {
+  flex: none;
+  height: 22px;
+  padding: 0 10px 0 40px;
+  font-size: var(--text-xs);
+  line-height: 22px;
+  color: var(--at-ink2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* « /vp »: what is typed after the slash, at the right of the title. */
+.hold-connection-typed {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--at-well);
+  box-shadow: inset 0 0 0 1px var(--at-coral);
+  font-family: var(--hold-mono);
+  font-size: var(--text-xs);
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--at-ink);
+}
+
+.hold-connection-typed::after {
+  content: "";
+  width: 1px;
+  height: 12px;
+  margin-left: 1px;
+  background: var(--at-ink);
+}
+
+.hold-connection-typed.is-miss {
+  box-shadow: inset 0 0 0 1px var(--at-line2);
+}
+
+.hold-connection-miss {
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--at-ink2);
+}
+
+.hold-connection-found {
+  font-weight: 600;
+  color: var(--at-coral);
+}
+
+/* A connection's two lines: the name, its kind, « connectée » and the check; its address. */
+.hold-connection-text {
+  gap: 1px;
+}
+
+.hold-connection-kind,
+.hold-connection-live {
+  flex: none;
+  font-size: var(--text-xs);
+  color: var(--at-ink2);
+}
+
+.hold-connection-gap {
+  flex: 1;
+}
+
+.hold-connection .hold-drive-check {
+  margin-left: 0;
+}
+
+.hold-connection-address {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--hold-mono);
+  font-size: var(--text-xs);
+  line-height: 14px;
+  color: var(--at-ink2);
 }
 
 /* The mask dialog (Num+, Num-): the prototype's 460 px modal, over the whole window. */
@@ -2359,6 +2527,12 @@ input:focus-visible {
   background: var(--at-raise);
   color: var(--at-ink);
   font: inherit;
+}
+
+/* Under « Si un fichier existe », for a destination on a server (sources distantes). */
+.hold-modal-after {
+  color: var(--at-ink2);
+  font-size: var(--text-sm);
 }
 
 .hold-modal-note {

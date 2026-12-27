@@ -42,6 +42,8 @@ mod outside;
 mod pane;
 mod passwords;
 mod preview;
+mod remote_open;
+mod remote_pane;
 mod results;
 mod search;
 mod sessions;
@@ -129,6 +131,10 @@ mod prefs_tests;
 #[cfg(test)]
 mod preview_tests;
 #[cfg(test)]
+mod remote_open_tests;
+#[cfg(test)]
+mod remote_pane_tests;
+#[cfg(test)]
 mod results_tests;
 #[cfg(test)]
 mod search_tests;
@@ -191,7 +197,7 @@ pub use compare_files::{
     CompareFilesState, CompareFilesVerdict, CompareFilesView, FileFacts, FileSide, FilesRead,
     SAVE_CLOSED, Written,
 };
-pub use connections::{ConnectionView, ConnectionsView};
+pub use connections::{CONNECTIONS_SETTINGS, ConnectionView, ConnectionsView};
 pub use disk_usage::{DiskUsageJob, MAX_USAGE_ROWS, NO_DISK_USAGE};
 pub use drops::DropHint;
 pub use duplicates::{

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { DriveView } from "../lib/snapshot";
+import type { ConnectionView, ConnectionsView, DriveView, RemoteKind } from "../lib/snapshot";
 
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
@@ -104,4 +104,204 @@ test("Linux (WSL) comes last, without a letter nor a gauge, and opens its distri
   expect(row.getAttribute("aria-current")).toBe("true");
   fireEvent.click(row);
   expect(invoke).toHaveBeenCalledWith("drive_open", { tab: 7, root: "\\\\wsl.localhost" });
+});
+
+const conn = (id: string, name: string, kind: ConnectionView["kind"], address: string, group: string | null = null): ConnectionView => ({
+  id,
+  name,
+  kind,
+  group,
+  address,
+});
+const connections = (list: ConnectionView[], open: string[] = []): ConnectionsView => ({
+  list,
+  groups: [],
+  sessions: open.map((id) => ({
+    id,
+    name: id,
+    state: { kind: "open" },
+    title: null,
+    target: null,
+    line: null,
+    note: null,
+    button: null,
+    question: null,
+    keep: null,
+    oldSettings: false,
+  })),
+  trial: null,
+});
+const four = [
+  conn("c1", "vps-prod", "sftp", "deploy@vps-prod.exemple.fr"),
+  conn("c2", "aws-perso", "s3", "photos-famille · eu-west-3"),
+  conn("c3", "ovh-perso", "ftp", "moiperso@ftp.cluster021.hosting.ovh.net"),
+  conn("c4", "photos (nas)", "smb", "\\\\nas\\photos · NAS\\jdupont"),
+];
+const withConnections = (path = "D:\\Projets", offered: RemoteKind[] = ["sftp", "s3", "ftp", "smb"], open: string[] = ["c1"]) => {
+  const onClose = vi.fn();
+  render(
+    <DrivesMenu
+      drives={drives}
+      current="D:"
+      tab={7}
+      path={path}
+      connections={connections(four, open)}
+      offered={offered}
+      pane="Volet gauche"
+      left={40}
+      onClose={onClose}
+    />,
+  );
+  return { el: screen.getByRole("menu", { name: "Lecteurs et connexions, Volet gauche" }), onClose };
+};
+
+test("CONNEXIONS: a row per connection offered, with its digit, name, kind, « connectée » and address", () => {
+  const { el } = withConnections();
+  expect(el.className).toContain("has-connections");
+  expect(el.textContent).toContain("CONNEXIONS");
+  const rows = [...el.querySelectorAll(".hold-connection")];
+  expect(rows.map((r) => r.querySelector(".hold-drive-key")?.textContent)).toEqual(["1", "2", "3", "4"]);
+  const vps = rows[0]!;
+  expect(vps.querySelector(".hold-drive-label")?.textContent).toBe("vps-prod");
+  expect(vps.querySelector(".hold-connection-kind")?.textContent).toBe("SFTP");
+  expect(vps.querySelector(".hold-connection-live")?.textContent).toBe("connectée");
+  expect(vps.querySelector(".hold-connection-address")?.textContent).toBe("deploy@vps-prod.exemple.fr");
+  expect(vps.getAttribute("title")).toBe("vps-prod · deploy@vps-prod.exemple.fr");
+  expect(rows[1]!.querySelector(".hold-connection-live")).toBeNull();
+  expect(rows[1]!.querySelector(".hold-connection-kind")?.textContent).toBe("S3");
+  expect(rows[3]!.querySelector(".hold-connection-address")?.textContent).toBe("\\\\nas\\photos · NAS\\jdupont");
+});
+
+test("a digit, or a click, opens its connection in the pane's tab and closes the popup", () => {
+  const { el, onClose } = withConnections();
+  fireEvent.keyDown(el, { key: "2" });
+  expect(invoke).toHaveBeenCalledWith("connection_open", { tab: 7, id: "c2" });
+  expect(onClose).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByTitle("ovh-perso · moiperso@ftp.cluster021.hosting.ovh.net"));
+  expect(invoke).toHaveBeenCalledWith("connection_open", { tab: 7, id: "c3" });
+  fireEvent.keyDown(el, { key: "9" });
+  expect(onClose).toHaveBeenCalledTimes(2);
+});
+
+test("the pane's connection has the check and the focus; no drive has the check then", () => {
+  withConnections("<sftp c1>/var/www");
+  const vps = screen.getByTitle("vps-prod · deploy@vps-prod.exemple.fr");
+  expect(vps.querySelector('[aria-label="Connexion du volet"]')).not.toBeNull();
+  expect(vps.getAttribute("aria-current")).toBe("true");
+  expect(document.activeElement).toBe(vps);
+  expect(document.querySelector('[aria-label="Lecteur du volet"]')).toBeNull();
+});
+
+test("only the kinds offered have a row; without one, the popup of lot 1", () => {
+  withConnections("D:\\Projets", ["sftp"]);
+  expect([...document.querySelectorAll(".hold-connection .hold-drive-label")].map((x) => x.textContent)).toEqual(["vps-prod"]);
+  cleanup();
+  render(
+    <DrivesMenu drives={drives} current="D:" tab={7} connections={connections(four)} offered={[]} pane="Volet gauche" left={40} onClose={vi.fn()} />,
+  );
+  const el = screen.getByRole("menu", { name: "Lecteurs, Volet gauche" });
+  expect(el.className).not.toContain("has-connections");
+  expect(el.textContent).not.toContain("CONNEXIONS");
+  fireEvent.keyDown(el, { key: "1" });
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+test("Suppr asks Rust's question in Hold's window; Annuler has the keyboard and changes nothing", async () => {
+  invoke.mockImplementation((name: string) =>
+    Promise.resolve(
+      name === "connection_delete_question"
+        ? "Supprimer vps-prod ? 2 onglets y sont ouverts, 1 copie est en cours. Son mot de passe retenu est effacé."
+        : undefined,
+    ),
+  );
+  const { el, onClose } = withConnections();
+  const vps = screen.getByTitle("vps-prod · deploy@vps-prod.exemple.fr");
+  vps.focus();
+  fireEvent.keyDown(el, { key: "Delete" });
+  const dialog = await screen.findByRole("alertdialog", { name: "Supprimer vps-prod ?" });
+  expect(invoke).toHaveBeenCalledWith("connection_delete_question", { id: "c1" });
+  expect(dialog.querySelector(".hold-modal-text")?.textContent).toBe(
+    "2 onglets y sont ouverts, 1 copie est en cours. Son mot de passe retenu est effacé.",
+  );
+  expect(document.activeElement?.textContent).toBe("Annuler");
+  expect(screen.getByText("Supprimer").className).toContain("is-danger");
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(onClose).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(vps);
+  expect(invoke).not.toHaveBeenCalledWith("connection_delete", expect.anything());
+});
+
+test("« Supprimer » removes the connection; the drives' window stays open", async () => {
+  invoke.mockImplementation((name: string) => Promise.resolve(name === "connection_delete_question" ? "Supprimer aws-perso ?" : undefined));
+  const { el, onClose } = withConnections();
+  screen.getByTitle("aws-perso · photos-famille · eu-west-3").focus();
+  fireEvent.keyDown(el, { key: "Delete" });
+  const dialog = await screen.findByRole("alertdialog", { name: "Supprimer aws-perso ?" });
+  expect(dialog.querySelector(".hold-modal-text")).toBeNull();
+  fireEvent.click(screen.getByText("Supprimer"));
+  await Promise.resolve();
+  expect(invoke).toHaveBeenCalledWith("connection_delete", { id: "c2", forget: false });
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+test("« / » looks for a connection by the start of its name, without case nor accents", () => {
+  const { el } = withConnections();
+  fireEvent.keyDown(el, { key: "/" });
+  fireEvent.keyDown(el, { key: "O" });
+  expect(el.querySelector(".hold-connection-typed")?.textContent).toBe("/O");
+  expect(document.activeElement?.getAttribute("title")).toBe("ovh-perso · moiperso@ftp.cluster021.hosting.ovh.net");
+  expect(document.activeElement?.querySelector(".hold-connection-found")?.textContent).toBe("o");
+  fireEvent.keyDown(el, { key: "x" });
+  expect(el.querySelector(".hold-connection-typed.is-miss")).not.toBeNull();
+  expect(el.textContent).toContain("aucune");
+  expect(document.activeElement?.getAttribute("title")).toContain("ovh-perso");
+  fireEvent.keyDown(el, { key: "Backspace" });
+  expect(el.querySelector(".hold-connection-typed")?.textContent).toBe("/O");
+  // Échap ends the search, a second one closes
+  fireEvent.keyDown(el, { key: "Escape" });
+  expect(el.querySelector(".hold-connection-typed")).toBeNull();
+});
+
+test("each group has its title, as written, those without a group first", () => {
+  render(
+    <DrivesMenu
+      drives={drives}
+      current="D:"
+      tab={7}
+      connections={connections([
+        conn("c1", "vps-prod", "sftp", "a"),
+        conn("c2", "bxl-build", "sftp", "b", "TRAVAIL"),
+        conn("c3", "x", "sftp", "c", "TRAVAIL"),
+        conn("c4", "pi", "sftp", "d", "Perso"),
+      ])}
+      offered={["sftp"]}
+      pane="Volet gauche"
+      left={40}
+      onClose={vi.fn()}
+    />,
+  );
+  expect([...document.querySelectorAll(".hold-connection-group")].map((g) => g.textContent)).toEqual(["TRAVAIL", "Perso"]);
+});
+
+test("an SMB connection's question has its box, unticked; ticked, it goes with « Supprimer »", async () => {
+  invoke.mockImplementation((name: string) =>
+    Promise.resolve(
+      name === "connection_delete_question"
+        ? "Supprimer photos (nas) ? 1 onglet y est ouvert."
+        : name === "connection_delete_forget"
+          ? "Oublier aussi le mot de passe de nas retenu par Windows"
+          : undefined,
+    ),
+  );
+  const { el } = withConnections();
+  screen.getByTitle("photos (nas) · \\\\nas\\photos · NAS\\jdupont").focus();
+  fireEvent.keyDown(el, { key: "Delete" });
+  await screen.findByRole("alertdialog", { name: "Supprimer photos (nas) ?" });
+  const box = screen.getByRole("checkbox", { name: "Oublier aussi le mot de passe de nas retenu par Windows" });
+  expect((box as HTMLInputElement).checked).toBe(false);
+  fireEvent.click(box);
+  fireEvent.click(screen.getByText("Supprimer"));
+  await Promise.resolve();
+  expect(invoke).toHaveBeenCalledWith("connection_delete", { id: "c4", forget: true });
 });

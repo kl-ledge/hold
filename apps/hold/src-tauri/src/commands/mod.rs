@@ -29,6 +29,7 @@ pub mod multi_rename;
 pub mod navigate;
 pub mod ops;
 pub mod preview;
+pub mod remote;
 pub mod rows;
 pub mod search;
 pub mod settings;

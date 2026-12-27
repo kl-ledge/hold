@@ -109,3 +109,11 @@ test("a tab's cross closes it, never on a locked tab", () => {
   expect(invoke).toHaveBeenCalledWith("tab_close", { tab: 2 });
   expect(invoke).not.toHaveBeenCalledWith("tab_select", expect.anything());
 });
+
+test("a remote tab has its kind's icon before its title, after the padlock when locked", () => {
+  const tabs = pane.tabs.map((t, n) => ({ ...t, kind: n < 2 ? ("sftp" as const) : null }));
+  render(<TabBar pane={{ ...pane, tabs }} act={() => {}} />);
+  const [locked, open] = screen.getAllByRole("img", { name: "SFTP" });
+  expect(locked?.previousElementSibling?.getAttribute("aria-label")).toBe("Verrouillé");
+  expect(open?.previousElementSibling).toBeNull();
+});
