@@ -228,3 +228,22 @@ test("a click on a group's title folds it, and again unfolds it", async () => {
   fireEvent.click(cap);
   expect(screen.getByText("photos (nas)")).toBeTruthy();
 });
+
+test("« Ouvrir dans le volet » stays greyed on a new connection until « Créer » succeeds, even with a tab to open in (owner, 06ad4dfe)", async () => {
+  const openIn = vi.fn();
+  await shown({ openIn });
+  const open = () => screen.getByRole("button", { name: "Ouvrir dans le volet" });
+  fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
+  fireEvent.keyDown(screen.getByRole("radio"), { key: "1" });
+  expect(open()).toHaveProperty("disabled", true);
+  // a refused « Créer »: still new, still greyed
+  answer.next = { id: null, line: null, refusals: [{ field: "share", text: "Adresse à compléter." }], gone: false };
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Créer" })));
+  expect(open()).toHaveProperty("disabled", true);
+  fireEvent.click(open());
+  expect(openIn).not.toHaveBeenCalled();
+  // a saved connection: active
+  answer.next = { id: null, line: "Appliqué.", refusals: [], gone: false };
+  await act(async () => fireEvent.click(screen.getByText("photos (nas)")));
+  expect(open()).toHaveProperty("disabled", false);
+});
