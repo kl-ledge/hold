@@ -41,9 +41,12 @@ Les champs Utilisateur, Mot de passe et la case restent ceux de `account` (`user
 
 Intentions :
 
-- `Core::account_conflict_accept(shown: u64) -> Effects` : Entrée ou le bouton principal pendant un conflit.
-  - `hold` : les onglets de ce serveur reviennent au local, Hold ferme son accès une fois finies les copies de ce
-    serveur, puis réessaie le compte tapé (la fenêtre reste, `busy` le dit).
+- `Core::account_conflict_accept(shown: u64, password: Password) -> Effects` : Entrée ou le bouton principal pendant
+  un conflit. `password` est le contenu du champ Mot de passe, comme pour `account_submit` (l'état ne garde jamais
+  le mot de passe) ; il ne sert que dans le cas `hold`.
+  - `hold` : les autres onglets de ce serveur reviennent à un dossier local, puis le compte tapé est réessayé ; Hold
+    ferme son accès d'abord, sauf s'il sert encore (une copie de ce serveur en cours : la fenêtre le redit). La
+    fenêtre reste, `busy` le dit.
   - `other` : la fenêtre se ferme et l'onglet relit avec le compte déjà connecté.
   - Rien pour une fenêtre remplacée depuis (`shown` différent), comme `account_submit`.
 - Annuler et Échap gardent `account_cancel` (déjà là).

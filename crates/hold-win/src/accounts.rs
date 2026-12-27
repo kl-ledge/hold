@@ -6,11 +6,12 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 
+use hold_core::ops::view::AccountConflict;
 use hold_core::state::ConnectError;
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::NetworkManagement::WNet::{
     CONNECT_TEMPORARY, NET_CONNECT_FLAGS, NETRESOURCEW, RESOURCETYPE_ANY, WNetAddConnection2W,
-    WNetCancelConnection2W,
+    WNetCancelConnection2W, WNetGetConnectionW,
 };
 use windows::Win32::Security::Credentials::{
     CRED_FLAGS, CRED_PERSIST_ENTERPRISE, CRED_TYPE_DOMAIN_PASSWORD, CREDENTIALW, CredWriteW,
@@ -22,10 +23,20 @@ use crate::wide::wide;
 /// How long closing Hold waits for its connections to close.
 const CLOSE_WITHIN: Duration = Duration::from_secs(2);
 
-/// The connections Hold opened: the server in lower case, and what was connected.
-static OPENED: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+/// A connection Hold opened.
+struct Opened {
+    /// The server, in lower case.
+    server: String,
+    /// What was connected: the share, or `\\server\IPC$`.
+    remote: String,
+    /// The account.
+    user: String,
+}
 
-fn opened() -> MutexGuard<'static, Vec<(String, String)>> {
+/// The connections Hold opened.
+static OPENED: Mutex<Vec<Opened>> = Mutex::new(Vec::new());
+
+fn opened() -> MutexGuard<'static, Vec<Opened>> {
     OPENED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -80,9 +91,16 @@ pub fn connect(
         )
     };
     if code.0 != 0 {
-        return Err(failure(code.0));
+        return Err(match failure(code.0) {
+            ConnectError::Conflict(_) => ConnectError::Conflict(conflict(&key)),
+            other => other,
+        });
     }
-    opened().push((key, remote));
+    opened().push(Opened {
+        server: key,
+        remote,
+        user: user.to_string(),
+    });
     Ok(!remember || keep(server, user, &secret))
 }
 
@@ -94,10 +112,54 @@ fn failure(code: u32) -> ConnectError {
         5 | 86 | 1326..=1328 | 1330 | 1331 | 1385 | 1793 | 1907 | 1909 | 1244 | 2202 => {
             ConnectError::Refused
         }
-        // ERROR_SESSION_CREDENTIAL_CONFLICT
-        1219 => ConnectError::OtherAccount,
+        // ERROR_SESSION_CREDENTIAL_CONFLICT: whose, [`conflict`] says
+        1219 => ConnectError::Conflict(AccountConflict::Other { drive: None }),
         code => ConnectError::Os(code),
     }
+}
+
+/// Who holds the other account on `server` (in lower case): Hold, when one of its connections
+/// still serves (it was not closed), or another program, with the drive on that server if
+/// there is one.
+fn conflict(server: &str) -> AccountConflict {
+    if let Some(o) = opened().iter().find(|o| o.server == server) {
+        return AccountConflict::Hold {
+            user: o.user.clone(),
+        };
+    }
+    AccountConflict::Other {
+        drive: drive_on(server),
+    }
+}
+
+/// The first drive letter connected to a share of `server` (in lower case): `Z:`.
+fn drive_on(server: &str) -> Option<String> {
+    let prefix = format!(r"\\{server}\");
+    ('A'..='Z')
+        .map(|l| format!("{l}:"))
+        .find(|drive| remote_of(drive).is_some_and(|r| r.to_lowercase().starts_with(&prefix)))
+}
+
+/// What drive `drive` (`Z:`) is connected to (`\\nas\photos`), if it is a network drive.
+fn remote_of(drive: &str) -> Option<String> {
+    let local = wide(drive);
+    let mut buffer = vec![0u16; 1024];
+    let mut len = buffer.len() as u32;
+    // SAFETY: `local` is NUL-terminated UTF-16 and `buffer` holds `len` units; both outlive
+    // the call, which writes within `buffer` only.
+    // https://learn.microsoft.com/windows/win32/api/winnetwk/nf-winnetwk-wnetgetconnectionw
+    let code = unsafe {
+        WNetGetConnectionW(
+            PCWSTR(local.as_ptr()),
+            Some(PWSTR(buffer.as_mut_ptr())),
+            &mut len,
+        )
+    };
+    if code.0 != 0 {
+        return None;
+    }
+    let end = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+    Some(String::from_utf16_lossy(&buffer[..end]))
 }
 
 /// The user as Windows keeps it for a server: with a domain, the server itself without one.
@@ -138,17 +200,17 @@ fn keep(server: &str, user: &str, secret: &Secret) -> bool {
 fn close(which: impl Fn(&str) -> bool) {
     let (its, others): (Vec<_>, Vec<_>) = std::mem::take(&mut *opened())
         .into_iter()
-        .partition(|(s, _)| which(s));
+        .partition(|o| which(&o.server));
     opened().extend(others);
-    for (server, remote) in its {
-        let name = wide(&remote);
+    for o in its {
+        let name = wide(&o.remote);
         // SAFETY: `name` is NUL-terminated UTF-16 that outlives the call.
         // https://learn.microsoft.com/windows/win32/api/winnetwk/nf-winnetwk-wnetcancelconnection2w
         let code =
             unsafe { WNetCancelConnection2W(PCWSTR(name.as_ptr()), NET_CONNECT_FLAGS(0), false) };
         // ERROR_OPEN_FILES, ERROR_DEVICE_IN_USE
         if matches!(code.0, 2401 | 2404) {
-            opened().push((server, remote));
+            opened().push(o);
         }
     }
 }
@@ -174,8 +236,28 @@ mod tests {
     #[test]
     fn a_wrong_account_and_a_second_one_are_told_apart() {
         assert_eq!(failure(1326), ConnectError::Refused);
-        assert_eq!(failure(1219), ConnectError::OtherAccount);
+        assert!(matches!(failure(1219), ConnectError::Conflict(_)));
         assert_eq!(failure(53), ConnectError::Os(53));
+    }
+
+    /// Hold's own connection that still serves is Hold's conflict, with its account; none,
+    /// another program's.
+    #[test]
+    fn a_conflict_names_hold_s_account_or_another_program() {
+        let server = "hold-conflict-test-zq7";
+        assert_eq!(conflict(server), AccountConflict::Other { drive: None });
+        opened().push(Opened {
+            server: server.into(),
+            remote: format!(r"\\{server}\IPC$"),
+            user: r"DEV\autre".into(),
+        });
+        assert_eq!(
+            conflict(server),
+            AccountConflict::Hold {
+                user: r"DEV\autre".into()
+            }
+        );
+        opened().retain(|o| o.server != server);
     }
 
     #[test]
@@ -191,7 +273,12 @@ mod tests {
         let address = Path::new(r"\\hold-no-such-machine-zq7");
         let result = connect(address, "hold-no-such-machine-zq7", "moi", "x", false);
         assert!(matches!(result, Err(ConnectError::Os(_))), "{result:?}");
-        assert!(opened().is_empty());
+        // (another test may hold an entry of its own server meanwhile)
+        assert!(
+            !opened()
+                .iter()
+                .any(|o| o.server == "hold-no-such-machine-zq7")
+        );
         close_all();
     }
 }
