@@ -1260,6 +1260,65 @@ input:focus-visible {
   font-size: var(--text-sm);
 }
 
+/* « Connexion à vps-prod… » in place of the list (mockup Distant, scene « connexion »). */
+.hold-connecting {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  text-align: center;
+}
+
+.hold-connecting-spin {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  animation: hold-spin 0.9s linear infinite;
+}
+
+.hold-connecting-ring {
+  stroke: var(--at-line2);
+}
+
+.hold-connecting-arc {
+  stroke: var(--at-coral);
+}
+
+.hold-connecting-title {
+  font-weight: 600;
+}
+
+.hold-connecting-target {
+  font-size: var(--text-sm);
+  color: var(--at-ink2);
+}
+
+.hold-connecting-step {
+  color: var(--at-ink2);
+}
+
+.hold-connecting-cancel {
+  margin-top: 6px;
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 8px;
+  background: var(--at-raise);
+}
+
+@keyframes hold-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hold-connecting-spin {
+    animation: none;
+  }
+}
+
 /* A pane whose connection is lost keeps its list, at half (sources distantes). */
 .hold-pane.is-offline .hold-list,
 .hold-pane.is-offline .hold-grid {

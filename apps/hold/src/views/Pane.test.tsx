@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
 import type { ConnectionsView, Copied, PaneView, SessionState, SessionView } from "../lib/snapshot";
@@ -134,4 +134,28 @@ test("a slow session's note follows the count while the folder is read", async (
   const el = onRemote(sessionOf({ kind: "slow" }, { note: " · vps-prod répond lentement" }), reading);
   // (after « Lecture… »'s first 100 ms)
   await waitFor(() => expect(el.querySelector(".hold-summary")?.textContent).toBe("Lecture… 1 200 éléments · vps-prod répond lentement"));
+});
+
+test("« Connexion à vps-prod… » takes the list's place after 300 ms; « Annuler » gives up the session joined", async () => {
+  vi.useFakeTimers();
+  try {
+    const joining: PaneView = {
+      ...pane,
+      tab: {
+        ...pane.tab,
+        connecting: { title: "Connexion à vps-prod…", target: "deploy@vps-prod.exemple.fr:22", step: "Authentification par la clé id_ed25519" },
+      },
+    };
+    const el = onRemote(sessionOf({ kind: "connecting", step: null }, { title: "Connexion à vps-prod…" }), joining);
+    expect(el.querySelector(".hold-connecting")?.textContent).toBe("");
+    await act(async () => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(el.querySelector(".hold-connecting")?.textContent).toContain("deploy@vps-prod.exemple.fr:22");
+    expect(el.querySelector(".hold-list")).toBeNull();
+    fireEvent.click(el.querySelector(".hold-connecting-cancel")!);
+    expect(invoke).toHaveBeenCalledWith("remote_cancel", { id: "c1" });
+  } finally {
+    vi.useRealTimers();
+  }
 });
