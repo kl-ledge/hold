@@ -70,6 +70,8 @@ test("the sections in the bar's order; only the settings of the sections checked
     ["Dossiers", "true"],
     ["Lecteurs", "true"],
     ["Récents", "false"],
+    // (SMB is offered: the Connexions section is listed, unchecked, last)
+    ["Connexions", "false"],
   ]);
   expect(screen.getByRole("checkbox", { name: "Téléchargements" })).toBeTruthy();
   expect(screen.getByRole("radiogroup", { name: "Espace libre des lecteurs" })).toBeTruthy();
@@ -111,7 +113,7 @@ test("Alt ↑ and Alt ↓ move a section one place; nothing past the ends", () =
   fireEvent.keyDown(row("Favoris"), { key: "ArrowDown", altKey: true });
   fireEvent.keyDown(row("Favoris"), { key: "ArrowUp", altKey: true });
   fireEvent.keyDown(row("Récents"), { key: "ArrowUp", altKey: true });
-  fireEvent.keyDown(row("Récents"), { key: "ArrowDown", altKey: true });
+  fireEvent.keyDown(row("Connexions"), { key: "ArrowDown", altKey: true });
   fireEvent.keyDown(row("Lecteurs"), { key: "ArrowUp" });
   expect(applied).toEqual([
     { key: "sidebarMove", value: { id: "favorites", to: "down" } },

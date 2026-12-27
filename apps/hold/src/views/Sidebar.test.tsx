@@ -242,6 +242,7 @@ test("a section's menu (« ⋯ »): Monter, Descendre, the sections to check, th
     "Dossiers",
     "Lecteurs",
     "Récents",
+    "Connexions",
     "Placer à droite",
     "Masquer la barre latérale",
     "Tous les réglages…",
@@ -251,7 +252,7 @@ test("a section's menu (« ⋯ »): Monter, Descendre, the sections to check, th
     within(menu)
       .getAllByRole("menuitemcheckbox")
       .map((i) => i.getAttribute("aria-checked")),
-  ).toEqual(["true", "true", "true", "false"]);
+  ).toEqual(["true", "true", "true", "false", "false"]);
   // (the first item that acts has the keyboard)
   expect(document.activeElement?.textContent).toBe("Descendre");
   fireEvent.click(within(menu).getByRole("menuitem", { name: "Monter" }));

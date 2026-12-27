@@ -58,8 +58,24 @@ const { ConnectionsSection, CONNECTIONS_LEAD, CONNECTIONS_LEAD_SHOWN, chooseText
 
 const connections: ConnectionsView = {
   list: [
-    { id: "c2", name: "depot", kind: "smb", group: null, address: "\\\\srv\\depot" },
-    { id: "c1", name: "photos (nas)", kind: "smb", group: "Perso", address: "\\\\nas\\photos · NAS\\jdupont" },
+    {
+      id: "c2",
+      name: "depot",
+      kind: "smb",
+      group: null,
+      address: "\\\\srv\\depot",
+      letter: null,
+      inDrives: false,
+    },
+    {
+      id: "c1",
+      name: "photos (nas)",
+      kind: "smb",
+      group: "Perso",
+      address: "\\\\nas\\photos · NAS\\jdupont",
+      letter: null,
+      inDrives: false,
+    },
   ],
   groups: ["Travail", "Perso"],
   sessions: [],
