@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { intents } from "../lib/ipc";
-import { KIND_NAMES, liveWords, remotePlace, shownConnections } from "../lib/remote";
+import { kindWords, liveWords, remotePlace, shownConnections } from "../lib/remote";
 import { send } from "../lib/send";
 import { ConnectionDeleteDialog } from "./ConnectionDeleteDialog";
 import type { ConnectionView, ConnectionsGo, ConnectionsView, DriveView, RemoteKind, TabId } from "../lib/snapshot";
@@ -348,7 +348,7 @@ export function DrivesMenu({
                               {c.name.slice(found)}
                             </span>
                           </span>
-                          <span className="hold-connection-kind">{KIND_NAMES[c.kind]}</span>
+                          <span className="hold-connection-kind">{kindWords(c)}</span>
                           <span className="hold-connection-gap" />
                           {liveWords(connections, c.id) !== null && <span className="hold-connection-live">{liveWords(connections, c.id)}</span>}
                           {mine && (

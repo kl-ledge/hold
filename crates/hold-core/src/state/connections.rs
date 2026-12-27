@@ -32,6 +32,12 @@ pub struct ConnectionView {
     pub group: Option<String>,
     /// Its line under the name in the drives' window ([`Connection::address_line`]).
     pub address: String,
+    /// The drive letter of an SMB connection (`Z:`), shown with its kind (« SMB · Z: »);
+    /// `None` for another kind or a connection without one (design-ux, PR 6).
+    pub letter: Option<String>,
+    /// Windows has that letter connected to the connection's share: the connection shows in
+    /// LECTEURS only, as a network drive, and not in CONNEXIONS (spec l. 82, design-ux, PR 6).
+    pub in_drives: bool,
 }
 
 /// The saved connections, in the order they are shown (decision 38), and the groups.
@@ -132,18 +138,32 @@ impl Core {
     pub(crate) fn connections_view(&self) -> ConnectionsView {
         ConnectionsView {
             list: (self.book.displayed().into_iter())
-                .map(|c| ConnectionView {
-                    id: c.id,
-                    name: c.name.clone(),
-                    kind: c.kind(),
-                    group: c.group.clone(),
-                    address: c.address_line(),
+                .map(|c| {
+                    let job = self.connection_letter(c.id);
+                    ConnectionView {
+                        id: c.id,
+                        name: c.name.clone(),
+                        kind: c.kind(),
+                        group: c.group.clone(),
+                        address: c.address_line(),
+                        letter: job.as_ref().map(|j| format!("{}:", j.letter)),
+                        in_drives: job.is_some_and(|j| self.drive_holds(&j)),
+                    }
                 })
                 .collect(),
             groups: self.book.groups().to_vec(),
             sessions: self.sessions_view(),
             trial: self.trial_view(),
         }
+    }
+
+    /// Windows has letter `job.letter` connected to `job.share`.
+    fn drive_holds(&self, job: &super::LetterJob) -> bool {
+        (self.drives.iter()).any(|d| {
+            d.letter.eq_ignore_ascii_case(&job.letter)
+                && (d.share.as_deref())
+                    .is_some_and(|s| crate::path::same(std::path::Path::new(s), &job.share))
+        })
     }
 
     /// The connection `id` as saved, for its form.

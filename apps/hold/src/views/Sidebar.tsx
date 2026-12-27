@@ -11,7 +11,7 @@ import {
 } from "react";
 import { intents, settingsApply, favoriteEdit } from "../lib/ipc";
 import { send } from "../lib/send";
-import { KIND_NAMES, shownConnections } from "../lib/remote";
+import { kindWords, shownConnections } from "../lib/remote";
 import type { ConnectionsView, DriveView, FavoriteView, FolderId, RemoteKind, SectionId, SidebarChange, SidebarView, TabId } from "../lib/snapshot";
 import { KIND_ICONS } from "./DrivesMenu";
 
@@ -308,7 +308,7 @@ export function Sidebar({
         >
           <Line>{KIND_ICONS[c.kind]}</Line>
           <span className="hold-side-name">{c.name}</span>
-          <span className="hold-side-free">{KIND_NAMES[c.kind]}</span>
+          <span className="hold-side-free">{kindWords(c)}</span>
         </button>
       ));
     },

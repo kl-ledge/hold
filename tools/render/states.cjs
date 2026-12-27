@@ -516,7 +516,7 @@ const DIALOG = (kind, title, text, button, more = {}) => ({
 const LOT3 = {
   // remote sources, PR 4: the four connections of the mockup (Distant.dc.html, conns()), vps-prod connected
   connexions: (s) => {
-    const conn = (id, name, kind, address) => ({ id, name, kind, group: null, address });
+    const conn = (id, name, kind, address) => ({ id, name, kind, group: null, address, letter: null, inDrives: false });
     s.offeredKinds = ["smb", "sftp", "ftp", "s3"];
     s.connections = {
       list: [
@@ -547,7 +547,7 @@ const LOT3 = {
   // fourteen connections in groups (fenetre-lecteurs/index.html, MANY; validated 2026-12-26)
   connexionsbeaucoup: (s) => {
     LOT3.connexions(s);
-    const conn = (id, name, kind, address, group = null) => ({ id, name, kind, group, address });
+    const conn = (id, name, kind, address, group = null) => ({ id, name, kind, group, address, letter: null, inDrives: false });
     const clients = "Clients, sauvegardes de fin de mois des serveurs de fichiers";
     s.connections.list = [
       conn("c1", "vps-prod", "sftp", "deploy@vps-prod.exemple.fr"),
@@ -2341,7 +2341,7 @@ const BARRE = {
 };
 /** The bar with Connexions checked (`sections` as Rust gives them once a kind is offered), the right pane on vps-prod. */
 function withConnections(s, remote = true, list = null) {
-  const conn = (id, name, kind, address) => ({ id, name, kind, group: null, address });
+  const conn = (id, name, kind, address) => ({ id, name, kind, group: null, address, letter: null, inDrives: false });
   const sections = [...shownOnly("favorites", "folders", "drives"), { id: "connections", shown: true, folded: false }];
   bar(s, { sections }, { lit: list === null && remote ? "connection:c1" : "favorite:0" });
   s.offeredKinds = ["smb", "sftp", "ftp", "s3"];

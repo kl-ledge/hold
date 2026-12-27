@@ -238,3 +238,49 @@ fn the_sidebar_offers_connexions_and_lights_the_pane_s_connection() {
     };
     assert!(!has(&view.values.prefs) && !has(&view.defaults.prefs));
 }
+
+/// An SMB connection with a letter says it (« SMB · Z: ») and, once Windows has that letter on
+/// its share, is a drive of LECTEURS only (spec l. 82, design-ux, PR 6); the letter on another
+/// share, or no letter, leaves it in CONNEXIONS.
+#[test]
+fn an_smb_connection_whose_letter_is_connected_is_a_drive() {
+    use crate::drive::{Drive, DriveKind};
+    let settings = Settings {
+        connections: json!([
+            { "id": "c1", "name": "photos", "kind": "smb", "share": r"\\nas\photos",
+              "account": "windows", "letter": "z" },
+            { "id": "c2", "name": "films", "kind": "smb", "share": r"\\nas\films" },
+        ]),
+        ..Settings::default()
+    };
+    let env = Env {
+        secrets: Arc::new(MemoryStore::default()),
+        offered: &[RemoteKind::Smb],
+        ..Env::plain()
+    };
+    let mut core = Core::new(settings, PathBuf::from(r"D:\Projets"), env);
+    let view = |core: &Core| {
+        (core.snapshot().connections.list.iter())
+            .map(|c| (c.letter.clone(), c.in_drives))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(view(&core), [(Some("Z:".into()), false), (None, false)]);
+    let z = |share: &str| Drive {
+        root: PathBuf::from(r"Z:\"),
+        letter: 'Z',
+        label: String::new(),
+        kind: DriveKind::Network,
+        total: 0,
+        free: 0,
+        no_media: false,
+        share: Some(share.into()),
+    };
+    core.set_drives(vec![z(r"\\NAS\photos")]);
+    assert_eq!(view(&core), [(Some("Z:".into()), true), (None, false)]);
+    core.set_drives(vec![z(r"\\nas\autre")]);
+    assert_eq!(
+        view(&core)[0],
+        (Some("Z:".into()), false),
+        "Z: on another share"
+    );
+}

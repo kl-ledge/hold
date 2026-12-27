@@ -351,8 +351,8 @@ test("favoriteAt finds a favourite in a group, by Windows' comparison", () => {
 test("Connexions: kind icon, name and kind; a click opens the connection in the active pane; its row lit; « + » when given", () => {
   const connections = {
     list: [
-      { id: "c1", name: "vps-prod", kind: "sftp" as const, group: null, address: "deploy@vps-prod.exemple.fr" },
-      { id: "c2", name: "photos", kind: "smb" as const, group: null, address: "\\\\nas\\photos" },
+      { id: "c1", name: "vps-prod", kind: "sftp" as const, group: null, address: "deploy@vps-prod.exemple.fr", letter: null, inDrives: false },
+      { id: "c2", name: "photos", kind: "smb" as const, group: null, address: "\\\\nas\\photos", letter: null, inDrives: false },
     ],
     groups: [],
     sessions: [],
