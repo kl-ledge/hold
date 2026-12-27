@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-answer-streams"
+description = "Enables the answer_streams command without any pre-configured scope."
+commands.allow = ["answer_streams"]
+
+[[permission]]
+identifier = "deny-answer-streams"
+description = "Denies the answer_streams command without any pre-configured scope."
+commands.deny = ["answer_streams"]

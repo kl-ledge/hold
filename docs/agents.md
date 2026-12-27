@@ -110,6 +110,7 @@ Quand un agent part, ses questions sont retirées et ses autres opérations vont
 ## Limites
 
 - **WSL, réseau et clés USB : pas de corbeille.** `recycle` y refuse, sans rien supprimer ; l’agent peut alors vous demander une suppression définitive. Copier, compresser, extraire et créer un dossier y marchent, mais ne s’annulent pas : l’agent et le panneau le disent. Renommer et déplacer s’annulent.
+- **Données annexes** : un disque FAT32 ou exFAT, comme beaucoup de clés USB, ne peut pas garder ce qu’un autre programme a ajouté à un fichier, comme des notes. `move` et `organize` y refusent alors de déplacer, et l’agent sait pourquoi ; `copy` copie et dit combien de fichiers ont perdu ces données, que les originaux gardent. La marque « téléchargé d’Internet » seule n’est pas annoncée.
 - **Corbeille trop pleine** : si tout n’y tient pas, `recycle` ne fait rien et nomme les éléments, plutôt que de laisser Windows en vider les plus anciens.
 - **SSH et services** : un agent lancé par une session SSH ou par un service ne peut pas démarrer Hold. Ouvrez Hold vous-même.
 - **Administrateur** : Hold ne demande jamais ces droits pour un agent. Ce que Windows refuse échoue, avec sa raison, même si l’agent tourne dans un terminal d’administrateur.

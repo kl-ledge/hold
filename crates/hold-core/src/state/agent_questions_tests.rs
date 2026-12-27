@@ -60,6 +60,7 @@ fn shown(core: &Core) -> Option<OpId> {
         QuestionView::Conflict { op, .. }
         | QuestionView::Room { op, .. }
         | QuestionView::SendBack { op, .. }
+        | QuestionView::Streams { op, .. }
         | QuestionView::Delete { op, .. } => op,
     })
 }

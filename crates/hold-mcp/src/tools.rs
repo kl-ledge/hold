@@ -1198,6 +1198,7 @@ impl Server {
             1 => said.push("1 item was skipped, its name being taken.".into()),
             n => said.push(format!("{n} items were skipped, their names being taken.")),
         }
+        said.extend(left.no_streams.clone());
         said
     }
 

@@ -140,6 +140,14 @@ pub enum QuestionView {
         /// The name « Garder les deux » sends it under: `nginx (2).conf`.
         free_name: String,
     },
+    /// « Données annexes perdues », before a move.
+    #[serde(rename_all = "camelCase")]
+    Streams {
+        /// The operation.
+        op: OpId,
+        /// [`streams_text`](super::messages::streams_text).
+        text: String,
+    },
     /// « Supprimer définitivement », which an agent asks: nothing is deleted before the answer.
     #[serde(rename_all = "camelCase")]
     Delete {

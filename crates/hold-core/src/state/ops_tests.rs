@@ -11,6 +11,8 @@ use super::*;
 use crate::format::NBSP;
 use crate::keymap::Action;
 use crate::listing::{Changed, Changes};
+use crate::messages as alerts;
+use crate::ops::messages as words;
 use crate::ops::queue::Lanes;
 use crate::ops::view::{CardState, DialogKind, OpsView, OpsWindow, QuestionView};
 use crate::ops::{
@@ -866,6 +868,45 @@ fn minimized_stays_minimized_for_new_ops() {
     );
     act(&mut core, Action::ShowQueue);
     assert_eq!(ops(&core).window, OpsWindow::Minimized);
+}
+
+/// A move that would lose files' extra data asks; a copy that left it says so in the alert line.
+#[test]
+fn the_extra_data_a_disk_cannot_keep() {
+    for anyway in [true, false] {
+        let mut core = sample();
+        act(&mut core, Action::Last);
+        let a = running_copy(&mut core, r"E:\a", 1);
+        core.on_op_streams(a, 3, "E:");
+        let text = words::streams_text(3, "E:");
+        assert_eq!(
+            ops(&core).question,
+            Some(QuestionView::Streams { op: a, text })
+        );
+        // (another question's answer is not one)
+        assert!(core.answer_room(a, Some(RoomChoice::Anyway)).is_empty());
+        let fx = core.answer_streams(a, anyway);
+        if anyway {
+            assert_eq!(fx.op_answers, [(a, OpAnswer::Streams)]);
+        } else {
+            assert_eq!(fx.op_answers, []);
+            assert_eq!(fx.op_control, [(a, OpControl::Cancel)]);
+        }
+        assert_eq!(ops(&core).question, None);
+    }
+    let mut core = sample();
+    act(&mut core, Action::Last);
+    let a = running_copy(&mut core, r"E:\a", 1);
+    let said = words::streams_not_copied(1, "E:");
+    core.on_op_done(
+        a,
+        Outcome {
+            no_streams: Some(said.clone()),
+            ..Outcome::default()
+        },
+    );
+    let (p, t) = core.active();
+    assert_eq!(core.tab(p, t).alert, Some(alerts::sentence(&said)));
 }
 
 #[test]

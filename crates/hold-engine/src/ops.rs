@@ -135,6 +135,9 @@ pub trait OpSink: Send + Sync + 'static {
     /// The send back `id` asks before it goes, `why` (« Renvoyer nginx.conf → vps-prod »);
     /// `free_name` is what « Garder les deux » sends it as. Its thread waits.
     fn send_back(&self, id: OpId, why: SendBackQuestion, free_name: String);
+    /// Operation `id`, a move, would lose the extra data of `files` files, which `drive` cannot
+    /// keep; its thread waits.
+    fn streams(&self, id: OpId, files: u64, drive: String);
     /// Operation `id` is over.
     fn done(&self, id: OpId, outcome: Outcome);
     /// What the recycle bin refuses of a Delete window's items.
@@ -706,6 +709,22 @@ impl OpCtl {
         }
     }
 
+    /// « Données annexes perdues »: a move of `files` files whose extra data `drive` (`E:`) cannot
+    /// keep. Waits; whether it goes on.
+    pub fn streams(&self, files: u64, drive: &str) -> bool {
+        if self.cancelled() {
+            return false;
+        }
+        self.0.sink.streams(self.0.id, files, drive.to_string());
+        loop {
+            match self.wait() {
+                Some(Reply::Answer(OpAnswer::Streams)) => return true,
+                Some(Reply::Cancel) | None => return false,
+                _ => {}
+            }
+        }
+    }
+
     /// The next reply; `None` when the service is gone.
     fn wait(&self) -> Option<Reply> {
         let reply = lock(&self.0.replies).recv().ok();
@@ -787,6 +806,9 @@ impl OpCtl {
                 lock(&self.asked).push((why, free_name));
                 let _ =
                     lock(&self.replies).send(Reply::Answer(OpAnswer::SendBack(self.back.clone())));
+            }
+            fn streams(&self, _: OpId, _: u64, _: String) {
+                let _ = lock(&self.replies).send(Reply::Answer(OpAnswer::Streams));
             }
             fn done(&self, _: OpId, _: Outcome) {}
             fn bin_check(&self, _: u64, _: Vec<PathBuf>) {}
@@ -941,6 +963,7 @@ mod tests {
         fn conflicts(&self, _: OpId, _: Vec<Conflict>) {}
         fn room(&self, _: OpId, _: u64, _: u64, _: String) {}
         fn send_back(&self, _: OpId, _: SendBackQuestion, _: String) {}
+        fn streams(&self, _: OpId, _: u64, _: String) {}
         fn done(&self, _: OpId, outcome: Outcome) {
             let _ = lock(&self.0).send(outcome);
         }
@@ -1041,6 +1064,7 @@ mod tests {
             fn conflicts(&self, _: OpId, _: Vec<Conflict>) {}
             fn room(&self, _: OpId, _: u64, _: u64, _: String) {}
             fn send_back(&self, _: OpId, _: SendBackQuestion, _: String) {}
+            fn streams(&self, _: OpId, _: u64, _: String) {}
             fn done(&self, _: OpId, _: Outcome) {}
             fn bin_check(&self, _: u64, _: Vec<PathBuf>) {}
             fn dest_check(&self, check: u64, refused: Option<DestRefused>) {
@@ -1094,6 +1118,7 @@ mod tests {
             fn conflicts(&self, _: OpId, _: Vec<Conflict>) {}
             fn room(&self, _: OpId, _: u64, _: u64, _: String) {}
             fn send_back(&self, _: OpId, _: SendBackQuestion, _: String) {}
+            fn streams(&self, _: OpId, _: u64, _: String) {}
             fn done(&self, _: OpId, _: Outcome) {}
             fn bin_check(&self, _: u64, _: Vec<PathBuf>) {}
             fn dest_check(&self, _: u64, _: Option<DestRefused>) {}
