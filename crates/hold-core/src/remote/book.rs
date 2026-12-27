@@ -424,7 +424,7 @@ impl Book {
         let other = (self.connections.iter())
             .filter(|c| Some(c.id) != me)
             .filter_map(smb_account)
-            .find(|(s, u)| s.eq_ignore_ascii_case(server) && !u.eq_ignore_ascii_case(user))?;
+            .find(|(s, u)| s.eq_ignore_ascii_case(server) && !same_account(server, u, user))?;
         Some(FieldError {
             field: Field::Share,
             text: format!(
@@ -608,6 +608,24 @@ pub fn applied_line(session_kept: bool, copies: usize) -> String {
 }
 
 /// The server and user of an SMB connection with « Un autre compte »; `None` for any other.
+/// Whether `a` and `b` name the same account on `server` (review-qa, PR 3): « jdupont » is
+/// « NAS\jdupont » on server « nas », as Windows writes a name without a domain;
+/// « jdupont@dom.lan » is « DOM\jdupont ». Case is not compared.
+fn same_account(server: &str, a: &str, b: &str) -> bool {
+    let canonical = |user: &str| -> (String, String) {
+        let user = user.trim().to_lowercase();
+        if let Some((domain, name)) = user.split_once('\\') {
+            return (domain.to_string(), name.to_string());
+        }
+        if let Some((name, domain)) = user.split_once('@') {
+            let first = domain.split('.').next().unwrap_or(domain);
+            return (first.to_string(), name.to_string());
+        }
+        (server.to_lowercase(), user)
+    };
+    canonical(a) == canonical(b)
+}
+
 pub(crate) fn smb_account(c: &Connection) -> Option<(&str, &str)> {
     let ConnectionSettings::Smb {
         share,

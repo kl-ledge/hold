@@ -148,6 +148,19 @@ pub fn account_without_access(address: &Path) -> String {
     format!("Ce compte n'a pas accès à {}.", address.to_string_lossy())
 }
 
+/// « Fermer cet accès et réessayer » while Hold's access to `server` still serves `copies`
+/// operations: nothing is closed.
+pub fn account_still_used(server: &str, copies: usize) -> String {
+    match copies {
+        1 => format!(
+            "Une copie avec {server} est en cours : cet accès sert encore. Réessayez une fois la copie finie."
+        ),
+        n => format!(
+            "{n} copies avec {server} sont en cours : cet accès sert encore. Réessayez une fois les copies finies."
+        ),
+    }
+}
+
 /// Connected, but the password is asked again next time.
 pub fn password_not_kept(server: &str) -> String {
     format!("Connecté à {server}, mais Windows n'a pas retenu le mot de passe.")

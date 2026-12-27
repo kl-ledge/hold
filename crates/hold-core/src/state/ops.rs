@@ -438,6 +438,9 @@ struct Held {
     asker: Asker,
     origin: Origin,
     queued: bool,
+    /// The paste of a cut: the clipboard is emptied once it is done, under its new id
+    /// (review-qa, PR 3).
+    clear_clip: bool,
 }
 
 /// The clock the operations' times are read on: [`Instant::now`], or a test's.
@@ -1499,7 +1502,10 @@ impl Core {
             let h = self.ops.held.remove(at);
             match h.asker {
                 Asker::Person(tab) => {
-                    self.start_op(h.work, tab, h.origin, h.queued, fx);
+                    let again = self.start_op(h.work, tab, h.origin, h.queued, fx);
+                    if h.clear_clip {
+                        self.clears_clipboard(again);
+                    }
                 }
                 // (never held: it failed)
                 Asker::Agent(_) => {}
@@ -2028,6 +2034,7 @@ impl Core {
                     asker: op.asker,
                     origin: op.origin,
                     queued: op.queued,
+                    clear_clip: op.clear_clip,
                 });
                 let wrong = outcome.locked == Some(true);
                 self.ask_password(archive, wrong, Waiting::Op(id));
@@ -2036,7 +2043,11 @@ impl Core {
             self.tick_ops();
             return fx;
         }
-        if let Some(share) = outcome.account.clone().filter(|_| !outcome.cancelled) {
+        // (once: with an account taken for that server, the share refusing again is the
+        // operation's own failure, on its card; so is a share on no server)
+        if let Some(share) = outcome.account.clone().filter(|_| !outcome.cancelled)
+            && self.may_ask_account(&share)
+        {
             let op = self.ops.list.remove(at);
             self.ops.held.push(Held {
                 id,
@@ -2044,10 +2055,9 @@ impl Core {
                 asker: op.asker,
                 origin: op.origin,
                 queued: op.queued,
+                clear_clip: op.clear_clip,
             });
-            if !self.ask_account_for_op(&share, tab, id) {
-                self.drop_held(id);
-            }
+            self.ask_account_for_op(&share, tab, id);
             self.run_queue(&mut fx);
             self.tick_ops();
             return fx;
@@ -3065,6 +3075,17 @@ impl Core {
     /// The copies for the person, waiting or under way, that go through connection `id`.
     pub(super) fn copies_on(&self, id: crate::remote::ConnectionId) -> usize {
         self.ops.queue.copies_on(id)
+    }
+
+    /// The operations under way or waiting that read or write on the SMB server `server` (in
+    /// lower case): Hold's access to it still serves them.
+    pub(super) fn copies_on_server(&self, server: &str) -> usize {
+        let on = |p: &PathBuf| {
+            super::accounts::address_of(p).is_some_and(|(_, s)| s.to_lowercase() == server)
+        };
+        (self.ops.list.iter())
+            .filter(|op| !op.ended() && op.work.paths().iter().any(on))
+            .count()
     }
 
     /// The copies for the person that go through connection `id`, by their operation.

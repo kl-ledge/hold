@@ -317,3 +317,121 @@ fn a_copy_into_a_share_never_opened_asks_for_the_account() {
     assert!(core.snapshot().dialog.is_none());
     assert_eq!(tab_view(&core).alert, None);
 }
+
+/// The share refusing again once an account was taken is the copy's own failure, on its card:
+/// the window does not come back for ever (review-qa, PR 3, finding 1).
+#[test]
+fn a_share_refusing_again_after_the_account_fails_the_copy_once() {
+    use super::ops_tests::{copy_to, sample};
+    use crate::ops::Outcome;
+    let refusal = || Outcome {
+        account: Some(PathBuf::from(r"\\nas\photos")),
+        fatal: Some("Accès refusé.".into()),
+        ..Outcome::default()
+    };
+    let mut core = sample();
+    core.act(crate::keymap::Action::Last, 10, 1);
+    let job = copy_to(&mut core, r"\\nas\photos\2026");
+    core.on_op_done(job.id, refusal());
+    let ask = submit(&mut core, r"NAS\moi", "bon").accounts[0].ask;
+    let again = core.on_account(ask, Ok(true)).ops[0].id;
+    let fx = core.on_op_done(again, refusal());
+    assert!(core.snapshot().dialog.is_none(), "no window again");
+    assert!(fx.ops.is_empty() && fx.accounts.is_empty());
+    let card = &core.snapshot().ops.cards[0];
+    assert_eq!(card.state, crate::ops::view::CardState::Errors, "{card:?}");
+}
+
+/// A cut pasted into a share never opened empties the clipboard once it is done, under the id
+/// it started again with (review-qa, PR 3, finding 2).
+#[test]
+fn a_cut_held_for_the_account_still_empties_the_clipboard() {
+    use crate::ops::{Done, Outcome};
+    use crate::state::ClipJob;
+    let mut core = listed(r"\\nas\photos\in", vec![]);
+    let tab = tab_view(&core).id;
+    let first = core.on_paste(tab, vec![(PathBuf::from(r"E:\photos\un.jpg"), false)], true);
+    let first = first.ops[0].id;
+    core.on_op_done(
+        first,
+        Outcome {
+            account: Some(PathBuf::from(r"\\nas\photos")),
+            fatal: Some("Accès refusé.".into()),
+            ..Outcome::default()
+        },
+    );
+    let ask = submit(&mut core, r"NAS\moi", "bon").accounts[0].ask;
+    let again = core.on_account(ask, Ok(true)).ops[0].id;
+    let done = core.on_op_done(
+        again,
+        Outcome {
+            done: vec![Done::Moved {
+                from: PathBuf::from(r"E:\photos\un.jpg"),
+                to: PathBuf::from(r"\\nas\photos\in\un.jpg"),
+            }],
+            ..Outcome::default()
+        },
+    );
+    assert_eq!(done.clip, [ClipJob::Clear]);
+}
+
+/// « Fermer cet accès et réessayer » while a copy with that server runs: nothing is closed, no
+/// tab moves, the window says why (review-qa, PR 3, finding 3).
+#[test]
+fn hold_s_access_serving_a_copy_is_not_closed() {
+    use super::ops_tests::copy_to;
+    let mut core = listed(
+        r"D:\Projets",
+        vec![dir("berth"), super::tests::file("a.txt", 1)],
+    );
+    core.act(crate::keymap::Action::Last, 10, 1);
+    copy_to(&mut core, r"\\nas\films\");
+    let other = tab_view(&core).id;
+    let mut feed = Feed::of(&core.navigate(other, r"\\NAS\films"));
+    feed.batch(&mut core, vec![dir("2026")], true);
+    core.act(crate::keymap::Action::TabNew, 10, 1);
+    let tab = tab_view(&core).id;
+    Feed::of(&core.navigate(tab, r"\\nas\photos")).fail(&mut core, ListError::Account);
+    let ask = submit(&mut core, r"NAS\moi", "x").accounts[0].ask;
+    let user = r"NAS\ancien".to_string();
+    core.on_account(
+        ask,
+        Err(ConnectError::Conflict(AccountConflict::Hold { user })),
+    );
+    let d = dialog(&core);
+    let fx = core.account_conflict_accept(d.shown, Password::new("bon"));
+    assert!(fx.accounts.is_empty() && fx.list.is_empty());
+    let d = dialog(&core);
+    assert_eq!(
+        d.refusal.as_deref(),
+        Some(
+            "Une copie avec nas est en cours : cet accès sert encore. Réessayez une fois la copie finie."
+        )
+    );
+}
+
+/// The copy started again after an account Windows did not keep the password of says so, as a
+/// folder opened would (review-qa, PR 3, finding 5).
+#[test]
+fn a_copy_started_again_says_the_password_was_not_kept() {
+    use super::ops_tests::{copy_to, sample};
+    use crate::ops::Outcome;
+    let mut core = sample();
+    core.act(crate::keymap::Action::Last, 10, 1);
+    let job = copy_to(&mut core, r"\\nas\photos\2026");
+    core.on_op_done(
+        job.id,
+        Outcome {
+            account: Some(PathBuf::from(r"\\nas\photos")),
+            fatal: Some("Accès refusé.".into()),
+            ..Outcome::default()
+        },
+    );
+    let ask = submit(&mut core, r"NAS\moi", "bon").accounts[0].ask;
+    core.on_account(ask, Ok(false));
+    let alert = tab_view(&core).alert.expect("an alert").text();
+    assert_eq!(
+        alert,
+        "Connecté à nas, mais Windows n'a pas retenu le mot de passe."
+    );
+}

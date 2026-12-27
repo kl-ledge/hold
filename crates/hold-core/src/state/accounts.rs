@@ -90,7 +90,7 @@ pub(crate) struct Accounts {
 }
 
 /// The share of `dir`, or the server alone, with the server's name.
-fn address_of(dir: &Path) -> Option<(PathBuf, String)> {
+pub(super) fn address_of(dir: &Path) -> Option<(PathBuf, String)> {
     let address = path::root(dir)?;
     let server = path::server(&address).or_else(|| path::server(&path::up(&address)?))?;
     Some((address, server))
@@ -119,6 +119,9 @@ impl Core {
     /// held, and starts again once Windows takes an account. `false` when `address` is on no
     /// server.
     pub(super) fn ask_account_for_op(&mut self, address: &Path, tab: TabId, id: OpId) -> bool {
+        if !self.may_ask_account(address) {
+            return false;
+        }
         let Some((address, server)) = address_of(address) else {
             return false;
         };
@@ -127,6 +130,16 @@ impl Core {
         let user = user.map(|(_, user)| user.clone()).unwrap_or_default();
         self.push_ask(address, server, tab, Waiting::Op(id), user, None);
         true
+    }
+
+    /// Whether an operation into `address`, whose share refused the session's account, may ask
+    /// for another: on a server, and only until an account was taken for it (the share refusing
+    /// again is then the operation's own failure, not a window that comes back for ever).
+    pub(super) fn may_ask_account(&self, address: &Path) -> bool {
+        address_of(address).is_some_and(|(_, server)| {
+            let known = server.to_lowercase();
+            !self.accounts.users.iter().any(|(s, _)| *s == known)
+        })
     }
 
     fn push_ask(
@@ -257,6 +270,10 @@ impl Core {
             }
             if let Waiting::Op(id) = one.waiting {
                 self.start_held(id, fx);
+                if !kept && one.shown == ask {
+                    let (p, t) = self.locate(one.tab).unwrap_or_else(|| self.active());
+                    self.say(p, t, &messages::password_not_kept(&one.server));
+                }
                 continue;
             }
             let Some((p, t)) = self.locate(one.tab) else {
@@ -298,6 +315,13 @@ impl Core {
         match conflict {
             AccountConflict::Other { .. } => self.read_server_again(&server, shown, true, &mut fx),
             AccountConflict::Hold { .. } => {
+                // (its access still serves a copy: nothing is closed, nor any tab moved)
+                let copies = self.copies_on_server(&server);
+                if copies > 0 {
+                    let ask = &mut self.accounts.asks[at];
+                    ask.refusal = Some(messages::account_still_used(&ask.server, copies));
+                    return fx;
+                }
                 let ask = &self.accounts.asks[at];
                 let waiting = ask.listing().then_some(ask.tab);
                 let off = |path: &Path| {
