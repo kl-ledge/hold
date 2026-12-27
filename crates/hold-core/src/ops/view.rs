@@ -117,6 +117,29 @@ pub enum QuestionView {
         /// `Il faut 12,4 Go sur E: ; 3,1 Go sont libres.`
         text: String,
     },
+    /// « Renvoyer nginx.conf → vps-prod » (F4 on a server's file, PR 8b1; texts of design-ux,
+    /// 2026-12-27): the file may have changed on the server since it was received or last sent.
+    /// Buttons: `replace`, « Garder les deux » (`free_name`), « Annuler », the default (Enter and
+    /// Escape): nothing is sent, and the next save asks again.
+    #[serde(rename_all = "camelCase")]
+    SendBack {
+        /// The operation, which waits.
+        op: OpId,
+        /// Why it asks.
+        why: crate::ops::SendBackQuestion,
+        /// `Renvoyer nginx.conf → vps-prod` (the name is cut in its middle by the view).
+        title: String,
+        /// `nginx.conf a changé sur vps-prod depuis que vous l'avez ouvert.`, or `Hold ne peut
+        /// pas savoir si nginx.conf a changé sur vps-prod.`
+        text: String,
+        /// In secondary ink, when Hold cannot know: `Le fichier fait plus de 16 Mo et vps-prod
+        /// n'en donne pas d'empreinte : Hold le demande à chaque renvoi.`
+        note: Option<String>,
+        /// « Remplacer quand même » (it changed), « Remplacer » (Hold cannot know).
+        replace: String,
+        /// The name « Garder les deux » sends it under: `nginx (2).conf`.
+        free_name: String,
+    },
     /// « Supprimer définitivement », which an agent asks: nothing is deleted before the answer.
     #[serde(rename_all = "camelCase")]
     Delete {

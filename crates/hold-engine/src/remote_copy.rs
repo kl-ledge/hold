@@ -257,6 +257,59 @@ pub(crate) fn receive_file(
     Ok(hash)
 }
 
+/// One file sent, for a send back (F4): what it left on the server.
+pub(crate) struct SentFile {
+    /// Its hash on the server was compared to the file's (`check-file`).
+    pub verified: bool,
+    /// The old file put aside, its path on the server.
+    pub old: Option<String>,
+}
+
+/// Sends the file `from` (on the disk) to `folder`/`name` on `connection`'s server as a copy
+/// does it, with its journal (« Remplacer, publier, annuler »): under a temporary name, checked,
+/// then put in place; with `replace`, the file there, still as `replace` says, is put aside
+/// first, and stays there.
+///
+/// # Errors
+///
+/// Why it did not go; the file there is then untouched, or what the journal says of a cut.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn send_file(
+    ops: &RemoteOps,
+    ctl: &OpCtl,
+    connection: ConnectionId,
+    from: &Path,
+    session: &Arc<dyn Session>,
+    folder: &str,
+    name: &str,
+    replace: Option<Stamp>,
+) -> Result<SentFile, RemoteError> {
+    let size = fs::metadata(from).map_err(|e| local(&e))?.len();
+    let copy = copy_name();
+    let mut run = Run {
+        ops,
+        ctl,
+        journal: Journal::new(ops.journals.as_deref(), &copy),
+        to: Some(connection),
+        copy,
+        progress: Progress {
+            total_bytes: size,
+            total_items: 1,
+            ..Progress::default()
+        },
+        reported: 0,
+        outcome: Outcome::default(),
+        all_verified: true,
+        files: 0,
+    };
+    run.report();
+    let done = run.send(from, session, folder, name, replace)?;
+    Ok(SentFile {
+        verified: done.verified,
+        old: done.old,
+    })
+}
+
 /// What one file's copy left.
 #[derive(Default)]
 struct FileDone {

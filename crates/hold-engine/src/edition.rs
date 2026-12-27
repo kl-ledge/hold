@@ -279,6 +279,14 @@ impl Edition {
         let Self { dir, _instance, .. } = self;
         settle(&dir, Some(_instance))
     }
+
+    /// Gives up an edition whose copy was never given to the person (its receiving stopped or
+    /// failed): its folder goes, with all in it.
+    pub(crate) fn abandon(self) {
+        let Self { dir, _instance, .. } = self;
+        drop(_instance);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
 
 /// What became of an edition's folder.

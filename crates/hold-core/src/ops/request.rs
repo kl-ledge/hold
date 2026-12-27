@@ -226,6 +226,24 @@ pub enum Work {
         /// Its size, as listed.
         size: u64,
     },
+    /// F4 on a file of a server (SFTP, FTP, S3): it is received in a copy of its own edition
+    /// folder, with its journal written before the editor opens ([`Outcome::copy`]). Not undone.
+    ReceiveToEdit {
+        /// The file, `<sftp c1>/…`.
+        file: PathBuf,
+        /// Its size, as listed.
+        size: u64,
+    },
+    /// The copy of an edition, saved, goes back to its server: one at a time, the copy as it is
+    /// when its turn comes, after the server was checked; when the file may have changed there,
+    /// it asks first and waits ([`Outcome::send_back`]). Not undone: the old file stays aside on
+    /// the server.
+    SendBack {
+        /// The edition's folder.
+        edition: PathBuf,
+        /// The file it goes to, `<sftp c1>/…`.
+        file: PathBuf,
+    },
     /// A new archive of `sources` (Alt F5). Nothing that is there is replaced: a name taken gives
     /// `photos (2).zip`.
     Compress {
@@ -554,7 +572,9 @@ impl Work {
             Work::OpenMember { archive, .. } | Work::EditArchive { archive, .. } => {
                 path::parent(archive)
             }
-            Work::Receive { file, .. } => path::parent(file),
+            Work::Receive { file, .. }
+            | Work::ReceiveToEdit { file, .. }
+            | Work::SendBack { file, .. } => path::parent(file),
             Work::Check { archives } => path::parent(archives.first()?),
             Work::Steps(steps) => path::parent(match steps.first()? {
                 Step::Recycle(path, _)
@@ -582,7 +602,9 @@ impl Work {
             // (the members are no paths of the disk)
             Work::Extract { archive, dest, .. } => vec![archive.clone(), dest.clone()],
             Work::OpenMember { archive, .. } => vec![archive.clone()],
-            Work::Receive { file, .. } => vec![file.clone()],
+            Work::Receive { file, .. }
+            | Work::ReceiveToEdit { file, .. }
+            | Work::SendBack { file, .. } => vec![file.clone()],
             // (what is added, then the archive written)
             Work::EditArchive { archive, edit } => {
                 let mut all = match edit {
@@ -909,6 +931,34 @@ pub struct Outcome {
     pub kept_old: Vec<PathBuf>,
     /// The files sent again from their start after a cut (« repris depuis le début »).
     pub restarted: u64,
+    /// How a send back of an edition ended ([`Work::SendBack`]).
+    pub send_back: Option<SendBackEnd>,
+}
+
+/// How a send back ([`Work::SendBack`]) ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SendBackEnd {
+    /// The copy is as it last went, or as received: nothing to send.
+    Nothing,
+    /// It went, to `to` (`<sftp c1>/…`; another name after « Garder les deux »).
+    Sent {
+        /// Where it went.
+        to: PathBuf,
+    },
+    /// Nothing went: asked first (« Renvoyer nginx.conf → vps-prod »), the person answered
+    /// « Annuler ». The journal says « à renvoyer »; the next save asks again.
+    Declined,
+}
+
+/// Why a send back asks before it goes ([`Work::SendBack`]), and waits for the answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SendBackQuestion {
+    /// « nginx.conf a changé sur vps-prod depuis que vous l'avez ouvert. »
+    Changed,
+    /// « Hold ne peut pas savoir si nginx.conf a changé sur vps-prod. »: more than 16 MB, and no
+    /// hash from the server.
+    CannotKnow,
 }
 
 /// What an operation left out without an error, for who would take it for whole.

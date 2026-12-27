@@ -101,6 +101,7 @@ fn main() {
             commands::ops::ops_window,
             commands::ops::answer_conflict,
             commands::ops::answer_room,
+            commands::ops::answer_send_back,
             commands::ops::context_menu,
             commands::agents::agent_answer,
             commands::agents::agent_later,

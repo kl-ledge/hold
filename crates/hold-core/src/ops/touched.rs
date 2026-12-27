@@ -197,7 +197,10 @@ impl Work {
             Work::Delete { .. }
             | Work::OpenMember { .. }
             | Work::Receive { .. }
+            | Work::ReceiveToEdit { .. }
             | Work::Check { .. } => {}
+            // (the file on the server, written again)
+            Work::SendBack { file, .. } => t.written.push(file.clone()),
         }
         t
     }
