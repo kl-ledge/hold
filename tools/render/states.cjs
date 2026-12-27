@@ -1493,6 +1493,24 @@ LOT6["reglages-smb-oublier"] = (s) => {
   s.connectionForms.c6 = { ...s.connectionForms.c6, account: "windows", user: "", remember: false };
   s.serverKept = "NAS\\jdupont";
 };
+// « Tester » of an SMB share that Windows opened with another account (owner, e91df7b6, C): its line in pieces, the
+// account and the share in Geist Mono (design-ux, 14:57Z)
+LOT6["reglages-smb-tester-compte"] = (s) => {
+  reglages(s);
+  s.connections.trial = {
+    button: "Tester",
+    busy: false,
+    line: { before: "Connexion réussie avec NAS\\jdupont : 2 312 éléments dans ", subject: "\\\\nas\\photos", after: "." },
+    spans: [
+      { text: "Connexion réussie avec ", mono: false },
+      { text: "NAS\\jdupont", mono: true },
+      { text: " : 2 312 éléments dans ", mono: false },
+      { text: "\\\\nas\\photos", mono: true },
+      { text: ".", mono: false },
+    ],
+    failed: false,
+  };
+};
 LOT6["reglages-type"] = reglages;
 LOT6["reglages-nouvelle-smb"] = reglages;
 STATES.push(
@@ -1520,6 +1538,13 @@ STATES.push(
     settingsSection: "Connexions",
     settingsAct: { click: '[data-id="c6"]' },
     size: [1180, 720],
+  },
+  {
+    name: "reglages-smb-tester-compte",
+    state: "normal",
+    ops6: "reglages-smb-tester-compte",
+    settingsSection: "Connexions",
+    settingsAct: { click: '[data-id="c6"]' },
   },
   {
     name: "reglages-smb-oublier",
