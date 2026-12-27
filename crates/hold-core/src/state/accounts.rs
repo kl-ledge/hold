@@ -6,12 +6,14 @@
 use std::path::{Path, PathBuf};
 
 use super::passwords::Waiting;
+use super::tab::Tab;
 use super::{Core, Effects};
 use crate::archive::Password;
 use crate::listing::{ListError, TabId};
 use crate::messages;
 use crate::ops::view::{AccountConflict, AccountView, DialogKind, DialogView};
 use crate::path;
+use crate::snapshot::ConnectingView;
 
 /// Connects Windows to `address` with an account, off the window's thread and the state's lock;
 /// the answer comes back through [`Core::on_account`] with `ask`.
@@ -280,6 +282,46 @@ impl Core {
             }
         }
         fx
+    }
+
+    /// The listing `generation` of tab `tab` reached `step` on its way to an SMB server.
+    /// Returns whether the state changed; dropped when late.
+    pub fn on_step(&mut self, tab: TabId, generation: u64, step: &str) -> bool {
+        let Some((p, t)) = self.locate(tab) else {
+            return false;
+        };
+        let tab = self.tab_mut(p, t);
+        if tab.reading != Some(generation) {
+            return false;
+        }
+        tab.step = Some((generation, step.to_string()));
+        true
+    }
+
+    /// « Connexion à nas… » in tab `tab`'s pane, while a server is reached for its folder: the
+    /// account window open for it, a step of its listing on an SMB server, or the session it
+    /// waits for.
+    pub(crate) fn connecting_view(&self, tab: &Tab) -> Option<ConnectingView> {
+        let smb = |address: &Path, server: &str, step: Option<String>| ConnectingView {
+            title: format!("Connexion à {server}…"),
+            target: address.to_string_lossy().into_owned(),
+            step,
+        };
+        let ask = (self.accounts.asks.iter())
+            .find(|a| a.tab == tab.id && self.waits(&a.waiting()).is_some());
+        if let Some(ask) = ask {
+            let step = Some(crate::listing::STEP_ACCOUNT.to_string());
+            return Some(smb(&ask.address, &ask.server, step));
+        }
+        if let Some(view) = self.session_connecting(tab) {
+            return Some(view);
+        }
+        let (generation, step) = tab.step.as_ref()?;
+        if tab.reading != Some(*generation) {
+            return None;
+        }
+        let (address, server) = address_of(tab.path())?;
+        Some(smb(&address, &server, Some(step.clone())))
     }
 
     /// The tabs whose folder is on `server` (in lower case), its list of shares included.

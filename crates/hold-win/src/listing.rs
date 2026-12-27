@@ -41,19 +41,29 @@ pub fn list_dir(
     cancelled: &dyn Fn() -> bool,
     on_batch: &mut dyn FnMut(Vec<Entry>),
 ) -> Result<usize, ListError> {
-    list_dir_opened(dir, batch_size, cancelled, &mut || {}, on_batch)
+    list_dir_opened(
+        dir,
+        batch_size,
+        cancelled,
+        &mut |_| {},
+        &mut || {},
+        on_batch,
+    )
 }
 
-/// [`list_dir`], calling `on_open` once Windows has opened the folder, before its entries.
+/// [`list_dir`], telling `on_step` each step on an SMB server ([`hold_core::listing::STEP_PROBE`],
+/// [`hold_core::listing::STEP_SHARES`]) and calling `on_open` once Windows has opened the
+/// folder, before its entries.
 pub fn list_dir_opened(
     dir: &Path,
     batch_size: usize,
     cancelled: &dyn Fn() -> bool,
+    on_step: &mut dyn FnMut(&'static str),
     on_open: &mut dyn FnMut(),
     on_batch: &mut dyn FnMut(Vec<Entry>),
 ) -> Result<usize, ListError> {
     if let Some(server) = hold_core::path::server(dir) {
-        let found = crate::shares::list(dir, &server)?;
+        let found = crate::shares::list(dir, &server, on_step)?;
         on_open();
         let total = found.len();
         if total > 0 {
@@ -61,10 +71,10 @@ pub fn list_dir_opened(
         }
         return Ok(total);
     }
-    match list_dir_here(dir, batch_size, cancelled, on_open, on_batch) {
+    match list_dir_here(dir, batch_size, cancelled, on_step, on_open, on_batch) {
         Err(ListError::AccessDenied) => match link_target(dir) {
             Some(target) if target != dir && target.is_dir() => {
-                list_dir_here(&target, batch_size, cancelled, on_open, on_batch)
+                list_dir_here(&target, batch_size, cancelled, on_step, on_open, on_batch)
             }
             _ => Err(ListError::AccessDenied),
         },
@@ -117,12 +127,16 @@ fn list_dir_here(
     dir: &Path,
     batch_size: usize,
     cancelled: &dyn Fn() -> bool,
+    on_step: &mut dyn FnMut(&'static str),
     on_open: &mut dyn FnMut(),
     on_batch: &mut dyn FnMut(Vec<Entry>),
 ) -> Result<usize, ListError> {
     // a sleeping or switched-off server: said in two seconds, not after Windows' own SMB timeout (21 s and more)
-    if crate::netprobe::server_of(dir).is_some_and(|s| !crate::netprobe::answers(&s)) {
-        return Err(ListError::ServerSilent);
+    if let Some(server) = crate::netprobe::server_of(dir) {
+        on_step(hold_core::listing::STEP_PROBE);
+        if !crate::netprobe::answers(&server) {
+            return Err(ListError::ServerSilent);
+        }
     }
     let mut pattern = long_path(dir);
     pattern.pop(); // NUL

@@ -674,6 +674,26 @@ impl Core {
     }
 
     /// The sessions for the snapshot, by connection.
+    /// « Connexion à vps-prod… » in the pane of `tab`, while it waits for its session to open.
+    pub(super) fn session_connecting(
+        &self,
+        tab: &super::tab::Tab,
+    ) -> Option<crate::snapshot::ConnectingView> {
+        let at = RemoteLocation::from_path(tab.path())?;
+        let live = self.sessions.live.get(&at.connection)?;
+        let SessionState::Connecting { step } = &live.state else {
+            return None;
+        };
+        if !live.waiting.iter().any(|job| job.tab == tab.id) {
+            return None;
+        }
+        Some(crate::snapshot::ConnectingView {
+            title: session::connecting_title(&live.connection.name),
+            target: live.connection.target(),
+            step: step.clone(),
+        })
+    }
+
     pub(crate) fn sessions_view(&self) -> Vec<SessionView> {
         let view = |live: &Live| {
             let saved = self.book.find(live.connection.id);

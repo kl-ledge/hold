@@ -453,6 +453,24 @@ pub struct TabView {
     /// « Dossier » column under the folder it started from; `path`, `drive` and `crumbs` are that
     /// folder's, and `results` is `None`.
     pub flat: Option<FlatTab>,
+    /// A server is reached for this folder: the probe, the account, the shares (SMB), or the
+    /// session it waits for (SFTP, FTP, S3). The pane shows it from 300 ms on. Absent
+    /// otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connecting: Option<ConnectingView>,
+}
+
+/// « Connexion à nas… » in a pane, with the address and the step.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectingView {
+    /// « Connexion à srv.exemple.lan… ».
+    pub title: String,
+    /// `\\srv.exemple.lan\depot`, `deploy@vps-prod.exemple.fr:22`: in Geist Mono.
+    pub target: String,
+    /// « Sonde du serveur », « Windows demande des identifiants », « Lecture des partages »,
+    /// or the session's (« Authentification par la clé id_ed25519 »); `None` before the first.
+    pub step: Option<String>,
 }
 
 /// What a flat view shows besides its list (spec `2026-12-26-hold-vue-a-plat-design.md`).
@@ -935,6 +953,7 @@ impl Core {
                 .map(|g| g.head_rows(up))
                 .unwrap_or_default(),
             flat: self.flat_view(tab),
+            connecting: self.connecting_view(tab),
         }
     }
 }

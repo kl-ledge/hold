@@ -901,3 +901,21 @@ fn applying_to_a_closed_connection_just_says_applied() {
     let draft = vps_changed(&core, "vps-prod", true);
     assert_eq!(core.connection_apply(C1, draft).unwrap(), "Appliqué.");
 }
+
+/// The pane of a tab that waits for its session says « Connexion à vps-prod… », the address
+/// and the step, as the drives' window does; nothing once it is open.
+#[test]
+fn a_tab_waiting_for_its_session_shows_it_connecting() {
+    let (mut core, _) = core();
+    let fx = go(&mut core, www("/var/www"));
+    let attempt = fx.connect[0].attempt;
+    let step = "Authentification par mot de passe";
+    core.on_remote_step(C1, attempt, step);
+    let connecting = tab_view(&core).connecting.expect("connecting");
+    let s = session(&core);
+    assert_eq!(Some(connecting.title), s.title);
+    assert_eq!(Some(connecting.target), s.target);
+    assert_eq!(connecting.step.as_deref(), Some(step));
+    core.on_remote_open(C1, attempt, Ok(()));
+    assert_eq!(tab_view(&core).connecting, None);
+}

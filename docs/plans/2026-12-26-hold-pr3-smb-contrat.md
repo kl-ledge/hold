@@ -57,7 +57,7 @@ Intentions :
 `TabView` gagne :
 
 ```rust
-/// Un serveur SMB est joint pour ce dossier : la sonde, les identifiants, la liste des partages.
+/// Un serveur est joint pour ce dossier : la sonde, les identifiants, la liste des partages (SMB), ou la session attendue.
 pub connecting: Option<ConnectingView>,
 
 pub struct ConnectingView {
@@ -73,7 +73,11 @@ pub struct ConnectingView {
 
 Comme le champ `connecting` du volet dans la maquette `Distant` (scène `smbCred`) : le volet le montre **dès 300 ms** après son apparition (le
 front tient le délai, comme pour `SessionState::Connecting`) ; « Windows demande des identifiants » accompagne la
-fenêtre « Se connecter à nas ». `None` dès que le dossier est lu ou refusé.
+fenêtre « Se connecter à nas ». Absent (champ omis dans l'instantané) dès que le dossier s'ouvre ou est refusé.
+
+Le même champ sert aux onglets qui attendent leur session SFTP, FTP ou S3 : titre, adresse et étape de la session
+(les textes de `SessionView`), tant qu'elle est en connexion. Les étapes SMB viennent du listage
+(`hold-win` → `ListingSink::step` → `Core::on_step`).
 
 ## 3. Supprimer une connexion SMB : « Oublier aussi… »
 

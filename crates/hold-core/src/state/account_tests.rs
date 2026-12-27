@@ -238,3 +238,38 @@ fn hold_s_own_account_is_closed_and_the_account_tried_again() {
     assert_eq!(d.busy.as_deref(), Some("Connexion à nas…"));
     assert_eq!(d.account.unwrap().conflict, None);
 }
+
+/// « Connexion à nas… » in the pane: each step of the listing on the way to the server, the
+/// account window, then nothing once the folder opens.
+#[test]
+fn the_pane_says_each_step_on_the_way_to_a_server() {
+    use crate::archive::Place;
+    use crate::listing::{STEP_ACCOUNT, STEP_PROBE};
+    use crate::snapshot::ConnectingView;
+    let mut core = listed(r"D:\Projets", vec![dir("berth")]);
+    let tab = tab_view(&core).id;
+    let feed = Feed::of(&core.navigate(tab, r"\\nas\photos\2026"));
+    let generation = feed.job.generation;
+    assert_eq!(tab_view(&core).connecting, None, "before the first step");
+    assert!(!core.on_step(tab, generation + 1, STEP_PROBE), "late");
+    assert!(core.on_step(tab, generation, STEP_PROBE));
+    let connecting = |step: &str| ConnectingView {
+        title: "Connexion à nas…".into(),
+        target: r"\\nas\photos".into(),
+        step: Some(step.into()),
+    };
+    assert_eq!(tab_view(&core).connecting, Some(connecting(STEP_PROBE)));
+    // the account window: Windows asks
+    feed.fail(&mut core, ListError::Account);
+    assert_eq!(tab_view(&core).connecting, Some(connecting(STEP_ACCOUNT)));
+    let ask = submit(&mut core, r"NAS\moi", "bon").accounts[0].ask;
+    let mut feed = Feed::of(&core.on_account(ask, Ok(true)));
+    assert_eq!(tab_view(&core).connecting, None, "read again: no step yet");
+    core.on_step(tab, feed.job.generation, STEP_PROBE);
+    assert!(tab_view(&core).connecting.is_some());
+    // the folder opens
+    core.on_place(tab, feed.job.generation, Place::Disk);
+    assert_eq!(tab_view(&core).connecting, None);
+    feed.batch(&mut core, vec![dir("noël")], true);
+    assert_eq!(tab_view(&core).connecting, None);
+}

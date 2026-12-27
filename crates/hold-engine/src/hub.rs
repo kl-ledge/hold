@@ -2440,6 +2440,14 @@ impl ListingSink for ListingTo {
             inner.failed(tab, generation, error);
         }
     }
+
+    fn step(&self, tab: TabId, generation: u64, step: &'static str) {
+        if let Some(inner) = self.0.upgrade()
+            && lock(&inner.core).on_step(tab, generation, step)
+        {
+            inner.intent(|_| Effects::default());
+        }
+    }
 }
 
 /// The folder sizes, into the state: through the queue, as intents (a size may ask for a
