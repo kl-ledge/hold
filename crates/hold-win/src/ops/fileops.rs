@@ -726,6 +726,12 @@ impl Tracker {
     pub(crate) fn replaced(&self, old: &Path) -> Kept {
         self.on_replaced.as_ref().map_or(Kept::No, |f| f(old))
     }
+
+    /// Whether [`Tracker::replaced`] never keeps `old`, held by another program or not: no bin
+    /// takes it.
+    pub(crate) fn never_keeps(&self, old: &Path) -> bool {
+        self.on_replaced.is_none() || super::fastrecycle::bin_refuses_any(&[old.to_path_buf()])
+    }
 }
 
 fn fs_path(item: Ref<IShellItem>) -> Option<PathBuf> {
