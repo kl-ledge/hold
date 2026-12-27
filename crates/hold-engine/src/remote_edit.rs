@@ -67,9 +67,7 @@ pub(crate) fn receive_to_edit(this: &RemoteOps, file: &Path, ctl: &OpCtl) -> Out
             remote_copy::ask_room(ctl, &r.free, edition.dir(), size)?;
         }
         let hash = remote_copy::receive_file(this, ctl, &session, &at, edition.copy(), size)?;
-        fs::File::open(edition.copy())
-            .and_then(|f| f.sync_all())
-            .map_err(|e| local(&e))?;
+        on_the_disk(edition.copy()).map_err(|e| local(&e))?;
         if ctl.cancelled() {
             return Err(RemoteError::Cancelled);
         }
@@ -107,6 +105,12 @@ pub(crate) fn receive_to_edit(this: &RemoteOps, file: &Path, ctl: &OpCtl) -> Out
     outcome
 }
 
+/// `file` flushed to the disk. Through a handle that may write: Windows refuses to flush one
+/// opened to read (« Access is denied »).
+fn on_the_disk(file: &Path) -> std::io::Result<()> {
+    fs::OpenOptions::new().write(true).open(file)?.sync_all()
+}
+
 /// The copy of the edition in `edition`, saved, goes back to its server (`file`, the remote
 /// path it was received from, for its connection): as it is now, after the server was checked.
 /// When the file may have changed there, the person is asked first ([`OpCtl::send_back`]).
@@ -118,7 +122,7 @@ pub(crate) fn send_back(this: &RemoteOps, edition: &Path, file: &Path, ctl: &OpC
     let snapshot = edition.join(SNAPSHOT);
     let mut outcome = Outcome::default();
     let taken = fs::copy(edition.join(&journal.copy), &snapshot)
-        .and_then(|_| fs::File::open(&snapshot)?.sync_all())
+        .and_then(|_| on_the_disk(&snapshot))
         .and_then(|()| hash_file(&snapshot));
     let (hash, size) = match taken {
         Ok(taken) => taken,
