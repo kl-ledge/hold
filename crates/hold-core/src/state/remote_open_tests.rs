@@ -213,3 +213,34 @@ fn an_unrelated_alert_in_the_other_pane_gets_no_reessayer() {
     // (its own pane's alert keeps it)
     assert_eq!(s.panes[0].tab.retry.as_deref(), Some("Réessayer"));
 }
+
+/// An SMB connection with a drive letter opens at its share and has its letter given (decision
+/// 28, dev-back's contract); without a letter, or another kind, nothing is given.
+#[test]
+fn an_smb_connection_with_a_letter_has_it_given_as_it_opens() {
+    let core_with = |letter: serde_json::Value| {
+        with(
+            json!([{ "id": "c1", "name": "photos", "kind": "smb", "share": r"\\nas\photos",
+                    "account": "other", "user": r"NAS\moi", "letter": letter }]),
+            &[RemoteKind::Smb],
+        )
+    };
+    let mut core = core_with(json!("z"));
+    let tab = tab_view(&core).id;
+    let fx = core.connection_open(tab, C1);
+    let given: Vec<_> = (fx.letters.iter())
+        .map(|j| (j.share.clone(), j.letter))
+        .collect();
+    assert_eq!(given.len(), 1, "one letter");
+    assert_eq!(given[0].0, PathBuf::from(r"\\nas\photos"));
+    assert!(given[0].1.eq_ignore_ascii_case(&'z'));
+    let mut core = core_with(serde_json::Value::Null);
+    let tab = tab_view(&core).id;
+    assert!(
+        core.connection_open(tab, C1).letters.is_empty(),
+        "no letter"
+    );
+    let mut core = with(vps("/var/www"), &[RemoteKind::Sftp]);
+    let tab = tab_view(&core).id;
+    assert!(core.connection_open(tab, C1).letters.is_empty(), "sftp");
+}

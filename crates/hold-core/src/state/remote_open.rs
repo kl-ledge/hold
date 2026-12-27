@@ -109,7 +109,9 @@ impl Core {
 
     /// A connection of the drives' window, by its digit, a click or Entrée: it opens in the
     /// pane whose active tab is `tab`, at its start folder ([`start_path`]); a locked tab opens
-    /// it in a new tab, as a drive does. Nothing for a connection gone or of a kind not offered.
+    /// it in a new tab, as a drive does. An SMB connection with a drive letter has it given for
+    /// the session too (decision 28, `Effects::letters`; the share still opens by its address).
+    /// Nothing for a connection gone or of a kind not offered.
     pub fn connection_open(&mut self, tab: TabId, id: ConnectionId) -> Effects {
         let Some(c) = self.connection(id) else {
             return Effects::default();
@@ -128,6 +130,8 @@ impl Core {
             Some(p) => p.to_string_lossy().into_owned(),
             None => path,
         };
-        self.navigate(tab, &text)
+        let mut fx = self.navigate(tab, &text);
+        fx.letters.extend(self.connection_letter(id));
+        fx
     }
 }
