@@ -72,7 +72,12 @@ impl Core {
             title: names
                 .last()
                 .map_or_else(|| name.clone(), |n| (*n).to_string()),
-            address: Address::named(at.kind, &name, &at.path).to_string(),
+            // (`ftps://` for an FTP connection over TLS, as the right side and the copy cards say)
+            address: Address {
+                tls: scheme == "ftps",
+                ..Address::named(at.kind, &name, &at.path)
+            }
+            .to_string(),
             name,
             crumbs,
             side,

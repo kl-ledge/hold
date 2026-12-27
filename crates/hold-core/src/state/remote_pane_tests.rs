@@ -130,6 +130,11 @@ fn ftp_s3_and_the_root_have_their_own_words() {
     let core = ftp("explicit");
     let tab = tab_view(&core);
     assert_eq!(tab.free.as_deref(), Some("ftps"));
+    assert_eq!(
+        core.snapshot().prompt,
+        "ftps://ovh-perso/>",
+        "the address says ftps too"
+    );
     assert_eq!(tab.crumbs.len(), 1, "at the root, the connection alone");
     let s = core.snapshot();
     let pane = &s.panes[s.active_pane];

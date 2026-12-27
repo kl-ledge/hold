@@ -26,9 +26,11 @@ pub fn start_path(c: &Connection) -> String {
                 format!(r"{share}\{}", start.replace('/', r"\"))
             }
         }
-        ConnectionSettings::S3 { bucket, .. } if start.is_empty() && !bucket.is_empty() => {
-            format!("/{bucket}")
-        }
+        // (a start folder in the bucket: `/{bucket}/{start}`)
+        ConnectionSettings::S3 { bucket, .. } if !bucket.is_empty() => match start.is_empty() {
+            true => format!("/{bucket}"),
+            false => format!("/{bucket}/{start}"),
+        },
         _ => format!("/{start}"),
     }
 }
@@ -48,8 +50,9 @@ pub(super) fn retries(refusal: &Refusal, waiting: &[ListJob]) -> Vec<(TabId, Pat
 impl Core {
     /// Each tab of `retry` that shows the alert of its connection keeps where it was going,
     /// for « Réessayer ». A locked tab's alert is in the tab it came from (its new tab
-    /// closed): that one keeps it.
-    pub(super) fn offer_retry(&mut self, retry: Vec<(TabId, PathBuf)>) {
+    /// closed): that one keeps it, in `panes`, those of the tabs that waited; an alert in
+    /// another pane gets no « Réessayer ».
+    pub(super) fn offer_retry(&mut self, retry: Vec<(TabId, PathBuf)>, panes: &[usize]) {
         let Some(first) = retry.first().map(|(_, dir)| dir.clone()) else {
             return;
         };
@@ -67,8 +70,10 @@ impl Core {
             return;
         }
         // (the tab that waited is gone: the alert is in the active tab of its pane)
-        for p in 0..self.panes.len() {
-            let t = self.panes[p].active;
+        for &p in panes {
+            let Some(t) = self.panes.get(p).map(|pane| pane.active) else {
+                continue;
+            };
             let tab = self.tab_mut(p, t);
             if let Some(alert) = tab.alert.clone()
                 && tab.retry.is_none()
