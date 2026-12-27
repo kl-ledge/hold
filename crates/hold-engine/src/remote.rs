@@ -183,6 +183,17 @@ pub trait Session: Send + Sync {
         Err(RemoteError::Unsupported)
     }
 
+    /// Sets the date of the file `path` to `modified_ms` (milliseconds since 1970, UTC), when
+    /// the server lets it (FTP's `MFMT`): a copy keeps its file's date.
+    ///
+    /// # Errors
+    ///
+    /// Why it did not; [`RemoteError::Unsupported`] for a server that cannot.
+    fn set_modified(&self, path: &str, modified_ms: i64) -> Result<(), RemoteError> {
+        let _ = (path, modified_ms);
+        Err(RemoteError::Unsupported)
+    }
+
     /// The free space where `path` is, when the server says it.
     fn free_space(&self, path: &str) -> Option<u64> {
         let _ = path;
@@ -363,6 +374,10 @@ pub struct MemoryTree {
     cut_at: Option<u64>,
     /// Its symbolic links, to the path they lead to.
     links: BTreeMap<String, String>,
+    /// The dates set on its files, by path; with `dates`, its sessions set them.
+    modified: BTreeMap<String, i64>,
+    /// Its sessions set a file's date (`MFMT`).
+    dates: bool,
     /// The bytes its reads gave, all told.
     read: u64,
 }
@@ -469,6 +484,16 @@ impl MemoryRemote {
         lock(&self.tree).cut_at = Some(bytes);
     }
 
+    /// Its sessions set a file's date (`true`), as `MFMT` does, or cannot.
+    pub fn set_dates(&self, yes: bool) {
+        lock(&self.tree).dates = yes;
+    }
+
+    /// The date set on `path`, if one was.
+    pub fn modified(&self, path: &str) -> Option<i64> {
+        lock(&self.tree).modified.get(path).copied()
+    }
+
     /// Its renames replace a taken name (`true`), as some servers do, or refuse it.
     pub fn set_overwrites(&self, yes: bool) {
         lock(&self.tree).overwrites = yes;
@@ -549,7 +574,7 @@ impl Session for MemorySession {
         Ok(tree.items.get(path).map(|item| Stamp {
             dir: item.is_none(),
             size: item.as_ref().map_or(0, |b| b.len() as u64),
-            modified_ms: 0,
+            modified_ms: tree.modified.get(path).copied().unwrap_or(0),
             id: None,
         }))
     }
@@ -653,6 +678,9 @@ impl Session for MemorySession {
         for old in moved {
             let item = tree.items.remove(&old).flatten();
             let new = format!("{to}{}", &old[from.len()..]);
+            if let Some(date) = tree.modified.remove(&old) {
+                tree.modified.insert(new.clone(), date);
+            }
             tree.items.insert(new, item);
         }
         Ok(())
@@ -712,6 +740,22 @@ impl Session for MemorySession {
         }
         tree.items.insert(path.to_string(), None);
         Ok(())
+    }
+
+    fn set_modified(&self, path: &str, modified_ms: i64) -> Result<(), RemoteError> {
+        self.alive()?;
+        let mut tree = lock(&self.tree);
+        if !tree.dates {
+            return Err(RemoteError::Unsupported);
+        }
+        match tree.items.get(path) {
+            Some(Some(_)) => {
+                tree.modified.insert(path.to_string(), modified_ms);
+                Ok(())
+            }
+            Some(None) => Err(RemoteError::Denied("c'est un dossier".into())),
+            None => Err(RemoteError::NotFound),
+        }
     }
 
     fn check_file(&self, path: &str, length: u64) -> Option<[u8; 32]> {
