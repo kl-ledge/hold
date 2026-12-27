@@ -10,7 +10,7 @@ use super::{Core, Effects};
 use crate::archive::Password;
 use crate::listing::{ListError, TabId};
 use crate::messages;
-use crate::ops::view::{AccountView, DialogKind, DialogView};
+use crate::ops::view::{AccountConflict, AccountView, DialogKind, DialogView};
 use crate::path;
 
 /// Connects Windows to `address` with an account, off the window's thread and the state's lock;
@@ -32,12 +32,13 @@ pub struct AccountJob {
 }
 
 /// Why Windows did not connect.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConnectError {
     /// The user or the password.
     Refused,
-    /// Windows takes one account a server, and is connected to it with another.
-    OtherAccount,
+    /// Windows takes one account a server, and is connected to it with another: Hold's or
+    /// another program's.
+    Conflict(AccountConflict),
     /// Another system error, by its code.
     Os(u32),
 }
@@ -54,6 +55,8 @@ struct Ask {
     user: String,
     remember: bool,
     refusal: Option<String>,
+    /// Windows is connected to the server with another account.
+    conflict: Option<AccountConflict>,
     /// An account was typed, and Windows is connecting.
     trying: bool,
 }
@@ -108,6 +111,7 @@ impl Core {
             generation,
             user,
             remember: true,
+            conflict: None,
             trying: false,
         });
         self.accounts.asks = asks;
@@ -153,6 +157,7 @@ impl Core {
             return fx;
         }
         ask.refusal = None;
+        ask.conflict = None;
         ask.trying = true;
         fx.accounts.push(AccountJob {
             ask: shown,
@@ -175,11 +180,18 @@ impl Core {
         };
         let kept = match result {
             Ok(kept) => kept,
+            Err(ConnectError::Conflict(conflict)) => {
+                let ask = &mut self.accounts.asks[at];
+                ask.trying = false;
+                ask.refusal = None;
+                ask.conflict = Some(conflict);
+                return fx;
+            }
             Err(error) => {
                 let os = self.env.os_message.clone();
                 let ask = &mut self.accounts.asks[at];
                 ask.trying = false;
-                ask.refusal = Some(messages::connect_failed(error, &ask.server, &*os));
+                ask.refusal = Some(messages::connect_failed(&error, &ask.server, &*os));
                 return fx;
             }
         };
@@ -189,6 +201,13 @@ impl Core {
         };
         self.accounts.users.retain(|(s, _)| *s != server);
         self.accounts.users.push((server.clone(), user));
+        self.read_server_again(&server, ask, kept, &mut fx);
+        fx
+    }
+
+    /// Every tab that waits for `server` (in lower case) reads its folder again; `kept` false
+    /// tells, in the tab of window `ask`, that the password was not kept as asked.
+    fn read_server_again(&mut self, server: &str, ask: u64, kept: bool, fx: &mut Effects) {
         let (its, others) = std::mem::take(&mut self.accounts.asks)
             .into_iter()
             .partition(|a| a.server.to_lowercase() == server);
@@ -200,7 +219,7 @@ impl Core {
             let Some((p, t)) = self.locate(one.tab) else {
                 continue;
             };
-            self.read_again(p, t, &mut fx);
+            self.read_again(p, t, fx);
             let awaited = self.tab(p, t).awaiting;
             self.accounts.again.retain(|(tab, _)| *tab != one.tab);
             self.accounts.again.push((one.tab, awaited));
@@ -208,8 +227,73 @@ impl Core {
                 self.say(p, t, &messages::password_not_kept(&one.server));
             }
         }
-        self.follow_preview(&mut fx);
+        self.follow_preview(fx);
+    }
+
+    /// Enter, the main button of the account window drawn with `shown` while Windows is
+    /// connected to the server with another account:
+    /// - Hold's (« Fermer cet accès et réessayer »): the other tabs on that server go back to a
+    ///   local folder, then the account typed, with `password`, is tried again; Hold's access
+    ///   closes first, unless it still serves (a copy of that server under way: the window
+    ///   says so again);
+    /// - another program's (« Ouvrir avec le compte déjà connecté »): the window closes and the
+    ///   tabs that wait for that server read their folder with the account connected.
+    ///
+    /// Nothing for a window replaced since, nor without a conflict.
+    pub fn account_conflict_accept(&mut self, shown: u64, password: Password) -> Effects {
+        let mut fx = Effects::default();
+        if self.dialog_shown() != shown {
+            return fx;
+        }
+        let Some(at) = self.accounts.asks.iter().position(|a| a.shown == shown) else {
+            return fx;
+        };
+        let Some(conflict) = self.accounts.asks[at].conflict.clone() else {
+            return fx;
+        };
+        let server = self.accounts.asks[at].server.to_lowercase();
+        match conflict {
+            AccountConflict::Other { .. } => self.read_server_again(&server, shown, true, &mut fx),
+            AccountConflict::Hold { .. } => {
+                let waiting = self.accounts.asks[at].tab;
+                let off = |path: &Path| {
+                    crate::remote::RemoteLocation::from_path(path).is_none()
+                        && address_of(path).is_none_or(|(_, s)| s.to_lowercase() != server)
+                };
+                for (p, t) in self.tabs_on_server(&server) {
+                    if self.tab(p, t).id != waiting {
+                        self.tab_back(p, t, &off, &mut fx);
+                    }
+                }
+                let ask = &mut self.accounts.asks[at];
+                ask.conflict = None;
+                ask.trying = true;
+                fx.accounts.push(AccountJob {
+                    ask: shown,
+                    address: ask.address.clone(),
+                    server: ask.server.clone(),
+                    user: ask.user.clone(),
+                    password,
+                    remember: ask.remember,
+                });
+                self.follow_preview(&mut fx);
+            }
+        }
         fx
+    }
+
+    /// The tabs whose folder is on `server` (in lower case), its list of shares included.
+    fn tabs_on_server(&self, server: &str) -> Vec<(usize, usize)> {
+        let mut out = Vec::new();
+        for (p, pane) in self.panes.iter().enumerate() {
+            for (t, tab) in pane.tabs.iter().enumerate() {
+                let on = address_of(tab.path()).is_some_and(|(_, s)| s.to_lowercase() == server);
+                if on {
+                    out.push((p, t));
+                }
+            }
+        }
+        out
     }
 
     /// Escape, « Annuler » in the account window shown, if one is: the tab goes back to where it
@@ -233,19 +317,28 @@ impl Core {
         Some(DialogView {
             kind: DialogKind::Account,
             title: format!("Se connecter à {}", ask.server),
-            text: messages::account_prompt(&ask.server),
+            text: match &ask.conflict {
+                Some(c) => messages::account_conflict(c, &ask.server),
+                None => messages::account_prompt(&ask.server),
+            },
             field: None,
             secret: false,
             account: Some(AccountView {
                 user: ask.user.clone(),
                 remember: ask.remember,
+                conflict: ask.conflict.clone(),
             }),
             busy: ask.trying.then(|| format!("Connexion à {}…", ask.server)),
             on_conflict: None,
             formats: Vec::new(),
             format: None,
             refusal: ask.refusal.clone(),
-            button: "Se connecter".to_string(),
+            button: match &ask.conflict {
+                Some(AccountConflict::Hold { .. }) => "Fermer cet accès et réessayer",
+                Some(AccountConflict::Other { .. }) => "Ouvrir avec le compte déjà connecté",
+                None => "Se connecter",
+            }
+            .to_string(),
             cancel: "Annuler".to_string(),
             danger: false,
             note: Some(messages::ACCOUNT_NOTE.to_string()),

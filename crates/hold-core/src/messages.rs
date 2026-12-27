@@ -9,6 +9,7 @@ use crate::archive::ArchiveFault;
 use crate::format::{NBSP, size_fr};
 use crate::listing::ListError;
 use crate::ops::check::quoted;
+use crate::ops::view::AccountConflict;
 use crate::path;
 use crate::state::ConnectError;
 
@@ -154,16 +155,33 @@ pub fn password_not_kept(server: &str) -> String {
 
 /// Why Windows did not connect to `server`, under the account window's fields.
 pub fn connect_failed(
-    error: ConnectError,
+    error: &ConnectError,
     server: &str,
     os_message: &dyn Fn(u32) -> String,
 ) -> String {
     match error {
         ConnectError::Refused => format!("Identifiants refusés par {server}."),
-        ConnectError::OtherAccount => format!(
-            "Windows est déjà connecté à {server} avec un autre compte (un lecteur réseau ou un autre programme). Hold ne ferme pas cet accès."
-        ),
-        ConnectError::Os(code) => format!("Connexion impossible à {server} : {}", os_message(code)),
+        ConnectError::Conflict(c) => account_conflict(c, server),
+        ConnectError::Os(code) => {
+            format!("Connexion impossible à {server} : {}", os_message(*code))
+        }
+    }
+}
+
+/// The account window's text while Windows is connected to `server` with another account.
+#[must_use]
+pub fn account_conflict(conflict: &AccountConflict, server: &str) -> String {
+    match conflict {
+        AccountConflict::Hold { user } => format!("Hold est déjà connecté à {server} avec {user}."),
+        AccountConflict::Other { drive } => {
+            let who = match drive {
+                Some(d) => format!("lecteur {d} ou un autre programme"),
+                None => "un lecteur réseau ou un autre programme".to_string(),
+            };
+            format!(
+                "Windows est déjà connecté à {server} avec un autre compte ({who}). Hold ne ferme pas cet accès."
+            )
+        }
     }
 }
 

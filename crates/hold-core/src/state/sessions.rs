@@ -527,20 +527,32 @@ impl Core {
     pub(super) fn tabs_back(&mut self, id: ConnectionId, fx: &mut Effects) {
         let local = |path: &std::path::Path| RemoteLocation::from_path(path).is_none();
         for (p, t) in self.tabs_on(id) {
-            let other = (self.panes.len() > 1).then(|| {
-                let pane = &self.panes[1 - p.min(1)];
-                pane.tabs[pane.active].path().to_path_buf()
-            });
-            let to = (self.tab(p, t).history.back_entries())
-                .find(|path| local(path))
-                .map(std::path::Path::to_path_buf)
-                .or(other.filter(|path| local(path)));
-            let Some(to) = to else { continue };
-            let locked = std::mem::take(&mut self.tab_mut(p, t).locked);
-            self.go(p, t, super::intents::Step::To(to), fx);
-            self.tab_mut(p, t).locked = locked;
+            self.tab_back(p, t, &local, fx);
         }
         self.follow_preview(fx);
+    }
+
+    /// Tab `t` of pane `p` goes to the last folder of its history that `fits`, or else to the
+    /// other pane's if it fits; it stays where it is when none does. Its lock is kept.
+    pub(super) fn tab_back(
+        &mut self,
+        p: usize,
+        t: usize,
+        fits: &dyn Fn(&std::path::Path) -> bool,
+        fx: &mut Effects,
+    ) {
+        let other = (self.panes.len() > 1).then(|| {
+            let pane = &self.panes[1 - p.min(1)];
+            pane.tabs[pane.active].path().to_path_buf()
+        });
+        let to = (self.tab(p, t).history.back_entries())
+            .find(|path| fits(path))
+            .map(std::path::Path::to_path_buf)
+            .or(other.filter(|path| fits(path)));
+        let Some(to) = to else { return };
+        let locked = std::mem::take(&mut self.tab_mut(p, t).locked);
+        self.go(p, t, super::intents::Step::To(to), fx);
+        self.tab_mut(p, t).locked = locked;
     }
 
     /// The session of `id` goes; each tab that waited for it goes back to where it was, with
