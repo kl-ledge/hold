@@ -309,7 +309,11 @@ impl Core {
         // (its letter after the connection, never with it: a letter taken does not keep the
         // share from opening)
         let address = self.accounts.asks[at].address.clone();
-        fx.letters.extend(self.book_letter(&address));
+        if let Some(job) = self.book_letter(&address) {
+            // (given here: no longer waiting for the share's reading, PR 4)
+            (self.letters_after).retain(|j| !path::same(&j.share, &job.share));
+            fx.letters.push(job);
+        }
         self.read_server_again(&server, ask, kept, &mut fx);
         fx
     }
