@@ -1513,6 +1513,12 @@ LOT6["reglages-smb-tester-compte"] = (s) => {
 };
 LOT6["reglages-type"] = reglages;
 LOT6["reglages-nouvelle-smb"] = reglages;
+// « Nouvelle connexion » under 760 px with the text enlarged (Ctrl =, Taille de l'interface 125 %): the fields scroll,
+// the title, the bottom line and its buttons stay (spec, « Nouvelle connexion »)
+LOT6["reglages-nouvelle-smb-720-agrandi"] = (s) => {
+  reglages(s);
+  s.theme.uiScale = 125;
+};
 STATES.push(
   {
     name: "reglages-smb",
@@ -1561,6 +1567,14 @@ STATES.push(
     ops6: "reglages-nouvelle-smb",
     settingsSection: "Connexions",
     settingsAct: { click: ".hold-conn-new", key: "1", fill: ['[aria-label="Adresse"]', "\\\\nas\\photos"] },
+  },
+  {
+    name: "reglages-nouvelle-smb-720-agrandi",
+    state: "normal",
+    ops6: "reglages-nouvelle-smb-720-agrandi",
+    settingsSection: "Connexions",
+    settingsAct: { click: ".hold-conn-new", key: "1", fill: ['[aria-label="Adresse"]', "\\\\nas\\photos"] },
+    size: [1180, 720],
   },
 );
 
