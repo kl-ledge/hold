@@ -6,6 +6,7 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 ### Fixes
 
+- Ctrl Z undoes the move or the copy of a file that Windows' own engine made after Hold was refused (another program had it open for a moment), when it replaced nothing: the file stayed in its new place
 - a file replaced where there is no Recycle Bin while another program, such as an antivirus, reads the old one: Hold tries again for a moment, where Windows asked its own question again at once after « Remplacer »; it still does when the file stays open and cannot be replaced so
 
 ## 0.9.10 - 2026-12-26
