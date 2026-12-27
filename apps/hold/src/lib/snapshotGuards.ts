@@ -810,7 +810,7 @@ function isQuestion(value: unknown): value is QuestionView {
   if (!isRecord(value) || !isCount(value.op)) return false;
   if (value.kind === "delete") return isCount(value.count) && isApprovalItems(value.items);
   if (typeof value.text !== "string") return false;
-  if (value.kind === "room") return true;
+  if (value.kind === "room" || value.kind === "streams") return true;
   return (
     value.kind === "conflict" &&
     isCount(value.at) &&

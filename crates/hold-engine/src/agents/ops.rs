@@ -131,7 +131,7 @@ pub(super) fn operation(session: &Session, id: OpId) -> Result<OperationReply, S
         results_total: op.results_total as u32,
         errors: op.errors,
         errors_total: op.errors_total as u32,
-        left_out: op.left_out,
+        left_out: Box::new(op.left_out),
     })
 }
 

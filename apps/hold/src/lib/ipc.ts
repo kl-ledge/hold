@@ -254,6 +254,14 @@ export const answerRoom = (op: number, choice: RoomChoice | null) => intent<void
 export const answerSendBack = (op: number, choice: SendBackChoice | null) => intent<void>("answer_send_back", { op, choice });
 
 /**
+ * A button of « Données annexes perdues ».
+ * @param op - The operation that asks.
+ * @param anyway - « Déplacer quand même »; `false` is « Annuler ».
+ * @returns The command's pending result.
+ */
+export const answerStreams = (op: number, anyway: boolean) => intent<void>("answer_streams", { op, anyway });
+
+/**
  * « Pause » on a card.
  * @param id - The operation.
  * @returns The command's pending result.

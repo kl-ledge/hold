@@ -2608,6 +2608,7 @@ pub fn resume(journal: &Path, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
         threads_for(sources, dest)
     };
     let out = run_jobs(p, &tracker, threads, moving, Some((&jr, index)), already);
+    lock(&tracker.resumed).extend(out.copied.iter().cloned());
     let r = finish(l.info.kind, sources, dest, &tracker, out);
     end_journal(Some(jr), &tracker);
     r

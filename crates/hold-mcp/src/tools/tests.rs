@@ -955,7 +955,7 @@ fn operation(state: AgentOpState) -> OperationReply {
         errors_total: 0,
         results: Vec::new(),
         results_total: 0,
-        left_out: LeftOut::default(),
+        left_out: Box::default(),
     }
 }
 
@@ -1049,11 +1049,12 @@ fn an_operation_says_where_it_stands() {
 fn what_was_left_out_is_said() {
     let told = |state, links: u64, named: &[&str], skipped| {
         let op = OperationReply {
-            left_out: LeftOut {
+            left_out: Box::new(LeftOut {
                 links,
                 links_named: named.iter().map(|n| n.to_string()).collect(),
                 skipped,
-            },
+                no_streams: None,
+            }),
             ..operation(state)
         };
         called("operation", json!({"operation": 7}), Reply::Operation(op)).json()
@@ -1089,6 +1090,19 @@ fn what_was_left_out_is_said() {
             .starts_with("4 items were skipped")
     );
     assert_eq!(told(AgentOpState::Done, 0, &[], 0)["left_out"], Value::Null);
+
+    // files copied without their extra data: Hold's own sentence
+    let said = "3 fichiers copiés sans leurs données annexes";
+    let op = OperationReply {
+        left_out: Box::new(LeftOut {
+            no_streams: Some(said.into()),
+            ..LeftOut::default()
+        }),
+        ..operation(AgentOpState::Done)
+    };
+    let json = called("operation", json!({"operation": 7}), Reply::Operation(op)).json();
+    assert_eq!(json["state"], "done_with_items_left_out");
+    assert_eq!(json["left_out"], json!([said]));
 }
 
 /// Hold tidies the paths, and may name several, or a folder above.
@@ -1765,10 +1779,10 @@ fn a_group_that_is_not_whole_is_told() {
         undoable: true,
         results: vec![r"C:\x\Images\a.jpg".into()],
         results_total: 1,
-        left_out: LeftOut {
+        left_out: Box::new(LeftOut {
             skipped: 1,
             ..LeftOut::default()
-        },
+        }),
         ..operation(AgentOpState::Done)
     };
     for (end, state) in [
@@ -1950,10 +1964,10 @@ fn what_cannot_be_undone_is_passed_over_and_told() {
 
     // and organize does not give it
     let skipped = OperationReply {
-        left_out: LeftOut {
+        left_out: Box::new(LeftOut {
             skipped: 1,
             ..LeftOut::default()
-        },
+        }),
         ..operation(AgentOpState::Done)
     };
     let groups = json!([{"folder": "Images", "match": ["*.jpg"]}, {"folder": "/mnt/d/là", "names": ["c.txt"]}]);

@@ -7,7 +7,7 @@ const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 
 const { ConflictDialog } = await import("./ConflictDialog");
-const { RoomDialog } = await import("./OpDialog");
+const { RoomDialog, StreamsDialog } = await import("./OpDialog");
 
 type Conflict = Extract<QuestionView, { kind: "conflict" }>;
 
@@ -207,6 +207,31 @@ test("« Pas assez de place »: its text and three buttons", () => {
   expect(invoke).toHaveBeenLastCalledWith("answer_room", { op: 4, choice: "retry" });
   fireEvent.keyDown(screen.getByRole("button", { name: "Réessayer" }), { key: "Escape", code: "Escape" });
   expect(invoke).toHaveBeenLastCalledWith("answer_room", { op: 4, choice: null });
+});
+
+test("« Données annexes perdues »: « Annuler » has the focus, and a click meant for the panes moves nothing", () => {
+  const text = "E: ne peut pas garder les données annexes de 3 fichiers.";
+  render(<StreamsDialog question={{ kind: "streams", op: 4, text }} />);
+  expect(screen.getByRole("dialog", { name: "Données annexes perdues" }).textContent).toContain(text);
+  expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Déplacer quand même", "Annuler"]);
+  const cancel = screen.getByRole("button", { name: "Annuler" });
+  expect(document.activeElement).toBe(cancel);
+  fireEvent.keyDown(cancel, { key: "Escape", code: "Escape" });
+  expect(invoke).toHaveBeenLastCalledWith("answer_streams", { op: 4, anyway: false });
+  invoke.mockClear();
+  // Entrée held down since the last window
+  expect(fireEvent.keyDown(cancel, { key: "Enter", code: "Enter", repeat: true })).toBe(false);
+  fireEvent.keyUp(cancel, { key: "Enter", code: "Enter" });
+  vi.advanceTimersByTime(1);
+  const anyway = screen.getByRole("button", { name: "Déplacer quand même" });
+  fireEvent.click(anyway, { detail: 1 });
+  drawnFor(500);
+  fireEvent.click(anyway, { detail: 2 });
+  expect(invoke).not.toHaveBeenCalled();
+  fireEvent.click(anyway, { detail: 1 });
+  expect(invoke).toHaveBeenLastCalledWith("answer_streams", { op: 4, anyway: true });
+  fireEvent.click(cancel);
+  expect(invoke).toHaveBeenLastCalledWith("answer_streams", { op: 4, anyway: false });
 });
 
 const asker = { name: "claude-code", does: "copie 12 fichiers vers E:\\Sauvegarde" };

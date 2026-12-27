@@ -32,7 +32,7 @@ use hold_win::ops::engine_guard::{EngineStalled, NoShellEngine, PartlyDone};
 use hold_win::ops::fastcopy::{self, NotVerified, Seen};
 use hold_win::ops::fastrecycle::NotForBin;
 use hold_win::ops::fileops::{self, IntoOwnFolder, Left, NoErrorBox, NoRoom, Tracker, Transfer};
-use hold_win::ops::{fastrecycle, recycle};
+use hold_win::ops::{fastrecycle, recycle, streams};
 use hold_win::wide::verbatim;
 
 use crate::archives::{Tables, io_error};
@@ -164,9 +164,9 @@ impl OpSource for WinOps {
                 journal,
                 mode,
                 sources,
+                dest,
                 verify,
-                ..
-            } => run.resume(journal, *mode, sources, *verify),
+            } => run.resume(journal, *mode, (sources, dest), *verify),
             // (a server's file: `RemoteOps` receives it before the disk is asked; never here)
             Work::Receive { .. } | Work::ReceiveToEdit { .. } | Work::SendBack { .. } => {
                 run.out.fatal = Some("impossible sur ce disque".into());
@@ -362,6 +362,23 @@ std::thread_local! {
     /// Set by a test: on this thread, a move under a new name goes by the staging folder, as between
     /// two volumes (the copy itself still sees one).
     static TWO_VOLUMES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Set by a test: on this thread, a folder of this name is on a disk that cannot keep files'
+    /// extra data.
+    static LOSES: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+/// [`streams::loses_streams`].
+fn loses_streams(dir: &Path) -> bool {
+    #[cfg(test)]
+    if LOSES.get().is_some_and(|name| dir.ends_with(name)) {
+        return true;
+    }
+    streams::loses_streams(dir)
+}
+
+/// The disk of `folder`, which may not be made yet, as [`streams::disk_name`] says it.
+fn disk_of(folder: &Path) -> String {
+    streams::disk_name(&existing(folder)).unwrap_or_else(|| drive_of(folder))
 }
 
 /// Whether a move from `a` to `b` is a rename.
@@ -661,6 +678,7 @@ fn merge(all: &mut Outcome, part: Outcome) {
         links,
         links_named,
         skipped,
+        no_streams,
         copy,
         program,
         cut_kept,
@@ -686,6 +704,7 @@ fn merge(all: &mut Outcome, part: Outcome) {
     all.links_named.extend(links_named);
     all.links_named.truncate(LINKS_NAMED);
     all.skipped += skipped;
+    all.no_streams = all.no_streams.take().or(no_streams);
     all.copy = all.copy.take().or(copy);
     all.program |= program;
     all.cut_kept |= cut_kept;
@@ -836,6 +855,8 @@ pub(super) struct Run<'a> {
     skipped: Arc<AtomicU64>,
     /// Its rule is to leave the names taken.
     skips: bool,
+    /// The files copied without their extra data so far (a synchronisation copies in several parts).
+    no_streams: u64,
 }
 
 impl<'a> Run<'a> {
@@ -852,6 +873,7 @@ impl<'a> Run<'a> {
             unanswered: Arc::default(),
             skipped: Arc::default(),
             skips: false,
+            no_streams: 0,
         }
     }
 
@@ -1262,10 +1284,18 @@ impl<'a> Run<'a> {
 
     /// Carries on a copy or a move an earlier Hold left cut off (lot 8): nothing is asked, each copy
     /// checked as when it started (`verify`).
-    fn resume(&mut self, journal: &Path, mode: Mode, sources: &[Source], verify: bool) {
+    fn resume(&mut self, journal: &Path, mode: Mode, what: (&[Source], &Path), verify: bool) {
+        let (sources, dest) = what;
         let t = resume_tracker(self.tracker(None), verify);
         let result = fastcopy::resume(journal, t.clone());
         self.collect(&t, mode, result, sources);
+        if mode == Mode::Copy && loses_streams(dest) {
+            // (`out.done` has only what the shell's engine finished)
+            let ours = lock(&t.resumed);
+            let n = ours.iter().map(|(from, to)| streams::left_behind(from, to));
+            self.without_streams(n.sum(), dest);
+            self.streams_not_copied(0, dest);
+        }
     }
 
     fn transfer(&mut self, mode: Mode, sources: &[Source], dest: &Path, how: (OnConflict, &Given)) {
@@ -1288,6 +1318,11 @@ impl<'a> Run<'a> {
                 return;
             }
         };
+        let loses = loses_streams(&existing(&target.folder));
+        if loses && mode == Mode::Move && !self.moves_without_streams(sources, &target.folder) {
+            return;
+        }
+        let first = self.out.done.len();
         if target.create {
             match make_dirs(&target.folder) {
                 Ok(Some(made)) => self.out.done.push(folder_made(made, &target.folder)),
@@ -1317,6 +1352,50 @@ impl<'a> Run<'a> {
                 }
                 self.collect(&t, mode, result, sources);
             }
+        }
+        if loses && mode == Mode::Copy {
+            self.streams_not_copied(first, &target.folder);
+        }
+    }
+
+    /// Whether a move into `folder`, whose disk cannot keep the files' extra data, goes on: the
+    /// person is asked when some have any, an agent refused.
+    fn moves_without_streams(&mut self, sources: &[Source], folder: &Path) -> bool {
+        let paths: Vec<PathBuf> = sources.iter().map(|s| s.path.clone()).collect();
+        let Some(with) = streams::with_streams(&paths, || self.ctl.cancelled()) else {
+            self.out.cancelled = true;
+            return false;
+        };
+        let (n, drive) = (with.len() as u64, disk_of(folder));
+        if n == 0 {
+            return true;
+        }
+        if self.ctl.quiet() {
+            self.out.fatal = Some(messages::streams_kept_from_agent(n, &drive));
+            return false;
+        }
+        let on = self.ctl.streams(n, &drive);
+        self.out.cancelled |= !on;
+        on
+    }
+
+    /// Says how many files, of what was copied from `first` on, are without the extra data their
+    /// originals have: `folder`'s disk cannot keep it. A cancelled copy's that arrived too.
+    fn streams_not_copied(&mut self, first: usize, folder: &Path) {
+        let made = self.out.done[first..].iter().filter_map(|d| match d {
+            Done::Copied { from, to, .. } => Some(streams::left_behind(from, to)),
+            _ => None,
+        });
+        let n = made.sum();
+        self.without_streams(n, folder);
+    }
+
+    /// `n` more files copied to `folder` without their extra data.
+    fn without_streams(&mut self, n: u64, folder: &Path) {
+        if n > 0 {
+            self.no_streams += n;
+            let said = messages::streams_not_copied(self.no_streams, &disk_of(folder));
+            self.out.no_streams = Some(said);
         }
     }
 
@@ -2409,6 +2488,7 @@ mod tests {
             links: 15,
             links_named: (0..15).map(|i| format!("{n}-{i}")).collect(),
             skipped: 3,
+            no_streams: (n == 1).then(|| "sans".into()),
             copy: (n == 1).then(|| "copie".into()),
             program: n == 1,
             cut_kept: n == 1,
@@ -2429,6 +2509,7 @@ mod tests {
         assert_eq!(all.links_named[..15], one.links_named);
         assert!(all.cancelled && all.unverified && all.open_ended && all.program && all.cut_kept);
         assert!(all.verified);
+        assert_eq!(all.no_streams, one.no_streams);
         assert_eq!(
             (all.kept_sources.len(), all.kept_old.len(), all.restarted),
             (2, 2, 2)
@@ -2460,6 +2541,22 @@ mod tests {
 
         use super::*;
         use crate::ops::OpCtl;
+
+        /// The folders of a name are on a disk that cannot keep extra data ([`LOSES`]), for a while.
+        struct Loses;
+
+        impl Loses {
+            fn on(name: &'static str) -> Self {
+                LOSES.set(Some(name));
+                Self
+            }
+        }
+
+        impl Drop for Loses {
+            fn drop(&mut self) {
+                LOSES.set(None);
+            }
+        }
 
         struct Scratch(PathBuf);
 
@@ -4626,7 +4723,12 @@ mod tests {
         /// `sources` copied to `dst` till Hold closes, once `first` is there and before the rest is;
         /// `then` is what the person does before Hold starts again and carries the copy on. What the
         /// resume gives, its undo already tried.
-        fn cut_then_resumed(sources: &[PathBuf], dst: &Path, first: &Path, then: impl FnOnce()) {
+        fn cut_then_resumed(
+            sources: &[PathBuf],
+            dst: &Path,
+            first: &Path,
+            then: impl FnOnce(),
+        ) -> Outcome {
             use std::os::windows::fs::OpenOptionsExt;
             let journals = std::env::temp_dir().join(format!("hold-cut-{}", std::process::id()));
             fastcopy::set_journal_dir(journals.clone());
@@ -4667,6 +4769,7 @@ mod tests {
             println!("resumed: {} done; its undo: {back:?}", out.done.len());
             out_of_bin(&back);
             let _ = std::fs::remove_dir(journals);
+            out
         }
 
         /// A copy that Hold's closing cut, a file already there changed and another added by the
@@ -4681,6 +4784,9 @@ mod tests {
             for (name, size) in [("a.txt", 5), ("gros.bin", size), ("gros 2.bin", size)] {
                 let f = std::fs::File::create(src.join(name)).unwrap();
                 f.set_len(size).unwrap();
+            }
+            for name in ["gros.bin", "gros 2.bin"] {
+                std::fs::write(src.join(format!("{name}:note")), "note").unwrap();
             }
             let names = ["a.txt", "gros.bin", "gros 2.bin"];
             let whole =
@@ -4699,12 +4805,19 @@ mod tests {
             ] {
                 std::fs::create_dir_all(&dst).unwrap();
                 let mine = into.join("a.txt");
-                cut_then_resumed(&sources, &dst, &mine, || {
+                let _loses = Loses::on(if dst.ends_with("cible") {
+                    "cible"
+                } else {
+                    "cible 2"
+                });
+                let out = cut_then_resumed(&sources, &dst, &mine, || {
                     std::fs::write(&mine, "de la personne").unwrap();
                     std::fs::write(into.join("ajouté.txt"), "ajouté").unwrap();
                 });
                 assert_eq!(read(mine), "de la personne");
                 assert_eq!(read(into.join("ajouté.txt")), "ajouté");
+                let told = messages::streams_not_copied(2, &drive_of(&dst));
+                assert_eq!(out.no_streams, Some(told), "both parts of the copy");
                 assert_eq!(whole(&src), was, "the sources are whole");
             }
         }
@@ -4774,6 +4887,121 @@ mod tests {
                 std::fs::remove_dir_all(&src).unwrap();
                 std::fs::remove_dir_all(&dst).unwrap();
             }
+        }
+
+        /// To a disk that cannot keep files' extra data (what a disk keeps is `hold-win`'s to tell): a
+        /// move asks the person and is refused to an agent, only when some have any; a copy counts
+        /// those that arrived.
+        #[test]
+        fn extra_data_that_would_be_lost_is_told() {
+            let b = Scratch::new("streams");
+            let (src, dst) = (b.0.join("src"), b.0.join("dst"));
+            std::fs::create_dir_all(src.join("d")).unwrap();
+            std::fs::create_dir_all(dst.join("d")).unwrap();
+            let file = |name: &str, stream: &str| {
+                let p = src.join(name);
+                std::fs::write(&p, "x").unwrap();
+                std::fs::write(format!("{}:{stream}", p.display()), "note").unwrap();
+                p
+            };
+            let noted = file("a.txt", "note");
+            file(r"d\b.txt", "note");
+            file(r"d\c.txt", "note");
+            let web = file("web.txt", "Zone.Identifier");
+            let all = [&noted, &src.join("d"), &web].map(|p| source(p));
+            let drive = drive_of(&dst);
+            let on = engine();
+            for quiet in [false, true] {
+                let ctl = OpCtl::answering_as(quiet, |_| Vec::new());
+                let mut run = Run::new(&on, &ctl);
+                assert!(run.moves_without_streams(&[source(&web)], &dst));
+                assert_eq!(run.moves_without_streams(&all, &dst), !quiet);
+                let why = quiet.then(|| messages::streams_kept_from_agent(3, &drive));
+                assert_eq!((run.out.fatal, run.out.cancelled), (why, false));
+            }
+
+            let ctl = OpCtl::answering(|_| Vec::new());
+            ctl.cancel_flag().store(true, Ordering::SeqCst);
+            let mut run = Run::new(&on, &ctl);
+            assert!(!run.moves_without_streams(&all, &dst));
+            assert!(run.out.cancelled);
+
+            let ctl = OpCtl::answering(|_| Vec::new());
+            let mut run = Run::new(&on, &ctl);
+            // (`d\c.txt` did not arrive; what was done before is another copy's)
+            std::fs::write(dst.join("a.txt"), "x").unwrap();
+            std::fs::write(dst.join(r"d\b.txt"), "x").unwrap();
+            for name in ["a.txt", "a.txt", "d", "web.txt"] {
+                run.out.done.push(Done::Copied {
+                    from: src.join(name),
+                    to: dst.join(name),
+                    made: None,
+                });
+            }
+            run.streams_not_copied(1, &dst);
+            let said = |n| Some(messages::streams_not_copied(n, &drive));
+            assert_eq!(run.out.no_streams, said(2));
+            run.streams_not_copied(3, &dst);
+            assert_eq!(run.out.no_streams, said(2), "the mark alone is not told");
+            run.streams_not_copied(2, &dst);
+            assert_eq!(
+                run.out.no_streams,
+                said(3),
+                "a synchronisation's parts add up"
+            );
+
+            ctl.cancel_flag().store(true, Ordering::SeqCst);
+            let mut run = Run::new(&on, &ctl);
+            run.out.done.push(Done::Copied {
+                from: noted.clone(),
+                to: dst.join("a.txt"),
+                made: None,
+            });
+            run.streams_not_copied(0, &dst);
+            assert_eq!(run.out.no_streams, said(1), "a cancelled copy's are told");
+        }
+
+        /// The whole way, `perd` being on a disk that cannot keep the extra data: a copy tells, an
+        /// agent's move does nothing, the person's goes on once answered; elsewhere nothing is said.
+        #[test]
+        fn a_transfer_asks_the_disk_about_extra_data() {
+            let _loses = Loses::on("perd");
+            let b = Scratch::new("streams-way");
+            let (src, perd, garde) = (b.0.join("a.txt"), b.0.join("perd"), b.0.join("garde"));
+            std::fs::create_dir(&perd).unwrap();
+            std::fs::create_dir(&garde).unwrap();
+            std::fs::write(&src, "x").unwrap();
+            std::fs::write(format!("{}:note", src.display()), "note").unwrap();
+            let go = |mode, dest: &Path, quiet| {
+                let work = Work::Transfer {
+                    mode,
+                    sources: vec![source(&src)],
+                    dest: dest.to_path_buf(),
+                    folder: false,
+                    on_conflict: OnConflict::KeepBoth,
+                    answers: Vec::new(),
+                    asked: Vec::new(),
+                };
+                engine().run(&work, &OpCtl::answering_as(quiet, |_| Vec::new()))
+            };
+            let drive = drive_of(&src);
+            let told = Some(messages::streams_not_copied(1, &drive));
+            // (a folder, and a new name in it)
+            assert_eq!(go(Mode::Copy, &perd, true).no_streams, told);
+            assert_eq!(go(Mode::Copy, &perd.join("b.txt"), false).no_streams, told);
+            assert_eq!(go(Mode::Copy, &garde, false).no_streams, None);
+
+            let out = go(Mode::Move, &perd.join("neuf"), true);
+            assert!(out.done.is_empty() && src.exists() && !perd.join("neuf").exists());
+            let out = go(Mode::Move, &perd, true);
+            assert_eq!(
+                out.fatal,
+                Some(messages::streams_kept_from_agent(1, &drive))
+            );
+            assert!(out.done.is_empty() && src.exists());
+            let out = go(Mode::Move, &perd, false);
+            assert_eq!((out.fatal, out.done.len()), (None, 1));
+            assert!(!src.exists());
         }
 
         /// `work` as an agent's, which Windows is to refuse without a window. Should one open all

@@ -217,7 +217,7 @@ impl EncodeWideVec for std::ffi::OsStr {
 }
 
 /// The volume `path` is on (`E:\`, `\\nas\photos\`), `""` when Windows does not say.
-fn volume_of(path: &Path) -> String {
+pub(crate) fn volume_of(path: &Path) -> String {
     let w = wide(plain(path));
     let mut buf = [0u16; 1024];
     // SAFETY: `w` is NUL-terminated UTF-16 that outlives the call; `buf` is writable, of the
