@@ -15,7 +15,8 @@ network="hold-remote-test"
 keys="$here/keys"
 
 if [[ "${1:-}" == "down" ]]; then
-    HOLD_SFTP_PASSWORD=unused docker compose -f "$here/compose.yaml" down --remove-orphans
+    HOLD_SFTP_PASSWORD=unused HOLD_S3_SECRET=unused \
+        docker compose -f "$here/compose.yaml" down --remove-orphans
     exit 0
 fi
 
@@ -39,8 +40,11 @@ fi
 if [[ ! -f "$keys/password" ]]; then
     (umask 077 && head -c 18 /dev/urandom | base64 | tr -d '/+=' > "$keys/password")
 fi
+if [[ ! -f "$keys/s3-secret" ]]; then
+    (umask 077 && head -c 24 /dev/urandom | base64 | tr -d '/+=' > "$keys/s3-secret")
+fi
 
-HOLD_SFTP_PASSWORD="$(cat "$keys/password")" \
+HOLD_SFTP_PASSWORD="$(cat "$keys/password")" HOLD_S3_SECRET="$(cat "$keys/s3-secret")" \
     docker compose -f "$here/compose.yaml" up -d --wait
-echo "up.sh: SFTP on 127.0.0.1:2222 (accounts mdp, cle). Then:"
+echo "up.sh: SFTP on 127.0.0.1:2222 (accounts mdp, cle), S3 on 127.0.0.1:9000 (key hold). Then:"
 echo "  HOLD_REMOTE_TESTS=1 cargo test -p hold-remote -- --ignored"

@@ -1,5 +1,5 @@
 # The servers the remote sources are tested against (plan, « Les tests sans vrai serveur »):
-# SFTP for PR 7; S3 (MinIO) and FTP come with their PRs. Started by up.sh, never by hand: it
+# SFTP for PR 7, S3 (MinIO) for PR 10; FTP comes with its PR. Started by up.sh, never by hand: it
 # checks the subnet below is free and makes the key and password of the test accounts, which
 # never enter git (keys/).
 #
@@ -23,6 +23,20 @@ services:
     networks:
       hold-remote-test:
         ipv4_address: 10.80.15.10
+
+  s3:
+    # MinIO (S3 with If-Match, versions on request). minio/minio is no longer published on
+    # Docker Hub; Bitnami's last build of it is. The tests make their own buckets (with and
+    # without versions) under the root account; its secret key is made by up.sh.
+    image: bitnamilegacy/minio:latest@sha256:451fe6858cb770cc9d0e77ba811ce287420f781c7c1b806a386f6896471a349c
+    environment:
+      MINIO_ROOT_USER: hold
+      MINIO_ROOT_PASSWORD: "${HOLD_S3_SECRET:?run tools/remote-test/up.sh}"
+    ports:
+      - "127.0.0.1:9000:9000"
+    networks:
+      hold-remote-test:
+        ipv4_address: 10.80.15.11
 
 networks:
   hold-remote-test:
