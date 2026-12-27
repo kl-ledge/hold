@@ -197,7 +197,10 @@ pub use compare_files::{
     CompareFilesState, CompareFilesVerdict, CompareFilesView, FileFacts, FileSide, FilesRead,
     SAVE_CLOSED, Written,
 };
-pub use connections::{CONNECTIONS_SETTINGS, ConnectionView, ConnectionsView};
+pub use connections::{
+    CONNECTIONS_SETTINGS, ConnectionView, ConnectionsGo, ConnectionsView, FormAnswer, SettingsGo,
+    connection_draft,
+};
 pub use disk_usage::{DiskUsageJob, MAX_USAGE_ROWS, NO_DISK_USAGE};
 pub use drops::DropHint;
 pub use duplicates::{
@@ -750,8 +753,8 @@ pub struct Env {
     /// Where the remote connections' secrets are kept: Windows' Credential Manager, or the
     /// store in memory of the tests and of Linux (sources distantes, decision 161).
     pub secrets: Arc<dyn crate::remote::SecretStore>,
-    /// The remote kinds offered: Hold's [`OFFERED_KINDS`](crate::remote::OFFERED_KINDS), empty
-    /// until each kind's PR; tests give theirs.
+    /// The remote kinds offered: Hold's [`OFFERED_KINDS`](crate::remote::OFFERED_KINDS), each
+    /// added by its kind's PR; tests give theirs.
     pub offered: &'static [crate::remote::RemoteKind],
 }
 

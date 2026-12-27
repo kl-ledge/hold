@@ -147,12 +147,12 @@ fn the_snapshot_says_the_kinds_offered_and_whether_parametres_has_connections() 
     let snapshot = core.snapshot();
     assert_eq!(snapshot.offered_kinds, crate::remote::OFFERED_KINDS);
     assert!(
-        !snapshot.connections_settings,
-        "until Paramètres › Connexions"
+        snapshot.connections_settings,
+        "Paramètres › Connexions is there"
     );
     let json = serde_json::to_value(&snapshot).unwrap();
     assert!(json.get("offeredKinds").is_some());
-    assert_eq!(json["connectionsSettings"], json!(false));
+    assert_eq!(json["connectionsSettings"], json!(true));
     let env = Env {
         offered: &[RemoteKind::Smb],
         ..Env::plain()
@@ -372,11 +372,15 @@ fn groups_and_order_follow_the_intents() {
         list.into_iter().map(|c| c.name).collect()
     };
     assert_eq!(names(&core), ["b", "a"]);
-    assert_eq!(core.connection_group_add("TRAVAIL").unwrap(), "TRAVAIL");
     assert_eq!(
-        core.connection_group_add("travail").unwrap_err(),
-        "Un groupe porte déjà ce nom."
+        core.connection_group_add("TRAVAIL", None).unwrap(),
+        "TRAVAIL"
     );
+    assert_eq!(
+        core.connection_group_add("travail", None).unwrap(),
+        "travail (2)"
+    );
+    core.connection_group_remove("travail (2)");
     assert!(core.connection_place(b, Some("TRAVAIL"), 0));
     assert_eq!(names(&core), ["a", "b"], "those without a group first");
     core.connection_group_rename("TRAVAIL", "CLIENTS").unwrap();
@@ -401,4 +405,142 @@ fn the_file_changed_outside_gives_its_connections() {
     };
     core.reload_settings(Some(before), read, Vec::new());
     assert_eq!(core.snapshot().connections.list[0].name, "nas");
+}
+
+#[test]
+fn the_delete_question_asks_the_store_without_removing_a_secret_of_another_server() {
+    let (mut core, store) = core_with(Settings::default());
+    let (id, _) = core
+        .connection_create(sftp("vps-prod", "vps"), password())
+        .unwrap();
+    // its host changed: the secret was kept for the old server
+    core.connection_apply(id, sftp("vps-prod", "vps2")).unwrap();
+    assert_eq!(
+        core.connection_delete_question(id).as_deref(),
+        Some("Supprimer vps-prod ?"),
+        "the secret of another server is not named"
+    );
+    assert_eq!(
+        store.targets(),
+        [format!("Hold/{id}/password")],
+        "asking removed nothing"
+    );
+    // a store that does not answer names none
+    core.connection_apply(id, sftp("vps-prod", "vps")).unwrap();
+    store.fail_with(Some("Accès refusé (5)"));
+    assert!(
+        !(core.connection_delete_question(id).unwrap()).contains("mot de passe"),
+        "none named"
+    );
+}
+
+#[test]
+fn the_form_reads_a_connection_as_written_and_creates_or_applies_it() {
+    let (mut core, store) = core_with(Settings::default());
+    let form = json!({ "name": "nas", "kind": "sftp", "host": "nas", "port": 22,
+        "user": "deploy", "auth": "password", "remember": true });
+    let draft = connection_draft(&form).unwrap();
+    let (answer, _) = core.connection_create_form(draft, Some(Secret::new(PASSWORD)));
+    let id = answer.id.unwrap();
+    assert_eq!(store.targets(), [format!("Hold/{id}/password")]);
+    let written = core.connection_form(id).unwrap();
+    assert_eq!(written["id"], json!(id.to_string()));
+    assert_eq!(written["host"], json!("nas"));
+    assert!(!written.to_string().contains(PASSWORD));
+    // the same name again: the refusal under « Nom »
+    let (taken, _) = core.connection_create_form(connection_draft(&form).unwrap(), None);
+    assert_eq!(taken.id, None);
+    assert_eq!(
+        serde_json::to_value(&taken.refusals).unwrap(),
+        json!([{ "field": "name", "text": "Ce nom est déjà pris." }])
+    );
+    // « Appliquer »
+    let mut changed = written.clone();
+    changed["name"] = json!("nas-maison");
+    let applied = core
+        .connection_apply_form(id, connection_draft(&changed).unwrap(), None)
+        .0;
+    assert_eq!(applied.line.as_deref(), Some("Appliqué."));
+    assert_eq!(core.connection(id).unwrap().name, "nas-maison");
+    // « Retenir » unticked: nothing kept
+    let mut other = form.clone();
+    other["name"] = json!("autre");
+    other["remember"] = json!(false);
+    let (answer, _) =
+        core.connection_create_form(connection_draft(&other).unwrap(), Some(Secret::new("x")));
+    assert!(answer.id.is_some());
+    assert_eq!(store.targets().len(), 1);
+    // a connection gone meanwhile
+    core.connection_delete(id, false).unwrap();
+    assert!(
+        core.connection_apply_form(id, connection_draft(&changed).unwrap(), None)
+            .0
+            .gone
+    );
+    assert_eq!(core.connection_form(id), None);
+    // not a connection
+    assert_eq!(connection_draft(&json!({ "name": "x" })), None);
+}
+
+/// « Créer » and « Appliquer » with « Retenir » and a password: SMB « Un autre compte » keeps it
+/// as Windows' own for the server (decision 17), never under `Hold/<id>`; « Mon compte Windows »
+/// keeps nothing and erases nothing (spec 143).
+#[test]
+fn the_form_keeps_an_smb_password_as_the_server_s() {
+    let (mut core, store) = core_with(Settings::default());
+    let form = json!({ "name": "photos (nas)", "kind": "smb", "share": r"\\nas\photos",
+        "account": "other", "user": r"NAS\jdupont", "remember": true });
+    let (answer, _) = core.connection_create_form(
+        connection_draft(&form).unwrap(),
+        Some(Secret::new(PASSWORD)),
+    );
+    let id = answer.id.unwrap();
+    assert_eq!(
+        store.servers_kept(),
+        [("nas".to_string(), r"NAS\jdupont".to_string())]
+    );
+    assert!(store.targets().is_empty(), "no Hold/<id> for SMB");
+    // « Appliquer » with another password: kept again for the server
+    let written = core.connection_form(id).unwrap();
+    let (applied, _) = core.connection_apply_form(
+        id,
+        connection_draft(&written).unwrap(),
+        Some(Secret::new("autre")),
+    );
+    assert_eq!(applied.line.as_deref(), Some("Appliqué."));
+    assert_eq!(store.servers_kept().len(), 2);
+    // « Mon compte Windows » applied without a password: nothing kept, nothing forgotten
+    let mut windows = written.clone();
+    windows["account"] = json!("windows");
+    core.connection_apply_form(id, connection_draft(&windows).unwrap(), None);
+    assert_eq!(store.servers_kept().len(), 2);
+    assert!(store.servers_forgotten().is_empty());
+    assert!(!written.to_string().contains(PASSWORD));
+}
+
+#[test]
+fn the_drives_window_opens_parametres_on_connexions_until_it_went_there() {
+    let (mut core, _) = core_with(Settings::default());
+    let fx = core.settings_go_connections(ConnectionsGo::New);
+    assert!(fx.open_settings);
+    let go = core.snapshot().settings.go.unwrap();
+    assert_eq!(go.to, ConnectionsGo::New);
+    let json = serde_json::to_value(core.snapshot().settings.go).unwrap();
+    assert_eq!(json, json!({ "seq": go.seq, "to": { "kind": "new" } }));
+    // F4 replaces it; the window saying it went to the older one changes nothing
+    core.settings_go_connections(ConnectionsGo::Connection {
+        id: ConnectionId::Saved(3),
+    });
+    core.settings_went(go.seq);
+    let f4 = core.snapshot().settings.go.unwrap();
+    assert_eq!(
+        serde_json::to_value(f4.to).unwrap(),
+        json!({ "kind": "connection", "id": "c3" })
+    );
+    core.settings_went(f4.seq);
+    assert_eq!(core.snapshot().settings.go, None);
+    // the window closed forgets it
+    core.settings_go_connections(ConnectionsGo::List);
+    core.settings_window_open(false);
+    assert_eq!(core.snapshot().settings.go, None);
 }

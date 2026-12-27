@@ -2073,6 +2073,40 @@ input:focus-visible {
   flex-direction: column;
 }
 
+/* « Nouvelle connexion… » (N) and « Gérer les connexions… » (G): the last two lines, 30 px,
+   out of the scrolling (Paramètres › Connexions, PR 5). */
+.hold-drives-act {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 6px;
+  text-align: left;
+}
+
+.hold-drives-act:hover,
+.hold-drives-act:focus {
+  background: var(--at-raise);
+  outline: none;
+}
+
+.hold-drives-act svg {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hold-drives-act u {
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
 .hold-drives.has-connections .hold-menu-title {
   position: sticky;
   top: 0;

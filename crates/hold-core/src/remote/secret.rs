@@ -239,6 +239,15 @@ pub trait SecretStore: Send + Sync {
     /// What Windows answered (the secret is then asked again).
     fn get(&self, target: &str, server: &str) -> Result<Option<Secret>, StoreError>;
 
+    /// Whether a secret is kept at `target` for `server`, read from what it was kept for (the
+    /// credential's `Comment`) without reading the secret itself; nothing is removed, even one
+    /// kept for another server: the deletion's question asks, it changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// What Windows answered.
+    fn holds(&self, target: &str, server: &str) -> Result<bool, StoreError>;
+
     /// Removes the secret at `target`; none there is not an error.
     ///
     /// # Errors
@@ -371,6 +380,11 @@ impl SecretStore for MemoryStore {
             }
             None => Ok(None),
         }
+    }
+
+    fn holds(&self, target: &str, server: &str) -> Result<bool, StoreError> {
+        self.check()?;
+        Ok(matches!(self.lock().get(target), Some((for_server, _)) if for_server == server))
     }
 
     fn delete(&self, target: &str) -> Result<(), StoreError> {

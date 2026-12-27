@@ -790,6 +790,48 @@ impl Hub {
         lock(&self.inner.core).connection_delete_forget(id)
     }
 
+    /// Connection `id` as `settings.json` writes it, for Paramètres › Connexions' form, read
+    /// under the lock; `None` for a connection gone. Never a secret.
+    pub fn connection_form(
+        &self,
+        id: hold_core::remote::ConnectionId,
+    ) -> Option<serde_json::Value> {
+        lock(&self.inner.core).connection_form(id)
+    }
+
+    /// An intent that answers: queued after those sent before it, applied, and its answer
+    /// given back once it is. `None` if the hub went meanwhile. Never call it from an intent.
+    pub fn ask<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Core) -> (T, Effects) + Send + 'static,
+    ) -> Option<T> {
+        let (done, answer) = mpsc::channel();
+        self.inner.enqueue(move |inner| {
+            inner.apply_intent(|core| {
+                let (out, fx) = f(core);
+                let _ = done.send(out);
+                fx
+            });
+        });
+        answer.recv().ok()
+    }
+
+    /// « Créer » in Paramètres › Connexions: the connection saved, then `settings.json`
+    /// written at once, on this thread (review-qa2, PR 2b: a reading of the file changed
+    /// outside Hold before the settings thread's write would lose it). Blocks on the disk:
+    /// never on the window's thread.
+    pub fn connection_create(
+        &self,
+        draft: hold_core::remote::Connection,
+        password: Option<hold_core::remote::Secret>,
+    ) -> Option<hold_core::state::FormAnswer> {
+        let answer = self.ask(move |core| core.connection_create_form(draft, password))?;
+        if answer.id.is_some() {
+            self.settings_save_now();
+        }
+        Some(answer)
+    }
+
     /// The commands run, the most recent first.
     pub fn command_history(&self) -> Vec<String> {
         lock(&self.inner.core).command_history()

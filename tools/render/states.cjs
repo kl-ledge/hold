@@ -1445,6 +1445,86 @@ STATES.push(
   })),
 );
 
+// remote sources, PR 5: Paramètres › Connexions (docs/mockups/sources-distantes/Reglages.dc.html), the mockup's list;
+// SMB alone offered (decision 69)
+const reglages = (s) => {
+  const conn = (id, name, kind, group, address) => ({ id, name, kind, group, address });
+  s.offeredKinds = ["smb"];
+  s.connections = {
+    list: [
+      conn("c1", "vps-prod", "sftp", "Travail", "deploy@vps-prod.exemple.fr"),
+      conn("c2", "vps-preprod", "sftp", "Travail", "deploy@preprod.exemple.fr"),
+      conn("c3", "srv", "smb", "Travail", "\\\\srv.exemple.lan\\depot"),
+      conn("c4", "aws-perso", "s3", "Perso", "s3://photos-famille · eu-west-3"),
+      conn("c5", "ovh-perso", "ftp", "Perso", "ftps://moiperso@ftp.cluster021.web.exemple.fr"),
+      conn("c6", "photos (nas)", "smb", "Perso", "\\\\nas\\photos · NAS\\jdupont"),
+    ],
+    groups: ["Travail", "Perso"],
+    sessions: [],
+    trial: null,
+  };
+  s.connectionForms = {
+    c6: {
+      id: "c6",
+      name: "photos (nas)",
+      kind: "smb",
+      group: "Perso",
+      remember: true,
+      share: "\\\\nas\\photos",
+      account: "other",
+      user: "NAS\\jdupont",
+      letter: null,
+    },
+  };
+};
+LOT6["reglages-smb"] = (s) => {
+  reglages(s);
+  s.connections.trial = {
+    button: "Tester",
+    busy: false,
+    line: { before: "Connexion réussie : 2 312 éléments dans ", subject: "\\\\nas\\photos", after: "." },
+    failed: false,
+  };
+};
+LOT6["reglages-type"] = reglages;
+LOT6["reglages-nouvelle-smb"] = reglages;
+STATES.push(
+  {
+    name: "reglages-smb",
+    state: "normal",
+    ops6: "reglages-smb",
+    settingsSection: "Connexions",
+    settingsAct: { click: '[data-id="c6"]', fill: ['[aria-label="Mot de passe"]', "motdepasse"] },
+    mockup: { file: "sources-distantes/Reglages.dc.html", props: { scene: "smb" }, themes: true },
+  },
+  {
+    name: "reglages-type",
+    state: "normal",
+    ops6: "reglages-type",
+    settingsSection: "Connexions",
+    settingsAct: { click: ".hold-conn-new" },
+    mockup: { file: "sources-distantes/Reglages.dc.html", props: { scene: "type" }, themes: true },
+  },
+  // under 760 px of height: the form scrolls, its bottom line stays (spec)
+  {
+    name: "reglages-smb-1180x720",
+    state: "normal",
+    ops6: "reglages-smb",
+    settingsSection: "Connexions",
+    settingsAct: { click: '[data-id="c6"]' },
+    size: [1180, 720],
+  },
+  // (no mockup draws a new SMB connection: NouvelleSmb.dc.html is « alternative non retenue »; the form is ReglagesSmb's
+  // with « Nom » before « Groupe », design-ux qitem-20261227012431-ba2ca17b)
+  {
+    name: "reglages-nouvelle-smb",
+    state: "normal",
+    ops6: "reglages-nouvelle-smb",
+    settingsSection: "Connexions",
+    settingsAct: { click: ".hold-conn-new", key: "1", fill: ['[aria-label="Adresse"]', "\\\\nas\\photos"] },
+  },
+);
+
 // Copies with a limit and the check on (no mockup draws it: the field takes the limit, Rétablir is active)
 LOT6["copies-limitee"] = (s) => {
   s.settings.values.copies = { speedLimit: 20, verify: true };

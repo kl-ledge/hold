@@ -1,0 +1,230 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { ConnectionsView, FormAnswer, SettingsGo } from "../lib/snapshot";
+
+const calls: [string, ...unknown[]][] = [];
+/** What « Créer » or « Appliquer » answers. */
+const answer: { next: FormAnswer } = { next: { id: null, line: "Appliqué.", refusals: [], gone: false } };
+const forms: Record<string, Record<string, unknown>> = {
+  c1: {
+    id: "c1",
+    name: "photos (nas)",
+    kind: "smb",
+    group: "Perso",
+    remember: true,
+    share: "\\\\nas\\photos",
+    account: "other",
+    user: "NAS\\jdupont",
+    letter: null,
+  },
+  c2: { id: "c2", name: "depot", kind: "smb", group: null, remember: true, share: "\\\\srv\\depot", account: "windows", user: "", letter: null },
+};
+vi.mock("../lib/ipc", () => ({
+  intents: {
+    connectionForm: (id: string) => Promise.resolve(forms[id] ?? null),
+    connectionCreate: (form: unknown, password: unknown) => (calls.push(["create", form, password]), Promise.resolve({ ...answer.next, id: "c9" })),
+    connectionApply: (id: string, form: unknown, password: unknown) => (calls.push(["apply", id, form, password]), Promise.resolve(answer.next)),
+    connectionDuplicate: (id: string) => (calls.push(["duplicate", id]), Promise.resolve(null)),
+    connectionMove: (id: string, by: number) => (calls.push(["move", id, by]), Promise.resolve()),
+    connectionPlace: (...a: unknown[]) => (calls.push(["place", ...a]), Promise.resolve()),
+    connectionGroupAdd: (name: string, after: string | null) => (calls.push(["groupAdd", name, after]), Promise.resolve("Nouveau groupe (2)")),
+    connectionGroupRename: (old: string, name: string) => (
+      calls.push(["groupRename", old, name]),
+      name.trim() === "" ? Promise.reject("Indiquez un nom.") : Promise.resolve()
+    ),
+    connectionGroupRemove: (name: string) => (calls.push(["groupRemove", name]), Promise.resolve()),
+    connectionTest: (form: unknown, password: unknown) => (calls.push(["test", form, password]), Promise.resolve()),
+    connectionTestClear: () => Promise.resolve(),
+    connectionDeleteQuestion: () => Promise.resolve("Supprimer photos (nas) ?"),
+    connectionDeleteForget: () => Promise.resolve("Oublier aussi le mot de passe de nas retenu par Windows"),
+    connectionDelete: (id: string, forget: boolean) => (calls.push(["delete", id, forget]), Promise.resolve()),
+    settingsWent: (seq: number) => (calls.push(["went", seq]), Promise.resolve()),
+  },
+}));
+
+const { ConnectionsSection, chooseText, cardsOf, smbName } = await import("./connections");
+
+const connections: ConnectionsView = {
+  list: [
+    { id: "c2", name: "depot", kind: "smb", group: null, address: "\\\\srv\\depot" },
+    { id: "c1", name: "photos (nas)", kind: "smb", group: "Perso", address: "\\\\nas\\photos · NAS\\jdupont" },
+  ],
+  groups: ["Travail", "Perso"],
+  sessions: [],
+  trial: null,
+};
+
+/**
+ * Renders the section.
+ * @param more - `go`, `openIn`.
+ * @returns What the test reads.
+ */
+async function shown(more: { go?: SettingsGo | null; openIn?: ((id: string) => void) | null } = {}) {
+  const close = vi.fn();
+  const guard = { current: null };
+  const view = render(
+    <ConnectionsSection
+      connections={connections}
+      offered={["smb"]}
+      go={more.go ?? null}
+      locked={false}
+      openIn={more.openIn ?? null}
+      guard={guard}
+      close={close}
+    />,
+  );
+  await act(async () => {});
+  return { ...view, close, guard };
+}
+
+beforeEach(() => {
+  calls.length = 0;
+  answer.next = { id: null, line: "Appliqué.", refusals: [], gone: false };
+});
+afterEach(cleanup);
+
+test("the name proposed from the share (design-ux 5)", () => {
+  expect(smbName("\\\\nas\\photos")).toBe("photos (nas)");
+  expect(smbName("\\\\nas")).toBe("nas");
+  expect(smbName("\\\\nas\\")).toBe("nas");
+  expect(smbName("nas")).toBe("");
+});
+
+test("only the kinds offered have a card, numbered 1 to n; the bottom line follows (design-ux, bac8530d)", () => {
+  expect(cardsOf(["smb"]).map((c) => [c.key, c.name])).toEqual([["1", "Partage SMB"]]);
+  expect(cardsOf(["sftp", "smb"]).map((c) => [c.key, c.name])).toEqual([
+    ["1", "Partage SMB"],
+    ["2", "SFTP"],
+  ]);
+  expect(chooseText(1)).toBe("Choisissez un type : 1 ou un clic.");
+  expect(chooseText(2)).toBe("Choisissez un type : 1 ou 2, ou un clic.");
+  expect(chooseText(3)).toBe("Choisissez un type : 1, 2 ou 3, ou un clic.");
+  expect(chooseText(4)).toBe("Choisissez un type : 1, 2, 3 ou 4, ou un clic.");
+});
+
+test("the list: those without a group first, then each group, empty ones with their title", async () => {
+  await shown();
+  const list = screen.getByRole("listbox", { name: "Connexions" });
+  expect(
+    within(list)
+      .getAllByRole("option")
+      .map((o) => o.querySelector(".hold-conn-name")?.textContent),
+  ).toEqual(["depot", "photos (nas)"]);
+  expect([...list.querySelectorAll(".hold-conn-cap")].map((c) => c.textContent)).toEqual(["Travail", "Perso"]);
+  // the first row's form, with Dupliquer and Supprimer…
+  expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", "depot");
+  expect(screen.getByRole("button", { name: "Dupliquer" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Appliquer" })).toHaveProperty("disabled", true);
+});
+
+test("« Nouvelle connexion »: the type first, then the SMB form with Nom; « Créer » sends it, no password under « Mon compte Windows »", async () => {
+  await shown();
+  fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
+  expect(screen.getByRole("status").textContent).toBe("Choisissez un type : 1 ou un clic.");
+  expect(screen.getAllByRole("radio").map((r) => r.textContent)).toEqual(["1Partage SMBWindows, NAS, Samba\\\\nas\\photos"]);
+  expect(screen.getByText("type à choisir")).toBeTruthy();
+  // 2, 3, 4 do nothing; 1 chooses SMB
+  fireEvent.keyDown(screen.getByRole("radio"), { key: "2" });
+  expect(screen.getByRole("button", { name: "Continuer" })).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("radio"), { key: "1" });
+  expect(screen.getByRole("button", { name: "Créer" })).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toBe("Pas encore testée.");
+  // « Ouvrir dans le volet » greyed before Créer (design-ux 6)
+  expect(screen.getByRole("button", { name: "Ouvrir dans le volet" })).toHaveProperty("disabled", true);
+  // under « Mon compte Windows », no user, password nor Retenir (design-ux 3)
+  expect(screen.queryByRole("textbox", { name: "Utilisateur" })).toBeNull();
+  fireEvent.change(screen.getByRole("textbox", { name: "Adresse" }), { target: { value: "\\\\nas\\photos" } });
+  expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", "photos (nas)");
+  expect(screen.getByText("Proposé d’après l’adresse ; modifiable.")).toBeTruthy();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Créer" })));
+  const create = calls.find((c) => c[0] === "create");
+  expect(create?.[1]).toMatchObject({ kind: "smb", name: "photos (nas)", share: "\\\\nas\\photos", account: "windows", user: "" });
+  expect(create?.[2]).toBeNull();
+});
+
+test("« Un autre compte » shows Utilisateur, Mot de passe and Retenir; what was typed stays while the form is open", async () => {
+  await shown();
+  fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
+  fireEvent.keyDown(screen.getByRole("radio"), { key: "Enter" });
+  fireEvent.click(screen.getByRole("radio", { name: "Un autre compte" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Utilisateur" }), { target: { value: "NAS\\moi" } });
+  expect(screen.getByRole("checkbox", { name: "Retenir pour ce serveur dans le Gestionnaire d’identification de Windows" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("radio", { name: "Mon compte Windows" }));
+  expect(screen.queryByRole("textbox", { name: "Utilisateur" })).toBeNull();
+  fireEvent.click(screen.getByRole("radio", { name: "Un autre compte" }));
+  expect(screen.getByRole("textbox", { name: "Utilisateur" })).toHaveProperty("value", "NAS\\moi");
+});
+
+test("a form changed and not applied asks before another row: Appliquer, Abandonner, Rester", async () => {
+  await shown();
+  fireEvent.change(screen.getByRole("textbox", { name: "Nom" }), { target: { value: "dépôt" } });
+  fireEvent.click(screen.getByText("photos (nas)"));
+  const dialog = screen.getByRole("dialog", { name: "Les changements de depot ne sont pas appliqués." });
+  expect(
+    within(dialog)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["Appliquer", "Abandonner", "Rester"]);
+  expect(document.activeElement?.textContent).toBe("Rester");
+  await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Appliquer" })));
+  expect(calls.find((c) => c[0] === "apply")?.slice(0, 2)).toEqual(["apply", "c2"]);
+  await act(async () => {});
+  expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", "photos (nas)");
+});
+
+test("Alt ↑ Alt ↓ move a row within its group", async () => {
+  await shown();
+  fireEvent.keyDown(screen.getByText("photos (nas)").closest("[role=option]")!, { key: "ArrowUp", altKey: true });
+  expect(calls).toContainEqual(["move", "c1", -1]);
+});
+
+test("the group's menu (design-ux 7): three entries on a group, only « Nouveau groupe » on a row without one", async () => {
+  await shown();
+  fireEvent.contextMenu(screen.getByText("Travail"));
+  expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Nouveau groupe", "Renommer", "Supprimer le groupe"]);
+  await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Nouveau groupe" })));
+  expect(calls).toContainEqual(["groupAdd", "Nouveau groupe", "Travail"]);
+  fireEvent.contextMenu(screen.getByText("depot").closest("[role=option]")!);
+  expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Nouveau groupe"]);
+});
+
+test("renaming a group: Entrée with a refused name shows the refusal and stays; Échap gives the name back", async () => {
+  await shown();
+  fireEvent.contextMenu(screen.getByText("Travail"));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Renommer" }));
+  const field = screen.getByRole("textbox", { name: "Nom du groupe" });
+  fireEvent.change(field, { target: { value: " " } });
+  await act(async () => fireEvent.keyDown(field, { key: "Enter" }));
+  expect(screen.getByText("Indiquez un nom.")).toBeTruthy();
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(screen.queryByRole("textbox", { name: "Nom du groupe" })).toBeNull();
+});
+
+test("the drives' window's F4 opens the connection, then says it went", async () => {
+  await shown({ go: { seq: 4, to: { kind: "connection", id: "c1" } } });
+  await act(async () => {});
+  expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", "photos (nas)");
+  expect(calls).toContainEqual(["went", 4]);
+});
+
+test("Supprimer… asks with the box « Oublier aussi … » unticked", async () => {
+  await shown({ go: { seq: 1, to: { kind: "connection", id: "c1" } } });
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Supprimer…" })));
+  const dialog = screen.getByRole("dialog", { name: "Supprimer photos (nas) ?" });
+  const box = within(dialog).getByRole("checkbox", { name: "Oublier aussi le mot de passe de nas retenu par Windows" });
+  expect(box.getAttribute("aria-checked")).toBe("false");
+  fireEvent.click(box);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Supprimer" }));
+  expect(calls).toContainEqual(["delete", "c1", true]);
+});
+
+test("a click on a group's title folds it, and again unfolds it", async () => {
+  await shown();
+  const cap = screen.getByText("Perso");
+  fireEvent.click(cap);
+  expect(screen.queryByText("photos (nas)")).toBeNull();
+  expect(cap.closest("[aria-expanded]")?.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(cap);
+  expect(screen.getByText("photos (nas)")).toBeTruthy();
+});

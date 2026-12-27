@@ -1189,8 +1189,10 @@
     "sessions": [],
     "trial": null
   },
-  "offeredKinds": [],
-  "connectionsSettings": false,
+  "offeredKinds": [
+    "smb"
+  ],
+  "connectionsSettings": true,
   "ops": {
     "window": "closed",
     "header": "Copies · 0 sur 0",
@@ -1509,7 +1511,8 @@
     },
     "favorites": [],
     "drives": [],
-    "keys": null
+    "keys": null,
+    "go": null
   },
   "theme": {
     "theme": "dark",
