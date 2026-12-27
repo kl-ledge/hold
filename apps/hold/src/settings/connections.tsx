@@ -658,7 +658,7 @@ export function ConnectionsSection({
                   <span className="hold-conn-name">{NEW_NAME}</span>
                   {chosen.kind === "new" && <span className="hold-conn-kind">{KIND_NAMES[chosen.of]}</span>}
                 </span>
-                <span className="hold-conn-addr">{chosen.kind === "new" ? String(draft?.share ?? "") : "type à choisir"}</span>
+                <span className="hold-conn-addr">{chosen.kind === "new" ? String(draft?.share ?? draft?.address ?? "") : "type à choisir"}</span>
               </span>
             </div>
           )}
