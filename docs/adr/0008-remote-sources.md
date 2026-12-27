@@ -50,6 +50,11 @@ Les choix ci-dessous sont ceux du plan (« Laissé à l'équipe », choix 1 à 7
 - `suppaftp` 13.1.0, avec ses fonctions `rustls`. Jamais de repli de FTPS vers FTP en clair (décision 10 du propriétaire).
 - Écarté : WinINet (pas de FTPS, pas de tests sous Linux).
 - **À confirmer au début de la PR 12 :** la version asynchrone, sur le runtime ci-dessous, si elle accepte une `ClientConfig` fournie par Hold ; sinon la version synchrone sur un fil du moteur. Version retenue et poids sur `hold.exe`.
+- **Confirmé par la PR 12 (2026-12-27) :**
+  - retenu : `suppaftp` **13.1.0**, sa version **asynchrone** sur le runtime ci-dessous, sans les fonctions par défaut, avec `tokio` et `tokio-rustls-ring` (`ring`, jamais `aws-lc-rs`). `into_secure` prend un `TlsConnector` construit sur une `rustls::ClientConfig` fournie par Hold : FTPS passera par la vérification TLS commune, sans vérification propre au FTP. FTPS implicite demandera aussi la fonction `deprecated` de la crate (`connect_secure_implicit_with_stream`) ;
+  - il ajoute 5 crates à `Cargo.lock` (`suppaftp`, `lazy-regex` et sa macro, `pin-project` et sa macro), sous licence MIT ou Apache-2.0, permises par `deny.toml` ;
+  - Hold lit `MLSD` lui-même (le lecteur de la crate refuse `type=OS.unix=slink`) et n'utilise celui de la crate que pour `LIST` ;
+  - **poids sur `hold.exe` : +1,33 Mio** (1 397 248 octets, de 33 389 056 à 34 786 304), sous la limite de 6 Mo. Mesuré le 2026-12-27 sur ce PC par `tools/win/hold-build cargo build --release -p hold` (profil `release` du dépôt : `lto = "thin"`, `strip`), deux fois depuis le même arbre : tel quel, puis avec `hold-remote` relié à l'application par un appel à `Ftp::connect` gardé par `black_box`. Ce relais n'a pas été commité : l'application ne dépend pas encore de `hold-remote`. Le chiffre compte tout ce que FTP apporte et que `hold.exe` n'avait pas (`suppaftp`, le module `ftp`, `rustls` et `ring` côté client, le runtime de `hold-remote`), sans SFTP ni S3.
 
 ### TLS : `rustls` et le vérificateur de Windows
 

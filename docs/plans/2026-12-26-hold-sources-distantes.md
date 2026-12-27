@@ -332,14 +332,14 @@ Prochain bloc libre après ce plan : 159. Un bloc épuisé se complète par pilo
 # PR 12 et 13 : FTP et FTPS
 
 - **PR 12 (FTP, back).**
-  - [ ] `suppaftp` (choix 6) : FTPS explicite par défaut, implicite, simple sur choix de l'utilisateur ; « Ce serveur ne propose pas le chiffrement. » ; jamais de repli en clair.
-  - [ ] Passif par défaut, actif ; seconde connexion de contrôle pour parcourir pendant une copie.
-  - [ ] `MLSD` si le serveur le donne, sinon `LIST` (dates à la minute) ; `MFMT` pour garder la date.
-  - [ ] Renommage sans écrasement sondé (`RNFR`/`RNTO`) ; l'ancien toujours gardé ; confirmation à chaque remplacement si le serveur écrase.
-  - [ ] Jamais de reprise ; « repris depuis le début ».
-  - [ ] Tests contre `pure-ftpd` ou `vsftpd`, en FTPS avec un certificat auto-signé (refusé, puis accepté par son empreinte).
-  - [ ] Poids sur `hold.exe` noté dans l'ADR 0008.
-  - [ ] **Inerte :** FTP n'est pas dans `offered_kinds`.
+  - [ ] `suppaftp` (choix 6) : FTPS explicite par défaut, implicite, simple sur choix de l'utilisateur ; « Ce serveur ne propose pas le chiffrement. » ; jamais de repli en clair. *(FTP simple et le refus sans `AUTH TLS` faits ; FTPS explicite et implicite sur la vérification TLS commune, `feat/remote-tls`.)*
+  - [x] Passif par défaut, actif ; seconde connexion de contrôle pour parcourir pendant une copie.
+  - [x] `MLSD` si le serveur le donne, sinon `LIST` (dates à la minute) ; `MFMT` pour garder la date (`Session::set_modified`, posé sur le temporaire avant sa publication).
+  - [x] Renommage sans écrasement sondé (`RNFR`/`RNTO`) ; l'ancien toujours gardé ; confirmation à chaque remplacement si le serveur écrase.
+  - [x] Jamais de reprise ; « repris depuis le début ».
+  - [ ] Tests contre `pure-ftpd` ou `vsftpd`, en FTPS avec un certificat auto-signé (refusé, puis accepté par son empreinte). *(FTP simple contre `proftpd` et `vsftpd` dans `tools/remote-test` : le `pure-ftpd` d'Alpine n'a ni `FEAT`, ni `MLSD`, ni `MFMT`. FTPS avec la vérification TLS commune.)*
+  - [x] Poids sur `hold.exe` noté dans l'ADR 0008.
+  - [x] **Inerte :** FTP n'est pas dans `offered_kinds`.
 - **PR 13 (FTP, front).** Maquettes : `Ftp`, `ReglagesFtp`.
   - [ ] Le volet FTPS, `ftps` ou `ftp` à droite de la puce.
   - [ ] Le formulaire FTP, « Anonyme », et l'avertissement corail sans chiffrement.
