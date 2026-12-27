@@ -916,6 +916,7 @@ fn a_tab_waiting_for_its_session_shows_it_connecting() {
     assert_eq!(Some(connecting.title), s.title);
     assert_eq!(Some(connecting.target), s.target);
     assert_eq!(connecting.step.as_deref(), Some(step));
+    assert_eq!(connecting.connection, Some(C1));
     core.on_remote_open(C1, attempt, Ok(()));
     assert_eq!(tab_view(&core).connecting, None);
 }

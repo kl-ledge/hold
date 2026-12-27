@@ -257,6 +257,7 @@ fn the_pane_says_each_step_on_the_way_to_a_server() {
         title: "Connexion à nas…".into(),
         target: r"\\nas\photos".into(),
         step: Some(step.into()),
+        connection: None,
     };
     assert_eq!(tab_view(&core).connecting, Some(connecting(STEP_PROBE)));
     // the account window: Windows asks
@@ -272,4 +273,47 @@ fn the_pane_says_each_step_on_the_way_to_a_server() {
     assert_eq!(tab_view(&core).connecting, None);
     feed.batch(&mut core, vec![dir("noël")], true);
     assert_eq!(tab_view(&core).connecting, None);
+}
+
+/// A copy into a share never opened, that refuses the session's account, asks for another
+/// account, then starts again (spec, « Un partage SMB sans connexion »); Annuler drops it.
+#[test]
+fn a_copy_into_a_share_never_opened_asks_for_the_account() {
+    use super::ops_tests::{copy_to, sample};
+    use crate::ops::Outcome;
+    let refused = |core: &mut Core| {
+        // (on c.txt, not `..`)
+        core.act(crate::keymap::Action::Last, 10, 1);
+        let job = copy_to(core, r"\\nas\photos\2026");
+        let outcome = Outcome {
+            account: Some(PathBuf::from(r"\\nas\photos")),
+            fatal: Some("Accès refusé.".into()),
+            ..Outcome::default()
+        };
+        core.on_op_done(job.id, outcome);
+    };
+    let mut core = sample();
+    refused(&mut core);
+    let d = dialog(&core);
+    assert_eq!(d.kind, DialogKind::Account);
+    assert_eq!(d.title, "Se connecter à nas");
+    assert_eq!(
+        tab_view(&core).connecting,
+        None,
+        "the tab itself waits for nothing"
+    );
+    let ask = submit(&mut core, r"NAS\moi", "bon").accounts[0].ask;
+    assert_eq!(
+        (core.on_account(ask, Ok(true)).ops.len()),
+        1,
+        "the copy starts again"
+    );
+    assert!(core.snapshot().dialog.is_none());
+    // Annuler: the copy does not start, without a word
+    let mut core = sample();
+    refused(&mut core);
+    let fx = core.dialog_cancel(dialog(&core).shown);
+    assert!(fx.ops.is_empty());
+    assert!(core.snapshot().dialog.is_none());
+    assert_eq!(tab_view(&core).alert, None);
 }

@@ -68,6 +68,9 @@ pub struct ConnectingView {
     /// « Sonde du serveur », « Windows demande des identifiants », « Lecture des partages » ; `None` avant la
     /// première.
     pub step: Option<String>,
+    /// La connexion dont la session est attendue, pour « Annuler » (`remote_cancel(id)`) ; `None` sur un serveur
+    /// SMB, où Annuler est Retour (`Action::Back`, qui quitte le dossier et son listage) : pas d'intention nouvelle.
+    pub connection: Option<ConnectionId>,
 }
 ```
 
@@ -110,7 +113,8 @@ perdue ; faux à nouveau quand la session se ferme. Le libellé « connectée ·
   `BookError` dont le texte va sous les champs, comme les autres refus : « \\nas a déjà une connexion avec NAS\jdupont :
   Windows n'accepte qu'un compte par serveur. »
 - **Une copie vers un partage jamais ouvert** ouvre la même fenêtre « Se connecter à nas » (même `AccountView`) ; la
-  copie part une fois le compte pris, ou s'arrête avec Annuler.
+  copie part une fois le compte pris, ou s'arrête avec Annuler, sans message. L'onglet d'où elle part n'attend rien :
+  pas de `connecting` pour lui.
 - **Les champs SMB** du formulaire (`share`, `account`, `user`, `letter`) existent déjà dans
   `ConnectionSettings::Smb` (PR 2).
 - **Inerte** : SMB n'entre pas dans `offered_kinds` dans la PR 3 ; rien ne s'affiche sans la PR 4.

@@ -471,6 +471,9 @@ pub struct ConnectingView {
     /// « Sonde du serveur », « Windows demande des identifiants », « Lecture des partages »,
     /// or the session's (« Authentification par la clé id_ed25519 »); `None` before the first.
     pub step: Option<String>,
+    /// The connection whose session it waits for, for « Annuler » (`remote_cancel`); `None` on
+    /// an SMB server, where Back (`Action::Back`) leaves the folder and its listing.
+    pub connection: Option<crate::remote::ConnectionId>,
 }
 
 /// What a flat view shows besides its list (spec `2026-12-26-hold-vue-a-plat-design.md`).

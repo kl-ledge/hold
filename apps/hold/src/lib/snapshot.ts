@@ -243,6 +243,8 @@ export interface ConnectingView {
   target: string;
   /** « Sonde du serveur », « Windows demande des identifiants », « Lecture des partages », or the session's; `null` before the first. */
   step: string | null;
+  /** The connection whose session it waits for, for « Annuler » (`remote_cancel`); `null` on an SMB server, where Back leaves the folder. */
+  connection: string | null;
 }
 
 /** Who holds the other account Windows is connected to a server with: Hold (« Fermer cet accès et réessayer ») or another program (« Ouvrir avec le compte déjà connecté »). */

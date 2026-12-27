@@ -2036,6 +2036,22 @@ impl Core {
             self.tick_ops();
             return fx;
         }
+        if let Some(share) = outcome.account.clone().filter(|_| !outcome.cancelled) {
+            let op = self.ops.list.remove(at);
+            self.ops.held.push(Held {
+                id,
+                work: op.work,
+                asker: op.asker,
+                origin: op.origin,
+                queued: op.queued,
+            });
+            if !self.ask_account_for_op(&share, tab, id) {
+                self.drop_held(id);
+            }
+            self.run_queue(&mut fx);
+            self.tick_ops();
+            return fx;
+        }
         let result = how_it_ended(&outcome);
         let op = &mut self.ops.list[at];
         op.state = OpState::Ended(result);

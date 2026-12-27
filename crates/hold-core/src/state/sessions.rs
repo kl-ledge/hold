@@ -691,6 +691,7 @@ impl Core {
             title: session::connecting_title(&live.connection.name),
             target: live.connection.target(),
             step: step.clone(),
+            connection: Some(at.connection),
         })
     }
 

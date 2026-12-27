@@ -11,6 +11,7 @@ use super::{Core, Effects};
 use crate::archive::Password;
 use crate::listing::{ListError, TabId};
 use crate::messages;
+use crate::ops::OpId;
 use crate::ops::view::{AccountConflict, AccountView, DialogKind, DialogView};
 use crate::path;
 use crate::snapshot::ConnectingView;
@@ -52,8 +53,11 @@ struct Ask {
     shown: u64,
     address: PathBuf,
     server: String,
+    /// The tab it was asked from: the one refused, or the one an operation was started from.
     tab: TabId,
-    generation: u64,
+    /// What waits for the account: that tab's listing, or an operation into a share never
+    /// opened, held until then.
+    waiting: Waiting,
     user: String,
     remember: bool,
     refusal: Option<String>,
@@ -65,10 +69,12 @@ struct Ask {
 
 impl Ask {
     fn waiting(&self) -> Waiting {
-        Waiting::Listing {
-            tab: self.tab,
-            generation: self.generation,
-        }
+        self.waiting.clone()
+    }
+
+    /// It waits for a tab's listing, not an operation.
+    fn listing(&self) -> bool {
+        matches!(self.waiting, Waiting::Listing { .. })
     }
 }
 
@@ -102,22 +108,53 @@ impl Core {
         let user = user.map(|(_, user)| user.clone()).unwrap_or_default();
         let again = self.accounts.again.contains(&(tab, generation));
         self.accounts.again.retain(|(t, _)| *t != tab);
+        let refusal = again.then(|| messages::account_without_access(&address));
+        let waiting = Waiting::Listing { tab, generation };
+        self.push_ask(address, server, tab, waiting, user, refusal);
+        true
+    }
+
+    /// Opens the window for operation `id`, started from tab `tab`, which found the share
+    /// `address` refusing the session's account before it did anything: the operation is
+    /// held, and starts again once Windows takes an account. `false` when `address` is on no
+    /// server.
+    pub(super) fn ask_account_for_op(&mut self, address: &Path, tab: TabId, id: OpId) -> bool {
+        let Some((address, server)) = address_of(address) else {
+            return false;
+        };
+        let known = server.to_lowercase();
+        let user = self.accounts.users.iter().find(|(s, _)| *s == known);
+        let user = user.map(|(_, user)| user.clone()).unwrap_or_default();
+        self.push_ask(address, server, tab, Waiting::Op(id), user, None);
+        true
+    }
+
+    fn push_ask(
+        &mut self,
+        address: PathBuf,
+        server: String,
+        tab: TabId,
+        waiting: Waiting,
+        user: String,
+        refusal: Option<String>,
+    ) {
         let mut asks = std::mem::take(&mut self.accounts.asks);
-        asks.retain(|a| a.tab != tab && self.waits(&a.waiting()).is_some());
+        let replaced =
+            |a: &Ask| a.listing() && a.tab == tab && matches!(waiting, Waiting::Listing { .. });
+        asks.retain(|a| !replaced(a) && self.waits(&a.waiting()).is_some());
         asks.push(Ask {
             shown: self.next_window(),
-            refusal: again.then(|| messages::account_without_access(&address)),
+            refusal,
             address,
             server,
             tab,
-            generation,
+            waiting,
             user,
             remember: true,
             conflict: None,
             trying: false,
         });
         self.accounts.asks = asks;
-        true
     }
 
     /// The account asked for now: after the operations' windows and the passwords.
@@ -218,6 +255,10 @@ impl Core {
             if self.waits(&one.waiting()).is_none() {
                 continue;
             }
+            if let Waiting::Op(id) = one.waiting {
+                self.start_held(id, fx);
+                continue;
+            }
             let Some((p, t)) = self.locate(one.tab) else {
                 continue;
             };
@@ -257,13 +298,14 @@ impl Core {
         match conflict {
             AccountConflict::Other { .. } => self.read_server_again(&server, shown, true, &mut fx),
             AccountConflict::Hold { .. } => {
-                let waiting = self.accounts.asks[at].tab;
+                let ask = &self.accounts.asks[at];
+                let waiting = ask.listing().then_some(ask.tab);
                 let off = |path: &Path| {
                     crate::remote::RemoteLocation::from_path(path).is_none()
                         && address_of(path).is_none_or(|(_, s)| s.to_lowercase() != server)
                 };
                 for (p, t) in self.tabs_on_server(&server) {
-                    if self.tab(p, t).id != waiting {
+                    if Some(self.tab(p, t).id) != waiting {
                         self.tab_back(p, t, &off, &mut fx);
                     }
                 }
@@ -306,9 +348,10 @@ impl Core {
             title: format!("Connexion à {server}…"),
             target: address.to_string_lossy().into_owned(),
             step,
+            connection: None,
         };
         let ask = (self.accounts.asks.iter())
-            .find(|a| a.tab == tab.id && self.waits(&a.waiting()).is_some());
+            .find(|a| a.listing() && a.tab == tab.id && self.waits(&a.waiting()).is_some());
         if let Some(ask) = ask {
             let step = Some(crate::listing::STEP_ACCOUNT.to_string());
             return Some(smb(&ask.address, &ask.server, step));
@@ -348,7 +391,17 @@ impl Core {
             return Effects::default();
         };
         let ask = self.accounts.asks.remove(at);
-        let mut fx = self.take_failure(ask.tab, ask.generation, ListError::AccessDenied);
+        let mut fx = match ask.waiting {
+            Waiting::Listing { tab, generation } => {
+                self.take_failure(tab, generation, ListError::AccessDenied)
+            }
+            // (the operation does not start, without a word, as for an archive's password)
+            Waiting::Op(id) => {
+                self.drop_held(id);
+                Effects::default()
+            }
+            Waiting::Preview(_) => Effects::default(),
+        };
         self.follow_preview(&mut fx);
         fx
     }
