@@ -1,5 +1,5 @@
 //! The copies of remote files being changed (F4, « Copies temporaires et F4 » of the remote
-//! sources' spec, decision 113): `%LOCALAPPDATA%\dev.hold.app\Édition\<id d'édition>\`, one
+//! sources' spec, decision 168): `%LOCALAPPDATA%\dev.hold.app\Édition\<id d'édition>\`, one
 //! folder per edition, which the sweep of the temporary copies never touches.
 //!
 //! Each folder holds the copy, its journal `edition.json` and `.instance`, which the Hold that

@@ -105,7 +105,7 @@ fn journal_dir() -> Option<PathBuf> {
 
 /// The folder of F4's copies of a server's files (sources distantes):
 /// `%LOCALAPPDATA%\dev.hold.app\Édition` beside the journal, out of the installer's folder, which
-/// an update empties: a change not sent back yet must outlive it (decision 113 of the remote
+/// an update empties: a change not sent back yet must outlive it (decision 168 of the remote
 /// sources' spec). Without %LOCALAPPDATA%, F4 on a server is refused.
 fn editions_dir() -> Option<PathBuf> {
     let local = std::env::var_os("LOCALAPPDATA")?;
