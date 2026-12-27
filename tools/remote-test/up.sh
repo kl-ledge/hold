@@ -44,7 +44,17 @@ if [[ ! -f "$keys/s3-secret" ]]; then
     (umask 077 && head -c 24 /dev/urandom | base64 | tr -d '/+=' > "$keys/s3-secret")
 fi
 
+if [[ ! -f "$keys/tls/public.crt" ]]; then
+    # (a throwaway key the container reads as another user: the folder is git's ignored keys/)
+    mkdir -p "$keys/tls"
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
+        -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
+        -addext "basicConstraints=critical,CA:FALSE" \
+        -keyout "$keys/tls/private.key" -out "$keys/tls/public.crt" 2>/dev/null
+    chmod 755 "$keys/tls" && chmod 644 "$keys/tls/private.key" "$keys/tls/public.crt"
+fi
+
 HOLD_SFTP_PASSWORD="$(cat "$keys/password")" HOLD_S3_SECRET="$(cat "$keys/s3-secret")" \
     docker compose -f "$here/compose.yaml" up -d --wait
-echo "up.sh: SFTP on 127.0.0.1:2222 (accounts mdp, cle), S3 on 127.0.0.1:9000 (key hold). Then:"
+echo "up.sh: SFTP on 127.0.0.1:2222 (accounts mdp, cle), S3 on 127.0.0.1:9000 and HTTPS on 9443 (key hold). Then:"
 echo "  HOLD_REMOTE_TESTS=1 cargo test -p hold-remote -- --ignored"

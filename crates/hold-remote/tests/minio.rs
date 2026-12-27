@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use hold_core::entry::{Entry, EntryKind};
 use hold_core::listing::ListError;
+use hold_core::remote::certificate::CertReason;
 use hold_core::remote::connection::{S3Access, S3Service};
 use hold_core::remote::{
     Connection, ConnectionId, ConnectionSettings, Refusal, RemoteKind, Secret,
@@ -243,4 +244,38 @@ fn a_big_file_goes_up_in_parts_and_reads_back_from_a_range() {
     let from = 17 * 1024 * 1024;
     s.read(&path, from, &mut tail, &|| false).unwrap();
     assert_eq!(tail, big[from as usize..]);
+}
+
+/// The S3 service of compose.yaml over HTTPS, its certificate signed by itself.
+const TLS_ENDPOINT: &str = "https://localhost:9443";
+
+#[test]
+#[ignore = "needs MinIO: tools/remote-test/up.sh"]
+fn a_certificate_signed_by_itself_is_refused_then_taken_once_trusted() {
+    let mut c = connection("");
+    if let ConnectionSettings::S3 { endpoint, .. } = &mut c.settings {
+        *endpoint = TLS_ENDPOINT.into();
+    }
+    let refused = S3.connect(&c, Some(&secret()), None, &mut |_| {});
+    let Err(Refusal::Certificate(bad)) = refused else {
+        panic!("{:?}", refused.err());
+    };
+    assert_eq!(bad.host, "localhost");
+    assert_eq!(bad.name, "localhost");
+    assert_eq!(bad.reasons, [CertReason::SelfSigned]);
+    assert!(!bad.trust_changed);
+    assert_eq!(bad.fingerprint.len(), 32 * 3 - 1);
+    // trusted by its fingerprint (`trustedCert`): it opens, and lists
+    c.trusted_cert = Some(bad.fingerprint.clone());
+    let s = S3
+        .connect(&c, Some(&secret()), None, &mut |_| {})
+        .expect("trusted, it opens");
+    assert!(list(&*s, "/").is_ok());
+    // another certificate trusted: refused, said as a changed trust
+    c.trusted_cert = Some("00".repeat(32));
+    let Err(Refusal::Certificate(again)) = S3.connect(&c, Some(&secret()), None, &mut |_| {})
+    else {
+        panic!("refused");
+    };
+    assert!(again.trust_changed);
 }

@@ -61,20 +61,29 @@ impl RemoteSource for S3 {
         &self,
         connection: &Connection,
         secret: Option<&Secret>,
+        // (a certificate trusted is the connection's `trustedCert`, not a key to add)
         _trust: Option<&str>,
         on_step: &mut dyn FnMut(&str),
     ) -> Result<Arc<dyn Session>, Refusal> {
         let params = Params::of(connection, secret)?;
         on_step(steps::CONNECTING);
-        let client = crate::runtime().block_on(params.client());
+        let (http, check) = crate::https::client(connection.trusted_cert.as_deref())
+            .map_err(|why| Refusal::Refused { why })?;
+        let client = crate::runtime().block_on(params.client(http));
         on_step(steps::READING);
         let session = S3Session {
             client,
             bucket: params.bucket.clone(),
             listable: std::sync::atomic::AtomicBool::new(true),
         };
-        crate::runtime().block_on(within(CONNECT_SECONDS, session.prove()))?;
-        Ok(Arc::new(session))
+        match crate::runtime().block_on(within(CONNECT_SECONDS, session.prove())) {
+            Ok(()) => Ok(Arc::new(session)),
+            // the certificate refused says why, whatever the request made of it
+            Err(refusal) => Err(match check.refused() {
+                Some(bad) => Refusal::Certificate(Box::new(bad)),
+                None => refusal,
+            }),
+        }
     }
 }
 
@@ -140,9 +149,9 @@ impl Params {
 
     /// The client of these settings: the account read now (a profile's file, its SSO token,
     /// its `credential_process`), each request signed with it.
-    async fn client(&self) -> Client {
-        let mut loader = aws_config::defaults(aws_config::BehaviorVersion::latest())
-            .http_client(crate::https::client());
+    async fn client(&self, http: aws_smithy_runtime_api::client::http::SharedHttpClient) -> Client {
+        let mut loader =
+            aws_config::defaults(aws_config::BehaviorVersion::latest()).http_client(http);
         if let Some(region) = &self.region {
             loader = loader.region(Region::new(region.clone()));
         }

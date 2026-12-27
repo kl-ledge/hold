@@ -17,11 +17,22 @@ russh-sftp = "4"
 # credential_process) without Hold copying a key.
 aws-sdk-s3 = { version = "1", default-features = false, features = ["rt-tokio", "http-1x"] }
 aws-config = { version = "1", default-features = false, features = ["rt-tokio", "credentials-process", "sso"] }
-aws-smithy-http-client = { version = "1", default-features = false, features = ["rustls-ring"] }
-aws-smithy-runtime-api = { version = "1", default-features = false, features = ["client"] }
+aws-smithy-runtime-api = { version = "1", default-features = false, features = ["client", "http-1x"] }
+aws-smithy-types = { version = "1", default-features = false, features = ["http-body-1-x"] }
+# (Hold's own connector for the SDK, https.rs: its certificates checked by tls.rs)
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "tls12", "ring"] }
+hyper-util = { version = "0.1", default-features = false, features = ["client-legacy", "http1", "tokio"] }
+# TLS (choice 6): rustls on ring, each certificate checked by Windows' store through the
+# platform verifier, both already in Cargo.lock through tauri-plugin-updater (tls.rs)
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
 sha2.workspace = true
 # (the runtime of choice 5: two workers, started at the first remote connection)
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros"] }
+
+[dev-dependencies]
+# (tests/minio.rs makes its buckets with the SDK directly, Hold never does)
+aws-smithy-http-client = { version = "1", default-features = false, features = ["rustls-ring"] }
 
 [lints]
 workspace = true

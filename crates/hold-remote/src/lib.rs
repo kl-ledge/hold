@@ -10,6 +10,7 @@ use std::sync::OnceLock;
 mod https;
 pub mod s3;
 pub mod sftp;
+pub mod tls;
 
 /// The runtime of the remote sessions, started at the first connection (choice 5).
 fn runtime() -> &'static tokio::runtime::Runtime {

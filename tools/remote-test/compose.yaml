@@ -38,6 +38,23 @@ services:
       hold-remote-test:
         ipv4_address: 10.80.15.11
 
+  s3-tls:
+    # The same MinIO over HTTPS, with a certificate that signed itself (keys/tls, made by
+    # up.sh): what Windows refuses and the person may trust by its fingerprint (spec,
+    # « Certificats TLS »).
+    image: bitnamilegacy/minio:latest@sha256:451fe6858cb770cc9d0e77ba811ce287420f781c7c1b806a386f6896471a349c
+    environment:
+      MINIO_ROOT_USER: hold
+      MINIO_ROOT_PASSWORD: "${HOLD_S3_SECRET:?run tools/remote-test/up.sh}"
+      MINIO_SCHEME: https
+    volumes:
+      - ./keys/tls:/certs:ro
+    ports:
+      - "127.0.0.1:9443:9000"
+    networks:
+      hold-remote-test:
+        ipv4_address: 10.80.15.12
+
 networks:
   hold-remote-test:
     name: hold-remote-test
