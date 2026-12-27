@@ -9,6 +9,7 @@ use crate::archive::ArchiveFault;
 use crate::format::{NBSP, size_fr};
 use crate::listing::ListError;
 use crate::ops::check::quoted;
+use crate::ops::view::AccountConflict;
 use crate::path;
 use crate::state::ConnectError;
 
@@ -147,6 +148,26 @@ pub fn account_without_access(address: &Path) -> String {
     format!("Ce compte n'a pas accès à {}.", address.to_string_lossy())
 }
 
+/// « Fermer cet accès et réessayer » while Hold's access to `server` still serves `copies`
+/// operations: it closes once they are over (spec l.133; design-ux, PR 3).
+pub fn account_closing(server: &str, copies: usize) -> String {
+    match copies {
+        1 => format!("Fermeture de l'accès à {server} après la copie en cours…"),
+        n => format!("Fermeture de l'accès à {server} après les {n} copies en cours…"),
+    }
+}
+
+/// An SMB connection's drive letter Windows did not give its share, with Windows' `words` and
+/// `code`: the share is open all the same, by its address (design-ux, PR 3).
+pub fn letter_not_given(letter: char, share: &Path, words: &str, code: u32) -> String {
+    format!(
+        "La lettre {}: n'a pas pu être donnée à {} : Windows a répondu {} ({code}). Le partage est ouvert sans lettre.",
+        letter.to_ascii_uppercase(),
+        share.to_string_lossy(),
+        words.trim().trim_end_matches('.')
+    )
+}
+
 /// Connected, but the password is asked again next time.
 pub fn password_not_kept(server: &str) -> String {
     format!("Connecté à {server}, mais Windows n'a pas retenu le mot de passe.")
@@ -154,16 +175,33 @@ pub fn password_not_kept(server: &str) -> String {
 
 /// Why Windows did not connect to `server`, under the account window's fields.
 pub fn connect_failed(
-    error: ConnectError,
+    error: &ConnectError,
     server: &str,
     os_message: &dyn Fn(u32) -> String,
 ) -> String {
     match error {
         ConnectError::Refused => format!("Identifiants refusés par {server}."),
-        ConnectError::OtherAccount => format!(
-            "Windows est déjà connecté à {server} avec un autre compte (un lecteur réseau ou un autre programme). Hold ne ferme pas cet accès."
-        ),
-        ConnectError::Os(code) => format!("Connexion impossible à {server} : {}", os_message(code)),
+        ConnectError::Conflict(c) => account_conflict(c, server),
+        ConnectError::Os(code) => {
+            format!("Connexion impossible à {server} : {}", os_message(*code))
+        }
+    }
+}
+
+/// The account window's text while Windows is connected to `server` with another account.
+#[must_use]
+pub fn account_conflict(conflict: &AccountConflict, server: &str) -> String {
+    match conflict {
+        AccountConflict::Hold { user } => format!("Hold est déjà connecté à {server} avec {user}."),
+        AccountConflict::Other { drive } => {
+            let who = match drive {
+                Some(d) => format!("lecteur {d} ou un autre programme"),
+                None => "un lecteur réseau ou un autre programme".to_string(),
+            };
+            format!(
+                "Windows est déjà connecté à {server} avec un autre compte ({who}). Hold ne ferme pas cet accès."
+            )
+        }
     }
 }
 

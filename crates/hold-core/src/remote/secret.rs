@@ -210,6 +210,16 @@ impl StoreError {
     }
 }
 
+/// The alert line when « Oublier aussi… » could not forget the password Windows keeps for
+/// `server`: the connection is removed all the same (decision 44).
+#[must_use]
+pub fn server_not_forgotten(server: &str, error: &StoreError) -> String {
+    format!(
+        "Le mot de passe de {server} retenu par Windows n'a pas pu être effacé : {}. Il reste dans le Gestionnaire d'identification de Windows.",
+        error.0
+    )
+}
+
 /// Where the secrets are kept. Every call may block on Windows: off the window's thread.
 pub trait SecretStore: Send + Sync {
     /// Writes `secret` at `target` for `server` (not a secret: `sftp://deploy@vps:22`),
@@ -235,6 +245,34 @@ pub trait SecretStore: Send + Sync {
     ///
     /// What Windows answered.
     fn delete(&self, target: &str) -> Result<(), StoreError>;
+
+    /// Removes the password Windows keeps for the SMB server `server` (`CRED_TYPE_DOMAIN_PASSWORD`,
+    /// the one Explorer's « Mémoriser » writes): « Oublier aussi… » when an SMB connection goes.
+    /// None there is not an error.
+    ///
+    /// # Errors
+    ///
+    /// What Windows answered.
+    fn forget_server(&self, server: &str) -> Result<(), StoreError>;
+
+    /// Has Windows keep `secret` as the password of `user` for the SMB server `server`
+    /// (`CRED_TYPE_DOMAIN_PASSWORD`, as Explorer's « Mémoriser » writes it): the password of an
+    /// SMB connection with « Un autre compte » (decision 17), never a `Hold/<id>` target.
+    ///
+    /// # Errors
+    ///
+    /// What Windows answered.
+    fn keep_server(&self, server: &str, user: &str, secret: &Secret) -> Result<(), StoreError>;
+}
+
+/// The alert line when the password of `server` could not be kept by Windows: the connection is
+/// saved all the same, and Windows asks for the password when it opens.
+#[must_use]
+pub fn server_not_kept(server: &str, error: &StoreError) -> String {
+    format!(
+        "Le mot de passe de {server} n'a pas pu être retenu par Windows : {}.",
+        error.0
+    )
 }
 
 /// Removes every secret of `id`, and those only (a connection removed). After trying all
@@ -270,6 +308,8 @@ pub fn forget(
 pub struct MemoryStore {
     kept: Mutex<HashMap<String, (String, Secret)>>,
     failing: Mutex<Option<String>>,
+    servers_forgotten: Mutex<Vec<String>>,
+    servers_kept: Mutex<Vec<(String, String)>>,
 }
 
 impl MemoryStore {
@@ -283,6 +323,21 @@ impl MemoryStore {
         let mut t: Vec<_> = self.lock().keys().cloned().collect();
         t.sort();
         t
+    }
+
+    /// The SMB servers whose Windows password was forgotten, in order.
+    pub fn servers_forgotten(&self) -> Vec<String> {
+        (self.servers_forgotten.lock())
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The SMB servers whose Windows password was kept, with the user, in order (never the
+    /// password).
+    pub fn servers_kept(&self) -> Vec<(String, String)> {
+        (self.servers_kept.lock())
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, (String, Secret)>> {
@@ -321,6 +376,22 @@ impl SecretStore for MemoryStore {
     fn delete(&self, target: &str) -> Result<(), StoreError> {
         self.check()?;
         self.lock().remove(target);
+        Ok(())
+    }
+
+    fn forget_server(&self, server: &str) -> Result<(), StoreError> {
+        self.check()?;
+        (self.servers_forgotten.lock())
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(server.to_string());
+        Ok(())
+    }
+
+    fn keep_server(&self, server: &str, user: &str, _secret: &Secret) -> Result<(), StoreError> {
+        self.check()?;
+        (self.servers_kept.lock())
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((server.to_string(), user.to_string()));
         Ok(())
     }
 }

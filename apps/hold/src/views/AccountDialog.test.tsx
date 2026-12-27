@@ -28,7 +28,7 @@ const dialog = (over: Partial<DialogView> = {}, user = ""): Asked => ({
   id: 4,
   shown: 4,
   ...over,
-  account: { user, remember: true },
+  account: { user, remember: true, conflict: null },
 });
 const user = () => screen.getByLabelText<HTMLInputElement>("Utilisateur");
 const password = () => screen.getByLabelText<HTMLInputElement>("Mot de passe");

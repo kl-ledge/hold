@@ -235,6 +235,21 @@ export interface Crumb {
 }
 
 /** The active tab of a pane. */
+/** « Connexion à nas… » in a pane, with the address and the step. */
+export interface ConnectingView {
+  /** « Connexion à srv.exemple.lan… ». */
+  title: string;
+  /** `\\srv.exemple.lan\depot`, `deploy@vps-prod.exemple.fr:22`, in Geist Mono. */
+  target: string;
+  /** « Sonde du serveur », « Windows demande des identifiants », « Lecture des partages », or the session's; `null` before the first. */
+  step: string | null;
+  /** The connection whose session it waits for, for « Annuler » (`remote_cancel`); `null` on an SMB server, where Back leaves the folder. */
+  connection: string | null;
+}
+
+/** Who holds the other account Windows is connected to a server with: Hold (« Fermer cet accès et réessayer ») or another program (« Ouvrir avec le compte déjà connecté »). */
+export type AccountConflict = { kind: "hold"; user: string } | { kind: "other"; drive: string | null };
+
 export interface TabView {
   /** The tab, for intents and `rows`. */
   id: TabId;
@@ -298,6 +313,8 @@ export interface TabView {
   groupBy?: GroupBy;
   /** Lot 8 (decision 258): the rows of the groups' headers, in order; the Icons view draws them as bands. Absent when it is not grouped. */
   groupRows?: number[];
+  /** A server is reached for this folder (SMB steps, or the session it waits for); shown from 300 ms. Absent otherwise. */
+  connecting?: ConnectingView;
 }
 
 /** Lot 8 (PR 30): a file's Git state, or a folder's from what it holds (decision 208). */
@@ -1076,6 +1093,8 @@ export interface SessionView {
   question: RemoteQuestion | null;
   /** « Garder vps-prod.exemple.fr comme connexion », once an address typed without a connection has opened. */
   keep: string | null;
+  /** It runs on settings « Appliquer » has changed since (decision 49): « connectée · anciens réglages ». */
+  oldSettings: boolean;
 }
 
 /** What a session asks: a secret (« Se connecter à vps-prod »), a new host's key, a key that changed. */
@@ -1952,7 +1971,7 @@ export interface DialogView {
   /** The field is a password's: masked, never filled from here, sent with `password_submit`. */
   secret: boolean;
   /** The fields of « Se connecter à nas », sent with `account_submit`, or `null`. The password is never there. */
-  account: { user: string; remember: boolean } | null;
+  account: { user: string; remember: boolean; conflict: AccountConflict | null } | null;
   /** `Vérification…`: what was asked is being looked at, the window waiting for the answer; or `null`. */
   busy: string | null;
   /** « Si un fichier existe » of the Copy, Move and Unpack windows, or `null`. */

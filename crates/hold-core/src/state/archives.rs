@@ -47,6 +47,8 @@ impl Core {
         if tab.awaiting != generation {
             return false;
         }
+        // (the folder opened: no more steps on the way to its server)
+        tab.step = None;
         // (a folder of the disk the tab arrives in: first of the recent folders)
         let mut arrived = None;
         match &place {
