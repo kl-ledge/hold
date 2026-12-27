@@ -6,6 +6,18 @@ import { ConnectionDeleteDialog } from "./ConnectionDeleteDialog";
 import type { ConnectionView, ConnectionsView, DriveView, RemoteKind, TabId } from "../lib/snapshot";
 
 /**
+ * The digit 1 to 9 of a key, by its place, as the rest of Hold reads them (`lib/keyboard.ts`): AZERTY's top row
+ * gives & é " without Shift; the keypad's, with Verr Num.
+ * @param event - The key.
+ * @returns The digit, or `null`.
+ */
+function digitOf(event: { code: string; key: string }): number | null {
+  const d = /^(Digit|Numpad)([1-9])$/.exec(event.code);
+  if (d === null || (d[1] === "Numpad" && event.key !== d[2])) return null;
+  return Number(d[2]);
+}
+
+/**
  * A drive's name cut before its letter: « work (\\srvfichier1) » and « (W:) ». The label alone
  * is cut with an ellipsis when it is too long, so that the letter always shows.
  * @param name - `Système (C:)`, as Rust names the drive.
@@ -189,12 +201,13 @@ export function DrivesMenu({
     else if (event.key === "Delete" && plain) {
       const c = focusedConnection();
       if (!c) return;
-      void ask(c);
+      // (a question Rust could not give leaves the window as it is)
+      ask(c).catch(() => undefined);
     } else if (/^[a-z]$/i.test(event.key) && plain) {
       const d = drives.find((x) => x.root[0]?.toUpperCase() === event.key.toUpperCase());
       if (d) open(d);
-    } else if (/^[1-9]$/.test(event.key) && plain) {
-      const c = shown[Number(event.key) - 1];
+    } else if (digitOf(event) !== null && plain) {
+      const c = shown[(digitOf(event) as number) - 1];
       if (c) connect(c);
     } else if (event.key !== "Tab") return;
     event.preventDefault();

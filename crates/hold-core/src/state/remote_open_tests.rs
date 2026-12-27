@@ -77,6 +77,11 @@ fn the_start_folder_is_the_address_s_path() {
     };
     assert_eq!(s3("photos-famille", ""), "/photos-famille", "its bucket");
     assert_eq!(s3("", ""), "/", "the list of the buckets");
+    assert_eq!(
+        s3("photos-famille", "2026"),
+        "/photos-famille/2026",
+        "a folder in its bucket"
+    );
     assert_eq!(s3("", "photos-famille/2026"), "/photos-famille/2026");
     let smb = |start: &str| {
         at(
@@ -171,5 +176,40 @@ fn a_locked_tab_keeps_reessayer_in_the_tab_it_came_from() {
     core.on_remote_open(C1, attempt, Err(Refusal::Unreachable));
     let s = core.snapshot();
     assert_eq!(s.panes[0].tabs.len(), 1);
+    assert_eq!(s.panes[0].tab.retry.as_deref(), Some("Réessayer"));
+}
+
+/// From review-qa2 (PR 4): a locked tab's connection that does not open puts « Réessayer » on
+/// its own alert only; an alert of another cause in the other pane gets none.
+#[test]
+fn an_unrelated_alert_in_the_other_pane_gets_no_reessayer() {
+    use super::archive_tests::act;
+    use crate::keymap::Action;
+    use crate::remote::Refusal;
+    let mut core = with(vps("/var/www"), &[RemoteKind::Sftp]);
+    act(&mut core, Action::TwoPanes);
+    assert_eq!(core.panes.len(), 2, "two panes");
+    let other = core.panes[1].active;
+    let other_id = core.tab_mut(1, other).id;
+    core.tab_mut(1, other).alert = Some(crate::messages::Alert {
+        before: "Accès refusé : ".into(),
+        subject: r"E:\Privé".into(),
+        after: String::new(),
+    });
+    if core.snapshot().active_pane != 0 {
+        act(&mut core, Action::OtherPane);
+    }
+    let tab = tab_view(&core).id;
+    assert_ne!(tab, other_id);
+    core.tab_lock(tab);
+    let attempt = core.connection_open(tab, C1).connect[0].attempt;
+    core.on_remote_open(C1, attempt, Err(Refusal::Unreachable));
+    let s = core.snapshot();
+    assert!(
+        s.panes[1].tab.alert.is_some(),
+        "the unrelated alert still shows"
+    );
+    assert_eq!(s.panes[1].tab.retry, None, "unrelated alert got Réessayer");
+    // (its own pane's alert keeps it)
     assert_eq!(s.panes[0].tab.retry.as_deref(), Some("Réessayer"));
 }

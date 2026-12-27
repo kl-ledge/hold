@@ -174,12 +174,13 @@ test("CONNEXIONS: a row per connection offered, with its digit, name, kind, « c
 
 test("a digit, or a click, opens its connection in the pane's tab and closes the popup", () => {
   const { el, onClose } = withConnections();
-  fireEvent.keyDown(el, { key: "2" });
+  // (AZERTY: the top row's 2 is « é » without Shift; it is the key's place that counts)
+  fireEvent.keyDown(el, { key: "é", code: "Digit2" });
   expect(invoke).toHaveBeenCalledWith("connection_open", { tab: 7, id: "c2" });
   expect(onClose).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByTitle("ovh-perso · moiperso@ftp.cluster021.web.exemple.fr"));
   expect(invoke).toHaveBeenCalledWith("connection_open", { tab: 7, id: "c3" });
-  fireEvent.keyDown(el, { key: "9" });
+  fireEvent.keyDown(el, { key: "9", code: "Digit9" });
   expect(onClose).toHaveBeenCalledTimes(2);
 });
 
@@ -202,7 +203,7 @@ test("only the kinds offered have a row; without one, the popup of lot 1", () =>
   const el = screen.getByRole("menu", { name: "Lecteurs, Volet gauche" });
   expect(el.className).not.toContain("has-connections");
   expect(el.textContent).not.toContain("CONNEXIONS");
-  fireEvent.keyDown(el, { key: "1" });
+  fireEvent.keyDown(el, { key: "1", code: "Digit1" });
   expect(invoke).not.toHaveBeenCalled();
 });
 
