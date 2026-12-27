@@ -20,6 +20,34 @@ Read before any work: the spec (`docs/specs/2026-12-21-hold-design.md`), the ADR
 - All `unsafe` and Win32 live in `crates/hold-win` once it exists.
 - Default keys follow Total Commander. Changing one means changing `docs/shortcuts.md` in the same commit.
 
+## Anonymize everything
+
+This repository is public, and its history is forever. Nothing in it may name a real place, machine, company or person.
+
+- **What is never written:**
+  - a real server, host or machine name;
+  - a real domain or network share;
+  - a company, client or employer name;
+  - a person's name, account or e-mail;
+  - an IP address, or a path under a real user folder;
+  - anything copied from a real network.
+- **Where the rule applies:** code, tests and fixtures, specs, plans, ADRs, acceptance notes, mockups and their screenshots, logs, commit messages, branch names, pull requests, issues and comments.
+- **What to use instead:** made-up stand-ins.
+  - hosts: `srv.exemple.lan`, `vps-prod.exemple.fr`;
+  - shares: `\\srv.exemple.lan\depot`;
+  - people: `Alice`, `Bob`;
+  - e-mail: `alice@exemple.fr`;
+  - addresses: `192.0.2.x`, `198.51.100.x`, `203.0.113.x` (the ranges reserved for documentation).
+
+  A screenshot is taken from a mockup or a test setup with those names, never from a real machine.
+- **Before every commit and push:** read the diff and the commit message for real names. A name seen on your own PC, in a terminal or in an error message is real, even if it looks harmless.
+- **If one is found:**
+  1. Stop: push nothing and open nothing.
+  2. Tell the owner.
+  3. Only the owner decides whether to rewrite history. A later commit that removes the name does not remove it from the history.
+
+  Never write the real name in the report, the issue or the fix: say where it is (file and line), not what it is.
+
 ## Layout and building
 
 ```
