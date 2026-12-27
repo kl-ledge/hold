@@ -6,14 +6,18 @@
         "name": "vps-prod",
         "kind": "sftp",
         "group": null,
-        "address": "deploy@vps-prod.exemple.fr"
+        "address": "deploy@vps-prod.exemple.fr",
+        "letter": null,
+        "inDrives": false
       },
       {
         "id": "c2",
         "name": "aws-perso",
         "kind": "sftp",
         "group": null,
-        "address": "moi@backup.exemple.fr"
+        "address": "moi@backup.exemple.fr",
+        "letter": null,
+        "inDrives": false
       }
     ],
     "groups": [],
