@@ -143,7 +143,12 @@ test("« Connexion à vps-prod… » takes the list's place after 300 ms; « Ann
       ...pane,
       tab: {
         ...pane.tab,
-        connecting: { title: "Connexion à vps-prod…", target: "deploy@vps-prod.exemple.fr:22", step: "Authentification par la clé id_ed25519" },
+        connecting: {
+          title: "Connexion à vps-prod…",
+          target: "deploy@vps-prod.exemple.fr:22",
+          step: "Authentification par la clé id_ed25519",
+          connection: "c1",
+        },
       },
     };
     const el = onRemote(sessionOf({ kind: "connecting", step: null }, { title: "Connexion à vps-prod…" }), joining);
