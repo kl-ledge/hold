@@ -25,7 +25,8 @@ use hold_core::remote::connection::FtpTls;
 use hold_core::remote::session::CONNECT_SECONDS;
 use hold_core::remote::{Connection, ConnectionSettings, Refusal, Secret};
 use hold_engine::remote::{RemoteSource, Session};
-use suppaftp::tokio::AsyncRustlsFtpStream;
+use suppaftp::tokio::{AsyncRustlsConnector, AsyncRustlsFtpStream};
+use suppaftp::tokio_rustls::TlsConnector;
 use suppaftp::types::FileType;
 use suppaftp::{FtpError, Mode, Status};
 
@@ -50,9 +51,6 @@ const ANONYMOUS_PASSWORD: &str = "anonymous@";
 mod texts {
     /// Not an FTP connection: never given by the state.
     pub const NOT_FTP: &str = "Ce n'est pas une connexion FTP.";
-    /// FTPS before the common TLS check is in (PR 12, its second step): never reached while
-    /// FTP is not offered.
-    pub const TLS_NOT_YET: &str = "FTPS n'est pas encore pris en charge.";
 }
 
 /// The FTP source: what opens an FTP session.
@@ -85,6 +83,8 @@ struct Params {
     anonymous: bool,
     password: Option<Secret>,
     tls: FtpTls,
+    /// The certificate the person trusted, by its fingerprint (the connection's `trustedCert`).
+    trusted: Option<String>,
     passive: bool,
 }
 
@@ -116,6 +116,7 @@ impl Params {
             anonymous,
             password: if anonymous { None } else { secret.cloned() },
             tls: *tls,
+            trusted: connection.trusted_cert.clone(),
             passive: *passive,
         })
     }
@@ -178,6 +179,25 @@ fn refused(e: FtpError) -> Refusal {
     }
 }
 
+/// The TLS of one control connection and of its files' connections (choice 6): Windows' store,
+/// and the certificate the connection trusts; with what its check will find. TLS 1.2, which the
+/// files' connections take up as often as needed ([`crate::tls::config_tls12`]).
+fn tls(params: &Params) -> Result<(AsyncRustlsConnector, crate::tls::Check), Refusal> {
+    let (config, check) = crate::tls::config_tls12(params.trusted.as_deref())
+        .map_err(|why| Refusal::Refused { why })?;
+    let connector = AsyncRustlsConnector::from(TlsConnector::from(Arc::new(config)));
+    Ok((connector, check))
+}
+
+/// A failure while securing: the certificate refused is asked about (« Le certificat de … n'est
+/// pas valide »), never passed over; the rest as [`refused`].
+fn secure_refused(e: FtpError, check: &crate::tls::Check) -> Refusal {
+    match check.refused() {
+        Some(bad) => Refusal::Certificate(Box::new(bad)),
+        None => refused(e),
+    }
+}
+
 /// Connects, secures as the connection says, signs in and reads what the server can do.
 async fn open<S: FnMut(&str)>(params: &Params, step: &mut S) -> Result<Control, Refusal> {
     // (no password for an account: asked before anything is sent)
@@ -206,29 +226,40 @@ async fn open<S: FnMut(&str)>(params: &Params, step: &mut S) -> Result<Control, 
     let _ = tcp.set_nodelay(true);
 
     let mut stream = match params.tls {
+        FtpTls::None => Stream::connect_with_stream(tcp).await.map_err(refused)?,
         FtpTls::Implicit => {
-            return Err(Refusal::Refused {
-                why: texts::TLS_NOT_YET.into(),
-            });
+            let (connector, check) = tls(params)?;
+            let mut secure =
+                Stream::connect_secure_implicit_with_stream(tcp, connector, &params.host)
+                    .await
+                    .map_err(|e| secure_refused(e, &check))?;
+            // (suppaftp asks it only in explicit FTPS: the files' bytes are encrypted too, and
+            // a server that refuses is refused, as in explicit FTPS)
+            for command in ["PBSZ 0", "PROT P"] {
+                secure
+                    .custom_command(command, &[Status::CommandOk])
+                    .await
+                    .map_err(|e| match e {
+                        FtpError::UnexpectedResponse(r) if code(&r) >= 500 => Refusal::NoEncryption,
+                        e => refused(e),
+                    })?;
+            }
+            secure
         }
-        FtpTls::Explicit | FtpTls::None => {
-            Stream::connect_with_stream(tcp).await.map_err(refused)?
+        FtpTls::Explicit => {
+            let plain = Stream::connect_with_stream(tcp).await.map_err(refused)?;
+            let (connector, check) = tls(params)?;
+            // `AUTH TLS`, then `PBSZ 0` and `PROT P`: the files' bytes are encrypted too. Never
+            // in the clear instead (decision 10): a server that refuses either is refused.
+            plain
+                .into_secure(connector, &params.host)
+                .await
+                .map_err(|e| match e {
+                    FtpError::UnexpectedResponse(r) if code(&r) >= 500 => Refusal::NoEncryption,
+                    e => secure_refused(e, &check),
+                })?
         }
     };
-    if params.tls == FtpTls::Explicit {
-        // never in the clear instead (decision 10): a server without AUTH TLS is refused
-        match stream.custom_command("AUTH TLS", &[Status::AuthOk]).await {
-            Err(FtpError::UnexpectedResponse(r)) if code(&r) >= 500 => {
-                return Err(Refusal::NoEncryption);
-            }
-            Err(e) => return Err(refused(e)),
-            Ok(_) => {
-                return Err(Refusal::Refused {
-                    why: texts::TLS_NOT_YET.into(),
-                });
-            }
-        }
-    }
 
     let password = match &params.password {
         Some(secret) => {

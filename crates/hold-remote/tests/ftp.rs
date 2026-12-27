@@ -11,6 +11,11 @@
 //! taken). Neither offers TLS: an explicit FTPS connection to them is refused, never sent in
 //! the clear.
 //!
+//! The same two with TLS and a certificate signed by itself (`ftps.exemple.lan`): proftpd in
+//! explicit FTPS, required, on 21; vsftpd in implicit FTPS on 990. Both want the files'
+//! connections encrypted and taking up the control's TLS session: a file that goes and comes
+//! back went encrypted.
+//!
 //! The engine's sequences (temporary names, aside, journal, restart) are tested against the
 //! double in memory (`hold-engine`); these check that a real server gives what they rest on.
 
@@ -22,6 +27,7 @@ use std::sync::{Arc, Barrier, Mutex};
 use std::time::{Duration, Instant};
 
 use hold_core::entry::EntryKind;
+use hold_core::remote::certificate::{BadCertificate, CertReason};
 use hold_core::remote::connection::FtpTls;
 use hold_core::remote::{
     Connection, ConnectionId, ConnectionSettings, Health, Refusal, RemoteKind, Secret,
@@ -34,6 +40,11 @@ const PROFTPD: &str = "10.80.16.10";
 /// vsftpd of compose.yaml.
 const VSFTPD: &str = "10.80.16.11";
 const BOTH: [&str; 2] = [PROFTPD, VSFTPD];
+/// The FTPS servers of compose.yaml: their address, port and encryption.
+const FTPS: [(&str, u16, FtpTls); 2] = [
+    ("10.80.16.12", 21, FtpTls::Explicit),
+    ("10.80.16.13", 990, FtpTls::Implicit),
+];
 
 /// tools/remote-test/keys, made by up.sh.
 fn keys() -> PathBuf {
@@ -170,6 +181,122 @@ fn explicit_ftps_to_a_server_without_tls_is_refused_never_sent_in_the_clear() {
             answer.map(|_| ())
         );
     }
+}
+
+/// The certificate an FTPS server refused shows, asked as the core asks it.
+fn refused_certificate(c: &Connection) -> BadCertificate {
+    match Ftp.connect(c, Some(&password()), None, &mut |_| {}) {
+        Err(Refusal::Certificate(bad)) => *bad,
+        other => panic!("{:?}", other.map(|_| ())),
+    }
+}
+
+/// A session of the account `mdp` on an FTPS server of [`FTPS`], its certificate trusted.
+fn ftps_session(host: &str, port: u16, tls: FtpTls, passive: bool) -> Arc<dyn Session> {
+    let mut c = connection(host, port, "mdp", tls, passive);
+    c.trusted_cert = Some(refused_certificate(&c).fingerprint);
+    Ftp.connect(&c, Some(&password()), None, &mut |_| {})
+        .unwrap_or_else(|e| panic!("{host}: {e:?}"))
+}
+
+#[test]
+#[ignore = "needs tools/remote-test/up.sh and HOLD_REMOTE_TESTS=1"]
+fn ftps_refuses_a_certificate_signed_by_itself_then_takes_it_by_its_fingerprint() {
+    for (host, port, tls) in FTPS {
+        let mut c = connection(host, port, "mdp", tls, true);
+        // never without asking (decision 10): what is wrong, and the fingerprint to trust
+        let bad = refused_certificate(&c);
+        assert_eq!(bad.reasons, [CertReason::SelfSigned], "{host}");
+        assert_eq!(bad.host, host);
+        assert_eq!(bad.name, "ftps.exemple.lan");
+        assert!(!bad.trust_changed);
+        assert_eq!(bad.fingerprint.len(), 32 * 3 - 1, "{}", bad.fingerprint);
+        // trusted by its fingerprint, as the connection notes it (`trustedCert`): it opens
+        c.trusted_cert = Some(bad.fingerprint.clone());
+        let s = Ftp
+            .connect(&c, Some(&password()), None, &mut |_| {})
+            .unwrap_or_else(|e| panic!("{host}: {e:?}"));
+        assert!(
+            names(s.as_ref(), "/").iter().any(|n| n.0 == "depot"),
+            "{host}"
+        );
+        // typed by hand, in small letters and without « : », it is the same
+        c.trusted_cert = Some(bad.fingerprint.replace(':', "").to_lowercase());
+        assert!(
+            Ftp.connect(&c, Some(&password()), None, &mut |_| {})
+                .is_ok()
+        );
+        // another certificate trusted: refused again, said as a trust that changed
+        c.trusted_cert = Some(["00"; 32].join(":"));
+        let changed = refused_certificate(&c);
+        assert!(changed.trust_changed, "{host}");
+        assert_eq!(changed.fingerprint, bad.fingerprint);
+        // and « Anonyme » too is never let in past it
+        let anonymous = connection(host, port, "", tls, true);
+        assert!(matches!(
+            Ftp.connect(&anonymous, None, None, &mut |_| {}),
+            Err(Refusal::Certificate(_))
+        ));
+    }
+}
+
+#[test]
+#[ignore = "needs tools/remote-test/up.sh and HOLD_REMOTE_TESTS=1"]
+fn ftps_files_go_and_come_back_encrypted_in_passive_and_active_modes() {
+    for (host, port, tls) in FTPS {
+        for passive in [true, false] {
+            let s = ftps_session(host, port, tls, passive);
+            let dir = folder(s.as_ref(), if passive { "tls-passif" } else { "tls-actif" });
+            let path = format!("{dir}/gros.bin");
+            let data = bytes(3 * 1024 * 1024 + 17);
+            assert_eq!(put(s.as_ref(), &path, &data).unwrap(), data.len() as u64);
+            assert_eq!(get(s.as_ref(), &path), data, "{host} passive={passive}");
+            assert!(
+                matches!(put(s.as_ref(), &path, b"autre"), Err(RemoteError::Exists)),
+                "{host}"
+            );
+            // the rename probed over TLS too, and never onto a name there
+            let other = format!("{dir}/autre.bin");
+            put(s.as_ref(), &other, b"autre").unwrap();
+            assert_eq!(s.rename(&path, &other), Err(RemoteError::Exists), "{host}");
+            s.rename(&path, &format!("{dir}/renomme.bin")).unwrap();
+            let listed = names(s.as_ref(), &dir);
+            let listed: Vec<_> = listed.iter().map(|n| n.0.as_str()).collect();
+            assert_eq!(listed, ["autre.bin", "renomme.bin"], "{host}");
+        }
+    }
+    // MFMT over TLS where the server has it (proftpd)
+    let (host, port, tls) = FTPS[0];
+    let s = ftps_session(host, port, tls, true);
+    let dir = folder(s.as_ref(), "tls-date");
+    let path = format!("{dir}/a.txt");
+    put(s.as_ref(), &path, b"abc").unwrap();
+    s.set_modified(&path, 1_700_000_000_000).unwrap();
+    assert_eq!(
+        s.stat(&path).unwrap().unwrap().modified_ms,
+        1_700_000_000_000
+    );
+}
+
+#[test]
+#[ignore = "needs tools/remote-test/up.sh and HOLD_REMOTE_TESTS=1"]
+fn a_folder_is_browsed_over_ftps_while_a_file_is_on_its_way() {
+    let (host, port, tls) = FTPS[0];
+    let s = ftps_session(host, port, tls, true);
+    let dir = folder(s.as_ref(), "tls-pendant");
+    put(s.as_ref(), &format!("{dir}/petit.txt"), b"x").unwrap();
+    let path = format!("{dir}/gros.bin");
+    let data = bytes(8 * 1024 * 1024);
+    let sender = {
+        let s = s.clone();
+        let (path, data) = (path.clone(), data.clone());
+        std::thread::spawn(move || put(s.as_ref(), &path, &data))
+    };
+    // (the second control connection, its own TLS session: the listing does not wait)
+    let listed = names(s.as_ref(), &dir);
+    assert!(listed.iter().any(|n| n.0 == "petit.txt"), "{listed:?}");
+    assert_eq!(sender.join().unwrap().unwrap(), data.len() as u64);
+    assert_eq!(get(s.as_ref(), &path), data);
 }
 
 #[test]

@@ -1,5 +1,5 @@
 # The servers the remote sources are tested against (plan, « Les tests sans vrai serveur »):
-# SFTP for PR 7, FTP for PR 12; S3 (MinIO) comes with its PR. Started by up.sh, never by hand: it
+# SFTP for PR 7, FTP and FTPS for PR 12; S3 (MinIO) comes with its PR. Started by up.sh, never by hand: it
 # checks the subnet below is free and makes the key and password of the test accounts, which
 # never enter git (keys/).
 #
@@ -48,6 +48,30 @@ services:
     networks:
       hold-remote-ftp:
         ipv4_address: 10.80.16.11
+
+  # FTPS, the same two servers with TLS and a certificate signed by itself: proftpd in explicit
+  # FTPS (required) on 21, vsftpd in implicit FTPS on 990.
+  ftps-proftpd:
+    build: ./ftp
+    image: hold-remote-test-ftp
+    command: ["proftpd-tls", "10.80.16.12"]
+    init: true
+    environment:
+      HOLD_FTP_PASSWORD: "${HOLD_SFTP_PASSWORD:?run tools/remote-test/up.sh}"
+    networks:
+      hold-remote-ftp:
+        ipv4_address: 10.80.16.12
+
+  ftps-vsftpd:
+    build: ./ftp
+    image: hold-remote-test-ftp
+    command: ["vsftpd-tls", "10.80.16.13"]
+    init: true
+    environment:
+      HOLD_FTP_PASSWORD: "${HOLD_SFTP_PASSWORD:?run tools/remote-test/up.sh}"
+    networks:
+      hold-remote-ftp:
+        ipv4_address: 10.80.16.13
 
 networks:
   hold-remote-test:

@@ -45,10 +45,30 @@ impl Check {
 /// The platform's store could not be read (« Windows a refusé ce certificat » has nothing to
 /// say then): the message of `rustls`.
 pub fn config(trusted: Option<&str>) -> Result<(ClientConfig, Check), String> {
+    config_of(trusted, rustls::DEFAULT_VERSIONS)
+}
+
+/// [`config`] in TLS 1.2 only, for FTPS: an FTPS server wants each connection of the files to
+/// take up the TLS session of its control connection (proftpd and vsftpd by default).
+/// `rustls` takes up a TLS 1.2 session as often as asked, but uses each TLS 1.3 ticket once,
+/// and proftpd gives two per control connection: its third connection of the files was refused
+/// (« client did not reuse TLS session, rejecting data connection », tests/ftp.rs).
+///
+/// # Errors
+///
+/// As [`config`].
+pub fn config_tls12(trusted: Option<&str>) -> Result<(ClientConfig, Check), String> {
+    config_of(trusted, &[&rustls::version::TLS12])
+}
+
+fn config_of(
+    trusted: Option<&str>,
+    versions: &[&'static rustls::SupportedProtocolVersion],
+) -> Result<(ClientConfig, Check), String> {
     let provider = provider();
     let (verifier, check) = Verifier::new(provider.clone(), trusted)?;
     let config = ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
+        .with_protocol_versions(versions)
         .map_err(|e| e.to_string())?
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(verifier))
