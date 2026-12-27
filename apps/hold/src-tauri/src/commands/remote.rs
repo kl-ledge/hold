@@ -63,38 +63,52 @@ pub async fn connection_form(app: AppHandle, id: ConnectionId) -> Option<serde_j
 
 /// « Créer »: `form`, a connection as `settings.json` writes it without its `id`, saved, and
 /// `password`, typed in the form, kept when « Retenir » is ticked; `settings.json` is written
-/// before the answer. `None`: the form is not a connection, or the hub went.
+/// before the answer. `forget_server`: the box « Oublier le mot de passe de nas retenu par
+/// Windows » ticked. `None`: the form is not a connection, or the hub went.
 #[tauri::command]
 pub async fn connection_create(
     app: AppHandle,
     form: serde_json::Value,
     password: Option<String>,
+    forget_server: bool,
 ) -> Option<FormAnswer> {
     let draft = connection_draft(&form)?;
     let password = password.map(Secret::new);
-    tauri::async_runtime::spawn_blocking(move || hub(&app).connection_create(draft, password))
-        .await
-        .ok()
-        .flatten()
+    tauri::async_runtime::spawn_blocking(move || {
+        hub(&app).connection_create(draft, password, forget_server)
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 /// « Appliquer » on connection `id`: the result line, or the refusals under the fields;
-/// `password`, typed in the form, kept when « Retenir » is ticked.
+/// `password`, typed in the form, kept when « Retenir » is ticked; `forget_server`, as at
+/// « Créer ».
 #[tauri::command]
 pub async fn connection_apply(
     app: AppHandle,
     id: ConnectionId,
     form: serde_json::Value,
     password: Option<String>,
+    forget_server: bool,
 ) -> Option<FormAnswer> {
     let draft = connection_draft(&form)?;
     let password = password.map(Secret::new);
     tauri::async_runtime::spawn_blocking(move || {
-        hub(&app).ask(move |core| core.connection_apply_form(id, draft, password))
+        hub(&app).ask(move |core| core.connection_apply_form(id, draft, password, forget_server))
     })
     .await
     .ok()
     .flatten()
+}
+
+/// The account Windows keeps a password for, for the server of `form`'s share: the form's box
+/// « Oublier le mot de passe de nas retenu par Windows » shows it (PR 5, A); `None`: no box.
+#[tauri::command]
+pub async fn connection_server_kept(app: AppHandle, form: serde_json::Value) -> Option<String> {
+    let draft = connection_draft(&form)?;
+    hub(&app).connection_server_kept(&draft)
 }
 
 /// « Dupliquer »: the copy's identifier, `None` for a connection gone.

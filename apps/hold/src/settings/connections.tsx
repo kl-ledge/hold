@@ -158,6 +158,10 @@ export function ConnectionsSection({
   const [draft, setDraft] = useState<Draft | null>(null);
   const [base, setBase] = useState<string>("");
   const [password, setPassword] = useState("");
+  // « Mon compte Windows » while Windows keeps another account's password for the server (owner, e91df7b6, A): that
+  // account, and the box that forgets it at « Créer » or « Appliquer », unticked
+  const [kept, setKept] = useState<string | null>(null);
+  const [forgetServer, setForgetServer] = useState(false);
   const [refusals, setRefusals] = useState<FieldError[]>([]);
   const [line, setLine] = useState<string | null>(null);
   const [nameTouched, setNameTouched] = useState(false);
@@ -183,7 +187,24 @@ export function ConnectionsSection({
   const savedId = chosen?.kind === "saved" ? chosen.id : null;
   const saved = savedId ? (connections.list.find((c) => c.id === savedId) ?? null) : null;
   const isNew = chosen?.kind === "new";
-  const dirty = draft !== null && (isNew ? filled(draft, password) : JSON.stringify(sent(draft)) !== base || password !== "");
+  const dirty = draft !== null && (isNew ? filled(draft, password) : JSON.stringify(sent(draft)) !== base || password !== "" || forgetServer);
+  // the account kept for the share's server, read again as the server changes; only under « Mon compte Windows »
+  const keptFor = draft?.kind === "smb" && draft.account !== "other" ? smbServer(typeof draft.share === "string" ? draft.share : "") : "";
+  useEffect(() => {
+    let live = true;
+    setKept(null);
+    setForgetServer(false);
+    if (keptFor && draft) {
+      intents
+        .connectionServerKept(sent(draft))
+        .then((account) => live && setKept(account ?? null))
+        .catch(() => undefined); // (none known: the box stays hidden)
+    }
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- read again for another server only
+  }, [keptFor, chosen]);
 
   // a saved connection's form, read from Rust each time it is chosen (never a secret)
   useEffect(() => {
@@ -282,9 +303,15 @@ export function ConnectionsSection({
     if (answer.id) {
       // created: its form, « Ouvrir dans le volet » active again (design-ux, 6)
       show({ kind: "saved", id: answer.id });
+      // « Créé. », and what Windows keeps (decision of the owner, e91df7b6, B), when Rust says it
+      setLine(answer.line);
     } else if (draft) {
       setBase(JSON.stringify(sent(draft)));
       setPassword("");
+      if (forgetServer) {
+        setForgetServer(false);
+        setKept(null);
+      }
       setLine(answer.line);
     }
     then?.();
@@ -294,12 +321,12 @@ export function ConnectionsSection({
     if (!draft || locked) return;
     if (isNew) {
       intents
-        .connectionCreate(sent(draft), passwordSent())
+        .connectionCreate(sent(draft), passwordSent(), forgetServer && kept !== null)
         .then((a) => answered(a, then))
         .catch((error: unknown) => console.error("connection_create failed", error));
     } else if (savedId) {
       intents
-        .connectionApply(savedId, sent(draft), passwordSent())
+        .connectionApply(savedId, sent(draft), passwordSent(), forgetServer && kept !== null)
         .then((a) => answered(a, then))
         .catch((error: unknown) => console.error("connection_apply failed", error));
     }
@@ -563,6 +590,12 @@ export function ConnectionsSection({
               isNew={isNew}
               groups={connections.groups}
               password={password}
+              kept={kept}
+              forgetServer={forgetServer}
+              onForgetServer={(on) => {
+                setForgetServer(on);
+                setLine(null);
+              }}
               locked={locked}
               refusal={refusal}
               onSet={set}
@@ -670,6 +703,9 @@ function ConnectionForm({
   isNew,
   groups,
   password,
+  kept,
+  forgetServer,
+  onForgetServer,
   locked,
   refusal,
   onSet,
@@ -682,6 +718,9 @@ function ConnectionForm({
   isNew: boolean;
   groups: readonly string[];
   password: string;
+  kept: string | null;
+  forgetServer: boolean;
+  onForgetServer: (on: boolean) => void;
   locked: boolean;
   refusal: (field: FormField) => string | undefined;
   onSet: (patch: Draft) => void;
@@ -742,7 +781,19 @@ function ConnectionForm({
                 onPick={(account) => onSet({ account })}
               />
             </FormRow>
-            {/* (the line of « Oublier le mot de passe de nas retenu par Windows » goes here, once the owner answers: qitem-20261227012948-f0c5453ac15c9f60) */}
+            {!other && kept && smbServer(text("share")) && (
+              <FormRow
+                label=""
+                hint={`Windows l’a retenu pour ${kept} : tant qu’il est là, Hold et l’Explorateur se connectent à ${smbServer(text("share"))} avec ce compte, pas avec le vôtre.`}
+              >
+                <Check
+                  text={`Oublier le mot de passe de ${smbServer(text("share"))} retenu par Windows`}
+                  on={forgetServer}
+                  disabled={locked}
+                  onFlip={onForgetServer}
+                />
+              </FormRow>
+            )}
             {other && (
               <>
                 <FormRow label="Utilisateur">

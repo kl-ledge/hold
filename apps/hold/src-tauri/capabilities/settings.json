@@ -36,6 +36,7 @@
     "allow-connection-form",
     "allow-connection-create",
     "allow-connection-apply",
+    "allow-connection-server-kept",
     "allow-connection-duplicate",
     "allow-connection-move",
     "allow-connection-place",

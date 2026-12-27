@@ -20,11 +20,20 @@ const forms: Record<string, Record<string, unknown>> = {
   },
   c2: { id: "c2", name: "depot", kind: "smb", group: null, remember: true, share: "\\\\srv\\depot", account: "windows", user: "", letter: null },
 };
+/** The account Windows keeps for a share's server, by share. */
+const keptBy: Record<string, string> = {};
 vi.mock("../lib/ipc", () => ({
   intents: {
     connectionForm: (id: string) => Promise.resolve(forms[id] ?? null),
-    connectionCreate: (form: unknown, password: unknown) => (calls.push(["create", form, password]), Promise.resolve({ ...answer.next, id: "c9" })),
-    connectionApply: (id: string, form: unknown, password: unknown) => (calls.push(["apply", id, form, password]), Promise.resolve(answer.next)),
+    connectionCreate: (form: unknown, password: unknown, forget: unknown) => (
+      calls.push(["create", form, password, forget]),
+      Promise.resolve({ ...answer.next, id: "c9" })
+    ),
+    connectionApply: (id: string, form: unknown, password: unknown, forget: unknown) => (
+      calls.push(["apply", id, form, password, forget]),
+      Promise.resolve(answer.next)
+    ),
+    connectionServerKept: (form: { share?: string }) => Promise.resolve(keptBy[form.share ?? ""] ?? null),
     connectionDuplicate: (id: string) => (calls.push(["duplicate", id]), Promise.resolve(null)),
     connectionMove: (id: string, by: number) => (calls.push(["move", id, by]), Promise.resolve()),
     connectionPlace: (...a: unknown[]) => (calls.push(["place", ...a]), Promise.resolve()),
@@ -246,4 +255,47 @@ test("« Ouvrir dans le volet » stays greyed on a new connection until « Crée
   answer.next = { id: null, line: "Appliqué.", refusals: [], gone: false };
   await act(async () => fireEvent.click(screen.getByText("photos (nas)")));
   expect(open()).toHaveProperty("disabled", false);
+});
+
+test("« Créer » shows the line Rust gives, as « Appliquer » does (owner, e91df7b6, B)", async () => {
+  await shown();
+  fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
+  fireEvent.keyDown(screen.getByRole("radio"), { key: "1" });
+  fireEvent.change(screen.getByRole("textbox", { name: "Adresse" }), { target: { value: "\\\\nas\\photos" } });
+  answer.next = {
+    id: null,
+    line: "Créé. Windows reste connecté à nas avec NAS\\jdupont par le lecteur Z: : Hold utilisera ce compte tant que cet accès est ouvert.",
+    refusals: [],
+    gone: false,
+  };
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Créer" })));
+  expect(screen.getByRole("status").textContent).toMatch(/^Créé\. Windows reste connecté à nas/);
+});
+
+test("« Mon compte Windows » with another account kept by Windows: the box, unticked, sent at « Appliquer » (owner, e91df7b6, A)", async () => {
+  keptBy["\\\\srv\\depot"] = "SRV\\ancien";
+  await shown();
+  await act(async () => fireEvent.click(screen.getByText("depot")));
+  const box = screen.getByRole("checkbox", { name: "Oublier le mot de passe de srv retenu par Windows" });
+  expect(box.getAttribute("aria-checked")).toBe("false");
+  expect(
+    screen.getByText(
+      "Windows l’a retenu pour SRV\\ancien : tant qu’il est là, Hold et l’Explorateur se connectent à srv avec ce compte, pas avec le vôtre.",
+    ),
+  ).toBeTruthy();
+  // ticking it is a change: « Appliquer » sends it
+  fireEvent.click(box);
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Appliquer" })));
+  expect(calls.find((c) => c[0] === "apply")?.[4]).toBe(true);
+  // under « Un autre compte », no box
+  fireEvent.click(screen.getByRole("radio", { name: "Un autre compte" }));
+  expect(screen.queryByRole("checkbox", { name: /^Oublier le mot de passe/ })).toBeNull();
+  delete keptBy["\\\\srv\\depot"];
+});
+
+test("no account kept by Windows, or not known: no box", async () => {
+  for (const k of Object.keys(keptBy)) delete keptBy[k];
+  await shown();
+  await act(async () => fireEvent.click(screen.getByText("depot")));
+  expect(screen.queryByRole("checkbox", { name: /^Oublier le mot de passe/ })).toBeNull();
 });

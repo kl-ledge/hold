@@ -17,7 +17,7 @@ use crate::remote::{Connection, ConnectionId, ConnectionSettings};
 
 /// The server of an SMB connection with « Mon compte Windows », as its share writes it (`nas`);
 /// `None` for another kind or account.
-fn windows_server(c: &Connection) -> Option<String> {
+pub(super) fn windows_server(c: &Connection) -> Option<String> {
     let ConnectionSettings::Smb {
         share,
         account: SmbAccount::Windows,

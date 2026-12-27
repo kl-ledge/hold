@@ -440,7 +440,7 @@ fn the_form_reads_a_connection_as_written_and_creates_or_applies_it() {
     let form = json!({ "name": "nas", "kind": "sftp", "host": "nas", "port": 22,
         "user": "deploy", "auth": "password", "remember": true });
     let draft = connection_draft(&form).unwrap();
-    let (answer, _) = core.connection_create_form(draft, Some(Secret::new(PASSWORD)));
+    let (answer, _) = core.connection_create_form(draft, Some(Secret::new(PASSWORD)), false);
     let id = answer.id.unwrap();
     assert_eq!(store.targets(), [format!("Hold/{id}/password")]);
     let written = core.connection_form(id).unwrap();
@@ -448,7 +448,7 @@ fn the_form_reads_a_connection_as_written_and_creates_or_applies_it() {
     assert_eq!(written["host"], json!("nas"));
     assert!(!written.to_string().contains(PASSWORD));
     // the same name again: the refusal under « Nom »
-    let (taken, _) = core.connection_create_form(connection_draft(&form).unwrap(), None);
+    let (taken, _) = core.connection_create_form(connection_draft(&form).unwrap(), None, false);
     assert_eq!(taken.id, None);
     assert_eq!(
         serde_json::to_value(&taken.refusals).unwrap(),
@@ -458,7 +458,7 @@ fn the_form_reads_a_connection_as_written_and_creates_or_applies_it() {
     let mut changed = written.clone();
     changed["name"] = json!("nas-maison");
     let applied = core
-        .connection_apply_form(id, connection_draft(&changed).unwrap(), None)
+        .connection_apply_form(id, connection_draft(&changed).unwrap(), None, false)
         .0;
     assert_eq!(applied.line.as_deref(), Some("Appliqué."));
     assert_eq!(core.connection(id).unwrap().name, "nas-maison");
@@ -466,14 +466,17 @@ fn the_form_reads_a_connection_as_written_and_creates_or_applies_it() {
     let mut other = form.clone();
     other["name"] = json!("autre");
     other["remember"] = json!(false);
-    let (answer, _) =
-        core.connection_create_form(connection_draft(&other).unwrap(), Some(Secret::new("x")));
+    let (answer, _) = core.connection_create_form(
+        connection_draft(&other).unwrap(),
+        Some(Secret::new("x")),
+        false,
+    );
     assert!(answer.id.is_some());
     assert_eq!(store.targets().len(), 1);
     // a connection gone meanwhile
     core.connection_delete(id, false).unwrap();
     assert!(
-        core.connection_apply_form(id, connection_draft(&changed).unwrap(), None)
+        core.connection_apply_form(id, connection_draft(&changed).unwrap(), None, false)
             .0
             .gone
     );
@@ -493,6 +496,7 @@ fn the_form_keeps_an_smb_password_as_the_server_s() {
     let (answer, _) = core.connection_create_form(
         connection_draft(&form).unwrap(),
         Some(Secret::new(PASSWORD)),
+        false,
     );
     let id = answer.id.unwrap();
     assert_eq!(
@@ -506,13 +510,14 @@ fn the_form_keeps_an_smb_password_as_the_server_s() {
         id,
         connection_draft(&written).unwrap(),
         Some(Secret::new("autre")),
+        false,
     );
     assert_eq!(applied.line.as_deref(), Some("Appliqué."));
     assert_eq!(store.servers_kept().len(), 2);
     // « Mon compte Windows » applied without a password: nothing kept, nothing forgotten
     let mut windows = written.clone();
     windows["account"] = json!("windows");
-    core.connection_apply_form(id, connection_draft(&windows).unwrap(), None);
+    core.connection_apply_form(id, connection_draft(&windows).unwrap(), None, false);
     assert_eq!(store.servers_kept().len(), 2);
     assert!(store.servers_forgotten().is_empty());
     assert!(!written.to_string().contains(PASSWORD));
