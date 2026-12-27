@@ -136,6 +136,9 @@ pub struct SessionView {
     /// « Garder vps-prod.exemple.fr comme connexion », once an address typed without a
     /// connection has opened (decision 16), until it is used or closed.
     pub keep: Option<String>,
+    /// It runs on settings that « Appliquer » has changed since (decision 49): the drives'
+    /// window shows « connectée · anciens réglages ».
+    pub old_settings: bool,
 }
 
 /// What a session asks.
@@ -524,20 +527,32 @@ impl Core {
     pub(super) fn tabs_back(&mut self, id: ConnectionId, fx: &mut Effects) {
         let local = |path: &std::path::Path| RemoteLocation::from_path(path).is_none();
         for (p, t) in self.tabs_on(id) {
-            let other = (self.panes.len() > 1).then(|| {
-                let pane = &self.panes[1 - p.min(1)];
-                pane.tabs[pane.active].path().to_path_buf()
-            });
-            let to = (self.tab(p, t).history.back_entries())
-                .find(|path| local(path))
-                .map(std::path::Path::to_path_buf)
-                .or(other.filter(|path| local(path)));
-            let Some(to) = to else { continue };
-            let locked = std::mem::take(&mut self.tab_mut(p, t).locked);
-            self.go(p, t, super::intents::Step::To(to), fx);
-            self.tab_mut(p, t).locked = locked;
+            self.tab_back(p, t, &local, fx);
         }
         self.follow_preview(fx);
+    }
+
+    /// Tab `t` of pane `p` goes to the last folder of its history that `fits`, or else to the
+    /// other pane's if it fits; it stays where it is when none does. Its lock is kept.
+    pub(super) fn tab_back(
+        &mut self,
+        p: usize,
+        t: usize,
+        fits: &dyn Fn(&std::path::Path) -> bool,
+        fx: &mut Effects,
+    ) {
+        let other = (self.panes.len() > 1).then(|| {
+            let pane = &self.panes[1 - p.min(1)];
+            pane.tabs[pane.active].path().to_path_buf()
+        });
+        let to = (self.tab(p, t).history.back_entries())
+            .find(|path| fits(path))
+            .map(std::path::Path::to_path_buf)
+            .or(other.filter(|path| fits(path)));
+        let Some(to) = to else { return };
+        let locked = std::mem::take(&mut self.tab_mut(p, t).locked);
+        self.go(p, t, super::intents::Step::To(to), fx);
+        self.tab_mut(p, t).locked = locked;
     }
 
     /// The session of `id` goes; each tab that waited for it goes back to where it was, with
@@ -637,6 +652,22 @@ impl Core {
         (self.sessions.live.get_mut(&id)).is_some_and(|l| std::mem::take(&mut l.keep))
     }
 
+    /// « Appliquer » on `id`: its session, open or opening, takes the new name and group at
+    /// once and keeps the rest of its settings until it is disconnected (decision 49).
+    /// Whether it has one.
+    pub(super) fn session_takes_names(&mut self, id: ConnectionId) -> bool {
+        let Some(applied) = self.book.find(id) else {
+            return false;
+        };
+        let (name, group) = (applied.name.clone(), applied.group.clone());
+        let Some(live) = self.sessions.live.get_mut(&id) else {
+            return false;
+        };
+        live.connection.name = name;
+        live.connection.group = group;
+        true
+    }
+
     /// How the session of `id` is; `None` when none is open or opening.
     pub fn session_state(&self, id: ConnectionId) -> Option<&SessionState> {
         self.sessions.live.get(&id).map(|l| &l.state)
@@ -644,11 +675,16 @@ impl Core {
 
     /// The sessions for the snapshot, by connection.
     pub(crate) fn sessions_view(&self) -> Vec<SessionView> {
-        self.sessions.live.values().map(session_view).collect()
+        let view = |live: &Live| {
+            let saved = self.book.find(live.connection.id);
+            let old = saved.is_some_and(|c| c.session_differs(&live.connection));
+            session_view(live, old)
+        };
+        self.sessions.live.values().map(view).collect()
     }
 }
 
-fn session_view(live: &Live) -> SessionView {
+fn session_view(live: &Live, old_settings: bool) -> SessionView {
     let name = live.connection.name.clone();
     let state = live.state.clone();
     let (mut title, mut target, mut line, mut note, mut button) = (None, None, None, None, None);
@@ -677,6 +713,7 @@ fn session_view(live: &Live) -> SessionView {
         keep: live
             .keep
             .then(|| session::keep_label(&live.connection.name)),
+        old_settings,
     }
 }
 

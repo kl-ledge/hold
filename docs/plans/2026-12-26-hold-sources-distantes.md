@@ -227,23 +227,23 @@ Prochain bloc libre après ce plan : 159. Un bloc épuisé se complète par pilo
 # PR 2 à 6 : le socle, SMB, Paramètres, la barre latérale
 
 - **PR 2 (socle, back).**
-  - [ ] `Location` distant et `ConnectionId` ; lecture et écriture des adresses (`type://nom/chemin`, `type://utilisateur@hôte[:port]/chemin`, S3 toujours avec le bucket) ; aller-retour sans décodage.
-  - [ ] `connections` dans `settings.json`, sans secret, avec les champs de la spec par type ; groupes et ordre ; migrations ; `id` jamais réutilisé.
-  - [ ] Intentions : créer, modifier, appliquer, dupliquer, supprimer (avec le compte des onglets ouverts et des copies en cours), ranger, grouper, tester. Les noms : uniques sans casse, sans `/ : @`, sans espace au bord ; les refus de la spec, mot pour mot.
-  - [ ] Appliquer sur une connexion ouverte : nom et groupe partout tout de suite ; un changement de session ne touche pas la session ouverte (« anciens réglages »).
-  - [ ] `offered_kinds`, vide ; ce que chaque type permet et les textes des refus (table « Ce qui change selon le type »).
-  - [ ] `Lanes.connections` et la raison « vps-prod, une copie à la fois ».
-  - [ ] Les états de connexion (en cours avec l'étape, mot de passe, première connexion, empreinte changée, certificat, perdue avec ses trois essais, lente, injoignable, refusée) et les questions, comme états de l'instantané auxquels la vue répond par une intention.
-  - [ ] « Garder … comme connexion » une fois après une adresse SFTP, FTP ou S3 ouverte (décision 16) ; jamais pour SMB (décision 15).
-  - [ ] `Ctrl Maj F` et le retour de chaque onglet au dernier dossier local ; la confirmation quand des copies sont en cours.
-  - [ ] Le trait du magasin de secrets, son double en mémoire, et `hold-win/src/credentials.rs` (`CRED_TYPE_GENERIC`, cibles `Hold/<id>/…`) ; une erreur du Gestionnaire ne bloque pas (ligne d'alerte de la spec).
-  - [ ] Le trait `RemoteSource` dans `hold-engine` et le `DirSource` distant, contre un double en mémoire ; la session et ses états, sans aucun type réel.
-  - [ ] **Inerte :** `offered_kinds` est vide ; aucune adresse distante n'est reconnue ; `connections` est lu et gardé, rien ne le montre.
+  - [x] `Location` distant et `ConnectionId` ; lecture et écriture des adresses (`type://nom/chemin`, `type://utilisateur@hôte[:port]/chemin`, S3 toujours avec le bucket) ; aller-retour sans décodage.
+  - [x] `connections` dans `settings.json`, sans secret, avec les champs de la spec par type ; groupes et ordre ; migrations ; `id` jamais réutilisé.
+  - [x] Intentions : créer, modifier, appliquer, dupliquer, supprimer (avec le compte des onglets ouverts et des copies en cours), ranger, grouper, tester. Les noms : uniques sans casse, sans `/ : @`, sans espace au bord ; les refus de la spec, mot pour mot.
+  - [x] Appliquer sur une connexion ouverte : nom et groupe partout tout de suite ; un changement de session ne touche pas la session ouverte (« anciens réglages »). (Trou relevé le 2026-12-26, comblé sur `feat/remote-smb`, décision 49 ; l’indication « connectée · anciens réglages » de la fenêtre des lecteurs reste à porter dans l’instantané, avec la PR 4.)
+  - [x] `offered_kinds`, vide ; ce que chaque type permet et les textes des refus (table « Ce qui change selon le type »).
+  - [x] `Lanes.connections` et la raison « vps-prod, une copie à la fois ».
+  - [x] Les états de connexion (en cours avec l'étape, mot de passe, première connexion, empreinte changée, certificat, perdue avec ses trois essais, lente, injoignable, refusée) et les questions, comme états de l'instantané auxquels la vue répond par une intention.
+  - [x] « Garder … comme connexion » une fois après une adresse SFTP, FTP ou S3 ouverte (décision 16) ; jamais pour SMB (décision 15).
+  - [x] `Ctrl Maj F` et le retour de chaque onglet au dernier dossier local ; la confirmation quand des copies sont en cours. (l’intention `remote_disconnect` et sa question ; la touche entre avec la PR 7, point 9)
+  - [x] Le trait du magasin de secrets, son double en mémoire, et `hold-win/src/credentials.rs` (`CRED_TYPE_GENERIC`, cibles `Hold/<id>/…`) ; une erreur du Gestionnaire ne bloque pas (ligne d'alerte de la spec).
+  - [x] Le trait `RemoteSource` dans `hold-engine` et le `DirSource` distant, contre un double en mémoire ; la session et ses états, sans aucun type réel.
+  - [x] **Inerte :** `offered_kinds` est vide ; aucune adresse distante n'est reconnue ; `connections` est lu et gardé, rien ne le montre.
 - **PR 3 (SMB, back).**
   - [ ] Connexion SMB : `share`, `account` (`windows` ou `other`), `user`, `letter` ; `\\serveur` seul montre ses partages.
   - [ ] `WNetAddConnection2W` avec `CONNECT_TEMPORARY`, avec la lettre si la connexion en a une, pour la session seulement ; jamais `CONNECT_UPDATE_PROFILE`.
-  - [ ] Le mot de passe SMB est l'identifiant Windows du serveur (exception SMB) ; supprimer une connexion SMB ne l'efface que si la case « Oublier aussi… » est cochée.
-  - [ ] Le refus d'un second compte sur le même serveur, à l'enregistrement.
+  - [x] Le mot de passe SMB est l'identifiant Windows du serveur (exception SMB) ; supprimer une connexion SMB ne l'efface que si la case « Oublier aussi… » est cochée.
+  - [x] Le refus d'un second compte sur le même serveur, à l'enregistrement (décision 50).
   - [ ] Les écarts de `feat/server-account` repris : les deux cas de `ERROR_SESSION_CREDENTIAL_CONFLICT` avec leurs boutons, le lecteur nommé par `WNetGetConnection` ; les étapes (« Sonde du serveur », « Windows demande des identifiants », « Lecture des partages ») ; une copie vers un partage jamais ouvert demande le compte.
   - [ ] Test `ci-windows` des parties sans serveur ; le reste à la recette.
   - [ ] **Inerte :** SMB n'est pas encore dans `offered_kinds` ; les chemins UNC se comportent comme sur main.

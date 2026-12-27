@@ -7,7 +7,7 @@ use super::tests::{Feed, dir, listed, names, tab_view};
 use super::*;
 use crate::archive::Password;
 use crate::listing::ListError;
-use crate::ops::view::{DialogKind, DialogView};
+use crate::ops::view::{AccountConflict, DialogKind, DialogView};
 
 fn dialog(core: &Core) -> DialogView {
     core.snapshot().dialog.expect("a window")
@@ -82,14 +82,6 @@ fn a_wrong_password_leaves_the_window_open() {
     assert_eq!(d.refusal.as_deref(), Some("Identifiants refusés par nas."));
     assert_eq!(d.busy, None);
     assert_eq!(d.account.unwrap().user, "moi");
-    let ask = submit(&mut core, "moi", "x").accounts[0].ask;
-    core.on_account(ask, Err(ConnectError::OtherAccount));
-    assert_eq!(
-        dialog(&core).refusal.as_deref(),
-        Some(
-            "Windows est déjà connecté à nas avec un autre compte (un lecteur réseau ou un autre programme). Hold ne ferme pas cet accès."
-        )
-    );
     assert!(submit(&mut core, "  ", "x").accounts.is_empty());
     assert_eq!(
         dialog(&core).refusal.as_deref(),
@@ -160,4 +152,89 @@ fn the_password_is_never_shown() {
     assert!(!format!("{:?}", fx.accounts[0]).contains("tres-secret"));
     let snapshot = serde_json::to_string(&core.snapshot()).unwrap();
     assert!(!snapshot.contains("tres-secret"));
+}
+
+/// Another program holds the other account (spec, « Un partage SMB sans connexion »): Hold
+/// leaves it open and reads with it.
+#[test]
+fn another_program_s_account_is_used_as_it_is() {
+    let mut core = refused(r"\\nas\photos");
+    let ask = submit(&mut core, r"NAS\moi", "x").accounts[0].ask;
+    let drive = Some("Z:".to_string());
+    let conflict = AccountConflict::Other { drive };
+    assert!(
+        core.on_account(ask, Err(ConnectError::Conflict(conflict.clone())))
+            .list
+            .is_empty()
+    );
+    let d = dialog(&core);
+    assert_eq!(
+        d.text,
+        "Windows est déjà connecté à nas avec un autre compte (lecteur Z: ou un autre programme). Hold ne ferme pas cet accès."
+    );
+    assert_eq!(
+        (d.button.as_str(), d.cancel.as_str()),
+        ("Ouvrir avec le compte déjà connecté", "Annuler")
+    );
+    assert_eq!((d.busy, d.refusal), (None, None));
+    assert_eq!(d.account.unwrap().conflict, Some(conflict));
+    // without a drive named
+    let ask = submit(&mut core, r"NAS\moi", "x").accounts[0].ask;
+    let none = AccountConflict::Other { drive: None };
+    core.on_account(ask, Err(ConnectError::Conflict(none)));
+    assert!(
+        dialog(&core)
+            .text
+            .contains("(un lecteur réseau ou un autre programme)")
+    );
+    // a window replaced since: nothing
+    let shown = dialog(&core).shown;
+    assert!(
+        core.account_conflict_accept(shown + 1, Password::new(""))
+            .list
+            .is_empty()
+    );
+    let fx = core.account_conflict_accept(shown, Password::new(""));
+    assert!(fx.accounts.is_empty(), "nothing goes to Windows");
+    assert_eq!(fx.list[0].dir, PathBuf::from(r"\\nas\photos"));
+    assert!(core.snapshot().dialog.is_none());
+}
+
+/// Hold holds the other account: its other tabs on that server go back to a local folder,
+/// then the account typed is tried again (Hold's access closes first).
+#[test]
+fn hold_s_own_account_is_closed_and_the_account_tried_again() {
+    // a tab on \\NAS\films, then another, refused on \\nas\photos
+    let mut core = listed(r"D:\Projets", vec![dir("berth")]);
+    let other = tab_view(&core).id;
+    let mut feed = Feed::of(&core.navigate(other, r"\\NAS\films"));
+    feed.batch(&mut core, vec![dir("2026")], true);
+    core.act(crate::keymap::Action::TabNew, 10, 1);
+    let tab = tab_view(&core).id;
+    Feed::of(&core.navigate(tab, r"\\nas\photos")).fail(&mut core, ListError::Account);
+    let ask = submit(&mut core, r"NAS\moi", "x").accounts[0].ask;
+    let user = r"NAS\ancien".to_string();
+    core.on_account(
+        ask,
+        Err(ConnectError::Conflict(AccountConflict::Hold { user })),
+    );
+    let d = dialog(&core);
+    assert_eq!(d.text, r"Hold est déjà connecté à nas avec NAS\ancien.");
+    assert_eq!(d.button, "Fermer cet accès et réessayer");
+    let fx = core.account_conflict_accept(d.shown, Password::new("bon"));
+    let job = &fx.accounts[0];
+    assert_eq!(
+        (job.server.as_str(), job.user.as_str()),
+        ("nas", r"NAS\moi")
+    );
+    assert_eq!(job.password.expose(), "bon");
+    assert_eq!(
+        fx.list.len(),
+        1,
+        "the other tab goes back, the waiting one waits"
+    );
+    assert_eq!(fx.list[0].dir, PathBuf::from(r"D:\Projets"));
+    let d = dialog(&core);
+    assert_eq!(d.busy.as_deref(), Some("Connexion à nas…"));
+    assert_eq!(d.account.unwrap().conflict, None);
 }

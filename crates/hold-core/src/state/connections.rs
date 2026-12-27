@@ -97,8 +97,7 @@ impl Core {
         draft: Connection,
     ) -> Result<String, BookError> {
         let touched = self.book.apply(id, draft)?;
-        // (no session is open before the kinds' PRs: none keeps old settings yet)
-        let open = false;
+        let open = self.session_takes_names(id);
         Ok(book::applied_line(touched && open, self.copies_on(id)))
     }
 
@@ -125,17 +124,43 @@ impl Core {
         ))
     }
 
+    /// The box of the question before removing `id`, unticked: « Oublier aussi le mot de passe
+    /// de nas retenu par Windows » for an SMB connection with « Un autre compte », whose password
+    /// is Windows' own for the server (decision 17); `None` for any other connection.
+    pub fn connection_delete_forget(&self, id: ConnectionId) -> Option<String> {
+        let server = smb_server(self.book.find(id)?)?;
+        Some(format!(
+            "Oublier aussi le mot de passe de {server} retenu par Windows"
+        ))
+    }
+
     /// « Supprimer », once the question is answered: the connection goes, its secrets are
     /// forgotten, its identifier is never given again; each tab on it goes back to the last
-    /// local folder of its history. A secret Windows did not forget gives
+    /// local folder of its history. `forget`, the box of
+    /// [`connection_delete_forget`](Self::connection_delete_forget) ticked, also has Windows
+    /// forget the SMB server's password. A secret Windows did not forget gives
     /// the alert line, and the connection is removed all the same (decision 44).
     ///
     /// # Errors
     ///
     /// [`BookError::Unknown`].
-    pub fn connection_delete(&mut self, id: ConnectionId) -> Result<Effects, BookError> {
+    pub fn connection_delete(
+        &mut self,
+        id: ConnectionId,
+        forget: bool,
+    ) -> Result<Effects, BookError> {
         let secrets = self.env.secrets.clone();
-        let (_, alert) = self.book.delete(id, secrets.as_ref())?;
+        let server = (self.book.find(id)).and_then(smb_server).filter(|_| forget);
+        let (_, mut alert) = self.book.delete(id, secrets.as_ref())?;
+        if let Some(server) = server
+            && let Err(e) = secrets.forget_server(&server)
+        {
+            let line = crate::remote::secret::server_not_forgotten(&server, &e);
+            alert = Some(match alert {
+                Some(before) => format!("{before} {line}"),
+                None => line,
+            });
+        }
         let mut fx = Effects::default();
         // its tabs go back to a local folder, as with Ctrl Maj F; its session closes once
         // its copies have ended (the engine's, PR 7)
@@ -223,4 +248,10 @@ impl Core {
         self.say(p, t, text);
         self.follow_preview(fx);
     }
+}
+
+/// The server of an SMB connection with « Un autre compte » (`nas` for `\\nas\photos`);
+/// `None` for any other connection.
+fn smb_server(c: &Connection) -> Option<String> {
+    book::smb_account(c).map(|(server, _)| server.to_string())
 }
