@@ -2726,6 +2726,73 @@ input:focus-visible {
   accent-color: var(--at-coral);
 }
 
+/* What a remote session asks (MotDePasse, HoteInconnu, Empreinte): 460 px for the secret, 500 px with the keys' box; the
+   coral triangle before the title of a key that changed; the box in Geist Mono 12 px on the well, its labels in Geist. */
+.hold-modal.is-remote {
+  width: fit-content;
+  min-width: 460px;
+  max-width: 520px;
+}
+
+.hold-modal.is-remote.has-keys {
+  min-width: 500px;
+}
+
+.hold-modal.is-remote .hold-modal-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.hold-modal-title-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hold-modal-warn {
+  flex: none;
+  color: var(--at-coral);
+}
+
+.hold-modal-keys {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--at-well);
+  box-shadow: inset 0 0 0 1px var(--at-line2);
+  font-family: var(--hold-mono);
+  font-size: var(--text-sm);
+  line-height: 18px;
+}
+
+.hold-modal-key {
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+}
+
+.hold-modal-key > span:first-child {
+  flex: none;
+  width: 52px;
+  color: var(--at-ink2);
+  font-family: var(--hold-font);
+}
+
+.hold-modal-key > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--at-ink);
+}
+
+.hold-modal-key > span.is-coral {
+  color: var(--at-coral);
+}
+
 /* The copies window (canvas/Main.dc.html): a floating card at the bottom right, over the panes,
    above the function key bar; a card per operation (Apercu.dc.html). */
 .hold-copies {
