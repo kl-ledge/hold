@@ -25,10 +25,7 @@ use crate::remote_ops::{RemoteOps, failure, fatal, join, last_name, local_name};
 /// it: 16 MB. Above, without a hash, Hold cannot know, and asks before each send.
 pub const REREAD_MAX: u64 = 16 * 1024 * 1024;
 
-/// What a send takes of the copy, in the edition's folder: the copy as it was when its turn
-/// came, which goes as it is whatever the editor does meanwhile. Left there by a Hold that
-/// ended during a send, it keeps the folder for the next start.
-pub const SNAPSHOT: &str = ".renvoi";
+pub use crate::edition::SNAPSHOT;
 
 /// What the journal says when it does not read: the send is not done.
 const NO_JOURNAL: &str = "journal d'édition illisible";
@@ -54,7 +51,7 @@ pub(crate) fn receive_to_edit(this: &RemoteOps, file: &Path, ctl: &OpCtl) -> Out
         None => return fatal(&RemoteError::Unsupported),
     };
     let name = last_name(&at);
-    let copy_name = local_name(name);
+    let copy_name = crate::edition::copy_name(&local_name(name));
     let edition = match editions.begin(&copy_name) {
         Ok(edition) => edition,
         Err(e) => {

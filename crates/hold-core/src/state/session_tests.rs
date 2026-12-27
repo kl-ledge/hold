@@ -1167,6 +1167,38 @@ fn each_save_sends_the_copy_back_one_at_a_time_and_a_save_during_a_send_goes_aft
     );
 }
 
+/// review-qa M1: a send back is « Not undone ». Its outcome names what it copied to the server,
+/// and Ctrl Z must not turn that into deleting the server's file just sent.
+#[test]
+fn a_send_back_done_is_not_undone() {
+    let (mut core, _) = core();
+    let (dir, id) = f4_received(&mut core);
+    core.on_op_done(
+        id,
+        crate::ops::Outcome {
+            copy: Some(dir.join("site.css")),
+            ..Default::default()
+        },
+    );
+    let fx = core.on_edition_saved(&dir);
+    let first = sent(&mut core, &fx);
+    let to = www("/var/www/css/site.css");
+    core.on_op_done(
+        first,
+        crate::ops::Outcome {
+            send_back: Some(crate::ops::SendBackEnd::Sent { to: to.clone() }),
+            done: vec![crate::ops::Done::Copied {
+                from: dir.join("site.css"),
+                to,
+                made: None,
+            }],
+            ..Default::default()
+        },
+    );
+    assert!(!core.snapshot().ops.can_undo);
+    assert!(core.act(crate::keymap::Action::Undo, 10, 1).ops.is_empty());
+}
+
 #[test]
 fn keep_both_moves_where_the_next_saves_go() {
     let (mut core, _) = core();

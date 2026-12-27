@@ -1427,16 +1427,7 @@ impl Core {
             Origin::Undo(r) => words::undo_title(&r.title),
             Origin::New | Origin::Redo(..) | Origin::Agent { .. } => words::title(&work),
         };
-        // (a file of an archive opened, or a test, changes nothing that could be redone)
-        let changes = !matches!(
-            work,
-            Work::OpenMember { .. }
-                | Work::Receive { .. }
-                | Work::ReceiveToEdit { .. }
-                | Work::SendBack { .. }
-                | Work::Check { .. }
-        );
-        if matches!(origin, Origin::New) && changes {
+        if matches!(origin, Origin::New) && changes(&work) {
             self.ops.history.new_op();
         }
         let id = self.next_op();
@@ -2172,7 +2163,11 @@ impl Core {
         match origin {
             // (a resume is not undone: decision 130)
             Origin::New if !matches!(work, Work::Delete { .. } | Work::Resume { .. }) => {
-                self.ops.history.push(record(title.clone()));
+                // (a send back is not undone: its `done` would make Ctrl Z delete the
+                // server's file it just sent)
+                if changes(&work) {
+                    self.ops.history.push(record(title.clone()));
+                }
                 // Shift F4's file opens in the editor (not when Ctrl Y makes it again)
                 if let (Work::NewFile { .. }, [Done::Created { path }, ..]) =
                     (&work, outcome.done.as_slice())
@@ -3134,6 +3129,20 @@ impl Core {
             }
         })
     }
+}
+
+/// Whether `work` changes something Ctrl Z could undo: a file of an archive opened, a server's
+/// file received (to look at or to edit), an edition sent back (« Not undone »: its old file
+/// stays aside on the server) and a test do not.
+fn changes(work: &Work) -> bool {
+    !matches!(
+        work,
+        Work::OpenMember { .. }
+            | Work::Receive { .. }
+            | Work::ReceiveToEdit { .. }
+            | Work::SendBack { .. }
+            | Work::Check { .. }
+    )
 }
 
 /// How an operation ended, in a word.
