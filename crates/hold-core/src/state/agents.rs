@@ -389,6 +389,7 @@ impl Core {
             | Work::Unpack { .. } => true,
             Work::Delete { .. }
             | Work::OpenMember { .. }
+            | Work::Receive { .. }
             | Work::Check { .. }
             | Work::EditArchive { .. }
             | Work::Steps(_)
@@ -841,6 +842,7 @@ fn not_allowed(work: &Work) -> Option<&'static str> {
         | Work::Paste { .. }
         | Work::CreateLinks { .. }
         | Work::OpenMember { .. }
+        | Work::Receive { .. }
         | Work::Compress { .. }
         | Work::Check { .. }
         | Work::Steps(_)

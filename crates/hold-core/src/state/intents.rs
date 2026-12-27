@@ -1432,6 +1432,9 @@ impl Core {
         } else if tab.inside() {
             let entry = entry.clone();
             self.open_member(p, t, &entry, fx);
+        } else if crate::remote::RemoteLocation::from_path(&to).is_some() {
+            let size = entry.size;
+            self.receive_to_open(p, t, to, size, fx);
         } else if opens_on_enter(&entry.name)
             && self.prefs.archives.enter_opens == crate::settings::EnterOpens::Folder
         {
@@ -1445,6 +1448,31 @@ impl Core {
                 from_archive: false,
             });
         }
+    }
+
+    /// Enter on the file `file` of a server (SFTP, FTP, S3; SMB goes through Windows): it is
+    /// received in a read-only temporary copy, which opens with its program (« Recevoir
+    /// index.html pour l'ouvrir »). A program is never run from there, as from an archive:
+    /// nothing is received, and the alert line says so.
+    pub(super) fn receive_to_open(
+        &mut self,
+        p: usize,
+        t: usize,
+        file: PathBuf,
+        size: u64,
+        fx: &mut Effects,
+    ) {
+        let name = path::file_name(&file).unwrap_or_default();
+        if crate::programs::is_program(name, &self.env.vars.expand("%PATHEXT%")) {
+            let at = crate::remote::RemoteLocation::from_path(&file);
+            let server = at
+                .and_then(|at| self.any_connection(at.connection))
+                .map_or_else(String::new, |c| c.name.clone());
+            self.say(p, t, &messages::program_on_server(&server));
+            return;
+        }
+        let id = self.tab(p, t).id;
+        self.start_once(crate::ops::request::Work::Receive { file, size }, id, fx);
     }
 
     // ---- marks -------------------------------------------------------------------------

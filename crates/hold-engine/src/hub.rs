@@ -188,11 +188,31 @@ pub trait Outside: Send + Sync + 'static {
     }
 }
 
+/// The remote sources (sources distantes): what opens their sessions, and where the files
+/// received to be opened go.
+pub struct RemoteConfig {
+    /// Opens the sessions.
+    pub source: Arc<dyn RemoteSource>,
+    /// Where Enter receives a server's file before it opens, and what marks it; `None`
+    /// refuses it.
+    pub received: Option<crate::remote_ops::Received>,
+}
+
+impl RemoteConfig {
+    /// Sessions from `source`, nothing received to be opened.
+    pub fn new(source: Arc<dyn RemoteSource>) -> Self {
+        Self {
+            source,
+            received: None,
+        }
+    }
+}
+
 /// How the hub is set up.
 pub struct HubConfig {
     /// Opens the remote connections' sessions (sources distantes); `None` opens none: a tab
     /// sent to a remote folder hears « injoignable ». No kind is offered yet.
-    pub remote: Option<Arc<dyn RemoteSource>>,
+    pub remote: Option<RemoteConfig>,
     /// The settings file, read at launch: written over, and read again when it changes;
     /// `None` never writes it (a newer Hold's file, no `%APPDATA%`).
     pub settings: Option<SettingsStart>,
@@ -438,8 +458,13 @@ impl Hub {
         // (the searches' results are listed as folders are: ADR 0005)
         let results = Arc::new(ResultsDirs::new(dirs.clone()));
         // (the remote folders too, through their connection's session: PR 2c)
-        let remote =
-            (config.remote).map(|source| Arc::new(RemoteDirs::new(results.clone(), source)));
+        let (remote, received) = match config.remote {
+            Some(c) => (
+                Some(Arc::new(RemoteDirs::new(results.clone(), c.source))),
+                c.received,
+            ),
+            None => (None, None),
+        };
         let listed: Arc<dyn DirSource> = match &remote {
             Some(remote) => remote.clone(),
             None => results.clone(),
@@ -447,8 +472,13 @@ impl Hub {
         let copies = core.prefs().copies;
         // (the remote files' operations too, through the same sessions: PR 7)
         let ops_source = config.ops.map(|source| match &remote {
-            Some(dirs) => Arc::new(crate::remote_ops::RemoteOps::new(source, dirs.clone()))
-                as Arc<dyn OpSource>,
+            Some(dirs) => {
+                let mut ops = crate::remote_ops::RemoteOps::new(source, dirs.clone());
+                if let Some(received) = received {
+                    ops = ops.with_received(received);
+                }
+                Arc::new(ops) as Arc<dyn OpSource>
+            }
             None => source,
         });
         let inner = Arc::new_cyclic(|me| {
@@ -494,7 +524,7 @@ impl Hub {
                 core: Mutex::new(core),
                 lister: Lister::new(listed),
                 results,
-                remote,
+                remote: remote.clone(),
                 archives: config.archives,
                 sizer: Sizer::new(config.sizes),
                 watcher: config.watch.map(|source| {
@@ -511,6 +541,14 @@ impl Hub {
                 menus,
                 previews: config.previews.map(|source| {
                     let sink: Arc<dyn PreviewSink> = Arc::new(PreviewTo(me.clone()));
+                    // (a server's files through their sessions: PR 8)
+                    let source: Arc<dyn PreviewSource> = match &remote {
+                        Some(dirs) => Arc::new(crate::remote_preview::RemotePreview::new(
+                            source,
+                            dirs.clone(),
+                        )),
+                        None => source,
+                    };
                     Previews::new(source, sink)
                 }),
                 kept,

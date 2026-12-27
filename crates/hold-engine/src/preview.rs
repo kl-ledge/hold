@@ -34,6 +34,17 @@ use hold_core::state::{Content, PreviewJob, ViewToken};
 /// How long the cursor rests before its entry is read.
 pub const REST: Duration = Duration::from_millis(80);
 
+/// The same, for a file of a server (SFTP, FTP, S3): not to load the server at each row.
+pub const REMOTE_REST: Duration = Duration::from_millis(300);
+
+/// How long the cursor rests before the entry of `job` is read.
+fn rest(job: &PreviewJob) -> Duration {
+    match hold_core::remote::RemoteLocation::from_path(&job.path) {
+        Some(_) => REMOTE_REST,
+        None => REST,
+    }
+}
+
 /// How long a reading lasts before « Lecture… » takes the place of the previous content.
 pub const READING: Duration = Duration::from_millis(300);
 
@@ -592,7 +603,7 @@ impl Previews {
                 Some(job) => {
                     s.last = job.token.0;
                     s.forget_wanted();
-                    let read_at = (self.shared.clock)() + REST;
+                    let read_at = (self.shared.clock)() + rest(&job);
                     s.wanted = Some(Wanted {
                         token: job.token,
                         say_at: Some(read_at + READING),

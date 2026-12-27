@@ -1404,7 +1404,10 @@ impl Core {
             Origin::New | Origin::Redo(..) | Origin::Agent { .. } => words::title(&work),
         };
         // (a file of an archive opened, or a test, changes nothing that could be redone)
-        let changes = !matches!(work, Work::OpenMember { .. } | Work::Check { .. });
+        let changes = !matches!(
+            work,
+            Work::OpenMember { .. } | Work::Receive { .. } | Work::Check { .. }
+        );
         if matches!(origin, Origin::New) && changes {
             self.ops.history.new_op();
         }
@@ -2195,13 +2198,16 @@ impl Core {
         if self.ops.list[at].clear_clip && result == pace::Outcome::Done {
             fx.clip.push(super::ClipJob::Clear);
         }
-        if let (Work::OpenMember { member, .. }, Some(copy), pace::Outcome::Done) =
-            (&work, &outcome.copy, result)
-        {
+        let opened = match &work {
+            Work::OpenMember { member, .. } => Some(member.name().to_string()),
+            Work::Receive { file, .. } => path::file_name(file).map(str::to_string),
+            _ => None,
+        };
+        if let (Some(name), Some(copy), pace::Outcome::Done) = (opened, &outcome.copy, result) {
             fx.open.push(OpenJob {
                 tab,
                 path: copy.clone(),
-                name: member.name().to_string(),
+                name,
                 from_archive: true,
             });
         }
