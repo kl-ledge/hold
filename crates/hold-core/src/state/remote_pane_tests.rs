@@ -226,10 +226,14 @@ fn the_sidebar_offers_connexions_and_lights_the_pane_s_connection() {
         Some("connection:c1")
     );
 
+    // no remote kind offered (SMB is, since PR 5): no Connexions section
     let plain = Core::new(
         Settings::default(),
         PathBuf::from(r"D:\Projets"),
-        Env::plain(),
+        Env {
+            offered: &[],
+            ..Env::plain()
+        },
     );
     assert!(!ids(&plain).contains(&SectionId::Connections));
     let view = plain.settings_view();
