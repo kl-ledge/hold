@@ -679,6 +679,52 @@ fn ctrl_alt_t_on_an_sftp_pane_is_ssh_in_its_folder() {
 }
 
 #[test]
+fn ctrl_z_of_a_folder_made_on_a_server_asks_its_permanent_deletion() {
+    use crate::keymap::Action;
+    use crate::ops::{Done, OnConflict, Outcome, Stamp, Work};
+    let (mut core, _) = core();
+    on_vps(&mut core);
+    core.act(Action::NewFolder, 10, 1);
+    let fx = core.dialog_submit("img", OnConflict::Ask, false, core.dialog_shown());
+    let job = fx.ops[0].clone();
+    let img = www("/var/www/css/img");
+    assert_eq!(job.work, Work::NewFolder { path: img.clone() });
+    let stamp = Stamp {
+        dir: true,
+        size: 0,
+        modified_ms: 7,
+        id: None,
+    };
+    core.on_op_done(
+        job.id,
+        Outcome {
+            done: vec![Done::Created { path: img.clone() }],
+            seen: vec![(img.clone(), stamp)],
+            ..Outcome::default()
+        },
+    );
+    // no recycle bin there: the « Supprimer définitivement » window, nothing started yet
+    let fx = core.act(Action::Undo, 10, 1);
+    assert!(fx.ops.is_empty());
+    let d = core.snapshot().dialog.expect("the window");
+    assert_eq!(d.kind, crate::ops::view::DialogKind::Delete);
+    // closed without deleting: the undo can be asked again
+    core.dialog_cancel(core.dialog_shown());
+    assert!(core.snapshot().ops.can_undo);
+    core.act(Action::Undo, 10, 1);
+    let fx = core.dialog_submit("", OnConflict::Ask, false, core.dialog_shown());
+    let Work::Delete { sources, seen } = &fx.ops[0].work else {
+        panic!("{:?}", fx.ops[0].work);
+    };
+    assert_eq!(
+        (sources[0].path.clone(), sources[0].name.as_str()),
+        (img.clone(), "img")
+    );
+    assert_eq!(seen, &vec![(img, stamp)], "only as it was left");
+    assert!(!core.snapshot().ops.can_undo);
+}
+
+#[test]
 fn leaving_with_copies_under_way_asks_first() {
     let (mut core, _) = core();
     let op = copy_through_vps(&mut core);

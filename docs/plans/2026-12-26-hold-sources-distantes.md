@@ -298,6 +298,7 @@ Prochain bloc libre après ce plan : 159. Un bloc épuisé se complète par pilo
   - [ ] Le volet SFTP et la carte « Renvoyer nginx.conf → vps-prod ».
   - [ ] Les fenêtres « Se connecter à vps-prod » (mot de passe, phrase de passe), « Première connexion », « L'empreinte a changé » avec sa seconde confirmation.
   - [ ] Les cartes « Supprimer l'ancien… », « Supprimer les sources… », « Un autre rapport.pdf est apparu… ».
+  - [ ] Ctrl Z d'un envoi qui a remplacé un fichier (spec, « Ctrl Z d'un envoi ») : dans la fenêtre « Supprimer définitivement », la ligne « L'ancien rapport.pdf a été remplacé : il ne peut pas revenir. Le nouveau reste. », ou, l'ancien gardé de côté, « Remettre l'ancien… » (le nouveau mis de côté à son tour). Complément de maquette de `design-ux` à demander. Reporté de la PR 7 par le lead (qitem-20261227004109-c9c7383077ac21e0) : la PR 7 fait le Ctrl Z du renommage, et celui d'une création ou d'un envoi par la fenêtre existante, sans nouveau texte ; le moteur garde l'ancien de côté et le dit dans `Outcome.kept_old`.
   - [ ] La fenêtre « Modifications non renvoyées » et les deux rubriques de Paramètres.
   - [ ] Le formulaire SFTP de Paramètres (`ReglagesSftp`), « Garder … comme connexion ».
   - [ ] SFTP entre dans `offered_kinds`.
