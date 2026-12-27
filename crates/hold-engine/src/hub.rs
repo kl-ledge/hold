@@ -39,6 +39,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use hold_core::archive::ArchiveFault;
+use hold_core::archive::Password;
 use hold_core::archive::{ArchivePlace, Place, opens_on_enter};
 use hold_core::command::{file_url_paths, program_path};
 use hold_core::drive::{Drive, KnownFolder};
@@ -51,6 +52,7 @@ use hold_core::paste::{Clipped, Pasted};
 use hold_core::path;
 use hold_core::remote::ConnectionSettings;
 use hold_core::remote::Refusal as RemoteRefusal;
+use hold_core::remote::connection::SmbAccount;
 use hold_core::rows::RowsPage;
 use hold_core::search::{Hit, Query, RootState, is_system, rank};
 use hold_core::settings::Settings;
@@ -2043,8 +2045,43 @@ impl Inner {
     fn try_connection(&self, job: TrialJob) {
         let attempt = job.attempt;
         let unreachable = || Err::<Tried, _>(TrialFailure::Refused(RemoteRefusal::Unreachable));
-        if let ConnectionSettings::Smb { share, .. } = &job.connection.settings {
-            self.try_share(attempt, PathBuf::from(share.trim()));
+        if let ConnectionSettings::Smb {
+            share,
+            account,
+            user,
+            ..
+        } = &job.connection.settings
+        {
+            let share = PathBuf::from(share.trim());
+            // « Un autre compte »: the account typed, with its password (decision 167)
+            let account = match account {
+                SmbAccount::Windows => None,
+                SmbAccount::Other => {
+                    let Some(secret) = job.secret.as_ref().filter(|s| !s.is_empty()) else {
+                        self.intent(move |core| {
+                            let asked = RemoteRefusal::NeedsSecret { tried: None };
+                            core.on_connection_test(
+                                attempt,
+                                Err::<Tried, _>(TrialFailure::Refused(asked)),
+                            );
+                            Effects::default()
+                        });
+                        return;
+                    };
+                    let server = (path::server(&share))
+                        .or_else(|| path::up(&share).and_then(|up| path::server(&up)))
+                        .unwrap_or_default();
+                    Some(AccountJob {
+                        ask: 0,
+                        address: share.clone(),
+                        server,
+                        user: user.trim().to_string(),
+                        password: Password::new(secret.expose()),
+                        remember: false,
+                    })
+                }
+            };
+            self.try_share(attempt, share, account);
             return;
         }
         let Some(remote) = self.remote.clone() else {
@@ -2076,20 +2113,27 @@ impl Inner {
         }
     }
 
-    /// « Tester » an SMB connection on a thread of its own (PR 5, C): its share listed through
-    /// Windows, counted, and the account Windows used.
-    fn try_share(&self, attempt: u64, share: PathBuf) {
+    /// « Tester » an SMB connection on a thread of its own (PR 5, C): with « Un autre compte »,
+    /// Windows first connects to the server with the account typed (`account`), as the window
+    /// « Se connecter à nas » does, the password kept nowhere; then its share is listed through
+    /// Windows, counted, with the account Windows used.
+    fn try_share(&self, attempt: u64, share: PathBuf, account: Option<AccountJob>) {
         let (me, out) = (self.me.clone(), self.out.clone());
         let started = std::thread::Builder::new()
             .name("hold-share-test".into())
             .spawn(move || {
                 let began = Instant::now();
-                let result = out.try_share(&share).map(|(count, account)| Tried {
-                    took: began.elapsed(),
-                    account,
-                    count: Some(count),
-                });
-                let result = result.map_err(TrialFailure::List);
+                let connected = account.map_or(Ok(true), |job| out.connect(&job));
+                let result = match connected {
+                    Err(e) => Err(TrialFailure::Connect(e)),
+                    Ok(_) => (out.try_share(&share))
+                        .map(|(count, account)| Tried {
+                            took: began.elapsed(),
+                            account,
+                            count: Some(count),
+                        })
+                        .map_err(TrialFailure::List),
+                };
                 if let Some(inner) = me.upgrade() {
                     inner.intent(move |core| {
                         core.on_connection_test(attempt, result);

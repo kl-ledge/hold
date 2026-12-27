@@ -190,3 +190,48 @@ fn a_test_lists_the_start_folder_and_says_so_without_a_session() {
         "Ce dossier n'existe plus : sftp://vps-prod/srv"
     );
 }
+
+/// « Tester » an SMB share with « Un autre compte » connects Windows with the account typed
+/// first (PR 5, decision 167): a wrong password is refused before any listing; the right one
+/// goes on to the listing; none typed is asked for.
+#[test]
+fn a_test_of_a_share_with_another_account_tries_the_account_typed() {
+    use hold_core::remote::connection::SmbAccount;
+    use hold_core::remote::{Connection, ConnectionSettings, Secret};
+    let (hub, rx) = rig(source());
+    until(&rx, |s| s.panes[0].tab.listing == ListingState::Ready);
+    let mut form = Connection::new(ConnectionId::Saved(0), "photos", RemoteKind::Smb);
+    form.settings = ConnectionSettings::Smb {
+        share: r"\\nas\photos".into(),
+        account: SmbAccount::Other,
+        user: r"NAS\jdupont".into(),
+        letter: None,
+    };
+    let answer = |typed: Option<&'static str>| {
+        let form = form.clone();
+        hub.intent(move |core| core.connection_test(form, typed.map(Secret::new)));
+        let s = until(&rx, |s| {
+            s.connections.trial.as_ref().is_some_and(|t| !t.busy)
+        });
+        let t = s.connections.trial.unwrap();
+        hub.intent(|core| {
+            core.connection_test_clear();
+            Effects::default()
+        });
+        until(&rx, |s| s.connections.trial.is_none());
+        (t.line.unwrap().text(), t.failed)
+    };
+    assert_eq!(
+        answer(Some("faux")),
+        ("Mot de passe refusé par photos.".to_string(), true)
+    );
+    let (line, failed) = answer(Some("bon"));
+    assert!(failed && !line.contains("refusé"), "listed after: {line}");
+    assert_eq!(
+        answer(None),
+        (
+            "Mot de passe demandé par photos : indiquez-le ci-dessus pour tester.".to_string(),
+            true
+        )
+    );
+}

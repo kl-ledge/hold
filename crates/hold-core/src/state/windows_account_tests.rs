@@ -11,7 +11,7 @@ use crate::listing::ListError;
 use crate::remote::connection::SmbAccount;
 use crate::remote::{
     Connection, ConnectionId, ConnectionSettings, MemoryStore, MemoryUses, RemoteKind, Secret,
-    SecretStore, ServerUse,
+    SecretStore, ServerUse, WindowsUses,
 };
 use crate::settings::Settings;
 
@@ -147,6 +147,21 @@ fn forgetting_the_password_closes_hold_s_access() {
     assert_eq!(fx.list[0].dir, PathBuf::from(r"D:\Projets"));
 }
 
+/// A: Hold's access closes even when Windows does not list it (a connection without a drive
+/// letter, `\\nas\IPC$`): whether Hold has one comes from Hold's own list.
+#[test]
+fn hold_s_access_windows_does_not_list_closes_too() {
+    let mut w = world();
+    let tab = tab_view(&w.core).id;
+    let mut feed = Feed::of(&w.core.navigate(tab, r"\\nas\films"));
+    feed.batch(&mut w.core, vec![dir("2026")], true);
+    w.windows.hold_opened("NAS");
+    assert!(w.windows.uses_of("nas").is_empty(), "Windows lists nothing");
+    let fx = w.core.connection_forget_server("nas");
+    assert_eq!(fx.close_servers, ["nas"]);
+    assert_eq!(fx.list.len(), 1, "the tab goes back");
+}
+
 /// A: while a copy of that server runs, Hold's access closes once it is over (spec l.133).
 #[test]
 fn hold_s_access_closes_after_that_server_s_copies() {
@@ -203,25 +218,38 @@ fn the_line_says_windows_stays_connected_with_another_account() {
     );
     w.windows.add("NAS", other_program(JDUPONT, None));
     assert_eq!(
-        w.core.connection_windows_line(id, true).as_deref(),
+        line(&w.core, id, true).as_deref(),
         Some(
             r"Créé. Windows reste connecté à nas avec NAS\jdupont par un autre programme : Hold utilisera ce compte tant que cet accès est ouvert."
         )
     );
     w.windows.add("nas", other_program(JDUPONT, Some('z')));
     assert_eq!(
-        w.core.connection_windows_line(id, false).as_deref(),
+        line(&w.core, id, false).as_deref(),
         Some(
             r"Appliqué. Windows reste connecté à nas avec NAS\jdupont par le lecteur Z: : Hold utilisera ce compte tant que cet accès est ouvert."
         ),
         "the drive first"
     );
+    let mono: Vec<_> = (w
+        .core
+        .connection_windows_line(id, false)
+        .unwrap()
+        .into_iter())
+    .filter(|s| s.mono)
+    .map(|s| s.text)
+    .collect();
+    assert_eq!(mono, ["nas", r"NAS\jdupont", "Z:"], "in Geist Mono");
     w.windows.set_session(None);
     assert_eq!(
         w.core.connection_windows_line(id, false),
         None,
         "the session's account unknown"
     );
+}
+
+fn line(core: &Core, id: ConnectionId, created: bool) -> Option<String> {
+    (core.connection_windows_line(id, created)).map(|spans| crate::messages::joined(&spans))
 }
 
 #[test]
@@ -317,7 +345,8 @@ fn the_form_forgets_when_ticked_and_says_the_windows_line() {
             .connection_create_form(smb(r"\\nas\photos", SmbAccount::Windows), None, true);
     let id = created.id.unwrap();
     assert_eq!(w.store.servers_forgotten(), ["nas"]);
-    assert_eq!(created.line, None, "no connection of Windows: no line");
+    assert_eq!(created.line, None);
+    assert_eq!(created.spans, None, "no connection of Windows: no line");
     w.windows.add("nas", other_program(JDUPONT, Some('Z')));
     let draft = w.core.connection(id).unwrap().clone();
     let (applied, _) = w.core.connection_apply_form(id, draft.clone(), None, false);
@@ -327,13 +356,97 @@ fn the_form_forgets_when_ticked_and_says_the_windows_line() {
         "unticked: nothing more"
     );
     assert!(
-        (applied.line.as_deref())
+        (applied.spans.as_deref())
+            .map(crate::messages::joined)
             .is_some_and(|l| l.starts_with("Appliqué. Windows reste connecté à nas")),
         "{applied:?}"
+    );
+    assert!(
+        applied.line.is_some(),
+        "the form's own line stays under the pieces"
     );
     // ticked for « Un autre compte »: nothing forgotten
     let mut other = smb(r"\\nas\docs", SmbAccount::Other);
     other.name = "docs".into();
     w.core.connection_create_form(other, None, true);
     assert_eq!(w.store.servers_forgotten().len(), 1);
+}
+
+fn trial_spans(core: &Core) -> Vec<(String, bool)> {
+    let t = core.snapshot().connections.trial.expect("a test");
+    let spans = t.spans.expect("pieces");
+    assert_eq!(crate::messages::joined(&spans), t.line.unwrap().text());
+    spans.into_iter().map(|s| (s.text, s.mono)).collect()
+}
+
+/// C: the account and the share of « Tester »'s line are in Geist Mono (design-ux, 14:57Z).
+#[test]
+fn a_test_s_account_and_share_are_in_pieces() {
+    let mut w = world();
+    let draft = smb(r"\\nas\photos", SmbAccount::Windows);
+    let attempt = w.core.connection_test(draft, None).test[0].attempt;
+    w.core.on_connection_test(
+        attempt,
+        Ok(Tried {
+            took: Duration::from_millis(400),
+            account: Some(JDUPONT.into()),
+            count: Some(3),
+        }),
+    );
+    let mono: Vec<_> = (trial_spans(&w.core).into_iter())
+        .filter(|(_, m)| *m)
+        .map(|(t, _)| t)
+        .collect();
+    assert_eq!(mono, [JDUPONT, r"\\nas\photos"]);
+}
+
+/// C with « Un autre compte »: the account typed is tried (decision 167); Windows connected to
+/// the server with another account says so with the words of « Se connecter à nas », the
+/// server and the drive in Geist Mono; the user or the password refused is the refusal of the
+/// other kinds; no password typed is asked for.
+#[test]
+fn a_test_with_another_account_says_why_windows_did_not_connect() {
+    let mut w = world();
+    let mut draft = smb(r"\\NAS\photos", SmbAccount::Other);
+    if let ConnectionSettings::Smb { user, .. } = &mut draft.settings {
+        *user = JDUPONT.into();
+    }
+    let fail = |w: &mut World, error: TrialFailure| {
+        let attempt = w.core.connection_test(draft.clone(), None).test[0].attempt;
+        w.core.on_connection_test(attempt, Err::<Tried, _>(error));
+        let t = w.core.snapshot().connections.trial.unwrap();
+        assert!(t.failed);
+        t
+    };
+    let conflict = crate::ops::view::AccountConflict::Other {
+        drive: Some("Z:".into()),
+    };
+    fail(
+        &mut w,
+        TrialFailure::Connect(ConnectError::Conflict(conflict)),
+    );
+    assert_eq!(
+        trial_spans(&w.core),
+        [
+            ("Windows est déjà connecté à ".to_string(), false),
+            ("NAS".to_string(), true),
+            (" avec un autre compte (lecteur ".to_string(), false),
+            ("Z:".to_string(), true),
+            (
+                " ou un autre programme). Hold ne ferme pas cet accès.".to_string(),
+                false
+            ),
+        ]
+    );
+    let t = fail(&mut w, TrialFailure::Connect(ConnectError::Refused));
+    assert_eq!(t.line.unwrap().text(), "Mot de passe refusé par photos.");
+    assert_eq!(t.spans, None);
+    let t = fail(
+        &mut w,
+        TrialFailure::Refused(crate::remote::Refusal::NeedsSecret { tried: None }),
+    );
+    assert_eq!(
+        t.line.unwrap().text(),
+        "Mot de passe demandé par photos : indiquez-le ci-dessus pour tester."
+    );
 }
