@@ -1,5 +1,5 @@
 # The servers the remote sources are tested against (plan, « Les tests sans vrai serveur »):
-# SFTP for PR 7; S3 (MinIO) and FTP come with their PRs. Started by up.sh, never by hand: it
+# SFTP for PR 7, FTP for PR 12; S3 (MinIO) comes with its PR. Started by up.sh, never by hand: it
 # checks the subnet below is free and makes the key and password of the test accounts, which
 # never enter git (keys/).
 #
@@ -24,6 +24,31 @@ services:
       hold-remote-test:
         ipv4_address: 10.80.15.10
 
+  # FTP (ftp/Dockerfile): reached at their own addresses, not through published ports, so the
+  # data connections of passive and active modes go where the control connection goes. The
+  # account `mdp` (the same password as SFTP's), its folder `depot`, and « Anonyme ».
+  ftp-proftpd:
+    build: ./ftp
+    image: hold-remote-test-ftp
+    command: ["proftpd", "10.80.16.10"]
+    init: true
+    environment:
+      HOLD_FTP_PASSWORD: "${HOLD_SFTP_PASSWORD:?run tools/remote-test/up.sh}"
+    networks:
+      hold-remote-ftp:
+        ipv4_address: 10.80.16.10
+
+  ftp-vsftpd:
+    build: ./ftp
+    image: hold-remote-test-ftp
+    command: ["vsftpd", "10.80.16.11"]
+    init: true
+    environment:
+      HOLD_FTP_PASSWORD: "${HOLD_SFTP_PASSWORD:?run tools/remote-test/up.sh}"
+    networks:
+      hold-remote-ftp:
+        ipv4_address: 10.80.16.11
+
 networks:
   hold-remote-test:
     name: hold-remote-test
@@ -32,3 +57,10 @@ networks:
       config:
         - subnet: 10.80.15.0/24
           gateway: 10.80.15.1
+  hold-remote-ftp:
+    name: hold-remote-ftp
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 10.80.16.0/24
+          gateway: 10.80.16.1

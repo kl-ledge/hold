@@ -56,7 +56,13 @@ pub enum Refusal {
     /// The server's TLS certificate is refused (« Le certificat de … n'est pas valide »):
     /// Hold did not connect, and trusting it notes its fingerprint in the connection.
     Certificate(Box<super::certificate::BadCertificate>),
+    /// An explicit FTPS connection whose server does not take `AUTH TLS` (« Ce serveur ne
+    /// propose pas le chiffrement. »): never sent in the clear instead (decision 10).
+    NoEncryption,
 }
+
+/// « Ce serveur ne propose pas le chiffrement. » (spec, « Certificats TLS »).
+pub const NO_ENCRYPTION: &str = "Ce serveur ne propose pas le chiffrement.";
 
 /// How a session that was open is now.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -278,6 +284,7 @@ pub fn refusal_alert(refusal: &Refusal, connection: &Connection) -> Option<Alert
             connection.name.clone(),
             format!(" a refusé la connexion : {why}"),
         ),
+        Refusal::NoEncryption => alert(NO_ENCRYPTION, String::new(), String::new()),
         Refusal::NeedsSecret { .. }
         | Refusal::SecretRefused
         | Refusal::UnknownHost { .. }
@@ -487,6 +494,13 @@ mod tests {
             "vps-prod a refusé la connexion : la clé id_ed25519 n'a pas suffi."
         );
         assert_eq!(refusal_alert(&Refusal::SecretRefused, &vps()), None);
+        // the spec's sentence alone: Hold refuses, not the server
+        assert_eq!(
+            refusal_alert(&Refusal::NoEncryption, &vps())
+                .unwrap()
+                .text(),
+            "Ce serveur ne propose pas le chiffrement."
+        );
     }
 
     #[test]
