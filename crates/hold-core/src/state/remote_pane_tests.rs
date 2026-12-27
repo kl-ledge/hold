@@ -203,3 +203,38 @@ fn cards_and_the_copy_window_write_a_server_as_its_address() {
     );
     assert_eq!(core.replaced_is_lost(Some(&field(r"E:\Sauvegarde\"))), None);
 }
+
+/// Connexions in the sidebar (PR 6): offered with a remote kind, its row lit when the active pane
+/// is on the connection; left out of the bar and of Paramètres while no kind is offered.
+#[test]
+fn the_sidebar_offers_connexions_and_lights_the_pane_s_connection() {
+    use crate::settings::SectionId;
+    let ids = |core: &Core| -> Vec<SectionId> {
+        (core.snapshot().sidebar.settings.sections.iter())
+            .map(|s| s.id)
+            .collect()
+    };
+    let mut core = opened(vps(), RemoteKind::Sftp, "/var/www/site", vec![]);
+    assert!(ids(&core).contains(&SectionId::Connections));
+    assert_eq!(core.snapshot().sidebar.lit, None, "unchecked by default");
+    core.apply_setting(SettingChange::SidebarSectionShown(SectionSwitch {
+        id: SectionId::Connections,
+        on: true,
+    }));
+    assert_eq!(
+        core.snapshot().sidebar.lit.as_deref(),
+        Some("connection:c1")
+    );
+
+    let plain = Core::new(
+        Settings::default(),
+        PathBuf::from(r"D:\Projets"),
+        Env::plain(),
+    );
+    assert!(!ids(&plain).contains(&SectionId::Connections));
+    let view = plain.settings_view();
+    let has = |p: &crate::settings::Prefs| {
+        (p.sidebar.known_sections().iter()).any(|s| s.id == SectionId::Connections)
+    };
+    assert!(!has(&view.values.prefs) && !has(&view.defaults.prefs));
+}

@@ -86,7 +86,8 @@ test("the sections in the bar's order; only the settings of the sections checked
         { id: "favorites", shown: true, folded: false },
         { id: "folders", shown: false, folded: false },
         { id: "drives", shown: false, folded: false },
-        { id: "connections", shown: true },
+        // (a section this Hold does not know, a newer Hold's: not listed)
+        { id: "nuage", shown: true } as unknown as SidebarPrefs["sections"][number],
       ],
     }),
   );

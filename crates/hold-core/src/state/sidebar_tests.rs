@@ -11,8 +11,10 @@ fn set(core: &mut Core, change: SettingChange) -> Effects {
     core.apply_setting(change)
 }
 
+/// The known sections but Connexions, which these tests do not move (its own: remote_pane_tests).
 fn known(core: &Core) -> Vec<(SectionId, bool, bool)> {
     (core.prefs().sidebar.known_sections().iter())
+        .filter(|s| s.id != SectionId::Connections)
         .map(|s| (s.id, s.shown, s.folded))
         .collect()
 }
@@ -75,7 +77,7 @@ fn a_section_moves_past_its_known_neighbour() {
         let mut v = serde_json::to_value(&s).unwrap();
         v["sidebar"] = json!({ "sections": [
             { "id": "favorites", "shown": true, "folded": false },
-            { "id": "connections", "shown": true },
+            { "id": "nuage", "shown": true },
             { "id": "folders", "shown": true, "folded": false },
             { "id": "drives", "shown": true, "folded": false },
             { "id": "recents", "shown": false, "folded": false } ] });
@@ -96,10 +98,7 @@ fn a_section_moves_past_its_known_neighbour() {
     );
     let written = serde_json::to_value(&core.prefs().sidebar).unwrap();
     assert_eq!(written["sections"][0]["id"], "folders");
-    assert_eq!(
-        written["sections"][1]["id"], "connections",
-        "kept at its place"
-    );
+    assert_eq!(written["sections"][1]["id"], "nuage", "kept at its place");
     assert_eq!(written["sections"][2]["id"], "favorites");
     core.undo_setting();
     assert_eq!(order(&core)[0], SectionId::Favorites);
@@ -229,7 +228,7 @@ fn reset_puts_back_all_but_the_recent_folders() {
     let mut v = serde_json::to_value(&s).unwrap();
     v["sidebar"] = json!({ "visible": false, "side": "right", "width": 300,
         "sections": [
-            { "id": "connections", "shown": true },
+            { "id": "nuage", "shown": true },
             { "id": "drives", "shown": false, "folded": true },
             { "id": "favorites", "shown": true, "folded": false },
             { "id": "folders", "shown": true, "folded": false },
@@ -249,7 +248,7 @@ fn reset_puts_back_all_but_the_recent_folders() {
     assert_eq!(*bar, defaults);
     assert_eq!(
         serde_json::to_value(&bar.sections).unwrap()[0],
-        json!({ "id": "connections", "shown": true }),
+        json!({ "id": "nuage", "shown": true }),
         "kept"
     );
     assert_eq!(core.settings_view().not_default.sidebar, 0);
@@ -284,7 +283,7 @@ fn a_drag_of_three_places_is_one_change_undone_at_once() {
     let mut v = serde_json::to_value(core.settings()).unwrap();
     v["sidebar"] = json!({ "sections": [
         { "id": "favorites", "shown": true, "folded": false },
-        { "id": "connections", "shown": true },
+        { "id": "nuage", "shown": true },
         { "id": "folders", "shown": true, "folded": false },
         { "id": "drives", "shown": true, "folded": false },
         { "id": "recents", "shown": false, "folded": false } ] });
@@ -303,10 +302,7 @@ fn a_drag_of_three_places_is_one_change_undone_at_once() {
     use SectionId::{Drives, Favorites, Folders, Recents};
     assert_eq!(order(&core), [Recents, Favorites, Folders, Drives]);
     let written = serde_json::to_value(&core.prefs().sidebar).unwrap();
-    assert_eq!(
-        written["sections"][1]["id"], "connections",
-        "kept at its place"
-    );
+    assert_eq!(written["sections"][1]["id"], "nuage", "kept at its place");
     let last = core.settings_view().last.unwrap();
     assert_eq!(last.change, change);
     assert!(!last.undone);
@@ -316,7 +312,7 @@ fn a_drag_of_three_places_is_one_change_undone_at_once() {
     assert!(last.undone);
     assert_eq!(last.change, change, "a move undone says the move");
     let written = serde_json::to_value(&core.prefs().sidebar).unwrap();
-    assert_eq!(written["sections"][1]["id"], "connections");
+    assert_eq!(written["sections"][1]["id"], "nuage");
     // a second Annuler does nothing
     core.undo_setting();
     assert_eq!(order(&core), [Favorites, Folders, Drives, Recents]);

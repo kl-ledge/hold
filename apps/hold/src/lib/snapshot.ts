@@ -1201,7 +1201,7 @@ export interface FormAnswer {
   gone: boolean;
 }
 
-export type SectionId = "favorites" | "folders" | "drives" | "recents";
+export type SectionId = "favorites" | "folders" | "drives" | "recents" | "connections";
 /** One of Windows' folders the sidebar may show. */
 export type FolderId = "desktop" | "documents" | "downloads" | "pictures" | "music" | "videos";
 /** A section of the sidebar: Paramètres' box (`shown`) and its title folded in the bar. */

@@ -722,6 +722,10 @@ export function App() {
             onDone={closeOver}
             onHide={hideSidebar}
             onSettings={() => act("settings")}
+            connections={snapshot.connections}
+            offeredKinds={snapshot.offeredKinds}
+            // (« + » opens Paramètres › Connexions: with the PR 5, which brings that section)
+            onNewConnection={null}
           />
         )}
         <div className="hold-body">

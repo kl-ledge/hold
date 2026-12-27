@@ -541,15 +541,29 @@ pub enum SectionId {
     Drives,
     /// « Récents ».
     Recents,
+    /// « Connexions » (sources distantes): offered only when Hold can save a connection.
+    Connections,
 }
 
 impl SectionId {
     /// The known sections, in their default order.
-    pub const ALL: [Self; 4] = [Self::Favorites, Self::Folders, Self::Drives, Self::Recents];
+    pub const ALL: [Self; 5] = [
+        Self::Favorites,
+        Self::Folders,
+        Self::Drives,
+        Self::Recents,
+        Self::Connections,
+    ];
 
-    /// Whether the section shows by default: all but Récents.
+    /// Whether a file without the section gets it: all but Connexions, which a Hold without a
+    /// remote kind does not write (spec of the sidebar: nothing shows it before).
+    pub fn added_when_missing(self) -> bool {
+        self != Self::Connections
+    }
+
+    /// Whether the section shows by default: all but Récents and Connexions.
     pub fn shown_by_default(self) -> bool {
-        self != Self::Recents
+        !matches!(self, Self::Recents | Self::Connections)
     }
 
     /// The section as it is by default.
@@ -594,10 +608,12 @@ impl SectionEntry {
     }
 }
 
-/// The default `sidebar.sections`: the known ones in their order, Récents unchecked.
+/// The default `sidebar.sections`: the known ones in their order, Récents unchecked; Connexions
+/// is not written until it is offered and changed ([`SectionId::added_when_missing`]).
 pub fn default_sections() -> Vec<SectionEntry> {
     SectionId::ALL
         .iter()
+        .filter(|id| id.added_when_missing())
         .map(|id| SectionEntry::Known(id.default_entry()))
         .collect()
 }
@@ -632,7 +648,7 @@ fn sections_read(v: &Value) -> Vec<SectionEntry> {
         });
     }
     for (n, id) in SectionId::ALL.iter().enumerate() {
-        if out.iter().any(|e| e.known().is_some_and(|k| k.id == *id)) {
+        if !id.added_when_missing() || out.iter().any(|e| e.known().is_some_and(|k| k.id == *id)) {
             continue;
         }
         // after the known section that comes before it by default, else first
@@ -1383,14 +1399,14 @@ mod tests {
         );
     }
 
-    /// An entry of `sections` Hold does not know (a newer Hold's `connections`, one without
+    /// An entry of `sections` Hold does not know (a newer Hold's `nuage`, one without
     /// `id`) stays as written and at its place when the file is saved again; a known
     /// section missing comes back at its default place; the first of two the same counts.
     #[test]
     fn unknown_sections_come_back_as_written() {
         let sections = json!([
             { "id": "drives", "shown": false, "folded": true },
-            { "id": "connections", "shown": true, "host": "nas" },
+            { "id": "nuage", "shown": true, "host": "nas" },
             { "shown": true },
             { "id": "favorites", "shown": true, "folded": false },
             { "id": "drives", "shown": true, "folded": false },
@@ -1415,7 +1431,7 @@ mod tests {
             written["sidebar"]["sections"],
             json!([
                 { "id": "drives", "shown": false, "folded": true },
-                { "id": "connections", "shown": true, "host": "nas" },
+                { "id": "nuage", "shown": true, "host": "nas" },
                 { "shown": true },
                 { "id": "favorites", "shown": true, "folded": false },
                 { "id": "folders", "shown": true, "folded": false },
@@ -1426,6 +1442,21 @@ mod tests {
         // read again, the same
         let again: super::super::Settings = serde_json::from_value(written).unwrap();
         assert_eq!(again.prefs.sidebar, s.prefs.sidebar);
+    }
+
+    /// A `connections` section an earlier Hold kept as unknown is read as Connexions, at its place.
+    #[test]
+    fn a_connections_section_already_written_is_taken_up() {
+        let doc = json!({ "version": 3, "sidebar": { "sections": [
+            { "id": "connections", "shown": true, "folded": true },
+            { "id": "favorites", "shown": true, "folded": false }
+        ] } });
+        let s: super::super::Settings = serde_json::from_value(doc).unwrap();
+        let first = s.prefs.sidebar.known_sections()[0];
+        assert_eq!(
+            (first.id, first.shown, first.folded),
+            (SectionId::Connections, true, true)
+        );
     }
 
     /// The width is brought into 160 to 360; a side, a drive room or a count of recents Hold
