@@ -5,13 +5,15 @@
         "id": "c1",
         "name": "vps-prod",
         "kind": "sftp",
-        "group": null
+        "group": null,
+        "address": "deploy@vps-prod.exemple.fr"
       },
       {
         "id": "c2",
         "name": "aws-perso",
         "kind": "sftp",
-        "group": null
+        "group": null,
+        "address": "moi@backup.exemple.fr"
       }
     ],
     "groups": [],
@@ -52,7 +54,8 @@
           "cancelDefault": false,
           "danger": false
         },
-        "keep": null
+        "keep": null,
+        "oldSettings": false
       },
       {
         "id": "c2",
@@ -67,7 +70,8 @@
         "note": null,
         "button": "Reconnecter",
         "question": null,
-        "keep": null
+        "keep": null,
+        "oldSettings": false
       },
       {
         "id": "t1",
@@ -81,7 +85,8 @@
         "note": null,
         "button": null,
         "question": null,
-        "keep": "Garder ftp-ops.exemple.fr comme connexion"
+        "keep": "Garder ftp-ops.exemple.fr comme connexion",
+        "oldSettings": false
       }
     ],
     "trial": {

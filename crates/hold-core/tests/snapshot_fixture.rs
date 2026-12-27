@@ -1013,6 +1013,49 @@ fn sessions_match_fixture() {
     check(&fixture("sessions.json"), &got);
 }
 
+/// An SMB server (PR 3), for the views of PR 4: a tab on its way to `\\nas\photos` (the pane's
+/// « Connexion à nas… » with its step), then the account window, then its conflict with Hold's
+/// own access. Their own fixture; `snapshot.json` has none of them.
+#[test]
+fn smb_matches_fixture() {
+    use hold_core::archive::Password;
+    use hold_core::listing::ListError;
+    use hold_core::ops::view::AccountConflict;
+    use hold_core::state::ConnectError;
+    let mut core = Core::new(
+        Settings::default(),
+        PathBuf::from(r"D:\Projets"),
+        Env::plain(),
+    );
+    let fx = core.start();
+    let tab = fx.list[0].tab;
+    let job = core.navigate(tab, r"\\nas\photos").list[0].clone();
+    core.on_step(tab, job.generation, hold_core::listing::STEP_PROBE);
+    let snapshot = core.snapshot();
+    let connecting = snapshot.panes[snapshot.active_pane].tab.connecting.clone();
+    core.on_failed(tab, job.generation, ListError::Account);
+    let asked = core.snapshot().dialog;
+    let shown = asked.as_ref().map(|d| d.shown).unwrap();
+    let ask = core
+        .account_submit(shown, r"NAS\moi", Password::new("x"), true)
+        .accounts[0]
+        .ask;
+    let user = r"NAS\ancien".to_string();
+    core.on_account(
+        ask,
+        Err(ConnectError::Conflict(AccountConflict::Hold { user })),
+    );
+    let conflict = core.snapshot().dialog;
+    let got = serde_json::to_string_pretty(&serde_json::json!({
+        "connecting": connecting,
+        "account": asked,
+        "conflict": conflict,
+    }))
+    .unwrap()
+        + "\n";
+    check(&fixture("smb.json"), &got);
+}
+
 /// A folder of a Git repository (lot 8, PR 30): a page of rows with each row's state, the
 /// pane's line with the branch, and the line of a repository too slow; their own fixture, for
 /// the view of PR 32 and the TypeScript guards (decision 208). `snapshot.json` and `rows.json`

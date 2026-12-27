@@ -77,6 +77,14 @@ pub fn account_submit(
     hub(&app).intent(move |core| core.account_submit(shown, &user, password, remember));
 }
 
+/// The account window's main button while Windows already holds another account on that server
+/// (Enter): Hold's own access is closed and the account tried again with `password`, the field's,
+/// or the tab reads with the account already connected. The password is written nowhere here.
+#[tauri::command]
+pub fn account_conflict_accept(app: AppHandle, shown: u64, password: Password) {
+    hub(&app).intent(move |core| core.account_conflict_accept(shown, password));
+}
+
 /// Enter in tab `tab`'s rename field (`next`: Tab, which then renames the next row).
 #[tauri::command]
 pub fn rename_commit(app: AppHandle, tab: TabId, text: String, next: bool) {

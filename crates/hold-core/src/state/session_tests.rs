@@ -842,7 +842,7 @@ fn removing_a_connection_counts_its_tabs_and_sends_them_back() {
         q.starts_with("Supprimer vps-prod ? 1 onglet y est ouvert."),
         "{q}"
     );
-    let fx = core.connection_delete(C1).unwrap();
+    let fx = core.connection_delete(C1, false).unwrap();
     assert_eq!(fx.disconnect, vec![C1]);
     assert_eq!(here(&core), PathBuf::from(r"D:\Projets"));
     assert!(core.snapshot().connections.sessions.is_empty());
@@ -1297,4 +1297,94 @@ fn the_question_when_hold_cannot_know_says_why_in_a_second_line() {
         fx.op_answers,
         vec![(op, OpAnswer::SendBack(Some(crate::ops::Resolve::KeepBoth)))]
     );
+}
+
+/// vps-prod's applied fields, with another host (`touch`) and the name `name`.
+fn vps_changed(core: &Core, name: &str, touch: bool) -> Connection {
+    let mut draft = core.connection(C1).unwrap().clone();
+    draft.name = name.into();
+    if touch && let ConnectionSettings::Sftp { host, .. } = &mut draft.settings {
+        *host = "vps-neuf.exemple.fr".into();
+    }
+    draft
+}
+
+fn host_of(connection: &Connection) -> String {
+    let ConnectionSettings::Sftp { host, .. } = &connection.settings else {
+        panic!("sftp")
+    };
+    host.clone()
+}
+
+#[test]
+fn applying_to_an_open_connection_keeps_its_session_on_the_old_settings() {
+    let (mut core, _) = core();
+    on_vps(&mut core);
+    let draft = vps_changed(&core, "vps-main", true);
+    assert_eq!(
+        core.connection_apply(C1, draft).unwrap(),
+        "Appliqué. La session ouverte garde les anciens réglages jusqu'à la déconnexion."
+    );
+    // the name changes at once, everywhere, the session's too
+    assert_eq!(session(&core).name, "vps-main");
+    assert_eq!(core.session_state(C1), Some(&SessionState::Open));
+    // the drives' window says « connectée · anciens réglages »
+    assert!(session(&core).old_settings);
+    // « Reconnecter » goes on with the old host; once disconnected, the new one
+    let fx = core.remote_reconnect(C1);
+    assert_eq!(host_of(&fx.connect[0].connection), "vps-prod.exemple.fr");
+    core.on_remote_open(C1, fx.connect[0].attempt, Ok(()));
+    assert!(session(&core).old_settings);
+    core.remote_disconnect();
+    let fx = go(&mut core, www("/var/www"));
+    assert_eq!(host_of(&fx.connect[0].connection), "vps-neuf.exemple.fr");
+    assert!(!session(&core).old_settings);
+}
+
+#[test]
+fn applying_a_new_name_only_to_an_open_connection_just_says_applied() {
+    let (mut core, _) = core();
+    on_vps(&mut core);
+    let draft = vps_changed(&core, "vps-main", false);
+    assert_eq!(core.connection_apply(C1, draft).unwrap(), "Appliqué.");
+    assert_eq!(session(&core).name, "vps-main");
+    assert!(!session(&core).old_settings);
+}
+
+#[test]
+fn applying_to_a_connection_with_a_copy_under_way_counts_it() {
+    let (mut core, _) = core();
+    copy_through_vps(&mut core);
+    on_vps(&mut core);
+    let draft = vps_changed(&core, "vps-prod", true);
+    assert_eq!(
+        core.connection_apply(C1, draft).unwrap(),
+        "Appliqué. La session ouverte garde les anciens réglages jusqu'à la déconnexion · 1 copie en cours continue."
+    );
+}
+
+#[test]
+fn applying_to_a_closed_connection_just_says_applied() {
+    let (mut core, _) = core();
+    let draft = vps_changed(&core, "vps-prod", true);
+    assert_eq!(core.connection_apply(C1, draft).unwrap(), "Appliqué.");
+}
+
+/// The pane of a tab that waits for its session says « Connexion à vps-prod… », the address
+/// and the step, as the drives' window does; nothing once it is open.
+#[test]
+fn a_tab_waiting_for_its_session_shows_it_connecting() {
+    let (mut core, _) = core();
+    let fx = go(&mut core, www("/var/www"));
+    let attempt = fx.connect[0].attempt;
+    let step = "Authentification par mot de passe";
+    core.on_remote_step(C1, attempt, step);
+    let connecting = tab_view(&core).connecting.expect("connecting");
+    let s = session(&core);
+    assert_eq!(Some(connecting.title), s.title);
+    assert_eq!(Some(connecting.target), s.target);
+    assert_eq!(connecting.step.as_deref(), Some(step));
+    assert_eq!(connecting.connection, Some(C1));
+    core.on_remote_open(C1, attempt, Ok(()));
+    assert_eq!(tab_view(&core).connecting, None);
 }

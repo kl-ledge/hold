@@ -709,6 +709,9 @@ pub(crate) struct Tab {
     pub listed: bool,
     /// The generation of the listing under way, if one is (a sort then sorts it as it goes).
     pub reading: Option<u64>,
+    /// The step that listing reached on its way to an SMB server (« Sonde du serveur »), until
+    /// the folder opens.
+    pub step: Option<(u64, String)>,
     pub fallback: Option<Fallback>,
     pub missing: Missing,
     pub alert: Option<Alert>,
@@ -717,6 +720,10 @@ pub(crate) struct Tab {
     /// The alert left by a folder shown that could not be read again (the watch, Ctrl R), and
     /// that folder: a good listing of it takes it back.
     pub said: Option<(PathBuf, Alert)>,
+    /// The remote folder a connection that did not open was for, and the alert it left
+    /// (« vps-prod.exemple.fr ne répond pas… »): « Réessayer » goes there again while that
+    /// alert shows (sources distantes, PR 4).
+    pub retry: Option<(PathBuf, Alert)>,
     /// The path line is a field (Ctrl L).
     pub editing: bool,
     /// The entries marked.
@@ -776,11 +783,13 @@ impl Tab {
             order_from: 0,
             listed: false,
             reading: None,
+            step: None,
             fallback: None,
             missing: Missing::Alert,
             alert: None,
             by_watch: false,
             said: None,
+            retry: None,
             editing: false,
             marks: Marks::default(),
             sizes: Sizes::default(),

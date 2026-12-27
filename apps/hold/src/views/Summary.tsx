@@ -16,25 +16,26 @@ export const READING_DELAY = 100;
  * (`className` `hold-cmdline-status`, spec 0.8.1). In a Git repository the line starts with the branch, in full ink, and
  * its ahead and behind: `main · 2 ↑ 1 ↓ · 3 dossiers · 9 fichiers`; past 3 s, `Git trop lent ici : état non montré · …`
  * (lot 8, decision 257).
- * @param props - `tab`, the active tab's view; `className`, where it is drawn (`hold-summary` by default).
+ * A remote folder read slowly adds its session's note: `Lecture… 1 200 éléments · vps-prod répond lentement`.
+ * @param props - `tab`, the active tab's view; `className`, where it is drawn (`hold-summary` by default); `note`, the slow session's words.
  * @returns The summary.
  */
-export function Summary({ tab, className = "hold-summary" }: { tab: TabView; className?: string }) {
+export function Summary({ tab, className = "hold-summary", note = null }: { tab: TabView; className?: string; note?: string | null }) {
   return tab.results ? (
     <div role="status" className={className}>
       {tab.results.status}
     </div>
   ) : (
-    <FolderSummary tab={tab} className={className} />
+    <FolderSummary tab={tab} className={className} note={note} />
   );
 }
 
 /**
  * A folder's summary, held while a listing starts (see {@link Summary}).
- * @param props - `tab`, the active tab's view.
+ * @param props - `tab`, the active tab's view; `className`; `note` (the slow session's words, after the count).
  * @returns The summary.
  */
-function FolderSummary({ tab, className }: { tab: TabView; className: string }) {
+function FolderSummary({ tab, className, note }: { tab: TabView; className: string; note: string | null }) {
   const reading = tab.listing === "reading";
   const [late, setLate] = useState(false);
   const [held, setHeld] = useState({ tab: tab.id, text: reading ? "" : tab.summary });
@@ -64,6 +65,7 @@ function FolderSummary({ tab, className }: { tab: TabView; className: string }) 
           </>
         ))}
       {holding ? held.text : tab.summary}
+      {!holding && note}
     </div>
   );
 }
