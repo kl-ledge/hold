@@ -168,7 +168,9 @@ impl OpSource for WinOps {
                 ..
             } => run.resume(journal, *mode, sources, *verify),
             // (a server's file: `RemoteOps` receives it before the disk is asked; never here)
-            Work::Receive { .. } => run.out.fatal = Some("impossible sur ce disque".into()),
+            Work::Receive { .. } | Work::ReceiveToEdit { .. } | Work::SendBack { .. } => {
+                run.out.fatal = Some("impossible sur ce disque".into());
+            }
         }
         run.stamp();
         let unanswered = std::mem::take(&mut *lock(&run.unanswered));
@@ -666,6 +668,7 @@ fn merge(all: &mut Outcome, part: Outcome) {
         kept_sources,
         kept_old,
         restarted,
+        send_back,
         account,
     } = part;
     all.done.extend(done);
@@ -691,6 +694,7 @@ fn merge(all: &mut Outcome, part: Outcome) {
     all.kept_sources.extend(kept_sources);
     all.kept_old.extend(kept_old);
     all.restarted += restarted;
+    all.send_back = all.send_back.take().or(send_back);
     all.account = all.account.take().or(account);
 }
 
@@ -2412,6 +2416,7 @@ mod tests {
             kept_sources: vec![PathBuf::from(format!("source {n}"))],
             kept_old: vec![PathBuf::from(format!("ancien {n}"))],
             restarted: 1,
+            send_back: (n == 1).then_some(hold_core::ops::SendBackEnd::Nothing),
             account: (n == 1).then(|| r"\\nas\photos".into()),
         };
         let mut all = Outcome::default();
@@ -2428,10 +2433,24 @@ mod tests {
             (all.kept_sources.len(), all.kept_old.len(), all.restarted),
             (2, 2, 2)
         );
-        let once = (all.fatal, all.locked, all.archive, all.copy, all.account);
+        let once = (
+            all.fatal,
+            all.locked,
+            all.archive,
+            all.copy,
+            all.send_back,
+            all.account,
+        );
         assert_eq!(
             once,
-            (one.fatal, one.locked, one.archive, one.copy, one.account)
+            (
+                one.fatal,
+                one.locked,
+                one.archive,
+                one.copy,
+                one.send_back,
+                one.account
+            )
         );
     }
 

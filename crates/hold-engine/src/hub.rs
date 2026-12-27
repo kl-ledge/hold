@@ -46,7 +46,7 @@ use hold_core::entry::Entry;
 use hold_core::listing::{FolderSize, ListError, TabId};
 use hold_core::messages::{self, OpenFailure};
 use hold_core::ops::queue::Lanes;
-use hold_core::ops::{OpId, Outcome};
+use hold_core::ops::{OpId, Outcome, SendBackQuestion};
 use hold_core::paste::{Clipped, Pasted};
 use hold_core::path;
 use hold_core::remote::Refusal as RemoteRefusal;
@@ -84,7 +84,7 @@ use crate::search::{
 };
 use crate::settings_file::{FileEvent, SettingsDisk, SettingsStart};
 use crate::sizes::{KeptWriter, LaterWriter, SizeSink, SizeSource, Sizer};
-use crate::watcher::{WatchSink, WatchSource, Watcher};
+use crate::watcher::{WatchEvent, WatchSink, WatchSource, Watcher};
 
 /// The least time between two snapshots: one a frame. Intents and batches within it share
 /// one snapshot.
@@ -196,6 +196,9 @@ pub struct RemoteConfig {
     /// Where Enter receives a server's file before it opens, and what marks it; `None`
     /// refuses it.
     pub received: Option<crate::remote_ops::Received>,
+    /// Where F4 receives a server's file to change it, and sends it back from; `None` refuses
+    /// it.
+    pub editions: Option<crate::edition::Editions>,
 }
 
 impl RemoteConfig {
@@ -204,6 +207,7 @@ impl RemoteConfig {
         Self {
             source,
             received: None,
+            editions: None,
         }
     }
 }
@@ -315,6 +319,10 @@ struct Inner {
     sizer: Sizer,
     /// The folders' watches, when there is a source.
     watcher: Option<Watcher>,
+    /// What watches the copies of the editions (F4 on a server's file), and their watches,
+    /// which live as long as Hold.
+    editions: Option<Arc<dyn WatchSource>>,
+    edition_watches: Mutex<Vec<Box<dyn Send>>>,
     /// The operations under way, when there is a source.
     ops: Option<Operations>,
     /// The clipboard, when there is one.
@@ -461,9 +469,9 @@ impl Hub {
         let (remote, received) = match config.remote {
             Some(c) => (
                 Some(Arc::new(RemoteDirs::new(results.clone(), c.source))),
-                c.received,
+                (c.received, c.editions),
             ),
-            None => (None, None),
+            None => (None, (None, None)),
         };
         let listed: Arc<dyn DirSource> = match &remote {
             Some(remote) => remote.clone(),
@@ -474,8 +482,12 @@ impl Hub {
         let ops_source = config.ops.map(|source| match &remote {
             Some(dirs) => {
                 let mut ops = crate::remote_ops::RemoteOps::new(source, dirs.clone());
+                let (received, editions) = received;
                 if let Some(received) = received {
                     ops = ops.with_received(received);
+                }
+                if let Some(editions) = editions {
+                    ops = ops.with_editions(editions);
                 }
                 Arc::new(ops) as Arc<dyn OpSource>
             }
@@ -527,6 +539,8 @@ impl Hub {
                 remote: remote.clone(),
                 archives: config.archives,
                 sizer: Sizer::new(config.sizes),
+                editions: config.watch.clone(),
+                edition_watches: Mutex::default(),
                 watcher: config.watch.map(|source| {
                     let sink: Arc<dyn WatchSink> = Arc::new(WatchTo(me.clone()));
                     Watcher::new(source, sink)
@@ -1337,6 +1351,9 @@ impl Inner {
         }
         for job in fx.commands {
             self.command(job);
+        }
+        for copy in fx.watch_editions {
+            self.watch_edition(copy);
         }
         for job in fx.edit {
             self.edit(job);
@@ -2196,6 +2213,64 @@ impl Inner {
             });
     }
 
+    /// Watches the copy of an edition (F4 on a server's file): once it has been quiet for
+    /// [`SAVE_QUIET`] after a change, the state is told it was saved, which sends it back. An
+    /// editor writes a file in several steps: only what it left goes.
+    fn watch_edition(&self, copy: PathBuf) {
+        let (Some(source), Some(dir), Some(name)) = (
+            self.editions.clone(),
+            copy.parent().map(Path::to_path_buf),
+            copy.file_name().map(|n| n.to_string_lossy().into_owned()),
+        ) else {
+            return;
+        };
+        let me = self.me.clone();
+        let quiet = Arc::new(Mutex::new(None::<Instant>));
+        let watched = dir.clone();
+        let on_event = Box::new(move |event: WatchEvent| {
+            let ours = match &event {
+                WatchEvent::Names(names) => names.contains(&name),
+                WatchEvent::Renamed { to, .. } => *to == name,
+                WatchEvent::Rescan => true,
+            };
+            if !ours {
+                return;
+            }
+            // (the first change of a burst starts its wait; the others push its end)
+            let waiting = lock(&quiet).replace(Instant::now()).is_some();
+            if waiting {
+                return;
+            }
+            let quiet = quiet.clone();
+            let me = me.clone();
+            let dir = watched.clone();
+            let _ = std::thread::Builder::new()
+                .name("hold-edition".into())
+                .spawn(move || {
+                    loop {
+                        std::thread::sleep(SAVE_QUIET / 2);
+                        let mut last = lock(&quiet);
+                        if last.is_some_and(|t| t.elapsed() >= SAVE_QUIET) {
+                            *last = None;
+                            break;
+                        }
+                    }
+                    if let Some(inner) = me.upgrade() {
+                        inner.intent(move |core| core.on_edition_saved(&dir));
+                    }
+                });
+        });
+        // (on its own thread: a watch may block as it starts)
+        let me = self.me.clone();
+        let _ = std::thread::Builder::new()
+            .name("hold-edition-watch".into())
+            .spawn(move || {
+                if let (Some(handle), Some(inner)) = (source.watch(&dir, on_event), me.upgrade()) {
+                    lock(&inner.edition_watches).push(handle);
+                }
+            });
+    }
+
     /// Opens a file in the editor on a `hold-edit` thread; a failure goes back to the state.
     fn edit(&self, job: EditJob) {
         let me = self.me.clone();
@@ -2343,6 +2418,9 @@ impl Inner {
         self.intent(move |core| core.on_failed(tab, generation, error));
     }
 }
+
+/// How long the copy of an edition stays unchanged before its save is taken as done.
+const SAVE_QUIET: Duration = Duration::from_millis(500);
 
 /// The tab under which the finder runs Ctrl F's search in the open folder: none has this id.
 const FIELD_TAB: TabId = TabId(u64::MAX);
@@ -2612,6 +2690,10 @@ impl OpSink for OpsTo {
 
     fn room(&self, id: OpId, need: u64, free: u64, drive: String) {
         self.intent(move |core| core.on_op_room(id, need, free, &drive));
+    }
+
+    fn send_back(&self, id: OpId, why: SendBackQuestion, free_name: String) {
+        self.intent(move |core| core.on_op_send_back(id, why, &free_name));
     }
 
     fn done(&self, id: OpId, outcome: Outcome) {

@@ -38,8 +38,8 @@ use crate::ops::view::{
     OpsView, OpsWindow, QuestionView,
 };
 use crate::ops::{
-    About, ArchiveEdit, Done, Failure, Mode, OnConflict, OpId, Outcome, Progress, Resolve, Source,
-    Stamp, Step, Work,
+    About, ArchiveEdit, Done, Failure, Mode, OnConflict, OpId, Outcome, Progress, Resolve,
+    SendBackQuestion, Source, Stamp, Step, Work,
 };
 use crate::path;
 use crate::plain;
@@ -81,6 +81,16 @@ pub enum OpControl {
     Cancel,
 }
 
+/// The buttons of « Renvoyer nginx.conf → vps-prod » that send (« Annuler » is none).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SendBackChoice {
+    /// « Remplacer quand même », « Remplacer »: the file there is put aside, and kept.
+    Replace,
+    /// « Garder les deux »: sent under the free name the question showed.
+    KeepBoth,
+}
+
 /// « Pas assez de place »'s buttons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -98,6 +108,9 @@ pub enum OpAnswer {
     Conflicts(Vec<(PathBuf, Resolve)>),
     /// The room question answered.
     Room(RoomChoice),
+    /// « Renvoyer nginx.conf → vps-prod » answered: « Remplacer quand même » or « Remplacer »
+    /// ([`Resolve::Replace`]), « Garder les deux » ([`Resolve::KeepBoth`]); `None` is « Annuler ».
+    SendBack(Option<Resolve>),
 }
 
 /// A button of the conflict window (`"skip"`, `{"rename": "neuf.pdf"}`).
@@ -342,6 +355,15 @@ enum Question {
         op: OpId,
         text: String,
     },
+    /// « Renvoyer nginx.conf → vps-prod »: the file may have changed on the server.
+    SendBack {
+        op: OpId,
+        question: SendBackQuestion,
+        /// The file, `<sftp c1>/…`.
+        file: PathBuf,
+        /// The name « Garder les deux » sends it under, free on the server.
+        free_name: String,
+    },
     /// An agent's permanent deletion, to allow: no operation yet. What it would delete is here and
     /// nowhere else until then, so that it is what was shown.
     Approval {
@@ -359,6 +381,7 @@ impl Question {
         match self {
             Question::Conflicts { op, .. }
             | Question::Room { op, .. }
+            | Question::SendBack { op, .. }
             | Question::Approval { op, .. } => *op,
         }
     }
@@ -432,6 +455,8 @@ pub(crate) struct Ops {
     /// définitivement » window it opened (its number), the operation undone, and what each item
     /// was left as. The window closed without it, the operation can be undone again.
     undo_delete: Option<UndoDelete>,
+    /// The files of servers being changed with F4, each sent back at its saves.
+    pub(super) editing: Vec<super::editing::Editing>,
 }
 
 /// A Ctrl Z waiting for the « Supprimer définitivement » window (sources distantes).
@@ -953,7 +978,9 @@ impl Core {
     fn is_agents(&self, q: &Question) -> bool {
         match q {
             Question::Approval { .. } => true,
-            Question::Conflicts { op, .. } | Question::Room { op, .. } => self.is_agent_op(*op),
+            Question::Conflicts { op, .. }
+            | Question::Room { op, .. }
+            | Question::SendBack { op, .. } => self.is_agent_op(*op),
         }
     }
 
@@ -1054,7 +1081,7 @@ impl Core {
         self.forget_question(id);
         match taken {
             Question::Approval { work, .. } => Some(work),
-            Question::Conflicts { .. } | Question::Room { .. } => None,
+            Question::Conflicts { .. } | Question::Room { .. } | Question::SendBack { .. } => None,
         }
     }
 
@@ -1403,12 +1430,7 @@ impl Core {
             Origin::Undo(r) => words::undo_title(&r.title),
             Origin::New | Origin::Redo(..) | Origin::Agent { .. } => words::title(&work),
         };
-        // (a file of an archive opened, or a test, changes nothing that could be redone)
-        let changes = !matches!(
-            work,
-            Work::OpenMember { .. } | Work::Receive { .. } | Work::Check { .. }
-        );
-        if matches!(origin, Origin::New) && changes {
+        if matches!(origin, Origin::New) && changes(&work) {
             self.ops.history.new_op();
         }
         let id = self.next_op();
@@ -1651,6 +1673,43 @@ impl Core {
             text: words::room_text(need, free, drive),
         });
         self.question_asked(id)
+    }
+
+    /// The send back `id` ([`Work::SendBack`]) asks before it goes, `why`: « Renvoyer nginx.conf
+    /// → vps-prod ». `free_name`: what « Garder les deux » sends it as.
+    pub fn on_op_send_back(&mut self, id: OpId, why: SendBackQuestion, free_name: &str) -> Effects {
+        let found = self.ops.list.iter().find(|o| o.id == id);
+        let Some(Work::SendBack { file, .. }) = found.map(|o| o.work.clone()) else {
+            return Effects::default();
+        };
+        self.ops.questions.push_back(Question::SendBack {
+            op: id,
+            question: why,
+            file,
+            free_name: free_name.to_string(),
+        });
+        self.question_asked(id)
+    }
+
+    /// A button of « Renvoyer nginx.conf → vps-prod »: « Remplacer quand même » or « Remplacer »,
+    /// « Garder les deux »; `None` is « Annuler »,
+    /// which sends nothing: the operation ends « non renvoyé », not as a failure.
+    pub fn answer_send_back(&mut self, op: OpId, choice: Option<SendBackChoice>) -> Effects {
+        let mut fx = Effects::default();
+        let shown = self.shown_question().filter(|&at| {
+            matches!(&self.ops.questions[at], Question::SendBack { op: asked, .. } if *asked == op)
+        });
+        if shown.is_none() {
+            return fx;
+        }
+        let choice = choice.map(|c| match c {
+            SendBackChoice::Replace => Resolve::Replace,
+            SendBackChoice::KeepBoth => Resolve::KeepBoth,
+        });
+        self.forget_question(op);
+        self.give_answer(op, OpAnswer::SendBack(choice), &mut fx);
+        self.tick_ops();
+        fx
     }
 
     /// Operation `id` asks: an agent's gives its disks back until its answer, which may be long to
@@ -1952,6 +2011,8 @@ impl Core {
                 // (its line says where)
                 Question::Approval { .. } => Said::default(),
                 Question::Room { text, .. } => Said::plain(text.clone()),
+                // (a person's only: F4)
+                Question::SendBack { .. } => Said::default(),
                 Question::Conflicts { list, answers, .. } => {
                     let at = answers.iter().position(Option::is_none).unwrap_or(0);
                     list.get(at)
@@ -2142,7 +2203,11 @@ impl Core {
         match origin {
             // (a resume is not undone: decision 130)
             Origin::New if !matches!(work, Work::Delete { .. } | Work::Resume { .. }) => {
-                self.ops.history.push(record(title.clone()));
+                // (a send back is not undone: its `done` would make Ctrl Z delete the
+                // server's file it just sent)
+                if changes(&work) {
+                    self.ops.history.push(record(title.clone()));
+                }
                 // Shift F4's file opens in the editor (not when Ctrl Y makes it again)
                 if let (Work::NewFile { .. }, [Done::Created { path }, ..]) =
                     (&work, outcome.done.as_slice())
@@ -2197,6 +2262,16 @@ impl Core {
         }
         if self.ops.list[at].clear_clip && result == pace::Outcome::Done {
             fx.clip.push(super::ClipJob::Clear);
+        }
+        // (F4 on a server's file: its edition's copy, received, opens in the editor; the hub
+        // watches its folder from then on, and each save sends it back)
+        if let (Work::ReceiveToEdit { file, .. }, Some(copy), pace::Outcome::Done) =
+            (&work, &outcome.copy, result)
+        {
+            self.edition_opened(tab, file, copy, &mut fx);
+        }
+        if let Work::SendBack { .. } = &work {
+            self.edition_sent(id, outcome.send_back.as_ref(), &mut fx);
         }
         let opened = match &work {
             Work::OpenMember { member, .. } => Some(member.name().to_string()),
@@ -2811,8 +2886,13 @@ impl Core {
                     None => words::done_detail(&op.work, &op.title),
                 },
             ),
+            // (a send back the person did not let go: « non renvoyé », design-ux, PR 8b1)
             (Stage::Result(pace::Outcome::Cancelled), _) => {
-                (CardState::Cancelled, "annulé".to_string(), String::new())
+                let status = match op.work {
+                    Work::SendBack { .. } => words::not_done_word(&op.work, false),
+                    _ => "annulé",
+                };
+                (CardState::Cancelled, status.to_string(), String::new())
             }
             (Stage::Result(pace::Outcome::Failed), _) => (
                 CardState::Errors,
@@ -2889,6 +2969,27 @@ impl Core {
                 op: *op,
                 text: text.clone(),
             },
+            Question::SendBack {
+                op,
+                question,
+                file,
+                free_name,
+            } => {
+                let name = path::file_name(file).unwrap_or_default();
+                let server = RemoteLocation::from_path(file)
+                    .and_then(|at| self.any_connection(at.connection))
+                    .map_or_else(String::new, |c| c.name.clone());
+                let (text, note) = words::send_back_text(*question, name, &server);
+                QuestionView::SendBack {
+                    op: *op,
+                    why: *question,
+                    title: words::send_back_title(name, &server),
+                    text,
+                    note,
+                    replace: words::send_back_replace(*question).to_string(),
+                    free_name: free_name.clone(),
+                }
+            }
             Question::Conflicts {
                 op,
                 before,
@@ -3076,6 +3177,20 @@ impl Core {
             }
         })
     }
+}
+
+/// Whether `work` changes something Ctrl Z could undo: a file of an archive opened, a server's
+/// file received (to look at or to edit), an edition sent back (« Not undone »: its old file
+/// stays aside on the server) and a test do not.
+fn changes(work: &Work) -> bool {
+    !matches!(
+        work,
+        Work::OpenMember { .. }
+            | Work::Receive { .. }
+            | Work::ReceiveToEdit { .. }
+            | Work::SendBack { .. }
+            | Work::Check { .. }
+    )
 }
 
 /// How an operation ended, in a word.

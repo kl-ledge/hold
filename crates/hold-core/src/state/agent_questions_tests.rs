@@ -59,6 +59,7 @@ fn shown(core: &Core) -> Option<OpId> {
     ops(core).question.map(|q| match q {
         QuestionView::Conflict { op, .. }
         | QuestionView::Room { op, .. }
+        | QuestionView::SendBack { op, .. }
         | QuestionView::Delete { op, .. } => op,
     })
 }

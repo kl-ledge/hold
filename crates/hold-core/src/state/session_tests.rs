@@ -1051,6 +1051,254 @@ fn enter_on_a_program_of_a_server_receives_nothing_and_says_why() {
     );
 }
 
+/// F4 on `site.css` of vps-prod, received in an edition: its folder and copy.
+fn f4_received(core: &mut Core) -> (PathBuf, crate::ops::OpId) {
+    on_vps_file(core, &["index.html", "site.css"], "site.css");
+    let fx = core.act(crate::keymap::Action::Edit, 10, 1);
+    assert!(fx.edit.is_empty(), "nothing opens before it is received");
+    let job = &fx.ops[0];
+    assert_eq!(
+        job.work,
+        crate::ops::Work::ReceiveToEdit {
+            file: www("/var/www/css/site.css"),
+            size: 6
+        }
+    );
+    assert_eq!(
+        crate::ops::messages::title(&job.work),
+        "Recevoir site.css pour le modifier"
+    );
+    let id = job.id;
+    let lanes = crate::ops::queue::Lanes {
+        connections: vec![C1],
+        ..Default::default()
+    };
+    core.on_op_lanes(id, lanes);
+    let dir = PathBuf::from(r"C:\Users\a\AppData\Local\Hold\Édition\1-2-0");
+    (dir, id)
+}
+
+fn send_done(core: &mut Core, id: crate::ops::OpId, end: crate::ops::SendBackEnd) -> Effects {
+    core.on_op_done(
+        id,
+        crate::ops::Outcome {
+            send_back: Some(end),
+            ..Default::default()
+        },
+    )
+}
+
+/// The send back the effects start: its number.
+fn sent(core: &mut Core, fx: &Effects) -> crate::ops::OpId {
+    let job = fx.ops.first().expect("a send back");
+    assert!(
+        matches!(job.work, crate::ops::Work::SendBack { .. }),
+        "{:?}",
+        job.work
+    );
+    let lanes = crate::ops::queue::Lanes {
+        connections: vec![C1],
+        ..Default::default()
+    };
+    core.on_op_lanes(job.id, lanes);
+    job.id
+}
+
+#[test]
+fn f4_on_a_file_of_a_server_receives_it_opens_the_copy_and_watches_it() {
+    let (mut core, _) = core();
+    let (dir, id) = f4_received(&mut core);
+    let copy = dir.join("site.css");
+    let fx = core.on_op_done(
+        id,
+        crate::ops::Outcome {
+            copy: Some(copy.clone()),
+            ..Default::default()
+        },
+    );
+    assert_eq!(fx.edit.len(), 1);
+    assert_eq!(fx.edit[0].path, copy);
+    assert_eq!(fx.watch_editions, vec![copy]);
+    assert!(fx.open.is_empty());
+    assert!(!core.snapshot().ops.can_undo);
+    assert_eq!(core.editions_open().len(), 1);
+}
+
+#[test]
+fn each_save_sends_the_copy_back_one_at_a_time_and_a_save_during_a_send_goes_after() {
+    let (mut core, _) = core();
+    let (dir, id) = f4_received(&mut core);
+    core.on_op_done(
+        id,
+        crate::ops::Outcome {
+            copy: Some(dir.join("site.css")),
+            ..Default::default()
+        },
+    );
+    let fx = core.on_edition_saved(&dir);
+    let first = sent(&mut core, &fx);
+    assert_eq!(
+        fx.ops[0].work,
+        crate::ops::Work::SendBack {
+            edition: dir.clone(),
+            file: www("/var/www/css/site.css"),
+        }
+    );
+    assert_eq!(
+        crate::ops::messages::title(&fx.ops[0].work),
+        "Renvoyer site.css"
+    );
+    // (saved twice more during the send: one send after it, of the last state)
+    assert!(core.on_edition_saved(&dir).ops.is_empty());
+    assert!(core.on_edition_saved(&dir).ops.is_empty());
+    let to = crate::ops::SendBackEnd::Sent {
+        to: www("/var/www/css/site.css"),
+    };
+    let fx = send_done(&mut core, first, to);
+    let second = sent(&mut core, &fx);
+    assert_ne!(first, second);
+    let fx = send_done(&mut core, second, crate::ops::SendBackEnd::Nothing);
+    assert!(fx.ops.is_empty(), "nothing saved meanwhile: no third send");
+    // (an edition this Hold does not know is left alone)
+    assert!(
+        core.on_edition_saved(&PathBuf::from(r"C:\x"))
+            .ops
+            .is_empty()
+    );
+}
+
+/// review-qa M1: a send back is « Not undone ». Its outcome names what it copied to the server,
+/// and Ctrl Z must not turn that into deleting the server's file just sent.
+#[test]
+fn a_send_back_done_is_not_undone() {
+    let (mut core, _) = core();
+    let (dir, id) = f4_received(&mut core);
+    core.on_op_done(
+        id,
+        crate::ops::Outcome {
+            copy: Some(dir.join("site.css")),
+            ..Default::default()
+        },
+    );
+    let fx = core.on_edition_saved(&dir);
+    let first = sent(&mut core, &fx);
+    let to = www("/var/www/css/site.css");
+    core.on_op_done(
+        first,
+        crate::ops::Outcome {
+            send_back: Some(crate::ops::SendBackEnd::Sent { to: to.clone() }),
+            done: vec![crate::ops::Done::Copied {
+                from: dir.join("site.css"),
+                to,
+                made: None,
+            }],
+            ..Default::default()
+        },
+    );
+    assert!(!core.snapshot().ops.can_undo);
+    assert!(core.act(crate::keymap::Action::Undo, 10, 1).ops.is_empty());
+}
+
+#[test]
+fn keep_both_moves_where_the_next_saves_go() {
+    let (mut core, _) = core();
+    let (dir, id) = f4_received(&mut core);
+    core.on_op_done(
+        id,
+        crate::ops::Outcome {
+            copy: Some(dir.join("site.css")),
+            ..Default::default()
+        },
+    );
+    let fx = core.on_edition_saved(&dir);
+    let first = sent(&mut core, &fx);
+    let both = www("/var/www/css/site (2).css");
+    send_done(
+        &mut core,
+        first,
+        crate::ops::SendBackEnd::Sent { to: both.clone() },
+    );
+    let fx = core.on_edition_saved(&dir);
+    assert!(
+        matches!(&fx.ops[0].work, crate::ops::Work::SendBack { file, .. } if *file == both),
+        "{:?}",
+        fx.ops[0].work
+    );
+}
+
+#[test]
+fn a_send_back_that_asks_shows_its_question_and_annuler_ends_it_not_sent() {
+    let (mut core, _) = core();
+    let (dir, id) = f4_received(&mut core);
+    core.on_op_done(
+        id,
+        crate::ops::Outcome {
+            copy: Some(dir.join("site.css")),
+            ..Default::default()
+        },
+    );
+    let fx = core.on_edition_saved(&dir);
+    let op = sent(&mut core, &fx);
+    core.on_op_send_back(op, crate::ops::SendBackQuestion::Changed, "site (2).css");
+    let question = core.snapshot().ops.question.expect("the question");
+    assert_eq!(
+        question,
+        crate::ops::view::QuestionView::SendBack {
+            op,
+            why: crate::ops::SendBackQuestion::Changed,
+            title: "Renvoyer site.css → vps-prod".into(),
+            text: "site.css a changé sur vps-prod depuis que vous l'avez ouvert.".into(),
+            note: None,
+            replace: "Remplacer quand même".into(),
+            free_name: "site (2).css".into(),
+        }
+    );
+    let fx = core.answer_send_back(op, None);
+    assert_eq!(fx.op_answers, vec![(op, OpAnswer::SendBack(None))]);
+    assert!(core.snapshot().ops.question.is_none());
+}
+
+#[test]
+fn the_question_when_hold_cannot_know_says_why_in_a_second_line() {
+    let (mut core, _) = core();
+    let (dir, id) = f4_received(&mut core);
+    core.on_op_done(
+        id,
+        crate::ops::Outcome {
+            copy: Some(dir.join("site.css")),
+            ..Default::default()
+        },
+    );
+    let fx = core.on_edition_saved(&dir);
+    let op = sent(&mut core, &fx);
+    core.on_op_send_back(op, crate::ops::SendBackQuestion::CannotKnow, "site (2).css");
+    let Some(crate::ops::view::QuestionView::SendBack {
+        text,
+        note,
+        replace,
+        ..
+    }) = core.snapshot().ops.question
+    else {
+        panic!("the question");
+    };
+    assert_eq!(
+        text,
+        "Hold ne peut pas savoir si site.css a changé sur vps-prod."
+    );
+    assert_eq!(
+        note.as_deref(),
+        Some(
+            "Le fichier fait plus de 16 Mo et vps-prod n'en donne pas d'empreinte : Hold le demande à chaque renvoi."
+        )
+    );
+    assert_eq!(replace, "Remplacer");
+    let fx = core.answer_send_back(op, Some(SendBackChoice::KeepBoth));
+    assert_eq!(
+        fx.op_answers,
+        vec![(op, OpAnswer::SendBack(Some(crate::ops::Resolve::KeepBoth)))]
+    );
+}
+
 /// vps-prod's applied fields, with another host (`touch`) and the name `name`.
 fn vps_changed(core: &Core, name: &str, touch: bool) -> Connection {
     let mut draft = core.connection(C1).unwrap().clone();

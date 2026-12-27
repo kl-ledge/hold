@@ -6,8 +6,9 @@
 //!
 //! Inert while no kind is offered: no session is open, so no remote path reaches it.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hold_core::links::LinkFacts;
@@ -15,9 +16,11 @@ use hold_core::ops::queue::Lanes;
 use hold_core::ops::{CutCopy, Done, Failure, Outcome, Source, Stamp, Step, Work};
 use hold_core::remote::{ConnectionId, RemoteKind, RemoteLocation};
 
+use crate::edition::{Edition, Editions};
 use crate::ops::{Looked, OpCtl, OpSource};
 use crate::remote::{RemoteDirs, RemoteError, Session};
 use crate::remote_copy::{self, FreeSpace, Scratch};
+use crate::remote_edit;
 use crate::remote_journal::{self, Reconciled};
 use crate::temp::TempDir;
 
@@ -36,7 +39,7 @@ pub struct Received {
 }
 
 /// A remote path's session, and the path on its server.
-type OnServer = (Arc<dyn Session>, String);
+pub(crate) type OnServer = (Arc<dyn Session>, String);
 
 /// The [`OpSource`] of the remote files: their operations go to their connection's session,
 /// every other one to `inner`.
@@ -53,6 +56,10 @@ pub struct RemoteOps {
     pub(crate) journals: Option<PathBuf>,
     /// Where the files received to be opened go (Entrée); none: they are refused.
     pub(crate) received: Option<Received>,
+    /// Where the copies to change go (F4); none: F4 on a server's file is refused.
+    pub(crate) editions: Option<Editions>,
+    /// The editions this Hold made, by folder: held (their `.instance` locked) while it runs.
+    pub(crate) held: Mutex<HashMap<PathBuf, Edition>>,
 }
 
 impl RemoteOps {
@@ -70,7 +77,18 @@ impl RemoteOps {
             scratch: None,
             journals: None,
             received: None,
+            editions: None,
+            held: Mutex::default(),
         }
+    }
+
+    /// The files of a server changed with F4 are received in an edition of `editions`
+    /// (`%LOCALAPPDATA%\Hold\Édition`), and sent back from it. The free space is asked about as
+    /// for Enter's ([`Received::free`]), when there is one.
+    #[must_use]
+    pub fn with_editions(mut self, editions: Editions) -> Self {
+        self.editions = Some(editions);
+        self
     }
 
     /// The files received to be opened go where `received` says (« Recevoir index.html pour
@@ -122,7 +140,7 @@ impl RemoteOps {
     }
 
     /// The session of the remote path `path`, and the path on its server.
-    fn session(&self, path: &Path) -> Option<Result<OnServer, RemoteError>> {
+    pub(crate) fn session(&self, path: &Path) -> Option<Result<OnServer, RemoteError>> {
         let at = RemoteLocation::from_path(path)?;
         Some(match self.dirs.session(at.connection) {
             Some(session) => Ok((session, at.path)),
@@ -145,7 +163,7 @@ pub(crate) fn last_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-fn failure(name: &str, error: &RemoteError) -> Failure {
+pub(crate) fn failure(name: &str, error: &RemoteError) -> Failure {
     Failure {
         name: name.to_string(),
         message: error.message(),
@@ -153,7 +171,7 @@ fn failure(name: &str, error: &RemoteError) -> Failure {
     }
 }
 
-fn fatal(error: &RemoteError) -> Outcome {
+pub(crate) fn fatal(error: &RemoteError) -> Outcome {
     Outcome {
         fatal: Some(error.message()),
         ..Outcome::default()
@@ -234,6 +252,10 @@ fn run_remote(this: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
         }
         Work::Transfer { .. } => return remote_copy::transfer(this, work, ctl),
         Work::Receive { file, .. } => return receive(this, file, ctl),
+        Work::ReceiveToEdit { file, .. } => return remote_edit::receive_to_edit(this, file, ctl),
+        Work::SendBack { edition, file } => {
+            return remote_edit::send_back(this, edition, file, ctl);
+        }
         Work::Delete { sources, seen } => {
             for Source { path, name, .. } in sources {
                 let (session, at) = match this.session(path) {
@@ -375,7 +397,7 @@ const RESERVED: [&str; 22] = [
 /// name it would read as another's (ending in a dot or a space) loses that end; a device's name
 /// (`CON`, `nul.txt`) takes a `_` before it, and a long one is cut in its stem, its extension
 /// kept.
-fn local_name(name: &str) -> String {
+pub(crate) fn local_name(name: &str) -> String {
     let kept: String = name
         .chars()
         .map(|c| match c {
