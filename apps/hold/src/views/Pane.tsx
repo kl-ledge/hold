@@ -132,11 +132,11 @@ export function Pane({
   const lostHere = here !== null && isLost(connections, here.id);
   // its session: the lost line and « Reconnecter », « répond lentement » after the count
   const session = here === null ? undefined : connections.sessions.find((s) => s.id === here.id);
-  // « Annuler » on « Connexion à vps-prod… »: the session joined gives up (found by its title until the view names
-  // it); an SMB server's probe is left by going back, which makes its listing moot (dev-back, PR 3)
+  // « Annuler » on « Connexion à vps-prod… »: the session joined gives up; an SMB server's probe is left by going
+  // back, which makes its listing moot (dev-back, PR 3)
   const cancelOf = (c: ConnectingView) => {
-    const joined = connections.sessions.find((s) => s.state.kind === "connecting" && s.title === c.title);
-    return joined === undefined ? () => act("back") : () => send("remote_cancel", intents.remoteCancel(joined.id));
+    const id = c.connection;
+    return id === null ? () => act("back") : () => send("remote_cancel", intents.remoteCancel(id));
   };
   const cache = useRowCache(tab);
   const section = useRef<HTMLElement>(null);

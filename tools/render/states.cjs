@@ -604,6 +604,7 @@ const LOT3 = {
       title: "Connexion à vps-prod…",
       target: "deploy@vps-prod.exemple.fr:22",
       step: "Authentification par la clé id_ed25519",
+      connection: "c1",
     };
     tab.summary = "Connexion…";
     Object.assign(s.connections.sessions[0], { state: { kind: "connecting", step: null }, title: "Connexion à vps-prod…" });
