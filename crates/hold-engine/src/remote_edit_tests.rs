@@ -184,6 +184,46 @@ fn a_save_sends_the_copy_back_and_keeps_the_old_file_aside() {
     assert!(journal.settled(&crate::edition::hash_file(&copy).unwrap().0));
 }
 
+/// review-qa M2: a server's file named like one of Hold's own files in the edition's folder
+/// (the send's snapshot, the journal or its write beside, the lock) gets its copy under another
+/// name, so the send or the journal never overwrites the changes.
+#[test]
+fn a_file_named_like_hold_s_own_files_keeps_its_changes() {
+    for (i, name) in [".renvoi", "edition.json.new", "Edition.JSON", ".instance"]
+        .into_iter()
+        .enumerate()
+    {
+        let s = setup(&format!("own-name-{i}"));
+        let file = format!("/etc/nginx/{name}");
+        s.server.put(&file, b"worker 1;");
+        let work = Work::ReceiveToEdit {
+            file: at(&file),
+            size: 9,
+        };
+        let outcome = s.ops.run(&work, &ctl());
+        assert!(outcome.failed.is_empty(), "{name}: {:?}", outcome.failed);
+        let copy = outcome.copy.expect("a copy to change");
+        assert_eq!(copy.file_name().unwrap(), &*format!("_{name}"));
+        let dir = copy.parent().unwrap().to_path_buf();
+        assert_eq!(std::fs::read(&copy).unwrap(), b"worker 1;", "{name}");
+        assert_eq!(Journal::read(&dir).unwrap().copy, format!("_{name}"));
+        std::fs::write(&copy, b"worker 4;").unwrap();
+        let work = Work::SendBack {
+            edition: dir.clone(),
+            file: at(&file),
+        };
+        let (ctl, _) = answering(None);
+        let outcome = s.ops.run(&work, &ctl);
+        assert_eq!(
+            outcome.send_back,
+            Some(SendBackEnd::Sent { to: at(&file) }),
+            "{name}"
+        );
+        assert_eq!(std::fs::read(&copy).unwrap(), b"worker 4;", "{name}");
+        assert_eq!(s.server.file(&file).unwrap(), b"worker 4;", "{name}");
+    }
+}
+
 #[test]
 fn a_save_of_what_was_sent_or_received_sends_nothing() {
     let s = setup("nothing");

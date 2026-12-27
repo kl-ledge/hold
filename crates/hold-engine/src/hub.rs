@@ -2376,10 +2376,10 @@ impl Inner {
     }
 }
 
-/// The tab under which the finder runs Ctrl F's search in the open folder: none has this id.
 /// How long the copy of an edition stays unchanged before its save is taken as done.
 const SAVE_QUIET: Duration = Duration::from_millis(500);
 
+/// The tab under which the finder runs Ctrl F's search in the open folder: none has this id.
 const FIELD_TAB: TabId = TabId(u64::MAX);
 
 /// Ctrl F's search in the open folder, into the state, through the queue: one sink a search.
