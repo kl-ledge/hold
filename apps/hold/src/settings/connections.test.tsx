@@ -391,7 +391,19 @@ test("« Créer » and « Dupliquer » show the new connection before the snapsh
   // the snapshot lists it: still on it
   const listed = {
     ...connections,
-    list: [...connections.list, { id: "c9", name: "photos 2 (nas)", kind: "smb" as const, group: null, address: "\\\\nas\\photos2" }],
+    list: [
+      ...connections.list,
+      {
+        id: "c9",
+        name: "photos 2 (nas)",
+        kind: "smb" as const,
+        group: null,
+        address: "\\\\nas\\photos2",
+        letter: null,
+        inDrives: false,
+        ftps: false,
+      },
+    ],
   };
   await again({ view: listed });
   expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", "photos 2 (nas)");
@@ -429,7 +441,11 @@ test("↑ ↓ pass over a folded group's rows (review-qa2 m3)", async () => {
   const view: ConnectionsView = {
     ...connections,
     // in the list's order vps comes between them; on screen Travail, folded, hides it
-    list: [connections.list[0]!, { id: "c3", name: "vps", kind: "smb", group: "Travail", address: "\\\\vps\\www" }, connections.list[1]!],
+    list: [
+      connections.list[0]!,
+      { id: "c3", name: "vps", kind: "smb", group: "Travail", address: "\\\\vps\\www", letter: null, inDrives: false, ftps: false },
+      connections.list[1]!,
+    ],
   };
   forms.c3 = { ...forms.c2, id: "c3", name: "vps", group: "Travail" };
   await shown({ view });
