@@ -87,7 +87,6 @@ impl DirSource for WinDirs {
         self.list_placed(dir, batch, cancelled, &mut |_| {}, on_batch)
     }
 
-    /// On the disk, told as soon as Windows opens the folder: its entries may be slow to come.
     fn list_placed(
         &self,
         dir: &Path,
@@ -96,14 +95,35 @@ impl DirSource for WinDirs {
         on_place: &mut dyn FnMut(Place),
         on_batch: &mut dyn FnMut(Vec<Entry>),
     ) -> Result<usize, ListError> {
+        self.list_stepped(dir, batch, cancelled, &mut |_| {}, on_place, on_batch)
+    }
+
+    /// On the disk, told as soon as Windows opens the folder: its entries may be slow to come;
+    /// on an SMB server, each step on the way.
+    fn list_stepped(
+        &self,
+        dir: &Path,
+        batch: usize,
+        cancelled: &dyn Fn() -> bool,
+        on_step: &mut dyn FnMut(&'static str),
+        on_place: &mut dyn FnMut(Place),
+        on_batch: &mut dyn FnMut(Vec<Entry>),
+    ) -> Result<usize, ListError> {
         // each new type's registry entries are read here, on the listing's worker, so that
         // the rows' icon keys never read the registry under the state's lock
         let mut types = HashSet::new();
         let mut opened = || on_place(Place::Disk);
-        hold_win::listing::list_dir_opened(dir, batch, cancelled, &mut opened, &mut |entries| {
-            learn_types(&entries, &mut types);
-            on_batch(entries);
-        })
+        hold_win::listing::list_dir_opened(
+            dir,
+            batch,
+            cancelled,
+            on_step,
+            &mut opened,
+            &mut |entries| {
+                learn_types(&entries, &mut types);
+                on_batch(entries);
+            },
+        )
     }
 }
 

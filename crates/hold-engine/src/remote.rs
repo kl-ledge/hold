@@ -145,10 +145,20 @@ impl DirSource for RemoteDirs {
         on_place: &mut dyn FnMut(Place),
         on_batch: &mut dyn FnMut(Vec<Entry>),
     ) -> Result<usize, ListError> {
+        self.list_stepped(dir, batch, cancelled, &mut |_| {}, on_place, on_batch)
+    }
+
+    fn list_stepped(
+        &self,
+        dir: &Path,
+        batch: usize,
+        cancelled: &dyn Fn() -> bool,
+        on_step: &mut dyn FnMut(&'static str),
+        on_place: &mut dyn FnMut(Place),
+        on_batch: &mut dyn FnMut(Vec<Entry>),
+    ) -> Result<usize, ListError> {
         let Some(at) = RemoteLocation::from_path(dir) else {
-            return self
-                .inner
-                .list_placed(dir, batch, cancelled, on_place, on_batch);
+            return (self.inner).list_stepped(dir, batch, cancelled, on_step, on_place, on_batch);
         };
         // (no session: the connection is not open, which the state says before it lists)
         let session = lock(&self.sessions).get(&at.connection).cloned();

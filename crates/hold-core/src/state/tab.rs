@@ -709,6 +709,9 @@ pub(crate) struct Tab {
     pub listed: bool,
     /// The generation of the listing under way, if one is (a sort then sorts it as it goes).
     pub reading: Option<u64>,
+    /// The step that listing reached on its way to an SMB server (« Sonde du serveur »), until
+    /// the folder opens.
+    pub step: Option<(u64, String)>,
     pub fallback: Option<Fallback>,
     pub missing: Missing,
     pub alert: Option<Alert>,
@@ -776,6 +779,7 @@ impl Tab {
             order_from: 0,
             listed: false,
             reading: None,
+            step: None,
             fallback: None,
             missing: Missing::Alert,
             alert: None,
