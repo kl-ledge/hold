@@ -523,15 +523,30 @@ where
             step(steps::AGENT);
             told = true;
         }
-        if ways.take(
-            handle
-                .authenticate_publickey_with(user, key, rsa, agent)
-                .await,
-        )? {
+        let answer = handle
+            .authenticate_publickey_with(user, key, rsa, agent)
+            .await;
+        let Some(answer) = from_agent(answer) else {
+            continue;
+        };
+        if ways.take(answer)? {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+/// One answer for a key of the agent, `None` when the agent did not sign: a FIDO key not
+/// touched, a confirmation refused (`ssh-add -c`), a locked agent. That key is passed and the
+/// next one tried, as `ssh` does; only the connection lost on the way stops signing in
+/// (review-qa's N1).
+fn from_agent(
+    answer: Result<AuthResult, russh::AgentAuthError>,
+) -> Option<Result<AuthResult, russh::AgentAuthError>> {
+    match answer {
+        Err(russh::AgentAuthError::Key(_)) => None,
+        answer => Some(answer),
+    }
 }
 
 /// The connection's own key ([`SftpAuth::Key`]), opened with its passphrase when it has one.
@@ -578,4 +593,22 @@ fn file_name(path: &std::path::Path) -> String {
         || path.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_the_agent_does_not_sign_passes_to_the_next_and_only_a_lost_connection_stops() {
+        // (review-qa's N1: an agent that would not sign stopped everything on « injoignable »)
+        let mut ways = Ways { password: true };
+        let unsigned = Err(russh::AgentAuthError::Key(russh::keys::Error::AgentFailure));
+        assert!(from_agent(unsigned).is_none());
+        let signed = from_agent(Ok(AuthResult::Success)).expect("an answer");
+        assert_eq!(ways.take(signed), Ok(true));
+        let lost =
+            from_agent(Err(russh::AgentAuthError::Send(russh::SendError {}))).expect("an answer");
+        assert_eq!(ways.take(lost), Err(Refusal::Unreachable));
+    }
 }
