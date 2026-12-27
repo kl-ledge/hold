@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use hold_core::entry::{Entry, EntryKind};
 use hold_core::listing::ListError;
 use hold_core::ops::queue::Lanes;
-use hold_core::ops::{Done, Outcome, Source, Work};
+use hold_core::ops::{Done, Outcome, Source, Step, Work};
 use hold_core::remote::{Connection, ConnectionId, RemoteKind, RemoteLocation};
 
 use super::*;
@@ -219,4 +219,54 @@ fn a_taken_name_on_the_server_is_the_exact_one() {
     );
     assert_eq!(s.ops.name_taken(&at("/var/www/INDEX.html")), None);
     assert!(s.ops.look(&at("/var/www")).unwrap().is_dir);
+}
+
+#[test]
+fn ctrl_z_of_a_rename_on_the_server_gives_the_old_name_back_unless_taken() {
+    let s = setup(true);
+    let renamed = s.ops.run(
+        &Work::Rename {
+            from: at("/var/www/index.html"),
+            to: at("/var/www/accueil.html"),
+        },
+        &ctl(),
+    );
+    let seen = renamed.seen[0].1;
+    let back = Work::Steps(vec![Step::Rename {
+        from: at("/var/www/accueil.html"),
+        to: at("/var/www/index.html"),
+        seen: Some(seen),
+    }]);
+    // its old name taken meanwhile: nothing replaced, counted
+    s.server.put("/var/www/index.html", b"autre");
+    let outcome = s.ops.run(&back, &ctl());
+    assert_eq!((outcome.changed, outcome.done.len()), (1, 0));
+    assert_eq!(s.server.file("/var/www/index.html").unwrap(), b"autre");
+    // free again: back
+    s.ops.run(
+        &Work::Rename {
+            from: at("/var/www/index.html"),
+            to: at("/var/www/autre.html"),
+        },
+        &ctl(),
+    );
+    let outcome = s.ops.run(&back, &ctl());
+    assert!(matches!(outcome.done[..], [Done::Renamed { .. }]));
+    assert_eq!(s.server.file("/var/www/index.html").unwrap(), b"<html>");
+    // the item changed since: left as it is
+    s.server.put("/var/www/index.html", b"<html> changed");
+    let changed = Work::Steps(vec![Step::Rename {
+        from: at("/var/www/index.html"),
+        to: at("/var/www/accueil.html"),
+        seen: Some(seen),
+    }]);
+    let outcome = s.ops.run(&changed, &ctl());
+    assert_eq!((outcome.changed, outcome.done.len()), (1, 0));
+    // what would go to a recycle bin stays: a server has none
+    let outcome = s.ops.run(
+        &Work::Steps(vec![Step::Recycle(at("/var/www/index.html"), None)]),
+        &ctl(),
+    );
+    assert_eq!(outcome.failed[0].name, "index.html");
+    assert!(s.server.file("/var/www/index.html").is_some());
 }

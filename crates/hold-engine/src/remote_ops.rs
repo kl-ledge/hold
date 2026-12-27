@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use hold_core::links::LinkFacts;
 use hold_core::ops::queue::Lanes;
-use hold_core::ops::{CutCopy, Done, Failure, Outcome, Source, Stamp, Work};
+use hold_core::ops::{CutCopy, Done, Failure, Outcome, Source, Stamp, Step, Work};
 use hold_core::remote::{ConnectionId, RemoteKind, RemoteLocation};
 
 use crate::ops::{Looked, OpCtl, OpSource};
@@ -213,13 +213,22 @@ fn run_remote(this: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
                     Some(Err(e)) => return fatal(&e),
                     None => return fatal(&RemoteError::Unsupported),
                 };
-                // (an agent's deletion: only what it saw; a server gives no file number)
+                // (an agent's deletion, a Ctrl Z's: only what it saw. A server gives no file
+                // number, so a folder is never known for sure: it goes only while empty)
+                let mut only_empty = false;
                 if let Some((_, was)) = seen.iter().find(|(p, _)| p == path) {
                     let now = session.stat(&at).ok().flatten();
-                    if !now.is_some_and(|now| was.surely(&now)) {
+                    only_empty = was.dir && now.is_some_and(|now| was.same_item(&now));
+                    if !only_empty && !now.is_some_and(|now| was.surely(&now)) {
                         outcome.changed += 1;
                         continue;
                     }
+                }
+                if only_empty {
+                    if session.remove_dir(&at).is_err() {
+                        outcome.changed += 1;
+                    }
+                    continue;
                 }
                 match delete_all(session.as_ref(), &at, ctl) {
                     Ok(()) => {}
@@ -231,9 +240,86 @@ fn run_remote(this: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
                 }
             }
         }
+        Work::Steps(steps) => {
+            for step in steps {
+                if ctl.cancelled() {
+                    outcome.cancelled = true;
+                    break;
+                }
+                undo_step(this, step, &mut outcome);
+            }
+        }
         _ => return fatal(&RemoteError::Unsupported),
     }
     outcome
+}
+
+/// One step of a Ctrl Z on a server. A rename goes back by the rename that never replaces:
+/// not when the item changed since or its old name was taken, which is counted. A server has
+/// no recycle bin: what a step would send there stays, said (the state asks for a permanent
+/// deletion instead).
+fn undo_step(this: &RemoteOps, step: &Step, outcome: &mut Outcome) {
+    match step {
+        Step::Rename { from, to, seen } => {
+            let (Some(found), Some(back)) = (this.session(from), RemoteLocation::from_path(to))
+            else {
+                outcome
+                    .failed
+                    .push(failure(&to.to_string_lossy(), &RemoteError::Unsupported));
+                return;
+            };
+            let (session, now) = match found {
+                Ok(found) => found,
+                Err(e) => {
+                    outcome.failed.push(failure(last_name(&back.path), &e));
+                    return;
+                }
+            };
+            let here = session.stat(&now).ok().flatten();
+            let same = match (here, seen) {
+                (Some(here), Some(seen)) => seen.same_item(&here),
+                (Some(_), None) => true,
+                (None, _) => false,
+            };
+            if !same {
+                outcome.changed += 1;
+                return;
+            }
+            match session.rename(&now, &back.path) {
+                Ok(()) => {
+                    outcome.done.push(Done::Renamed {
+                        from: from.clone(),
+                        to: to.clone(),
+                    });
+                    if let Ok(Some(stamp)) = session.stat(&back.path) {
+                        outcome.seen.push((to.clone(), stamp));
+                    }
+                }
+                Err(RemoteError::Exists) => outcome.changed += 1,
+                Err(e) => outcome.failed.push(failure(last_name(&now), &e)),
+            }
+        }
+        other => {
+            let name = undo_name(other);
+            outcome
+                .failed
+                .push(failure(&name, &RemoteError::Unsupported));
+        }
+    }
+}
+
+/// The name a step is about, for its failure line.
+fn undo_name(step: &Step) -> String {
+    let path = match step {
+        Step::Recycle(path, _) => path,
+        Step::RecycleCopy { path, .. } | Step::RecycleMade { path, .. } => path,
+        Step::Restore { to, .. } | Step::Move { to, .. } | Step::Rename { to, .. } => to,
+        Step::RenameAll { dir, .. } => dir,
+    };
+    RemoteLocation::from_path(path).map_or_else(
+        || path.to_string_lossy().into_owned(),
+        |at| last_name(&at.path).to_string(),
+    )
 }
 
 impl OpSource for RemoteOps {

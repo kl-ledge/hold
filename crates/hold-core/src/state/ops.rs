@@ -39,10 +39,11 @@ use crate::ops::view::{
 };
 use crate::ops::{
     About, ArchiveEdit, Done, Failure, Mode, OnConflict, OpId, Outcome, Progress, Resolve, Source,
-    Stamp, Work,
+    Stamp, Step, Work,
 };
 use crate::path;
 use crate::plain;
+use crate::remote::RemoteLocation;
 use crate::update::UpdateView;
 
 /// An operation to carry out: `short` ones start at once on a worker (a rename, a creation, a
@@ -427,6 +428,18 @@ pub(crate) struct Ops {
     pub(super) cut_shown: bool,
     /// The cut copies resumed, until their operation ends: one that did not happen comes back.
     pub(super) resuming: Vec<super::cut::Cut>,
+    /// A Ctrl Z that deletes on a server, which has no recycle bin: the « Supprimer
+    /// définitivement » window it opened (its number), the operation undone, and what each item
+    /// was left as. The window closed without it, the operation can be undone again.
+    undo_delete: Option<UndoDelete>,
+}
+
+/// A Ctrl Z waiting for the « Supprimer définitivement » window (sources distantes).
+#[derive(Debug)]
+struct UndoDelete {
+    check: u64,
+    record: Box<Record>,
+    seen: Vec<(PathBuf, Stamp)>,
 }
 
 /// An operation that did nothing, for want of its archive's password: to start again as it was.
@@ -641,6 +654,7 @@ impl Core {
         sources: Vec<Source>,
         field: Option<FieldView>,
     ) {
+        self.give_back_undo_delete();
         self.ops.next_check += 1;
         // (whole archives are files of the disk, wherever the tab is)
         let out = match kind {
@@ -1062,6 +1076,7 @@ impl Core {
         if let Some(d) = self.ops.dialog.as_ref().filter(|d| !d.quiet) {
             if (d.check..=d.shown).contains(&shown) {
                 self.ops.dialog = None;
+                self.give_back_undo_delete();
             }
             return Effects::default();
         }
@@ -1278,10 +1293,23 @@ impl Core {
                 }
                 works
             }
-            DialogKind::Delete => vec![Work::Delete {
-                sources: d.sources.clone(),
-                seen: Vec::new(),
-            }],
+            DialogKind::Delete => {
+                if let Some(undo) = self.ops.undo_delete.take_if(|u| u.check == d.check) {
+                    let work = Work::Delete {
+                        sources: d.sources.clone(),
+                        seen: undo.seen,
+                    };
+                    let tab = d.tab;
+                    self.ops.dialog = None;
+                    self.start_op(work, tab, Origin::Undo(undo.record), false, &mut fx);
+                    self.tick_ops();
+                    return fx;
+                }
+                vec![Work::Delete {
+                    sources: d.sources.clone(),
+                    seen: Vec::new(),
+                }]
+            }
             // (their own commands: `password_submit`, `account_submit`)
             DialogKind::Password | DialogKind::Account => return fx,
             DialogKind::Quit => {
@@ -2321,6 +2349,58 @@ impl Core {
             return;
         };
         let steps = inverse(&record.done, &record.seen);
+        // (a server has no recycle bin: what the undo takes away there is deleted for good,
+        // through the « Supprimer définitivement » window, only while it is as it was left)
+        let (gone, steps): (Vec<Step>, Vec<Step>) =
+            steps.into_iter().partition(|step| match step {
+                Step::Recycle(path, _)
+                | Step::RecycleCopy { path, .. }
+                | Step::RecycleMade { path, .. } => RemoteLocation::from_path(path).is_some(),
+                _ => false,
+            });
+        if !gone.is_empty() {
+            let (p, t) = self.active();
+            let mut sources = Vec::new();
+            let mut seen = Vec::new();
+            for step in gone {
+                let (path, stamp) = match step {
+                    Step::Recycle(path, stamp)
+                    | Step::RecycleCopy {
+                        path, seen: stamp, ..
+                    }
+                    | Step::RecycleMade {
+                        path, seen: stamp, ..
+                    } => (path, stamp),
+                    _ => continue,
+                };
+                let Some(stamp) = stamp else { continue };
+                sources.push(Source {
+                    name: path::file_name(&path).unwrap_or_default().to_string(),
+                    is_dir: stamp.dir,
+                    path: path.clone(),
+                });
+                seen.push((path, stamp));
+            }
+            // (nothing it can know as it was left: nothing is deleted)
+            if sources.is_empty() {
+                self.ops.history.give_back_undo(record);
+                return;
+            }
+            self.open_delete_of(p, t, sources, true, fx);
+            if let Some(d) = &self.ops.dialog {
+                self.ops.undo_delete = Some(UndoDelete {
+                    check: d.check,
+                    record: Box::new(record),
+                    seen,
+                });
+            }
+            // (what else the undo does, a server's rename say, goes as it is)
+            if !steps.is_empty() {
+                let tab = self.tab(p, t).id;
+                self.start_op(Work::Steps(steps), tab, Origin::New, false, fx);
+            }
+            return;
+        }
         let tab = self.tab(self.active().0, self.active().1).id;
         self.start_op(
             Work::Steps(steps),
@@ -2329,6 +2409,14 @@ impl Core {
             false,
             fx,
         );
+    }
+
+    /// The undo a « Supprimer définitivement » window waited for, closed without it: it can be
+    /// asked again.
+    fn give_back_undo_delete(&mut self) {
+        if let Some(undo) = self.ops.undo_delete.take() {
+            self.ops.history.give_back_undo(*undo.record);
+        }
     }
 
     /// Ctrl Y: the last operation undone is done again as it was asked, its conflicts
