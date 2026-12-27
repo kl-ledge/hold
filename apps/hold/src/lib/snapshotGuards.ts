@@ -95,6 +95,7 @@ const UNIT_ACTIONS: readonly string[] = [
   "driveRoot",
   "drivesLeft",
   "drivesRight",
+  "disconnect",
   "editPath",
   "refresh",
   "first",

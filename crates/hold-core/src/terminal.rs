@@ -177,6 +177,71 @@ pub fn command(terminal: &Terminal, dir: &Path) -> Command {
     }
 }
 
+/// Ctrl Alt T on an SFTP pane (sources distantes, « Le volet »): `ssh` on its server, in its
+/// folder. Nothing secret: a password is typed in the terminal, as `ssh` asks it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ssh {
+    /// The host, or a name of `~/.ssh/config`.
+    pub host: String,
+    /// The port; 22 is not written.
+    pub port: u16,
+    /// The user; empty: `ssh`'s own (`~/.ssh/config`, else the Windows one).
+    pub user: String,
+    /// The key file of a connection that signs in with one.
+    pub key: Option<String>,
+    /// The folder on the server, from `/`.
+    pub dir: String,
+}
+
+/// The command that opens a terminal of `host` with `ssh` on `ssh`'s server, a shell started
+/// in its folder; the program starts in the local folder `dir` (none: Windows' own).
+pub fn ssh_command(host: TerminalHost, ssh: &Ssh, dir: &Path) -> Command {
+    let mut line: Vec<OsString> = vec!["ssh.exe".into(), "-t".into()];
+    if ssh.port != 22 {
+        line.extend(["-p".into(), ssh.port.to_string().into()]);
+    }
+    if let Some(key) = &ssh.key {
+        line.extend(["-i".into(), key.into()]);
+    }
+    if !ssh.user.is_empty() {
+        line.extend(["-l".into(), ssh.user.as_str().into()]);
+    }
+    line.extend([
+        "--".into(),
+        ssh.host.as_str().into(),
+        format!("cd {} && exec $SHELL -l", remote_folder(&ssh.dir)).into(),
+    ]);
+    match host {
+        TerminalHost::Wt => {
+            let mut args: Vec<OsString> = Vec::new();
+            if !dir.as_os_str().is_empty() {
+                args.extend(["-d".into(), dir.into()]);
+            }
+            args.extend(line);
+            Command {
+                program: "wt.exe",
+                args: args.iter().map(wt_escaped).collect(),
+            }
+        }
+        TerminalHost::Console => Command {
+            program: "conhost.exe",
+            args: line,
+        },
+    }
+}
+
+/// The folder `dir` as the server's shell reads it: between single quotes (each of its own
+/// written `'\''`), but for a home folder `/~` (the account's, which a chrooted server calls
+/// `/` and others resolve), which is `~` outside the quotes so that the shell gives it.
+fn remote_folder(dir: &str) -> String {
+    let quoted = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
+    match dir.strip_prefix("/~") {
+        Some("" | "/") => "~".to_string(),
+        Some(rest) if rest.starts_with('/') => format!("~/{}", quoted(&rest[1..])),
+        _ => quoted(dir),
+    }
+}
+
 /// `arg` with each `;` written `\;`, as Windows Terminal reads it.
 fn wt_escaped(arg: &OsString) -> OsString {
     let mut out = OsString::new();
@@ -216,6 +281,70 @@ mod tests {
             ["wsl.exe", "--cd", r"D:\a;b"],
             "the console reads it as it is"
         );
+    }
+
+    #[test]
+    fn a_home_folder_on_a_server_is_the_shell_s_own() {
+        // (review-qa's C8: `cd '/~/www'` named a folder that is not there)
+        assert_eq!(remote_folder("/~"), "~");
+        assert_eq!(remote_folder("/~/"), "~");
+        assert_eq!(remote_folder("/~/www"), "~/'www'");
+        assert_eq!(remote_folder("/~/l'été"), r"~/'l'\''été'");
+        assert_eq!(remote_folder("/var/www"), "'/var/www'");
+        assert_eq!(remote_folder("/~x"), "'/~x'");
+        // (never what the shell would run: `$(…)` stays inside the quotes)
+        assert_eq!(remote_folder("/~/$(rm)"), "~/'$(rm)'");
+    }
+
+    #[test]
+    fn ctrl_alt_t_on_a_server_is_ssh_in_its_folder() {
+        let mut ssh = Ssh {
+            host: "vps-prod.exemple.fr".into(),
+            port: 22,
+            user: "deploy".into(),
+            key: None,
+            dir: "/var/www/l'été".into(),
+        };
+        let c = ssh_command(TerminalHost::Wt, &ssh, Path::new(r"D:\Projets"));
+        assert_eq!(c.program, "wt.exe");
+        assert_eq!(
+            c.args,
+            [
+                "-d",
+                r"D:\Projets",
+                "ssh.exe",
+                "-t",
+                "-l",
+                "deploy",
+                "--",
+                "vps-prod.exemple.fr",
+                r"cd '/var/www/l'\''été' && exec $SHELL -l"
+            ]
+        );
+        ssh.port = 2222;
+        ssh.user.clear();
+        ssh.key = Some(r"C:\Users\moi\.ssh\id_ed25519".into());
+        ssh.dir = "/srv/a;b".into();
+        let c = ssh_command(TerminalHost::Console, &ssh, Path::new(""));
+        assert_eq!(c.program, "conhost.exe");
+        assert_eq!(
+            c.args,
+            [
+                "ssh.exe",
+                "-t",
+                "-p",
+                "2222",
+                "-i",
+                r"C:\Users\moi\.ssh\id_ed25519",
+                "--",
+                "vps-prod.exemple.fr",
+                "cd '/srv/a;b' && exec $SHELL -l"
+            ]
+        );
+        // (Windows Terminal: its `;` escaped, no `-d` without a local folder)
+        let c = ssh_command(TerminalHost::Wt, &ssh, Path::new(""));
+        assert_eq!(c.args[0], "ssh.exe");
+        assert_eq!(c.args.last().unwrap(), r"cd '/srv/a\;b' && exec $SHELL -l");
     }
 
     #[test]

@@ -708,7 +708,11 @@ impl OpCtl {
     pub(crate) fn watch(&self, watch: impl Fn(&Progress) + Send + 'static) {
         *lock(&self.0.shared.watch) = Some(Box::new(watch));
     }
+}
 
+// (Linux too: the remote operations are tested there, PR 7)
+#[cfg(test)]
+impl OpCtl {
     /// A handle for a test of a source alone: its conflicts answered by `answer`, the room
     /// question by « Copier quand même ».
     pub(crate) fn answering(

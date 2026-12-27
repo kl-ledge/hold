@@ -1,0 +1,20 @@
+[package]
+name = "hold-remote"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+hold-core.workspace = true
+hold-engine.workspace = true
+# SFTP (sftp.rs, from rustyfiles): pure Rust SSH on ring, already here through rustls; aws-lc-rs,
+# russh's default, wants CMake and NASM
+russh = { version = "0.67", default-features = false, features = ["ring", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
+russh-sftp = "4"
+sha2.workspace = true
+# (the runtime of choice 5: two workers, started at the first remote connection)
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,34 @@
+# The servers the remote sources are tested against (plan, « Les tests sans vrai serveur »):
+# SFTP for PR 7; S3 (MinIO) and FTP come with their PRs. Started by up.sh, never by hand: it
+# checks the subnet below is free and makes the key and password of the test accounts, which
+# never enter git (keys/).
+#
+# The subnet is declared, never chosen by Docker, so that it never
+# collides with a network the machine already uses.
+name: hold-remote-test
+
+services:
+  sftp:
+    # OpenSSH's sftp-server: rename never replaces, statvfs@openssh.com, no check-file
+    image: atmoz/sftp:alpine@sha256:cf3fbb95fb4577657af5962164a3dc020df68d56ad416014f5b9fafdec62dbb3
+    # `mdp`: a password account; `cle`: a key account (its key below); each with `depot`, the
+    # folder it can write in (its home is root's, as OpenSSH's chroot wants)
+    command:
+      - "mdp:${HOLD_SFTP_PASSWORD:?run tools/remote-test/up.sh}:1001:100:depot"
+      - "cle::1002:100:depot"
+    volumes:
+      - ./keys/cle.pub:/home/cle/.ssh/keys/cle.pub:ro
+    ports:
+      - "127.0.0.1:2222:22"
+    networks:
+      hold-remote-test:
+        ipv4_address: 10.80.15.10
+
+networks:
+  hold-remote-test:
+    name: hold-remote-test
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 10.80.15.0/24
+          gateway: 10.80.15.1

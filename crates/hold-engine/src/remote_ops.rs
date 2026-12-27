@@ -1,0 +1,592 @@
+//! The operations on remote files (sources distantes, PR 7): [`RemoteOps`] is the [`OpSource`]
+//! that sends an operation touching a remote path (`<sftp c1>/var/www`, decision 162) to its
+//! connection's [`Session`], and every other one to the source it wraps (the disk, `hold-win`),
+//! as [`RemoteDirs`] does for the listings. A remote path's lane is its connection
+//! ([`Lanes::connections`]): one operation at a time on each.
+//!
+//! Inert while no kind is offered: no session is open, so no remote path reaches it.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use hold_core::links::LinkFacts;
+use hold_core::ops::queue::Lanes;
+use hold_core::ops::{CutCopy, Done, Failure, Outcome, Source, Stamp, Step, Work};
+use hold_core::remote::{ConnectionId, RemoteKind, RemoteLocation};
+
+use crate::ops::{Looked, OpCtl, OpSource};
+use crate::remote::{RemoteDirs, RemoteError, Session};
+use crate::remote_copy::{self, Scratch};
+use crate::remote_journal::{self, Reconciled};
+
+/// A remote path's session, and the path on its server.
+type OnServer = (Arc<dyn Session>, String);
+
+/// The [`OpSource`] of the remote files: their operations go to their connection's session,
+/// every other one to `inner`.
+pub struct RemoteOps {
+    inner: Arc<dyn OpSource>,
+    dirs: Arc<RemoteDirs>,
+    /// The waits before trying again after a cut (2 s, 5 s, 15 s, as the session's).
+    pub(crate) waits: Vec<Duration>,
+    /// How a wait is waited (a sleep; nothing in the tests).
+    pub(crate) pause: Box<dyn Fn(Duration) + Send + Sync>,
+    /// Where copies between two servers pass; none: they are refused.
+    pub(crate) scratch: Option<Scratch>,
+    /// Where the journals of the copies to a server are written; none: they are not.
+    pub(crate) journals: Option<PathBuf>,
+}
+
+impl RemoteOps {
+    /// Carries out the remote operations through the sessions of `dirs`, the others through
+    /// `inner`.
+    pub fn new(inner: Arc<dyn OpSource>, dirs: Arc<RemoteDirs>) -> Self {
+        Self {
+            inner,
+            dirs,
+            waits: hold_core::remote::session::RETRY_SECONDS
+                .iter()
+                .map(|s| Duration::from_secs(*s))
+                .collect(),
+            pause: Box::new(std::thread::sleep),
+            scratch: None,
+            journals: None,
+        }
+    }
+
+    /// The copies to a server note their steps in `dir` (« Coupure pendant la publication »).
+    #[must_use]
+    pub fn with_journals(mut self, dir: PathBuf) -> Self {
+        self.journals = Some(dir);
+        self
+    }
+
+    /// Settles what a cut left on `connection`'s server, from the journals: to call at its
+    /// reconnection, before any other operation on it. Nothing without journals or session.
+    pub fn reconcile(&self, kind: RemoteKind, connection: ConnectionId) -> Vec<Reconciled> {
+        let (Some(dir), Some(session)) = (&self.journals, self.dirs.session(connection)) else {
+            return Vec::new();
+        };
+        let at = RemoteLocation {
+            kind,
+            connection,
+            path: "/".into(),
+        };
+        remote_journal::reconcile(dir, &at, session.as_ref())
+    }
+
+    /// Copies from one server to another pass through `scratch`, whose leftovers (Hold ended
+    /// during one) are deleted now.
+    #[must_use]
+    pub fn with_scratch(mut self, scratch: Scratch) -> Self {
+        Scratch::clear_orphans(&scratch.dir);
+        self.scratch = Some(scratch);
+        self
+    }
+
+    /// The source of the disk's operations.
+    pub(crate) fn inner(&self) -> &Arc<dyn OpSource> {
+        &self.inner
+    }
+
+    /// The sessions.
+    pub(crate) fn dirs(&self) -> &Arc<RemoteDirs> {
+        &self.dirs
+    }
+
+    /// The session of the remote path `path`, and the path on its server.
+    fn session(&self, path: &Path) -> Option<Result<OnServer, RemoteError>> {
+        let at = RemoteLocation::from_path(path)?;
+        Some(match self.dirs.session(at.connection) {
+            Some(session) => Ok((session, at.path)),
+            None => Err(RemoteError::Lost),
+        })
+    }
+}
+
+/// The path of `name` in the server's folder `dir`.
+pub(crate) fn join(dir: &str, name: &str) -> String {
+    if dir.ends_with('/') {
+        format!("{dir}{name}")
+    } else {
+        format!("{dir}/{name}")
+    }
+}
+
+/// The last name of a server's path.
+pub(crate) fn last_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+fn failure(name: &str, error: &RemoteError) -> Failure {
+    Failure {
+        name: name.to_string(),
+        message: error.message(),
+        check: None,
+    }
+}
+
+fn fatal(error: &RemoteError) -> Outcome {
+    Outcome {
+        fatal: Some(error.message()),
+        ..Outcome::default()
+    }
+}
+
+/// Deletes `path` on the server, a folder with all it holds; stops at the first refusal.
+fn delete_all(session: &dyn Session, path: &str, ctl: &OpCtl) -> Result<(), RemoteError> {
+    if ctl.cancelled() {
+        return Err(RemoteError::Cancelled);
+    }
+    let Some(stamp) = session.stat(path)? else {
+        return Err(RemoteError::NotFound);
+    };
+    // (a link goes itself, as a file: never what it leads to, a folder say)
+    if !stamp.dir || session.is_link(path)? {
+        return session.remove_file(path);
+    }
+    let mut names = Vec::new();
+    session
+        .list(path, 1000, &|| ctl.cancelled(), &mut |batch| {
+            names.extend(batch.into_iter().map(|e| e.name.to_string()));
+        })
+        .map_err(|e| RemoteError::Other(format!("{e:?}")))?;
+    for name in names {
+        delete_all(session, &join(path, &name), ctl)?;
+    }
+    session.remove_dir(path)
+}
+
+/// Carries out on the server what only touches it: a rename, a new folder or file, a deletion.
+fn run_remote(this: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
+    let mut outcome = Outcome::default();
+    match work {
+        Work::Rename { from, to } => {
+            let (Some(a), Some(b)) = (this.session(from), RemoteLocation::from_path(to)) else {
+                return fatal(&RemoteError::Unsupported);
+            };
+            let (session, old) = match a {
+                Ok(found) => found,
+                Err(e) => return fatal(&e),
+            };
+            match session.rename(&old, &b.path) {
+                Ok(()) => {
+                    outcome.done.push(Done::Renamed {
+                        from: from.clone(),
+                        to: to.clone(),
+                    });
+                    if let Ok(Some(stamp)) = session.stat(&b.path) {
+                        outcome.seen.push((to.clone(), stamp));
+                    }
+                }
+                Err(e) => outcome.failed.push(failure(last_name(&old), &e)),
+            }
+        }
+        Work::NewFolder { path } | Work::NewFile { path } => {
+            let (session, at) = match this.session(path) {
+                Some(Ok(found)) => found,
+                Some(Err(e)) => return fatal(&e),
+                None => return fatal(&RemoteError::Unsupported),
+            };
+            let made = if matches!(work, Work::NewFolder { .. }) {
+                session.make_dir(&at)
+            } else {
+                session
+                    .write(&at, 0, &mut std::io::empty(), &|| false)
+                    .map(|_| ())
+            };
+            match made {
+                Ok(()) => {
+                    outcome.done.push(Done::Created { path: path.clone() });
+                    if let Ok(Some(stamp)) = session.stat(&at) {
+                        outcome.seen.push((path.clone(), stamp));
+                    }
+                }
+                Err(e) => outcome.failed.push(failure(last_name(&at), &e)),
+            }
+        }
+        Work::Transfer { .. } => return remote_copy::transfer(this, work, ctl),
+        Work::Delete { sources, seen } => {
+            for Source { path, name, .. } in sources {
+                let (session, at) = match this.session(path) {
+                    Some(Ok(found)) => found,
+                    Some(Err(e)) => return fatal(&e),
+                    None => return fatal(&RemoteError::Unsupported),
+                };
+                // (an agent's deletion: only what it saw. A server gives no file number, so a
+                // folder is never known for sure: it goes only while empty)
+                if let Some((_, was)) = seen.iter().find(|(p, _)| p == path) {
+                    match delete_seen(session.as_ref(), &at, Some(was)) {
+                        Ok(true) => {}
+                        Ok(false) => outcome.changed += 1,
+                        Err(e) => outcome.failed.push(failure(name, &e)),
+                    }
+                    continue;
+                }
+                match delete_all(session.as_ref(), &at, ctl) {
+                    Ok(()) => {}
+                    Err(RemoteError::Cancelled) => {
+                        outcome.cancelled = true;
+                        break;
+                    }
+                    Err(e) => outcome.failed.push(failure(name, &e)),
+                }
+            }
+        }
+        Work::Steps(steps) => {
+            for step in steps {
+                if ctl.cancelled() {
+                    outcome.cancelled = true;
+                    break;
+                }
+                match disk_step(this, step) {
+                    Some(Ok(step)) => {
+                        let part = this.inner.run(&Work::Steps(vec![step]), ctl);
+                        add_part(&mut outcome, part);
+                    }
+                    Some(Err(())) => outcome.changed += 1,
+                    None => undo_step(this, step, &mut outcome),
+                }
+            }
+        }
+        _ => return fatal(&RemoteError::Unsupported),
+    }
+    outcome
+}
+
+/// The step of a Ctrl Z the disk does (its recycle bin with it), `None` for a server's: one
+/// that touches no server, and the copy on the disk of a server's file that a move left where it
+/// was. That copy goes only while the original is still on the server, checked here (the disk
+/// cannot read it); `Err` when it is gone: the copy may be all that is left of it, and stays
+/// (review-qa's N2).
+fn disk_step(this: &RemoteOps, step: &Step) -> Option<Result<Step, ()>> {
+    let remote = |p: &Path| RemoteLocation::from_path(p).is_some();
+    match step {
+        Step::RecycleCopy {
+            path,
+            seen,
+            original,
+        } if !remote(path) && remote(original) => Some(if still_there(this, original) {
+            Ok(Step::Recycle(path.clone(), *seen))
+        } else {
+            Err(())
+        }),
+        _ if Work::Steps(vec![step.clone()])
+            .paths()
+            .iter()
+            .any(|p| remote(p)) =>
+        {
+            None
+        }
+        _ => Some(Ok(step.clone())),
+    }
+}
+
+/// What a step the disk did adds to the Ctrl Z's outcome: only what a step can give.
+fn add_part(all: &mut Outcome, part: Outcome) {
+    all.done.extend(part.done);
+    all.failed.extend(part.failed);
+    all.cancelled |= part.cancelled;
+    all.fatal = all.fatal.take().or(part.fatal);
+    all.changed += part.changed;
+    all.seen.extend(part.seen);
+    all.locked = all.locked.or(part.locked);
+}
+
+/// One step of a Ctrl Z on a server. A rename goes back by the rename that never replaces:
+/// not when the item changed since or its old name was taken, which is counted. A server has
+/// no recycle bin: what a step would send there stays, said (the state asks for a permanent
+/// deletion instead).
+fn undo_step(this: &RemoteOps, step: &Step, outcome: &mut Outcome) {
+    match step {
+        Step::Rename { from, to, seen } => {
+            let (Some(found), Some(back)) = (this.session(from), RemoteLocation::from_path(to))
+            else {
+                outcome
+                    .failed
+                    .push(failure(&to.to_string_lossy(), &RemoteError::Unsupported));
+                return;
+            };
+            let (session, now) = match found {
+                Ok(found) => found,
+                Err(e) => {
+                    outcome.failed.push(failure(last_name(&back.path), &e));
+                    return;
+                }
+            };
+            let here = session.stat(&now).ok().flatten();
+            let same = match (here, seen) {
+                (Some(here), Some(seen)) => seen.same_item(&here),
+                (Some(_), None) => true,
+                (None, _) => false,
+            };
+            if !same {
+                outcome.changed += 1;
+                return;
+            }
+            match session.rename(&now, &back.path) {
+                Ok(()) => {
+                    outcome.done.push(Done::Renamed {
+                        from: from.clone(),
+                        to: to.clone(),
+                    });
+                    if let Ok(Some(stamp)) = session.stat(&back.path) {
+                        outcome.seen.push((to.clone(), stamp));
+                    }
+                }
+                Err(RemoteError::Exists) => outcome.changed += 1,
+                Err(e) => outcome.failed.push(failure(last_name(&now), &e)),
+            }
+        }
+        // (the state asked first, in the « Supprimer définitivement » window: a server has no
+        // recycle bin)
+        Step::Recycle(path, seen)
+        | Step::RecycleMade { path, seen, .. }
+        | Step::RecycleCopy { path, seen, .. } => {
+            // (a copy goes only while its original is still there: never the only one left)
+            if let Step::RecycleCopy { original, .. } = step
+                && !still_there(this, original)
+            {
+                outcome.changed += 1;
+                return;
+            }
+            let (session, at) = match this.session(path) {
+                Some(Ok(found)) => found,
+                Some(Err(e)) => {
+                    outcome.failed.push(failure(&undo_name(step), &e));
+                    return;
+                }
+                None => {
+                    outcome
+                        .failed
+                        .push(failure(&undo_name(step), &RemoteError::Unsupported));
+                    return;
+                }
+            };
+            let deleted = match step {
+                Step::RecycleMade { made, .. } if !made.is_empty() => {
+                    delete_made(session.as_ref(), &at, seen.as_ref(), made)
+                }
+                _ => delete_seen(session.as_ref(), &at, seen.as_ref()),
+            };
+            match deleted {
+                Ok(true) => {}
+                Ok(false) => outcome.changed += 1,
+                Err(e) => outcome.failed.push(failure(last_name(&at), &e)),
+            }
+        }
+        other => {
+            let name = undo_name(other);
+            outcome
+                .failed
+                .push(failure(&name, &RemoteError::Unsupported));
+        }
+    }
+}
+
+/// Whether `path`, of the disk or of a server, is there.
+fn still_there(this: &RemoteOps, path: &Path) -> bool {
+    match this.session(path) {
+        Some(Ok((session, at))) => session.stat(&at).is_ok_and(|s| s.is_some()),
+        Some(Err(_)) => false,
+        None => std::fs::symlink_metadata(path).is_ok(),
+    }
+}
+
+/// Deletes `at` only if it is what was `seen`: a file surely the same, a folder only while it
+/// is empty (a server gives no file number to know one). Without `seen`, nothing: what cannot
+/// be known is not deleted alone. `false`: left, as it changed (or holds something).
+fn delete_seen(session: &dyn Session, at: &str, seen: Option<&Stamp>) -> Result<bool, RemoteError> {
+    let Some(was) = seen else {
+        return Ok(false);
+    };
+    let Some(now) = session.stat(at)? else {
+        return Ok(false);
+    };
+    if was.dir {
+        return Ok(was.same_item(&now) && session.remove_dir(at).is_ok());
+    }
+    if !was.surely(&now) {
+        return Ok(false);
+    }
+    session.remove_file(at).map(|()| true)
+}
+
+/// Deletes from the folder `at` what a copy put in it (`made`, by path in it), each only if
+/// it is as it was left; its folders only once empty; then `at` itself if the copy made it
+/// (`seen`) and it is left empty. `false`: something is left, as it changed or was not ours.
+fn delete_made(
+    session: &dyn Session,
+    at: &str,
+    seen: Option<&Stamp>,
+    made: &[(PathBuf, Stamp)],
+) -> Result<bool, RemoteError> {
+    let full = |rel: &Path| format!("{at}/{}", rel.to_string_lossy().replace('\\', "/"));
+    let mut all = true;
+    // the files, then the folders, the deepest first
+    for (rel, was) in made.iter().filter(|(_, s)| !s.dir) {
+        if !delete_seen(session, &full(rel), Some(was))? {
+            all = false;
+        }
+    }
+    let mut folders: Vec<&(PathBuf, Stamp)> = made.iter().filter(|(_, s)| s.dir).collect();
+    folders.sort_by_key(|(rel, _)| std::cmp::Reverse(rel.components().count()));
+    for (rel, was) in folders {
+        if !delete_seen(session, &full(rel), Some(was))? {
+            all = false;
+        }
+    }
+    match seen {
+        Some(_) => Ok(delete_seen(session, at, seen)? && all),
+        // (there before the copy: it stays)
+        None => Ok(all),
+    }
+}
+
+/// The name a step is about, for its failure line.
+fn undo_name(step: &Step) -> String {
+    let path = match step {
+        Step::Recycle(path, _) => path,
+        Step::RecycleCopy { path, .. } | Step::RecycleMade { path, .. } => path,
+        Step::Restore { to, .. } | Step::Move { to, .. } | Step::Rename { to, .. } => to,
+        Step::RenameAll { dir, .. } => dir,
+    };
+    RemoteLocation::from_path(path).map_or_else(
+        || path.to_string_lossy().into_owned(),
+        |at| last_name(&at.path).to_string(),
+    )
+}
+
+impl OpSource for RemoteOps {
+    fn lanes(&self, paths: &[PathBuf]) -> Lanes {
+        let (remote, local): (Vec<&PathBuf>, Vec<&PathBuf>) = paths
+            .iter()
+            .partition(|p| RemoteLocation::from_path(p).is_some());
+        let mut lanes = if local.is_empty() {
+            Lanes::default()
+        } else {
+            let local: Vec<PathBuf> = local.into_iter().cloned().collect();
+            self.inner.lanes(&local)
+        };
+        for at in remote.iter().filter_map(|p| RemoteLocation::from_path(p)) {
+            if !lanes.connections.contains(&at.connection) {
+                lanes.connections.push(at.connection);
+            }
+        }
+        lanes
+    }
+
+    fn run(&self, work: &Work, ctl: &OpCtl) -> Outcome {
+        let remote = work
+            .paths()
+            .iter()
+            .any(|p| RemoteLocation::from_path(p).is_some());
+        if remote {
+            run_remote(self, work, ctl)
+        } else {
+            self.inner.run(work, ctl)
+        }
+    }
+
+    fn bin_refused(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
+        // (a server has no recycle bin: what is deleted there is deleted for good)
+        let (remote, local): (Vec<PathBuf>, Vec<PathBuf>) = paths
+            .iter()
+            .cloned()
+            .partition(|p| RemoteLocation::from_path(p).is_some());
+        let mut refused = if local.is_empty() {
+            Vec::new()
+        } else {
+            self.inner.bin_refused(&local)
+        };
+        refused.extend(remote);
+        refused
+    }
+
+    fn identity(&self, path: &Path) -> Option<Stamp> {
+        match self.session(path) {
+            Some(Ok((session, at))) => session.stat(&at).ok().flatten(),
+            Some(Err(_)) => None,
+            None => self.inner.identity(path),
+        }
+    }
+
+    fn look(&self, path: &Path) -> Result<Looked, hold_core::listing::ListError> {
+        use hold_core::listing::ListError;
+        match self.session(path) {
+            Some(Ok((session, at))) => match session.stat(&at) {
+                Ok(Some(stamp)) => Ok(Looked {
+                    is_dir: stamp.dir,
+                    real: path.to_path_buf(),
+                }),
+                Ok(None) => Err(ListError::NotFound),
+                Err(_) => Err(ListError::ServerSilent),
+            },
+            Some(Err(_)) => Err(ListError::ServerSilent),
+            None => self.inner.look(path),
+        }
+    }
+
+    fn settled(&self, path: &Path) -> Option<PathBuf> {
+        match RemoteLocation::from_path(path) {
+            Some(_) => None,
+            None => self.inner.settled(path),
+        }
+    }
+
+    fn name_taken(&self, path: &Path) -> Option<String> {
+        // (a server's names differ by case: only the exact name is taken)
+        match self.session(path) {
+            Some(Ok((session, at))) => session
+                .stat(&at)
+                .ok()
+                .flatten()
+                .map(|_| last_name(&at).to_string()),
+            Some(Err(_)) => None,
+            None => self.inner.name_taken(path),
+        }
+    }
+
+    fn exiting(&self, yes: bool) {
+        self.inner.exiting(yes);
+    }
+
+    fn interrupted(&self) -> Vec<CutCopy> {
+        self.inner.interrupted()
+    }
+
+    fn discard(&self, journal: &Path) {
+        self.inner.discard(journal);
+    }
+
+    fn not_for_bin(
+        &self,
+        paths: &[PathBuf],
+        stop: &dyn Fn() -> bool,
+    ) -> Vec<(PathBuf, crate::ops::BinRefusal)> {
+        let (remote, local): (Vec<PathBuf>, Vec<PathBuf>) = paths
+            .iter()
+            .cloned()
+            .partition(|p| RemoteLocation::from_path(p).is_some());
+        let mut refused = if local.is_empty() {
+            Vec::new()
+        } else {
+            self.inner.not_for_bin(&local, stop)
+        };
+        refused.extend(
+            remote
+                .into_iter()
+                .map(|p| (p, crate::ops::BinRefusal::Never)),
+        );
+        refused
+    }
+
+    fn link_facts(&self, sources: &[PathBuf], dest: &Path, names: &[String]) -> LinkFacts {
+        self.inner.link_facts(sources, dest, names)
+    }
+}
+
+#[cfg(test)]
+#[path = "remote_ops_tests.rs"]
+mod tests;

@@ -162,13 +162,19 @@ pub trait Outside: Send + Sync + 'static {
     /// pipe. Called on the `hold-intents` thread; returns at once.
     fn agents_changed(&self) {}
     /// Opens `terminal` in the folder `dir` (Ctrl Alt T, lot 6), without administrator
-    /// rights. Blocks: called on a worker thread.
+    /// rights; with `ssh`, running `ssh` on that server in its folder (an SFTP pane). Blocks:
+    /// called on a worker thread.
     ///
     /// # Errors
     ///
     /// Windows' message, for the alert line.
-    fn terminal(&self, terminal: &Terminal, dir: &Path) -> Result<(), String> {
-        let _ = (terminal, dir);
+    fn terminal(
+        &self,
+        terminal: &Terminal,
+        dir: &Path,
+        ssh: Option<&hold_core::terminal::Ssh>,
+    ) -> Result<(), String> {
+        let _ = (terminal, dir, ssh);
         Err("no terminal here".into())
     }
     /// The terminals and shells this PC has. Blocks: called on the `hold-look` thread.
@@ -439,6 +445,12 @@ impl Hub {
             None => results.clone(),
         };
         let copies = core.prefs().copies;
+        // (the remote files' operations too, through the same sessions: PR 7)
+        let ops_source = config.ops.map(|source| match &remote {
+            Some(dirs) => Arc::new(crate::remote_ops::RemoteOps::new(source, dirs.clone()))
+                as Arc<dyn OpSource>,
+            None => source,
+        });
         let inner = Arc::new_cyclic(|me| {
             let clipboard = config.clipboard.map(|source| {
                 let sink: Arc<dyn ClipSink> = Arc::new(ClipTo(me.clone()));
@@ -489,7 +501,7 @@ impl Hub {
                     let sink: Arc<dyn WatchSink> = Arc::new(WatchTo(me.clone()));
                     Watcher::new(source, sink)
                 }),
-                ops: config.ops.map(|source| {
+                ops: ops_source.map(|source| {
                     let sink: Arc<dyn OpSink> = Arc::new(OpsTo(me.clone()));
                     let ops = Operations::new(source, sink);
                     ops.set_copies(copies);
@@ -2173,7 +2185,7 @@ impl Inner {
         let _ = std::thread::Builder::new()
             .name("hold-terminal".into())
             .spawn(move || {
-                if let Err(message) = out.terminal(&job.terminal, &job.dir)
+                if let Err(message) = out.terminal(&job.terminal, &job.dir, job.ssh.as_ref())
                     && let Some(inner) = me.upgrade()
                 {
                     let program = hold_core::terminal::program(&job.terminal).to_string();

@@ -156,8 +156,38 @@ pub fn up(path: &Path) -> Option<PathBuf> {
     })
 }
 
+/// A remote source's path (`<sftp c1>/var/www`, decision 162), as its root (`<sftp c1>`) and
+/// its path on the server (`/var/www`, always from `/`, without a trailing `/` but at the
+/// root). Its separator is `/` and its names keep their case: a server tells `A.txt` from
+/// `a.txt`.
+fn remote(path: &Path) -> Option<(&str, &str)> {
+    let text = path.to_str()?;
+    if !text.starts_with('<') {
+        return None;
+    }
+    let end = text.find('>')?;
+    let (root, rest) = text.split_at(end + 1);
+    if !rest.starts_with('/') || root.contains(['/', '\\']) {
+        return None;
+    }
+    let rest = rest.trim_end_matches('/');
+    Some((root, if rest.is_empty() { "/" } else { rest }))
+}
+
+/// A remote path with its server's path `rest`.
+fn remote_path(root: &str, rest: &str) -> PathBuf {
+    PathBuf::from(format!("{root}{rest}"))
+}
+
 /// The folder above `path`; `None` at a drive's root, a share's root and a server.
 pub fn parent(path: &Path) -> Option<PathBuf> {
+    if let Some((root, rest)) = remote(path) {
+        return match rest.rsplit_once('/')? {
+            (_, "") => None,
+            ("", _) => Some(remote_path(root, "/")),
+            (above, _) => Some(remote_path(root, above)),
+        };
+    }
     let p = parts(path)?;
     let n = p.names.len().checked_sub(1)?;
     Some(p.render(n))
@@ -165,6 +195,9 @@ pub fn parent(path: &Path) -> Option<PathBuf> {
 
 /// The last name of `path`; `None` for a root.
 pub fn file_name(path: &Path) -> Option<&str> {
+    if let Some((_, rest)) = remote(path) {
+        return rest.rsplit('/').next().filter(|name| !name.is_empty());
+    }
     if !has_parent_row(path) {
         return None;
     }
@@ -180,6 +213,10 @@ pub fn join(path: &Path, name: &str) -> PathBuf {
     // holds a `\`, so a member named `C:` stays inside its archive)
     if name.contains('\\') && parse(name).is_some() {
         return PathBuf::from(name);
+    }
+    if let Some((root, rest)) = remote(path) {
+        let rest = rest.trim_end_matches('/');
+        return remote_path(root, &format!("{rest}/{name}"));
     }
     let base = path.to_string_lossy();
     PathBuf::from(format!("{}\\{name}", base.trim_end_matches('\\')))
@@ -227,7 +264,8 @@ pub fn title(path: &Path) -> String {
     }
 }
 
-/// Whether two paths name the same folder, without case, as Windows compares them.
+/// Whether two paths name the same folder, without case, as Windows compares them; a remote
+/// source's with its case, as its server does.
 pub fn same(a: &Path, b: &Path) -> bool {
     match (folded(a), folded(b)) {
         (Some(a), Some(b)) => a == b,
@@ -236,6 +274,9 @@ pub fn same(a: &Path, b: &Path) -> bool {
 }
 
 fn folded(path: &Path) -> Option<String> {
+    if let Some((root, rest)) = remote(path) {
+        return Some(format!("{root}{rest}"));
+    }
     parts(path).map(|p| p.render(p.names.len()).to_string_lossy().to_lowercase())
 }
 
@@ -463,5 +504,51 @@ mod tests {
         assert!(same(&p(r"\\NAS\Partage"), &p(r"\\nas\partage")));
         assert!(!same(&p(r"D:\Projets"), &p(r"D:\Projets\berth")));
         assert!(same(&p(r"C:\Été"), &p(r"c:\été")));
+    }
+
+    #[test]
+    fn a_remote_path_takes_slashes_and_keeps_its_case() {
+        let www = p("<sftp c1>/var/www");
+        assert_eq!(join(&www, "index.html"), p("<sftp c1>/var/www/index.html"));
+        assert_eq!(join(&p("<sftp c1>/"), "var"), p("<sftp c1>/var"));
+        assert_eq!(join(&p("<sftp c1>/var/"), "www"), www);
+        assert_eq!(parent(&www), Some(p("<sftp c1>/var")));
+        assert_eq!(parent(&p("<sftp c1>/var")), Some(p("<sftp c1>/")));
+        assert_eq!(parent(&p("<sftp c1>/")), None);
+        assert_eq!(file_name(&www), Some("www"));
+        assert_eq!(file_name(&p("<sftp c1>/var/www/")), Some("www"));
+        assert_eq!(file_name(&p("<sftp c1>/")), None);
+        assert_eq!(
+            file_name(&p("<s3 t2>/photos/Noël été.jpg")),
+            Some("Noël été.jpg")
+        );
+        assert!(!same(&p("<sftp c1>/var/A.txt"), &p("<sftp c1>/var/a.txt")));
+        assert!(same(&p("<sftp c1>/var/www/"), &www));
+        assert!(!same(&www, &p("<sftp c2>/var/www")));
+        assert_ne!(key(&p("<sftp c1>/A")), key(&p("<sftp c1>/a")));
+        assert_eq!(key(&p("<sftp c1>/var/")), key(&p("<sftp c1>/var")));
+    }
+
+    #[test]
+    fn windows_and_share_paths_are_as_they_were() {
+        assert_eq!(join(&p(r"D:\Projets"), "berth"), p(r"D:\Projets\berth"));
+        assert_eq!(join(&p(r"D:\"), "x"), p(r"D:\x"));
+        assert_eq!(
+            join(&p(r"\\nas\partage"), "a.txt"),
+            p(r"\\nas\partage\a.txt")
+        );
+        assert_eq!(
+            parent(&p(r"\\nas\partage\photos")),
+            Some(p(r"\\nas\partage"))
+        );
+        assert_eq!(parent(&p(r"\\nas\partage")), None);
+        assert_eq!(parent(&p(r"D:\")), None);
+        assert_eq!(file_name(&p(r"\\nas\partage\photos")), Some("photos"));
+        assert_eq!(file_name(&p(r"\\nas\partage")), None);
+        assert_eq!(file_name(&p(r"D:\Projets\berth")), Some("berth"));
+        assert!(same(&p(r"\\NAS\Partage\A.txt"), &p(r"\\nas\partage\a.txt")));
+        assert_eq!(key(&p(r"D:\Projets")), key(&p(r"d:\projets")));
+        // (a search's whole path given for a name stays whole)
+        assert_eq!(join(&p(r"D:\x"), r"E:\y\z.txt"), p(r"E:\y\z.txt"));
     }
 }
