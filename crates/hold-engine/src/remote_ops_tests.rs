@@ -1,0 +1,412 @@
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use hold_core::entry::{Entry, EntryKind};
+use hold_core::listing::ListError;
+use hold_core::ops::queue::Lanes;
+use hold_core::ops::{Done, Outcome, Source, Step, Work};
+use hold_core::remote::{Connection, ConnectionId, RemoteKind, RemoteLocation};
+
+use super::*;
+use crate::lister::DirSource;
+use crate::remote::MemoryRemote;
+
+struct NoDirs;
+
+impl DirSource for NoDirs {
+    fn list(
+        &self,
+        _: &Path,
+        _: usize,
+        _: &dyn Fn() -> bool,
+        _: &mut dyn FnMut(Vec<Entry>),
+    ) -> Result<usize, ListError> {
+        Err(ListError::NotFound)
+    }
+}
+
+/// The disk: what it was asked to run.
+#[derive(Default)]
+struct Disk {
+    ran: Mutex<Vec<Work>>,
+}
+
+impl OpSource for Disk {
+    fn lanes(&self, _: &[PathBuf]) -> Lanes {
+        Lanes {
+            disks: vec![3],
+            ..Lanes::default()
+        }
+    }
+    fn run(&self, work: &Work, _: &OpCtl) -> Outcome {
+        self.ran.lock().unwrap().push(work.clone());
+        Outcome::default()
+    }
+    fn bin_refused(&self, _: &[PathBuf]) -> Vec<PathBuf> {
+        Vec::new()
+    }
+    fn name_taken(&self, _: &Path) -> Option<String> {
+        None
+    }
+}
+
+fn at(path: &str) -> PathBuf {
+    RemoteLocation {
+        kind: RemoteKind::Sftp,
+        connection: ConnectionId::Saved(1),
+        path: path.into(),
+    }
+    .to_path()
+    .unwrap()
+}
+
+struct Setup {
+    ops: RemoteOps,
+    server: Arc<MemoryRemote>,
+    disk: Arc<Disk>,
+}
+
+fn setup(open: bool) -> Setup {
+    let server = Arc::new(MemoryRemote::new(&[]));
+    server.put_dir("/var");
+    server.put_dir("/var/www");
+    server.put("/var/www/index.html", b"<html>");
+    server.folder(
+        "/var/www/site",
+        vec![Entry::new("a.txt", EntryKind::File, 1, 0, 0)],
+    );
+    server.put("/var/www/site/a.txt", b"a");
+    let dirs = Arc::new(RemoteDirs::new(Arc::new(NoDirs), server.clone()));
+    if open {
+        let vps = Connection::new(ConnectionId::Saved(1), "vps-prod", RemoteKind::Sftp);
+        dirs.open(&vps, None, None, &mut |_| {}).unwrap();
+    }
+    let disk = Arc::new(Disk::default());
+    Setup {
+        ops: RemoteOps::new(disk.clone(), dirs),
+        server,
+        disk,
+    }
+}
+
+fn ctl() -> OpCtl {
+    OpCtl::answering(|_| Vec::new())
+}
+
+#[test]
+fn a_remote_path_takes_its_connection_s_lane_and_a_local_one_the_disk_s() {
+    let s = setup(true);
+    let lanes = s
+        .ops
+        .lanes(&[at("/var/www/index.html"), PathBuf::from(r"C:\site")]);
+    assert_eq!(lanes.disks, vec![3]);
+    assert_eq!(lanes.connections, vec![ConnectionId::Saved(1)]);
+    let only = s.ops.lanes(&[at("/var/www")]);
+    assert!(only.disks.is_empty());
+}
+
+#[test]
+fn a_local_operation_goes_to_the_disk_untouched() {
+    let s = setup(true);
+    let work = Work::NewFolder {
+        path: PathBuf::from(r"C:\nouveau"),
+    };
+    s.ops.run(&work, &ctl());
+    assert_eq!(*s.disk.ran.lock().unwrap(), vec![work]);
+}
+
+#[test]
+fn a_rename_on_the_server_never_takes_a_name_that_is_there() {
+    let s = setup(true);
+    s.server.put("/var/www/old.html", b"old");
+    let taken = Work::Rename {
+        from: at("/var/www/index.html"),
+        to: at("/var/www/old.html"),
+    };
+    let outcome = s.ops.run(&taken, &ctl());
+    assert!(outcome.done.is_empty());
+    assert_eq!(outcome.failed.len(), 1);
+    assert_eq!(s.server.file("/var/www/old.html").unwrap(), b"old");
+
+    let free = Work::Rename {
+        from: at("/var/www/index.html"),
+        to: at("/var/www/accueil.html"),
+    };
+    let outcome = s.ops.run(&free, &ctl());
+    assert!(matches!(outcome.done[..], [Done::Renamed { .. }]));
+    assert_eq!(outcome.seen.len(), 1, "seen, for Ctrl Z");
+    assert_eq!(s.server.file("/var/www/accueil.html").unwrap(), b"<html>");
+    assert!(s.disk.ran.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_new_folder_and_a_new_file_are_made_on_the_server() {
+    let s = setup(true);
+    let outcome = s.ops.run(
+        &Work::NewFolder {
+            path: at("/var/www/img"),
+        },
+        &ctl(),
+    );
+    assert!(matches!(outcome.done[..], [Done::Created { .. }]));
+    let outcome = s.ops.run(
+        &Work::NewFile {
+            path: at("/var/www/img/vide.txt"),
+        },
+        &ctl(),
+    );
+    assert!(matches!(outcome.done[..], [Done::Created { .. }]));
+    assert_eq!(s.server.file("/var/www/img/vide.txt").unwrap(), b"");
+    // (never over what is there)
+    let again = s.ops.run(
+        &Work::NewFile {
+            path: at("/var/www/index.html"),
+        },
+        &ctl(),
+    );
+    assert_eq!(again.failed.len(), 1);
+    assert_eq!(s.server.file("/var/www/index.html").unwrap(), b"<html>");
+}
+
+#[test]
+fn a_deletion_on_the_server_takes_a_folder_with_all_it_holds() {
+    let s = setup(true);
+    let work = Work::Delete {
+        sources: vec![Source {
+            path: at("/var/www/site"),
+            name: "site".into(),
+            is_dir: true,
+        }],
+        seen: Vec::new(),
+    };
+    let outcome = s.ops.run(&work, &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(
+        s.server.paths(),
+        vec!["/var", "/var/www", "/var/www/index.html"]
+    );
+}
+
+#[test]
+fn a_server_has_no_recycle_bin() {
+    let s = setup(true);
+    let remote = at("/var/www/index.html");
+    assert_eq!(
+        s.ops.bin_refused(&[remote.clone(), PathBuf::from(r"C:\a")]),
+        vec![remote]
+    );
+}
+
+#[test]
+fn without_a_session_an_operation_says_the_connection_is_lost() {
+    let s = setup(false);
+    let outcome = s.ops.run(
+        &Work::NewFolder {
+            path: at("/var/www/img"),
+        },
+        &ctl(),
+    );
+    assert_eq!(outcome.fatal.as_deref(), Some("connexion perdue"));
+    assert_eq!(s.ops.name_taken(&at("/var/www/index.html")), None);
+}
+
+#[test]
+fn a_taken_name_on_the_server_is_the_exact_one() {
+    let s = setup(true);
+    assert_eq!(
+        s.ops.name_taken(&at("/var/www/index.html")).as_deref(),
+        Some("index.html")
+    );
+    assert_eq!(s.ops.name_taken(&at("/var/www/INDEX.html")), None);
+    assert!(s.ops.look(&at("/var/www")).unwrap().is_dir);
+}
+
+#[test]
+fn ctrl_z_of_a_rename_on_the_server_gives_the_old_name_back_unless_taken() {
+    let s = setup(true);
+    let renamed = s.ops.run(
+        &Work::Rename {
+            from: at("/var/www/index.html"),
+            to: at("/var/www/accueil.html"),
+        },
+        &ctl(),
+    );
+    let seen = renamed.seen[0].1;
+    let back = Work::Steps(vec![Step::Rename {
+        from: at("/var/www/accueil.html"),
+        to: at("/var/www/index.html"),
+        seen: Some(seen),
+    }]);
+    // its old name taken meanwhile: nothing replaced, counted
+    s.server.put("/var/www/index.html", b"autre");
+    let outcome = s.ops.run(&back, &ctl());
+    assert_eq!((outcome.changed, outcome.done.len()), (1, 0));
+    assert_eq!(s.server.file("/var/www/index.html").unwrap(), b"autre");
+    // free again: back
+    s.ops.run(
+        &Work::Rename {
+            from: at("/var/www/index.html"),
+            to: at("/var/www/autre.html"),
+        },
+        &ctl(),
+    );
+    let outcome = s.ops.run(&back, &ctl());
+    assert!(matches!(outcome.done[..], [Done::Renamed { .. }]));
+    assert_eq!(s.server.file("/var/www/index.html").unwrap(), b"<html>");
+    // the item changed since: left as it is
+    s.server.put("/var/www/index.html", b"<html> changed");
+    let changed = Work::Steps(vec![Step::Rename {
+        from: at("/var/www/index.html"),
+        to: at("/var/www/accueil.html"),
+        seen: Some(seen),
+    }]);
+    let outcome = s.ops.run(&changed, &ctl());
+    assert_eq!((outcome.changed, outcome.done.len()), (1, 0));
+    // what would go to a recycle bin with no trace of how it was left stays, counted: a
+    // server has no bin, and an item is deleted for good only as it was left
+    let outcome = s.ops.run(
+        &Work::Steps(vec![Step::Recycle(at("/var/www/index.html"), None)]),
+        &ctl(),
+    );
+    assert_eq!((outcome.changed, outcome.failed.len()), (1, 0));
+    assert!(s.server.file("/var/www/index.html").is_some());
+}
+
+fn stamp_of(s: &Setup, path: &str) -> Option<Stamp> {
+    s.ops
+        .dirs()
+        .session(ConnectionId::Saved(1))
+        .unwrap()
+        .stat(path)
+        .unwrap()
+}
+
+#[test]
+fn ctrl_z_on_a_server_deletes_only_what_is_as_it_was_left_a_folder_only_empty() {
+    let s = setup(true);
+    s.server.put("/var/www/new.txt", b"sent");
+    s.server.put_dir("/var/www/made");
+    s.server.put_dir("/var/www/full");
+    s.server.put("/var/www/full/x", b"x");
+    s.server.put("/var/www/changed.txt", b"v1");
+    let sent = stamp_of(&s, "/var/www/new.txt");
+    let made = stamp_of(&s, "/var/www/made");
+    let full = stamp_of(&s, "/var/www/full");
+    let changed = stamp_of(&s, "/var/www/changed.txt");
+    s.server.put("/var/www/changed.txt", b"v2 longer");
+    let steps = vec![
+        Step::Recycle(at("/var/www/new.txt"), sent),
+        Step::Recycle(at("/var/www/made"), made),
+        Step::Recycle(at("/var/www/full"), full),
+        Step::Recycle(at("/var/www/changed.txt"), changed),
+        // (no trace of it: never deleted alone)
+        Step::Recycle(at("/var/www/index.html"), None),
+        // (a copy whose original is gone: maybe all that is left of it)
+        Step::RecycleCopy {
+            path: at("/var/www/site/a.txt"),
+            seen: stamp_of(&s, "/var/www/site/a.txt"),
+            original: at("/var/www/gone.txt"),
+        },
+    ];
+    let outcome = s.ops.run(&Work::Steps(steps), &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(s.server.file("/var/www/new.txt"), None);
+    assert!(!s.server.paths().contains(&"/var/www/made".to_string()));
+    assert_eq!(s.server.file("/var/www/full/x").as_deref(), Some(&b"x"[..]));
+    assert_eq!(
+        s.server.file("/var/www/changed.txt").as_deref(),
+        Some(&b"v2 longer"[..])
+    );
+    assert!(s.server.file("/var/www/index.html").is_some());
+    assert!(s.server.file("/var/www/site/a.txt").is_some());
+    assert_eq!(outcome.changed, 4);
+}
+
+#[test]
+fn deleting_on_a_server_takes_a_link_itself_never_what_it_leads_to() {
+    // (review-qa's C1: `current -> releases/42` was emptied through the link)
+    let s = setup(true);
+    s.server.put_dir("/srv");
+    s.server.put_dir("/srv/app");
+    s.server.put_dir("/srv/app/releases");
+    s.server.put_dir("/srv/app/releases/42");
+    s.server.put("/srv/app/releases/42/index.php", b"<?php");
+    s.server
+        .put_link("/srv/app/current", "/srv/app/releases/42");
+    let folder = |n: &str| Entry::new(n, EntryKind::Dir, 0, 0, 0);
+    s.server.folder("/srv/app", vec![folder("current")]);
+    s.server.folder(
+        "/srv/app/releases/42",
+        vec![Entry::new("index.php", EntryKind::File, 5, 0, 0)],
+    );
+    let delete = |path: &str, name: &str| Work::Delete {
+        sources: vec![Source {
+            path: at(path),
+            name: name.into(),
+            is_dir: true,
+        }],
+        seen: Vec::new(),
+    };
+    // the link alone
+    let outcome = s.ops.run(&delete("/srv/app/current", "current"), &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(
+        s.server.file("/srv/app/releases/42/index.php").as_deref(),
+        Some(&b"<?php"[..])
+    );
+    // a folder with a link in it: the target stays whole
+    s.server
+        .put_link("/srv/app/current", "/srv/app/releases/42");
+    s.server.put_dir("/srv/other");
+    s.server.folder("/srv/other", vec![folder("current")]);
+    s.server
+        .put_link("/srv/other/current", "/srv/app/releases/42");
+    let outcome = s.ops.run(&delete("/srv/other", "other"), &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert!(!s.server.paths().contains(&"/srv/other".to_string()));
+    assert_eq!(
+        s.server.file("/srv/app/releases/42/index.php").as_deref(),
+        Some(&b"<?php"[..])
+    );
+}
+
+#[test]
+fn ctrl_z_of_a_move_from_a_server_whose_source_stayed_bins_the_copy_on_the_disk() {
+    // (review-qa's N2: the disk's copy went to the server's side, « non pris en charge »)
+    let s = setup(true);
+    let copy = PathBuf::from(r"D:\site\index.html");
+    let undo = |original: &str| {
+        Work::Steps(vec![
+            Step::RecycleCopy {
+                path: copy.clone(),
+                seen: None,
+                original: at(original),
+            },
+            Step::Recycle(PathBuf::from(r"D:\site\made.txt"), None),
+        ])
+    };
+    let outcome = s.ops.run(&undo("/var/www/index.html"), &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(
+        *s.disk.ran.lock().unwrap(),
+        vec![
+            Work::Steps(vec![Step::Recycle(copy.clone(), None)]),
+            Work::Steps(vec![Step::Recycle(
+                PathBuf::from(r"D:\site\made.txt"),
+                None
+            )]),
+        ]
+    );
+    // the original gone from the server: the copy may be all that is left of it, and stays
+    s.disk.ran.lock().unwrap().clear();
+    let outcome = s.ops.run(&undo("/var/www/gone.html"), &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(outcome.changed, 1);
+    assert_eq!(
+        *s.disk.ran.lock().unwrap(),
+        vec![Work::Steps(vec![Step::Recycle(
+            PathBuf::from(r"D:\site\made.txt"),
+            None
+        )])]
+    );
+}

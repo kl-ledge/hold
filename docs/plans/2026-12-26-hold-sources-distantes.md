@@ -272,20 +272,20 @@ Prochain bloc libre après ce plan : 159. Un bloc épuisé se complète par pilo
 # PR 7 à 9 : SFTP et F4
 
 - **PR 7 (SFTP, back).**
-  - [ ] La crate `hold-remote` : le trait de `remote.rs`, le runtime du choix 5, `sftp.rs` recopié avec l'en-tête MIT et le commit de `PROVENANCE.md` ; ses textes turcs deviennent ceux de la spec.
-  - [ ] Session : 15 s pour se connecter, 20 s par requête, « répond lentement » après 3 s, garde en vie 30 s, fermeture après 15 min sans usage ; un canal de listage et un de transfert.
-  - [ ] Authentification : agent, puis clés sans phrase, puis la clé de la connexion (phrase demandée), puis mot de passe ; `~/.ssh/config` lu pour l'hôte.
-  - [ ] `known_hosts` : inconnue → question ; changée → refus par défaut, remplacement après seconde confirmation (décision 5).
-  - [ ] Listage par morceaux dans le `DirSource` ; fichiers commençant par un point cachés ; espace libre par `statvfs` si le serveur le donne.
-  - [ ] Transferts dans la file, voie de la connexion ; reprise d'un envoi seulement avec `check-file` et des hachages égaux ; jamais de reprise en réception ; vérification et « copié » ou « vérifié ».
-  - [ ] Remplacer : la séquence à trois noms, le renommage sans écrasement sondé une fois par connexion, l'ancien toujours gardé, la réconciliation après coupure d'après le journal de la copie ; noms temporaires `.<nom>.hold-<copie>-<n>`.
-  - [ ] F6 sans suppression seule, et le bouton « Supprimer les sources sur vps-prod… » (décision 13).
-  - [ ] Ctrl Z d'un renommage, d'une création, d'un envoi.
-  - [ ] `Ctrl Alt T` : le Terminal de Windows avec `ssh` sur l'hôte, dans le dossier.
-  - [ ] `tools/remote-test/` (Compose, sous-réseau `10.80.15.0/24`), la tâche `remote` de la CI, le mandataire qui coupe.
-  - [ ] Tests de la spec contre `atmoz/sftp` : empreinte changée refusée, coupure au milieu d'une copie, écriture concurrente, création du nom final entre deux renommages.
-  - [ ] Poids sur `hold.exe` noté dans l'ADR 0008.
-  - [ ] **Inerte :** SFTP n'est pas dans `offered_kinds`.
+  - [x] La crate `hold-remote` : le trait de `remote.rs`, le runtime du choix 5, `sftp.rs` recopié avec l'en-tête MIT et le commit de `PROVENANCE.md` ; ses textes turcs deviennent ceux de la spec.
+  - [x] Session : 15 s pour se connecter, 20 s par requête, « répond lentement » après 3 s, garde en vie 30 s, fermeture après 15 min sans usage ; un canal de listage et un de transfert.
+  - [x] Authentification : agent, puis clés sans phrase, puis la clé de la connexion (phrase demandée), puis mot de passe ; `~/.ssh/config` lu pour l'hôte.
+  - [x] `known_hosts` : inconnue → question ; changée → refus par défaut, remplacement après seconde confirmation (décision 5).
+  - [x] Listage par morceaux dans le `DirSource` ; fichiers commençant par un point cachés ; espace libre par `statvfs` si le serveur le donne.
+  - [x] Transferts dans la file, voie de la connexion ; reprise d'un envoi seulement avec `check-file` et des hachages égaux ; jamais de reprise en réception ; vérification et « copié » ou « vérifié ».
+  - [x] Remplacer : la séquence à trois noms, le renommage sans écrasement sondé une fois par connexion, l'ancien toujours gardé, la réconciliation après coupure d'après le journal de la copie ; noms temporaires `.<nom>.hold-<copie>-<n>`.
+  - [x] F6 sans suppression seule, et le bouton « Supprimer les sources sur vps-prod… » (décision 13) : le moteur garde les sources et les donne (`Outcome.kept_sources`) ; le bouton est la carte de la PR 9.
+  - [x] Ctrl Z d'un renommage, d'une création, d'un envoi (« Remettre l'ancien… » d'un fichier remplacé : PR 9).
+  - [x] `Ctrl Alt T` : le Terminal de Windows avec `ssh` sur l'hôte, dans le dossier.
+  - [x] `tools/remote-test/` (Compose, sous-réseau `10.80.15.0/24`), la tâche `remote` de la CI, le mandataire qui coupe.
+  - [x] Tests de la spec contre `atmoz/sftp` : empreinte changée refusée, coupure au milieu d'une copie, écriture concurrente, création du nom final entre deux renommages (`crates/hold-remote/tests/atmoz.rs`, au niveau de la session : la séquence du moteur autour d'eux se teste contre le double en mémoire).
+  - [x] Poids sur `hold.exe` noté dans l'ADR 0008 : non mesurable tant que l'application ne dépend pas de `hold-remote` (PR 9), ni sans Windows.
+  - [x] **Inerte :** SFTP n'est pas dans `offered_kinds`.
 - **PR 8 (F4 et copies temporaires, back).**
   - [ ] Entrée, F3, Ctrl Q : copie sous `%TEMP%\Hold\<instance>\<id>\`, en lecture seule, effacée à la fermeture ; 2 Mo de texte et 16 Mo d'image au plus ; l'aperçu attend 300 ms.
   - [ ] F4 : copie sous `%LOCALAPPDATA%\Hold\Édition\<id d'édition>\`, `edition.json` écrit avant l'éditeur, verrou `.instance`.
@@ -298,6 +298,7 @@ Prochain bloc libre après ce plan : 159. Un bloc épuisé se complète par pilo
   - [ ] Le volet SFTP et la carte « Renvoyer nginx.conf → vps-prod ».
   - [ ] Les fenêtres « Se connecter à vps-prod » (mot de passe, phrase de passe), « Première connexion », « L'empreinte a changé » avec sa seconde confirmation.
   - [ ] Les cartes « Supprimer l'ancien… », « Supprimer les sources… », « Un autre rapport.pdf est apparu… ».
+  - [ ] Ctrl Z d'un envoi qui a remplacé un fichier (spec, « Ctrl Z d'un envoi ») : dans la fenêtre « Supprimer définitivement », la ligne « L'ancien rapport.pdf a été remplacé : il ne peut pas revenir. Le nouveau reste. », ou, l'ancien gardé de côté, « Remettre l'ancien… » (le nouveau mis de côté à son tour). Complément de maquette de `design-ux` à demander. Reporté de la PR 7 par le lead (qitem-20261227004109-c9c7383077ac21e0) : la PR 7 fait le Ctrl Z du renommage, et celui d'une création ou d'un envoi par la fenêtre existante, sans nouveau texte ; le moteur garde l'ancien de côté et le dit dans `Outcome.kept_old`.
   - [ ] La fenêtre « Modifications non renvoyées » et les deux rubriques de Paramètres.
   - [ ] Le formulaire SFTP de Paramètres (`ReglagesSftp`), « Garder … comme connexion ».
   - [ ] SFTP entre dans `offered_kinds`.

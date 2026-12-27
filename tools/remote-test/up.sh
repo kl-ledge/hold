@@ -1,0 +1,46 @@
+#!/bin/bash
+# Starts the test servers of the remote sources (compose.yaml), for
+#   HOLD_REMOTE_TESTS=1 cargo test -p hold-remote -- --ignored
+# `tools/remote-test/up.sh down` stops them and removes their network.
+#
+# Refuses to start when 10.80.15.0/24 is already taken by another network: the subnet is
+# never chosen by Docker (one range is a proxy's and 172.17.192.0/20 the WSL
+# interface on the team's machine). Makes, once, the test accounts' key and password in
+# keys/, which git ignores: nothing secret is in the repository, not even a test one.
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+subnet="10.80.15.0/24"
+network="hold-remote-test"
+keys="$here/keys"
+
+if [[ "${1:-}" == "down" ]]; then
+    HOLD_SFTP_PASSWORD=unused docker compose -f "$here/compose.yaml" down --remove-orphans
+    exit 0
+fi
+
+# the networks there are, and their subnets
+while read -r name subnets; do
+    [[ "$name" == "$network" ]] && continue
+    for s in $subnets; do
+        if [[ "$s" == "$subnet" ]]; then
+            echo "up.sh: $subnet is already the subnet of the network « $name »: not started." >&2
+            echo "up.sh: free it, or change the subnet in compose.yaml and here (never one Docker picks)." >&2
+            exit 1
+        fi
+    done
+done < <(docker network inspect --format '{{.Name}} {{range .IPAM.Config}}{{.Subnet}} {{end}}' $(docker network ls -q))
+
+mkdir -p "$keys"
+chmod 700 "$keys"
+if [[ ! -f "$keys/cle" ]]; then
+    ssh-keygen -q -t ed25519 -N "" -C hold-remote-test -f "$keys/cle"
+fi
+if [[ ! -f "$keys/password" ]]; then
+    (umask 077 && head -c 18 /dev/urandom | base64 | tr -d '/+=' > "$keys/password")
+fi
+
+HOLD_SFTP_PASSWORD="$(cat "$keys/password")" \
+    docker compose -f "$here/compose.yaml" up -d --wait
+echo "up.sh: SFTP on 127.0.0.1:2222 (accounts mdp, cle). Then:"
+echo "  HOLD_REMOTE_TESTS=1 cargo test -p hold-remote -- --ignored"
