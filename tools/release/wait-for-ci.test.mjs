@@ -12,7 +12,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const SCRIPT = fileURLToPath(new URL("./wait-for-ci.sh", import.meta.url));
-const REPO = "kl-ledge/hold";
+const REPO = "kl-ledge/hold-app";
 const MAIN = "1".repeat(40);
 const HEAD = "2".repeat(40);
 const COMMIT = "3".repeat(40);
