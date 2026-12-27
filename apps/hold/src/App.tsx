@@ -17,6 +17,7 @@ import { AgentApproval } from "./views/AgentApproval";
 import { shownName } from "./views/agentLogos";
 import { AgentsPanel } from "./views/AgentsPanel";
 import { AccountDialog } from "./views/AccountDialog";
+import { RemoteQuestionDialog } from "./views/RemoteQuestionDialog";
 import { ConflictDialog } from "./views/ConflictDialog";
 import { CopiesWindow } from "./views/CopiesWindow";
 import { DragDrop } from "./views/DragDrop";
@@ -141,9 +142,12 @@ export function App() {
   // Paramètres › Ligne de commande: hidden, the line is neither drawn nor reached by its keys
   const lineShown = snapshot?.settings.values.commandLine.visible ?? true;
   const lineOn = useRef(true);
+  // what a remote session asks (« Se connecter à vps-prod », a host's key, Ctrl Maj F with copies): its window
+  const asking = snapshot?.connections.sessions.find((session) => session.question !== null) ?? null;
   const covered =
     snapshot !== null &&
     (snapshot.dialog !== null ||
+      asking !== null ||
       snapshot.ops.question !== null ||
       snapshot.advanced !== null ||
       snapshot.multiRename !== null ||
@@ -808,6 +812,9 @@ export function App() {
           dialog={{ ...snapshot.dialog, account: snapshot.dialog.account }}
           behind={snapshot.ops.question !== null}
         />
+      )}
+      {asking?.question && (
+        <RemoteQuestionDialog key={`${asking.id}:${asking.question.attempt}:${asking.question.kind}`} id={asking.id} question={asking.question} />
       )}
       {snapshot?.advanced && <AdvancedSearch window={snapshot.advanced} />}
       {snapshot?.dialog && !snapshot.dialog.account && (
