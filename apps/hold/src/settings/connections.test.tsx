@@ -278,11 +278,12 @@ test("« Mon compte Windows » with another account kept by Windows: the box, un
   await act(async () => fireEvent.click(screen.getByText("depot")));
   const box = screen.getByRole("checkbox", { name: "Oublier le mot de passe de srv retenu par Windows" });
   expect(box.getAttribute("aria-checked")).toBe("false");
-  expect(
-    screen.getByText(
-      "Windows l’a retenu pour SRV\\ancien : tant qu’il est là, Hold et l’Explorateur se connectent à srv avec ce compte, pas avec le vôtre.",
-    ),
-  ).toBeTruthy();
+  const help = [...document.querySelectorAll(".hold-conn-hint")].find((h) => h.textContent?.startsWith("Windows l’a retenu"));
+  expect(help?.textContent).toBe(
+    "Windows l’a retenu pour SRV\\ancien : tant qu’il est là, Hold et l’Explorateur se connectent à srv avec ce compte, pas avec le vôtre.",
+  );
+  // the account and the server in Geist Mono, the rest in text (design-ux, 14:57Z)
+  expect([...(help?.querySelectorAll(".hold-conn-mono") ?? [])].map((m) => m.textContent)).toEqual(["SRV\\ancien", "srv"]);
   // ticking it is a change: « Appliquer » sends it
   fireEvent.click(box);
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Appliquer" })));
