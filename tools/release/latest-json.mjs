@@ -4,7 +4,7 @@
 // `node tools/release/latest-json.mjs <nsis dir> <download base URL>`: writes latest.json, the
 // update manifest tauri-plugin-updater reads, next to the signed NSIS installer of the version
 // in apps/hold/src-tauri/tauri.conf.json. The base URL is where the release serves its assets,
-// such as https://github.com/kl-ledge/hold/releases/download/v0.3.0. Its notes are the version's
+// such as https://github.com/kl-ledge/hold-app/releases/download/v0.3.0. Its notes are the version's
 // CHANGELOG.md section (release-notes.mjs). See ADR 0006.
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
