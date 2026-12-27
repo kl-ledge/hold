@@ -1,3 +1,4 @@
+import { ConnectingCard } from "./ConnectingCard";
 import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { cellsOf, DEFAULT_COLUMNS, fitCells, tracksOf, withPulled } from "../lib/columns";
 import { useWidth } from "../lib/useWidth";
@@ -9,7 +10,19 @@ import { intents } from "../lib/ipc";
 import { send } from "../lib/send";
 import type { Steer } from "../lib/followCursor";
 import { RowCache, listKeyOf } from "../lib/rowCache";
-import type { Action, Column, ColumnId, ConnectionsView, Copied, DriveView, FavoriteView, PaneView, RemoteKind, TabView } from "../lib/snapshot";
+import type {
+  Action,
+  Column,
+  ColumnId,
+  ConnectingView,
+  ConnectionsView,
+  Copied,
+  DriveView,
+  FavoriteView,
+  PaneView,
+  RemoteKind,
+  TabView,
+} from "../lib/snapshot";
 import { AlertLine } from "./AlertLine";
 import { ColumnHeaders } from "./ColumnHeaders";
 import { DrivesMenu, NO_CONNECTIONS } from "./DrivesMenu";
@@ -119,6 +132,12 @@ export function Pane({
   const lostHere = here !== null && isLost(connections, here.id);
   // its session: the lost line and « Reconnecter », « répond lentement » after the count
   const session = here === null ? undefined : connections.sessions.find((s) => s.id === here.id);
+  // « Annuler » on « Connexion à vps-prod… »: the session joined gives up (found by its title until the view names
+  // it); an SMB server's probe is left by going back, which makes its listing moot (dev-back, PR 3)
+  const cancelOf = (c: ConnectingView) => {
+    const joined = connections.sessions.find((s) => s.state.kind === "connecting" && s.title === c.title);
+    return joined === undefined ? () => act("back") : () => send("remote_cancel", intents.remoteCancel(joined.id));
+  };
   const cache = useRowCache(tab);
   const section = useRef<HTMLElement>(null);
   const chip = useRef<HTMLButtonElement>(null);
@@ -219,7 +238,10 @@ export function Pane({
         />
       )}
       {tab.results?.excludedLine && <div className="hold-results-note">{tab.results.excludedLine}</div>}
-      {tab.view === "details" ? (
+      {tab.connecting ? (
+        // (keyed by the tab: another tab joining a server waits its own 300 ms)
+        <ConnectingCard key={tab.id} connecting={tab.connecting} onCancel={cancelOf(tab.connecting)} />
+      ) : tab.view === "details" ? (
         <>
           <ColumnHeaders tab={tab} cells={cells} aside={aside} columns={columns} onPull={onPull} />
           <FileList
