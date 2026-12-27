@@ -137,6 +137,14 @@ pub fn bin_out_of_reach(old: &Path) -> bool {
     crate::wide::may_name_another(old) && !super::fastrecycle::bin_refuses_any(&[old.to_path_buf()])
 }
 
+/// Whether `p` is no longer there, its drive or share answering.
+fn is_gone(p: &Path) -> bool {
+    let root = p.ancestors().last();
+    std::fs::symlink_metadata(crate::wide::verbatim(p))
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        && root.is_some_and(|r| std::fs::metadata(r).is_ok())
+}
+
 /// [`item`] for one of several: `None` for one that is gone, or that the shell would take for the one
 /// beside it, which is told ([`not_given`]) and does not stop the others.
 ///
@@ -152,10 +160,7 @@ fn item_or_gone(p: &Path, tracker: &Tracker) -> anyhow::Result<Option<IShellItem
         Ok(it) => return Ok(Some(it)),
         Err(e) => e,
     };
-    let is_gone = std::fs::symlink_metadata(crate::wide::verbatim(p))
-        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
-    let root = p.ancestors().last();
-    if !is_gone || !root.is_some_and(|r| std::fs::metadata(r).is_ok()) {
+    if !is_gone(p) {
         return Err(e);
     }
     trace!("shell: {} is gone ({e})", p.display());
@@ -725,6 +730,12 @@ impl Tracker {
     /// What became of `old`, about to be replaced ([`Tracker::on_replaced`]).
     pub(crate) fn replaced(&self, old: &Path) -> Kept {
         self.on_replaced.as_ref().map_or(Kept::No, |f| f(old))
+    }
+
+    /// Whether [`Tracker::replaced`] never keeps `old`, held by another program or not: no bin
+    /// takes it.
+    pub(crate) fn never_keeps(&self, old: &Path) -> bool {
+        self.on_replaced.is_none() || super::fastrecycle::bin_refuses_any(&[old.to_path_buf()])
     }
 }
 
@@ -1524,7 +1535,8 @@ fn too_large_for_bin(p: &Path) -> bool {
     !settings.disabled && !bin_accepts(settings, size_of_parallel(p).0)
 }
 
-/// One pass of the shell engine's delete over `paths`.
+/// One pass of the shell engine's delete over `paths`. One that is gone is told and does not stop the
+/// others ([`item_or_gone`]); from a deletion for good, it is what was asked.
 fn engine_delete(
     op_kind: Op,
     paths: &[PathBuf],
@@ -1536,8 +1548,15 @@ fn engine_delete(
         let _no_box = NoErrorBox::when(tracker.quiet);
         let op = new_op(flags, tracker.quiet)?;
         let mut asked = Vec::new();
+        let mut given = false;
         for p in &paths {
-            let it = item(p)?;
+            if op_kind == Op::PermanentDelete && is_gone(p) {
+                continue;
+            }
+            let it = item_or_gone(p, &tracker)?;
+            life.beat();
+            let Some(it) = it else { continue };
+            given = true;
             if tracker.quiet {
                 asked.extend(item_path(&it).map(|shell| (shell, p.clone())));
             }
@@ -1546,6 +1565,11 @@ fn engine_delete(
             // https://learn.microsoft.com/windows/win32/api/shobjidl_core/nf-shobjidl_core-ifileoperation-deleteitem
             unsafe { op.DeleteItem(&it, None)? };
             life.beat();
+        }
+        // (the engine asked for nothing says it is an error. It stays one when nothing was asked: every
+        // item was too large for the bin, and stays where it is)
+        if !given && !paths.is_empty() {
+            return Ok(!tracker.cancelled());
         }
         perform_tracked(&op, tracker, life, AsAsked::of(asked))
     })
@@ -2562,6 +2586,75 @@ mod tests {
         );
         assert_eq!(back.done, 2);
         assert!(a.is_file() && b.is_dir());
+    }
+
+    /// A deletion for good passes over what is gone; a pass to the bin with nothing the bin takes
+    /// stays an error, so that nothing goes on to a deletion for good.
+    #[test]
+    fn a_pass_with_nothing_left_to_delete() {
+        let name = "a_pass_with_nothing_left_to_delete";
+        if guard::not_run_without_shell(name) {
+            return;
+        }
+        let gone = std::env::temp_dir().join(format!("hold-gone-{}", std::process::id()));
+        let tracker = || Arc::new(Tracker::new(Box::new(|_, _, _| {}), Arc::default()));
+        let t = tracker();
+        let ok = delete_through_engine(std::slice::from_ref(&gone), true, t.clone());
+        assert!(ok.unwrap());
+        assert!(lock(&t.gone).is_empty());
+        let flags = recycle_flags() | FOF_SILENT.0 | FOF_NOERRORUI.0;
+        assert!(engine_delete(Op::RecycleDelete, &[], flags, tracker()).is_err());
+    }
+
+    /// An item gone before the shell's engine has it is named, once, and the others go to the bin;
+    /// all of them gone, each is named. For a person and for an agent.
+    #[test]
+    fn a_delete_to_the_bin_names_an_item_that_is_gone() {
+        use super::super::fastrecycle::testing::{
+            Scratch, hold_bin, not_run_without_fast_bin, take_out_of_bin,
+        };
+        let _bin = hold_bin();
+        let s = Scratch::new("delete-gone");
+        let name = "fileops::tests::a_delete_to_the_bin_names_an_item_that_is_gone";
+        if guard::not_run_without_shell(name) || not_run_without_fast_bin(name, &s.0) {
+            return;
+        }
+        let [a, gone, b, gone_too] = ["a.txt", "parti.txt", "b.txt", "parti aussi.txt"];
+        let at = |n: &str| s.0.join(n);
+        for quiet in [false, true] {
+            let new = || {
+                let stop = Arc::new(AtomicBool::new(false));
+                let mut t = Tracker::new(Box::new(|_, _, _| {}), stop);
+                t.quiet = quiet;
+                Arc::new(t)
+            };
+            let named = |t: &Tracker| {
+                let mut all: Vec<_> = lock(&t.gone).iter().map(|(p, _)| p.clone()).collect();
+                all.extend(lock(&t.failures).iter().filter_map(|(_, p)| p.clone()));
+                all
+            };
+            for n in [a, b] {
+                std::fs::write(at(n), n).unwrap();
+            }
+            let t = new();
+            let ok = delete_through_engine(&[a, gone, b].map(at), false, t.clone());
+            let pairs = lock(&t.results).clone();
+            take_out_of_bin(&pairs);
+            assert!(ok.unwrap(), "quiet: {quiet}");
+            // (by their names: the shell may write what is above otherwise, `RUNNER~1`)
+            let mut went: Vec<_> = pairs.iter().filter_map(|(o, _)| o.file_name()).collect();
+            went.sort();
+            assert_eq!(went, [a, b], "quiet: {quiet}");
+            assert!(!at(a).exists() && !at(b).exists());
+            assert_eq!(named(&t), [at(gone)], "quiet: {quiet}");
+            assert!(lock(&t.left).is_empty());
+
+            let t = new();
+            let ok = delete_through_engine(&[gone, gone_too].map(at), false, t.clone());
+            assert!(ok.unwrap(), "quiet: {quiet}");
+            assert_eq!(named(&t), [gone, gone_too].map(at), "quiet: {quiet}");
+            assert!(lock(&t.results).is_empty() && lock(&t.left).is_empty());
+        }
     }
 
     /// With no shell the engine's part of a delete to the bin is refused, and says whether

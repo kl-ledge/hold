@@ -11,8 +11,11 @@ use std::sync::atomic::AtomicBool;
 struct Scratch(PathBuf);
 
 impl Scratch {
+    /// A folder no other test has, even one that gives the same `name`.
     fn new(name: &str) -> Self {
-        let b = std::env::temp_dir().join(format!("hold-copy-{name}-{}", std::process::id()));
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        let b = std::env::temp_dir().join(format!("hold-copy-{name}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&b);
         std::fs::create_dir_all(&b).unwrap();
         Scratch(b)
@@ -1721,6 +1724,134 @@ fn a_replacement_held_for_a_moment_is_made_and_the_old_file_kept() {
     }
 }
 
+/// `p` read by another program that lets it be deleted, as an antivirus does.
+fn read_by_another(p: &Path) -> std::fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1 | 2 | 4)
+        .open(p)
+        .unwrap()
+}
+
+/// `dir` by its drive, and by this machine's own share of it where there is one.
+fn near_and_far(dir: &Path) -> Vec<PathBuf> {
+    let text = dir.to_str().unwrap();
+    let far = PathBuf::from(format!(r"\\localhost\{}${}", &text[..1], &text[2..]));
+    let mut dirs = vec![dir.to_path_buf()];
+    if far.is_dir() {
+        dirs.push(far);
+    } else {
+        eprintln!("not tried on a share: {} is not there", far.display());
+    }
+    dirs
+}
+
+/// Where there is no bin, an old file that another program reads (and lets go: an antivirus) is
+/// replaced all the same, and the shell's engine, which would ask again, is not called (issue 167):
+/// at once on a disk, once the reading ends on a share.
+#[test]
+fn an_old_file_being_read_is_replaced_without_a_bin() {
+    let b = Scratch::new("replace-read");
+    for (far, dir) in near_and_far(&b.0).into_iter().enumerate() {
+        for kind in [Transfer::Copy, Transfer::Move] {
+            let (src, dst) = (dir.join("source"), dir.join("cible"));
+            for d in [&src, &dst] {
+                std::fs::create_dir_all(d).unwrap();
+            }
+            let (from, to) = (src.join("a.txt"), dst.join("a.txt"));
+            std::fs::write(&from, "neuf").unwrap();
+            std::fs::write(&to, "ancien").unwrap();
+            let mut t = answering(Resolve::Replace);
+            let still = Arc::new(Mutex::new(None));
+            let (at, keep) = (to.clone(), still.clone());
+            // (read from the answer on)
+            t.ask = Some(Box::new(move |_| {
+                let file = read_by_another(&at);
+                if far == 0 {
+                    *lock(&keep) = Some(file);
+                } else {
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(100));
+                        drop(file);
+                    });
+                }
+                Some(vec![Resolve::Replace])
+            }));
+            let r = guard::with_no_shell(|| {
+                transfer(kind, std::slice::from_ref(&from), &dst, Arc::new(t))
+            });
+            assert!(r.unwrap(), "{kind:?} {}", dir.display());
+            assert_eq!(std::fs::read_to_string(&to).unwrap(), "neuf");
+            assert_eq!(from.exists(), kind == Transfer::Copy);
+            if let Some(mut old) = lock(&still).take() {
+                let mut text = String::new();
+                std::io::Read::read_to_string(&mut old, &mut text).unwrap();
+                assert_eq!(text, "ancien", "its reader keeps the old one");
+            }
+        }
+    }
+}
+
+/// Where there is a bin, one that could not take the old file, open for now, is not gone round: the
+/// old file would go for good as soon as it is let go.
+#[test]
+fn an_open_old_file_is_not_replaced_beside_a_bin() {
+    let b = Scratch::new("replace-read-bin");
+    let (from, to) = (b.0.join("neuf.txt"), b.0.join("a.txt"));
+    if super::super::fastrecycle::bin_refuses_any(std::slice::from_ref(&to)) {
+        eprintln!("not run: no bin for {}", to.display());
+        return;
+    }
+    std::fs::write(&from, "neuf").unwrap();
+    std::fs::write(&to, "ancien").unwrap();
+    let _reader = read_by_another(&to);
+    let mut t = tracker();
+    t.on_replaced = Some(Box::new(|_| fileops::Kept::No));
+    let r = replace_into(&from, &to, None, &t);
+    assert!(matches!(r, Err(NotReplaced::Refused(_))), "{r:?}");
+    assert_eq!(std::fs::read_to_string(&to).unwrap(), "ancien");
+    assert_eq!(std::fs::read_to_string(&from).unwrap(), "neuf");
+}
+
+/// An open old file stays, whole and under its name, when the new one does not come, when it is
+/// being written, and when it is not the one that may be replaced any more.
+#[test]
+fn an_open_old_file_stays_when_it_cannot_be_replaced() {
+    let b = Scratch::new("replace-read-fails");
+    for (i, dir) in near_and_far(&b.0).into_iter().enumerate() {
+        let dir = dir.join(i.to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        let (from, to) = (dir.join("neuf.txt"), dir.join("a.txt"));
+        let text = |p: &Path| std::fs::read_to_string(p).unwrap();
+        std::fs::write(&to, "ancien").unwrap();
+        let only = Seen::now(&to).unwrap();
+        let t = tracker();
+        let replace = || {
+            let refused = ERROR_ACCESS_DENIED.to_hresult().into();
+            replace_open(&from, &to, only, refused, &t)
+        };
+        let reader = read_by_another(&to);
+        assert!(matches!(replace(), Err(NotReplaced::Refused(_))));
+        assert_eq!(text(&to), "ancien");
+        drop(reader);
+
+        std::fs::write(&from, "neuf").unwrap();
+        let writer = std::fs::OpenOptions::new().append(true).open(&to).unwrap();
+        assert!(matches!(replace(), Err(NotReplaced::Refused(_))));
+        assert_eq!((text(&to), text(&from)), ("ancien".into(), "neuf".into()));
+        drop(writer);
+
+        std::fs::write(&to, "changé par un autre").unwrap();
+        let _reader = read_by_another(&to);
+        assert!(matches!(replace(), Err(NotReplaced::Changed)));
+        assert_eq!(text(&to), "changé par un autre");
+        assert_eq!(text(&from), "neuf");
+        assert_eq!(*lock(&t.changed), [to]);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+    }
+}
+
 /// Where every replacement is refused, the wait is that of the first ones: the others say so at once.
 #[test]
 fn replacements_refused_for_good_are_not_waited_for_one_by_one() {
@@ -2144,7 +2275,9 @@ fn a_move_whose_copy_gets_no_name_keeps_its_source() {
     for s in &sources {
         std::fs::write(s, vec![7; PART_MIN as usize]).unwrap();
     }
-    // a file of that name comes once the plan is made, as the first copy is under way
+    // a file of that name comes once the plan is made, as the first copy is under way (the second
+    // one after it: it could have its name before that file comes)
+    ONE_AT_A_TIME.set(true);
     let (taken, once) = (dst.join("pris.bin"), AtomicBool::new(false));
     let mut t = Tracker::new(
         Box::new(move |_, _, _| {
@@ -2157,6 +2290,7 @@ fn a_move_whose_copy_gets_no_name_keeps_its_source() {
     t.quiet = true;
     let t = Arc::new(t);
     let _ = across(Transfer::Move, &sources, &dst, &t);
+    ONE_AT_A_TIME.set(false);
     assert!(!sources[0].exists() && sources[1].exists());
     assert_eq!(
         std::fs::read(dst.join("bon.bin")).unwrap().len(),
@@ -2985,6 +3119,90 @@ fn a_leftover_hold_renames_itself_is_in_the_results() {
     let told: Vec<_> = lock(&t.gone).iter().map(|(p, _)| p.clone()).collect();
     assert_eq!(told, std::slice::from_ref(&at));
     assert_eq!(std::fs::read_to_string(verbatim(&at)).unwrap(), "un");
+}
+
+/// What the shell's engine did after Hold was refused is known to the undo, by the names it was
+/// given: a file on its own, and one of a folder merged into another; not one of a folder that is
+/// itself known, which is undone whole. For a move and for a copy.
+#[test]
+fn what_the_shell_did_after_a_refusal_is_in_the_results() {
+    if guard::not_run_without_shell("what_the_shell_did_after_a_refusal_is_in_the_results") {
+        return;
+    }
+    for (kind, name) in [(Transfer::Move, "move"), (Transfer::Copy, "copy")] {
+        let b = Scratch::new(&format!("shell-undo-{name}"));
+        let (src, dst) = (b.0.join("source"), b.0.join("cible"));
+        let given = |rel: &str| (src.join(rel), dst.join(rel));
+        let files = ["seul.txt", r"fusion\a.txt", r"neuf\b.txt"].map(given);
+        for (from, to) in &files {
+            for dir in [from, to].map(|p| p.parent().unwrap()) {
+                std::fs::create_dir_all(dir).unwrap();
+            }
+            std::fs::write(from, "x").unwrap();
+        }
+        let failed = |(src, dst): &(PathBuf, PathBuf)| Failed {
+            src: src.clone(),
+            dst: dst.clone(),
+            only: None,
+        };
+        let out = Outcome {
+            failed: files.iter().map(failed).collect(),
+            undo: vec![given("neuf")],
+            ..Outcome::default()
+        };
+        let t = Arc::new(tracker());
+        let sources = ["seul.txt", "fusion", "neuf"].map(|n| src.join(n));
+        let r = finish(kind, &sources, &dst, &t, out);
+        assert!(matches!(r, Ok(true)), "{name}: {r:?}");
+        assert!(files.iter().all(|(_, to)| to.exists()), "{name}");
+        let mut results = lock(&t.results).clone();
+        results.sort();
+        let mut known = [given("neuf"), files[0].clone(), files[1].clone()];
+        known.sort();
+        assert_eq!(results, known, "{name}");
+    }
+}
+
+/// The names the shell's engine gives back, written its own way, are those it was given; one that
+/// could be two of them is left out.
+#[test]
+fn a_result_of_the_shell_is_spelled_as_given() {
+    let p = |s: &str| PathBuf::from(s);
+    let d = Path::new(r"C:\Users\runneradmin\cible");
+    let at = |from: &str, to: &str| (p(&format!(r"C:\Users\runneradmin\{from}")), d.join(to));
+    let fs = [
+        at("a.txt", "a.txt"),
+        at("b.txt", "c.txt"),
+        at(r"x\deux.txt", "deux.txt"),
+        at(r"y\deux.txt", "deux (2).txt"),
+        at("Casse.txt", "Casse.txt"),
+        at("casse.txt", "casse.txt"),
+    ];
+    let told = |from: &str, to: &str| {
+        let to = p(&format!(r"C:\USERS\RUNNER~1\cible\{to}"));
+        as_given(&[(p(from), to)], &fs, d)
+    };
+    let one = |i: usize, name: &str| vec![(fs[i].0.clone(), d.join(name))];
+    // another spelling, or another case
+    assert_eq!(told(r"C:\USERS\RUNNER~1\a.txt", "a.txt"), one(0, "a.txt"));
+    assert_eq!(
+        told(r"C:\USERS\runneradmin\a.txt", "a.txt"),
+        one(0, "a.txt")
+    );
+    // kept beside another file, after a question of Windows
+    let short = r"C:\USERS\RUNNER~1\b.txt";
+    assert_eq!(told(short, "c (2).txt"), one(1, "c (2).txt"));
+    // two of that name: by the whole path alone
+    assert_eq!(told(r"C:\USERS\RUNNER~1\x\deux.txt", "deux (2).txt"), []);
+    let y = r"C:\USERS\runneradmin\y\deux.txt";
+    assert_eq!(told(y, "deux (3).txt"), one(3, "deux (3).txt"));
+    // where case counts
+    let small = r"C:\Users\runneradmin\casse.txt";
+    assert_eq!(told(small, "casse.txt"), one(5, "casse.txt"));
+    assert_eq!(told(r"C:\USERS\runneradmin\casse.txt", "casse.txt"), []);
+    // in a folder that was given; and unknown
+    assert_eq!(told(r"C:\x\a.txt\y.txt", r"a.txt\y.txt"), []);
+    assert_eq!(told(r"C:\x\y.txt", "y.txt"), []);
 }
 
 /// The old file the bin may take, but only by the shell, is not lost to a "Replace".

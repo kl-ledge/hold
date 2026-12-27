@@ -194,3 +194,26 @@ test("the star comes after Précédent, Suivant and Parent; full on a favourite;
   expect(container.querySelectorAll(".hold-star")).toHaveLength(1);
   expect(invoke).not.toHaveBeenCalled();
 });
+
+test("a remote folder: the kind's icon and the connection in the chip, `/` between the segments, a dot while lost", () => {
+  const remote: TabView = {
+    ...tab,
+    path: "<sftp c1>/var/www",
+    drive: "vps-prod",
+    crumbs: [
+      { name: "vps-prod", path: "<sftp c1>/" },
+      { name: "var", path: "<sftp c1>/var" },
+      { name: "www", path: "<sftp c1>/var/www" },
+    ],
+    free: "sftp",
+  };
+  const { container, rerender } = render(<PathLine tab={remote} act={() => {}} />);
+  expect(container.querySelector(".hold-crumbs")?.textContent).toBe("vps-prod/var/www/*.*");
+  const chip = container.querySelector(".hold-crumb.is-root")!;
+  expect(chip.getAttribute("title")).toBe("Lecteurs et connexions · vps-prod");
+  expect(chip.querySelector(".hold-crumb-kind")).not.toBeNull();
+  expect(screen.queryByRole("img", { name: "Connexion perdue" })).toBeNull();
+  expect(container.querySelector(".hold-free")?.textContent).toBe("sftp");
+  rerender(<PathLine tab={remote} act={() => {}} lost />);
+  expect(screen.getByRole("img", { name: "Connexion perdue" })).not.toBeNull();
+});

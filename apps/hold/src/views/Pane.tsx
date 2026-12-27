@@ -1,6 +1,8 @@
+import { ConnectingCard } from "./ConnectingCard";
 import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { cellsOf, DEFAULT_COLUMNS, fitCells, tracksOf, withPulled } from "../lib/columns";
 import { useWidth } from "../lib/useWidth";
+import { isLost, remotePlace } from "../lib/remote";
 
 /** No colour rule. */
 const NO_COLORS: readonly string[] = [];
@@ -8,10 +10,22 @@ import { intents } from "../lib/ipc";
 import { send } from "../lib/send";
 import type { Steer } from "../lib/followCursor";
 import { RowCache, listKeyOf } from "../lib/rowCache";
-import type { Action, Column, ColumnId, Copied, DriveView, FavoriteView, PaneView, TabView } from "../lib/snapshot";
+import type {
+  Action,
+  Column,
+  ColumnId,
+  ConnectingView,
+  ConnectionsView,
+  Copied,
+  DriveView,
+  FavoriteView,
+  PaneView,
+  RemoteKind,
+  TabView,
+} from "../lib/snapshot";
 import { AlertLine } from "./AlertLine";
 import { ColumnHeaders } from "./ColumnHeaders";
-import { DrivesMenu } from "./DrivesMenu";
+import { DrivesMenu, NO_CONNECTIONS } from "./DrivesMenu";
 import { FavoritesMenu } from "./FavoritesMenu";
 import { FileList } from "./FileList";
 import { HistoryMenu } from "./HistoryMenu";
@@ -61,6 +75,8 @@ export function Pane({
   split = false,
   twoPanes = false,
   drives = [],
+  connections = NO_CONNECTIONS,
+  offeredKinds = [],
   drivesOpen = false,
   onDrives = () => {},
   favorites = [],
@@ -86,6 +102,10 @@ export function Pane({
   split?: boolean;
   twoPanes?: boolean;
   drives?: DriveView[];
+  /** The saved connections and their sessions (sources distantes): CONNEXIONS in the drives' window. */
+  connections?: ConnectionsView;
+  /** The remote kinds offered: a connection of another kind has no line. */
+  offeredKinds?: readonly RemoteKind[];
   drivesOpen?: boolean;
   onDrives?: (open: boolean) => void;
   favorites?: readonly FavoriteView[];
@@ -107,6 +127,17 @@ export function Pane({
   steer: Steer;
 }) {
   const tab = pane.tab;
+  // the pane's connection lost: a coral dot on its chip (sources distantes)
+  const here = remotePlace(tab.path);
+  const lostHere = here !== null && isLost(connections, here.id);
+  // its session: the lost line and « Reconnecter », « répond lentement » after the count
+  const session = here === null ? undefined : connections.sessions.find((s) => s.id === here.id);
+  // « Annuler » on « Connexion à vps-prod… »: the session joined gives up; an SMB server's probe is left by going
+  // back, which makes its listing moot (dev-back, PR 3)
+  const cancelOf = (c: ConnectingView) => {
+    const id = c.connection;
+    return id === null ? () => act("back") : () => send("remote_cancel", intents.remoteCancel(id));
+  };
   const cache = useRowCache(tab);
   const section = useRef<HTMLElement>(null);
   const chip = useRef<HTMLButtonElement>(null);
@@ -136,7 +167,7 @@ export function Pane({
       aria-label={name}
       data-pane={index}
       data-tab={tab.id}
-      className={`hold-pane${split ? (active ? " is-active" : " is-inactive") : ""}${tab.results ? " is-results" : ""}`}
+      className={`hold-pane${split ? (active ? " is-active" : " is-inactive") : ""}${tab.results ? " is-results" : ""}${lostHere ? " is-offline" : ""}`}
       style={{ "--hold-tracks": tracksOf(cells, aside.length > 0) } as CSSProperties}
       onMouseDown={() => {
         if (!active) send("tab_select", intents.tabSelect(tab.id));
@@ -159,8 +190,21 @@ export function Pane({
         onFavorites={() => onFavorites(!favoritesOpen)}
         starRef={star}
         flash={flash}
+        lost={lostHere}
       />
-      {drivesOpen && <DrivesMenu drives={drives} current={tab.drive} tab={tab.id} pane={name} left={left} onClose={close} />}
+      {drivesOpen && (
+        <DrivesMenu
+          drives={drives}
+          current={tab.drive}
+          tab={tab.id}
+          path={tab.path}
+          connections={connections}
+          offered={offeredKinds}
+          pane={name}
+          left={left}
+          onClose={close}
+        />
+      )}
       {favoritesOpen && (
         <FavoritesMenu
           favorites={favorites}
@@ -176,28 +220,44 @@ export function Pane({
       {foldersOpen && <HistoryMenu tab={tab} name={name} closes={closesFolders} onClose={closeFolders} />}
       {tab.alert && (
         // (another alert is another line, announced)
-        <AlertLine key={`${tab.alert.before}${tab.alert.subject}${tab.alert.after}`} alert={tab.alert} quiet={quietAlert} />
+        <AlertLine
+          key={`${tab.alert.before}${tab.alert.subject}${tab.alert.after}`}
+          alert={tab.alert}
+          quiet={quietAlert}
+          button={tab.retry === null ? null : { label: tab.retry, run: () => send("alert_retry", intents.alertRetry(tab.id)) }}
+        />
+      )}
+      {lostHere && session?.line && (
+        <AlertLine
+          key={session.line}
+          alert={{ before: session.line, subject: "", after: "" }}
+          quiet={quietAlert}
+          button={
+            session.button === null ? null : { label: session.button, run: () => send("remote_reconnect", intents.remoteReconnect(session.id)) }
+          }
+        />
       )}
       {tab.results?.excludedLine && <div className="hold-results-note">{tab.results.excludedLine}</div>}
-      {tab.view === "details" ? (
-        <>
-          <ColumnHeaders tab={tab} cells={cells} aside={aside} columns={columns} onPull={onPull} />
-          <FileList
-            tab={tab}
-            cells={cells}
-            extAside={aside.some((c) => c.id === "ext")}
-            colors={colors}
-            cache={cache}
-            flash={flash}
-            onLayout={onLayout}
-            steer={steer}
-          />
-        </>
+      {tab.view === "details" && <ColumnHeaders tab={tab} cells={cells} aside={aside} columns={columns} onPull={onPull} />}
+      {tab.connecting ? (
+        // (in the list's place, under its headers; keyed by the tab: another tab joining a server waits its own 300 ms)
+        <ConnectingCard key={tab.id} connecting={tab.connecting} onCancel={cancelOf(tab.connecting)} />
+      ) : tab.view === "details" ? (
+        <FileList
+          tab={tab}
+          cells={cells}
+          extAside={aside.some((c) => c.id === "ext")}
+          colors={colors}
+          cache={cache}
+          flash={flash}
+          onLayout={onLayout}
+          steer={steer}
+        />
       ) : (
         <IconGrid tab={tab} colors={colors} cache={cache} flash={flash} onLayout={onLayout} steer={steer} />
       )}
       {jump !== null && <QuickJump text={jump.text} mode={jump.mode} />}
-      <Summary tab={tab} />
+      <Summary tab={tab} note={tab.listing === "reading" ? (session?.note ?? null) : null} />
     </section>
   );
 }
