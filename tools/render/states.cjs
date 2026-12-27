@@ -1486,6 +1486,13 @@ LOT6["reglages-smb"] = (s) => {
     failed: false,
   };
 };
+// « Mon compte Windows » while Windows keeps another account's password for nas (owner, e91df7b6, A; no new drawing:
+// a box with its help, in the form of ReglagesSmb)
+LOT6["reglages-smb-oublier"] = (s) => {
+  reglages(s);
+  s.connectionForms.c6 = { ...s.connectionForms.c6, account: "windows", user: "", remember: false };
+  s.serverKept = "NAS\\jdupont";
+};
 LOT6["reglages-type"] = reglages;
 LOT6["reglages-nouvelle-smb"] = reglages;
 STATES.push(
@@ -1513,6 +1520,13 @@ STATES.push(
     settingsSection: "Connexions",
     settingsAct: { click: '[data-id="c6"]' },
     size: [1180, 720],
+  },
+  {
+    name: "reglages-smb-oublier",
+    state: "normal",
+    ops6: "reglages-smb-oublier",
+    settingsSection: "Connexions",
+    settingsAct: { click: '[data-id="c6"]' },
   },
   // (no mockup draws a new SMB connection: NouvelleSmb.dc.html is « alternative non retenue »; the form is ReglagesSmb's
   // with « Nom » before « Groupe », design-ux qitem-20261227012431-ba2ca17b)
