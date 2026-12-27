@@ -65,6 +65,9 @@ struct Ask {
     conflict: Option<AccountConflict>,
     /// An account was typed, and Windows is connecting.
     trying: bool,
+    /// « Fermer cet accès et réessayer » while copies of that server run: Hold's access closes,
+    /// and the account is tried again with this password, once they are over (spec l.133).
+    closing: Option<Password>,
 }
 
 impl Ask {
@@ -166,6 +169,7 @@ impl Core {
             remember: true,
             conflict: None,
             trying: false,
+            closing: None,
         });
         self.accounts.asks = asks;
     }
@@ -199,7 +203,7 @@ impl Core {
             return fx;
         }
         let ask = self.accounts.asks.iter_mut().find(|a| a.shown == shown);
-        let Some(ask) = ask.filter(|a| !a.trying) else {
+        let Some(ask) = ask.filter(|a| !a.trying && a.closing.is_none()) else {
             return fx;
         };
         ask.user = user.trim().to_string();
@@ -294,8 +298,8 @@ impl Core {
     /// connected to the server with another account:
     /// - Hold's (« Fermer cet accès et réessayer »): the other tabs on that server go back to a
     ///   local folder, then the account typed, with `password`, is tried again; Hold's access
-    ///   closes first, unless it still serves (a copy of that server under way: the window
-    ///   says so again);
+    ///   closes first. While copies of that server run, all that waits for them to be over
+    ///   (« Fermeture de l'accès à nas après la copie en cours… », spec l.133);
     /// - another program's (« Ouvrir avec le compte déjà connecté »): the window closes and the
     ///   tabs that wait for that server read their folder with the account connected.
     ///
@@ -315,39 +319,63 @@ impl Core {
         match conflict {
             AccountConflict::Other { .. } => self.read_server_again(&server, shown, true, &mut fx),
             AccountConflict::Hold { .. } => {
-                // (its access still serves a copy: nothing is closed, nor any tab moved)
-                let copies = self.copies_on_server(&server);
-                if copies > 0 {
-                    let ask = &mut self.accounts.asks[at];
-                    ask.refusal = Some(messages::account_still_used(&ask.server, copies));
+                // (its access still serves copies: closed once they are over, spec l.133)
+                if self.accounts.asks[at].closing.is_some() {
                     return fx;
                 }
-                let ask = &self.accounts.asks[at];
-                let waiting = ask.listing().then_some(ask.tab);
-                let off = |path: &Path| {
-                    crate::remote::RemoteLocation::from_path(path).is_none()
-                        && address_of(path).is_none_or(|(_, s)| s.to_lowercase() != server)
-                };
-                for (p, t) in self.tabs_on_server(&server) {
-                    if Some(self.tab(p, t).id) != waiting {
-                        self.tab_back(p, t, &off, &mut fx);
-                    }
+                if self.copies_on_server(&server) > 0 {
+                    let ask = &mut self.accounts.asks[at];
+                    ask.refusal = None;
+                    ask.closing = Some(password);
+                    return fx;
                 }
-                let ask = &mut self.accounts.asks[at];
-                ask.conflict = None;
-                ask.trying = true;
-                fx.accounts.push(AccountJob {
-                    ask: shown,
-                    address: ask.address.clone(),
-                    server: ask.server.clone(),
-                    user: ask.user.clone(),
-                    password,
-                    remember: ask.remember,
-                });
-                self.follow_preview(&mut fx);
+                self.close_and_retry(at, password, &mut fx);
             }
         }
         fx
+    }
+
+    /// The copies of the server of a window waiting to close Hold's access are over (done,
+    /// failed or cancelled): the access closes and the account is tried again.
+    pub(super) fn close_when_free(&mut self, fx: &mut Effects) {
+        let free = self.accounts.asks.iter().position(|a| {
+            a.closing.is_some() && self.copies_on_server(&a.server.to_lowercase()) == 0
+        });
+        if let Some(at) = free
+            && let Some(password) = self.accounts.asks[at].closing.take()
+        {
+            self.close_and_retry(at, password, fx);
+        }
+    }
+
+    /// « Fermer cet accès et réessayer » with no copy of that server under way: the other tabs
+    /// on it go back to a local folder, and the account of window `at` is tried again with
+    /// `password` (the engine closes Hold's access first).
+    fn close_and_retry(&mut self, at: usize, password: Password, fx: &mut Effects) {
+        let ask = &self.accounts.asks[at];
+        let (server, shown) = (ask.server.to_lowercase(), ask.shown);
+        let waiting = ask.listing().then_some(ask.tab);
+        let off = |path: &Path| {
+            crate::remote::RemoteLocation::from_path(path).is_none()
+                && address_of(path).is_none_or(|(_, s)| s.to_lowercase() != server)
+        };
+        for (p, t) in self.tabs_on_server(&server) {
+            if Some(self.tab(p, t).id) != waiting {
+                self.tab_back(p, t, &off, fx);
+            }
+        }
+        let ask = &mut self.accounts.asks[at];
+        ask.conflict = None;
+        ask.trying = true;
+        fx.accounts.push(AccountJob {
+            ask: shown,
+            address: ask.address.clone(),
+            server: ask.server.clone(),
+            user: ask.user.clone(),
+            password,
+            remember: ask.remember,
+        });
+        self.follow_preview(fx);
     }
 
     /// The listing `generation` of tab `tab` reached `step` on its way to an SMB server.
@@ -447,7 +475,13 @@ impl Core {
                 remember: ask.remember,
                 conflict: ask.conflict.clone(),
             }),
-            busy: ask.trying.then(|| format!("Connexion à {}…", ask.server)),
+            busy: match &ask.closing {
+                Some(_) => Some(messages::account_closing(
+                    &ask.server,
+                    self.copies_on_server(&ask.server.to_lowercase()),
+                )),
+                None => ask.trying.then(|| format!("Connexion à {}…", ask.server)),
+            },
             on_conflict: None,
             formats: Vec::new(),
             format: None,
