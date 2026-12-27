@@ -49,8 +49,8 @@ test("a missing installer or signature is an error", () => {
 
 test("the asset URL joins the release download base and the file name", () => {
   assert.equal(
-    assetUrl("https://github.com/kl-ledge/hold/releases/download/v0.3.0/", "Hold_0.3.0_x64-setup.exe"),
-    "https://github.com/kl-ledge/hold/releases/download/v0.3.0/Hold_0.3.0_x64-setup.exe",
+    assetUrl("https://github.com/kl-ledge/hold-app/releases/download/v0.3.0/", "Hold_0.3.0_x64-setup.exe"),
+    "https://github.com/kl-ledge/hold-app/releases/download/v0.3.0/Hold_0.3.0_x64-setup.exe",
   );
 });
 
