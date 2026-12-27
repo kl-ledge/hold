@@ -10,7 +10,6 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 ### Fixes
 
-- updates are looked for in `kl-ledge/hold-app`, the repository's new place. A Hold installed before this version still looks in the old one, which is gone: install this version once by hand
 - an item that is gone when Windows' own engine sends the others to the Recycle Bin is named, and they go: the whole batch stopped, without saying which
 - Ctrl Z undoes the move or the copy of a file that Windows' own engine made after Hold was refused (another program had it open for a moment), when it replaced nothing: the file stayed in its new place
 - a file replaced where there is no Recycle Bin while another program, such as an antivirus, reads the old one: Hold tries again for a moment, where Windows asked its own question again at once after « Remplacer »; it still does when the file stays open and cannot be replaced so
