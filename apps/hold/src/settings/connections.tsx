@@ -664,27 +664,35 @@ export function ConnectionsSection({
           <span className="hold-conn-status" role="status" data-failed={statusFailed || undefined} title={status}>
             {statusSpans ? statusSpans.map((piece, i) => (piece.mono ? <Mono key={i}>{piece.text}</Mono> : piece.text)) : status}
           </span>
-          {chosen?.kind !== "type" && draft && (
-            <button type="button" className="hold-conn-button" disabled={isNew || !openIn} onClick={() => savedId && leave(() => openIn?.(savedId))}>
-              Ouvrir dans le volet
-            </button>
-          )}
-          {(chosen?.kind === "type" || draft) && (
-            <>
-              <button type="button" className="hold-conn-button" onClick={cancel}>
-                Annuler
-              </button>
+          {/* the buttons together: on a line of their own when the place lacks, in their order, on the right (design-ux, 18:40Z) */}
+          <span className="hold-conn-actions">
+            {chosen?.kind !== "type" && draft && (
               <button
                 type="button"
                 className="hold-conn-button"
-                data-primary
-                disabled={locked || (chosen?.kind === "saved" && !dirty)}
-                onClick={() => (chosen?.kind === "type" ? show({ kind: "new", of: hotCard }) : submit())}
+                disabled={isNew || !openIn}
+                onClick={() => savedId && leave(() => openIn?.(savedId))}
               >
-                {chosen?.kind === "type" ? "Continuer" : isNew ? "Créer" : "Appliquer"}
+                Ouvrir dans le volet
               </button>
-            </>
-          )}
+            )}
+            {(chosen?.kind === "type" || draft) && (
+              <>
+                <button type="button" className="hold-conn-button" onClick={cancel}>
+                  Annuler
+                </button>
+                <button
+                  type="button"
+                  className="hold-conn-button"
+                  data-primary
+                  disabled={locked || (chosen?.kind === "saved" && !dirty)}
+                  onClick={() => (chosen?.kind === "type" ? show({ kind: "new", of: hotCard }) : submit())}
+                >
+                  {chosen?.kind === "type" ? "Continuer" : isNew ? "Créer" : "Appliquer"}
+                </button>
+              </>
+            )}
+          </span>
         </div>
       </div>
 

@@ -1454,7 +1454,7 @@ const reglages = (s) => {
     list: [
       conn("c1", "vps-prod", "sftp", "Travail", "deploy@vps-prod.exemple.fr"),
       conn("c2", "vps-preprod", "sftp", "Travail", "deploy@preprod.exemple.fr"),
-      conn("c3", "srv", "smb", "Travail", "\\\\srv.exemple.lan\\depot"),
+      conn("c3", "depot", "smb", "Travail", "\\\\srv.exemple.lan\\depot"),
       conn("c4", "aws-perso", "s3", "Perso", "s3://photos-famille · eu-west-3"),
       conn("c5", "ovh-perso", "ftp", "Perso", "ftps://moiperso@ftp.cluster021.web.exemple.fr"),
       conn("c6", "photos (nas)", "smb", "Perso", "\\\\nas\\photos · NAS\\jdupont"),
