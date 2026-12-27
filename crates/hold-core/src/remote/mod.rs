@@ -16,6 +16,7 @@ pub mod kind;
 pub mod location;
 pub mod secret;
 pub mod session;
+pub mod windows;
 
 pub use address::{Address, AddressError, Authority};
 pub use book::{Book, BookError};
@@ -25,3 +26,4 @@ pub use kind::{OFFERED_KINDS, RemoteKind};
 pub use location::RemoteLocation;
 pub use secret::{MemoryStore, Secret, SecretSlot, SecretStore, StoreError};
 pub use session::{Health, LOST_TRIES, Refusal, SessionState};
+pub use windows::{MemoryUses, ServerUse, WindowsUses};

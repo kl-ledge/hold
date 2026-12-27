@@ -29,6 +29,27 @@ pub struct TrialJob {
     pub attempt: u64,
 }
 
+/// What a test that did found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tried {
+    /// How long it took.
+    pub took: Duration,
+    /// The account Windows used for an SMB share (PR 5, C), if it says.
+    pub account: Option<String>,
+    /// The items of an SMB share listed.
+    pub count: Option<u64>,
+}
+
+impl From<Duration> for Tried {
+    fn from(took: Duration) -> Self {
+        Self {
+            took,
+            account: None,
+            count: None,
+        }
+    }
+}
+
 /// Why a test did not do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrialFailure {
@@ -99,18 +120,27 @@ impl Core {
         fx
     }
 
-    /// The engine's answer to the test `attempt`: how long it took, or why it did not do.
-    /// Nothing for an older test, nor once the form has let it go.
-    pub fn on_connection_test(&mut self, attempt: u64, result: Result<Duration, TrialFailure>) {
+    /// The engine's answer to the test `attempt`: what it found (how long it took; for an SMB
+    /// share, the account Windows used and the items), or why it did not do. Nothing for an
+    /// older test, nor once the form has let it go.
+    pub fn on_connection_test(
+        &mut self,
+        attempt: u64,
+        result: Result<impl Into<Tried>, TrialFailure>,
+    ) {
         let os_message = self.env.os_message.clone();
+        let session_account = self.env.windows.session_account();
         let Some(trial) = self.sessions.trial.as_mut() else {
             return;
         };
         if trial.attempt != attempt || trial.line.is_some() {
             return;
         }
-        let (line, failed) = match result {
-            Ok(took) => (plain(&session::tried_ok(took.as_secs_f64())), false),
+        let (line, failed) = match result.map(Into::into) {
+            Ok(tried) => (
+                success_line(&trial.connection, &tried, session_account.as_deref()),
+                false,
+            ),
             Err(failure) => (failure_line(&trial.connection, failure, &*os_message), true),
         };
         trial.line = Some(line);
@@ -132,6 +162,27 @@ impl Core {
             line: trial.line.clone(),
             failed: trial.failed,
         })
+    }
+}
+
+/// What a test that did says: « Connexion réussie en 0,4 s. », or, for an SMB share Windows
+/// opened with another account than the session's, « Connexion réussie avec NAS\jdupont :
+/// 2 312 éléments dans \\nas\photos. » (PR 5, C).
+fn success_line(c: &Connection, tried: &Tried, session_account: Option<&str>) -> Alert {
+    let ok = || plain(&session::tried_ok(tried.took.as_secs_f64()));
+    let crate::remote::ConnectionSettings::Smb { share, .. } = &c.settings else {
+        return ok();
+    };
+    let (Some(account), Some(count)) = (&tried.account, tried.count) else {
+        return ok();
+    };
+    if session_account.is_some_and(|s| crate::remote::windows::same_account(s, account)) {
+        return ok();
+    }
+    Alert {
+        before: messages::tried_with_account(account, count),
+        subject: share.trim().to_string(),
+        after: ".".to_string(),
     }
 }
 
