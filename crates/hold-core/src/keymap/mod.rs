@@ -93,6 +93,9 @@ pub enum Action {
     DrivesLeft,
     /// Alt F2: the drives popup of the right pane (of the only pane, with one).
     DrivesRight,
+    /// Ctrl Shift F: closes the session of the active pane's connection, for all its tabs, as
+    /// Total Commander does (sources distantes, decision 166).
+    Disconnect,
     /// Ctrl L, Alt D: the path line becomes a field.
     EditPath,
     /// Ctrl R: list the folder again.
@@ -544,6 +547,7 @@ pub(crate) fn hold_pairs() -> Vec<(String, Action)> {
         ("Ctrl+\\", DriveRoot),
         ("Alt+F1", DrivesLeft),
         ("Alt+F2", DrivesRight),
+        ("Ctrl+Shift+F", Disconnect),
         ("Ctrl+L", EditPath),
         ("Alt+D", EditPath),
         ("Home", First),
@@ -1218,6 +1222,7 @@ mod tests {
         ("Racine du lecteur", Action::DriveRoot),
         ("Choisir le lecteur, volet gauche", Action::DrivesLeft),
         ("Choisir le lecteur, volet droit", Action::DrivesRight),
+        ("Se déconnecter de la source du volet", Action::Disconnect),
         ("Aller à la barre d’adresse", Action::EditPath),
         ("Première entrée", Action::First),
         ("Dernière entrée", Action::Last),
@@ -1467,8 +1472,8 @@ mod tests {
     #[test]
     fn shortcuts_md_counts_its_actions() {
         let text = include_str!("../../../../docs/shortcuts.md");
-        assert!(text.contains("140 actions au total."));
-        assert_eq!(shortcuts_md().len(), 140, "one line per action");
+        assert!(text.contains("141 actions au total."));
+        assert_eq!(shortcuts_md().len(), 141, "one line per action");
         for label in ["Annuler", "Rétablir", "Menu contextuel"] {
             assert!(shortcuts_md().contains_key(label), "{label}");
         }
@@ -2668,7 +2673,7 @@ mod tests {
         let (moved, notes) = effective(
             KeyScheme::Hold,
             &serde_json::json!([
-                { "action": "quickFilter", "keys": ["Ctrl+Shift+F"] }
+                { "action": "quickFilter", "keys": ["Ctrl+Shift+K"] }
             ]),
         );
         assert!(notes.is_empty(), "{notes:?}");
@@ -2677,7 +2682,7 @@ mod tests {
             .filter(|b| b.action == Action::QuickFilter)
             .map(|b| b.keys.as_str())
             .collect();
-        assert_eq!(keys, ["Ctrl+Shift+F"]);
+        assert_eq!(keys, ["Ctrl+Shift+K"]);
     }
 
     #[test]
