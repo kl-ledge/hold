@@ -7,9 +7,11 @@
 //! Connecting, in this order: the host's name resolved (`~/.ssh/config` read for it), the TCP
 //! connection, the server's key checked against `~/.ssh/known_hosts` (unknown: the person is
 //! asked; changed: refused, replaced only after the second confirmation, decision 5), then
-//! signing in: the keys of the SSH agent (Windows' own `ssh-agent`; elsewhere the one
-//! `SSH_AUTH_SOCK` names), the keys of `~/.ssh` and of `~/.ssh/config` that have no
-//! passphrase, the connection's key with its passphrase, then a password. All within
+//! signing in: the way the connection names first, its own key (with its passphrase) or a
+//! password already known for it, alone; else the keys of the SSH agent (Windows' own
+//! `ssh-agent`; elsewhere the one `SSH_AUTH_SOCK` names), then the keys of `~/.ssh` and of
+//! `~/.ssh/config` that have no passphrase, then a password asked for. (The way named comes
+//! first because a server stops after a few tries: OpenSSH's MaxAuthTries is 6.) All within
 //! [`CONNECT_SECONDS`]. A secret is never written anywhere and never said.
 //!
 //! The session ([`session`]) keeps two SFTP channels on the one SSH connection: one lists, the
@@ -315,6 +317,11 @@ async fn open<S: FnMut(&str)>(
     };
     // (spec: kept alive every 30 s; three without answer close it)
     let mut config = client::Config::default();
+    // (the kinds of key known for it first, as ssh: review-qa's C6)
+    if let Some(known) = &params.known_hosts {
+        let order = hosts::preferred(&params.host, params.port, known, &config.preferred.key);
+        config.preferred.key = order.into();
+    }
     config.inactivity_timeout = None;
     config.keepalive_interval = Some(Duration::from_secs(30));
     config.keepalive_max = 3;
@@ -388,17 +395,18 @@ struct Ways {
 }
 
 impl Ways {
-    /// Takes in one answer of the server: `true` when signed in.
-    fn take(&mut self, answer: Result<AuthResult, impl std::fmt::Debug>) -> bool {
+    /// Takes in one answer of the server: `true` when signed in. The connection lost on the
+    /// way (a server that stops after too many tries) is no refusal of a key or a password.
+    fn take(&mut self, answer: Result<AuthResult, impl std::fmt::Debug>) -> Result<bool, Refusal> {
         match answer {
-            Ok(AuthResult::Success) => true,
+            Ok(AuthResult::Success) => Ok(true),
             Ok(AuthResult::Failure {
                 remaining_methods, ..
             }) => {
                 self.password = remaining_methods.contains(&MethodKind::Password);
-                false
+                Ok(false)
             }
-            Err(_) => false,
+            Err(_) => Err(Refusal::Unreachable),
         }
     }
 }
@@ -413,8 +421,25 @@ async fn sign_in<S: FnMut(&str)>(
     // (a password is taken as allowed until the server says otherwise)
     let mut ways = Ways { password: true };
     // "none" first: its refusal lists the ways in the server takes
-    if ways.take(handle.authenticate_none(user).await) {
+    if ways.take(handle.authenticate_none(user).await)? {
         return Ok(());
+    }
+    // the way the connection names, before any other: a server stops after a few tries
+    // (OpenSSH's MaxAuthTries, 6), and the agent and ~/.ssh may hold more keys than that
+    // (review-qa's C7). Its own key; else a password already known for it.
+    if let Some(path) = &params.key {
+        let rsa = handle
+            .best_supported_rsa_hash()
+            .await
+            .ok()
+            .flatten()
+            .flatten();
+        return with_own_key(handle, params, path, rsa, step).await;
+    }
+    if let Some(secret) = &params.secret
+        && ways.password
+    {
+        return with_password(handle, user, secret, step).await;
     }
     let rsa = handle
         .best_supported_rsa_hash()
@@ -428,7 +453,7 @@ async fn sign_in<S: FnMut(&str)>(
     #[cfg(not(windows))]
     let agent = AgentClient::connect_env().await;
     if let Ok(mut agent) = agent
-        && with_agent(handle, user, rsa, &mut agent, &mut ways, step).await
+        && with_agent(handle, user, rsa, &mut agent, &mut ways, step).await?
     {
         return Ok(());
     }
@@ -442,14 +467,10 @@ async fn sign_in<S: FnMut(&str)>(
         let name = file_name(path);
         step(&steps::key(&name));
         let key = PrivateKeyWithHashAlg::new(Arc::new(key), rsa);
-        if ways.take(handle.authenticate_publickey(user, key).await) {
+        if ways.take(handle.authenticate_publickey(user, key).await)? {
             return Ok(());
         }
         tried = Some(name);
-    }
-
-    if let Some(path) = &params.key {
-        return with_own_key(handle, params, path, rsa, step).await;
     }
 
     if !ways.password {
@@ -457,15 +478,23 @@ async fn sign_in<S: FnMut(&str)>(
             why: texts::ONLY_KEYS.to_string(),
         });
     }
-    let Some(secret) = &params.secret else {
-        return Err(Refusal::NeedsSecret {
-            tried: tried.as_deref().map(texts::key_not_enough),
-        });
-    };
+    Err(Refusal::NeedsSecret {
+        tried: tried.as_deref().map(texts::key_not_enough),
+    })
+}
+
+/// The password `secret`: refused only when the server says so.
+async fn with_password<S: FnMut(&str)>(
+    handle: &mut client::Handle<Checker>,
+    user: &str,
+    secret: &Secret,
+    step: &mut S,
+) -> Result<(), Refusal> {
     step(steps::PASSWORD);
     match handle.authenticate_password(user, secret.expose()).await {
         Ok(AuthResult::Success) => Ok(()),
-        _ => Err(Refusal::SecretRefused),
+        Ok(AuthResult::Failure { .. }) => Err(Refusal::SecretRefused),
+        Err(_) => Err(Refusal::Unreachable),
     }
 }
 
@@ -477,13 +506,13 @@ async fn with_agent<R, S>(
     agent: &mut AgentClient<R>,
     ways: &mut Ways,
     step: &mut S,
-) -> bool
+) -> Result<bool, Refusal>
 where
     R: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     S: FnMut(&str),
 {
     let Ok(identities) = agent.request_identities().await else {
-        return false;
+        return Ok(false);
     };
     let mut told = false;
     for identity in identities {
@@ -498,11 +527,11 @@ where
             handle
                 .authenticate_publickey_with(user, key, rsa, agent)
                 .await,
-        ) {
-            return true;
+        )? {
+            return Ok(true);
         }
     }
-    false
+    Ok(false)
 }
 
 /// The connection's own key ([`SftpAuth::Key`]), opened with its passphrase when it has one.
@@ -536,9 +565,10 @@ async fn with_own_key<S: FnMut(&str)>(
         .await
     {
         Ok(AuthResult::Success) => Ok(()),
-        _ => Err(Refusal::Refused {
+        Ok(AuthResult::Failure { .. }) => Err(Refusal::Refused {
             why: texts::key_refused(&name),
         }),
+        Err(_) => Err(Refusal::Unreachable),
     }
 }
 

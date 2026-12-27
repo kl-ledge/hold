@@ -80,6 +80,30 @@ fn trusted_text(keys: &[(usize, PublicKey)], received: &PublicKey) -> String {
         .unwrap_or_default()
 }
 
+/// The order in which to ask `host`:`port` for its key, from `default`: the kinds
+/// `known_hosts` at `path` already trusts for it first, as `ssh` does. Else a server with a
+/// key of each kind would show another than the one trusted, which reads as a changed key.
+pub fn preferred(host: &str, port: u16, path: &Path, default: &[Algorithm]) -> Vec<Algorithm> {
+    let known: Vec<Algorithm> = known_host_keys_path(host, port, path)
+        .map(|keys| keys.into_iter().map(|(_, k)| k.algorithm()).collect())
+        .unwrap_or_default();
+    order(&known, default)
+}
+
+/// `default`, those of the same kind as one of `known` first. (An RSA key is trusted whatever
+/// hash it signs with.)
+fn order(known: &[Algorithm], default: &[Algorithm]) -> Vec<Algorithm> {
+    let same = |a: &Algorithm, b: &Algorithm| match (a, b) {
+        (Algorithm::Rsa { .. }, Algorithm::Rsa { .. }) => true,
+        _ => a == b,
+    };
+    let (first, rest): (Vec<Algorithm>, Vec<Algorithm>) = default
+        .iter()
+        .cloned()
+        .partition(|a| known.iter().any(|k| same(k, a)));
+    first.into_iter().chain(rest).collect()
+}
+
 /// Adds `key` for `host`:`port` to `known_hosts` at `path`, after every other line.
 ///
 /// # Errors
@@ -225,5 +249,48 @@ mod tests {
             "# a\nx 1\n# b\nz 3\nw 4\n"
         );
         assert_eq!(without_lines("", &[], "w 4"), "w 4\n");
+    }
+
+    #[test]
+    fn the_kinds_trusted_for_a_host_are_asked_first() {
+        use russh::keys::EcdsaCurve;
+        let p256 = Algorithm::Ecdsa {
+            curve: EcdsaCurve::NistP256,
+        };
+        let rsa = |hash| Algorithm::Rsa { hash };
+        let default = vec![
+            Algorithm::Ed25519,
+            p256.clone(),
+            rsa(Some(HashAlg::Sha512)),
+            rsa(None),
+        ];
+        // nothing known: as it was
+        assert_eq!(order(&[], &default), default);
+        // an ECDSA key trusted, as an old client left it: ECDSA first, the server's Ed25519
+        // not asked before it (review-qa's C6)
+        assert_eq!(
+            order(std::slice::from_ref(&p256), &default),
+            vec![
+                p256.clone(),
+                Algorithm::Ed25519,
+                rsa(Some(HashAlg::Sha512)),
+                rsa(None)
+            ]
+        );
+        // an RSA key, whatever its hash
+        assert_eq!(
+            order(&[rsa(None)], &default)[..2],
+            [rsa(Some(HashAlg::Sha512)), rsa(None)]
+        );
+        // from the file itself
+        let dir = dir("preferred");
+        let file = dir.join("known_hosts");
+        std::fs::write(
+            &file,
+            "vps ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=\n",
+        )
+        .unwrap();
+        assert_eq!(preferred("vps", 22, &file, &default)[0], p256);
+        assert_eq!(preferred("other", 22, &file, &default), default);
     }
 }

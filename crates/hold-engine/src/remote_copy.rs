@@ -122,6 +122,14 @@ impl End {
         }
     }
 
+    /// Whether it is a symbolic link (or, on the disk, a junction): a copy never goes into it.
+    fn is_link(&self) -> Result<bool, RemoteError> {
+        match self {
+            End::Disk(p) => Ok(fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())),
+            End::Server(s, at) => s.is_link(&at.path),
+        }
+    }
+
     /// The names in the folder, each with whether it is a folder.
     fn list(&self, ctl: &OpCtl) -> Result<Vec<(String, bool)>, RemoteError> {
         match self {
@@ -718,18 +726,25 @@ fn before(asked: &[About], answers: &[(PathBuf, Resolve)]) -> HashMap<PathBuf, (
         .collect()
 }
 
-/// Plans the copy of `from` into `to` and what is in it, for a folder.
+/// Plans the copy of `from` into `to` and what is in it, for a folder. A link to a folder is
+/// never gone into (it may lead anywhere, back up the tree say): it is left out, counted in
+/// `links` (« 2 liens ignorés », as from an archive). A link to a file is copied as the file.
 fn plan(
     from: End,
     to: End,
     top: usize,
     ctl: &OpCtl,
     items: &mut Vec<Item>,
+    links: &mut u64,
 ) -> Result<(), RemoteError> {
     if ctl.cancelled() {
         return Err(RemoteError::Cancelled);
     }
     let stamp = from.stat()?.ok_or(RemoteError::NotFound)?;
+    if stamp.dir && from.is_link()? {
+        *links += 1;
+        return Ok(());
+    }
     if !stamp.dir {
         items.push(Item {
             size: stamp.size,
@@ -751,7 +766,7 @@ fn plan(
         top,
     });
     for (name, _) in names {
-        plan(from.child(&name), to.child(&name), top, ctl, items)?;
+        plan(from.child(&name), to.child(&name), top, ctl, items, links)?;
     }
     Ok(())
 }
@@ -848,13 +863,26 @@ pub(crate) fn transfer(ops: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
     // the plan
     let mut items = Vec::new();
     let mut failed = Vec::new();
+    let mut links = 0;
+    // (a source with a link left out is not whole: a move keeps it)
+    let mut keep = vec![false; sources.len()];
     for (top, source) in sources.iter().enumerate() {
         let from = match end_of(ops, &source.path) {
             Ok(end) => end,
             Err(e) => return fatal(e),
         };
         let name = new_name.clone().unwrap_or_else(|| source.name.clone());
-        match plan(from, folder_end.child(&name), top, ctl, &mut items) {
+        let before = links;
+        let planned = plan(
+            from,
+            folder_end.child(&name),
+            top,
+            ctl,
+            &mut items,
+            &mut links,
+        );
+        keep[top] = links > before;
+        match planned {
             Ok(()) => {}
             Err(RemoteError::Cancelled) => {
                 return Outcome {
@@ -884,6 +912,7 @@ pub(crate) fn transfer(ops: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
         reported: 0,
         outcome: Outcome {
             failed,
+            links,
             ..Outcome::default()
         },
         all_verified: true,
@@ -941,15 +970,16 @@ pub(crate) fn transfer(ops: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
     }
 
     // the copies
-    let mut broken = vec![false; sources.len()];
+    // (a source something of which was skipped or failed is not whole: a move keeps it. That
+    // stops nothing else: the folders after it are made, their files copied)
     let mut made_tops: Vec<Option<PathBuf>> = vec![None; sources.len()];
+    // (on a server, what each folder copied put in it, by its path in the folder: a Ctrl Z
+    // deletes only that, and the folder only if it made it and it is left empty)
+    let mut made_in: Vec<Option<MadeIn>> = vec![None; sources.len()];
     for item in &items {
         if ctl.cancelled() {
             run.outcome.cancelled = true;
             break;
-        }
-        if broken[item.top] && item.dir {
-            continue;
         }
         let failed = |run: &mut Run, e: RemoteError, name: String| {
             if matches!(e, RemoteError::Cancelled) {
@@ -963,22 +993,36 @@ pub(crate) fn transfer(ops: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
             }
         };
         if item.dir {
+            let mut created = true;
             match item.to.stat() {
-                Ok(Some(s)) if s.dir => {}
+                Ok(Some(s)) if s.dir => created = false,
                 Ok(Some(_)) => {
-                    broken[item.top] = true;
+                    keep[item.top] = true;
                     failed(&mut run, RemoteError::Exists, item.to.name());
                     continue;
                 }
                 _ => {
                     if let Err(e) = item.to.make_dirs() {
-                        broken[item.top] = true;
+                        keep[item.top] = true;
                         failed(&mut run, e, item.to.name());
                         continue;
                     }
                 }
             }
-            made_tops[item.top].get_or_insert_with(|| item.to.path());
+            let stamp = item.to.stat().ok().flatten();
+            if made_tops[item.top].is_none() {
+                made_tops[item.top] = Some(item.to.path());
+                if matches!(item.to, End::Server(..)) {
+                    made_in[item.top] = Some((item.to.clone(), Vec::new()));
+                }
+                // (what a Ctrl Z checks before it deletes it, if it made it: on a server, only
+                // while empty)
+                if let (true, Some(stamp)) = (created, stamp) {
+                    run.outcome.seen.push((item.to.path(), stamp));
+                }
+            } else if let (true, Some(stamp)) = (created, stamp) {
+                made_in_add(&mut made_in[item.top], &item.to, stamp);
+            }
             continue;
         }
         let place = item.to.path();
@@ -1029,7 +1073,7 @@ pub(crate) fn transfer(ops: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
         };
         let Some((name, copied)) = copied else {
             run.outcome.skipped += 1;
-            broken[item.top] = true;
+            keep[item.top] = true;
             run.progress.bytes += item.size;
             continue;
         };
@@ -1053,10 +1097,11 @@ pub(crate) fn transfer(ops: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
                 }
                 if let Ok(Some(stamp)) = to.stat() {
                     run.outcome.seen.push((to.path(), stamp));
+                    made_in_add(&mut made_in[item.top], &to, stamp);
                 }
             }
             Err(e) => {
-                broken[item.top] = true;
+                keep[item.top] = true;
                 failed(&mut run, e, item.from.name());
             }
         }
@@ -1068,7 +1113,7 @@ pub(crate) fn transfer(ops: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
         let Some(to) = made_tops[top].clone() else {
             continue;
         };
-        let whole = !broken[top] && !run.outcome.cancelled;
+        let whole = !keep[top] && !run.outcome.cancelled;
         let remote_source = RemoteLocation::from_path(&source.path).is_some();
         if *mode == Mode::Move && whole && !remote_source {
             let seen = items
@@ -1102,12 +1147,31 @@ pub(crate) fn transfer(ops: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
         run.outcome.done.push(Done::Copied {
             from: source.path.clone(),
             to,
-            made: None,
+            made: made_in[top].take().map(|(_, made)| made.into()),
         });
     }
     run.outcome.verified = run.files > 0 && run.all_verified;
     run.report();
     run.outcome
+}
+
+/// The top folder a copy sent to a server, and what it put in it (paths within it).
+type MadeIn = (End, Vec<(PathBuf, Stamp)>);
+
+/// Adds `item`, left as `stamp`, to what the folder copied on a server put in it, by its path
+/// in it (`/` between names).
+fn made_in_add(made: &mut Option<MadeIn>, item: &End, stamp: Stamp) {
+    let Some((End::Server(_, top), list)) = made else {
+        return;
+    };
+    let End::Server(_, at) = item else { return };
+    if let Some(rel) = at
+        .path
+        .strip_prefix(&top.path)
+        .and_then(|r| r.strip_prefix('/'))
+    {
+        list.push((PathBuf::from(rel), stamp));
+    }
 }
 
 fn fate(r: Resolve, name: &str, free: &str, there: Stamp) -> Fate {

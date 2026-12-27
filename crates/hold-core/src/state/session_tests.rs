@@ -713,15 +713,77 @@ fn ctrl_z_of_a_folder_made_on_a_server_asks_its_permanent_deletion() {
     assert!(core.snapshot().ops.can_undo);
     core.act(Action::Undo, 10, 1);
     let fx = core.dialog_submit("", OnConflict::Ask, false, core.dialog_shown());
-    let Work::Delete { sources, seen } = &fx.ops[0].work else {
-        panic!("{:?}", fx.ops[0].work);
-    };
+    // (the undo's steps, the folder's with what it was left as: the server deletes it only so)
     assert_eq!(
-        (sources[0].path.clone(), sources[0].name.as_str()),
-        (img.clone(), "img")
+        fx.ops[0].work,
+        Work::Steps(vec![crate::ops::Step::Recycle(img, Some(stamp))])
     );
-    assert_eq!(seen, &vec![(img, stamp)], "only as it was left");
     assert!(!core.snapshot().ops.can_undo);
+}
+
+/// A folder `img` made on vps-prod, its operation done, with `stamp` if any.
+fn made_on_vps(core: &mut Core, stamp: Option<crate::ops::Stamp>) -> PathBuf {
+    use crate::keymap::Action;
+    use crate::ops::{Done, OnConflict, Outcome};
+    core.act(Action::NewFolder, 10, 1);
+    let fx = core.dialog_submit("img", OnConflict::Ask, false, core.dialog_shown());
+    let img = www("/var/www/css/img");
+    core.on_op_done(
+        fx.ops[0].id,
+        Outcome {
+            done: vec![Done::Created { path: img.clone() }],
+            seen: stamp.into_iter().map(|s| (img.clone(), s)).collect(),
+            ..Outcome::default()
+        },
+    );
+    img
+}
+
+#[test]
+fn ctrl_z_of_a_server_s_folder_never_deletes_in_the_archive_of_the_active_tab() {
+    use crate::keymap::Action;
+    use crate::ops::{OnConflict, Stamp, Work};
+    let (mut core, _) = core();
+    on_vps(&mut core);
+    made_on_vps(
+        &mut core,
+        Some(Stamp {
+            dir: true,
+            size: 0,
+            modified_ms: 7,
+            id: None,
+        }),
+    );
+    // the active tab now in an archive that can be changed, with an `img` in it
+    let (p, t) = core.active();
+    let tab = core.tab_mut(p, t);
+    tab.place = crate::archive::Place::Archive(crate::archive::ArchivePlace {
+        file: PathBuf::from(r"D:\a.zip"),
+        inner: "css".into(),
+        kind: "zip".into(),
+        editable: true,
+    });
+    core.act(Action::Undo, 10, 1);
+    let fx = core.dialog_submit("", OnConflict::Ask, false, core.dialog_shown());
+    assert_eq!(fx.ops.len(), 1, "{fx:?}");
+    assert!(
+        matches!(&fx.ops[0].work, Work::Steps(_)),
+        "never the archive's: {:?}",
+        fx.ops[0].work
+    );
+}
+
+#[test]
+fn ctrl_z_of_what_a_server_gave_no_trace_of_still_moves_the_history_on() {
+    use crate::keymap::Action;
+    let (mut core, _) = core();
+    on_vps(&mut core);
+    made_on_vps(&mut core, None);
+    // nothing to ask about: the steps go, and say what they left
+    let fx = core.act(Action::Undo, 10, 1);
+    assert!(core.snapshot().dialog.is_none());
+    assert!(matches!(&fx.ops[0].work, crate::ops::Work::Steps(_)));
+    assert!(!core.snapshot().ops.can_undo, "not given back for ever");
 }
 
 #[test]

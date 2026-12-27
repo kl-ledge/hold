@@ -142,7 +142,8 @@ fn delete_all(session: &dyn Session, path: &str, ctl: &OpCtl) -> Result<(), Remo
     let Some(stamp) = session.stat(path)? else {
         return Err(RemoteError::NotFound);
     };
-    if !stamp.dir {
+    // (a link goes itself, as a file: never what it leads to, a folder say)
+    if !stamp.dir || session.is_link(path)? {
         return session.remove_file(path);
     }
     let mut names = Vec::new();
@@ -213,20 +214,13 @@ fn run_remote(this: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
                     Some(Err(e)) => return fatal(&e),
                     None => return fatal(&RemoteError::Unsupported),
                 };
-                // (an agent's deletion, a Ctrl Z's: only what it saw. A server gives no file
-                // number, so a folder is never known for sure: it goes only while empty)
-                let mut only_empty = false;
+                // (an agent's deletion: only what it saw. A server gives no file number, so a
+                // folder is never known for sure: it goes only while empty)
                 if let Some((_, was)) = seen.iter().find(|(p, _)| p == path) {
-                    let now = session.stat(&at).ok().flatten();
-                    only_empty = was.dir && now.is_some_and(|now| was.same_item(&now));
-                    if !only_empty && !now.is_some_and(|now| was.surely(&now)) {
-                        outcome.changed += 1;
-                        continue;
-                    }
-                }
-                if only_empty {
-                    if session.remove_dir(&at).is_err() {
-                        outcome.changed += 1;
+                    match delete_seen(session.as_ref(), &at, Some(was)) {
+                        Ok(true) => {}
+                        Ok(false) => outcome.changed += 1,
+                        Err(e) => outcome.failed.push(failure(name, &e)),
                     }
                     continue;
                 }
@@ -299,12 +293,108 @@ fn undo_step(this: &RemoteOps, step: &Step, outcome: &mut Outcome) {
                 Err(e) => outcome.failed.push(failure(last_name(&now), &e)),
             }
         }
+        // (the state asked first, in the « Supprimer définitivement » window: a server has no
+        // recycle bin)
+        Step::Recycle(path, seen)
+        | Step::RecycleMade { path, seen, .. }
+        | Step::RecycleCopy { path, seen, .. } => {
+            // (a copy goes only while its original is still there: never the only one left)
+            if let Step::RecycleCopy { original, .. } = step
+                && !still_there(this, original)
+            {
+                outcome.changed += 1;
+                return;
+            }
+            let (session, at) = match this.session(path) {
+                Some(Ok(found)) => found,
+                Some(Err(e)) => {
+                    outcome.failed.push(failure(&undo_name(step), &e));
+                    return;
+                }
+                None => {
+                    outcome
+                        .failed
+                        .push(failure(&undo_name(step), &RemoteError::Unsupported));
+                    return;
+                }
+            };
+            let deleted = match step {
+                Step::RecycleMade { made, .. } if !made.is_empty() => {
+                    delete_made(session.as_ref(), &at, seen.as_ref(), made)
+                }
+                _ => delete_seen(session.as_ref(), &at, seen.as_ref()),
+            };
+            match deleted {
+                Ok(true) => {}
+                Ok(false) => outcome.changed += 1,
+                Err(e) => outcome.failed.push(failure(last_name(&at), &e)),
+            }
+        }
         other => {
             let name = undo_name(other);
             outcome
                 .failed
                 .push(failure(&name, &RemoteError::Unsupported));
         }
+    }
+}
+
+/// Whether `path`, of the disk or of a server, is there.
+fn still_there(this: &RemoteOps, path: &Path) -> bool {
+    match this.session(path) {
+        Some(Ok((session, at))) => session.stat(&at).is_ok_and(|s| s.is_some()),
+        Some(Err(_)) => false,
+        None => std::fs::symlink_metadata(path).is_ok(),
+    }
+}
+
+/// Deletes `at` only if it is what was `seen`: a file surely the same, a folder only while it
+/// is empty (a server gives no file number to know one). Without `seen`, nothing: what cannot
+/// be known is not deleted alone. `false`: left, as it changed (or holds something).
+fn delete_seen(session: &dyn Session, at: &str, seen: Option<&Stamp>) -> Result<bool, RemoteError> {
+    let Some(was) = seen else {
+        return Ok(false);
+    };
+    let Some(now) = session.stat(at)? else {
+        return Ok(false);
+    };
+    if was.dir {
+        return Ok(was.same_item(&now) && session.remove_dir(at).is_ok());
+    }
+    if !was.surely(&now) {
+        return Ok(false);
+    }
+    session.remove_file(at).map(|()| true)
+}
+
+/// Deletes from the folder `at` what a copy put in it (`made`, by path in it), each only if
+/// it is as it was left; its folders only once empty; then `at` itself if the copy made it
+/// (`seen`) and it is left empty. `false`: something is left, as it changed or was not ours.
+fn delete_made(
+    session: &dyn Session,
+    at: &str,
+    seen: Option<&Stamp>,
+    made: &[(PathBuf, Stamp)],
+) -> Result<bool, RemoteError> {
+    let full = |rel: &Path| format!("{at}/{}", rel.to_string_lossy().replace('\\', "/"));
+    let mut all = true;
+    // the files, then the folders, the deepest first
+    for (rel, was) in made.iter().filter(|(_, s)| !s.dir) {
+        if !delete_seen(session, &full(rel), Some(was))? {
+            all = false;
+        }
+    }
+    let mut folders: Vec<&(PathBuf, Stamp)> = made.iter().filter(|(_, s)| s.dir).collect();
+    folders.sort_by_key(|(rel, _)| std::cmp::Reverse(rel.components().count()));
+    for (rel, was) in folders {
+        if !delete_seen(session, &full(rel), Some(was))? {
+            all = false;
+        }
+    }
+    match seen {
+        Some(_) => Ok(delete_seen(session, at, seen)? && all),
+        // (there before the copy: it stays)
+        None => Ok(all),
     }
 }
 

@@ -439,7 +439,9 @@ pub(crate) struct Ops {
 struct UndoDelete {
     check: u64,
     record: Box<Record>,
-    seen: Vec<(PathBuf, Stamp)>,
+    /// All the undo's steps, those the window asks about with the others: none runs before
+    /// it is confirmed.
+    steps: Vec<Step>,
 }
 
 /// An operation that did nothing, for want of its archive's password: to start again as it was.
@@ -1295,10 +1297,7 @@ impl Core {
             }
             DialogKind::Delete => {
                 if let Some(undo) = self.ops.undo_delete.take_if(|u| u.check == d.check) {
-                    let work = Work::Delete {
-                        sources: d.sources.clone(),
-                        seen: undo.seen,
-                    };
+                    let work = Work::Steps(undo.steps);
                     let tab = d.tab;
                     self.ops.dialog = None;
                     self.start_op(work, tab, Origin::Undo(undo.record), false, &mut fx);
@@ -2350,58 +2349,52 @@ impl Core {
         };
         let steps = inverse(&record.done, &record.seen);
         // (a server has no recycle bin: what the undo takes away there is deleted for good,
-        // through the « Supprimer définitivement » window, only while it is as it was left)
-        let (gone, steps): (Vec<Step>, Vec<Step>) =
-            steps.into_iter().partition(|step| match step {
-                Step::Recycle(path, _)
-                | Step::RecycleCopy { path, .. }
-                | Step::RecycleMade { path, .. } => RemoteLocation::from_path(path).is_some(),
-                _ => false,
+        // through the « Supprimer définitivement » window, only while it is as it was left.
+        // Nothing of the undo runs before the window is confirmed; closed, it can be asked
+        // again)
+        let mut sources = Vec::new();
+        for step in &steps {
+            let (path, stamp) = match step {
+                Step::Recycle(path, stamp)
+                | Step::RecycleCopy {
+                    path, seen: stamp, ..
+                }
+                | Step::RecycleMade {
+                    path, seen: stamp, ..
+                } if RemoteLocation::from_path(path).is_some() => (path, stamp),
+                _ => continue,
+            };
+            // (what it cannot know as it was left is not deleted: the step counts it as changed.
+            // A folder a copy filled is known by what it put in it)
+            let is_dir = match (step, stamp) {
+                (Step::RecycleMade { made, .. }, _) if !made.is_empty() => true,
+                (_, Some(stamp)) => stamp.dir,
+                (_, None) => continue,
+            };
+            sources.push(Source {
+                name: path::file_name(path).unwrap_or_default().to_string(),
+                is_dir,
+                path: path.clone(),
             });
-        if !gone.is_empty() {
-            let (p, t) = self.active();
-            let mut sources = Vec::new();
-            let mut seen = Vec::new();
-            for step in gone {
-                let (path, stamp) = match step {
-                    Step::Recycle(path, stamp)
-                    | Step::RecycleCopy {
-                        path, seen: stamp, ..
-                    }
-                    | Step::RecycleMade {
-                        path, seen: stamp, ..
-                    } => (path, stamp),
-                    _ => continue,
-                };
-                let Some(stamp) = stamp else { continue };
-                sources.push(Source {
-                    name: path::file_name(&path).unwrap_or_default().to_string(),
-                    is_dir: stamp.dir,
-                    path: path.clone(),
-                });
-                seen.push((path, stamp));
-            }
-            // (nothing it can know as it was left: nothing is deleted)
-            if sources.is_empty() {
-                self.ops.history.give_back_undo(record);
-                return;
-            }
+        }
+        let (p, t) = self.active();
+        if !sources.is_empty() {
             self.open_delete_of(p, t, sources, true, fx);
-            if let Some(d) = &self.ops.dialog {
+            if let Some(d) = &mut self.ops.dialog {
+                // (never into an archive the active tab is in: these are a server's)
+                d.into = None;
+                d.out = None;
                 self.ops.undo_delete = Some(UndoDelete {
                     check: d.check,
                     record: Box::new(record),
-                    seen,
+                    steps,
                 });
-            }
-            // (what else the undo does, a server's rename say, goes as it is)
-            if !steps.is_empty() {
-                let tab = self.tab(p, t).id;
-                self.start_op(Work::Steps(steps), tab, Origin::New, false, fx);
+            } else {
+                self.ops.history.give_back_undo(record);
             }
             return;
         }
-        let tab = self.tab(self.active().0, self.active().1).id;
+        let tab = self.tab(p, t).id;
         self.start_op(
             Work::Steps(steps),
             tab,

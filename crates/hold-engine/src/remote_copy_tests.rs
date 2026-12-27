@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use hold_core::entry::Entry;
+use hold_core::entry::{Entry, EntryKind};
 use hold_core::listing::ListError;
 use hold_core::ops::queue::Lanes;
 use hold_core::ops::{Done, Mode, OnConflict, Outcome, Resolve, Source, Work};
@@ -569,4 +569,147 @@ fn a_finished_send_leaves_no_journal() {
     let outcome = ops.run(&work, &ctl());
     assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
     assert_eq!(fs::read_dir(&journals).unwrap().count(), 0);
+}
+
+#[test]
+fn a_skipped_file_does_not_stop_the_folders_after_it() {
+    // (review-qa's C4, as it found it)
+    let s = setup();
+    let dir = scratch_dir("review-skip");
+    fs::create_dir_all(dir.join("site/z")).unwrap();
+    for i in 0..8 {
+        fs::write(dir.join(format!("site/a{i}.txt")), b"new").unwrap();
+        s.server.put(&format!("/srv/site/a{i}.txt"), b"old");
+    }
+    fs::write(dir.join("site/z/b.txt"), b"b").unwrap();
+    let work = Work::Transfer {
+        mode: Mode::Copy,
+        sources: vec![Source {
+            path: dir.join("site"),
+            name: "site".into(),
+            is_dir: true,
+        }],
+        dest: at("/srv"),
+        folder: true,
+        on_conflict: OnConflict::Skip,
+        answers: Vec::new(),
+        asked: Vec::new(),
+    };
+    let outcome = s.ops.run(&work, &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(s.server.file("/srv/site/z/b.txt").unwrap(), b"b");
+    assert_eq!(outcome.skipped, 8);
+    assert_eq!(s.server.file("/srv/site/a0.txt").unwrap(), b"old");
+}
+
+#[test]
+fn a_folder_sent_leaves_what_a_ctrl_z_checks_before_deleting_it() {
+    // (review-qa's C5: without it, the undo had nothing to know the folder by)
+    let s = setup();
+    let dir = scratch_dir("sent-folder");
+    fs::create_dir_all(dir.join("site")).unwrap();
+    fs::write(dir.join("site/a.txt"), b"a").unwrap();
+    let work = transfer(
+        Mode::Copy,
+        dir.join("site"),
+        "site",
+        at("/srv"),
+        OnConflict::Ask,
+    );
+    let outcome = s.ops.run(&work, &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    let site = at("/srv/site");
+    assert!(
+        outcome
+            .seen
+            .iter()
+            .any(|(p, stamp)| *p == site && stamp.dir),
+        "{:?}",
+        outcome.seen
+    );
+}
+
+#[test]
+fn ctrl_z_of_a_folder_sent_deletes_what_it_put_there_and_it_only_once_empty() {
+    // (review-qa's C5: a folder sent was never known again, its undo blocked for ever)
+    let s = setup();
+    let dir = scratch_dir("sent-undo");
+    fs::create_dir_all(dir.join("site/z")).unwrap();
+    fs::write(dir.join("site/a.txt"), b"a").unwrap();
+    fs::write(dir.join("site/z/b.txt"), b"b").unwrap();
+    let send = |s: &Setup| {
+        let work = transfer(
+            Mode::Copy,
+            dir.join("site"),
+            "site",
+            at("/srv"),
+            OnConflict::Ask,
+        );
+        let outcome = s.ops.run(&work, &ctl());
+        assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+        Work::Steps(hold_core::ops::undo::inverse(&outcome.done, &outcome.seen))
+    };
+    // as it was left: all of it goes
+    let undo = send(&s);
+    let outcome = s.ops.run(&undo, &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(outcome.changed, 0);
+    assert!(
+        !s.server.paths().iter().any(|p| p.starts_with("/srv/site")),
+        "{:?}",
+        s.server.paths()
+    );
+    // something put there since, and a file changed: they stay, and the folders that hold them
+    let undo = send(&s);
+    s.server.put("/srv/site/z/theirs.txt", b"t");
+    s.server.put("/srv/site/a.txt", b"changed since");
+    let outcome = s.ops.run(&undo, &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert!(outcome.changed > 0);
+    assert_eq!(s.server.file("/srv/site/z/b.txt"), None);
+    assert_eq!(
+        s.server.file("/srv/site/z/theirs.txt").as_deref(),
+        Some(&b"t"[..])
+    );
+    assert_eq!(
+        s.server.file("/srv/site/a.txt").as_deref(),
+        Some(&b"changed since"[..])
+    );
+}
+
+#[test]
+fn a_link_to_a_folder_on_the_server_is_never_gone_into_by_a_copy() {
+    // (review-qa's C3: `loop -> ..` went down for ever, `data -> /` brought the whole tree)
+    let s = setup();
+    s.server.put_dir("/srv/app");
+    s.server.put("/srv/app/a.txt", b"a");
+    s.server.put_dir("/srv/elsewhere");
+    s.server.put("/srv/elsewhere/secret.txt", b"s");
+    s.server.put_link("/srv/app/loop", "/srv/app");
+    s.server.put_link("/srv/app/data", "/srv/elsewhere");
+    s.server
+        .put_link("/srv/app/conf", "/srv/elsewhere/secret.txt");
+    let file = |n: &str| Entry::new(n, EntryKind::File, 1, 0, 0);
+    let folder = |n: &str| Entry::new(n, EntryKind::Dir, 0, 0, 0);
+    s.server.folder(
+        "/srv/app",
+        vec![file("a.txt"), folder("loop"), folder("data"), file("conf")],
+    );
+    s.server.folder("/srv/elsewhere", vec![file("secret.txt")]);
+    let dest = scratch_dir("links");
+    let work = transfer(
+        Mode::Copy,
+        at("/srv/app"),
+        "app",
+        dest.clone(),
+        OnConflict::Ask,
+    );
+    let outcome = s.ops.run(&work, &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(fs::read(dest.join("app/a.txt")).unwrap(), b"a");
+    // (a link to a file: the file)
+    assert_eq!(fs::read(dest.join("app/conf")).unwrap(), b"s");
+    assert!(!dest.join("app/loop").exists());
+    assert!(!dest.join("app/data").exists());
+    assert_eq!(outcome.links, 2, "« 2 liens ignorés »");
 }
