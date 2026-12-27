@@ -2,7 +2,8 @@
 //! distantes, PR 4).
 
 use hold_core::listing::TabId;
-use hold_core::remote::ConnectionId;
+use hold_core::remote::{ConnectionId, Secret};
+use hold_core::state::{ConnectionsGo, Effects, FormAnswer, connection_draft};
 use tauri::AppHandle;
 
 use super::hub;
@@ -51,4 +52,160 @@ pub fn remote_reconnect(app: AppHandle, id: ConnectionId) {
 #[tauri::command]
 pub fn alert_retry(app: AppHandle, tab: TabId) {
     hub(&app).intent(move |core| core.alert_retry(tab));
+}
+
+/// Connection `id` as `settings.json` writes it, for Paramètres › Connexions' form; `None` for
+/// a connection gone. Never a secret.
+#[tauri::command]
+pub async fn connection_form(app: AppHandle, id: ConnectionId) -> Option<serde_json::Value> {
+    hub(&app).connection_form(id)
+}
+
+/// « Créer »: `form`, a connection as `settings.json` writes it without its `id`, saved, and
+/// `password`, typed in the form, kept when « Retenir » is ticked; `settings.json` is written
+/// before the answer. `None`: the form is not a connection, or the hub went.
+#[tauri::command]
+pub async fn connection_create(
+    app: AppHandle,
+    form: serde_json::Value,
+    password: Option<String>,
+) -> Option<FormAnswer> {
+    let draft = connection_draft(&form)?;
+    let password = password.map(Secret::new);
+    tauri::async_runtime::spawn_blocking(move || hub(&app).connection_create(draft, password))
+        .await
+        .ok()
+        .flatten()
+}
+
+/// « Appliquer » on connection `id`: the result line, or the refusals under the fields;
+/// `password`, typed in the form, kept when « Retenir » is ticked.
+#[tauri::command]
+pub async fn connection_apply(
+    app: AppHandle,
+    id: ConnectionId,
+    form: serde_json::Value,
+    password: Option<String>,
+) -> Option<FormAnswer> {
+    let draft = connection_draft(&form)?;
+    let password = password.map(Secret::new);
+    tauri::async_runtime::spawn_blocking(move || {
+        hub(&app).ask(move |core| core.connection_apply_form(id, draft, password))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// « Dupliquer »: the copy's identifier, `None` for a connection gone.
+#[tauri::command]
+pub async fn connection_duplicate(app: AppHandle, id: ConnectionId) -> Option<ConnectionId> {
+    tauri::async_runtime::spawn_blocking(move || {
+        hub(&app).ask(move |core| (core.connection_duplicate(id).ok(), Effects::default()))
+    })
+    .await
+    .ok()
+    .flatten()
+    .flatten()
+}
+
+/// `Alt ↑` (`by` = -1) and `Alt ↓` (1) on connection `id`, within its group.
+#[tauri::command]
+pub fn connection_move(app: AppHandle, id: ConnectionId, by: i32) {
+    hub(&app).intent(move |core| {
+        core.connection_move(id, by);
+        Effects::default()
+    });
+}
+
+/// Connection `id` dropped in `group` (`None`: those without one) at `index`.
+#[tauri::command]
+pub fn connection_place(app: AppHandle, id: ConnectionId, group: Option<String>, index: usize) {
+    hub(&app).intent(move |core| {
+        core.connection_place(id, group.as_deref(), index);
+        Effects::default()
+    });
+}
+
+/// « Nouveau groupe », right after the group `after` (last when `None`): `Ok` with its name
+/// as kept, or the refusal under the field.
+#[tauri::command]
+pub async fn connection_group_add(
+    app: AppHandle,
+    name: String,
+    after: Option<String>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        hub(&app).ask(move |core| {
+            (
+                core.connection_group_add(&name, after.as_deref()),
+                Effects::default(),
+            )
+        })
+    })
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or_else(|| Err(String::new()))
+}
+
+/// « Renommer » group `old` to `new`: `Ok`, or the refusal under the field.
+#[tauri::command]
+pub async fn connection_group_rename(
+    app: AppHandle,
+    old: String,
+    new: String,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        hub(&app).ask(move |core| (core.connection_group_rename(&old, &new), Effects::default()))
+    })
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or_else(|| Err(String::new()))
+}
+
+/// « Supprimer le groupe »: its connections go among those without one.
+#[tauri::command]
+pub fn connection_group_remove(app: AppHandle, name: String) {
+    hub(&app).intent(move |core| {
+        core.connection_group_remove(&name);
+        Effects::default()
+    });
+}
+
+/// « Tester » in the form: `form` tried as it is, with `password` typed, else the secret kept.
+/// A form that is not a connection: nothing.
+#[tauri::command]
+pub fn connection_test(app: AppHandle, form: serde_json::Value, password: Option<String>) {
+    let Some(draft) = connection_draft(&form) else {
+        return;
+    };
+    let typed = password.filter(|p| !p.is_empty()).map(Secret::new);
+    hub(&app).intent(move |core| core.connection_test(draft, typed));
+}
+
+/// The form closed, or a field changed: « Tester » and its line start again.
+#[tauri::command]
+pub fn connection_test_clear(app: AppHandle) {
+    hub(&app).intent(|core| {
+        core.connection_test_clear();
+        Effects::default()
+    });
+}
+
+/// The drives' window's « Nouvelle connexion… » (N), « Gérer les connexions… » (G) or F4:
+/// Paramètres opens on Connexions there.
+#[tauri::command]
+pub fn settings_go_connections(app: AppHandle, to: ConnectionsGo) {
+    hub(&app).intent(move |core| core.settings_go_connections(to));
+}
+
+/// The Settings window went where it was asked (`seq`).
+#[tauri::command]
+pub fn settings_went(app: AppHandle, seq: u64) {
+    hub(&app).intent(move |core| {
+        core.settings_went(seq);
+        Effects::default()
+    });
 }

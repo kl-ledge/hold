@@ -6,7 +6,7 @@
 //! connexion » filled in; never for SMB (decision 15), whose UNC path, history and favourites
 //! do.
 //!
-//! Inert while no kind is offered ([`crate::remote::OFFERED_KINDS`]): no text is an address.
+//! Only an address of an offered kind ([`crate::remote::OFFERED_KINDS`]) is one.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;

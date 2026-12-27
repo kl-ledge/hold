@@ -37,6 +37,7 @@
     "allow-connection-delete-question",
     "allow-connection-delete-forget",
     "allow-connection-delete",
+    "allow-settings-go-connections",
     "allow-remote-cancel",
     "allow-remote-reconnect",
     "allow-alert-retry",

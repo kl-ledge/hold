@@ -8,14 +8,15 @@
 //! yet, and a book written by hand only shows in [`Snapshot::connections`](crate::snapshot::Snapshot::connections).
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::{Core, Effects};
 use crate::remote::book::{self, BookError};
-use crate::remote::{Connection, ConnectionId, RemoteKind, Secret, SecretSlot};
+use crate::remote::{Connection, ConnectionId, FieldError, RemoteKind, Secret, SecretSlot};
 
-/// Paramètres › Connexions is there (plan, PR 5): until then the drives' window has neither
-/// « Nouvelle connexion… » nor « Gérer les connexions… », and F4 there does nothing.
-pub const CONNECTIONS_SETTINGS: bool = false;
+/// Paramètres › Connexions is there (plan, PR 5): the drives' window shows « Nouvelle
+/// connexion… » and « Gérer les connexions… », and F4 there opens a connection in it.
+pub const CONNECTIONS_SETTINGS: bool = true;
 
 /// A saved connection, as the drives' window and Paramètres list it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,6 +49,79 @@ pub struct ConnectionsView {
     pub trial: Option<super::TrialView>,
 }
 
+/// What « Créer » or « Appliquer » of Paramètres › Connexions answers: the connection
+/// created, the result line, or the refusals under the fields; `gone` for a connection removed
+/// meanwhile.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FormAnswer {
+    /// The connection created.
+    pub id: Option<ConnectionId>,
+    /// « Appliqué. »…, after « Appliquer ».
+    pub line: Option<String>,
+    /// The refusals under the fields, the form staying open.
+    pub refusals: Vec<FieldError>,
+    /// The connection was removed meanwhile.
+    pub gone: bool,
+}
+
+impl FormAnswer {
+    fn refused(e: BookError) -> Self {
+        match e {
+            BookError::Unknown => Self {
+                gone: true,
+                ..Self::default()
+            },
+            BookError::Fields(refusals) => Self {
+                refusals,
+                ..Self::default()
+            },
+        }
+    }
+}
+
+/// Where Paramètres is asked to go from the drives' window: Connexions, on a new connection
+/// (« Nouvelle connexion… », N), on the list (« Gérer les connexions… », G) or on one
+/// connection (F4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsGo {
+    /// Given back by the window once it went there ([`Core::settings_went`]).
+    pub seq: u64,
+    /// Where in Connexions.
+    pub to: ConnectionsGo,
+}
+
+/// Where in Paramètres › Connexions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ConnectionsGo {
+    /// A new connection, at the type's choice.
+    New,
+    /// The list, the connection chosen before kept.
+    List,
+    /// Connection `id`'s form.
+    Connection {
+        /// The connection.
+        id: ConnectionId,
+    },
+}
+
+/// The form's fields as the view sends them: a connection as `settings.json` writes it
+/// ([`Connection::write`]), its `id` left out for a new one. `None` when it is not one
+/// (no kind, an unknown kind).
+pub fn connection_draft(form: &Value) -> Option<Connection> {
+    let mut form = form.as_object()?.clone();
+    let saved = (form.get("id").and_then(Value::as_str))
+        .and_then(ConnectionId::parse)
+        .is_some_and(ConnectionId::is_saved);
+    if !saved {
+        // (a new one: the book gives it its identifier)
+        form.insert("id".into(), "c1".into());
+    }
+    Connection::read(&Value::Object(form))
+}
+
 impl Core {
     /// The saved connections for the snapshot.
     pub(crate) fn connections_view(&self) -> ConnectionsView {
@@ -70,6 +144,89 @@ impl Core {
     /// The connection `id` as saved, for its form.
     pub fn connection(&self, id: ConnectionId) -> Option<&Connection> {
         self.book.find(id)
+    }
+
+    /// The drives' window's « Nouvelle connexion… », « Gérer les connexions… » or F4: the
+    /// Settings window opens, or comes to the front, on Paramètres › Connexions there.
+    pub fn settings_go_connections(&mut self, to: ConnectionsGo) -> Effects {
+        let s = &mut self.settings_state;
+        s.go_seq += 1;
+        s.go = Some(SettingsGo { seq: s.go_seq, to });
+        Effects {
+            open_settings: true,
+            ..Effects::default()
+        }
+    }
+
+    /// The Settings window went where [`settings_go_connections`](Self::settings_go_connections)
+    /// asked (`seq`); an older `seq` changes nothing.
+    pub fn settings_went(&mut self, seq: u64) {
+        if self
+            .settings_state
+            .go
+            .as_ref()
+            .is_some_and(|g| g.seq == seq)
+        {
+            self.settings_state.go = None;
+        }
+    }
+
+    /// Connection `id` as `settings.json` writes it, for its form: never a secret. `None` for
+    /// a connection removed meanwhile.
+    pub fn connection_form(&self, id: ConnectionId) -> Option<Value> {
+        self.book.find(id).map(Connection::write)
+    }
+
+    /// « Créer » in Paramètres › Connexions: `draft` saved, and `password`, typed in the form,
+    /// kept for it when « Retenir » is ticked and its kind keeps one in the store.
+    pub fn connection_create_form(
+        &mut self,
+        draft: Connection,
+        password: Option<Secret>,
+    ) -> (FormAnswer, Effects) {
+        let keep = password.filter(|_| draft.remember);
+        match self.connection_create(draft, None) {
+            Ok((id, mut fx)) => {
+                // where the password goes is the kind's (SMB « Un autre compte »: Windows' own
+                // for the server; nothing for « Mon compte Windows »)
+                if let Some(secret) = keep {
+                    fx.merge(self.connection_remember(id, secret));
+                }
+                (
+                    FormAnswer {
+                        id: Some(id),
+                        ..FormAnswer::default()
+                    },
+                    fx,
+                )
+            }
+            Err(e) => (FormAnswer::refused(e), Effects::default()),
+        }
+    }
+
+    /// « Appliquer » in Paramètres › Connexions, as [`connection_apply`](Self::connection_apply),
+    /// then `password`, typed in the form, kept as at « Créer » when « Retenir » is ticked. An
+    /// empty or absent one keeps what is kept (spec 143: « Mon compte Windows » erases nothing).
+    pub fn connection_apply_form(
+        &mut self,
+        id: ConnectionId,
+        draft: Connection,
+        password: Option<Secret>,
+    ) -> (FormAnswer, Effects) {
+        let keep = password.filter(|_| draft.remember);
+        match self.connection_apply(id, draft) {
+            Ok(line) => {
+                let fx = keep.map_or_else(Effects::default, |s| self.connection_remember(id, s));
+                (
+                    FormAnswer {
+                        line: Some(line),
+                        ..FormAnswer::default()
+                    },
+                    fx,
+                )
+            }
+            Err(e) => (FormAnswer::refused(e), Effects::default()),
+        }
     }
 
     /// « Créer »: saves `draft` as a new connection, and keeps `secret` for it when the person
@@ -237,13 +394,18 @@ impl Core {
         self.book.place(id, group, index)
     }
 
-    /// « Nouveau groupe »: returns its name as kept.
+    /// « Nouveau groupe »: right after the group `after` (the one whose menu it is), last when
+    /// `None`; returns its name as kept, numbered « (2) »… when taken.
     ///
     /// # Errors
     ///
-    /// The refusal under the field (« Un groupe porte déjà ce nom. »…).
-    pub fn connection_group_add(&mut self, name: &str) -> Result<String, String> {
-        self.book.add_group(name).map_err(|e| e.text)
+    /// « Indiquez un nom. » for an empty name.
+    pub fn connection_group_add(
+        &mut self,
+        name: &str,
+        after: Option<&str>,
+    ) -> Result<String, String> {
+        self.book.add_group(name, after).map_err(|e| e.text)
     }
 
     /// « Renommer » a group.
@@ -277,12 +439,17 @@ impl Core {
         }
     }
 
-    /// The secrets the store keeps for `c`, for the deletion's question. A store that does not
+    /// The secrets the store keeps for `c`, for the deletion's question: asked by what each
+    /// was kept for, never read, nothing removed (review-qa2, PR 2b). A store that does not
     /// answer keeps none that Hold can name.
     fn kept_slots(&self, c: &Connection) -> Vec<SecretSlot> {
         let store = self.env.secrets.as_ref();
+        let server = c.server();
         (SecretSlot::ALL.into_iter())
-            .filter(|s| matches!(book::recall(store, c, *s), Ok(Some(_))))
+            .filter(|s| {
+                s.target(c.id)
+                    .is_some_and(|t| matches!(store.holds(&t, &server), Ok(true)))
+            })
             .collect()
     }
 

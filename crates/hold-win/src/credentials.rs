@@ -125,6 +125,33 @@ impl SecretStore for CredentialStore {
         }
     }
 
+    fn holds(&self, target: &str, server: &str) -> Result<bool, StoreError> {
+        let name = wide(target);
+        let mut read: *mut CREDENTIALW = std::ptr::null_mut();
+        // SAFETY: as in `get`: `name` outlives the call, `read` is freed by `CredFree` below.
+        // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-credreadw
+        match unsafe { CredReadW(PCWSTR(name.as_ptr()), CRED_TYPE_GENERIC, None, &mut read) } {
+            Ok(()) => {}
+            Err(e) if not_found(&e) => return Ok(false),
+            Err(e) => return Err(answer(&e)),
+        }
+        // SAFETY: on success `read` points at a CREDENTIALW Windows filled; only its `Comment`
+        // is read. The blob is not read: it is wiped in place, then the buffer is freed once.
+        // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-credfree
+        unsafe {
+            let c = &*read;
+            let kept_for = match c.Comment.is_null() {
+                true => String::new(),
+                false => c.Comment.to_string().unwrap_or_default(),
+            };
+            if !c.CredentialBlob.is_null() {
+                std::ptr::write_bytes(c.CredentialBlob, 0, c.CredentialBlobSize as usize);
+            }
+            CredFree(read.cast());
+            Ok(kept_for == server)
+        }
+    }
+
     fn delete(&self, target: &str) -> Result<(), StoreError> {
         let name = wide(target);
         // SAFETY: `name` is NUL-terminated UTF-16 that outlives the call.
@@ -240,8 +267,13 @@ mod tests {
         store
             .put(&target.0, SERVER, &Secret::new("hunter2"))
             .unwrap();
+        // asked only whether it is there, it stays: for its own server, not for another
+        assert!(store.holds(&target.0, SERVER).unwrap());
+        assert!(!store.holds(&target.0, "sftp://root@other:22").unwrap());
+        assert!(store.holds(&target.0, SERVER).unwrap());
         assert_eq!(store.get(&target.0, "sftp://root@other:22").unwrap(), None);
         // removed: even its own server no longer finds it
+        assert!(!store.holds(&target.0, SERVER).unwrap());
         assert_eq!(store.get(&target.0, SERVER).unwrap(), None);
     }
 
