@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { isConnected, remotePlace, shownConnections } from "./remote";
+import { isConnected, liveWords, remotePlace, shownConnections } from "./remote";
 import type { ConnectionsView } from "./snapshot";
 
 test("a tab's remote path names its kind, its connection and the path on the server", () => {
@@ -39,4 +39,30 @@ test("the drives' window lists the kinds offered, « connectée » while the ses
   expect(shownConnections(view, ["sftp"]).map((c) => c.id)).toEqual(["c1"]);
   expect(shownConnections(view, []).length).toBe(0);
   expect([1, 3, 4, 5].map((n) => isConnected(view, `c${n}`))).toEqual([false, true, true, false]);
+});
+
+test("an open session that keeps its old settings says so in the drives' window", () => {
+  const session = (oldSettings: boolean, kind: "open" | "connecting" = "open") => ({
+    list: [],
+    groups: [],
+    trial: null,
+    sessions: [
+      {
+        id: "c1",
+        name: "vps-prod",
+        state: kind === "open" ? ({ kind: "open" } as const) : ({ kind: "connecting", step: "" } as const),
+        title: null,
+        target: null,
+        line: null,
+        note: null,
+        button: null,
+        question: null,
+        keep: null,
+        oldSettings,
+      },
+    ],
+  });
+  expect(liveWords(session(false), "c1")).toBe("connectée");
+  expect(liveWords(session(true), "c1")).toBe("connectée · anciens réglages");
+  expect(liveWords(session(true), "c2")).toBeNull();
 });

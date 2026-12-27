@@ -205,6 +205,8 @@ export const passwordSubmit = (shown: number, password: string) => intent<void>(
  */
 export const accountSubmit = (shown: number, user: string, password: string, remember: boolean) =>
   intent<void>("account_submit", { shown, user, password, remember });
+/** The main button while Windows holds another account on that server: `password` is the field's, used only for Hold's own access. */
+export const accountConflictAccept = (shown: number, password: string) => intent<void>("account_conflict_accept", { shown, password });
 
 /**
  * Entrée (`next` false) or Tab (`next` true, the next row is renamed then) in the rename field.

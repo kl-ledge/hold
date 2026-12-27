@@ -1965,6 +1965,13 @@ export interface AgentsView {
 export type OnConflict = "ask" | "replace" | "skip" | "keepBoth";
 
 /** Which operation window. */
+/**
+ * Windows already holds an access to that SMB server with another account (SMB contract, cdf3a34f): Hold's own, opened
+ * with `user`, or another program's, with its `drive` (`Z:`) when one is found. The window's text and button are then
+ * the conflict's.
+ */
+export type AccountConflict = { kind: "hold"; user: string } | { kind: "other"; drive: string | null };
+
 export type DialogKind =
   "copy" | "move" | "duplicate" | "newFolder" | "newFile" | "recycle" | "delete" | "quit" | "password" | "account" | "compress" | "unpack";
 

@@ -49,6 +49,19 @@ export function isConnected(connections: ConnectionsView, id: string): boolean {
 }
 
 /**
+ * What the drives' window says of connection `id` at the right of its name: « connectée », or « connectée · anciens
+ * réglages » when its open session keeps the settings it started with (spec, « Appliquer sur une connexion ouverte »).
+ * @param connections - The snapshot's connections.
+ * @param id - The connection.
+ * @returns The words, or `null` when no session answers.
+ */
+export function liveWords(connections: ConnectionsView, id: string): string | null {
+  if (!isConnected(connections, id)) return null;
+  const old = connections.sessions.find((x) => x.id === id)?.oldSettings === true;
+  return old ? "connectée · anciens réglages" : "connectée";
+}
+
+/**
  * Whether connection `id`'s session is lost: a coral dot on the pane's chip (« Connexion perdue »).
  * @param connections - The snapshot's connections.
  * @param id - The connection.

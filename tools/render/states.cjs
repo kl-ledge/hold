@@ -598,7 +598,7 @@ const LOT3 = {
       "Le serveur refuse l'accès avec votre compte Windows. Indiquez un compte autorisé sur \\\\srv.exemple.lan :",
       "Se connecter",
       {
-        account: { user: "DEV\\jdupont", remember: true },
+        account: { user: "DEV\\jdupont", remember: true, conflict: null },
         note: "Hold les passe à Windows, comme l'Explorateur : ils servent ensuite pour tous les partages de ce serveur.",
       },
     );
