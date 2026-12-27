@@ -1,0 +1,59 @@
+{
+  "connecting": {
+    "title": "Connexion à nas…",
+    "target": "\\\\nas\\photos",
+    "step": "Sonde du serveur",
+    "connection": null
+  },
+  "account": {
+    "kind": "account",
+    "title": "Se connecter à nas",
+    "text": "Le serveur refuse l'accès avec votre compte Windows. Indiquez un compte autorisé sur \\\\nas :",
+    "field": null,
+    "secret": false,
+    "account": {
+      "user": "",
+      "remember": true,
+      "conflict": null
+    },
+    "busy": null,
+    "onConflict": null,
+    "formats": [],
+    "format": null,
+    "refusal": null,
+    "button": "Se connecter",
+    "cancel": "Annuler",
+    "danger": false,
+    "note": "Hold les passe à Windows, comme l'Explorateur : ils servent ensuite pour tous les partages de ce serveur.",
+    "names": [],
+    "id": 1,
+    "shown": 1
+  },
+  "conflict": {
+    "kind": "account",
+    "title": "Se connecter à nas",
+    "text": "Hold est déjà connecté à nas avec NAS\\ancien.",
+    "field": null,
+    "secret": false,
+    "account": {
+      "user": "NAS\\moi",
+      "remember": true,
+      "conflict": {
+        "kind": "hold",
+        "user": "NAS\\ancien"
+      }
+    },
+    "busy": null,
+    "onConflict": null,
+    "formats": [],
+    "format": null,
+    "refusal": null,
+    "button": "Fermer cet accès et réessayer",
+    "cancel": "Annuler",
+    "danger": false,
+    "note": "Hold les passe à Windows, comme l'Explorateur : ils servent ensuite pour tous les partages de ce serveur.",
+    "names": [],
+    "id": 1,
+    "shown": 1
+  }
+}

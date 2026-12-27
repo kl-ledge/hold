@@ -254,6 +254,25 @@ pub struct AccountView {
     pub user: String,
     /// « Retenir dans le Gestionnaire d'identification de Windows ».
     pub remember: bool,
+    /// Windows is connected to the server with another account
+    /// (`ERROR_SESSION_CREDENTIAL_CONFLICT`): the window's text and buttons say which.
+    pub conflict: Option<AccountConflict>,
+}
+
+/// Who holds the other account Windows is connected to a server with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum AccountConflict {
+    /// Hold, with `user` (`DEV\autre`): « Fermer cet accès et réessayer ».
+    Hold {
+        /// The account Hold connected with.
+        user: String,
+    },
+    /// Another program, Explorer or a network drive: « Ouvrir avec le compte déjà connecté ».
+    Other {
+        /// The drive on that server (`Z:`), when Windows names one.
+        drive: Option<String>,
+    },
 }
 
 /// A format of the « Compresser » window.

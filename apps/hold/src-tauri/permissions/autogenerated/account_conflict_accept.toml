@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-account-conflict-accept"
+description = "Enables the account_conflict_accept command without any pre-configured scope."
+commands.allow = ["account_conflict_accept"]
+
+[[permission]]
+identifier = "deny-account-conflict-accept"
+description = "Denies the account_conflict_accept command without any pre-configured scope."
+commands.deny = ["account_conflict_accept"]

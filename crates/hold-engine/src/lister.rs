@@ -41,6 +41,21 @@ pub trait DirSource: Send + Sync + 'static {
         let _ = on_place;
         self.list(dir, batch, cancelled, on_batch)
     }
+
+    /// [`list_placed`](Self::list_placed), telling `on_step` each step on its way to a server
+    /// (« Sonde du serveur », « Lecture des partages »): nothing by default.
+    fn list_stepped(
+        &self,
+        dir: &Path,
+        batch: usize,
+        cancelled: &dyn Fn() -> bool,
+        on_step: &mut dyn FnMut(&'static str),
+        on_place: &mut dyn FnMut(Place),
+        on_batch: &mut dyn FnMut(Vec<Entry>),
+    ) -> Result<usize, ListError> {
+        let _ = on_step;
+        self.list_placed(dir, batch, cancelled, on_place, on_batch)
+    }
 }
 
 /// Where a listing's results go: the state, in the app.
@@ -60,6 +75,10 @@ pub trait ListingSink: Send + Sync {
     );
     /// The listing of `tab` at `generation` failed.
     fn failed(&self, tab: TabId, generation: u64, error: ListError);
+    /// The listing of `tab` at `generation` reached `step` on its way to a server.
+    fn step(&self, tab: TabId, generation: u64, step: &'static str) {
+        let _ = (tab, generation, step);
+    }
 }
 
 /// How many entries the source hands over at a time: the first ones show after this many,
@@ -436,7 +455,18 @@ fn run(source: &Arc<dyn DirSource>, shared: &Arc<Mutex<Inner>>, p: &Pending) {
         }
         catch_up();
     };
-    let result = source.list_placed(&p.dir, BATCH, &cancelled, &mut on_place, &mut on_batch);
+    let mut on_step = |step: &'static str| {
+        let (generation, _, _) = p.job.spec(false);
+        p.job.deliver(|| p.sink.step(p.tab, generation, step));
+    };
+    let result = source.list_stepped(
+        &p.dir,
+        BATCH,
+        &cancelled,
+        &mut on_step,
+        &mut on_place,
+        &mut on_batch,
+    );
     match result {
         Ok(_) => publish(p, &told, &received.borrow().entries, true),
         Err(ListError::Cancelled) => {}

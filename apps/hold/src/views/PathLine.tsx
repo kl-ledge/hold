@@ -2,7 +2,9 @@ import { type CSSProperties, type Ref, useLayoutEffect, useRef, useState } from 
 import { intents } from "../lib/ipc";
 import { send } from "../lib/send";
 import type { Action, Copied, TabView } from "../lib/snapshot";
+import { remotePlace } from "../lib/remote";
 import { CopiedLight } from "./CopiedLight";
+import { KIND_ICONS } from "./DrivesMenu";
 
 /** The 14 px stroke icons of the path line. */
 const ICONS = {
@@ -84,7 +86,7 @@ function PathField({ tab }: { tab: TabView }) {
  * `drivesOpen` (the drives popup is open), `onDrives` (opens or closes it), `chipRef` (the
  * drive's chip, which the popup hangs under), `favoritesOpen` (the favourites menu is open),
  * `onFavorites` (opens or closes it), `starRef` (the star, which the menu hangs under), `flash` (what was just copied as
- * text from the tab: the path lights up when it is the folder).
+ * text from the tab: the path lights up when it is the folder), `lost` (the pane's connection is lost: a coral dot on the chip).
  * @returns The path line.
  */
 export function PathLine({
@@ -97,6 +99,7 @@ export function PathLine({
   onFavorites = () => {},
   starRef,
   flash = null,
+  lost = false,
 }: {
   tab: TabView;
   act: (action: Action) => void;
@@ -107,9 +110,13 @@ export function PathLine({
   onFavorites?: () => void;
   starRef?: Ref<HTMLButtonElement>;
   flash?: Copied | null;
+  lost?: boolean;
 }) {
   const light = flash?.what.kind === "folder" ? <CopiedLight key={flash.seq} /> : null;
   const [root, ...folders] = tab.crumbs;
+  // a remote folder: the kind's icon in the chip, `/` between the segments (sources distantes)
+  const place = remotePlace(tab.path);
+  const sep = place ? "/" : "\\";
   const last = folders.at(-1);
   // too long a path: the folders between the drive and the last one give way, the first ones first
   // (each shrinks a hundred times more than the next), down to a letter and « … »
@@ -190,19 +197,25 @@ export function PathLine({
               <button
                 ref={chipRef}
                 type="button"
-                className={`hold-crumb is-root${drivesOpen ? " is-open" : ""}`}
+                className={`hold-crumb is-root${place ? " is-remote" : ""}${drivesOpen ? " is-open" : ""}`}
                 aria-haspopup="menu"
                 aria-expanded={drivesOpen}
-                title="Lecteurs"
+                title={place ? `Lecteurs et connexions · ${root.name}` : "Lecteurs"}
                 style={{ minWidth: `calc(${Math.min(root.name.length, 6)}ch + 11px)` }}
                 onClick={onDrives}
               >
+                {place && (
+                  <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" className="hold-crumb-kind">
+                    {KIND_ICONS[place.kind]}
+                  </svg>
+                )}
                 <span className="hold-crumb-name">{root.name}</span>
+                {lost && <span role="img" aria-label="Connexion perdue" className="hold-crumb-lost" />}
                 <svg aria-hidden="true" width="8" height="8" viewBox="0 0 10 10" className="hold-crumb-chevron">
                   <path d="M2 3.5l3 3 3-3" />
                 </svg>
               </button>
-              <span className="hold-crumb-sep">\</span>
+              <span className="hold-crumb-sep">{sep}</span>
             </>
           )}
           {between.length > 0 && (
@@ -214,7 +227,7 @@ export function PathLine({
               {between.map((c, n) => (
                 <span key={c.path} className="hold-crumb-wrap">
                   {folder(c, "", { flexShrink: 100 ** Math.min(between.length - 1 - n, 15), minWidth: `${Math.min(c.name.length, 2)}ch` })}
-                  <span className="hold-crumb-sep">\</span>
+                  <span className="hold-crumb-sep">{sep}</span>
                 </span>
               ))}
             </span>
@@ -222,7 +235,7 @@ export function PathLine({
           {last && (
             <>
               {folder(last, " is-last")}
-              <span className="hold-crumb-sep">\</span>
+              <span className="hold-crumb-sep">{sep}</span>
             </>
           )}
           <span className="hold-crumb-sep hold-crumb-tail">*.*</span>

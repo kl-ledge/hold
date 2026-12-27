@@ -41,19 +41,29 @@ pub fn list_dir(
     cancelled: &dyn Fn() -> bool,
     on_batch: &mut dyn FnMut(Vec<Entry>),
 ) -> Result<usize, ListError> {
-    list_dir_opened(dir, batch_size, cancelled, &mut || {}, on_batch)
+    list_dir_opened(
+        dir,
+        batch_size,
+        cancelled,
+        &mut |_| {},
+        &mut || {},
+        on_batch,
+    )
 }
 
-/// [`list_dir`], calling `on_open` once Windows has opened the folder, before its entries.
+/// [`list_dir`], telling `on_step` each step on an SMB server ([`hold_core::listing::STEP_PROBE`],
+/// [`hold_core::listing::STEP_SHARES`]) and calling `on_open` once Windows has opened the
+/// folder, before its entries.
 pub fn list_dir_opened(
     dir: &Path,
     batch_size: usize,
     cancelled: &dyn Fn() -> bool,
+    on_step: &mut dyn FnMut(&'static str),
     on_open: &mut dyn FnMut(),
     on_batch: &mut dyn FnMut(Vec<Entry>),
 ) -> Result<usize, ListError> {
     if let Some(server) = hold_core::path::server(dir) {
-        let found = crate::shares::list(dir, &server)?;
+        let found = crate::shares::list(dir, &server, on_step)?;
         on_open();
         let total = found.len();
         if total > 0 {
@@ -61,10 +71,10 @@ pub fn list_dir_opened(
         }
         return Ok(total);
     }
-    match list_dir_here(dir, batch_size, cancelled, on_open, on_batch) {
+    match list_dir_here(dir, batch_size, cancelled, on_step, on_open, on_batch) {
         Err(ListError::AccessDenied) => match link_target(dir) {
             Some(target) if target != dir && target.is_dir() => {
-                list_dir_here(&target, batch_size, cancelled, on_open, on_batch)
+                list_dir_here(&target, batch_size, cancelled, on_step, on_open, on_batch)
             }
             _ => Err(ListError::AccessDenied),
         },
@@ -117,12 +127,16 @@ fn list_dir_here(
     dir: &Path,
     batch_size: usize,
     cancelled: &dyn Fn() -> bool,
+    on_step: &mut dyn FnMut(&'static str),
     on_open: &mut dyn FnMut(),
     on_batch: &mut dyn FnMut(Vec<Entry>),
 ) -> Result<usize, ListError> {
     // a sleeping or switched-off server: said in two seconds, not after Windows' own SMB timeout (21 s and more)
-    if crate::netprobe::server_of(dir).is_some_and(|s| !crate::netprobe::answers(&s)) {
-        return Err(ListError::ServerSilent);
+    if let Some(server) = crate::netprobe::server_of(dir) {
+        on_step(hold_core::listing::STEP_PROBE);
+        if !crate::netprobe::answers(&server) {
+            return Err(ListError::ServerSilent);
+        }
     }
     let mut pattern = long_path(dir);
     pattern.pop(); // NUL
@@ -256,6 +270,50 @@ fn to_entry(d: &WIN32_FIND_DATAW) -> Option<Entry> {
 /// ERROR_INVALID_FUNCTION, a file system that does not know the quick form.
 pub(crate) fn asks_again_plainly(code: u32) -> bool {
     matches!(code, 18 | 87 | 50 | 1)
+}
+
+/// Whether the SMB share of `dir` refuses the session's account, before an operation goes
+/// there: another account is then asked for. The deepest folder of `dir` that exists is looked
+/// at, not the share's root, which a personal share (`\\nas\homes`) may not let list while the
+/// folder written to is open (review-qa, PR 3). `false` off a share, on a silent server (the
+/// operation says so itself), when that folder opens, and when it is denied below a root that
+/// opens (that folder's own rights, which the operation reports). Blocks on the network: off the
+/// window's thread.
+pub fn share_refuses_account(dir: &Path) -> bool {
+    let Some(share) = hold_core::path::root(dir) else {
+        return false;
+    };
+    if !share.to_string_lossy().starts_with(r"\\") || hold_core::path::is_wsl(&share) {
+        return false;
+    }
+    if crate::netprobe::server_of(&share).is_some_and(|s| !crate::netprobe::answers(&s)) {
+        return false;
+    }
+    let mut at = dir.to_path_buf();
+    loop {
+        let mut data = WIN32_FIND_DATAW::default();
+        let pattern = long_path(&at.join("*"));
+        let code = match find_first(&pattern, &mut data, FindExInfoBasic, FIND_FIRST_EX_FLAGS(0)) {
+            Ok(handle) => {
+                // SAFETY: closes the search opened above, once.
+                // https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-findclose
+                let _ = unsafe { FindClose(handle) };
+                return false;
+            }
+            Err(code) => code,
+        };
+        let root = hold_core::path::same(&at, &share);
+        // ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND: not there yet, its parent is looked at
+        if matches!(code, 2 | 3) && !root {
+            match at.parent() {
+                Some(parent) => at = parent.to_path_buf(),
+                None => return false,
+            }
+            continue;
+        }
+        // (denied to a folder of a share whose root opens: that folder's own rights)
+        return refuses_the_account(&at, code);
+    }
 }
 
 /// Whether `code`, the failure of `dir`, is its server refusing the account: said so, or access
@@ -634,6 +692,17 @@ mod tests {
         let absent = std::env::temp_dir().join(format!("hold-absent-{}", std::process::id()));
         let r = list_dir(&absent, 256, &|| false, &mut |_| {});
         assert_eq!(r, Err(ListError::NotFound));
+    }
+
+    /// Before an operation into a folder: a local folder, WSL or a silent server never ask for
+    /// an account (the operation says itself what fails).
+    #[test]
+    fn only_a_share_that_answers_can_refuse_the_account() {
+        assert!(!share_refuses_account(&std::env::temp_dir()));
+        assert!(!share_refuses_account(Path::new(
+            r"\\wsl.localhost\Ubuntu\home"
+        )));
+        assert!(!share_refuses_account(Path::new(r"C:\")));
     }
 
     #[test]

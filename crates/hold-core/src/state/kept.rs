@@ -45,6 +45,7 @@ impl Core {
     /// size show it and are checked, the quick view and the viewer follow the cursor.
     pub fn on_listed(&mut self, tab: TabId) -> Effects {
         let mut fx = self.settle_changes(tab);
+        self.letter_after(tab, &mut fx);
         if let Some((p, t)) = self.locate(tab) {
             self.adopt_kept(p, t, &mut fx);
             self.ask_git(p, t, &mut fx);
