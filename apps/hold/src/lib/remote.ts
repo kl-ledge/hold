@@ -39,12 +39,15 @@ export function shownConnections(connections: ConnectionsView, offered: readonly
 }
 
 /**
- * A connection's kind as its line shows it: « SMB · Z: » for an SMB share with a letter (design-ux, PR 6).
+ * A connection's kind as its line shows it: « SMB · Z: » for an SMB share with a letter, « FTPS » for an FTP that
+ * encrypts (design-ux, PR 6).
  * @param c - The connection.
  * @returns The kind's words.
  */
 export function kindWords(c: ConnectionView): string {
-  return c.letter === null ? KIND_NAMES[c.kind] : `${KIND_NAMES[c.kind]} · ${c.letter}`;
+  // (spec l.169, design-ux, PR 6: « FTPS » when it encrypts)
+  const kind = c.ftps ? "FTPS" : KIND_NAMES[c.kind];
+  return c.letter === null ? kind : `${kind} · ${c.letter}`;
 }
 
 /**

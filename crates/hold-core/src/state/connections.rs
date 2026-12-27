@@ -12,7 +12,10 @@ use serde_json::Value;
 
 use super::{Core, Effects};
 use crate::remote::book::{self, BookError};
-use crate::remote::{Connection, ConnectionId, FieldError, RemoteKind, Secret, SecretSlot};
+use crate::remote::{
+    Connection, ConnectionId, ConnectionSettings, FieldError, FtpTls, RemoteKind, Secret,
+    SecretSlot,
+};
 
 /// Paramètres › Connexions is there (plan, PR 5): the drives' window shows « Nouvelle
 /// connexion… » and « Gérer les connexions… », and F4 there opens a connection in it.
@@ -38,6 +41,9 @@ pub struct ConnectionView {
     /// Windows has that letter connected to the connection's share: the connection shows in
     /// LECTEURS only, as a network drive, and not in CONNEXIONS (spec l. 82, design-ux, PR 6).
     pub in_drives: bool,
+    /// An FTP connection that encrypts (FTPS explicit or implicit): its kind is written « FTPS »,
+    /// « FTP » for plain FTP (spec l.169, design-ux, PR 6). `false` for another kind.
+    pub ftps: bool,
 }
 
 /// The saved connections, in the order they are shown (decision 38), and the groups.
@@ -148,6 +154,10 @@ impl Core {
                         address: c.address_line(),
                         letter: job.as_ref().map(|j| format!("{}:", j.letter)),
                         in_drives: job.is_some_and(|j| self.drive_holds(&j)),
+                        ftps: matches!(
+                            c.settings,
+                            ConnectionSettings::Ftp { tls, .. } if tls != FtpTls::None
+                        ),
                     }
                 })
                 .collect(),

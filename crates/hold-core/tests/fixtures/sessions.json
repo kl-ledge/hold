@@ -8,7 +8,8 @@
         "group": null,
         "address": "deploy@vps-prod.exemple.fr",
         "letter": null,
-        "inDrives": false
+        "inDrives": false,
+        "ftps": false
       },
       {
         "id": "c2",
@@ -17,7 +18,8 @@
         "group": null,
         "address": "moi@backup.exemple.fr",
         "letter": null,
-        "inDrives": false
+        "inDrives": false,
+        "ftps": false
       }
     ],
     "groups": [],

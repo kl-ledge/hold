@@ -924,7 +924,7 @@ impl Core {
         let change = change.kept();
         // (a move that leaves the order as it is: no change, and Annuler stays as it was)
         if let SettingChange::SidebarMove(m) = change
-            && m.order(&self.prefs.sidebar.known_sections()).is_none()
+            && m.order(&self.movable_sections()).is_none()
         {
             return fx;
         }
@@ -1293,7 +1293,8 @@ impl Core {
                 })
             }
             SettingChange::SidebarMove(m) => {
-                self.take_up_connections(m.id);
+                // (any move that changes the order: Connexions has its place in it, review PR 6)
+                self.take_up_connections(SectionId::Connections);
                 let known = self.prefs.sidebar.known_sections();
                 let before = known.iter().map(|s| s.id).collect();
                 if let Some(next) = m.order(&known) {

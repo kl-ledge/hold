@@ -633,6 +633,16 @@ impl Core {
         }
     }
 
+    /// The known sections in the order a move works on, the sidebar's: with Connexions at the end,
+    /// once offered, in a file written before it.
+    pub(crate) fn movable_sections(&self) -> Vec<SidebarSection> {
+        let mut known = self.prefs.sidebar.known_sections();
+        if !self.env.offered.is_empty() && !known.iter().any(|s| s.id == SectionId::Connections) {
+            known.push(SectionId::Connections.default_entry());
+        }
+        known
+    }
+
     /// `sections` for a view, as [`offered_sections`](Self::offered_sections) leaves them.
     pub(crate) fn offered_entries(&self, sections: &mut Vec<SectionEntry>) {
         let has = |s: &[SectionEntry]| {

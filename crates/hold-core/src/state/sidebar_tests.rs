@@ -367,7 +367,7 @@ fn a_move_that_leaves_the_order_is_no_change() {
         (Folders, MoveTo::After(Favorites)),
         (Drives, MoveTo::Before(Recents)),
         (Favorites, MoveTo::Up),
-        (Recents, MoveTo::Down),
+        (SectionId::Connections, MoveTo::Down),
     ] {
         let fx = set(&mut core, drag(id, to));
         let none = format!("{:?}", Effects::default());
@@ -379,4 +379,57 @@ fn a_move_that_leaves_the_order_is_no_change() {
     }
     core.undo_setting();
     assert_eq!(core.prefs().sidebar.side, SidebarSide::Left);
+}
+
+/// Connexions offered in a file written before it (review PR 6): it is in the order a move works
+/// on, as the sidebar shows it, and the move writes it there; a move that changes nothing still
+/// writes nothing.
+#[test]
+fn a_move_sees_connexions_before_it_is_written() {
+    use SectionId::{Connections, Drives, Favorites, Folders, Recents};
+    let all = |core: &Core| -> Vec<SectionId> {
+        (core.prefs().sidebar.known_sections().iter())
+            .map(|s| s.id)
+            .collect()
+    };
+    let fresh = || {
+        let mut core = sample();
+        (core.prefs.sidebar.sections).retain(|e| e.known().is_none_or(|k| k.id != Connections));
+        assert!(!core.env.offered.is_empty());
+        core
+    };
+    let mut core = fresh();
+    set(&mut core, drag(Recents, MoveTo::Down));
+    assert_eq!(
+        all(&core),
+        [Favorites, Folders, Drives, Connections, Recents]
+    );
+    core.undo_setting();
+    assert_eq!(
+        all(&core),
+        [Favorites, Folders, Drives, Recents, Connections]
+    );
+    let mut core = fresh();
+    set(&mut core, drag(Favorites, MoveTo::After(Connections)));
+    assert_eq!(
+        all(&core),
+        [Folders, Drives, Recents, Connections, Favorites]
+    );
+    let mut core = fresh();
+    set(&mut core, drag(Favorites, MoveTo::Before(Connections)));
+    assert_eq!(
+        all(&core),
+        [Folders, Drives, Recents, Favorites, Connections]
+    );
+    let mut core = fresh();
+    set(&mut core, drag(Connections, MoveTo::Up));
+    assert_eq!(
+        all(&core),
+        [Favorites, Folders, Drives, Connections, Recents]
+    );
+    // (where it is already: nothing written, nothing to undo)
+    let mut core = fresh();
+    let fx = set(&mut core, drag(Connections, MoveTo::Down));
+    assert_eq!(format!("{fx:?}"), format!("{:?}", Effects::default()));
+    assert_eq!(all(&core), [Favorites, Folders, Drives, Recents]);
 }

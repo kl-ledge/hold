@@ -15,8 +15,8 @@ test("a tab's remote path names its kind, its connection and the path on the ser
 
 const view: ConnectionsView = {
   list: [
-    { id: "c1", name: "vps-prod", kind: "sftp", group: null, address: "deploy@vps-prod.exemple.fr", letter: null, inDrives: false },
-    { id: "c2", name: "nas", kind: "smb", group: "PERSO", address: "\\\\nas", letter: null, inDrives: false },
+    { id: "c1", name: "vps-prod", kind: "sftp", group: null, address: "deploy@vps-prod.exemple.fr", letter: null, inDrives: false, ftps: false },
+    { id: "c2", name: "nas", kind: "smb", group: "PERSO", address: "\\\\nas", letter: null, inDrives: false, ftps: false },
   ],
   groups: ["PERSO"],
   sessions: (["open", "slow", "lost"] as const).map((kind, n) => ({
@@ -76,9 +76,25 @@ test("an SMB share with a letter says it, and is a drive of LECTEURS once Window
     address: "\\\\nas\\" + id,
     letter: "Z:",
     inDrives,
+    ftps: false,
   });
   const list = { ...view, list: [smb("photos", false), smb("films", true), view.list[0]!] };
   expect(shownConnections(list, ["smb", "sftp"]).map((c) => c.id)).toEqual(["photos", "c1"]);
   expect(kindWords(smb("photos", false))).toBe("SMB · Z:");
   expect(kindWords(view.list[0]!)).toBe("SFTP");
+});
+
+test("an FTP connection that encrypts says « FTPS », a plain one « FTP » (spec l.169)", () => {
+  const ftp = (ftps: boolean) => ({
+    id: "c3",
+    name: "ovh-perso",
+    kind: "ftp" as const,
+    group: null,
+    address: "ovh-perso",
+    letter: null,
+    inDrives: false,
+    ftps,
+  });
+  expect(kindWords(ftp(true))).toBe("FTPS");
+  expect(kindWords(ftp(false))).toBe("FTP");
 });
