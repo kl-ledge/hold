@@ -596,6 +596,18 @@ const LOT3 = {
     s.prompt = "sftp://vps-prod/var/www/site>";
   },
   distantperdu: (s) => LOT3.distant(s, true),
+  // « Connexion à vps-prod… » in the right pane (Distant.dc.html, scene « connexion »)
+  distantconnexion: (s) => {
+    LOT3.distant(s);
+    const tab = s.panes[1].tab;
+    tab.connecting = {
+      title: "Connexion à vps-prod…",
+      target: "deploy@vps-prod.exemple.fr:22",
+      step: "Authentification par la clé id_ed25519",
+    };
+    tab.summary = "Connexion…";
+    Object.assign(s.connections.sessions[0], { state: { kind: "connecting", step: null }, title: "Connexion à vps-prod…" });
+  },
   compte: (s) => {
     s.dialog = DIALOG(
       "account",
@@ -730,6 +742,14 @@ STATES.push(
     popupPane: "droit",
     ops3: "distantperdu",
     mockup: { file: "sources-distantes/Distant.dc.html", props: { scene: "perdue" }, themes: true },
+  },
+  {
+    name: "distantconnexion",
+    state: "normal",
+    split: true,
+    popupPane: "droit",
+    ops3: "distantconnexion",
+    mockup: { file: "sources-distantes/Distant.dc.html", props: { scene: "connexion" }, themes: true },
   },
   // remote sources: the account a server asks for (docs/mockups/sources-distantes/SmbIdentifiants.dc.html)
   {
