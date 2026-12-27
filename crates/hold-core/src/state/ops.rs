@@ -1866,6 +1866,13 @@ impl Core {
     /// Stops the agent's operation `id`, not over yet: at once if it has not begun, else when its
     /// thread says so, with what it did, its question or its answer gone meanwhile.
     pub(super) fn stop_agent_op(&mut self, id: OpId, fx: &mut Effects) {
+        self.stop_agent_op_now(id, fx);
+        // (an operation taken out of the queue may have been the last one a close of Hold's
+        // access waited for: review-qa, PR 3)
+        self.close_when_free(fx);
+    }
+
+    fn stop_agent_op_now(&mut self, id: OpId, fx: &mut Effects) {
         if let Some(work) = self.take_approval(id) {
             self.agent_op_unstarted(id, work, AgentOpState::Cancelled, Outcome::default());
             return;

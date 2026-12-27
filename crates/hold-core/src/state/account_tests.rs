@@ -376,8 +376,8 @@ fn a_cut_held_for_the_account_still_empties_the_clipboard() {
 }
 
 /// A state with a copy to `\\nas\films` under way, a tab on it, and the account window of
-/// `\\nas\photos` in conflict with Hold's own access: the copy and the window.
-fn conflict_while_copying() -> (Core, crate::ops::OpId) {
+/// `\\nas\photos` in conflict with Hold's own access: the copy, and the tab on `\\NAS\films`.
+fn conflict_while_copying() -> (Core, crate::ops::OpId, TabId) {
     use super::ops_tests::copy_to;
     let mut core = listed(
         r"D:\Projets",
@@ -397,7 +397,7 @@ fn conflict_while_copying() -> (Core, crate::ops::OpId) {
         ask,
         Err(ConnectError::Conflict(AccountConflict::Hold { user })),
     );
-    (core, copy)
+    (core, copy, other)
 }
 
 /// « Fermer cet accès et réessayer » while a copy with that server runs: nothing closes nor
@@ -405,7 +405,7 @@ fn conflict_while_copying() -> (Core, crate::ops::OpId) {
 /// l.133; design-ux and review-qa, PR 3, finding 3).
 #[test]
 fn hold_s_access_closes_once_its_copies_are_over() {
-    let (mut core, copy) = conflict_while_copying();
+    let (mut core, copy, _) = conflict_while_copying();
     let d = dialog(&core);
     let fx = core.account_conflict_accept(d.shown, Password::new("bon"));
     assert!(fx.accounts.is_empty() && fx.list.is_empty());
@@ -436,10 +436,54 @@ fn hold_s_access_closes_once_its_copies_are_over() {
     assert_eq!(dialog(&core).busy.as_deref(), Some("Connexion à nas…"));
 }
 
+/// An agent's copy taken out of the queue while Hold's access waits to close is over too: the
+/// access closes when it was the last (review-qa, PR 3, M1).
+#[test]
+fn an_agent_s_copy_taken_out_of_the_queue_lets_the_access_close() {
+    let (mut core, copy, _) = conflict_while_copying();
+    let agent = core.agent_joined("claude-code");
+    let work = super::agent_ops_tests::copy("b.txt", r"\\nas\films\");
+    let (theirs, _) = core.agent_start(agent, work, true);
+    let d = dialog(&core);
+    core.account_conflict_accept(d.shown, Password::new("bon"));
+    assert_eq!(
+        dialog(&core).busy.as_deref(),
+        Some("Fermeture de l'accès à nas après les 2 copies en cours…")
+    );
+    let fx = core.on_op_done(copy, crate::ops::Outcome::default());
+    assert!(fx.accounts.is_empty());
+    let fx = core.agent_cancel(Some(agent), theirs).expect("its own");
+    assert_eq!(fx.accounts.len(), 1);
+    assert_eq!(dialog(&core).busy.as_deref(), Some("Connexion à nas…"));
+}
+
+/// A copy of that server started while Hold's access waits to close makes it wait longer, and
+/// is not cut: the access closes once it is over too (review-qa, PR 3, L1).
+#[test]
+fn a_copy_started_while_waiting_to_close_is_waited_for() {
+    let (mut core, first, films) = conflict_while_copying();
+    let d = dialog(&core);
+    core.account_conflict_accept(d.shown, Password::new("bon"));
+    // a paste into \\NAS\films, by the engine's answer to the clipboard (keys go to the window)
+    let pasted = core.on_paste(films, vec![(PathBuf::from(r"E:\un.jpg"), false)], false);
+    let second = pasted.ops[0].id;
+    let fx = core.on_op_done(first, crate::ops::Outcome::default());
+    assert!(
+        fx.accounts.is_empty() && fx.op_control.is_empty(),
+        "nothing cut"
+    );
+    assert_eq!(
+        dialog(&core).busy.as_deref(),
+        Some("Fermeture de l'accès à nas après la copie en cours…")
+    );
+    let fx = core.on_op_done(second, crate::ops::Outcome::default());
+    assert_eq!(fx.accounts.len(), 1);
+}
+
 /// « Annuler » while Hold's access waits to close: nothing closes once the copies are over.
 #[test]
 fn a_close_waiting_for_copies_can_be_cancelled() {
-    let (mut core, copy) = conflict_while_copying();
+    let (mut core, copy, _) = conflict_while_copying();
     let shown = dialog(&core).shown;
     core.account_conflict_accept(shown, Password::new("bon"));
     core.dialog_cancel(shown);
