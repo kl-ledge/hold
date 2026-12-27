@@ -419,7 +419,7 @@ export function SettingsWindow({
             {section !== "keys" && (
               <div className="hold-set-head">
                 <h1>{shown.section.name}</h1>
-                <p>{searching ? foundText(shown.found, query.trim()) : shown.section.lead}</p>
+                <p>{searching ? foundText(shown.found, query.trim()) : (shown.section.leadShown ?? shown.section.lead)}</p>
               </div>
             )}
             {broken && (

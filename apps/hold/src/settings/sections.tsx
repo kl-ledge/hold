@@ -6,7 +6,7 @@ import { ColorRulesList } from "./colorRules";
 import { Columns } from "./columns";
 import { TagNames } from "./tags";
 import { KEYS_LEAD } from "./keys";
-import { CONNECTIONS_LEAD } from "./connections";
+import { CONNECTIONS_LEAD, CONNECTIONS_LEAD_SHOWN } from "./connections";
 import { archives, copies, favorites, search, viewer } from "./more";
 import { ACCENT_TINTS } from "../lib/accent";
 import { effectiveTerminal, HOSTS, knownSections, sameDistro, scaleText, shellName, SIDEBAR_FOLDERS, sortText, UI_SCALES } from "./facts";
@@ -75,6 +75,8 @@ export interface Section {
   name: string;
   /** The sentence under the title: what it sets. */
   lead: string;
+  /** The lead as shown, when some of its words are drawn apart (Connexions: `\\serveur` in Geist Mono); `lead` stays its text. */
+  leadShown?: ReactNode;
   blocks: (ctx: SectionContext) => Block[];
   /** « Rétablir cette rubrique » is offered (not in Favoris). */
   reset: boolean;
@@ -730,6 +732,7 @@ const connections: Section = {
   id: "connections",
   name: "Connexions",
   lead: CONNECTIONS_LEAD,
+  leadShown: CONNECTIONS_LEAD_SHOWN,
   blocks: () => [],
   reset: false,
 };
