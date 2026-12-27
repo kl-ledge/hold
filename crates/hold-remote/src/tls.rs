@@ -17,13 +17,23 @@ use rustls::{CertificateError, ClientConfig, DigitallySignedStruct, Error, Signa
 use sha2::{Digest, Sha256};
 
 /// What the check of a connection's certificate found, read once the handshake failed.
+///
+/// It holds the refusal of the last handshake only: each handshake starts it empty, and
+/// reading it empties it, so a configuration used again (a connection opened again, the
+/// connections of the files) never shows an older refusal in place of what failed now.
 #[derive(Debug, Clone, Default)]
 pub struct Check(Arc<Mutex<Option<BadCertificate>>>);
 
 impl Check {
-    /// The certificate refused, if one was.
+    /// The certificate the last handshake refused, if it did; once.
     pub fn refused(&self) -> Option<BadCertificate> {
-        self.0.lock().ok().and_then(|g| g.clone())
+        self.0.lock().ok().and_then(|mut g| g.take())
+    }
+
+    fn note(&self, bad: Option<BadCertificate>) {
+        if let Ok(mut slot) = self.0.lock() {
+            *slot = bad;
+        }
     }
 }
 
@@ -87,6 +97,8 @@ impl ServerCertVerifier for Verifier {
         ocsp_response: &[u8],
         now: UnixTime,
     ) -> Result<ServerCertVerified, Error> {
+        // (this handshake's own finding only)
+        self.check.note(None);
         let refusal = match self.inner.verify_server_cert(
             end_entity,
             intermediates,
@@ -113,9 +125,7 @@ impl ServerCertVerifier for Verifier {
             &digest,
             self.trusted.is_some(),
         );
-        if let Ok(mut slot) = self.check.0.lock() {
-            *slot = Some(bad);
-        }
+        self.check.note(Some(bad));
         Err(Error::InvalidCertificate(refusal))
     }
 
@@ -180,12 +190,24 @@ fn describe(
             })
         }
         CertificateError::Revoked => reasons.push(CertReason::Revoked),
-        // (a certificate that signed itself as an authority: what Windows calls an unknown
-        // root, `webpki` a CA used as an end entity)
-        _ if read.as_ref().is_some_and(|c| c.issuer == c.subject) => {
-            reasons.push(CertReason::SelfSigned);
+        other => {
+            // (Windows' words are the inner error's: the platform verifier puts them in an
+            // `OtherError`, which the outer one would show as `Other(OtherError("…"))`)
+            let said = match other {
+                CertificateError::Other(inner) => inner.to_string(),
+                other => other.to_string(),
+            };
+            let self_signed = read.as_ref().is_some_and(|c| c.issuer == c.subject);
+            if self_signed {
+                reasons.push(CertReason::SelfSigned);
+            }
+            // (a certificate that signed itself as an authority: what Windows calls an
+            // unknown root, above, and `webpki` a CA used as an end entity, which says no
+            // more than « signé par le serveur lui-même »; any other refusal is said too)
+            if !(self_signed && said.contains("CaUsedAsEndEntity")) {
+                reasons.push(windows_said(&said));
+            }
         }
-        other => reasons.push(windows_said(&other.to_string())),
     }
     // what Windows did not say, read in the certificate itself
     if let Some(c) = &read {
@@ -505,16 +527,71 @@ mod tests {
         );
         assert_eq!(ok.reasons, [CertReason::SelfSigned]);
         assert!(ok.trust_changed);
-        let other = rustls::OtherError(std::sync::Arc::new(std::io::Error::other("CA")));
+        // signed by itself as an authority (`webpki`): no more than signed by itself
         let as_ca = describe(
             SELF_SIGNED,
             "s3.maison.lan",
             secs(2026, 9, 1),
-            &CertificateError::Other(other),
+            &other_error("CaUsedAsEndEntity"),
             &digest,
             false,
         );
         assert_eq!(as_ca.reasons, [CertReason::SelfSigned]);
+    }
+
+    /// A refusal as the platform's verifier gives a code of Windows it does not name: its
+    /// words in an `OtherError`.
+    fn other_error(words: &str) -> CertificateError {
+        let words: Box<dyn std::error::Error + Send + Sync> = Box::from(words.to_string());
+        CertificateError::Other(rustls::OtherError(Arc::from(words)))
+    }
+
+    #[test]
+    fn what_windows_said_of_a_certificate_signed_by_itself_is_kept() {
+        let digest: [u8; 32] = Sha256::digest(SELF_SIGNED).into();
+        let bad = describe(
+            SELF_SIGNED,
+            "s3.maison.lan",
+            secs(2026, 9, 1),
+            &other_error("Chaîne incomplète. (os error -2146762487)"),
+            &digest,
+            false,
+        );
+        assert_eq!(
+            bad.reasons,
+            [
+                CertReason::SelfSigned,
+                CertReason::Other {
+                    message: "Chaîne incomplète.".into(),
+                    code: Some(0x800B_0109)
+                }
+            ]
+        );
+    }
+
+    /// Another certificate signed by itself, for `autre.exemple.lan` (its key thrown away).
+    const OTHER: &[u8] = include_bytes!("../tests/data/autre.der");
+
+    #[test]
+    fn a_refusal_is_read_once_and_never_outlives_its_handshake() {
+        let name = ServerName::try_from("minio.maison.lan").unwrap();
+        let within = UnixTime::since_unix_epoch(std::time::Duration::from_secs(secs(2026, 9, 1)));
+        let digest: [u8; 32] = Sha256::digest(SELF_SIGNED).into();
+        let trusted = certificate::fingerprint(&digest);
+        let (v, check) = Verifier::new(provider(), Some(&trusted)).unwrap();
+        let verify = |der: &[u8]| {
+            v.verify_server_cert(&CertificateDer::from(der.to_vec()), &[], &name, &[], within)
+                .is_ok()
+        };
+        // another certificate than the one trusted: refused, read once
+        assert!(!verify(OTHER));
+        assert!(check.refused().is_some_and(|bad| bad.trust_changed));
+        assert_eq!(check.refused(), None);
+        // refused and not read, then a handshake on the same settings that passes: the old
+        // refusal is not said in its place
+        assert!(!verify(OTHER));
+        assert!(verify(SELF_SIGNED));
+        assert_eq!(check.refused(), None);
     }
 
     #[test]
