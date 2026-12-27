@@ -390,6 +390,8 @@ impl Core {
             Work::Delete { .. }
             | Work::OpenMember { .. }
             | Work::Receive { .. }
+            | Work::ReceiveToEdit { .. }
+            | Work::SendBack { .. }
             | Work::Check { .. }
             | Work::EditArchive { .. }
             | Work::Steps(_)
@@ -843,6 +845,8 @@ fn not_allowed(work: &Work) -> Option<&'static str> {
         | Work::CreateLinks { .. }
         | Work::OpenMember { .. }
         | Work::Receive { .. }
+        | Work::ReceiveToEdit { .. }
+        | Work::SendBack { .. }
         | Work::Compress { .. }
         | Work::Check { .. }
         | Work::Steps(_)

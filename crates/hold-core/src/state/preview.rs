@@ -444,6 +444,13 @@ impl Core {
         {
             let at = path::join(tab.path(), &e.name);
             let id = tab.id;
+            // (a server's file: received in an edition's copy first, which then opens)
+            if crate::remote::RemoteLocation::from_path(&at).is_some() {
+                let size = e.size;
+                let work = crate::ops::Work::ReceiveToEdit { file: at, size };
+                self.start_once(work, id, fx);
+                return;
+            }
             self.edit(id, at, fx);
         }
     }

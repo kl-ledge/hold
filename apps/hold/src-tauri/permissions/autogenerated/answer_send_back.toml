@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-answer-send-back"
+description = "Enables the answer_send_back command without any pre-configured scope."
+commands.allow = ["answer_send_back"]
+
+[[permission]]
+identifier = "deny-answer-send-back"
+description = "Denies the answer_send_back command without any pre-configured scope."
+commands.deny = ["answer_send_back"]

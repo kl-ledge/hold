@@ -58,6 +58,7 @@
     "allow-ops-window",
     "allow-answer-conflict",
     "allow-answer-room",
+    "allow-answer-send-back",
     "allow-context-menu",
     "allow-agent-answer",
     "allow-agent-later",

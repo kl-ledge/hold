@@ -7,7 +7,7 @@ use hold_core::listing::TabId;
 use hold_core::ops::pack::with_format;
 use hold_core::ops::view::{CutId, OpsWindow};
 use hold_core::ops::{OnConflict, OpId, PackFormat};
-use hold_core::state::{ConflictChoice, Effects, MenuAt, RoomChoice};
+use hold_core::state::{ConflictChoice, Effects, MenuAt, RoomChoice, SendBackChoice};
 use tauri::{AppHandle, WebviewWindow};
 
 use super::hub;
@@ -153,6 +153,13 @@ pub fn answer_conflict(app: AppHandle, op: OpId, at: usize, choice: ConflictChoi
 #[tauri::command]
 pub fn answer_room(app: AppHandle, op: OpId, choice: Option<RoomChoice>) {
     hub(&app).intent(move |core| core.answer_room(op, choice));
+}
+
+/// A button of « Renvoyer nginx.conf → vps-prod » for the send back `op` (F4 on a server's
+/// file): `None` is « Annuler », which sends nothing.
+#[tauri::command]
+pub fn answer_send_back(app: AppHandle, op: OpId, choice: Option<SendBackChoice>) {
+    hub(&app).intent(move |core| core.answer_send_back(op, choice));
 }
 
 /// A right-click on tab `tab`'s list drawn at `generation` (`at`: a row, under the rows), or

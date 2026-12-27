@@ -24,6 +24,7 @@ mod cut;
 mod disk_usage;
 mod drops;
 mod duplicates;
+mod editing;
 mod favorites;
 mod filters;
 mod flat;
@@ -207,7 +208,7 @@ pub use links::{LinkCheckJob, LinkKindView, LinkView, NO_LINK_HERE};
 pub use multi_rename::{MultiRenameView, NO_MULTI_RENAME, RenameLineView, RenameLines};
 pub use ops::{
     Asker, BinCheckJob, Conflict, ConflictChoice, DestCheckJob, DestRefused, Facts, OpAnswer,
-    OpControl, OpJob, RenameCheckJob, RoomChoice,
+    OpControl, OpJob, RenameCheckJob, RoomChoice, SendBackChoice,
 };
 pub use pane::MAX_CLOSED;
 pub use passwords::PasswordJob;
@@ -481,6 +482,9 @@ pub struct Effects {
     pub preview: Option<Option<PreviewJob>>,
     /// Files to open in the editor.
     pub edit: Vec<EditJob>,
+    /// The copies of editions to watch (F4 on a server's file): each save of one is told by
+    /// [`Core::on_edition_saved`] with its folder, until Hold ends.
+    pub watch_editions: Vec<PathBuf>,
     /// Hold is to quit.
     pub quit: bool,
     /// The update that is ready is to be installed, once every operation has ended
