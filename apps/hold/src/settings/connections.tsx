@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react";
+import { open as openFile } from "@tauri-apps/plugin-dialog";
 import { intents } from "../lib/ipc";
 import type { Alert, ConnectionsView, ConnectionView, FieldError, FormAnswer, FormField, RemoteKind, SettingsGo, Span } from "../lib/snapshot";
 import { Check, Segmented, Select, type Choice } from "./controls";
@@ -57,6 +58,23 @@ const ONCE = "Pour ouvrir un serveur une seule fois, tapez son adresse dans la l
 /** Under « Adresse » of an SMB connection (mockup, scene `smb`). */
 const SMB_HINT = "Un serveur seul (\\\\nas) montre ses partages. Sans connexion enregistrée, taper l’adresse dans la ligne du chemin suffit.";
 
+/** Under an SFTP connection's address (mockup `Reglages.dc.html`, scene sftp). */
+const SFTP_HINT = "Le type, l’hôte, le port, l’utilisateur et le dossier de départ se lisent dans l’adresse. Un nom de ~/.ssh/config marche aussi.";
+/** The example in a new SFTP connection's empty address (design-ux, qitem-20261227185846-47acd491, 5). */
+const SFTP_EXAMPLE = "sftp://utilisateur@serveur/dossier";
+/** The host key's field while Hold has not checked it (design-ux, 3). */
+const NOT_VERIFIED = "Pas encore vérifiée";
+/** Its help on a new connection, before Rust has one to give (design-ux, 3; Rust's `hostKey.help` says the same). */
+const VERIFY_LATER = "Vous la vérifierez à la première ouverture dans le volet.";
+
+/** An SFTP connection's host key, as Rust gives it with the form (dev-back2, qitem-20261227185918-aee5c62d5cc93f38). */
+interface HostKey {
+  /** `ED25519 SHA256:…`; `null`: not checked yet. */
+  key: string | null;
+  /** The line under the field, composed by Rust. */
+  help: string;
+}
+
 /** A connection as `settings.json` writes it (`Connection::write`), the form's fields. */
 export type Draft = Record<string, unknown>;
 
@@ -88,6 +106,18 @@ export function smbName(share: string): string {
 }
 
 /**
+ * The name proposed for a new SFTP connection: its host as written in the address, whole (design-ux, 5, as a one-day
+ * connection's name, decision 165): `sftp://deploy@vps-prod.exemple.fr:22/var/www` → « vps-prod.exemple.fr »; a name of
+ * `~/.ssh/config` → that name.
+ * @param address - The address typed.
+ * @returns The name, or "".
+ */
+export function sftpName(address: string): string {
+  const rest = address.trim().replace(/^sftp:\/\//i, "");
+  return /^(?:[^@/]*@)?(\[[^\]]*\]|[^:/@]*)/.exec(rest)?.[1] ?? "";
+}
+
+/**
  * The server of an SMB share (`\\nas\photos` → `nas`), for « C’est l’identifiant de nas… ».
  * @param share - The address.
  * @returns The server, or "".
@@ -102,9 +132,10 @@ function smbServer(share: string): string {
  * @returns The empty form.
  */
 function blank(of: RemoteKind): Draft {
-  return of === "smb"
-    ? { name: "", kind: "smb", group: null, remember: true, share: "", account: "windows", user: "", letter: null }
-    : { name: "", kind: of, group: null, remember: true };
+  if (of === "smb") return { name: "", kind: "smb", group: null, remember: true, share: "", account: "windows", user: "", letter: null };
+  // « Agent SSH » by default (spec)
+  if (of === "sftp") return { name: "", kind: "sftp", group: null, remember: true, address: "", auth: "agent", key: "" };
+  return { name: "", kind: of, group: null, remember: true };
 }
 
 /**
@@ -114,7 +145,9 @@ function blank(of: RemoteKind): Draft {
  * @returns A field holds something.
  */
 function filled(d: Draft, password: string): boolean {
-  return password !== "" || ["name", "share", "user", "host", "letter", "group"].some((k) => typeof d[k] === "string" && d[k] !== "");
+  return (
+    password !== "" || ["name", "share", "address", "key", "user", "host", "letter", "group"].some((k) => typeof d[k] === "string" && d[k] !== "")
+  );
 }
 
 /**
@@ -123,7 +156,14 @@ function filled(d: Draft, password: string): boolean {
  * @returns What Rust reads.
  */
 function sent(d: Draft): Draft {
-  return d.kind === "smb" && d.account !== "other" ? { ...d, user: "" } : d;
+  if (d.kind === "smb" && d.account !== "other") return { ...d, user: "" };
+  if (d.kind === "sftp") {
+    // the host key is Rust's to read, not the form's to write (it would be kept as an unknown field)
+    const rest = { ...d };
+    delete rest.hostKey;
+    return rest;
+  }
+  return d;
 }
 
 /**
@@ -299,15 +339,21 @@ export function ConnectionsSection({
     const next = { ...draft, ...patch };
     // « Nom » follows the address until it is typed in (design-ux, 5)
     if (isNew && !nameTouched && "share" in patch) next.name = smbName(String(patch.share));
+    if (isNew && !nameTouched && "address" in patch) next.name = sftpName(String(patch.address));
     // a password typed is « Un autre compte »'s: « Mon compte Windows » sends none, so keeps none (review-qa2 d4)
     if ("account" in patch && patch.account !== "other") setPassword("");
+    if ("auth" in patch && patch.auth !== "password") setPassword(""); // (SFTP: only « Mot de passe » sends one)
     setDraft(next);
     setRefusals((r) => r.filter((e) => !Object.keys(patch).includes(e.field)));
     setLine(null);
     send("connection_test_clear", intents.connectionTestClear());
   };
 
-  const passwordSent = () => (draft?.kind === "smb" && draft.account !== "other" ? null : password || null);
+  const passwordSent = () => {
+    if (draft?.kind === "smb" && draft.account !== "other") return null;
+    if (draft?.kind === "sftp" && draft.auth !== "password") return null;
+    return password || null;
+  };
 
   const answered = (answer: FormAnswer | null, then?: () => void) => {
     if (!answer) return;
@@ -890,6 +936,8 @@ function ConnectionForm({
               />
             </FormRow>
           </>
+        ) : draft.kind === "sftp" ? (
+          <SftpFields draft={draft} isNew={isNew} password={password} locked={locked} refusal={refusal} onSet={onSet} onPassword={onPassword} />
         ) : (
           <FormRow label="Adresse">
             <span className="hold-conn-readonly">{String(draft.host ?? draft.bucket ?? "")}</span>
@@ -919,6 +967,127 @@ function ConnectionForm({
       </div>
     </>
   );
+}
+
+/**
+ * An SFTP connection's fields (mockup `Reglages.dc.html`, scene sftp; design-ux qitem-20261227185846-47acd491): Adresse,
+ * Authentification (« Agent SSH », « Clé », « Mot de passe »), the key and « Parcourir… » or the password and « Retenir … »,
+ * the host key read only.
+ * @param props - The form's `draft`, `isNew`, `password`, `locked`, `refusal`, `onSet`, `onPassword`.
+ * @returns The lines.
+ */
+function SftpFields({
+  draft,
+  isNew,
+  password,
+  locked,
+  refusal,
+  onSet,
+  onPassword,
+}: {
+  draft: Draft;
+  isNew: boolean;
+  password: string;
+  locked: boolean;
+  refusal: (field: FormField) => string | undefined;
+  onSet: (patch: Draft) => void;
+  onPassword: (password: string) => void;
+}) {
+  const text = (k: string) => (typeof draft[k] === "string" ? (draft[k] as string) : "");
+  const auth = draft.auth === "key" || draft.auth === "password" ? draft.auth : "agent";
+  const hostKey = isHostKey(draft.hostKey) ? draft.hostKey : null;
+  const browse = () =>
+    openFile(text("key") ? { directory: false, defaultPath: text("key") } : { directory: false }).then(
+      (picked) => {
+        if (typeof picked === "string") onSet({ key: picked });
+      },
+      (error: unknown) => console.error("Parcourir…", error),
+    );
+  return (
+    <>
+      <FormRow label="Adresse" hint={refusal("address") ?? SFTP_HINT} refused={Boolean(refusal("address"))}>
+        <input
+          className="hold-set-input hold-conn-input"
+          data-mono
+          aria-label="Adresse"
+          placeholder={isNew ? SFTP_EXAMPLE : undefined}
+          autoFocus={isNew}
+          value={text("address")}
+          disabled={locked}
+          onChange={(e) => onSet({ address: e.target.value })}
+        />
+      </FormRow>
+      <FormRow label="Authentification">
+        <Segmented
+          label="Authentification"
+          options={[
+            ["agent", "Agent SSH"],
+            ["key", "Clé"],
+            ["password", "Mot de passe"],
+          ]}
+          value={auth}
+          disabled={locked}
+          onPick={(a) => onSet({ auth: a })}
+        />
+      </FormRow>
+      {auth === "key" && (
+        <FormRow label="Clé" hint={refusal("key")} refused={Boolean(refusal("key"))}>
+          <input
+            className="hold-set-input hold-conn-input"
+            data-mono
+            aria-label="Clé"
+            value={text("key")}
+            disabled={locked}
+            onChange={(e) => onSet({ key: e.target.value })}
+          />
+          <button type="button" className="hold-conn-button" disabled={locked} onClick={() => void browse()}>
+            Parcourir…
+          </button>
+        </FormRow>
+      )}
+      {auth === "password" && (
+        <>
+          <FormRow label="Mot de passe">
+            <input
+              className="hold-set-input hold-conn-input"
+              data-mono
+              type="password"
+              aria-label="Mot de passe"
+              value={password}
+              disabled={locked}
+              onChange={(e) => onPassword(e.target.value)}
+            />
+          </FormRow>
+          <FormRow label="">
+            <Check
+              text="Retenir le mot de passe dans le Gestionnaire d’identification de Windows"
+              on={draft.remember !== false}
+              disabled={locked}
+              onFlip={(remember) => onSet({ remember })}
+            />
+          </FormRow>
+        </>
+      )}
+      <FormRow label="Empreinte de l’hôte" hint={hostKey?.help ?? VERIFY_LATER}>
+        {hostKey?.key ? (
+          <input className="hold-set-input hold-conn-input" data-mono data-readonly aria-label="Empreinte de l’hôte" value={hostKey.key} readOnly />
+        ) : (
+          <input className="hold-set-input hold-conn-input" data-readonly aria-label="Empreinte de l’hôte" value={NOT_VERIFIED} readOnly />
+        )}
+      </FormRow>
+    </>
+  );
+}
+
+/**
+ * Whether Rust's `hostKey` has its shape.
+ * @param value - The form's field.
+ * @returns It is one.
+ */
+function isHostKey(value: unknown): value is HostKey {
+  if (typeof value !== "object" || value === null) return false;
+  const v = value as Record<string, unknown>;
+  return (v.key === null || typeof v.key === "string") && typeof v.help === "string";
 }
 
 /**
