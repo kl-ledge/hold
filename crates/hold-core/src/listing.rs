@@ -61,6 +61,13 @@ pub struct FolderSize {
 /// again, as Ctrl R does, instead of reading each name.
 pub const MAX_CHANGED_NAMES: usize = 256;
 
+/// The step of a listing on an SMB server while the server is asked whether it answers.
+pub const STEP_PROBE: &str = "Sonde du serveur";
+/// The step of a listing on an SMB server while it gives its shares.
+pub const STEP_SHARES: &str = "Lecture des partages";
+/// The step of a listing on an SMB server while the account window is open.
+pub const STEP_ACCOUNT: &str = "Windows demande des identifiants";
+
 /// A name of a watched folder, read again after a change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Changed {

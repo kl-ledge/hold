@@ -266,7 +266,8 @@ function isConnection(value: unknown): value is ConnectionView {
     typeof value.name === "string" &&
     typeof value.kind === "string" &&
     REMOTE_KINDS.includes(value.kind) &&
-    isNullableString(value.group)
+    isNullableString(value.group) &&
+    typeof value.address === "string"
   );
 }
 
@@ -381,7 +382,13 @@ function isCrumb(value: unknown): value is Crumb {
 }
 
 function isTabTitle(value: unknown): value is TabTitle {
-  return isRecord(value) && isCount(value.id) && typeof value.title === "string" && typeof value.locked === "boolean";
+  return (
+    isRecord(value) &&
+    isCount(value.id) &&
+    typeof value.title === "string" &&
+    typeof value.locked === "boolean" &&
+    (value.kind === null || REMOTE_KINDS.includes(value.kind as string))
+  );
 }
 
 function isTabView(value: unknown): value is TabView {
@@ -413,6 +420,7 @@ function isTabView(value: unknown): value is TabView {
     isNullableString(value.filter) &&
     typeof value.favorite === "boolean" &&
     (value.alert === null || isAlert(value.alert)) &&
+    isNullableString(value.retry) &&
     Array.isArray(value.history) &&
     value.history.every(isHistoryPlace) &&
     (value.rename === null || isRename(value.rename)) &&
@@ -941,7 +949,10 @@ function isDialog(value: unknown): value is DialogView {
     (value.field === null || (isRecord(value.field) && typeof value.field.value === "string" && isSelect(value.field.select))) &&
     typeof value.secret === "boolean" &&
     (value.kind === "account"
-      ? isRecord(value.account) && typeof value.account.user === "string" && typeof value.account.remember === "boolean"
+      ? isRecord(value.account) &&
+        typeof value.account.user === "string" &&
+        typeof value.account.remember === "boolean" &&
+        isAccountConflict(value.account.conflict)
       : value.account === null) &&
     isNullableString(value.busy) &&
     (value.onConflict === null || ON_CONFLICTS.includes(value.onConflict)) &&
@@ -1161,6 +1172,9 @@ export function isSnapshot(value: unknown): value is Snapshot {
     Array.isArray(value.favorites) &&
     value.favorites.every(isFavorite) &&
     isConnections(value.connections) &&
+    Array.isArray(value.offeredKinds) &&
+    value.offeredKinds.every((k) => typeof k === "string" && REMOTE_KINDS.includes(k)) &&
+    typeof value.connectionsSettings === "boolean" &&
     isOps(value.ops) &&
     (value.agents === null || isAgents(value.agents)) &&
     (value.dialog === null || isDialog(value.dialog)) &&
@@ -1370,4 +1384,12 @@ export function isRowsPage(value: unknown): value is RowsPage {
       (Array.isArray(value.tags) && value.tags.length === value.rows.length && value.tags.every((t) => Array.isArray(t) && t.every(isTagColor)))) &&
     (value.git === undefined || (Array.isArray(value.git) && value.git.length === value.rows.length && value.git.every(isFileStateOrClean)))
   );
+}
+
+/** An SMB account window's conflict, or `null`. */
+function isAccountConflict(value: unknown): boolean {
+  if (value === null) return true;
+  if (!isRecord(value)) return false;
+  if (value.kind === "hold") return typeof value.user === "string";
+  return value.kind === "other" && (value.drive === null || typeof value.drive === "string");
 }

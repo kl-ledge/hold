@@ -84,6 +84,16 @@ impl OpSource for WinOps {
             planning: true,
             ..Progress::default()
         });
+        // (a share never opened, that refuses the session's account: another is asked for, and
+        // the operation starts again)
+        if let Some(dest) = destination(work)
+            && hold_win::listing::share_refuses_account(&dest)
+        {
+            run.out.account = hold_core::path::root(&dest);
+            // (what an agent's operation, which asks no one, says: ERROR_ACCESS_DENIED)
+            run.out.fatal = Some(code_text(5));
+            return run.out;
+        }
         // (it may have waited long for its turn)
         if ctl.quiet()
             && let Some(dest) = destination(work)
@@ -654,6 +664,7 @@ fn merge(all: &mut Outcome, part: Outcome) {
         kept_sources,
         kept_old,
         restarted,
+        account,
     } = part;
     all.done.extend(done);
     all.failed.extend(failed);
@@ -678,6 +689,7 @@ fn merge(all: &mut Outcome, part: Outcome) {
     all.kept_sources.extend(kept_sources);
     all.kept_old.extend(kept_old);
     all.restarted += restarted;
+    all.account = all.account.take().or(account);
 }
 
 /// Whether all that is in `copy`, a file or a folder, is at `original` and reads: some of each file
@@ -2398,6 +2410,7 @@ mod tests {
             kept_sources: vec![PathBuf::from(format!("source {n}"))],
             kept_old: vec![PathBuf::from(format!("ancien {n}"))],
             restarted: 1,
+            account: (n == 1).then(|| r"\\nas\photos".into()),
         };
         let mut all = Outcome::default();
         merge(&mut all, part(1));
@@ -2413,8 +2426,11 @@ mod tests {
             (all.kept_sources.len(), all.kept_old.len(), all.restarted),
             (2, 2, 2)
         );
-        let once = (all.fatal, all.locked, all.archive, all.copy);
-        assert_eq!(once, (one.fatal, one.locked, one.archive, one.copy));
+        let once = (all.fatal, all.locked, all.archive, all.copy, all.account);
+        assert_eq!(
+            once,
+            (one.fatal, one.locked, one.archive, one.copy, one.account)
+        );
     }
 
     /// The real engine on folders of the test's own; the bin keeps nothing of them.

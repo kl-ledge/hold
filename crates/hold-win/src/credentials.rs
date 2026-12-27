@@ -13,8 +13,9 @@
 use hold_core::remote::{Secret, SecretStore, StoreError};
 use windows::Win32::Foundation::{ERROR_NOT_FOUND, FILETIME};
 use windows::Win32::Security::Credentials::{
-    CRED_FLAGS, CRED_MAX_CREDENTIAL_BLOB_SIZE, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC,
-    CREDENTIALW, CredDeleteW, CredFree, CredReadW, CredWriteW,
+    CRED_FLAGS, CRED_MAX_CREDENTIAL_BLOB_SIZE, CRED_PERSIST_ENTERPRISE, CRED_PERSIST_LOCAL_MACHINE,
+    CRED_TYPE_DOMAIN_PASSWORD, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredFree, CredReadW,
+    CredWriteW,
 };
 use windows::core::{PCWSTR, PWSTR};
 
@@ -134,6 +135,46 @@ impl SecretStore for CredentialStore {
             Err(e) => Err(answer(&e)),
         }
     }
+
+    fn forget_server(&self, server: &str) -> Result<(), StoreError> {
+        let name = wide(server);
+        // SAFETY: `name` is NUL-terminated UTF-16 that outlives the call.
+        // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-creddeletew
+        match unsafe { CredDeleteW(PCWSTR(name.as_ptr()), CRED_TYPE_DOMAIN_PASSWORD, None) } {
+            Ok(()) => Ok(()),
+            Err(e) if not_found(&e) => Ok(()),
+            Err(e) => Err(answer(&e)),
+        }
+    }
+
+    fn keep_server(&self, server: &str, user: &str, secret: &Secret) -> Result<(), StoreError> {
+        let units = Units(secret.expose().encode_utf16().collect());
+        let bytes = units.0.len() * 2;
+        if bytes > CRED_MAX_CREDENTIAL_BLOB_SIZE as usize {
+            return Err(StoreError(TOO_LONG.to_string()));
+        }
+        let mut target = wide(server);
+        let mut name = wide(crate::accounts::full_user(server, user));
+        // (as Explorer's « Mémoriser » and the account window write it: it follows the profile)
+        let credential = CREDENTIALW {
+            Flags: CRED_FLAGS(0),
+            Type: CRED_TYPE_DOMAIN_PASSWORD,
+            TargetName: PWSTR(target.as_mut_ptr()),
+            Comment: PWSTR::null(),
+            LastWritten: FILETIME::default(),
+            CredentialBlobSize: bytes as u32,
+            CredentialBlob: units.0.as_ptr().cast_mut().cast(),
+            Persist: CRED_PERSIST_ENTERPRISE,
+            AttributeCount: 0,
+            Attributes: std::ptr::null_mut(),
+            TargetAlias: PWSTR::null(),
+            UserName: PWSTR(name.as_mut_ptr()),
+        };
+        // SAFETY: `credential` and the buffers it points at (`target`, `name`, `units`) outlive
+        // the call, which only reads them; the blob's size is within `units`.
+        // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-credwritew
+        unsafe { CredWriteW(&credential, 0) }.map_err(|e| answer(&e))
+    }
 }
 
 #[cfg(test)]
@@ -233,5 +274,52 @@ mod tests {
             .unwrap();
         let kept = CredentialStore.get(&target.0, &server).unwrap().unwrap();
         assert_eq!(kept.expose(), "k");
+    }
+
+    /// The user Windows keeps for the SMB server `server`, if it keeps one.
+    fn server_user(server: &str) -> Option<String> {
+        let name = wide(server);
+        let mut read: *mut CREDENTIALW = std::ptr::null_mut();
+        // SAFETY: `name` is NUL-terminated UTF-16 that outlives the call; `read` receives a
+        // buffer Windows allocates, freed by `CredFree` below.
+        // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-credreadw
+        unsafe {
+            CredReadW(
+                PCWSTR(name.as_ptr()),
+                CRED_TYPE_DOMAIN_PASSWORD,
+                None,
+                &mut read,
+            )
+        }
+        .ok()?;
+        // SAFETY: on success `read` points at a CREDENTIALW Windows filled (its blob, for this
+        // type, is never given to a process); it is read, then freed once.
+        // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-credfree
+        unsafe {
+            let user = (*read).UserName.to_string().ok();
+            CredFree(read.cast());
+            user
+        }
+    }
+
+    /// The SMB server's password (« Retenir », decision 17): written for its user, found under
+    /// the server's name, forgotten by « Oublier aussi… », twice without error.
+    #[test]
+    fn keeps_and_forgets_a_server_s_password() {
+        let target = TestTarget::new("x");
+        let server = target.0.replace(['/', '-'], "").to_lowercase();
+        let store = CredentialStore;
+        assert_eq!(server_user(&server), None);
+        store
+            .keep_server(&server, "moi", &Secret::new("pâté-Zq9"))
+            .unwrap();
+        assert_eq!(server_user(&server), Some(format!(r"{server}\moi")));
+        store
+            .keep_server(&server, r"DOMAINE\toi", &Secret::new("autre"))
+            .unwrap();
+        assert_eq!(server_user(&server).as_deref(), Some(r"DOMAINE\toi"));
+        store.forget_server(&server).unwrap();
+        assert_eq!(server_user(&server), None);
+        store.forget_server(&server).unwrap();
     }
 }

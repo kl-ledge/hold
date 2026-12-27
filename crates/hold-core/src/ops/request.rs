@@ -867,6 +867,9 @@ pub struct Outcome {
     pub locked: Option<bool>,
     /// The archive `locked` is about, when the operation has several.
     pub archive: Option<PathBuf>,
+    /// It did nothing: the SMB share it goes into (`\\nas\photos`) refuses the session's
+    /// account. Another account is asked for, and the operation starts again.
+    pub account: Option<PathBuf>,
     /// Files a test read, damaged or not ([`Work::Check`]).
     pub files: u64,
     /// The format of one of the archives tested keeps no checksum: it was read, and nothing says
