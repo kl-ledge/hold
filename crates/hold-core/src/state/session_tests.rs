@@ -1388,3 +1388,218 @@ fn a_tab_waiting_for_its_session_shows_it_connecting() {
     core.on_remote_open(C1, attempt, Ok(()));
     assert_eq!(tab_view(&core).connecting, None);
 }
+
+/// 27/12/2026 10:00 UTC (the tests' time zone), when the start found the editions.
+const FOUND_MS: i64 = 1_798_365_600_000;
+
+/// An edition of nginx.conf on vps-prod, kept, its copy changed at `changed` (ms).
+fn kept_edition(dir: &str, changed: u64, maybe_sent: bool) -> crate::state::UnsentFound {
+    crate::state::UnsentFound {
+        dir: PathBuf::from(dir),
+        edition: Some(crate::state::UnsentEdition {
+            connection: C1,
+            remote: "/etc/nginx/nginx.conf".into(),
+            copy: "nginx.conf".into(),
+            maybe_sent,
+        }),
+        files: vec![("nginx.conf".into(), Some(changed))],
+        bin: true,
+    }
+}
+
+fn kept_orphan(dir: &str, files: usize) -> crate::state::UnsentFound {
+    crate::state::UnsentFound {
+        dir: PathBuf::from(dir),
+        edition: None,
+        files: (0..files)
+            .map(|i| {
+                (
+                    format!("f{i}.txt"),
+                    Some(1_798_196_280_000 + i as u64 * 60_000),
+                )
+            })
+            .collect(),
+        bin: true,
+    }
+}
+
+const ED1: &str = r"C:\Users\a\AppData\Local\Hold\Édition\1";
+const ED2: &str = r"C:\Users\a\AppData\Local\Hold\Édition\2";
+const ED3: &str = r"C:\Users\a\AppData\Local\Hold\Édition\3";
+
+/// PR 8b2: at the start, the editions kept come one window at a time, those with a journal
+/// first, the oldest change first, then the folders without one; the title counts them.
+#[test]
+fn the_unsent_window_shows_the_kept_editions_one_at_a_time_with_their_counter() {
+    let (mut core, _) = core();
+    let earlier = (FOUND_MS - 3_600_000) as u64;
+    core.on_unsent(
+        vec![
+            kept_orphan(ED3, 7),
+            kept_edition(ED2, earlier + 60_000, false),
+            kept_edition(ED1, earlier, true),
+        ],
+        FOUND_MS,
+    );
+    let s = core.snapshot();
+    assert!(s.unsent_shown);
+    assert_eq!(
+        s.unsent_title.as_deref(),
+        Some("Modifications non renvoyées (1 sur 3)")
+    );
+    let ids: Vec<String> = s
+        .unsent
+        .iter()
+        .map(|u| match u {
+            crate::state::UnsentView::Edition { id, copy, .. } => format!("{id} {copy}"),
+            crate::state::UnsentView::Orphan { id, folder, .. } => format!("{id} {folder}"),
+        })
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            format!(r"u1 {ED1}\nginx.conf"),
+            format!(r"u2 {ED2}\nginx.conf"),
+            format!("u3 {ED3}"),
+        ]
+    );
+    let crate::state::UnsentView::Edition {
+        file,
+        modified,
+        to,
+        maybe_sent,
+        text,
+        ..
+    } = &s.unsent[0]
+    else {
+        panic!("{:?}", s.unsent[0]);
+    };
+    assert_eq!(file, "nginx.conf");
+    assert_eq!(modified, "09:00", "today: its hour only");
+    assert_eq!(to, "sftp://vps-prod/etc/nginx/nginx.conf");
+    assert!(maybe_sent);
+    assert_eq!(
+        text,
+        "Hold s'est fermé avant de renvoyer ce fichier modifié. Rien n'a été effacé. Le renvoi a peut-être eu lieu : Hold compare avec le serveur avant de renvoyer."
+    );
+    let crate::state::UnsentView::Orphan { files, more, .. } = &s.unsent[2] else {
+        panic!("{:?}", s.unsent[2]);
+    };
+    assert_eq!(files.len(), 5);
+    assert_eq!(files[0], "f6.txt · modifié le 25/12/2026 à 11:04");
+    assert_eq!(more.as_deref(), Some("et 2 autres fichiers"));
+    // « Garder pour plus tard »: the next one; the cross: all the next ones
+    core.unsent_later("u1");
+    let s = core.snapshot();
+    assert_eq!(s.unsent_current.as_deref(), Some("u2"));
+    assert_eq!(
+        s.unsent_title.as_deref(),
+        Some("Modifications non renvoyées (2 sur 3)")
+    );
+    core.unsent_later("u2");
+    assert_eq!(
+        core.snapshot().unsent_title.as_deref(),
+        Some("Copie d'édition sans journal (3 sur 3)")
+    );
+    core.unsent_later_all();
+    let s = core.snapshot();
+    assert!(!s.unsent_shown && s.unsent_title.is_none());
+    assert_eq!(s.unsent.len(), 3, "the Settings section still lists them");
+}
+
+/// « Abandonner… » only asks; « Annuler » goes back to the window, « Abandonner » gives the
+/// folder to the engine (to the recycle bin) and shows the next one.
+#[test]
+fn abandoning_an_unsent_edition_asks_first_then_bins_it() {
+    let (mut core, _) = core();
+    core.on_unsent(
+        vec![
+            kept_edition(ED1, (FOUND_MS - 60_000) as u64, false),
+            kept_orphan(ED3, 2),
+        ],
+        FOUND_MS,
+    );
+    let fx = core.unsent_abandon("u1");
+    assert!(fx.ops.is_empty());
+    assert_eq!(
+        core.snapshot().ops.question,
+        Some(crate::ops::view::QuestionView::UnsentAbandon {
+            id: "u1".into(),
+            title: "Abandonner les modifications de nginx.conf ?".into(),
+            text: "La copie modifiée va à la corbeille ; sftp://vps-prod/etc/nginx/nginx.conf ne change pas.".into(),
+            mono: Some("sftp://vps-prod/etc/nginx/nginx.conf".into()),
+            confirm: "Abandonner".into(),
+        })
+    );
+    let fx = core.answer_unsent_abandon("u1", false);
+    assert!(fx.ops.is_empty());
+    assert_eq!(core.snapshot().ops.question, None);
+    assert_eq!(core.snapshot().unsent_current.as_deref(), Some("u1"));
+    core.unsent_abandon("u1");
+    let fx = core.answer_unsent_abandon("u1", true);
+    let crate::ops::Work::Recycle { sources } = &fx.ops[0].work else {
+        panic!("{:?}", fx.ops[0].work);
+    };
+    assert_eq!(sources[0].path, PathBuf::from(ED1));
+    assert!(sources[0].is_dir);
+    let s = core.snapshot();
+    assert_eq!(s.unsent.len(), 1);
+    assert_eq!(s.unsent_current.as_deref(), Some("u2"));
+    assert_eq!(
+        s.unsent_title.as_deref(),
+        Some("Copie d'édition sans journal (2 sur 2)")
+    );
+    core.unsent_abandon("u2");
+    let Some(crate::ops::view::QuestionView::UnsentAbandon {
+        title,
+        text,
+        confirm,
+        ..
+    }) = core.snapshot().ops.question
+    else {
+        panic!("the folder's confirmation");
+    };
+    assert_eq!(
+        (title.as_str(), text.as_str(), confirm.as_str()),
+        (
+            "Supprimer ce dossier d'édition ?",
+            "Ses 2 fichiers vont à la corbeille.",
+            "Supprimer"
+        )
+    );
+}
+
+/// « Renvoyer… » sends through the 8b1's check; sent, the edition leaves the list and its
+/// folder goes to the engine to be removed if settled. Not sent, it stays.
+#[test]
+fn sending_an_unsent_edition_back_removes_it_once_sent() {
+    let (mut core, _) = core();
+    core.on_unsent(
+        vec![
+            kept_edition(ED1, (FOUND_MS - 60_000) as u64, false),
+            kept_edition(ED2, (FOUND_MS - 30_000) as u64, false),
+        ],
+        FOUND_MS,
+    );
+    let fx = core.unsent_send("u1");
+    let first = sent(&mut core, &fx);
+    assert_eq!(
+        fx.ops[0].work,
+        crate::ops::Work::SendBack {
+            edition: PathBuf::from(ED1),
+            file: www("/etc/nginx/nginx.conf"),
+        }
+    );
+    assert_eq!(core.snapshot().unsent_current.as_deref(), Some("u2"));
+    let fx = send_done(&mut core, first, crate::ops::SendBackEnd::Declined);
+    assert!(fx.unsent_settle.is_empty());
+    assert_eq!(core.snapshot().unsent.len(), 2, "not sent: it stays");
+    let fx = core.unsent_send("u1");
+    let again = sent(&mut core, &fx);
+    let to = crate::ops::SendBackEnd::Sent {
+        to: www("/etc/nginx/nginx.conf"),
+    };
+    let fx = send_done(&mut core, again, to);
+    assert_eq!(fx.unsent_settle, vec![PathBuf::from(ED1)]);
+    assert_eq!(core.snapshot().unsent.len(), 1);
+}
