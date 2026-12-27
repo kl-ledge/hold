@@ -149,15 +149,11 @@ pub fn account_without_access(address: &Path) -> String {
 }
 
 /// « Fermer cet accès et réessayer » while Hold's access to `server` still serves `copies`
-/// operations: nothing is closed.
-pub fn account_still_used(server: &str, copies: usize) -> String {
+/// operations: it closes once they are over (spec l.133; design-ux, PR 3).
+pub fn account_closing(server: &str, copies: usize) -> String {
     match copies {
-        1 => format!(
-            "Une copie avec {server} est en cours : cet accès sert encore. Réessayez une fois la copie finie."
-        ),
-        n => format!(
-            "{n} copies avec {server} sont en cours : cet accès sert encore. Réessayez une fois les copies finies."
-        ),
+        1 => format!("Fermeture de l'accès à {server} après la copie en cours…"),
+        n => format!("Fermeture de l'accès à {server} après les {n} copies en cours…"),
     }
 }
 

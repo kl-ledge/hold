@@ -375,17 +375,16 @@ fn a_cut_held_for_the_account_still_empties_the_clipboard() {
     assert_eq!(done.clip, [ClipJob::Clear]);
 }
 
-/// « Fermer cet accès et réessayer » while a copy with that server runs: nothing is closed, no
-/// tab moves, the window says why (review-qa, PR 3, finding 3).
-#[test]
-fn hold_s_access_serving_a_copy_is_not_closed() {
+/// A state with a copy to `\\nas\films` under way, a tab on it, and the account window of
+/// `\\nas\photos` in conflict with Hold's own access: the copy and the window.
+fn conflict_while_copying() -> (Core, crate::ops::OpId) {
     use super::ops_tests::copy_to;
     let mut core = listed(
         r"D:\Projets",
         vec![dir("berth"), super::tests::file("a.txt", 1)],
     );
     core.act(crate::keymap::Action::Last, 10, 1);
-    copy_to(&mut core, r"\\nas\films\");
+    let copy = copy_to(&mut core, r"\\nas\films\").id;
     let other = tab_view(&core).id;
     let mut feed = Feed::of(&core.navigate(other, r"\\NAS\films"));
     feed.batch(&mut core, vec![dir("2026")], true);
@@ -398,16 +397,55 @@ fn hold_s_access_serving_a_copy_is_not_closed() {
         ask,
         Err(ConnectError::Conflict(AccountConflict::Hold { user })),
     );
+    (core, copy)
+}
+
+/// « Fermer cet accès et réessayer » while a copy with that server runs: nothing closes nor
+/// moves until it is over, then Hold's access closes and the account is tried again (spec
+/// l.133; design-ux and review-qa, PR 3, finding 3).
+#[test]
+fn hold_s_access_closes_once_its_copies_are_over() {
+    let (mut core, copy) = conflict_while_copying();
     let d = dialog(&core);
     let fx = core.account_conflict_accept(d.shown, Password::new("bon"));
     assert!(fx.accounts.is_empty() && fx.list.is_empty());
     let d = dialog(&core);
+    assert_eq!(d.refusal, None);
     assert_eq!(
-        d.refusal.as_deref(),
-        Some(
-            "Une copie avec nas est en cours : cet accès sert encore. Réessayez une fois la copie finie."
-        )
+        d.busy.as_deref(),
+        Some("Fermeture de l'accès à nas après la copie en cours…")
     );
+    // a second press, or an account typed meanwhile: nothing
+    let again = core.account_conflict_accept(d.shown, Password::new("autre"));
+    assert!(again.accounts.is_empty());
+    let typed = core.account_submit(d.shown, "x", Password::new("y"), true);
+    assert!(typed.accounts.is_empty());
+    // the copy over (a failure counts too): the other tab goes back, the account is tried again
+    let failed = crate::ops::Outcome {
+        fatal: Some("Accès refusé.".into()),
+        ..crate::ops::Outcome::default()
+    };
+    let fx = core.on_op_done(copy, failed);
+    let job = &fx.accounts[0];
+    assert_eq!(
+        (job.user.as_str(), job.password.expose()),
+        (r"NAS\moi", "bon")
+    );
+    assert_eq!(fx.list.len(), 1, "the other tab goes back");
+    assert_eq!(fx.list[0].dir, PathBuf::from(r"D:\Projets"));
+    assert_eq!(dialog(&core).busy.as_deref(), Some("Connexion à nas…"));
+}
+
+/// « Annuler » while Hold's access waits to close: nothing closes once the copies are over.
+#[test]
+fn a_close_waiting_for_copies_can_be_cancelled() {
+    let (mut core, copy) = conflict_while_copying();
+    let shown = dialog(&core).shown;
+    core.account_conflict_accept(shown, Password::new("bon"));
+    core.dialog_cancel(shown);
+    assert!(core.snapshot().dialog.is_none());
+    let fx = core.on_op_done(copy, crate::ops::Outcome::default());
+    assert!(fx.accounts.is_empty() && fx.list.is_empty());
 }
 
 /// The copy started again after an account Windows did not keep the password of says so, as a

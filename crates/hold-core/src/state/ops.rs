@@ -1845,6 +1845,7 @@ impl Core {
         } else if self.ops.list.iter().any(|o| o.id == id && o.running()) {
             fx.op_control.push((id, OpControl::Cancel));
         }
+        self.close_when_free(&mut fx);
         self.tick_ops();
         fx
     }
@@ -1997,6 +1998,12 @@ impl Core {
     /// goes to what it made, renamed or brought back in the folder open. An agent's does none of
     /// that ([`agent_op`](Self::agent_op) says how it went).
     pub fn on_op_done(&mut self, id: OpId, outcome: Outcome) -> Effects {
+        let mut fx = self.op_over(id, outcome);
+        self.close_when_free(&mut fx);
+        fx
+    }
+
+    fn op_over(&mut self, id: OpId, outcome: Outcome) -> Effects {
         let mut fx = Effects::default();
         let now = self.now();
         self.ops.queue.remove(id);
