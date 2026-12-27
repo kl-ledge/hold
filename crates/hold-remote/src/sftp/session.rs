@@ -415,6 +415,19 @@ impl Session for SftpSession {
         })
     }
 
+    fn is_link(&self, path: &str) -> Result<bool, RemoteError> {
+        let inner = &self.inner;
+        let link = inner.link()?;
+        let path = on_server(&link.home, path);
+        crate::runtime().block_on(async {
+            match inner.asked(link.list.lstat(path.as_str())).await {
+                Ok(a) => Ok(a.attrs.is_symlink()),
+                Err(SftpError::Status(s)) if s.status_code == StatusCode::NoSuchFile => Ok(false),
+                Err(e) => Err(inner.fault(&e)),
+            }
+        })
+    }
+
     fn read(
         &self,
         path: &str,

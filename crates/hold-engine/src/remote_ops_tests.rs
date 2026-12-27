@@ -262,11 +262,110 @@ fn ctrl_z_of_a_rename_on_the_server_gives_the_old_name_back_unless_taken() {
     }]);
     let outcome = s.ops.run(&changed, &ctl());
     assert_eq!((outcome.changed, outcome.done.len()), (1, 0));
-    // what would go to a recycle bin stays: a server has none
+    // what would go to a recycle bin with no trace of how it was left stays, counted: a
+    // server has no bin, and an item is deleted for good only as it was left
     let outcome = s.ops.run(
         &Work::Steps(vec![Step::Recycle(at("/var/www/index.html"), None)]),
         &ctl(),
     );
-    assert_eq!(outcome.failed[0].name, "index.html");
+    assert_eq!((outcome.changed, outcome.failed.len()), (1, 0));
     assert!(s.server.file("/var/www/index.html").is_some());
+}
+
+fn stamp_of(s: &Setup, path: &str) -> Option<Stamp> {
+    s.ops
+        .dirs()
+        .session(ConnectionId::Saved(1))
+        .unwrap()
+        .stat(path)
+        .unwrap()
+}
+
+#[test]
+fn ctrl_z_on_a_server_deletes_only_what_is_as_it_was_left_a_folder_only_empty() {
+    let s = setup(true);
+    s.server.put("/var/www/new.txt", b"sent");
+    s.server.put_dir("/var/www/made");
+    s.server.put_dir("/var/www/full");
+    s.server.put("/var/www/full/x", b"x");
+    s.server.put("/var/www/changed.txt", b"v1");
+    let sent = stamp_of(&s, "/var/www/new.txt");
+    let made = stamp_of(&s, "/var/www/made");
+    let full = stamp_of(&s, "/var/www/full");
+    let changed = stamp_of(&s, "/var/www/changed.txt");
+    s.server.put("/var/www/changed.txt", b"v2 longer");
+    let steps = vec![
+        Step::Recycle(at("/var/www/new.txt"), sent),
+        Step::Recycle(at("/var/www/made"), made),
+        Step::Recycle(at("/var/www/full"), full),
+        Step::Recycle(at("/var/www/changed.txt"), changed),
+        // (no trace of it: never deleted alone)
+        Step::Recycle(at("/var/www/index.html"), None),
+        // (a copy whose original is gone: maybe all that is left of it)
+        Step::RecycleCopy {
+            path: at("/var/www/site/a.txt"),
+            seen: stamp_of(&s, "/var/www/site/a.txt"),
+            original: at("/var/www/gone.txt"),
+        },
+    ];
+    let outcome = s.ops.run(&Work::Steps(steps), &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(s.server.file("/var/www/new.txt"), None);
+    assert!(!s.server.paths().contains(&"/var/www/made".to_string()));
+    assert_eq!(s.server.file("/var/www/full/x").as_deref(), Some(&b"x"[..]));
+    assert_eq!(
+        s.server.file("/var/www/changed.txt").as_deref(),
+        Some(&b"v2 longer"[..])
+    );
+    assert!(s.server.file("/var/www/index.html").is_some());
+    assert!(s.server.file("/var/www/site/a.txt").is_some());
+    assert_eq!(outcome.changed, 4);
+}
+
+#[test]
+fn deleting_on_a_server_takes_a_link_itself_never_what_it_leads_to() {
+    // (review-qa's C1: `current -> releases/42` was emptied through the link)
+    let s = setup(true);
+    s.server.put_dir("/srv");
+    s.server.put_dir("/srv/app");
+    s.server.put_dir("/srv/app/releases");
+    s.server.put_dir("/srv/app/releases/42");
+    s.server.put("/srv/app/releases/42/index.php", b"<?php");
+    s.server
+        .put_link("/srv/app/current", "/srv/app/releases/42");
+    let folder = |n: &str| Entry::new(n, EntryKind::Dir, 0, 0, 0);
+    s.server.folder("/srv/app", vec![folder("current")]);
+    s.server.folder(
+        "/srv/app/releases/42",
+        vec![Entry::new("index.php", EntryKind::File, 5, 0, 0)],
+    );
+    let delete = |path: &str, name: &str| Work::Delete {
+        sources: vec![Source {
+            path: at(path),
+            name: name.into(),
+            is_dir: true,
+        }],
+        seen: Vec::new(),
+    };
+    // the link alone
+    let outcome = s.ops.run(&delete("/srv/app/current", "current"), &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(
+        s.server.file("/srv/app/releases/42/index.php").as_deref(),
+        Some(&b"<?php"[..])
+    );
+    // a folder with a link in it: the target stays whole
+    s.server
+        .put_link("/srv/app/current", "/srv/app/releases/42");
+    s.server.put_dir("/srv/other");
+    s.server.folder("/srv/other", vec![folder("current")]);
+    s.server
+        .put_link("/srv/other/current", "/srv/app/releases/42");
+    let outcome = s.ops.run(&delete("/srv/other", "other"), &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert!(!s.server.paths().contains(&"/srv/other".to_string()));
+    assert_eq!(
+        s.server.file("/srv/app/releases/42/index.php").as_deref(),
+        Some(&b"<?php"[..])
+    );
 }

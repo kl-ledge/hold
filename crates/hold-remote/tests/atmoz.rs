@@ -343,3 +343,39 @@ fn a_cut_in_the_middle_of_a_write_ends_it_and_leaves_a_part() {
     put(fresh.as_ref(), &path, &bytes).unwrap();
     assert_eq!(get(fresh.as_ref(), &path), bytes);
 }
+
+/// Makes on the server, as root in its container, the link `name` to `target` in `dir` (a
+/// folder of the `mdp` account): the protocol has no use for Hold to make one.
+fn link_on_server(dir: &str, name: &str, target: &str) {
+    let at = format!("/home/mdp{dir}");
+    let made = std::process::Command::new("docker")
+        .args(["exec", "hold-remote-test-sftp-1", "ln", "-sfn", target])
+        .arg(format!("{at}/{name}"))
+        .status()
+        .expect("docker");
+    assert!(made.success(), "ln -s {target} {at}/{name}");
+}
+
+#[test]
+#[ignore = "needs tools/remote-test/up.sh and HOLD_REMOTE_TESTS=1"]
+fn a_link_is_told_apart_and_deleting_it_takes_the_link_only() {
+    let s = session(2222);
+    let dir = folder(s.as_ref(), "links");
+    let target = format!("{dir}/releases");
+    let _ = s.make_dir(&target);
+    let _ = s.remove_file(&format!("{target}/index.php"));
+    put(s.as_ref(), &format!("{target}/index.php"), b"<?php").unwrap();
+    link_on_server(&dir, "current", "releases");
+    link_on_server(&dir, "loop", "..");
+    let current = format!("{dir}/current");
+    // a link to a folder opens as one, and says it is a link
+    assert!(s.stat(&current).unwrap().unwrap().dir);
+    assert!(s.is_link(&current).unwrap());
+    assert!(s.is_link(&format!("{dir}/loop")).unwrap());
+    assert!(!s.is_link(&target).unwrap());
+    assert!(!s.is_link(&format!("{dir}/none")).unwrap());
+    // deleting it takes the link, never what it leads to
+    s.remove_file(&current).unwrap();
+    assert!(s.stat(&current).unwrap().is_none());
+    assert_eq!(get(s.as_ref(), &format!("{target}/index.php")), b"<?php");
+}

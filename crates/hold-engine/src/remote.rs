@@ -151,6 +151,18 @@ pub trait Session: Send + Sync {
         Err(RemoteError::Unsupported)
     }
 
+    /// Whether `path` is a symbolic link. [`stat`](Self::stat) and a listing say what it leads
+    /// to (a link to a folder opens as one); a deletion takes the link itself, never what it
+    /// leads to, and a copy never goes into it. A source without links says no.
+    ///
+    /// # Errors
+    ///
+    /// Why it could not tell.
+    fn is_link(&self, path: &str) -> Result<bool, RemoteError> {
+        let _ = path;
+        Ok(false)
+    }
+
     /// Deletes the empty folder `path`.
     ///
     /// # Errors
@@ -314,7 +326,8 @@ impl DirSource for RemoteDirs {
 /// and how it fails, as a server may.
 #[derive(Default)]
 pub struct MemoryRemote {
-    folders: Mutex<HashMap<String, Vec<Entry>>>,
+    /// Its folders' entries, which every session shares.
+    folders: Arc<Mutex<HashMap<String, Vec<Entry>>>>,
     steps: Vec<String>,
     refusal: Mutex<Option<Refusal>>,
     health: Arc<Mutex<Health>>,
@@ -338,6 +351,15 @@ pub struct MemoryTree {
     overwrites: bool,
     /// The next read or write is cut after this many bytes: the connection is lost.
     cut_at: Option<u64>,
+    /// Its symbolic links, to the path they lead to.
+    links: BTreeMap<String, String>,
+}
+
+impl MemoryTree {
+    /// The path `path` leads to: through its link, if it is one.
+    fn followed<'a>(&'a self, path: &'a str) -> &'a str {
+        self.links.get(path).map_or(path, String::as_str)
+    }
 }
 
 fn parent(path: &str) -> &str {
@@ -397,6 +419,13 @@ impl MemoryRemote {
         tree.items.insert(path.to_string(), Some(bytes.to_vec()));
     }
 
+    /// A symbolic link `path` to `target`.
+    pub fn put_link(&self, path: &str, target: &str) {
+        lock(&self.tree)
+            .links
+            .insert(path.to_string(), target.to_string());
+    }
+
     /// The folder `path` is there.
     pub fn put_dir(&self, path: &str) {
         lock(&self.tree).items.insert(path.to_string(), None);
@@ -430,7 +459,7 @@ impl MemoryRemote {
 }
 
 struct MemorySession {
-    folders: HashMap<String, Vec<Entry>>,
+    folders: Arc<Mutex<HashMap<String, Vec<Entry>>>>,
     health: Arc<Mutex<Health>>,
     tree: Arc<Mutex<MemoryTree>>,
 }
@@ -470,7 +499,11 @@ impl Session for MemorySession {
         if matches!(*lock(&self.health), Health::Lost { .. }) {
             return Err(ListError::ServerSilent);
         }
-        let entries = self.folders.get(path).ok_or(ListError::NotFound)?;
+        let path = lock(&self.tree).followed(path).to_string();
+        let entries = lock(&self.folders)
+            .get(&path)
+            .cloned()
+            .ok_or(ListError::NotFound)?;
         for chunk in entries.chunks(batch.max(1)) {
             if cancelled() {
                 return Err(ListError::Cancelled);
@@ -487,6 +520,7 @@ impl Session for MemorySession {
     fn stat(&self, path: &str) -> Result<Option<Stamp>, RemoteError> {
         self.alive()?;
         let tree = lock(&self.tree);
+        let path = tree.followed(path);
         if path == "/" {
             return Ok(Some(Stamp {
                 dir: true,
@@ -511,7 +545,10 @@ impl Session for MemorySession {
         cancelled: &dyn Fn() -> bool,
     ) -> Result<u64, RemoteError> {
         self.alive()?;
-        let bytes = lock(&self.tree).items.get(path).cloned().flatten();
+        let bytes = {
+            let tree = lock(&self.tree);
+            tree.items.get(tree.followed(path)).cloned().flatten()
+        };
         let bytes = bytes.ok_or(RemoteError::NotFound)?;
         let rest = bytes.get(from as usize..).unwrap_or_default();
         let mut written = 0;
@@ -607,9 +644,18 @@ impl Session for MemorySession {
         !lock(&self.tree).overwrites
     }
 
+    fn is_link(&self, path: &str) -> Result<bool, RemoteError> {
+        self.alive()?;
+        Ok(lock(&self.tree).links.contains_key(path))
+    }
+
     fn remove_file(&self, path: &str) -> Result<(), RemoteError> {
         self.alive()?;
         let mut tree = lock(&self.tree);
+        // (a link goes itself, as a file: never what it leads to)
+        if tree.links.remove(path).is_some() {
+            return Ok(());
+        }
         match tree.items.get(path) {
             Some(Some(_)) => {
                 tree.items.remove(path);
@@ -688,7 +734,7 @@ impl RemoteSource for MemoryRemote {
             return Err(refusal);
         }
         Ok(Arc::new(MemorySession {
-            folders: lock(&self.folders).clone(),
+            folders: self.folders.clone(),
             health: self.health.clone(),
             tree: self.tree.clone(),
         }))

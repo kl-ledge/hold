@@ -206,13 +206,10 @@ pub fn ssh_command(host: TerminalHost, ssh: &Ssh, dir: &Path) -> Command {
     if !ssh.user.is_empty() {
         line.extend(["-l".into(), ssh.user.as_str().into()]);
     }
-    // (the server's shell reads the command: the folder between single quotes, each of its own
-    // written `'\''`; then the person's shell, as a login would start it)
-    let folder = ssh.dir.replace('\'', r"'\''");
     line.extend([
         "--".into(),
         ssh.host.as_str().into(),
-        format!("cd '{folder}' && exec $SHELL -l").into(),
+        format!("cd {} && exec $SHELL -l", remote_folder(&ssh.dir)).into(),
     ]);
     match host {
         TerminalHost::Wt => {
@@ -230,6 +227,18 @@ pub fn ssh_command(host: TerminalHost, ssh: &Ssh, dir: &Path) -> Command {
             program: "conhost.exe",
             args: line,
         },
+    }
+}
+
+/// The folder `dir` as the server's shell reads it: between single quotes (each of its own
+/// written `'\''`), but for a home folder `/~` (the account's, which a chrooted server calls
+/// `/` and others resolve), which is `~` outside the quotes so that the shell gives it.
+fn remote_folder(dir: &str) -> String {
+    let quoted = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
+    match dir.strip_prefix("/~") {
+        Some("" | "/") => "~".to_string(),
+        Some(rest) if rest.starts_with('/') => format!("~/{}", quoted(&rest[1..])),
+        _ => quoted(dir),
     }
 }
 
@@ -272,6 +281,19 @@ mod tests {
             ["wsl.exe", "--cd", r"D:\a;b"],
             "the console reads it as it is"
         );
+    }
+
+    #[test]
+    fn a_home_folder_on_a_server_is_the_shell_s_own() {
+        // (review-qa's C8: `cd '/~/www'` named a folder that is not there)
+        assert_eq!(remote_folder("/~"), "~");
+        assert_eq!(remote_folder("/~/"), "~");
+        assert_eq!(remote_folder("/~/www"), "~/'www'");
+        assert_eq!(remote_folder("/~/l'été"), r"~/'l'\''été'");
+        assert_eq!(remote_folder("/var/www"), "'/var/www'");
+        assert_eq!(remote_folder("/~x"), "'/~x'");
+        // (never what the shell would run: `$(…)` stays inside the quotes)
+        assert_eq!(remote_folder("/~/$(rm)"), "~/'$(rm)'");
     }
 
     #[test]
