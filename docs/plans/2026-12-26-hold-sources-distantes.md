@@ -249,12 +249,12 @@ Prochain bloc libre après ce plan : 159. Un bloc épuisé se complète par pilo
   - [x] **Inerte :** SMB n'est pas encore dans `offered_kinds` ; les chemins UNC se comportent comme sur main.
 - **PR 4 (volet distant et fenêtre des lecteurs, front).** Maquettes : `Connexions`, `ConnexionsClair`, `SmbPartages`, `SmbIdentifiants`, `Connexion`, `Perdue`, `Lent`, `Injoignable`, `Refus`, `Vide`, `Copier`, `Copies`, `CopiesClair`.
   - [ ] CONNEXIONS dans la fenêtre des lecteurs (340 px, lignes de 44 px, groupes, chiffres 1 à 9, `/` et les premières lettres au-delà de neuf, défilement) ; « Nouvelle connexion… » et « Gérer les connexions… » ; `F4`, `Suppr` et sa confirmation.
-  - [ ] Le volet : icône du type dans l'onglet et la puce, segments séparés par `/`, type et espace libre à droite, résumé « · sur vps-prod », « · hors ligne ».
-  - [ ] Les états : connexion en cours dès 300 ms avec l'étape et « Annuler », perdue (liste à 50 %, point corail, essais), lente, injoignable, refusée, vide.
-  - [ ] La fenêtre d'identifiants SMB avec les deux cas du conflit.
-  - [ ] Les cartes de copie avec l'adresse, la source en tête du détail, la ligne « un fichier remplacé ne va pas à la corbeille ».
+  - [x] Le volet : icône du type dans l'onglet et la puce, segments séparés par `/`, type et espace libre à droite, résumé « · sur vps-prod », « · hors ligne ».
+  - [x] Les états : connexion en cours dès 300 ms avec l'étape et « Annuler », perdue (liste à 50 %, point corail, essais), lente, injoignable, refusée, vide.
+  - [x] La fenêtre d'identifiants SMB avec les deux cas du conflit.
+  - [x] Les cartes de copie avec l'adresse, la source en tête du détail, la ligne « un fichier remplacé ne va pas à la corbeille ».
   - [ ] SMB entre dans `offered_kinds`.
-  - [ ] **Inerte jusqu'à la PR 5 :** CONNEXIONS ne s'affiche que s'il y a une connexion, et aucune ne peut encore être créée ; « Nouvelle connexion… » et « Gérer… » attendent la rubrique de Paramètres (champ `connectionsSettings` de l'instantané, faux jusqu'à la PR 5).
+  - [x] **Inerte jusqu'à la PR 5 :** CONNEXIONS ne s'affiche que s'il y a une connexion, et aucune ne peut encore être créée ; « Nouvelle connexion… » et « Gérer… » attendent la rubrique de Paramètres (champ `connectionsSettings` de l'instantané, faux jusqu'à la PR 5).
 - **PR 5 (Paramètres › Connexions, front).** Maquettes : `ReglagesSftp`, `ReglagesClair`, `ReglagesType`, `ReglagesNouvelle`, `ReglagesSmb`.
   - [ ] La rubrique après « Volets et onglets » : liste de 340 px, « Nouvelle connexion », « Filtrer », groupes repliables, lignes de 48 px, glisser et `Alt ↑` `Alt ↓`, menu du groupe.
   - [ ] Le choix du type : une carte par type de `offered_kinds` seulement (SMB ici), touches `1`…`4`, flèches, Entrée ; Échap retire la ligne neuve.

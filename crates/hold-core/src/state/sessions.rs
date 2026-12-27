@@ -363,8 +363,13 @@ impl Core {
             },
             Err(refusal) => {
                 let connection = live.connection.clone();
+                let retry = super::remote_open::retries(&refusal, &live.waiting);
                 let alert = session::refusal_alert(&refusal, &connection);
+                // (the panes of the tabs that waited, before a locked one's new tab closes)
+                let panes = (retry.iter()).filter_map(|(t, _)| self.locate(*t).map(|(p, _)| p));
+                let panes: Vec<usize> = panes.collect();
                 self.end_session(id, alert, &mut fx);
+                self.offer_retry(retry, &panes);
                 return fx;
             }
         };

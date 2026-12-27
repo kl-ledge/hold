@@ -42,6 +42,8 @@ mod outside;
 mod pane;
 mod passwords;
 mod preview;
+mod remote_open;
+mod remote_pane;
 mod results;
 mod search;
 mod sessions;
@@ -129,6 +131,10 @@ mod prefs_tests;
 #[cfg(test)]
 mod preview_tests;
 #[cfg(test)]
+mod remote_open_tests;
+#[cfg(test)]
+mod remote_pane_tests;
+#[cfg(test)]
 mod results_tests;
 #[cfg(test)]
 mod search_tests;
@@ -191,7 +197,7 @@ pub use compare_files::{
     CompareFilesState, CompareFilesVerdict, CompareFilesView, FileFacts, FileSide, FilesRead,
     SAVE_CLOSED, Written,
 };
-pub use connections::{ConnectionView, ConnectionsView};
+pub use connections::{CONNECTIONS_SETTINGS, ConnectionView, ConnectionsView};
 pub use disk_usage::{DiskUsageJob, MAX_USAGE_ROWS, NO_DISK_USAGE};
 pub use drops::DropHint;
 pub use duplicates::{
@@ -796,6 +802,9 @@ pub struct Core {
     pub(crate) drag: Option<intents::DragMarks>,
     /// Where letters typed in a pane go (`letters`).
     pub(crate) letters: Letters,
+    /// The drive letters of SMB connections opened from the drives' window, given once their
+    /// share is read ([`Core::connection_open`]).
+    pub(crate) letters_after: Vec<LetterJob>,
     /// The function key bar is shown (`functionBar`).
     pub(crate) function_bar: bool,
     /// The program F4 opens files in (`editor`); `None` for Notepad.
@@ -908,6 +917,7 @@ impl Core {
             mark_run: None,
             drag: None,
             letters: settings.letters,
+            letters_after: Vec::new(),
             function_bar: settings.function_bar,
             editor: settings.editor.clone(),
             command_history: settings

@@ -5,12 +5,14 @@
         {
           "id": 1,
           "title": "moi",
-          "locked": true
+          "locked": true,
+          "kind": null
         },
         {
           "id": 2,
           "title": "berth",
-          "locked": false
+          "locked": false,
+          "kind": null
         }
       ],
       "activeTab": 1,
@@ -60,6 +62,7 @@
           "subject": "D:\\System Volume Information",
           "after": ""
         },
+        "retry": null,
         "history": [
           {
             "name": "berth",
@@ -1186,6 +1189,8 @@
     "sessions": [],
     "trial": null
   },
+  "offeredKinds": [],
+  "connectionsSettings": false,
   "ops": {
     "window": "closed",
     "header": "Copies · 0 sur 0",
