@@ -160,3 +160,41 @@ fn a_local_pane_is_as_before() {
         "SMB keeps the lot 1 pane"
     );
 }
+
+#[test]
+fn cards_and_the_copy_window_write_a_server_as_its_address() {
+    let core = opened(vps(), RemoteKind::Sftp, "/var/www/site", vec![]);
+    assert_eq!(
+        core.with_addresses("3 dossiers → <sftp c1>/var/www/site"),
+        "3 dossiers → sftp://vps-prod/var/www/site"
+    );
+    // (a local path, and a `<` that heads no source, stay as they are)
+    assert_eq!(
+        core.with_addresses(r"a<b.txt → D:\Archives"),
+        r"a<b.txt → D:\Archives"
+    );
+    let received = crate::ops::Work::Transfer {
+        mode: crate::ops::Mode::Copy,
+        sources: vec![crate::ops::Source {
+            path: PathBuf::from("<sftp c1>/var/www/site/index.html"),
+            name: "index.html".to_string(),
+            is_dir: false,
+        }],
+        dest: PathBuf::from(r"D:\Projets"),
+        folder: true,
+        on_conflict: crate::ops::OnConflict::Ask,
+        answers: Vec::new(),
+        asked: Vec::new(),
+    };
+    assert_eq!(core.received_from(&received).as_deref(), Some("vps-prod"));
+    let field = |value: &str| crate::ops::view::FieldView {
+        value: value.to_string(),
+        select: [0, 0],
+    };
+    assert_eq!(
+        core.replaced_is_lost(Some(&field(r"<sftp c1>/var/www/site\")))
+            .as_deref(),
+        Some("Sur vps-prod, un fichier remplacé ne va pas à la corbeille : il est perdu.")
+    );
+    assert_eq!(core.replaced_is_lost(Some(&field(r"E:\Sauvegarde\"))), None);
+}
