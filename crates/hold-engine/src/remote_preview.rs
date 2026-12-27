@@ -10,7 +10,9 @@ use std::io::{self, Write};
 use std::sync::Arc;
 
 use hold_core::messages;
-use hold_core::preview::{Kind, REMOTE_IMAGE_MAX, TEXT_MAX, decode_as, image_size, kind_of};
+use hold_core::preview::{
+    Kind, REMOTE_IMAGE_MAX, TEXT_MAX, decode_as, image_size, is_media_ext, kind_of,
+};
 use hold_core::remote::RemoteLocation;
 use hold_core::state::{Content, PreviewJob};
 
@@ -64,24 +66,38 @@ fn preview(
     job: &PreviewJob,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Loaded, RemoteError> {
-    let size = job.entry.size;
+    // (a video, a sound, a PDF, an archive… told by its name: its details only, nothing read)
+    if shows_nothing(&job.entry.name) {
+        return Ok(Loaded::info(None));
+    }
     let mut head = Vec::new();
-    read_up_to(session, path, &mut head, TEXT_MAX, cancelled)?;
-    // (the file may have changed since it was listed: what was read tells more)
-    let size = size.max(head.len() as u64);
-    let cut = |bytes: &[u8]| (bytes.len() as u64) < size;
-    match kind_of(&job.entry.name, size, &head) {
-        Kind::Text => Ok(Loaded {
-            text: Some(decode_as(&head, job.encoding).text.into()),
-            ..Loaded::new(Content::Text {
-                note: hold_core::preview::truncated_line(head.len() as u64, size),
-            })
-        }),
-        Kind::Image(mime) if size <= REMOTE_IMAGE_MAX.min(job.limit) => {
-            if cut(&head) {
-                read_up_to(session, path, &mut head, REMOTE_IMAGE_MAX, cancelled)?;
+    let mut ended = read_up_to(session, path, &mut head, HEAD, cancelled)?;
+    // (the file may have changed since it was listed: what was read tells more, and all of it
+    // when the reading met its end)
+    let size_now = |head: &[u8], ended: bool| match ended {
+        true => head.len() as u64,
+        false => job.entry.size.max(head.len() as u64),
+    };
+    match kind_of(&job.entry.name, size_now(&head, ended), &head) {
+        Kind::Text => {
+            if !ended {
+                ended = read_up_to(session, path, &mut head, TEXT_MAX, cancelled)?;
             }
-            if cut(&head) {
+            Ok(Loaded {
+                text: Some(decode_as(&head, job.encoding).text.into()),
+                ..Loaded::new(Content::Text {
+                    note: hold_core::preview::truncated_line(
+                        head.len() as u64,
+                        size_now(&head, ended),
+                    ),
+                })
+            })
+        }
+        Kind::Image(mime) if size_now(&head, ended) <= REMOTE_IMAGE_MAX.min(job.limit) => {
+            if !ended {
+                ended = read_up_to(session, path, &mut head, REMOTE_IMAGE_MAX, cancelled)?;
+            }
+            if !ended {
                 // (it grew past the limit since it was listed)
                 return Ok(Loaded::info(None));
             }
@@ -102,23 +118,64 @@ fn preview(
     }
 }
 
-/// Reads `path` into `bytes`, from where they end, until it holds `max` bytes or the file ends.
+/// What is read first of a file, to tell what it is: 64 KiB (one SFTP request).
+const HEAD: u64 = 64 * 1024;
+
+/// Whether the file `name` shows its details only, told by its name before anything is read: a
+/// video, a sound, a PDF, an archive, a program, a disk image.
+fn shows_nothing(name: &str) -> bool {
+    let ext = name
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_lowercase())
+        .unwrap_or_default();
+    is_media_ext(&ext)
+        || matches!(
+            ext.as_str(),
+            "pdf"
+                | "zip"
+                | "7z"
+                | "rar"
+                | "gz"
+                | "tgz"
+                | "bz2"
+                | "xz"
+                | "zst"
+                | "tar"
+                | "iso"
+                | "img"
+                | "dmg"
+                | "vhd"
+                | "vhdx"
+                | "exe"
+                | "msi"
+                | "dll"
+                | "so"
+                | "bin"
+                | "deb"
+                | "rpm"
+                | "apk"
+                | "jar"
+        )
+}
+
+/// Reads `path` into `bytes`, from where they end, until it holds `max` bytes or the file ends:
+/// whether it ended (all of it is in `bytes`).
 fn read_up_to(
     session: &dyn Session,
     path: &str,
     bytes: &mut Vec<u8>,
     max: u64,
     cancelled: &dyn Fn() -> bool,
-) -> Result<(), RemoteError> {
+) -> Result<bool, RemoteError> {
     let from = bytes.len() as u64;
     let mut out = Capped {
         bytes,
         max: usize::try_from(max).unwrap_or(usize::MAX),
     };
     match session.read(path, from, &mut out, cancelled) {
-        Ok(_) => Ok(()),
+        Ok(_) => Ok(true),
         // (stopped here on purpose: the rest is not shown)
-        Err(_) if out.full() => Ok(()),
+        Err(_) if out.full() => Ok(false),
         Err(e) => Err(e),
     }
 }

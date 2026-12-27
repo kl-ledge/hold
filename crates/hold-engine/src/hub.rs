@@ -184,10 +184,9 @@ pub trait Outside: Send + Sync + 'static {
 pub struct RemoteConfig {
     /// Opens the sessions.
     pub source: Arc<dyn RemoteSource>,
-    /// Where Enter receives a server's file before it opens; `None` refuses it.
-    pub temp: Option<Arc<crate::temp::TempDir>>,
-    /// What marks such a copy as come from elsewhere; `None` marks nothing.
-    pub mark: Option<crate::remote_ops::Mark>,
+    /// Where Enter receives a server's file before it opens, and what marks it; `None`
+    /// refuses it.
+    pub received: Option<crate::remote_ops::Received>,
 }
 
 impl RemoteConfig {
@@ -195,8 +194,7 @@ impl RemoteConfig {
     pub fn new(source: Arc<dyn RemoteSource>) -> Self {
         Self {
             source,
-            temp: None,
-            mark: None,
+            received: None,
         }
     }
 }
@@ -454,7 +452,7 @@ impl Hub {
         let (remote, received) = match config.remote {
             Some(c) => (
                 Some(Arc::new(RemoteDirs::new(results.clone(), c.source))),
-                c.temp.map(|temp| (temp, c.mark)),
+                c.received,
             ),
             None => (None, None),
         };
@@ -467,8 +465,8 @@ impl Hub {
         let ops_source = config.ops.map(|source| match &remote {
             Some(dirs) => {
                 let mut ops = crate::remote_ops::RemoteOps::new(source, dirs.clone());
-                if let Some((temp, mark)) = received {
-                    ops = ops.with_temp(temp, mark);
+                if let Some(received) = received {
+                    ops = ops.with_received(received);
                 }
                 Arc::new(ops) as Arc<dyn OpSource>
             }

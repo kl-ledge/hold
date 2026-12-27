@@ -17,13 +17,23 @@ use hold_core::remote::{ConnectionId, RemoteKind, RemoteLocation};
 
 use crate::ops::{Looked, OpCtl, OpSource};
 use crate::remote::{RemoteDirs, RemoteError, Session};
-use crate::remote_copy::{self, Scratch};
+use crate::remote_copy::{self, FreeSpace, Scratch};
 use crate::remote_journal::{self, Reconciled};
 use crate::temp::TempDir;
 
 /// What marks a copy received from a server as come from elsewhere (the mark of the web, on
 /// Windows): its programs then ask before running what is in it.
 pub type Mark = Box<dyn Fn(&Path) -> std::io::Result<()> + Send + Sync>;
+
+/// Where the files received to be opened go (Entrée), and what they need there.
+pub struct Received {
+    /// Their folder, `%TEMP%\Hold\<instance>`.
+    pub temp: Arc<TempDir>,
+    /// What marks each copy as come from elsewhere before it opens: never opened without.
+    pub mark: Mark,
+    /// The free space where a path is, when it is known: « Pas assez de place » asks first.
+    pub free: FreeSpace,
+}
 
 /// A remote path's session, and the path on its server.
 type OnServer = (Arc<dyn Session>, String);
@@ -42,9 +52,7 @@ pub struct RemoteOps {
     /// Where the journals of the copies to a server are written; none: they are not.
     pub(crate) journals: Option<PathBuf>,
     /// Where the files received to be opened go (Entrée); none: they are refused.
-    pub(crate) temp: Option<Arc<TempDir>>,
-    /// What marks them; none: they are not.
-    pub(crate) mark: Option<Mark>,
+    pub(crate) received: Option<Received>,
 }
 
 impl RemoteOps {
@@ -61,17 +69,15 @@ impl RemoteOps {
             pause: Box::new(std::thread::sleep),
             scratch: None,
             journals: None,
-            temp: None,
-            mark: None,
+            received: None,
         }
     }
 
-    /// The files received to be opened go to `temp` (« Recevoir index.html pour l'ouvrir »),
-    /// each marked by `mark` before it opens.
+    /// The files received to be opened go where `received` says (« Recevoir index.html pour
+    /// l'ouvrir »), each marked before it opens.
     #[must_use]
-    pub fn with_temp(mut self, temp: Arc<TempDir>, mark: Option<Mark>) -> Self {
-        self.temp = Some(temp);
-        self.mark = mark;
+    pub fn with_received(mut self, received: Received) -> Self {
+        self.received = Some(received);
         self
     }
 
@@ -319,7 +325,7 @@ fn add_part(all: &mut Outcome, part: Outcome) {
 /// marked as come from elsewhere, which then opens ([`Outcome::copy`]). Stopped or failed, the
 /// folder goes with what was received of it.
 fn receive(this: &RemoteOps, file: &Path, ctl: &OpCtl) -> Outcome {
-    let Some(temp) = &this.temp else {
+    let Some(received) = &this.received else {
         return fatal(&RemoteError::Unsupported);
     };
     let (session, at) = match this.session(file) {
@@ -330,15 +336,12 @@ fn receive(this: &RemoteOps, file: &Path, ctl: &OpCtl) -> Outcome {
     let name = last_name(&at);
     let local = |e: std::io::Error| RemoteError::Local(e.to_string());
     let received = (|| {
-        let folder = temp.folder().map_err(local)?;
+        let size = session.stat(&at)?.ok_or(RemoteError::NotFound)?.size;
+        let folder = received.temp.folder().map_err(local)?;
+        remote_copy::ask_room(ctl, &received.free, folder.path(), size)?;
         let copy = folder.path().join(local_name(name));
-        let mut out = std::fs::File::create_new(&copy).map_err(local)?;
-        session.read(&at, 0, &mut out, &|| ctl.cancelled())?;
-        out.sync_all().map_err(local)?;
-        drop(out);
-        if let Some(mark) = &this.mark {
-            mark(&copy).map_err(local)?;
-        }
+        remote_copy::receive_file(this, ctl, &session, &at, &copy, size)?;
+        (received.mark)(&copy).map_err(local)?;
         let mut read_only = std::fs::metadata(&copy).map_err(local)?.permissions();
         read_only.set_readonly(true);
         std::fs::set_permissions(&copy, read_only).map_err(local)?;
@@ -358,8 +361,20 @@ fn receive(this: &RemoteOps, file: &Path, ctl: &OpCtl) -> Outcome {
     outcome
 }
 
+/// The longest name a copy received is given, in characters: under `%TEMP%\Hold\…\`, a path
+/// stays under Windows' 260 (as an archive's opened file, `MAX_OPENED`).
+const MAX_LOCAL_NAME: usize = 120;
+
+/// The names Windows keeps for its devices, whatever their extension (`nul.txt` too).
+const RESERVED: [&str; 22] = [
+    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
+    "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+];
+
 /// A server's file name as one of Windows: what Windows refuses in a name becomes `_`, and a
-/// name it would read as another's (ending in a dot or a space) loses that end.
+/// name it would read as another's (ending in a dot or a space) loses that end; a device's name
+/// (`CON`, `nul.txt`) takes a `_` before it, and a long one is cut in its stem, its extension
+/// kept.
 fn local_name(name: &str) -> String {
     let kept: String = name
         .chars()
@@ -371,10 +386,31 @@ fn local_name(name: &str) -> String {
         .collect();
     let kept = kept.trim_end_matches(['.', ' ']);
     if kept.is_empty() {
-        "_".to_string()
-    } else {
-        kept.to_string()
+        return "_".to_string();
     }
+    let (stem, ext) = match kept.rfind('.') {
+        Some(i) if i > 0 => kept.split_at(i),
+        _ => (kept, ""),
+    };
+    let device = stem
+        .split('.')
+        .next()
+        .unwrap_or(stem)
+        .trim_end()
+        .to_lowercase();
+    let stem = if RESERVED.contains(&device.as_str()) {
+        format!("_{stem}")
+    } else {
+        stem.to_string()
+    };
+    let room = MAX_LOCAL_NAME.saturating_sub(ext.chars().count()).max(1);
+    let stem: String = stem.chars().take(room).collect();
+    // (an extension longer than all: the name cut as a whole, never ending in a dot)
+    let whole: String = format!("{stem}{ext}")
+        .chars()
+        .take(MAX_LOCAL_NAME)
+        .collect();
+    whole.trim_end_matches(['.', ' ']).to_string()
 }
 
 /// One step of a Ctrl Z on a server. A rename goes back by the rename that never replaces:

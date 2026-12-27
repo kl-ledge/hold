@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use hold_core::entry::{Entry, EntryKind};
 use hold_core::listing::ListError;
@@ -418,6 +419,15 @@ fn temp(name: &str) -> (Arc<TempDir>, PathBuf) {
     (TempDir::new(root.clone(), std::process::id(), 1), root)
 }
 
+/// Where Enter receives, marking nothing, with `free` bytes free (unknown: `None`).
+fn received(dir: &Arc<TempDir>, free: Option<u64>) -> Received {
+    Received {
+        temp: dir.clone(),
+        mark: Box::new(|_| Ok(())),
+        free: Box::new(move |_| free),
+    }
+}
+
 fn receive(file: &str) -> Work {
     Work::Receive {
         file: at(file),
@@ -435,7 +445,11 @@ fn enter_on_a_file_of_a_server_receives_a_marked_read_only_copy_that_stays_until
         seen.lock().unwrap().push(p.to_path_buf());
         Ok(())
     });
-    let ops = s.ops.with_temp(dir.clone(), Some(mark));
+    let ops = s.ops.with_received(Received {
+        temp: dir.clone(),
+        mark,
+        free: Box::new(|_| None),
+    });
     let outcome = ops.run(&receive("/var/www/index.html"), &ctl());
     let copy = outcome.copy.expect("a copy to open");
     assert!(copy.starts_with(dir.path()));
@@ -454,7 +468,8 @@ fn enter_on_a_file_of_a_server_receives_a_marked_read_only_copy_that_stays_until
 fn a_reception_that_fails_or_is_stopped_leaves_no_copy() {
     let s = setup(true);
     let (dir, root) = temp("fails");
-    let ops = s.ops.with_temp(dir.clone(), None);
+    let mut ops = s.ops.with_received(received(&dir, None));
+    ops.waits = Vec::new(); // (no try left: a cut stays)
     let gone = ops.run(&receive("/var/www/gone.html"), &ctl());
     assert_eq!(gone.copy, None);
     assert_eq!(gone.failed.len(), 1);
@@ -485,4 +500,37 @@ fn a_name_of_a_server_becomes_one_windows_takes() {
     assert_eq!(local_name("a:b*c?.txt"), "a_b_c_.txt");
     assert_eq!(local_name("notes. "), "notes");
     assert_eq!(local_name("..."), "_");
+    assert_eq!(local_name(".bashrc"), ".bashrc");
+    // (Windows' devices, whatever their extension)
+    assert_eq!(local_name("CON"), "_CON");
+    assert_eq!(local_name("nul.txt"), "_nul.txt");
+    assert_eq!(local_name("Aux.tar.gz"), "_Aux.tar.gz");
+    assert_eq!(local_name("console.log"), "console.log");
+    // (a long one cut in its stem, its extension kept)
+    let long = local_name(&format!("{}.conf", "a".repeat(240)));
+    assert_eq!(long.chars().count(), MAX_LOCAL_NAME);
+    assert!(long.ends_with("a.conf"), "{long}");
+}
+
+#[test]
+fn a_reception_tells_its_progress_tries_again_after_a_cut_and_asks_for_room_first() {
+    let s = setup(true);
+    let (dir, root) = temp("progress");
+    let film = vec![7u8; 300_000];
+    s.server.put("/var/www/film.mkv", &film);
+    // (no room said free: « Pas assez de place » is asked, answered « Continuer quand même »)
+    let mut ops = s.ops.with_received(received(&dir, Some(10)));
+    let mending = s.server.clone();
+    ops.pause = Box::new(move |_| mending.set_health(hold_core::remote::Health::Open));
+    ops.waits = vec![Duration::ZERO; 3];
+    s.server.cut_at(100_000);
+    let ctl = ctl();
+    let outcome = ops.run(&receive("/var/www/film.mkv"), &ctl);
+    let copy = outcome.copy.expect("received after the cut");
+    assert_eq!(std::fs::read(&copy).unwrap(), film);
+    let told = ctl.last_progress().expect("its progress told");
+    assert_eq!(told.total_bytes, film.len() as u64);
+    assert_eq!(told.bytes, film.len() as u64);
+    dir.clear();
+    let _ = std::fs::remove_dir_all(&root);
 }
