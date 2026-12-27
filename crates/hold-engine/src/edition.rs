@@ -319,8 +319,8 @@ impl Editions {
         &self.root
     }
 
-    /// A new edition of the file `remote` of `connection`, whose copy is to be named `name`. Its
-    /// folder is made and locked; nothing is in it yet. Receive the copy into
+    /// A new edition of a server's file, whose copy is to be named `name`. Its folder is made
+    /// and locked; nothing is in it yet. Receive the copy into
     /// [`Edition::copy`], then write its [`Journal`] before opening the editor.
     ///
     /// # Errors

@@ -172,3 +172,55 @@ fn a_file_gone_or_a_lost_connection_says_why_it_was_not_read() {
     };
     assert!(message.contains("connexion perdue"), "{message}");
 }
+
+#[test]
+fn a_video_or_a_pdf_on_a_server_receives_nothing_and_another_file_only_its_head() {
+    let (previews, server, _) = setup();
+    let big = vec![0u8; 50 * 1024 * 1024];
+    for name in ["film.mp4", "rapport.pdf", "sauvegarde.zip"] {
+        server.put(&format!("/srv/{name}"), &big);
+        let loaded = previews.load(
+            &job(at(&format!("/srv/{name}")), name, big.len() as u64),
+            NOT_CANCELLED,
+        );
+        assert_eq!(loaded.content, Content::Info { line: None }, "{name}");
+    }
+    assert_eq!(
+        server.bytes_read(),
+        0,
+        "told by their names: nothing received"
+    );
+    // (a name that tells nothing: its head only, to see what it is)
+    server.put("/srv/data", &big);
+    let loaded = previews.load(
+        &job(at("/srv/data"), "data", big.len() as u64),
+        NOT_CANCELLED,
+    );
+    assert_eq!(loaded.content, Content::Info { line: None });
+    assert!(server.bytes_read() <= HEAD, "{}", server.bytes_read());
+}
+
+#[test]
+fn a_file_that_shrank_since_it_was_listed_shows_whole() {
+    let (previews, server, _) = setup();
+    let image = png(1024 * 1024);
+    server.put("/srv/photo.png", &image);
+    // (listed at 3 MB, 1 MB now)
+    let loaded = previews.load(
+        &job(at("/srv/photo.png"), "photo.png", 3 * 1024 * 1024),
+        NOT_CANCELLED,
+    );
+    assert_eq!(
+        loaded.content,
+        Content::Image {
+            width: Some(2),
+            height: Some(3)
+        }
+    );
+    server.put("/srv/notes.txt", b"short now");
+    let loaded = previews.load(
+        &job(at("/srv/notes.txt"), "notes.txt", 3 * 1024 * 1024),
+        NOT_CANCELLED,
+    );
+    assert_eq!(loaded.content, Content::Text { note: None });
+}

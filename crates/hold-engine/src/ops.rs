@@ -713,6 +713,11 @@ impl OpCtl {
 // (Linux too: the remote operations are tested there, PR 7)
 #[cfg(test)]
 impl OpCtl {
+    /// The last progress told.
+    pub(crate) fn last_progress(&self) -> Option<Progress> {
+        lock(&self.0.shared.progress).get(&self.0.id).copied()
+    }
+
     /// A handle for a test of a source alone: its conflicts answered by `answer`, the room
     /// question by « Copier quand même ».
     pub(crate) fn answering(
