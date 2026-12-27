@@ -903,11 +903,17 @@ impl Hub {
     ) -> Option<T> {
         let (done, answer) = mpsc::channel();
         self.inner.enqueue(move |inner| {
+            // (the answer goes once the intent is applied, its settings offered to the writer
+            // among it: « Créer » then writes them at once, without a race with the offer)
+            let mut out = None;
             inner.apply_intent(|core| {
-                let (out, fx) = f(core);
-                let _ = done.send(out);
+                let (answer, fx) = f(core);
+                out = Some(answer);
                 fx
             });
+            if let Some(out) = out {
+                let _ = done.send(out);
+            }
         });
         answer.recv().ok()
     }
