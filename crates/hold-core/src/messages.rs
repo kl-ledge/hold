@@ -168,6 +168,30 @@ pub fn letter_not_given(letter: char, share: &Path, words: &str, code: u32) -> S
     )
 }
 
+/// The line after « Créer » (`created`) or « Appliquer » of an SMB connection with « Mon compte
+/// Windows » while Windows stays connected to `server` with `user`, another account than the
+/// session's, by the drive `letter` or another program (PR 5, B, the owner's decision).
+pub fn windows_stays(created: bool, server: &str, user: &str, letter: Option<char>) -> String {
+    let done = if created { "Créé." } else { "Appliqué." };
+    let by = match letter {
+        Some(l) => format!("par le lecteur {}:", l.to_ascii_uppercase()),
+        None => "par un autre programme".to_string(),
+    };
+    format!(
+        "{done} Windows reste connecté à {server} avec {user} {by} : Hold utilisera ce compte tant que cet accès est ouvert."
+    )
+}
+
+/// « Tester » of an SMB connection that Windows opened with `user`, not the session's account:
+/// `(before, after)` around the share, in Geist Mono (PR 5, C): « Connexion réussie avec
+/// NAS\jdupont : 2 312 éléments dans \\nas\photos. »
+pub fn tried_with_account(user: &str, count: u64) -> String {
+    format!(
+        "Connexion réussie avec {user} : {} dans ",
+        counted(count, "élément", "éléments")
+    )
+}
+
 /// Connected, but the password is asked again next time.
 pub fn password_not_kept(server: &str) -> String {
     format!("Connecté à {server}, mais Windows n'a pas retenu le mot de passe.")

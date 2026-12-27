@@ -939,7 +939,7 @@ fn a_test_that_does_not_do_says_why_in_coral() {
     for (form, failure, said) in cases {
         let (mut core, _) = core();
         let attempt = core.connection_test(form, None).test[0].attempt;
-        core.on_connection_test(attempt, Err(failure));
+        core.on_connection_test(attempt, Err::<Duration, _>(failure));
         let t = trial(&core);
         assert!(t.failed, "{said}");
         assert_eq!(t.line.unwrap().text(), said);
@@ -977,7 +977,10 @@ fn a_secret_typed_for_a_test_never_reaches_the_snapshot() {
     let fx = core.connection_test(vps_form(), Some(Secret::new(typed)));
     assert_eq!(fx.test[0].secret.as_ref().map(Secret::expose), Some(typed));
     let attempt = fx.test[0].attempt;
-    core.on_connection_test(attempt, Err(TrialFailure::Refused(Refusal::SecretRefused)));
+    core.on_connection_test(
+        attempt,
+        Err::<Duration, _>(TrialFailure::Refused(Refusal::SecretRefused)),
+    );
     let shown = serde_json::to_string(&core.snapshot()).unwrap();
     assert!(!shown.contains(typed) && !shown.contains(PASSWORD));
 }

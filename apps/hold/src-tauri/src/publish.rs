@@ -258,6 +258,17 @@ impl Outside for TauriOut {
         hold_win::accounts::close_all();
     }
 
+    fn close_server(&self, server: &str) {
+        hold_win::accounts::close_server(server);
+    }
+
+    fn try_share(
+        &self,
+        share: &Path,
+    ) -> Result<(u64, Option<String>), hold_core::listing::ListError> {
+        hold_win::accounts::try_share(share)
+    }
+
     fn quit(&self) {
         // Closing the window saves its place and ends the app, as its close button does.
         match self.app.get_webview_window(MAIN) {

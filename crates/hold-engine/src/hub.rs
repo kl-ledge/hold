@@ -49,6 +49,7 @@ use hold_core::ops::queue::Lanes;
 use hold_core::ops::{OpId, Outcome, SendBackQuestion};
 use hold_core::paste::{Clipped, Pasted};
 use hold_core::path;
+use hold_core::remote::ConnectionSettings;
 use hold_core::remote::Refusal as RemoteRefusal;
 use hold_core::rows::RowsPage;
 use hold_core::search::{Hit, Query, RootState, is_system, rank};
@@ -60,7 +61,8 @@ use hold_core::state::{
     Conflict, ConnectError, ConnectJob, Content, CopiedFrom, Core, DestRefused, EditJob, Effects,
     FavoriteCheckJob, FileFault, FilesRead, FindJob, FindProgress, HereEnd, HereJob, IndexRoots,
     KEYMAP_FILE_MAX, KeymapFileJob, LetterJob, ListJob, LookJob, PasswordJob, Refusal, SearchJob,
-    SettingsFile, SortJob, TerminalJob, TrialFailure, TrialJob, Unreadable, ViewToken, WatchJob,
+    SettingsFile, SortJob, TerminalJob, TrialFailure, TrialJob, Tried, Unreadable, ViewToken,
+    WatchJob,
 };
 use hold_core::terminal::Installed;
 
@@ -154,6 +156,29 @@ pub trait Outside: Send + Sync + 'static {
     /// Closes the connections [`connect`](Self::connect) opened, before Hold exits. Blocks for a
     /// short while.
     fn disconnect(&self);
+    /// Closes the connections Hold opened to the SMB server `server` (in lower case): « Oublier le
+    /// mot de passe de nas retenu par Windows » (PR 5). Blocks: called on a worker thread. By
+    /// default nothing is closed.
+    fn close_server(&self, _server: &str) {}
+    /// « Tester » an SMB connection (PR 5, C): lists `share` through Windows and names the
+    /// account Windows used, if it says. Blocks: called on a worker thread. By default the share
+    /// is read as a folder, without an account.
+    ///
+    /// # Errors
+    ///
+    /// Why it could not be listed.
+    fn try_share(&self, share: &Path) -> Result<(u64, Option<String>), ListError> {
+        let read = std::fs::read_dir(share).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => ListError::NotFound,
+            std::io::ErrorKind::PermissionDenied => ListError::AccessDenied,
+            _ => ListError::Os(
+                e.raw_os_error()
+                    .and_then(|c| u32::try_from(c).ok())
+                    .unwrap_or(0),
+            ),
+        })?;
+        Ok((read.count() as u64, None))
+    }
     /// One line of the log: `HOLD_TRACE` timings, a settings file that could not be written.
     fn log(&self, line: &str);
     /// Opens the Settings window, or brings it to the front (Ctrl ,, lot 6). Returns at once.
@@ -1391,6 +1416,9 @@ impl Inner {
         for job in fx.letters {
             self.map_letter(job);
         }
+        for server in fx.close_servers {
+            self.close_server(server);
+        }
         for job in fx.commands {
             self.command(job);
         }
@@ -1945,6 +1973,16 @@ impl Inner {
         drop(started);
     }
 
+    /// Closes Hold's connections to an SMB server on a thread of their own (PR 5).
+    fn close_server(&self, server: String) {
+        let out = self.out.clone();
+        let started = std::thread::Builder::new()
+            .name("hold-close-server".into())
+            .spawn(move || out.close_server(&server));
+        // (no thread: they close when Hold exits)
+        drop(started);
+    }
+
     /// Opens a remote session on a thread of its own, never the window's nor under the state's
     /// lock, telling the state each step and then the answer. Without a source, nothing
     /// answers: « injoignable ».
@@ -1989,7 +2027,11 @@ impl Inner {
     /// state's lock), and gives the state the answer.
     fn try_connection(&self, job: TrialJob) {
         let attempt = job.attempt;
-        let unreachable = || Err(TrialFailure::Refused(RemoteRefusal::Unreachable));
+        let unreachable = || Err::<Tried, _>(TrialFailure::Refused(RemoteRefusal::Unreachable));
+        if let ConnectionSettings::Smb { share, .. } = &job.connection.settings {
+            self.try_share(attempt, PathBuf::from(share.trim()));
+            return;
+        }
         let Some(remote) = self.remote.clone() else {
             self.intent(move |core| {
                 core.on_connection_test(attempt, unreachable());
@@ -2014,6 +2056,38 @@ impl Inner {
         if started.is_err() {
             self.intent(move |core| {
                 core.on_connection_test(attempt, unreachable());
+                Effects::default()
+            });
+        }
+    }
+
+    /// « Tester » an SMB connection on a thread of its own (PR 5, C): its share listed through
+    /// Windows, counted, and the account Windows used.
+    fn try_share(&self, attempt: u64, share: PathBuf) {
+        let (me, out) = (self.me.clone(), self.out.clone());
+        let started = std::thread::Builder::new()
+            .name("hold-share-test".into())
+            .spawn(move || {
+                let began = Instant::now();
+                let result = out.try_share(&share).map(|(count, account)| Tried {
+                    took: began.elapsed(),
+                    account,
+                    count: Some(count),
+                });
+                let result = result.map_err(TrialFailure::List);
+                if let Some(inner) = me.upgrade() {
+                    inner.intent(move |core| {
+                        core.on_connection_test(attempt, result);
+                        Effects::default()
+                    });
+                }
+            });
+        if started.is_err() {
+            self.intent(move |core| {
+                core.on_connection_test(
+                    attempt,
+                    Err::<Tried, _>(TrialFailure::Refused(RemoteRefusal::Unreachable)),
+                );
                 Effects::default()
             });
         }
