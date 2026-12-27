@@ -1162,7 +1162,15 @@ export interface TrialView {
   button: string;
   busy: boolean;
   line: Alert | null;
+  /** The SMB lines in pieces, the server, the account and the letter in Geist Mono (design-ux, PR 5): shown in place of `line` when there. */
+  spans?: Span[];
   failed: boolean;
+}
+
+/** A piece of a status line, in Geist Mono when `mono` (`hold_core::messages::Span`). */
+export interface Span {
+  text: string;
+  mono: boolean;
 }
 
 /** Where Paramètres › Connexions is asked to go: a new connection (« Nouvelle connexion… »), the list (« Gérer les connexions… »), one connection (F4). */
@@ -1187,6 +1195,8 @@ export interface FieldError {
 export interface FormAnswer {
   id: string | null;
   line: string | null;
+  /** The line Windows gives after « Créer » or « Appliquer » (owner, e91df7b6, B), in pieces: shown in place of `line` when there. */
+  spans?: Span[];
   refusals: FieldError[];
   gone: boolean;
 }
