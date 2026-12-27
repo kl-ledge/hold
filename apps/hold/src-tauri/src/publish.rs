@@ -195,8 +195,13 @@ impl Outside for TauriOut {
         crate::agents::changed(&self.app);
     }
 
-    fn terminal(&self, terminal: &Terminal, dir: &Path) -> Result<(), String> {
-        hold_win::terminal::open(terminal, dir).map_err(|e| e.message)
+    fn terminal(
+        &self,
+        terminal: &Terminal,
+        dir: &Path,
+        ssh: Option<&hold_core::terminal::Ssh>,
+    ) -> Result<(), String> {
+        hold_win::terminal::open(terminal, dir, ssh).map_err(|e| e.message)
     }
 
     fn terminals(&self) -> Installed {

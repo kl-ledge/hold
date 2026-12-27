@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use hold_core::settings::Terminal;
-use hold_core::terminal::{Installed, command};
+use hold_core::terminal::{Installed, Ssh, command, ssh_command};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 use crate::launch::{LaunchError, argument, launch_shown, system_dir};
@@ -40,9 +40,13 @@ fn present(path: &Path) -> bool {
 }
 
 /// Opens `terminal` in the folder `dir`, as the Run box would (the default verb, never
-/// `runas`), and waits until the shell has handed it over: call it on a worker thread.
-pub fn open(terminal: &Terminal, dir: &Path) -> Result<(), LaunchError> {
-    let c = command(terminal, dir);
+/// `runas`), and waits until the shell has handed it over: call it on a worker thread. With
+/// `ssh` (an SFTP pane), the terminal runs Windows' `ssh.exe` on that server, in its folder.
+pub fn open(terminal: &Terminal, dir: &Path, ssh: Option<&Ssh>) -> Result<(), LaunchError> {
+    let c = match ssh {
+        Some(ssh) => ssh_command(terminal.host, ssh, dir),
+        None => command(terminal, dir),
+    };
     let program = match c.program {
         // (the console itself, whatever terminal Windows opens consoles in)
         "conhost.exe" => system_dir()
@@ -58,7 +62,16 @@ pub fn open(terminal: &Terminal, dir: &Path) -> Result<(), LaunchError> {
         }
         args.push(argument(a));
     }
-    launch_shown(&program, &args, dir, SW_SHOWNORMAL)
+    // (no local folder for an SFTP pane: the user's own)
+    let home = (dir.as_os_str().is_empty())
+        .then(|| std::env::var_os("USERPROFILE").map(PathBuf::from))
+        .flatten();
+    launch_shown(
+        &program,
+        &args,
+        home.as_deref().unwrap_or(dir),
+        SW_SHOWNORMAL,
+    )
 }
 
 /// Where Windows keeps its accent's palette.

@@ -648,6 +648,37 @@ fn ctrl_shift_f_leaves_the_connection_of_the_pane() {
 }
 
 #[test]
+fn ctrl_alt_t_on_an_sftp_pane_is_ssh_in_its_folder() {
+    let (mut core, _) = core();
+    on_vps(&mut core);
+    let job = core
+        .act(crate::keymap::Action::OpenTerminal, 10, 1)
+        .terminal
+        .unwrap();
+    // the terminal starts in the last local folder of the tab
+    assert_eq!(job.dir, PathBuf::from(r"D:\Projets"));
+    let ssh = job.ssh.expect("ssh on the server");
+    assert_eq!(
+        (
+            ssh.host.as_str(),
+            ssh.port,
+            ssh.user.as_str(),
+            ssh.key,
+            ssh.dir.as_str()
+        ),
+        ("vps-prod.exemple.fr", 22, "deploy", None, "/var/www/css")
+    );
+    // on a local folder, the terminal as before
+    core.act(crate::keymap::Action::Disconnect, 10, 1);
+    let job = core
+        .act(crate::keymap::Action::OpenTerminal, 10, 1)
+        .terminal
+        .unwrap();
+    assert!(job.ssh.is_none());
+    assert_eq!(job.dir, PathBuf::from(r"D:\Projets"));
+}
+
+#[test]
 fn leaving_with_copies_under_way_asks_first() {
     let (mut core, _) = core();
     let op = copy_through_vps(&mut core);
