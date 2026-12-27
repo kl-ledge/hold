@@ -101,6 +101,9 @@ pub(crate) struct Accounts {
     /// The listings started again by an account Windows took: refused still, it is the share's
     /// doing.
     again: Vec<(TabId, u64)>,
+    /// The servers, in lower case, whose Windows password was forgotten (« Oublier le mot de
+    /// passe de nas retenu par Windows », PR 5): Hold's accesses close once their copies are over.
+    pub(super) servers_closing: Vec<String>,
 }
 
 /// The share of `dir`, or the server alone, with the server's name.
@@ -391,6 +394,7 @@ impl Core {
     /// The copies of the server of a window waiting to close Hold's access are over (done,
     /// failed or cancelled): the access closes and the account is tried again.
     pub(super) fn close_when_free(&mut self, fx: &mut Effects) {
+        self.close_servers_when_free(fx);
         let free = self.accounts.asks.iter().position(|a| {
             a.closing.is_some() && self.copies_on_server(&a.server.to_lowercase()) == 0
         });
@@ -408,15 +412,7 @@ impl Core {
         let ask = &self.accounts.asks[at];
         let (server, shown) = (ask.server.to_lowercase(), ask.shown);
         let waiting = ask.listing().then_some(ask.tab);
-        let off = |path: &Path| {
-            crate::remote::RemoteLocation::from_path(path).is_none()
-                && address_of(path).is_none_or(|(_, s)| s.to_lowercase() != server)
-        };
-        for (p, t) in self.tabs_on_server(&server) {
-            if Some(self.tab(p, t).id) != waiting {
-                self.tab_back(p, t, &off, fx);
-            }
-        }
+        self.leave_server(&server, waiting, fx);
         let ask = &mut self.accounts.asks[at];
         ask.conflict = None;
         ask.trying = true;
@@ -429,6 +425,20 @@ impl Core {
             remember: ask.remember,
         });
         self.follow_preview(fx);
+    }
+
+    /// The tabs on `server` (in lower case) but `keep` go back to a local folder: Hold's access
+    /// to it closes.
+    pub(super) fn leave_server(&mut self, server: &str, keep: Option<TabId>, fx: &mut Effects) {
+        let off = |path: &Path| {
+            crate::remote::RemoteLocation::from_path(path).is_none()
+                && address_of(path).is_none_or(|(_, s)| s.to_lowercase() != server)
+        };
+        for (p, t) in self.tabs_on_server(server) {
+            if Some(self.tab(p, t).id) != keep {
+                self.tab_back(p, t, &off, fx);
+            }
+        }
     }
 
     /// The listing `generation` of tab `tab` reached `step` on its way to an SMB server.

@@ -51,6 +51,7 @@ mod tags;
 mod trial;
 mod typed;
 mod watch;
+mod windows_account;
 
 #[cfg(test)]
 mod account_tests;
@@ -156,6 +157,8 @@ mod undo_tests;
 mod watch_tests;
 #[cfg(test)]
 mod window_tests;
+#[cfg(test)]
+mod windows_account_tests;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -230,7 +233,7 @@ pub use settings::{
     SettingsView, UiScaleStep,
 };
 pub use tab::View;
-pub use trial::{TrialFailure, TrialJob, TrialView};
+pub use trial::{TrialFailure, TrialJob, TrialView, Tried};
 pub use watch::WatchJob;
 
 pub(crate) use pane::Pane;
@@ -463,6 +466,9 @@ pub struct Effects {
     pub accounts: Vec<AccountJob>,
     /// Drive letters to give SMB shares, for the session only (decision 28).
     pub letters: Vec<LetterJob>,
+    /// SMB servers, in lower case, whose accesses opened by Hold close: « Oublier le mot de
+    /// passe de nas retenu par Windows » (PR 5), once that server's copies are over.
+    pub close_servers: Vec<String>,
     /// Sessions to open to remote connections (sources distantes).
     pub connect: Vec<ConnectJob>,
     /// Remote sessions to close: before the sessions to open.
@@ -585,6 +591,7 @@ impl Effects {
         self.passwords.extend(other.passwords);
         self.accounts.extend(other.accounts);
         self.letters.extend(other.letters);
+        self.close_servers.extend(other.close_servers);
         self.connect.extend(other.connect);
         self.disconnect.extend(other.disconnect);
         self.test.extend(other.test);
@@ -664,6 +671,7 @@ impl Effects {
             && self.passwords.is_empty()
             && self.accounts.is_empty()
             && self.letters.is_empty()
+            && self.close_servers.is_empty()
             && self.connect.is_empty()
             && self.disconnect.is_empty()
             && self.test.is_empty()
@@ -744,6 +752,9 @@ pub struct Env {
     /// Where the remote connections' secrets are kept: Windows' Credential Manager, or the
     /// store in memory of the tests and of Linux (sources distantes, decision 161).
     pub secrets: Arc<dyn crate::remote::SecretStore>,
+    /// What Windows is connected to, for « Mon compte Windows » (PR 5): Windows itself, or
+    /// the memory of the tests and of Linux.
+    pub windows: Arc<dyn crate::remote::WindowsUses>,
     /// The remote kinds offered: Hold's [`OFFERED_KINDS`](crate::remote::OFFERED_KINDS), empty
     /// until each kind's PR; tests give theirs.
     pub offered: &'static [crate::remote::RemoteKind],
@@ -759,6 +770,7 @@ impl Env {
             vars: Arc::new(NoVars),
             icons: Arc::new(crate::icons::PlainKinds),
             secrets: Arc::new(crate::remote::MemoryStore::default()),
+            windows: Arc::new(crate::remote::MemoryUses::default()),
             offered: crate::remote::OFFERED_KINDS,
         }
     }

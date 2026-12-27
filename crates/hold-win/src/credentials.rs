@@ -175,6 +175,39 @@ impl SecretStore for CredentialStore {
         // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-credwritew
         unsafe { CredWriteW(&credential, 0) }.map_err(|e| answer(&e))
     }
+
+    fn server_user(&self, server: &str) -> Result<Option<String>, StoreError> {
+        let name = wide(server);
+        let mut read: *mut CREDENTIALW = std::ptr::null_mut();
+        // SAFETY: `name` is NUL-terminated UTF-16 that outlives the call; `read` receives a
+        // buffer Windows allocates, freed by `CredFree` below.
+        // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-credreadw
+        let found = unsafe {
+            CredReadW(
+                PCWSTR(name.as_ptr()),
+                CRED_TYPE_DOMAIN_PASSWORD,
+                None,
+                &mut read,
+            )
+        };
+        match found {
+            Ok(()) => {}
+            Err(e) if not_found(&e) => return Ok(None),
+            Err(e) => return Err(answer(&e)),
+        }
+        // SAFETY: on success `read` points at a CREDENTIALW Windows filled (its blob, for this
+        // type, is never given to a process); its user is read, then it is freed once.
+        // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-credfree
+        unsafe {
+            let c = &*read;
+            let user = match c.UserName.is_null() {
+                true => None,
+                false => c.UserName.to_string().ok(),
+            };
+            CredFree(read.cast());
+            Ok(user.filter(|u| !u.is_empty()))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -278,28 +311,7 @@ mod tests {
 
     /// The user Windows keeps for the SMB server `server`, if it keeps one.
     fn server_user(server: &str) -> Option<String> {
-        let name = wide(server);
-        let mut read: *mut CREDENTIALW = std::ptr::null_mut();
-        // SAFETY: `name` is NUL-terminated UTF-16 that outlives the call; `read` receives a
-        // buffer Windows allocates, freed by `CredFree` below.
-        // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-credreadw
-        unsafe {
-            CredReadW(
-                PCWSTR(name.as_ptr()),
-                CRED_TYPE_DOMAIN_PASSWORD,
-                None,
-                &mut read,
-            )
-        }
-        .ok()?;
-        // SAFETY: on success `read` points at a CREDENTIALW Windows filled (its blob, for this
-        // type, is never given to a process); it is read, then freed once.
-        // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-credfree
-        unsafe {
-            let user = (*read).UserName.to_string().ok();
-            CredFree(read.cast());
-            user
-        }
+        CredentialStore.server_user(server).unwrap()
     }
 
     /// The SMB server's password (« Retenir », decision 17): written for its user, found under
