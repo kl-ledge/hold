@@ -802,6 +802,9 @@ pub struct Core {
     pub(crate) drag: Option<intents::DragMarks>,
     /// Where letters typed in a pane go (`letters`).
     pub(crate) letters: Letters,
+    /// The drive letters of SMB connections opened from the drives' window, given once their
+    /// share is read ([`Core::connection_open`]).
+    pub(crate) letters_after: Vec<LetterJob>,
     /// The function key bar is shown (`functionBar`).
     pub(crate) function_bar: bool,
     /// The program F4 opens files in (`editor`); `None` for Notepad.
@@ -914,6 +917,7 @@ impl Core {
             mark_run: None,
             drag: None,
             letters: settings.letters,
+            letters_after: Vec::new(),
             function_bar: settings.function_bar,
             editor: settings.editor.clone(),
             command_history: settings

@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use crate::listing::TabId;
+use crate::path;
 use crate::remote::connection::ConnectionSettings;
 use crate::remote::kind::is_offered;
 use crate::remote::session::{self, Refusal};
@@ -110,8 +111,8 @@ impl Core {
     /// A connection of the drives' window, by its digit, a click or Entrée: it opens in the
     /// pane whose active tab is `tab`, at its start folder ([`start_path`]); a locked tab opens
     /// it in a new tab, as a drive does. An SMB connection with a drive letter has it given for
-    /// the session too (decision 28, `Effects::letters`; the share still opens by its address).
-    /// Nothing for a connection gone or of a kind not offered.
+    /// the session once its share is read (decision 28, [`letter_after`](Self::letter_after); the
+    /// share still opens by its address). Nothing for a connection gone or of a kind not offered.
     pub fn connection_open(&mut self, tab: TabId, id: ConnectionId) -> Effects {
         let Some(c) = self.connection(id) else {
             return Effects::default();
@@ -130,8 +131,33 @@ impl Core {
             Some(p) => p.to_string_lossy().into_owned(),
             None => path,
         };
-        let mut fx = self.navigate(tab, &text);
-        fx.letters.extend(self.connection_letter(id));
-        fx
+        if let Some(job) = self.connection_letter(id) {
+            self.letters_after
+                .retain(|j| !path::same(&j.share, &job.share));
+            self.letters_after.push(job);
+        }
+        self.navigate(tab, &text)
+    }
+
+    /// Tab `tab` has read its folder (`read`) or failed to: a letter waiting for the share of
+    /// that folder is given ([`Effects::letters`]) or dropped. Never with the connection: a share
+    /// that asks for an account has its letter given by [`on_account`](Self::on_account), once
+    /// connected; one that does not answer gets none, and its alert keeps « Réessayer »
+    /// (review-qa2, PR 4).
+    pub(super) fn letter_after(&mut self, tab: TabId, read: bool, fx: &mut Effects) {
+        let Some((p, t)) = self.locate(tab) else {
+            return;
+        };
+        let here = self.tab(p, t).path().to_path_buf();
+        let under = |share: &std::path::Path| {
+            path::same(share, &here) || path::below(share, &here).is_some()
+        };
+        let Some(at) = self.letters_after.iter().position(|j| under(&j.share)) else {
+            return;
+        };
+        let job = self.letters_after.remove(at);
+        if read && self.tab(p, t).list.state == super::tab::ListState::Ready {
+            fx.letters.push(job);
+        }
     }
 }
