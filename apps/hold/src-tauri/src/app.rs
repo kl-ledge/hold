@@ -30,14 +30,19 @@ use hold_engine::agents::AgentSources;
 use hold_engine::archives::{ArchiveDirs, ArchiveSizes, Tables};
 use hold_engine::disk_usage::Measurer;
 use hold_engine::drives::{DrivesRefresher, REFRESH_EVERY};
+use hold_engine::edition::Editions;
 use hold_engine::finder::{FindIndex, Finder, LateIndex, NoIndex};
 use hold_engine::git::GitCommand;
-use hold_engine::hub::{FRAME, Hub, HubConfig, SearchConfig};
+use hold_engine::hub::{FRAME, Hub, HubConfig, RemoteConfig, SearchConfig};
 use hold_engine::icons::Icons;
+use hold_engine::remote_copy::{FreeSpace, Scratch};
+use hold_engine::remote_ops::Received;
 use hold_engine::settings_file::SettingsStart;
+use hold_engine::temp::TempDir;
 use hold_engine::windows::{
     ShellPainter, WinClip, WinDirs, WinDrives, WinDups, WinFacts, WinFind, WinMenu, WinOps,
-    WinPreview, WinSizes, WinWatch, search_start, sweep_temp, temp_dir,
+    WinPreview, WinSizes, WinWatch, free_at, mark_from_a_server, search_start, sweep_temp,
+    temp_dir,
 };
 use tauri::{App, AppHandle, Manager, WindowEvent};
 
@@ -96,6 +101,47 @@ fn index_dir() -> Option<PathBuf> {
 /// installer's folder, which an update empties. Without %LOCALAPPDATA% nothing is journaled.
 fn journal_dir() -> Option<PathBuf> {
     thumbs_dir()?.parent().map(|d| d.join("journal"))
+}
+
+/// The folder of F4's copies of a server's files (sources distantes):
+/// `%LOCALAPPDATA%\dev.hold.app\Édition` beside the journal, out of the installer's folder, which
+/// an update empties: a change not sent back yet must outlive it (decision 113 of the remote
+/// sources' spec). Without %LOCALAPPDATA%, F4 on a server is refused.
+fn editions_dir() -> Option<PathBuf> {
+    let local = std::env::var_os("LOCALAPPDATA")?;
+    Some(editions_dir_in(
+        &PathBuf::from(local),
+        cfg!(debug_assertions),
+    ))
+}
+
+/// [`editions_dir`] under `local`.
+fn editions_dir_in(local: &Path, debug: bool) -> PathBuf {
+    thumbs_dir_in(local, debug)
+        .parent()
+        .unwrap_or(local)
+        .join("Édition")
+}
+
+/// The remote sources (sources distantes): what this Hold speaks (`hold-remote`), where Enter
+/// receives a server's file before opening it, where F4 receives one to change it, and where a
+/// copy from one server to another passes. They are opened only for the kinds offered.
+fn remote_config(temp: &Arc<TempDir>) -> RemoteConfig {
+    let free = || Box::new(|p: &Path| free_at(p)) as FreeSpace;
+    RemoteConfig {
+        source: Arc::new(hold_remote::sources()),
+        received: Some(Received {
+            temp: temp.clone(),
+            mark: Box::new(mark_from_a_server),
+            free: free(),
+        }),
+        editions: editions_dir().map(Editions::new),
+        // (in this Hold's own temporary folder: what one that ended badly left goes with it)
+        scratch: Some(Scratch {
+            dir: temp.path().to_path_buf(),
+            free: free(),
+        }),
+    }
 }
 
 /// How long Hold waits, as it exits, for its operations to stop between two chunks.
@@ -362,8 +408,8 @@ pub fn setup(app: &mut App, started: Instant, asked: OpenRequest) -> tauri::Resu
         dirs.clone(),
         out,
         HubConfig {
-            // (no kind is offered yet: each kind's PR gives its source)
-            remote: None,
+            // (each kind's PR offers its own: until then, none is opened)
+            remote: Some(remote_config(&temp)),
             settings: start,
             trace,
             started,
@@ -639,5 +685,19 @@ mod tests {
             .parent()
             .map(|d| d.join("index"));
         assert_eq!(index, Some(local.join("dev.hold.app").join("index")));
+    }
+
+    #[test]
+    fn the_edited_copies_are_kept_out_of_the_installer_s_folder() {
+        let local = PathBuf::from(r"C:\Users\moi\AppData\Local");
+        assert_eq!(
+            editions_dir_in(&local, false),
+            local.join("dev.hold.app").join("Édition")
+        );
+        assert_eq!(
+            editions_dir_in(&local, true),
+            local.join("Hold-dev").join("Édition")
+        );
+        assert!(!editions_dir_in(&local, false).starts_with(local.join("Hold")));
     }
 }
