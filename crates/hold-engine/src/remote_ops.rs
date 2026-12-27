@@ -19,6 +19,11 @@ use crate::ops::{Looked, OpCtl, OpSource};
 use crate::remote::{RemoteDirs, RemoteError, Session};
 use crate::remote_copy::{self, Scratch};
 use crate::remote_journal::{self, Reconciled};
+use crate::temp::TempDir;
+
+/// What marks a copy received from a server as come from elsewhere (the mark of the web, on
+/// Windows): its programs then ask before running what is in it.
+pub type Mark = Box<dyn Fn(&Path) -> std::io::Result<()> + Send + Sync>;
 
 /// A remote path's session, and the path on its server.
 type OnServer = (Arc<dyn Session>, String);
@@ -36,6 +41,10 @@ pub struct RemoteOps {
     pub(crate) scratch: Option<Scratch>,
     /// Where the journals of the copies to a server are written; none: they are not.
     pub(crate) journals: Option<PathBuf>,
+    /// Where the files received to be opened go (Entrée); none: they are refused.
+    pub(crate) temp: Option<Arc<TempDir>>,
+    /// What marks them; none: they are not.
+    pub(crate) mark: Option<Mark>,
 }
 
 impl RemoteOps {
@@ -52,7 +61,18 @@ impl RemoteOps {
             pause: Box::new(std::thread::sleep),
             scratch: None,
             journals: None,
+            temp: None,
+            mark: None,
         }
+    }
+
+    /// The files received to be opened go to `temp` (« Recevoir index.html pour l'ouvrir »),
+    /// each marked by `mark` before it opens.
+    #[must_use]
+    pub fn with_temp(mut self, temp: Arc<TempDir>, mark: Option<Mark>) -> Self {
+        self.temp = Some(temp);
+        self.mark = mark;
+        self
     }
 
     /// The copies to a server note their steps in `dir` (« Coupure pendant la publication »).
@@ -207,6 +227,7 @@ fn run_remote(this: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
             }
         }
         Work::Transfer { .. } => return remote_copy::transfer(this, work, ctl),
+        Work::Receive { file, .. } => return receive(this, file, ctl),
         Work::Delete { sources, seen } => {
             for Source { path, name, .. } in sources {
                 let (session, at) = match this.session(path) {
@@ -292,6 +313,68 @@ fn add_part(all: &mut Outcome, part: Outcome) {
     all.changed += part.changed;
     all.seen.extend(part.seen);
     all.locked = all.locked.or(part.locked);
+}
+
+/// Enter on a file of a server: it is received in a read-only temporary copy of its own folder,
+/// marked as come from elsewhere, which then opens ([`Outcome::copy`]). Stopped or failed, the
+/// folder goes with what was received of it.
+fn receive(this: &RemoteOps, file: &Path, ctl: &OpCtl) -> Outcome {
+    let Some(temp) = &this.temp else {
+        return fatal(&RemoteError::Unsupported);
+    };
+    let (session, at) = match this.session(file) {
+        Some(Ok(found)) => found,
+        Some(Err(e)) => return fatal(&e),
+        None => return fatal(&RemoteError::Unsupported),
+    };
+    let name = last_name(&at);
+    let local = |e: std::io::Error| RemoteError::Local(e.to_string());
+    let received = (|| {
+        let folder = temp.folder().map_err(local)?;
+        let copy = folder.path().join(local_name(name));
+        let mut out = std::fs::File::create_new(&copy).map_err(local)?;
+        session.read(&at, 0, &mut out, &|| ctl.cancelled())?;
+        out.sync_all().map_err(local)?;
+        drop(out);
+        if let Some(mark) = &this.mark {
+            mark(&copy).map_err(local)?;
+        }
+        let mut read_only = std::fs::metadata(&copy).map_err(local)?.permissions();
+        read_only.set_readonly(true);
+        std::fs::set_permissions(&copy, read_only).map_err(local)?;
+        Ok::<_, RemoteError>((folder, copy))
+    })();
+    let mut outcome = Outcome::default();
+    match received {
+        // (stopped as it ended: the copy goes)
+        Ok(_) if ctl.cancelled() => outcome.cancelled = true,
+        Ok((folder, copy)) => {
+            folder.keep();
+            outcome.copy = Some(copy);
+        }
+        Err(RemoteError::Cancelled) => outcome.cancelled = true,
+        Err(e) => outcome.failed.push(failure(name, &e)),
+    }
+    outcome
+}
+
+/// A server's file name as one of Windows: what Windows refuses in a name becomes `_`, and a
+/// name it would read as another's (ending in a dot or a space) loses that end.
+fn local_name(name: &str) -> String {
+    let kept: String = name
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '\\' | '|' | '?' | '*' => '_',
+            c if (c as u32) < 32 => '_',
+            c => c,
+        })
+        .collect();
+    let kept = kept.trim_end_matches(['.', ' ']);
+    if kept.is_empty() {
+        "_".to_string()
+    } else {
+        kept.to_string()
+    }
 }
 
 /// One step of a Ctrl Z on a server. A rename goes back by the rename that never replaces:

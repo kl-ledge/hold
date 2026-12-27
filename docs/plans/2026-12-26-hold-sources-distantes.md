@@ -287,7 +287,8 @@ Prochain bloc libre après ce plan : 159. Un bloc épuisé se complète par pilo
   - [x] Poids sur `hold.exe` noté dans l'ADR 0008 : non mesurable tant que l'application ne dépend pas de `hold-remote` (PR 9), ni sans Windows.
   - [x] **Inerte :** SFTP n'est pas dans `offered_kinds`.
 - **PR 8 (F4 et copies temporaires, back).**
-  - [ ] Entrée, F3, Ctrl Q : copie sous `%TEMP%\Hold\<instance>\<id>\`, en lecture seule, effacée à la fermeture ; 2 Mo de texte et 16 Mo d'image au plus ; l'aperçu attend 300 ms.
+  - Coupée en deux par pilot-lead le 2026-12-27, chacune complète et verte seule : **PR 8a** (`feat/remote-edit`) les copies temporaires d'Entrée, F3 et Ctrl Q, et le journal d'édition avec ses règles d'effacement ; **PR 8b**, empilée sur la 8a, le renvoi de F4, la question à la fermeture, « Modifications non renvoyées » au lancement et la liste des anciens gardés.
+  - [x] Entrée, F3, Ctrl Q : copie sous `%TEMP%\Hold\<instance>\<id>\`, en lecture seule, effacée à la fermeture ; 2 Mo de texte et 16 Mo d'image au plus ; l'aperçu attend 300 ms. *(PR 8a : Entrée reçoit la copie ; Ctrl Q et F3 lisent en mémoire, sans rien écrire sur le disque. L'application branche le dossier temporaire et la marque de zone dans la PR 9.)*
   - [ ] F4 : copie sous `%LOCALAPPDATA%\Hold\Édition\<id d'édition>\`, `edition.json` écrit avant l'éditeur, verrou `.instance`.
   - [ ] Renvoi à chaque enregistrement, un à la fois, contrôle du serveur avant (ETag, `check-file`, ou relecture et SHA-256 jusqu'à 16 Mo), les trois réponses de la spec.
   - [ ] Ce qui est effacé, et seulement cela ; la question à la fermeture ; « Modifications non renvoyées » au lancement, avec et sans journal.

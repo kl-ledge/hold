@@ -194,7 +194,10 @@ impl Work {
             // (put in its place at once: the archive is a file written)
             Work::EditArchive { archive, .. } => t.written.push(archive.clone()),
             Work::Steps(steps) => steps.iter().for_each(|s| t.step(s)),
-            Work::Delete { .. } | Work::OpenMember { .. } | Work::Check { .. } => {}
+            Work::Delete { .. }
+            | Work::OpenMember { .. }
+            | Work::Receive { .. }
+            | Work::Check { .. } => {}
         }
         t
     }

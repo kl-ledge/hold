@@ -212,6 +212,12 @@ pub const PROGRAM_IN_ARCHIVE: &str = "ce programme est dans une archive.";
 pub const PROGRAM_NOT_RUN: &str =
     "Ce programme est dans une archive : extrayez-le d'abord pour le lancer.";
 
+/// Why a program of a server (SFTP, FTP, S3) is not opened: nothing is received
+/// (design-ux, PR 8a). `name` is the pane's chip's, the connection's or the host's.
+pub fn program_on_server(name: &str) -> String {
+    format!("Ce programme est sur {name} : copiez-le d'abord dans un dossier local pour le lancer.")
+}
+
 /// An agent's operation on an archive whose password is not known: nobody is asked for it.
 pub const ARCHIVE_LOCKED: &str = "Archive protégée par un mot de passe";
 

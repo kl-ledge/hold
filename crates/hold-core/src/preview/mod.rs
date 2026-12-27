@@ -16,6 +16,9 @@ use crate::entry::{EntryKind, split_name_and_ext};
 
 /// How much of a text file is shown.
 pub const TEXT_MAX: u64 = 2 << 20;
+/// The most of an image of a server (SFTP, FTP, S3) the previews read; past it, its details.
+/// (A text of a server is read as far as [`TEXT_MAX`], as one of the disk.)
+pub const REMOTE_IMAGE_MAX: u64 = 16 << 20;
 /// Above this size, the view does not draw an image itself.
 pub const IMAGE_MAX_BYTES: u64 = 64 << 20;
 /// Above this many pixels, the view does not draw an image itself.
