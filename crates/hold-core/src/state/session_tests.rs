@@ -398,6 +398,84 @@ fn a_changed_key_is_replaced_only_after_a_second_confirmation() {
 }
 
 #[test]
+fn a_refused_certificate_is_trusted_only_after_a_second_confirmation_and_noted() {
+    use crate::remote::certificate::{BadCertificate, CertReason};
+    let (mut core, _) = core();
+    let attempt = go(&mut core, www("/var/www")).connect[0].attempt;
+    let fingerprint = crate::remote::certificate::fingerprint(&[0xAB; 32]);
+    core.on_remote_open(
+        C1,
+        attempt,
+        Err(Refusal::Certificate(Box::new(BadCertificate {
+            host: "vps-prod.exemple.fr".into(),
+            name: "*.autre.fr".into(),
+            valid_from: "13/08/2026".into(),
+            valid_to: "12/11/2027".into(),
+            fingerprint: fingerprint.clone(),
+            reasons: vec![
+                CertReason::SelfSigned,
+                CertReason::WrongName {
+                    issued_for: "*.autre.fr".into(),
+                    expected: "vps-prod.exemple.fr".into(),
+                },
+            ],
+            trust_changed: false,
+        }))),
+    );
+    let q = question(&core);
+    assert_eq!(q.kind, RemoteQuestionKind::Certificate);
+    assert_eq!(
+        q.title,
+        "Le certificat de vps-prod.exemple.fr n'est pas valide"
+    );
+    assert_eq!(
+        q.text.before,
+        "Le certificat est émis pour *.autre.fr, pas pour vps-prod.exemple.fr. Le certificat est signé par le serveur lui-même. Hold ne s'est pas connecté."
+    );
+    assert!(q.warn && q.cancel_default && !q.danger);
+    assert_eq!(
+        (q.confirm.as_str(), q.cancel.as_str()),
+        ("Faire confiance à ce certificat…", "Ne pas se connecter")
+    );
+    let labels: Vec<_> = q.keys.iter().map(|k| (k.label.as_str(), k.coral)).collect();
+    assert_eq!(
+        labels,
+        [
+            ("Nom", true),
+            ("Valide", false),
+            ("SHA-256", false),
+            ("\u{a0}", false)
+        ]
+    );
+    assert_eq!(q.keys[1].value, "du 13/08/2026 au 12/11/2027");
+    assert_eq!(
+        format!("{}:{}", q.keys[2].value, q.keys[3].value),
+        fingerprint
+    );
+    assert!(
+        core.remote_trust(C1, q.attempt).connect.is_empty(),
+        "asks again"
+    );
+    let q = question(&core);
+    assert_eq!(
+        (q.confirm.as_str(), q.danger),
+        ("Faire confiance et se connecter", true)
+    );
+    let fx = core.remote_trust(C1, q.attempt);
+    // the session connects with the trust noted; the connection keeps it (`trustedCert`)
+    assert_eq!(fx.connect[0].trust, None);
+    assert_eq!(
+        fx.connect[0].connection.trusted_cert.as_deref(),
+        Some(fingerprint.as_str())
+    );
+    assert_eq!(
+        core.connection(C1).unwrap().trusted_cert.as_deref(),
+        Some(fingerprint.as_str())
+    );
+    assert_eq!(session(&core).question, None);
+}
+
+#[test]
 fn cancelling_leaves_the_tab_where_it_was_without_an_alert() {
     let (mut core, _) = core();
     let attempt = go(&mut core, www("/var/www")).connect[0].attempt;
