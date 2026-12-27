@@ -69,12 +69,12 @@ const connections: ConnectionsView = {
  * @param more - `go`, `openIn`.
  * @returns What the test reads.
  */
-async function shown(more: { go?: SettingsGo | null; openIn?: ((id: string) => void) | null } = {}) {
+async function shown(more: { go?: SettingsGo | null; openIn?: ((id: string) => void) | null; view?: ConnectionsView } = {}) {
   const close = vi.fn();
   const guard = { current: null };
   const view = render(
     <ConnectionsSection
-      connections={connections}
+      connections={more.view ?? connections}
       offered={["smb"]}
       go={more.go ?? null}
       locked={false}
@@ -264,12 +264,52 @@ test("« Créer » shows the line Rust gives, as « Appliquer » does (owner, e9
   fireEvent.change(screen.getByRole("textbox", { name: "Adresse" }), { target: { value: "\\\\nas\\photos" } });
   answer.next = {
     id: null,
-    line: "Créé. Windows reste connecté à nas avec NAS\\jdupont par le lecteur Z: : Hold utilisera ce compte tant que cet accès est ouvert.",
+    line: null,
+    spans: [
+      { text: "Créé. Windows reste connecté à ", mono: false },
+      { text: "nas", mono: true },
+      { text: " avec ", mono: false },
+      { text: "NAS\\jdupont", mono: true },
+      { text: " par le lecteur ", mono: false },
+      { text: "Z:", mono: true },
+      { text: " : Hold utilisera ce compte tant que cet accès est ouvert.", mono: false },
+    ],
     refusals: [],
     gone: false,
   };
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Créer" })));
-  expect(screen.getByRole("status").textContent).toMatch(/^Créé\. Windows reste connecté à nas/);
+  const status = screen.getByRole("status");
+  expect(status.textContent).toBe(
+    "Créé. Windows reste connecté à nas avec NAS\\jdupont par le lecteur Z: : Hold utilisera ce compte tant que cet accès est ouvert.",
+  );
+  // the server, the account and the letter in Geist Mono (design-ux, 14:57Z)
+  expect([...status.querySelectorAll(".hold-conn-mono")].map((m) => m.textContent)).toEqual(["nas", "NAS\\jdupont", "Z:"]);
+});
+
+test("« Tester »'s SMB line in pieces: the account and the share in Geist Mono, the line's text as its title", async () => {
+  const before = "Connexion réussie avec ";
+  await shown({
+    view: {
+      ...connections,
+      trial: {
+        button: "Tester",
+        busy: false,
+        line: { before: "Connexion réussie avec NAS\\jdupont : 2 312 éléments dans ", subject: "\\\\nas\\photos", after: "." },
+        spans: [
+          { text: before, mono: false },
+          { text: "NAS\\jdupont", mono: true },
+          { text: " : 2 312 éléments dans ", mono: false },
+          { text: "\\\\nas\\photos", mono: true },
+          { text: ".", mono: false },
+        ],
+        failed: false,
+      },
+    },
+  });
+  await act(async () => fireEvent.click(screen.getByText("photos (nas)")));
+  const status = screen.getByRole("status");
+  expect(status.textContent).toBe("Connexion réussie avec NAS\\jdupont : 2 312 éléments dans \\\\nas\\photos.");
+  expect([...status.querySelectorAll(".hold-conn-mono")].map((m) => m.textContent)).toEqual(["NAS\\jdupont", "\\\\nas\\photos"]);
 });
 
 test("« Mon compte Windows » with another account kept by Windows: the box, unticked, sent at « Appliquer » (owner, e91df7b6, A)", async () => {

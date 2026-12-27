@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react";
 import { intents } from "../lib/ipc";
-import type { Alert, ConnectionsView, ConnectionView, FieldError, FormAnswer, FormField, RemoteKind, SettingsGo } from "../lib/snapshot";
+import type { Alert, ConnectionsView, ConnectionView, FieldError, FormAnswer, FormField, RemoteKind, SettingsGo, Span } from "../lib/snapshot";
 import { Check, Segmented, Select, type Choice } from "./controls";
 
 /** Section Connexions' lead (mockup `Reglages.dc.html`, without « Importer depuis Total Commander », a later PR). */
@@ -163,7 +163,8 @@ export function ConnectionsSection({
   const [kept, setKept] = useState<string | null>(null);
   const [forgetServer, setForgetServer] = useState(false);
   const [refusals, setRefusals] = useState<FieldError[]>([]);
-  const [line, setLine] = useState<string | null>(null);
+  // the result line of « Créer » / « Appliquer »: its text, and its pieces when Rust gives them (owner, e91df7b6, B)
+  const [line, setLine] = useState<{ text: string; spans: Span[] | null } | null>(null);
   const [nameTouched, setNameTouched] = useState(false);
   const [filter, setFilter] = useState("");
   const [ask, setAsk] = useState<Ask | null>(null);
@@ -304,7 +305,7 @@ export function ConnectionsSection({
       // created: its form, « Ouvrir dans le volet » active again (design-ux, 6)
       show({ kind: "saved", id: answer.id });
       // « Créé. », and what Windows keeps (decision of the owner, e91df7b6, B), when Rust says it
-      setLine(answer.line);
+      setLine(answerLine(answer));
     } else if (draft) {
       setBase(JSON.stringify(sent(draft)));
       setPassword("");
@@ -312,7 +313,7 @@ export function ConnectionsSection({
         setForgetServer(false);
         setKept(null);
       }
-      setLine(answer.line);
+      setLine(answerLine(answer));
     }
     then?.();
   };
@@ -458,7 +459,8 @@ export function ConnectionsSection({
 
   const newRow = chosen?.kind === "type" || isNew;
   const trial = connections.trial;
-  const status = chosen?.kind === "type" ? chooseText(cards.length) : (line ?? (trial?.line ? alertText(trial.line) : NOT_TESTED));
+  const status = chosen?.kind === "type" ? chooseText(cards.length) : (line?.text ?? (trial?.line ? alertText(trial.line) : NOT_TESTED));
+  const statusSpans = chosen?.kind === "type" ? null : line ? line.spans : trial?.line ? (trial.spans ?? null) : null;
   const statusFailed = chosen?.kind !== "type" && !line && Boolean(trial?.failed);
   const refusal = (field: FormField) => refusals.find((r) => r.field === field)?.text;
 
@@ -624,7 +626,7 @@ export function ConnectionsSection({
             </button>
           )}
           <span className="hold-conn-status" role="status" data-failed={statusFailed || undefined} title={status}>
-            {status}
+            {statusSpans ? statusSpans.map((piece, i) => (piece.mono ? <Mono key={i}>{piece.text}</Mono> : piece.text)) : status}
           </span>
           {chosen?.kind !== "type" && draft && (
             <button type="button" className="hold-conn-button" disabled={isNew || !openIn} onClick={() => savedId && leave(() => openIn?.(savedId))}>
@@ -881,6 +883,17 @@ function ConnectionForm({
       </div>
     </>
   );
+}
+
+/**
+ * The result line of an answer of « Créer » or « Appliquer »: the pieces Rust gives (the line Windows gives, B), else
+ * its plain line; none for neither.
+ * @param answer - The answer.
+ * @returns The line, or `null`.
+ */
+function answerLine(answer: FormAnswer): { text: string; spans: Span[] | null } | null {
+  if (answer.spans?.length) return { text: answer.spans.map((s) => s.text).join(""), spans: answer.spans };
+  return answer.line === null ? null : { text: answer.line, spans: null };
 }
 
 /**

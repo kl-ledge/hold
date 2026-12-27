@@ -351,8 +351,14 @@ function isTrial(value: unknown): value is TrialView {
     typeof value.button === "string" &&
     typeof value.busy === "boolean" &&
     (value.line === null || isAlert(value.line)) &&
+    (value.spans === undefined || (Array.isArray(value.spans) && value.spans.every(isLinePiece))) &&
     typeof value.failed === "boolean"
   );
+}
+
+/** A piece of a status line (`hold_core::messages::Span`): its text, in Geist Mono when `mono`. */
+function isLinePiece(value: unknown): boolean {
+  return isRecord(value) && typeof value.text === "string" && typeof value.mono === "boolean";
 }
 
 function isFavorite(value: unknown): value is FavoriteView {
