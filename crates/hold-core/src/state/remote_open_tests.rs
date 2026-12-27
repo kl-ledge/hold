@@ -248,23 +248,27 @@ fn an_smb_connection_s_letter_is_given_once_its_share_is_read() {
     let feed = Feed::of(&core.connection_open(tab, C1));
     let fx = feed.fail(&mut core, ListError::Account);
     assert!(fx.letters.is_empty(), "not while the window waits");
-    assert!(core.letters_after.is_empty(), "dropped");
     let shown = core.snapshot().dialog.expect("the account's window").shown;
     assert_eq!(tab_view(&core).alert, None, "no alert under the window");
     let fx = core.on_account(shown, Ok(true));
     assert_eq!(fx.letters.len(), 1, "given once connected");
+    assert!(core.letters_after.is_empty(), "no longer waiting");
     let mut feed = Feed::of(&fx);
     feed.batch(&mut core, vec![dir("2026")], true);
     assert!(core.on_listed(feed.job.tab).letters.is_empty(), "not twice");
     assert_eq!(tab_view(&core).alert, None, "no letter alert");
-    // a share that does not answer: no letter, its alert stays the listing's own
+    // a share that does not answer: no letter, its alert stays the listing's own; the letter
+    // waits, and the share read later (going back to it) has it given (review-qa2)
     let mut core = core_with(json!("z"));
     let tab = tab_view(&core).id;
     let feed = Feed::of(&core.connection_open(tab, C1));
     let fx = feed.fail(&mut core, ListError::ServerSilent);
-    assert!(fx.letters.is_empty() && core.letters_after.is_empty());
+    assert!(fx.letters.is_empty(), "not on the failure");
     let alert = tab_view(&core).alert.expect("the listing's alert").text();
     assert!(!alert.contains("lettre"), "{alert}");
+    let mut feed = Feed::of(&core.navigate(tab, r"\\nas\photos"));
+    feed.batch(&mut core, vec![dir("2026")], true);
+    assert_eq!(core.on_listed(feed.job.tab).letters.len(), 1, "read later");
     // without a letter, or another kind
     let mut core = core_with(serde_json::Value::Null);
     let tab = tab_view(&core).id;
