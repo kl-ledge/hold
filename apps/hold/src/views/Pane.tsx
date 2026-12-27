@@ -238,23 +238,21 @@ export function Pane({
         />
       )}
       {tab.results?.excludedLine && <div className="hold-results-note">{tab.results.excludedLine}</div>}
+      {tab.view === "details" && <ColumnHeaders tab={tab} cells={cells} aside={aside} columns={columns} onPull={onPull} />}
       {tab.connecting ? (
-        // (keyed by the tab: another tab joining a server waits its own 300 ms)
+        // (in the list's place, under its headers; keyed by the tab: another tab joining a server waits its own 300 ms)
         <ConnectingCard key={tab.id} connecting={tab.connecting} onCancel={cancelOf(tab.connecting)} />
       ) : tab.view === "details" ? (
-        <>
-          <ColumnHeaders tab={tab} cells={cells} aside={aside} columns={columns} onPull={onPull} />
-          <FileList
-            tab={tab}
-            cells={cells}
-            extAside={aside.some((c) => c.id === "ext")}
-            colors={colors}
-            cache={cache}
-            flash={flash}
-            onLayout={onLayout}
-            steer={steer}
-          />
-        </>
+        <FileList
+          tab={tab}
+          cells={cells}
+          extAside={aside.some((c) => c.id === "ext")}
+          colors={colors}
+          cache={cache}
+          flash={flash}
+          onLayout={onLayout}
+          steer={steer}
+        />
       ) : (
         <IconGrid tab={tab} colors={colors} cache={cache} flash={flash} onLayout={onLayout} steer={steer} />
       )}
