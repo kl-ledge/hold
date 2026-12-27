@@ -94,6 +94,7 @@ pub fn title(work: &Work) -> String {
             format!("{} → {}", what_members(members), dest.to_string_lossy())
         }
         Work::OpenMember { member, .. } => format!("Extraire {} pour l'ouvrir", member.name()),
+        Work::Receive { file, .. } => format!("Recevoir {} pour l'ouvrir", name_of(file)),
         Work::Compress { dest, .. } => format!("Compresser → {}", name_of(dest)),
         Work::EditArchive { archive, .. } => format!("Mise à jour de {}", name_of(archive)),
         Work::Unpack { archives, dest, .. } => {
@@ -150,6 +151,7 @@ pub fn done_detail(work: &Work, title: &str) -> String {
         }
         | Work::Extract { .. } => format!("Copié : {title}"),
         Work::OpenMember { member, .. } => format!("Extrait : {}", member.name()),
+        Work::Receive { file, .. } => format!("Reçu : {}", name_of(file)),
         Work::Transfer {
             mode: Mode::Move,
             sources,
@@ -255,6 +257,8 @@ pub(crate) fn not_done_word(work: &Work, plural: bool) -> &'static str {
         (Work::Extract { .. } | Work::OpenMember { .. } | Work::Unpack { .. }, true) => {
             "non extraits"
         }
+        (Work::Receive { .. }, false) => "non reçu",
+        (Work::Receive { .. }, true) => "non reçus",
         (Work::Compress { .. }, false) => "non compressé",
         (Work::Compress { .. }, true) => "non compressés",
         (Work::Steps(_), false) => "non annulé",

@@ -981,3 +981,72 @@ fn a_secret_typed_for_a_test_never_reaches_the_snapshot() {
     let shown = serde_json::to_string(&core.snapshot()).unwrap();
     assert!(!shown.contains(typed) && !shown.contains(PASSWORD));
 }
+
+/// vps-prod's `/var/www/css`, listed with `names`, the cursor on `name`.
+fn on_vps_file(core: &mut Core, names: &[&str], name: &str) {
+    let attempt = go(core, www("/var/www")).connect[0].attempt;
+    core.on_remote_open(C1, attempt, Ok(()));
+    let fx = go(core, www("/var/www/css"));
+    let entries = names.iter().map(|n| file(n, 6)).collect();
+    Feed::of(&fx).batch(core, entries, true);
+    let (p, t) = core.active();
+    // (a server's folder has its `..` row only when it has one)
+    let up = u32::from(core.tab(p, t).up());
+    let row = names.iter().position(|n| *n == name).unwrap() as u32 + up;
+    core.tab_mut(p, t).cursor.row = row;
+}
+
+#[test]
+fn enter_on_a_file_of_a_server_receives_it_then_opens_the_copy() {
+    let (mut core, _) = core();
+    on_vps_file(&mut core, &["index.html", "site.css"], "site.css");
+    let fx = core.act(crate::keymap::Action::Open, 10, 1);
+    assert!(fx.open.is_empty(), "nothing opens before it is received");
+    let job = &fx.ops[0];
+    assert_eq!(
+        job.work,
+        crate::ops::Work::Receive {
+            file: www("/var/www/css/site.css"),
+            size: 6
+        }
+    );
+    // « Recevoir site.css pour l'ouvrir »
+    assert_eq!(
+        crate::ops::messages::title(&job.work),
+        "Recevoir site.css pour l'ouvrir"
+    );
+    let id = job.id;
+    let lanes = crate::ops::queue::Lanes {
+        connections: vec![C1],
+        ..Default::default()
+    };
+    core.on_op_lanes(id, lanes);
+    let copy = PathBuf::from(r"C:\Temp\Hold\1-2\1\site.css");
+    let fx = core.on_op_done(
+        id,
+        crate::ops::Outcome {
+            copy: Some(copy.clone()),
+            ..Default::default()
+        },
+    );
+    assert_eq!(fx.open.len(), 1);
+    assert_eq!(fx.open[0].path, copy);
+    assert_eq!(fx.open[0].name, "site.css");
+    assert!(fx.open[0].from_archive, "a read-only temporary copy");
+    // (nothing to undo: it changed nothing of the person's)
+    assert!(!core.snapshot().ops.can_undo);
+}
+
+#[test]
+fn enter_on_a_program_of_a_server_receives_nothing_and_says_why() {
+    let (mut core, _) = core();
+    on_vps_file(&mut core, &["deploy.bat", "setup.exe"], "setup.exe");
+    let fx = core.act(crate::keymap::Action::Open, 10, 1);
+    assert!(fx.ops.is_empty() && fx.open.is_empty(), "{fx:?}");
+    assert_eq!(
+        tab_view(&core).alert.map(|a| a.text()).as_deref(),
+        Some(
+            "Ce programme est sur vps-prod : copiez-le d'abord dans un dossier local pour le lancer."
+        )
+    );
+}

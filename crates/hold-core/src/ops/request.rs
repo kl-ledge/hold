@@ -217,6 +217,15 @@ pub enum Work {
         /// The file.
         member: Member,
     },
+    /// Receives a file of a server (SFTP, FTP, S3) in a read-only temporary copy, which is then
+    /// opened with its default program ([`Outcome::copy`]). Not undone: it leaves nothing of the
+    /// person's.
+    Receive {
+        /// The file, `<sftp c1>/…`.
+        file: PathBuf,
+        /// Its size, as listed.
+        size: u64,
+    },
     /// A new archive of `sources` (Alt F5). Nothing that is there is replaced: a name taken gives
     /// `photos (2).zip`.
     Compress {
@@ -545,6 +554,7 @@ impl Work {
             Work::OpenMember { archive, .. } | Work::EditArchive { archive, .. } => {
                 path::parent(archive)
             }
+            Work::Receive { file, .. } => path::parent(file),
             Work::Check { archives } => path::parent(archives.first()?),
             Work::Steps(steps) => path::parent(match steps.first()? {
                 Step::Recycle(path, _)
@@ -572,6 +582,7 @@ impl Work {
             // (the members are no paths of the disk)
             Work::Extract { archive, dest, .. } => vec![archive.clone(), dest.clone()],
             Work::OpenMember { archive, .. } => vec![archive.clone()],
+            Work::Receive { file, .. } => vec![file.clone()],
             // (what is added, then the archive written)
             Work::EditArchive { archive, edit } => {
                 let mut all = match edit {
