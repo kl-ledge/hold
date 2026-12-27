@@ -352,8 +352,17 @@ test("favoriteAt finds a favourite in a group, by Windows' comparison", () => {
 test("Connexions: kind icon, name and kind; a click opens the connection in the active pane; its row lit; « + » when given", () => {
   const connections = {
     list: [
-      { id: "c1", name: "vps-prod", kind: "sftp" as const, group: null, address: "deploy@vps-prod.exemple.fr", letter: null, inDrives: false },
-      { id: "c2", name: "photos", kind: "smb" as const, group: null, address: "\\\\nas\\photos", letter: null, inDrives: false },
+      {
+        id: "c1",
+        name: "vps-prod",
+        kind: "sftp" as const,
+        group: null,
+        address: "deploy@vps-prod.exemple.fr",
+        letter: null,
+        inDrives: false,
+        ftps: false,
+      },
+      { id: "c2", name: "photos", kind: "smb" as const, group: null, address: "\\\\nas\\photos", letter: null, inDrives: false, ftps: false },
     ],
     groups: [],
     sessions: [],
@@ -378,6 +387,46 @@ test("Connexions: kind icon, name and kind; a click opens the connection in the 
   expect(sent("connection_open")).toEqual([{ tab: 2, id: "c1" }]);
   fireEvent.click(part.getByRole("button", { name: "Nouvelle connexion" }));
   expect(onNew).toHaveBeenCalled();
+});
+
+test("a connection opens in a new tab by Ctrl click or the middle button; its right click gives where it opens", () => {
+  const connections = {
+    list: [
+      {
+        id: "c1",
+        name: "vps-prod",
+        kind: "sftp" as const,
+        group: null,
+        address: "deploy@vps-prod.exemple.fr",
+        letter: null,
+        inDrives: false,
+        ftps: false,
+      },
+    ],
+    groups: [],
+    sessions: [],
+    trial: null,
+  };
+  const { container, getByRole } = render(
+    <Sidebar {...props} other={5} view={filled({}, { sections: [section("connections")] })} connections={connections} offeredKinds={["sftp"]} />,
+  );
+  const row = container.querySelector<HTMLElement>('section[aria-label="Connexions"] .hold-side-row')!;
+  fireEvent.click(row, { ctrlKey: true });
+  fireEvent(row, new MouseEvent("auxclick", { bubbles: true, button: 1 }));
+  expect(sent("connection_open_tab")).toEqual([
+    { tab: 2, id: "c1" },
+    { tab: 2, id: "c1" },
+  ]);
+  expect(sent("connection_open")).toEqual([]);
+  fireEvent.contextMenu(row);
+  const menu = getByRole("menu", { name: "Connexion" });
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((i) => i.textContent),
+  ).toEqual(["Ouvrir", "Ouvrir dans un nouvel onglet", "Ouvrir dans l’autre volet"]);
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Ouvrir dans l’autre volet" }));
+  expect(sent("connection_open")).toEqual([{ tab: 5, id: "c1" }]);
 });
 
 test("Connexions has no « + » until Paramètres has its section", () => {

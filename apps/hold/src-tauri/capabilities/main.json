@@ -34,6 +34,7 @@
     "allow-tab-lock",
     "allow-drive-open",
     "allow-connection-open",
+    "allow-connection-open-tab",
     "allow-connection-delete-question",
     "allow-connection-delete-forget",
     "allow-connection-delete",

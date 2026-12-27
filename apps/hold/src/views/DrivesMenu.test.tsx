@@ -114,6 +114,7 @@ const conn = (id: string, name: string, kind: ConnectionView["kind"], address: s
   address,
   letter: null,
   inDrives: false,
+  ftps: false,
 });
 const connections = (list: ConnectionView[], open: string[] = []): ConnectionsView => ({
   list,

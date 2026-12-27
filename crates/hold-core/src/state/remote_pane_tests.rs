@@ -288,3 +288,23 @@ fn an_smb_connection_whose_letter_is_connected_is_a_drive() {
         "Z: on another share"
     );
 }
+
+/// An FTP connection that encrypts is « FTPS » in the sidebar and the drives' window, a plain one
+/// « FTP » (spec l.169, design-ux, PR 6): the snapshot says which.
+#[test]
+fn an_ftp_connection_says_whether_it_encrypts() {
+    let settings = Settings {
+        connections: json!([
+            { "id": "c1", "name": "ovh-perso", "kind": "ftp", "host": "ftp.exemple.fr" },
+            { "id": "c2", "name": "vieux", "kind": "ftp", "host": "ftp.exemple.fr", "tls": "implicit" },
+            { "id": "c3", "name": "clair", "kind": "ftp", "host": "ftp.exemple.fr", "tls": "none" },
+            { "id": "c4", "name": "vps", "kind": "sftp", "host": "vps.exemple.fr" },
+        ]),
+        ..Settings::default()
+    };
+    let core = Core::new(settings, PathBuf::from(r"D:\Projets"), Env::plain());
+    let ftps: Vec<_> = (core.snapshot().connections.list.iter())
+        .map(|c| c.ftps)
+        .collect();
+    assert_eq!(ftps, [true, true, false, false]);
+}

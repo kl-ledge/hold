@@ -78,7 +78,9 @@ test("what was just copied lights up: its row in both views, the path line for t
 });
 
 const sessionOf = (state: SessionState, more: Partial<SessionView> = {}): ConnectionsView => ({
-  list: [{ id: "c1", name: "vps-prod", kind: "sftp", group: null, address: "deploy@vps-prod.exemple.fr", letter: null, inDrives: false }],
+  list: [
+    { id: "c1", name: "vps-prod", kind: "sftp", group: null, address: "deploy@vps-prod.exemple.fr", letter: null, inDrives: false, ftps: false },
+  ],
   groups: [],
   sessions: [
     {

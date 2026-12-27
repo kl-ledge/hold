@@ -1083,6 +1083,8 @@ export interface ConnectionView {
   letter: string | null;
   /** Windows has that letter on the share: a drive of LECTEURS, not in CONNEXIONS (spec l. 82). */
   inDrives: boolean;
+  /** An FTP connection that encrypts (FTPS explicit or implicit): « FTPS »; « FTP » for plain FTP. */
+  ftps: boolean;
 }
 
 /** How a remote connection's session is: connecting at a step (as the kind words it), open, slow, lost with the tries made (3: only « Reconnecter » is left). */

@@ -66,6 +66,7 @@ const connections: ConnectionsView = {
       address: "\\\\srv\\depot",
       letter: null,
       inDrives: false,
+      ftps: false,
     },
     {
       id: "c1",
@@ -75,6 +76,7 @@ const connections: ConnectionsView = {
       address: "\\\\nas\\photos · NAS\\jdupont",
       letter: null,
       inDrives: false,
+      ftps: false,
     },
   ],
   groups: ["Travail", "Perso"],

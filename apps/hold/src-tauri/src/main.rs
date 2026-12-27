@@ -77,6 +77,7 @@ fn main() {
             commands::tabs::tab_lock,
             commands::drives::drive_open,
             commands::remote::connection_open,
+            commands::remote::connection_open_tab,
             commands::remote::connection_delete_question,
             commands::remote::connection_delete_forget,
             commands::remote::connection_delete,

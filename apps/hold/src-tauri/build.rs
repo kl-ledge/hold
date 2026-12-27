@@ -25,6 +25,7 @@ fn main() {
             "tab_lock",
             "drive_open",
             "connection_open",
+            "connection_open_tab",
             "connection_delete_question",
             "connection_delete_forget",
             "connection_delete",

@@ -15,6 +15,13 @@ pub fn connection_open(app: AppHandle, tab: TabId, id: ConnectionId) {
     hub(&app).intent(move |core| core.connection_open(tab, id));
 }
 
+/// Ctrl click, the middle button or « Ouvrir dans un nouvel onglet » on a connection of the
+/// sidebar: it opens in a new tab after `tab`.
+#[tauri::command]
+pub fn connection_open_tab(app: AppHandle, tab: TabId, id: ConnectionId) {
+    hub(&app).intent(move |core| core.connection_open_tab(tab, id));
+}
+
 /// Suppr on a connection of the drives' window: the question asked before removing it
 /// (decision 42), `None` for a connection gone.
 #[tauri::command]

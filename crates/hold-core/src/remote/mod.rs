@@ -20,7 +20,7 @@ pub mod windows;
 
 pub use address::{Address, AddressError, Authority};
 pub use book::{Book, BookError};
-pub use connection::{Connection, ConnectionSettings, Field, FieldError, SERVER_MAX};
+pub use connection::{Connection, ConnectionSettings, Field, FieldError, FtpTls, SERVER_MAX};
 pub use id::ConnectionId;
 pub use kind::{OFFERED_KINDS, RemoteKind};
 pub use location::RemoteLocation;
