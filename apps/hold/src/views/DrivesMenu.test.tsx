@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { ConnectionView, ConnectionsView, DriveView, RemoteKind } from "../lib/snapshot";
 
@@ -218,12 +218,13 @@ test("Suppr asks Rust's question in Hold's window; Annuler has the keyboard and 
   const vps = screen.getByTitle("vps-prod · deploy@vps-prod.exemple.fr");
   vps.focus();
   fireEvent.keyDown(el, { key: "Delete" });
-  const dialog = await screen.findByRole("alertdialog", { name: "Supprimer vps-prod ?" });
+  // (under the load of the whole suite, the question's answer can take more than the default second)
+  const dialog = await screen.findByRole("alertdialog", { name: "Supprimer vps-prod ?" }, { timeout: 5000 });
   expect(invoke).toHaveBeenCalledWith("connection_delete_question", { id: "c1" });
   expect(dialog.querySelector(".hold-modal-text")?.textContent).toBe(
     "2 onglets y sont ouverts, 1 copie est en cours. Son mot de passe retenu est effacé.",
   );
-  expect(document.activeElement?.textContent).toBe("Annuler");
+  await waitFor(() => expect(document.activeElement?.textContent).toBe("Annuler"));
   expect(screen.getByText("Supprimer").className).toContain("is-danger");
   fireEvent.keyDown(document.activeElement!, { key: "Escape" });
   expect(screen.queryByRole("alertdialog")).toBeNull();

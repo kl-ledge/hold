@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { intents } from "../lib/ipc";
-import { KIND_NAMES, isConnected, remotePlace, shownConnections } from "../lib/remote";
+import { KIND_NAMES, liveWords, remotePlace, shownConnections } from "../lib/remote";
 import { send } from "../lib/send";
 import { ConnectionDeleteDialog } from "./ConnectionDeleteDialog";
 import type { ConnectionView, ConnectionsView, DriveView, RemoteKind, TabId } from "../lib/snapshot";
@@ -306,7 +306,7 @@ export function DrivesMenu({
                           </span>
                           <span className="hold-connection-kind">{KIND_NAMES[c.kind]}</span>
                           <span className="hold-connection-gap" />
-                          {isConnected(connections, c.id) && <span className="hold-connection-live">connectée</span>}
+                          {liveWords(connections, c.id) !== null && <span className="hold-connection-live">{liveWords(connections, c.id)}</span>}
                           {mine && (
                             <svg role="img" aria-label="Connexion du volet" width="14" height="14" viewBox="0 0 24 24" className="hold-drive-check">
                               <path d="M5 12.5l4.5 4.5L19 7.5" />

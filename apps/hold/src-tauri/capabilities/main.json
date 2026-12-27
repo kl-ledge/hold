@@ -54,6 +54,7 @@
     "allow-dialog-cancel",
     "allow-password-submit",
     "allow-account-submit",
+    "allow-account-conflict-accept",
     "allow-rename-commit",
     "allow-rename-cancel",
     "allow-op-pause",

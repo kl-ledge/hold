@@ -45,6 +45,7 @@ fn main() {
             "dialog_cancel",
             "password_submit",
             "account_submit",
+            "account_conflict_accept",
             "rename_commit",
             "rename_cancel",
             "op_pause",
