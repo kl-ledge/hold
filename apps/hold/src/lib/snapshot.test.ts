@@ -476,3 +476,18 @@ test("each connection has its address line; the kinds offered and Paramètres �
   expect(isSnapshot({ ...fixture, offeredKinds: undefined })).toBe(false);
   expect(isSnapshot({ ...fixture, connectionsSettings: "non" })).toBe(false);
 });
+
+test("« Renvoyer nginx.conf → vps-prod » (PR 8b1) passes the check; a bad reason does not", () => {
+  const sendBack = {
+    kind: "sendBack",
+    op: 7,
+    why: "cannotKnow",
+    title: "Renvoyer nginx.conf → vps-prod",
+    text: "Hold ne peut pas savoir si nginx.conf a changé sur vps-prod.",
+    note: "Le fichier fait plus de 16 Mo et vps-prod n'en donne pas d'empreinte : Hold le demande à chaque renvoi.",
+    replace: "Remplacer",
+    freeName: "nginx (2).conf",
+  };
+  expect(isSnapshot({ ...fixture, ops: { ...fixture.ops, question: sendBack } })).toBe(true);
+  expect(isSnapshot({ ...fixture, ops: { ...fixture.ops, question: { ...sendBack, why: "maybe" } } })).toBe(false);
+});

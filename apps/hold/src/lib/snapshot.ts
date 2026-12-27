@@ -1872,6 +1872,21 @@ export type QuestionView =
     }
   | { kind: "room"; op: number; text: string }
   | { kind: "streams"; op: number; text: string }
+  /**
+   * « Renvoyer nginx.conf → vps-prod » (F4 on a server's file, PR 8b1): the file may have changed there. `why`: it changed, or
+   * Hold cannot know (`note` says why, in secondary ink). Buttons: `replace`, « Garder les deux » (under `freeName`), « Annuler »,
+   * the default.
+   */
+  | {
+      kind: "sendBack";
+      op: number;
+      why: "changed" | "cannotKnow";
+      title: string;
+      text: string;
+      note: string | null;
+      replace: string;
+      freeName: string;
+    }
   /** `items`: every one of them. */
   | { kind: "delete"; op: number; count: number; items: ApprovalItem[] };
 
