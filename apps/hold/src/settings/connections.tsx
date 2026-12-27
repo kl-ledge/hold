@@ -7,6 +7,14 @@ import { Check, Segmented, Select, type Choice } from "./controls";
 export const CONNECTIONS_LEAD =
   "Les serveurs que Hold ouvre comme des dossiers. Ils s’ouvrent sous la puce du lecteur (Alt F1, Alt F2) ; un partage \\\\serveur s’ouvre aussi sans connexion, en tapant son adresse.";
 
+/** The same lead as shown: `\\serveur` in Geist Mono, as in the mockup (review-qa2 m4). */
+export const CONNECTIONS_LEAD_SHOWN = (
+  <>
+    Les serveurs que Hold ouvre comme des dossiers. Ils s’ouvrent sous la puce du lecteur (Alt F1, Alt F2) ; un partage <Mono>{"\\\\serveur"}</Mono>{" "}
+    s’ouvre aussi sans connexion, en tapant son adresse.
+  </>
+);
+
 /** The kinds' cards at the type's step, in the spec's order: name, text, example (spec, « Créer une connexion »). */
 const CARDS: readonly { kind: RemoteKind; name: string; text: string; ex: string }[] = [
   { kind: "smb", name: "Partage SMB", text: "Windows, NAS, Samba", ex: "\\\\nas\\photos" },
@@ -158,6 +166,12 @@ export function ConnectionsSection({
   const [draft, setDraft] = useState<Draft | null>(null);
   const [base, setBase] = useState<string>("");
   const [password, setPassword] = useState("");
+  // each « show » of a saved connection reads its form again, even the one already chosen (F4 on it, review-qa2 M1)
+  const [formSeq, setFormSeq] = useState(0);
+  // the connection Rust has just created or duplicated, maybe not yet in the snapshot: not a removed one (review-qa2 M2)
+  const [fresh, setFresh] = useState<string | null>(null);
+  // « Créer » or « Appliquer » sent and not answered: a second click sends nothing (review-qa2 d2)
+  const busy = useRef(false);
   // « Mon compte Windows » while Windows keeps another account's password for the server (owner, e91df7b6, A): that
   // account, and the box that forgets it at « Créer » or « Appliquer », unticked
   const [kept, setKept] = useState<string | null>(null);
@@ -222,15 +236,17 @@ export function ConnectionsSection({
     return () => {
       live = false;
     };
-  }, [savedId]);
+  }, [savedId, formSeq]);
+  if (saved && fresh === savedId) setFresh(null);
   // a connection removed meanwhile (here or in settings.json): the first row is chosen
-  if (chosen?.kind === "saved" && !saved && connections.list.length > 0 && draft === null) {
+  if (chosen?.kind === "saved" && !saved && fresh !== savedId && connections.list.length > 0 && draft === null) {
     setChosen({ kind: "saved", id: connections.list[0]!.id });
   }
 
   /** Clears the form's state, then shows `next`. */
   const show = (next: Chosen) => {
     setChosen(next);
+    if (next?.kind === "saved") setFormSeq((n) => n + 1);
     setDraft(next?.kind === "new" ? blank(next.of) : null);
     setBase("");
     setPassword("");
@@ -283,6 +299,8 @@ export function ConnectionsSection({
     const next = { ...draft, ...patch };
     // « Nom » follows the address until it is typed in (design-ux, 5)
     if (isNew && !nameTouched && "share" in patch) next.name = smbName(String(patch.share));
+    // a password typed is « Un autre compte »'s: « Mon compte Windows » sends none, so keeps none (review-qa2 d4)
+    if ("account" in patch && patch.account !== "other") setPassword("");
     setDraft(next);
     setRefusals((r) => r.filter((e) => !Object.keys(patch).includes(e.field)));
     setLine(null);
@@ -303,6 +321,7 @@ export function ConnectionsSection({
     }
     if (answer.id) {
       // created: its form, « Ouvrir dans le volet » active again (design-ux, 6)
+      setFresh(answer.id);
       show({ kind: "saved", id: answer.id });
       // « Créé. », and what Windows keeps (decision of the owner, e91df7b6, B), when Rust says it
       setLine(answerLine(answer));
@@ -319,18 +338,21 @@ export function ConnectionsSection({
   };
 
   const submit = (then?: () => void) => {
-    if (!draft || locked) return;
-    if (isNew) {
-      intents
-        .connectionCreate(sent(draft), passwordSent(), forgetServer && kept !== null)
-        .then((a) => answered(a, then))
-        .catch((error: unknown) => console.error("connection_create failed", error));
-    } else if (savedId) {
-      intents
-        .connectionApply(savedId, sent(draft), passwordSent(), forgetServer && kept !== null)
-        .then((a) => answered(a, then))
-        .catch((error: unknown) => console.error("connection_apply failed", error));
-    }
+    if (!draft || locked || busy.current) return;
+    const forget = forgetServer && kept !== null;
+    const asked = isNew
+      ? intents.connectionCreate(sent(draft), passwordSent(), forget)
+      : savedId
+        ? intents.connectionApply(savedId, sent(draft), passwordSent(), forget)
+        : null;
+    if (!asked) return;
+    busy.current = true;
+    asked
+      .then((a) => answered(a, then))
+      .catch((error: unknown) => console.error(isNew ? "connection_create failed" : "connection_apply failed", error))
+      .finally(() => {
+        busy.current = false;
+      });
   };
 
   const cancel = () => {
@@ -345,6 +367,7 @@ export function ConnectionsSection({
       // Annuler: the form as saved
       setDraft(JSON.parse(base) as Draft);
       setPassword("");
+      setForgetServer(false);
       setRefusals([]);
       setLine(null);
     }
@@ -352,8 +375,12 @@ export function ConnectionsSection({
 
   const remove = async () => {
     if (!savedId) return;
-    const [text, forget] = await Promise.all([intents.connectionDeleteQuestion(savedId), intents.connectionDeleteForget(savedId)]);
-    if (text) setDeleting({ id: savedId, text, forget });
+    try {
+      const [text, forget] = await Promise.all([intents.connectionDeleteQuestion(savedId), intents.connectionDeleteForget(savedId)]);
+      if (text) setDeleting({ id: savedId, text, forget });
+    } catch (error: unknown) {
+      console.error("connection_delete_question failed", error);
+    }
   };
 
   const duplicate = () => {
@@ -361,7 +388,11 @@ export function ConnectionsSection({
     leave(() => {
       intents
         .connectionDuplicate(savedId)
-        .then((id) => id && show({ kind: "saved", id }))
+        .then((id) => {
+          if (!id) return;
+          setFresh(id);
+          show({ kind: "saved", id });
+        })
         .catch((error: unknown) => console.error("connection_duplicate failed", error));
     });
   };
@@ -376,7 +407,7 @@ export function ConnectionsSection({
         e.preventDefault();
         leave(close);
       }
-    } else if (chosen?.kind === "type" && /^[1-9]$/.test(e.key)) {
+    } else if (chosen?.kind === "type" && /^[1-9]$/.test(e.key) && !(e.target instanceof HTMLInputElement)) {
       const card = cards.find((c) => c.key === e.key);
       if (card) {
         e.preventDefault();
@@ -399,8 +430,10 @@ export function ConnectionsSection({
     }
     if (e.key === "ArrowUp" || e.key === "ArrowDown") {
       e.preventDefault();
-      const i = shownRows.findIndex((r) => r.id === c.id);
-      const next = shownRows[i + (e.key === "ArrowUp" ? -1 : 1)];
+      // the rows on screen, in their order: none of a folded group (review-qa2 m3)
+      const onScreen = [...ungrouped, ...groups.flatMap((g) => (folded.has(g.name) ? [] : g.rows))];
+      const i = onScreen.findIndex((r) => r.id === c.id);
+      const next = onScreen[i + (e.key === "ArrowUp" ? -1 : 1)];
       if (next) {
         choose(next.id);
         listRef.current?.querySelector<HTMLElement>(`[data-id="${next.id}"]`)?.focus();
@@ -436,7 +469,10 @@ export function ConnectionsSection({
       onKeyDown={(e) => onRowKey(e, c)}
       onDragStart={(e) => e.dataTransfer.setData("text/x-hold-connection", c.id)}
       onDragOver={(e) => e.preventDefault()}
-      onDrop={(e) => drop(e, c.group, index)}
+      onDrop={(e) => {
+        e.stopPropagation(); // (its group would place it last)
+        drop(e, c.group, index);
+      }}
       onContextMenu={(e) => {
         if (c.group !== null) return;
         e.preventDefault();

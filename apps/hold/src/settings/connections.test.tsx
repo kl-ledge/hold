@@ -20,6 +20,8 @@ const forms: Record<string, Record<string, unknown>> = {
   },
   c2: { id: "c2", name: "depot", kind: "smb", group: null, remember: true, share: "\\\\srv\\depot", account: "windows", user: "", letter: null },
 };
+/** What « Dupliquer » answers: the copy's id. */
+const duplicated: { id: string | null } = { id: null };
 /** The account Windows keeps for a share's server, by share. */
 const keptBy: Record<string, string> = {};
 vi.mock("../lib/ipc", () => ({
@@ -34,7 +36,7 @@ vi.mock("../lib/ipc", () => ({
       Promise.resolve(answer.next)
     ),
     connectionServerKept: (form: { share?: string }) => Promise.resolve(keptBy[form.share ?? ""] ?? null),
-    connectionDuplicate: (id: string) => (calls.push(["duplicate", id]), Promise.resolve(null)),
+    connectionDuplicate: (id: string) => (calls.push(["duplicate", id]), Promise.resolve(duplicated.id)),
     connectionMove: (id: string, by: number) => (calls.push(["move", id, by]), Promise.resolve()),
     connectionPlace: (...a: unknown[]) => (calls.push(["place", ...a]), Promise.resolve()),
     connectionGroupAdd: (name: string, after: string | null) => (calls.push(["groupAdd", name, after]), Promise.resolve("Nouveau groupe (2)")),
@@ -52,7 +54,7 @@ vi.mock("../lib/ipc", () => ({
   },
 }));
 
-const { ConnectionsSection, chooseText, cardsOf, smbName } = await import("./connections");
+const { ConnectionsSection, CONNECTIONS_LEAD, CONNECTIONS_LEAD_SHOWN, chooseText, cardsOf, smbName } = await import("./connections");
 
 const connections: ConnectionsView = {
   list: [
@@ -69,27 +71,35 @@ const connections: ConnectionsView = {
  * @param more - `go`, `openIn`.
  * @returns What the test reads.
  */
-async function shown(more: { go?: SettingsGo | null; openIn?: ((id: string) => void) | null; view?: ConnectionsView } = {}) {
+async function shown(more: Props = {}) {
   const close = vi.fn();
   const guard = { current: null };
-  const view = render(
+  const element = (props: Props) => (
     <ConnectionsSection
-      connections={more.view ?? connections}
+      connections={props.view ?? connections}
       offered={["smb"]}
-      go={more.go ?? null}
+      go={props.go ?? null}
       locked={false}
-      openIn={more.openIn ?? null}
+      openIn={props.openIn ?? null}
       guard={guard}
       close={close}
-    />,
+    />
   );
+  const view = render(element(more));
   await act(async () => {});
-  return { ...view, close, guard };
+  /** Renders it again with other props, as a new snapshot does. */
+  const again = async (props: Props) => {
+    view.rerender(element(props));
+    await act(async () => {});
+  };
+  return { ...view, close, guard, again };
 }
+type Props = { go?: SettingsGo | null; openIn?: ((id: string) => void) | null; view?: ConnectionsView };
 
 beforeEach(() => {
   calls.length = 0;
   answer.next = { id: null, line: "Appliqué.", refusals: [], gone: false };
+  duplicated.id = null;
 });
 afterEach(cleanup);
 
@@ -339,4 +349,108 @@ test("no account kept by Windows, or not known: no box", async () => {
   await shown();
   await act(async () => fireEvent.click(screen.getByText("depot")));
   expect(screen.queryByRole("checkbox", { name: /^Oublier le mot de passe/ })).toBeNull();
+});
+
+test("F4 on the connection already chosen keeps its form (review-qa2 M1)", async () => {
+  const { again } = await shown({ go: { seq: 1, to: { kind: "connection", id: "c1" } } });
+  expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", "photos (nas)");
+  await again({ go: { seq: 2, to: { kind: "connection", id: "c1" } } });
+  expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", "photos (nas)");
+  expect(screen.getByRole("button", { name: "Appliquer" })).toBeTruthy();
+  expect(calls).toContainEqual(["went", 2]);
+});
+
+test("« Créer » and « Dupliquer » show the new connection before the snapshot lists it, not the first row (review-qa2 M2)", async () => {
+  forms.c9 = { ...forms.c1, id: "c9", name: "photos 2 (nas)", group: null };
+  const { again } = await shown();
+  fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
+  fireEvent.keyDown(screen.getByRole("radio"), { key: "1" });
+  fireEvent.change(screen.getByRole("textbox", { name: "Adresse" }), { target: { value: "\\\\nas\\photos2" } });
+  answer.next = { id: null, line: "Créé.", refusals: [], gone: false };
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Créer" })));
+  expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", "photos 2 (nas)");
+  expect(screen.getByRole("status").textContent).toBe("Créé.");
+  // the snapshot lists it: still on it
+  const listed = {
+    ...connections,
+    list: [...connections.list, { id: "c9", name: "photos 2 (nas)", kind: "smb" as const, group: null, address: "\\\\nas\\photos2" }],
+  };
+  await again({ view: listed });
+  expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", "photos 2 (nas)");
+  // Dupliquer: the copy, not listed yet
+  forms.c8 = { ...forms.c2, id: "c8", name: "depot (2)" };
+  duplicated.id = "c8";
+  await act(async () => fireEvent.click(screen.getByText("depot")));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Dupliquer" })));
+  expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", "depot (2)");
+  delete forms.c9;
+  delete forms.c8;
+});
+
+test("« Annuler » unticks « Oublier le mot de passe … » (review-qa2 m1)", async () => {
+  keptBy["\\\\srv\\depot"] = "SRV\\ancien";
+  await shown();
+  await act(async () => fireEvent.click(screen.getByText("depot")));
+  const box = () => screen.getByRole("checkbox", { name: "Oublier le mot de passe de srv retenu par Windows" });
+  fireEvent.click(box());
+  expect(box().getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
+  expect(box().getAttribute("aria-checked")).toBe("false");
+  expect(screen.getByRole("button", { name: "Appliquer" })).toHaveProperty("disabled", true);
+  delete keptBy["\\\\srv\\depot"];
+});
+
+test("a row dropped on a row of a group takes that place, once (review-qa2 m2)", async () => {
+  await shown();
+  const target = screen.getByText("photos (nas)").closest("[role=option]")!;
+  fireEvent.drop(target, { dataTransfer: { getData: () => "c2" } });
+  expect(calls.filter((c) => c[0] === "place")).toEqual([["place", "c2", "Perso", 0]]);
+});
+
+test("↑ ↓ pass over a folded group's rows (review-qa2 m3)", async () => {
+  const view: ConnectionsView = {
+    ...connections,
+    // in the list's order vps comes between them; on screen Travail, folded, hides it
+    list: [connections.list[0]!, { id: "c3", name: "vps", kind: "smb", group: "Travail", address: "\\\\vps\\www" }, connections.list[1]!],
+  };
+  forms.c3 = { ...forms.c2, id: "c3", name: "vps", group: "Travail" };
+  await shown({ view });
+  fireEvent.click(screen.getByText("Travail"));
+  await act(async () => fireEvent.keyDown(screen.getByText("depot").closest("[role=option]")!, { key: "ArrowDown" }));
+  expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", "photos (nas)");
+  delete forms.c3;
+});
+
+test("at the type's step, a digit typed in « Filtrer » is written, not a choice (review-qa2 d1)", async () => {
+  await shown();
+  fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
+  fireEvent.keyDown(screen.getByRole("searchbox", { name: "Filtrer" }), { key: "1" });
+  expect(screen.getByRole("status").textContent).toBe("Choisissez un type : 1 ou un clic.");
+});
+
+test("« Créer » clicked twice sends one (review-qa2 d2)", async () => {
+  await shown();
+  fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
+  fireEvent.keyDown(screen.getByRole("radio"), { key: "1" });
+  fireEvent.change(screen.getByRole("textbox", { name: "Adresse" }), { target: { value: "\\\\nas\\photos" } });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Créer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Créer" }));
+  });
+  expect(calls.filter((c) => c[0] === "create")).toHaveLength(1);
+});
+
+test("a password typed goes when « Mon compte Windows » is chosen: nothing left to ask about (review-qa2 d4)", async () => {
+  await shown();
+  await act(async () => fireEvent.click(screen.getByText("photos (nas)")));
+  fireEvent.change(screen.getByLabelText("Mot de passe"), { target: { value: "secret" } });
+  fireEvent.click(screen.getByRole("radio", { name: "Mon compte Windows" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Un autre compte" }));
+  expect(screen.getByLabelText("Mot de passe")).toHaveProperty("value", "");
+});
+
+test("the lead as shown: \\\\serveur in Geist Mono, the same words as its text (review-qa2 m4)", () => {
+  const { container } = render(<p>{CONNECTIONS_LEAD_SHOWN}</p>);
+  expect(container.textContent).toBe(CONNECTIONS_LEAD);
+  expect([...container.querySelectorAll(".hold-conn-mono")].map((m) => m.textContent)).toEqual(["\\\\serveur"]);
 });
