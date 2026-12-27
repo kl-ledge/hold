@@ -73,6 +73,26 @@ pub fn sweep_temp() {
         .spawn(move || temp::sweep(&temp_root(), &lives));
 }
 
+/// The free bytes of the drive `p` is on, `p` or the nearest folder above it that exists (one
+/// not made yet); `None` when the drive cannot say. Blocks on the disk.
+pub fn free_at(p: &Path) -> Option<u64> {
+    hold_win::drives::space_of(&ops::existing(p)).map(|(free, _)| free)
+}
+
+/// The mark of the web of a file received from a server: Windows and its programs hold it to
+/// come from the Internet, and ask before running what is in it.
+const FROM_A_SERVER: &[u8] = b"[ZoneTransfer]\r\nZoneId=3\r\n";
+
+/// Marks `file`, received from a server, as come from the Internet
+/// ([`Received::mark`](crate::remote_ops::Received)).
+///
+/// # Errors
+///
+/// Windows' own: the copy is then not opened.
+pub fn mark_from_a_server(file: &Path) -> std::io::Result<()> {
+    hold_win::zone::set_zone(file, FROM_A_SERVER)
+}
+
 /// Folders read from the disk.
 pub struct WinDirs;
 
