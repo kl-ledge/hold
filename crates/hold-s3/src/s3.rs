@@ -69,14 +69,14 @@ impl RemoteSource for S3 {
         on_step(steps::CONNECTING);
         let (http, check) = crate::https::client(connection.trusted_cert.as_deref())
             .map_err(|why| Refusal::Refused { why })?;
-        let client = crate::runtime().block_on(params.client(http));
+        let client = hold_remote::runtime().block_on(params.client(http));
         on_step(steps::READING);
         let session = S3Session {
             client,
             bucket: params.bucket.clone(),
             listable: std::sync::atomic::AtomicBool::new(true),
         };
-        match crate::runtime().block_on(within(CONNECT_SECONDS, session.prove())) {
+        match hold_remote::runtime().block_on(within(CONNECT_SECONDS, session.prove())) {
             Ok(()) => Ok(Arc::new(session)),
             // the certificate refused says why, whatever the request made of it
             Err(refusal) => Err(match check.refused() {
@@ -483,7 +483,7 @@ impl Session for S3Session {
         cancelled: &dyn Fn() -> bool,
         on_batch: &mut dyn FnMut(Vec<Entry>),
     ) -> Result<usize, ListError> {
-        crate::runtime().block_on(async {
+        hold_remote::runtime().block_on(async {
             let Some(at) = at(path) else {
                 let all = self.buckets().await?;
                 let n = all.len();
@@ -581,7 +581,7 @@ impl Session for S3Session {
             return Ok(Some(folder_stamp()));
         };
         self.allowed(&at)?;
-        crate::runtime().block_on(async {
+        hold_remote::runtime().block_on(async {
             if let Some(h) = self.head(&at).await? {
                 return Ok(Some(Stamp {
                     dir: false,
@@ -603,7 +603,7 @@ impl Session for S3Session {
     ) -> Result<u64, RemoteError> {
         let at = at(path).ok_or(RemoteError::NotFound)?;
         self.allowed(&at)?;
-        crate::runtime().block_on(async {
+        hold_remote::runtime().block_on(async {
             let mut req = self.client.get_object().bucket(&at.bucket).key(&at.key);
             if from > 0 {
                 req = req.range(format!("bytes={from}-"));
@@ -644,7 +644,7 @@ impl Session for S3Session {
         let mut first = vec![0u8; PART];
         let n = fill(data, &mut first)?;
         first.truncate(n);
-        crate::runtime().block_on(async {
+        hold_remote::runtime().block_on(async {
             if n < PART {
                 self.put(&at, first, true).await?;
                 return Ok(n as u64);
@@ -662,7 +662,7 @@ impl Session for S3Session {
         };
         self.allowed(&a)?;
         self.allowed(&b)?;
-        crate::runtime().block_on(async {
+        hold_remote::runtime().block_on(async {
             let Some(head) = self.head(&a).await? else {
                 // a folder does not rename (spec): its text is the state's
                 return Err(if self.folder(&a).await? {
@@ -703,7 +703,7 @@ impl Session for S3Session {
     fn remove_file(&self, path: &str) -> Result<(), RemoteError> {
         let at = at(path).ok_or(RemoteError::NotFound)?;
         self.allowed(&at)?;
-        crate::runtime().block_on(async {
+        hold_remote::runtime().block_on(async {
             if self.head(&at).await?.is_none() {
                 return Err(RemoteError::NotFound);
             }
@@ -725,7 +725,7 @@ impl Session for S3Session {
             // (a bucket is never deleted by Hold)
             return Err(RemoteError::Unsupported);
         }
-        crate::runtime().block_on(async {
+        hold_remote::runtime().block_on(async {
             let marker = prefix(&at.key);
             let out = self
                 .client
@@ -763,7 +763,7 @@ impl Session for S3Session {
         if at.key.is_empty() {
             return Err(RemoteError::Exists);
         }
-        crate::runtime().block_on(async {
+        hold_remote::runtime().block_on(async {
             let file = At {
                 bucket: at.bucket.clone(),
                 key: at.key.trim_end_matches('/').to_string(),

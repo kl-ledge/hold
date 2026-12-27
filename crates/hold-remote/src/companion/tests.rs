@@ -1,0 +1,297 @@
+//! The companion's wire end to end, without a process: [`serve`] runs in a thread on a
+//! [`MemoryRemote`], over two OS pipes, as hold-s3.exe would on its stdin and stdout.
+
+use std::io::{self, Read, Write};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use hold_core::entry::{Entry, EntryKind};
+use hold_core::remote::{
+    Components, Connection, ConnectionId, Health, Refusal, RemoteKind, Secret,
+};
+use hold_engine::remote::{MemoryRemote, RemoteError, RemoteSource, Session};
+
+use super::{Beside, Companion, S3_PROGRAM, serve};
+
+fn s3() -> Connection {
+    Connection::new(ConnectionId::Typed(3), "aws-perso", RemoteKind::S3)
+}
+
+/// A companion whose program is `remote` served in a thread.
+fn companion(remote: &Arc<MemoryRemote>) -> Companion {
+    let remote = remote.clone();
+    Companion::started_by(move || {
+        let (from_hold, to_program) = io::pipe()?;
+        let (from_program, to_hold) = io::pipe()?;
+        let source: Arc<dyn RemoteSource> = remote.clone();
+        std::thread::spawn(move || serve(source, from_hold, to_hold));
+        Ok((Box::new(from_program), Box::new(to_program), None))
+    })
+}
+
+fn open(c: &Companion) -> Arc<dyn Session> {
+    c.connect(&s3(), Some(&Secret::new("k")), None, &mut |_| {})
+        .unwrap()
+}
+
+#[test]
+fn a_session_opens_through_the_program_telling_its_steps() {
+    let remote = Arc::new(MemoryRemote::new(&["Connexion", "Lecture du dossier"]));
+    let c = companion(&remote);
+    let mut steps = Vec::new();
+    let s = c
+        .connect(&s3(), Some(&Secret::new("clé")), Some("AB:CD"), &mut |s| {
+            steps.push(s.to_string());
+        })
+        .unwrap();
+    assert_eq!(steps, ["Connexion", "Lecture du dossier"]);
+    assert_eq!(remote.given(), [Some("clé".to_string())]);
+    assert_eq!(remote.trusted(), ["AB:CD"]);
+    assert_eq!(s.health(), Health::Open);
+    remote.set_health(Health::Slow);
+    assert_eq!(s.health(), Health::Slow);
+}
+
+#[test]
+fn a_refusal_comes_back_whole() {
+    let remote = Arc::new(MemoryRemote::default());
+    remote.refuse(Some(Refusal::Refused {
+        why: "Access Denied".into(),
+    }));
+    let c = companion(&remote);
+    let refused = c.connect(&s3(), None, None, &mut |_| {}).err();
+    assert_eq!(
+        refused,
+        Some(Refusal::Refused {
+            why: "Access Denied".into()
+        })
+    );
+}
+
+#[test]
+fn a_listing_comes_in_its_batches() {
+    let remote = Arc::new(MemoryRemote::default());
+    let entries: Vec<Entry> = (0..2500)
+        .map(|i| Entry::new(&format!("p{i:04}.jpg"), EntryKind::File, i, 7, 0))
+        .collect();
+    remote.folder("/photos", entries.clone());
+    let s = open(&companion(&remote));
+    let mut got = Vec::new();
+    let n = s
+        .list("/photos", 1000, &|| false, &mut |b| got.extend(b))
+        .unwrap();
+    assert_eq!((n, got), (2500, entries));
+    let direct = (remote.connect(&s3(), None, None, &mut |_| {}).unwrap()).list(
+        "/nothing",
+        1000,
+        &|| false,
+        &mut |_| {},
+    );
+    assert_eq!(s.list("/nothing", 1000, &|| false, &mut |_| {}), direct);
+}
+
+#[test]
+fn a_file_goes_up_and_comes_back_in_pieces() {
+    let remote = Arc::new(MemoryRemote::default());
+    remote.put_dir("/b");
+    let s = open(&companion(&remote));
+    // (more than the window of pieces, and not a whole number of them)
+    let big: Vec<u8> = (0..(3 * 1024 * 1024 + 17))
+        .map(|i| (i % 251) as u8)
+        .collect();
+    let sent = s
+        .write("/b/big.bin", 0, &mut big.as_slice(), &|| false)
+        .unwrap();
+    assert_eq!(sent, big.len() as u64);
+    assert_eq!(remote.file("/b/big.bin").as_deref(), Some(big.as_slice()));
+    let mut back = Vec::new();
+    let read = s.read("/b/big.bin", 0, &mut back, &|| false).unwrap();
+    assert_eq!((read, back == big), (big.len() as u64, true));
+    let mut tail = Vec::new();
+    s.read("/b/big.bin", 1000, &mut tail, &|| false).unwrap();
+    assert_eq!(tail, big[1000..]);
+    assert_eq!(
+        s.write("/b/big.bin", 0, &mut &b"x"[..], &|| false),
+        Err(RemoteError::Exists),
+        "never over what is there"
+    );
+}
+
+/// A disk that refuses after its first bytes.
+struct Full(usize);
+
+impl Write for Full {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.0 == 0 {
+            return Err(io::Error::other("disque plein"));
+        }
+        let n = buf.len().min(self.0);
+        self.0 -= n;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A file that cannot be read past its first bytes.
+struct Torn(usize);
+
+impl Read for Torn {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.0 == 0 {
+            return Err(io::Error::other("lecture impossible"));
+        }
+        let n = buf.len().min(self.0);
+        buf[..n].fill(1);
+        self.0 -= n;
+        Ok(n)
+    }
+}
+
+#[test]
+fn the_disk_refusing_stops_the_program_and_says_why() {
+    let remote = Arc::new(MemoryRemote::default());
+    remote.put("/b/f", &vec![2u8; 4 * 1024 * 1024]);
+    let s = open(&companion(&remote));
+    let read = s.read("/b/f", 0, &mut Full(300_000), &|| false);
+    assert_eq!(read, Err(RemoteError::Local("disque plein".into())));
+    let sent = s.write("/b/g", 0, &mut Torn(600_000), &|| false);
+    assert_eq!(sent, Err(RemoteError::Local("lecture impossible".into())));
+    // (the session goes on)
+    assert_eq!(
+        s.stat("/b/f").unwrap().map(|st| st.size),
+        Some(4 * 1024 * 1024)
+    );
+}
+
+#[test]
+fn the_person_stopping_a_copy_stops_the_program() {
+    let remote = Arc::new(MemoryRemote::default());
+    remote.put("/b/f", &vec![2u8; 4 * 1024 * 1024]);
+    let s = open(&companion(&remote));
+    let stop = AtomicBool::new(false);
+    let mut out = Stopper(&stop, 0);
+    let read = s.read("/b/f", 0, &mut out, &|| stop.load(Ordering::Relaxed));
+    assert!(read.is_err(), "{read:?}");
+    assert!(out.1 < 4 * 1024 * 1024);
+}
+
+/// A disk that asks to stop once it has a piece.
+struct Stopper<'a>(&'a AtomicBool, usize);
+
+impl Write for Stopper<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.1 += buf.len();
+        self.0.store(true, Ordering::Relaxed);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn the_other_operations_cross_the_wire() {
+    let remote = Arc::new(MemoryRemote::default());
+    remote.put("/b/a.txt", b"abc");
+    remote.set_checks(true);
+    let s = open(&companion(&remote));
+    s.make_dir("/b/new").unwrap();
+    assert_eq!(s.make_dir("/b/new"), Err(RemoteError::Exists));
+    s.rename("/b/a.txt", "/b/new/a.txt").unwrap();
+    assert!(!s.is_link("/b/new/a.txt").unwrap());
+    let sum = s.check_file("/b/new/a.txt", 3).unwrap();
+    assert_eq!(
+        sum,
+        remote
+            .connect(&s3(), None, None, &mut |_| {})
+            .unwrap()
+            .check_file("/b/new/a.txt", 3)
+            .unwrap()
+    );
+    s.remove_file("/b/new/a.txt").unwrap();
+    s.remove_dir("/b/new").unwrap();
+    assert_eq!(s.stat("/b/new").unwrap(), None);
+    assert_eq!(s.free_space("/b"), None);
+}
+
+#[test]
+fn a_program_missing_starts_nothing() {
+    let dir = std::env::temp_dir().join(format!("hold-companion-{}", std::process::id()));
+    let c = Companion::program(dir.join(S3_PROGRAM));
+    let refused = c.connect(&s3(), None, None, &mut |_| {}).err();
+    assert_eq!(refused, Some(Refusal::ComponentMissing));
+    assert!(!Beside::in_dir(&dir).installed(RemoteKind::S3));
+    assert!(Beside::in_dir(&dir).installed(RemoteKind::Sftp));
+}
+
+#[test]
+fn a_program_that_does_not_answer_is_silent() {
+    // (it starts, reads nothing and says nothing)
+    let mute = Companion::started_by(|| {
+        let (from_hold, to_program) = io::pipe()?;
+        let (from_program, to_hold) = io::pipe()?;
+        std::thread::spawn(move || {
+            let _keep = (from_hold, to_hold);
+            std::thread::sleep(std::time::Duration::from_secs(super::HELLO_SECONDS + 2));
+        });
+        Ok((Box::new(from_program), Box::new(to_program), None))
+    });
+    let refused = mute.connect(&s3(), None, None, &mut |_| {}).err();
+    assert_eq!(refused, Some(Refusal::ComponentSilent));
+    // (one that cannot start at all)
+    let broken = Companion::started_by(|| Err(io::Error::other("pas de programme")));
+    let refused = broken.connect(&s3(), None, None, &mut |_| {}).err();
+    assert_eq!(refused, Some(Refusal::ComponentSilent));
+}
+
+#[test]
+fn a_program_that_died_is_started_again_at_the_next_connection() {
+    let remote = Arc::new(MemoryRemote::default());
+    let starts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (r, n) = (remote.clone(), starts.clone());
+    let c = Companion::started_by(move || {
+        let (from_hold, to_program) = io::pipe()?;
+        let (from_program, to_hold) = io::pipe()?;
+        let source: Arc<dyn RemoteSource> = r.clone();
+        let first = n.fetch_add(1, Ordering::Relaxed) == 0;
+        std::thread::spawn(move || {
+            if first {
+                // (it answers Hello and the connection, then dies)
+                let mut input = io::BufReader::new(from_hold);
+                let mut out = to_hold;
+                for _ in 0..2 {
+                    let Ok(Some((h, _))) = super::wire::receive(&mut input) else {
+                        return;
+                    };
+                    let answer = match h.body {
+                        super::wire::Body::Hello { .. } => super::wire::Body::Hi {
+                            version: super::wire::VERSION,
+                        },
+                        _ => super::wire::Body::Connected { session: 1 },
+                    };
+                    let _ = super::wire::send(&mut out, h.id, &answer, &[]);
+                }
+            } else {
+                let _ = serve(source, from_hold, to_hold);
+            }
+        });
+        Ok((Box::new(from_program), Box::new(to_program), None))
+    });
+    let dead = open(&c);
+    // (its listing fails as a silent server's; then the program is started again)
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(dead.list("/", 10, &|| false, &mut |_| {}).is_err());
+    assert_eq!(dead.health(), Health::Lost { tries: 0 });
+    remote.folder("/", vec![Entry::new("b", EntryKind::Dir, 0, 0, 0)]);
+    let again = open(&c);
+    assert_eq!(starts.load(Ordering::Relaxed), 2);
+    let mut got = Vec::new();
+    again
+        .list("/", 10, &|| false, &mut |b| got.extend(b))
+        .unwrap();
+    assert_eq!(got.len(), 1);
+}

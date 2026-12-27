@@ -85,6 +85,18 @@ impl Core {
                 .flatten()
         });
         let attempt = self.sessions.next();
+        // (without hold-s3.exe nothing is started: the line says so at once)
+        if !self.component_ready(draft.kind()) {
+            let os_message = self.env.os_message.clone();
+            let refused = TrialFailure::Refused(Refusal::ComponentMissing);
+            self.sessions.trial = Some(Trial {
+                attempt,
+                line: Some(failure_line(&draft, refused, &*os_message)),
+                connection: draft,
+                failed: true,
+            });
+            return fx;
+        }
         self.sessions.trial = Some(Trial {
             attempt,
             connection: draft.clone(),
@@ -109,6 +121,15 @@ impl Core {
         if trial.attempt != attempt || trial.line.is_some() {
             return;
         }
+        let kind = trial.connection.kind();
+        let refusal = match &result {
+            Err(TrialFailure::Refused(refusal)) => Some(refusal.clone()),
+            _ => None,
+        };
+        self.component_answered(kind, refusal.as_ref());
+        let Some(trial) = self.sessions.trial.as_mut() else {
+            return;
+        };
         let (line, failed) = match result {
             Ok(took) => (plain(&session::tried_ok(took.as_secs_f64())), false),
             Err(failure) => (failure_line(&trial.connection, failure, &*os_message), true),
@@ -162,6 +183,10 @@ fn failure_line(
             let shown = Address::named(c.kind(), &name, &start).to_string();
             return messages::list_failed(error, Path::new(&shown), os_message)
                 .unwrap_or_else(|| plain(""));
+        }
+        // (« Tester » says it short, to fit the form's bottom line)
+        TrialFailure::Refused(Refusal::ComponentMissing) => {
+            return plain(crate::remote::component::S3_MISSING_SHORT);
         }
         TrialFailure::Refused(refusal) => refusal,
     };

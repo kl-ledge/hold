@@ -1,6 +1,6 @@
 //! The HTTPS client of the remote sources that speak HTTP (S3): Hold's own connector for the
 //! AWS SDK (its public `HttpConnector`), on `hyper` with `rustls` and `ring` (choice 6), never
-//! `aws-lc-rs`, which wants CMake and NASM. Its certificates are checked as [`crate::tls`]
+//! `aws-lc-rs`, which wants CMake and NASM. Its certificates are checked as [`hold_remote::tls`]
 //! does: Windows' store, the reason of a refusal, the one certificate trusted.
 
 use std::sync::Arc;
@@ -18,7 +18,7 @@ use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector as Tcp;
 use hyper_util::rt::TokioExecutor;
 
-use crate::tls::{self, Check};
+use hold_remote::tls::{self, Check};
 
 /// The HTTPS client of an S3 session that trusts `trusted` (its connection's `trustedCert`),
 /// and what the check of its certificates finds.

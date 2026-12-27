@@ -3,7 +3,7 @@
 //!
 //! ```sh
 //! tools/remote-test/up.sh
-//! HOLD_REMOTE_TESTS=1 cargo test -p hold-remote -- --ignored
+//! HOLD_REMOTE_TESTS=1 cargo test -p hold-s3 -- --ignored
 //! ```
 //!
 //! Buckets, prefixes as folders, the empty marker `photos/` never shown, an object and a prefix
@@ -20,7 +20,7 @@ use hold_core::remote::{
     Connection, ConnectionId, ConnectionSettings, Refusal, RemoteKind, Secret,
 };
 use hold_engine::remote::{RemoteError, RemoteSource, Session};
-use hold_remote::s3::S3;
+use hold_s3::s3::S3;
 
 /// The S3 service of compose.yaml.
 const ENDPOINT: &str = "http://127.0.0.1:9000";

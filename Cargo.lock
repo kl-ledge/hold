@@ -2817,6 +2817,22 @@ dependencies = [
 name = "hold-remote"
 version = "0.9.10"
 dependencies = [
+ "hold-core",
+ "hold-engine",
+ "russh",
+ "russh-sftp",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+]
+
+[[package]]
+name = "hold-s3"
+version = "0.9.10"
+dependencies = [
  "aws-config",
  "aws-sdk-s3",
  "aws-smithy-http-client",
@@ -2824,13 +2840,10 @@ dependencies = [
  "aws-smithy-types",
  "hold-core",
  "hold-engine",
+ "hold-remote",
  "hyper-rustls",
  "hyper-util",
- "russh",
- "russh-sftp",
  "rustls",
- "rustls-platform-verifier",
- "sha2 0.10.9",
  "tokio",
 ]
 

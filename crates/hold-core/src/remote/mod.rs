@@ -11,6 +11,7 @@
 pub mod address;
 pub mod book;
 pub mod certificate;
+pub mod component;
 pub mod connection;
 pub mod id;
 pub mod kind;
@@ -20,6 +21,7 @@ pub mod session;
 
 pub use address::{Address, AddressError, Authority};
 pub use book::{Book, BookError};
+pub use component::{AllInstalled, ComponentView, Components};
 pub use connection::{Connection, ConnectionSettings, Field, FieldError, SERVER_MAX};
 pub use id::ConnectionId;
 pub use kind::{OFFERED_KINDS, RemoteKind};
