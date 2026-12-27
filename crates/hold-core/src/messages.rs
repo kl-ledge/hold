@@ -157,6 +157,17 @@ pub fn account_closing(server: &str, copies: usize) -> String {
     }
 }
 
+/// An SMB connection's drive letter Windows did not give its share, with Windows' `words` and
+/// `code`: the share is open all the same, by its address (design-ux, PR 3).
+pub fn letter_not_given(letter: char, share: &Path, words: &str, code: u32) -> String {
+    format!(
+        "La lettre {}: n'a pas pu être donnée à {} : Windows a répondu {} ({code}). Le partage est ouvert sans lettre.",
+        letter.to_ascii_uppercase(),
+        share.to_string_lossy(),
+        words.trim().trim_end_matches('.')
+    )
+}
+
 /// Connected, but the password is asked again next time.
 pub fn password_not_kept(server: &str) -> String {
     format!("Connecté à {server}, mais Windows n'a pas retenu le mot de passe.")

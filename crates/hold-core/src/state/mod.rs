@@ -173,7 +173,7 @@ use crate::settings::{Letters, PaneSession, Session, Settings, TabSession, Windo
 use crate::sort::SortSpec;
 use crate::update::UpdateView;
 
-pub use accounts::{AccountJob, ConnectError};
+pub use accounts::{AccountJob, ConnectError, LetterJob};
 pub use agent_panel::{
     AgentOpView, AgentRowState, AgentShow, AgentView, AgentsView, ApprovalView, Harness,
 };
@@ -461,6 +461,8 @@ pub struct Effects {
     pub passwords: Vec<PasswordJob>,
     /// Accounts to connect Windows to a server with.
     pub accounts: Vec<AccountJob>,
+    /// Drive letters to give SMB shares, for the session only (decision 28).
+    pub letters: Vec<LetterJob>,
     /// Sessions to open to remote connections (sources distantes).
     pub connect: Vec<ConnectJob>,
     /// Remote sessions to close: before the sessions to open.
@@ -582,6 +584,7 @@ impl Effects {
         self.link_checks.extend(other.link_checks);
         self.passwords.extend(other.passwords);
         self.accounts.extend(other.accounts);
+        self.letters.extend(other.letters);
         self.connect.extend(other.connect);
         self.disconnect.extend(other.disconnect);
         self.test.extend(other.test);
@@ -660,6 +663,7 @@ impl Effects {
             && self.link_checks.is_empty()
             && self.passwords.is_empty()
             && self.accounts.is_empty()
+            && self.letters.is_empty()
             && self.connect.is_empty()
             && self.disconnect.is_empty()
             && self.test.is_empty()
