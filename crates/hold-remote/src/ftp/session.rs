@@ -329,7 +329,11 @@ impl Inner {
         }
         let size = match self.asked(ftp.size(path)).await {
             Ok(size) => size as u64,
-            Err(FtpError::UnexpectedResponse(_)) => return Ok(None),
+            // (what servers answer for a name that is not there)
+            Err(FtpError::UnexpectedResponse(r)) if code(&r) == 550 => return Ok(None),
+            // (a server without SIZE cannot say: its folder's listing does, so that nothing
+            // there is taken for absent and replaced, nor every name for taken)
+            Err(FtpError::UnexpectedResponse(_)) => return self.listed(ftp, features, path).await,
             Err(e) => return Err(e),
         };
         let modified_ms = self.modified(ftp, path).await?;
@@ -339,6 +343,36 @@ impl Inner {
             modified_ms,
             id: None,
         }))
+    }
+
+    /// What is at `path` (`None`: nothing) as its folder's listing tells; an error when the
+    /// folder cannot be listed.
+    async fn listed(
+        &self,
+        ftp: &mut Stream,
+        features: Features,
+        path: &str,
+    ) -> FtpResult<Option<Stamp>> {
+        let name = last(path);
+        let mut found = None;
+        let mut on_items = |items: Vec<Item>| {
+            if found.is_none() {
+                found = items.into_iter().find(|item| item.name == name);
+            }
+        };
+        match self
+            .items(ftp, features, parent(path), &|| false, &mut on_items)
+            .await
+        {
+            Ok(()) => {}
+            Err(Fault::Opening(e) | Fault::Lost(e)) => return Err(e),
+            Err(Fault::Cancelled) => return Err(timed_out()),
+        }
+        match found {
+            Some(item) if item.link => self.followed(ftp, path, &item).await.map(Some),
+            Some(item) => Ok(Some(stamp(&item))),
+            None => Ok(None),
+        }
     }
 
     /// The date of the file `path` by `MDTM`; 0 when the server does not say.
@@ -542,11 +576,12 @@ fn last(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-/// Reads the download `data` into `out`; the bytes written.
+/// Reads the download `data` into `out`, its first `skip` bytes dropped; the bytes written.
 async fn receive(
     inner: &Inner,
     data: &mut Data,
     out: &mut dyn Write,
+    mut skip: u64,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<u64, Ended> {
     let mut buffer = vec![0u8; CHUNK];
@@ -567,9 +602,11 @@ async fn receive(
         if n == 0 {
             return Ok(written);
         }
-        out.write_all(&buffer[..n])
+        let dropped = usize::try_from(skip).unwrap_or(usize::MAX).min(n);
+        skip -= dropped as u64;
+        out.write_all(&buffer[dropped..n])
             .map_err(|e| Ended::Local(e.to_string()))?;
-        written += n as u64;
+        written += (n - dropped) as u64;
     }
 }
 
@@ -757,11 +794,22 @@ impl Session for FtpSession {
         crate::runtime().block_on(async {
             let mut carrier = inner.carrier(&link).await;
             let ftp = carrier.stream();
+            let mut skip = 0;
             if from > 0 {
                 let offset = usize::try_from(from).map_err(|_| RemoteError::Unsupported)?;
                 let _ = ftp.resume_transfer(offset).await;
             }
-            let mut data = match inner.asked(ftp.retr_as_stream(path.as_str())).await {
+            let mut retr = inner.asked(ftp.retr_as_stream(path.as_str())).await;
+            if from > 0
+                && let Err(FtpError::UnexpectedResponse(r)) = &retr
+                && (500..=504).contains(&code(r))
+            {
+                // (REST refused, the file was not sent: from its start, its first `from` bytes
+                // dropped here, never shown twice)
+                skip = from;
+                retr = inner.asked(ftp.retr_as_stream(path.as_str())).await;
+            }
+            let mut data = match retr {
                 Ok(data) => data,
                 Err(e) => {
                     let fault = inner.fault(&e);
@@ -776,7 +824,7 @@ impl Session for FtpSession {
                     return Err(fault);
                 }
             };
-            match receive(inner, &mut data, out, cancelled).await {
+            match receive(inner, &mut data, out, skip, cancelled).await {
                 Ok(written) => {
                     inner
                         .asked(data.finish())

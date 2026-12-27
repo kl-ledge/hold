@@ -682,3 +682,115 @@ fn a_cut_ends_a_write_leaves_a_part_and_the_session_comes_back() {
     let after = s.stat(&path);
     assert!(start.elapsed() < Duration::from_secs(25), "{after:?}");
 }
+
+/// A relay to vsftpd (no `MLST`) that answers `SIZE` and `REST` itself, « 502 Command not
+/// implemented. », as a server without them does; vsftpd's passive ports relayed on 127.0.0.1,
+/// where the session's connections of the files go after the control's address. Started once
+/// for the tests that use it (its passive ports can be taken once).
+fn vsftpd_without_size_nor_rest() -> u16 {
+    static PORT: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
+    *PORT.get_or_init(start_vsftpd_without_size_nor_rest)
+}
+
+fn start_vsftpd_without_size_nor_rest() -> u16 {
+    let control = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = control.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for client in control.incoming() {
+            let Ok(client) = client else { continue };
+            let Ok(server) = TcpStream::connect((VSFTPD, 21)) else {
+                continue;
+            };
+            let (mut from, mut to) = (server.try_clone().unwrap(), client.try_clone().unwrap());
+            std::thread::spawn(move || {
+                let _ = std::io::copy(&mut from, &mut to);
+                let _ = to.shutdown(Shutdown::Both);
+            });
+            let mut answer = client.try_clone().unwrap();
+            std::thread::spawn(move || {
+                use std::io::BufRead as _;
+                let mut up = server;
+                let mut commands = std::io::BufReader::new(client);
+                let mut line = Vec::new();
+                while matches!(commands.read_until(b'\n', &mut line), Ok(n) if n > 0) {
+                    let command = String::from_utf8_lossy(&line).to_ascii_uppercase();
+                    let sent = if command.starts_with("SIZE ") || command.starts_with("REST ") {
+                        answer.write_all(b"502 Command not implemented.\r\n")
+                    } else {
+                        up.write_all(&line)
+                    };
+                    if sent.is_err() {
+                        break;
+                    }
+                    line.clear();
+                }
+                let _ = up.shutdown(Shutdown::Both);
+            });
+        }
+    });
+    for data in 31000..=31099 {
+        let listener = TcpListener::bind(("127.0.0.1", data)).expect("passive port free");
+        std::thread::spawn(move || {
+            for client in listener.incoming() {
+                let Ok(client) = client else { continue };
+                let Ok(server) = TcpStream::connect((VSFTPD, data)) else {
+                    continue;
+                };
+                relay(
+                    client,
+                    server,
+                    Arc::new(AtomicU64::new(0)),
+                    Arc::new(Mutex::new(Vec::new())),
+                );
+            }
+        });
+    }
+    port
+}
+
+/// A session of the account `mdp` through [`vsftpd_without_size_nor_rest`], and a folder of
+/// its own there with `a.txt`, « 0123456789 ».
+fn without_size_nor_rest(name: &str) -> (Arc<dyn Session>, String) {
+    let c = connection(
+        "127.0.0.1",
+        vsftpd_without_size_nor_rest(),
+        "mdp",
+        FtpTls::None,
+        true,
+    );
+    let s = Ftp
+        .connect(&c, Some(&password()), None, &mut |_| {})
+        .unwrap();
+    let dir = folder(s.as_ref(), name);
+    let path = format!("{dir}/a.txt");
+    put(s.as_ref(), &path, b"0123456789").unwrap();
+    (s, path)
+}
+
+#[test]
+#[ignore = "needs tools/remote-test/up.sh and HOLD_REMOTE_TESTS=1"]
+fn without_size_a_file_there_is_known_and_never_replaced() {
+    let (s, path) = without_size_nor_rest("sans-size");
+    let dir = path.rsplit_once('/').unwrap().0;
+    // what is there is told by its folder's listing: never taken for absent
+    assert_eq!(s.stat(&path).unwrap().map(|st| st.size), Some(10));
+    assert!(s.stat(&format!("{dir}/aucun.txt")).unwrap().is_none());
+    assert!(matches!(
+        put(s.as_ref(), &path, b"autre"),
+        Err(RemoteError::Exists)
+    ));
+    let other = format!("{dir}/b.txt");
+    put(s.as_ref(), &other, b"b").unwrap();
+    assert_eq!(s.rename(&other, &path), Err(RemoteError::Exists));
+    assert_eq!(get(s.as_ref(), &path), b"0123456789");
+}
+
+#[test]
+#[ignore = "needs tools/remote-test/up.sh and HOLD_REMOTE_TESTS=1"]
+fn without_rest_a_reading_from_an_offset_gives_the_rest() {
+    let (s, path) = without_size_nor_rest("sans-rest");
+    let mut rest = Vec::new();
+    s.read(&path, 4, &mut rest, &|| false).unwrap();
+    // never the start again (the preview reads its first bytes, then from there)
+    assert_eq!(rest, b"456789");
+}
