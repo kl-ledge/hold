@@ -2752,6 +2752,19 @@ input:focus-visible {
   white-space: nowrap;
 }
 
+/* « Renvoyer nginx.conf → vps-prod » (design-ux, 2026-12-27): the form of « Ce nom existe déjà », 460 px, growing to
+   520 px for its buttons, which never wrap; the note and the line of « Garder les deux » in 12 px, secondary ink. */
+.hold-modal.is-send-back {
+  width: fit-content;
+  min-width: 460px;
+  max-width: 520px;
+}
+
+.hold-modal-small {
+  color: var(--at-ink2);
+  font-size: var(--text-sm);
+}
+
 .hold-modal-warn {
   flex: none;
   color: var(--at-coral);
