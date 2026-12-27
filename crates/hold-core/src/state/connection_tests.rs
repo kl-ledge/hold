@@ -190,6 +190,45 @@ fn deleting_an_smb_connection_forgets_the_server_s_password_only_when_asked() {
     assert_eq!(store.servers_forgotten(), ["nas"]);
 }
 
+/// A password typed in the form with « Retenir » (« Créer », « Appliquer »): for SMB with « Un
+/// autre compte », Windows' own for the server and the user (decision 17), never a `Hold/<id>`
+/// target; for the others, the connection's target.
+#[test]
+fn a_password_typed_in_the_form_goes_where_its_kind_keeps_it() {
+    let (mut core, store) = core_with(Settings::default());
+    let (other, _) = core
+        .connection_create(smb("photos", r"\\nas\photos", SmbAccount::Other), None)
+        .unwrap();
+    let (windows, _) = core
+        .connection_create(smb("dev", r"\\dev\x", SmbAccount::Windows), None)
+        .unwrap();
+    let (vps, _) = core.connection_create(sftp("vps", "vps"), None).unwrap();
+    core.connection_remember(other, Secret::new(""));
+    assert!(
+        store.servers_kept().is_empty(),
+        "nothing typed: nothing kept"
+    );
+    core.connection_remember(other, Secret::new(PASSWORD));
+    core.connection_remember(windows, Secret::new(PASSWORD));
+    assert_eq!(
+        store.servers_kept(),
+        [("nas".to_string(), r"NAS\jdupont".to_string())]
+    );
+    assert!(store.targets().is_empty(), "no Hold/<id> for SMB");
+    core.connection_remember(vps, Secret::new(PASSWORD));
+    assert_eq!(store.targets(), [format!("Hold/{vps}/password")]);
+    assert!(!written(&core).contains(PASSWORD));
+    // Windows refusing: the alert line, nothing else
+    store.fail_with(Some("Accès refusé (5)"));
+    core.connection_remember(other, Secret::new(PASSWORD));
+    assert_eq!(
+        alert(&core).as_deref(),
+        Some(
+            "Le mot de passe de nas n'a pas pu être retenu par Windows : Windows a répondu Accès refusé (5)."
+        )
+    );
+}
+
 #[test]
 fn a_server_password_windows_did_not_forget_gives_the_alert_and_the_connection_goes() {
     let (mut core, store) = core_with(Settings::default());

@@ -163,7 +163,7 @@ fn remote_of(drive: &str) -> Option<String> {
 }
 
 /// The user as Windows keeps it for a server: with a domain, the server itself without one.
-fn full_user(server: &str, user: &str) -> String {
+pub(crate) fn full_user(server: &str, user: &str) -> String {
     match user.contains(['\\', '@']) {
         true => user.to_string(),
         false => format!(r"{server}\{user}"),

@@ -254,6 +254,25 @@ pub trait SecretStore: Send + Sync {
     ///
     /// What Windows answered.
     fn forget_server(&self, server: &str) -> Result<(), StoreError>;
+
+    /// Has Windows keep `secret` as the password of `user` for the SMB server `server`
+    /// (`CRED_TYPE_DOMAIN_PASSWORD`, as Explorer's « Mémoriser » writes it): the password of an
+    /// SMB connection with « Un autre compte » (decision 17), never a `Hold/<id>` target.
+    ///
+    /// # Errors
+    ///
+    /// What Windows answered.
+    fn keep_server(&self, server: &str, user: &str, secret: &Secret) -> Result<(), StoreError>;
+}
+
+/// The alert line when the password of `server` could not be kept by Windows: the connection is
+/// saved all the same, and Windows asks for the password when it opens.
+#[must_use]
+pub fn server_not_kept(server: &str, error: &StoreError) -> String {
+    format!(
+        "Le mot de passe de {server} n'a pas pu être retenu par Windows : {}.",
+        error.0
+    )
 }
 
 /// Removes every secret of `id`, and those only (a connection removed). After trying all
@@ -290,6 +309,7 @@ pub struct MemoryStore {
     kept: Mutex<HashMap<String, (String, Secret)>>,
     failing: Mutex<Option<String>>,
     servers_forgotten: Mutex<Vec<String>>,
+    servers_kept: Mutex<Vec<(String, String)>>,
 }
 
 impl MemoryStore {
@@ -308,6 +328,14 @@ impl MemoryStore {
     /// The SMB servers whose Windows password was forgotten, in order.
     pub fn servers_forgotten(&self) -> Vec<String> {
         (self.servers_forgotten.lock())
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The SMB servers whose Windows password was kept, with the user, in order (never the
+    /// password).
+    pub fn servers_kept(&self) -> Vec<(String, String)> {
+        (self.servers_kept.lock())
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
@@ -356,6 +384,14 @@ impl SecretStore for MemoryStore {
         (self.servers_forgotten.lock())
             .unwrap_or_else(PoisonError::into_inner)
             .push(server.to_string());
+        Ok(())
+    }
+
+    fn keep_server(&self, server: &str, user: &str, _secret: &Secret) -> Result<(), StoreError> {
+        self.check()?;
+        (self.servers_kept.lock())
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((server.to_string(), user.to_string()));
         Ok(())
     }
 }
