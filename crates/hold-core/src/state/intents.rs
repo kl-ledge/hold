@@ -882,7 +882,14 @@ impl Core {
     /// a refresh, or for a folder of the session, a folder that no longer exists gives its
     /// first parent that exists instead. A late failure is dropped.
     pub fn on_failed(&mut self, tab: TabId, generation: u64, error: ListError) -> Effects {
-        let mut fx = self.take_failure(tab, generation, error);
+        let mut fx = Effects::default();
+        if self
+            .locate(tab)
+            .is_some_and(|(p, t)| self.tab(p, t).awaiting == generation)
+        {
+            self.letter_after(tab, false, &mut fx);
+        }
+        fx.merge(self.take_failure(tab, generation, error));
         self.follow_preview(&mut fx);
         fx
     }

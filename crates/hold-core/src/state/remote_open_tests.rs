@@ -214,10 +214,13 @@ fn an_unrelated_alert_in_the_other_pane_gets_no_reessayer() {
     assert_eq!(s.panes[0].tab.retry.as_deref(), Some("Réessayer"));
 }
 
-/// An SMB connection with a drive letter opens at its share and has its letter given (decision
-/// 28, dev-back's contract); without a letter, or another kind, nothing is given.
+/// An SMB connection with a drive letter has it given once its share is read, never with the
+/// connection (decision 28, review-qa2): a share that asks for an account or does not answer
+/// gets none here (`on_account` gives it once connected); without a letter, or another kind,
+/// nothing is given.
 #[test]
-fn an_smb_connection_with_a_letter_has_it_given_as_it_opens() {
+fn an_smb_connection_s_letter_is_given_once_its_share_is_read() {
+    use crate::listing::ListError;
     let core_with = |letter: serde_json::Value| {
         with(
             json!([{ "id": "c1", "name": "photos", "kind": "smb", "share": r"\\nas\photos",
@@ -225,22 +228,35 @@ fn an_smb_connection_with_a_letter_has_it_given_as_it_opens() {
             &[RemoteKind::Smb],
         )
     };
+    // read: the letter goes once, after the listing
     let mut core = core_with(json!("z"));
     let tab = tab_view(&core).id;
     let fx = core.connection_open(tab, C1);
+    assert!(fx.letters.is_empty(), "not with the connection");
+    let mut feed = Feed::of(&fx);
+    feed.batch(&mut core, vec![dir("2026")], true);
+    let fx = core.on_listed(feed.job.tab);
     let given: Vec<_> = (fx.letters.iter())
         .map(|j| (j.share.clone(), j.letter))
         .collect();
-    assert_eq!(given.len(), 1, "one letter");
-    assert_eq!(given[0].0, PathBuf::from(r"\\nas\photos"));
-    assert!(given[0].1.eq_ignore_ascii_case(&'z'));
+    assert_eq!(given, [(PathBuf::from(r"\\nas\photos"), 'Z')]);
+    assert!(core.on_listed(feed.job.tab).letters.is_empty(), "once");
+    // an account asked, or no answer: no letter, and none later
+    for error in [ListError::Account, ListError::ServerSilent] {
+        let mut core = core_with(json!("z"));
+        let tab = tab_view(&core).id;
+        let feed = Feed::of(&core.connection_open(tab, C1));
+        let fx = feed.fail(&mut core, error);
+        assert!(fx.letters.is_empty(), "{error:?}");
+        assert!(core.letters_after.is_empty(), "{error:?}: dropped");
+    }
+    // without a letter, or another kind
     let mut core = core_with(serde_json::Value::Null);
     let tab = tab_view(&core).id;
-    assert!(
-        core.connection_open(tab, C1).letters.is_empty(),
-        "no letter"
-    );
+    core.connection_open(tab, C1);
+    assert!(core.letters_after.is_empty(), "no letter");
     let mut core = with(vps("/var/www"), &[RemoteKind::Sftp]);
     let tab = tab_view(&core).id;
-    assert!(core.connection_open(tab, C1).letters.is_empty(), "sftp");
+    core.connection_open(tab, C1);
+    assert!(core.letters_after.is_empty(), "sftp");
 }
