@@ -184,7 +184,13 @@ impl Inner {
                 }
                 _ => RemoteError::Other(says(status)),
             },
+            // (the channel closed under a request: russh-sftp 4 drops its answer's sender, as
+            // seen against OpenSSH when the connection is cut, tests/atmoz.rs)
             SftpError::Timeout | SftpError::IO(_) => {
+                self.lose();
+                RemoteError::Lost
+            }
+            SftpError::UnexpectedBehavior(m) if m == "sender dropped" => {
                 self.lose();
                 RemoteError::Lost
             }
@@ -210,16 +216,14 @@ impl Inner {
         self.asked(link.list.lstat(path)).await.is_ok()
     }
 
-    /// Tells whether this server's rename refuses a name taken: two names of its own in the
-    /// home folder, one renamed onto the other, both deleted.
-    async fn probe(&self, link: &Link) -> Option<bool> {
+    /// Tells whether this server's rename refuses a name taken: two names of its own in `dir`,
+    /// one renamed onto the other, both deleted. `None` when they could not be made there (a
+    /// home folder the account cannot write in, as OpenSSH's chroot has).
+    async fn probe(&self, link: &Link, dir: &str) -> Option<bool> {
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
-        let base = join(
-            &link.home,
-            &format!(".hold-probe-{}-{stamp}", std::process::id()),
-        );
+        let base = join(dir, &format!(".hold-probe-{}-{stamp}", std::process::id()));
         let (a, b) = (format!("{base}-a"), format!("{base}-b"));
         let made = create(link, &a).await.is_ok() && create(link, &b).await.is_ok();
         let refuses = if made {
@@ -476,11 +480,25 @@ impl Session for SftpSession {
     }
 
     fn rename(&self, from: &str, to: &str) -> Result<(), RemoteError> {
-        let refuses = self.refuses_taken_names();
         let inner = &self.inner;
         let link = inner.link()?;
         let (from, to) = (on_server(&link.home, from), on_server(&link.home, to));
         crate::runtime().block_on(async {
+            // (not known yet: asked in the folder renamed in, which the account writes in)
+            let known = *lock(&inner.refuses);
+            let refuses = match known {
+                Some(known) => known,
+                None => {
+                    let dir = to
+                        .rsplit_once('/')
+                        .map_or("/", |(d, _)| if d.is_empty() { "/" } else { d });
+                    let found = inner.probe(&link, dir).await;
+                    if let Some(found) = found {
+                        *lock(&inner.refuses) = Some(found);
+                    }
+                    found.unwrap_or(false)
+                }
+            };
             // (a server that renames over a name taken is asked first: never over it)
             if !refuses && inner.taken(&link, &to).await {
                 return Err(RemoteError::Exists);
@@ -510,11 +528,12 @@ impl Session for SftpSession {
         let Ok(link) = inner.link() else {
             return false;
         };
-        match crate::runtime().block_on(inner.probe(&link)) {
+        match crate::runtime().block_on(inner.probe(&link, &link.home)) {
             Some(known) => {
                 *lock(&inner.refuses) = Some(known);
                 known
             }
+            // (not known here: the first rename asks in its own folder)
             None => false,
         }
     }
