@@ -363,6 +363,8 @@ pub struct MemoryTree {
     cut_at: Option<u64>,
     /// Its symbolic links, to the path they lead to.
     links: BTreeMap<String, String>,
+    /// The bytes its reads gave, all told.
+    read: u64,
 }
 
 impl MemoryTree {
@@ -454,6 +456,11 @@ impl MemoryRemote {
     /// Its sessions give `check-file` (`true`) or not.
     pub fn set_checks(&self, yes: bool) {
         lock(&self.tree).checks = yes;
+    }
+
+    /// The bytes its reads gave so far, all told.
+    pub fn bytes_read(&self) -> u64 {
+        lock(&self.tree).read
     }
 
     /// The next read or write stops after `bytes`, the connection lost (until
@@ -570,6 +577,7 @@ impl Session for MemorySession {
             out.write_all(chunk)
                 .map_err(|e| RemoteError::Local(e.to_string()))?;
             written += chunk.len() as u64;
+            lock(&self.tree).read += chunk.len() as u64;
             self.cut(written)?;
         }
         Ok(written)

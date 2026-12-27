@@ -167,6 +167,8 @@ impl OpSource for WinOps {
                 verify,
                 ..
             } => run.resume(journal, *mode, sources, *verify),
+            // (a server's file: `RemoteOps` receives it before the disk is asked; never here)
+            Work::Receive { .. } => run.out.fatal = Some("impossible sur ce disque".into()),
         }
         run.stamp();
         let unanswered = std::mem::take(&mut *lock(&run.unanswered));

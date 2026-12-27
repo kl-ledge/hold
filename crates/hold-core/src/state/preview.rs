@@ -502,7 +502,9 @@ impl Core {
                 }
             }
             Some(Next::Entry(subject)) => {
+                let remote = crate::remote::RemoteLocation::from_path(&subject.folder).is_some();
                 let limit = match (&subject.member, self.viewing()) {
+                    (None, _) if remote => crate::preview::REMOTE_IMAGE_MAX,
                     (None, _) => u64::MAX,
                     (Some(_), false) => MEMBER_QUICK_MAX,
                     (Some(_), true) => MEMBER_VIEWER_MAX,
