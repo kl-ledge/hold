@@ -153,13 +153,19 @@ pub trait Outside: Send + Sync + 'static {
     /// pipe. Called on the `hold-intents` thread; returns at once.
     fn agents_changed(&self) {}
     /// Opens `terminal` in the folder `dir` (Ctrl Alt T, lot 6), without administrator
-    /// rights. Blocks: called on a worker thread.
+    /// rights; with `ssh`, running `ssh` on that server in its folder (an SFTP pane). Blocks:
+    /// called on a worker thread.
     ///
     /// # Errors
     ///
     /// Windows' message, for the alert line.
-    fn terminal(&self, terminal: &Terminal, dir: &Path) -> Result<(), String> {
-        let _ = (terminal, dir);
+    fn terminal(
+        &self,
+        terminal: &Terminal,
+        dir: &Path,
+        ssh: Option<&hold_core::terminal::Ssh>,
+    ) -> Result<(), String> {
+        let _ = (terminal, dir, ssh);
         Err("no terminal here".into())
     }
     /// The terminals and shells this PC has. Blocks: called on the `hold-look` thread.
@@ -2136,7 +2142,7 @@ impl Inner {
         let _ = std::thread::Builder::new()
             .name("hold-terminal".into())
             .spawn(move || {
-                if let Err(message) = out.terminal(&job.terminal, &job.dir)
+                if let Err(message) = out.terminal(&job.terminal, &job.dir, job.ssh.as_ref())
                     && let Some(inner) = me.upgrade()
                 {
                     let program = hold_core::terminal::program(&job.terminal).to_string();
