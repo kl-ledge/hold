@@ -1,8 +1,19 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { agentLater, answerRoom, dialogCancel, dialogEdited, dialogFormat, dialogSubmit, passwordSubmit, type RoomChoice } from "../lib/ipc";
+import {
+  agentLater,
+  answerRoom,
+  answerStreams,
+  dialogCancel,
+  dialogEdited,
+  dialogFormat,
+  dialogSubmit,
+  passwordSubmit,
+  type RoomChoice,
+} from "../lib/ipc";
 import { matchKey, pressOf } from "../lib/keyboard";
 import { formatOf } from "../lib/packFormats";
 import { send } from "../lib/send";
+import { useArmed } from "./useArmed";
 import type { DialogView, KeyBinding, OnConflict, PackFormat, QuestionView } from "../lib/snapshot";
 import { AskerLine, type Asker } from "./AskerLine";
 import { focusField, keepFocus, keepRun, modalKey } from "./modalKeys";
@@ -317,6 +328,46 @@ export function RoomDialog({ question, agent = null }: { question: Extract<Quest
           </button>
           <button ref={retry} type="button" className="hold-modal-button is-primary" onClick={() => answer("retry")}>
             Réessayer
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * « Données annexes perdues »: a move to a disk that cannot keep what other programs added to the
+ * files; « Annuler » (Échap, and the focus: what is lost does not come back) and « Déplacer quand
+ * même ». An agent is never asked: its move is refused.
+ * @param props - `question`, the snapshot's question.
+ * @returns The window over the panes.
+ */
+export function StreamsDialog({ question }: { question: Extract<QuestionView, { kind: "streams" }> }) {
+  const cancel = useRef<HTMLButtonElement>(null);
+  useEffect(() => cancel.current?.focus(), []);
+  const armed = useArmed(String(question.op));
+  const answer = (anyway: boolean) => send("answer_streams", answerStreams(question.op, anyway));
+  return (
+    <div className="hold-modal-backdrop" onMouseDown={keepFocus} onClick={keepRun}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Données annexes perdues"
+        className="hold-modal"
+        onKeyDown={(event) => {
+          // (held down since the last window, Entrée would answer unread)
+          if (event.repeat && event.key === "Enter") event.preventDefault();
+          else modalKey(event, () => answer(false));
+        }}
+      >
+        <div className="hold-modal-title">Données annexes perdues</div>
+        <div className="hold-modal-text">{question.text}</div>
+        <div className="hold-modal-buttons">
+          <button type="button" className="hold-modal-button" onClick={(click) => (click.detail === 0 || armed(click)) && answer(true)}>
+            Déplacer quand même
+          </button>
+          <button ref={cancel} type="button" className="hold-modal-button is-primary" onClick={() => answer(false)}>
+            Annuler
           </button>
         </div>
       </div>

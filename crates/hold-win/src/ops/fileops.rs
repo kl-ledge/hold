@@ -505,6 +505,9 @@ pub struct Tracker {
     /// The files a resume found at the place of a new file, come there since the cut: they stay,
     /// and the file meant for their place is not copied ([`super::fastcopy::resume`]).
     pub came: Mutex<Vec<PathBuf>>,
+    /// The files (source, copy) a resumed run copied by Hold's engine, before its cut and since:
+    /// `results` does not have them ([`super::fastcopy::resume`]).
+    pub resumed: Mutex<Vec<(PathBuf, PathBuf)>>,
     /// The fastest Hold's engine may copy, in bytes per second; 0 without limit. Shared, so
     /// that a change holds for the copies under way (`copies.speedLimit`).
     pub limit: Arc<AtomicU64>,
@@ -609,6 +612,7 @@ impl Tracker {
             changed: Mutex::default(),
             itself: Mutex::default(),
             came: Mutex::default(),
+            resumed: Mutex::default(),
             limit: Arc::default(),
             verify: false,
             on_verify: None,

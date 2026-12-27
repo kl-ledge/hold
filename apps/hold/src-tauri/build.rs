@@ -58,6 +58,7 @@ fn main() {
             "answer_conflict",
             "answer_room",
             "answer_send_back",
+            "answer_streams",
             "context_menu",
             "agent_answer",
             "agent_later",

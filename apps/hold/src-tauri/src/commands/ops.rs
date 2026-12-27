@@ -170,6 +170,13 @@ pub fn answer_send_back(app: AppHandle, op: OpId, choice: Option<SendBackChoice>
     hub(&app).intent(move |core| core.answer_send_back(op, choice));
 }
 
+/// A button of « Données annexes perdues » for operation `op`: « Déplacer quand même » (`anyway`),
+/// or « Annuler ».
+#[tauri::command]
+pub fn answer_streams(app: AppHandle, op: OpId, anyway: bool) {
+    hub(&app).intent(move |core| core.answer_streams(op, anyway));
+}
+
 /// A right-click on tab `tab`'s list drawn at `generation` (`at`: a row, under the rows), or
 /// Shift F10 and the menu key (`selection`), at `x`, `y` in the page's pixels: the menu opens
 /// there, in screen pixels (a row's or the pointer's place).

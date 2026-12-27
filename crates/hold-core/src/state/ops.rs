@@ -3,7 +3,7 @@
 //! the questions, undo and redo. Nothing here touches the disk: an operation started is an
 //! [`OpJob`] the engine carries out; what it reports comes back through
 //! [`Core::on_op_lanes`], [`Core::on_op_progress`], [`Core::on_op_conflicts`],
-//! [`Core::on_op_room`] and [`Core::on_op_done`]. Its results reach the lists through the
+//! [`Core::on_op_room`], [`Core::on_op_streams`] and [`Core::on_op_done`]. Its results reach the lists through the
 //! watch (task 3): nothing is listed again here.
 
 use std::collections::VecDeque;
@@ -111,6 +111,8 @@ pub enum OpAnswer {
     /// « Renvoyer nginx.conf → vps-prod » answered: « Remplacer quand même » or « Remplacer »
     /// ([`Resolve::Replace`]), « Garder les deux » ([`Resolve::KeepBoth`]); `None` is « Annuler ».
     SendBack(Option<Resolve>),
+    /// « Déplacer quand même », without the files' extra data.
+    Streams,
 }
 
 /// A button of the conflict window (`"skip"`, `{"rename": "neuf.pdf"}`).
@@ -364,6 +366,11 @@ enum Question {
         /// The name « Garder les deux » sends it under, free on the server.
         free_name: String,
     },
+    /// The person's move, which would lose extra data of files (an agent's is refused).
+    Streams {
+        op: OpId,
+        text: String,
+    },
     /// An agent's permanent deletion, to allow: no operation yet. What it would delete is here and
     /// nowhere else until then, so that it is what was shown.
     Approval {
@@ -382,6 +389,7 @@ impl Question {
             Question::Conflicts { op, .. }
             | Question::Room { op, .. }
             | Question::SendBack { op, .. }
+            | Question::Streams { op, .. }
             | Question::Approval { op, .. } => *op,
         }
     }
@@ -959,12 +967,12 @@ impl Core {
         told.any(|d| path::below(dest, d).is_some())
     }
 
-    /// Whether a question is on screen: a conflict, the room, an agent's.
+    /// Whether a question is on screen: a conflict, the room, extra data lost, an agent's.
     pub(super) fn has_question(&self) -> bool {
         self.shown_question().is_some()
     }
 
-    /// Whether an operation of the person asks something (a conflict, the room).
+    /// Whether an operation of the person asks something (a conflict, the room, extra data lost).
     pub(super) fn has_own_question(&self) -> bool {
         self.own_question().is_some()
     }
@@ -980,7 +988,8 @@ impl Core {
             Question::Approval { .. } => true,
             Question::Conflicts { op, .. }
             | Question::Room { op, .. }
-            | Question::SendBack { op, .. } => self.is_agent_op(*op),
+            | Question::SendBack { op, .. }
+            | Question::Streams { op, .. } => self.is_agent_op(*op),
         }
     }
 
@@ -1081,7 +1090,10 @@ impl Core {
         self.forget_question(id);
         match taken {
             Question::Approval { work, .. } => Some(work),
-            Question::Conflicts { .. } | Question::Room { .. } | Question::SendBack { .. } => None,
+            Question::Conflicts { .. }
+            | Question::Room { .. }
+            | Question::SendBack { .. }
+            | Question::Streams { .. } => None,
         }
     }
 
@@ -1691,6 +1703,16 @@ impl Core {
         self.question_asked(id)
     }
 
+    /// Operation `id`, a move, would lose the extra data of `files` files, which `drive` cannot
+    /// keep: « Données annexes perdues ».
+    pub fn on_op_streams(&mut self, id: OpId, files: u64, drive: &str) -> Effects {
+        self.ops.questions.push_back(Question::Streams {
+            op: id,
+            text: words::streams_text(files, drive),
+        });
+        self.question_asked(id)
+    }
+
     /// A button of « Renvoyer nginx.conf → vps-prod »: « Remplacer quand même » or « Remplacer »,
     /// « Garder les deux »; `None` is « Annuler »,
     /// which sends nothing: the operation ends « non renvoyé », not as a failure.
@@ -1860,6 +1882,25 @@ impl Core {
         fx
     }
 
+    /// A button of « Données annexes perdues »: « Déplacer quand même » (`anyway`), or « Annuler ».
+    pub fn answer_streams(&mut self, op: OpId, anyway: bool) -> Effects {
+        let mut fx = Effects::default();
+        let shown = self.shown_question().filter(|&at| {
+            matches!(&self.ops.questions[at], Question::Streams { op: asked, .. } if *asked == op)
+        });
+        if shown.is_none() {
+            return fx;
+        }
+        if anyway {
+            self.forget_question(op);
+            self.give_answer(op, OpAnswer::Streams, &mut fx);
+        } else {
+            self.cancel_asking(op, &mut fx);
+        }
+        self.tick_ops();
+        fx
+    }
+
     /// Whether operation `id` is one of the person's, which the copies window's buttons act on.
     fn is_persons(&self, id: OpId) -> bool {
         self.ops.list.iter().any(|o| o.id == id && o.persons())
@@ -2010,7 +2051,9 @@ impl Core {
             let said = match asked {
                 // (its line says where)
                 Question::Approval { .. } => Said::default(),
-                Question::Room { text, .. } => Said::plain(text.clone()),
+                Question::Room { text, .. } | Question::Streams { text, .. } => {
+                    Said::plain(text.clone())
+                }
                 // (a person's only: F4)
                 Question::SendBack { .. } => Said::default(),
                 Question::Conflicts { list, answers, .. } => {
@@ -2327,6 +2370,8 @@ impl Core {
             }
             _ => None,
         };
+        // (a small copy is over before its card shows)
+        let alert = alert.or_else(|| outcome.no_streams.as_deref().map(alerts::sentence));
         if let Some(alert) = alert {
             let (p, t) = self.locate(tab).unwrap_or_else(|| self.active());
             self.tab_mut(p, t).alert = Some(alert);
@@ -2990,6 +3035,10 @@ impl Core {
                     free_name: free_name.clone(),
                 }
             }
+            Question::Streams { op, text } => QuestionView::Streams {
+                op: *op,
+                text: text.clone(),
+            },
             Question::Conflicts {
                 op,
                 before,

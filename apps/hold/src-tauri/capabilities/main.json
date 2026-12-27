@@ -67,6 +67,7 @@
     "allow-answer-conflict",
     "allow-answer-room",
     "allow-answer-send-back",
+    "allow-answer-streams",
     "allow-context-menu",
     "allow-agent-answer",
     "allow-agent-later",

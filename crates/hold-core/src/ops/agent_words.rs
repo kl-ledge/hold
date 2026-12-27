@@ -884,7 +884,11 @@ pub fn left_out(left: &LeftOut) -> String {
         1 => "1 élément ignoré, son nom étant pris".to_string(),
         many => format!("{} éléments ignorés, leur nom étant pris", count_fr(many)),
     });
-    let all: Vec<String> = links.into_iter().chain(skipped).collect();
+    let all = links
+        .into_iter()
+        .chain(skipped)
+        .chain(left.no_streams.clone());
+    let all: Vec<String> = all.collect();
     all.join(" · ")
 }
 
@@ -1146,6 +1150,7 @@ mod tests {
                 links,
                 links_named: Vec::new(),
                 skipped,
+                no_streams: None,
             })
         };
         assert_eq!(left(0, 0), "");

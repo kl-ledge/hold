@@ -2460,6 +2460,11 @@ fn a_file_that_came_there_since_the_cut_stays() {
     );
     assert_eq!(std::fs::read(dst.join("c.txt")).unwrap(), b"source c.txt");
     assert_eq!(*t.came.lock().unwrap(), vec![dst.join("b.txt")]);
+    let mut resumed: Vec<_> = (t.resumed.lock().unwrap().iter())
+        .map(|(_, to)| to.clone())
+        .collect();
+    resumed.sort();
+    assert_eq!(resumed, [dst.join("a.txt"), dst.join("c.txt")]);
     assert!(!journal.exists());
 }
 

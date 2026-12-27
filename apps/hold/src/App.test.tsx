@@ -1205,10 +1205,12 @@ test("a double click on « Répondre » deletes nothing, drawn again or not", as
 test("behind a window no key reaches the panes, wherever the focus is", async () => {
   const deletion = withAgents("delete");
   const room = { kind: "room", op: 4, text: "Il faut 12,4 Go." } as const;
+  const streams = { kind: "streams", op: 4, text: "E: ne peut pas garder les données annexes de 3 fichiers." } as const;
   const windows: [string, Snapshot][] = [
     ["alertdialog", deletion],
     ["dialog", ownConflict()],
     ["dialog", { ...deletion, agents: null, ops: { ...ownConflict().ops, question: room } }],
+    ["dialog", { ...deletion, agents: null, ops: { ...ownConflict().ops, question: streams } }],
   ];
   try {
     for (const [role, shown] of windows) {
