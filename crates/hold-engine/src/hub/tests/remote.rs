@@ -39,7 +39,7 @@ fn rig(remote: Arc<MemoryRemote>) -> (Hub, Receiver<Snapshot>) {
         disk.clone(),
         app,
         HubConfig {
-            remote: Some(remote),
+            remote: Some(crate::hub::RemoteConfig::new(remote)),
             search: None,
             facts: None,
             finder: None,

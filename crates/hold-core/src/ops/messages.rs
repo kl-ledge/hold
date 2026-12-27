@@ -94,6 +94,10 @@ pub fn title(work: &Work) -> String {
             format!("{} → {}", what_members(members), dest.to_string_lossy())
         }
         Work::OpenMember { member, .. } => format!("Extraire {} pour l'ouvrir", member.name()),
+        Work::Receive { file, .. } => format!("Recevoir {} pour l'ouvrir", name_of(file)),
+        Work::ReceiveToEdit { file, .. } => format!("Recevoir {} pour le modifier", name_of(file)),
+        // (« → vps-prod », the connection's name, comes with the view: PR 9)
+        Work::SendBack { file, .. } => format!("Renvoyer {}", name_of(file)),
         Work::Compress { dest, .. } => format!("Compresser → {}", name_of(dest)),
         Work::EditArchive { archive, .. } => format!("Mise à jour de {}", name_of(archive)),
         Work::Unpack { archives, dest, .. } => {
@@ -150,6 +154,10 @@ pub fn done_detail(work: &Work, title: &str) -> String {
         }
         | Work::Extract { .. } => format!("Copié : {title}"),
         Work::OpenMember { member, .. } => format!("Extrait : {}", member.name()),
+        Work::Receive { file, .. } | Work::ReceiveToEdit { file, .. } => {
+            format!("Reçu : {}", name_of(file))
+        }
+        Work::SendBack { file, .. } => format!("Renvoyé : {}", name_of(file)),
         Work::Transfer {
             mode: Mode::Move,
             sources,
@@ -255,6 +263,10 @@ pub(crate) fn not_done_word(work: &Work, plural: bool) -> &'static str {
         (Work::Extract { .. } | Work::OpenMember { .. } | Work::Unpack { .. }, true) => {
             "non extraits"
         }
+        (Work::Receive { .. } | Work::ReceiveToEdit { .. }, false) => "non reçu",
+        (Work::Receive { .. } | Work::ReceiveToEdit { .. }, true) => "non reçus",
+        (Work::SendBack { .. }, false) => "non renvoyé",
+        (Work::SendBack { .. }, true) => "non renvoyés",
         (Work::Compress { .. }, false) => "non compressé",
         (Work::Compress { .. }, true) => "non compressés",
         (Work::Steps(_), false) => "non annulé",
@@ -512,6 +524,40 @@ pub fn room_text(need: u64, free: u64, drive: &str) -> String {
         size_fr(need),
         size_fr(free)
     )
+}
+
+/// The title of « Renvoyer nginx.conf → vps-prod », the question of a send back (texts of
+/// design-ux, PR 8b1): `server` is the connection's name.
+pub fn send_back_title(name: &str, server: &str) -> String {
+    format!("Renvoyer {name} → {server}")
+}
+
+/// The sentence of a send back's question, and its line in secondary ink.
+pub fn send_back_text(
+    why: crate::ops::SendBackQuestion,
+    name: &str,
+    server: &str,
+) -> (String, Option<String>) {
+    match why {
+        crate::ops::SendBackQuestion::Changed => (
+            format!("{name} a changé sur {server} depuis que vous l'avez ouvert."),
+            None,
+        ),
+        crate::ops::SendBackQuestion::CannotKnow => (
+            format!("Hold ne peut pas savoir si {name} a changé sur {server}."),
+            Some(format!(
+                "Le fichier fait plus de 16 Mo et {server} n'en donne pas d'empreinte : Hold le demande à chaque renvoi."
+            )),
+        ),
+    }
+}
+
+/// The button that sends all the same: « quand même » answers a change known.
+pub fn send_back_replace(why: crate::ops::SendBackQuestion) -> &'static str {
+    match why {
+        crate::ops::SendBackQuestion::Changed => "Remplacer quand même",
+        crate::ops::SendBackQuestion::CannotKnow => "Remplacer",
+    }
 }
 
 #[cfg(test)]

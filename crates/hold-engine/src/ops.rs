@@ -21,7 +21,7 @@ use hold_core::links::LinkFacts;
 use hold_core::listing::{ListError, TabId};
 use hold_core::open_request::OpenRequest;
 use hold_core::ops::queue::Lanes;
-use hold_core::ops::{CutCopy, OpId, Outcome, Progress, Resolve, Stamp, Work};
+use hold_core::ops::{CutCopy, OpId, Outcome, Progress, Resolve, SendBackQuestion, Stamp, Work};
 use hold_core::settings::Copies;
 use hold_core::state::{
     BinCheckJob, Conflict, DestCheckJob, DestRefused, LinkCheckJob, OpAnswer, OpControl, OpJob,
@@ -132,6 +132,9 @@ pub trait OpSink: Send + Sync + 'static {
     fn conflicts(&self, id: OpId, list: Vec<Conflict>);
     /// Operation `id` needs `need` bytes on `drive`, where `free` are; its thread waits.
     fn room(&self, id: OpId, need: u64, free: u64, drive: String);
+    /// The send back `id` asks before it goes, `why` (« Renvoyer nginx.conf → vps-prod »);
+    /// `free_name` is what « Garder les deux » sends it as. Its thread waits.
+    fn send_back(&self, id: OpId, why: SendBackQuestion, free_name: String);
     /// Operation `id` is over.
     fn done(&self, id: OpId, outcome: Outcome);
     /// What the recycle bin refuses of a Delete window's items.
@@ -687,6 +690,22 @@ impl OpCtl {
         }
     }
 
+    /// « Renvoyer nginx.conf → vps-prod »: the file may have changed on the server, `why`.
+    /// Waits; `Some(None)` is « Annuler », `None` the operation cancelled meanwhile.
+    pub fn send_back(&self, why: SendBackQuestion, free_name: &str) -> Option<Option<Resolve>> {
+        if self.cancelled() {
+            return None;
+        }
+        self.0.sink.send_back(self.0.id, why, free_name.to_string());
+        loop {
+            match self.wait()? {
+                Reply::Answer(OpAnswer::SendBack(choice)) => return Some(choice),
+                Reply::Cancel => return None,
+                _ => {}
+            }
+        }
+    }
+
     /// The next reply; `None` when the service is gone.
     fn wait(&self) -> Option<Reply> {
         let reply = lock(&self.0.replies).recv().ok();
@@ -713,6 +732,11 @@ impl OpCtl {
 // (Linux too: the remote operations are tested there, PR 7)
 #[cfg(test)]
 impl OpCtl {
+    /// The last progress told.
+    pub(crate) fn last_progress(&self) -> Option<Progress> {
+        lock(&self.0.shared.progress).get(&self.0.id).copied()
+    }
+
     /// A handle for a test of a source alone: its conflicts answered by `answer`, the room
     /// question by « Copier quand même ».
     pub(crate) fn answering(
@@ -721,13 +745,33 @@ impl OpCtl {
         Self::answering_as(false, answer)
     }
 
+    /// A handle whose send back's question (« Renvoyer nginx.conf → vps-prod ») is answered
+    /// `back` (`None`: « Annuler »), each question asked noted in `asked`.
+    pub(crate) fn answering_back(
+        back: Option<Resolve>,
+        asked: Arc<Mutex<Vec<(SendBackQuestion, String)>>>,
+    ) -> Self {
+        Self::make_answering(false, |_| Vec::new(), back, asked)
+    }
+
     /// [`answering`](Self::answering), for an agent's operation when `quiet`.
     pub(crate) fn answering_as(
         quiet: bool,
         answer: impl Fn(&[Conflict]) -> Vec<(PathBuf, Resolve)> + Send + Sync + 'static,
     ) -> Self {
+        Self::make_answering(quiet, answer, None, Arc::default())
+    }
+
+    fn make_answering(
+        quiet: bool,
+        answer: impl Fn(&[Conflict]) -> Vec<(PathBuf, Resolve)> + Send + Sync + 'static,
+        back: Option<Resolve>,
+        asked: Arc<Mutex<Vec<(SendBackQuestion, String)>>>,
+    ) -> Self {
         struct Answers<F> {
             answer: F,
+            back: Option<Resolve>,
+            asked: Arc<Mutex<Vec<(SendBackQuestion, String)>>>,
             replies: Mutex<Sender<Reply>>,
         }
         impl<F: Fn(&[Conflict]) -> Vec<(PathBuf, Resolve)> + Send + Sync + 'static> OpSink for Answers<F> {
@@ -738,6 +782,11 @@ impl OpCtl {
             }
             fn room(&self, _: OpId, _: u64, _: u64, _: String) {
                 let _ = lock(&self.replies).send(Reply::Answer(OpAnswer::Room(RoomChoice::Anyway)));
+            }
+            fn send_back(&self, _: OpId, why: SendBackQuestion, free_name: String) {
+                lock(&self.asked).push((why, free_name));
+                let _ =
+                    lock(&self.replies).send(Reply::Answer(OpAnswer::SendBack(self.back.clone())));
             }
             fn done(&self, _: OpId, _: Outcome) {}
             fn bin_check(&self, _: u64, _: Vec<PathBuf>) {}
@@ -754,6 +803,8 @@ impl OpCtl {
             shared: Arc::default(),
             sink: Arc::new(Answers {
                 answer,
+                back,
+                asked,
                 replies: Mutex::new(send),
             }),
             replies: Mutex::new(replies),
@@ -889,6 +940,7 @@ mod tests {
         fn lanes(&self, _: OpId, _: Lanes) {}
         fn conflicts(&self, _: OpId, _: Vec<Conflict>) {}
         fn room(&self, _: OpId, _: u64, _: u64, _: String) {}
+        fn send_back(&self, _: OpId, _: SendBackQuestion, _: String) {}
         fn done(&self, _: OpId, outcome: Outcome) {
             let _ = lock(&self.0).send(outcome);
         }
@@ -988,6 +1040,7 @@ mod tests {
             fn lanes(&self, _: OpId, _: Lanes) {}
             fn conflicts(&self, _: OpId, _: Vec<Conflict>) {}
             fn room(&self, _: OpId, _: u64, _: u64, _: String) {}
+            fn send_back(&self, _: OpId, _: SendBackQuestion, _: String) {}
             fn done(&self, _: OpId, _: Outcome) {}
             fn bin_check(&self, _: u64, _: Vec<PathBuf>) {}
             fn dest_check(&self, check: u64, refused: Option<DestRefused>) {
@@ -1040,6 +1093,7 @@ mod tests {
             fn lanes(&self, _: OpId, _: Lanes) {}
             fn conflicts(&self, _: OpId, _: Vec<Conflict>) {}
             fn room(&self, _: OpId, _: u64, _: u64, _: String) {}
+            fn send_back(&self, _: OpId, _: SendBackQuestion, _: String) {}
             fn done(&self, _: OpId, _: Outcome) {}
             fn bin_check(&self, _: u64, _: Vec<PathBuf>) {}
             fn dest_check(&self, _: u64, _: Option<DestRefused>) {}

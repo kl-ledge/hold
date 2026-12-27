@@ -189,6 +189,8 @@ export type ConflictChoice = "replace" | "skip" | "keepBoth" | "cancel" | { rena
 
 /** A button of « Pas assez de place » (`RoomChoice` in Rust); `null` is « Annuler la copie ». */
 export type RoomChoice = "anyway" | "retry";
+/** A button of « Renvoyer nginx.conf → vps-prod » that sends (`SendBackChoice` in Rust); `null` is « Annuler », nothing sent. */
+export type SendBackChoice = "replace" | "keepBoth";
 
 /**
  * The operation window's main button (Entrée), or « File d'attente » (F2).
@@ -279,6 +281,14 @@ export const answerConflict = (op: number, at: number, choice: ConflictChoice, a
  * @returns The command's pending result.
  */
 export const answerRoom = (op: number, choice: RoomChoice | null) => intent<void>("answer_room", { op, choice });
+
+/**
+ * A button of « Renvoyer nginx.conf → vps-prod » (F4 on a server's file).
+ * @param op - The send back asking.
+ * @param choice - « Remplacer quand même » or « Remplacer », « Garder les deux », or `null` for « Annuler »: nothing is sent, the next save asks again.
+ * @returns The command's pending result.
+ */
+export const answerSendBack = (op: number, choice: SendBackChoice | null) => intent<void>("answer_send_back", { op, choice });
 
 /**
  * « Pause » on a card.

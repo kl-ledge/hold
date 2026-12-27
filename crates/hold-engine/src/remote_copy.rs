@@ -180,6 +180,136 @@ fn local(e: &io::Error) -> RemoteError {
     RemoteError::Local(e.to_string())
 }
 
+/// The drive of `path` (`E:`), as « Pas assez de place » names it.
+fn drive_of(path: &Path) -> String {
+    path.components()
+        .next()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// « Pas assez de place » (lot 3) while `free` says fewer than `need` bytes are free where
+/// `dir` is: « Réessayer » looks again, « Continuer quand même » goes on.
+///
+/// # Errors
+///
+/// [`RemoteError::Cancelled`]: « Annuler ».
+pub(crate) fn ask_room(
+    ctl: &OpCtl,
+    free: &FreeSpace,
+    dir: &Path,
+    need: u64,
+) -> Result<(), RemoteError> {
+    while let Some(free) = free(dir)
+        && free < need
+    {
+        match ctl.room(need, free, &drive_of(dir)) {
+            Some(RoomChoice::Anyway) => break,
+            Some(RoomChoice::Retry) => {}
+            None => return Err(RemoteError::Cancelled),
+        }
+    }
+    Ok(())
+}
+
+/// Receives the file `path` of `session` (`size` bytes) into the new file `to` on the disk as a
+/// copy from a server does: its progress told, a cut tried again from the start (2 s, 5 s,
+/// 15 s), and what it received compared to the server's hash when it gives one. The SHA-256 of
+/// what was received.
+///
+/// # Errors
+///
+/// Why it stopped; `to` then holds part of it, or nothing.
+pub(crate) fn receive_file(
+    ops: &RemoteOps,
+    ctl: &OpCtl,
+    session: &Arc<dyn Session>,
+    path: &str,
+    to: &Path,
+    size: u64,
+) -> Result<[u8; 32], RemoteError> {
+    let copy = copy_name();
+    let mut run = Run {
+        ops,
+        ctl,
+        journal: Journal::new(None, &copy),
+        to: None,
+        copy,
+        progress: Progress {
+            total_bytes: size,
+            total_items: 1,
+            ..Progress::default()
+        },
+        reported: 0,
+        outcome: Outcome::default(),
+        all_verified: true,
+        files: 0,
+    };
+    run.report();
+    let (hash, _) = run.receive(session, path, to)?;
+    if let Some(h) = session.check_file(path, size)
+        && h != hash
+    {
+        return Err(RemoteError::Other(messages::copy_differs(last_name(path))));
+    }
+    run.progress.items = 1;
+    run.report();
+    Ok(hash)
+}
+
+/// One file sent, for a send back (F4): what it left on the server.
+pub(crate) struct SentFile {
+    /// Its hash on the server was compared to the file's (`check-file`).
+    pub verified: bool,
+    /// The old file put aside, its path on the server.
+    pub old: Option<String>,
+}
+
+/// Sends the file `from` (on the disk) to `folder`/`name` on `connection`'s server as a copy
+/// does it, with its journal (« Remplacer, publier, annuler »): under a temporary name, checked,
+/// then put in place; with `replace`, the file there, still as `replace` says, is put aside
+/// first, and stays there.
+///
+/// # Errors
+///
+/// Why it did not go; the file there is then untouched, or what the journal says of a cut.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn send_file(
+    ops: &RemoteOps,
+    ctl: &OpCtl,
+    connection: ConnectionId,
+    from: &Path,
+    session: &Arc<dyn Session>,
+    folder: &str,
+    name: &str,
+    replace: Option<Stamp>,
+) -> Result<SentFile, RemoteError> {
+    let size = fs::metadata(from).map_err(|e| local(&e))?.len();
+    let copy = copy_name();
+    let mut run = Run {
+        ops,
+        ctl,
+        journal: Journal::new(ops.journals.as_deref(), &copy),
+        to: Some(connection),
+        copy,
+        progress: Progress {
+            total_bytes: size,
+            total_items: 1,
+            ..Progress::default()
+        },
+        reported: 0,
+        outcome: Outcome::default(),
+        all_verified: true,
+        files: 0,
+    };
+    run.report();
+    let done = run.send(from, session, folder, name, replace)?;
+    Ok(SentFile {
+        verified: done.verified,
+        old: done.old,
+    })
+}
+
 /// What one file's copy left.
 #[derive(Default)]
 struct FileDone {
@@ -638,21 +768,7 @@ impl<'a> Run<'a> {
         };
         let size = session.stat(from)?.ok_or(RemoteError::NotFound)?.size;
         // (« Pas assez de place » of lot 3, for the drive the bytes pass through)
-        let drive = scratch
-            .dir
-            .components()
-            .next()
-            .map(|c| c.as_os_str().to_string_lossy().into_owned())
-            .unwrap_or_default();
-        while let Some(free) = (scratch.free)(&scratch.dir)
-            && free < size
-        {
-            match self.ctl.room(size, free, &drive) {
-                Some(RoomChoice::Anyway) => break,
-                Some(RoomChoice::Retry) => {}
-                None => return Err(RemoteError::Cancelled),
-            }
-        }
+        ask_room(self.ctl, &scratch.free, &scratch.dir, size)?;
         let dir = scratch.dir.join(format!("{SCRATCH_PREFIX}{}", self.copy));
         fs::create_dir_all(&dir).map_err(|e| local(&e))?;
         let file = dir.join("copie");
