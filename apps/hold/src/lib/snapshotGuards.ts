@@ -817,6 +817,14 @@ function isQuestion(value: unknown): value is QuestionView {
   if (value.kind === "delete") return isCount(value.count) && isApprovalItems(value.items);
   if (typeof value.text !== "string") return false;
   if (value.kind === "room") return true;
+  if (value.kind === "sendBack")
+    return (
+      (value.why === "changed" || value.why === "cannotKnow") &&
+      typeof value.title === "string" &&
+      isNullableString(value.note) &&
+      typeof value.replace === "string" &&
+      typeof value.freeName === "string"
+    );
   return (
     value.kind === "conflict" &&
     isCount(value.at) &&
