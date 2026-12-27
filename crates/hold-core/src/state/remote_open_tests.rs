@@ -241,15 +241,30 @@ fn an_smb_connection_s_letter_is_given_once_its_share_is_read() {
         .collect();
     assert_eq!(given, [(PathBuf::from(r"\\nas\photos"), 'Z')]);
     assert!(core.on_listed(feed.job.tab).letters.is_empty(), "once");
-    // an account asked, or no answer: no letter, and none later
-    for error in [ListError::Account, ListError::ServerSilent] {
-        let mut core = core_with(json!("z"));
-        let tab = tab_view(&core).id;
-        let feed = Feed::of(&core.connection_open(tab, C1));
-        let fx = feed.fail(&mut core, error);
-        assert!(fx.letters.is_empty(), "{error:?}");
-        assert!(core.letters_after.is_empty(), "{error:?}: dropped");
-    }
+    // the account's window open: no letter and no alert while it waits; once connected,
+    // `on_account` gives it, once, and the share read again gives no second one
+    let mut core = core_with(json!("z"));
+    let tab = tab_view(&core).id;
+    let feed = Feed::of(&core.connection_open(tab, C1));
+    let fx = feed.fail(&mut core, ListError::Account);
+    assert!(fx.letters.is_empty(), "not while the window waits");
+    assert!(core.letters_after.is_empty(), "dropped");
+    let shown = core.snapshot().dialog.expect("the account's window").shown;
+    assert_eq!(tab_view(&core).alert, None, "no alert under the window");
+    let fx = core.on_account(shown, Ok(true));
+    assert_eq!(fx.letters.len(), 1, "given once connected");
+    let mut feed = Feed::of(&fx);
+    feed.batch(&mut core, vec![dir("2026")], true);
+    assert!(core.on_listed(feed.job.tab).letters.is_empty(), "not twice");
+    assert_eq!(tab_view(&core).alert, None, "no letter alert");
+    // a share that does not answer: no letter, its alert stays the listing's own
+    let mut core = core_with(json!("z"));
+    let tab = tab_view(&core).id;
+    let feed = Feed::of(&core.connection_open(tab, C1));
+    let fx = feed.fail(&mut core, ListError::ServerSilent);
+    assert!(fx.letters.is_empty() && core.letters_after.is_empty());
+    let alert = tab_view(&core).alert.expect("the listing's alert").text();
+    assert!(!alert.contains("lettre"), "{alert}");
     // without a letter, or another kind
     let mut core = core_with(serde_json::Value::Null);
     let tab = tab_view(&core).id;
