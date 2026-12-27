@@ -587,7 +587,7 @@ const LOT3 = {
       free: lost ? "sftp · hors ligne" : "sftp",
       summary: `${pane.tab.summary} · ${lost ? "hors ligne" : "sur vps-prod"}`,
     };
-    if (lost) s.connections.sessions[0].state = { kind: "lost", tries: 1 };
+    if (lost) Object.assign(s.connections.sessions[0], { state: { kind: "lost", tries: 1 }, line: "La connexion à vps-prod est perdue. Nouvel essai dans 5 s.", button: "Reconnecter" });
     s.prompt = "sftp://vps-prod/var/www/site>";
   },
   distantperdu: (s) => LOT3.distant(s, true),
