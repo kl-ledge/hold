@@ -778,7 +778,10 @@ function isCard(value: unknown): value is OpCard {
     typeof value.detail === "string" &&
     Array.isArray(value.errors) &&
     value.errors.every(isFailure) &&
-    typeof value.close === "boolean"
+    typeof value.close === "boolean" &&
+    isNullableString(value.end) &&
+    Array.isArray(value.actions) &&
+    value.actions.every((a) => isRecord(a) && (a.kind === "sources" || a.kind === "olds") && typeof a.label === "string")
   );
 }
 

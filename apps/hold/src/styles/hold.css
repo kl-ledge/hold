@@ -2933,9 +2933,23 @@ input:focus-visible {
   color: var(--at-ink);
 }
 
+/* (design-ux, PR 9: plain text that wraps, never cut; the buttons speak of it) */
+.hold-copy-end {
+  color: var(--at-ink2);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+/* (a row that does not fit wraps, « Fermer » staying last; no button is cut) */
 .hold-copy-buttons {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
+}
+
+.hold-copy-buttons > .hold-copy-button {
+  flex: none;
+  white-space: nowrap;
 }
 
 .hold-copy-button {

@@ -470,6 +470,8 @@ const card = (id, title, state, percent, status, detail, errors = []) => ({
   detail,
   errors,
   close: state === "errors",
+  end: null,
+  actions: [],
 });
 const RUNNING = card(1, "1\u00a0248 fichiers → E:\\Sauvegarde", "running", 62, "62 %", "184 Mo/s · encore 0:41");
 const WAITING = [

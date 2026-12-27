@@ -12,6 +12,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { afterIntents, intent } from "./intentOrder";
 import type {
+  KeptKind,
   Action,
   Advanced,
   ColumnId,
@@ -339,6 +340,15 @@ export const opCancel = (id: number) => intent<void>("op_cancel", { id });
  * @returns The command's pending result.
  */
 export const opDismiss = (id: number) => intent<void>("op_dismiss", { id });
+
+/**
+ * A button of a finished card with a server (« Supprimer les sources sur vps-prod… », « Supprimer les 2 anciens… »): « Supprimer
+ * définitivement » opens for what the operation kept there, with the server's limit (spec l.290, l.308).
+ * @param op - The operation.
+ * @param kind - What it kept: the sources of a move, or the old files of a replacement.
+ * @returns The command's pending result.
+ */
+export const opDeleteKept = (op: number, kind: KeptKind) => intent<void>("op_delete_kept", { op, kind });
 
 /**
  * « Réduire dans la barre de titre » (`minimized`), a click on the indicator (`open`).
