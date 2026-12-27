@@ -369,3 +369,44 @@ fn deleting_on_a_server_takes_a_link_itself_never_what_it_leads_to() {
         Some(&b"<?php"[..])
     );
 }
+
+#[test]
+fn ctrl_z_of_a_move_from_a_server_whose_source_stayed_bins_the_copy_on_the_disk() {
+    // (review-qa's N2: the disk's copy went to the server's side, « non pris en charge »)
+    let s = setup(true);
+    let copy = PathBuf::from(r"D:\site\index.html");
+    let undo = |original: &str| {
+        Work::Steps(vec![
+            Step::RecycleCopy {
+                path: copy.clone(),
+                seen: None,
+                original: at(original),
+            },
+            Step::Recycle(PathBuf::from(r"D:\site\made.txt"), None),
+        ])
+    };
+    let outcome = s.ops.run(&undo("/var/www/index.html"), &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(
+        *s.disk.ran.lock().unwrap(),
+        vec![
+            Work::Steps(vec![Step::Recycle(copy.clone(), None)]),
+            Work::Steps(vec![Step::Recycle(
+                PathBuf::from(r"D:\site\made.txt"),
+                None
+            )]),
+        ]
+    );
+    // the original gone from the server: the copy may be all that is left of it, and stays
+    s.disk.ran.lock().unwrap().clear();
+    let outcome = s.ops.run(&undo("/var/www/gone.html"), &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(outcome.changed, 1);
+    assert_eq!(
+        *s.disk.ran.lock().unwrap(),
+        vec![Work::Steps(vec![Step::Recycle(
+            PathBuf::from(r"D:\site\made.txt"),
+            None
+        )])]
+    );
+}

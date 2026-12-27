@@ -240,12 +240,58 @@ fn run_remote(this: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
                     outcome.cancelled = true;
                     break;
                 }
-                undo_step(this, step, &mut outcome);
+                match disk_step(this, step) {
+                    Some(Ok(step)) => {
+                        let part = this.inner.run(&Work::Steps(vec![step]), ctl);
+                        add_part(&mut outcome, part);
+                    }
+                    Some(Err(())) => outcome.changed += 1,
+                    None => undo_step(this, step, &mut outcome),
+                }
             }
         }
         _ => return fatal(&RemoteError::Unsupported),
     }
     outcome
+}
+
+/// The step of a Ctrl Z the disk does (its recycle bin with it), `None` for a server's: one
+/// that touches no server, and the copy on the disk of a server's file that a move left where it
+/// was. That copy goes only while the original is still on the server, checked here (the disk
+/// cannot read it); `Err` when it is gone: the copy may be all that is left of it, and stays
+/// (review-qa's N2).
+fn disk_step(this: &RemoteOps, step: &Step) -> Option<Result<Step, ()>> {
+    let remote = |p: &Path| RemoteLocation::from_path(p).is_some();
+    match step {
+        Step::RecycleCopy {
+            path,
+            seen,
+            original,
+        } if !remote(path) && remote(original) => Some(if still_there(this, original) {
+            Ok(Step::Recycle(path.clone(), *seen))
+        } else {
+            Err(())
+        }),
+        _ if Work::Steps(vec![step.clone()])
+            .paths()
+            .iter()
+            .any(|p| remote(p)) =>
+        {
+            None
+        }
+        _ => Some(Ok(step.clone())),
+    }
+}
+
+/// What a step the disk did adds to the Ctrl Z's outcome: only what a step can give.
+fn add_part(all: &mut Outcome, part: Outcome) {
+    all.done.extend(part.done);
+    all.failed.extend(part.failed);
+    all.cancelled |= part.cancelled;
+    all.fatal = all.fatal.take().or(part.fatal);
+    all.changed += part.changed;
+    all.seen.extend(part.seen);
+    all.locked = all.locked.or(part.locked);
 }
 
 /// One step of a Ctrl Z on a server. A rename goes back by the rename that never replaces:
