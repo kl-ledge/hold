@@ -73,6 +73,11 @@ impl Core {
         {
             return Effects::default();
         }
+        if action == Action::CommandPalette && !self.viewing() {
+            self.palette_toggle();
+            return Effects::default();
+        }
+        self.palette = false;
         if let Some(fx) = self.search_action(action) {
             return fx;
         }
@@ -860,13 +865,13 @@ impl Core {
         if done && read {
             tab.look_for_asked(show_hidden);
         }
-        let up = tab.up();
-        tab.cursor.resolve(&tab.list, up);
+        tab.find_cursor();
         self.regroup(p, t);
         let tab = self.tab_mut(p, t);
         // the quick filter's text changed: the cursor on its first entry, not on `..`
         if tab.filter_first && (done || !tab.list.order.is_empty()) {
             tab.filter_first = false;
+            let up = tab.up();
             let first = if tab.list.order.is_empty() {
                 0
             } else {
@@ -1000,8 +1005,7 @@ impl Core {
             tab.marks.clear();
             tab.missing = Missing::Alert;
             tab.alert = alert;
-            let up = tab.up();
-            tab.cursor.resolve(&tab.list, up);
+            tab.find_cursor();
             self.bump(p, t);
         }
         fx
@@ -1207,8 +1211,7 @@ impl Core {
         // the same folder listed again: the marks come back on the entries by name
         tab.marks.detach(&tab.list.entries);
         tab.list = Listing::reading();
-        let up = tab.up();
-        tab.cursor.resolve(&tab.list, up);
+        tab.find_cursor();
         let job = ListJob {
             tab: tab.id,
             generation: job,
@@ -1407,10 +1410,15 @@ impl Core {
         }
     }
 
-    /// Enter on `row`: into a folder, `..` up, a file opened.
+    /// Enter on `row`: into a folder, `..` up, a file opened; the root's row says it is one.
     pub(super) fn open_at(&mut self, p: usize, t: usize, row: u32, fx: &mut Effects) {
         let tab = self.tab(p, t);
         let up = tab.up();
+        if row == 0 && tab.root_row() {
+            let text = messages::already_the_root(tab.path());
+            self.say(p, t, &text);
+            return;
+        }
         if up && row == 0 {
             if let Some(parent) = path::parent(tab.path()) {
                 self.go(p, t, Step::To(parent), fx);

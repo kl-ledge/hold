@@ -35,6 +35,11 @@ test("without a key, only the stand-in", () => {
   expect(container.querySelector("svg")).not.toBeNull();
 });
 
+test("a root is drawn as a drive", () => {
+  const { container } = render(<RowIcon kind="root" size={16} />);
+  expect(container.querySelector("svg")!.getAttribute("class")).toBe("hold-drive-icon");
+});
+
 test("a tile's picture fits the tile's art box", () => {
   const { container } = render(<RowIcon kind="file" size={56} box={{ width: 96, height: 80 }} src="http://hold-icon.localhost/y" />);
   const box = container.querySelector(".hold-pic") as HTMLElement;

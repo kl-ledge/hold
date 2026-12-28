@@ -561,3 +561,27 @@ fn find_duplicates_is_unmasked_with_the_front() {
     act(&mut core, Action::FindDuplicates);
     assert!(core.snapshot().duplicates.is_some());
 }
+
+#[test]
+fn a_copy_opens_its_folder_and_the_marks_stay_a_protected_one_too() {
+    let mut core = searched();
+    core.duplicates_toggle(0, 1);
+    for (copy, path) in [
+        (0, r"C:\Windows\Web\IMG_2041.jpg"),
+        (2, r"D:\x\b\IMG_2041.jpg"),
+    ] {
+        let item = UsageItem::Copy { group: 0, copy };
+        let job = core.disk_usage_open(item, false).usage_there.unwrap();
+        assert_eq!(job.path, p(path));
+        let fx = core.on_usage_there(job.check, true);
+        assert_eq!(fx.list[0].dir, crate::path::parent(&p(path)).unwrap());
+        let d = core.snapshot().duplicates.expect("the list stays open");
+        assert_eq!((d.marked, d.cursor), (1, (0, copy)));
+    }
+    // Ctrl ↑, on the copy under the cursor
+    act(&mut core, Action::OtherPane);
+    let job = act(&mut core, Action::TabOpenUnderCursor)
+        .usage_there
+        .unwrap();
+    assert_eq!(job.path, p(r"D:\x\b\IMG_2041.jpg"));
+}

@@ -570,6 +570,20 @@ const isLinkKindView = (value: unknown) =>
 const isLinkLine = (value: unknown) =>
   isRecord(value) && typeof value.from === "string" && typeof value.to === "string" && typeof value.refusal === "string";
 
+const isPaletteLine = (value: unknown): boolean =>
+  isRecord(value) &&
+  isAction(value.action) &&
+  typeof value.label === "string" &&
+  typeof value.category === "string" &&
+  typeof value.keys === "string" &&
+  typeof value.off === "string";
+
+function isPaletteView(value: unknown): boolean {
+  return (
+    isRecord(value) && Array.isArray(value.lines) && value.lines.every(isPaletteLine) && Array.isArray(value.recent) && value.recent.every(isCount)
+  );
+}
+
 function isLinkView(value: unknown): boolean {
   return (
     isRecord(value) &&
@@ -1048,6 +1062,7 @@ function isDiskUsage(value: unknown): value is DiskUsageView {
     typeof value.canGoUp === "boolean" &&
     isCount(value.unreadable) &&
     isCount(value.onlineOnly) &&
+    typeof value.say === "string" &&
     typeof value.stopped === "boolean" &&
     typeof value.gone === "boolean"
   );
@@ -1222,6 +1237,7 @@ export function isSnapshot(value: unknown): value is Snapshot {
     typeof value.indexTip === "string" &&
     (value.advanced === null || isAdvancedWindow(value.advanced)) &&
     (value.multiRename === null || isMultiRename(value.multiRename)) &&
+    (value.palette === null || isPaletteView(value.palette)) &&
     (value.link === null || isLinkView(value.link)) &&
     (value.compare === null || isCompareView(value.compare)) &&
     (value.compareFiles === null || isCompareFilesView(value.compareFiles)) &&
@@ -1385,7 +1401,7 @@ function isSearch(value: unknown): value is SearchView {
   );
 }
 
-const ROW_KINDS: readonly string[] = ["up", "dir", "file", "group"];
+const ROW_KINDS: readonly string[] = ["up", "root", "dir", "file", "group"];
 
 function isRow(value: unknown): value is Row {
   return (

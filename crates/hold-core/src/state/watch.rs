@@ -242,8 +242,7 @@ impl Core {
             tab.cursor.target = Target::Entry(new[j as usize].name.clone());
         }
         tab.list = super::tab::Listing::new(applied.entries, applied.order, true);
-        let up = tab.up();
-        tab.cursor.resolve(&tab.list, up);
+        tab.find_cursor();
         self.regroup(p, t);
         for gone in &forgotten {
             self.forget_kept(gone);

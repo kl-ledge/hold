@@ -463,6 +463,28 @@ export interface RenameLines {
   lines: RenameLineView[];
 }
 
+/** An action of the command palette (Ctrl K). */
+export interface PaletteLine {
+  /** What it runs. */
+  action: Action;
+  /** Its name. */
+  label: string;
+  /** Its category's title. */
+  category: string;
+  /** Its key of the moment as a person reads it (`Ctrl Maj U`); empty without one. */
+  keys: string;
+  /** Why it can do nothing here (« Un seul onglet »); empty when it can. */
+  off: string;
+}
+
+/** The command palette: its text, its search and its cursor are the view's. */
+export interface PaletteView {
+  /** Every action, in the catalogue's order. */
+  lines: PaletteLine[];
+  /** The last actions run from it, the most recent first: their places in `lines`. */
+  recent: number[];
+}
+
 /** A kind of link of Ctrl Maj F5 (lot 8). */
 export type LinkKind = "shortcut" | "symbolic" | "junction" | "hard";
 
@@ -900,6 +922,8 @@ export interface Snapshot {
   advanced: AdvancedWindow | null;
   /** Ctrl M's window, while it is open (lot 8): its lines come by slices (`multiRenameLines`). */
   multiRename: MultiRenameView | null;
+  /** La palette de commandes (Ctrl K), while it is open. */
+  palette: PaletteView | null;
   /** Ctrl Maj F5's window, while it is open (lot 8). */
   link: LinkView | null;
   /** « Comparer les dossiers », while it is open (lot 8): its lines come by slices (`compareLines`). */
@@ -1637,8 +1661,13 @@ export type Content =
   /** It could not be read: the whole sentence. */
   | { kind: "failed"; message: string };
 
+/** What « Ouvrir dans le volet » opens in the measure: a row (or its cell), a copy of the doublons, or what is under its cursor. */
+export type UsageItem = { kind: "row"; row: number } | { kind: "copy"; group: number; copy: number } | { kind: "cursor" };
+
 /** Utilisation du disque (lot 8): the folder seen, its map and its list. Tab gives it the keyboard (decision 70), which Rust routes. */
 export interface DiskUsageView {
+  /** The entry asked for is gone from the disk: « « rushes » est introuvable : … »; empty otherwise. */
+  say: string;
   /** The folder seen: the one measured, or one below it. */
   path: string;
   /** The walk goes on: « Mesure… N fichiers » and « Arrêter ». */
@@ -2131,7 +2160,7 @@ export interface FunctionKey {
 }
 
 /** What a row is: `group`, a group's header (« Regrouper par », lot 8): its label in `name`, its count in `size`, the other cells empty. */
-export type RowKind = "up" | "dir" | "file" | "group";
+export type RowKind = "up" | "root" | "dir" | "file" | "group";
 
 /** Flag of a row: hidden, written in secondary text. */
 export const ROW_HIDDEN = 1;

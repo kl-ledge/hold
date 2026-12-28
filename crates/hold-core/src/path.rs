@@ -228,6 +228,21 @@ pub fn has_parent_row(path: &Path) -> bool {
     parts(path).is_some_and(|p| !p.names.is_empty())
 }
 
+/// Whether `path` is a drive's root or a share's, where the list's first row stands for the
+/// whole drive or share. Neither a server alone nor a remote source's root.
+pub fn is_root(path: &Path) -> bool {
+    server(path).is_none() && parts(path).is_some_and(|p| p.names.is_empty())
+}
+
+/// The name of a root's row: `D:\`, or the share's (`partage` for `\\nas\partage`).
+pub fn root_name(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    match text.strip_prefix(r"\\") {
+        Some(share) => share.rsplit('\\').next().unwrap_or(share).to_string(),
+        None => text.into_owned(),
+    }
+}
+
 /// The breadcrumb of `path`: `D: › Projets › berth`.
 pub fn breadcrumb(path: &Path) -> Vec<Segment> {
     let Some(p) = parts(path) else {
@@ -407,6 +422,13 @@ mod tests {
             "a verbatim path is read as D:\\Projets"
         );
         assert!(!has_parent_row(&p(r"\\?\D:\")));
+        for (root, name) in [(r"D:\", r"D:\"), (r"\\nas\partage", "partage")] {
+            assert!(is_root(&p(root)), "{root}");
+            assert_eq!(root_name(&p(root)), name);
+        }
+        for other in [r"\\nas", r"D:\Projets", r"\\nas\partage\x", "<sftp c1>/"] {
+            assert!(!is_root(&p(other)), "{other}");
+        }
     }
 
     #[test]

@@ -919,3 +919,23 @@ fn replace_chosen_beforehand_on_a_safe_server_asks_nothing() {
     assert!(asked.is_empty());
     assert_eq!(s.server.file("/srv/a.txt").unwrap(), b"mine");
 }
+
+/// A2: a server's folder that cannot be listed says why in the copies' words, never by the
+/// error's own name.
+#[test]
+fn a_folder_a_server_will_not_list_says_why_in_words() {
+    use hold_core::listing::ListError;
+    assert_eq!(
+        super::listed(ListError::AccessDenied).message(),
+        "Accès refusé."
+    );
+    assert_eq!(
+        super::listed(ListError::NotFound).message(),
+        "introuvable sur le serveur"
+    );
+    assert_eq!(
+        super::listed(ListError::ServerSilent).message(),
+        "connexion perdue"
+    );
+    assert_eq!(super::listed(ListError::Os(5)), RemoteError::Lost);
+}

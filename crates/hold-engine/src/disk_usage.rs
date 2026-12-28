@@ -28,6 +28,12 @@ pub trait UsageSink: Send + Sync {
     fn news(&self, token: u64, news: UsageNews);
 }
 
+/// Whether the measure's entry at `path` is still on the disk. One that cannot be looked at (a
+/// folder refused, a drive that fails) counts as there: opening it says what is wrong.
+pub fn still_there(path: &Path) -> bool {
+    !matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
 /// The walk under way.
 struct Walk<'a> {
     source: &'a dyn FindSource,

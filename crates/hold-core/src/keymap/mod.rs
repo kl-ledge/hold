@@ -368,7 +368,8 @@ pub enum Action {
     MultiRename,
     /// Créer un lien (Ctrl Maj F5), not yet.
     CreateLink,
-    /// Comparer deux fichiers par contenu (no key), not yet.
+    /// Comparer deux fichiers par contenu (no key, decision 235): the two files marked, else the
+    /// one under each pane's cursor (lot 8).
     CompareFiles,
     /// Arborescence (Ctrl F8), not yet.
     TreeView,
@@ -377,7 +378,7 @@ pub enum Action {
     FlatView,
     /// Plein écran (F11), not yet.
     FullScreen,
-    /// Palette de commandes (Ctrl K, Ctrl Maj P), not yet.
+    /// Palette de commandes (Ctrl K, Ctrl Maj P).
     CommandPalette,
     /// Nouvelle fenêtre (Ctrl N), not yet.
     NewWindow,
@@ -483,12 +484,10 @@ impl Action {
     pub fn is_coded(self) -> bool {
         !matches!(
             self,
-            Action::CompareFiles
-                | Action::TreeView
+            Action::TreeView
                 // (done by `act`; masked until PR 5 makes its view real: flat view, decision 9)
                 | Action::FlatView
                 | Action::FullScreen
-                | Action::CommandPalette
                 | Action::NewWindow
                 | Action::MainMenu
                 | Action::Help
@@ -633,6 +632,8 @@ pub(crate) fn hold_pairs() -> Vec<(String, Action)> {
         ("Ctrl+Shift+Enter", InsertPath),
         ("Ctrl+P", InsertPanePath),
         ("Ctrl+/", CommandLine),
+        ("Ctrl+K", CommandPalette),
+        ("Ctrl+Shift+P", CommandPalette),
         ("Ctrl+,", Settings),
         ("Ctrl+Shift+B", ToggleSidebar),
         ("Shift+F2", CompareFolders),
@@ -1209,8 +1210,10 @@ mod tests {
     /// `ZoomOut`'s; `TabGo(1)` for
     /// « Aller à l'onglet 1 à 9 », `QuickJump('A')` for « Saut rapide par nom ».
     const DONE: &[(&str, Action)] = &[
+        ("Palette de commandes", Action::CommandPalette),
         ("Étiquette", Action::Tag),
         ("Regrouper par", Action::GroupBy),
+        ("Comparer deux fichiers par contenu", Action::CompareFiles),
         ("Ouvrir le fichier ou entrer dans le dossier", Action::Open),
         ("Dossier parent", Action::Parent),
         ("Entrer dans l’archive ou le dossier", Action::EnterArchive),
@@ -1449,11 +1452,13 @@ mod tests {
     }
 
     #[test]
-    fn group_by_and_tag_are_coded_without_keys() {
-        // decision 216, unmasked by PR 32 (decision 256): coded, to assign, no key by default
+    fn group_by_tag_and_compare_files_are_coded_without_keys() {
+        // decision 216, unmasked by PR 32 (decision 256), and decision 235: coded, to assign,
+        // no key by default
         for (action, label) in [
             (Action::GroupBy, "Regrouper par"),
             (Action::Tag, "Étiquette"),
+            (Action::CompareFiles, "Comparer deux fichiers par contenu"),
         ] {
             assert!(action.is_coded(), "{label}");
             let line = CatalogLine::of(action).expect(label);
@@ -3079,7 +3084,13 @@ mod tests {
         assert_eq!(keys_of(&table, Action::TabLock), ["Ctrl+K"]);
         // Ctrl R was Refresh's, its only key: Refresh has none left
         assert!(keys_of(&table, Action::Refresh).is_empty());
-        assert_eq!(notes, ["Ctrl+R now does something else, not Refresh"]);
+        assert_eq!(
+            notes,
+            [
+                "Ctrl+R now does something else, not Refresh",
+                "Ctrl+K now does something else, not CommandPalette"
+            ]
+        );
         let press = |key: &str| {
             match_key(
                 &table,

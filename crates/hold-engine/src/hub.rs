@@ -228,6 +228,9 @@ pub struct RemoteConfig {
     pub editions: Option<crate::edition::Editions>,
     /// Where copies from one server to another pass on this PC; `None` refuses them.
     pub scratch: Option<crate::remote_copy::Scratch>,
+    /// Where the copies to a server note their steps, settled when its session opens again
+    /// (« Coupure pendant la publication »); `None` notes nothing.
+    pub journals: Option<PathBuf>,
 }
 
 impl RemoteConfig {
@@ -238,6 +241,7 @@ impl RemoteConfig {
             received: None,
             editions: None,
             scratch: None,
+            journals: None,
         }
     }
 }
@@ -348,6 +352,8 @@ struct Inner {
     results: Arc<ResultsDirs>,
     /// The remote folders' sessions, which `lister` lists through, when there is a source.
     remote: Option<Arc<RemoteDirs>>,
+    /// The journals of the copies to a server, settled as each session opens (A1).
+    journals: Option<PathBuf>,
     archives: Option<Arc<dyn ArchiveFinder>>,
     sizer: Sizer,
     /// The folders' watches, when there is a source.
@@ -511,12 +517,15 @@ impl Hub {
         // (the searches' results are listed as folders are: ADR 0005)
         let results = Arc::new(ResultsDirs::new(dirs.clone()));
         // (the remote folders too, through their connection's session: PR 2c)
-        let (remote, received) = match config.remote {
+        // (a journal folder that cannot be made notes nothing: a copy is not refused for it)
+        let (remote, received, journals) = match config.remote {
             Some(c) => (
                 Some(Arc::new(RemoteDirs::new(results.clone(), c.source))),
                 (c.received, c.editions, c.scratch),
+                c.journals
+                    .filter(|dir| std::fs::create_dir_all(dir).is_ok()),
             ),
-            None => (None, (None, None, None)),
+            None => (None, (None, None, None), None),
         };
         let listed: Arc<dyn DirSource> = match &remote {
             Some(remote) => remote.clone(),
@@ -536,6 +545,9 @@ impl Hub {
                 }
                 if let Some(scratch) = scratch {
                     ops = ops.with_scratch(scratch);
+                }
+                if let Some(dir) = &journals {
+                    ops = ops.with_journals(dir.clone());
                 }
                 Arc::new(ops) as Arc<dyn OpSource>
             }
@@ -585,6 +597,7 @@ impl Hub {
                 lister: Lister::new(listed),
                 results,
                 remote: remote.clone(),
+                journals: journals.clone(),
                 archives: config.archives,
                 sizer: Sizer::new(config.sizes),
                 editions: config.watch.clone(),
@@ -1425,6 +1438,18 @@ impl Inner {
             let sink: Arc<dyn UsageSink> = Arc::new(UsageTo(self.me.clone()));
             measurer.start(job.token, job.root, sink);
         }
+        if let Some(job) = fx.usage_there {
+            // (a thread of its own: a share that does not answer holds nothing else)
+            let me = self.me.clone();
+            let _ = std::thread::Builder::new()
+                .name("hold-usage-there".into())
+                .spawn(move || {
+                    let there = crate::disk_usage::still_there(&job.path);
+                    if let Some(inner) = me.upgrade() {
+                        inner.intent(move |core| core.on_usage_there(job.check, there));
+                    }
+                });
+        }
         if let (Some(measurer), Some(token)) = (&self.measurer, fx.stop_duplicates) {
             measurer.stop_duplicates(token);
         }
@@ -2073,9 +2098,11 @@ impl Inner {
             return;
         };
         let me = self.me.clone();
+        let journals = self.journals.clone();
         let started = std::thread::Builder::new()
             .name("hold-remote".into())
             .spawn(move || {
+                let kind = job.connection.kind();
                 let steps = me.clone();
                 let trust = job.trust.as_deref();
                 let result =
@@ -2090,6 +2117,10 @@ impl Inner {
                     });
                 // (the secret goes before the state hears the answer)
                 drop(job);
+                // what a cut left on this server is settled before anything else is done there
+                if result.is_ok() {
+                    settle_cuts(journals.as_deref(), &remote, kind, id);
+                }
                 if let Some(inner) = me.upgrade() {
                     inner.intent(move |core| core.on_remote_open(id, attempt, result));
                 }
@@ -3288,6 +3319,27 @@ impl Trace {
             since.elapsed().as_micros()
         ));
     }
+}
+
+/// Settles, through the session of `connection` just opened, what the copies to it cut off
+/// left (« Coupure pendant la publication », A1): an old file put aside is put back under its
+/// name where the new one was surely not published; what Hold cannot tell stays as it is, and
+/// nothing is deleted. Nothing is shown yet: the card « en pause » that would say it is to come.
+fn settle_cuts(
+    journals: Option<&Path>,
+    remote: &RemoteDirs,
+    kind: hold_core::remote::RemoteKind,
+    connection: hold_core::remote::ConnectionId,
+) {
+    let (Some(dir), Some(session)) = (journals, remote.session(connection)) else {
+        return;
+    };
+    let at = hold_core::remote::RemoteLocation {
+        kind,
+        connection,
+        path: "/".into(),
+    };
+    crate::remote_journal::reconcile(dir, &at, session.as_ref());
 }
 
 #[cfg(test)]

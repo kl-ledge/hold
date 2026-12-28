@@ -592,6 +592,22 @@ impl Core {
             .unwrap_or_default()
     }
 
+    /// Whether an operation of the person's is not over yet; `running`: not waiting nor paused.
+    pub(super) fn has_copies(&self, running: bool) -> bool {
+        let mut list = self.ops.list.iter();
+        list.any(|o| o.persons() && !o.ended() && (!running || o.running()))
+    }
+
+    /// Whether Ctrl Z has something to undo.
+    pub(super) fn can_undo(&self) -> bool {
+        self.ops.history.can_undo()
+    }
+
+    /// Whether Ctrl Y has something to do again.
+    pub(super) fn can_redo(&self) -> bool {
+        self.ops.history.can_redo()
+    }
+
     /// The keys of lot 3, on the active pane (from [`act`](Self::act)).
     pub(super) fn op_action(&mut self, action: Action, fx: &mut Effects) {
         let (p, t) = self.active();
@@ -2808,8 +2824,7 @@ impl Core {
         if shown {
             tab.expect = None;
             tab.cursor.target = Target::Entry(name);
-            let up = tab.up();
-            tab.cursor.resolve(&tab.list, up);
+            tab.find_cursor();
         } else {
             tab.expect = Some(name);
         }

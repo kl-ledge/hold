@@ -79,8 +79,9 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
   } else if (state === "alerte") {
     p = "D:\\";
     tabs = ["D:", "Téléchargements", "Documents"];
-    cursor = 3;
+    cursor = 4;
     list = [
+      ["D:\\", "", "<LECTEUR>", "", "root", null, 0, null, null],
       D("Bench", "21/12/2026 10:12"),
       D("Jeux", "02/11/2026 19:40"),
       D("Musique", "14/09/2026 08:05"),
@@ -215,6 +216,7 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     advanced: null,
     // lot 8: Ctrl M's window closed
     multiRename: null,
+    palette: null,
     link: null,
     // lot 8: « Comparer les dossiers » closed
     compare: null,
@@ -395,6 +397,8 @@ const thumbKey = (name) => `m:${(Object.keys(THUMBS).indexOf(name) + 1).toString
 function withKey(row, view) {
   // (Icons: a 72 px icon, a thumbnail fitted in the tile's 96 × 80 art box)
   const size = view === "icons" ? 72 : 16;
+  // (a root's row has no key: the view draws a drive)
+  if (row[4] === "root") return row;
   // (`..` has a plain folder's icon, as a folder)
   const key =
     row[4] === "up" || row[4] === "dir"
@@ -2989,6 +2993,7 @@ function usageView(node, path, more = {}) {
     canGoUp: false,
     unreadable: 0,
     onlineOnly: 0,
+    say: "",
     stopped: false,
     gone: false,
     ...more,
@@ -3002,6 +3007,9 @@ function measured(s, view) {
 }
 LOT6.mesure = (s) => measured(s, usageView(USAGE, BERTH));
 // Tab: the keyboard in the measure, its cursor on packages
+LOT6["mesure-menu"] = LOT6.mesure;
+LOT6["mesure-introuvable"] = (s) =>
+  measured(s, usageView(USAGE, BERTH, { keys: true, say: "« apps » est introuvable : supprimé, déplacé ou renommé depuis la mesure." }));
 LOT6["mesure-clavier"] = (s) => measured(s, usageView(USAGE, BERTH, { keys: true, cursor: 1 }));
 // the walk goes on: only the measured folder's entries, those finished so far (decisions 75, 78)
 LOT6["mesure-encours"] = (s) => {
@@ -3024,7 +3032,17 @@ for (const [name, state] of [
     const dups = DUPS[state];
     s.duplicates = { ...dups, path: BERTH, noneText: dups.noneText.replace(dups.path, BERTH) };
   };
-for (const name of ["mesure", "mesure-clavier", "mesure-encours", "mesure-dossier", "doublons", "doublons-lecture", "doublons-aucun"])
+for (const name of [
+  "mesure",
+  "mesure-menu",
+  "mesure-introuvable",
+  "mesure-clavier",
+  "mesure-encours",
+  "mesure-dossier",
+  "doublons",
+  "doublons-lecture",
+  "doublons-aucun",
+])
   for (const size of [
     [1180, 760],
     [720, 760],
@@ -3114,6 +3132,17 @@ for (const name of ["comparer", "comparer-asymetrique", "comparer-confirmation"]
     [720, 420],
   ])
     STATES.push({ name: `${name}-${size[0]}x${size[1]}`, state: "normal", split: true, ops6: name, size });
+
+// La palette de commandes (Ctrl K, docs/mockups/palette), as Rust writes it (crates/hold-core/tests/fixtures/palette.json);
+// what is typed in it is window.cjs's
+const PALETTE = require("../../crates/hold-core/tests/fixtures/palette.json").palette;
+const PALETTES = { palette: "", "palette-recherche": "volet", "palette-impossible": "doubl", "palette-rien": "imprimer", "palette-etroite": "copi" };
+module.exports.PALETTES = PALETTES;
+for (const name of Object.keys(PALETTES)) {
+  LOT6[name] = (s) => (s.palette = PALETTE);
+  const size = name === "palette-etroite" ? [683, 760] : [1180, 760];
+  STATES.push({ name, state: "normal", split: true, marked: ["Cargo.lock", "Cargo.toml", "CHANGELOG.md"], ops6: name, size });
+}
 
 // lot 8: Ctrl Maj F5, « Créer un lien », as Rust writes it (crates/hold-core/tests/fixtures/link.json): the junction
 // and the hard link greyed with their reason; « lien » with every name free, « lien-refuse » with a name taken
