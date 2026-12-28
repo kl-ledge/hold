@@ -56,7 +56,7 @@ Le compte, le mot de passe et l'adresse de chaque serveur sont donnés à celui 
 | 1.10 | Ranger : glisser une connexion dans un groupe, Alt ↑ / Alt ↓ | L'ordre et les groupes suivent dans la fenêtre des lecteurs | |
 | 1.11 | Supprimer une connexion avec 2 onglets ouverts dessus et une copie en cours | La confirmation le dit ; les onglets reviennent au local, la copie finit, les favoris restent grisés | |
 | 1.12 | Plus de neuf connexions | Les suivantes n'ont pas de chiffre, `/` puis des lettres y mène | |
-| 1.13 | Une adresse tapée (Ctrl L) sans connexion, puis ouverture réussie | La ligne d'alerte propose une fois « Garder … comme connexion » (pas pour SMB) | |
+| 1.13 | Une adresse tapée (Ctrl L) sans connexion, puis ouverture réussie | La ligne d'alerte propose une fois « Garder … comme connexion » (pas pour SMB) ; la puce du volet et les phrases (« Sur …, ») nomment la connexion par son hôte, ou son bucket pour S3, jamais par un nom comme « t1 » | |
 
 ## 2. SMB
 
