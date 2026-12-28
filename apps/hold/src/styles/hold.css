@@ -1668,6 +1668,13 @@ input:focus-visible {
   fill: var(--hold-folder);
 }
 
+/* an S3 prefix: the folder's outline, dashed (mockup Distant.dc.html, scene s3) */
+.hold-icon-prefix {
+  fill: none;
+  stroke: var(--hold-folder);
+  stroke-linejoin: round;
+}
+
 .hold-icon-file {
   fill: none;
   stroke: var(--at-ink2);

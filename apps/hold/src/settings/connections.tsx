@@ -291,6 +291,12 @@ function fromRust(form: Draft): Draft {
     delete shown.start;
     return shown;
   }
+  // an S3 connection's bucket as its address, `s3://photos-famille` (mockup Reglages, scene nouvelle)
+  if (form.kind === "s3" && typeof form.address !== "string") {
+    const shown: Draft = { ...form, address: `s3://${typeof form.bucket === "string" ? form.bucket : ""}` };
+    delete shown.bucket;
+    return shown;
+  }
   if (form.kind !== "sftp" || typeof form.address === "string") return form;
   const shown: Draft = { ...form, address: sftpCompose(form) };
   delete shown.host;
@@ -299,6 +305,48 @@ function fromRust(form: Draft): Draft {
   delete shown.start;
   return shown;
 }
+
+/**
+ * An S3 address's bucket: `s3://photos-famille/2024` → `photos-famille`; `s3://` alone, all the account's buckets.
+ * @param address - The address typed, `s3://` or not.
+ * @returns The bucket, or "".
+ */
+export function s3Bucket(address: string): string {
+  return /^([^/]*)/.exec(address.trim().replace(/^s3:\/\//i, ""))?.[1] ?? "";
+}
+
+/** The AWS regions for « Région » (mockup Reglages, scene nouvelle: « eu-west-3 · Paris »), by code. */
+export const S3_REGIONS: readonly (readonly [string, string])[] = [
+  ["af-south-1", "Le Cap"],
+  ["ap-east-1", "Hong Kong"],
+  ["ap-northeast-1", "Tokyo"],
+  ["ap-northeast-2", "Séoul"],
+  ["ap-northeast-3", "Osaka"],
+  ["ap-south-1", "Mumbai"],
+  ["ap-south-2", "Hyderabad"],
+  ["ap-southeast-1", "Singapour"],
+  ["ap-southeast-2", "Sydney"],
+  ["ap-southeast-3", "Jakarta"],
+  ["ap-southeast-4", "Melbourne"],
+  ["ca-central-1", "Canada (Centre)"],
+  ["ca-west-1", "Calgary"],
+  ["eu-central-1", "Francfort"],
+  ["eu-central-2", "Zurich"],
+  ["eu-north-1", "Stockholm"],
+  ["eu-south-1", "Milan"],
+  ["eu-south-2", "Espagne"],
+  ["eu-west-1", "Irlande"],
+  ["eu-west-2", "Londres"],
+  ["eu-west-3", "Paris"],
+  ["il-central-1", "Tel Aviv"],
+  ["me-central-1", "Émirats arabes unis"],
+  ["me-south-1", "Bahreïn"],
+  ["sa-east-1", "São Paulo"],
+  ["us-east-1", "Virginie du Nord"],
+  ["us-east-2", "Ohio"],
+  ["us-west-1", "Californie du Nord"],
+  ["us-west-2", "Oregon"],
+];
 
 /**
  * Whom an SFTP address signs in as on which host and port (`sftp://deploy@vps-prod/var` → `deploy@vps-prod:22`, the host
@@ -333,6 +381,22 @@ function blank(of: RemoteKind): Draft {
   // « FTPS explicite », « Passif », « Anonyme » unticked, « Retenir… » ticked (spec l.159; design-ux, 5097d8e6, c)
   if (of === "ftp")
     return { name: "", kind: "ftp", group: null, remember: true, address: "", tls: "explicit", anonymous: false, passive: true, portWanted: false };
+  // « Amazon S3 » and « Profil AWS » by default (mockup Reglages, scene nouvelle); the region empty, the profile's (dev-back2)
+  if (of === "s3")
+    return {
+      name: "",
+      kind: "s3",
+      group: null,
+      remember: true,
+      address: "",
+      service: "amazon",
+      endpoint: "",
+      region: "",
+      pathStyle: false,
+      access: "profile",
+      profile: "",
+      accessKeyId: "",
+    };
   return { name: "", kind: of, group: null, remember: true };
 }
 
@@ -344,7 +408,10 @@ function blank(of: RemoteKind): Draft {
  */
 function filled(d: Draft, password: string): boolean {
   return (
-    password !== "" || ["name", "share", "address", "key", "user", "host", "letter", "group"].some((k) => typeof d[k] === "string" && d[k] !== "")
+    password !== "" ||
+    ["name", "share", "address", "key", "user", "host", "letter", "group", "endpoint", "region", "profile", "accessKeyId"].some(
+      (k) => typeof d[k] === "string" && d[k] !== "",
+    )
   );
 }
 
@@ -361,6 +428,12 @@ function sent(d: Draft): Draft {
   delete rest.hostKey;
   delete rest.keeps;
   if (rest.kind === "ftp") return ftpSent(rest);
+  // an S3 address goes back as its bucket (empty: all the account's)
+  if (rest.kind === "s3" && typeof rest.address === "string") {
+    const bucket = s3Bucket(rest.address);
+    delete rest.address;
+    return { ...rest, bucket };
+  }
   // an SFTP address goes back as the parts Rust keeps
   if (rest.kind === "sftp" && typeof rest.address === "string") {
     const parts = sftpParse(rest.address);
@@ -566,19 +639,26 @@ export function ConnectionsSection({
 
   const set = (patch: Draft) => {
     if (!draft) return;
-    const next = { ...draft, ...patch };
-    // « Nom » follows the address until it is typed in (design-ux, 5)
-    if (isNew && !nameTouched && "share" in patch) next.name = smbName(String(patch.share));
-    if (isNew && !nameTouched && "address" in patch) next.name = (next.kind === "ftp" ? ftpName : sftpName)(String(patch.address));
+    // from the draft as it is now, not as it was when `set` was made: a late answer (the bucket's region, the AWS
+    // profiles) changes its own field and keeps what was typed meanwhile (review-qa M1, PR 11)
+    const merged = (d: Draft): Draft => {
+      const next = { ...d, ...patch };
+      // « Nom » follows the address until it is typed in (design-ux, 5)
+      if (isNew && !nameTouched && "share" in patch) next.name = smbName(String(patch.share));
+      if (isNew && !nameTouched && "address" in patch)
+        next.name = d.kind === "s3" ? s3Bucket(String(patch.address)) : (d.kind === "ftp" ? ftpName : sftpName)(String(patch.address));
+      return next;
+    };
+    if ("access" in patch && patch.access !== "keys") setPassword(""); // (S3: only « Clés d’accès » sends a secret key)
     // a password typed is « Un autre compte »'s: « Mon compte Windows » sends none, so keeps none (review-qa2 d4)
     if ("account" in patch && patch.account !== "other") setPassword("");
     if ("auth" in patch && patch.auth !== "password") setPassword(""); // (SFTP: only « Mot de passe » sends one)
     if (patch.anonymous === true) setPassword(""); // (FTP: « Anonyme » sends none; unticked, the field comes back empty)
-    setDraft(next);
+    setDraft((d) => d && merged(d));
     // (an FTP address holds Rust's host, port and user: its refusals go as it changes, « Indiquez un utilisateur. » as
     // « Anonyme » is ticked too)
     const fields: string[] = Object.keys(patch);
-    if (next.kind === "ftp" && "address" in patch) fields.push("host", "port", "user");
+    if (draft.kind === "ftp" && "address" in patch) fields.push("host", "port", "user");
     if ("anonymous" in patch) fields.push("user");
     setRefusals((r) => r.filter((e) => !fields.includes(e.field)));
     setLine(null);
@@ -589,6 +669,7 @@ export function ConnectionsSection({
     if (draft?.kind === "smb" && draft.account !== "other") return null;
     if (draft?.kind === "sftp" && draft.auth !== "password") return null;
     if (draft?.kind === "ftp" && draft.anonymous === true) return null; // (« Anonyme » sends none)
+    if (draft?.kind === "s3" && draft.access !== "keys") return null;
     return password || null;
   };
 
@@ -935,6 +1016,8 @@ export function ConnectionsSection({
               keeps={keeps}
               savedAddress={saved0?.kind === "sftp" ? sftpCompose(saved0) : null}
               savedAccount={saved0?.kind === "ftp" ? ftpAccountOf(saved0) : null}
+              savedS3={saved0?.kind === "s3" ? saved0 : null}
+              s3Line={connections.s3 && connections.s3.state !== "present" ? (connections.s3.line ?? connections.s3.short) : null}
               draft={draft}
               isNew={isNew}
               groups={connections.groups}
@@ -1066,6 +1149,8 @@ function ConnectionForm({
   keeps,
   savedAddress,
   savedAccount,
+  savedS3,
+  s3Line,
   kept,
   forgetServer,
   onForgetServer,
@@ -1087,6 +1172,10 @@ function ConnectionForm({
   savedAddress: string | null;
   /** An FTP connection's account as saved (`user@host:port`): its kept password is for that one only. */
   savedAccount: string | null;
+  /** An S3 connection as saved: its kept secret key is for that key and that endpoint only. */
+  savedS3: Draft | null;
+  /** Rust's line when the S3 component does not answer, in coral under an S3 address (design-ux, composant S3). */
+  s3Line: string | null;
   kept: string | null;
   forgetServer: boolean;
   onForgetServer: (on: boolean) => void;
@@ -1245,6 +1334,18 @@ function ConnectionForm({
             onSet={onSet}
             onPassword={onPassword}
           />
+        ) : draft.kind === "s3" ? (
+          <S3Fields
+            draft={draft}
+            saved={savedS3}
+            componentLine={s3Line}
+            isNew={isNew}
+            password={password}
+            locked={locked}
+            refusal={refusal}
+            onSet={onSet}
+            onPassword={onPassword}
+          />
         ) : (
           <FormRow label="Adresse">
             <span className="hold-conn-readonly">{String(draft.host ?? draft.bucket ?? "")}</span>
@@ -1286,6 +1387,266 @@ function shape(d: Draft): string {
   const s = { ...sent(d) };
   if (s.group === null) delete s.group;
   return JSON.stringify(s);
+}
+
+/** Under an S3 connection's address, « Amazon S3 » only: a compatible service has none (mockup `Reglages.dc.html`, scene
+ * nouvelle; design-ux 13:06Z). */
+const S3_HINT = "Une adresse s3:// collée remplit le bucket et la région.";
+/** Under « Point d’accès » (mockup `Distant.dc.html`, scene nouvelle-s3-compatible). */
+const S3_ENDPOINT_HINT = "L’adresse que donne le fournisseur (MinIO, Wasabi, Scaleway, R2…).";
+/** Under « Profil » (mockup `Reglages.dc.html`, scene nouvelle). */
+const S3_PROFILE_HINT = "Lu dans %USERPROFILE%\\.aws : Hold ne copie pas ses clés.";
+
+/**
+ * An S3 connection's fields (mockup `Reglages.dc.html`, scene nouvelle; the compatible service's and the keys' lines as in
+ * `Distant.dc.html`, scenes nouvelle-s3 and nouvelle-s3-compatible, asked of design-ux): Adresse (its bucket), Service,
+ * Point d’accès and the path style for a compatible one, Région, Accès, then Profil or Clé d’accès, Clé secrète and
+ * « Retenir … ». The secret key is never in the form: typed, it goes as the password (dev-back2's contract).
+ * @param props - The form's `draft`, `saved` (the connection as saved), `componentLine` (Rust's line when hold-s3 does
+ * not answer), `isNew`, `password`, `locked`, `refusal`, `onSet`,
+ * `onPassword`.
+ * @returns The lines.
+ */
+function S3Fields({
+  draft,
+  saved,
+  componentLine,
+  isNew,
+  password,
+  locked,
+  refusal,
+  onSet,
+  onPassword,
+}: {
+  draft: Draft;
+  saved: Draft | null;
+  componentLine: string | null;
+  isNew: boolean;
+  password: string;
+  locked: boolean;
+  refusal: (field: FormField) => string | undefined;
+  onSet: (patch: Draft) => void;
+  onPassword: (password: string) => void;
+}) {
+  const text = (k: string) => (typeof draft[k] === "string" ? (draft[k] as string) : "");
+  const compatible = draft.service === "compatible";
+  const keys = draft.access === "keys";
+  // each profile with its region, when Rust gives it (design-ux 4: the list shows the region hold-s3 will take)
+  const [profiles, setProfiles] = useState<{ name: string; region: string | null }[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    intents
+      .s3Profiles()
+      .then((given) => {
+        if (!live) return;
+        const read = given.map((p) => (typeof p === "string" ? { name: p, region: null } : p));
+        const names = read.map((p) => p.name);
+        setProfiles(read);
+        // a new connection takes the first profile, `default` (dev-back2: first in the list)
+        // (none: « Clés d’accès », since « Profil AWS » would lead nowhere; design-ux 5)
+        if (isNew && !text("profile")) onSet(names[0] ? { profile: names[0] } : { access: "keys" });
+      })
+      .catch((error: unknown) => {
+        console.error("s3_profiles failed", error);
+        if (live) setProfiles([]);
+      });
+    return () => {
+      live = false;
+    };
+    // (read once, when the form opens)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // design-ux (b'): an address of « Amazon S3 » typed or pasted, Hold asks Amazon its bucket's region, 400 ms after the
+  // last key; the list takes it as if picked. Nothing shown meanwhile, nothing said without an answer (or without the
+  // command: the region stays). A region picked by hand since, or another bucket meanwhile, keeps the late answer out.
+  const address = text("address");
+  const seen = useRef(address);
+  const byHand = useRef(false);
+  useEffect(() => {
+    if (address === seen.current) return;
+    seen.current = address;
+    byHand.current = false;
+    const bucket = s3Bucket(address);
+    if (compatible || !bucket) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      intents
+        .s3BucketRegion(bucket)
+        .then((region) => {
+          if (live && !byHand.current && region && seen.current === address) onSet({ region });
+        })
+        .catch(() => {});
+    }, 400);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+    // (only the address and the service start a question)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [address, compatible]);
+  // the profile written stays a choice even when .aws no longer has it
+  const names = (profiles ?? []).map((p) => p.name);
+  const profileChoices: Choice<string>[] = (names.includes(text("profile")) || !text("profile") ? names : [text("profile"), ...names]).map((n) => ({
+    value: n,
+    text: n,
+  }));
+  // the region written, else the chosen profile's, else Amazon's default: the one that will serve (design-ux 4, 13:04Z).
+  // Empty is not written: hold-s3 takes the profile's, so another profile shows its own until one is picked by hand
+  const chosenProfile = text("profile") || names[0] || "";
+  const profileRegion = profiles?.find((p) => p.name === chosenProfile)?.region ?? "";
+  const regionChoices: Choice<string>[] = [
+    ...S3_REGIONS.map(([code, city]) => ({ value: code, text: `${code} · ${city}` })),
+    ...[text("region"), profileRegion]
+      .filter((r, i, all) => r && all.indexOf(r) === i && !S3_REGIONS.some(([code]) => code === r))
+      .map((r) => ({ value: r, text: r })),
+  ];
+  // dots while Hold keeps a secret key for this key and this endpoint (Rust's `keeps.secretKey`): Rust forgets it when
+  // either changes, or « Retenir … » is off, or the access is « Profil AWS »
+  const keepsOne = typeof draft.keeps === "object" && draft.keeps !== null && (draft.keeps as { secretKey?: unknown }).secretKey === true;
+  // (the secret carries the key, the service, the endpoint and the region: decision 159, design-ux 2)
+  const kept =
+    keepsOne && saved !== null && (["accessKeyId", "service", "endpoint", "region"] as const).every((k) => (saved[k] ?? "") === (draft[k] ?? ""));
+  return (
+    <>
+      <FormRow
+        label="Adresse"
+        hint={refusal("address") ?? componentLine ?? (compatible ? undefined : S3_HINT)}
+        refused={Boolean(refusal("address") ?? componentLine)}
+      >
+        <input
+          className="hold-set-input hold-conn-input"
+          data-mono
+          aria-label="Adresse"
+          placeholder={isNew ? "s3://bucket" : undefined}
+          autoFocus={isNew}
+          value={text("address")}
+          disabled={locked}
+          onChange={(e) => onSet({ address: e.target.value })}
+        />
+      </FormRow>
+      <FormRow label="Service">
+        <Segmented
+          label="Service"
+          options={[
+            ["amazon", "Amazon S3"],
+            ["compatible", "Autre service compatible S3"],
+          ]}
+          value={compatible ? "compatible" : "amazon"}
+          disabled={locked}
+          onPick={(service) => onSet({ service })}
+        />
+      </FormRow>
+      {compatible ? (
+        <>
+          <FormRow label="Point d’accès" hint={S3_ENDPOINT_HINT}>
+            <input
+              className="hold-set-input hold-conn-input"
+              data-mono
+              aria-label="Point d’accès"
+              value={text("endpoint")}
+              disabled={locked}
+              onChange={(e) => onSet({ endpoint: e.target.value })}
+            />
+          </FormRow>
+          <FormRow label="Région">
+            <input
+              className="hold-set-input hold-conn-input hold-conn-region"
+              data-mono
+              aria-label="Région"
+              value={text("region")}
+              disabled={locked}
+              onChange={(e) => {
+                byHand.current = true;
+                onSet({ region: e.target.value });
+              }}
+            />
+            <Check
+              text="Adresse avec le bucket dans le chemin"
+              on={draft.pathStyle === true}
+              disabled={locked}
+              onFlip={(pathStyle) => onSet({ pathStyle })}
+            />
+          </FormRow>
+        </>
+      ) : (
+        <FormRow label="Région">
+          <Select
+            label="Région"
+            className="hold-conn-wide"
+            choices={regionChoices}
+            value={text("region") || (keys ? "" : profileRegion) || "us-east-1"}
+            disabled={locked}
+            onPick={(region) => {
+              byHand.current = true;
+              onSet({ region });
+            }}
+          />
+        </FormRow>
+      )}
+      <FormRow label="Accès">
+        <Segmented
+          label="Accès"
+          options={[
+            ["profile", "Profil AWS"],
+            ["keys", "Clés d’accès"],
+          ]}
+          value={keys ? "keys" : "profile"}
+          disabled={locked}
+          onPick={(access) => onSet({ access })}
+        />
+      </FormRow>
+      {keys ? (
+        <>
+          <FormRow label="Clé d’accès">
+            <input
+              className="hold-set-input hold-conn-input"
+              data-mono
+              aria-label="Clé d’accès"
+              value={text("accessKeyId")}
+              disabled={locked}
+              onChange={(e) => onSet({ accessKeyId: e.target.value })}
+            />
+          </FormRow>
+          <FormRow label="Clé secrète">
+            <input
+              className="hold-set-input hold-conn-input"
+              data-mono
+              type="password"
+              aria-label="Clé secrète"
+              placeholder={kept ? KEPT_DOTS : undefined}
+              data-kept={kept || undefined}
+              value={password}
+              disabled={locked}
+              onChange={(e) => onPassword(e.target.value)}
+            />
+          </FormRow>
+          <FormRow label="">
+            <Check
+              text="Retenir la clé secrète dans le Gestionnaire d’identification de Windows"
+              on={draft.remember !== false}
+              disabled={locked}
+              onFlip={(remember) => onSet({ remember })}
+            />
+          </FormRow>
+        </>
+      ) : (
+        <FormRow label="Profil" hint={S3_PROFILE_HINT}>
+          {profileChoices.length > 0 ? (
+            <Select
+              label="Profil"
+              className="hold-conn-wide"
+              choices={profileChoices}
+              value={text("profile") || (profileChoices[0]?.value ?? "")}
+              disabled={locked}
+              onPick={(profile) => onSet({ profile })}
+            />
+          ) : (
+            <Select label="Profil" className="hold-conn-wide" choices={[{ value: "", text: "Aucun profil" }]} value="" disabled onPick={() => {}} />
+          )}
+        </FormRow>
+      )}
+    </>
+  );
 }
 
 /**
