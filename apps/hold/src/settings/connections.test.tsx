@@ -681,7 +681,7 @@ test("SFTP « Mot de passe »: the field and « Retenir … », ticked; « Agent
 test("a new SFTP connection: the example in the empty address, Nom from the host, the host key not checked yet (design-ux, 47acd491)", async () => {
   await shown({ offered: ["smb", "sftp"] });
   fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
-  fireEvent.keyDown(screen.getAllByRole("radio")[0]!, { key: "2" });
+  fireEvent.keyDown(screen.getAllByRole("radio")[0]!, { key: "é", code: "Digit2" });
   const address = screen.getByRole("textbox", { name: "Adresse" });
   expect(address.getAttribute("placeholder")).toBe("sftp://utilisateur@serveur/dossier");
   expect(document.activeElement).toBe(address);
