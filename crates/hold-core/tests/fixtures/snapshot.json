@@ -1192,7 +1192,13 @@
     "list": [],
     "groups": [],
     "sessions": [],
-    "trial": null
+    "trial": null,
+    "s3": {
+      "state": "present",
+      "card": null,
+      "line": null,
+      "short": null
+    }
   },
   "offeredKinds": [
     "smb"
