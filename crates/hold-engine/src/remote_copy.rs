@@ -1024,6 +1024,41 @@ pub(crate) fn transfer(ops: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
             }),
         }
     }
+    // (from the disk to a server: the files' extra data stays behind, issue 6, as on a disk that
+    // cannot keep it, `windows::ops`)
+    let with_streams = match &folder_end {
+        End::Server(_, at) => {
+            let disk: Vec<PathBuf> = sources
+                .iter()
+                .filter(|s| RemoteLocation::from_path(&s.path).is_none())
+                .map(|s| s.path.clone())
+                .collect();
+            let Some(with) = (ops.streams)(&disk, &|| ctl.cancelled()) else {
+                return Outcome {
+                    cancelled: true,
+                    ..Outcome::default()
+                };
+            };
+            let server = server_word(at);
+            if !with.is_empty() && *mode == Mode::Move {
+                let n = with.len() as u64;
+                if ctl.quiet() {
+                    return Outcome {
+                        fatal: Some(messages::streams_kept_from_agent(n, &server)),
+                        ..Outcome::default()
+                    };
+                }
+                if !ctl.streams(n, &server) {
+                    return Outcome {
+                        cancelled: true,
+                        ..Outcome::default()
+                    };
+                }
+            }
+            Some((with, server))
+        }
+        End::Disk(_) => None,
+    };
     let copy = copy_name();
     let mut run = Run {
         ops,
@@ -1277,9 +1312,41 @@ pub(crate) fn transfer(ops: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
             made: made_in[top].take().map(|(_, made)| made.into()),
         });
     }
+    // a copy: said, with what it left behind (a move asked before)
+    if *mode == Mode::Copy
+        && let Some((with, server)) = &with_streams
+    {
+        let copied: Vec<&PathBuf> = run
+            .outcome
+            .done
+            .iter()
+            .filter_map(|d| match d {
+                Done::Copied { from, .. } => Some(from),
+                _ => None,
+            })
+            .collect();
+        let n = with
+            .iter()
+            .filter(|p| copied.iter().any(|top| p.starts_with(top)))
+            .count() as u64;
+        if n > 0 {
+            run.outcome.no_streams = Some(messages::streams_not_copied(n, server));
+        }
+    }
     run.outcome.verified = run.files > 0 && run.all_verified;
     run.report();
     run.outcome
+}
+
+/// The server `at` is on, for the texts of the extra data it cannot keep (issue 6): its
+/// connection's own address, `<sftp c1>`, which the view names.
+fn server_word(at: &RemoteLocation) -> String {
+    RemoteLocation {
+        path: String::new(),
+        ..at.clone()
+    }
+    .to_path()
+    .map_or_else(|| at.connection.to_string(), |p| p.display().to_string())
 }
 
 /// The top folder a copy sent to a server, and what it put in it (paths within it).

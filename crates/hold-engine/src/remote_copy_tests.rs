@@ -748,3 +748,76 @@ fn a_link_to_a_folder_on_the_server_is_never_gone_into_by_a_copy() {
     assert!(!dest.join("app/data").exists());
     assert_eq!(outcome.links, 2, "« 2 liens ignorés »");
 }
+
+/// A setup whose disk says every source has extra data (NTFS streams), as Windows would.
+fn with_streams() -> Setup {
+    let mut s = setup();
+    s.ops.streams = Box::new(|sources, _| Some(sources.to_vec()));
+    s
+}
+
+/// `a.txt` (`mine`) of a new folder of the disk, to go to `/srv` by `mode`.
+fn a_with_streams(name: &str, mode: Mode) -> (PathBuf, Work) {
+    let dir = scratch_dir(name);
+    fs::write(dir.join("a.txt"), b"mine").unwrap();
+    let work = transfer(
+        mode,
+        dir.join("a.txt"),
+        "a.txt",
+        at("/srv"),
+        OnConflict::Ask,
+    );
+    (dir.join("a.txt"), work)
+}
+
+#[test]
+fn a_move_to_a_server_asks_first_when_the_files_have_extra_data() {
+    let s = with_streams();
+    let (_, work) = a_with_streams("streams-move", Mode::Move);
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let outcome = s.ops.run(&work, &OpCtl::answering_streams(asked.clone()));
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(
+        *asked.lock().unwrap(),
+        [(1, "<sftp c1>".to_string())],
+        "asked once"
+    );
+    assert_eq!(s.server.file("/srv/a.txt").unwrap(), b"mine", "then moved");
+}
+
+#[test]
+fn an_agents_move_to_a_server_of_files_with_extra_data_is_not_done() {
+    let s = with_streams();
+    let (from, work) = a_with_streams("streams-agent", Mode::Move);
+    let outcome = s.ops.run(&work, &OpCtl::answering_as(true, |_| Vec::new()));
+    assert_eq!(
+        outcome.fatal.as_deref(),
+        Some(messages::streams_kept_from_agent(1, "<sftp c1>").as_str())
+    );
+    assert!(from.exists(), "the source is kept");
+    assert!(s.server.file("/srv/a.txt").is_none(), "nothing sent");
+}
+
+#[test]
+fn a_copy_to_a_server_says_the_extra_data_it_left_behind() {
+    let s = with_streams();
+    let (from, work) = a_with_streams("streams-copy", Mode::Copy);
+    let outcome = s.ops.run(&work, &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(
+        outcome.no_streams.as_deref(),
+        Some(messages::streams_not_copied(1, "<sftp c1>").as_str())
+    );
+    assert!(from.exists());
+}
+
+#[test]
+fn files_without_extra_data_go_to_a_server_without_a_word() {
+    let s = setup();
+    let (_, work) = a_with_streams("streams-none", Mode::Move);
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let outcome = s.ops.run(&work, &OpCtl::answering_streams(asked.clone()));
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert!(asked.lock().unwrap().is_empty());
+    assert_eq!(outcome.no_streams, None);
+}

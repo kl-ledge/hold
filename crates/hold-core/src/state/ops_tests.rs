@@ -909,6 +909,52 @@ fn the_extra_data_a_disk_cannot_keep() {
     assert_eq!(core.tab(p, t).alert, Some(alerts::sentence(&said)));
 }
 
+/// The extra data a server cannot keep (issue 6, design-ux (a)): the validated texts, with the
+/// connection's name where a disk's is; a path on a server and an unknown connection stay.
+#[test]
+fn the_extra_data_a_server_cannot_keep_names_its_connection() {
+    let mut core = sample();
+    let (c1, _) = core
+        .connection_create(super::session_tests::vps(), None)
+        .unwrap();
+    let server = crate::remote::RemoteLocation {
+        kind: crate::remote::RemoteKind::Sftp,
+        connection: c1,
+        path: String::new(),
+    }
+    .to_path()
+    .unwrap();
+    let server = server.to_str().unwrap();
+    assert_eq!(
+        core.connections_named(&format!("{server} ne peut pas")),
+        "vps-prod ne peut pas"
+    );
+    let kept = format!("{server}/var/www et <sftp c9> et a < b");
+    assert_eq!(core.connections_named(&kept), kept);
+    act(&mut core, Action::Last);
+    let a = running_copy(&mut core, r"E:\a", 1);
+    core.on_op_streams(a, 3, server);
+    assert_eq!(
+        ops(&core).question,
+        Some(QuestionView::Streams {
+            op: a,
+            text: words::streams_text(3, "vps-prod"),
+        })
+    );
+    core.on_op_done(
+        a,
+        Outcome {
+            no_streams: Some(words::streams_not_copied(1, server)),
+            ..Outcome::default()
+        },
+    );
+    let (p, t) = core.active();
+    assert_eq!(
+        core.tab(p, t).alert,
+        Some(alerts::sentence(&words::streams_not_copied(1, "vps-prod")))
+    );
+}
+
 #[test]
 fn reopens_for_question_and_error() {
     let mut core = sample();
