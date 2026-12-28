@@ -346,6 +346,13 @@ impl Core {
         self.dest_location(typed, false)?.ok()
     }
 
+    /// Whether the open session of `id` renames without overwriting a name taken, as the
+    /// engine found when the Copy or Move window first opened toward it; `None` until it says.
+    pub(super) fn renames_safely(&self, id: ConnectionId) -> Option<bool> {
+        let live = self.sessions.live.get(&id)?;
+        live.overwrites.map(|overwrites| !overwrites)
+    }
+
     /// The Copy or Move window opened toward a server whose session is open: whether its rename
     /// overwrites a name taken is asked there, once per session.
     pub(crate) fn ask_names_for_dialog(&mut self, fx: &mut Effects) {
@@ -372,21 +379,18 @@ impl Core {
         });
     }
 
-    /// Under « Si un fichier existe » of the Copy or Move window whose destination is on a
-    /// server: what « Remplacer » cannot promise there, as data (spec l.311 and l.314). Said
-    /// unless the server's session found its rename refuses a name taken (not known: said, as
-    /// the engine does).
+    /// Under « Si un fichier existe » of the Copy or Move window whose destination is on an
+    /// SFTP or FTP server: what « Remplacer » cannot promise there, as data (spec l.311 and
+    /// l.314). Said unless the server's session found its rename refuses a name taken (not
+    /// known: said, as the engine does).
     pub(crate) fn replace_limit(
         &self,
         field: Option<&crate::ops::view::FieldView>,
     ) -> Option<crate::ops::view::LimitView> {
         let at = self.dialog_server(&field?.value)?;
-        let known = self
-            .sessions
-            .live
-            .get(&at.connection)
-            .and_then(|l| l.overwrites);
-        if known == Some(false) {
+        if !matches!(at.kind, RemoteKind::Sftp | RemoteKind::Ftp)
+            || self.renames_safely(at.connection) == Some(true)
+        {
             return None;
         }
         Some(crate::ops::view::LimitView {
