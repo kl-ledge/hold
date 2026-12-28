@@ -1,0 +1,965 @@
+{
+  "palette": {
+    "lines": [
+      {
+        "action": "open",
+        "label": "Ouvrir le fichier ou entrer dans le dossier",
+        "category": "Navigation",
+        "keys": "Entrée",
+        "off": ""
+      },
+      {
+        "action": "parent",
+        "label": "Dossier parent",
+        "category": "Navigation",
+        "keys": "Retour arrière",
+        "off": ""
+      },
+      {
+        "action": "back",
+        "label": "Précédent dans l’historique",
+        "category": "Navigation",
+        "keys": "Alt ←",
+        "off": ""
+      },
+      {
+        "action": "forward",
+        "label": "Suivant dans l’historique",
+        "category": "Navigation",
+        "keys": "Alt →",
+        "off": ""
+      },
+      {
+        "action": "driveRoot",
+        "label": "Racine du lecteur",
+        "category": "Navigation",
+        "keys": "Ctrl \\",
+        "off": ""
+      },
+      {
+        "action": "otherPane",
+        "label": "Passer à l’autre volet",
+        "category": "Navigation",
+        "keys": "Tab",
+        "off": ""
+      },
+      {
+        "action": "drivesLeft",
+        "label": "Choisir le lecteur, volet gauche",
+        "category": "Navigation",
+        "keys": "Alt F1",
+        "off": ""
+      },
+      {
+        "action": "drivesRight",
+        "label": "Choisir le lecteur, volet droit",
+        "category": "Navigation",
+        "keys": "Alt F2",
+        "off": ""
+      },
+      {
+        "action": "disconnect",
+        "label": "Se déconnecter de la source du volet",
+        "category": "Navigation",
+        "keys": "Ctrl Maj F",
+        "off": "Ce volet n’est pas une connexion"
+      },
+      {
+        "action": "editPath",
+        "label": "Aller à la barre d’adresse",
+        "category": "Navigation",
+        "keys": "Ctrl L",
+        "off": ""
+      },
+      {
+        "action": "history",
+        "label": "Historique des dossiers",
+        "category": "Navigation",
+        "keys": "Alt ↓",
+        "off": ""
+      },
+      {
+        "action": "favorites",
+        "label": "Dossiers favoris",
+        "category": "Navigation",
+        "keys": "Ctrl D",
+        "off": ""
+      },
+      {
+        "action": "openLeft",
+        "label": "Ouvrir le dossier sous le curseur dans le volet gauche",
+        "category": "Navigation",
+        "keys": "Ctrl ←",
+        "off": ""
+      },
+      {
+        "action": "openRight",
+        "label": "Ouvrir le dossier sous le curseur dans le volet droit",
+        "category": "Navigation",
+        "keys": "Ctrl →",
+        "off": ""
+      },
+      {
+        "action": "swapPanes",
+        "label": "Échanger les volets",
+        "category": "Navigation",
+        "keys": "Ctrl U",
+        "off": ""
+      },
+      {
+        "action": "first",
+        "label": "Première entrée",
+        "category": "Navigation",
+        "keys": "Début",
+        "off": ""
+      },
+      {
+        "action": "last",
+        "label": "Dernière entrée",
+        "category": "Navigation",
+        "keys": "Fin",
+        "off": ""
+      },
+      {
+        "action": "pageUp",
+        "label": "Page précédente",
+        "category": "Navigation",
+        "keys": "PgPréc",
+        "off": ""
+      },
+      {
+        "action": "pageDown",
+        "label": "Page suivante",
+        "category": "Navigation",
+        "keys": "PgSuiv",
+        "off": ""
+      },
+      {
+        "action": "up",
+        "label": "Entrée au-dessus",
+        "category": "Navigation",
+        "keys": "↑",
+        "off": ""
+      },
+      {
+        "action": "down",
+        "label": "Entrée en dessous",
+        "category": "Navigation",
+        "keys": "↓",
+        "off": ""
+      },
+      {
+        "action": "left",
+        "label": "Entrée à gauche (vue Icônes)",
+        "category": "Navigation",
+        "keys": "←",
+        "off": "Vue Icônes seulement"
+      },
+      {
+        "action": "right",
+        "label": "Entrée à droite (vue Icônes)",
+        "category": "Navigation",
+        "keys": "→",
+        "off": "Vue Icônes seulement"
+      },
+      {
+        "action": "tabNew",
+        "label": "Nouvel onglet",
+        "category": "Onglets",
+        "keys": "Ctrl T",
+        "off": ""
+      },
+      {
+        "action": "tabOpenUnderCursor",
+        "label": "Ouvrir le dossier sous le curseur dans un onglet",
+        "category": "Onglets",
+        "keys": "Ctrl ↑",
+        "off": ""
+      },
+      {
+        "action": "tabClose",
+        "label": "Fermer l’onglet",
+        "category": "Onglets",
+        "keys": "Ctrl W",
+        "off": "Un seul onglet"
+      },
+      {
+        "action": "tabCloseOthers",
+        "label": "Fermer les autres onglets",
+        "category": "Onglets",
+        "keys": "Ctrl Maj W",
+        "off": "Un seul onglet"
+      },
+      {
+        "action": "tabReopen",
+        "label": "Rouvrir l’onglet fermé",
+        "category": "Onglets",
+        "keys": "Ctrl Maj T",
+        "off": "Aucun onglet fermé"
+      },
+      {
+        "action": "tabNext",
+        "label": "Onglet suivant",
+        "category": "Onglets",
+        "keys": "Ctrl Tab",
+        "off": ""
+      },
+      {
+        "action": "tabPrev",
+        "label": "Onglet précédent",
+        "category": "Onglets",
+        "keys": "Ctrl Maj Tab",
+        "off": ""
+      },
+      {
+        "action": "tabLock",
+        "label": "Verrouiller l’onglet",
+        "category": "Onglets",
+        "keys": "",
+        "off": ""
+      },
+      {
+        "action": "mark",
+        "label": "Marquer le fichier sous le curseur",
+        "category": "Sélection",
+        "keys": "Espace",
+        "off": ""
+      },
+      {
+        "action": "markUp",
+        "label": "Étendre la sélection vers le haut",
+        "category": "Sélection",
+        "keys": "Maj ↑",
+        "off": ""
+      },
+      {
+        "action": "markDown",
+        "label": "Étendre la sélection vers le bas",
+        "category": "Sélection",
+        "keys": "Maj ↓",
+        "off": ""
+      },
+      {
+        "action": "markAll",
+        "label": "Tout sélectionner",
+        "category": "Sélection",
+        "keys": "Ctrl A",
+        "off": ""
+      },
+      {
+        "action": "unmarkAll",
+        "label": "Tout désélectionner",
+        "category": "Sélection",
+        "keys": "Ctrl Maj A",
+        "off": ""
+      },
+      {
+        "action": "markMask",
+        "label": "Sélectionner par masque",
+        "category": "Sélection",
+        "keys": "Num+",
+        "off": ""
+      },
+      {
+        "action": "unmarkMask",
+        "label": "Désélectionner par masque",
+        "category": "Sélection",
+        "keys": "Num-",
+        "off": ""
+      },
+      {
+        "action": "invertMarks",
+        "label": "Inverser la sélection",
+        "category": "Sélection",
+        "keys": "Num*",
+        "off": ""
+      },
+      {
+        "action": "markSameExt",
+        "label": "Sélectionner la même extension",
+        "category": "Sélection",
+        "keys": "Alt Num+",
+        "off": ""
+      },
+      {
+        "action": "restoreMarks",
+        "label": "Restaurer la sélection précédente",
+        "category": "Sélection",
+        "keys": "Num/",
+        "off": ""
+      },
+      {
+        "action": "quickView",
+        "label": "Aperçu rapide",
+        "category": "Fichiers",
+        "keys": "Ctrl Q",
+        "off": ""
+      },
+      {
+        "action": "diskUsage",
+        "label": "Utilisation du disque",
+        "category": "Fichiers",
+        "keys": "Ctrl Maj U",
+        "off": ""
+      },
+      {
+        "action": "findDuplicates",
+        "label": "Chercher les doublons",
+        "category": "Fichiers",
+        "keys": "",
+        "off": "Ouvrez d’abord l’utilisation du disque"
+      },
+      {
+        "action": "view",
+        "label": "Voir",
+        "category": "Fichiers",
+        "keys": "F3",
+        "off": ""
+      },
+      {
+        "action": "edit",
+        "label": "Modifier",
+        "category": "Fichiers",
+        "keys": "F4",
+        "off": ""
+      },
+      {
+        "action": "newFile",
+        "label": "Nouveau fichier texte",
+        "category": "Fichiers",
+        "keys": "Maj F7",
+        "off": ""
+      },
+      {
+        "action": "copyToOther",
+        "label": "Copier vers l’autre volet",
+        "category": "Fichiers",
+        "keys": "F5",
+        "off": ""
+      },
+      {
+        "action": "duplicate",
+        "label": "Dupliquer sur place",
+        "category": "Fichiers",
+        "keys": "Maj F5",
+        "off": ""
+      },
+      {
+        "action": "moveToOther",
+        "label": "Déplacer vers l’autre volet",
+        "category": "Fichiers",
+        "keys": "F6",
+        "off": ""
+      },
+      {
+        "action": "renameInPlace",
+        "label": "Renommer sur place",
+        "category": "Fichiers",
+        "keys": "Maj F6",
+        "off": ""
+      },
+      {
+        "action": "multiRename",
+        "label": "Renommage multiple",
+        "category": "Fichiers",
+        "keys": "Ctrl M",
+        "off": ""
+      },
+      {
+        "action": "newFolder",
+        "label": "Nouveau dossier",
+        "category": "Fichiers",
+        "keys": "F7",
+        "off": ""
+      },
+      {
+        "action": "delete",
+        "label": "Supprimer (corbeille)",
+        "category": "Fichiers",
+        "keys": "F8",
+        "off": ""
+      },
+      {
+        "action": "deletePermanent",
+        "label": "Supprimer définitivement",
+        "category": "Fichiers",
+        "keys": "Maj Suppr",
+        "off": ""
+      },
+      {
+        "action": "clipCopy",
+        "label": "Copier dans le presse-papiers",
+        "category": "Fichiers",
+        "keys": "Ctrl C",
+        "off": ""
+      },
+      {
+        "action": "clipCut",
+        "label": "Couper",
+        "category": "Fichiers",
+        "keys": "Ctrl X",
+        "off": ""
+      },
+      {
+        "action": "clipPaste",
+        "label": "Coller",
+        "category": "Fichiers",
+        "keys": "Ctrl V",
+        "off": ""
+      },
+      {
+        "action": "copyPath",
+        "label": "Copier le chemin complet",
+        "category": "Fichiers",
+        "keys": "Ctrl Maj C",
+        "off": ""
+      },
+      {
+        "action": "copyNames",
+        "label": "Copier les noms seuls",
+        "category": "Fichiers",
+        "keys": "Ctrl Alt C",
+        "off": ""
+      },
+      {
+        "action": "createLink",
+        "label": "Créer un lien",
+        "category": "Fichiers",
+        "keys": "Ctrl Maj F5",
+        "off": ""
+      },
+      {
+        "action": "undo",
+        "label": "Annuler",
+        "category": "Fichiers",
+        "keys": "Ctrl Z",
+        "off": "Rien à annuler"
+      },
+      {
+        "action": "redo",
+        "label": "Rétablir",
+        "category": "Fichiers",
+        "keys": "Ctrl Y",
+        "off": "Rien à rétablir"
+      },
+      {
+        "action": "contextMenu",
+        "label": "Menu contextuel",
+        "category": "Fichiers",
+        "keys": "Maj F10",
+        "off": ""
+      },
+      {
+        "action": "properties",
+        "label": "Propriétés",
+        "category": "Fichiers",
+        "keys": "Alt Entrée",
+        "off": ""
+      },
+      {
+        "action": "folderSizes",
+        "label": "Calculer la taille des dossiers",
+        "category": "Fichiers",
+        "keys": "Alt Maj Entrée",
+        "off": ""
+      },
+      {
+        "action": "tag",
+        "label": "Étiquette",
+        "category": "Fichiers",
+        "keys": "",
+        "off": ""
+      },
+      {
+        "action": "compress",
+        "label": "Compresser la sélection",
+        "category": "Archives",
+        "keys": "Alt F5",
+        "off": ""
+      },
+      {
+        "action": "unpack",
+        "label": "Extraire",
+        "category": "Archives",
+        "keys": "Alt F9",
+        "off": ""
+      },
+      {
+        "action": "checkArchive",
+        "label": "Tester l’archive",
+        "category": "Archives",
+        "keys": "Alt Maj F9",
+        "off": ""
+      },
+      {
+        "action": "enterArchive",
+        "label": "Entrer dans l’archive ou le dossier",
+        "category": "Archives",
+        "keys": "Ctrl PgSuiv",
+        "off": ""
+      },
+      {
+        "action": "viewDetails",
+        "label": "Vue détails",
+        "category": "Affichage",
+        "keys": "Ctrl F2",
+        "off": ""
+      },
+      {
+        "action": "viewIcons",
+        "label": "Vue icônes",
+        "category": "Affichage",
+        "keys": "Ctrl F1",
+        "off": ""
+      },
+      {
+        "action": "twoPanes",
+        "label": "Un volet / deux volets",
+        "category": "Affichage",
+        "keys": "Ctrl F11",
+        "off": ""
+      },
+      {
+        "action": "sortName",
+        "label": "Trier par nom",
+        "category": "Affichage",
+        "keys": "Ctrl F3",
+        "off": ""
+      },
+      {
+        "action": "sortExt",
+        "label": "Trier par extension",
+        "category": "Affichage",
+        "keys": "Ctrl F4",
+        "off": ""
+      },
+      {
+        "action": "sortDate",
+        "label": "Trier par date",
+        "category": "Affichage",
+        "keys": "Ctrl F5",
+        "off": ""
+      },
+      {
+        "action": "sortSize",
+        "label": "Trier par taille",
+        "category": "Affichage",
+        "keys": "Ctrl F6",
+        "off": ""
+      },
+      {
+        "action": "sortNone",
+        "label": "Sans tri",
+        "category": "Affichage",
+        "keys": "Ctrl F7",
+        "off": ""
+      },
+      {
+        "action": "sortReverse",
+        "label": "Inverser l’ordre du tri",
+        "category": "Affichage",
+        "keys": "Ctrl Maj F3",
+        "off": ""
+      },
+      {
+        "action": "groupBy",
+        "label": "Regrouper par",
+        "category": "Affichage",
+        "keys": "",
+        "off": ""
+      },
+      {
+        "action": "toggleHidden",
+        "label": "Afficher les fichiers cachés",
+        "category": "Affichage",
+        "keys": "Ctrl H",
+        "off": ""
+      },
+      {
+        "action": "refresh",
+        "label": "Actualiser",
+        "category": "Affichage",
+        "keys": "Ctrl R",
+        "off": ""
+      },
+      {
+        "action": "uiScaleUp",
+        "label": "Agrandir l’interface",
+        "category": "Affichage",
+        "keys": "Ctrl =",
+        "off": ""
+      },
+      {
+        "action": "uiScaleDown",
+        "label": "Réduire l’interface",
+        "category": "Affichage",
+        "keys": "Ctrl -",
+        "off": ""
+      },
+      {
+        "action": "uiScaleReset",
+        "label": "Interface à 100 %",
+        "category": "Affichage",
+        "keys": "Ctrl 0",
+        "off": ""
+      },
+      {
+        "action": "searchEverywhere",
+        "label": "Rechercher dans le dossier ou partout",
+        "category": "Recherche",
+        "keys": "Ctrl F",
+        "off": ""
+      },
+      {
+        "action": "advancedSearch",
+        "label": "Recherche avancée",
+        "category": "Recherche",
+        "keys": "Alt F7",
+        "off": ""
+      },
+      {
+        "action": "advancedSearchContent",
+        "label": "Rechercher dans le contenu",
+        "category": "Recherche",
+        "keys": "Alt Maj F7",
+        "off": ""
+      },
+      {
+        "action": "quickFilter",
+        "label": "Filtrer le volet",
+        "category": "Recherche",
+        "keys": "Ctrl S",
+        "off": ""
+      },
+      {
+        "action": "searchUp",
+        "label": "Résultat précédent",
+        "category": "Recherche",
+        "keys": "↑",
+        "off": "La recherche n’est pas ouverte"
+      },
+      {
+        "action": "searchDown",
+        "label": "Résultat suivant",
+        "category": "Recherche",
+        "keys": "↓",
+        "off": "La recherche n’est pas ouverte"
+      },
+      {
+        "action": "searchPageUp",
+        "label": "Page de résultats précédente",
+        "category": "Recherche",
+        "keys": "PgPréc",
+        "off": "La recherche n’est pas ouverte"
+      },
+      {
+        "action": "searchPageDown",
+        "label": "Page de résultats suivante",
+        "category": "Recherche",
+        "keys": "PgSuiv",
+        "off": "La recherche n’est pas ouverte"
+      },
+      {
+        "action": "searchOpen",
+        "label": "Ouvrir le dossier du résultat",
+        "category": "Recherche",
+        "keys": "Entrée",
+        "off": "La recherche n’est pas ouverte"
+      },
+      {
+        "action": "searchOpenOther",
+        "label": "Ouvrir le dossier du résultat dans l’autre volet",
+        "category": "Recherche",
+        "keys": "Ctrl Entrée",
+        "off": "La recherche n’est pas ouverte"
+      },
+      {
+        "action": "searchClose",
+        "label": "Vider le champ, puis rendre le clavier au volet",
+        "category": "Recherche",
+        "keys": "Échap",
+        "off": "La recherche n’est pas ouverte"
+      },
+      {
+        "action": "searchScope",
+        "label": "Passer du dossier à partout, et retour",
+        "category": "Recherche",
+        "keys": "Tab",
+        "off": "La recherche n’est pas ouverte"
+      },
+      {
+        "action": "searchLeave",
+        "label": "Rendre le clavier au volet",
+        "category": "Recherche",
+        "keys": "",
+        "off": "La recherche n’est pas ouverte"
+      },
+      {
+        "action": "searchForget",
+        "label": "Retirer une recherche de l’historique",
+        "category": "Recherche",
+        "keys": "Suppr",
+        "off": "La recherche n’est pas ouverte"
+      },
+      {
+        "action": "searchAllToPane",
+        "label": "Mettre tous les résultats dans un onglet",
+        "category": "Recherche",
+        "keys": "Maj Entrée",
+        "off": "La recherche n’est pas ouverte"
+      },
+      {
+        "action": "searchStop",
+        "label": "Arrêter la recherche",
+        "category": "Recherche",
+        "keys": "Échap",
+        "off": "La recherche n’est pas ouverte"
+      },
+      {
+        "action": "commandLine",
+        "label": "Aller à la ligne de commande",
+        "category": "Ligne de commande",
+        "keys": "Ctrl /",
+        "off": ""
+      },
+      {
+        "action": "insertName",
+        "label": "Insérer le nom sous le curseur",
+        "category": "Ligne de commande",
+        "keys": "Ctrl Entrée",
+        "off": ""
+      },
+      {
+        "action": "insertPath",
+        "label": "Insérer le chemin complet",
+        "category": "Ligne de commande",
+        "keys": "Ctrl Maj Entrée",
+        "off": ""
+      },
+      {
+        "action": "insertPanePath",
+        "label": "Insérer le chemin du volet",
+        "category": "Ligne de commande",
+        "keys": "Ctrl P",
+        "off": ""
+      },
+      {
+        "action": "commandHistory",
+        "label": "Historique des commandes",
+        "category": "Ligne de commande",
+        "keys": "Ctrl E",
+        "off": ""
+      },
+      {
+        "action": "complete",
+        "label": "Compléter (dans la ligne de commande)",
+        "category": "Ligne de commande",
+        "keys": "Tab",
+        "off": "La ligne de commande n’a pas le clavier"
+      },
+      {
+        "action": "clearLine",
+        "label": "Vider la ligne",
+        "category": "Ligne de commande",
+        "keys": "Échap",
+        "off": "La ligne de commande n’a pas le clavier"
+      },
+      {
+        "action": "openTerminal",
+        "label": "Ouvrir un terminal ici",
+        "category": "Ligne de commande",
+        "keys": "Ctrl Alt T",
+        "off": ""
+      },
+      {
+        "action": "queue",
+        "label": "Mettre en file d’attente (fenêtre de copie)",
+        "category": "Copies",
+        "keys": "F2",
+        "off": "La fenêtre de copie n’est pas ouverte"
+      },
+      {
+        "action": "showQueue",
+        "label": "Afficher la file d’attente",
+        "category": "Copies",
+        "keys": "Ctrl J",
+        "off": ""
+      },
+      {
+        "action": "showAgents",
+        "label": "Afficher le panneau des agents",
+        "category": "Copies",
+        "keys": "Ctrl Maj J",
+        "off": ""
+      },
+      {
+        "action": "pauseAll",
+        "label": "Mettre en pause ou reprendre",
+        "category": "Copies",
+        "keys": "Ctrl Alt P",
+        "off": "Aucune copie en cours"
+      },
+      {
+        "action": "cancelCurrent",
+        "label": "Annuler la copie en cours",
+        "category": "Copies",
+        "keys": "",
+        "off": "Aucune copie en cours"
+      },
+      {
+        "action": "focusPreview",
+        "label": "Donner le clavier à l’aperçu rapide, le rendre à la liste",
+        "category": "Aperçu",
+        "keys": "Tab",
+        "off": "Aucun aperçu ouvert"
+      },
+      {
+        "action": "viewerClose",
+        "label": "Fermer la visionneuse",
+        "category": "Aperçu",
+        "keys": "F3",
+        "off": "Aucun aperçu ouvert"
+      },
+      {
+        "action": "viewerPrevious",
+        "label": "Fichier précédent",
+        "category": "Aperçu",
+        "keys": "←",
+        "off": "Aucun aperçu ouvert"
+      },
+      {
+        "action": "viewerNext",
+        "label": "Fichier suivant",
+        "category": "Aperçu",
+        "keys": "→",
+        "off": "Aucun aperçu ouvert"
+      },
+      {
+        "action": "viewerOpen",
+        "label": "Ouvrir le fichier montré",
+        "category": "Aperçu",
+        "keys": "Entrée",
+        "off": "Aucun aperçu ouvert"
+      },
+      {
+        "action": "zoomIn",
+        "label": "Zoom avant",
+        "category": "Aperçu",
+        "keys": "+",
+        "off": "Aucun aperçu ouvert"
+      },
+      {
+        "action": "zoomOut",
+        "label": "Zoom arrière",
+        "category": "Aperçu",
+        "keys": "-",
+        "off": "Aucun aperçu ouvert"
+      },
+      {
+        "action": "zoomReset",
+        "label": "Taille réelle",
+        "category": "Aperçu",
+        "keys": "0",
+        "off": "Aucun aperçu ouvert"
+      },
+      {
+        "action": "scrollPageUp",
+        "label": "Page du contenu précédente",
+        "category": "Aperçu",
+        "keys": "PgPréc",
+        "off": "Aucun aperçu ouvert"
+      },
+      {
+        "action": "scrollPageDown",
+        "label": "Page du contenu suivante",
+        "category": "Aperçu",
+        "keys": "PgSuiv",
+        "off": "Aucun aperçu ouvert"
+      },
+      {
+        "action": "scrollTop",
+        "label": "Début du contenu",
+        "category": "Aperçu",
+        "keys": "Début",
+        "off": "Aucun aperçu ouvert"
+      },
+      {
+        "action": "scrollBottom",
+        "label": "Fin du contenu",
+        "category": "Aperçu",
+        "keys": "Fin",
+        "off": "Aucun aperçu ouvert"
+      },
+      {
+        "action": "mediaPlay",
+        "label": "Lire une vidéo ou un son, la mettre en pause",
+        "category": "Aperçu",
+        "keys": "Espace",
+        "off": "Aucun aperçu ouvert"
+      },
+      {
+        "action": "mediaBack",
+        "label": "Reculer de 5 secondes",
+        "category": "Aperçu",
+        "keys": "←",
+        "off": "Aucun aperçu ouvert"
+      },
+      {
+        "action": "mediaForward",
+        "label": "Avancer de 5 secondes",
+        "category": "Aperçu",
+        "keys": "→",
+        "off": "Aucun aperçu ouvert"
+      },
+      {
+        "action": "mediaMute",
+        "label": "Couper le son, le rendre",
+        "category": "Aperçu",
+        "keys": "M",
+        "off": "Aucun aperçu ouvert"
+      },
+      {
+        "action": "settings",
+        "label": "Paramètres",
+        "category": "Fenêtre et outils",
+        "keys": "Ctrl ,",
+        "off": ""
+      },
+      {
+        "action": "toggleSidebar",
+        "label": "Afficher ou masquer la barre latérale",
+        "category": "Fenêtre et outils",
+        "keys": "Ctrl Maj B",
+        "off": ""
+      },
+      {
+        "action": "compareFolders",
+        "label": "Comparer les dossiers",
+        "category": "Fenêtre et outils",
+        "keys": "Maj F2",
+        "off": ""
+      },
+      {
+        "action": "syncFolders",
+        "label": "Synchroniser les dossiers",
+        "category": "Fenêtre et outils",
+        "keys": "Ctrl Maj S",
+        "off": ""
+      },
+      {
+        "action": "quit",
+        "label": "Quitter",
+        "category": "Fenêtre et outils",
+        "keys": "Alt F4",
+        "off": ""
+      }
+    ],
+    "recent": [
+      51,
+      14,
+      81,
+      133,
+      58
+    ]
+  }
+}

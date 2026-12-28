@@ -42,6 +42,7 @@ mod links_tests;
 mod multi_rename;
 mod ops;
 mod outside;
+mod palette;
 mod pane;
 mod passwords;
 mod preview;
@@ -123,6 +124,8 @@ mod ops_tests;
 mod outside_tests;
 #[cfg(test)]
 mod pack_tests;
+#[cfg(test)]
+mod palette_tests;
 #[cfg(test)]
 mod pane_tests;
 #[cfg(test)]
@@ -227,6 +230,7 @@ pub use ops::{
     Asker, BinCheckJob, Conflict, ConflictChoice, DestCheckJob, DestRefused, Facts, OpAnswer,
     OpControl, OpJob, RenameCheckJob, RoomChoice, SendBackChoice,
 };
+pub use palette::{PaletteLine, PaletteView};
 pub use pane::MAX_CLOSED;
 pub use passwords::PasswordJob;
 pub use preview::{Content, EditJob, PreviewJob, ViewToken};
@@ -842,6 +846,10 @@ pub struct Core {
     pub(crate) editor: Option<String>,
     /// The commands run, the most recent first.
     pub(crate) command_history: Vec<String>,
+    /// La palette de commandes (Ctrl K) is open.
+    pub(crate) palette: bool,
+    /// The last actions run from it, the most recent first.
+    pub(crate) palette_recent: Vec<crate::keymap::Action>,
     /// The settings' `favorites`, as written (see [`crate::favorites`]).
     pub(crate) favorites: serde_json::Value,
     /// The saved remote connections (`connections`, sources distantes).
@@ -959,6 +967,8 @@ impl Core {
                 .take(crate::settings::COMMAND_HISTORY)
                 .cloned()
                 .collect(),
+            palette: false,
+            palette_recent: palette::read_recent(&settings.palette_recent),
             favorites: settings.favorites.clone(),
             book: crate::remote::Book::read(&settings),
             ops: ops::Ops::default(),
@@ -1100,6 +1110,7 @@ impl Core {
             agents: self.agents_access.on,
             editor: self.editor.clone(),
             command_history: self.command_history.clone(),
+            palette_recent: self.palette_recent_written(),
             favorites: self.favorites.clone(),
             search_history: self.search.history.clone(),
             index_drives: self.search.index_drives.clone(),

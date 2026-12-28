@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { useCopyFlash } from "./lib/copyFlash";
 import { readableColor, useWornTheme } from "./lib/fileColors";
-import { intents, opsWindow, tagsShow } from "./lib/ipc";
+import { intents, opsWindow, paletteClose, tagsShow } from "./lib/ipc";
 import { installKeyboard, matchKey, pressOf, type CommandLineKeys, type JumpKey, type ViewKeys } from "./lib/keyboard";
 import type { Steer } from "./lib/followCursor";
 import { menuKey } from "./lib/contextMenu";
@@ -32,6 +32,7 @@ import { LinkDialog } from "./views/LinkDialog";
 import { MultiRenameDialog } from "./views/MultiRenameDialog";
 import { OpDialog, RoomDialog, StreamsDialog } from "./views/OpDialog";
 import { Pane } from "./views/Pane";
+import { CommandPalette } from "./views/CommandPalette";
 import { DiskUsagePane } from "./views/DiskUsagePane";
 import { PreviewPane, type PreviewPaneHandle } from "./views/PreviewPane";
 import type { JumpMode } from "./views/QuickJump";
@@ -170,7 +171,7 @@ export function App() {
     paneTabs.current = snapshot?.panes.map((pane) => pane.tab.id) ?? [];
     viewing.current = !!snapshot?.viewer;
     usageKeys.current = snapshot?.diskUsage?.keys ?? false;
-    coveredNow.current = covered || maskOn !== null;
+    coveredNow.current = covered || maskOn !== null || (snapshot?.palette ?? null) !== null;
   }, [snapshot, covered, maskOn, lineShown]);
   // (a window over everything, a question of the copies, keeps its keys: the field lets go)
   useLayoutEffect(() => {
@@ -619,6 +620,20 @@ export function App() {
     },
     [complete, insert, leave, openAgents, openFilter, setText, showDrives, showFavorites, showFolders, steer, takeKeyboard, toggleSidebar, typeJump],
   );
+  // an action chosen in the palette (Ctrl K) runs once it is gone: a menu, a field or a window it opens then has the keyboard
+  const chosen = useRef<Action | null>(null);
+  const paletteOn = (snapshot?.palette ?? null) !== null;
+  useEffect(() => {
+    const action = chosen.current;
+    if (paletteOn || action === null) return;
+    chosen.current = null;
+    // (from the list, « Donner le clavier à l'aperçu rapide » is what Tab does there)
+    act(action === "focusPreview" ? "otherPane" : action);
+  }, [paletteOn, act]);
+  const closePalette = useCallback((ran: Action | null) => {
+    chosen.current = ran;
+    send("palette_close", paletteClose(ran));
+  }, []);
   const onLayout = useCallback((pageRows: number, columns: number) => {
     layout.current = { pageRows, columns };
   }, []);
@@ -799,6 +814,15 @@ export function App() {
         />
       )}
       {snapshot?.compareFiles && <CompareFilesDialog key={snapshot.compareFiles.id} view={snapshot.compareFiles} />}
+      {snapshot?.palette && !covered && (
+        <CommandPalette
+          view={snapshot.palette}
+          keymap={snapshot.keymap}
+          tab={active?.tab ?? null}
+          onRun={closePalette}
+          onClose={() => closePalette(null)}
+        />
+      )}
       {maskOn && <MaskDialog key={`${maskOn.mark}`} tab={maskOn.tab} mark={maskOn.mark} onClose={closeMask} />}
       {snapshot && <CopiesWindow ops={snapshot.ops} />}
       {snapshot && <DragDrop />}

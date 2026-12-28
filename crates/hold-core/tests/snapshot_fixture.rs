@@ -1132,3 +1132,28 @@ fn git_matches_fixture() {
     let got = serde_json::to_string_pretty(&all).unwrap() + "\n";
     check(&fixture("git.json"), &got);
 }
+
+/// La palette de commandes (Ctrl K) as the front draws it, on a folder with one tab: the actions
+/// Hold does, « Chercher les doublons » greyed with its reason, and the five last used.
+#[test]
+fn palette_matches_fixture() {
+    let settings = Settings {
+        palette_recent: [
+            "multiRename",
+            "swapPanes",
+            "toggleHidden",
+            "compareFolders",
+            "copyPath",
+        ]
+        .map(String::from)
+        .to_vec(),
+        ..Settings::default()
+    };
+    let mut core = Core::new(settings, PathBuf::from(r"D:\Projets\berth"), Env::plain());
+    core.start();
+    core.act(Action::CommandPalette, 10, 1);
+    let palette = core.snapshot().palette.expect("the palette is open");
+    let got =
+        serde_json::to_string_pretty(&serde_json::json!({ "palette": palette })).unwrap() + "\n";
+    check(&fixture("palette.json"), &got);
+}

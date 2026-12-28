@@ -134,6 +134,7 @@ fn main() {
             "multi_rename_confirm",
             "multi_rename_cancel",
             "multi_rename_lines",
+            "palette_close",
             "link_set_kind",
             "link_confirm",
             "link_cancel",

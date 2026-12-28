@@ -377,7 +377,7 @@ pub enum Action {
     FlatView,
     /// Plein écran (F11), not yet.
     FullScreen,
-    /// Palette de commandes (Ctrl K, Ctrl Maj P), not yet.
+    /// Palette de commandes (Ctrl K, Ctrl Maj P).
     CommandPalette,
     /// Nouvelle fenêtre (Ctrl N), not yet.
     NewWindow,
@@ -488,7 +488,6 @@ impl Action {
                 // (done by `act`; masked until PR 5 makes its view real: flat view, decision 9)
                 | Action::FlatView
                 | Action::FullScreen
-                | Action::CommandPalette
                 | Action::NewWindow
                 | Action::MainMenu
                 | Action::Help
@@ -633,6 +632,8 @@ pub(crate) fn hold_pairs() -> Vec<(String, Action)> {
         ("Ctrl+Shift+Enter", InsertPath),
         ("Ctrl+P", InsertPanePath),
         ("Ctrl+/", CommandLine),
+        ("Ctrl+K", CommandPalette),
+        ("Ctrl+Shift+P", CommandPalette),
         ("Ctrl+,", Settings),
         ("Ctrl+Shift+B", ToggleSidebar),
         ("Shift+F2", CompareFolders),
@@ -1209,6 +1210,7 @@ mod tests {
     /// `ZoomOut`'s; `TabGo(1)` for
     /// « Aller à l'onglet 1 à 9 », `QuickJump('A')` for « Saut rapide par nom ».
     const DONE: &[(&str, Action)] = &[
+        ("Palette de commandes", Action::CommandPalette),
         ("Étiquette", Action::Tag),
         ("Regrouper par", Action::GroupBy),
         ("Ouvrir le fichier ou entrer dans le dossier", Action::Open),
@@ -3079,7 +3081,13 @@ mod tests {
         assert_eq!(keys_of(&table, Action::TabLock), ["Ctrl+K"]);
         // Ctrl R was Refresh's, its only key: Refresh has none left
         assert!(keys_of(&table, Action::Refresh).is_empty());
-        assert_eq!(notes, ["Ctrl+R now does something else, not Refresh"]);
+        assert_eq!(
+            notes,
+            [
+                "Ctrl+R now does something else, not Refresh",
+                "Ctrl+K now does something else, not CommandPalette"
+            ]
+        );
         let press = |key: &str| {
             match_key(
                 &table,

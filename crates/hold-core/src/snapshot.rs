@@ -96,6 +96,8 @@ pub struct Snapshot {
     /// Ctrl M's window, while it is open (lot 8): its lines come by slices
     /// ([`Core::multi_rename_lines`]).
     pub multi_rename: Option<crate::state::MultiRenameView>,
+    /// La palette de commandes (Ctrl K), while it is open.
+    pub palette: Option<crate::state::PaletteView>,
     /// Ctrl Maj F5's window, while it is open (lot 8).
     pub link: Option<crate::state::LinkView>,
     /// « Comparer les dossiers », while it is open (lot 8): its lines come by slices
@@ -843,6 +845,7 @@ impl Core {
             index_tip: self.index_tip(),
             advanced: self.advanced_view(),
             multi_rename: self.multi_rename_view(),
+            palette: self.palette_view(),
             link: self.link_view(),
             compare: self.compare_window_view(),
             compare_files: self.compare_files_view(),

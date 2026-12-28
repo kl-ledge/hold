@@ -307,7 +307,7 @@ impl Results {
         }
     }
 
-    fn running(&self) -> bool {
+    pub(super) fn running(&self) -> bool {
         matches!(self.state, Run::Running(_))
     }
 

@@ -6,7 +6,7 @@ const fs = require("fs");
 const http = require("http");
 const { execFileSync } = require("child_process");
 const { launch } = require("./browser.cjs");
-const { scenario, STATES, LOT3, LOT4, LOT5, LOT6, BARRE } = require("./states.cjs");
+const { scenario, STATES, LOT3, LOT4, LOT5, LOT6, BARRE, PALETTES } = require("./states.cjs");
 const { painter, views } = require("./fixtures.cjs");
 
 const root = path.resolve(__dirname, "../..");
@@ -64,6 +64,8 @@ function mediaBytes(video) {
  * @param name - The state's name.
  */
 async function act(page, name) {
+  // Ctrl K's palette: what is typed in it
+  if (name in PALETTES) await page.keyboard.type(PALETTES[name]);
   // the drives' window's complement: the cursor on raspberry; « /vp »; « /vpx », which finds nothing
   if (name === "connexionsbeaucoup") await page.locator('[data-connection="c10"]').focus();
   if (name === "connexionsfrappe" || name === "connexionsrien")

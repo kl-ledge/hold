@@ -1649,3 +1649,17 @@ test("Ctrl Maj F5's window: drawn from the snapshot, it keeps the keys from the 
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", cancelable: true }));
   expect(invoke).toHaveBeenCalledWith("act", { action: "down", pageRows: expect.any(Number), columns: 1 });
 });
+
+test("an action chosen in the palette (Ctrl K) runs once the palette is gone, not before", async () => {
+  const palette = { lines: [{ action: "refresh", label: "Actualiser", category: "Affichage", keys: "Ctrl R", off: "" }], recent: [] };
+  render(<App />);
+  await waitFor(() => expect(listeners["hold://snapshot"]).toBeDefined());
+  act(() => listeners["hold://snapshot"]!({ payload: { ...fixture, palette } }));
+  invoke.mockClear();
+  fireEvent.click(await screen.findByRole("option", { name: /Actualiser/ }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("palette_close", { ran: "refresh" }));
+  expect(invoke.mock.calls.some(([command]) => command === "act")).toBe(false);
+  act(() => listeners["hold://snapshot"]!({ payload: fixture }));
+  await waitFor(() => expect(invoke.mock.calls.filter(([command]) => command === "act")).toHaveLength(1));
+  expect(invoke.mock.calls.find(([command]) => command === "act")![1]).toMatchObject({ action: "refresh" });
+});
