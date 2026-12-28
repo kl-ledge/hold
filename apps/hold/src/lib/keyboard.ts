@@ -251,6 +251,8 @@ export interface ViewKeys {
   media?: boolean;
   /** The measure (Ctrl Maj U) has the keyboard, by Tab (decision 70): Rust takes the keys of the table, a character goes nowhere (decision 71). */
   usage?: boolean;
+  /** Ctrl PgPréc in the measure: what is under its cursor, in the pane beside it (Retour arrière, the same action elsewhere, goes up there). */
+  openUsage?: () => void;
   /** Tab in the viewer: the next of its buttons, or the previous one. */
   tab: (back: boolean) => void;
   /** An arrow in the quick view: its content moves by so many pixels. */
@@ -329,6 +331,7 @@ const USAGE_KEYS: readonly unknown[] = [
   "last",
   "open",
   "parent",
+  "tabOpenUnderCursor",
   "searchStop",
   "diskUsage",
   "mark",
@@ -555,6 +558,10 @@ export function handleKey(
     // nothing is typed in the command line)
     if (action === null && press.key === "Tab" && !press.ctrl && !press.alt) return;
     event.preventDefault();
+    if (press.key === "PageUp" && press.ctrl && !press.alt && !press.shift) {
+      if (!event.repeat) views.openUsage?.();
+      return;
+    }
     if (action !== null && USAGE_KEYS.includes(action)) run(action);
     return;
   }

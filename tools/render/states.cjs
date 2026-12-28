@@ -2774,6 +2774,7 @@ function usageView(node, path, more = {}) {
     canGoUp: false,
     unreadable: 0,
     onlineOnly: 0,
+    say: "",
     stopped: false,
     gone: false,
     ...more,
@@ -2787,6 +2788,9 @@ function measured(s, view) {
 }
 LOT6.mesure = (s) => measured(s, usageView(USAGE, BERTH));
 // Tab: the keyboard in the measure, its cursor on packages
+LOT6["mesure-menu"] = LOT6.mesure;
+LOT6["mesure-introuvable"] = (s) =>
+  measured(s, usageView(USAGE, BERTH, { keys: true, say: "« apps » est introuvable : supprimé, déplacé ou renommé depuis la mesure." }));
 LOT6["mesure-clavier"] = (s) => measured(s, usageView(USAGE, BERTH, { keys: true, cursor: 1 }));
 // the walk goes on: only the measured folder's entries, those finished so far (decisions 75, 78)
 LOT6["mesure-encours"] = (s) => {
@@ -2809,7 +2813,17 @@ for (const [name, state] of [
     const dups = DUPS[state];
     s.duplicates = { ...dups, path: BERTH, noneText: dups.noneText.replace(dups.path, BERTH) };
   };
-for (const name of ["mesure", "mesure-clavier", "mesure-encours", "mesure-dossier", "doublons", "doublons-lecture", "doublons-aucun"])
+for (const name of [
+  "mesure",
+  "mesure-menu",
+  "mesure-introuvable",
+  "mesure-clavier",
+  "mesure-encours",
+  "mesure-dossier",
+  "doublons",
+  "doublons-lecture",
+  "doublons-aucun",
+])
   for (const size of [
     [1180, 760],
     [720, 760],

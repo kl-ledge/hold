@@ -224,6 +224,8 @@ pub struct DiskUsageView {
     pub stopped: bool,
     /// The drive went away during the walk.
     pub gone: bool,
+    /// The entry asked for is gone: « « rushes » est introuvable : … »; empty otherwise.
+    pub say: String,
 }
 
 /// A line of the measure's list.

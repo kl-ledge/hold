@@ -399,3 +399,121 @@ fn many_small_entries_end_in_one_cell() {
     assert_eq!(v.cells[1].rest, 50);
     assert_eq!(v.cells[1].row, None);
 }
+
+/// The measure finished, its item opened: the job's path, then `there` answered.
+fn open(core: &mut Core, item: UsageItem, new_tab: bool, there: bool) -> (PathBuf, Effects) {
+    let job = core
+        .disk_usage_open(item, new_tab)
+        .usage_there
+        .expect("the entry is looked for");
+    let fx = core.on_usage_there(job.check, there);
+    (job.path, fx)
+}
+
+#[test]
+fn a_folder_of_the_measure_opens_in_the_pane_beside_it() {
+    let (mut core, token) = opened();
+    finished(&mut core, token);
+    act(&mut core, Action::OtherPane);
+    let row = row_names(&view(&core))
+        .iter()
+        .position(|n| *n == "a")
+        .unwrap() as u32;
+    let (path, fx) = open(&mut core, UsageItem::Row { row }, false, true);
+    assert_eq!(path, PathBuf::from(r"D:\x\a"));
+    assert_eq!(fx.list[0].dir, path);
+    let v = view(&core);
+    assert_eq!(
+        (v.path.as_str(), v.cursor),
+        (r"D:\x", row),
+        "the measure stays"
+    );
+    assert!(!v.keys, "the pane has the keyboard");
+    assert_eq!(core.snapshot().panes[0].tabs.len(), 1);
+}
+
+#[test]
+fn a_file_opens_its_folder_with_the_cursor_on_it() {
+    let (mut core, token) = opened();
+    finished(&mut core, token);
+    core.disk_usage_enter(0);
+    assert_eq!(
+        view(&core).path,
+        PathBuf::from(r"D:\x").join("a").to_string_lossy()
+    );
+    let (path, fx) = open(&mut core, UsageItem::Cursor, false, true);
+    // (a tree's paths take the system's separator: `\` on Windows)
+    let below = path.to_string_lossy().replace('/', r"\");
+    assert_eq!(below, r"D:\x\a\d.txt");
+    let mut feed = super::tests::Feed::of(&fx);
+    feed.batch(&mut core, vec![file("c.txt", 5), file("d.txt", 7)], true);
+    assert_eq!(super::tests::under_cursor(&core), "d.txt");
+    // already in its folder: the cursor goes there too
+    act(&mut core, Action::First);
+    let (_, fx) = open(&mut core, UsageItem::Cursor, false, true);
+    super::tests::Feed::of(&fx).batch(&mut core, vec![file("c.txt", 5), file("d.txt", 7)], true);
+    assert_eq!(super::tests::under_cursor(&core), "d.txt");
+}
+
+#[test]
+fn an_item_opens_in_a_new_tab_when_asked_or_when_the_tab_is_locked() {
+    for locked in [false, true] {
+        let (mut core, token) = opened();
+        finished(&mut core, token);
+        act(&mut core, Action::OtherPane);
+        let fx = if locked {
+            act(&mut core, Action::OtherPane);
+            act(&mut core, Action::TabLock);
+            open(&mut core, UsageItem::Row { row: 0 }, false, true).1
+        } else {
+            // Ctrl ↑, in the measure
+            let job = act(&mut core, Action::TabOpenUnderCursor)
+                .usage_there
+                .unwrap();
+            core.on_usage_there(job.check, true)
+        };
+        assert_eq!(fx.list.len(), 1);
+        let snap = core.snapshot();
+        assert_eq!(snap.panes[0].tabs.len(), 2, "locked: {locked}");
+        assert!(snap.disk_usage.is_some_and(|u| !u.keys));
+    }
+}
+
+#[test]
+fn an_item_gone_is_said_in_the_measure_and_no_pane_moves() {
+    let (mut core, token) = opened();
+    finished(&mut core, token);
+    act(&mut core, Action::OtherPane);
+    let before = tab_view(&core).path;
+    let (_, fx) = open(&mut core, UsageItem::Row { row: 0 }, false, false);
+    assert!(fx.is_empty());
+    let v = view(&core);
+    let name = &v.rows[0].name;
+    assert_eq!(
+        v.say,
+        format!("« {name} » est introuvable : supprimé, déplacé ou renommé depuis la mesure.")
+    );
+    assert!(v.keys, "the measure keeps the keyboard");
+    assert_eq!(tab_view(&core).path, before);
+    // the next gesture takes it away
+    act(&mut core, Action::Down);
+    assert_eq!(view(&core).say, "");
+}
+
+#[test]
+fn an_answer_too_late_opens_nothing() {
+    let (mut core, token) = opened();
+    finished(&mut core, token);
+    let first = core
+        .disk_usage_open(UsageItem::Row { row: 0 }, false)
+        .usage_there
+        .unwrap();
+    let last = core
+        .disk_usage_open(UsageItem::Row { row: 1 }, false)
+        .usage_there
+        .unwrap();
+    assert!(core.on_usage_there(first.check, true).is_empty());
+    core.disk_usage_toggle();
+    assert!(core.on_usage_there(last.check, true).is_empty());
+    assert!(core.disk_usage_open(UsageItem::Cursor, false).is_empty());
+}

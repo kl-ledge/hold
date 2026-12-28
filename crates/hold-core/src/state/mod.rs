@@ -209,7 +209,7 @@ pub use connections::{
     CONNECTIONS_SETTINGS, ConnectionView, ConnectionsGo, ConnectionsView, FormAnswer, SettingsGo,
     connection_draft, form_is_saved,
 };
-pub use disk_usage::{DiskUsageJob, MAX_USAGE_ROWS, NO_DISK_USAGE};
+pub use disk_usage::{DiskUsageJob, MAX_USAGE_ROWS, NO_DISK_USAGE, UsageItem, UsageThereJob};
 pub use drops::DropHint;
 pub use duplicates::{
     DupCopyView, DupGroupView, DuplicatesJob, DuplicatesView, KeepCopy, LOWER_THE_MINIMUM,
@@ -453,6 +453,8 @@ pub struct Effects {
     pub duplicates: Option<DuplicatesJob>,
     /// The doublons' search to stop (Arrêter, a new search, the measure closed).
     pub stop_duplicates: Option<u64>,
+    /// The entry of the measure to look for before a pane opens it.
+    pub usage_there: Option<UsageThereJob>,
     /// Lines of the command line to carry out.
     pub commands: Vec<CommandJob>,
     /// Operations to carry out (lot 3): the short ones start now, the others find their
@@ -645,6 +647,9 @@ impl Effects {
             self.compare_files = other.compare_files;
         }
         self.compare_files_stop |= other.compare_files_stop;
+        if other.usage_there.is_some() {
+            self.usage_there = other.usage_there;
+        }
         self.search_facts.extend(other.search_facts);
         if other.index_roots.is_some() {
             self.index_roots = other.index_roots;
@@ -715,6 +720,7 @@ impl Effects {
             && !self.compare_stop
             && self.compare_files.is_none()
             && !self.compare_files_stop
+            && self.usage_there.is_none()
             && self.search_facts.is_empty()
             && self.index_roots.is_none()
             && self.index_excluded.is_none()

@@ -110,6 +110,7 @@
     "allow-advanced-stop",
     "allow-disk-usage-enter",
     "allow-disk-usage-up",
+    "allow-disk-usage-open",
     "allow-disk-usage-stop",
     "allow-group-by",
     "allow-group-toggle",

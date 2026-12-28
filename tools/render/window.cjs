@@ -64,6 +64,8 @@ function mediaBytes(video) {
  * @param name - The state's name.
  */
 async function act(page, name) {
+  // the measure's right-click menu (decision 260), and an entry gone since
+  if (name.startsWith("mesure-menu")) await page.locator(".l8-urow").nth(1).click({ button: "right" });
   // the drives' window's complement: the cursor on raspberry; « /vp »; « /vpx », which finds nothing
   if (name === "connexionsbeaucoup") await page.locator('[data-connection="c10"]').focus();
   if (name === "connexionsfrappe" || name === "connexionsrien")

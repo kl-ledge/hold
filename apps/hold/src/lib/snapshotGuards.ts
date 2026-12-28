@@ -1035,6 +1035,7 @@ function isDiskUsage(value: unknown): value is DiskUsageView {
     typeof value.canGoUp === "boolean" &&
     isCount(value.unreadable) &&
     isCount(value.onlineOnly) &&
+    typeof value.say === "string" &&
     typeof value.stopped === "boolean" &&
     typeof value.gone === "boolean"
   );
