@@ -398,7 +398,7 @@ fn is_of_a_command(c: char) -> bool {
 /// How many quotes of `text` open or close an argument: `\"` is one of its characters.
 fn quotes(text: &str) -> usize {
     text.match_indices('"')
-        .filter(|&(at, _)| slashes(&text[..at]) % 2 == 0)
+        .filter(|&(at, _)| slashes(&text[..at]).is_multiple_of(2))
         .count()
 }
 
