@@ -21,6 +21,13 @@ pub(crate) struct Editing {
     pub sending: Option<OpId>,
     /// Saved again during that send: sent again at its end.
     pub again: bool,
+    /// The copy, on this PC.
+    pub copy: PathBuf,
+    /// When it was last saved (ms since 1970), for the question at closing.
+    pub saved_at: Option<u64>,
+    /// Its last send did not go (« Annuler » to its question, or a failure): the copy has
+    /// changes the server does not (the question at closing, PR 8b3).
+    pub unsent: bool,
 }
 
 impl Core {
@@ -38,9 +45,12 @@ impl Core {
             self.ops.editing.push(Editing {
                 dir: dir.to_path_buf(),
                 file: file.to_path_buf(),
+                copy: copy.to_path_buf(),
+                saved_at: None,
                 tab,
                 sending: None,
                 again: false,
+                unsent: false,
             });
             fx.watch_editions.push(copy.to_path_buf());
         }
@@ -54,6 +64,7 @@ impl Core {
         let Some(at) = self.ops.editing.iter().position(|e| e.dir == dir) else {
             return fx;
         };
+        self.ops.editing[at].saved_at = Some(crate::sizes_cache::now_secs() * 1000);
         if self.ops.editing[at].sending.is_some() {
             self.ops.editing[at].again = true;
             return fx;
@@ -62,7 +73,7 @@ impl Core {
         fx
     }
 
-    fn send_edition(&mut self, at: usize, fx: &mut Effects) {
+    pub(super) fn send_edition(&mut self, at: usize, fx: &mut Effects) {
         let e = &self.ops.editing[at];
         let work = Work::SendBack {
             edition: e.dir.clone(),
@@ -83,6 +94,7 @@ impl Core {
         };
         let e = &mut self.ops.editing[at];
         e.sending = None;
+        e.unsent = !matches!(end, Some(SendBackEnd::Sent { .. } | SendBackEnd::Nothing));
         if let Some(SendBackEnd::Sent { to }) = end {
             e.file.clone_from(to);
         }

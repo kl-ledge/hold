@@ -179,6 +179,8 @@ fn a_save_sends_the_copy_back_and_keeps_the_old_file_aside() {
     assert_eq!(last.state, SendState::Sent);
     assert_eq!(journal.sends, 1);
     assert_eq!(journal.kept, olds);
+    // (and listed in « Anciens fichiers gardés »)
+    assert_eq!(outcome.kept_old, vec![at(&olds[0])]);
     assert!(!dir.join(SNAPSHOT).exists());
     // (sent as it is: the edition may go)
     assert!(journal.settled(&crate::edition::hash_file(&copy).unwrap().0));

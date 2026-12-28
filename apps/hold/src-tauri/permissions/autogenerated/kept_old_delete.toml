@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-kept-old-delete"
+description = "Enables the kept_old_delete command without any pre-configured scope."
+commands.allow = ["kept_old_delete"]
+
+[[permission]]
+identifier = "deny-kept-old-delete"
+description = "Denies the kept_old_delete command without any pre-configured scope."
+commands.deny = ["kept_old_delete"]
