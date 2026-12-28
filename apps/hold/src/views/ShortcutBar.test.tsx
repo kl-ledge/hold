@@ -94,7 +94,7 @@ test("a button dragged is moved, and is not clicked; Échap lets it go", async (
   const editor = button("Éditeur");
   const drag = (x: number) => {
     fireEvent.pointerDown(editor, { button: 0, clientX: 70, pointerId: 1 });
-    act(() => void editor.onpointermove?.(new MouseEvent("pointermove", { clientX: x }) as PointerEvent));
+    act(() => void editor.onpointermove?.(new MouseEvent("pointermove", { clientX: x, buttons: 1 }) as PointerEvent));
   };
   drag(3);
   expect(document.querySelector(".sc-mark")).toBeTruthy();
@@ -106,6 +106,23 @@ test("a button dragged is moved, and is not clicked; Échap lets it go", async (
   fireEvent.click(editor);
   await waitFor(() => expect(sent("shortcut_edit")).toEqual([{ rev: 7, edit: { kind: "move", at: 2, before: 0 } }]));
   expect(sent("shortcut_run")).toEqual([]);
+});
+
+test("a press let go off the button drags nothing", () => {
+  render(<ShortcutBar view={view} act={vi.fn()} />);
+  const editor = button("Éditeur");
+  fireEvent.pointerDown(editor, { button: 0, clientX: 70, pointerId: 1 });
+  act(() => void editor.onpointermove?.(new MouseEvent("pointermove", { clientX: 3, buttons: 0 }) as PointerEvent));
+  expect(document.querySelector(".sc-mark")).toBeNull();
+  expect(editor.onpointermove).toBeNull();
+});
+
+test("a snapshot that comes with the menu open does not move its place", async () => {
+  const { rerender } = render(<ShortcutBar view={view} act={vi.fn()} />);
+  fireEvent.contextMenu(button("Éditeur"));
+  rerender(<ShortcutBar view={structuredClone(view)} act={vi.fn()} />);
+  fireEvent.click(screen.getByText("Séparateur après"));
+  await waitFor(() => expect(sent("shortcut_edit")).toEqual([{ rev: 7, edit: { kind: "add", shortcut: { separator: true }, before: 3 } }]));
 });
 
 test("what does not fit goes under « » »", () => {

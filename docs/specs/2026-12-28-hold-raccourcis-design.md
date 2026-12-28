@@ -31,8 +31,9 @@ De C on garde une chose : les programmes de la barre se trouvent aussi dans la p
 | Les dossiers des deux volets | `both` | le volet actif, puis l'autre | le dossier ouvert |
 | Autre chose… | `own` | `line`, où `{dossier}`, `{autre}`, `{marqués}` et `{curseur}` sont remplacés | le dossier ouvert |
 
-- Chaque chemin est toujours entre guillemets, sa barre oblique inverse finale doublée : `D:\` ne mange pas le guillemet, et un `&` dans un nom n'est pas une commande pour un script.
+- Chaque chemin est toujours entre guillemets (les siens, ou ceux de « Sa ligne » s'il s'y trouve déjà), sa barre oblique inverse finale doublée : `D:\` ne mange pas le guillemet, et un `&` dans un nom n'est pas une commande pour un script.
 - Un nom avec `%` est refusé pour ce qui n'est pas un `.exe` : `cmd` y lirait une variable. Un nom qui finit par un point ou une espace est refusé : le programme en ouvrirait un autre. Plus de 30 000 caractères : refusé (limite de Windows, 32 767).
+- `cmd`, PowerShell et les autres interpréteurs, lancés eux-mêmes ou nommés dans « Sa ligne », relisent ce qu'on leur donne : un nom qui porte un signe de commande (`&`, `;`, `$`, `(`, une apostrophe…) leur est refusé, avec la raison.
 - Dans une archive ou sur un serveur, un programme qui attend un dossier ou des fichiers est grisé, avec la raison. « Rien » marche partout.
 - Jamais de droits d'administrateur, comme la ligne de commande.
 

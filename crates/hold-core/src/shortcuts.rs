@@ -126,9 +126,9 @@ pub fn read(written: &Value) -> (Vec<(usize, Shortcut)>, Vec<String>) {
 }
 
 /// Makes `change` in the written list; `false` when it changes nothing (a place no longer
-/// there, an entry moved where it is).
+/// there, an entry moved where it is, or something written by hand that is not a list).
 pub fn edit(written: &mut Value, change: ShortcutEdit) -> bool {
-    if !written.is_array() {
+    if written.is_null() {
         *written = Value::Array(Vec::new());
     }
     let Some(list) = written.as_array_mut() else {
@@ -210,6 +210,11 @@ pub mod why {
     pub const NOT_PROGRAM: &str = "Ce fichier n’est pas un programme";
     /// `%` in a path given to what is not an `.exe`.
     pub const PERCENT: &str = "Un nom contient « % », que ce programme pourrait lire autrement";
+    /// A sign of a command in a path given to a command interpreter.
+    pub const COMMAND: &str = "Un nom contient un signe que ce programme lirait comme une commande";
+    /// `shortcuts` was written by hand as something else than a list.
+    pub const NOT_A_LIST: &str =
+        "Dans settings.json, « shortcuts » n’est pas une liste : rien n’a été changé";
     /// A name that ends in a dot or a space.
     pub const ENDING: &str =
         "Un nom finit par un point ou une espace : le programme ouvrirait autre chose";
@@ -306,17 +311,21 @@ pub fn arguments(
         .program
         .rsplit_once('.')
         .is_some_and(|(_, ext)| ext.trim().eq_ignore_ascii_case("exe"));
+    let shell = reads_commands(program);
+    let checked = |p: &Path| match checked(p, exe)? {
+        text if shell && text.contains(is_of_a_command) => Err(why::COMMAND),
+        text => Ok(text),
+    };
     let paths = |word: Word| -> Result<Vec<String>, &'static str> {
-        let one = |p: &Result<PathBuf, &'static str>| {
-            Ok(vec![checked(p.as_ref().map_err(|e| *e)?, exe)?])
-        };
+        let one =
+            |p: &Result<PathBuf, &'static str>| Ok(vec![checked(p.as_ref().map_err(|e| *e)?)?]);
         match word {
             Word::Folder => one(&here.folder),
             Word::Other => one(&here.other),
             Word::Cursor => one(&here.cursor),
             Word::Marked => {
                 let marked = here.marked.as_ref().map_err(|e| *e)?;
-                marked.iter().map(|p| checked(p, exe)).collect()
+                marked.iter().map(|p| checked(p)).collect()
             }
         }
     };
@@ -331,13 +340,13 @@ pub fn arguments(
         while let Some(piece) = left.next() {
             match piece {
                 Piece::Text(text) => {
-                    inside ^= text.matches('"').count() % 2 == 1;
+                    inside ^= quotes(text) % 2 == 1;
                     line.push_str(&expand(text));
                 }
                 // (`"--ouvrir={dossier}"`: the person's own quotes hold it)
                 Piece::Word(word) if inside => {
                     let mut all = paths(word)?.join("\" \"");
-                    let closes = matches!(left.peek(), Some(Piece::Text(t)) if t.starts_with('"'));
+                    let closes = matches!(left.peek(), Some(Piece::Text(t)) if t.trim_start_matches('\\').starts_with('"'));
                     if closes {
                         all.push_str(&"\\".repeat(slashes(&all)));
                     }
@@ -355,6 +364,42 @@ pub fn arguments(
         return Err(why::TOO_LONG);
     }
     Ok(line)
+}
+
+/// Whether `program`, or one its own line names (`wt.exe` with `cmd /k …`), reads what it is
+/// given again as commands: quotes do not keep a path from them there.
+fn reads_commands(program: &Program) -> bool {
+    const SHELLS: [&str; 8] = [
+        "cmd",
+        "powershell",
+        "pwsh",
+        "bash",
+        "sh",
+        "zsh",
+        "fish",
+        "wsl",
+    ];
+    let named = |text: &str| {
+        text.split(|c: char| !c.is_alphanumeric())
+            .any(|word| SHELLS.iter().any(|s| s.eq_ignore_ascii_case(word)))
+    };
+    let file = program.program.rsplit(['\\', '/']).next();
+    let stem = file.map(|f| f.rsplit_once('.').map_or(f, |(stem, _)| stem));
+    stem.is_some_and(named) || (program.give == Give::Own && named(&program.line))
+}
+
+/// A sign that ends, starts or replaces something in a command of `cmd`, PowerShell (which takes
+/// the typographic quotes for quotes) or a Unix shell.
+fn is_of_a_command(c: char) -> bool {
+    "&;|%$()^`'!<>{}\u{2018}\u{2019}\u{201a}\u{201b}\u{201c}\u{201d}\u{201e}".contains(c)
+        || c.is_control()
+}
+
+/// How many quotes of `text` open or close an argument: `\"` is one of its characters.
+fn quotes(text: &str) -> usize {
+    text.match_indices('"')
+        .filter(|&(at, _)| slashes(&text[..at]) % 2 == 0)
+        .count()
 }
 
 /// A path as text, unless a program could read another one in it.
@@ -457,6 +502,64 @@ mod tests {
         assert_eq!(own("/g:{autre} %MOI%"), r#"/g:"E:\\" alice"#);
         assert_eq!(own("{curseur}{marqués}").matches('"').count(), 6);
         assert_eq!(own("--aide"), "--aide");
+    }
+
+    #[test]
+    fn an_escaped_quote_of_the_line_does_not_close_it() {
+        let here = here();
+        let own = |text: &str| line(&program(Give::Own, text), &here).unwrap();
+        assert_eq!(
+            own(r#"-x "ouvre \"{dossier}\"""#),
+            r#"-x "ouvre \"D:\Mes projets\"""#
+        );
+        assert_eq!(own(r#"-x "ouvre \"{autre}\"""#), r#"-x "ouvre \"E:\\\"""#);
+    }
+
+    #[test]
+    fn a_name_is_never_a_command_of_an_interpreter() {
+        let mut here = here();
+        let refused = Err(why::COMMAND);
+        for name in ["a&calc", "a;calc", "a$(calc)", "a%PATH%", "l’eau"] {
+            here.folder = Ok(PathBuf::from(format!(r"D:\{name}")));
+            for (file, give, text) in [
+                ("cmd.exe", Give::Own, r#"/k "cd /d {dossier}""#),
+                ("PowerShell.exe", Give::Own, "-Command cd {dossier}"),
+                ("pwsh.exe", Give::Folder, ""),
+                ("wt.exe", Give::Own, r#"cmd /k "cd /d {dossier}""#),
+            ] {
+                let p = Program {
+                    program: format!(r"C:\Outils\{file}"),
+                    ..program(give, text)
+                };
+                assert_eq!(line(&p, &here), refused, "{file} {name}");
+            }
+            // (another program is given the name as it is)
+            assert!(line(&program(Give::Folder, ""), &here).is_ok());
+        }
+        here.folder = Ok(r"D:\Mes projets".into());
+        let p = Program {
+            program: r"C:\Windows\System32\cmd.exe".into(),
+            ..program(Give::Own, "/k cd /d {dossier}")
+        };
+        assert_eq!(
+            line(&p, &here).as_deref(),
+            Ok(r#"/k cd /d "D:\Mes projets""#)
+        );
+    }
+
+    #[test]
+    fn what_is_not_a_list_is_left_as_written() {
+        let mut written = json!({ "function": "undo" });
+        let before = written.clone();
+        let add = || ShortcutEdit::Add {
+            shortcut: Shortcut::Separator { separator: true },
+            before: None,
+        };
+        assert!(!edit(&mut written, add()));
+        assert_eq!(written, before);
+        let mut none = Value::Null;
+        assert!(edit(&mut none, add()));
+        assert_eq!(none, json!([{ "separator": true }]));
     }
 
     #[test]

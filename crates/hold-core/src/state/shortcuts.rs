@@ -493,6 +493,12 @@ impl Core {
             _ => true,
         };
         let mut written = self.toolbar.written.clone();
+        if !(written.is_array() || written.is_null()) {
+            self.toolbar.open = None;
+            let (p, t) = self.active();
+            self.say(p, t, why::NOT_A_LIST);
+            return fx;
+        }
         if kept && shortcuts::edit(&mut written, edit) {
             self.set_shortcuts(written, &mut fx);
         } else if kept {
@@ -634,7 +640,11 @@ impl Core {
                 program: program.clone(),
                 functions: match at {
                     Some(_) => Vec::new(),
+                    // (these act only in the command line or the Copy window, never from the bar)
                     None => listed()
+                        .filter(|(action, ..)| {
+                            !matches!(action, Action::Queue | Action::Complete | Action::ClearLine)
+                        })
                         .map(|(action, label, category)| {
                             ShortcutFunction {
                             action,

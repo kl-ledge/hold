@@ -246,10 +246,33 @@ fn the_window_adds_changes_and_closes() {
     core.shortcut_form(rev, Some(0), None, None);
     edit(&mut core, ShortcutEdit::Set { at: 0, program: p });
     assert_eq!(bar(&core).window, None);
+    // what the bar can never run is not offered
+    let rev = bar(&core).rev;
+    core.shortcut_form(rev, None, None, None);
+    let Some(ShortcutWindow::Form { functions, .. }) = bar(&core).window else {
+        panic!()
+    };
+    assert!(functions.iter().all(|f| f.action != Action::Complete));
+    core.shortcut_close();
     // a function has nothing to change
     let rev = bar(&core).rev;
     core.shortcut_form(rev, Some(1), None, None);
     assert_eq!(bar(&core).window, None);
+}
+
+#[test]
+fn a_list_written_wrong_is_kept_and_said() {
+    let wrong = json!({ "function": "undo" });
+    let mut core = with(wrong.clone());
+    edit(
+        &mut core,
+        ShortcutEdit::Add {
+            shortcut: Shortcut::Separator { separator: true },
+            before: None,
+        },
+    );
+    assert_eq!(core.settings().shortcuts, wrong);
+    assert!(alert(&core).is_some_and(|a| a.contains("n’est pas une liste")));
 }
 
 #[test]

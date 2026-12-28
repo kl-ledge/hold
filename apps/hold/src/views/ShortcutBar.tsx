@@ -50,6 +50,8 @@ export function ShortcutBar({ view, act }: { view: ShortcutsView; act: (action: 
   const [menu, setMenu] = useState<MenuOn | null>(null);
   const [target, setTarget] = useState<{ bar: Element; before: number | null } | null>(null);
   const dragged = useRef(false);
+  const letGo = useRef(() => {});
+  useEffect(() => () => letGo.current(), []);
   const close = useCallback(() => setMenu(null), []);
   const { items, names, rev } = view;
   useLayoutEffect(() => {
@@ -86,6 +88,7 @@ export function ShortcutBar({ view, act }: { view: ShortcutsView; act: (action: 
     const from = event.clientX;
     let before: number | null | undefined;
     const end = (drop: boolean) => {
+      letGo.current = () => {};
       button.onpointermove = button.onpointerup = button.onpointercancel = null;
       window.removeEventListener("keydown", onKey, true);
       setTarget(null);
@@ -98,8 +101,12 @@ export function ShortcutBar({ view, act }: { view: ShortcutsView; act: (action: 
       key.stopPropagation();
       end(false);
     };
+    letGo.current();
+    letGo.current = () => end(false);
     window.addEventListener("keydown", onKey, true);
     button.onpointermove = (move) => {
+      // (let go off the button, which did not hear it)
+      if (move.buttons === 0) return end(false);
       if (!dragged.current && Math.abs(move.clientX - from) < DRAG) return;
       if (!dragged.current) button.setPointerCapture?.(event.pointerId);
       dragged.current = true;
@@ -143,7 +150,7 @@ export function ShortcutBar({ view, act }: { view: ShortcutsView; act: (action: 
               aria-hidden={hidden}
               aria-label={item.name}
               aria-disabled={off && !item.missing ? "true" : undefined}
-              aria-expanded={menu !== null && menu.on === item ? true : undefined}
+              aria-expanded={typeof menu?.on === "object" && menu.on?.at === item.at ? true : undefined}
               title={tip(item)}
               onPointerDown={(event) => onPress(event, item)}
               onClick={() => {
@@ -248,8 +255,10 @@ function BarMenu({
     </button>
   );
   const edit = (change: Parameters<typeof shortcutEdit>[1]) => send("shortcut_edit", shortcutEdit(view.rev, change));
-  const on = menu.on;
-  const next = on && on !== "more" ? (view.items[view.items.indexOf(on) + 1]?.at ?? null) : null;
+  // (the shortcut as it is now: each snapshot brings new ones)
+  const place = typeof menu.on === "object" && menu.on ? view.items.findIndex((item) => item.at === (menu.on as ShortcutView).at) : -1;
+  const on = menu.on === "more" ? "more" : (view.items[place] ?? null);
+  const next = view.items[place + 1]?.at ?? null;
   return (
     <div
       ref={ref}

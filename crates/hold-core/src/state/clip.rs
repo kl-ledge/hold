@@ -344,7 +344,9 @@ impl Core {
             // Windows' menu it showed nothing, recette 8b.1)
             (false, false) => {
                 let program = matches!(sources.as_slice(),
-                    [one] if !one.is_dir && crate::shortcuts::is_launchable(&one.name));
+                    [one] if !one.is_dir && crate::shortcuts::is_launchable(&one.name)
+                        // (a server's file has no path Windows launches)
+                        && crate::shortcuts::program_file(&one.path.to_string_lossy()).is_some());
                 let add = program.then(ctxmenu::add_shortcut_row);
                 (add.into_iter())
                     .chain(ctxmenu::submenu("Étiquette", tag_rows()))
