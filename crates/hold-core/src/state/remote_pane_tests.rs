@@ -203,3 +203,87 @@ fn cards_and_the_copy_window_write_a_server_as_its_address() {
     );
     assert_eq!(core.replaced_is_lost(Some(&field(r"E:\Sauvegarde\"))), None);
 }
+
+/// A finished copy with a server says what it kept there and gives its buttons (design-ux, PR 9;
+/// spec l.283–308).
+#[test]
+fn a_copy_with_a_server_ends_with_what_it_kept_there() {
+    use super::ops::ServerEnd;
+    use crate::ops::view::KeptKind;
+    let core = opened(vps(), RemoteKind::Sftp, "/var/www/site", vec![]);
+    let at = |name: &str| PathBuf::from(format!("<sftp c1>/var/www/site/{name}"));
+    let end = |sources: usize, olds: &[&str], restarted| {
+        core.server_end(&ServerEnd {
+            verified: false,
+            kept_sources: (0..sources).map(|i| at(&format!("f{i}.txt"))).collect(),
+            kept_old: olds.iter().map(|o| at(o)).collect(),
+            restarted,
+        })
+    };
+    let line = |sources, olds: &[&str], restarted| end(sources, olds, restarted).0;
+    let buttons = |sources, olds: &[&str]| {
+        (end(sources, olds, 0).1.into_iter())
+            .map(|a| (a.kind, a.label))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(line(0, &[], 0), None);
+    assert_eq!(
+        line(0, &[".rapport.pdf.hold-3-ancien"], 0).as_deref(),
+        Some("rapport.pdf remplacé · l'ancien est gardé sous .rapport.pdf.hold-3-ancien")
+    );
+    let twelve: Vec<String> = (0..12).map(|i| format!(".f{i}.hold-3-ancien")).collect();
+    let twelve: Vec<&str> = twelve.iter().map(String::as_str).collect();
+    assert_eq!(
+        line(0, &twelve, 0).as_deref(),
+        Some("12 fichiers remplacés · les anciens sont gardés à côté, en fichiers cachés")
+    );
+    assert_eq!(
+        line(1, &[], 0).as_deref(),
+        Some("Copie faite. La source sur vps-prod est gardée.")
+    );
+    assert_eq!(
+        line(3, &[], 0).as_deref(),
+        Some("Copie faite. Les 3 sources sur vps-prod sont gardées.")
+    );
+    assert_eq!(
+        line(3, &[".a.hold-1-ancien", ".b.hold-1-ancien"], 0).as_deref(),
+        Some("Copie faite. Les 3 sources et les 2 anciens remplacés sont gardés sur vps-prod.")
+    );
+    assert_eq!(
+        line(1, &[".a.hold-1-ancien"], 0).as_deref(),
+        Some("Copie faite. La source et l'ancien remplacé sont gardés sur vps-prod.")
+    );
+    assert_eq!(
+        line(3, &[".a.hold-1-ancien"], 0).as_deref(),
+        Some("Copie faite. Les 3 sources et l'ancien remplacé sont gardés sur vps-prod.")
+    );
+    assert_eq!(
+        line(0, &[], 1).as_deref(),
+        Some("1 fichier repris depuis le début")
+    );
+    assert_eq!(
+        line(1, &[], 2).as_deref(),
+        Some("Copie faite. La source sur vps-prod est gardée. · 2 fichiers repris depuis le début")
+    );
+    assert_eq!(buttons(0, &[]), []);
+    assert_eq!(
+        buttons(3, &[".a.hold-1-ancien", ".b.hold-1-ancien"]),
+        [
+            (
+                KeptKind::Sources,
+                "Supprimer les sources sur vps-prod…".to_string()
+            ),
+            (KeptKind::Olds, "Supprimer les 2 anciens…".to_string()),
+        ]
+    );
+    assert_eq!(
+        buttons(1, &[".a.hold-1-ancien"]),
+        [
+            (
+                KeptKind::Sources,
+                "Supprimer la source sur vps-prod…".to_string()
+            ),
+            (KeptKind::Olds, "Supprimer l'ancien…".to_string()),
+        ]
+    );
+}

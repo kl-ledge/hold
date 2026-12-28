@@ -34,8 +34,8 @@ use crate::ops::pack::{self, PackFormat};
 use crate::ops::queue::{Lanes, Queue};
 use crate::ops::undo::{History, Record, inverse};
 use crate::ops::view::{
-    ApprovalItem, CardState, DialogKind, DialogView, FieldView, FormatView, Indicator, OpCard,
-    OpsView, OpsWindow, QuestionView,
+    ApprovalItem, CardAction, CardState, DialogKind, DialogView, FieldView, FormatView, Indicator,
+    KeptKind, OpCard, OpsView, OpsWindow, QuestionView,
 };
 use crate::ops::{
     About, ArchiveEdit, Done, Failure, Mode, OnConflict, OpId, Outcome, Progress, Resolve,
@@ -265,6 +265,8 @@ struct Op {
     answer: Option<OpAnswer>,
     /// What its card says once all went well, when that is more than its title.
     result: Option<String>,
+    /// What a copy with a server checked, kept there and sent again (the engine's `Outcome`).
+    server: ServerEnd,
     /// « File d'attente »: behind the queue.
     queued: bool,
     /// « Fermer » on its error card.
@@ -341,6 +343,15 @@ impl Op {
     fn by_items(&self) -> bool {
         matches!(self.work, Work::Recycle { .. } | Work::Delete { .. })
     }
+}
+
+/// The end of a copy or move with a server, for its card (PR 9).
+#[derive(Debug, Clone, Default)]
+pub(super) struct ServerEnd {
+    pub(super) verified: bool,
+    pub(super) kept_sources: Vec<PathBuf>,
+    pub(super) kept_old: Vec<PathBuf>,
+    pub(super) restarted: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -1522,6 +1533,7 @@ impl Core {
             failures: Vec::new(),
             fatal: None,
             links: 0,
+            server: ServerEnd::default(),
             answer: None,
             result: None,
             queued,
@@ -2219,6 +2231,12 @@ impl Core {
         op.failures = outcome.failed.clone();
         op.fatal = outcome.fatal.clone();
         op.links = outcome.links;
+        op.server = ServerEnd {
+            verified: outcome.verified,
+            kept_sources: outcome.kept_sources.clone(),
+            kept_old: outcome.kept_old.clone(),
+            restarted: outcome.restarted,
+        };
         op.result = match (&op.work, outcome.done.last()) {
             (Work::Check { archives }, _) => Some(words::checked(
                 archives.len(),
@@ -2824,6 +2842,8 @@ impl Core {
                         detail: reason.text_named(|id| self.book.name_of(id).map(String::from)),
                         errors: Vec::new(),
                         close: false,
+                        end: None,
+                        actions: Vec::new(),
                     });
                 }
                 continue;
@@ -2930,7 +2950,12 @@ impl Core {
         let (state, status, detail) = match (stage, op.state) {
             (Stage::Result(pace::Outcome::Done), _) => (
                 CardState::Done,
-                "fini".to_string(),
+                // (every file compared by its hash, design-ux PR 9)
+                match op.server.verified {
+                    true => "vérifié",
+                    false => "fini",
+                }
+                .to_string(),
                 match &op.result {
                     Some(result) => result.clone(),
                     None => words::done_detail(&op.work, &op.title),
@@ -2995,6 +3020,10 @@ impl Core {
             }
             _ => detail,
         };
+        let (end, actions) = match state {
+            CardState::Done => self.server_end(&op.server),
+            _ => (None, Vec::new()),
+        };
         OpCard {
             id: op.id,
             // (a remote path is written as its address: `→ sftp://vps-prod/var/www/site`)
@@ -3004,8 +3033,42 @@ impl Core {
             status,
             detail: self.with_addresses(&detail),
             errors: op.failures.clone(),
-            close: state == CardState::Errors || (state == CardState::Done && op.stays()),
+            close: state == CardState::Errors
+                || (state == CardState::Done && (op.stays() || !actions.is_empty())),
+            end,
+            actions,
         }
+    }
+
+    /// A finished copy with a server's end line and buttons: what it kept there, which the person
+    /// deletes from the card, and the files sent again from their start (design-ux, PR 9).
+    pub(super) fn server_end(&self, end: &ServerEnd) -> (Option<String>, Vec<CardAction>) {
+        let server = |paths: &[PathBuf]| {
+            let at = RemoteLocation::from_path(paths.first()?)?;
+            Some(
+                self.book
+                    .find(at.connection)
+                    .map_or_else(|| at.connection.to_string(), |c| c.name.clone()),
+            )
+        };
+        let name = server(&end.kept_sources)
+            .or_else(|| server(&end.kept_old))
+            .unwrap_or_default();
+        let line = words::server_end(&name, end.kept_sources.len(), &end.kept_old, end.restarted);
+        let mut actions = Vec::new();
+        if !end.kept_sources.is_empty() {
+            actions.push(CardAction {
+                kind: KeptKind::Sources,
+                label: words::delete_sources_button(&name, end.kept_sources.len()),
+            });
+        }
+        if !end.kept_old.is_empty() {
+            actions.push(CardAction {
+                kind: KeptKind::Olds,
+                label: words::delete_olds_button(end.kept_old.len()),
+            });
+        }
+        (line, actions)
     }
 
     fn question_view(&self, q: &Question) -> QuestionView {
