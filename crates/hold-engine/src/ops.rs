@@ -179,6 +179,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// How the answering handle of the tests answers « Remplacer sur … »: « Remplacer » unless set.
+#[cfg(test)]
 #[derive(Clone)]
 struct Confirms {
     /// `Some(keep_both)`, or `None` for « Annuler ».
@@ -187,6 +188,7 @@ struct Confirms {
     asked: Arc<Mutex<Vec<ReplaceAsk>>>,
 }
 
+#[cfg(test)]
 impl Default for Confirms {
     fn default() -> Self {
         Self {
