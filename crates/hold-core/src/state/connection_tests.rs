@@ -736,7 +736,7 @@ fn the_s3_form_keeps_its_secret_key_only_for_the_same_keys() {
     let (answer, _) = core.connection_create_form(connection_draft(&form).unwrap(), typed(), false);
     let id = answer.id.unwrap();
     let key = format!("Hold/{id}/secret-key");
-    assert_eq!(store.targets(), [key.clone()]);
+    assert_eq!(store.targets(), std::slice::from_ref(&key));
     let written = core.connection_form(id).unwrap();
     assert_eq!(
         written["keeps"],
@@ -745,7 +745,7 @@ fn the_s3_form_keeps_its_secret_key_only_for_the_same_keys() {
     assert!(!written.to_string().contains("cle-secrete"));
     // the same keys, nothing typed: kept
     core.connection_apply_form(id, connection_draft(&written).unwrap(), None, false);
-    assert_eq!(store.targets(), [key.clone()]);
+    assert_eq!(store.targets(), std::slice::from_ref(&key));
     // another key id, nothing typed: the old account's secret goes
     let mut other = written.clone();
     other["accessKeyId"] = json!("AKIAAUTRE");
@@ -753,7 +753,7 @@ fn the_s3_form_keeps_its_secret_key_only_for_the_same_keys() {
     assert!(store.targets().is_empty());
     // typed again, then « Profil AWS »: forgotten
     core.connection_apply_form(id, connection_draft(&other).unwrap(), typed(), false);
-    assert_eq!(store.targets(), [key.clone()]);
+    assert_eq!(store.targets(), std::slice::from_ref(&key));
     let mut profile = core.connection_form(id).unwrap();
     profile["access"] = json!("profile");
     core.connection_apply_form(id, connection_draft(&profile).unwrap(), None, false);
