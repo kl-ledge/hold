@@ -7,7 +7,9 @@ use hold_core::listing::TabId;
 use hold_core::ops::pack::with_format;
 use hold_core::ops::view::{CutId, OpsWindow};
 use hold_core::ops::{OnConflict, OpId, PackFormat};
-use hold_core::state::{ConflictChoice, Effects, MenuAt, RoomChoice, SendBackChoice};
+use hold_core::state::{
+    ConflictChoice, Effects, MenuAt, ReplaceChoice, RoomChoice, SendBackChoice,
+};
 use tauri::{AppHandle, WebviewWindow};
 
 use super::hub;
@@ -168,6 +170,18 @@ pub fn answer_room(app: AppHandle, op: OpId, choice: Option<RoomChoice>) {
 #[tauri::command]
 pub fn answer_send_back(app: AppHandle, op: OpId, choice: Option<SendBackChoice>) {
     hub(&app).intent(move |core| core.answer_send_back(op, choice));
+}
+
+/// A button of « Remplacer sur … » for operation `op`: `choice`, or `None` for « Annuler »;
+/// `dont_ask`, the box « Ne plus demander … » of a send back of F4.
+#[tauri::command]
+pub fn answer_replace_confirm(
+    app: AppHandle,
+    op: OpId,
+    choice: Option<ReplaceChoice>,
+    dont_ask: bool,
+) {
+    hub(&app).intent(move |core| core.answer_replace_confirm(op, choice, dont_ask));
 }
 
 /// A button of « Données annexes perdues » for operation `op`: « Déplacer quand même » (`anyway`),

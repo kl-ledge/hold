@@ -131,6 +131,7 @@ fn main() {
             commands::ops::answer_room,
             commands::ops::answer_send_back,
             commands::ops::answer_streams,
+            commands::ops::answer_replace_confirm,
             commands::ops::unsent_send,
             commands::ops::unsent_open,
             commands::ops::unsent_open_folder,

@@ -3015,6 +3015,10 @@ impl OpSink for OpsTo {
         self.intent(move |core| core.on_op_streams(id, files, &drive));
     }
 
+    fn replace_confirm(&self, id: OpId, ask: hold_core::state::ReplaceAsk) {
+        self.intent(move |core| core.on_op_replace_confirm(id, &ask));
+    }
+
     fn done(&self, id: OpId, outcome: Outcome) {
         self.intent(move |core| core.on_op_done(id, outcome));
     }

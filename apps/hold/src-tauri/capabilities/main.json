@@ -73,6 +73,7 @@
     "allow-answer-room",
     "allow-answer-send-back",
     "allow-answer-streams",
+    "allow-answer-replace-confirm",
     "allow-unsent-send",
     "allow-unsent-open",
     "allow-unsent-open-folder",

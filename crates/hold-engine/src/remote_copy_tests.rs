@@ -1207,3 +1207,109 @@ fn a_folder_a_server_will_not_list_says_why_in_words() {
     );
     assert_eq!(super::listed(ListError::Os(5)), RemoteError::Lost);
 }
+
+/// Copies `a.txt` (`mine`) onto `/srv/a.txt` (`there`) on a server whose rename overwrites,
+/// « Remplacer » chosen beforehand, « Remplacer sur … » answered `confirm`; what it says and
+/// what was asked.
+fn replace_on_overwriting(name: &str, confirm: Option<bool>) -> (Setup, Outcome, Vec<ReplaceAsk>) {
+    let s = setup();
+    s.server.set_overwrites(true);
+    s.server.put("/srv/a.txt", b"there");
+    let dir = scratch_dir(name);
+    fs::write(dir.join("a.txt"), b"mine").unwrap();
+    let work = transfer(
+        Mode::Copy,
+        dir.join("a.txt"),
+        "a.txt",
+        at("/srv"),
+        OnConflict::Replace,
+    );
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let ctl = OpCtl::answering_confirm(|_| Vec::new(), confirm, asked.clone());
+    let outcome = s.ops.run(&work, &ctl);
+    let asked = asked.lock().unwrap().clone();
+    (s, outcome, asked)
+}
+
+/// Spec l.311: on a server whose rename overwrites, « Remplacer » is confirmed once, naming the
+/// file, before anything is written; « Remplacer » then replaces it.
+#[test]
+fn replace_on_a_server_that_overwrites_is_confirmed_first() {
+    let (s, outcome, asked) = replace_on_overwriting("confirm-replace", Some(false));
+    assert_eq!(asked.len(), 1, "asked once");
+    assert_eq!(asked[0].kind, LimitKind::Overwrites);
+    assert_eq!(asked[0].connection, ConnectionId::Saved(1));
+    assert_eq!(asked[0].files.len(), 1);
+    assert_eq!(asked[0].files[0].0, "a.txt");
+    assert_eq!(asked[0].files[0].1, 5, "the size of the file there");
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(s.server.file("/srv/a.txt").unwrap(), b"mine");
+}
+
+/// « Annuler » (the default) cancels the copy: nothing is written.
+#[test]
+fn replace_cancelled_at_its_confirmation_writes_nothing() {
+    let (s, outcome, asked) = replace_on_overwriting("confirm-cancel", None);
+    assert_eq!(asked.len(), 1);
+    assert!(outcome.cancelled);
+    assert_eq!(s.server.file("/srv/a.txt").unwrap(), b"there");
+    assert!(s.server.file("/srv/a (2).txt").is_none());
+}
+
+/// « Garder les deux » at the confirmation: the new one takes the free name, the old one stays.
+#[test]
+fn keep_both_at_the_confirmation_keeps_the_old_file() {
+    let (s, outcome, _) = replace_on_overwriting("confirm-keep", Some(true));
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(s.server.file("/srv/a.txt").unwrap(), b"there");
+    assert_eq!(s.server.file("/srv/a (2).txt").unwrap(), b"mine");
+}
+
+/// A server that refuses to overwrite promises « Remplacer »: nothing is asked.
+#[test]
+fn replace_on_a_server_that_refuses_to_overwrite_asks_nothing() {
+    let s = setup();
+    s.server.put("/srv/a.txt", b"there");
+    let dir = scratch_dir("confirm-none");
+    fs::write(dir.join("a.txt"), b"mine").unwrap();
+    let work = transfer(
+        Mode::Copy,
+        dir.join("a.txt"),
+        "a.txt",
+        at("/srv"),
+        OnConflict::Replace,
+    );
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let outcome = s.ops.run(
+        &work,
+        &OpCtl::answering_confirm(|_| Vec::new(), None, asked.clone()),
+    );
+    assert!(asked.lock().unwrap().is_empty());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(s.server.file("/srv/a.txt").unwrap(), b"mine");
+}
+
+/// Spec l.314: S3 without conditions nor versions asks it too, as `noConditions`.
+#[test]
+fn replace_in_place_without_conditions_nor_versions_is_confirmed_first() {
+    let s = in_place(crate::remote::Conditions::default());
+    let dir = scratch_dir("confirm-s3");
+    fs::write(dir.join("a.txt"), b"mine").unwrap();
+    let work = transfer(
+        Mode::Copy,
+        dir.join("a.txt"),
+        "a.txt",
+        at("/srv"),
+        OnConflict::Replace,
+    );
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let outcome = s.ops.run(
+        &work,
+        &OpCtl::answering_confirm(|_| Vec::new(), None, asked.clone()),
+    );
+    let asked = asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].kind, LimitKind::NoConditions);
+    assert!(outcome.cancelled);
+    assert_eq!(s.server.file("/srv/a.txt").unwrap(), b"there");
+}

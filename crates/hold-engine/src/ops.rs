@@ -25,7 +25,7 @@ use hold_core::ops::{CutCopy, OpId, Outcome, Progress, Resolve, SendBackQuestion
 use hold_core::settings::Copies;
 use hold_core::state::{
     BinCheckJob, Conflict, DestCheckJob, DestRefused, LinkCheckJob, OpAnswer, OpControl, OpJob,
-    RenameCheckJob, RoomChoice,
+    RenameCheckJob, ReplaceAsk, RoomChoice,
 };
 
 /// What [`OpSource::look`] finds.
@@ -148,6 +148,9 @@ pub trait OpSink: Send + Sync + 'static {
     /// Operation `id`, a move, would lose the extra data of `files` files, which `drive` cannot
     /// keep; its thread waits.
     fn streams(&self, id: OpId, files: u64, drive: String);
+    /// Operation `id` would replace files on a server that cannot promise it: « Remplacer sur
+    /// … »; its thread waits.
+    fn replace_confirm(&self, id: OpId, ask: ReplaceAsk);
     /// Operation `id` is over.
     fn done(&self, id: OpId, outcome: Outcome);
     /// What the recycle bin refuses of a Delete window's items.
@@ -173,6 +176,24 @@ pub trait OpSink: Send + Sync + 'static {
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// How the answering handle of the tests answers « Remplacer sur … »: « Remplacer » unless set.
+#[derive(Clone)]
+struct Confirms {
+    /// `Some(keep_both)`, or `None` for « Annuler ».
+    confirm: Option<bool>,
+    /// Each question asked.
+    asked: Arc<Mutex<Vec<ReplaceAsk>>>,
+}
+
+impl Default for Confirms {
+    fn default() -> Self {
+        Self {
+            confirm: Some(false),
+            asked: Arc::default(),
+        }
+    }
 }
 
 /// What an operation's thread waits for.
@@ -756,6 +777,24 @@ impl OpCtl {
         }
     }
 
+    /// « Remplacer sur … » about `ask`. Waits; `Some(keep_both)`, or `None` for « Annuler » or
+    /// the operation cancelled meanwhile.
+    pub fn replace_confirm(&self, ask: ReplaceAsk) -> Option<bool> {
+        if self.cancelled() {
+            return None;
+        }
+        self.0.sink.replace_confirm(self.0.id, ask);
+        loop {
+            match self.wait()? {
+                Reply::Answer(OpAnswer::ReplaceConfirm { keep_both, .. }) => {
+                    return Some(keep_both);
+                }
+                Reply::Cancel => return None,
+                _ => {}
+            }
+        }
+    }
+
     /// The next reply; `None` when the service is gone.
     fn wait(&self) -> Option<Reply> {
         let reply = lock(&self.0.replies).recv().ok();
@@ -808,7 +847,34 @@ impl OpCtl {
     /// answered « go on ».
     #[cfg(test)]
     pub(crate) fn answering_streams(asked: Arc<Mutex<Vec<(u64, String)>>>) -> Self {
-        Self::make_answering_all(false, |_| Vec::new(), None, Arc::default(), asked)
+        Self::make_answering_all(
+            false,
+            |_| Vec::new(),
+            None,
+            Arc::default(),
+            asked,
+            Confirms::default(),
+        )
+    }
+
+    /// A handle whose conflicts are answered by `answer`, and « Remplacer sur … » by `confirm`
+    /// (`Some(false)`: « Remplacer », `Some(true)`: « Garder les deux », `None`: « Annuler »),
+    /// each one asked noted in `asked`.
+    #[cfg(test)]
+    pub(crate) fn answering_confirm(
+        answer: impl Fn(&[Conflict]) -> Vec<(PathBuf, Resolve)> + Send + Sync + 'static,
+        confirm: Option<bool>,
+        asked: Arc<Mutex<Vec<ReplaceAsk>>>,
+    ) -> Self {
+        let confirms = Confirms { confirm, asked };
+        Self::make_answering_all(
+            false,
+            answer,
+            None,
+            Arc::default(),
+            Arc::default(),
+            confirms,
+        )
     }
 
     /// [`answering`](Self::answering), for an agent's operation when `quiet`.
@@ -825,7 +891,14 @@ impl OpCtl {
         back: Option<Resolve>,
         asked: Arc<Mutex<Vec<(SendBackQuestion, String)>>>,
     ) -> Self {
-        Self::make_answering_all(quiet, answer, back, asked, Arc::default())
+        Self::make_answering_all(
+            quiet,
+            answer,
+            back,
+            asked,
+            Arc::default(),
+            Confirms::default(),
+        )
     }
 
     fn make_answering_all(
@@ -834,12 +907,14 @@ impl OpCtl {
         back: Option<Resolve>,
         asked: Arc<Mutex<Vec<(SendBackQuestion, String)>>>,
         streams_asked: Arc<Mutex<Vec<(u64, String)>>>,
+        confirms: Confirms,
     ) -> Self {
         struct Answers<F> {
             answer: F,
             back: Option<Resolve>,
             asked: Arc<Mutex<Vec<(SendBackQuestion, String)>>>,
             streams_asked: Arc<Mutex<Vec<(u64, String)>>>,
+            confirms: Confirms,
             replies: Mutex<Sender<Reply>>,
         }
         impl<F: Fn(&[Conflict]) -> Vec<(PathBuf, Resolve)> + Send + Sync + 'static> OpSink for Answers<F> {
@@ -860,6 +935,17 @@ impl OpCtl {
                 lock(&self.streams_asked).push((files, drive));
                 let _ = lock(&self.replies).send(Reply::Answer(OpAnswer::Streams));
             }
+            fn replace_confirm(&self, _: OpId, ask: ReplaceAsk) {
+                lock(&self.confirms.asked).push(ask);
+                let reply = match self.confirms.confirm {
+                    Some(keep_both) => Reply::Answer(OpAnswer::ReplaceConfirm {
+                        keep_both,
+                        dont_ask: false,
+                    }),
+                    None => Reply::Cancel,
+                };
+                let _ = lock(&self.replies).send(reply);
+            }
             fn done(&self, _: OpId, _: Outcome) {}
             fn bin_check(&self, _: u64, _: Vec<PathBuf>) {}
             fn dest_check(&self, _: u64, _: Option<DestRefused>) {}
@@ -878,6 +964,7 @@ impl OpCtl {
                 back,
                 asked,
                 streams_asked,
+                confirms,
                 replies: Mutex::new(send),
             }),
             replies: Mutex::new(replies),
@@ -1015,6 +1102,7 @@ mod tests {
         fn room(&self, _: OpId, _: u64, _: u64, _: String) {}
         fn send_back(&self, _: OpId, _: SendBackQuestion, _: String) {}
         fn streams(&self, _: OpId, _: u64, _: String) {}
+        fn replace_confirm(&self, _: OpId, _: ReplaceAsk) {}
         fn done(&self, _: OpId, outcome: Outcome) {
             let _ = lock(&self.0).send(outcome);
         }
@@ -1116,6 +1204,7 @@ mod tests {
             fn room(&self, _: OpId, _: u64, _: u64, _: String) {}
             fn send_back(&self, _: OpId, _: SendBackQuestion, _: String) {}
             fn streams(&self, _: OpId, _: u64, _: String) {}
+            fn replace_confirm(&self, _: OpId, _: ReplaceAsk) {}
             fn done(&self, _: OpId, _: Outcome) {}
             fn bin_check(&self, _: u64, _: Vec<PathBuf>) {}
             fn dest_check(&self, check: u64, refused: Option<DestRefused>) {
@@ -1170,6 +1259,7 @@ mod tests {
             fn room(&self, _: OpId, _: u64, _: u64, _: String) {}
             fn send_back(&self, _: OpId, _: SendBackQuestion, _: String) {}
             fn streams(&self, _: OpId, _: u64, _: String) {}
+            fn replace_confirm(&self, _: OpId, _: ReplaceAsk) {}
             fn done(&self, _: OpId, _: Outcome) {}
             fn bin_check(&self, _: u64, _: Vec<PathBuf>) {}
             fn dest_check(&self, _: u64, _: Option<DestRefused>) {}

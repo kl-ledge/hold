@@ -113,6 +113,38 @@ pub enum OpAnswer {
     SendBack(Option<Resolve>),
     /// « Déplacer quand même », without the files' extra data.
     Streams,
+    /// « Remplacer sur … » answered: « Remplacer » (`keep_both` false) or « Garder les deux »;
+    /// `dont_ask`, the box of a send back of F4. « Annuler » cancels the operation.
+    ReplaceConfirm {
+        /// « Garder les deux ».
+        keep_both: bool,
+        /// « Ne plus demander pour … jusqu'à la fin de cette édition ».
+        dont_ask: bool,
+    },
+}
+
+/// What « Remplacer sur … » asks about (spec l.311, l.314): the files a copy would replace on a
+/// server that cannot promise it, asked once before any of them is written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplaceAsk {
+    /// Why it cannot promise.
+    pub kind: LimitKind,
+    /// The server: the connection of the destination.
+    pub connection: crate::remote::ConnectionId,
+    /// The files there that would be replaced, in the copy's order: their name, size and date.
+    pub files: Vec<(String, u64, i64)>,
+    /// A send back of F4: no « Garder les deux », and the box « Ne plus demander … ».
+    pub send_back: bool,
+}
+
+/// A button of « Remplacer sur … » (`"replace"`, `"keepBoth"`); `None` is « Annuler ».
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ReplaceChoice {
+    /// « Remplacer », « Remplacer les 3 ».
+    Replace,
+    /// « Garder les deux ».
+    KeepBoth,
 }
 
 /// A button of the conflict window (`"skip"`, `{"rename": "neuf.pdf"}`).
@@ -410,6 +442,11 @@ enum Question {
         op: OpId,
         text: String,
     },
+    /// « Remplacer sur … », its words made once.
+    ReplaceConfirm {
+        op: OpId,
+        view: Box<QuestionView>,
+    },
     /// An agent's permanent deletion, to allow: no operation yet. What it would delete is here and
     /// nowhere else until then, so that it is what was shown.
     Approval {
@@ -429,6 +466,7 @@ impl Question {
             | Question::Room { op, .. }
             | Question::SendBack { op, .. }
             | Question::Streams { op, .. }
+            | Question::ReplaceConfirm { op, .. }
             | Question::Approval { op, .. } => *op,
         }
     }
@@ -1214,7 +1252,8 @@ impl Core {
             Question::Conflicts { op, .. }
             | Question::Room { op, .. }
             | Question::SendBack { op, .. }
-            | Question::Streams { op, .. } => self.is_agent_op(*op),
+            | Question::Streams { op, .. }
+            | Question::ReplaceConfirm { op, .. } => self.is_agent_op(*op),
         }
     }
 
@@ -1318,7 +1357,8 @@ impl Core {
             Question::Conflicts { .. }
             | Question::Room { .. }
             | Question::SendBack { .. }
-            | Question::Streams { .. } => None,
+            | Question::Streams { .. }
+            | Question::ReplaceConfirm { .. } => None,
         }
     }
 
@@ -2179,6 +2219,61 @@ impl Core {
         fx
     }
 
+    /// Operation `id` would replace `ask.files` on a server that cannot promise it: « Remplacer
+    /// sur … » (spec l.311, l.314; maquette `remplacer-sans-condition`).
+    pub fn on_op_replace_confirm(&mut self, id: OpId, ask: &ReplaceAsk) -> Effects {
+        let server = self
+            .any_connection(ask.connection)
+            .map_or_else(|| ask.connection.to_string(), |c| c.name.clone());
+        let tz = &*self.env.tz;
+        let files: Vec<(String, String)> = ask
+            .files
+            .iter()
+            .map(|(name, size, ms)| {
+                (
+                    name.clone(),
+                    words::replace_file_line(name, *size, &datetime_fr(*ms, tz)),
+                )
+            })
+            .collect();
+        let view = words::replace_confirm(id, ask.kind, &server, &files, ask.send_back);
+        self.ops.questions.push_back(Question::ReplaceConfirm {
+            op: id,
+            view: Box::new(view),
+        });
+        self.question_asked(id)
+    }
+
+    /// A button of « Remplacer sur … »: `choice`, or `None` for « Annuler », which cancels the
+    /// operation. `dont_ask`: the box of a send back of F4.
+    pub fn answer_replace_confirm(
+        &mut self,
+        op: OpId,
+        choice: Option<ReplaceChoice>,
+        dont_ask: bool,
+    ) -> Effects {
+        let mut fx = Effects::default();
+        let shown = self.shown_question().filter(|&at| {
+            matches!(&self.ops.questions[at], Question::ReplaceConfirm { op: asked, .. } if *asked == op)
+        });
+        if shown.is_none() {
+            return fx;
+        }
+        match choice {
+            Some(choice) => {
+                self.forget_question(op);
+                let answer = OpAnswer::ReplaceConfirm {
+                    keep_both: choice == ReplaceChoice::KeepBoth,
+                    dont_ask,
+                };
+                self.give_answer(op, answer, &mut fx);
+            }
+            None => self.cancel_asking(op, &mut fx),
+        }
+        self.tick_ops();
+        fx
+    }
+
     /// A button of « Données annexes perdues »: « Déplacer quand même » (`anyway`), or « Annuler ».
     pub fn answer_streams(&mut self, op: OpId, anyway: bool) -> Effects {
         let mut fx = Effects::default();
@@ -2351,8 +2446,8 @@ impl Core {
                 Question::Room { text, .. } | Question::Streams { text, .. } => {
                     Said::plain(text.clone())
                 }
-                // (a person's only: F4)
-                Question::SendBack { .. } => Said::default(),
+                // (a person's only: F4; an agent's copy never asks « Remplacer sur … »)
+                Question::SendBack { .. } | Question::ReplaceConfirm { .. } => Said::default(),
                 Question::Conflicts { list, answers, .. } => {
                     let at = answers.iter().position(Option::is_none).unwrap_or(0);
                     list.get(at)
@@ -3473,6 +3568,7 @@ impl Core {
                     free_name: free_name.clone(),
                 }
             }
+            Question::ReplaceConfirm { view, .. } => (**view).clone(),
             Question::Streams { op, text } => QuestionView::Streams {
                 op: *op,
                 text: text.clone(),

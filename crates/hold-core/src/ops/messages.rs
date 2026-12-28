@@ -489,6 +489,74 @@ pub fn quit_prompt(n: usize, update: bool) -> String {
 /// The update of Hold given up, for now.
 pub const UPDATE_PUT_OFF: &str = "La mise à jour n'a pas commencé : une opération ne s'arrête pas. Réessayez quand elle sera finie.";
 
+/// The file of « Remplacer sur … »: `index.php · 18,6 Ko · du 22/12/2026 à 18:40`
+/// (maquette `remplacer-sans-condition`); `date` as the Modified column writes it.
+pub fn replace_file_line(name: &str, bytes: u64, date: &str) -> String {
+    match date.split_once(' ') {
+        Some((day, time)) => format!("{name} · {} · du {day} à {time}", size_fr(bytes)),
+        None => format!("{name} · {}", size_fr(bytes)),
+    }
+}
+
+/// « Remplacer sur ovh-perso » (spec l.311, l.314; maquette `remplacer-sans-condition`): `files`,
+/// each its name and its line, those a copy would replace on `server`, which cannot promise it
+/// for `kind`.
+pub fn replace_confirm(
+    op: crate::ops::OpId,
+    kind: crate::state::LimitKind,
+    server: &str,
+    files: &[(String, String)],
+    send_back: bool,
+) -> crate::ops::view::QuestionView {
+    use crate::state::LimitKind;
+    let n = files.len();
+    let one = files.first().map_or("", |(name, _)| name.as_str());
+    let title = if n == 1 {
+        format!("Remplacer sur {server}")
+    } else {
+        format!("Remplacer {n} fichiers sur {server}")
+    };
+    let text = match kind {
+        LimitKind::Overwrites => format!(
+            "Sur {server}, un fichier créé par quelqu'un d'autre pendant l'envoi pourrait être écrasé."
+        ),
+        LimitKind::NoConditions => {
+            let which = if n == 1 {
+                one.to_string()
+            } else {
+                "l'un de ces fichiers".to_string()
+            };
+            format!(
+                "{server} ne permet pas de remplacer à condition, et ce bucket ne garde pas les versions. Si {which} change entre cette question et la fin de l'envoi, ce changement sera perdu."
+            )
+        }
+    };
+    // (one file: its size and date; several: their names, the first 5 past 6)
+    let (shown, more) = match n {
+        1 => (vec![files[0].1.clone()], None),
+        2..=6 => (files.iter().map(|(name, _)| name.clone()).collect(), None),
+        _ => (
+            files.iter().take(5).map(|(name, _)| name.clone()).collect(),
+            Some(format!("et {} autres", n - 5)),
+        ),
+    };
+    crate::ops::view::QuestionView::ReplaceConfirm {
+        op,
+        title,
+        text,
+        files: shown,
+        more,
+        replace: if n == 1 {
+            "Remplacer".to_string()
+        } else {
+            format!("Remplacer les {n}")
+        },
+        keep_both: !send_back,
+        ask: send_back
+            .then(|| format!("Ne plus demander pour {one} jusqu'à la fin de cette édition")),
+    }
+}
+
 /// A conflict: `« rapport.pdf » existe déjà dans E:\Sauvegarde.`
 pub fn conflict_text(name: &str, folder: &Path) -> String {
     format!("« {name} » existe déjà dans {}.", folder.to_string_lossy())
