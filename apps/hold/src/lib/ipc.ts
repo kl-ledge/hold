@@ -341,8 +341,7 @@ export const opDeleteKept = (op: number, kind: "sources" | "olds") => intent<voi
  * @param choice - The answer.
  * @returns The command's pending result.
  */
-export const answerCloseUnsent = (ids: string[], choice: "send" | "keep" | "abandon") =>
-  intent<void>("answer_close_unsent", { ids, choice });
+export const answerCloseUnsent = (ids: string[], choice: "send" | "keep" | "abandon") => intent<void>("answer_close_unsent", { ids, choice });
 
 /**
  * The confirmation of « Abandonner les changements ».
