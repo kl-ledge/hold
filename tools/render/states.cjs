@@ -1811,6 +1811,31 @@ LOT6["reglages-s3-muet"] = (s) => {
   const line = "Le composant S3 de Hold ne répond pas : réinstallez Hold pour le réparer.";
   s.connections.s3 = { state: "mute", card: null, line: null, short: line };
 };
+// Paramètres › « Anciens fichiers gardés »: the maquette rubriques-f4's scene anciens (two servers)
+LOT6["reglages-anciens"] = (s) => {
+  reglages(s);
+  s.offeredKinds = ["smb", "sftp", "ftp"];
+  const old = (id, name, replaced, at) => ({ id, name, replaced, at });
+  s.keptOld = [
+    {
+      connection: "c1",
+      name: "vps-prod",
+      connectionGone: false,
+      items: [
+        old("1", ".nginx.conf.hold-3f9a-ancien", "sftp://vps-prod/etc/nginx/nginx.conf", "27/12/2026 à 10:31"),
+        old("2", ".nginx.conf.hold-2c71-ancien", "sftp://vps-prod/etc/nginx/nginx.conf", "27/12/2026 à 10:18"),
+        old("3", ".index.html.hold-a04e-ancien", "sftp://vps-prod/var/www/index.html", "26/12/2026 à 18:02"),
+      ],
+    },
+    {
+      connection: "c2",
+      name: "ftp-photos",
+      connectionGone: false,
+      items: [old("4", ".album.json.hold-77d2-ancien", "ftps://ftp.exemple.fr/photos/2026/album.json", "20/12/2026 à 08:55")],
+    },
+  ];
+  s.unsent = [];
+};
 LOT6["reglages-type"] = reglages;
 LOT6["reglages-nouvelle-smb"] = reglages;
 // without any connection (owner, mockup connexions-vide): A, the type's step opens by itself; B, after « Annuler ». The
@@ -1882,6 +1907,7 @@ STATES.push(
     mockup: { file: "sources-distantes/Reglages.dc.html", props: { scene: "nouvelle" }, themes: true },
   },
   { name: "reglages-s3", state: "normal", ops6: "reglages-s3", settingsSection: "Connexions", settingsAct: { click: '[data-id="c4"]' } },
+  { name: "reglages-anciens", state: "normal", ops6: "reglages-anciens", settingsSection: "Anciens fichiers gardés" },
   {
     name: "reglages-s3-compatible",
     state: "normal",

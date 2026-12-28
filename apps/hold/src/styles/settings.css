@@ -2168,7 +2168,7 @@
   gap: 6px;
   align-items: center;
 }
-.hold-f4-button {
+.hold-settings .hold-f4-button {
   height: 30px;
   padding: 0 12px;
   border: 0;
@@ -2178,11 +2178,11 @@
   font: inherit;
   white-space: nowrap;
 }
-.hold-f4-button[data-quiet] {
+.hold-settings .hold-f4-button[data-quiet] {
   background: transparent;
   color: var(--at-ink2);
 }
-.hold-f4-button:disabled {
+.hold-settings .hold-f4-button:disabled {
   opacity: 0.45;
 }
 .hold-f4-empty {
