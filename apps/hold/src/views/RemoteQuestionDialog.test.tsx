@@ -147,3 +147,21 @@ test("Ctrl Maj F with copies under way: « Mettre en pause et se déconnecter »
   fireEvent.click(screen.getByRole("button", { name: "Mettre en pause et se déconnecter" }));
   expect(invoke).toHaveBeenCalledWith("remote_leave", { id: "c1", attempt: 3 });
 });
+
+test("a certificate without a name read: « Noms illisibles » in the normal font and the secondary ink, never coral (owner)", () => {
+  const certificate: RemoteQuestion = {
+    ...hostNew,
+    kind: "certificate",
+    title: "Le certificat de aws-compat n'est pas valide",
+    warn: true,
+    text: plain("Windows ne fait pas confiance au certificat de ce serveur."),
+    keys: [
+      { label: "Nom", value: "Noms illisibles", coral: false, muted: true },
+      { label: "Clé", value: "SHA256:k3J0", coral: false, muted: false },
+    ],
+  };
+  render(<RemoteQuestionDialog id="c1" question={certificate} />);
+  const value = screen.getByText("Noms illisibles");
+  expect(value.className).toBe("is-muted");
+  expect(screen.getByText("SHA256:k3J0").className).toBe("");
+});
