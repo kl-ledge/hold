@@ -261,7 +261,7 @@ fn says(status: &Status) -> String {
 
 /// Whether a server's name can stand for one item of the folder: a name holding `/`, `\` or
 /// `:` would not stay under it.
-pub(super) fn safe_name(name: &str) -> bool {
+pub(crate) fn safe_name(name: &str) -> bool {
     !name.is_empty()
         && name != "."
         && name != ".."
@@ -289,7 +289,7 @@ fn modified_ms(a: &FileAttributes) -> i64 {
 }
 
 /// `name` in the folder `dir` on the server.
-pub(super) fn join(dir: &str, name: &str) -> String {
+pub(crate) fn join(dir: &str, name: &str) -> String {
     if dir.ends_with('/') {
         format!("{dir}{name}")
     } else {
@@ -298,7 +298,7 @@ pub(super) fn join(dir: &str, name: &str) -> String {
 }
 
 /// The server's path of `path`: empty, `~` or `/~…` is in the home folder.
-pub(super) fn on_server(home: &str, path: &str) -> String {
+pub(crate) fn on_server(home: &str, path: &str) -> String {
     let rest = match path {
         "" | "~" | "/~" => return home.to_string(),
         p => p.strip_prefix("/~/").or_else(|| p.strip_prefix("~/")),

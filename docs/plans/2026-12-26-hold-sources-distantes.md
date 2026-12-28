@@ -333,14 +333,20 @@ Prochain bloc libre après ce plan : 159. Un bloc épuisé se complète par pilo
 # PR 12 et 13 : FTP et FTPS
 
 - **PR 12 (FTP, back).**
-  - [ ] `suppaftp` (choix 6) : FTPS explicite par défaut, implicite, simple sur choix de l'utilisateur ; « Ce serveur ne propose pas le chiffrement. » ; jamais de repli en clair.
-  - [ ] Passif par défaut, actif ; seconde connexion de contrôle pour parcourir pendant une copie.
-  - [ ] `MLSD` si le serveur le donne, sinon `LIST` (dates à la minute) ; `MFMT` pour garder la date.
-  - [ ] Renommage sans écrasement sondé (`RNFR`/`RNTO`) ; l'ancien toujours gardé ; confirmation à chaque remplacement si le serveur écrase.
-  - [ ] Jamais de reprise ; « repris depuis le début ».
-  - [ ] Tests contre `pure-ftpd` ou `vsftpd`, en FTPS avec un certificat auto-signé (refusé, puis accepté par son empreinte).
-  - [ ] Poids sur `hold.exe` noté dans l'ADR 0008.
-  - [ ] **Inerte :** FTP n'est pas dans `offered_kinds`.
+  - [x] `suppaftp` (choix 6) : FTPS explicite par défaut, implicite, simple sur choix de l'utilisateur ; « Ce serveur ne propose pas le chiffrement. » ; jamais de repli en clair. *(FTP simple et le refus sans `AUTH TLS` faits ; FTPS explicite et implicite sur la vérification TLS commune, `feat/remote-tls`, en TLS 1.2 : les connexions des fichiers reprennent la session TLS de la connexion de contrôle ; en implicite, `PBSZ 0` et `PROT P` demandés par Hold.)*
+  - [x] Passif par défaut, actif ; seconde connexion de contrôle pour parcourir pendant une copie.
+  - [x] `MLSD` si le serveur le donne, sinon `LIST` (dates à la minute) ; `MFMT` pour garder la date (`Session::set_modified`, posé sur le temporaire avant sa publication).
+  - [x] Renommage sans écrasement sondé (`RNFR`/`RNTO`) ; l'ancien toujours gardé ; confirmation à chaque remplacement si le serveur écrase.
+  - [x] Jamais de reprise ; « repris depuis le début ».
+  - [x] Tests contre `pure-ftpd` ou `vsftpd`, en FTPS avec un certificat auto-signé (refusé, puis accepté par son empreinte). *(FTP simple contre `proftpd` et `vsftpd` dans `tools/remote-test` : le `pure-ftpd` d'Alpine n'a ni `FEAT`, ni `MLSD`, ni `MFMT`. FTPS contre `proftpd` (explicite, chiffrement exigé) et `vsftpd` (implicite, port 990), certificat auto-signé de `ftps.exemple.lan` : refusé, accepté par son empreinte, refusé quand la confiance change ; fichiers en passif et actif.)*
+  - [x] Poids sur `hold.exe` noté dans l'ADR 0008.
+  - [x] **Inerte :** FTP n'est pas dans `offered_kinds`.
+  - Limites connues (sans `MLST`, l'existence d'un nom vient de `SIZE`, sondé une fois par session, ou du listing de son dossier) :
+    - un `SIZE` interdit dans certains dossiers seulement n'est pas couvert par la sonde : une fois `SIZE` jugé fiable, son `550` y vaut « absent » ;
+    - le listing compare les noms à la casse près : sur un serveur insensible à la casse, sans `MLST` ni `SIZE` fiable, « a.txt » à côté de « A.txt » serait lu absent (très rare).
+  - Écart voulu pour cette release : le résultat de la sonde de renommage sans écrasement reste en mémoire pour la session, comme pour SFTP (PR 7), et n'est pas noté dans la clé `probed` de la connexion, ce que demandent la spec (« Renommage sans écrasement » : « note dans la connexion ») et l'ADR 0008 (« dans la connexion, clé `probed` »). La sonde est donc refaite à chaque session : deux fichiers vides à noms propres à Hold (`.hold-probe-…`) créés dans le dossier, l'un renommé sur l'autre, puis tous deux supprimés ; aucun fichier de la personne n'est touché. Tâche à venir, à part : écrire ce résultat dans `probed`, revérifié si la version annoncée par le serveur change.
+    - Le dossier sondé est celui de destination du renommage ; hors renommage (la question posée par la copie), le dossier d'accueil de la connexion.
+    - Si les fichiers de sonde ne peuvent pas être créés, rien n'est gardé : Hold vérifie le nom avant ce renommage et sonde de nouveau au suivant. Si une suppression échoue, un fichier `.hold-probe-…` vide peut rester dans le dossier.
 - **PR 13 (FTP, front).** Maquettes : `Ftp`, `ReglagesFtp`.
   - [ ] Le volet FTPS, `ftps` ou `ftp` à droite de la puce.
   - [ ] Le formulaire FTP, « Anonyme », et l'avertissement corail sans chiffrement.

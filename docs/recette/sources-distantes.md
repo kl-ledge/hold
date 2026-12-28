@@ -172,7 +172,7 @@ Le compte, le mot de passe et l'adresse de chaque serveur sont donnés à celui 
 
 | | Geste | Attendu | Vu |
 |---|---|---|---|
-| 8.1 | F5 d'un fichier et d'un dossier du PC vers un volet `vps-prod` (SFTP), par la fenêtre « Copier » | La destination écrite en adresse ; sous « Si un fichier existe », la phrase du type ; la copie arrive sur le serveur (Ctrl R dans le volet distant la montre) | |
+| 8.1 | F5 d'un fichier et d'un dossier du PC vers un volet `vps-prod` (SFTP), par la fenêtre « Copier » | La destination proposée en adresse est acceptée telle quelle, aussi pour une adresse tapée avec un utilisateur et un port ; sous « Si un fichier existe », la phrase du type (SFTP et FTP : « Sur vps-prod, l'ancien fichier est gardé à côté sous un nom caché ; vous pourrez le supprimer ensuite. » ; S3 : « Sur s3-compat, un fichier remplacé ne va pas à la corbeille : il est perdu. ») ; la copie arrive sur le serveur et le volet distant la montre tout de suite, sans Ctrl R | |
 | 8.1b | Même F5 vers un volet `hebergeur-perso` (FTP), puis vers un volet `s3-compat` (S3) | Même chose pour chaque type | |
 | 8.1c | F6 d'un fichier et d'un dossier du PC vers chacun des trois volets (SFTP, FTP, S3), par la fenêtre | Déplacés : présents sur le serveur, retirés du PC seulement après leur copie finie | |
 | 8.2 | Deux copies vers deux serveurs différents | Elles avancent ensemble ; deux vers le même serveur : « vps-prod, une copie à la fois » | |

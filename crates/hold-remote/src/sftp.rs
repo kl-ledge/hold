@@ -39,6 +39,7 @@ mod wire;
 
 use hosts::KeyCheck;
 pub use session::SftpSession;
+pub(crate) use session::{join, on_server, safe_name};
 
 /// How long one request to the server may take once connected (spec, « Délais »).
 const ASK_SECONDS: u64 = 20;

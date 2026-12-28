@@ -8,6 +8,7 @@
 //! Windows names one reason; the certificate itself says the others (its dates, its names,
 //! whether it signed itself), read here so that every reason is said (design-ux).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use hold_core::remote::certificate::{self, BadCertificate, CertReason};
@@ -22,16 +23,27 @@ use sha2::{Digest, Sha256};
 /// reading it empties it, so a configuration used again (a connection opened again, the
 /// connections of the files) never shows an older refusal in place of what failed now.
 #[derive(Debug, Clone, Default)]
-pub struct Check(Arc<Mutex<Option<BadCertificate>>>);
+pub struct Check {
+    refused: Arc<Mutex<Option<BadCertificate>>>,
+    reached: Arc<AtomicBool>,
+}
 
 impl Check {
     /// The certificate the last handshake refused, if it did; once.
     pub fn refused(&self) -> Option<BadCertificate> {
-        self.0.lock().ok().and_then(|mut g| g.take())
+        self.refused.lock().ok().and_then(|mut g| g.take())
+    }
+
+    /// A handshake of this configuration got as far as the server's certificate: the server
+    /// took the TLS it was asked for (explicit FTPS: `AUTH TLS` was taken). A session taken up
+    /// shows no certificate: this says a full handshake, the first of a new configuration.
+    pub fn reached(&self) -> bool {
+        self.reached.load(Ordering::SeqCst)
     }
 
     fn note(&self, bad: Option<BadCertificate>) {
-        if let Ok(mut slot) = self.0.lock() {
+        self.reached.store(true, Ordering::SeqCst);
+        if let Ok(mut slot) = self.refused.lock() {
             *slot = bad;
         }
     }
@@ -45,10 +57,30 @@ impl Check {
 /// The platform's store could not be read (« Windows a refusé ce certificat » has nothing to
 /// say then): the message of `rustls`.
 pub fn config(trusted: Option<&str>) -> Result<(ClientConfig, Check), String> {
+    config_of(trusted, rustls::DEFAULT_VERSIONS)
+}
+
+/// [`config`] in TLS 1.2 only, for FTPS: an FTPS server wants each connection of the files to
+/// take up the TLS session of its control connection (proftpd and vsftpd by default).
+/// `rustls` takes up a TLS 1.2 session as often as asked, but uses each TLS 1.3 ticket once,
+/// and proftpd gives two per control connection: its third connection of the files was refused
+/// (« client did not reuse TLS session, rejecting data connection », tests/ftp.rs).
+///
+/// # Errors
+///
+/// As [`config`].
+pub fn config_tls12(trusted: Option<&str>) -> Result<(ClientConfig, Check), String> {
+    config_of(trusted, &[&rustls::version::TLS12])
+}
+
+fn config_of(
+    trusted: Option<&str>,
+    versions: &[&'static rustls::SupportedProtocolVersion],
+) -> Result<(ClientConfig, Check), String> {
     let provider = provider();
     let (verifier, check) = Verifier::new(provider.clone(), trusted)?;
     let config = ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
+        .with_protocol_versions(versions)
         .map_err(|e| e.to_string())?
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(verifier))
