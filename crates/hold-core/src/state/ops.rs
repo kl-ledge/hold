@@ -1737,6 +1737,13 @@ impl Core {
         let Some(Work::SendBack { file, .. }) = found.map(|o| o.work.clone()) else {
             return Effects::default();
         };
+        if self.closing_sends(id) {
+            // closing: a send that would ask is not sent; its copy stays for the next launch
+            // (maquette fermeture-non-renvoyes, owner's decision 1)
+            let mut fx = Effects::default();
+            self.give_answer(id, OpAnswer::SendBack(None), &mut fx);
+            return fx;
+        }
         self.ops.questions.push_back(Question::SendBack {
             op: id,
             question: why,

@@ -1879,6 +1879,25 @@ fn closing_answered_send_sends_then_closes_even_if_a_send_fails() {
     assert!(closing(&core).is_none());
 }
 
+/// « Renvoyer » at closing, the file changed on the server meanwhile: no « a changé » question
+/// over the closing window and nothing replaced; the send ends « non renvoyé », Hold closes and
+/// the copy comes back at the next launch (owner's decision 1).
+#[test]
+fn closing_answered_send_does_not_ask_when_the_server_s_file_changed() {
+    let (mut core, _) = core();
+    let dir = edited_not_sent(&mut core);
+    core.close_unsent_shown();
+    core.act(crate::keymap::Action::Quit, 10, 1);
+    let fx = core.answer_close_unsent(crate::state::CloseChoice::Send);
+    let op = sent(&mut core, &fx);
+    let fx = core.on_op_send_back(op, crate::ops::SendBackQuestion::Changed, "site (2).css");
+    assert_eq!(fx.op_answers, vec![(op, OpAnswer::SendBack(None))]);
+    assert!(core.snapshot().ops.question.is_none());
+    let fx = core.on_op_done(op, crate::ops::Outcome::default());
+    assert!(fx.quit);
+    assert!(core.editions_open().iter().any(|e| e.dir == dir), "kept");
+}
+
 /// « Abandonner les changements… » asks for a confirmation; « Annuler » goes back to the
 /// question; confirmed, the copies' folders go to the recycle bin and Hold closes once they are
 /// there, not through « Des copies sont en cours » (review m1).

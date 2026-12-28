@@ -247,6 +247,15 @@ impl Core {
     /// The operation `id` ended: a send « Renvoyer » waited for, or the abandoned copies' bin.
     /// Hold closes once all of them did, sent or not (a copy not sent comes back at the next
     /// launch).
+    /// Operation `id` is one of the sends « Renvoyer » at closing waits for.
+    pub(super) fn closing_sends(&self, id: OpId) -> bool {
+        self.ops
+            .closing
+            .as_ref()
+            .and_then(|c| c.sends.as_ref())
+            .is_some_and(|sends| sends.contains(&id))
+    }
+
     pub(super) fn closing_op_done(&mut self, id: OpId, fx: &mut Effects) {
         let Some(c) = &mut self.ops.closing else {
             return;
