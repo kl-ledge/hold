@@ -2591,6 +2591,18 @@ impl Core {
                 path::file_name(from).unwrap_or_default(),
                 &message,
             )),
+            // (S3 without If-Match: both objects stay, and the person is told where)
+            (Work::Rename { from, to }, None) if !outcome.kept_sources.is_empty() => {
+                let server = RemoteLocation::from_path(from)
+                    .and_then(|at| self.any_connection(at.connection))
+                    .map(|c| c.name.clone())
+                    .unwrap_or_default();
+                Some(alerts::renamed_old_kept(
+                    path::file_name(from).unwrap_or_default(),
+                    path::file_name(to).unwrap_or_default(),
+                    &server,
+                ))
+            }
             // (the sentence says it all: « « x » est ouvert dans un autre programme : … »)
             (Work::MultiRename { .. }, Some(message)) => Some(alerts::sentence(&message)),
             (

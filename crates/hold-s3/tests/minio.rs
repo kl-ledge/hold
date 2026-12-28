@@ -295,7 +295,13 @@ fn a_creation_never_replaces_and_a_rename_never_overwrites() {
     s.read(&format!("/{b}/c.txt"), 0, &mut got, &|| false)
         .unwrap();
     assert_eq!(got, b"un");
-    assert_eq!(s.stat(&a).unwrap(), None, "the old one is gone");
+    // MinIO deletes in spite of a wrong ETag: the old one is never deleted alone there
+    // (spec l.295), the card offers to
+    assert!(
+        s.stat(&a).unwrap().is_some(),
+        "the old one stays where If-Match is not honoured"
+    );
+    s.remove_file(&a).unwrap();
     // a folder does not rename (spec: copy it under the new name)
     s.make_dir(&format!("/{b}/d")).unwrap();
     assert_eq!(

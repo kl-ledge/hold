@@ -838,6 +838,11 @@ impl Session for S3Session {
             // (over 5 GiB in parts, as Shift F5: one CopyObject cannot)
             self.copy_to(&a, &b, head.size, &head.etag, &|| false)
                 .await?;
+            // the old one goes alone only where the service refuses a deletion on a wrong ETag
+            // (spec l.295); elsewhere both stay, and the card offers to delete the old one
+            if !self.if_match_known(&a).await {
+                return Ok(());
+            }
             self.client
                 .delete_object()
                 .bucket(&a.bucket)
@@ -1481,6 +1486,31 @@ pub fn copy_in_parts_above(whole: u64, part: u64) {
 /// only of the object read (`x-amz-copy-source-if-match`). An archived one (Glacier) is
 /// refused by the service, with the spec's text ([`fault`]).
 impl S3Session {
+    /// Whether the service refuses a deletion on a wrong ETag (`If-Match`), asked once and
+    /// kept, as [`Session::conditions`] does; not known is `false`.
+    async fn if_match_known(&self, at: &At) -> bool {
+        let known = *lock(&self.if_match);
+        if let Some(k) = known {
+            return k;
+        }
+        // (tried in the object's folder, where the rename writes)
+        let folder = At {
+            bucket: at.bucket.clone(),
+            key: at
+                .key
+                .rsplit_once('/')
+                .map_or("", |(dir, _)| dir)
+                .to_string(),
+        };
+        match within(ASK_SECONDS, async { Ok(self.probe(&folder).await) }).await {
+            Ok(Some(found)) => {
+                *lock(&self.if_match) = Some(found);
+                found
+            }
+            _ => false,
+        }
+    }
+
     async fn copy_to(
         &self,
         a: &At,
