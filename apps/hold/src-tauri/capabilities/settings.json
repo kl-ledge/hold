@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "settings",
-  "description": "Hold's Settings window (lot 6): its title bar drags, minimises and closes it (no maximize); it listens to Hold's events, reads the snapshot, changes and undoes settings, steps « Taille de l'interface » (Ctrl =, Ctrl -, Ctrl 0), brings the files window to the front (« Fichiers »), looks for an update and installs it (À propos), opens settings.json in the editor (« Ouvrir settings.json »), shows the file set aside in Explorer (« Ouvrir le dossier »), changes, exports and imports the keys (Raccourcis clavier), creates, changes, tests, orders, opens and removes the remote connections and their groups (Connexions), opens Windows' folder and file picker (« Ajouter un dossier… », « Parcourir… » of Favoris, Dossiers exclus and Éditeur, « Importer… » of Raccourcis clavier), and its Save dialog (« Exporter… »), which opens in Documents (core:path resolve-directory: Documents' path, no file).",
+  "description": "Hold's Settings window (lot 6): its title bar drags, minimises and closes it (no maximize); it listens to Hold's events, reads the snapshot, changes and undoes settings, steps « Taille de l'interface » (Ctrl =, Ctrl -, Ctrl 0), brings the files window to the front (« Fichiers »), looks for an update and installs it (À propos), opens settings.json in the editor (« Ouvrir settings.json »), shows the file set aside in Explorer (« Ouvrir le dossier »), changes, exports and imports the keys (Raccourcis clavier), creates, changes, tests, orders, opens and removes the remote connections and their groups (Connexions), names the tags and forgets the lost ones (Affichage › Étiquettes), deletes and shows the old files kept on a server (Anciens fichiers gardés), sends back, opens, shows and abandons what F4 did not send back (Modifications non renvoyées), opens Windows' folder and file picker (« Ajouter un dossier… », « Parcourir… » of Favoris, Dossiers exclus and Éditeur, « Importer… » of Raccourcis clavier), and its Save dialog (« Exporter… »), which opens in Documents (core:path resolve-directory: Documents' path, no file).",
   "windows": ["settings"],
   "permissions": [
     "core:event:allow-listen",
@@ -48,6 +48,17 @@
     "allow-connection-test",
     "allow-connection-test-clear",
     "allow-settings-went",
+    "allow-kept-old-delete",
+    "allow-kept-old-open-folder",
+    "allow-unsent-send",
+    "allow-unsent-open",
+    "allow-unsent-open-folder",
+    "allow-unsent-abandon",
+    "allow-answer-unsent-abandon",
+    "allow-tag-rename",
+    "allow-tag-names",
+    "allow-tag-orphans",
+    "allow-tag-forget-orphans",
     "dialog:allow-open",
     "dialog:allow-save",
     "core:path:allow-resolve-directory"
