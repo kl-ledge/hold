@@ -91,6 +91,20 @@ pub fn alert_retry(app: AppHandle, tab: TabId) {
     hub(&app).intent(move |core| core.alert_retry(tab));
 }
 
+/// The AWS profiles of « Profil AWS » in the S3 form: their names only, read in
+/// `%USERPROFILE%\.aws` (or where `AWS_CONFIG_FILE` and `AWS_SHARED_CREDENTIALS_FILE` say); no
+/// key is read. An unreadable file gives no name.
+#[tauri::command]
+pub async fn s3_profiles() -> Vec<String> {
+    use hold_core::remote::profiles::{aws_files, aws_profiles};
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(std::path::PathBuf::from);
+    let (config, credentials) = aws_files(home.as_deref(), |k| std::env::var(k).ok());
+    let read = |p: Option<std::path::PathBuf>| p.and_then(|p| std::fs::read_to_string(p).ok());
+    aws_profiles(read(config).as_deref(), read(credentials).as_deref())
+}
+
 /// Connection `id` as `settings.json` writes it, for Paramètres › Connexions' form; `None` for
 /// a connection gone. Never a secret.
 #[tauri::command]

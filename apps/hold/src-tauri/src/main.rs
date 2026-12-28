@@ -82,6 +82,7 @@ fn main() {
             commands::remote::connection_delete_forget,
             commands::remote::connection_delete,
             commands::remote::connection_form,
+            commands::remote::s3_profiles,
             commands::remote::connection_create,
             commands::remote::connection_apply,
             commands::remote::connection_server_kept,

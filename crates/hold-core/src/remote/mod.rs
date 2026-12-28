@@ -16,6 +16,7 @@ pub mod connection;
 pub mod id;
 pub mod kind;
 pub mod location;
+pub mod profiles;
 pub mod secret;
 pub mod session;
 pub mod windows;
