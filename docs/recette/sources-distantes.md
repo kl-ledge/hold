@@ -121,6 +121,7 @@ Le compte, le mot de passe et l'adresse de chaque serveur sont donnés à celui 
 
 | | Geste | Attendu | Vu |
 |---|---|---|---|
+| 5.0 | Installer le build (sans aucune case de composant dans v0.9.12), puis le désinstaller | `hold-s3.exe` est dans le dossier de `hold.exe`, et une connexion S3 s'ouvre sans la phrase du composant absent (maquette `composant-s3`) ; la désinstallation le retire | |
 | 5.1 | Connexion « Autre service compatible S3 », point d'accès MinIO, clés d'accès, « Retenir la clé secrète » | Ouverte ; la clé secrète est dans le Gestionnaire, pas dans `settings.json` | |
 | 5.2 | Accès par « Profil AWS » (`%USERPROFILE%\.aws`) | La liste des profils ; Hold ne copie pas les clés | |
 | 5.3 | Compte limité à un bucket, sans bucket indiqué | « Ce compte ne peut pas lister les buckets : indiquez le bucket dans la connexion. » | |
