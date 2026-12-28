@@ -12,6 +12,7 @@ use hold_core::remote::RemoteKind;
 use hold_engine::remote::KindSources;
 
 pub mod sftp;
+pub mod tls;
 
 /// The sources of the kinds this crate speaks, for the application's hub: each kind's PR adds
 /// its line. A kind given a source is still not shown while it is not offered.

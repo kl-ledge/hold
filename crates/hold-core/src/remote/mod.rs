@@ -10,6 +10,7 @@
 
 pub mod address;
 pub mod book;
+pub mod certificate;
 pub mod connection;
 pub mod id;
 pub mod kind;

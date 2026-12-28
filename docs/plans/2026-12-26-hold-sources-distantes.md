@@ -317,7 +317,7 @@ Prochain bloc libre après ce plan : 159. Un bloc épuisé se complète par pilo
   - [ ] `x-amz-meta-mtime` écrite par F5 et F6, lue seulement quand elle sert (décision 12).
   - [ ] Renommer un fichier par copie conditionnelle puis suppression ; refus pour un dossier ; Maj F5 par copie sur le serveur ; objet archivé (Glacier) refusé avec son texte.
   - [ ] La réconciliation après coupure (remplacé, pas remplacé, indéterminé).
-  - [ ] La vérification TLS du choix 6, partagée avec FTP ; la confiance donnée à un certificat, notée par son empreinte.
+  - [x] La vérification TLS du choix 6, partagée avec FTP ; la confiance donnée à un certificat, notée par son empreinte. (Sortie de la PR 10 sur `feat/remote-tls`, avant elle ; essayée sous Windows : `docs/recette/2026-12-27-tls-windows.md`.)
   - [ ] Tests contre MinIO de la spec (« S3 : buckets, préfixes et objets », « Tests des garanties »).
   - [ ] Poids sur `hold.exe` noté dans l'ADR 0008.
   - [ ] **Inerte :** S3 n'est pas dans `offered_kinds`.
