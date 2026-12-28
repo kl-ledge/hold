@@ -244,6 +244,18 @@ test("« Détails » unfolds what was not done, and says how many more there are
   expect(screen.getAllByRole("listitem").map((l) => l.textContent)).toEqual(["notes.db Accès refusé.", "et 2 autres"]);
 });
 
+test("a failure without a name is a whole sentence: the message alone (recette 5.14)", () => {
+  const errors = [
+    { name: "", message: "Une partie de photos/ ne peut pas être lue : rien n'est supprimé.", check: null },
+    { name: "notes.db", message: "Accès refusé.", check: null },
+  ];
+  render(panelOf(one({ state: "errors", errors })));
+  fireEvent.click(screen.getByRole("button", { name: "Détails", expanded: false }));
+  const items = screen.getAllByRole("listitem");
+  expect(items.map((l) => l.textContent)).toEqual(["Une partie de photos/ ne peut pas être lue : rien n'est supprimé.", "notes.db Accès refusé."]);
+  expect(items[0]!.querySelector("b")).toBeNull();
+});
+
 test("an agent that did nothing yet has its sentence", () => {
   render(panelOf({ ...all, asking: 0, agents: [agent("codex", [])] }));
   expect(document.querySelector(".hold-agents-none")!.textContent).toBe("Rien pour l’instant.Ce que Codex fera dans vos fichiers s’affichera ici.");

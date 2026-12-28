@@ -267,6 +267,27 @@ test("a test that found damaged files names them under « Détails »", () => {
   expect(lines.map((l) => l.querySelector(".hold-copy-error-name")?.textContent)).toEqual(["photos\\a.jpg", "photos\\b.jpg"]);
 });
 
+test("a failure without a name is a whole sentence: the message alone (recette 5.14)", () => {
+  const refused: OpCard = {
+    ...running,
+    title: "Supprimer photos",
+    state: "errors",
+    percent: 100,
+    status: "erreurs",
+    detail: "Rien n'est supprimé",
+    close: true,
+    end: null,
+    actions: [],
+    errors: [{ name: "", message: "Une partie de photos/ ne peut pas être lue : rien n'est supprimé.", check: null }],
+  };
+  render(<CopiesWindow ops={ops({ cards: [refused], waiting: [], waitingButton: null })} />);
+  const card = screen.getByRole("group", { name: "Supprimer photos" });
+  fireEvent.click(within(card).getByRole("button", { name: "Détails" }));
+  const [line] = within(card).getAllByRole("listitem");
+  expect(line!.textContent).toBe("Une partie de photos/ ne peut pas être lue : rien n'est supprimé.");
+  expect(line!.querySelector(".hold-copy-error-name")).toBeNull();
+});
+
 // ---- Lot 8: the copies Hold stopped in the middle of ----
 
 const NOTE = "Hold s’est arrêté pendant ces copies. Rien n’est perdu : ce qui est copié reste, et rien ne repart sans vous.";
