@@ -852,10 +852,20 @@ fn in_place_without_if_match_a_bucket_with_versions_is_replaced() {
     assert_eq!(s.server.file("/srv/a.txt").unwrap(), b"mine");
 }
 
+/// Not confirmed (a quiet copy, which asks nothing): nothing is replaced.
 #[test]
 fn in_place_without_conditions_nor_versions_nothing_is_replaced() {
     let s = in_place(crate::remote::Conditions::default());
-    let outcome = send_a(&s, "in-place-no-conditions", OnConflict::Replace);
+    let dir = scratch_dir("in-place-no-conditions");
+    fs::write(dir.join("a.txt"), b"mine").unwrap();
+    let work = transfer(
+        Mode::Copy,
+        dir.join("a.txt"),
+        "a.txt",
+        at("/srv"),
+        OnConflict::Replace,
+    );
+    let outcome = s.ops.run(&work, &OpCtl::answering_as(true, |_| Vec::new()));
     assert_eq!(outcome.failed.len(), 1, "{:?}", outcome.failed);
     assert_eq!(
         outcome.failed[0].message,
@@ -1312,4 +1322,30 @@ fn replace_in_place_without_conditions_nor_versions_is_confirmed_first() {
     assert_eq!(asked[0].kind, LimitKind::NoConditions);
     assert!(outcome.cancelled);
     assert_eq!(s.server.file("/srv/a.txt").unwrap(), b"there");
+}
+
+/// « Remplacer sur … » answered « Remplacer »: the object is written over, without condition,
+/// and the copy says nothing failed (spec l.314).
+#[test]
+fn replace_in_place_without_conditions_nor_versions_confirmed_writes_over() {
+    let s = in_place(crate::remote::Conditions::default());
+    let dir = scratch_dir("confirm-s3-yes");
+    fs::write(dir.join("a.txt"), b"mine").unwrap();
+    let work = transfer(
+        Mode::Copy,
+        dir.join("a.txt"),
+        "a.txt",
+        at("/srv"),
+        OnConflict::Replace,
+    );
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let outcome = s.ops.run(
+        &work,
+        &OpCtl::answering_confirm(|_| Vec::new(), Some(false), asked.clone()),
+    );
+    assert_eq!(asked.lock().unwrap().len(), 1, "asked once");
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert!(!outcome.cancelled);
+    assert_eq!(s.server.file("/srv/a.txt").unwrap(), b"mine");
+    assert!(outcome.kept_old.is_empty(), "nothing put aside on S3");
 }

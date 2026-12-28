@@ -612,8 +612,9 @@ impl<'a> Run<'a> {
     /// under `name`: in one write, with neither a temporary name nor an old file put aside (spec,
     /// « Remplacer, publier, annuler »). A new file is never written over one there. A file
     /// replaced must still be the one the question showed; then it is replaced on condition of
-    /// its ETag (`If-Match`), or without where the bucket keeps the versions. Neither: nothing is
-    /// replaced, until the confirmation the spec asks for exists.
+    /// its ETag (`If-Match`), or without where the bucket keeps the versions. Neither: only once
+    /// the person confirmed « Remplacer sur … » (spec l.314), still only the object the question
+    /// showed, read again just before; else nothing is replaced.
     fn publish_in_place(
         &mut self,
         from: &Path,
@@ -639,6 +640,10 @@ impl<'a> Run<'a> {
                     Some(Some(etag))
                 } else if can.versions {
                     // (the old one stays in the bucket as a version: nothing is lost)
+                    Some(None)
+                } else if self.confirmed {
+                    // (« Remplacer sur … » said yes: written without condition, over the object
+                    // read just above; its ETag is in the journal)
                     Some(None)
                 } else {
                     return Err(RemoteError::Unsupported);
