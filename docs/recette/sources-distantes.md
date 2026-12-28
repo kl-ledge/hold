@@ -182,6 +182,14 @@ Le compte, le mot de passe et l'adresse de chaque serveur sont donnés à celui 
 | 8.5 | Après la déconnexion | Chaque onglet de la connexion revient au dernier dossier local ; Alt ← y revient en se reconnectant | |
 | 8.6 | Un serveur muet pendant qu'on navigue dans l'autre volet | La fenêtre répond ; seul l'onglet de ce serveur attend | |
 
+## 8b. Comparer deux fichiers (#48, dans la même release)
+
+| | Geste | Attendu | Vu |
+|---|---|---|---|
+| 8b.1 | Marquer exactement deux fichiers du disque, clic droit | « Comparer les deux fichiers », juste au-dessus de « Étiquette » ; il ouvre la comparaison des deux | |
+| 8b.2 | Clic droit sur un seul fichier, puis sur une sélection de deux éléments dont un dossier | Pas de « Comparer les deux fichiers » | |
+| 8b.3 | Paramètres › Raccourcis clavier, « Comparer deux fichiers par contenu » : lui donner une touche, l'essayer sur deux fichiers marqués | La touche ouvre la même comparaison | |
+
 ## 9. Mesures (règles du banc, `README.md`)
 
 | | Mesure | Cible | 1 | 2 | 3 |
