@@ -618,9 +618,62 @@ const isPaletteLine = (value: unknown): boolean =>
 
 function isPaletteView(value: unknown): boolean {
   return (
-    isRecord(value) && Array.isArray(value.lines) && value.lines.every(isPaletteLine) && Array.isArray(value.recent) && value.recent.every(isCount)
+    isRecord(value) &&
+    Array.isArray(value.lines) &&
+    value.lines.every(isPaletteLine) &&
+    Array.isArray(value.recent) &&
+    value.recent.every(isCount) &&
+    Array.isArray(value.programs) &&
+    value.programs.every(isShortcut)
   );
 }
+
+const isProgram = (value: unknown): boolean =>
+  isRecord(value) &&
+  typeof value.name === "string" &&
+  typeof value.program === "string" &&
+  typeof value.give === "string" &&
+  ["none", "folder", "marked", "both", "own"].includes(value.give) &&
+  (value.line === undefined || typeof value.line === "string");
+
+const isShortcut = (value: unknown): boolean =>
+  isRecord(value) &&
+  isCount(value.at) &&
+  (value.kind === "function" ? isAction(value.action) : (value.kind === "program" || value.kind === "separator") && value.action === null) &&
+  typeof value.name === "string" &&
+  typeof value.does === "string" &&
+  typeof value.off === "string" &&
+  typeof value.missing === "boolean" &&
+  isNullableString(value.icon);
+
+const isShortcutFunction = (value: unknown): boolean =>
+  isRecord(value) &&
+  isAction(value.action) &&
+  typeof value.label === "string" &&
+  typeof value.category === "string" &&
+  typeof value.there === "boolean";
+
+function isShortcutWindow(value: unknown): boolean {
+  if (!isRecord(value) || !isCount(value.id)) return false;
+  if (value.kind === "missing") return isCount(value.at) && typeof value.name === "string" && typeof value.program === "string";
+  return (
+    value.kind === "form" &&
+    (value.at === null || isCount(value.at)) &&
+    (value.before === null || isCount(value.before)) &&
+    (value.program === null || isProgram(value.program)) &&
+    Array.isArray(value.functions) &&
+    value.functions.every(isShortcutFunction)
+  );
+}
+
+const isShortcuts = (value: unknown): boolean =>
+  isRecord(value) &&
+  typeof value.shown === "boolean" &&
+  typeof value.names === "boolean" &&
+  isCount(value.rev) &&
+  Array.isArray(value.items) &&
+  value.items.every(isShortcut) &&
+  (value.window === null || isShortcutWindow(value.window));
 
 function isLinkView(value: unknown): boolean {
   return (
@@ -1278,6 +1331,7 @@ export function isSnapshot(value: unknown): value is Snapshot {
     typeof value.functionBar === "boolean" &&
     Array.isArray(value.functionKeys) &&
     value.functionKeys.every(isFunctionKey) &&
+    isShortcuts(value.shortcuts) &&
     Array.isArray(value.favorites) &&
     value.favorites.every(isFavorite) &&
     isConnections(value.connections) &&
@@ -1373,6 +1427,7 @@ function isSettings(value: unknown): boolean {
     isRecord(value.values) &&
     typeof value.values.showHidden === "boolean" &&
     typeof value.values.functionBar === "boolean" &&
+    typeof value.values.shortcutBar === "boolean" &&
     typeof value.values.agents === "boolean" &&
     typeof value.values.commandHistory === "number" &&
     typeof value.values.theme === "string" &&

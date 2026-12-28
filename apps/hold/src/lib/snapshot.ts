@@ -483,6 +483,82 @@ export interface PaletteView {
   lines: PaletteLine[];
   /** The last actions run from it, the most recent first: their places in `lines`. */
   recent: number[];
+  /** The programs of the toolbar, found by their name. */
+  programs: ShortcutView[];
+}
+
+/** What a program of the toolbar is given: nothing, the folder, the marked entries, both folders, the person's own line. */
+export type Give = "none" | "folder" | "marked" | "both" | "own";
+
+/** A program of the toolbar, as it is kept. */
+export interface Program {
+  name: string;
+  /** Its full path, as written. */
+  program: string;
+  give: Give;
+  /** Its own line, for `own`. */
+  line?: string;
+}
+
+/** A button of the toolbar. */
+export interface ShortcutView {
+  /** Its place in the written list, which intents name. */
+  at: number;
+  kind: "function" | "program" | "separator";
+  /** Its name; empty for a separator. */
+  name: string;
+  /** What it will do. */
+  does: string;
+  /** Why it can do nothing here; empty when it can. */
+  off: string;
+  /** The function it runs. */
+  action: Action | null;
+  /** The program is no longer there. */
+  missing: boolean;
+  /** The key of the program's icon; `null` until it is known. */
+  icon: string | null;
+}
+
+/** A function the window that adds a shortcut offers. */
+export interface ShortcutFunction {
+  action: Action;
+  label: string;
+  category: string;
+  /** It is on the bar already. */
+  there: boolean;
+}
+
+/** The window of the shortcuts open over the panes: the one that adds or changes one, or « … est introuvable ». */
+export type ShortcutWindow =
+  | { kind: "form"; id: number; at: number | null; before: number | null; program: Program | null; functions: ShortcutFunction[] }
+  | { kind: "missing"; id: number; at: number; name: string; program: string };
+
+/** The toolbar of the shortcuts. */
+export interface ShortcutsView {
+  shown: boolean;
+  /** The buttons say their names. */
+  names: boolean;
+  /** Which list this is: an intent that names another one does nothing. */
+  rev: number;
+  items: ShortcutView[];
+  window: ShortcutWindow | null;
+}
+
+/** A change of the toolbar's list. */
+export type ShortcutEdit =
+  | { kind: "add"; shortcut: { function: Action } | { separator: true } | Program; before: number | null }
+  | { kind: "set"; at: number; program: Program }
+  | { kind: "remove"; at: number }
+  | { kind: "move"; at: number; before: number | null };
+
+/** What the window says of the program being written. */
+export interface ShortcutPreview {
+  /** The command as it would run now; empty when it cannot. */
+  command: string;
+  /** Why it cannot run now; empty when it can. */
+  off: string;
+  /** It can be kept. */
+  valid: boolean;
 }
 
 /** A kind of link of Ctrl Maj F5 (lot 8). */
@@ -892,6 +968,8 @@ export interface Snapshot {
   functionBar: boolean;
   /** The function key bar's seven buttons, left to right. */
   functionKeys: FunctionKey[];
+  /** The toolbar of the shortcuts, under the title bar. */
+  shortcuts: ShortcutsView;
   /** The favourites menu (Ctrl D, the star), first level first. */
   favorites: FavoriteView[];
   /** The saved remote connections and their groups (sources distantes): nothing shows them yet. Never a secret. */
@@ -969,6 +1047,7 @@ export type SettingChange =
   | { key: "showHidden"; value: boolean }
   | { key: "letters"; value: Letters }
   | { key: "functionBar"; value: boolean }
+  | { key: "shortcutBar"; value: boolean }
   /** Agents may connect; off, those connected are gone at once. */
   | { key: "agents"; value: boolean }
   | { key: "editor"; value: string | null }
@@ -1558,6 +1637,7 @@ export interface SettingsValues extends Prefs {
   showHidden: boolean;
   letters: Letters;
   functionBar: boolean;
+  shortcutBar: boolean;
   /** Agents may connect to this Hold. */
   agents: boolean;
   /** The program F4 opens files in; `null` for Windows' own. */

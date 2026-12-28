@@ -45,6 +45,7 @@ pub mod remote;
 pub mod rows;
 pub mod search;
 pub mod settings;
+pub mod shortcuts;
 pub mod sizes_cache;
 pub mod snapshot;
 pub mod sort;

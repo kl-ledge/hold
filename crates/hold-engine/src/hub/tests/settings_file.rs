@@ -505,3 +505,17 @@ fn a_connection_created_is_in_the_file_when_create_answers() {
     assert_eq!(json(&path)["connections"].as_array().unwrap().len(), 1);
     cleanup(&path);
 }
+
+#[test]
+fn the_toolbar_s_programs_are_looked_for_off_the_state_s_lock() {
+    let (path, r) = started_from(
+        r#"{ "version": 3, "shortcuts": [{ "name": "Dessin", "program": "C:\\absent\\dessin.exe", "give": "none" }] }"#,
+    );
+    until(|| (r.hub.snapshot().shortcuts.items.iter()).any(|i| i.missing));
+    // a file's size and last write, for its icon; a folder is no program
+    let (size, at) = crate::hub::program_facts(&path).expect("a file");
+    assert_eq!(size, text(&path).len() as u64);
+    assert!(at > 1_700_000_000_000);
+    assert_eq!(crate::hub::program_facts(path.parent().unwrap()), None);
+    cleanup(&path);
+}

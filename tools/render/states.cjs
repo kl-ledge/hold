@@ -179,6 +179,8 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     letters: "quickFilter",
     functionBar: true,
     functionKeys: fixture.functionKeys,
+    // the toolbar: drawn in its own states (`raccourcis…`), as its mockup; hidden in the others, as theirs
+    shortcuts: { shown: false, names: false, rev: 1, items: [], window: null },
     favorites: favorites(folders),
     connections: { list: [], groups: [], sessions: [], trial: null },
     compareFiles: null,
@@ -3240,6 +3242,38 @@ for (const name of Object.keys(PALETTES)) {
   LOT6[name] = (s) => (s.palette = PALETTE);
   const size = name === "palette-etroite" ? [683, 760] : [1180, 760];
   STATES.push({ name, state: "normal", split: true, marked: ["Cargo.lock", "Cargo.toml", "CHANGELOG.md"], ops6: name, size });
+}
+
+// The toolbar of the shortcuts and its windows (docs/mockups/raccourcis, A)
+const shortcut = (at, more) => ({ at, kind: "program", name: "", does: "", off: "", action: null, missing: false, icon: null, ...more });
+const own = (at, action, name) => shortcut(at, { kind: "function", action, name, does: "Fonction de Hold" });
+const SHORTCUTS = [
+  own(0, "multiRename", "Renommage multiple"),
+  own(1, "compress", "Compresser la sélection"),
+  own(2, "compareFolders", "Comparer les dossiers"),
+  own(3, "diskUsage", "Utilisation du disque"),
+  shortcut(4, { kind: "separator" }),
+  shortcut(5, { name: "Éditeur", does: "Ouvre le dossier du volet actif", icon: "t:exe:16" }),
+  shortcut(6, { name: "Fusion", does: "Ouvre les dossiers des deux volets", off: "Il faut deux volets", icon: "t:exe:16" }),
+  shortcut(7, { name: "Dessin", does: "Ouvre l’élément sous le curseur", off: "Programme introuvable", missing: true }),
+];
+const EDITOR = { name: "Éditeur", program: "C:\\Outils\\editeur.exe", give: "folder" };
+const FUNCTIONS = PALETTE.lines.map(({ action, label, category }) => ({ action, label, category, there: action === "diskUsage" }));
+const formOf = (program, at = null) => ({ kind: "form", id: 1, at, before: null, program, functions: at === null ? FUNCTIONS : [] });
+const RACCOURCIS = {
+  raccourcis: {},
+  "raccourcis-noms": { names: true },
+  "raccourcis-vide": { items: [] },
+  "raccourcis-etroite": { names: true },
+  "raccourcis-menu": {},
+  "raccourcis-ajouter": { window: formOf(EDITOR) },
+  "raccourcis-fonction": { window: formOf(null) },
+  "raccourcis-ligne": { window: formOf({ ...EDITOR, give: "own", line: "-d {dossier}" }, 5) },
+  "raccourcis-disparu": { window: { kind: "missing", id: 1, at: 7, name: "Dessin", program: "C:\\Outils\\dessin.exe" } },
+};
+for (const [name, more] of Object.entries(RACCOURCIS)) {
+  LOT6[name] = (s) => (s.shortcuts = { ...s.shortcuts, shown: true, items: SHORTCUTS, ...more });
+  STATES.push({ name, state: "normal", split: name !== "raccourcis", ops6: name, size: name === "raccourcis-etroite" ? [620, 560] : [1180, 760] });
 }
 
 // lot 8: Ctrl Maj F5, « Créer un lien », as Rust writes it (crates/hold-core/tests/fixtures/link.json): the junction

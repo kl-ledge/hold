@@ -57,14 +57,15 @@ use hold_core::rows::RowsPage;
 use hold_core::search::{Hit, Query, RootState, is_system, rank};
 use hold_core::settings::Settings;
 use hold_core::settings::Terminal;
+use hold_core::shortcuts::Program;
 use hold_core::snapshot::Snapshot;
 use hold_core::state::{
     AccountJob, CommandJob, CommandKind, CompareEnd, CompareFilesJob, CompareJob, CompareLines,
     Conflict, ConnectError, ConnectJob, Content, CopiedFrom, Core, DestRefused, EditJob, Effects,
     FavoriteCheckJob, FileFault, FilesRead, FindJob, FindProgress, HereEnd, HereJob, IndexRoots,
     KEYMAP_FILE_MAX, KeymapFileJob, LetterJob, ListJob, LookJob, NamesJob, PasswordJob, Refusal,
-    SearchJob, SettingsFile, SortJob, TerminalJob, TrialFailure, TrialJob, Tried, Unreadable,
-    ViewToken, WatchJob,
+    SearchJob, SettingsFile, ShortcutCheckJob, ShortcutPreview, SortJob, TerminalJob, TrialFailure,
+    TrialJob, Tried, Unreadable, ViewToken, WatchJob,
 };
 use hold_core::terminal::Installed;
 
@@ -1000,6 +1001,12 @@ impl Hub {
         lock(&self.inner.core).command_history()
     }
 
+    /// The command of a program of the toolbar being written, as it would run now: read under the
+    /// lock, no disk.
+    pub fn shortcut_preview(&self, program: &Program) -> ShortcutPreview {
+        lock(&self.inner.core).shortcut_preview(program)
+    }
+
     /// What the drag picture says while `items` hover tab `tab` (or `into`, a folder of its
     /// list or of the sidebar) with `keys` held (lot 8): read under the lock, no disk.
     pub fn drop_hint(
@@ -1344,15 +1351,17 @@ impl Inner {
         }
     }
 
-    /// The snapshot now. The file of the preview's icon goes to the icon service before
-    /// anyone can ask for it.
+    /// The snapshot now. The files of the icons it shows (the preview's, the toolbar's) go to
+    /// the icon service before anyone can ask for them.
     fn snapshot(&self) -> Snapshot {
-        let (snapshot, icon) = {
+        let (snapshot, shown) = {
             let core = lock(&self.core);
-            (core.snapshot(), core.preview_icon())
+            let mut shown = core.shortcut_icons();
+            shown.extend(core.preview_icon());
+            (core.snapshot(), shown)
         };
-        if let (Some(icons), Some(icon)) = (&self.icons, icon) {
-            icons.learn(&[icon]);
+        if let (Some(icons), false) = (&self.icons, shown.is_empty()) {
+            icons.learn(&shown);
         }
         snapshot
     }
@@ -1540,6 +1549,9 @@ impl Inner {
         }
         if let Some(job) = fx.favorite_check {
             self.check_favorites(job);
+        }
+        if let Some(job) = fx.shortcut_check {
+            self.check_shortcuts(job);
         }
         for job in fx.keymap_files {
             self.keymap_file(job);
@@ -2361,6 +2373,28 @@ impl Inner {
             });
     }
 
+    /// Looks for the toolbar's programs on a thread of its own (one on a share away may take its
+    /// time).
+    fn check_shortcuts(&self, job: ShortcutCheckJob) {
+        let me = self.me.clone();
+        let _ = std::thread::Builder::new()
+            .name("hold-shortcuts".into())
+            .spawn(move || {
+                let found = (job.files.into_iter())
+                    .map(|file| {
+                        let of = program_facts(&file);
+                        (file, of)
+                    })
+                    .collect();
+                if let Some(inner) = me.upgrade() {
+                    inner.intent(move |core| {
+                        core.on_shortcut_check(job.check, found);
+                        Effects::default()
+                    });
+                }
+            });
+    }
+
     /// Tries a password on its archive on a `hold-password` thread, and tells the state whether it
     /// is the right one. An archive has one such thread: some tries cannot be stopped, and those
     /// asked meanwhile wait for its end. Nothing here prints a password.
@@ -2756,6 +2790,16 @@ struct HereTo {
     /// The results not sent yet: an answer of the index goes whole at its end, a walk's at
     /// each tick.
     pending: Mutex<Vec<Hit>>,
+}
+
+/// The size and last write (ms since 1970) of a program, `None` when no file is there. Links are
+/// not followed: the Microsoft Store's aliases (`WindowsApps\wt.exe`) cannot be.
+fn program_facts(file: &Path) -> Option<(u64, i64)> {
+    let meta = std::fs::symlink_metadata(file).ok()?;
+    let since = (meta.modified().ok())
+        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0));
+    (!meta.is_dir()).then_some((meta.len(), since))
 }
 
 /// The result `found` of `query`, ranked as the index ranks its own.

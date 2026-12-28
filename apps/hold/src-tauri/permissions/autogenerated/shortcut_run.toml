@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-shortcut-run"
+description = "Enables the shortcut_run command without any pre-configured scope."
+commands.allow = ["shortcut_run"]
+
+[[permission]]
+identifier = "deny-shortcut-run"
+description = "Denies the shortcut_run command without any pre-configured scope."
+commands.deny = ["shortcut_run"]

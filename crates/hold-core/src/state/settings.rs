@@ -26,6 +26,8 @@ pub enum SettingChange {
     Letters(Letters),
     /// The function key bar shown (`functionBar`).
     FunctionBar(bool),
+    /// The toolbar of the shortcuts shown (`shortcutBar`).
+    ShortcutBar(bool),
     /// Agents may connect (`agents`). On, it also ends [`Core::hold_agents`]; off while the file is
     /// broken, it is for this run.
     Agents(bool),
@@ -333,6 +335,7 @@ impl SettingsSection {
                 SettingChange::NewTabSort(p.panes.new_tab_sort),
                 SettingChange::NewTabPath(p.panes.new_tab_path),
                 SettingChange::NewTabAt(p.panes.new_tab_at),
+                SettingChange::ShortcutBar(d.shortcut_bar),
                 SettingChange::FunctionBar(d.function_bar),
                 SettingChange::Letters(d.letters),
             ],
@@ -646,6 +649,8 @@ pub struct SettingsValues {
     pub letters: Letters,
     /// `functionBar`.
     pub function_bar: bool,
+    /// `shortcutBar`.
+    pub shortcut_bar: bool,
     /// `agents`, but off while [`Core::hold_agents`] lasts: what the switch shows is what holds.
     pub agents: bool,
     /// `editor`.
@@ -784,6 +789,7 @@ impl SettingChange {
             Self::ShowHidden(_) => "showHidden",
             Self::Letters(_) => "letters",
             Self::FunctionBar(_) => "functionBar",
+            Self::ShortcutBar(_) => "shortcutBar",
             Self::Agents(_) | Self::AgentsBack(_) => "agents",
             Self::Editor(_) => "editor",
             Self::Theme(_) => "theme",
@@ -992,6 +998,7 @@ impl Core {
             SettingChange::ShowHidden(_) => SettingChange::ShowHidden(self.show_hidden),
             SettingChange::Letters(_) => SettingChange::Letters(self.letters),
             SettingChange::FunctionBar(_) => SettingChange::FunctionBar(self.function_bar),
+            SettingChange::ShortcutBar(_) => SettingChange::ShortcutBar(self.toolbar.shown),
             // (what holds now, which the switch shows)
             SettingChange::Agents(_) => SettingChange::Agents(self.agents_may_connect()),
             SettingChange::Editor(_) => SettingChange::Editor(self.editor.clone()),
@@ -1155,6 +1162,9 @@ impl Core {
             }
             SettingChange::FunctionBar(on) => {
                 SettingChange::FunctionBar(std::mem::replace(&mut self.function_bar, on))
+            }
+            SettingChange::ShortcutBar(on) => {
+                SettingChange::ShortcutBar(std::mem::replace(&mut self.toolbar.shown, on))
             }
             SettingChange::Agents(on) => {
                 let access = &mut self.agents_access;
@@ -1463,6 +1473,16 @@ impl Core {
             touched.push("functionBar");
             self.function_bar = read.function_bar;
         }
+        if changed!(shortcut_bar) {
+            touched.push("shortcutBar");
+            self.toolbar.shown = read.shortcut_bar;
+        }
+        if changed!(shortcut_names) {
+            self.toolbar.names = read.shortcut_names;
+        }
+        if changed!(shortcuts) {
+            self.set_shortcuts(read.shortcuts.clone(), &mut fx);
+        }
         if changed!(agents) {
             touched.push("agents");
             self.agents_access.on = read.agents;
@@ -1745,6 +1765,9 @@ impl Core {
         for n in &favorites::read(&self.favorites).1 {
             note(NoteTopic::Favorites, NoteKind::Unread, n);
         }
+        for n in &crate::shortcuts::read(&self.toolbar.written).1 {
+            note(NoteTopic::General, NoteKind::Unread, n);
+        }
         for n in &s.read_notes {
             note(NoteTopic::General, NoteKind::Unread, n);
         }
@@ -1758,6 +1781,7 @@ impl Core {
                 show_hidden: self.show_hidden,
                 letters: self.letters,
                 function_bar: self.function_bar,
+                shortcut_bar: self.toolbar.shown,
                 agents: self.agents_may_connect(),
                 editor: self.editor.clone(),
                 command_history: self.command_history.len(),
@@ -1779,6 +1803,7 @@ impl Core {
                     show_hidden: d.show_hidden,
                     letters: d.letters,
                     function_bar: d.function_bar,
+                    shortcut_bar: d.shortcut_bar,
                     agents: d.agents,
                     editor: d.editor,
                     command_history: 0,

@@ -7,6 +7,7 @@ import {
   dropFiles,
   dropHint,
   rowFolder,
+  shortcutForm,
   type DragKeys,
   type DropEffect,
   type DropHint,
@@ -25,6 +26,16 @@ export interface DropTarget {
   into: string | null;
   /** What is drawn with the coral edge: the row, the tab, the sidebar's row, or the pane's list. */
   edge: Element;
+  /** The toolbar of the shortcuts instead of a folder: where the program would go. */
+  bar?: BarTarget;
+}
+
+/** Where a program let go on the toolbar goes. */
+export interface BarTarget {
+  /** The list drawn (`shortcuts.rev`). */
+  rev: number;
+  /** The shortcut it goes before; `null` at the end. */
+  before: number | null;
 }
 
 /** What the page draws while a drag hovers Hold. */
@@ -38,6 +49,8 @@ export interface DragShow {
   hint: DropHint | null;
   /** The target's edge; `null` off every target or when the drop is refused. */
   edge: Element | null;
+  /** On the toolbar: the shortcut the program would go before, `null` at the end. */
+  before?: number | null;
 }
 
 /** The menu of a drop with the right button (decision 23). */
@@ -62,6 +75,7 @@ export interface DropDeps {
   drop?: typeof dropFiles;
   contentHint?: typeof contentHint;
   dropContent?: typeof dropContent;
+  shortcutForm?: typeof shortcutForm;
   /** Draws the picture and the edge, or nothing with `null`. */
   show: (show: DragShow | null) => void;
   /** Opens the right button's menu. */
@@ -96,7 +110,39 @@ export function placeOf(label: string): string {
 }
 
 const sameKeys = (a: DropKeys, b: DropKeys) => a.ctrl === b.ctrl && a.shift === b.shift && a.alt === b.alt;
-const sameTarget = (a: DropTarget | null, b: DropTarget | null) => a === b || (a !== null && b !== null && a.tab === b.tab && a.into === b.into);
+const sameTarget = (a: DropTarget | null, b: DropTarget | null) =>
+  a === b || (a !== null && b !== null && a.tab === b.tab && a.into === b.into && a.bar === undefined && b.bar === undefined);
+
+/** What Windows launches: the same names as `shortcuts::is_launchable` in Rust. */
+const LAUNCHED = /\.(exe|com|bat|cmd|lnk)$/i;
+
+/**
+ * What the picture says over the toolbar: one program at a time, nothing for a text or a picture.
+ * @param items - What is dragged.
+ * @returns The picture's words.
+ */
+export function barHint(items: readonly string[]): DropHint {
+  const refused = (text: string | null): DropHint => ({ kind: "refused", refusal: "nothing", text });
+  if (items.length === 0) return refused(null);
+  if (!items.every((item) => LAUNCHED.test(item))) return refused("Seuls les programmes vont dans la barre");
+  return items.length > 1 ? refused("Un seul programme à la fois") : { kind: "will", effect: "link", label: "Ajouter aux raccourcis" };
+}
+
+/**
+ * The shortcut a point of the toolbar is before: the first one shown whose middle is after it.
+ * @param bar - The toolbar.
+ * @param x - The point, in the page's pixels.
+ * @returns Its place, `null` past the last one shown (at the end; before the first one under « » » when some are).
+ */
+export function barPlace(bar: Element, x: number): number | null {
+  const items = [...bar.querySelectorAll<HTMLElement>("[data-item]")];
+  const next = items.find((item) => {
+    if (item.dataset.under === "true") return true;
+    const box = item.getBoundingClientRect();
+    return x < box.left + box.width / 2;
+  });
+  return next ? Number(next.dataset.item) : null;
+}
 const plain = ({ ctrl, shift, alt }: DragKeys): DropKeys => ({ ctrl, shift, alt });
 
 /**
@@ -137,7 +183,14 @@ export function dropController(deps: DropDeps) {
     deps.show(
       !any()
         ? null
-        : { x, y, count: content ? 1 : items.length, hint: target ? hint : null, edge: target && hint?.kind === "will" ? target.edge : null },
+        : {
+            x,
+            y,
+            count: content ? 1 : items.length,
+            hint: target ? hint : null,
+            edge: target && hint?.kind === "will" ? target.edge : null,
+            ...(target?.bar && hint?.kind === "will" ? { before: target.bar.before } : {}),
+          },
     );
   };
   const NO_KEYS: DragKeys = { ctrl: false, shift: false, alt: false, right: false };
@@ -158,7 +211,11 @@ export function dropController(deps: DropDeps) {
         target = null;
         hint = null;
       } else if (!sameTarget(found, target) || keys === null || !sameKeys(held, keys) || hint === null) {
-        const said = content ? await contentHintOf(found.tab, found.into) : await hintOf(found.tab, found.into, items, plain(held));
+        const said = found.bar
+          ? barHint(items)
+          : content
+            ? await contentHintOf(found.tab, found.into)
+            : await hintOf(found.tab, found.into, items, plain(held));
         if (mine !== drag) return;
         hint = said;
       }
@@ -236,6 +293,11 @@ export function dropController(deps: DropDeps) {
       deps.show(null);
       if (dropped.target === null || dropped.keys === null || dropped.hint?.kind !== "will") return;
       const to = dropped.target;
+      if (to.bar) {
+        const [file] = dropped.items;
+        if (file !== undefined) send("shortcut_form", (deps.shortcutForm ?? shortcutForm)(to.bar.rev, { before: to.bar.before, file }));
+        return;
+      }
       if (dropped.content) {
         send("drop_content", contentOf(to.tab, to.into));
         return;
@@ -276,7 +338,7 @@ export async function carryOut(tab: TabId, generation: number, row: number, deps
 
 /**
  * The target under a point of the page: a tab of a tab bar, a drive or a favourite of the sidebar
- * (on the active tab), a folder's row of a list (Rust says which folder: `row_folder`), or else the
+ * (on the active tab), the toolbar of the shortcuts, a folder's row of a list (Rust says which folder: `row_folder`), or else the
  * list of a pane (its tab's own folder).
  * @param doc - The page.
  * @param x - The point, in the page's pixels.
@@ -287,6 +349,8 @@ export async function carryOut(tab: TabId, generation: number, row: number, deps
 export async function findTarget(doc: Document, x: number, y: number, folderOf = rowFolder): Promise<DropTarget | null> {
   const hit = doc.elementFromPoint(x, y);
   if (hit === null) return null;
+  const bar = hit.closest<HTMLElement>(".sc-bar");
+  if (bar) return { tab: 0, into: null, edge: bar, bar: { rev: Number(bar.dataset.rev), before: barPlace(bar, x) } };
   const tabButton = hit.closest<HTMLElement>(".hold-tab[data-tab]");
   if (tabButton) return { tab: Number(tabButton.dataset.tab), into: null, edge: tabButton };
   const side = hit.closest<HTMLElement>(".hold-side-row[data-open]");

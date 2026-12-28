@@ -342,7 +342,14 @@ impl Core {
             (false, true) => ctxmenu::submenu("Regrouper par", ctxmenu::group_rows(grouped)),
             // (« Comparer les deux fichiers » is not offered here for v0.9.12: chosen from
             // Windows' menu it showed nothing, recette 8b.1)
-            (false, false) => ctxmenu::submenu("Étiquette", tag_rows()),
+            (false, false) => {
+                let program = matches!(sources.as_slice(),
+                    [one] if !one.is_dir && crate::shortcuts::is_launchable(&one.name));
+                let add = program.then(ctxmenu::add_shortcut_row);
+                (add.into_iter())
+                    .chain(ctxmenu::submenu("Étiquette", tag_rows()))
+                    .collect()
+            }
         };
         let (target, menu_for) = match sources.as_slice() {
             // (no path of an archive goes to the shell)
@@ -471,6 +478,12 @@ impl Core {
             HoldAction::AddFavorite | HoldAction::RemoveFavorite => {
                 if let Some(folder) = folder {
                     self.favorite_dir(&folder, action == HoldAction::AddFavorite, &mut fx);
+                }
+            }
+            HoldAction::AddShortcut => {
+                if let [one] = sources.as_slice() {
+                    let file = one.path.to_string_lossy().into_owned();
+                    fx.merge(self.shortcut_add(file));
                 }
             }
             HoldAction::ViewDetails => self.tab_mut(p, t).view = View::Details,

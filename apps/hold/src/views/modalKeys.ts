@@ -68,12 +68,13 @@ export function focusField(field: HTMLInputElement | null, select: readonly [num
  * behind. Nothing for another key.
  * @param box - What keeps the keyboard.
  * @param event - The `keydown`.
+ * @param stop - A selector: what takes the keyboard there.
  * @returns `true` when the key was Tab, handled here.
  */
-export function tabWithin(box: HTMLElement, event: { key: string; shiftKey: boolean; preventDefault: () => void }): boolean {
+export function tabWithin(box: HTMLElement, event: { key: string; shiftKey: boolean; preventDefault: () => void }, stop = "button, input"): boolean {
   if (event.key !== "Tab") return false;
   event.preventDefault();
-  const stops = [...box.querySelectorAll<HTMLElement>("button, input")].filter((el) => !el.hasAttribute("disabled"));
+  const stops = [...box.querySelectorAll<HTMLElement>(stop)].filter((el) => !el.hasAttribute("disabled"));
   const on = document.activeElement;
   const at = stops.findIndex((el) => el === on);
   if (at >= 0) {

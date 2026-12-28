@@ -65,6 +65,8 @@ pub enum HoldAction {
     AddFavorite,
     /// Takes the folder out of the favourites.
     RemoveFavorite,
+    /// Puts the program in the toolbar, by the window that adds one.
+    AddShortcut,
     /// Ctrl F2.
     ViewDetails,
     /// Ctrl F1.
@@ -89,7 +91,7 @@ pub enum HoldAction {
     CompareFiles,
 }
 
-const ACTIONS: [HoldAction; 31] = [
+const ACTIONS: [HoldAction; 32] = [
     HoldAction::Cut,
     HoldAction::Copy,
     HoldAction::Paste,
@@ -121,6 +123,7 @@ const ACTIONS: [HoldAction; 31] = [
     HoldAction::GroupBy(GroupBy::Git),
     HoldAction::GoToFolder,
     HoldAction::CompareFiles,
+    HoldAction::AddShortcut,
 ];
 
 impl HoldAction {
@@ -329,6 +332,15 @@ pub fn compare_files_row() -> ExtraItem {
     ExtraItem::action(
         HoldAction::CompareFiles,
         "Comparer les deux fichiers",
+        before_properties(),
+    )
+}
+
+/// « Ajouter aux raccourcis… », on a program, at the top of the block of « Étiquette ▸ ».
+pub fn add_shortcut_row() -> ExtraItem {
+    ExtraItem::action(
+        HoldAction::AddShortcut,
+        "Ajouter aux raccourcis…",
         before_properties(),
     )
 }

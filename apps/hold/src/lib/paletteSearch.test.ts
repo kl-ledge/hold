@@ -14,6 +14,7 @@ const view: PaletteView = {
     line("sortName", "Révolte", "Affichage"),
   ],
   recent: [4, 2, 0],
+  programs: [],
 };
 const labels = (rows: PaletteRow[]) => rows.map((r) => (r.kind === "head" ? `# ${r.text}` : r.line.label));
 
@@ -34,7 +35,7 @@ test("nothing typed: the last used that can run, then the others by category, th
   ]);
   expect(rows[1]).toMatchObject({ category: "Fichiers" });
   expect(rows[4]).toMatchObject({ category: "" });
-  expect(labels(paletteRows({ ...view, recent: [] }, ""))[0]).toBe("# Navigation");
+  expect(labels(paletteRows({ ...view, recent: [], programs: [] }, ""))[0]).toBe("# Navigation");
 });
 
 test("the names that start with the text first, then the starts of words, then inside; no heading", () => {

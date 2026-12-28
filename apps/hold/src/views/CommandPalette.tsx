@@ -2,7 +2,8 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { matchKey, pressOf } from "../lib/keyboard";
 import { paletteRows, type PaletteRow } from "../lib/paletteSearch";
 import { keepRunOffPanes } from "../lib/secondPress";
-import type { Action, KeyBinding, PaletteView, TabView } from "../lib/snapshot";
+import type { Action, KeyBinding, PaletteView, ShortcutView, TabView } from "../lib/snapshot";
+import { ShortcutIcon } from "./ShortcutIcon";
 
 /** How many lines PgPréc and PgSuiv go. */
 const PAGE = 12;
@@ -44,7 +45,7 @@ function Where({ tab, place }: { tab: TabView; place: string }) {
  * the palette's own key closes it. It always opens empty.
  * @param props - `view`, the snapshot's `palette`; `keymap`, for its own key; `tab`, the active tab, that the action acts
  * on; `place`, its folder as the person reads it (a server's by its address, `sftp://vps-prod/depot`, never
- * `<sftp c1>/depot`), `tab.path` when absent; `onRun`, an action chosen; `onClose`.
+ * `<sftp c1>/depot`), `tab.path` when absent; `onRun`, an action chosen; `onProgram`, a program of the toolbar chosen; `onClose`.
  * @returns The palette over the panes.
  */
 export function CommandPalette({
@@ -53,6 +54,7 @@ export function CommandPalette({
   tab,
   place,
   onRun,
+  onProgram,
   onClose,
 }: {
   view: PaletteView;
@@ -60,6 +62,7 @@ export function CommandPalette({
   tab: TabView | null;
   place?: string;
   onRun: (action: Action) => void;
+  onProgram: (program: ShortcutView) => void;
   onClose: () => void;
 }) {
   const [text, setText] = useState("");
@@ -80,7 +83,9 @@ export function CommandPalette({
   }, [at, rows]);
 
   const run = (row: Extract<PaletteRow, { kind: "line" }> | undefined) => {
-    if (row && row.line.off === "") onRun(row.line.action);
+    if (!row || row.line.off !== "") return;
+    if ("program" in row.runs) onProgram(row.runs.program);
+    else onRun(row.runs.action);
   };
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (event.nativeEvent.isComposing) return;
@@ -118,8 +123,8 @@ export function CommandPalette({
             aria-expanded="true"
             aria-controls="hold-pal-list"
             aria-activedescendant={at >= 0 ? `hold-pal-${at}` : undefined}
-            aria-label="Chercher une fonction"
-            placeholder="Chercher une fonction"
+            aria-label="Chercher une fonction ou un programme"
+            placeholder="Chercher une fonction ou un programme"
             spellCheck={false}
             autoComplete="off"
             value={text}
@@ -129,7 +134,7 @@ export function CommandPalette({
             }}
           />
         </div>
-        <div ref={list} id="hold-pal-list" role="listbox" aria-label="Fonctions" className="hold-pal-list">
+        <div ref={list} id="hold-pal-list" role="listbox" aria-label="Fonctions et programmes" className="hold-pal-list">
           {rows.map((row) => {
             if (row.kind === "head")
               return (
@@ -143,7 +148,7 @@ export function CommandPalette({
             return (
               <div
                 // (an action used lately is there twice)
-                key={`${i < view.recent.length && text === "" ? "last:" : ""}${line.label}`}
+                key={`${i < view.recent.length && text === "" ? "last:" : ""}${"program" in row.runs ? `program:${row.runs.program.at}` : line.label}`}
                 id={`hold-pal-${i}`}
                 role="option"
                 aria-selected={i === at}
@@ -151,7 +156,14 @@ export function CommandPalette({
                 className={`hold-pal-row${i === at ? " is-cursor" : ""}${off ? " is-off" : ""}`}
                 onClick={() => run(row)}
               >
-                <Name text={line.label} hits={row.hits} />
+                {"program" in row.runs ? (
+                  <span className="hold-pal-program">
+                    <ShortcutIcon item={row.runs.program} />
+                    <Name text={line.label} hits={row.hits} />
+                  </span>
+                ) : (
+                  <Name text={line.label} hits={row.hits} />
+                )}
                 <span className="hold-pal-cat">{line.off || row.category}</span>
                 <span className="hold-pal-key">{line.keys}</span>
               </div>
@@ -159,7 +171,7 @@ export function CommandPalette({
           })}
           {rows.length === 0 && (
             <div role="status" className="hold-pal-none">
-              <b>Aucune fonction trouvée</b>
+              <b>Rien trouvé</b>
               Rien ne contient « {text.trim()} ».
             </div>
           )}

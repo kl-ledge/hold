@@ -77,6 +77,11 @@ fn state() -> Core {
             ),
             Favorite::folder("Documents", r"C:\Users\moi\Documents"),
         ]),
+        shortcuts: serde_json::json!([
+            { "function": "folderSizes" },
+            { "separator": true },
+            { "name": "Éditeur", "program": r"C:\Outils\editeur.exe", "give": "folder" },
+        ]),
         ..Settings::default()
     };
     let mut core = Core::new(settings, PathBuf::from(r"C:\Users\moi"), Env::plain());

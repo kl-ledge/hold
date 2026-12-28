@@ -168,3 +168,30 @@ test("a refusal with words says them, without the edge; one without words draws 
   rerender(<DragPicture show={{ x: 0, y: 0, count: 1, edge, hint: { kind: "refused", refusal: "alreadyThere", text: null } }} />);
   expect(document.querySelector(".l8-drag")).toBeNull();
 });
+
+test("the toolbar takes one program at a time, at the place pointed at", async () => {
+  document.body.innerHTML = `<div class="sc-bar" data-rev="7"><button data-item="0"></button><button data-item="4"></button></div>`;
+  const [first, last] = [...document.querySelectorAll<HTMLElement>("[data-item]")];
+  first!.getBoundingClientRect = () => new DOMRect(0, 0, 30, 28);
+  last!.getBoundingClientRect = () => new DOMRect(32, 0, 30, 28);
+  document.elementFromPoint = () => document.querySelector(".sc-bar");
+  render(<DragDrop />);
+  await act(async () => undefined);
+  const position = { x: 20, y: 5 };
+  const says = () => document.querySelector(".l8-drag-say")?.textContent;
+  await fire({ type: "enter", paths: ["C:\\a.txt"], position });
+  expect(says()).toContain("Seuls les programmes vont dans la barre");
+  await fire({ type: "drop", position });
+  await fire({ type: "enter", paths: ["C:\\a.exe", "C:\\b.exe"], position });
+  expect(says()).toContain("Un seul programme à la fois");
+  await fire({ type: "drop", position });
+  expect(invoke.mock.calls.filter(([cmd]) => cmd === "shortcut_form")).toEqual([]);
+  await fire({ type: "enter", paths: ["C:\\Outils\\HxD.exe"], position });
+  expect(says()).toContain("aux raccourcis");
+  expect(document.querySelector(".sc-mark")).toBeTruthy();
+  await fire({ type: "drop", position });
+  expect(invoke.mock.calls.filter(([cmd]) => cmd === "shortcut_form")).toEqual([
+    ["shortcut_form", { rev: 7, at: null, before: 4, file: "C:\\Outils\\HxD.exe" }],
+  ]);
+  expect(invoke.mock.calls.some(([cmd]) => cmd === "drop_hint")).toBe(false);
+});

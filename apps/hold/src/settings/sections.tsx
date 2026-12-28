@@ -426,6 +426,19 @@ const panes: Section = {
             ),
           },
           {
+            id: "shortcutBar",
+            label: "Barre de raccourcis",
+            sub: "Vos fonctions et vos programmes, sous la barre de titre",
+            controls: (
+              <Toggle
+                label="Barre de raccourcis"
+                on={settings.values.shortcutBar}
+                disabled={locked}
+                onFlip={(value) => apply({ key: "shortcutBar", value })}
+              />
+            ),
+          },
+          {
             id: "functionBar",
             label: "Barre des touches de fonction",
             sub: "F3 Voir … F8 Supprimer, sous les volets",
