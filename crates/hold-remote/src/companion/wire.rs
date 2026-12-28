@@ -12,7 +12,7 @@ use std::io::{self, BufRead, Write};
 use hold_core::entry::{Entry, EntryKind};
 use hold_core::listing::ListError;
 use hold_core::ops::Stamp;
-use hold_core::remote::{Health, Refusal};
+use hold_core::remote::{Health, Refusal, Secret};
 use hold_engine::remote::RemoteError;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -53,6 +53,13 @@ fn is_zero(n: &u32) -> bool {
     *n == 0
 }
 
+/// The secret of `Connect`, as the frame carries it to the program: the one place it is
+/// written ([`Secret`] has no `Serialize` of its own).
+#[allow(clippy::ref_option)] // (serde's signature)
+fn exposed<S: serde::Serializer>(secret: &Option<Secret>, out: S) -> Result<S::Ok, S::Error> {
+    secret.as_ref().map(Secret::expose).serialize(out)
+}
+
 /// What a frame says: the requests of hold.exe, the pieces and acks of a file both ways, and
 /// the companion's answers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -67,7 +74,10 @@ pub enum Body {
     Connect {
         connection: Value,
         connection_id: String,
-        secret: Option<String>,
+        /// Written on the pipe only: its `Debug` is `•••`, as everywhere (plan, « aucun secret
+        /// dans un Debug »).
+        #[serde(serialize_with = "exposed")]
+        secret: Option<Secret>,
         trust: Option<String>,
     },
     /// Closes a session; nothing answers.
@@ -552,6 +562,26 @@ mod tests {
         send(&mut pipe, 9, &connect, &[]).unwrap();
         let (h, _) = receive(&mut io::Cursor::new(pipe)).unwrap().unwrap();
         assert_eq!((h.id, h.body), (9, connect));
+    }
+
+    /// The secret of `Connect` crosses the pipe, and never shows in a `Debug` (review-qa, m4).
+    #[test]
+    fn a_connection_s_secret_crosses_but_never_shows() {
+        let connect = Body::Connect {
+            connection: serde_json::json!({ "kind": "s3", "name": "aws-perso" }),
+            connection_id: "c3".into(),
+            secret: Some(Secret::new("cle-secrete-7Xq")),
+            trust: None,
+        };
+        assert!(!format!("{connect:?}").contains("cle-secrete-7Xq"));
+        assert!(format!("{connect:?}").contains("•••"));
+        let mut pipe = Vec::new();
+        send(&mut pipe, 9, &connect, &[]).unwrap();
+        let (h, _) = receive(&mut io::Cursor::new(pipe)).unwrap().unwrap();
+        let Body::Connect { secret, .. } = h.body else {
+            panic!("a connection");
+        };
+        assert_eq!(secret.as_ref().map(Secret::expose), Some("cle-secrete-7Xq"));
     }
 
     #[test]

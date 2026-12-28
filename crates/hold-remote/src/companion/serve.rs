@@ -345,7 +345,7 @@ fn connect(
     shared: &Shared,
     connection: Value,
     id: &str,
-    secret: Option<String>,
+    secret: Option<Secret>,
     trust: Option<String>,
     flow: &Flow<'_>,
 ) -> Body {
@@ -356,7 +356,6 @@ fn connect(
             },
         };
     };
-    let secret = secret.map(Secret::new);
     let request = flow.id;
     let opened = shared.source.connect(
         &connection,

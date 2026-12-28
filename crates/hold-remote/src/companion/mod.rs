@@ -154,7 +154,7 @@ impl RemoteSource for Companion {
             .call(&Body::Connect {
                 connection: connection.write(),
                 connection_id: connection.id.to_string(),
-                secret: secret.map(|s| s.expose().to_string()),
+                secret: secret.cloned(),
                 trust: trust.map(str::to_string),
             })
             .ok_or(Refusal::ComponentSilent)?;
