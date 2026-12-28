@@ -115,8 +115,12 @@ impl BadCertificate {
         }
     }
 
-    /// « Nom »: all its names, « , » between them, nothing cut (`*.autre.fr, autre.fr`).
+    /// « Nom »: all its names, « , » between them, nothing cut (`*.autre.fr, autre.fr`);
+    /// « Noms illisibles » when none could be read (the owner's words, 07:34Z).
     pub fn name(&self) -> String {
+        if self.names.is_empty() {
+            return "Noms illisibles".to_string();
+        }
         self.names.join(", ")
     }
 
@@ -152,6 +156,11 @@ impl BadCertificate {
 
 fn reason_text(r: &CertReason) -> String {
     match r {
+        // (no name read: what it is not for, the owner's words)
+        CertReason::WrongName {
+            issued_for,
+            expected,
+        } if issued_for.is_empty() => format!("Le certificat n'est pas émis pour {expected}."),
         CertReason::WrongName {
             issued_for,
             expected,
@@ -350,6 +359,31 @@ mod tests {
         assert!(at(&five).text(CertFor::Ftp).ends_with(
             ", pas pour 192.0.2.99. Hold ne s'est pas connecté, et ne passe jamais en FTP sans chiffrement à votre place."
         ));
+    }
+
+    /// No name read (a certificate unreadable, or its names unreadable and no common name):
+    /// what it is not for, and « Noms illisibles ».
+    #[test]
+    fn a_certificate_without_a_name_read_says_what_it_is_not_for() {
+        let b = BadCertificate {
+            host: "192.0.2.99".into(),
+            names: Vec::new(),
+            ..bad(vec![CertReason::WrongName {
+                issued_for: Vec::new(),
+                expected: "192.0.2.99".into(),
+            }])
+        };
+        assert_eq!(b.title(), "Le certificat de 192.0.2.99 n'est pas valide");
+        assert_eq!(b.name(), "Noms illisibles");
+        assert!(b.name_at_fault());
+        assert_eq!(
+            b.text(CertFor::Ftp),
+            "Le certificat n'est pas émis pour 192.0.2.99. Hold ne s'est pas connecté, et ne passe jamais en FTP sans chiffrement à votre place."
+        );
+        assert_eq!(
+            b.text(CertFor::Other),
+            "Le certificat n'est pas émis pour 192.0.2.99. Hold ne s'est pas connecté."
+        );
     }
 
     #[test]

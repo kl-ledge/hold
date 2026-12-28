@@ -697,6 +697,34 @@ mod tests {
         }
     }
 
+    /// Self-signed with no name at all, neither `subjectAltName` nor common name (its subject
+    /// `O=Essai`), valid from 28/12/2026 to 25/12/2036 (openssl, its key thrown away).
+    const NO_NAME: &[u8] = include_bytes!("../tests/data/sans-nom.der");
+
+    /// Its dates read, no name: Windows says the name is wrong, and the window says what it is
+    /// not for (the owner's words, 07:34Z).
+    #[test]
+    fn a_certificate_with_its_dates_and_no_name_read_says_what_it_is_not_for() {
+        let digest: [u8; 32] = Sha256::digest(NO_NAME).into();
+        let bad = describe(
+            NO_NAME,
+            "192.0.2.99",
+            secs(2027, 6, 1),
+            &CertificateError::NotValidForName,
+            &digest,
+            false,
+        );
+        assert!(bad.names.is_empty());
+        assert_eq!(bad.valid(), "du 28/12/2026 au 25/12/2036");
+        assert_eq!(bad.name(), "Noms illisibles");
+        assert!(bad.name_at_fault());
+        assert_eq!(bad.title(), "Le certificat de 192.0.2.99 n'est pas valide");
+        assert!(
+            bad.text(certificate::CertFor::Ftp)
+                .starts_with("Le certificat n'est pas émis pour 192.0.2.99. ")
+        );
+    }
+
     /// A refusal as the platform's verifier gives a code of Windows it does not name: its
     /// words in an `OtherError`.
     fn other_error(words: &str) -> CertificateError {
