@@ -44,6 +44,15 @@ Les choix ci-dessous sont ceux du plan (« Laissé à l'équipe », choix 1 à 7
   - il accepte un connecteur HTTP fourni par Hold (vérificateur de Windows, certificat de confiance) ;
   - il ajoute moins de 6 Mo à `hold.exe`.
 - **Repli** si l'un des trois manque : un client mince sur `reqwest` (déjà dans `Cargo.lock`), la signature par `aws-sigv4` et `quick-xml`, avec les profils à clés et `credential_process` seulement. Il est annoncé à pilot-lead avant d'être écrit, et cet ADR est alors mis à jour.
+- **Changé avant la PR 10 (choix du propriétaire, 2026-12-27) :** le SDK et les sessions S3 tournent dans un programme à part, `hold-s3.exe`, posé à côté de `hold.exe` ; `hold.exe` ne lie pas le SDK. Voir « Le compagnon S3 ». Dans la v0.9.12, l'installeur pose toujours `hold-s3.exe` avec `hold.exe`, sans case ni écran (décision du 2026-12-28) ; sans lui, une connexion S3 dit que le composant est absent (`Refusal::ComponentMissing`) et rien ne démarre.
+- **Constaté dans la PR 10 (2026-12-28) :**
+  - sans `aws-lc-rs` : vrai. Le SDK est pris sans ses fonctions par défaut (son client HTTPS par défaut est sur `aws-lc-rs`), avec `hyper-rustls` sur `ring` ; aucune crate `aws-lc` dans `Cargo.lock` ;
+  - le connecteur HTTP de Hold : vrai. `crates/hold-s3/src/https.rs` donne au SDK un connecteur dont les certificats sont vérifiés par `hold_remote::tls` (vérificateur de Windows, certificat de confiance par son empreinte), comme FTPS ;
+  - retenus : `aws-sdk-s3` **1.167.0** et `aws-config` **1.15.0** ;
+  - le poids : il ne porte plus sur `hold.exe`, qui ne lie pas le SDK, mais sur `hold-s3.exe`. Mesuré le 2026-12-28 sur ce PC par une construction release comme `release.yml` (sans la clé de mise à jour), chaque arbre dans son propre dossier cible : `cargo build --release --locked -p hold-mcp -p hold-s3`, puis, dans `apps/hold`, `pnpm exec tauri build --bundles nsis --config src-tauri/tauri.bundle.conf.json`. Sans S3, sur `main` `350e1049` ; avec S3, sur la tête de la PR 10 `21f6618d` et l'empaquetage de `hold-s3.exe` au-dessus :
+    - **`hold-s3.exe` : 13,49 Mio** (14 145 024 octets), au-delà des 6 Mo prévus pour `hold.exe`, mais dans un programme à part ;
+    - `hold.exe` : 39 325 184 octets sans S3, 39 122 432 avec. S3 ne lui ajoute rien de mesurable : les 198 Kio de moins viennent des autres changements de la PR, que ce relevé ne sépare pas ;
+    - l'installeur NSIS : de 11 359 940 à 14 973 513 octets (+3,45 Mio), `hold-s3.exe` compressé.
 
 ### FTP et FTPS : `suppaftp`
 
@@ -55,6 +64,13 @@ Les choix ci-dessous sont ceux du plan (« Laissé à l'équipe », choix 1 à 7
   - il ajoute 5 crates à `Cargo.lock` (`suppaftp`, `lazy-regex` et sa macro, `pin-project` et sa macro), sous licence MIT ou Apache-2.0, permises par `deny.toml` ;
   - Hold lit `MLSD` lui-même (le lecteur de la crate refuse `type=OS.unix=slink`) et n'utilise celui de la crate que pour `LIST` ;
   - **poids sur `hold.exe` : +1,33 Mio** (1 397 248 octets, de 33 389 056 à 34 786 304), sous la limite de 6 Mo. Mesuré le 2026-12-27 sur ce PC par `tools/win/hold-build cargo build --release -p hold` (profil `release` du dépôt : `lto = "thin"`, `strip`), deux fois depuis le même arbre : tel quel, puis avec `hold-remote` relié à l'application par un appel à `Ftp::connect` gardé par `black_box`. Ce relais n'a pas été commité : l'application ne dépend pas encore de `hold-remote`. Le chiffre compte tout ce que FTP apporte et que `hold.exe` n'avait pas (`suppaftp`, le module `ftp`, `rustls` et `ring` côté client, le runtime de `hold-remote`), sans SFTP ni S3.
+
+### Le compagnon S3 : `hold-s3.exe` et son protocole
+
+- `hold.exe` démarre `hold-s3.exe` à la première connexion S3 : le programme est cherché à côté de `hold.exe`, lancé sans console (`CREATE_NO_WINDOW`), sa sortie d'erreur jetée. S'il meurt, la connexion suivante le relance. `hold_remote::companion::Companion` est la `RemoteSource` de `hold.exe` pour S3 : les sessions sont celles du programme, portées par le protocole.
+- Le protocole (`hold_remote::companion::wire`) passe par l'entrée et la sortie standard du programme. Chaque trame est une ligne JSON, suivie, quand elle l'annonce, d'un morceau de fichier brut (256 Kio au plus). Chaque requête a son numéro, que portent ses réponses, ses morceaux et leurs accusés. Huit morceaux au plus partent devant leurs accusés, dans les deux sens : aucun côté n'en garde beaucoup en mémoire, et un fichier lent n'arrête pas les autres.
+- Sa version, `wire::VERSION`, est **3**. Les versions 1 et 2 n'ont jamais été livrées : la 2 est montée avec Maj F5 sur S3 (`Duplicate`) et la reprise des envois, la 3 avec la trame `Alive`. `hold.exe` envoie `Hello` avec sa version, et le programme répond `Hi` avec la sienne : un programme d'une autre version n'est pas utilisé. Sans réponse à `Hello` en 5 s, le composant est muet (`Refusal::ComponentSilent`). Une requête sans trame pendant 60 s fait tenir le programme pour perdu : les délais du service (20 s par requête) tiennent dedans, et une requête longue envoie `Alive` toutes les 15 s.
+- Le seul secret du protocole est la clé secrète que porte `Connect`, sur le tube entre les deux programmes : jamais en ligne de commande, dans un fichier ou un journal.
 
 ### TLS : `rustls` et le vérificateur de Windows
 
@@ -70,6 +86,7 @@ Les choix ci-dessous sont ceux du plan (« Laissé à l'équipe », choix 1 à 7
 - SMB n'utilise pas ce runtime : il reste en Win32 synchrone sur les fils du moteur.
 - Écart de forme avec la spec (« une session par connexion, sur son propre fil ») : une tâche au lieu d'un fil du système. La garantie est la même : un serveur muet ne retient que sa tâche, et les délais s'appliquent par session.
 - Écartés : un fil du système par session (`russh` et le SDK d'AWS sont asynchrones : il faudrait un runtime par fil) ; un processus d'aide comme `--convert-helper` (rien de natif qui puisse planter, et les secrets passeraient d'un processus à l'autre).
+- **Revu pour S3 (choix du propriétaire, 2026-12-27) :** S3 tourne dans un programme à part, `hold-s3.exe` (« Le compagnon S3 »), pour que `hold.exe` ne porte pas le SDK. La clé secrète passe donc d'un processus à l'autre, sur le tube entre les deux seulement. `hold-s3.exe` fait tourner le même runtime de `hold-remote`. SMB, SFTP et FTP restent dans `hold.exe`.
 
 ### Les secrets : le Gestionnaire d'identification de Windows
 
@@ -90,7 +107,7 @@ Les choix ci-dessous sont ceux du plan (« Laissé à l'équipe », choix 1 à 7
 
 ## Conséquences
 
-- Nouvelles dépendances : `russh`, `russh-sftp`, `aws-sdk-s3`, `aws-config` (ou le repli), `suppaftp`. Leurs licences sont vérifiées par `cargo deny` dans la PR qui les ajoute ; une licence non permise remonte à pilot-lead.
+- Nouvelles dépendances : `russh`, `russh-sftp`, `aws-sdk-s3`, `aws-config` (dans `hold-s3.exe` seulement), `suppaftp`. Leurs licences sont vérifiées par `cargo deny` dans la PR qui les ajoute ; une licence non permise remonte à pilot-lead.
 - Tout reste sur `ring` : aucune chaîne C de plus à construire sous MSVC, sauf si une PR le mesure autrement.
 - Les tests sans Windows passent par des doubles en mémoire et par des conteneurs locaux sur le sous-réseau `10.80.15.0/24`, déclaré à la main (règle de l'équipe).
 
