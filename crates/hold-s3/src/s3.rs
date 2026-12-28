@@ -1168,8 +1168,14 @@ impl Session for S3Session {
             if others {
                 return Err(RemoteError::Denied("le dossier n'est pas vide".into()));
             }
-            if out.contents().is_empty() {
+            let Some(own) = out.contents().first() else {
                 return Ok(());
+            };
+            // an object `photos/` that holds bytes (another tool made it) is data: never
+            // deleted, and the folder stays with it (spec l.367; v0.9.12, design-ux)
+            let size = own.size().unwrap_or(0).max(0) as u64;
+            if size > 0 {
+                return Err(RemoteError::Denied(kept_object(&marker, size)));
             }
             self.client
                 .delete_object()
@@ -1699,9 +1705,32 @@ fn fill(data: &mut dyn Read, buf: &mut [u8]) -> Result<usize, RemoteError> {
     Ok(n)
 }
 
+/// What the card says of a folder's own object that holds bytes, left with its folder
+/// (design-ux, 2026-12-28): « photos/ contient aussi un objet S3 de 12 Ko : il est gardé, et le
+/// dossier avec lui. »
+fn kept_object(marker: &str, size: u64) -> String {
+    let name = marker
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or(marker);
+    format!(
+        "{name}/ contient aussi un objet S3 de {} : il est gardé, et le dossier avec lui.",
+        hold_core::format::size_fr(size)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_s_own_object_is_named_with_its_size() {
+        assert_eq!(
+            kept_object("vacances/photos/", 12 * 1024),
+            "photos/ contient aussi un objet S3 de 12,0\u{a0}Ko : il est gardé, et le dossier avec lui."
+        );
+    }
 
     #[test]
     fn a_path_is_a_bucket_and_a_key() {

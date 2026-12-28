@@ -313,6 +313,38 @@ fn a_creation_never_replaces_and_a_rename_never_overwrites() {
 
 #[test]
 #[ignore = "needs MinIO: tools/remote-test/up.sh"]
+fn a_folder_s_own_object_that_holds_bytes_is_never_deleted() {
+    let (s, b) = bucket("objet-dossier");
+    // `photos/` made by another tool with 12 bytes in it: data, not a marker
+    sdk(|c| {
+        let b = b.clone();
+        async move {
+            c.put_object()
+                .bucket(&b)
+                .key("photos/")
+                .body(b"douze octets".to_vec().into())
+                .send()
+                .await
+                .expect("object put");
+        }
+    });
+    let dir = format!("/{b}/photos");
+    assert_eq!(
+        s.remove_dir(&dir),
+        Err(RemoteError::Denied(
+            "photos/ contient aussi un objet S3 de 12\u{a0}o : il est gardé, et le dossier avec lui."
+                .into()
+        ))
+    );
+    assert!(s.stat(&dir).unwrap().unwrap().dir, "the folder stays");
+    // its empty marker goes as before
+    s.make_dir(&format!("/{b}/vide")).unwrap();
+    s.remove_dir(&format!("/{b}/vide")).unwrap();
+    assert_eq!(s.stat(&format!("/{b}/vide")).unwrap(), None);
+}
+
+#[test]
+#[ignore = "needs MinIO: tools/remote-test/up.sh"]
 fn a_big_file_goes_up_in_parts_and_reads_back_from_a_range() {
     let (s, b) = bucket("gros");
     let big: Vec<u8> = (0..(20 * 1024 * 1024u32))
