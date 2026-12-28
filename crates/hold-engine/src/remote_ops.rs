@@ -199,12 +199,8 @@ pub(crate) fn fatal(error: &RemoteError) -> Outcome {
     }
 }
 
-/// Deletes `path` on the server, a folder with all it holds: all of it read first, then
-/// deleted, so that a part that cannot be read leaves everything there ([`Delete::Unreadable`],
-/// spec l.371); the deletion stops at the first refusal.
-fn delete_all(session: &dyn Session, path: &str, ctl: &OpCtl) -> Result<(), Delete> {
-    let mut all = Vec::new();
-    gather(session, path, ctl, &mut all)?;
+/// Deletes what [`gather`] read, in its order; stops at the first refusal.
+fn remove_all(session: &dyn Session, all: Vec<(String, bool)>, ctl: &OpCtl) -> Result<(), Delete> {
     for (at, dir) in all {
         if ctl.cancelled() {
             return Err(Delete::Failed(RemoteError::Cancelled));
@@ -219,7 +215,7 @@ fn delete_all(session: &dyn Session, path: &str, ctl: &OpCtl) -> Result<(), Dele
     Ok(())
 }
 
-/// Why [`delete_all`] did not.
+/// Why a deletion on a server did not (spec l.371).
 #[derive(Debug)]
 enum Delete {
     /// A folder in it could not be read: nothing was deleted.
@@ -419,39 +415,67 @@ fn run_remote(this: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
             return remote_edit::send_back(this, edition, file, ctl);
         }
         Work::Delete { sources, seen } => {
+            // the whole operation read first: a part of any item that cannot be read refuses
+            // it all, before anything is deleted (spec l.371)
+            let mut read = Vec::new();
             for Source { path, name, .. } in sources {
                 let (session, at) = match this.session(path) {
                     Some(Ok(found)) => found,
                     Some(Err(e)) => return fatal(&e),
                     None => return fatal(&RemoteError::Unsupported),
                 };
-                // (an agent's deletion: only what it saw. A server gives no file number, so a
-                // folder is never known for sure: it goes only while empty)
-                if let Some((_, was)) = seen.iter().find(|(p, _)| p == path) {
-                    match delete_seen(session.as_ref(), &at, Some(was)) {
-                        Ok(true) => {}
-                        Ok(false) => outcome.changed += 1,
-                        Err(e) => outcome.failed.push(failure(name, &e)),
+                // (an agent's deletion: only what it saw, read when it goes)
+                let all = if seen.iter().any(|(p, _)| p == path) {
+                    None
+                } else {
+                    let mut all = Vec::new();
+                    Some(gather(session.as_ref(), &at, ctl, &mut all).map(|()| all))
+                };
+                read.push((path, name, session, at, all));
+            }
+            let unreadable_ones: Vec<&String> = (read.iter())
+                .filter(|(.., all)| matches!(all, Some(Err(Delete::Unreadable))))
+                .map(|(_, name, ..)| *name)
+                .collect();
+            let cancelled = (read.iter())
+                .any(|(.., all)| matches!(all, Some(Err(Delete::Failed(RemoteError::Cancelled)))));
+            if !unreadable_ones.is_empty() {
+                outcome
+                    .failed
+                    .extend(unreadable_ones.into_iter().map(|n| unreadable(n)));
+            } else if cancelled {
+                outcome.cancelled = true;
+            } else {
+                for (path, name, session, at, all) in read {
+                    // (a server gives no file number, so a folder seen is never known for
+                    // sure: it goes only while empty)
+                    let Some(all) = all else {
+                        let was = seen.iter().find(|(p, _)| p == path).map(|(_, w)| w);
+                        match delete_seen(session.as_ref(), &at, was) {
+                            Ok(true) => {}
+                            Ok(false) => outcome.changed += 1,
+                            Err(e) => outcome.failed.push(failure(name, &e)),
+                        }
+                        continue;
+                    };
+                    match all.and_then(|all| remove_all(session.as_ref(), all, ctl)) {
+                        Ok(()) => {}
+                        Err(Delete::Unreadable) => outcome.failed.push(unreadable(name)),
+                        Err(Delete::Failed(RemoteError::Cancelled)) => {
+                            outcome.cancelled = true;
+                            break;
+                        }
+                        // (already gone: a failure as before, and said, for the old files a
+                        // replacement kept, which the list takes as deleted — PR 8b3. Only the
+                        // item itself: a file inside it gone meanwhile is a failure of the item)
+                        Err(Delete::Failed(e @ RemoteError::NotFound))
+                            if matches!(session.stat(&at), Ok(None)) =>
+                        {
+                            outcome.failed.push(failure(name, &e));
+                            outcome.absent.push(path.clone());
+                        }
+                        Err(Delete::Failed(e)) => outcome.failed.push(failure(name, &e)),
                     }
-                    continue;
-                }
-                match delete_all(session.as_ref(), &at, ctl) {
-                    Ok(()) => {}
-                    Err(Delete::Unreadable) => outcome.failed.push(unreadable(name)),
-                    Err(Delete::Failed(RemoteError::Cancelled)) => {
-                        outcome.cancelled = true;
-                        break;
-                    }
-                    // (already gone: a failure as before, and said, for the old files a
-                    // replacement kept, which the list takes as deleted — PR 8b3. Only the
-                    // item itself: a file inside it gone meanwhile is a failure of the item)
-                    Err(Delete::Failed(e @ RemoteError::NotFound))
-                        if matches!(session.stat(&at), Ok(None)) =>
-                    {
-                        outcome.failed.push(failure(name, &e));
-                        outcome.absent.push(path.clone());
-                    }
-                    Err(Delete::Failed(e)) => outcome.failed.push(failure(name, &e)),
                 }
             }
         }

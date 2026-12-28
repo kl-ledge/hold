@@ -699,3 +699,41 @@ fn a_folder_a_part_of_which_cannot_be_read_is_not_deleted_at_all() {
     );
     assert_eq!(s.server.file("/var/www/site/z/b.txt").unwrap(), b"b");
 }
+
+/// m1 of the review (spec l.371, « refusée avant d'avoir rien supprimé »): with two items, a
+/// part of the second that cannot be read refuses the whole operation; the first, whole and
+/// readable, is not deleted either.
+#[test]
+fn a_part_of_one_item_that_cannot_be_read_refuses_the_whole_deletion() {
+    let s = setup(true);
+    s.server.folder(
+        "/var/www/docs",
+        vec![Entry::new("secret", EntryKind::Dir, 0, 0, 0)],
+    );
+    s.server.put("/var/www/docs/secret/c.txt", b"c");
+    s.server.refuse_listing("/var/www/docs/secret");
+    let source = |path: &str, name: &str| Source {
+        path: at(path),
+        name: name.into(),
+        is_dir: true,
+    };
+    let work = Work::Delete {
+        sources: vec![
+            source("/var/www/site", "site"),
+            source("/var/www/docs", "docs"),
+        ],
+        seen: Vec::new(),
+    };
+    let outcome = s.ops.run(&work, &ctl());
+    assert_eq!(outcome.failed.len(), 1, "{:?}", outcome.failed);
+    assert_eq!(
+        outcome.failed[0].message,
+        "Une partie de docs/ ne peut pas être lue : rien n'est supprimé."
+    );
+    assert_eq!(
+        s.server.file("/var/www/site/a.txt").unwrap(),
+        b"a",
+        "site kept"
+    );
+    assert_eq!(s.server.file("/var/www/docs/secret/c.txt").unwrap(), b"c");
+}
