@@ -199,6 +199,8 @@ pub struct RemoteConfig {
     /// Where F4 receives a server's file to change it, and sends it back from; `None` refuses
     /// it.
     pub editions: Option<crate::edition::Editions>,
+    /// Where copies from one server to another pass on this PC; `None` refuses them.
+    pub scratch: Option<crate::remote_copy::Scratch>,
 }
 
 impl RemoteConfig {
@@ -208,6 +210,7 @@ impl RemoteConfig {
             source,
             received: None,
             editions: None,
+            scratch: None,
         }
     }
 }
@@ -469,9 +472,9 @@ impl Hub {
         let (remote, received) = match config.remote {
             Some(c) => (
                 Some(Arc::new(RemoteDirs::new(results.clone(), c.source))),
-                (c.received, c.editions),
+                (c.received, c.editions, c.scratch),
             ),
-            None => (None, (None, None)),
+            None => (None, (None, None, None)),
         };
         let listed: Arc<dyn DirSource> = match &remote {
             Some(remote) => remote.clone(),
@@ -482,12 +485,15 @@ impl Hub {
         let ops_source = config.ops.map(|source| match &remote {
             Some(dirs) => {
                 let mut ops = crate::remote_ops::RemoteOps::new(source, dirs.clone());
-                let (received, editions) = received;
+                let (received, editions, scratch) = received;
                 if let Some(received) = received {
                     ops = ops.with_received(received);
                 }
                 if let Some(editions) = editions {
                     ops = ops.with_editions(editions);
+                }
+                if let Some(scratch) = scratch {
+                    ops = ops.with_scratch(scratch);
                 }
                 Arc::new(ops) as Arc<dyn OpSource>
             }

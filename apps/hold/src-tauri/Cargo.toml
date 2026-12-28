@@ -12,6 +12,8 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 hold-core.workspace = true
 hold-engine.workspace = true
+# (the remote sources that speak a network protocol: SFTP, later S3 and FTP)
+hold-remote.workspace = true
 hold-win.workspace = true
 # (one Hold: a second launch hands its folder over, see `instance`)
 tauri-plugin-single-instance = "2"
