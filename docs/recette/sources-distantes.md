@@ -192,8 +192,8 @@ Le compte, le mot de passe et l'adresse de chaque serveur sont donnés à celui 
 
 | | Geste | Attendu | Vu |
 |---|---|---|---|
-| 8b.1 | Marquer exactement deux fichiers du disque, clic droit | « Comparer les deux fichiers », juste au-dessus de « Étiquette » ; il ouvre la comparaison des deux | |
-| 8b.2 | Clic droit sur un seul fichier, puis sur une sélection de deux éléments dont un dossier | Pas de « Comparer les deux fichiers » | |
+| 8b.1 | Marquer exactement deux fichiers du disque, Ctrl K › « Comparer deux fichiers par contenu » | La comparaison des deux s'ouvre | |
+| 8b.2 | Clic droit sur deux fichiers marqués | Pas de « Comparer les deux fichiers » dans le menu : l'entrée est retirée de v0.9.12, car elle n'ouvrait rien (vu le 2026-12-28) | |
 | 8b.3 | Paramètres › Raccourcis clavier, « Comparer deux fichiers par contenu » : lui donner une touche, l'essayer sur deux fichiers marqués | La touche ouvre la même comparaison | |
 
 ## 8c. Palette et usage disque (#52, #53, #55, hors équipe : rien ne casse)
