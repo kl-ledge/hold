@@ -944,7 +944,13 @@ impl Core {
                 }
             },
         };
-        Some(Ok(at))
+        // (the folder without the `/` the field writes at its end, as a pane's path has it:
+        // one form for the copy, the probe of the rename and the names)
+        let path = match at.path.trim_end_matches('/') {
+            "" => "/".to_string(),
+            p => p.to_string(),
+        };
+        Some(Ok(RemoteLocation { path, ..at }))
     }
 
     /// Alt F5: a new archive in the other pane's folder, its name selected without its extension.
