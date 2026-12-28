@@ -222,7 +222,10 @@ fn describe(
         // names; a certificate that names nothing but its common name is left to Windows)
         let wrong = match address(host) {
             Some(ip) => !(c.dns.is_empty() && c.ips.is_empty()) && !c.ips.contains(&ip),
-            None => !c.dns.is_empty() && !c.dns.iter().any(|n| matches_name(n, host)),
+            None => {
+                !(c.dns.is_empty() && c.ips.is_empty())
+                    && !c.dns.iter().any(|n| matches_name(n, host))
+            }
         };
         if wrong {
             reasons.push(wrong_name);
@@ -635,6 +638,42 @@ mod tests {
             "{:?}",
             bad.reasons
         );
+    }
+
+    /// Self-signed for the address `192.0.2.20` only (its common name `ip.exemple.lan`), valid
+    /// from 28/12/2026 to 25/12/2036 (openssl, its key thrown away).
+    const ADDRESS_ONLY: &[u8] = include_bytes!("../tests/data/adresse-seule.der");
+
+    /// A certificate that names addresses only is not one for a name, its common name
+    /// included (a name given, the common name no longer counts).
+    #[test]
+    fn a_name_against_a_certificate_of_addresses_only_is_at_fault() {
+        let digest: [u8; 32] = Sha256::digest(ADDRESS_ONLY).into();
+        let reasons = |host: &str| {
+            describe(
+                ADDRESS_ONLY,
+                host,
+                secs(2027, 6, 1),
+                &CertificateError::UnknownIssuer,
+                &digest,
+                false,
+            )
+            .reasons
+        };
+        assert_eq!(reasons("192.0.2.20"), [CertReason::SelfSigned]);
+        for name in ["ip.exemple.lan", "srv.exemple.lan"] {
+            assert_eq!(
+                reasons(name),
+                [
+                    CertReason::WrongName {
+                        issued_for: "ip.exemple.lan".into(),
+                        expected: name.into()
+                    },
+                    CertReason::SelfSigned,
+                ],
+                "{name}"
+            );
+        }
     }
 
     /// A refusal as the platform's verifier gives a code of Windows it does not name: its
