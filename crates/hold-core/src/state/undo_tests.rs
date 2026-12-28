@@ -61,6 +61,7 @@ fn undo_redo_each_kind() {
             there: THERE,
             mismatched: false,
             free_name: "c (2).txt".into(),
+            limit: None,
         }],
     );
     core.answer_conflict(job.id, 0, ConflictChoice::Replace, false);
@@ -459,6 +460,7 @@ fn a_file_asked_twice_keeps_its_last_answer() {
         there: THERE,
         mismatched: false,
         free_name: "c (2).txt".into(),
+        limit: None,
     };
     let (un, deux) = (r"D:\un", r"D:\deux");
     core.on_op_conflicts(job.id, vec![from(un), from(deux)]);
@@ -589,6 +591,7 @@ fn an_answer_asked_again_then_cancelled_is_not_given_again() {
         there: THERE,
         mismatched: false,
         free_name: format!("{name} (2)"),
+        limit: None,
     };
     let (un, deux) = (r"E:\un", r"D:\deux");
     core.on_op_conflicts(job.id, vec![from(un, "a.txt"), from(un, "b.txt")]);

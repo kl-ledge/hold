@@ -418,6 +418,7 @@ fn agents_match_fixture() {
         },
         mismatched: false,
         free_name: "rapport (2).pdf".into(),
+        limit: None,
     };
     core.on_op_conflicts(copy, vec![conflict("rapport.pdf"), conflict("b.pdf")]);
     let delete = core.agent_ask_delete(agent, deletion(r"D:\Factures\2019", 102));

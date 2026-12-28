@@ -29,7 +29,7 @@ use hold_core::ops::names::free_name;
 use hold_core::ops::{About, Done, Failure, Mode, OnConflict, Outcome, Progress, Resolve, Source};
 use hold_core::ops::{Stamp, Work};
 use hold_core::remote::{ConnectionId, RemoteLocation};
-use hold_core::state::{Conflict, Facts, RoomChoice};
+use hold_core::state::{Conflict, Facts, LimitKind, ReplaceLimit, RoomChoice};
 use sha2::{Digest, Sha256};
 
 use crate::ops::OpCtl;
@@ -567,7 +567,7 @@ impl<'a> Run<'a> {
                 Err(e) => return Err(e),
             }
         }
-        if !session.refuses_taken_names() && session.stat(&target)?.is_some() {
+        if !session.refuses_taken_names_in(folder) && session.stat(&target)?.is_some() {
             return Err(RemoteError::Exists);
         }
         let aside = done.old.clone();
@@ -935,6 +935,21 @@ fn conflict_of(item: &Item, there: Stamp) -> Conflict {
         there,
         mismatched: there.dir,
         free_name: free,
+        limit: limit_of(&parent),
+    }
+}
+
+/// What « Remplacer » cannot promise in the folder `folder` (spec, « Remplacer, publier,
+/// annuler »): on a server whose rename overwrites a name taken, an entry made under the name
+/// during the send could be overwritten. The disk, and a server that refuses, promise.
+fn limit_of(folder: &End) -> Option<ReplaceLimit> {
+    match folder {
+        End::Server(s, at) if !s.refuses_taken_names_in(&at.path) => Some(ReplaceLimit {
+            kind: LimitKind::Overwrites,
+            connection: at.connection,
+            send_back: false,
+        }),
+        _ => None,
     }
 }
 
@@ -1024,6 +1039,41 @@ pub(crate) fn transfer(ops: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
             }),
         }
     }
+    // (from the disk to a server: the files' extra data stays behind, issue 6, as on a disk that
+    // cannot keep it, `windows::ops`)
+    let with_streams = match &folder_end {
+        End::Server(_, at) => {
+            let disk: Vec<PathBuf> = sources
+                .iter()
+                .filter(|s| RemoteLocation::from_path(&s.path).is_none())
+                .map(|s| s.path.clone())
+                .collect();
+            let Some(with) = (ops.streams)(&disk, &|| ctl.cancelled()) else {
+                return Outcome {
+                    cancelled: true,
+                    ..Outcome::default()
+                };
+            };
+            let server = server_word(at);
+            if !with.is_empty() && *mode == Mode::Move {
+                let n = with.len() as u64;
+                if ctl.quiet() {
+                    return Outcome {
+                        fatal: Some(messages::streams_kept_from_agent(n, &server)),
+                        ..Outcome::default()
+                    };
+                }
+                if !ctl.streams(n, &server) {
+                    return Outcome {
+                        cancelled: true,
+                        ..Outcome::default()
+                    };
+                }
+            }
+            Some((with, server))
+        }
+        End::Disk(_) => None,
+    };
     let copy = copy_name();
     let mut run = Run {
         ops,
@@ -1063,7 +1113,11 @@ pub(crate) fn transfer(ops: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
             .map(|(_, r)| r.clone());
         let rule = match (earlier, on_conflict) {
             (Some(r), _) => Some(r),
-            (None, OnConflict::Replace) if !there.dir => Some(Resolve::Replace),
+            // (on a server that overwrites, « Remplacer » chosen beforehand is never silent: the
+            // question is asked, with its limit, spec l.311)
+            (None, OnConflict::Replace) if !there.dir && question.limit.is_none() => {
+                Some(Resolve::Replace)
+            }
             (None, OnConflict::Skip) => Some(Resolve::Skip),
             (None, OnConflict::KeepBoth) => Some(Resolve::KeepBoth),
             _ => None,
@@ -1277,9 +1331,41 @@ pub(crate) fn transfer(ops: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
             made: made_in[top].take().map(|(_, made)| made.into()),
         });
     }
+    // a copy: said, with what it left behind (a move asked before)
+    if *mode == Mode::Copy
+        && let Some((with, server)) = &with_streams
+    {
+        let copied: Vec<&PathBuf> = run
+            .outcome
+            .done
+            .iter()
+            .filter_map(|d| match d {
+                Done::Copied { from, .. } => Some(from),
+                _ => None,
+            })
+            .collect();
+        let n = with
+            .iter()
+            .filter(|p| copied.iter().any(|top| p.starts_with(top)))
+            .count() as u64;
+        if n > 0 {
+            run.outcome.no_streams = Some(messages::streams_not_copied(n, server));
+        }
+    }
     run.outcome.verified = run.files > 0 && run.all_verified;
     run.report();
     run.outcome
+}
+
+/// The server `at` is on, for the texts of the extra data it cannot keep (issue 6): its
+/// connection's own address, `<sftp c1>`, which the view names.
+fn server_word(at: &RemoteLocation) -> String {
+    RemoteLocation {
+        path: String::new(),
+        ..at.clone()
+    }
+    .to_path()
+    .map_or_else(|| at.connection.to_string(), |p| p.display().to_string())
 }
 
 /// The top folder a copy sent to a server, and what it put in it (paths within it).

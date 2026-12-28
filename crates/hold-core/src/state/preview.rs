@@ -167,7 +167,7 @@ struct Forced {
 enum Next {
     /// The cursor's entry has not come in yet: what is shown stays.
     Wait,
-    /// On `..` (`true`), or on nothing.
+    /// On `..` or the root's row (`true`), or on nothing.
     Nothing(PathBuf, bool),
     Entry(Subject),
 }
@@ -414,7 +414,7 @@ impl Core {
         let (p, t) = self.active();
         match &self.tab(p, t).cursor.target {
             Target::Entry(name) => Some(path::join(folder, name)),
-            Target::Top | Target::Group(_) => None,
+            Target::Top | Target::Root | Target::Group(_) => None,
         }
     }
 
@@ -566,7 +566,11 @@ impl Core {
             Some(Item::None { folder: f, parent: p }) if *f == folder && *p == parent
         );
         if !same {
-            let line = parent.then(|| messages::PARENT_FOLDER.to_string());
+            let root = parent && path::is_root(&folder);
+            let line = parent.then(|| match root {
+                true => messages::root_facts(&folder).1.to_string(),
+                false => messages::PARENT_FOLDER.to_string(),
+            });
             self.preview.shown = Some(Shown {
                 token: self.new_token(),
                 item: Item::None { folder, parent },
@@ -598,7 +602,7 @@ impl Core {
                 .list
                 .entry_at(tab.cursor.row, tab.up())
                 .is_some_and(|e| e.name == *name),
-            (_, Target::Top | Target::Group(_)) => false,
+            (_, Target::Top | Target::Root | Target::Group(_)) => false,
         }
     }
 
@@ -725,6 +729,18 @@ impl Core {
                 &s.folder,
                 self.facts_of(s, &shown.facts),
                 self.icon_of(s).0,
+            ),
+            Item::None {
+                folder,
+                parent: true,
+            } if path::is_root(folder) => view(
+                &path::root_name(folder),
+                folder,
+                vec![[
+                    "Type".to_string(),
+                    messages::root_facts(folder).0.to_string(),
+                ]],
+                icons::folder_key(View::Icons).to_string(),
             ),
             Item::None { folder, parent } => view(
                 if *parent { ".." } else { "" },

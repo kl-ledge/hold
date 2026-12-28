@@ -804,6 +804,13 @@ impl OpCtl {
         Self::make_answering(false, |_| Vec::new(), back, asked)
     }
 
+    /// A handle whose « données annexes » questions are noted in `asked` (files, drive) and
+    /// answered « go on ».
+    #[cfg(test)]
+    pub(crate) fn answering_streams(asked: Arc<Mutex<Vec<(u64, String)>>>) -> Self {
+        Self::make_answering_all(false, |_| Vec::new(), None, Arc::default(), asked)
+    }
+
     /// [`answering`](Self::answering), for an agent's operation when `quiet`.
     pub(crate) fn answering_as(
         quiet: bool,
@@ -818,10 +825,21 @@ impl OpCtl {
         back: Option<Resolve>,
         asked: Arc<Mutex<Vec<(SendBackQuestion, String)>>>,
     ) -> Self {
+        Self::make_answering_all(quiet, answer, back, asked, Arc::default())
+    }
+
+    fn make_answering_all(
+        quiet: bool,
+        answer: impl Fn(&[Conflict]) -> Vec<(PathBuf, Resolve)> + Send + Sync + 'static,
+        back: Option<Resolve>,
+        asked: Arc<Mutex<Vec<(SendBackQuestion, String)>>>,
+        streams_asked: Arc<Mutex<Vec<(u64, String)>>>,
+    ) -> Self {
         struct Answers<F> {
             answer: F,
             back: Option<Resolve>,
             asked: Arc<Mutex<Vec<(SendBackQuestion, String)>>>,
+            streams_asked: Arc<Mutex<Vec<(u64, String)>>>,
             replies: Mutex<Sender<Reply>>,
         }
         impl<F: Fn(&[Conflict]) -> Vec<(PathBuf, Resolve)> + Send + Sync + 'static> OpSink for Answers<F> {
@@ -838,7 +856,8 @@ impl OpCtl {
                 let _ =
                     lock(&self.replies).send(Reply::Answer(OpAnswer::SendBack(self.back.clone())));
             }
-            fn streams(&self, _: OpId, _: u64, _: String) {
+            fn streams(&self, _: OpId, files: u64, drive: String) {
+                lock(&self.streams_asked).push((files, drive));
                 let _ = lock(&self.replies).send(Reply::Answer(OpAnswer::Streams));
             }
             fn done(&self, _: OpId, _: Outcome) {}
@@ -858,6 +877,7 @@ impl OpCtl {
                 answer,
                 back,
                 asked,
+                streams_asked,
                 replies: Mutex::new(send),
             }),
             replies: Mutex::new(replies),

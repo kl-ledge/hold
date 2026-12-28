@@ -66,6 +66,8 @@ function mediaBytes(video) {
 async function act(page, name) {
   // Ctrl K's palette: what is typed in it
   if (name in PALETTES) await page.keyboard.type(PALETTES[name]);
+  // the measure's right-click menu (decision 260), and an entry gone since
+  if (name.startsWith("mesure-menu")) await page.locator(".l8-urow").nth(1).click({ button: "right" });
   // the drives' window's complement: the cursor on raspberry; « /vp »; « /vpx », which finds nothing
   if (name === "connexionsbeaucoup") await page.locator('[data-connection="c10"]').focus();
   if (name === "connexionsfrappe" || name === "connexionsrien")

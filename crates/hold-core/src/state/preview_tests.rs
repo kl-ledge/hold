@@ -159,7 +159,13 @@ fn the_parent_row_and_an_empty_list_read_nothing() {
     let v = quick(&core);
     assert_eq!(
         (v.name.as_str(), v.content),
-        ("", Content::Info { line: None })
+        (
+            r"E:\",
+            Content::Info {
+                line: Some("Tout le lecteur".into())
+            }
+        ),
+        "the root's row"
     );
 }
 
@@ -414,9 +420,9 @@ fn quick_view_follows_the_tab_shown_and_the_list_s_changes() {
 
 #[test]
 fn a_refresh_under_way_keeps_the_preview_on_its_entry() {
-    // a drive's root has no `..`: its first row is an entry while the cursor's own comes in
+    // (while the cursor's own entry comes in, the row shown is the root's)
     let mut core = listed(r"D:\", vec![file("a.txt", 1), file("b.txt", 2)]);
-    on(&mut core, 1);
+    on(&mut core, 2);
     act(&mut core, Action::QuickView);
     let tab = tab_view(&core).id;
     let mut feed = Feed::of(&act(&mut core, Action::Refresh));
@@ -710,11 +716,11 @@ fn the_viewer_s_file_renamed_changed_or_deleted() {
 
 #[test]
 fn a_list_read_again_keeps_the_viewer_on_its_file() {
-    // at a drive's root, the first row is a file, not `..`
-    for (folder, up) in [(r"D:\x", 1), (r"D:\", 0)] {
+    // below `..`, and below a drive's root row
+    for folder in [r"D:\x", r"D:\"] {
         let all = vec![dir("docs"), file("a.txt", 1), file("b.txt", 2)];
         let mut core = listed(folder, all);
-        on(&mut core, 2 + up);
+        on(&mut core, 3);
         act(&mut core, Action::View);
         let w = core.watches().remove(0);
         let fx = core.on_changes(w.tab, w.epoch, Changes::Rescan);
@@ -742,7 +748,7 @@ fn a_list_read_again_keeps_the_viewer_on_its_file() {
 #[test]
 fn f4_in_the_list_waits_for_the_cursor_s_entry() {
     let mut core = listed(r"D:\", vec![file("a.txt", 1), file("b.txt", 2)]);
-    on(&mut core, 1);
+    on(&mut core, 2);
     let mut feed = Feed::of(&act(&mut core, Action::Refresh));
     feed.batch(&mut core, vec![file("a.txt", 1)], false);
     assert!(act(&mut core, Action::Edit).is_empty(), "not a.txt");

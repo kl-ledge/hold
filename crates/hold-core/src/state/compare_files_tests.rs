@@ -8,7 +8,7 @@ use super::tests::{dir, file, tab_view};
 use super::*;
 use crate::compare_files::RowKind;
 use crate::entry::Entry;
-use crate::keymap::Action;
+use crate::keymap::{Action, KeyPress, KeyResolve, KeyTry, match_key};
 use crate::settings::{PaneSession, Session, Settings, TabSession};
 
 fn act(core: &mut Core, action: Action) -> Effects {
@@ -109,6 +109,29 @@ fn the_cursor_of_each_pane_or_two_marked_files() {
         (job.left, job.right),
         (PathBuf::from(r"D:\a\x.txt"), PathBuf::from(r"D:\a\y.txt"))
     );
+}
+
+#[test]
+fn a_key_given_to_it_opens_the_comparison() {
+    assert!(Action::CompareFiles.is_coded());
+    let mut core = two_listed(vec![file("x.txt", 1), file("y.txt", 1)], vec![]);
+    let keys = "Ctrl+Alt+Shift+F2";
+    assert!(matches!(
+        core.keymap_try(Action::CompareFiles, 0, keys),
+        KeyTry::Free { .. }
+    ));
+    core.keymap_set(Action::CompareFiles, 0, Some(keys.into()), KeyResolve::Take);
+    let press = KeyPress {
+        key: "F2".into(),
+        code: "F2".into(),
+        ctrl: true,
+        alt: true,
+        shift: true,
+        ..KeyPress::default()
+    };
+    let action = match_key(&core.snapshot().keymap, &press).expect("the key's action");
+    act(&mut core, Action::MarkAll);
+    assert!(act(&mut core, action).compare_files.is_some());
 }
 
 #[test]

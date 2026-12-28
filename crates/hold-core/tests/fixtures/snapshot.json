@@ -1207,7 +1207,9 @@
   "keptOld": [],
   "closeUnsent": null,
   "offeredKinds": [
-    "smb"
+    "smb",
+    "sftp",
+    "ftp"
   ],
   "connectionsSettings": true,
   "ops": {

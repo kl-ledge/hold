@@ -21,6 +21,16 @@ fn opened(
     path: &str,
     entries: Vec<crate::entry::Entry>,
 ) -> Core {
+    opened_at(connection, kind, path, entries).0
+}
+
+/// [`opened`], with the attempt its session opened at.
+fn opened_at(
+    connection: serde_json::Value,
+    kind: RemoteKind,
+    path: &str,
+    entries: Vec<crate::entry::Entry>,
+) -> (Core, u64) {
     let settings = Settings {
         connections: json!([connection]),
         ..Settings::default()
@@ -50,7 +60,7 @@ fn opened(
         "opened at {path}"
     );
     feed.batch(&mut core, entries, true);
-    core
+    (core, attempt)
 }
 
 fn vps() -> serde_json::Value {
@@ -199,7 +209,10 @@ fn cards_and_the_copy_window_write_a_server_as_its_address() {
     assert_eq!(
         core.replaced_is_lost(Some(&field(r"<sftp c1>/var/www/site\")))
             .as_deref(),
-        Some("Sur vps-prod, un fichier remplacé ne va pas à la corbeille : il est perdu.")
+        Some(
+            "Sur vps-prod, un fichier créé par quelqu'un d'autre pendant l'envoi pourrait être écrasé."
+        ),
+        "its rename not known yet: the prudent line"
     );
     assert_eq!(core.replaced_is_lost(Some(&field(r"E:\Sauvegarde\"))), None);
 }
@@ -674,4 +687,172 @@ fn opening_a_kept_old_file_s_folder_goes_there() {
     let fx = core.kept_old_open_folder(&id);
     let feed = Feed::of(&fx);
     assert_eq!(feed.job.dir, PathBuf::from("<sftp c1>/etc/nginx"));
+}
+
+#[test]
+fn the_copy_window_says_the_limit_of_replace_on_a_server_that_overwrites_as_data() {
+    let settings = Settings {
+        connections: json!([vps()]),
+        ..Settings::default()
+    };
+    let env = Env {
+        secrets: Arc::new(MemoryStore::default()),
+        offered: &[RemoteKind::Sftp],
+        ..Env::plain()
+    };
+    let mut core = Core::new(settings, PathBuf::from(r"D:\Projets"), env);
+    let mut feed = Feed::of(&core.start());
+    feed.batch(&mut core, vec![dir("berth")], true);
+    let tab = tab_view(&core).id;
+    let attempt = core.connection_open(tab, C1).connect[0].attempt;
+    core.on_remote_open(C1, attempt, Ok(()));
+    let field = |value: &str| crate::ops::view::FieldView {
+        value: value.to_string(),
+        select: [0, 0],
+    };
+    let there = field(r"<sftp c1>/var/www/site\");
+    let said = Some(crate::ops::view::LimitView {
+        kind: LimitKind::Overwrites,
+        server: "vps-prod".into(),
+        send_back: false,
+    });
+    // (not known yet: said, as the engine does)
+    assert_eq!(core.replace_limit(Some(&there)), said);
+    // the field written as an address, as Ctrl L reads it (PR 40): the same server
+    assert_eq!(
+        core.replace_limit(Some(&field("sftp://vps-prod/var/www/site/"))),
+        said
+    );
+    core.on_remote_names(C1, attempt, true);
+    assert_eq!(core.replace_limit(Some(&there)), said);
+    assert_eq!(
+        serde_json::to_value(core.replace_limit(Some(&there))).unwrap(),
+        json!({ "kind": "overwrites", "server": "vps-prod", "sendBack": false })
+    );
+    // a late answer is not taken
+    core.on_remote_names(C1, attempt + 7, false);
+    assert_eq!(core.replace_limit(Some(&there)), said);
+    // its rename refuses a name taken: « Remplacer » promises, nothing said
+    core.on_remote_names(C1, attempt, false);
+    assert_eq!(core.replace_limit(Some(&there)), None);
+    // a disk: nothing
+    assert_eq!(core.replace_limit(Some(&field(r"E:\Sauvegarde\"))), None);
+}
+
+#[test]
+fn whether_a_server_overwrites_is_asked_when_the_copy_window_opens_toward_it_once() {
+    let settings = Settings {
+        connections: json!([vps()]),
+        ..Settings::default()
+    };
+    let env = Env {
+        secrets: Arc::new(MemoryStore::default()),
+        offered: &[RemoteKind::Sftp],
+        ..Env::plain()
+    };
+    let mut core = Core::new(settings, PathBuf::from(r"D:\Projets"), env);
+    let mut feed = Feed::of(&core.start());
+    feed.batch(&mut core, vec![dir("berth")], true);
+    let tab = tab_view(&core).id;
+    let attempt = core.connection_open(tab, C1).connect[0].attempt;
+    // browsing it asks nothing (asking writes two test names)
+    let fx = core.on_remote_open(C1, attempt, Ok(()));
+    assert!(fx.probe_names.is_empty());
+    let a = crate::ops::Source::new(std::path::Path::new(r"D:\Projets"), "a.txt", false);
+    let toward = |core: &mut Core| {
+        // (one pane: the window offers the pane's own folder, the server's)
+        let (p, t) = core.locate(tab).unwrap();
+        core.open_transfer_of(p, t, crate::ops::Mode::Copy, vec![a.clone()]);
+        let mut fx = Effects::default();
+        core.ask_names_for_dialog(&mut fx);
+        let shown = core.dialog_shown();
+        core.dialog_cancel(shown);
+        fx.probe_names
+    };
+    assert_eq!(
+        toward(&mut core),
+        [NamesJob {
+            connection: C1,
+            attempt,
+            folder: "/var/www/site".into(),
+        }],
+        "in the folder the copy goes to"
+    );
+    assert!(toward(&mut core).is_empty(), "once per session");
+}
+
+/// The line under « Si un fichier existe » of the Copy or Move window toward a server (spec,
+/// « Garanties et cas limites »), by the destination's field as the window reads it.
+fn line_toward(core: &Core, value: &str) -> Option<String> {
+    core.replaced_is_lost(Some(&crate::ops::view::FieldView {
+        value: value.to_string(),
+        select: [0, 0],
+    }))
+}
+
+const OLD_KEPT: &str =
+    "l'ancien fichier est gardé à côté sous un nom caché ; vous pourrez le supprimer ensuite.";
+const MAY_BE_OVERWRITTEN: &str =
+    "un fichier créé par quelqu'un d'autre pendant l'envoi pourrait être écrasé.";
+
+#[test]
+fn replace_toward_an_sftp_server_says_what_its_rename_keeps() {
+    let (mut core, attempt) = opened_at(vps(), RemoteKind::Sftp, "/var/www/site", vec![]);
+    let prudent = Some(format!("Sur vps-prod, {MAY_BE_OVERWRITTEN}"));
+    // (its rename not tried yet: the prudent line, l.311)
+    assert_eq!(line_toward(&core, r"<sftp c1>/var/www/site\"), prudent);
+    // its rename overwrites a name taken: l.311
+    core.on_remote_names(C1, attempt, true);
+    assert_eq!(line_toward(&core, r"<sftp c1>/var/www/site\"), prudent);
+    // it refuses one: the old file is kept beside, l.313, the field written either way
+    core.on_remote_names(C1, attempt, false);
+    let kept = Some(format!("Sur vps-prod, {OLD_KEPT}"));
+    assert_eq!(line_toward(&core, r"<sftp c1>/var/www/site\"), kept);
+    assert_eq!(line_toward(&core, "sftp://vps-prod/var/www/site/"), kept);
+    // a disk: nothing
+    assert_eq!(line_toward(&core, r"E:\Sauvegarde\"), None);
+}
+
+#[test]
+fn replace_toward_an_ftp_server_says_what_its_rename_keeps() {
+    let (mut core, attempt) = opened_at(
+        json!({ "id": "c1", "name": "ovh-perso", "kind": "ftp", "host": "ftp.cluster021.web.exemple.fr",
+                "user": "moiperso", "tls": "explicit", "start": "" }),
+        RemoteKind::Ftp,
+        "/",
+        vec![dir("www")],
+    );
+    assert_eq!(
+        line_toward(&core, "<ftp c1>/www"),
+        Some(format!("Sur ovh-perso, {MAY_BE_OVERWRITTEN}"))
+    );
+    core.on_remote_names(C1, attempt, false);
+    assert_eq!(
+        line_toward(&core, "<ftp c1>/www"),
+        Some(format!("Sur ovh-perso, {OLD_KEPT}"))
+    );
+}
+
+#[test]
+fn replace_toward_s3_says_the_old_file_is_lost() {
+    let core = opened(
+        json!({ "id": "c1", "name": "aws-perso", "kind": "s3", "region": "eu-west-3",
+                "bucket": "photos-famille", "start": "" }),
+        RemoteKind::S3,
+        "/photos-famille",
+        vec![dir("2026")],
+    );
+    // (whether the bucket keeps the versions is not known: the line of l.202, never none)
+    assert_eq!(
+        line_toward(&core, "<s3 c1>/photos-famille/2026"),
+        Some("Sur aws-perso, un fichier remplacé ne va pas à la corbeille : il est perdu.".into())
+    );
+    // the limit of an SFTP or FTP rename is not S3's
+    assert_eq!(
+        core.replace_limit(Some(&crate::ops::view::FieldView {
+            value: "<s3 c1>/photos-famille/2026".into(),
+            select: [0, 0],
+        })),
+        None
+    );
 }

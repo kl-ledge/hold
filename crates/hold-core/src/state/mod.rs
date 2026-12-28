@@ -212,7 +212,7 @@ pub use connections::{
     CONNECTIONS_SETTINGS, ConnectionView, ConnectionsGo, ConnectionsView, FormAnswer, SettingsGo,
     connection_draft, form_is_saved,
 };
-pub use disk_usage::{DiskUsageJob, MAX_USAGE_ROWS, NO_DISK_USAGE};
+pub use disk_usage::{DiskUsageJob, MAX_USAGE_ROWS, NO_DISK_USAGE, UsageItem, UsageThereJob};
 pub use drops::DropHint;
 pub use duplicates::{
     DupCopyView, DupGroupView, DuplicatesJob, DuplicatesView, KeepCopy, LOWER_THE_MINIMUM,
@@ -227,8 +227,8 @@ pub use keys::{
 pub use links::{LinkCheckJob, LinkKindView, LinkView, NO_LINK_HERE};
 pub use multi_rename::{MultiRenameView, NO_MULTI_RENAME, RenameLineView, RenameLines};
 pub use ops::{
-    Asker, BinCheckJob, Conflict, ConflictChoice, DestCheckJob, DestRefused, Facts, OpAnswer,
-    OpControl, OpJob, RenameCheckJob, RoomChoice, SendBackChoice,
+    Asker, BinCheckJob, Conflict, ConflictChoice, DestCheckJob, DestRefused, Facts, LimitKind,
+    OpAnswer, OpControl, OpJob, RenameCheckJob, ReplaceLimit, RoomChoice, SendBackChoice,
 };
 pub use palette::{PaletteLine, PaletteView};
 pub use pane::MAX_CLOSED;
@@ -243,7 +243,7 @@ pub use search::{
     SearchJob, SearchRow, SearchView,
 };
 pub use sessions::{
-    ConnectJob, KeyLine, RememberView, RemoteQuestion, RemoteQuestionKind, SessionView,
+    ConnectJob, KeyLine, NamesJob, RememberView, RemoteQuestion, RemoteQuestionKind, SessionView,
 };
 pub use settings::{
     DriveChoice, DriveRow, FavoriteCheckJob, FolderSwitch, HistoryCount, LastChange, MoveTo,
@@ -457,6 +457,8 @@ pub struct Effects {
     pub duplicates: Option<DuplicatesJob>,
     /// The doublons' search to stop (Arrêter, a new search, the measure closed).
     pub stop_duplicates: Option<u64>,
+    /// The entry of the measure to look for before a pane opens it.
+    pub usage_there: Option<UsageThereJob>,
     /// Lines of the command line to carry out.
     pub commands: Vec<CommandJob>,
     /// Operations to carry out (lot 3): the short ones start now, the others find their
@@ -494,6 +496,9 @@ pub struct Effects {
     pub close_servers: Vec<String>,
     /// Sessions to open to remote connections (sources distantes).
     pub connect: Vec<ConnectJob>,
+    /// Whether a server's rename overwrites a name taken, to ask in a folder, once per session
+    /// ([`NamesJob`]).
+    pub probe_names: Vec<NamesJob>,
     /// Remote sessions to close: before the sessions to open.
     pub disconnect: Vec<crate::remote::ConnectionId>,
     /// « Tester » in a connection's form.
@@ -622,6 +627,7 @@ impl Effects {
         self.letters.extend(other.letters);
         self.close_servers.extend(other.close_servers);
         self.connect.extend(other.connect);
+        self.probe_names.extend(other.probe_names);
         self.disconnect.extend(other.disconnect);
         self.test.extend(other.test);
         self.password_stops.extend(other.password_stops);
@@ -649,6 +655,9 @@ impl Effects {
             self.compare_files = other.compare_files;
         }
         self.compare_files_stop |= other.compare_files_stop;
+        if other.usage_there.is_some() {
+            self.usage_there = other.usage_there;
+        }
         self.search_facts.extend(other.search_facts);
         if other.index_roots.is_some() {
             self.index_roots = other.index_roots;
@@ -702,6 +711,7 @@ impl Effects {
             && self.letters.is_empty()
             && self.close_servers.is_empty()
             && self.connect.is_empty()
+            && self.probe_names.is_empty()
             && self.disconnect.is_empty()
             && self.test.is_empty()
             && self.password_stops.is_empty()
@@ -719,6 +729,7 @@ impl Effects {
             && !self.compare_stop
             && self.compare_files.is_none()
             && !self.compare_files_stop
+            && self.usage_there.is_none()
             && self.search_facts.is_empty()
             && self.index_roots.is_none()
             && self.index_excluded.is_none()

@@ -35,7 +35,7 @@ use crate::ops::queue::{Lanes, Queue};
 use crate::ops::undo::{History, Record, inverse};
 use crate::ops::view::{
     ApprovalItem, CardAction, CardState, DialogKind, DialogView, FieldView, FormatView, Indicator,
-    KeptKind, OpCard, OpsView, OpsWindow, QuestionView,
+    KeptKind, LimitView, OpCard, OpsView, OpsWindow, QuestionView,
 };
 use crate::ops::{
     About, ArchiveEdit, Done, Failure, Mode, OnConflict, OpId, Outcome, Progress, Resolve,
@@ -159,6 +159,34 @@ pub struct Conflict {
     pub mismatched: bool,
     /// The name « Garder les deux » would give (`rapport (2).pdf`).
     pub free_name: String,
+    /// What « Remplacer » cannot promise at a server's destination; `None` where it can.
+    pub limit: Option<ReplaceLimit>,
+}
+
+/// What « Remplacer » cannot promise on the server of a copy's destination (spec, « Remplacer,
+/// publier, annuler »): data only, the view words it. « Remplacer » is then confirmed for each
+/// copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReplaceLimit {
+    /// Why.
+    pub kind: LimitKind,
+    /// The server: the connection of the destination.
+    pub connection: crate::remote::ConnectionId,
+    /// The copy is a send back of F4 (« Renvoyer »): the window offers « Ne plus demander pour
+    /// <nom> jusqu'à la fin de cette édition ».
+    pub send_back: bool,
+}
+
+/// Why « Remplacer » cannot promise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LimitKind {
+    /// SFTP or FTP whose rename overwrites a name taken: an entry made under the name by someone
+    /// else during the send could be overwritten (spec l.311).
+    Overwrites,
+    /// S3 that neither replaces on condition (`If-Match`) nor keeps versions: a change made to
+    /// the file between the question and the end of the send is lost (spec l.314).
+    NoConditions,
 }
 
 /// Ask what the recycle bin refuses of `paths` (a network drive, a USB key, an item larger
@@ -488,6 +516,17 @@ pub(crate) struct Ops {
     pub(super) unsent: super::unsent::UnsentState,
 }
 
+impl Ops {
+    /// What the open Copy, Move or Compress window's destination field holds, if one is open.
+    pub(super) fn dialog_target(&self) -> Option<&str> {
+        self.dialog
+            .as_ref()?
+            .field
+            .as_ref()
+            .map(|f| f.value.as_str())
+    }
+}
+
 /// A Ctrl Z waiting for the « Supprimer définitivement » window (sources distantes).
 #[derive(Debug)]
 struct UndoDelete {
@@ -579,8 +618,14 @@ impl Core {
             Action::CopyToOther if self.in_archive(p, t) => {
                 self.copy_out(p, t, self.selection(p, t));
             }
-            Action::CopyToOther => self.open_transfer(p, t, Mode::Copy),
-            Action::MoveToOther => self.open_transfer(p, t, Mode::Move),
+            Action::CopyToOther => {
+                self.open_transfer(p, t, Mode::Copy);
+                self.ask_names_for_dialog(fx);
+            }
+            Action::MoveToOther => {
+                self.open_transfer(p, t, Mode::Move);
+                self.ask_names_for_dialog(fx);
+            }
             Action::Compress => self.open_compress(p, t),
             Action::Unpack => self.open_unpack(p, t),
             Action::CheckArchive => self.check_archives(p, t, fx),
@@ -799,7 +844,10 @@ impl Core {
             Mode::Copy => DialogKind::Copy,
             Mode::Move => DialogKind::Move,
         };
-        self.open_dialog(p, t, kind, sources, Some(destination(&dir)));
+        let field = self
+            .remote_destination(&dir)
+            .unwrap_or_else(|| destination(&dir));
+        self.open_dialog(p, t, kind, sources, Some(field));
         if let Some(d) = &mut self.ops.dialog {
             d.into = into;
         }
@@ -810,6 +858,115 @@ impl Core {
     fn other_folder(&self, p: usize) -> PathBuf {
         let other = if self.panes.len() > 1 { 1 - p } else { p };
         self.disk_folder(other, self.panes[other].active)
+    }
+
+    /// The field of F5 and F6 toward a server's folder: its address, by the connection's name
+    /// (`sftp://vps-prod/var/www/`), as Ctrl L reads it back; `None` for a folder of the disk.
+    fn remote_destination(&self, dir: &Path) -> Option<FieldView> {
+        use crate::remote::{Address, RemoteLocation};
+        let at = RemoteLocation::from_path(dir)?;
+        let connection = self.any_connection(at.connection)?;
+        let path = match at.path.ends_with('/') {
+            true => at.path.clone(),
+            false => format!("{}/", at.path),
+        };
+        // a connection of a day by its whole address (user, port), which reads back to it; a
+        // saved one by its name
+        let value = match at.connection {
+            crate::remote::ConnectionId::Typed(_) => day_address(connection, &path),
+            crate::remote::ConnectionId::Saved(_) => {
+                Address::named(at.kind, &connection.name, &path)
+            }
+        }
+        .to_string();
+        let len = value.encode_utf16().count() as u32;
+        Some(FieldView {
+            value,
+            select: [0, len],
+        })
+    }
+
+    /// Where the destination `typed` in the Copy or Move window is when it names a server's
+    /// folder: an address read as Ctrl L reads it, or a server's path as Hold writes it; `None`
+    /// for anything else, read as a path of the disk. Refused when it names no connection open
+    /// in a pane: a copy needs its session (pilot-lead, 2026-12-28).
+    fn remote_dest(&self, typed: &str, moves: bool) -> Option<Result<PathBuf, String>> {
+        Some(self.dest_location(typed, moves)?.and_then(|at| {
+            let name = (self.any_connection(at.connection))
+                .map_or_else(|| typed.trim().to_string(), |c| c.name.clone());
+            match self.session_live(at.connection) {
+                true => at
+                    .to_path()
+                    .ok_or_else(|| alerts::dest_not_open(&name, moves)),
+                false => Err(alerts::dest_not_open(&name, moves)),
+            }
+        }))
+    }
+
+    /// The server's folder the destination `typed` names, as [`Self::remote_dest`] reads it,
+    /// whether its session is open or not (also for the line under « Si un fichier existe »);
+    /// `None` for a path of the disk.
+    pub(super) fn dest_location(
+        &self,
+        typed: &str,
+        moves: bool,
+    ) -> Option<Result<crate::remote::RemoteLocation, String>> {
+        use crate::remote::book::Resolved;
+        use crate::remote::{Address, Connection, ConnectionId, RemoteLocation};
+        let typed = typed.trim();
+        let internal = typed.strip_suffix('\\').unwrap_or(typed);
+        let at = match RemoteLocation::from_path(Path::new(internal)) {
+            Some(at) => at,
+            None => match self.book.resolve(typed, self.env.offered)? {
+                Err(text) => return Some(Err(text)),
+                Ok(Resolved::Saved(at)) => at,
+                // several connections of that server: the one open in a pane, if only one is
+                // (design-ux, 2026-12-28)
+                Ok(Resolved::Candidates(ids)) => {
+                    let open: Vec<ConnectionId> = ids
+                        .iter()
+                        .copied()
+                        .filter(|id| self.session_live(*id))
+                        .collect();
+                    let (Ok(address), [id]) = (Address::parse(typed), open.as_slice()) else {
+                        let names: Vec<String> = (ids.iter())
+                            .filter_map(|id| self.any_connection(*id).map(|c| c.name.clone()))
+                            .collect();
+                        return Some(Err(alerts::dest_choose(&names, moves)));
+                    };
+                    RemoteLocation {
+                        kind: address.kind,
+                        connection: *id,
+                        path: inner_path(&address),
+                    }
+                }
+                // a server of no saved connection: one of a day already open, else refused
+                // (nothing opens from this window)
+                Ok(Resolved::Typed(address)) => {
+                    let probe = Connection::typed(ConnectionId::Typed(0), &address);
+                    let Some(c) = self.typed.like(&probe) else {
+                        // (the server, without the folder the field still shows)
+                        let server = crate::remote::Address {
+                            path: String::new(),
+                            ..address
+                        };
+                        return Some(Err(alerts::dest_not_open(&server.to_string(), moves)));
+                    };
+                    RemoteLocation {
+                        kind: address.kind,
+                        connection: c.id,
+                        path: inner_path(&address),
+                    }
+                }
+            },
+        };
+        // (the folder without the `/` the field writes at its end, as a pane's path has it:
+        // one form for the copy, the probe of the rename and the names)
+        let path = match at.path.trim_end_matches('/') {
+            "" => "/".to_string(),
+            p => p.to_string(),
+        };
+        Some(Ok(RemoteLocation { path, ..at }))
     }
 
     /// Alt F5: a new archive in the other pane's folder, its name selected without its extension.
@@ -1255,7 +1412,12 @@ impl Core {
                     Mode::Move
                 };
                 let typed = self.env.vars.expand(text);
-                let made = dest::read(&typed, &d.base).map_err(|e| e.text());
+                // a server's folder, written as an address (spec, F5 « la destination écrite en
+                // adresse ») or as its path; anything else, a path of the disk
+                let made = match self.remote_dest(&typed, mode == Mode::Move) {
+                    Some(made) => made,
+                    None => dest::read(&typed, &d.base).map_err(|e| e.text()),
+                };
                 let made = made.and_then(|dest| match d.out.clone() {
                     Some(out) => {
                         check::extract(out.archive, out.members, out.base, dest, on_conflict)
@@ -1277,7 +1439,9 @@ impl Core {
                         || d.field
                             .as_ref()
                             .is_some_and(|f| path::same(Path::new(&f.value), dest));
-                    if !self.known_folder(dest) {
+                    // (a server's folder is no archive: nothing to look at first)
+                    let remote = crate::remote::RemoteLocation::from_path(dest).is_some();
+                    if !remote && !self.known_folder(dest) {
                         self.look_first(work, queued, &mut fx);
                         return fx;
                     }
@@ -1772,11 +1936,46 @@ impl Core {
     /// Operation `id`, a move, would lose the extra data of `files` files, which `drive` cannot
     /// keep: « Données annexes perdues ».
     pub fn on_op_streams(&mut self, id: OpId, files: u64, drive: &str) -> Effects {
+        let drive = self.connections_named(drive);
         self.ops.questions.push_back(Question::Streams {
             op: id,
-            text: words::streams_text(files, drive),
+            text: words::streams_text(files, &drive),
         });
         self.question_asked(id)
+    }
+
+    /// `text` with each server the engine wrote as its connection alone (`<sftp c1>`, not followed
+    /// by a path) named as the person reads it, the connection's name (`vps-prod`), in the texts
+    /// of the extra data a server cannot keep (issue 6, design-ux (a)). A path on a server, and a
+    /// connection Hold no longer knows, stay as they are.
+    pub(super) fn connections_named(&self, text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(start) = rest.find('<') {
+            let (before, from) = rest.split_at(start);
+            out.push_str(before);
+            let named = from.find('>').and_then(|end| {
+                let (token, after) = from.split_at(end + 1);
+                if after.starts_with('/') {
+                    return None;
+                }
+                let at = RemoteLocation::from_path(Path::new(&format!("{token}/")))?;
+                let name = &self.any_connection(at.connection)?.name;
+                Some((name.clone(), after))
+            });
+            match named {
+                Some((name, after)) => {
+                    out.push_str(&name);
+                    rest = after;
+                }
+                None => {
+                    out.push('<');
+                    rest = &from[1..];
+                }
+            }
+        }
+        out.push_str(rest);
+        out
     }
 
     /// A button of « Renvoyer nginx.conf → vps-prod »: « Remplacer quand même » or « Remplacer »,
@@ -2223,7 +2422,10 @@ impl Core {
         fx
     }
 
-    fn op_over(&mut self, id: OpId, outcome: Outcome) -> Effects {
+    fn op_over(&mut self, id: OpId, mut outcome: Outcome) -> Effects {
+        // (a server the files' extra data could not go to is named as the person reads it)
+        outcome.no_streams = (outcome.no_streams.take()).map(|t| self.connections_named(&t));
+        outcome.fatal = (outcome.fatal.take()).map(|t| self.connections_named(&t));
         let mut fx = Effects::default();
         let now = self.now();
         self.ops.queue.remove(id);
@@ -2423,10 +2625,46 @@ impl Core {
             self.rename_made(p, t);
         }
         self.results_follow(&work, &outcome, &mut fx);
+        self.relist_servers(&work, &mut fx);
         self.run_queue(&mut fx);
         self.tick_ops();
         self.follow_preview(&mut fx);
         fx
+    }
+
+    /// A server's folder has no watch: once F5 or F6 is over, the panes on the server's folders
+    /// it wrote in (or moved out of) are listed again, so that what Hold sent shows at once
+    /// (spec l.179).
+    fn relist_servers(&mut self, work: &Work, fx: &mut Effects) {
+        let Work::Transfer {
+            mode,
+            sources,
+            dest,
+            ..
+        } = work
+        else {
+            return;
+        };
+        // (the destination is a folder, or the new path of one entry: its folder)
+        let mut folders: Vec<&Path> = vec![dest.as_path()];
+        folders.extend(dest.parent());
+        if *mode == Mode::Move {
+            folders.extend(sources.iter().filter_map(|s| s.path.parent()));
+        }
+        folders.retain(|f| crate::remote::RemoteLocation::from_path(f).is_some());
+        if folders.is_empty() {
+            return;
+        }
+        let showing: Vec<(usize, usize)> = (self.panes.iter().enumerate())
+            .flat_map(|(p, pane)| (0..pane.tabs.len()).map(move |t| (p, t)))
+            .filter(|&(p, t)| {
+                let here = self.tab(p, t).path();
+                folders.iter().any(|f| path::same(f, here))
+            })
+            .collect();
+        for (p, t) in showing {
+            self.relist(p, t, true, fx);
+        }
     }
 
     fn op_alerts(&mut self, work: &Work, outcome: &Outcome, tab: TabId) {
@@ -2586,8 +2824,7 @@ impl Core {
         if shown {
             tab.expect = None;
             tab.cursor.target = Target::Entry(name);
-            let up = tab.up();
-            tab.cursor.resolve(&tab.list, up);
+            tab.find_cursor();
         } else {
             tab.expect = Some(name);
         }
@@ -3136,8 +3373,7 @@ impl Core {
         let server = |paths: &[PathBuf]| {
             let at = RemoteLocation::from_path(paths.first()?)?;
             Some(
-                self.book
-                    .find(at.connection)
+                self.any_connection(at.connection)
                     .map_or_else(|| at.connection.to_string(), |c| c.name.clone()),
             )
         };
@@ -3243,6 +3479,14 @@ impl Core {
                     },
                     for_rest: words::for_the_rest(others),
                     refusal: refusal.clone(),
+                    limit: c.limit.map(|l| LimitView {
+                        kind: l.kind,
+                        // (the connection gone since: its number, rather than nothing)
+                        server: self
+                            .connection(l.connection)
+                            .map_or_else(|| l.connection.to_string(), |c| c.name.clone()),
+                        send_back: l.send_back,
+                    }),
                 }
             }
         }
@@ -3271,6 +3515,7 @@ impl Core {
             danger: false,
             note: None,
             names: Vec::new(),
+            limit: None,
             id: d.check,
             shown: d.shown,
         };
@@ -3278,6 +3523,7 @@ impl Core {
             DialogKind::Copy => DialogView {
                 on_conflict: Some(OnConflict::Ask),
                 note: self.replaced_is_lost(d.field.as_ref()),
+                limit: self.replace_limit(d.field.as_ref()),
                 ..plain(
                     "Copier",
                     words::transfer_prompt(Mode::Copy, &d.sources),
@@ -3287,6 +3533,7 @@ impl Core {
             DialogKind::Move => DialogView {
                 on_conflict: Some(OnConflict::Ask),
                 note: self.replaced_is_lost(d.field.as_ref()),
+                limit: self.replace_limit(d.field.as_ref()),
                 ..plain(
                     "Déplacer",
                     words::transfer_prompt(Mode::Move, &d.sources),
@@ -3461,6 +3708,66 @@ fn into_archive(
         archive: place.file,
         edit,
     }))
+}
+
+/// The address of `path` on connection of a day `c`, with what it was typed with (user, port,
+/// `ftps`), so that reading it again finds `c` (`Connection::typed` gives the same settings).
+/// S3's path is the bucket's own, without it in front.
+pub(super) fn day_address(c: &crate::remote::Connection, path: &str) -> crate::remote::Address {
+    use crate::remote::{Address, Authority, ConnectionSettings, FtpTls};
+    let (user, port, tls, path) = match &c.settings {
+        ConnectionSettings::Sftp { port, user, .. } => (
+            (!user.is_empty()).then(|| user.clone()),
+            (*port != 22).then_some(*port),
+            false,
+            path.to_string(),
+        ),
+        ConnectionSettings::Ftp {
+            port,
+            user,
+            anonymous,
+            tls,
+            ..
+        } => (
+            (!*anonymous && !user.is_empty()).then(|| user.clone()),
+            *port,
+            !matches!(tls, FtpTls::None),
+            path.to_string(),
+        ),
+        ConnectionSettings::S3 { bucket, .. } => {
+            let own = path.strip_prefix(&format!("/{bucket}")).unwrap_or(path);
+            let own = if own.starts_with('/') {
+                own.to_string()
+            } else {
+                format!("/{own}")
+            };
+            (None, None, false, own)
+        }
+        ConnectionSettings::Smb { .. } => (None, None, false, path.to_string()),
+    };
+    Address {
+        kind: c.kind(),
+        tls,
+        authority: Authority {
+            user,
+            host: c.name.clone(),
+            port,
+        },
+        path,
+    }
+}
+
+/// The folder an address names on its server, as
+/// [`RemoteLocation::path`](crate::remote::RemoteLocation) keeps it: S3's starts with its
+/// bucket, the address's host.
+fn inner_path(address: &crate::remote::Address) -> String {
+    match address.kind {
+        crate::remote::RemoteKind::S3 => match address.path.as_str() {
+            "/" => format!("/{}", address.authority.host),
+            p => format!("/{}{p}", address.authority.host),
+        },
+        _ => address.path.clone(),
+    }
 }
 
 /// A destination as the Copy window's field proposes it: the folder and `\`, all selected.

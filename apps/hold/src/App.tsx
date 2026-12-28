@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { useCopyFlash } from "./lib/copyFlash";
 import { readableColor, useWornTheme } from "./lib/fileColors";
-import { intents, opsWindow, paletteClose, tagsShow } from "./lib/ipc";
+import { diskUsageOpen, intents, opsWindow, paletteClose, tagsShow } from "./lib/ipc";
 import { installKeyboard, matchKey, pressOf, type CommandLineKeys, type JumpKey, type ViewKeys } from "./lib/keyboard";
 import type { Steer } from "./lib/followCursor";
 import { menuKey } from "./lib/contextMenu";
@@ -34,6 +34,7 @@ import { OpDialog, RoomDialog, StreamsDialog } from "./views/OpDialog";
 import { Pane } from "./views/Pane";
 import { CommandPalette } from "./views/CommandPalette";
 import { DiskUsagePane } from "./views/DiskUsagePane";
+import type { OpenItem } from "./views/UsageMenu";
 import { PreviewPane, type PreviewPaneHandle } from "./views/PreviewPane";
 import type { JumpMode } from "./views/QuickJump";
 import type { SearchFieldHandle } from "./views/SearchField";
@@ -637,6 +638,14 @@ export function App() {
   const onLayout = useCallback((pageRows: number, columns: number) => {
     layout.current = { pageRows, columns };
   }, []);
+  // an item of the measure in the pane beside it, which scrolls to its cursor
+  const openUsage = useCallback<OpenItem>(
+    (item, newTab) => {
+      steer.current++;
+      send("disk_usage_open", diskUsageOpen(item, newTab));
+    },
+    [steer],
+  );
   const released = useCallback(() => {
     // (nothing for the panes from the viewer, whose + is typed with Shift)
     if (!viewing.current) send("end_mark_run", intents.endMarkRun());
@@ -648,6 +657,7 @@ export function App() {
       quick: quickView.current?.hasKeyboard() ?? false,
       media: viewing.current ? (viewer.current?.hasMedia() ?? false) : (quickView.current?.hasMedia() ?? false),
       usage: usageKeys.current,
+      openUsage: () => openUsage({ kind: "cursor" }, false),
       tab: (back) => viewer.current?.tab(back),
       scroll: (dx, dy) => quickView.current?.scroll(dx, dy),
       selectAll: () => quickView.current?.selectAll(),
@@ -660,7 +670,7 @@ export function App() {
       views: views(),
       search: { field: searchField.current?.field() ?? null },
     }));
-  }, [act, released]);
+  }, [act, openUsage, released]);
   // the mouse's side buttons: back and forward in the pane under the pointer (decision 143)
   useEffect(
     () =>
@@ -703,7 +713,17 @@ export function App() {
   // (one key: the same view when it changes side)
   const quick = snapshot?.preview ? <PreviewPane key="preview" ref={quickView} preview={snapshot.preview} paused={snapshot.viewer !== null} /> : null;
   // the measure (Ctrl Maj U) takes the same place; never with the quick view (decision 72)
-  const side = quick ?? (snapshot?.diskUsage ? <DiskUsagePane key="usage" view={snapshot.diskUsage} dups={snapshot.duplicates ?? null} /> : null);
+  const side =
+    quick ??
+    (snapshot?.diskUsage ? (
+      <DiskUsagePane
+        key="usage"
+        view={snapshot.diskUsage}
+        dups={snapshot.duplicates ?? null}
+        side={snapshot.activePane === 0 ? "left" : "right"}
+        open={openUsage}
+      />
+    ) : null);
   // decision 127: a click in the measure gives it the keyboard, as in the quick view; a click in
   // the other pane gives the keyboard back to it (Rust's Tab, decision 70, either way)
   const clickKeys = (event: PointerEvent) => {

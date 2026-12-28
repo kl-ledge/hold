@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { middle, pathRoot } from "../lib/middle";
 import type { DuplicatesView } from "../lib/snapshot";
+import { GoButton, type UsageMenuAt, type UsageSide } from "./UsageMenu";
 
 /** What the duplicates' controls ask Rust; the pane binds them to the commands. */
 export interface DupActions {
@@ -12,6 +13,12 @@ export interface DupActions {
   stop: () => void;
   /** A click on a copy: the cursor goes there and the copy is marked or unmarked. */
   toggle: (group: number, copy: number) => void;
+  /** The button at the end of a copy's folder: that folder in the pane beside, the cursor on the copy. */
+  open: (group: number, copy: number) => void;
+  /** A right click on a copy. */
+  menu: (at: UsageMenuAt) => void;
+  /** The pane beside the measure. */
+  side: UsageSide;
   /** « Marquer tous sauf le plus ancien » / « … sauf le plus récent ». */
   markAllBut: (keep: "oldest" | "newest") => void;
 }
@@ -19,7 +26,12 @@ export interface DupActions {
 /** « Fichier de Windows ou d’un programme : à laisser. », under a protected copy. */
 export const PROTECTED = "Fichier de Windows ou d’un programme : à laisser.";
 
-const Alert = ({ text }: { text: string }) => (
+/**
+ * An alert line of the measure.
+ * @param props - `text`.
+ * @returns The line.
+ */
+export const Alert = ({ text }: { text: string }) => (
   <div className="hold-alert" role="alert">
     <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24">
       <circle cx="12" cy="12" r="9" />
@@ -185,6 +197,8 @@ export function DupBody({ dups, act }: { dups: DuplicatesView; act: DupActions }
 
 /** A character of a copy's folder: Geist Mono at 12 px advances 7.2 px; a little more, so that the cut text never meets the end's ellipsis. */
 const PATH_CHAR = 7.5;
+/** What the button at the end of a copy's folder takes: its width and the gap before it. */
+const GO_ROOM = 34;
 
 /**
  * How many characters fit the folders' column: they all have its width, whatever their text, so the first one is
@@ -199,7 +213,8 @@ function usePathChars(list: RefObject<HTMLDivElement | null>, again: unknown): n
     const el = list.current;
     if (!el) return;
     const read = () => {
-      const px = el.querySelector(".l8-dpath")?.getBoundingClientRect().width ?? 0;
+      // (the button's room is kept on every row: the text does not move as it shows)
+      const px = (el.querySelector(".l8-dwhere")?.getBoundingClientRect().width ?? 0) - GO_ROOM;
       setChars(px > 0 ? Math.floor(px / PATH_CHAR) : null);
     };
     read();
@@ -227,26 +242,32 @@ function DupList({ dups, act }: { dups: DuplicatesView; act: DupActions }) {
     list.current?.querySelector<HTMLElement>(".l8-dup.is-cursor")?.scrollIntoView?.({ block: "nearest" });
   }, [cg, cc]);
   return (
-    <div ref={list} className="l8-ulist l8-dlist">
+    <div ref={list} role="listbox" aria-label="Doublons" aria-multiselectable="true" className="l8-ulist l8-dlist">
       {dups.groups.map((group, g) => (
         <div key={`${g}:${group.name}`} role="group" aria-label={group.name}>
           <div className="l8-dgroup">{boldTitle(group.title, group.name)}</div>
           {group.copies.map((copy, c) => (
-            <button
+            <div
               key={copy.path}
-              type="button"
-              tabIndex={-1}
+              role="option"
               className={`l8-dup${copy.marked ? " is-marked" : ""}${copy.protected ? " is-off" : ""}${g === cg && c === cc ? " is-cursor" : ""}`}
-              aria-pressed={copy.marked}
+              aria-selected={copy.marked}
               onClick={() => act.toggle(g, c)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                act.menu({ item: { kind: "copy", group: g, copy: c }, name: group.name, x: e.clientX, y: e.clientY });
+              }}
             >
               <span className="l8-dmark" />
-              <span className="l8-dpath" title={copy.path}>
-                {chars === null ? copy.folder : middle(copy.folder, chars, pathRoot(copy.folder) || undefined)}
+              <span className="l8-dwhere">
+                <span className="l8-dpath" title={copy.path}>
+                  {chars === null ? copy.folder : middle(copy.folder, chars, pathRoot(copy.folder) || undefined)}
+                </span>
+                <GoButton side={act.side} onOpen={() => act.open(g, c)} />
               </span>
               <span className="l8-ddate">{copy.date}</span>
               {copy.protected && <span className="l8-dwhy">{PROTECTED}</span>}
-            </button>
+            </div>
           ))}
         </div>
       ))}

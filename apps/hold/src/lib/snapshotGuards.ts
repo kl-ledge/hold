@@ -1049,6 +1049,7 @@ function isDiskUsage(value: unknown): value is DiskUsageView {
     typeof value.canGoUp === "boolean" &&
     isCount(value.unreadable) &&
     isCount(value.onlineOnly) &&
+    typeof value.say === "string" &&
     typeof value.stopped === "boolean" &&
     typeof value.gone === "boolean"
   );
@@ -1387,7 +1388,7 @@ function isSearch(value: unknown): value is SearchView {
   );
 }
 
-const ROW_KINDS: readonly string[] = ["up", "dir", "file", "group"];
+const ROW_KINDS: readonly string[] = ["up", "root", "dir", "file", "group"];
 
 function isRow(value: unknown): value is Row {
   return (

@@ -340,7 +340,13 @@ impl Core {
         let more = match (inside.is_some(), sources.is_empty()) {
             (true, _) => Vec::new(),
             (false, true) => ctxmenu::submenu("Regrouper par", ctxmenu::group_rows(grouped)),
-            (false, false) => ctxmenu::submenu("Étiquette", tag_rows()),
+            (false, false) => {
+                let mut rows = ctxmenu::submenu("Étiquette", tag_rows());
+                if matches!(sources.as_slice(), [a, b] if !a.is_dir && !b.is_dir) {
+                    rows.insert(0, ctxmenu::compare_files_row());
+                }
+                rows
+            }
         };
         let (target, menu_for) = match sources.as_slice() {
             // (no path of an archive goes to the shell)
@@ -493,6 +499,13 @@ impl Core {
             HoldAction::Tag(color) => self.tag_paths(&paths(), Some(color)),
             HoldAction::TagClear => self.tag_paths(&paths(), None),
             HoldAction::GroupBy(by) => fx.merge(self.group_by(open.tab, by)),
+            HoldAction::CompareFiles => {
+                if let [a, b] = sources.as_slice()
+                    && self.compare_files.is_none()
+                {
+                    self.compare_files_open(a.path.clone(), b.path.clone(), None, &mut fx);
+                }
+            }
             HoldAction::GoToFolder => {
                 if let [one] = sources.as_slice()
                     && self.cursor_on_name(p, t, &one.name)
@@ -732,10 +745,9 @@ impl Core {
     /// The cursor of tab `t` on the entry named `name`; false when the list has it no more.
     fn cursor_on_name(&mut self, p: usize, t: usize, name: &str) -> bool {
         let tab = self.tab_mut(p, t);
-        let up = tab.up();
         tab.cursor = Cursor::on(Target::Entry(Arc::from(name)));
-        tab.cursor.resolve(&tab.list, up);
-        let there = tab.list.entry_at(tab.cursor.row, up);
+        tab.find_cursor();
+        let there = tab.list.entry_at(tab.cursor.row, tab.up());
         there.is_some_and(|e| *e.name == *name)
     }
 }

@@ -44,6 +44,7 @@ import type {
   TabId,
   TagColor,
   GroupBy,
+  UsageItem,
 } from "./snapshot";
 import { isCompareFilesLines, isCompareFilesSaved, isCompareLines, isRowsPage } from "./snapshotGuards";
 
@@ -763,6 +764,14 @@ export const diskUsageEnter = (row: number) => intent<void>("disk_usage_enter", 
  * @returns The command's pending result.
  */
 export const diskUsageUp = () => intent<void>("disk_usage_up");
+
+/**
+ * « Ouvrir dans le volet gauche »: the pane beside the measure shows the item (a folder: its inside; a file: its folder,
+ * the cursor on it) and takes the keyboard. One gone from the disk is said in `diskUsage.say`, and no pane moves.
+ * @param item - A row, a copy of the doublons, or what is under the measure's cursor.
+ * @param newTab - In a new tab instead of the pane's active one.
+ */
+export const diskUsageOpen = (item: UsageItem, newTab = false) => intent<void>("disk_usage_open", { item, newTab });
 
 /**
  * « Arrêter »: the walk ends with what it found (`diskUsage.stopped`).

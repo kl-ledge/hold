@@ -226,6 +226,8 @@ pub struct DiskUsageView {
     pub stopped: bool,
     /// The drive went away during the walk.
     pub gone: bool,
+    /// The entry asked for is gone: « « rushes » est introuvable : … »; empty otherwise.
+    pub say: String,
 }
 
 /// A line of the measure's list.
@@ -422,9 +424,9 @@ pub struct TabView {
     pub can_forward: bool,
     /// There is a parent folder.
     pub can_parent: bool,
-    /// The list's first row is `..`.
+    /// The list's first row is `..` (at a drive's or a share's root, it is the root's).
     pub parent_row: bool,
-    /// How many rows the list has, `..` included.
+    /// How many rows the list has, that first one included.
     pub row_count: u32,
     /// The cursor's row.
     pub cursor: u32,
@@ -985,7 +987,7 @@ impl Core {
             can_back: tab.history.can_back(),
             can_forward: tab.history.can_forward(),
             can_parent: path::up(dir).is_some(),
-            parent_row: up,
+            parent_row: up && !tab.root_row(),
             row_count: list.rows(up),
             cursor: tab.cursor.row,
             cursor_name: list

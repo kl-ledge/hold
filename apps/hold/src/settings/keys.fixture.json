@@ -25,7 +25,7 @@
         "id": "files",
         "label": "Fichiers",
         "count": 27,
-        "notYet": 1
+        "notYet": 0
       },
       {
         "id": "archives",
@@ -1501,7 +1501,7 @@
         "action": "compareFiles",
         "label": "Comparer deux fichiers par contenu",
         "category": "files",
-        "notYet": true,
+        "notYet": false,
         "changed": false,
         "parametric": null,
         "cells": [

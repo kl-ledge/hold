@@ -271,9 +271,8 @@ impl Core {
         let tab = self.tab_mut(p, t);
         tab.locked = locked;
         if let Some(name) = on {
-            let up = tab.up();
             tab.cursor = Cursor::on(Target::Entry(name));
-            tab.cursor.resolve(&tab.list, up);
+            tab.find_cursor();
         }
     }
 

@@ -471,6 +471,13 @@
         "off": ""
       },
       {
+        "action": "compareFiles",
+        "label": "Comparer deux fichiers par contenu",
+        "category": "Fichiers",
+        "keys": "",
+        "off": ""
+      },
+      {
         "action": "compress",
         "label": "Compresser la sélection",
         "category": "Archives",
@@ -957,8 +964,8 @@
     "recent": [
       51,
       14,
-      81,
-      133,
+      82,
+      134,
       58
     ]
   }

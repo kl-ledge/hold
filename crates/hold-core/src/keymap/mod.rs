@@ -368,7 +368,8 @@ pub enum Action {
     MultiRename,
     /// Créer un lien (Ctrl Maj F5), not yet.
     CreateLink,
-    /// Comparer deux fichiers par contenu (no key), not yet.
+    /// Comparer deux fichiers par contenu (no key, decision 235): the two files marked, else the
+    /// one under each pane's cursor (lot 8).
     CompareFiles,
     /// Arborescence (Ctrl F8), not yet.
     TreeView,
@@ -483,8 +484,7 @@ impl Action {
     pub fn is_coded(self) -> bool {
         !matches!(
             self,
-            Action::CompareFiles
-                | Action::TreeView
+            Action::TreeView
                 // (done by `act`; masked until PR 5 makes its view real: flat view, decision 9)
                 | Action::FlatView
                 | Action::FullScreen
@@ -1213,6 +1213,7 @@ mod tests {
         ("Palette de commandes", Action::CommandPalette),
         ("Étiquette", Action::Tag),
         ("Regrouper par", Action::GroupBy),
+        ("Comparer deux fichiers par contenu", Action::CompareFiles),
         ("Ouvrir le fichier ou entrer dans le dossier", Action::Open),
         ("Dossier parent", Action::Parent),
         ("Entrer dans l’archive ou le dossier", Action::EnterArchive),
@@ -1451,11 +1452,13 @@ mod tests {
     }
 
     #[test]
-    fn group_by_and_tag_are_coded_without_keys() {
-        // decision 216, unmasked by PR 32 (decision 256): coded, to assign, no key by default
+    fn group_by_tag_and_compare_files_are_coded_without_keys() {
+        // decision 216, unmasked by PR 32 (decision 256), and decision 235: coded, to assign,
+        // no key by default
         for (action, label) in [
             (Action::GroupBy, "Regrouper par"),
             (Action::Tag, "Étiquette"),
+            (Action::CompareFiles, "Comparer deux fichiers par contenu"),
         ] {
             assert!(action.is_coded(), "{label}");
             let line = CatalogLine::of(action).expect(label);

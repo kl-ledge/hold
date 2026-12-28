@@ -20,7 +20,7 @@ use crate::settings::Settings;
 const PASSWORD: &str = "hunter2-Zq9";
 const C1: ConnectionId = ConnectionId::Saved(1);
 
-fn vps() -> Connection {
+pub(super) fn vps() -> Connection {
     let mut c = Connection::new(ConnectionId::Saved(0), "vps-prod", RemoteKind::Sftp);
     c.settings = ConnectionSettings::Sftp {
         host: "vps-prod.exemple.fr".into(),
@@ -244,7 +244,8 @@ fn no_secret_reaches_the_snapshot_or_the_settings() {
 #[test]
 fn inert_while_its_kind_is_not_offered() {
     let (mut core, _) = core();
-    core.env.offered = crate::remote::OFFERED_KINDS;
+    // (SFTP not offered, as before its view: SMB alone)
+    core.env.offered = &[RemoteKind::Smb];
     let fx = go(&mut core, www("/var/www"));
     assert!(fx.connect.is_empty() && fx.list.is_empty());
     let tab = tab_view(&core);
@@ -1953,6 +1954,144 @@ fn an_unsent_edition_says_when_its_connection_or_its_copy_is_gone() {
     assert!(!core.unsent_send("u3").ops.is_empty());
 }
 
+/// The other pane on vps-prod's /var/www/css (its session open), the active one back on
+/// `D:\Projets` with its cursor on a.txt.
+fn local_beside_vps(core: &mut Core) {
+    use crate::keymap::Action;
+    // (the state starts with one pane: the second one shown, made active)
+    core.act(Action::TwoPanes, 10, 1);
+    if core.active().0 == 0 {
+        core.act(Action::OtherPane, 10, 1);
+    }
+    assert_eq!(core.active().0, 1, "the right pane");
+    let attempt = go(core, www("/var/www/css")).connect[0].attempt;
+    core.on_remote_open(C1, attempt, Ok(()));
+    core.act(Action::OtherPane, 10, 1);
+    assert_eq!(core.active().0, 0, "back on the left pane");
+    let (p, t) = core.active();
+    let up = u32::from(core.tab(p, t).up());
+    core.tab_mut(p, t).cursor.row = up + 1; // (a.txt, after berth)
+}
+
+/// F5 and F6 toward a pane on a server: the window proposes the folder's address, and
+/// that address, sent back as it is, copies or moves there (spec, F5 « la destination écrite en
+/// adresse »; it proposed the server's inner path, which it then refused as a name).
+#[test]
+fn f5_and_f6_toward_a_server_s_pane_propose_its_address_and_copy_there() {
+    use crate::keymap::Action;
+    use crate::ops::{Mode, OnConflict, Work};
+    for (action, want) in [
+        (Action::CopyToOther, Mode::Copy),
+        (Action::MoveToOther, Mode::Move),
+    ] {
+        let (mut core, _) = core();
+        local_beside_vps(&mut core);
+        core.act(action, 10, 1);
+        let proposed = core.snapshot().dialog.unwrap().field.unwrap().value;
+        assert_eq!(proposed, "sftp://vps-prod/var/www/css/");
+        let fx = core.dialog_submit(&proposed, OnConflict::Ask, false, core.dialog_shown());
+        assert_eq!(core.snapshot().dialog.and_then(|d| d.refusal), None);
+        let Some(Work::Transfer {
+            mode,
+            sources,
+            dest,
+            ..
+        }) = fx.ops.first().map(|j| j.work.clone())
+        else {
+            panic!("a copy or a move: {:?}", fx.ops);
+        };
+        assert_eq!((mode, dest), (want, www("/var/www/css")));
+        assert_eq!(sources[0].name, "a.txt");
+    }
+}
+
+/// A server's inner path, typed or pasted, is read as the address is.
+#[test]
+fn a_server_s_inner_path_is_a_destination_too() {
+    use crate::keymap::Action;
+    use crate::ops::{OnConflict, Work};
+    let (mut core, _) = core();
+    local_beside_vps(&mut core);
+    core.act(Action::CopyToOther, 10, 1);
+    let inner = format!("{}\\", www("/var/www/css").to_str().unwrap());
+    let fx = core.dialog_submit(&inner, OnConflict::Ask, false, core.dialog_shown());
+    assert!(
+        matches!(&fx.ops[0].work, Work::Transfer { dest, .. } if *dest == www("/var/www/css")),
+        "{:?}",
+        fx.ops
+    );
+}
+
+/// A destination on a server no pane has open is refused under the field, the window staying
+/// open: a copy needs its session (pilot-lead and design-ux, 2026-12-28).
+#[test]
+fn a_destination_on_a_server_not_open_says_to_open_it_first() {
+    use crate::keymap::Action;
+    use crate::ops::OnConflict;
+    let (mut core, _) = core();
+    let (p, t) = core.active();
+    let up = u32::from(core.tab(p, t).up());
+    core.tab_mut(p, t).cursor.row = up + 1;
+    core.act(Action::CopyToOther, 10, 1);
+    let refusal = |core: &mut Core, typed: &str| {
+        let fx = core.dialog_submit(typed, OnConflict::Ask, false, core.dialog_shown());
+        assert!(fx.ops.is_empty(), "nothing started");
+        core.snapshot().dialog.and_then(|d| d.refusal)
+    };
+    assert_eq!(
+        refusal(&mut core, "sftp://vps-prod/var/www/").as_deref(),
+        Some("Ouvrez d'abord vps-prod dans un volet pour y copier.")
+    );
+    assert_eq!(
+        refusal(&mut core, "sftp://srv2.exemple.lan/var/www/").as_deref(),
+        Some("Ouvrez d'abord sftp://srv2.exemple.lan dans un volet pour y copier.")
+    );
+    // F6 says its own verb
+    core.dialog_cancel(core.dialog_shown());
+    core.act(Action::MoveToOther, 10, 1);
+    assert_eq!(
+        refusal(&mut core, "sftp://vps-prod/").as_deref(),
+        Some("Ouvrez d'abord vps-prod dans un volet pour y déplacer.")
+    );
+}
+
+/// An address several saved connections answer: the one open in a pane takes the copy; none
+/// open, the window names them (design-ux, 2026-12-28).
+#[test]
+fn an_address_of_several_connections_takes_the_one_open() {
+    use crate::keymap::Action;
+    use crate::ops::{OnConflict, Work};
+    let (mut core, _) = core();
+    let mut twin = vps();
+    twin.name = "vps-preprod".into();
+    core.connection_create(twin, None).unwrap();
+    // (the address of both: host, port and user)
+    let typed = "sftp://deploy@vps-prod.exemple.fr/var/www/";
+    let (p, t) = core.active();
+    let up = u32::from(core.tab(p, t).up());
+    core.tab_mut(p, t).cursor.row = up + 1;
+    core.act(Action::CopyToOther, 10, 1);
+    let fx = core.dialog_submit(typed, OnConflict::Ask, false, core.dialog_shown());
+    assert!(fx.ops.is_empty());
+    assert_eq!(
+        core.snapshot().dialog.and_then(|d| d.refusal).as_deref(),
+        Some(
+            "vps-prod et vps-preprod répondent à cette adresse : ouvrez celle que vous voulez \
+             dans un volet, puis copiez."
+        )
+    );
+    core.dialog_cancel(core.dialog_shown());
+    // vps-prod open beside: it is the one
+    local_beside_vps(&mut core);
+    core.act(Action::CopyToOther, 10, 1);
+    let fx = core.dialog_submit(typed, OnConflict::Ask, false, core.dialog_shown());
+    assert!(
+        matches!(&fx.ops[0].work, Work::Transfer { dest, .. } if *dest == www("/var/www")),
+        "{:?}",
+        fx.ops
+    );
+}
+
 /// F4 on site.css received and saved once, its send answered « Annuler »: the copy has changes
 /// vps-prod does not. Its edition's folder.
 fn edited_not_sent(core: &mut Core) -> PathBuf {
@@ -2212,4 +2351,87 @@ fn the_old_file_a_send_back_put_aside_is_listed() {
     assert_eq!(groups.len(), 1);
     assert_eq!(groups[0].name, "vps-prod");
     assert_eq!(groups[0].items[0].name, ".site.css.hold-3f9a0c1e-ancien");
+}
+
+/// A connection of a day typed with its user and port: F5 toward its pane proposes its whole
+/// address, which reads back to it; the line under « Si un fichier existe » names it by its
+/// host; the copy over, its pane is listed again (hold-pc's Windows proof, C1, C2 and r1).
+#[test]
+fn f5_toward_a_server_of_a_day_proposes_its_whole_address_and_lists_it_after() {
+    use crate::keymap::Action;
+    use crate::ops::{OnConflict, Outcome, Work};
+    let (mut core, _) = core();
+    core.act(Action::TwoPanes, 10, 1);
+    if core.active().0 == 0 {
+        core.act(Action::OtherPane, 10, 1);
+    }
+    let attempt = type_in(&mut core, "sftp://ops@backup.exemple.fr:2222/srv").connect[0].attempt;
+    core.on_remote_open(T1, attempt, Ok(()));
+    core.act(Action::OtherPane, 10, 1);
+    assert_eq!(core.active().0, 0);
+    let (p, t) = core.active();
+    let up = u32::from(core.tab(p, t).up());
+    core.tab_mut(p, t).cursor.row = up + 1;
+    core.act(Action::CopyToOther, 10, 1);
+    let dialog = core.snapshot().dialog.expect("the Copy window");
+    let field = dialog.field.clone().expect("its field");
+    assert_eq!(field.value, "sftp://ops@backup.exemple.fr:2222/srv/");
+    assert_eq!(
+        core.replaced_is_lost(Some(&field)).as_deref(),
+        Some(
+            "Sur backup.exemple.fr, un fichier créé par quelqu'un d'autre pendant l'envoi pourrait être écrasé."
+        )
+    );
+    let fx = core.dialog_submit(&field.value, OnConflict::Ask, false, core.dialog_shown());
+    let op = &fx.ops[0];
+    let Work::Transfer { dest, .. } = &op.work else {
+        panic!("{:?}", op.work)
+    };
+    // (the folder as the field writes it, `/` at its end, as for a saved connection)
+    let at = RemoteLocation::from_path(dest).unwrap();
+    assert_eq!((at.connection, at.path.trim_end_matches('/')), (T1, "/srv"));
+    // over: the server's pane is listed again
+    let fx = core.on_op_done(op.id, Outcome::default());
+    let listed: Vec<_> = (fx.list.iter())
+        .filter_map(|job| RemoteLocation::from_path(&job.dir))
+        .collect();
+    assert!(
+        listed
+            .iter()
+            .any(|at| at.connection == T1 && at.path == "/srv"),
+        "{:?}",
+        fx.list
+    );
+}
+
+/// A connection of a day is never shown as `t1`: its pane, and the paths written as addresses
+/// in the cards and sentences, say its host, with the user and port it was typed with
+/// (design-ux, decision 165, spec l.52).
+#[test]
+fn a_server_of_a_day_is_shown_by_its_host_never_its_number() {
+    let (mut core, _) = core();
+    let attempt = type_in(&mut core, "sftp://ops@backup.exemple.fr:2222/srv").connect[0].attempt;
+    core.on_remote_open(T1, attempt, Ok(()));
+    let srv = RemoteLocation {
+        kind: RemoteKind::Sftp,
+        connection: T1,
+        path: "/srv".into(),
+    }
+    .to_path()
+    .unwrap();
+    let pane = core.remote_pane(&srv).expect("a server's pane");
+    assert_eq!(pane.name, "backup.exemple.fr");
+    assert_eq!(pane.crumbs[0].0, "backup.exemple.fr");
+    let inner = RemoteLocation {
+        kind: RemoteKind::Sftp,
+        connection: T1,
+        path: "/srv/www".into(),
+    }
+    .to_path()
+    .unwrap();
+    let text = format!("3 dossiers → {}", inner.display());
+    assert_eq!(
+        core.with_addresses(&text),
+        "3 dossiers → sftp://ops@backup.exemple.fr:2222/srv/www"
+    );
 }
