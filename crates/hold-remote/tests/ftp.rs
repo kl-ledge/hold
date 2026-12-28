@@ -683,16 +683,72 @@ fn a_cut_ends_a_write_leaves_a_part_and_the_session_comes_back() {
     assert!(start.elapsed() < Duration::from_secs(25), "{after:?}");
 }
 
-/// A relay to vsftpd (no `MLST`) that answers `SIZE` and `REST` itself, « 502 Command not
-/// implemented. », as a server without them does; vsftpd's passive ports relayed on 127.0.0.1,
-/// where the session's connections of the files go after the control's address. Started once
-/// for the tests that use it (its passive ports can be taken once).
-fn vsftpd_without_size_nor_rest() -> u16 {
-    static PORT: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
-    *PORT.get_or_init(start_vsftpd_without_size_nor_rest)
+/// How much higher than vsftpd's passive ports their relay listens on 127.0.0.1 (its `PASV`
+/// answer said so by [`vsftpd_relay`]): out of the way of the container of
+/// `docs/recette/2026-12-28-ftps-windows.md`, which takes vsftpd's own ports there.
+const RELAYED: u16 = 1000;
+
+/// vsftpd's passive ports relayed from 127.0.0.1, [`RELAYED`] higher, where the session's
+/// connections of the files go after the control's address. Started once for the tests that
+/// use it (its ports can be taken once).
+fn vsftpd_passive_relay() {
+    static STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    STARTED.get_or_init(|| {
+        for data in 31000..=31099 {
+            let listener =
+                TcpListener::bind(("127.0.0.1", data + RELAYED)).expect("passive port free");
+            std::thread::spawn(move || {
+                for client in listener.incoming() {
+                    let Ok(client) = client else { continue };
+                    let Ok(server) = TcpStream::connect((VSFTPD, data)) else {
+                        continue;
+                    };
+                    relay(
+                        client,
+                        server,
+                        Arc::new(AtomicU64::new(0)),
+                        Arc::new(Mutex::new(Vec::new())),
+                    );
+                }
+            });
+        }
+    });
 }
 
-fn start_vsftpd_without_size_nor_rest() -> u16 {
+/// `227 Entering Passive Mode (h1,h2,h3,h4,p1,p2).` with its port [`RELAYED`] higher; any
+/// other answer as it is.
+fn passive_relayed(answer: &[u8]) -> Vec<u8> {
+    let text = String::from_utf8_lossy(answer);
+    let (Some(open), Some(close)) = (text.find('('), text.rfind(')')) else {
+        return answer.to_vec();
+    };
+    if !text.starts_with("227 ") {
+        return answer.to_vec();
+    }
+    let mut numbers: Vec<u16> = (text[open + 1..close].split(','))
+        .filter_map(|n| n.trim().parse().ok())
+        .collect();
+    if numbers.len() != 6 {
+        return answer.to_vec();
+    }
+    let port = numbers[4] * 256 + numbers[5] + RELAYED;
+    numbers[4] = port / 256;
+    numbers[5] = port % 256;
+    let numbers: Vec<String> = numbers.iter().map(u16::to_string).collect();
+    format!(
+        "{}({}){}",
+        &text[..open],
+        numbers.join(","),
+        &text[close + 1..]
+    )
+    .into_bytes()
+}
+
+/// A relay to vsftpd's control (no `MLST`) that answers a command itself when `answer` gives
+/// it the answer, as another server would; its `PASV` sent to [`vsftpd_passive_relay`].
+fn vsftpd_relay(answer: fn(&str) -> Option<&'static str>) -> u16 {
+    use std::io::BufRead as _;
+    vsftpd_passive_relay();
     let control = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = control.local_addr().unwrap().port();
     std::thread::spawn(move || {
@@ -701,23 +757,28 @@ fn start_vsftpd_without_size_nor_rest() -> u16 {
             let Ok(server) = TcpStream::connect((VSFTPD, 21)) else {
                 continue;
             };
-            let (mut from, mut to) = (server.try_clone().unwrap(), client.try_clone().unwrap());
+            let (from, mut to) = (server.try_clone().unwrap(), client.try_clone().unwrap());
             std::thread::spawn(move || {
-                let _ = std::io::copy(&mut from, &mut to);
+                let mut answers = std::io::BufReader::new(from);
+                let mut line = Vec::new();
+                while matches!(answers.read_until(b'\n', &mut line), Ok(n) if n > 0) {
+                    if to.write_all(&passive_relayed(&line)).is_err() {
+                        break;
+                    }
+                    line.clear();
+                }
                 let _ = to.shutdown(Shutdown::Both);
             });
-            let mut answer = client.try_clone().unwrap();
+            let mut mine = client.try_clone().unwrap();
             std::thread::spawn(move || {
-                use std::io::BufRead as _;
                 let mut up = server;
                 let mut commands = std::io::BufReader::new(client);
                 let mut line = Vec::new();
                 while matches!(commands.read_until(b'\n', &mut line), Ok(n) if n > 0) {
                     let command = String::from_utf8_lossy(&line).to_ascii_uppercase();
-                    let sent = if command.starts_with("SIZE ") || command.starts_with("REST ") {
-                        answer.write_all(b"502 Command not implemented.\r\n")
-                    } else {
-                        up.write_all(&line)
+                    let sent = match answer(&command) {
+                        Some(said) => mine.write_all(format!("{said}\r\n").as_bytes()),
+                        None => up.write_all(&line),
                     };
                     if sent.is_err() {
                         break;
@@ -728,36 +789,27 @@ fn start_vsftpd_without_size_nor_rest() -> u16 {
             });
         }
     });
-    for data in 31000..=31099 {
-        let listener = TcpListener::bind(("127.0.0.1", data)).expect("passive port free");
-        std::thread::spawn(move || {
-            for client in listener.incoming() {
-                let Ok(client) = client else { continue };
-                let Ok(server) = TcpStream::connect((VSFTPD, data)) else {
-                    continue;
-                };
-                relay(
-                    client,
-                    server,
-                    Arc::new(AtomicU64::new(0)),
-                    Arc::new(Mutex::new(Vec::new())),
-                );
-            }
-        });
-    }
     port
 }
 
-/// A session of the account `mdp` through [`vsftpd_without_size_nor_rest`], and a folder of
-/// its own there with `a.txt`, « 0123456789 ».
-fn without_size_nor_rest(name: &str) -> (Arc<dyn Session>, String) {
-    let c = connection(
-        "127.0.0.1",
-        vsftpd_without_size_nor_rest(),
-        "mdp",
-        FtpTls::None,
-        true,
-    );
+/// As a server without `SIZE` nor `REST`.
+fn no_size_nor_rest(command: &str) -> Option<&'static str> {
+    (command.starts_with("SIZE ") || command.starts_with("REST "))
+        .then_some("502 Command not implemented.")
+}
+
+/// As a server that refuses `SIZE` for every file, there or not, as vsftpd does with
+/// `cmds_denied=SIZE`.
+fn size_denied(command: &str) -> Option<&'static str> {
+    command
+        .starts_with("SIZE ")
+        .then_some("550 Permission denied.")
+}
+
+/// A session of the account `mdp` through a [`vsftpd_relay`] that answers as `answer`, and a
+/// folder of its own there with `a.txt`, « 0123456789 ».
+fn through(answer: fn(&str) -> Option<&'static str>, name: &str) -> (Arc<dyn Session>, String) {
+    let c = connection("127.0.0.1", vsftpd_relay(answer), "mdp", FtpTls::None, true);
     let s = Ftp
         .connect(&c, Some(&password()), None, &mut |_| {})
         .unwrap();
@@ -767,28 +819,40 @@ fn without_size_nor_rest(name: &str) -> (Arc<dyn Session>, String) {
     (s, path)
 }
 
+/// A file there, and another name, are never written nor renamed onto; the file stays whole.
+fn never_replaced(s: &dyn Session, path: &str) {
+    let dir = path.rsplit_once('/').unwrap().0;
+    assert_eq!(s.stat(path).unwrap().map(|st| st.size), Some(10));
+    assert!(s.stat(&format!("{dir}/aucun.txt")).unwrap().is_none());
+    assert!(matches!(put(s, path, b"autre"), Err(RemoteError::Exists)));
+    let other = format!("{dir}/b.txt");
+    put(s, &other, b"b").unwrap();
+    assert!(matches!(put(s, &other, b"c"), Err(RemoteError::Exists)));
+    assert_eq!(s.rename(&other, path), Err(RemoteError::Exists));
+    assert_eq!(get(s, path), b"0123456789");
+}
+
 #[test]
 #[ignore = "needs tools/remote-test/up.sh and HOLD_REMOTE_TESTS=1"]
 fn without_size_a_file_there_is_known_and_never_replaced() {
-    let (s, path) = without_size_nor_rest("sans-size");
-    let dir = path.rsplit_once('/').unwrap().0;
+    let (s, path) = through(no_size_nor_rest, "sans-size");
     // what is there is told by its folder's listing: never taken for absent
-    assert_eq!(s.stat(&path).unwrap().map(|st| st.size), Some(10));
-    assert!(s.stat(&format!("{dir}/aucun.txt")).unwrap().is_none());
-    assert!(matches!(
-        put(s.as_ref(), &path, b"autre"),
-        Err(RemoteError::Exists)
-    ));
-    let other = format!("{dir}/b.txt");
-    put(s.as_ref(), &other, b"b").unwrap();
-    assert_eq!(s.rename(&other, &path), Err(RemoteError::Exists));
-    assert_eq!(get(s.as_ref(), &path), b"0123456789");
+    never_replaced(s.as_ref(), &path);
+}
+
+#[test]
+#[ignore = "needs tools/remote-test/up.sh and HOLD_REMOTE_TESTS=1"]
+fn a_size_refused_for_a_file_there_is_found_out_and_it_is_never_replaced() {
+    let (s, path) = through(size_denied, "size-refuse");
+    // the 550 of a name absent cannot tell; the listing tells that a.txt is there: SIZE's 550
+    // is not trusted for the session
+    never_replaced(s.as_ref(), &path);
 }
 
 #[test]
 #[ignore = "needs tools/remote-test/up.sh and HOLD_REMOTE_TESTS=1"]
 fn without_rest_a_reading_from_an_offset_gives_the_rest() {
-    let (s, path) = without_size_nor_rest("sans-rest");
+    let (s, path) = through(no_size_nor_rest, "sans-rest");
     let mut rest = Vec::new();
     s.read(&path, 4, &mut rest, &|| false).unwrap();
     // never the start again (the preview reads its first bytes, then from there)

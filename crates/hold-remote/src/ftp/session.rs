@@ -12,7 +12,9 @@
 //!   nothing that changes the server is sent twice.
 //! - FTP has no exclusive creation: a new file is written only where nothing was found, and
 //!   a rename is sent only where nothing was found, unless the server refuses to rename onto a
-//!   name taken (probed once per session, spec, « Renommage sans écrasement »).
+//!   name taken (probed once per session, spec, « Renommage sans écrasement »). Without
+//!   `MLST`, whether a name is there comes from `SIZE`, once a `550` of it is known to mean
+//!   « not there » on this server (probed once per session), else from its folder's listing.
 
 use std::collections::HashSet;
 use std::io::{Read, Write};
@@ -67,6 +69,9 @@ struct Inner {
     used: Mutex<Instant>,
     /// Whether a rename refuses a name taken, once known.
     refuses: Mutex<Option<bool>>,
+    /// Whether a `550` to `SIZE` means the name is not there (`false`: this server refuses
+    /// `SIZE` with `550` for a file there too), once known; asked without `MLST` only.
+    size_trusted: Mutex<Option<bool>>,
     /// The links of the last folder listed, and when.
     seen: Mutex<Option<(String, Instant, HashSet<String>)>>,
 }
@@ -144,6 +149,7 @@ impl FtpSession {
             }),
             used: Mutex::new(Instant::now()),
             refuses: Mutex::new(None),
+            size_trusted: Mutex::new(None),
             seen: Mutex::new(None),
         });
         crate::runtime().spawn(keep(Arc::downgrade(&inner)));
@@ -327,12 +333,24 @@ impl Inner {
             Err(FtpError::UnexpectedResponse(_)) => {}
             Err(e) => return Err(e),
         }
+        // (a server whose SIZE cannot say: its folder's listing does, so that nothing there is
+        // taken for absent and replaced, nor every name for taken)
+        let trusted = *lock(&self.size_trusted);
+        if trusted == Some(false) {
+            return self.listed(ftp, features, path).await;
+        }
         let size = match self.asked(ftp.size(path)).await {
-            Ok(size) => size as u64,
-            // (what servers answer for a name that is not there)
-            Err(FtpError::UnexpectedResponse(r)) if code(&r) == 550 => return Ok(None),
-            // (a server without SIZE cannot say: its folder's listing does, so that nothing
-            // there is taken for absent and replaced, nor every name for taken)
+            Ok(size) => {
+                *lock(&self.size_trusted) = Some(true);
+                size as u64
+            }
+            // (what servers answer for a name that is not there, and some for a SIZE refused)
+            Err(FtpError::UnexpectedResponse(r)) if code(&r) == 550 => {
+                return match trusted {
+                    Some(_) => Ok(None),
+                    None => self.listed_probing(ftp, features, path).await,
+                };
+            }
             Err(FtpError::UnexpectedResponse(_)) => return self.listed(ftp, features, path).await,
             Err(e) => return Err(e),
         };
@@ -353,22 +371,66 @@ impl Inner {
         features: Features,
         path: &str,
     ) -> FtpResult<Option<Stamp>> {
-        let name = last(path);
-        let mut found = None;
-        let mut on_items = |items: Vec<Item>| {
-            if found.is_none() {
-                found = items.into_iter().find(|item| item.name == name);
+        let items = self.listing(ftp, features, parent(path)).await?;
+        self.found(ftp, path, items).await
+    }
+
+    /// [`Self::listed`] after a `550` to `SIZE`, while it is not known whether this server
+    /// means « not there » by it. The listing tells: `path` there, `SIZE` refused a file there,
+    /// not to be trusted for the session; else a file there is asked its size, trusted when
+    /// told. Never trusted on the `550` of a name not there, which a server that refuses
+    /// `SIZE` everywhere also answers; an empty folder tells nothing yet.
+    async fn listed_probing(
+        &self,
+        ftp: &mut Stream,
+        features: Features,
+        path: &str,
+    ) -> FtpResult<Option<Stamp>> {
+        let dir = parent(path);
+        let items = self.listing(ftp, features, dir).await?;
+        if items.iter().any(|item| item.name == last(path)) {
+            *lock(&self.size_trusted) = Some(false);
+        } else if let Some(file) = items.iter().find(|item| !item.dir && !item.link) {
+            match self.asked(ftp.size(join(dir, &file.name))).await {
+                Ok(_) => *lock(&self.size_trusted) = Some(true),
+                Err(FtpError::UnexpectedResponse(r)) if code(&r) == 550 => {
+                    *lock(&self.size_trusted) = Some(false);
+                }
+                Err(FtpError::UnexpectedResponse(_)) => {}
+                Err(e) => return Err(e),
             }
-        };
+        }
+        self.found(ftp, path, items).await
+    }
+
+    /// The items of the folder `dir`; an error when it cannot be listed.
+    async fn listing(
+        &self,
+        ftp: &mut Stream,
+        features: Features,
+        dir: &str,
+    ) -> FtpResult<Vec<Item>> {
+        let mut all = Vec::new();
         match self
-            .items(ftp, features, parent(path), &|| false, &mut on_items)
+            .items(ftp, features, dir, &|| false, &mut |items| {
+                all.extend(items)
+            })
             .await
         {
-            Ok(()) => {}
-            Err(Fault::Opening(e) | Fault::Lost(e)) => return Err(e),
-            Err(Fault::Cancelled) => return Err(timed_out()),
+            Ok(()) => Ok(all),
+            Err(Fault::Opening(e) | Fault::Lost(e)) => Err(e),
+            Err(Fault::Cancelled) => Err(timed_out()),
         }
-        match found {
+    }
+
+    /// What is at `path` among `items`, its folder's.
+    async fn found(
+        &self,
+        ftp: &mut Stream,
+        path: &str,
+        items: Vec<Item>,
+    ) -> FtpResult<Option<Stamp>> {
+        match items.into_iter().find(|item| item.name == last(path)) {
             Some(item) if item.link => self.followed(ftp, path, &item).await.map(Some),
             Some(item) => Ok(Some(stamp(&item))),
             None => Ok(None),

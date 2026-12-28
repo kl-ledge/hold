@@ -340,6 +340,9 @@ Prochain bloc libre après ce plan : 159. Un bloc épuisé se complète par pilo
   - [x] Tests contre `pure-ftpd` ou `vsftpd`, en FTPS avec un certificat auto-signé (refusé, puis accepté par son empreinte). *(FTP simple contre `proftpd` et `vsftpd` dans `tools/remote-test` : le `pure-ftpd` d'Alpine n'a ni `FEAT`, ni `MLSD`, ni `MFMT`. FTPS contre `proftpd` (explicite, chiffrement exigé) et `vsftpd` (implicite, port 990), certificat auto-signé de `ftps.exemple.lan` : refusé, accepté par son empreinte, refusé quand la confiance change ; fichiers en passif et actif.)*
   - [x] Poids sur `hold.exe` noté dans l'ADR 0008.
   - [x] **Inerte :** FTP n'est pas dans `offered_kinds`.
+  - Limites connues (sans `MLST`, l'existence d'un nom vient de `SIZE`, sondé une fois par session, ou du listing de son dossier) :
+    - un `SIZE` interdit dans certains dossiers seulement n'est pas couvert par la sonde : une fois `SIZE` jugé fiable, son `550` y vaut « absent » ;
+    - le listing compare les noms à la casse près : sur un serveur insensible à la casse, sans `MLST` ni `SIZE` fiable, « a.txt » à côté de « A.txt » serait lu absent (très rare).
 - **PR 13 (FTP, front).** Maquettes : `Ftp`, `ReglagesFtp`.
   - [ ] Le volet FTPS, `ftps` ou `ftp` à droite de la puce.
   - [ ] Le formulaire FTP, « Anonyme », et l'avertissement corail sans chiffrement.
