@@ -7,8 +7,8 @@ publish.workspace = true
 
 [features]
 default = ["sftp"]
-# (hold-s3.exe takes the TLS check and the companion's wire without SSH)
-sftp = ["dep:russh", "dep:russh-sftp"]
+# (hold-s3.exe takes the TLS check and the companion's wire, without SSH or FTP)
+sftp = ["dep:russh", "dep:russh-sftp", "dep:suppaftp"]
 
 [dependencies]
 hold-core.workspace = true
@@ -25,6 +25,9 @@ rustls-platform-verifier = "0.7"
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+# FTP and FTPS (ftp.rs, choice 6): the asynchronous client on the runtime below, with rustls on
+# ring, which takes the ClientConfig Hold gives it; « deprecated » is its implicit FTPS
+suppaftp = { optional = true, version = "13.1", default-features = false, features = ["tokio", "tokio-rustls-ring", "deprecated"] }
 # (the runtime of choice 5: two workers, started at the first remote connection)
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros"] }
 

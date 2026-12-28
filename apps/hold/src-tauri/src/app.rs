@@ -426,6 +426,7 @@ pub fn setup(app: &mut App, started: Instant, asked: OpenRequest) -> tauri::Resu
             previews: Some(Arc::new(WinPreview::new(tables, temp.clone()))),
             kept_sizes: kept_sizes_file(),
             tags: settings_dir().map(|d| d.join("tags.json")),
+            kept_olds: settings_dir().map(|d| d.join("anciens.json")),
             // (no %LOCALAPPDATA%: nothing is indexed)
             search: index_dir.map(|dir| SearchConfig {
                 start: search_start(late),
@@ -496,9 +497,7 @@ pub fn setup(app: &mut App, started: Instant, asked: OpenRequest) -> tauri::Resu
                     .state::<Hub>()
                     .intent(|core| core.act(Action::Quit, 0, 1));
                 // (closed from the taskbar while minimized: what is asked would not be seen)
-                if follower.is_minimized().unwrap_or(false)
-                    && handle.state::<Hub>().has_unfinished_ops()
-                {
+                if follower.is_minimized().unwrap_or(false) && handle.state::<Hub>().quit_asks() {
                     let app = handle.clone();
                     tauri::async_runtime::spawn(async move { window::to_front(&app) });
                 }

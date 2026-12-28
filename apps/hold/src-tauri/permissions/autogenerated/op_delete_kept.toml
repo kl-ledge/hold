@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-op-delete-kept"
+description = "Enables the op_delete_kept command without any pre-configured scope."
+commands.allow = ["op_delete_kept"]
+
+[[permission]]
+identifier = "deny-op-delete-kept"
+description = "Denies the op_delete_kept command without any pre-configured scope."
+commands.deny = ["op_delete_kept"]

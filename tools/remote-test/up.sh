@@ -3,15 +3,15 @@
 #   HOLD_REMOTE_TESTS=1 cargo test -p hold-remote -- --ignored
 # `tools/remote-test/up.sh down` stops them and removes their network.
 #
-# Refuses to start when 10.80.15.0/24 is already taken by another network: the subnet is
-# never chosen by Docker, so that it never collides with a network the
+# Refuses to start when 10.80.15.0/24 (SFTP) or 10.80.16.0/24 (FTP) is already taken by another
+# network: the subnets are never chosen by Docker, so that they never collide with a network the
 # machine already uses. Makes, once, the test accounts' key and password in
 # keys/, which git ignores: nothing secret is in the repository, not even a test one.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-subnet="10.80.15.0/24"
-network="hold-remote-test"
+# each subnet and its own network
+declare -A ours=([10.80.15.0/24]=hold-remote-test [10.80.16.0/24]=hold-remote-ftp)
 keys="$here/keys"
 
 if [[ "${1:-}" == "down" ]]; then
@@ -22,10 +22,9 @@ fi
 
 # the networks there are, and their subnets
 while read -r name subnets; do
-    [[ "$name" == "$network" ]] && continue
     for s in $subnets; do
-        if [[ "$s" == "$subnet" ]]; then
-            echo "up.sh: $subnet is already the subnet of the network « $name »: not started." >&2
+        if [[ -n "${ours[$s]:-}" && "${ours[$s]}" != "$name" ]]; then
+            echo "up.sh: $s is already the subnet of the network « $name »: not started." >&2
             echo "up.sh: free it, or change the subnet in compose.yaml and here (never one Docker picks)." >&2
             exit 1
         fi
@@ -55,6 +54,8 @@ if [[ ! -f "$keys/tls/public.crt" ]]; then
 fi
 
 HOLD_SFTP_PASSWORD="$(cat "$keys/password")" HOLD_S3_SECRET="$(cat "$keys/s3-secret")" \
-    docker compose -f "$here/compose.yaml" up -d --wait
-echo "up.sh: SFTP on 127.0.0.1:2222 (accounts mdp, cle), S3 on 127.0.0.1:9000, HTTPS on 9443 and with If-Match on 9002 (key hold). Then:"
+    docker compose -f "$here/compose.yaml" up -d --build --wait
+echo "up.sh: SFTP on 127.0.0.1:2222 (accounts mdp, cle); FTP on 10.80.16.10 (proftpd) and"
+echo "up.sh: 10.80.16.11 (vsftpd), port 21 (account mdp, and anonymous); S3 on 127.0.0.1:9000,"
+echo "up.sh: HTTPS on 9443 and with If-Match on 9002 (key hold). Then:"
 echo "  HOLD_REMOTE_TESTS=1 cargo test -p hold-remote -- --ignored"

@@ -1,9 +1,9 @@
-//! The remote sources that speak a network protocol (sources distantes, ADR 0008): SFTP now,
-//! FTP later, and the companion programs that carry a kind outside hold.exe: S3 runs in
-//! hold-s3.exe (the owner's choice, 2026-12-27), which [`companion::Companion`] starts and
-//! speaks to. Each kind is a [`RemoteSource`](hold_engine::remote::RemoteSource) whose sessions
-//! run on one `tokio` runtime of two workers (choice 5), started at the first connection;
-//! `hold-engine` calls them blocking, from its own threads, never the window's.
+//! The remote sources that speak a network protocol (sources distantes, ADR 0008): SFTP and
+//! FTP, and the companion programs that carry a kind outside hold.exe: S3 runs in hold-s3.exe
+//! (the owner's choice, 2026-12-27), which [`companion::Companion`] starts and speaks to. Each
+//! kind is a [`RemoteSource`](hold_engine::remote::RemoteSource) whose sessions run on one
+//! `tokio` runtime of two workers (choice 5), started at the first connection; `hold-engine`
+//! calls them blocking, from its own threads, never the window's.
 //!
 //! Inert while its kinds are not offered (`OFFERED_KINDS`): [`sources`] gives them to the
 //! application, which opens only those offered.
@@ -18,6 +18,9 @@ use hold_core::remote::RemoteKind;
 use hold_engine::remote::KindSources;
 
 pub mod companion;
+// (FTP shares SFTP's helpers; hold-s3.exe takes neither)
+#[cfg(feature = "sftp")]
+pub mod ftp;
 pub mod region;
 #[cfg(feature = "sftp")]
 pub mod sftp;
