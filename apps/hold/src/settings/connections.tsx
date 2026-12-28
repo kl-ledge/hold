@@ -171,6 +171,21 @@ export function sftpParse(address: string): { host: string; user: string; start:
   return parts;
 }
 
+/** « Le port est un nombre de 1 à 65535. », Rust's `PORT` (connection.rs), word for word (recette 1.6). */
+export const PORT_REFUSAL = "Le port est un nombre de 1 à 65535.";
+
+/**
+ * The refusal of a port typed in an SFTP or FTP address outside 1 to 65535 (`:70000`, `:0`): Rust would read it as no
+ * port and use its default without a word (recette 1.6), so the view refuses it before sending, under « Adresse ».
+ * @param d - The form shown.
+ * @returns The refusal, or `null`.
+ */
+export function portRefusal(d: Draft): FieldError | null {
+  if ((d.kind !== "sftp" && d.kind !== "ftp") || typeof d.address !== "string") return null;
+  const { port } = d.kind === "ftp" ? ftpParse(d.address) : sftpParse(d.address);
+  return port === undefined || (port >= 1 && port <= 65535) ? null : { field: "port", text: PORT_REFUSAL };
+}
+
 /**
  * An FTP connection's encryption, read from its form; « FTPS explicite » by default (spec l.159).
  * @param d - The form.
@@ -658,7 +673,7 @@ export function ConnectionsSection({
     // (an FTP address holds Rust's host, port and user: its refusals go as it changes, « Indiquez un utilisateur. » as
     // « Anonyme » is ticked too)
     const fields: string[] = Object.keys(patch);
-    if (draft.kind === "ftp" && "address" in patch) fields.push("host", "port", "user");
+    if ((draft.kind === "ftp" || draft.kind === "sftp") && "address" in patch) fields.push("host", "port", "user");
     if ("anonymous" in patch) fields.push("user");
     setRefusals((r) => r.filter((e) => !fields.includes(e.field)));
     setLine(null);
@@ -701,8 +716,16 @@ export function ConnectionsSection({
     then?.();
   };
 
+  // a port out of range is refused here, nothing sent: Rust would keep its default in silence (recette 1.6)
+  const portRefused = (d: Draft) => {
+    const refused = portRefusal(d);
+    if (refused) setRefusals([refused]);
+    return refused !== null;
+  };
+
   const submit = (then?: () => void) => {
     if (!draft || locked || busy.current) return;
+    if (portRefused(draft)) return;
     const forget = forgetServer && kept !== null;
     const asked = isNew
       ? intents.connectionCreate(sent(draft), passwordSent(), forget)
@@ -1052,7 +1075,7 @@ export function ConnectionsSection({
                 type="button"
                 className="hold-conn-button"
                 disabled={locked || Boolean(trial?.busy)}
-                onClick={() => send("connection_test", intents.connectionTest(sent(draft), passwordSent()))}
+                onClick={() => portRefused(draft) || send("connection_test", intents.connectionTest(sent(draft), passwordSent()))}
               >
                 {trial?.button ?? "Tester"}
               </button>
@@ -1698,9 +1721,11 @@ function SftpFields({
       },
       (error: unknown) => console.error("Parcourir…", error),
     );
+  // (an SFTP address holds Rust's host and port: their refusals show under it, as FTP's; recette 1.6)
+  const addressRefusal = refusal("address") ?? refusal("host") ?? refusal("port");
   return (
     <>
-      <FormRow label="Adresse" hint={refusal("address") ?? SFTP_HINT} refused={Boolean(refusal("address"))}>
+      <FormRow label="Adresse" hint={addressRefusal ?? SFTP_HINT} refused={Boolean(addressRefusal)}>
         <input
           className="hold-set-input hold-conn-input"
           data-mono
