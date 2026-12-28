@@ -98,7 +98,8 @@ export function RemoteQuestionDialog({ id, question }: { id: string; question: R
             {question.keys.map((k) => (
               <div key={k.label} className="hold-modal-key">
                 <span>{k.label}</span>
-                <span className={k.coral ? "is-coral" : undefined}>{k.value}</span>
+                {/* « Noms illisibles »: not the certificate's data, the normal font and the secondary ink (owner, 07:32Z) */}
+                <span className={k.muted ? "is-muted" : k.coral ? "is-coral" : undefined}>{k.value}</span>
               </div>
             ))}
           </div>
