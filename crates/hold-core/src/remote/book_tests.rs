@@ -252,11 +252,7 @@ fn nothing_typed_is_an_address_while_no_kind_is_offered() {
         "sftp://h:0/",
         r"C:\x",
     ] {
-        assert_eq!(
-            book.resolve(text, crate::remote::OFFERED_KINDS),
-            None,
-            "{text}"
-        );
+        assert_eq!(book.resolve(text, &[]), None, "{text}");
     }
 }
 
