@@ -46,6 +46,34 @@ impl Core {
             dir: dir.clone(),
             kind,
         };
+        // a server's folder: only `cd`, inside it; nothing is ever launched on this PC from it
+        // (spec, « La ligne de commande ne comprend que cd sur une source distante »)
+        if let Some(at) = crate::remote::RemoteLocation::from_path(&cwd) {
+            match command::parse(line) {
+                Command::Empty | Command::Stay => {}
+                Command::Drive(letter) => fx.merge(self.navigate(tab, &format!("{letter}:"))),
+                Command::Cd(typed) => {
+                    let typed = vars.expand(&typed);
+                    let target = match remote_cd(&at.path, &typed) {
+                        Some(path) => crate::remote::RemoteLocation { path, ..at }
+                            .to_path()
+                            .map(|p| p.to_string_lossy().into_owned()),
+                        // (an address, a drive or a share: as the path line reads it)
+                        None => Some(typed),
+                    };
+                    if let Some(target) = target {
+                        fx.merge(self.navigate(tab, &target));
+                    }
+                }
+                _ => {
+                    let name = self
+                        .any_connection(at.connection)
+                        .map_or_else(|| at.connection.to_string(), |c| c.name.clone());
+                    self.say(p, t, &crate::remote::kind::refusal::command_line(&name));
+                }
+            }
+            return fx;
+        }
         match command::parse(line) {
             Command::Empty | Command::Stay => {}
             Command::MakeDir(name) => self.make_dir(&name, &mut fx),
@@ -127,4 +155,31 @@ impl Core {
             self.tab_mut(p, t).alert = Some(messages::launch_failed(program, message));
         }
     }
+}
+
+/// The folder `cd typed` goes to from the server's folder `from` (`/var/www`): absolute when it
+/// starts with `/`, else relative; `.` and `..` taken, never above the root. `None` when `typed`
+/// is not a server's path but an address (`sftp://…`), a drive or a share, which the path line
+/// reads.
+fn remote_cd(from: &str, typed: &str) -> Option<String> {
+    let typed = typed.trim().trim_matches('"');
+    if typed.contains("://") || typed.starts_with("\\\\") || typed.as_bytes().get(1) == Some(&b':')
+    {
+        return None;
+    }
+    let mut parts: Vec<&str> = if typed.starts_with(['/', '\\']) {
+        Vec::new()
+    } else {
+        from.split('/').filter(|s| !s.is_empty()).collect()
+    };
+    for part in typed.split(['/', '\\']) {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            name => parts.push(name),
+        }
+    }
+    Some(format!("/{}", parts.join("/")))
 }

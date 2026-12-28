@@ -891,6 +891,55 @@ fn replace_toward_s3_says_the_old_file_is_lost() {
     );
 }
 
+/// 3.10 of the Windows acceptance: on a server's folder, the command line understands `cd`
+/// only; another word launches nothing on this PC and says so (spec l.178).
+#[test]
+fn the_command_line_of_a_server_understands_cd_only() {
+    let mut core = opened(
+        vps(),
+        RemoteKind::Sftp,
+        "/var/www/site",
+        vec![dir("assets")],
+    );
+    for line in [
+        "notepad.exe",
+        "md nouveau",
+        "calc",
+        r"C:\Windows\notepad.exe",
+    ] {
+        let fx = core.run_command(line);
+        assert!(fx.commands.is_empty(), "{line}: nothing launched");
+        assert_eq!(
+            tab_view(&core).alert.unwrap().text(),
+            "Sur vps-prod, la ligne de commande ne comprend que cd.",
+            "{line}"
+        );
+    }
+    let to = |core: &mut Core, line: &str| {
+        let fx = core.run_command(line);
+        assert!(
+            fx.commands.is_empty(),
+            "{line}: no worker looks on the disk"
+        );
+        let mut feed = Feed::of(&fx);
+        let dir = feed.job.dir.clone();
+        feed.batch(core, vec![], true);
+        dir
+    };
+    assert_eq!(
+        to(&mut core, "cd assets"),
+        PathBuf::from("<sftp c1>/var/www/site/assets")
+    );
+    assert_eq!(
+        to(&mut core, "cd .."),
+        PathBuf::from("<sftp c1>/var/www/site")
+    );
+    assert_eq!(
+        to(&mut core, "cd /etc/nginx"),
+        PathBuf::from("<sftp c1>/etc/nginx")
+    );
+}
+
 /// Acceptance 16:00Z: the alert line writes a server's folder by its address, with the
 /// connection's name, never Hold's own `<sftp c1>`.
 #[test]
