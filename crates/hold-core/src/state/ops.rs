@@ -2995,6 +2995,15 @@ impl Core {
             self.say(p, t, alerts::ARCHIVE_READ_ONLY);
             return;
         }
+        // (a folder of a server that cannot rename one, S3: said before the field opens; spec,
+        // « Ce qui change selon le type », recette 5.6)
+        if e.is_dir()
+            && crate::remote::RemoteLocation::from_path(tab.path())
+                .is_some_and(|at| !at.kind.allows().rename_folder)
+        {
+            self.say(p, t, crate::remote::kind::refusal::S3_FOLDER_RENAME);
+            return;
+        }
         let renaming = super::tab::Renaming {
             name: e.name.clone(),
             is_dir: e.is_dir(),

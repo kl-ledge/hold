@@ -890,3 +890,28 @@ fn replace_toward_s3_says_the_old_file_is_lost() {
         None
     );
 }
+
+/// Recette 5.6: Shift F6 on an S3 folder says why before any field opens; a file still opens
+/// it.
+#[test]
+fn shift_f6_on_an_s3_folder_says_it_does_not_rename_and_opens_no_field() {
+    let mut core = opened(
+        json!({ "id": "c1", "name": "s3-compat", "kind": "s3", "service": "compatible",
+                "endpoint": "https://s3.exemple.lan", "bucket": "photos", "start": "" }),
+        RemoteKind::S3,
+        "/photos",
+        vec![dir("2026"), file("photo.jpg", 3)],
+    );
+    core.act(crate::keymap::Action::Down, 10, 1); // (off `..`, on 2026)
+    core.act(crate::keymap::Action::RenameInPlace, 10, 1);
+    assert!(tab_view(&core).rename.is_none(), "no field");
+    assert_eq!(
+        tab_view(&core).alert.map(|a| a.text()).as_deref(),
+        Some(
+            "Un dossier S3 ne se renomme pas : copiez-le sous le nouveau nom, puis supprimez l'ancien."
+        )
+    );
+    core.act(crate::keymap::Action::Down, 10, 1); // (photo.jpg)
+    core.act(crate::keymap::Action::RenameInPlace, 10, 1);
+    assert!(tab_view(&core).rename.is_some(), "a file opens its field");
+}
