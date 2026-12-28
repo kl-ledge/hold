@@ -665,6 +665,14 @@ impl<'a> Run<'a> {
             match written {
                 Ok(_) => break,
                 Err(RemoteError::Lost) if self.wait_again(&mut tries) => {
+                    // the write arrived, its answer did not: the object there is these very
+                    // bytes (the SHA-256 the service keeps), so it is done, never « taken »
+                    // nor « changed » by itself (review M6 of PR 10)
+                    if session.check_file(&target, size) == Some(hash)
+                        && matches!(session.stat(&target), Ok(Some(s)) if s.size == size)
+                    {
+                        break;
+                    }
                     // (what the server kept of it, else from the start: « repris depuis le
                     // début »)
                     self.progress.bytes = start;

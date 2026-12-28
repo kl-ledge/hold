@@ -590,6 +590,9 @@ pub struct MemoryTree {
     read_tags: BTreeMap<String, String>,
     /// How long its copies on the server take (Shift F5): a long one says nothing meanwhile.
     duplicate_takes: Option<std::time::Duration>,
+    /// The next write in place is made, then its answer is lost (the connection cut just
+    /// after the service applied it).
+    answer_lost: bool,
 }
 
 impl MemoryTree {
@@ -692,6 +695,11 @@ impl MemoryRemote {
     /// [`set_health`](Self::set_health) mends it).
     pub fn cut_at(&self, bytes: u64) {
         lock(&self.tree).cut_at = Some(bytes);
+    }
+
+    /// Its next write in place is made, and its answer lost.
+    pub fn lose_next_answer(&self) {
+        lock(&self.tree).answer_lost = true;
     }
 
     /// Its copies on the server (Shift F5) take `time`, stopped as soon as asked.
@@ -1137,6 +1145,9 @@ impl Session for MemorySession {
         }
         let n = body.len() as u64 - from;
         tree.items.insert(path.to_string(), Some(body));
+        if std::mem::take(&mut tree.answer_lost) {
+            return Err(RemoteError::Lost);
+        }
         Ok(n)
     }
 

@@ -857,6 +857,26 @@ fn in_place_without_conditions_nor_versions_nothing_is_replaced() {
     assert_eq!(s.server.file("/srv/a.txt").unwrap(), b"there");
 }
 
+#[test]
+fn a_send_made_whose_answer_was_lost_is_done_not_taken() {
+    let s = in_place(crate::remote::Conditions::default());
+    s.server.set_checks(true);
+    s.server.lose_next_answer();
+    let dir = scratch_dir("in-place-answer-lost");
+    fs::write(dir.join("b.txt"), b"mine").unwrap();
+    let work = transfer(
+        Mode::Copy,
+        dir.join("b.txt"),
+        "b.txt",
+        at("/srv"),
+        OnConflict::Ask,
+    );
+    let outcome = s.ops.run(&work, &ctl());
+    // (the retry finds its own bytes there: never « le nom est déjà pris »)
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(s.server.file("/srv/b.txt").unwrap(), b"mine");
+}
+
 /// Copies `big.bin` to an S3 in memory cut after 100 Kio, which keeps what the cut left (an
 /// upload in parts) when `keep`, and abandons it meanwhile when `forget`.
 fn in_place_cut_send(name: &str, keep: bool, forget: bool) -> (Setup, Outcome) {
