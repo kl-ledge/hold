@@ -279,6 +279,12 @@ fn run_remote(this: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
                         outcome.cancelled = true;
                         break;
                     }
+                    // (already gone: a failure as before, and said, for the old files a
+                    // replacement kept, which the list takes as deleted — PR 8b3)
+                    Err(e @ RemoteError::NotFound) => {
+                        outcome.failed.push(failure(name, &e));
+                        outcome.absent.push(path.clone());
+                    }
                     Err(e) => outcome.failed.push(failure(name, &e)),
                 }
             }

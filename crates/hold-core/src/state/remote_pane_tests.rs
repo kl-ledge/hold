@@ -287,3 +287,166 @@ fn a_copy_with_a_server_ends_with_what_it_kept_there() {
         ]
     );
 }
+
+/// An outcome that put the old file `name` of `/etc/nginx` aside on vps-prod.
+fn put_aside(names: &[&str]) -> crate::ops::Outcome {
+    crate::ops::Outcome {
+        kept_old: (names.iter())
+            .map(|n| PathBuf::from(format!("<sftp c1>/etc/nginx/{n}")))
+            .collect(),
+        ..Default::default()
+    }
+}
+
+/// The ids of Paramètres › « Anciens fichiers gardés », by group.
+fn kept_ids(core: &Core) -> Vec<(String, Vec<String>)> {
+    (core.snapshot().kept_old.into_iter())
+        .map(|g| (g.name, g.items.into_iter().map(|i| i.id).collect()))
+        .collect()
+}
+
+/// Every old file a replacement puts aside joins « Anciens fichiers gardés », grouped by
+/// server, the most recent first; the list goes to `anciens.json` and comes back from it
+/// (PR 8b3, maquette `rubriques-f4`, scène `anciens`).
+#[test]
+fn the_old_files_kept_on_a_server_are_listed_by_server() {
+    let mut core = opened(vps(), RemoteKind::Sftp, "/var/www/site", vec![]);
+    assert!(core.snapshot().kept_old.is_empty());
+    let rev = core.kept_olds_revision();
+    core.on_op_done(
+        crate::ops::OpId(900),
+        put_aside(&[".nginx.conf.hold-2c71-ancien"]),
+    );
+    assert_ne!(core.kept_olds_revision(), rev);
+    let groups = core.snapshot().kept_old;
+    assert_eq!(groups.len(), 1);
+    assert_eq!(
+        (groups[0].connection.as_str(), groups[0].name.as_str()),
+        ("c1", "vps-prod")
+    );
+    let item = &groups[0].items[0];
+    assert_eq!(item.name, ".nginx.conf.hold-2c71-ancien");
+    assert_eq!(item.replaced, "sftp://vps-prod/etc/nginx/nginx.conf");
+    assert!(item.at.contains(" à "), "{}", item.at);
+    // a name Hold does not give is not one of its old files
+    core.on_op_done(crate::ops::OpId(901), put_aside(&["nginx.conf"]));
+    assert_eq!(kept_ids(&core)[0].1.len(), 1);
+    // read back at the next launch, after what this one kept
+    let json = core.kept_olds_json();
+    let mut next = opened(vps(), RemoteKind::Sftp, "/var/www/site", vec![]);
+    next.set_kept_olds(crate::kept_olds::KeptOlds::from_json(&json).unwrap());
+    assert_eq!(kept_ids(&next), kept_ids(&core));
+}
+
+/// « Supprimer les 2 anciens… »: the « Supprimer définitivement » window with the server's
+/// limit; confirmed, the deletion goes, and what went, or was already gone, leaves the list,
+/// the card saying « déjà absent de vps-prod » without an error (spec l.308, `rubriques-f4`).
+#[test]
+fn deleting_kept_old_files_says_the_limit_and_takes_them_off_the_list() {
+    let mut core = opened(vps(), RemoteKind::Sftp, "/var/www/site", vec![]);
+    let clock = super::ops_tests::clocked(&mut core);
+    let names = [".a.hold-1-ancien", ".b.hold-2-ancien", ".c.hold-3-ancien"];
+    core.on_op_done(crate::ops::OpId(900), put_aside(&names));
+    let ids = kept_ids(&core)[0].1.clone();
+    let a = ids
+        .iter()
+        .find(|i| i.ends_with("/.a.hold-1-ancien"))
+        .unwrap()
+        .clone();
+    let b = ids
+        .iter()
+        .find(|i| i.ends_with("/.b.hold-2-ancien"))
+        .unwrap()
+        .clone();
+    core.kept_old_delete(&[a.clone(), b.clone()]);
+    let d = core.snapshot().dialog.expect("the window");
+    assert_eq!(d.title, "Supprimer définitivement");
+    assert!(d.danger);
+    assert_eq!(
+        d.note.as_deref(),
+        Some(
+            "vps-prod ne permet pas de supprimer à condition : une modification faite sur l'ancien depuis le remplacement serait perdue."
+        )
+    );
+    let fx = core.dialog_submit("", crate::ops::OnConflict::default(), false, d.shown);
+    let job = &fx.ops[0];
+    let crate::ops::Work::Delete { sources, seen } = &job.work else {
+        panic!("{:?}", job.work);
+    };
+    assert!(seen.is_empty());
+    assert_eq!(
+        sources.iter().map(|s| s.path.clone()).collect::<Vec<_>>(),
+        vec![
+            PathBuf::from("<sftp c1>/etc/nginx/.a.hold-1-ancien"),
+            PathBuf::from("<sftp c1>/etc/nginx/.b.hold-2-ancien"),
+        ]
+    );
+    core.on_op_lanes(
+        job.id,
+        crate::ops::queue::Lanes {
+            connections: vec![C1],
+            ..Default::default()
+        },
+    );
+    // (long enough for a card)
+    super::ops_tests::advance(&clock, 700);
+    core.tick_ops();
+    // .b was deleted outside Hold: already gone, no failure
+    let outcome = crate::ops::Outcome {
+        failed: vec![crate::ops::Failure {
+            name: ".b.hold-2-ancien".into(),
+            message: "introuvable".into(),
+            check: None,
+        }],
+        absent: vec![PathBuf::from("<sftp c1>/etc/nginx/.b.hold-2-ancien")],
+        ..Default::default()
+    };
+    core.on_op_done(job.id, outcome);
+    assert_eq!(kept_ids(&core)[0].1.len(), 1, "only .c is left");
+    let card = (core.snapshot().ops.cards.into_iter())
+        .find(|c| c.id == job.id)
+        .expect("its card");
+    assert!(card.errors.is_empty());
+    assert!(
+        card.detail.ends_with(" · déjà absent de vps-prod"),
+        "{}",
+        card.detail
+    );
+}
+
+/// A deletion that failed, or that was cancelled, leaves the old files on the list; the window
+/// closed without it, nothing goes.
+#[test]
+fn kept_old_files_not_deleted_stay_on_the_list() {
+    let mut core = opened(vps(), RemoteKind::Sftp, "/var/www/site", vec![]);
+    core.on_op_done(crate::ops::OpId(900), put_aside(&[".a.hold-1-ancien"]));
+    let id = kept_ids(&core)[0].1[0].clone();
+    core.kept_old_delete(std::slice::from_ref(&id));
+    let shown = core.snapshot().dialog.unwrap().shown;
+    core.dialog_cancel(shown);
+    assert!(core.snapshot().dialog.is_none());
+    core.kept_old_delete(std::slice::from_ref(&id));
+    let shown = core.snapshot().dialog.unwrap().shown;
+    let fx = core.dialog_submit("", crate::ops::OnConflict::default(), false, shown);
+    let failed = crate::ops::Outcome {
+        failed: vec![crate::ops::Failure {
+            name: ".a.hold-1-ancien".into(),
+            message: "accès refusé".into(),
+            check: None,
+        }],
+        ..Default::default()
+    };
+    core.on_op_done(fx.ops[0].id, failed);
+    assert_eq!(kept_ids(&core)[0].1, vec![id]);
+}
+
+/// « Ouvrir le dossier »: the server's folder in the active pane.
+#[test]
+fn opening_a_kept_old_file_s_folder_goes_there() {
+    let mut core = opened(vps(), RemoteKind::Sftp, "/var/www/site", vec![]);
+    core.on_op_done(crate::ops::OpId(900), put_aside(&[".a.hold-1-ancien"]));
+    let id = kept_ids(&core)[0].1[0].clone();
+    let fx = core.kept_old_open_folder(&id);
+    let feed = Feed::of(&fx);
+    assert_eq!(feed.job.dir, PathBuf::from("<sftp c1>/etc/nginx"));
+}

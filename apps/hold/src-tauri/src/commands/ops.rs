@@ -220,6 +220,27 @@ pub fn unsent_later_all(app: AppHandle) {
     hub(&app).intent(|core| core.unsent_later_all());
 }
 
+/// Paramètres › « Anciens fichiers gardés »: « Supprimer… » (one id) and « Supprimer les 3
+/// anciens… » (a server's ids): the « Supprimer définitivement » window with the server's limit
+/// (PR 8b3).
+#[tauri::command]
+pub fn kept_old_delete(app: AppHandle, ids: Vec<String>) {
+    hub(&app).intent(move |core| core.kept_old_delete(&ids));
+}
+
+/// « Ouvrir le dossier » of an old file kept: its server's folder in the active pane.
+#[tauri::command]
+pub fn kept_old_open_folder(app: AppHandle, id: String) {
+    hub(&app).intent(move |core| core.kept_old_open_folder(&id));
+}
+
+/// A finished card's « Supprimer les sources sur vps-prod… » (`sources`), « Supprimer
+/// l'ancien… » (`olds`): the « Supprimer définitivement » window with the server's limit.
+#[tauri::command]
+pub fn op_delete_kept(app: AppHandle, op: OpId, kind: hold_core::ops::view::KeptKind) {
+    hub(&app).intent(move |core| core.op_delete_kept(op, kind));
+}
+
 /// A right-click on tab `tab`'s list drawn at `generation` (`at`: a row, under the rows), or
 /// Shift F10 and the menu key (`selection`), at `x`, `y` in the page's pixels: the menu opens
 /// there, in screen pixels (a row's or the pointer's place).

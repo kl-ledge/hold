@@ -59,6 +59,7 @@ fn rig(remote: Arc<MemoryRemote>) -> (Hub, Receiver<Snapshot>) {
             kept_sizes: None,
             berth: None,
             tags: None,
+            kept_olds: None,
             git: None,
         },
     );

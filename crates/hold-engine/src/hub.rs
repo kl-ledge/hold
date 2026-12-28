@@ -254,6 +254,9 @@ pub struct HubConfig {
     /// Where the colour tags are kept (`tags.json`, lot 8); read before the first intent,
     /// written after changes. `None` keeps them in memory only.
     pub tags: Option<PathBuf>,
+    /// Where the old files kept on servers are listed (`anciens.json`, PR 8b3); read before
+    /// the first intent, written after changes. `None` keeps them in memory only.
+    pub kept_olds: Option<PathBuf>,
     /// The name index (lot 5), started after the first snapshot; `None` finds nothing.
     pub search: Option<SearchConfig>,
     /// Where the size and date of the search's rows are read; `None` leaves them empty.
@@ -340,6 +343,7 @@ struct Inner {
     kept: Option<(KeptWriter, Mutex<u64>)>,
     /// The tags' writer, and their revision last handed to it.
     tags: Option<(LaterWriter<Vec<u8>>, Mutex<u64>)>,
+    kept_olds: Option<(LaterWriter<Vec<u8>>, Mutex<u64>)>,
     /// The `hold-ops-tick` thread runs.
     ticking: Mutex<bool>,
     /// Hold was told to quit: the window's close goes through.
@@ -466,6 +470,17 @@ impl Hub {
             );
             (writer, Mutex::new(0))
         });
+        let olds_path = config.kept_olds.clone();
+        let kept_olds = config.kept_olds.map(|path| {
+            let log = out.clone();
+            let writer = LaterWriter::start(
+                "hold-anciens-file",
+                TAGS_WRITE_AFTER,
+                move |json: &Vec<u8>| hold_core::kept_olds::save(&path, json),
+                move |line| log.log(&format!("anciens: {line}")),
+            );
+            (writer, Mutex::new(0))
+        });
         // (the searches' results are listed as folders are: ADR 0005)
         let results = Arc::new(ResultsDirs::new(dirs.clone()));
         // (the remote folders too, through their connection's session: PR 2c)
@@ -573,6 +588,7 @@ impl Hub {
                 }),
                 kept,
                 tags,
+                kept_olds,
                 ticking: Mutex::new(false),
                 quitting: AtomicBool::new(false),
                 out,
@@ -624,6 +640,19 @@ impl Hub {
                 }
                 inner.apply_intent(move |core| {
                     core.set_tags(tags);
+                    Effects::default()
+                });
+            }));
+        }
+        // and the old files kept on servers (PR 8b3)
+        if let (Some(path), Some(queue)) = (olds_path, lock(&inner.queue).as_ref()) {
+            let _ = queue.send(Box::new(move |inner: &Inner| {
+                let (list, note) = hold_core::kept_olds::load(&path);
+                if let Some(note) = note {
+                    inner.out.log(&note);
+                }
+                inner.apply_intent(move |core| {
+                    core.set_kept_olds(list);
                     Effects::default()
                 });
             }));
@@ -1192,6 +1221,13 @@ impl Inner {
                 writer.offer(core.tags_json());
             }
         }
+        if let Some((writer, offered)) = &self.kept_olds {
+            let mut offered = lock(offered);
+            if core.kept_olds_revision() != *offered {
+                *offered = core.kept_olds_revision();
+                writer.offer(core.kept_olds_json());
+            }
+        }
         let watches = self.watcher.is_some().then(|| core.watches());
         (fx, watches, core.in_archives(), core.forgets_passwords())
     }
@@ -1414,6 +1450,9 @@ impl Inner {
                 writer.flush();
             }
             if let Some((writer, _)) = &self.tags {
+                writer.flush();
+            }
+            if let Some((writer, _)) = &self.kept_olds {
                 writer.flush();
             }
             self.out.quit();

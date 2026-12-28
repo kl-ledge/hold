@@ -57,6 +57,8 @@ pub struct Snapshot {
     /// The saved remote connections and their groups (sources distantes): nothing shows them
     /// before the views of the kinds' PRs. Never a secret.
     pub connections: crate::state::ConnectionsView,
+    /// Paramètres › « Anciens fichiers gardés » (PR 8b3): by server, the most recent first.
+    pub kept_old: Vec<crate::state::KeptOldGroup>,
     /// The remote kinds offered ([`OFFERED_KINDS`](crate::remote::OFFERED_KINDS)): a saved
     /// connection of another kind has no line in the drives' window (plan, « Inerte sur main »).
     pub offered_kinds: Vec<crate::remote::RemoteKind>,
@@ -775,6 +777,7 @@ impl Core {
                 .collect(),
             favorites: self.favorite_views(&tree, &favorites::RESERVED),
             connections: self.connections_view(),
+            kept_old: self.kept_old_groups(),
             offered_kinds: self.env.offered.to_vec(),
             connections_settings: crate::state::CONNECTIONS_SETTINGS,
             ops: self.ops_view(),

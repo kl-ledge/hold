@@ -426,6 +426,9 @@ fn rig_ops(
             previews: Some(Arc::new(preview::Reader)),
             // (`tags.json` beside the kept sizes, when they are kept)
             tags: kept_sizes.as_ref().map(|f| f.with_file_name("tags.json")),
+            kept_olds: kept_sizes
+                .as_ref()
+                .map(|f| f.with_file_name("anciens.json")),
             kept_sizes,
             berth: None,
         },

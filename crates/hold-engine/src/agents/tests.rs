@@ -552,6 +552,7 @@ fn rig_starting(index: impl FnOnce(Arc<Fake>) -> Arc<dyn FindIndex>) -> Rig {
             previews: None,
             kept_sizes: None,
             tags: None,
+            kept_olds: None,
             search: Some(search),
             facts: None,
             git: None,

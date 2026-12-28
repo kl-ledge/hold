@@ -311,6 +311,30 @@ export const unsentLater = (id: string) => intent<void>("unsent_later", { id });
 export const unsentLaterAll = () => intent<void>("unsent_later_all");
 
 /**
+ * Paramètres › « Anciens fichiers gardés »: « Supprimer… » (one id) or « Supprimer les 3 anciens… » (a server's
+ * ids): the « Supprimer définitivement » window with the server's limit.
+ * @param ids - The old files, all of one server.
+ * @returns The command's pending result.
+ */
+export const keptOldDelete = (ids: string[]) => intent<void>("kept_old_delete", { ids });
+
+/**
+ * « Ouvrir le dossier » of an old file kept: its server's folder in the active pane.
+ * @param id - The old file.
+ * @returns The command's pending result.
+ */
+export const keptOldOpenFolder = (id: string) => intent<void>("kept_old_open_folder", { id });
+
+/**
+ * A finished card's « Supprimer les sources sur vps-prod… » or « Supprimer l'ancien… »: the « Supprimer
+ * définitivement » window with the server's limit.
+ * @param op - The operation.
+ * @param kind - `sources` or `olds`.
+ * @returns The command's pending result.
+ */
+export const opDeleteKept = (op: number, kind: "sources" | "olds") => intent<void>("op_delete_kept", { op, kind });
+
+/**
  * « Pause » on a card.
  * @param id - The operation.
  * @returns The command's pending result.

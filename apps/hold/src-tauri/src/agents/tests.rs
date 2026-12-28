@@ -109,6 +109,7 @@ fn rig(tag: &str) -> Rig {
             previews: None,
             kept_sizes: None,
             tags: None,
+            kept_olds: None,
             search: None,
             facts: None,
             git: None,

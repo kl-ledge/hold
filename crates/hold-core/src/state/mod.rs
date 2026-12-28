@@ -33,6 +33,7 @@ mod groups;
 mod intents;
 mod jumps;
 mod kept;
+mod kept_olds;
 mod keys;
 mod links;
 #[cfg(test)]
@@ -207,6 +208,7 @@ pub use duplicates::{
     MIN_UNREADABLE, NOTHING_MARKED, PROTECTED_TEXT, keep_one_text, parse_min,
 };
 pub use git::{GitJob, GitLine};
+pub use kept_olds::{KeptOldGroup, KeptOldView};
 pub use keys::{
     FileFault, KEYMAP_FILE_MAX, KeyCategoryView, KeyCell, KeyDone, KeyLoser, KeyRow, KeymapFileJob,
     KeymapPreview, KeymapState, KeysView, SchemeDiffRow,
@@ -849,6 +851,8 @@ pub struct Core {
     pub(crate) kept: crate::sizes_cache::KeptSizes,
     /// The colour tags (lot 8), read from `tags.json` once at start.
     pub(crate) tags: crate::tags::TagStore,
+    /// The old files kept on servers, and the deletions of what copies kept there (PR 8b3).
+    kept_olds: kept_olds::KeptOldsState,
     /// The view asked for the tags in the rows ([`Core::tags_show`]): masked on main until
     /// PR 32 (decision 216).
     pub(crate) tags_shown: bool,
@@ -951,6 +955,7 @@ impl Core {
             clock: ops::Clock(Arc::new(std::time::Instant::now)),
             kept: crate::sizes_cache::KeptSizes::default(),
             tags: crate::tags::TagStore::default(),
+            kept_olds: kept_olds::KeptOldsState::default(),
             tags_shown: false,
             menu: None,
             next_menu: 0,
