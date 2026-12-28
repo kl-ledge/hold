@@ -31,6 +31,8 @@ import type {
   DriveView,
   ConnectionView,
   ComponentView,
+  KeptOldGroup,
+  UnsentView,
   ConnectionsView,
   KeyLine,
   RemoteQuestion,
@@ -350,6 +352,42 @@ function isConnections(value: unknown): value is ConnectionsView {
     value.sessions.every(isSession) &&
     (value.trial === null || isTrial(value.trial)) &&
     (value.s3 === undefined || isComponent(value.s3))
+  );
+}
+
+function isKeptOldGroup(value: unknown): value is KeptOldGroup {
+  return (
+    isRecord(value) &&
+    typeof value.connection === "string" &&
+    typeof value.name === "string" &&
+    typeof value.connectionGone === "boolean" &&
+    Array.isArray(value.items) &&
+    value.items.every(
+      (i) => isRecord(i) && typeof i.id === "string" && typeof i.name === "string" && typeof i.replaced === "string" && typeof i.at === "string",
+    )
+  );
+}
+
+function isUnsent(value: unknown): value is UnsentView {
+  if (!isRecord(value) || typeof value.id !== "string" || typeof value.text !== "string") return false;
+  if (value.kind === "edition") {
+    return (
+      typeof value.file === "string" &&
+      typeof value.modified === "string" &&
+      typeof value.to === "string" &&
+      typeof value.copy === "string" &&
+      typeof value.maybeSent === "boolean" &&
+      typeof value.sending === "boolean" &&
+      typeof value.connectionGone === "boolean" &&
+      typeof value.copyMissing === "boolean"
+    );
+  }
+  return (
+    value.kind === "orphan" &&
+    typeof value.folder === "string" &&
+    Array.isArray(value.files) &&
+    value.files.every((f) => typeof f === "string") &&
+    (value.more === null || typeof value.more === "string")
   );
 }
 
@@ -1226,6 +1264,8 @@ export function isSnapshot(value: unknown): value is Snapshot {
     Array.isArray(value.offeredKinds) &&
     value.offeredKinds.every((k) => typeof k === "string" && REMOTE_KINDS.includes(k)) &&
     typeof value.connectionsSettings === "boolean" &&
+    (value.keptOld === undefined || (Array.isArray(value.keptOld) && value.keptOld.every(isKeptOldGroup))) &&
+    (value.unsent === undefined || (Array.isArray(value.unsent) && value.unsent.every(isUnsent))) &&
     isOps(value.ops) &&
     (value.agents === null || isAgents(value.agents)) &&
     (value.dialog === null || isDialog(value.dialog)) &&

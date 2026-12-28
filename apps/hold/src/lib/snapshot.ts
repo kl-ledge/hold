@@ -900,6 +900,13 @@ export interface Snapshot {
   offeredKinds: RemoteKind[];
   /** Paramètres › Connexions is there: « Nouvelle connexion… », « Gérer les connexions… » and F4 in the drives' window open it. */
   connectionsSettings: boolean;
+  /** Paramètres › « Anciens fichiers gardés » (PR 8b3): by server, the most recent first. */
+  keptOld?: KeptOldGroup[];
+  /**
+   * Paramètres › « Modifications non renvoyées » (PR 8b2): what F4 left to send back, editions with a journal first, the
+   * oldest change first, then folders without one.
+   */
+  unsent?: UnsentView[];
   /** The operations: the copies window, its indicator, the question asked, undo and redo. */
   ops: OpsView;
   /** The « Agents » panel and its indicator, or `null` until an agent came: no indicator then. */
@@ -1191,6 +1198,67 @@ export interface ConnectionsView {
   /** The S3 component, hold-s3.exe (PR 10, dev-back2): its texts come from Rust; absent until Rust gives it. */
   s3?: ComponentView;
 }
+
+/** A server's group of « Anciens fichiers gardés ». */
+export interface KeptOldGroup {
+  /** Its connection's identifier: `c1`. */
+  connection: string;
+  /** Its connection's name, the group's title: `vps-prod`. */
+  name: string;
+  /** Its connection was deleted: « Supprimer… » and « Ouvrir le dossier » do nothing. */
+  connectionGone: boolean;
+  /** The most recent first. */
+  items: KeptOldView[];
+}
+
+/** An old file Hold kept on a server when it replaced it. */
+export interface KeptOldView {
+  /** For `keptOldDelete` and `keptOldOpenFolder`. */
+  id: string;
+  /** `.nginx.conf.hold-3f9a-ancien`. */
+  name: string;
+  /** What it replaced: `sftp://vps-prod/etc/nginx/nginx.conf`. */
+  replaced: string;
+  /** When it was put aside: `27/12/2026 à 10:31`. */
+  at: string;
+}
+
+/** An item of « Modifications non renvoyées »: an edition whose journal reads, or a folder without one. */
+export type UnsentView =
+  | {
+      kind: "edition";
+      id: string;
+      /** `nginx.conf`. */
+      file: string;
+      /** `09:41`, or `26/12/2026 09:41` if not today. */
+      modified: string;
+      /** `sftp://vps-prod/etc/nginx/nginx.conf`; the path alone once its connection is gone. */
+      to: string;
+      /** The copy's path. */
+      copy: string;
+      /** The send may have happened. */
+      maybeSent: boolean;
+      /** « Renvoyer… » started it and it is going. */
+      sending: boolean;
+      /** Its connection was deleted: nowhere to send it. */
+      connectionGone: boolean;
+      /** The copy is no longer in its folder: nothing to send. */
+      copyMissing: boolean;
+      /** The launch window's text. */
+      text: string;
+    }
+  | {
+      kind: "orphan";
+      id: string;
+      /** The folder's path. */
+      folder: string;
+      /** Five at most, newest first: `nginx.conf · modifié le 26/12/2026 à 09:41`. */
+      files: string[];
+      /** `et 3 autres fichiers`, or `null`. */
+      more: string | null;
+      /** The launch window's text. */
+      text: string;
+    };
 
 /** A component of Hold that a kind of connection needs (hold-s3.exe): what to say when it is not there or does not answer. */
 export interface ComponentView {

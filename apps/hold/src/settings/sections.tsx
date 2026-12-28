@@ -89,6 +89,8 @@ export type SectionId =
   | "display"
   | "panes"
   | "connections"
+  | "unsent"
+  | "keptOld"
   | "sidebar"
   | "favorites"
   | "keys"
@@ -737,12 +739,37 @@ const connections: Section = {
   reset: false,
 };
 
+/** « Modifications non renvoyées »: what F4 left to send back (`unsent.tsx`; maquette `sources-distantes/rubriques-f4`). */
+const unsent: Section = {
+  id: "unsent",
+  name: "Modifications non renvoyées",
+  lead: "Des fichiers ouverts sur un serveur par F4, modifiés, et que Hold n’a pas pu renvoyer avant de se fermer. Leur copie est gardée sur ce PC, Hold ne l’efface jamais sans votre choix, et il vous les propose à chaque lancement.",
+  blocks: () => [],
+  reset: false,
+  rest: "↑ ↓ choisit · Entrée renvoie, ou ouvre la copie si la connexion a disparu, ou le dossier si la copie manque · Suppr abandonne, ou supprime le dossier",
+};
+
+/** « Anciens fichiers gardés »: what a replace on SFTP or FTP kept on the server (`keptOld.tsx`; maquette `rubriques-f4`). */
+const keptOld: Section = {
+  id: "keptOld",
+  name: "Anciens fichiers gardés",
+  lead: "Quand Hold remplace un fichier sur un serveur SFTP ou FTP, il garde l’ancien à côté, sous un nom caché. Il ne le supprime jamais seul : une modification faite entre-temps sur le serveur serait perdue.",
+  blocks: () => [],
+  reset: false,
+  rest: "↑ ↓ choisit · Entrée ouvre le dossier · Suppr supprime l’ancien choisi",
+};
+
+/** The sections that exist only while SFTP is offered (maquette `rubriques-f4`: like the rest of F4 on a server). */
+export const SFTP_SECTIONS: readonly SectionId[] = ["unsent", "keptOld"];
+
 /** The sections of the window, in the order of the list (mockup; Connexions after Volets et onglets, `Reglages.dc.html`). */
 export const SECTIONS: readonly Section[] = [
   general,
   display,
   panes,
   connections,
+  unsent,
+  keptOld,
   sidebar,
   favorites,
   keys,
