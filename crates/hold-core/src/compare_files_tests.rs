@@ -9,28 +9,53 @@ fn far() -> Instant {
     Instant::now() + Duration::from_secs(60)
 }
 
-#[test]
-fn two_big_texts_all_different_are_counted_in_bounded_time() {
-    // (review m1, decision 244) the count runs under the window's lock: 5,5 Mo of lines, every one
-    // moved, gives a coarser answer in time, still true
-    let n = 480_000;
-    let left: String = (0..n).map(|i| format!("ligne {i}\n")).collect();
-    let right: String = (0..n).rev().map(|i| format!("ligne {i}\n")).collect();
-    let (l, r) = (text(&left), text(&right));
-    let started = Instant::now();
-    let d = diff(&l, &r, false);
-    let took = started.elapsed();
-    // (2,35 s here without the deadline, 0,32 s with it)
-    assert!(took < Duration::from_secs(1), "{took:?}");
-    // still true: every row of each side is there, in its order
+/// Every row of each side, by its number, in the order shown.
+fn sides(d: &Diff) -> [Vec<usize>; 2] {
     let side = |left: bool| -> Vec<usize> {
         (d.rows.iter())
             .filter_map(|row| if left { &row.left } else { &row.right }.as_ref())
             .map(|h| h.number)
             .collect()
     };
-    assert_eq!(side(true), (1..=n).collect::<Vec<_>>());
-    assert_eq!(side(false), (1..=n).collect::<Vec<_>>());
+    [side(true), side(false)]
+}
+
+/// `n` lines, each pair of them swapped on the right: half the lines the same, but only a
+/// search of every line finds them (Myers: n² steps).
+fn swapped_pairs(n: usize) -> (Text, Text) {
+    let left: String = (0..n).map(|i| format!("ligne {i}\n")).collect();
+    let right: String = (0..n).map(|i| format!("ligne {}\n", i ^ 1)).collect();
+    (text(&left), text(&right))
+}
+
+#[test]
+fn the_search_stops_at_its_deadline_with_an_answer_still_true() {
+    // (review m1, decision 244) the count runs under the window's lock: past its deadline the
+    // search stops, and what is left is shown changed as a whole. Counted by the answer, not
+    // by the clock, so that a loaded machine does not fail it: a search that went on past its
+    // deadline (n² steps) would find the 1 000 lines the same, and many differences.
+    let n = 2_000;
+    let (l, r) = swapped_pairs(n);
+    let searched = diff(&l, &r, false);
+    // (the whole search: a difference for each pair swapped)
+    assert!(searched.count >= n / 2, "{}", searched.count);
+    let stopped = diff_until(&l, &r, false, Instant::now());
+    assert!(stopped.count <= 2, "{}", stopped.count);
+    assert!(stopped.rows.iter().all(|row| row.kind != RowKind::Same));
+    // still true: every row of each side is there, in its order
+    let all: Vec<usize> = (1..=n).collect();
+    assert_eq!(sides(&stopped), [all.clone(), all]);
+}
+
+#[test]
+fn two_big_texts_all_different_are_still_shown_whole_past_the_deadline() {
+    // 5,5 Mo of lines, every one moved: past the deadline, the answer is coarser, still true
+    let n = 480_000;
+    let left: String = (0..n).map(|i| format!("ligne {i}\n")).collect();
+    let right: String = (0..n).rev().map(|i| format!("ligne {i}\n")).collect();
+    let d = diff_until(&text(&left), &text(&right), false, Instant::now());
+    let all: Vec<usize> = (1..=n).collect();
+    assert_eq!(sides(&d), [all.clone(), all]);
     assert!(d.count > 0);
 }
 

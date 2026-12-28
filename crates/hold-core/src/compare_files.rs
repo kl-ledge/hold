@@ -213,7 +213,12 @@ fn differences(ops: &[DiffOp]) -> usize {
 
 /// The differences of `left` and `right`, with spaces and line ends ignored or not.
 pub fn diff(left: &Text, right: &Text, ignore_spaces: bool) -> Diff {
-    let until = Instant::now() + SEARCH;
+    diff_until(left, right, ignore_spaces, Instant::now() + SEARCH)
+}
+
+/// [`diff`], its search stopped at `until`: past it, what is left is shown changed as a whole,
+/// and a changed line's words are not marked.
+fn diff_until(left: &Text, right: &Text, ignore_spaces: bool, until: Instant) -> Diff {
     let ops = ops(left, right, ignore_spaces, until);
     let count = differences(&ops);
     let ignored = match ignore_spaces {
