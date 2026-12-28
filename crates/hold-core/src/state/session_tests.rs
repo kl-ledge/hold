@@ -220,7 +220,8 @@ fn no_secret_reaches_the_snapshot_or_the_settings() {
 #[test]
 fn inert_while_its_kind_is_not_offered() {
     let (mut core, _) = core();
-    core.env.offered = crate::remote::OFFERED_KINDS;
+    // (SFTP not offered, as before its view: SMB alone)
+    core.env.offered = &[RemoteKind::Smb];
     let fx = go(&mut core, www("/var/www"));
     assert!(fx.connect.is_empty() && fx.list.is_empty());
     let tab = tab_view(&core);

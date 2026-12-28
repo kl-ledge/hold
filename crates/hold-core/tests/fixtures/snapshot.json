@@ -1195,7 +1195,8 @@
     "trial": null
   },
   "offeredKinds": [
-    "smb"
+    "smb",
+    "sftp"
   ],
   "connectionsSettings": true,
   "ops": {
