@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-connection-server-kept"
+description = "Enables the connection_server_kept command without any pre-configured scope."
+commands.allow = ["connection_server_kept"]
+
+[[permission]]
+identifier = "deny-connection-server-kept"
+description = "Denies the connection_server_kept command without any pre-configured scope."
+commands.deny = ["connection_server_kept"]

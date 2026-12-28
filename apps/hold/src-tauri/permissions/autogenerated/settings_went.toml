@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-settings-went"
+description = "Enables the settings_went command without any pre-configured scope."
+commands.allow = ["settings_went"]
+
+[[permission]]
+identifier = "deny-settings-went"
+description = "Denies the settings_went command without any pre-configured scope."
+commands.deny = ["settings_went"]

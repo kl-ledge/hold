@@ -18,8 +18,9 @@ pub enum RemoteKind {
 }
 
 /// The kinds Hold offers: a card in the choice of the kind, an address recognised, a line in
-/// the drives' window. **Empty**: each view PR adds its kind (plan, « Inerte sur main »).
-pub const OFFERED_KINDS: &[RemoteKind] = &[];
+/// the drives' window. Each view PR adds its kind (plan, « Inerte sur main »): SMB with
+/// Paramètres › Connexions, the first PR where a connection can be created.
+pub const OFFERED_KINDS: &[RemoteKind] = &[RemoteKind::Smb];
 
 /// Whether `kind` is offered by `offered` (Hold's is [`OFFERED_KINDS`]; tests give theirs).
 pub fn is_offered(offered: &[RemoteKind], kind: RemoteKind) -> bool {
@@ -174,10 +175,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn no_kind_is_offered_yet() {
-        assert!(OFFERED_KINDS.is_empty());
+    fn smb_alone_is_offered() {
+        assert_eq!(OFFERED_KINDS, &[RemoteKind::Smb]);
         for kind in RemoteKind::ALL {
-            assert!(!is_offered(OFFERED_KINDS, kind));
+            assert_eq!(
+                is_offered(OFFERED_KINDS, kind),
+                kind == RemoteKind::Smb,
+                "{kind:?}"
+            );
         }
     }
 

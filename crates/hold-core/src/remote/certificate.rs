@@ -14,8 +14,8 @@ use serde::{Deserialize, Serialize};
 pub enum CertReason {
     /// Issued for other names than the one Hold connected to.
     WrongName {
-        /// `*.autre.fr` (its names, joined by « , »).
-        issued_for: String,
+        /// Its names, as [`BadCertificate::names`]: `*.autre.fr`, `autre.fr`.
+        issued_for: Vec<String>,
         /// `minio.maison.lan`.
         expected: String,
     },
@@ -50,8 +50,10 @@ pub enum CertReason {
 pub struct BadCertificate {
     /// The name Hold connected to (`minio.maison.lan`).
     pub host: String,
-    /// The certificate's names (`*.autre.fr, autre.fr`).
-    pub name: String,
+    /// The certificate's names (maquette certificat-ip): its `subjectAltName` host names,
+    /// then its addresses, each in the certificate's order; its common name only when it has
+    /// no `subjectAltName`. `*.autre.fr`, `autre.fr`, `192.0.2.10`.
+    pub names: Vec<String>,
     /// Its first day, `13/08/2026`.
     pub valid_from: String,
     /// Its last day, `12/11/2026`.
@@ -113,6 +115,15 @@ impl BadCertificate {
         }
     }
 
+    /// « Nom »: all its names, « , » between them, nothing cut (`*.autre.fr, autre.fr`);
+    /// « Noms illisibles » when none could be read (the owner's words, 07:34Z).
+    pub fn name(&self) -> String {
+        if self.names.is_empty() {
+            return "Noms illisibles".to_string();
+        }
+        self.names.join(", ")
+    }
+
     /// « du 13/08/2026 au 12/11/2026 ».
     pub fn valid(&self) -> String {
         format!("du {} au {}", self.valid_from, self.valid_to)
@@ -145,10 +156,18 @@ impl BadCertificate {
 
 fn reason_text(r: &CertReason) -> String {
     match r {
+        // (no name read: what it is not for, the owner's words)
         CertReason::WrongName {
             issued_for,
             expected,
-        } => format!("Le certificat est émis pour {issued_for}, pas pour {expected}."),
+        } if issued_for.is_empty() => format!("Le certificat n'est pas émis pour {expected}."),
+        CertReason::WrongName {
+            issued_for,
+            expected,
+        } => format!(
+            "Le certificat est émis pour {}, pas pour {expected}.",
+            listed(issued_for)
+        ),
         CertReason::Expired { on } => format!("Le certificat a expiré le {on}."),
         CertReason::NotYetValid { from } => {
             format!("Le certificat n'est valide qu'à partir du {from}.")
@@ -166,6 +185,21 @@ fn reason_text(r: &CertReason) -> String {
             message,
             code: None,
         } => format!("Windows a refusé ce certificat : {message}."),
+    }
+}
+
+/// « a », « a et b », « a, b et c »; beyond three, the first three and « et N autres »
+/// (« et 1 autre » for one more).
+fn listed(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first @ .., last] if names.len() <= 3 => format!("{} et {last}", first.join(", ")),
+        _ => {
+            let more = names.len() - 3;
+            let autres = if more == 1 { "autre" } else { "autres" };
+            format!("{} et {more} {autres}", names[..3].join(", "))
+        }
     }
 }
 
@@ -196,7 +230,7 @@ mod tests {
     fn bad(reasons: Vec<CertReason>) -> BadCertificate {
         BadCertificate {
             host: "ftp.cluster0.exemple.fr".into(),
-            name: "ftp.cluster0.exemple.fr".into(),
+            names: vec!["ftp.cluster0.exemple.fr".into()],
             valid_from: "13/08/2026".into(),
             valid_to: "12/11/2026".into(),
             fingerprint: fingerprint(&[0x7F; 32]),
@@ -236,7 +270,7 @@ mod tests {
                 on: "12/11/2026".into(),
             },
             CertReason::WrongName {
-                issued_for: "*.autre.fr".into(),
+                issued_for: vec!["*.autre.fr".into()],
                 expected: "minio.maison.lan".into(),
             },
             CertReason::SelfSigned,
@@ -254,6 +288,101 @@ mod tests {
         assert_eq!(
             other.text(CertFor::Other),
             "Windows a refusé ce certificat : chaîne incomplète (0x800B0109). Hold ne s'est pas connecté."
+        );
+    }
+
+    /// Maquette certificat-ip: « Nom » lists every name; the reason names one, two, three,
+    /// then three and how many more; the title names the server as it was reached.
+    #[test]
+    fn the_names_are_all_on_nom_and_the_reason_names_three_at_most() {
+        let at = |names: &[&str]| {
+            let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+            BadCertificate {
+                host: "192.0.2.99".into(),
+                names: names.clone(),
+                ..bad(vec![CertReason::WrongName {
+                    issued_for: names,
+                    expected: "192.0.2.99".into(),
+                }])
+            }
+        };
+        let one = at(&["srv.exemple.lan"]);
+        assert_eq!(one.title(), "Le certificat de 192.0.2.99 n'est pas valide");
+        assert_eq!(one.name(), "srv.exemple.lan");
+        assert!(one.name_at_fault());
+        let reason = |names: &[&str]| {
+            at(names)
+                .text(CertFor::Ftp)
+                .split(". ")
+                .next()
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(
+            reason(&["srv.exemple.lan"]),
+            "Le certificat est émis pour srv.exemple.lan, pas pour 192.0.2.99"
+        );
+        assert_eq!(
+            reason(&["srv.exemple.lan", "192.0.2.10"]),
+            "Le certificat est émis pour srv.exemple.lan et 192.0.2.10, pas pour 192.0.2.99"
+        );
+        assert_eq!(
+            reason(&["srv.exemple.lan", "www.exemple.lan", "192.0.2.10"]),
+            "Le certificat est émis pour srv.exemple.lan, www.exemple.lan et 192.0.2.10, pas pour 192.0.2.99"
+        );
+        assert_eq!(
+            reason(&[
+                "srv.exemple.lan",
+                "www.exemple.lan",
+                "192.0.2.10",
+                "2001:db8::10"
+            ]),
+            "Le certificat est émis pour srv.exemple.lan, www.exemple.lan, 192.0.2.10 et 1 autre, pas pour 192.0.2.99"
+        );
+        let five = [
+            "srv.exemple.lan",
+            "www.exemple.lan",
+            "192.0.2.10",
+            "192.0.2.11",
+            "2001:db8::10",
+        ];
+        assert_eq!(
+            reason(&five),
+            "Le certificat est émis pour srv.exemple.lan, www.exemple.lan, 192.0.2.10 et 2 autres, pas pour 192.0.2.99"
+        );
+        // « Nom »: all of them, nothing cut
+        assert_eq!(
+            at(&five).name(),
+            "srv.exemple.lan, www.exemple.lan, 192.0.2.10, 192.0.2.11, 2001:db8::10"
+        );
+        // the rest of the window as it was
+        assert!(at(&five).text(CertFor::Ftp).ends_with(
+            ", pas pour 192.0.2.99. Hold ne s'est pas connecté, et ne passe jamais en FTP sans chiffrement à votre place."
+        ));
+    }
+
+    /// No name read (a certificate unreadable, or its names unreadable and no common name):
+    /// what it is not for, and « Noms illisibles ».
+    #[test]
+    fn a_certificate_without_a_name_read_says_what_it_is_not_for() {
+        let b = BadCertificate {
+            host: "192.0.2.99".into(),
+            names: Vec::new(),
+            ..bad(vec![CertReason::WrongName {
+                issued_for: Vec::new(),
+                expected: "192.0.2.99".into(),
+            }])
+        };
+        assert_eq!(b.title(), "Le certificat de 192.0.2.99 n'est pas valide");
+        assert_eq!(b.name(), "Noms illisibles");
+        assert!(b.name_at_fault());
+        assert_eq!(
+            b.text(CertFor::Ftp),
+            "Le certificat n'est pas émis pour 192.0.2.99. Hold ne s'est pas connecté, et ne passe jamais en FTP sans chiffrement à votre place."
+        );
+        assert_eq!(
+            b.text(CertFor::Other),
+            "Le certificat n'est pas émis pour 192.0.2.99. Hold ne s'est pas connecté."
         );
     }
 

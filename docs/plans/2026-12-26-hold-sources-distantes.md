@@ -253,17 +253,18 @@ Prochain bloc libre après ce plan : 159. Un bloc épuisé se complète par pilo
   - [x] Les états : connexion en cours dès 300 ms avec l'étape et « Annuler », perdue (liste à 50 %, point corail, essais), lente, injoignable, refusée, vide.
   - [x] La fenêtre d'identifiants SMB avec les deux cas du conflit.
   - [x] Les cartes de copie avec l'adresse, la source en tête du détail, la ligne « un fichier remplacé ne va pas à la corbeille ».
-  - [ ] SMB entre dans `offered_kinds`.
+  - ~~SMB entre dans `offered_kinds`.~~ Déplacé dans la PR 5 (décision 69, pilot-lead, 2026-12-27).
   - [x] **Inerte jusqu'à la PR 5 :** CONNEXIONS ne s'affiche que s'il y a une connexion, et aucune ne peut encore être créée ; « Nouvelle connexion… » et « Gérer… » attendent la rubrique de Paramètres (champ `connectionsSettings` de l'instantané, faux jusqu'à la PR 5).
 - **PR 5 (Paramètres › Connexions, front).** Maquettes : `ReglagesSftp`, `ReglagesClair`, `ReglagesType`, `ReglagesNouvelle`, `ReglagesSmb`.
-  - [ ] La rubrique après « Volets et onglets » : liste de 340 px, « Nouvelle connexion », « Filtrer », groupes repliables, lignes de 48 px, glisser et `Alt ↑` `Alt ↓`, menu du groupe.
-  - [ ] Le choix du type : une carte par type de `offered_kinds` seulement (SMB ici), touches `1`…`4`, flèches, Entrée ; Échap retire la ligne neuve.
-  - [ ] Le formulaire SMB, l'adresse collée qui remplit les champs, le nom proposé, « Tester » sur la même ligne, « Ouvrir dans le volet », « Créer » ou « Appliquer ».
-  - [ ] Changements non appliqués (« Appliquer », « Abandonner », « Rester ») ; suppression qui dit les onglets, les copies et le secret.
+  - [x] La rubrique après « Volets et onglets » : liste de 340 px, « Nouvelle connexion », « Filtrer », groupes repliables, lignes de 48 px, glisser et `Alt ↑` `Alt ↓`, menu du groupe.
+  - [x] Le choix du type : une carte par type de `offered_kinds` seulement (SMB ici), touches `1`…`4`, flèches, Entrée ; Échap retire la ligne neuve.
+  - [x] Le formulaire SMB, l'adresse collée qui remplit les champs, le nom proposé, « Tester » sur la même ligne, « Ouvrir dans le volet », « Créer » ou « Appliquer ».
+  - [x] Changements non appliqués (« Appliquer », « Abandonner », « Rester ») ; suppression qui dit les onglets, les copies et le secret.
   - [ ] Hauteur sous 760 px et texte agrandi.
-  - [ ] `connectionsSettings` passe à vrai.
-  - [ ] La question de suppression demande au magasin quels secrets il garde par `SecretStore::holds(target, server)`, qui compare `Comment` sans lire le blob, à la place de `recall` dans `kept_slots` (remarque 1 de review-qa2 sur la PR 2b).
-  - [ ] Une création écrit `settings.json` tout de suite : sinon une relecture du fichier, modifié hors de Hold avant l'écriture, la perd (remarque 4 de review-qa2 sur la PR 2b).
+  - [x] `connectionsSettings` passe à vrai.
+  - [x] SMB entre dans `offered_kinds` (venu de la PR 4, décision 69).
+  - [x] La question de suppression demande au magasin quels secrets il garde par `SecretStore::holds(target, server)`, qui compare `Comment` sans lire le blob, à la place de `recall` dans `kept_slots` (remarque 1 de review-qa2 sur la PR 2b).
+  - [x] Une création écrit `settings.json` tout de suite : sinon une relecture du fichier, modifié hors de Hold avant l'écriture, la perd (remarque 4 de review-qa2 sur la PR 2b).
 - **PR 6 (barre latérale, front et `hold-core`).** Spec de la barre latérale, ligne « Connexions ».
   - [ ] `SectionId::Connections`, décochée par défaut, proposée seulement si `offered_kinds` n'est pas vide (section, menu, réglage) ; une section `connections` déjà écrite par un autre Hold est reprise.
   - [ ] Les lignes : icône du type, nom, type ; « + » ouvre Paramètres › Connexions ; la ligne éclairée quand le volet actif est sur cette connexion.

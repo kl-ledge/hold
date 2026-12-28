@@ -627,3 +627,15 @@ export function installKeyboard(
     target.removeEventListener("mousedown", onDown);
   };
 }
+
+/**
+ * The digit 1 to 9 of a key, by its place, as the rest of Hold reads them: AZERTY's top row
+ * gives & é " without Shift; the keypad's, with Verr Num.
+ * @param event - The key.
+ * @returns The digit, or `null`.
+ */
+export function digitOf(event: { code: string; key: string }): number | null {
+  const d = /^(Digit|Numpad)([1-9])$/.exec(event.code);
+  if (d === null || (d[1] === "Numpad" && event.key !== d[2])) return null;
+  return Number(d[2]);
+}

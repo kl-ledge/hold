@@ -453,6 +453,11 @@ test("the remote sessions, their states and questions, pass the guard; a secret'
   expect(bad({ ...asking, question: { ...asking.question, kind: "pin" } })).toBe(false);
   expect(bad({ ...asking, question: { ...asking.question, remember: { label: "x" } } })).toBe(false);
   expect(bad({ ...asking, target: 22 })).toBe(false);
+  // a line of the keys' box: « Noms illisibles » muted, never coral; `muted` is required
+  const nom = { label: "Nom", value: "Noms illisibles", coral: false, muted: true };
+  expect(bad({ ...asking, question: { ...asking.question, keys: [nom] } })).toBe(true);
+  const noMuted = Object.fromEntries(Object.entries(nom).filter(([k]) => k !== "muted"));
+  expect(bad({ ...asking, question: { ...asking.question, keys: [noMuted] } })).toBe(false);
   const day = sessions.connections.sessions[2]!;
   expect(day.keep).toBe("Garder ftp-ops.exemple.fr comme connexion");
   expect(bad({ ...day, keep: 1 })).toBe(false);
@@ -468,8 +473,9 @@ test("each connection has its address line; the kinds offered and Paramètres �
   expect(list.every((c) => typeof c.address === "string")).toBe(true);
   const noAddress = Object.fromEntries(Object.entries(list[0]!).filter(([k]) => k !== "address"));
   expect(isSnapshot({ ...fixture, connections: { ...sessions.connections, list: [noAddress] } })).toBe(false);
-  expect(fixture.offeredKinds).toEqual([]);
-  expect(fixture.connectionsSettings).toBe(false);
+  // SMB is offered with Paramètres › Connexions (decision 69)
+  expect(fixture.offeredKinds).toEqual(["smb"]);
+  expect(fixture.connectionsSettings).toBe(true);
   expect(isSnapshot({ ...fixture, offeredKinds: ["sftp", "smb"] })).toBe(true);
   expect(isSnapshot({ ...fixture, offeredKinds: ["webdav"] })).toBe(false);
   expect(isSnapshot({ ...fixture, offeredKinds: undefined })).toBe(false);

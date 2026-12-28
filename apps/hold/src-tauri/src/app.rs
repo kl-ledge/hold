@@ -354,6 +354,7 @@ pub fn setup(app: &mut App, started: Instant, asked: OpenRequest) -> tauri::Resu
         vars: Arc::new(hold_win::env::WindowsVars),
         icons: Arc::new(hold_win::thumbs::WindowsKinds),
         secrets: Arc::new(hold_win::credentials::CredentialStore),
+        windows: Arc::new(hold_win::accounts::WindowsConnections),
         offered: hold_core::remote::OFFERED_KINDS,
     };
     let mut core = Core::new(settings, home(), env);

@@ -20,12 +20,6 @@ pub fn sources() -> KindSources {
     KindSources::default().with(RemoteKind::Sftp, Arc::new(sftp::Sftp))
 }
 
-/// The sources of the kinds this crate speaks, for the application's hub: each kind's PR adds
-/// its line. A kind given a source is still not shown while it is not offered.
-pub fn sources() -> KindSources {
-    KindSources::default().with(RemoteKind::Sftp, Arc::new(sftp::Sftp))
-}
-
 /// The runtime of the remote sessions, started at the first connection (choice 5).
 fn runtime() -> &'static tokio::runtime::Runtime {
     static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
