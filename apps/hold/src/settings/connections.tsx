@@ -127,6 +127,18 @@ export function sftpName(address: string): string {
 }
 
 /**
+ * Whom an SFTP address signs in as on which host (`sftp://deploy@vps-prod:22/var` → `deploy@vps-prod`, the host without
+ * case): a kept password is that account's, not another's (review-qa m1).
+ * @param address - The address.
+ * @returns `user@host`.
+ */
+function sftpAccount(address: string): string {
+  const rest = address.trim().replace(/^sftp:\/\//i, "");
+  const user = /^([^@/]*)@/.exec(rest)?.[1] ?? "";
+  return `${user}@${sftpName(address).toLowerCase()}`;
+}
+
+/**
  * The server of an SMB share (`\\nas\photos` → `nas`), for « C’est l’identifiant de nas… ».
  * @param share - The address.
  * @returns The server, or "".
@@ -728,6 +740,7 @@ export function ConnectionsSection({
           {draft && (chosen?.kind === "saved" || isNew) && (
             <ConnectionForm
               keeps={keeps}
+              savedAddress={typeof saved0?.address === "string" ? saved0.address : null}
               draft={draft}
               isNew={isNew}
               groups={connections.groups}
@@ -857,6 +870,7 @@ function ConnectionForm({
   groups,
   password,
   keeps,
+  savedAddress,
   kept,
   forgetServer,
   onForgetServer,
@@ -874,6 +888,8 @@ function ConnectionForm({
   password: string;
   /** Windows keeps a password for this « Un autre compte » (m-l): « Mot de passe » shows dots while none is typed. */
   keeps: boolean;
+  /** An SFTP connection's address as saved: its kept password is for that account only (review-qa m1). */
+  savedAddress: string | null;
   kept: string | null;
   forgetServer: boolean;
   onForgetServer: (on: boolean) => void;
@@ -1011,7 +1027,16 @@ function ConnectionForm({
             </FormRow>
           </>
         ) : draft.kind === "sftp" ? (
-          <SftpFields draft={draft} isNew={isNew} password={password} locked={locked} refusal={refusal} onSet={onSet} onPassword={onPassword} />
+          <SftpFields
+            draft={draft}
+            savedAddress={savedAddress}
+            isNew={isNew}
+            password={password}
+            locked={locked}
+            refusal={refusal}
+            onSet={onSet}
+            onPassword={onPassword}
+          />
         ) : (
           <FormRow label="Adresse">
             <span className="hold-conn-readonly">{String(draft.host ?? draft.bucket ?? "")}</span>
@@ -1059,11 +1084,13 @@ function shape(d: Draft): string {
  * An SFTP connection's fields (mockup `Reglages.dc.html`, scene sftp; design-ux qitem-20261227185846-47acd491): Adresse,
  * Authentification (« Agent SSH », « Clé », « Mot de passe »), the key and « Parcourir… » or the password and « Retenir … »,
  * the host key read only.
- * @param props - The form's `draft`, `isNew`, `password`, `locked`, `refusal`, `onSet`, `onPassword`.
+ * @param props - The form's `draft`, `savedAddress` (its address as saved), `isNew`, `password`, `locked`, `refusal`,
+ * `onSet`, `onPassword`.
  * @returns The lines.
  */
 function SftpFields({
   draft,
+  savedAddress,
   isNew,
   password,
   locked,
@@ -1072,6 +1099,7 @@ function SftpFields({
   onPassword,
 }: {
   draft: Draft;
+  savedAddress: string | null;
   isNew: boolean;
   password: string;
   locked: boolean;
@@ -1084,7 +1112,16 @@ function SftpFields({
   const hostKey = isHostKey(draft.hostKey) ? draft.hostKey : null;
   // dots while Hold keeps a password for it (Rust's `keeps`, design-ux m1): typing replaces them; nothing is forgotten
   // before « Appliquer », which forgets it when « Retenir… » is off or the authentication is no longer « Mot de passe »
-  const kept = typeof draft.keeps === "object" && draft.keeps !== null && (draft.keeps as { password?: unknown }).password === true;
+  // (only for the account as saved: another host or user is another account, as SMB's dots, review-qa m1)
+  const keepsOne = typeof draft.keeps === "object" && draft.keeps !== null && (draft.keeps as { password?: unknown }).password === true;
+  const isSaved = (address: string) => savedAddress !== null && sftpAccount(address) === sftpAccount(savedAddress);
+  const kept = keepsOne && isSaved(text("address"));
+  // another host or user: the field empty and « Retenir… » off; back to the account saved, its dots and the box again
+  // (pilot-lead, review-qa m1)
+  const onAddress = (address: string) => {
+    if (keepsOne && isSaved(address) !== isSaved(text("address"))) onSet({ address, remember: isSaved(address) });
+    else onSet({ address });
+  };
   const browse = () =>
     openFile(text("key") ? { directory: false, defaultPath: text("key") } : { directory: false }).then(
       (picked) => {
@@ -1103,7 +1140,7 @@ function SftpFields({
           autoFocus={isNew}
           value={text("address")}
           disabled={locked}
-          onChange={(e) => onSet({ address: e.target.value })}
+          onChange={(e) => onAddress(e.target.value)}
         />
       </FormRow>
       <FormRow label="Authentification">

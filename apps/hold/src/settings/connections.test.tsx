@@ -686,6 +686,28 @@ test("SFTP, a password kept: dots, typing replaces them, back to « Mot de passe
   }
 });
 
+test("SFTP, another host or user typed: no dots, the kept password is not that account's (review-qa m1)", async () => {
+  forms.c5 = { ...sftpForm, auth: "password", keeps: { password: true, passphrase: false } };
+  try {
+    await shown({ view: withSftp, offered: ["smb", "sftp"] });
+    await act(async () => fireEvent.click(screen.getByText("vps-prod")));
+    const dots = () => document.querySelector<HTMLInputElement>('input[aria-label="Mot de passe"]')!.placeholder;
+    const address = () => screen.getByRole("textbox", { name: "Adresse" });
+    expect(dots()).toBe("••••••••••");
+    const remember = () => screen.getByRole("checkbox", { name: /Retenir le mot de passe/ }).getAttribute("aria-checked");
+    fireEvent.change(address(), { target: { value: "sftp://admin@autre.exemple.fr:22/var/www/site" } });
+    expect(dots()).toBe("");
+    expect(remember()).toBe("false");
+    fireEvent.change(address(), { target: { value: "sftp://deploy@vps-prod.exemple.fr:22/" } });
+    expect(dots()).toBe("••••••••••");
+    expect(remember()).toBe("true");
+    fireEvent.change(address(), { target: { value: "sftp://admin@vps-prod.exemple.fr:22/var/www/site" } });
+    expect(dots()).toBe("");
+  } finally {
+    delete forms.c5;
+  }
+});
+
 test("SFTP, no password kept: an empty field, no dots (design-ux m1)", async () => {
   forms.c5 = { ...sftpForm, auth: "password", keeps: { password: false, passphrase: false } };
   try {
