@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
-import type { KeyBinding, PaletteView, TabView } from "../lib/snapshot";
+import type { KeyBinding, PaletteView, ShortcutView, TabView } from "../lib/snapshot";
 import { CommandPalette } from "./CommandPalette";
 
 afterEach(cleanup);
@@ -14,18 +14,29 @@ const view: PaletteView = {
     { action: "findDuplicates", label: "Chercher les doublons", category: "Fichiers", keys: "", off: "Ouvrez d’abord l’utilisation du disque" },
   ],
   recent: [1],
+  programs: [],
 };
 const tab: TabView = { ...(fixture.panes[0]!.tab as TabView), path: "D:\\Projets", marked: 0, cursorName: "README.md" };
 
 function open(change: Partial<TabView> = {}) {
   const onRun = vi.fn();
+  const onProgram = vi.fn();
   const onClose = vi.fn();
-  render(<CommandPalette view={view} keymap={fixture.keymap as KeyBinding[]} tab={{ ...tab, ...change }} onRun={onRun} onClose={onClose} />);
+  render(
+    <CommandPalette
+      view={view}
+      keymap={fixture.keymap as KeyBinding[]}
+      tab={{ ...tab, ...change }}
+      onRun={onRun}
+      onProgram={onProgram}
+      onClose={onClose}
+    />,
+  );
   const field = screen.getByRole("combobox");
   const type = (value: string) => fireEvent.change(field, { target: { value } });
   const key = (name: string, more: KeyboardEventInit = {}) => fireEvent.keyDown(field, { key: name, ...more });
   const cursor = () => document.querySelector('[aria-selected="true"]')?.textContent;
-  return { onRun, onClose, field, type, key, cursor };
+  return { onRun, onProgram, onClose, field, type, key, cursor };
 }
 
 test("it opens empty, the keyboard in its field, on the last action used; its foot says what the action acts on", () => {
@@ -65,7 +76,7 @@ test("what is typed shows in the name, the cursor on the first one; nothing foun
   expect(cursor()).toContain("Utilisation du disque");
   expect(document.querySelector(".hold-pal-name b")!.textContent).toBe("disq");
   type("imprimer ");
-  expect(screen.getByRole("status").textContent).toBe("Aucune fonction trouvéeRien ne contient « imprimer ».");
+  expect(screen.getByRole("status").textContent).toBe("Rien trouvéRien ne contient « imprimer ».");
   key("Enter");
 });
 
@@ -103,9 +114,45 @@ test("a server's folder is said by its address, never by Hold's identifier", () 
       keymap={fixture.keymap as KeyBinding[]}
       tab={{ ...tab, path: "<sftp c1>/depot", cursorName: "fichier.txt" }}
       place="sftp://vps-prod/depot"
+      onProgram={vi.fn()}
       onRun={vi.fn()}
       onClose={vi.fn()}
     />,
   );
   expect(document.querySelector(".hold-pal-foot")!.textContent).toBe("Sur sftp://vps-prod/depot · fichier.txt sous le curseur");
+});
+
+test("a program of the toolbar is found by its name, and runs as a click on the bar", () => {
+  const program: ShortcutView = {
+    at: 4,
+    kind: "program",
+    name: "Éditeur",
+    does: "Ouvre le dossier du volet actif",
+    off: "",
+    action: null,
+    missing: false,
+    icon: null,
+  };
+  const onProgram = vi.fn();
+  render(
+    <CommandPalette
+      view={{ ...view, programs: [program, { ...program, at: 5, name: "Éditeur distant", off: "Pas sur un serveur" }] }}
+      keymap={[]}
+      tab={tab}
+      onRun={vi.fn()}
+      onProgram={onProgram}
+      onClose={vi.fn()}
+    />,
+  );
+  expect(screen.queryByText("Éditeur")).toBeNull();
+  const field = screen.getByRole("combobox");
+  fireEvent.change(field, { target: { value: "edi" } });
+  const rows = screen.getAllByRole("option");
+  expect(rows.map((row) => row.textContent)).toEqual(["ÉditeurProgramme", "Éditeur distantPas sur un serveur"]);
+  fireEvent.keyDown(field, { key: "ArrowDown" });
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(onProgram).not.toHaveBeenCalled();
+  fireEvent.keyDown(field, { key: "ArrowUp" });
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(onProgram).toHaveBeenCalledWith(program);
 });

@@ -49,6 +49,7 @@ impl Core {
             let t = self.panes[p].active;
             self.show(p, t, &mut fx);
         }
+        self.check_shortcuts(&mut fx);
         fx
     }
 
@@ -69,7 +70,11 @@ impl Core {
     /// dossiers » takes none either, but for the viewer F3 opens above it.
     pub fn act(&mut self, action: Action, page_rows: u32, columns: u32) -> Effects {
         let compare = self.compare.is_some() && !self.viewing();
-        if self.advanced.is_some() || self.multi_rename.is_some() || compare || self.link.is_some()
+        if self.advanced.is_some()
+            || self.multi_rename.is_some()
+            || compare
+            || self.link.is_some()
+            || self.shortcut_open()
         {
             return Effects::default();
         }

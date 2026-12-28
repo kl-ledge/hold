@@ -52,6 +52,8 @@ pub struct Snapshot {
     /// The function key bar's seven buttons, left to right: Voir, Modifier, Copier,
     /// Déplacer, Nouveau dossier, Supprimer, Quitter.
     pub function_keys: Vec<FunctionKey>,
+    /// The toolbar of the shortcuts, under the title bar.
+    pub shortcuts: crate::state::ShortcutsView,
     /// The favourites menu (Ctrl D, the star), first level first.
     pub favorites: Vec<FavoriteView>,
     /// The saved remote connections and their groups (sources distantes): nothing shows them
@@ -830,6 +832,7 @@ impl Core {
                     enabled: true,
                 })
                 .collect(),
+            shortcuts: self.shortcuts_view(),
             favorites: self.favorite_views(&tree, &favorites::RESERVED),
             connections: self.connections_view(),
             kept_old: self.kept_old_groups(),

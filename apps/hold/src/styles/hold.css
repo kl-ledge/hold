@@ -6102,3 +6102,266 @@ input:focus-visible {
     display: none;
   }
 }
+
+/* ---- The shortcuts: the toolbar under the title bar, its menu, the window that adds one
+   (docs/mockups/raccourcis, A). ---- */
+.sc-pic {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+}
+.sc-pic svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.is-off > .sc-pic {
+  opacity: 0.4;
+}
+.is-off > .sc-warn {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--warning);
+}
+.sc-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 38px;
+  box-sizing: border-box;
+  padding: 0 8px;
+  background: var(--at-side);
+  border-bottom: 1px solid var(--at-line);
+}
+.sc-btn {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 7px;
+  border-radius: 7px;
+  color: var(--at-ink);
+  white-space: nowrap;
+}
+.sc-btn:hover,
+.sc-btn[aria-expanded="true"] {
+  background: var(--at-raise);
+}
+.sc-btn > .sc-pic:not(.is-app) {
+  color: var(--at-ink2);
+}
+.sc-btn:hover > .sc-pic:not(.is-app) {
+  color: var(--at-ink);
+}
+.sc-btn.is-off {
+  color: var(--at-ink2);
+}
+.sc-btn .sc-warn {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+}
+.sc-btn.is-quiet {
+  color: var(--at-ink2);
+}
+.sc-bar .sc-sep {
+  flex: none;
+  width: 1px;
+  height: 18px;
+  margin: 0 6px;
+  background: var(--at-line2);
+}
+.sc-form {
+  width: 540px;
+  max-width: calc(100% - 32px);
+  gap: 14px;
+}
+.sc-seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-seg);
+  background: var(--at-well);
+  box-shadow: inset 0 0 0 1px var(--at-line2);
+}
+.sc-seg button {
+  height: 28px;
+  border-radius: 7px;
+  color: var(--at-ink2);
+}
+.sc-seg button[aria-pressed="true"] {
+  background: var(--at-raise);
+  color: var(--at-ink);
+  font-weight: 500;
+}
+.sc-line {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+}
+.sc-line > span:first-child {
+  color: var(--at-ink2);
+}
+.sc-line > div {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+.sc-form .hold-modal-field {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+}
+.sc-form .hold-modal-field.is-text {
+  font-family: var(--hold-font);
+  font-size: 13px;
+}
+.sc-form .hold-modal-select {
+  flex: 1;
+  min-width: 0;
+}
+.sc-form :is(input, select):focus-visible {
+  outline: 0;
+  border-color: var(--at-coral);
+  box-shadow: 0 0 0 1px var(--at-coral);
+}
+.sc-chips {
+  flex-wrap: wrap;
+}
+.sc-chips button {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--at-raise);
+  font-size: 12px;
+}
+.sc-chips button:hover {
+  background: var(--at-line2);
+}
+.sc-run {
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--at-well);
+  font: 400 12px/18px var(--hold-mono);
+  overflow-wrap: anywhere;
+}
+.sc-run span {
+  display: block;
+  font-family: var(--hold-font);
+  color: var(--at-ink2);
+}
+.sc-fns {
+  height: 196px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--at-line3) transparent;
+  padding: 4px;
+  border-radius: 8px;
+  background: var(--at-well);
+}
+.sc-fns button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  text-align: left;
+}
+.sc-fns button:hover {
+  background: var(--at-card);
+}
+.sc-fns button[aria-pressed="true"] {
+  background: var(--hold-cursor);
+  box-shadow: var(--hold-cursor-ring);
+}
+.sc-fns button > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sc-fns small {
+  font-size: 12px;
+  color: var(--at-ink2);
+}
+.sc-fns p {
+  margin: 0;
+  padding: 12px 8px;
+  color: var(--at-ink2);
+}
+.sc-run .sc-no {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font: 400 13px/18px var(--hold-font);
+  color: var(--at-ink);
+}
+.sc-no svg {
+  flex: none;
+  fill: none;
+  stroke: var(--warning);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.sc-pic img {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+.sc-bar {
+  overflow: hidden;
+}
+/* what is under « » » keeps its width, to be measured, without its place */
+.sc-bar [data-under="true"] {
+  position: absolute;
+  visibility: hidden;
+}
+.sc-mark {
+  position: fixed;
+  z-index: 40;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--at-coral);
+  pointer-events: none;
+}
+.hold-menu.sc-menu {
+  position: fixed;
+  z-index: 20;
+  width: 236px;
+  max-height: calc(100vh - 8px);
+  overflow-y: auto;
+}
+.sc-menu .hold-menu-item > span:not([class]) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sc-menu .hold-menu-item.is-off {
+  color: var(--at-ink2);
+}
+.hold-pal-program {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.sc-form .is-primary[aria-disabled="true"] {
+  opacity: 0.45;
+}

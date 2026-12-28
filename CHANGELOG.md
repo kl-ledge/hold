@@ -2,6 +2,20 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
+## 0.11.0 - 2026-12-28
+
+A toolbar under the title bar holds your shortcuts: Hold's functions and the programs of your PC, one click away.
+
+Tried: the tests on Linux and on Windows in CI, and the release workflow's smoke test. Not tried by hand in Hold's window: a real program launched from the bar, its icon, and a program dropped from the Explorer.
+
+### Features
+
+- the toolbar: add a shortcut with « + », by dropping a program on the bar, or with « Ajouter aux raccourcis… » in a program's right-click menu; drag a button to move it, right-click it to change it, take it out, add a separator or show the names. What does not fit goes under « » »
+- a program receives what you choose: nothing, the open folder, the marked entries (or the one under the cursor), the folders of both panes, or a line of your own; the window shows the command as it would run. In an archive or on a server, a program that wants a folder or files is greyed and says why
+- a program that is no longer there is marked on the bar; a click offers to find it again or to take the shortcut out
+- the command palette (Ctrl K) finds the programs of the bar by their name
+- Paramètres › Volets et onglets › « Barre de raccourcis » hides the bar; it is shown at first, even empty
+
 ## 0.10.0 - 2026-12-28
 
 The sidebar's « Connexions » shows the connections under their groups, which fold with a click.

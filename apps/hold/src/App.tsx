@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { useCopyFlash } from "./lib/copyFlash";
 import { readableColor, useWornTheme } from "./lib/fileColors";
-import { diskUsageOpen, intents, opsWindow, paletteClose, tagsShow } from "./lib/ipc";
+import { diskUsageOpen, intents, opsWindow, paletteClose, shortcutRun, tagsShow } from "./lib/ipc";
 import { installKeyboard, matchKey, pressOf, type CommandLineKeys, type JumpKey, type ViewKeys } from "./lib/keyboard";
 import type { Steer } from "./lib/followCursor";
 import { menuKey } from "./lib/contextMenu";
@@ -40,6 +40,8 @@ import type { OpenItem } from "./views/UsageMenu";
 import { PreviewPane, type PreviewPaneHandle } from "./views/PreviewPane";
 import type { JumpMode } from "./views/QuickJump";
 import type { SearchFieldHandle } from "./views/SearchField";
+import { ShortcutBar } from "./views/ShortcutBar";
+import { ShortcutWindows } from "./views/ShortcutWindows";
 import { Sidebar } from "./views/Sidebar";
 import { TitleBar } from "./views/TitleBar";
 import { Viewer, type ViewerHandle } from "./views/Viewer";
@@ -157,6 +159,7 @@ export function App() {
       snapshot.advanced !== null ||
       snapshot.multiRename !== null ||
       snapshot.link !== null ||
+      snapshot.shortcuts.window !== null ||
       // (F3 in « Comparer les dossiers »: the viewer above it has the keyboard)
       (snapshot.compare !== null && snapshot.viewer === null) ||
       snapshot.compareFiles !== null);
@@ -752,6 +755,7 @@ export function App() {
         searchRef={searchField}
         sidebar={snapshot ? { shown: barShown, right: barRight, onToggle: () => act("toggleSidebar") } : null}
       />
+      {snapshot?.shortcuts.shown && <ShortcutBar view={snapshot.shortcuts} act={act} />}
       {/* the sidebar, at the left or the right of the panes and their command line; under 800 px, over them */}
       <div className={`hold-main${barRight ? " is-right" : ""}${narrowBar ? " is-over" : ""}`}>
         {snapshot && barShown && (
@@ -826,6 +830,9 @@ export function App() {
       </div>
       {snapshot?.functionBar && <FunctionBar keys={snapshot.functionKeys} act={act} />}
       {snapshot?.multiRename && <MultiRenameDialog key={snapshot.multiRename.id} view={snapshot.multiRename} />}
+      {snapshot?.shortcuts.window && (
+        <ShortcutWindows key={`shortcut:${snapshot.shortcuts.window.id}`} view={snapshot.shortcuts.window} rev={snapshot.shortcuts.rev} />
+      )}
       {snapshot?.link && <LinkDialog key={snapshot.link.id} view={snapshot.link} />}
       {snapshot?.compare && (
         <CompareDialog
@@ -844,6 +851,8 @@ export function App() {
           // (the command line's folder: a server's by its address, never `<sftp c1>`)
           place={snapshot.prompt.replace(/>$/, "")}
           onRun={closePalette}
+          // (Rust closes the palette and launches it)
+          onProgram={(program) => send("shortcut_run", shortcutRun(snapshot.shortcuts.rev, program.at))}
           onClose={() => closePalette(null)}
         />
       )}

@@ -31,7 +31,7 @@ export type SettingKey = Exclude<SettingChange["key"], "reset">;
 export const SECTION_KEYS: Record<SettingsSection, readonly SettingKey[]> = {
   general: ["theme", "accent", "startupTabs", "startupPanes"],
   display: ["uiScale", "showHidden", "columns", "colorRules"],
-  panes: ["newTabView", "newTabSort", "newTabPath", "newTabAt", "functionBar", "letters"],
+  panes: ["newTabView", "newTabSort", "newTabPath", "newTabAt", "shortcutBar", "functionBar", "letters"],
   // (the sections' order, boxes and folds make one line, and each of Windows' folders its own; see `resetList`)
   sidebar: ["sidebarVisible", "sidebarSide", "sidebarWidth", "sidebarSectionShown", "sidebarFolder", "sidebarDriveSpace", "sidebarRecents"],
   commandLine: ["commandLine", "terminal"],
@@ -93,6 +93,7 @@ export const LABELS: Record<SettingKey, string> = {
   newTabSort: "Tri d’un nouvel onglet",
   newTabPath: "Nouvel onglet (Ctrl\u00a0T)",
   newTabAt: "Position",
+  shortcutBar: "Barre de raccourcis",
   functionBar: "Barre des touches de fonction",
   letters: "Une lettre seule",
   commandLine: "Ligne de commande",
@@ -291,6 +292,8 @@ export function changeOf(key: SettingKey, v: SettingsValues): SettingChange {
       return { key, value: v.panes.newTabAt };
     case "functionBar":
       return { key, value: v.functionBar };
+    case "shortcutBar":
+      return { key, value: v.shortcutBar };
     case "agents":
       return { key, value: v.agents };
     case "letters":
@@ -401,6 +404,7 @@ export function valueText(change: SettingChange, ctx: FactContext): string {
     case "showHidden":
       return change.value ? "affichés" : "masqués";
     case "functionBar":
+    case "shortcutBar":
     case "commandLine":
     case "sidebarVisible":
       return change.value ? "affichée" : "masquée";

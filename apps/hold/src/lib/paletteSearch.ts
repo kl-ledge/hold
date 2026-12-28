@@ -1,4 +1,4 @@
-import type { PaletteLine, PaletteView } from "./snapshot";
+import type { PaletteLine, PaletteView, ShortcutView } from "./snapshot";
 
 /** Letters that Unicode does not take apart. */
 const LIGATURES: Readonly<Record<string, string>> = { œ: "oe", æ: "ae", "’": "'" };
@@ -22,7 +22,10 @@ export type PaletteRow =
   | { kind: "head"; text: string }
   | {
       kind: "line";
-      line: PaletteLine;
+      /** The action, or the program of the toolbar as one. */
+      line: Omit<PaletteLine, "action">;
+      /** What it runs: an action, or a program of the toolbar. */
+      runs: { action: PaletteLine["action"] } | { program: ShortcutView };
       /** Its category, where no heading says it; empty under one. */
       category: string;
       /** The characters found (code points of the label). */
@@ -30,6 +33,18 @@ export type PaletteRow =
     };
 
 const NONE: ReadonlySet<number> = new Set();
+/** The category of the toolbar's programs. */
+const PROGRAM = "Programme";
+
+/**
+ * Looks for every word in a name: the palette's search, for another list of functions.
+ * @param label - The name.
+ * @param text - What is typed.
+ * @returns Its rank, `null` when a word is missing.
+ */
+export function searchRank(label: string, text: string): number | null {
+  return match(label, plain(text).out.split(/\s+/).filter(Boolean))?.rank ?? null;
+}
 
 /**
  * Looks for every word in a name.
@@ -63,23 +78,32 @@ function match(label: string, words: readonly string[]): { rank: number; hits: S
  */
 export function paletteRows(view: PaletteView, text: string): PaletteRow[] {
   const words = plain(text).out.split(/\s+/).filter(Boolean);
-  if (words.length > 0)
-    return view.lines
-      .flatMap((line, at) => {
+  if (words.length > 0) {
+    // (the toolbar's programs, found when something is typed only; first at the same rank)
+    const all = [
+      ...view.programs.map((program) => ({
+        line: { label: program.name, category: PROGRAM, keys: "", off: program.off },
+        runs: { program },
+      })),
+      ...view.lines.map((line) => ({ line, runs: { action: line.action } })),
+    ];
+    return all
+      .flatMap(({ line, runs }, at) => {
         const found = match(line.label, words);
-        return found ? [{ line, at, ...found }] : [];
+        return found ? [{ line, runs, at, ...found }] : [];
       })
       .sort((a, b) => Number(a.line.off !== "") - Number(b.line.off !== "") || a.rank - b.rank || a.at - b.at)
-      .map(({ line, hits }) => ({ kind: "line", line, category: line.category, hits }));
+      .map(({ line, runs, hits }) => ({ kind: "line", line, runs, category: line.category, hits }));
+  }
   const rows: PaletteRow[] = [];
   const last = view.recent.flatMap((i) => view.lines[i] ?? []).filter((line) => line.off === "");
   if (last.length > 0) rows.push({ kind: "head", text: "Dernières utilisées" });
-  for (const line of last) rows.push({ kind: "line", line, category: line.category, hits: NONE });
+  for (const line of last) rows.push({ kind: "line", line, runs: { action: line.action }, category: line.category, hits: NONE });
   let category = "";
   for (const line of view.lines) {
     if (line.off !== "") continue;
     if (line.category !== category) rows.push({ kind: "head", text: (category = line.category) });
-    rows.push({ kind: "line", line, category: "", hits: NONE });
+    rows.push({ kind: "line", line, runs: { action: line.action }, category: "", hits: NONE });
   }
   return rows;
 }

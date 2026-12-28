@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-shortcut-edit"
+description = "Enables the shortcut_edit command without any pre-configured scope."
+commands.allow = ["shortcut_edit"]
+
+[[permission]]
+identifier = "deny-shortcut-edit"
+description = "Denies the shortcut_edit command without any pre-configured scope."
+commands.deny = ["shortcut_edit"]

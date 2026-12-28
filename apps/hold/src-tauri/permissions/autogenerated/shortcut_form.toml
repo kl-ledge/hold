@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-shortcut-form"
+description = "Enables the shortcut_form command without any pre-configured scope."
+commands.allow = ["shortcut_form"]
+
+[[permission]]
+identifier = "deny-shortcut-form"
+description = "Denies the shortcut_form command without any pre-configured scope."
+commands.deny = ["shortcut_form"]

@@ -53,6 +53,7 @@ mod results;
 mod search;
 mod sessions;
 mod settings;
+mod shortcuts;
 mod tab;
 mod tags;
 mod trial;
@@ -156,6 +157,8 @@ mod session_tests;
 #[cfg(test)]
 mod settings_tests;
 #[cfg(test)]
+mod shortcuts_tests;
+#[cfg(test)]
 mod sidebar_sources_tests;
 #[cfg(test)]
 mod sidebar_tests;
@@ -254,6 +257,10 @@ pub use settings::{
     NotDefault, NoteKind, NoteTopic, SaveFailKind, SaveFailure, SearchHistory, SectionMove,
     SectionSwitch, SettingChange, SettingsFile, SettingsNote, SettingsSection, SettingsValues,
     SettingsView, UiScaleStep,
+};
+pub use shortcuts::{
+    ShortcutCheckJob, ShortcutFunction, ShortcutKind, ShortcutPreview, ShortcutView,
+    ShortcutWindow, ShortcutsView,
 };
 pub use tab::View;
 pub use trial::{TrialFailure, TrialJob, TrialView, Tried};
@@ -560,6 +567,8 @@ pub struct Effects {
     /// The favourites' folders to look at for Paramètres (« introuvable »), in place of the
     /// check before.
     pub favorite_check: Option<FavoriteCheckJob>,
+    /// The toolbar's programs to look for, in place of the check before.
+    pub shortcut_check: Option<ShortcutCheckJob>,
 
     /// Failed drives to walk again (« Réessayer »).
     pub index_retry: Vec<char>,
@@ -675,6 +684,9 @@ impl Effects {
         if other.favorite_check.is_some() {
             self.favorite_check = other.favorite_check;
         }
+        if other.shortcut_check.is_some() {
+            self.shortcut_check = other.shortcut_check;
+        }
 
         self.index_retry.extend(other.index_retry);
         self.results.extend(other.results);
@@ -739,6 +751,7 @@ impl Effects {
             && self.index_excluded.is_none()
             && self.copies.is_none()
             && self.favorite_check.is_none()
+            && self.shortcut_check.is_none()
             && self.index_retry.is_empty()
             && self.results.is_empty()
             && self.find.is_empty()
@@ -861,6 +874,8 @@ pub struct Core {
     pub(crate) letters_after: Vec<LetterJob>,
     /// The function key bar is shown (`functionBar`).
     pub(crate) function_bar: bool,
+    /// The toolbar and its shortcuts (`shortcutBar`, `shortcutNames`, `shortcuts`).
+    pub(crate) toolbar: shortcuts::Toolbar,
     /// The program F4 opens files in (`editor`); `None` for Notepad.
     pub(crate) editor: Option<String>,
     /// The commands run, the most recent first.
@@ -981,6 +996,11 @@ impl Core {
             letters: settings.letters,
             letters_after: Vec::new(),
             function_bar: settings.function_bar,
+            toolbar: shortcuts::Toolbar::new(
+                settings.shortcuts.clone(),
+                settings.shortcut_bar,
+                settings.shortcut_names,
+            ),
             editor: settings.editor.clone(),
             command_history: settings
                 .command_history
@@ -1129,6 +1149,9 @@ impl Core {
             keymap: self.keymap_overrides.clone(),
             letters: self.letters,
             function_bar: self.function_bar,
+            shortcut_bar: self.toolbar.shown,
+            shortcut_names: self.toolbar.names,
+            shortcuts: self.toolbar.written.clone(),
             agents: self.agents_access.on,
             editor: self.editor.clone(),
             command_history: self.command_history.clone(),

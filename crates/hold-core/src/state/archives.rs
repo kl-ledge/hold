@@ -200,7 +200,8 @@ impl Core {
     /// refused for all of them).
     pub(super) fn in_archive(&self, p: usize, t: usize) -> bool {
         let tab = self.tab(p, t);
-        tab.inside() || self.selects_members(p, t, &self.selection(p, t))
+        // (only results are found in archives: the entries marked elsewhere are not gone through)
+        tab.inside() || (tab.shows_results() && self.selects_members(p, t, &self.selection(p, t)))
     }
 
     /// Whether some of `sources`, entries of tab `t`, are results found in an archive.

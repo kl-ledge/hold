@@ -157,8 +157,17 @@ pub struct Settings {
     #[serde(deserialize_with = "letters_or_default")]
     pub letters: Letters,
     /// The function key bar is shown (the default). Not a boolean: the default.
-    #[serde(deserialize_with = "function_bar_or_default")]
+    #[serde(deserialize_with = "shown_or_default")]
     pub function_bar: bool,
+    /// The toolbar of the shortcuts is shown (the default). Not a boolean: the default.
+    #[serde(deserialize_with = "shown_or_default")]
+    pub shortcut_bar: bool,
+    /// Its buttons say their names. Not a boolean: icons only, the default.
+    #[serde(deserialize_with = "or_default")]
+    pub shortcut_names: bool,
+    /// The toolbar's shortcuts, left to right (`docs/shortcuts.md`): kept as written, as
+    /// `favorites` is; `shortcuts::read` takes what it can use.
+    pub shortcuts: serde_json::Value,
     /// Agents may connect to this Hold (the default, when absent): off, its pipe is closed.
     /// Written, anything but `true` turns them off.
     #[serde(deserialize_with = "agents_or_default")]
@@ -290,6 +299,9 @@ impl Default for Settings {
             keymap: serde_json::Value::Null,
             letters: Letters::QuickFilter,
             function_bar: true,
+            shortcut_bar: true,
+            shortcut_names: false,
+            shortcuts: serde_json::Value::Array(Vec::new()),
             agents: true,
             editor: None,
             command_history: Vec::new(),
@@ -317,6 +329,8 @@ type Reads = fn(&Value) -> bool;
 const LENIENT: &[(&str, Reads)] = &[
     ("letters", |v| Letters::deserialize(v).is_ok()),
     ("functionBar", Value::is_boolean),
+    ("shortcutBar", Value::is_boolean),
+    ("shortcutNames", Value::is_boolean),
     ("agents", Value::is_boolean),
     ("editor", |v| v.is_null() || v.is_string()),
     ("commandHistory", |v| {
@@ -351,7 +365,7 @@ fn letters_or_default<'de, D: Deserializer<'de>>(d: D) -> Result<Letters, D::Err
     Ok(Letters::deserialize(Value::deserialize(d)?).unwrap_or_default())
 }
 
-fn function_bar_or_default<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+fn shown_or_default<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
     Ok(Value::deserialize(d)?.as_bool().unwrap_or(true))
 }
 

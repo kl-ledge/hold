@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Core, Effects, NO_DISK_USAGE, View};
+use super::{Core, Effects, NO_DISK_USAGE, ShortcutView, View};
 use crate::keymap::{Action, CATALOG, CatalogLine, KeyCategory, shown};
 use crate::remote::RemoteLocation;
 use crate::settings::PALETTE_RECENT;
@@ -40,6 +40,8 @@ pub struct PaletteView {
     pub lines: Vec<PaletteLine>,
     /// The last actions run from it, the most recent first: their places in `lines`.
     pub recent: Vec<u32>,
+    /// The programs of the toolbar, found by their name.
+    pub programs: Vec<ShortcutView>,
 }
 
 /// An action of the palette.
@@ -78,7 +80,7 @@ fn halves(line: &CatalogLine) -> Option<[&'static str; 2]> {
 
 /// The actions listed: done by Hold, but the palette itself, and the two lines that wait for a
 /// digit or a letter.
-fn listed() -> impl Iterator<Item = (Action, &'static str, KeyCategory)> {
+pub(super) fn listed() -> impl Iterator<Item = (Action, &'static str, KeyCategory)> {
     CATALOG
         .iter()
         .filter(|l| !l.not_yet() && l.parametric().is_none() && l.action != Action::CommandPalette)
@@ -168,12 +170,20 @@ impl Core {
             .filter_map(|a| lines.iter().position(|l| l.action == *a))
             .map(|i| i as u32)
             .collect();
-        Some(PaletteView { lines, recent })
+        Some(PaletteView {
+            lines,
+            recent,
+            programs: self.shortcut_programs(),
+        })
     }
 
     /// Why `action` can do nothing here, for those that would do nothing without a word, or only
     /// say no in the alert line; `None` when it can, or when only running it tells.
-    fn palette_off(&self, action: Action, category: KeyCategory) -> Option<&'static str> {
+    pub(super) fn palette_off(
+        &self,
+        action: Action,
+        category: KeyCategory,
+    ) -> Option<&'static str> {
         let (p, t) = self.active();
         let tab = self.tab(p, t);
         let one_tab = self.panes[p].tabs.len() == 1;

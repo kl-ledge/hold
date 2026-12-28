@@ -37,7 +37,10 @@ import type {
   RenameLines,
   RenameMask,
   RowsPage,
+  Program,
   SettingChange,
+  ShortcutEdit,
+  ShortcutPreview,
   Snapshot,
   SortKey,
   SyncPart,
@@ -934,6 +937,39 @@ export const multiRenameLines = (id: number, start: number, count: number) => in
  * @returns The command's pending result.
  */
 export const paletteClose = (ran: Action | null) => intent<void>("palette_close", { ran });
+
+// ---- The toolbar of the shortcuts ----
+
+/**
+ * A click on a program of the toolbar.
+ * @param rev - The list it was drawn from (`shortcuts.rev`).
+ * @param at - Its place.
+ * @returns The command's pending result.
+ */
+export const shortcutRun = (rev: number, at: number) => intent<void>("shortcut_run", { rev, at });
+
+/**
+ * Opens the window that adds a shortcut, or changes a program.
+ * @param rev - The list shown.
+ * @param on - `at`, the program to change; else `before`, where the new one goes (at the end without), and `file`, the
+ * program dropped on the bar.
+ * @returns The command's pending result.
+ */
+export const shortcutForm = (rev: number, on: { at?: number; before?: number | null; file?: string } = {}) =>
+  intent<void>("shortcut_form", { rev, at: on.at ?? null, before: on.before ?? null, file: on.file ?? null });
+
+/** « Annuler » or Échap in a window of the shortcuts. */
+export const shortcutClose = () => intent<void>("shortcut_close");
+
+/** A shortcut added, changed, moved or taken out of list `rev`. */
+export const shortcutEdit = (rev: number, edit: ShortcutEdit) => intent<void>("shortcut_edit", { rev, edit });
+
+/** « Icônes et noms » (`true`) or « Icônes seules ». */
+export const shortcutNames = (on: boolean) => intent<void>("shortcut_names", { on });
+
+/** The command of the program being written, as it would run now. */
+export const shortcutPreview = (program: Program) => invoke<ShortcutPreview>("shortcut_preview", { program });
+
 // ---- Lot 8: Ctrl Maj F5, « Créer un lien » ----
 // Ctrl Maj F5 goes through `intents.act`; these are the window's kinds and buttons.
 

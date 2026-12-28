@@ -1157,6 +1157,44 @@
       "enabled": true
     }
   ],
+  "shortcuts": {
+    "shown": true,
+    "names": false,
+    "rev": 1,
+    "items": [
+      {
+        "at": 0,
+        "kind": "function",
+        "name": "Calculer la taille des dossiers",
+        "does": "Fonction de Hold",
+        "off": "",
+        "action": "folderSizes",
+        "missing": false,
+        "icon": null
+      },
+      {
+        "at": 1,
+        "kind": "separator",
+        "name": "",
+        "does": "",
+        "off": "",
+        "action": null,
+        "missing": false,
+        "icon": null
+      },
+      {
+        "at": 2,
+        "kind": "program",
+        "name": "Éditeur",
+        "does": "Ouvre le dossier du volet actif",
+        "off": "",
+        "action": null,
+        "missing": false,
+        "icon": null
+      }
+    ],
+    "window": null
+  },
   "favorites": [
     {
       "name": "Projets",
@@ -1263,6 +1301,7 @@
       "showHidden": false,
       "letters": "quickFilter",
       "functionBar": true,
+      "shortcutBar": true,
       "agents": true,
       "editor": null,
       "commandHistory": 0,
@@ -1396,6 +1435,7 @@
       "showHidden": false,
       "letters": "quickFilter",
       "functionBar": true,
+      "shortcutBar": true,
       "agents": true,
       "editor": null,
       "commandHistory": 0,

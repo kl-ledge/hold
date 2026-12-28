@@ -66,6 +66,10 @@ function mediaBytes(video) {
 async function act(page, name) {
   // Ctrl K's palette: what is typed in it
   if (name in PALETTES) await page.keyboard.type(PALETTES[name]);
+  // the toolbar's menus, and the functions of its window
+  if (name === "raccourcis-menu") await page.locator('.sc-btn[aria-label="Éditeur"]').click({ button: "right" });
+  if (name === "raccourcis-etroite") await page.click(".sc-more");
+  if (name === "raccourcis-fonction") await page.click("text=Fonction de Hold");
   // the measure's right-click menu (decision 260), and an entry gone since
   if (name.startsWith("mesure-menu")) await page.locator(".l8-urow").nth(1).click({ button: "right" });
   // the drives' window's complement: the cursor on raspberry; « /vp »; « /vpx », which finds nothing
@@ -228,6 +232,9 @@ async function render(browser, base, shot) {
           if (cmd === "get_snapshot") return snap;
           if (cmd === "plugin:event|listen") return ((listening[args.event] ??= []).push(args.handler), args.handler);
           if (cmd === "preview_text") return text;
+          // the window of the toolbar's shortcuts: the command, as Rust writes it
+          if (cmd === "shortcut_preview")
+            return { command: `"${args.program.program}" ${args.program.give === "own" ? "-d " : ""}"D:\\Projets\\berth"`, off: "", valid: true };
           // the file a scene picks in Windows' open dialog (states.cjs `openPath`); none otherwise
           if (cmd === "plugin:dialog|open") return snap.openPath ?? null;
           // Raccourcis clavier: what the scene's combination answers (states.cjs, lot 6)

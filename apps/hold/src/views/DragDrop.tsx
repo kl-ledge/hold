@@ -96,6 +96,7 @@ export function DragPicture({ show }: { show: DragShow }) {
   return (
     <>
       {box && <div className="l8-drop" style={{ left: box.left, top: box.top, width: box.width, height: box.height }} />}
+      {edge && show.before !== undefined && <BarMark bar={edge} before={show.before} />}
       {!silent && (
         <div className="l8-drag" aria-hidden="true" style={{ left: show.x + OFFSET, top: show.y + OFFSET }}>
           <div className="l8-drag-pile">
@@ -110,6 +111,21 @@ export function DragPicture({ show }: { show: DragShow }) {
       )}
     </>
   );
+}
+
+/**
+ * Where a shortcut let go now would go: a coral line before the one it takes the place of, or after the last one shown.
+ * @param props - `bar`, the toolbar; `before`, the shortcut's place, `null` at the end.
+ * @returns The line.
+ */
+export function BarMark({ bar, before }: { bar: Element; before: number | null }) {
+  const items = [...bar.querySelectorAll<HTMLElement>("[data-item]")];
+  const shown = items.filter((item) => item.dataset.under !== "true");
+  const next = shown.find((item) => Number(item.dataset.item) === before);
+  const box = (next ?? shown.at(-1) ?? bar.querySelector("button"))?.getBoundingClientRect();
+  if (!box) return null;
+  const left = next || shown.length === 0 ? box.left - 2 : box.right;
+  return <div className="sc-mark" style={{ left, top: box.top, height: box.height }} />;
 }
 
 /** One card of the pile: a file. */

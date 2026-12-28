@@ -1708,7 +1708,7 @@ test("Ctrl Maj F5's window: drawn from the snapshot, it keeps the keys from the 
 });
 
 test("an action chosen in the palette (Ctrl K) runs once the palette is gone, not before", async () => {
-  const palette = { lines: [{ action: "refresh", label: "Actualiser", category: "Affichage", keys: "Ctrl R", off: "" }], recent: [] };
+  const palette = { lines: [{ action: "refresh", label: "Actualiser", category: "Affichage", keys: "Ctrl R", off: "" }], recent: [], programs: [] };
   render(<App />);
   await waitFor(() => expect(listeners["hold://snapshot"]).toBeDefined());
   act(() => listeners["hold://snapshot"]!({ payload: { ...fixture, palette } }));
@@ -1719,4 +1719,24 @@ test("an action chosen in the palette (Ctrl K) runs once the palette is gone, no
   act(() => listeners["hold://snapshot"]!({ payload: fixture }));
   await waitFor(() => expect(invoke.mock.calls.filter(([command]) => command === "act")).toHaveLength(1));
   expect(invoke.mock.calls.find(([command]) => command === "act")![1]).toMatchObject({ action: "refresh" });
+});
+
+test("the toolbar of the shortcuts: under the title bar, its function runs; shortcutBar: false hides it", async () => {
+  const { getByRole, unmount } = render(<App />);
+  await waitFor(() => expect(getByRole("toolbar", { name: "Raccourcis" })).toBeTruthy());
+  const bar = getByRole("toolbar", { name: "Raccourcis" });
+  expect(bar.previousElementSibling!.classList).toContain("hold-titlebar");
+  expect(bar.nextElementSibling!.classList).toContain("hold-main");
+  invoke.mockClear();
+  act(() => getByRole("button", { name: "Calculer la taille des dossiers" }).click());
+  expect(invoke).toHaveBeenCalledWith("act", { action: "folderSizes", pageRows: expect.any(Number), columns: 1 });
+  unmount();
+  answers.get_snapshot = { ...fixture, shortcuts: { ...fixture.shortcuts, shown: false, items: [] } };
+  try {
+    const { getByRole, queryByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+    expect(queryByRole("toolbar", { name: "Raccourcis" })).toBeNull();
+  } finally {
+    answers.get_snapshot = fixture;
+  }
 });

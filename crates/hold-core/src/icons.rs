@@ -288,6 +288,14 @@ pub fn key_for(
     (key, Some(path))
 }
 
+/// The key of a file's own icon at the size of a row in Details, from its size and last write.
+pub fn own_key(path: &Path, size: u64, modified_ms: i64) -> IconKey {
+    IconKey::File {
+        hash: file_hash(path, size, modified_ms),
+        size: DETAILS_PX,
+    }
+}
+
 /// FNV-1a of the path (lower case: Windows paths do not care for case), the size and the
 /// last write.
 fn file_hash(path: &Path, size: u64, modified_ms: i64) -> u64 {
