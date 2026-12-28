@@ -1591,3 +1591,91 @@ fn a_conflict_on_a_server_that_overwrites_carries_its_limit_as_data() {
     };
     assert_eq!(limit, None);
 }
+
+/// « Remplacer sur … » (spec l.311, l.314; maquette `remplacer-sans-condition`): its words, one
+/// file or several; « Remplacer » and « Garder les deux » answer the copy, « Annuler » cancels it.
+#[test]
+fn replace_on_a_server_that_cannot_promise_it_is_confirmed() {
+    use crate::state::{LimitKind, ReplaceAsk, ReplaceChoice};
+    let ask = |kind, n: usize| ReplaceAsk {
+        kind,
+        connection: crate::remote::ConnectionId::Saved(1),
+        files: (0..n)
+            .map(|i| (format!("f{i}.php"), 19_046, 1_798_310_400_000))
+            .collect(),
+        send_back: false,
+    };
+    let mut core = sample();
+    let (c1, _) = core
+        .connection_create(super::session_tests::vps(), None)
+        .unwrap();
+    assert_eq!(c1, crate::remote::ConnectionId::Saved(1));
+    act(&mut core, Action::Last);
+    let a = running_copy(&mut core, r"E:\a", 1);
+    core.on_op_replace_confirm(a, &ask(LimitKind::Overwrites, 1));
+    let Some(QuestionView::ReplaceConfirm {
+        op,
+        title,
+        text,
+        files,
+        more,
+        replace,
+        keep_both,
+        ask: box_,
+    }) = ops(&core).question
+    else {
+        panic!("asked: {:?}", ops(&core).question);
+    };
+    assert_eq!(op, a);
+    assert_eq!(title, "Remplacer sur vps-prod");
+    assert_eq!(
+        text,
+        "Sur vps-prod, un fichier créé par quelqu'un d'autre pendant l'envoi pourrait être écrasé."
+    );
+    assert_eq!(files.len(), 1);
+    assert!(files[0].starts_with("f0.php · "), "{}", files[0]);
+    assert!(files[0].contains(" · du "), "{}", files[0]);
+    assert_eq!(
+        (more, replace.as_str(), keep_both, box_),
+        (None, "Remplacer", true, None)
+    );
+    let fx = core.answer_replace_confirm(a, Some(ReplaceChoice::Replace), false);
+    assert_eq!(
+        fx.op_answers,
+        [(
+            a,
+            OpAnswer::ReplaceConfirm {
+                keep_both: false,
+                dont_ask: false
+            }
+        )]
+    );
+    assert_eq!(ops(&core).question, None);
+
+    // several, S3: one question that names them, 5 past 6
+    let b = running_copy(&mut core, r"F:\b", 2);
+    core.on_op_replace_confirm(b, &ask(LimitKind::NoConditions, 12));
+    let Some(QuestionView::ReplaceConfirm {
+        title,
+        text,
+        files,
+        more,
+        replace,
+        ..
+    }) = ops(&core).question
+    else {
+        panic!("asked: {:?}", ops(&core).question);
+    };
+    assert_eq!(title, "Remplacer 12 fichiers sur vps-prod");
+    assert_eq!(
+        text,
+        "vps-prod ne permet pas de remplacer à condition, et ce bucket ne garde pas les versions. Si l'un de ces fichiers change entre cette question et la fin de l'envoi, ce changement sera perdu."
+    );
+    assert_eq!(files, ["f0.php", "f1.php", "f2.php", "f3.php", "f4.php"]);
+    assert_eq!(more.as_deref(), Some("et 7 autres"));
+    assert_eq!(replace, "Remplacer les 12");
+    let fx = core.answer_replace_confirm(b, None, false);
+    assert_eq!(fx.op_answers, []);
+    assert_eq!(fx.op_control, [(b, OpControl::Cancel)]);
+    assert_eq!(ops(&core).question, None);
+}

@@ -5,7 +5,7 @@ import type { RemoteQuestion } from "../lib/snapshot";
 import { keepFocus, modalKey } from "./modalKeys";
 
 /** The coral triangle before the title of a key that changed (mockup `Empreinte`). */
-function Warn() {
+export function Warn() {
   return (
     <svg
       aria-hidden="true"

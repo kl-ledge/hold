@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-answer-replace-confirm"
+description = "Enables the answer_replace_confirm command without any pre-configured scope."
+commands.allow = ["answer_replace_confirm"]
+
+[[permission]]
+identifier = "deny-answer-replace-confirm"
+description = "Denies the answer_replace_confirm command without any pre-configured scope."
+commands.deny = ["answer_replace_confirm"]

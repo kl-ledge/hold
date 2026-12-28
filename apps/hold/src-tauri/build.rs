@@ -79,6 +79,7 @@ fn main() {
             "answer_room",
             "answer_send_back",
             "answer_streams",
+            "answer_replace_confirm",
             "unsent_send",
             "unsent_open",
             "unsent_open_folder",

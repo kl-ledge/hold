@@ -901,6 +901,16 @@ function isQuestion(value: unknown): value is QuestionView {
   if (value.kind === "delete") return isCount(value.count) && isApprovalItems(value.items);
   if (typeof value.text !== "string") return false;
   if (value.kind === "room" || value.kind === "streams") return true;
+  if (value.kind === "replaceConfirm")
+    return (
+      typeof value.title === "string" &&
+      Array.isArray(value.files) &&
+      value.files.every((file) => typeof file === "string") &&
+      isNullableString(value.more) &&
+      typeof value.replace === "string" &&
+      typeof value.keepBoth === "boolean" &&
+      isNullableString(value.ask)
+    );
   if (value.kind === "sendBack")
     return (
       (value.why === "changed" || value.why === "cannotKnow") &&

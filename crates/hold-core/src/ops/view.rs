@@ -186,6 +186,32 @@ pub enum QuestionView {
         /// The name « Garder les deux » sends it under: `nginx (2).conf`.
         free_name: String,
     },
+    /// « Remplacer sur ovh-perso » (spec l.311, l.314; maquette `remplacer-sans-condition`):
+    /// « Remplacer » toward a server that cannot promise it (FTP or SFTP whose rename overwrites,
+    /// S3 without `If-Match` nor versions), asked once for the files of a copy before any is
+    /// written. Buttons: `replace`, « Garder les deux » when `keep_both`, « Annuler », the
+    /// default. Answered with `answer_replace_confirm(op, choice, dont_ask)`.
+    #[serde(rename_all = "camelCase")]
+    ReplaceConfirm {
+        /// The operation, which waits.
+        op: OpId,
+        /// `Remplacer sur ovh-perso`, `Remplacer 3 fichiers sur ovh-perso`.
+        title: String,
+        /// The spec's sentence (l.311 or l.314).
+        text: String,
+        /// One file: `index.php · 18,6 Ko · du 22/12/2026 à 18:40`; several: their names, 5 at
+        /// most when there are more than 6.
+        files: Vec<String>,
+        /// `et 7 autres`, past the files shown.
+        more: Option<String>,
+        /// `Remplacer`, `Remplacer les 3`.
+        replace: String,
+        /// « Garder les deux » is offered: not for a send back of F4.
+        keep_both: bool,
+        /// A send back of F4: the box `Ne plus demander pour index.php jusqu'à la fin de cette
+        /// édition`, unticked.
+        ask: Option<String>,
+    },
     /// « Données annexes perdues », before a move.
     #[serde(rename_all = "camelCase")]
     Streams {

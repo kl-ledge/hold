@@ -29,7 +29,7 @@ use hold_core::ops::names::free_name;
 use hold_core::ops::{About, Done, Failure, Mode, OnConflict, Outcome, Progress, Resolve, Source};
 use hold_core::ops::{Stamp, Work};
 use hold_core::remote::{ConnectionId, RemoteLocation};
-use hold_core::state::{Conflict, Facts, LimitKind, ReplaceLimit, RoomChoice};
+use hold_core::state::{Conflict, Facts, LimitKind, ReplaceAsk, ReplaceLimit, RoomChoice};
 use sha2::{Digest, Sha256};
 
 use crate::ops::OpCtl;
@@ -244,6 +244,7 @@ pub(crate) fn receive_file(
         outcome: Outcome::default(),
         all_verified: true,
         files: 0,
+        confirmed: false,
     };
     run.report();
     let (hash, _) = run.receive(session, path, to)?;
@@ -301,6 +302,7 @@ pub(crate) fn send_file(
         outcome: Outcome::default(),
         all_verified: true,
         files: 0,
+        confirmed: false,
     };
     run.report();
     let done = run.send(from, session, folder, name, replace)?;
@@ -340,6 +342,9 @@ struct Run<'a> {
     all_verified: bool,
     /// Files copied.
     files: u64,
+    /// The person confirmed « Remplacer sur … » (spec l.314): on S3 without conditions nor
+    /// versions, a file is written over without a condition, its ETag read again just before.
+    confirmed: bool,
 }
 
 /// What a server's folder that could not be listed shows on the card, in the words the copies
@@ -607,8 +612,9 @@ impl<'a> Run<'a> {
     /// under `name`: in one write, with neither a temporary name nor an old file put aside (spec,
     /// « Remplacer, publier, annuler »). A new file is never written over one there. A file
     /// replaced must still be the one the question showed; then it is replaced on condition of
-    /// its ETag (`If-Match`), or without where the bucket keeps the versions. Neither: nothing is
-    /// replaced, until the confirmation the spec asks for exists.
+    /// its ETag (`If-Match`), or without where the bucket keeps the versions. Neither: only once
+    /// the person confirmed « Remplacer sur … » (spec l.314), still only the object the question
+    /// showed, read again just before; else nothing is replaced.
     fn publish_in_place(
         &mut self,
         from: &Path,
@@ -634,6 +640,10 @@ impl<'a> Run<'a> {
                     Some(Some(etag))
                 } else if can.versions {
                     // (the old one stays in the bucket as a version: nothing is lost)
+                    Some(None)
+                } else if self.confirmed {
+                    // (« Remplacer sur … » said yes: written without condition, over the object
+                    // read just above; its ETag is in the journal)
                     Some(None)
                 } else {
                     return Err(RemoteError::Unsupported);
@@ -1063,6 +1073,7 @@ fn plan(
 }
 
 /// What becomes of a file whose name is taken at its destination.
+#[derive(Clone)]
 enum Fate {
     /// Under `name`, replacing what was there (as it was asked about).
     Write {
@@ -1115,6 +1126,50 @@ fn limit_of(folder: &End) -> Option<ReplaceLimit> {
         }),
         _ => None,
     }
+}
+
+/// Why « Remplacer » cannot be promised in the server's folder `folder` (spec l.311, l.314):
+/// FTP or SFTP whose rename overwrites a name taken, S3 that neither replaces on condition nor
+/// keeps versions. `None` on the disk and where it can.
+fn replace_limit(folder: &End) -> Option<(LimitKind, ConnectionId)> {
+    let End::Server(s, at) = folder else {
+        return None;
+    };
+    if s.publishes_in_place() {
+        let can = s.conditions(&at.path);
+        return (!can.if_match && !can.versions)
+            .then_some((LimitKind::NoConditions, at.connection));
+    }
+    (!s.refuses_taken_names_in(&at.path)).then_some((LimitKind::Overwrites, at.connection))
+}
+
+/// « Remplacer sur … » for the files of `items` whose fate replaces what is there, when their
+/// folder cannot promise it; `None` when there is nothing to ask.
+fn replace_ask(items: &[Item], fates: &HashMap<PathBuf, Fate>, folder: &End) -> Option<ReplaceAsk> {
+    let mut ask: Option<ReplaceAsk> = None;
+    for item in items.iter().filter(|i| !i.dir) {
+        let Some(Fate::Write {
+            name,
+            replace: Some(there),
+        }) = fates.get(&item.to.path())
+        else {
+            continue;
+        };
+        let Some((kind, connection)) =
+            replace_limit(&item.to.parent()).or_else(|| replace_limit(folder))
+        else {
+            continue;
+        };
+        let ask = ask.get_or_insert_with(|| ReplaceAsk {
+            kind,
+            connection,
+            files: Vec::new(),
+            send_back: false,
+        });
+        ask.files
+            .push((name.clone(), there.size, there.modified_ms));
+    }
+    ask
 }
 
 /// Copies or moves `sources` to `dest` when a server is at one end.
@@ -1258,6 +1313,7 @@ pub(crate) fn transfer(ops: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
         },
         all_verified: true,
         files: 0,
+        confirmed: false,
     };
     run.report();
 
@@ -1277,9 +1333,12 @@ pub(crate) fn transfer(ops: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
             .map(|(_, r)| r.clone());
         let rule = match (earlier, on_conflict) {
             (Some(r), _) => Some(r),
-            // (on a server that overwrites, « Remplacer » chosen beforehand is never silent: the
-            // question is asked, with its limit, spec l.311)
-            (None, OnConflict::Replace) if !there.dir && question.limit.is_none() => {
+            // (on a server that overwrites, « Remplacer » chosen beforehand is never silent: « Remplacer
+            // sur … » confirms it below, spec l.311; an agent's copy, which asks no such thing,
+            // shows the conflict with its limit, as before)
+            (None, OnConflict::Replace)
+                if !there.dir && (question.limit.is_none() || !ctl.quiet()) =>
+            {
                 Some(Resolve::Replace)
             }
             (None, OnConflict::Skip) => Some(Resolve::Skip),
@@ -1311,6 +1370,41 @@ pub(crate) fn transfer(ops: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
             if let Some((place, name, free, there)) = places.get(&answered) {
                 fates.insert(place.clone(), fate(r, name, free, *there));
             }
+        }
+    }
+
+    // « Remplacer sur … »: once, before any of them is written, for the files a server cannot
+    // promise to replace (spec l.311, l.314)
+    if let Some(ask) = replace_ask(&items, &fates, &folder_end)
+        && !ctl.quiet()
+    {
+        let Some(keep_both) = ctl.replace_confirm(ask) else {
+            run.outcome.cancelled = true;
+            return run.outcome;
+        };
+        if keep_both {
+            // (each takes the free name its conflict offered)
+            for item in items.iter().filter(|i| !i.dir) {
+                let place = item.to.path();
+                if let Some(Fate::Write {
+                    replace: Some(there),
+                    ..
+                }) = fates.get(&place).cloned()
+                {
+                    let question = conflict_of(item, there);
+                    fates.insert(
+                        place,
+                        fate(
+                            Resolve::KeepBoth,
+                            &question.name,
+                            &question.free_name,
+                            there,
+                        ),
+                    );
+                }
+            }
+        } else {
+            run.confirmed = true;
         }
     }
 
