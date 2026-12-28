@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-s3-bucket-region"
+description = "Enables the s3_bucket_region command without any pre-configured scope."
+commands.allow = ["s3_bucket_region"]
+
+[[permission]]
+identifier = "deny-s3-bucket-region"
+description = "Denies the s3_bucket_region command without any pre-configured scope."
+commands.deny = ["s3_bucket_region"]
