@@ -1631,6 +1631,55 @@ LOT6["reglages-smb-retenu"] = (s) => {
   reglages(s);
   s.connectionForms.c6 = { ...s.connectionForms.c6, windowsKeeps: true };
 };
+// S3 (PR 11; mockup Reglages.dc.html, scene nouvelle; the other lines as design-ux qitem-20261228112434-fd2a23d4)
+const s3Saved = {
+  id: "c4",
+  name: "aws-perso",
+  kind: "s3",
+  group: "Perso",
+  remember: true,
+  start: "",
+  service: "amazon",
+  endpoint: "",
+  region: "eu-west-3",
+  pathStyle: false,
+  bucket: "photos-famille",
+  access: "profile",
+  profile: "perso",
+  accessKeyId: "",
+  keeps: { password: false, passphrase: false, secretKey: false },
+};
+LOT6["reglages-nouvelle-s3"] = (s) => {
+  reglages(s);
+  s.offeredKinds = ["smb", "s3", "sftp", "ftp"];
+};
+LOT6["reglages-s3"] = (s) => {
+  reglages(s);
+  s.offeredKinds = ["smb", "s3", "sftp", "ftp"];
+  s.connectionForms.c4 = s3Saved;
+};
+// a compatible service with keys, a secret key kept: its dots (design-ux 1 and 2)
+LOT6["reglages-s3-compatible"] = (s) => {
+  reglages(s);
+  s.offeredKinds = ["smb", "s3", "sftp", "ftp"];
+  s.connectionForms.c4 = {
+    ...s3Saved,
+    service: "compatible",
+    endpoint: "https://s3.exemple.lan:9000",
+    region: "garage",
+    pathStyle: true,
+    access: "keys",
+    profile: "",
+    accessKeyId: "EXEMPLEACCESSKEY0001",
+    keeps: { password: false, passphrase: false, secretKey: true },
+  };
+};
+// hold-s3.exe absent or mute: Rust's line in coral under the address (design-ux, composant S3, v0.9.12)
+LOT6["reglages-s3-muet"] = (s) => {
+  LOT6["reglages-s3"](s);
+  const line = "Le composant S3 de Hold ne répond pas : réinstallez Hold pour le réparer.";
+  s.connections.s3 = { state: "mute", card: null, line: null, short: line };
+};
 LOT6["reglages-type"] = reglages;
 LOT6["reglages-nouvelle-smb"] = reglages;
 // without any connection (owner, mockup connexions-vide): A, the type's step opens by itself; B, after « Annuler ». The
@@ -1671,6 +1720,23 @@ STATES.push(
     settingsSection: "Connexions",
     settingsAct: { click: ".hold-conn-new", key: "2", fill: ['[aria-label="Adresse"]', "sftp://deploy@vps-prod.exemple.fr/var/www"] },
   },
+  {
+    name: "reglages-nouvelle-s3",
+    state: "normal",
+    ops6: "reglages-nouvelle-s3",
+    settingsSection: "Connexions",
+    settingsAct: { click: ".hold-conn-new", key: "2", fill: ['[aria-label="Adresse"]', "s3://photos-famille"] },
+    mockup: { file: "sources-distantes/Reglages.dc.html", props: { scene: "nouvelle" }, themes: true },
+  },
+  { name: "reglages-s3", state: "normal", ops6: "reglages-s3", settingsSection: "Connexions", settingsAct: { click: '[data-id="c4"]' } },
+  {
+    name: "reglages-s3-compatible",
+    state: "normal",
+    ops6: "reglages-s3-compatible",
+    settingsSection: "Connexions",
+    settingsAct: { click: '[data-id="c4"]' },
+  },
+  { name: "reglages-s3-muet", state: "normal", ops6: "reglages-s3-muet", settingsSection: "Connexions", settingsAct: { click: '[data-id="c4"]' } },
   {
     name: "reglages-type",
     state: "normal",

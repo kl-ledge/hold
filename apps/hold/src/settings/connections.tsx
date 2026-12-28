@@ -1295,6 +1295,34 @@ function S3Fields({
     // (read once, when the form opens)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // design-ux (b'): an address of « Amazon S3 » typed or pasted, Hold asks Amazon its bucket's region, 400 ms after the
+  // last key; the list takes it as if picked. Nothing shown meanwhile, nothing said without an answer (or without the
+  // command: the region stays). A region picked by hand since, or another bucket meanwhile, keeps the late answer out.
+  const address = text("address");
+  const seen = useRef(address);
+  const byHand = useRef(false);
+  useEffect(() => {
+    if (address === seen.current) return;
+    seen.current = address;
+    byHand.current = false;
+    const bucket = s3Bucket(address);
+    if (compatible || !bucket) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      intents
+        .s3BucketRegion(bucket)
+        .then((region) => {
+          if (live && !byHand.current && region && seen.current === address) onSet({ region });
+        })
+        .catch(() => {});
+    }, 400);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+    // (only the address and the service start a question)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [address, compatible]);
   // the profile written stays a choice even when .aws no longer has it
   const names = profiles ?? [];
   const profileChoices: Choice<string>[] = (names.includes(text("profile")) || !text("profile") ? names : [text("profile"), ...names]).map((n) => ({
@@ -1357,7 +1385,10 @@ function S3Fields({
               aria-label="Région"
               value={text("region")}
               disabled={locked}
-              onChange={(e) => onSet({ region: e.target.value })}
+              onChange={(e) => {
+                byHand.current = true;
+                onSet({ region: e.target.value });
+              }}
             />
             <Check
               text="Adresse avec le bucket dans le chemin"
@@ -1374,7 +1405,10 @@ function S3Fields({
             choices={regionChoices}
             value={text("region") || "us-east-1"}
             disabled={locked}
-            onPick={(region) => onSet({ region })}
+            onPick={(region) => {
+              byHand.current = true;
+              onSet({ region });
+            }}
           />
         </FormRow>
       )}

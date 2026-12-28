@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { ConnectionsView, FormAnswer, RemoteKind, SettingsGo } from "../lib/snapshot";
 
@@ -26,12 +26,16 @@ const duplicated: { id: string | null } = { id: null };
 const keptBy: Record<string, string> = {};
 /** What « Parcourir… » picks. */
 const picked: { path: string | null } = { path: null };
-const s3Profiles: { list: string[] } = { list: ["default", "perso"] };
+const s3Profiles: { list: string[]; region: (bucket: string) => Promise<string | null> } = {
+  list: ["default", "perso"],
+  region: () => Promise.reject(new Error("no command s3_bucket_region")),
+};
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: () => Promise.resolve(picked.path) }));
 vi.mock("../lib/ipc", () => ({
   intents: {
     connectionForm: (id: string) => Promise.resolve(forms[id] ?? null),
     s3Profiles: () => Promise.resolve(s3Profiles.list),
+    s3BucketRegion: (bucket: string) => (calls.push(["bucketRegion", bucket]), s3Profiles.region(bucket)),
     connectionCreate: (form: unknown, password: unknown, forget: unknown) => (
       calls.push(["create", form, password, forget]),
       Promise.resolve({ ...answer.next, id: "c9" })
@@ -917,4 +921,50 @@ test("the S3 component absent or not answering: Rust's short line in coral under
   } finally {
     delete forms.c7;
   }
+});
+
+test("design-ux (b'): an Amazon address pasted, the list takes the bucket's region Amazon gives; none, or a region picked by hand meanwhile, keeps it", async () => {
+  s3Profiles.region = (bucket) => Promise.resolve(bucket === "photos-famille" ? "eu-west-3" : null);
+  try {
+    await shown({ offered: ["smb", "s3"] });
+    fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
+    fireEvent.keyDown(screen.getAllByRole("radio")[0]!, { key: "é", code: "Digit2" });
+    await act(async () => {});
+    const region = () => screen.getByRole("button", { name: "Région" }).textContent;
+    fireEvent.change(screen.getByRole("textbox", { name: "Adresse" }), { target: { value: "s3://photos-famille" } });
+    expect(region()).toContain("us-east-1"); // (nothing meanwhile)
+    await waitFor(() => expect(region()).toContain("eu-west-3 · Paris"));
+    expect(calls.filter((c) => c[0] === "bucketRegion")).toEqual([["bucketRegion", "photos-famille"]]);
+    // no answer: the region stays
+    fireEvent.change(screen.getByRole("textbox", { name: "Adresse" }), { target: { value: "s3://inconnu" } });
+    await act(async () => new Promise((r) => setTimeout(r, 500)));
+    expect(region()).toContain("eu-west-3 · Paris");
+    // a region picked by hand before the answer: the late answer is kept out
+    let answer: (r: string | null) => void = () => {};
+    s3Profiles.region = () => new Promise((r) => (answer = r));
+    fireEvent.change(screen.getByRole("textbox", { name: "Adresse" }), { target: { value: "s3://photos-famille" } });
+    await act(async () => new Promise((r) => setTimeout(r, 500)));
+    fireEvent.click(screen.getByRole("button", { name: "Région" }));
+    fireEvent.click(screen.getByRole("option", { name: "eu-west-1 · Irlande" }));
+    await act(async () => answer("eu-west-3"));
+    expect(region()).toContain("eu-west-1 · Irlande");
+  } finally {
+    s3Profiles.region = () => Promise.reject(new Error("no command s3_bucket_region"));
+  }
+});
+
+test("design-ux (b'): no question for a compatible service, nor without the command (the region stays)", async () => {
+  await shown({ offered: ["smb", "s3"] });
+  fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
+  fireEvent.keyDown(screen.getAllByRole("radio")[0]!, { key: "é", code: "Digit2" });
+  await act(async () => {});
+  fireEvent.change(screen.getByRole("textbox", { name: "Adresse" }), { target: { value: "s3://photos-famille" } });
+  await act(async () => new Promise((r) => setTimeout(r, 500)));
+  expect(screen.getByRole("button", { name: "Région" }).textContent).toContain("us-east-1");
+  calls.length = 0;
+  fireEvent.click(screen.getByRole("radio", { name: "Autre service compatible S3" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Adresse" }), { target: { value: "s3://archives" } });
+  await act(async () => new Promise((r) => setTimeout(r, 500)));
+  expect(calls.filter((c) => c[0] === "bucketRegion")).toEqual([]);
+  expect(screen.getByRole("textbox", { name: "Région" })).toHaveProperty("value", "");
 });

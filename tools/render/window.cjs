@@ -248,6 +248,8 @@ async function render(browser, base, shot) {
               : null;
           // Paramètres › Connexions: a connection's form as Rust writes it (states.cjs `connectionForms`)
           if (cmd === "connection_form") return snap.connectionForms?.[args.id] ?? null;
+          // the AWS profiles of an S3 connection's « Profil » (states.cjs `s3Profiles`; the mockup's « perso »)
+          if (cmd === "s3_profiles") return snap.s3Profiles ?? ["default", "perso"];
           // the account Windows keeps for the share's server (« Mon compte Windows », A; states.cjs `serverKept`)
           if (cmd === "connection_server_kept") return snap.serverKept ?? null;
           if (cmd === "keymap_try") return snap.keyTry ?? { kind: "free", keys: args.keys, shown: args.keys };
