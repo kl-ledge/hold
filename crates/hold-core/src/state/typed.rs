@@ -38,6 +38,14 @@ pub(super) enum Typing {
     Choose,
 }
 
+impl Typed {
+    /// The connection of a day with the same settings as `probe` (the same server typed
+    /// again), if there is one.
+    pub(super) fn like(&self, probe: &Connection) -> Option<&Connection> {
+        self.list.iter().find(|c| c.settings == probe.settings)
+    }
+}
+
 impl Core {
     /// The connection `id`, saved or of a day.
     pub(crate) fn any_connection(&self, id: ConnectionId) -> Option<&Connection> {

@@ -241,7 +241,7 @@ fn arranging_and_groups() {
 }
 
 #[test]
-fn nothing_typed_is_an_address_while_no_kind_is_offered() {
+fn nothing_typed_is_an_address_of_a_kind_not_offered() {
     let mut book = Book::default();
     book.create(sftp("vps-prod", "vps-prod.exemple.fr", "deploy"))
         .unwrap();
@@ -252,7 +252,11 @@ fn nothing_typed_is_an_address_while_no_kind_is_offered() {
         "sftp://h:0/",
         r"C:\x",
     ] {
-        assert_eq!(book.resolve(text, &[]), None, "{text}");
+        assert_eq!(
+            book.resolve(text, &[crate::remote::RemoteKind::Smb]),
+            None,
+            "{text}"
+        );
     }
 }
 

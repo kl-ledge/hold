@@ -22,7 +22,7 @@ Noms : seulement des noms inventés, dans la fiche comme dans les captures. Les 
 |---|---|---|---|
 | SMB | Samba, partages `photos` (garde les flux NTFS) et `sans-flux` (ne les garde pas), compte `alice`, fichiers fictifs | Machine du réseau local (adresse donnée hors fiche ; port 445 joint depuis le PC de test le 2026-12-28) | `\\srv.exemple.lan\photos`, `\\srv.exemple.lan\sans-flux` |
 | SFTP | OpenSSH en conteneur (`tools/remote-test`, `10.80.15.0/24`) | WSL, joint depuis Windows par `127.0.0.1:2222` | `vps-prod` |
-| FTP, FTPS | ProFTPD et vsftpd en conteneurs (`10.80.16.0/24`), dont `ftps-noprot` | WSL, joints depuis Windows par le relais de la PR 12 (voir `docs/recette/2026-12-28-ftps-windows.md` sur la branche de la PR 12, `feat/remote-ftp`) | `hebergeur-perso` |
+| FTP, FTPS | ProFTPD et vsftpd en conteneurs (`10.80.16.0/24`), certificats signés par le serveur lui-même pour `ftps.exemple.lan` et `127.0.0.1`, refaits à chaque démarrage | WSL, joints depuis Windows sur `127.0.0.1` : `2990` FTPS implicite (vsftpd) ; `2121` FTPS explicite (ProFTPD) ; `2122` FTPS explicite qui refuse `PROT P` (4.4) ; `2123` clair, vsftpd, écrase au renommage, sans `MLSD` (4.5, 4.7) ; `2124` clair, ProFTPD, sans `AUTH TLS`, `AllowOverwrite off` (4.3, 4.8). Compte inventé, ou anonyme en lecture | `hebergeur-perso` |
 | FTPS réel | Un vrai hébergeur, compte du propriétaire | Internet | `hebergeur-perso` (jamais son nom) |
 | S3 | MinIO et Versity en conteneurs (`hold-remote-test`, `10.80.15.0/24`) ; un bucket avec versions, un sans ; un compte limité à un bucket. Le service « sans `If-Match` » est celui que la sonde de Hold note ainsi ; s'il n'y en a aucun, 5.6c, 5.10 et 5.12 vont dans « Non vérifié » | WSL | `s3-compat` |
 
@@ -56,7 +56,7 @@ Le compte, le mot de passe et l'adresse de chaque serveur sont donnés à celui 
 | 1.10 | Ranger : glisser une connexion dans un groupe, Alt ↑ / Alt ↓ | L'ordre et les groupes suivent dans la fenêtre des lecteurs | |
 | 1.11 | Supprimer une connexion avec 2 onglets ouverts dessus et une copie en cours | La confirmation le dit ; les onglets reviennent au local, la copie finit, les favoris restent grisés | |
 | 1.12 | Plus de neuf connexions | Les suivantes n'ont pas de chiffre, `/` puis des lettres y mène | |
-| 1.13 | Une adresse tapée (Ctrl L) sans connexion, puis ouverture réussie | La ligne d'alerte propose une fois « Garder … comme connexion » (pas pour SMB) | |
+| 1.13 | Une adresse tapée (Ctrl L) sans connexion, puis ouverture réussie | La ligne d'alerte propose une fois « Garder … comme connexion » (pas pour SMB) ; la puce du volet et les phrases (« Sur …, ») nomment la connexion par son hôte, ou son bucket pour S3, jamais par un nom comme « t1 » | |
 
 ## 2. SMB
 
@@ -89,6 +89,7 @@ Le compte, le mot de passe et l'adresse de chaque serveur sont donnés à celui 
 | 3.3 | Authentification par l'agent OpenSSH de Windows (service lancé, clé chargée) | Connecté sans mot de passe ; l'étape « Authentification par … » s'affiche si c'est long | |
 | 3.4 | Clé avec phrase de passe | « Phrase de passe de id_ed25519 » ; refusée : texte en corail, la fenêtre reste | |
 | 3.5 | Mot de passe, « Retenir » cochée, puis redémarrage de Hold et de Windows | Pas redemandé ; sans « Retenir », redemandé après le redémarrage de Hold | |
+| 3.5b | F6 d'un fichier local qui a un flux NTFS nommé vers un volet `vps-prod` | La question « Données annexes perdues » avec « vps-prod » à la place du lecteur, comme pour un disque FAT32 ; « Annuler » ne déplace rien ; « Déplacer quand même » déplace le fichier sans son flux, puis le message après le choix | |
 | 3.6 | Parcourir, trier, marquer, F7, Maj F6, F8 | Comme un dossier local ; F8 dit « définitivement » | |
 | 3.7 | Maj F5 | « vps-prod ne sait pas dupliquer un fichier : … » | |
 | 3.8 | Ctrl C dans le volet SFTP | « Pour sortir ces fichiers de vps-prod, copiez-les vers l'autre volet. » | |
@@ -110,7 +111,7 @@ Le compte, le mot de passe et l'adresse de chaque serveur sont donnés à celui 
 | 4.2 | « Aucun : FTP simple » | « Sans chiffrement, le mot de passe et les fichiers passent en clair sur le réseau. » en corail | |
 | 4.3 | FTPS explicite sur un serveur sans `AUTH TLS` | « Ce serveur ne propose pas le chiffrement. » ; jamais de repli en clair | |
 | 4.4 | FTPS contre `ftps-noprot` (refuse `PROT P`) | « Ce serveur chiffre la connexion, mais refuse de chiffrer les fichiers : Hold ne s'est pas connecté. » | |
-| 4.5 | Parcourir en passif, puis en actif | Les deux listent ; les dates à la minute si le serveur n'a pas `MLSD` | |
+| 4.5 | Parcourir en passif, puis en actif (`2123`) | Les deux listent ; les dates à la minute, ce serveur n'ayant pas `MLSD` | |
 | 4.6 | Envoyer un fichier, l'interrompre | La copie recommence le fichier : « repris depuis le début » | |
 | 4.7 | Remplacer un fichier existant sur un serveur qui écrase au renommage (conteneur `ftp-vsftpd`) | Fenêtre « Remplacer sur hebergeur-perso » avec « … pourrait être écrasé. », « Annuler » par défaut ; maquette `remplacer-sans-condition` | |
 | 4.8 | Remplacer sur un serveur qui refuse d'écraser (conteneur `ftp-proftpd`, `AllowOverwrite off`) | Pas de confirmation ; la carte finit par « … l'ancien est gardé sous .….hold-…-ancien » et « Supprimer l'ancien… » | |
@@ -145,7 +146,7 @@ Le compte, le mot de passe et l'adresse de chaque serveur sont donnés à celui 
 |---|---|---|---|
 | 6.1 | Serveur avec un certificat d'une autorité inconnue | « Le certificat de srv.exemple.lan n'est pas valide », raison « autorité inconnue », empreinte SHA-256 sur deux lignes, sélectionnable, Ctrl C la copie ; « Ne pas se connecter » par défaut ; maquette `Certificat` | |
 | 6.2 | « Faire confiance à ce certificat… » | Seconde confirmation ; puis connecté ; la confiance est notée dans la connexion | |
-| 6.3 | Même serveur, nouveau certificat | Redemandé | |
+| 6.3 | Même serveur, nouveau certificat (redémarrer son conteneur FTPS en fait un) | Redemandé | |
 | 6.4 | Certificat expiré | « expiré le … » | |
 | 6.5 | Certificat émis pour `srv.exemple.lan` et `192.0.2.10`, joint par `192.0.2.99` | « Le certificat est émis pour srv.exemple.lan et 192.0.2.10, pas pour 192.0.2.99. » ; ligne « Nom » avec tous les noms ; maquette `certificat-ip` | |
 | 6.6 | Certificat à quatre noms ou plus | « et 1 autre » au singulier, « et N autres » au-delà | |
@@ -172,7 +173,7 @@ Le compte, le mot de passe et l'adresse de chaque serveur sont donnés à celui 
 
 | | Geste | Attendu | Vu |
 |---|---|---|---|
-| 8.1 | F5 d'un fichier et d'un dossier du PC vers un volet `vps-prod` (SFTP), par la fenêtre « Copier » | La destination écrite en adresse ; sous « Si un fichier existe », la phrase du type ; la copie arrive sur le serveur (Ctrl R dans le volet distant la montre) | |
+| 8.1 | F5 d'un fichier et d'un dossier du PC vers un volet `vps-prod` (SFTP), par la fenêtre « Copier » | La destination proposée en adresse est acceptée telle quelle, aussi pour une adresse tapée avec un utilisateur et un port ; sous « Si un fichier existe », la phrase du type (SFTP et FTP : « Sur vps-prod, l'ancien fichier est gardé à côté sous un nom caché ; vous pourrez le supprimer ensuite. » ; S3 : « Sur s3-compat, un fichier remplacé ne va pas à la corbeille : il est perdu. ») ; la copie arrive sur le serveur et le volet distant la montre tout de suite, sans Ctrl R | |
 | 8.1b | Même F5 vers un volet `hebergeur-perso` (FTP), puis vers un volet `s3-compat` (S3) | Même chose pour chaque type | |
 | 8.1c | F6 d'un fichier et d'un dossier du PC vers chacun des trois volets (SFTP, FTP, S3), par la fenêtre | Déplacés : présents sur le serveur, retirés du PC seulement après leur copie finie | |
 | 8.2 | Deux copies vers deux serveurs différents | Elles avancent ensemble ; deux vers le même serveur : « vps-prod, une copie à la fois » | |
@@ -217,4 +218,5 @@ Prévu d'avance, à confirmer au moment de jouer la fiche :
 - 4.9 et 6.8, le FTPS d'un vrai hébergeur : il faut le compte du propriétaire.
 - La section 5, les lignes S3 de la section 6 et 9.3 : seulement si la PR 10 entre dans le build. 5.8 (Glacier) : un MinIO sans palier d'archivage ne fait pas d'objet archivé.
 - 6.4, 6.6 et 6.7 (certificat expiré, à quatre noms ou plus, aux noms illisibles) : aucun serveur de `tools/remote-test` n'a ces certificats. Leurs textes sont prouvés sous Windows par `tls_check`, pas dans l'application.
+- 4.5 en mode actif : contre ces conteneurs, le serveur ne peut pas rappeler Windows (127.0.0.1 désigne le conteneur derrière la publication de ports de Docker). Cela tient au montage d'essai, pas à Hold. Le passif se joue.
 - 9.2 et 9.4 : chiffres WSL, pas de réseau local.

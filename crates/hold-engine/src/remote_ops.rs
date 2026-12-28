@@ -60,6 +60,26 @@ pub struct RemoteOps {
     pub(crate) editions: Option<Editions>,
     /// The editions this Hold made, by folder: held (their `.instance` locked) while it runs.
     pub(crate) held: Mutex<HashMap<PathBuf, Edition>>,
+    /// The files of the disk's sources, themselves or under them, that have extra data (NTFS
+    /// streams), which no server keeps; `None` once stopped. Windows' own look, none elsewhere.
+    pub(crate) streams: WithStreams,
+}
+
+/// [`RemoteOps::streams`].
+pub(crate) type WithStreams =
+    Box<dyn Fn(&[PathBuf], &dyn Fn() -> bool) -> Option<Vec<PathBuf>> + Send + Sync>;
+
+/// The files of `sources` with extra data, as Windows says (issue 6).
+#[cfg(windows)]
+fn with_streams(sources: &[PathBuf], stop: &dyn Fn() -> bool) -> Option<Vec<PathBuf>> {
+    hold_win::ops::streams::with_streams(sources, stop)
+}
+
+/// No disk keeps extra data outside Windows.
+#[cfg(not(windows))]
+#[allow(clippy::unnecessary_wraps)]
+fn with_streams(_: &[PathBuf], _: &dyn Fn() -> bool) -> Option<Vec<PathBuf>> {
+    Some(Vec::new())
 }
 
 impl RemoteOps {
@@ -79,6 +99,7 @@ impl RemoteOps {
             received: None,
             editions: None,
             held: Mutex::default(),
+            streams: Box::new(with_streams),
         }
     }
 
