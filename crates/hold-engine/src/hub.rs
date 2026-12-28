@@ -2127,10 +2127,11 @@ impl Inner {
                 }
                 // then its health is told to the state as it changes: « perdue… Nouvel essai
                 // dans 5 s. », « hors ligne », « Reconnecter » (acceptance 3.11)
-                if opened && kind != hold_core::remote::RemoteKind::S3 {
-                    if let Some(session) = remote.session(id) {
-                        watch_health(me, remote, id, session);
-                    }
+                if opened
+                    && kind != hold_core::remote::RemoteKind::S3
+                    && let Some(session) = remote.session(id)
+                {
+                    watch_health(me, remote, id, session);
                 }
             });
         if started.is_err() {
