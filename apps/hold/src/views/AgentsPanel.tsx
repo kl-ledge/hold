@@ -230,7 +230,13 @@ function Operation({
         <ul className="hold-agents-why">
           {op.errors.map((e, i) => (
             <li key={i}>
-              <b>{e.name}</b> {e.message}
+              {/* (an empty name: the message is a whole sentence) */}
+              {e.name !== "" && (
+                <>
+                  <b>{e.name}</b>{" "}
+                </>
+              )}
+              {e.message}
             </li>
           ))}
           {op.errorsMore > 0 && <li>{`et ${op.errorsMore} ${op.errorsMore > 1 ? "autres" : "autre"}`}</li>}

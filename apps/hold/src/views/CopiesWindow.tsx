@@ -85,7 +85,13 @@ function Card({ card }: { card: OpCard }) {
         <ul className="hold-copy-errors">
           {card.errors.map((e, i) => (
             <li key={i}>
-              <span className="hold-copy-error-name">{e.name}</span> {e.message}
+              {/* (an empty name: the message is a whole sentence, « Une partie de photos/ ne peut pas être lue… ») */}
+              {e.name !== "" && (
+                <>
+                  <span className="hold-copy-error-name">{e.name}</span>{" "}
+                </>
+              )}
+              {e.message}
             </li>
           ))}
         </ul>
