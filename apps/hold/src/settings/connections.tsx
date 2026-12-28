@@ -127,15 +127,58 @@ export function sftpName(address: string): string {
 }
 
 /**
- * Whom an SFTP address signs in as on which host (`sftp://deploy@vps-prod:22/var` → `deploy@vps-prod`, the host without
- * case): a kept password is that account's, not another's (review-qa m1).
+ * An SFTP connection's address, composed from the fields Rust keeps (`host`, `port`, `user`, `start`): the form shows one
+ * address and Rust keeps its parts (dev-back2: one place composes, the view).
+ * @param d - The form as Rust gives it.
+ * @returns `sftp://user@host:port/start`.
+ */
+export function sftpCompose(d: Draft): string {
+  const text = (k: string) => (typeof d[k] === "string" ? (d[k] as string) : "");
+  const user = text("user");
+  const port = typeof d.port === "number" && d.port > 0 ? `:${d.port}` : "";
+  const start = text("start").replace(/^\/+/, "");
+  return `sftp://${user ? `${user}@` : ""}${text("host")}${port}${start ? `/${start}` : ""}`;
+}
+
+/**
+ * An SFTP address's parts, as Rust keeps them; no port written is no port (Rust's default, 22).
+ * @param address - The address typed, `sftp://` or not.
+ * @returns `host`, `user`, `start`, and `port` when one is written.
+ */
+export function sftpParse(address: string): { host: string; user: string; start: string; port?: number } {
+  const rest = address.trim().replace(/^sftp:\/\//i, "");
+  const m = /^(?:([^@/]*)@)?(\[[^\]]*\]|[^:/@]*)(?::(\d+))?(\/.*)?$/.exec(rest);
+  if (!m) return { host: rest, user: "", start: "" };
+  const parts: { host: string; user: string; start: string; port?: number } = { host: m[2] ?? "", user: m[1] ?? "", start: m[4] ?? "" };
+  if (m[3]) parts.port = Number(m[3]);
+  return parts;
+}
+
+/**
+ * A form as Rust gives it, for the view: an SFTP connection's parts as one address.
+ * @param form - Rust's.
+ * @returns The form shown.
+ */
+function fromRust(form: Draft): Draft {
+  if (form.kind !== "sftp" || typeof form.address === "string") return form;
+  const shown: Draft = { ...form, address: sftpCompose(form) };
+  delete shown.host;
+  delete shown.port;
+  delete shown.user;
+  delete shown.start;
+  return shown;
+}
+
+/**
+ * Whom an SFTP address signs in as on which host and port (`sftp://deploy@vps-prod/var` → `deploy@vps-prod:22`, the host
+ * without case): a kept password is that account's, not another's (review-qa m1).
  * @param address - The address.
- * @returns `user@host`.
+ * @returns `user@host:port`.
  */
 function sftpAccount(address: string): string {
-  const rest = address.trim().replace(/^sftp:\/\//i, "");
-  const user = /^([^@/]*)@/.exec(rest)?.[1] ?? "";
-  return `${user}@${sftpName(address).toLowerCase()}`;
+  const { host, user, port } = sftpParse(address);
+  // (no port written is 22, as Rust reads it; another port, Rust forgets the password too: dev-back2, ce1eff59)
+  return `${user}@${host.toLowerCase()}:${port ?? 22}`;
 }
 
 /**
@@ -183,6 +226,13 @@ function sent(d: Draft): Draft {
   delete rest.windowsKeeps;
   delete rest.hostKey;
   delete rest.keeps;
+  // an SFTP address goes back as the parts Rust keeps
+  if (rest.kind === "sftp" && typeof rest.address === "string") {
+    const parts = sftpParse(rest.address);
+    delete rest.address;
+    delete rest.port;
+    return { ...rest, ...parts };
+  }
   return rest.kind === "smb" && rest.account !== "other" ? { ...rest, user: "" } : rest;
 }
 
@@ -301,8 +351,9 @@ export function ConnectionsSection({
       .connectionForm(savedId)
       .then((form) => {
         if (!live) return;
-        setDraft(form);
-        setBase(form ? shape(form) : "null");
+        const shown = form ? fromRust(form) : null;
+        setDraft(shown);
+        setBase(shown ? shape(shown) : "null");
       })
       .catch((error: unknown) => console.error("connection_form failed", error));
     return () => {
@@ -457,7 +508,7 @@ export function ConnectionsSection({
       // Annuler: the form as saved
       // (with what Rust gave to read only: the dots, the host key)
       const readOnly = draft ? { windowsKeeps: draft.windowsKeeps, hostKey: draft.hostKey, keeps: draft.keeps } : {};
-      setDraft({ ...(JSON.parse(base) as Draft), ...readOnly });
+      setDraft({ ...fromRust(JSON.parse(base) as Draft), ...readOnly });
       setPassword("");
       setForgetServer(false);
       setRefusals([]);
@@ -740,7 +791,7 @@ export function ConnectionsSection({
           {draft && (chosen?.kind === "saved" || isNew) && (
             <ConnectionForm
               keeps={keeps}
-              savedAddress={typeof saved0?.address === "string" ? saved0.address : null}
+              savedAddress={saved0?.kind === "sftp" ? sftpCompose(saved0) : null}
               draft={draft}
               isNew={isNew}
               groups={connections.groups}

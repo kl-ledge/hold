@@ -57,7 +57,8 @@ vi.mock("../lib/ipc", () => ({
   },
 }));
 
-const { sftpName, ConnectionsSection, CONNECTIONS_LEAD, CONNECTIONS_LEAD_SHOWN, chooseText, cardsOf, smbName } = await import("./connections");
+const { sftpName, sftpCompose, sftpParse, ConnectionsSection, CONNECTIONS_LEAD, CONNECTIONS_LEAD_SHOWN, chooseText, cardsOf, smbName } =
+  await import("./connections");
 
 const connections: ConnectionsView = {
   list: [
@@ -605,7 +606,6 @@ const sftpForm = {
   port: 22,
   user: "deploy",
   start: "/var/www/site",
-  address: "sftp://deploy@vps-prod.exemple.fr:22/var/www/site",
   auth: "key",
   key: "C:\\Users\\moi\\.ssh\\id_ed25519",
   hostKey: {
@@ -623,6 +623,21 @@ const withSftp: ConnectionsView = {
   ],
 };
 const hintOf = (label: string) => screen.getByLabelText(label).closest(".hold-conn-cell")?.querySelector(".hold-conn-hint")?.textContent;
+
+test("an SFTP address composed from Rust's parts, and parsed back (dev-back2)", () => {
+  expect(sftpCompose({ kind: "sftp", host: "vps-prod.exemple.fr", port: 22, user: "deploy", start: "/var/www/site" })).toBe(
+    "sftp://deploy@vps-prod.exemple.fr:22/var/www/site",
+  );
+  expect(sftpCompose({ kind: "sftp", host: "vps-prod", port: 22, user: "", start: "" })).toBe("sftp://vps-prod:22");
+  expect(sftpParse("sftp://deploy@vps-prod.exemple.fr:2222/var/www")).toEqual({
+    host: "vps-prod.exemple.fr",
+    user: "deploy",
+    start: "/var/www",
+    port: 2222,
+  });
+  expect(sftpParse("vps-prod")).toEqual({ host: "vps-prod", user: "", start: "" });
+  expect(sftpParse("sftp://moi@[2001:db8::1]:22/")).toEqual({ host: "[2001:db8::1]", user: "moi", start: "/", port: 22 });
+});
 
 test("the name proposed for SFTP: the host as written, whole (design-ux, 47acd491, 5)", () => {
   expect(sftpName("sftp://deploy@vps-prod.exemple.fr:22/var/www")).toBe("vps-prod.exemple.fr");
@@ -653,7 +668,15 @@ test("an SFTP connection: Adresse, Authentification « Clé » with Parcourir…
   // Appliquer sends the address, not the host key
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Appliquer" })));
   const apply = calls.find((c) => c[0] === "apply");
-  expect(apply?.[2]).toMatchObject({ address: "sftp://deploy@vps-prod.exemple.fr:22/var/www/site", key: "C:\\Users\\moi\\.ssh\\id_rsa" });
+  // (as the parts Rust keeps: the view composes the address, dev-back2)
+  expect(apply?.[2]).toMatchObject({
+    host: "vps-prod.exemple.fr",
+    port: 22,
+    user: "deploy",
+    start: "/var/www/site",
+    key: "C:\\Users\\moi\\.ssh\\id_rsa",
+  });
+  expect(apply?.[2]).not.toHaveProperty("address");
   expect(apply?.[2]).not.toHaveProperty("hostKey");
   expect(apply?.[3]).toBeNull();
   delete forms.c5;
@@ -702,6 +725,9 @@ test("SFTP, another host or user typed: no dots, the kept password is not that a
     expect(dots()).toBe("••••••••••");
     expect(remember()).toBe("true");
     fireEvent.change(address(), { target: { value: "sftp://admin@vps-prod.exemple.fr:22/var/www/site" } });
+    expect(dots()).toBe("");
+    // another port: Rust forgets it too (dev-back2, ce1eff59)
+    fireEvent.change(address(), { target: { value: "sftp://deploy@vps-prod.exemple.fr:2222/var/www/site" } });
     expect(dots()).toBe("");
   } finally {
     delete forms.c5;
@@ -756,8 +782,13 @@ test("a new SFTP connection: the example in the empty address, Nom from the host
   expect(create?.[1]).toMatchObject({
     kind: "sftp",
     name: "vps-prod.exemple.fr",
-    address: "sftp://deploy@vps-prod.exemple.fr/var/www",
+    host: "vps-prod.exemple.fr",
+    user: "deploy",
+    start: "/var/www",
     auth: "agent",
   });
+  // (no port written: none sent, Rust's default; the address itself never goes)
+  expect(create?.[1]).not.toHaveProperty("port");
+  expect(create?.[1]).not.toHaveProperty("address");
   expect(create?.[2]).toBeNull();
 });
