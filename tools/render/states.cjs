@@ -2367,6 +2367,15 @@ const BARRE = {
   barreConnexionsEtroite: (s) => withConnections(s),
   // none saved yet: « Aucune connexion. « + » en crée une. » (design-ux, 2026-12-27)
   barreConnexionsVide: (s) => withConnections(s, true, []),
+  // what the owner sees today, SMB alone offered (decision 69): « photos » lit, its share in the active pane; « films »
+  // with a letter Windows has not given yet, « SMB · Z: » (review-qa, PR 6 M1)
+  barreConnexionsSmb: (s) => {
+    const conn = (id, name, address, letter) => ({ id, name, kind: "smb", group: null, address, letter, inDrives: false, ftps: false });
+    const sections = [...shownOnly("favorites", "folders", "drives"), { id: "connections", shown: true, folded: false }];
+    bar(s, { sections }, { lit: "connection:c1" });
+    s.offeredKinds = ["smb"];
+    s.connections.list = [conn("c1", "photos", "\\\\nas\\photos", null), conn("c2", "films", "\\\\nas\\films", "Z:")];
+  },
 };
 /** The bar with Connexions checked (`sections` as Rust gives them once a kind is offered), the right pane on vps-prod. */
 function withConnections(s, remote = true, list = null) {

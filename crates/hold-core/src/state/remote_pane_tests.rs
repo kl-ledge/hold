@@ -289,6 +289,67 @@ fn an_smb_connection_whose_letter_is_connected_is_a_drive() {
     );
 }
 
+/// The sidebar lights an SMB connection's row while the active pane is on its share or under it
+/// (spec of the sidebar l.56; review-qa, PR 6 M1), not while its letter is a drive of LECTEURS.
+#[test]
+fn the_sidebar_lights_an_smb_connection_on_its_share() {
+    use crate::drive::{Drive, DriveKind};
+    use crate::settings::SectionId;
+    let settings = Settings {
+        connections: json!([
+            { "id": "c1", "name": "films", "kind": "smb", "share": r"\\nas\films" },
+            { "id": "c2", "name": "photos", "kind": "smb", "share": r"\\nas\photos",
+              "account": "windows", "letter": "z" },
+        ]),
+        ..Settings::default()
+    };
+    let env = Env {
+        secrets: Arc::new(MemoryStore::default()),
+        offered: &[RemoteKind::Smb],
+        ..Env::plain()
+    };
+    let mut core = Core::new(settings, PathBuf::from(r"D:\Projets"), env);
+    core.apply_setting(SettingChange::SidebarSectionShown(SectionSwitch {
+        id: SectionId::Connections,
+        on: true,
+    }));
+    let lit_at = |core: &mut Core, at: &str| {
+        let tab = super::tests::tab_view(core).id;
+        core.navigate(tab, at);
+        assert_eq!(super::tests::tab_view(core).path, at, "the pane went there");
+        core.snapshot().sidebar.lit
+    };
+    assert_eq!(
+        lit_at(&mut core, r"\\nas\films").as_deref(),
+        Some("connection:c1")
+    );
+    assert_eq!(
+        lit_at(&mut core, r"\\NAS\Films\2024").as_deref(),
+        Some("connection:c1"),
+        "under it, any case"
+    );
+    assert_eq!(
+        lit_at(&mut core, r"\\nas\photos\x").as_deref(),
+        Some("connection:c2")
+    );
+    assert_eq!(lit_at(&mut core, r"\\nas\autre"), None);
+    // c2's letter connected to its share: a drive of LECTEURS, its row is not lit
+    core.set_drives(vec![Drive {
+        root: PathBuf::from(r"Z:\"),
+        letter: 'Z',
+        label: String::new(),
+        kind: DriveKind::Network,
+        total: 0,
+        free: 0,
+        no_media: false,
+        share: Some(r"\\nas\photos".into()),
+    }]);
+    assert_ne!(
+        lit_at(&mut core, r"\\nas\photos").as_deref(),
+        Some("connection:c2")
+    );
+}
+
 /// An FTP connection that encrypts is « FTPS » in the sidebar and the drives' window, a plain one
 /// « FTP » (spec l.169, design-ux, PR 6): the snapshot says which.
 #[test]

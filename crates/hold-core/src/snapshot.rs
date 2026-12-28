@@ -685,9 +685,12 @@ impl Core {
                 SectionId::Recents => {
                     (recents.iter().position(|r| is_here(&r.path))).map(|i| format!("recent:{i}"))
                 }
-                // (the connection the active pane is on)
+                // (the connection the active pane is on: its own place, or for an SMB one, its
+                // share or a folder under it, unless that share is a drive of LECTEURS)
                 SectionId::Connections => crate::remote::RemoteLocation::from_path(here)
-                    .map(|at| format!("connection:{}", at.connection)),
+                    .map(|at| at.connection)
+                    .or_else(|| self.smb_connection_at(here))
+                    .map(|id| format!("connection:{id}")),
                 // (the last resort, below)
                 SectionId::Drives => None,
             };

@@ -172,6 +172,21 @@ impl Core {
     }
 
     /// Windows has letter `job.letter` connected to `job.share`.
+    /// The SMB connection of CONNEXIONS whose share holds `here` (its share or a folder under
+    /// it, names compared without case): the sidebar lights its row. Not one whose letter is a
+    /// drive of LECTEURS (spec l.82): that drive is lit instead.
+    pub(crate) fn smb_connection_at(&self, here: &std::path::Path) -> Option<ConnectionId> {
+        (self.book.displayed().into_iter())
+            .find(|c| {
+                let ConnectionSettings::Smb { share, .. } = &c.settings else {
+                    return false;
+                };
+                crate::path::below(std::path::Path::new(share.trim()), here).is_some()
+                    && !(self.connection_letter(c.id)).is_some_and(|j| self.drive_holds(&j))
+            })
+            .map(|c| c.id)
+    }
+
     fn drive_holds(&self, job: &super::LetterJob) -> bool {
         (self.drives.iter()).any(|d| {
             d.letter.eq_ignore_ascii_case(&job.letter)
