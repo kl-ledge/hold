@@ -340,13 +340,9 @@ impl Core {
         let more = match (inside.is_some(), sources.is_empty()) {
             (true, _) => Vec::new(),
             (false, true) => ctxmenu::submenu("Regrouper par", ctxmenu::group_rows(grouped)),
-            (false, false) => {
-                let mut rows = ctxmenu::submenu("Étiquette", tag_rows());
-                if matches!(sources.as_slice(), [a, b] if !a.is_dir && !b.is_dir) {
-                    rows.insert(0, ctxmenu::compare_files_row());
-                }
-                rows
-            }
+            // (« Comparer les deux fichiers » is not offered here for v0.9.12: chosen from
+            // Windows' menu it showed nothing, recette 8b.1)
+            (false, false) => ctxmenu::submenu("Étiquette", tag_rows()),
         };
         let (target, menu_for) = match sources.as_slice() {
             // (no path of an archive goes to the shell)

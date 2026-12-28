@@ -380,31 +380,19 @@ fn right_click_marked_row_menu_for_shown_marks() {
     assert_eq!(menu_of(&fx).menu_for, MenuFor::Many(2));
 }
 
+/// Recette 8b.1: « Comparer les deux fichiers » is not in the menu for v0.9.12, even with
+/// two files marked.
 #[test]
-fn two_files_marked_get_the_comparison_in_their_menu() {
+fn two_files_marked_do_not_get_the_comparison_in_their_menu() {
     let mut core = sample();
-    let compares = |fx: &Effects| {
-        let rows = &menu_of(fx).more;
-        rows.first().and_then(|r| r.hold_action()) == Some(HoldAction::CompareFiles)
-    };
     mark(&mut core, "a.txt");
-    let fx = right_click(&mut core, MenuAt::Row(row("a.txt")));
-    assert!(!compares(&fx), "one file");
     mark(&mut core, "b.txt");
     let fx = right_click(&mut core, MenuAt::Row(row("a.txt")));
-    assert!(compares(&fx));
-    let menu = menu_of(&fx).menu;
-    let job = core
-        .on_menu(menu, MenuChoice::Hold(HoldAction::CompareFiles))
-        .compare_files
-        .expect("the files to read");
-    assert_eq!((job.left, job.right), (p(r"D:\x\a.txt"), p(r"D:\x\b.txt")));
-    // a folder among them
-    let mut core = sample();
-    mark(&mut core, "a.txt");
-    mark(&mut core, "docs");
-    let fx = right_click(&mut core, MenuAt::Row(row("a.txt")));
-    assert!(!compares(&fx), "a file and a folder");
+    let offered = menu_of(&fx)
+        .more
+        .iter()
+        .any(|r| r.hold_action() == Some(HoldAction::CompareFiles));
+    assert!(!offered);
 }
 
 #[test]
