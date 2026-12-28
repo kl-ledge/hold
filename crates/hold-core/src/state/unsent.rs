@@ -85,6 +85,12 @@ pub enum UnsentView {
         copy: String,
         /// The send may have happened (« renvoi en cours »).
         maybe_sent: bool,
+        /// « Renvoyer… » started it and it is going: it cannot be abandoned until it ends.
+        sending: bool,
+        /// Its connection was deleted: Hold no longer knows where to send it, and does not.
+        connection_gone: bool,
+        /// The journal reads, but the copy is no longer in its folder: nothing to send.
+        copy_missing: bool,
         /// The window's text.
         text: String,
     },
@@ -118,9 +124,14 @@ impl Core {
     pub fn on_unsent(&mut self, found: Vec<UnsentFound>, now: i64) -> Effects {
         let u = &mut self.ops.unsent;
         u.found_at = now;
-        let newest = |f: &UnsentFound| f.files.iter().filter_map(|(_, t)| *t).max();
+        // (by the change shown: the copy's, for an edition; the newest file's, for a folder
+        // without a journal — review d1)
+        let shown = |f: &UnsentFound| match &f.edition {
+            Some(e) => (f.files.iter().find(|(n, _)| *n == e.copy)).and_then(|(_, t)| *t),
+            None => f.files.iter().filter_map(|(_, t)| *t).max(),
+        };
         let mut found = found;
-        found.sort_by_key(|f| (f.edition.is_none(), newest(f).unwrap_or(0)));
+        found.sort_by_key(|f| (f.edition.is_none(), shown(f).unwrap_or(0)));
         for found in found {
             u.next += 1;
             let id = format!("u{}", u.next);
@@ -164,6 +175,11 @@ impl Core {
         })
     }
 
+    /// « Renvoyer… » started `id`, and its send has not ended.
+    fn unsent_sending(&self, id: &str) -> bool {
+        self.ops.unsent.sending.iter().any(|(_, s)| s == id)
+    }
+
     fn unsent_item(&self, id: &str) -> Option<&Unsent> {
         self.ops.unsent.list.iter().find(|u| u.id == id)
     }
@@ -196,6 +212,9 @@ impl Core {
                     to: self.unsent_address(e),
                     copy: path::join(&f.dir, &e.copy).to_string_lossy().into_owned(),
                     maybe_sent: e.maybe_sent,
+                    sending: self.unsent_sending(&u.id),
+                    connection_gone: self.any_connection(e.connection).is_none(),
+                    copy_missing: !f.files.iter().any(|(n, _)| *n == e.copy),
                     text,
                 }
             }
@@ -260,7 +279,13 @@ impl Core {
         let Some(file) = u.found.edition.as_ref().and_then(|e| self.unsent_file(e)) else {
             return fx;
         };
-        if self.ops.unsent.sending.iter().any(|(_, s)| s == id) {
+        // (its copy is gone from its folder: nothing to send)
+        if let Some(e) = &u.found.edition
+            && !u.found.files.iter().any(|(n, _)| *n == e.copy)
+        {
+            return fx;
+        }
+        if self.unsent_sending(id) {
             return fx;
         }
         let work = Work::SendBack {
@@ -294,6 +319,7 @@ impl Core {
         {
             let gone = u.list.remove(at);
             fx.unsent_settle.push(gone.found.dir);
+            self.unsent_gone(&id);
         }
     }
 
@@ -325,8 +351,10 @@ impl Core {
     }
 
     /// « Abandonner… », « Supprimer le dossier… »: only the confirmation, which the back asks.
+    /// Not while « Renvoyer… » sends it: its folder is being read and its journal written
+    /// (review M1).
     pub fn unsent_abandon(&mut self, id: &str) -> Effects {
-        if self.unsent_item(id).is_some() {
+        if self.unsent_item(id).is_some() && !self.unsent_sending(id) {
             self.ops.unsent.asking = Some(id.to_string());
         }
         Effects::default()
@@ -341,7 +369,7 @@ impl Core {
             return fx;
         }
         self.ops.unsent.asking = None;
-        if !confirmed {
+        if !confirmed || self.unsent_sending(id) {
             return fx;
         }
         let u = &mut self.ops.unsent;
@@ -364,7 +392,7 @@ impl Core {
                 seen: Vec::new(),
             }
         };
-        self.unsent_next(id);
+        self.unsent_gone(id);
         let (p, t) = self.active();
         let tab = self.tab(p, t).id;
         self.start_op(work, tab, Origin::New, false, &mut fx);
@@ -396,6 +424,21 @@ impl Core {
                 u.window.clear();
                 u.at = 0;
             }
+        }
+    }
+
+    /// `id` left the list: shown, the window goes to the next one, its counter unchanged; still
+    /// to come, it leaves the window, which never comes to an item that no longer exists
+    /// (review M2); already past, nothing.
+    fn unsent_gone(&mut self, id: &str) {
+        let u = &mut self.ops.unsent;
+        let Some(at) = u.window.iter().position(|w| w == id) else {
+            return;
+        };
+        if at > u.at {
+            u.window.remove(at);
+        } else if at == u.at {
+            self.unsent_next(id);
         }
     }
 

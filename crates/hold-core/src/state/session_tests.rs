@@ -1603,3 +1603,184 @@ fn sending_an_unsent_edition_back_removes_it_once_sent() {
     assert_eq!(fx.unsent_settle, vec![PathBuf::from(ED1)]);
     assert_eq!(core.snapshot().unsent.len(), 1);
 }
+
+/// Whether the snapshot says « Renvoyer… » is sending item `i` of `unsent`.
+fn unsent_sending(core: &Core, i: usize) -> bool {
+    match &core.snapshot().unsent[i] {
+        crate::state::UnsentView::Edition { sending, .. } => *sending,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// While « Renvoyer… » sends an edition (started from the window or the section), it cannot be
+/// abandoned: its folder is being read and its journal written. The snapshot says it is going
+/// (review M1).
+#[test]
+fn an_unsent_edition_being_sent_cannot_be_abandoned() {
+    let (mut core, _) = core();
+    core.on_unsent(
+        vec![
+            kept_edition(ED1, (FOUND_MS - 60_000) as u64, false),
+            kept_edition(ED2, (FOUND_MS - 30_000) as u64, false),
+        ],
+        FOUND_MS,
+    );
+    // asked before the send started, confirmed during it: nothing goes to the bin
+    core.unsent_abandon("u1");
+    let fx = core.unsent_send("u1");
+    let op = sent(&mut core, &fx);
+    assert!(unsent_sending(&core, 0));
+    assert!(!unsent_sending(&core, 1));
+    let fx = core.answer_unsent_abandon("u1", true);
+    assert!(fx.ops.is_empty(), "{:?}", fx.ops);
+    assert_eq!(core.snapshot().unsent.len(), 2);
+    // asked during it: no question
+    core.unsent_abandon("u1");
+    assert_eq!(core.snapshot().ops.question, None);
+    // not sent: it can be abandoned again
+    send_done(&mut core, op, crate::ops::SendBackEnd::Declined);
+    assert!(!unsent_sending(&core, 0));
+    core.unsent_abandon("u1");
+    assert!(core.snapshot().ops.question.is_some());
+}
+
+/// An item that leaves the list elsewhere than in the window (abandoned or sent from the
+/// section) leaves the window too: it never comes back on an item that no longer exists
+/// (review M2).
+#[test]
+fn the_unsent_window_skips_the_items_gone_from_the_list() {
+    let (mut core, _) = core();
+    core.on_unsent(
+        vec![
+            kept_edition(ED1, (FOUND_MS - 90_000) as u64, false),
+            kept_edition(ED2, (FOUND_MS - 60_000) as u64, false),
+            kept_edition(ED3, (FOUND_MS - 30_000) as u64, false),
+        ],
+        FOUND_MS,
+    );
+    // u2 abandoned from the section while the window shows u1
+    core.unsent_abandon("u2");
+    core.answer_unsent_abandon("u2", true);
+    let s = core.snapshot();
+    assert_eq!(s.unsent_current.as_deref(), Some("u1"));
+    assert_eq!(
+        s.unsent_title.as_deref(),
+        Some("Modifications non renvoyées (1 sur 2)")
+    );
+    core.unsent_later("u1");
+    assert_eq!(core.snapshot().unsent_current.as_deref(), Some("u3"));
+    // u1, already past, sent from the section: the window still shows u3
+    let fx = core.unsent_send("u1");
+    let op = sent(&mut core, &fx);
+    let to = crate::ops::SendBackEnd::Sent {
+        to: www("/etc/nginx/nginx.conf"),
+    };
+    send_done(&mut core, op, to);
+    let s = core.snapshot();
+    assert_eq!(s.unsent_current.as_deref(), Some("u3"));
+    assert_eq!(
+        s.unsent_title.as_deref(),
+        Some("Modifications non renvoyées (2 sur 2)")
+    );
+    // the last one abandoned from the section: the window closes
+    core.unsent_abandon("u3");
+    core.answer_unsent_abandon("u3", true);
+    let s = core.snapshot();
+    assert!(!s.unsent_shown && s.unsent_current.is_none());
+}
+
+/// The editions come in the order of the change they show, their copy's, even when their
+/// folder holds a newer file of its own (review d1).
+#[test]
+fn the_unsent_editions_are_in_the_order_of_their_copy_s_change() {
+    let (mut core, _) = core();
+    let mut first = kept_edition(ED1, (FOUND_MS - 90_000) as u64, false);
+    first
+        .files
+        .push(("notes.txt".into(), Some((FOUND_MS - 10_000) as u64)));
+    core.on_unsent(
+        vec![kept_edition(ED2, (FOUND_MS - 60_000) as u64, false), first],
+        FOUND_MS,
+    );
+    let dirs: Vec<String> = (core.snapshot().unsent.iter())
+        .map(|u| match u {
+            crate::state::UnsentView::Edition { copy, .. } => copy.clone(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        dirs,
+        vec![format!(r"{ED1}\nginx.conf"), format!(r"{ED2}\nginx.conf")]
+    );
+}
+
+/// A folder whose disk has no recycle bin is deleted for good, and the confirmation says so
+/// (review d2).
+#[test]
+fn abandoning_an_unsent_edition_without_a_bin_deletes_it_for_good() {
+    let (mut core, _) = core();
+    let mut kept = kept_edition(ED1, (FOUND_MS - 60_000) as u64, false);
+    kept.bin = false;
+    core.on_unsent(vec![kept], FOUND_MS);
+    core.unsent_abandon("u1");
+    let Some(crate::ops::view::QuestionView::UnsentAbandon { text, .. }) =
+        core.snapshot().ops.question
+    else {
+        panic!("the confirmation");
+    };
+    assert_eq!(
+        text,
+        "La copie modifiée est supprimée définitivement ; sftp://vps-prod/etc/nginx/nginx.conf ne change pas."
+    );
+    let fx = core.answer_unsent_abandon("u1", true);
+    let crate::ops::Work::Delete { sources, seen } = &fx.ops[0].work else {
+        panic!("{:?}", fx.ops[0].work);
+    };
+    assert_eq!(sources[0].path, PathBuf::from(ED1));
+    assert!(seen.is_empty());
+    assert!(core.snapshot().unsent.is_empty());
+}
+
+/// An edition whose connection was deleted, or whose copy is gone from its folder, says so in
+/// the snapshot (design-ux, non-renvoyes-etats); neither is sent.
+#[test]
+fn an_unsent_edition_says_when_its_connection_or_its_copy_is_gone() {
+    let (mut core, _) = core();
+    let mut gone = kept_edition(ED1, (FOUND_MS - 90_000) as u64, false);
+    gone.edition.as_mut().unwrap().connection = crate::remote::ConnectionId::Saved(99);
+    let mut missing = kept_edition(ED2, (FOUND_MS - 60_000) as u64, false);
+    missing.files.clear();
+    core.on_unsent(
+        vec![
+            gone,
+            missing,
+            kept_edition(ED3, (FOUND_MS - 30_000) as u64, false),
+        ],
+        FOUND_MS,
+    );
+    let states: Vec<(String, bool, bool)> = (core.snapshot().unsent.iter())
+        .map(|u| match u {
+            crate::state::UnsentView::Edition {
+                id,
+                connection_gone,
+                copy_missing,
+                ..
+            } => (id.clone(), *connection_gone, *copy_missing),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    let mut states = states;
+    states.sort();
+    assert_eq!(
+        states,
+        vec![
+            ("u1".to_string(), false, true),
+            ("u2".to_string(), true, false),
+            ("u3".to_string(), false, false),
+        ]
+    );
+    for id in ["u1", "u2"] {
+        assert!(core.unsent_send(id).ops.is_empty(), "{id}");
+    }
+    assert!(!core.unsent_send("u3").ops.is_empty());
+}
