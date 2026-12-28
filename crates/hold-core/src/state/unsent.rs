@@ -19,7 +19,7 @@ use crate::remote::{Address, RemoteLocation};
 /// An edition's folder an earlier Hold kept, as the engine found it at the start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnsentFound {
-    /// Its folder, `%LOCALAPPDATA%\Hold\Édition\<id>`.
+    /// Its folder, `%LOCALAPPDATA%\dev.hold.app\Édition\<id>`.
     pub dir: PathBuf,
     /// What its journal says; `None` when it has none, or it does not read.
     pub edition: Option<UnsentEdition>,
