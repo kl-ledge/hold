@@ -8,28 +8,52 @@ Ctrl K opens the command palette: a piece of a function's name finds it and runs
 
 « Utilisation du disque » measures a whole drive or share, from the first row of its root, and opens what it shows in the other pane.
 
-Hold connects to servers: Paramètres › Connexions and the sidebar's « Connexions » section keep SMB, SFTP and FTP connections (FTPS too). A connection opens in a pane, F5 and F6 copy and move to it and from it, and F4 edits a file there.
+Remote connections are offered. Paramètres › Connexions saves SMB, SFTP, FTP/FTPS and S3 connections (S3 also with compatible services such as MinIO), and a pane opens them like a folder: browse, copy, move, rename and delete, and F5 or F6 between the PC and a server or between two servers. A certificate or a host key never seen asks first, with its fingerprint, before « Faire confiance ». Passwords and keys are kept in Windows' credential store, each bound to its server.
 
-Prepared, not visible yet: the S3 connections.
-
-Known limits of the connections: they were not tried by hand on Windows. A copy to a server cut in the middle is not taken up again. Cut in the middle of « Remplacer », the old file gets its name back when the connection opens again, but for a cut during the last renaming, where Hold touches nothing. A copy goes only to a connection already open in a pane.
-
-Tried: the tests on Linux and on Windows in CI, and the release workflow's smoke test. Not tried by hand in Hold's window on Windows: the palette, the root's row, opening from the measure and the connections.
+Tried: the tests on Linux and on Windows in CI; the remote tests against Samba, OpenSSH, proftpd and vsftpd (FTPS) and MinIO and Versity containers; the release workflow's smoke test. By hand in Hold's window on a real Windows PC (a debug build of the evening's main, not the installer): the connections' forms and « Tester », SMB, SFTP, passive FTP and FTPS, S3 on MinIO, with keys and with AWS profiles from a test .aws (a bucket of 41,000 objects, a bucket with versions), and a public Amazon bucket's region, browsing, F5, F6, renaming, deleting, a connection cut and « Reconnecter », the trust of a new host key and certificate, and an SFTP send cut halfway (the original stays whole). What it found was fixed and tried again before this release, or is written below as a limit. Not tried by hand, among others: Enter, F3 and F4 (with its sending back) on a server's files, the measures of a server, active FTP, the SSH agent, and a send cut between its two renames.
 
 ### Features
 
 - the command palette (Ctrl K, Ctrl Maj P): the words in any order, without case or accents; the last five functions used first; Entrée or a click runs the function on the pane as it was
 - the first row of a drive's, a share's or a Linux distribution's root is the root itself: Ctrl Maj U on it measures all of it, « Chercher les doublons » too
 - a row of the measure, a cell of its map or a copy among the duplicates opens in the other pane: the button on the row, right-click, Ctrl PgPréc, or Ctrl ↑ for a new tab
-- Paramètres › Connexions: SMB, SFTP (SSH agent, key or password) and FTP (FTPS explicit or implicit, or in the clear with a warning), with « Tester »; the sidebar's « Connexions » section and « Nouvelle connexion… » in the drives' window
-- a server's certificate that Windows refuses is shown with the names it is for, and can be trusted by its fingerprint
-- « Remplacer » on a server says what it can promise there, and asks first where the server overwrites on renaming
-- files edited on a server with F4 and not sent back are asked about when Hold closes; the old files kept on servers are listed and can be deleted
+- Paramètres › Connexions, with « Tester »; the sidebar's « Connexions » section and « Nouvelle connexion… » in the drives' window
+- F4 on a server's file edits a copy on the PC and sends it back when it is saved (« Renvoyer »); Paramètres › « Modifications non renvoyées » lists the copies not sent back yet, to send back, open or abandon; the old files kept beside on servers are listed in the copies' window and can be deleted
+- SFTP: a password or a key, « Retenir le mot de passe », and the hosts already trusted; replacing a file keeps the old one beside it under a hidden name, where the server renames safely
+- FTP and FTPS: explicit or implicit FTPS (port 21 or 990 unless one is written, and an unwritten port follows the encryption), « Anonyme », « Passif » or « Actif »; an FTP connection that is not anonymous asks for a user
+- S3: the account from the AWS profiles or from keys, a bucket and its region (the region of a pasted `s3://` bucket is asked from Amazon), compatible services by their address; prefixes are shown as folders. A connection limited to one bucket opens it from its root, and an account that may not list the buckets says to name the bucket in the connection. An S3 folder does not rename: Shift F6 says to copy it under the new name, then delete the old one. `hold-s3.exe` is always installed with Hold
+- « Remplacer » toward a server that cannot rename without overwriting says so under « Si un fichier existe » and asks before replacing; whether the server can is tried once per session, when the Copy or Move window first opens toward it, never while browsing
+- « Remplacer sur vps-prod »: before replacing files on a server that cannot promise it (SFTP or FTP whose rename overwrites a name taken, S3 that neither replaces on condition nor keeps versions), Hold names them and asks once, « Remplacer », « Garder les deux » or « Annuler »; on S3 the object is read again just before it is written, and asked again if it changed
+- deleting on a server (F8) reads everything first: if part of it cannot be read, nothing is deleted and the card says which
+- a copy or a move that keeps its sources on a server keeps its card until « Fermer », with « Supprimer les sources sur … »
+- Ctrl C and Ctrl X on a server's files say to copy them to the other pane, and leave the clipboard as it was; a port outside 1 to 65535 is refused under « Adresse »
+- F5 and F6 toward a server's pane propose its address (`sftp://…`). A connection no pane has opened is refused with « Ouvrez d'abord vps-prod dans un volet pour y copier. » (« y déplacer » for F6); when several saved connections answer the same address: « vps-prod et vps-preprod répondent à cette adresse : ouvrez celle que vous voulez dans un volet, puis copiez. »
+- moving files to a server that cannot keep their extra data (NTFS streams) asks « Données annexes perdues » first, as for FAT32 or exFAT, naming the connection; a copy there says in the alert line what it left behind, and an agent's move is refused (#6)
+- a refused certificate lists its names and then its addresses; « Noms illisibles » is shown in the normal font and the secondary ink
+- « Comparer deux fichiers par contenu » takes a key again in Paramètres › Raccourcis, and is found with Ctrl K
 
 ### Fixes
 
-- « Comparer deux fichiers par contenu » takes a key again in Paramètres › Raccourcis, and is no longer said to be missing from Hold
-- a move to a server that cannot keep a file's extra data asks first, as toward a FAT32 disk
+- Paramètres › Affichage › Étiquettes lists and renames the tags (the window was not allowed to ask since 0.9.10)
+
+### Known limits
+
+- an address typed as the destination of F5 or F6 does not open a server by itself: open it in a pane first
+- files copied to or from S3 do not keep their original modification date yet: they carry the time of the copy; SFTP and FTP keep it where the server allows
+- F5 from inside an archive to a server's pane ends in an error on the card (« impossible sur ce serveur »): extract it to the PC first
+- a copy to an SFTP or FTP server whose connection is lost ends in error after three tries instead of waiting « en pause » for the server; when the server opens again, an old file put aside by the cut is put back under its name, but if the cut came during the last rename, the old file stays beside under its hidden name (`.<name>.hold-…-ancien`) and Hold says nothing yet
+- after a rename on S3, the new name shows after a refresh (Ctrl R), and the alert that says the old object is kept has no « Supprimer l'ancien… » button yet
+- on S3, Annuler does not stop the rename of an object over 5 GiB once its copy has started
+- on S3, renaming only the case of a name (`été` to `Été`) on a service without If-Match keeps both objects without saying so; other renames there say that the old one is kept
+- the refusal of an AWS profile's key shows the path in the text's font, not in Geist Mono
+- in Paramètres › « Anciens fichiers gardés », the address of an old file from a connection opened by a typed address shows the host only, without the user nor the port
+- a copy to an SFTP or FTP server cut while it sends leaves its temporary file on the server, without a word
+- for an FTPS certificate seen for the first time, the note under « Faire confiance » still speaks of a change
+- after « Faire confiance » to an FTPS certificate, the password may be asked again
+- a port out of bounds in a `settings.json` edited by hand is replaced by the default one without a word
+- when Hold is already connected to an SMB server with another account, « Tester » says so, but without the « Fermer cet accès » button
+- if an S3 service stops answering during an upload, the card can stay at the same percentage with 0 B/s for up to about 30 minutes before it shows an error, and copies queued after it wait meanwhile; Cancel stops it
+- an S3 connection is never said lost: when the service stops answering, each listing fails with « … ne répond pas. » and each operation with « connexion perdue » on its card, with no « hors ligne » nor « Reconnecter »; if `hold-s3.exe` has stopped, close the connection and open it again. Nothing is lost
 
 ## 0.9.11 - 2026-12-28
 
