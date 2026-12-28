@@ -655,7 +655,9 @@ fn the_command_line_writes_a_connection_of_a_day_as_it_was_typed() {
         core.env.offered = &[RemoteKind::Sftp, RemoteKind::Ftp];
         let attempt = type_in(&mut core, typed).connect[0].attempt;
         core.on_remote_open(T1, attempt, Ok(()));
-        let pane = core.remote_pane(std::path::Path::new(folder)).expect("a remote pane");
+        let pane = core
+            .remote_pane(std::path::Path::new(folder))
+            .expect("a remote pane");
         pane.address
     };
     assert_eq!(
