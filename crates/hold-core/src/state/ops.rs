@@ -363,15 +363,13 @@ impl Op {
     }
 
     /// Its card stays until « Fermer » even when all went well: a test, and a copy or move
-    /// with a server that kept sources or old files there, whose card carries the button that
-    /// deletes them (spec l.290; recette S3 5.12: a short F6 never showed it, a longer one lost it
-    /// after 4 s).
+    /// with a server that kept its sources there, whose card carries « Supprimer les sources… »
+    /// (spec l.290; recette S3 5.12: a short F6 never showed it, a longer one lost it after 4 s).
+    /// Old files a replacement kept do not hold it: they have their section in Paramètres (lead).
     fn stays(&self) -> bool {
         match self.work {
             Work::Check { .. } => true,
-            Work::Transfer { .. } => {
-                !self.server.kept_sources.is_empty() || !self.server.kept_old.is_empty()
-            }
+            Work::Transfer { .. } => !self.server.kept_sources.is_empty(),
             _ => false,
         }
     }

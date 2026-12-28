@@ -878,6 +878,30 @@ fn a_move_that_kept_its_sources_keeps_its_card() {
     assert_eq!(ops(&core).cards.len(), 1, "until « Fermer »");
 }
 
+/// Old files a replacement kept on a server have their section in Paramètres: the card goes
+/// after 4 s, as before (lead, on the review of recette S3 5.12).
+#[test]
+fn a_copy_that_kept_old_files_only_goes_after_4s() {
+    let mut core = sample();
+    let clock = clocked(&mut core);
+    act(&mut core, Action::Last);
+    let id = running_copy(&mut core, r"E:\Sauvegarde", 1);
+    advance(&clock, 700);
+    core.tick_ops();
+    core.on_op_done(
+        id,
+        Outcome {
+            kept_old: vec![PathBuf::from("<sftp c1>/var/www/.index.php.hold-3-ancien")],
+            ..Outcome::default()
+        },
+    );
+    core.tick_ops();
+    assert_eq!(ops(&core).cards.len(), 1);
+    advance(&clock, 4_100);
+    core.tick_ops();
+    assert!(ops(&core).cards.is_empty());
+}
+
 #[test]
 fn minimized_stays_minimized_for_new_ops() {
     let mut core = sample();
