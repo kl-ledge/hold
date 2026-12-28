@@ -840,8 +840,7 @@ impl Core {
                 // (nothing opens from this window)
                 Ok(Resolved::Typed(address)) => {
                     let probe = Connection::typed(ConnectionId::Typed(0), &address);
-                    let Some(c) = (self.typed.list.iter()).find(|c| c.settings == probe.settings)
-                    else {
+                    let Some(c) = self.typed.like(&probe) else {
                         // (the server, without the folder the field still shows)
                         let server = crate::remote::Address {
                             path: String::new(),
