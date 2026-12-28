@@ -24,6 +24,8 @@ hold-remote.workspace = true
 # credential_process) without Hold copying a key.
 aws-sdk-s3 = { version = "1", default-features = false, features = ["rt-tokio", "http-1x"] }
 aws-config = { version = "1", default-features = false, features = ["rt-tokio", "credentials-process", "sso"] }
+# (only to tell a failed profile from a server that does not answer: M7)
+aws-credential-types = { version = "1", default-features = false }
 aws-smithy-runtime-api = { version = "1", default-features = false, features = ["client", "http-1x"] }
 aws-smithy-types = { version = "1", default-features = false, features = ["http-body-1-x"] }
 # (Hold's own connector for the SDK, https.rs: its certificates checked by hold_remote::tls)

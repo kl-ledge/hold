@@ -67,6 +67,7 @@ impl RemoteSource for S3 {
         on_step: &mut dyn FnMut(&str),
     ) -> Result<Arc<dyn Session>, Refusal> {
         let params = Params::of(connection, secret)?;
+        let profile = params.profile_said();
         on_step(steps::CONNECTING);
         let (http, check) = crate::https::client(connection.trusted_cert.as_deref())
             .map_err(|why| Refusal::Refused { why })?;
@@ -102,7 +103,13 @@ impl RemoteSource for S3 {
             // the certificate refused says why, whatever the request made of it
             Err(refusal) => Err(match check.refused() {
                 Some(bad) => Refusal::Certificate(Box::new(bad)),
-                None => refusal,
+                // (the profile named, and the file Hold read: design-ux, 2026-12-28)
+                None => match (refusal, profile) {
+                    (Refusal::Refused { why }, Some(name)) if why == ACCOUNT => Refusal::Refused {
+                        why: profile_gave_no_keys(&name, aws_config_file().as_deref()),
+                    },
+                    (refusal, _) => refusal,
+                },
             }),
         }
     }
@@ -124,6 +131,20 @@ struct Params {
 }
 
 impl Params {
+    /// The profile the account is read from, as the SDK takes it: the one named, else
+    /// `AWS_PROFILE`, else `default`; `None` with keys typed.
+    fn profile_said(&self) -> Option<String> {
+        if self.keys.is_some() {
+            return None;
+        }
+        Some(self.profile.clone().unwrap_or_else(|| {
+            std::env::var("AWS_PROFILE")
+                .ok()
+                .filter(|p| !p.is_empty())
+                .unwrap_or_else(|| "default".into())
+        }))
+    }
+
     fn of(connection: &Connection, secret: Option<&Secret>) -> Result<Self, Refusal> {
         let ConnectionSettings::S3 {
             service,
@@ -312,6 +333,11 @@ where
     R: std::fmt::Debug,
 {
     match e {
+        // the account failed before anything went out (a profile absent, an SSO token
+        // expired, `credential_process` in error): not a server that does not answer
+        SdkError::DispatchFailure(d) if d.as_connector_error().is_some_and(|c| account(c)) => {
+            RemoteError::Other(ACCOUNT.into())
+        }
         SdkError::TimeoutError(_) | SdkError::DispatchFailure(_) => RemoteError::Lost,
         SdkError::ServiceError(s) => {
             let code = s.err().code().unwrap_or_default();
@@ -335,6 +361,44 @@ where
                 .map_or_else(|| "erreur du service".to_string(), str::to_string),
         ),
     }
+}
+
+/// Whether `e`, or what it comes from, is the account's keys that could not be had.
+fn account(e: &(dyn std::error::Error + 'static)) -> bool {
+    use aws_credential_types::provider::error::{CredentialsError, TokenError};
+    let mut at = Some(e);
+    while let Some(e) = at {
+        if e.is::<CredentialsError>() || e.is::<TokenError>() {
+            return true;
+        }
+        at = e.source();
+    }
+    false
+}
+
+/// The account gave no keys (review M7 of PR 10), where the profile is not known; at the
+/// connection, [`profile_gave_no_keys`] names it.
+pub const ACCOUNT: &str = "Le profil AWS n'a pas donné de clés : vérifiez-le.";
+
+/// design-ux, 2026-12-28 (one text for a profile absent, an SSO token expired or
+/// `credential_process` in error, all true): « Le profil default n'a pas donné de clés :
+/// vérifiez-le dans C:\Users\moi\.aws\config. »
+fn profile_gave_no_keys(profile: &str, file: Option<&std::path::Path>) -> String {
+    match file {
+        Some(file) => format!(
+            "Le profil {profile} n'a pas donné de clés : vérifiez-le dans {}.",
+            file.display()
+        ),
+        None => format!("Le profil {profile} n'a pas donné de clés : vérifiez-le."),
+    }
+}
+
+/// The AWS config file the SDK reads: `AWS_CONFIG_FILE`, else `.aws\config` in the home.
+fn aws_config_file() -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(std::path::PathBuf::from);
+    hold_core::remote::profiles::aws_files(home.as_deref(), |k| std::env::var(k).ok()).0
 }
 
 /// An object archived in Glacier (spec, « Ce qui change selon le type »).
@@ -1747,6 +1811,42 @@ fn kept_object(marker: &str, size: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_account_without_keys_is_not_a_server_that_does_not_answer() {
+        use aws_credential_types::provider::error::CredentialsError;
+        use aws_sdk_s3::operation::list_buckets::ListBucketsError;
+        use aws_smithy_runtime_api::client::orchestrator::HttpResponse;
+        use aws_smithy_runtime_api::client::result::ConnectorError;
+        let failed = |source: aws_smithy_runtime_api::box_error::BoxError| {
+            SdkError::<ListBucketsError, HttpResponse>::dispatch_failure(ConnectorError::other(
+                source, None,
+            ))
+        };
+        // (the profile, the SSO token or credential_process: the SDK's words for each)
+        let profile = failed(Box::new(CredentialsError::not_loaded(
+            "no profile named absent",
+        )));
+        assert_eq!(fault(&profile), RemoteError::Other(ACCOUNT.into()));
+        let process = failed(Box::new(CredentialsError::provider_error("exit status 1")));
+        assert_eq!(fault(&process), RemoteError::Other(ACCOUNT.into()));
+        // a network that does not answer stays lost
+        let io = SdkError::<ListBucketsError, HttpResponse>::dispatch_failure(ConnectorError::io(
+            Box::new(std::io::Error::from(std::io::ErrorKind::ConnectionRefused)),
+        ));
+        assert_eq!(fault(&io), RemoteError::Lost);
+    }
+
+    #[test]
+    fn a_profile_without_keys_is_named_with_the_file_read() {
+        assert_eq!(
+            profile_gave_no_keys(
+                "photos",
+                Some(std::path::Path::new("/home/alice/.aws/config"))
+            ),
+            "Le profil photos n'a pas donné de clés : vérifiez-le dans /home/alice/.aws/config."
+        );
+    }
 
     #[test]
     fn a_folder_s_own_object_is_named_with_its_size() {

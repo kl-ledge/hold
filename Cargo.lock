@@ -2836,6 +2836,7 @@ name = "hold-s3"
 version = "0.9.11"
 dependencies = [
  "aws-config",
+ "aws-credential-types",
  "aws-sdk-s3",
  "aws-smithy-http-client",
  "aws-smithy-runtime-api",
