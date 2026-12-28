@@ -228,9 +228,10 @@ fn ftps_refuses_a_certificate_signed_by_itself_then_takes_it_by_its_fingerprint(
         let bad = refused_certificate(&c);
         assert_eq!(bad.reasons, [CertReason::SelfSigned], "{host}");
         assert_eq!(bad.host, host);
-        // (its names, then its addresses, as main's BadCertificate gives them: tools/remote-test/ftp)
-        assert_eq!(bad.names, ["ftps.exemple.lan", "10.80.16.12"]);
-        assert_eq!(bad.name(), "ftps.exemple.lan, 10.80.16.12");
+        // (its names, then its addresses, as main's BadCertificate gives them: each server's
+        // certificate names it and its fixed address, compose.yaml and ftp/start.sh)
+        assert_eq!(bad.names, ["ftps.exemple.lan", host], "{host}");
+        assert_eq!(bad.name(), format!("ftps.exemple.lan, {host}"));
         assert!(!bad.trust_changed);
         assert_eq!(bad.fingerprint.len(), 32 * 3 - 1, "{}", bad.fingerprint);
         // trusted by its fingerprint, as the connection notes it (`trustedCert`): it opens
