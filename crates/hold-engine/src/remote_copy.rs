@@ -1067,7 +1067,11 @@ pub(crate) fn transfer(ops: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
             .map(|(_, r)| r.clone());
         let rule = match (earlier, on_conflict) {
             (Some(r), _) => Some(r),
-            (None, OnConflict::Replace) if !there.dir => Some(Resolve::Replace),
+            // (on a server that overwrites, « Remplacer » chosen beforehand is never silent: the
+            // question is asked, with its limit, spec l.311)
+            (None, OnConflict::Replace) if !there.dir && question.limit.is_none() => {
+                Some(Resolve::Replace)
+            }
             (None, OnConflict::Skip) => Some(Resolve::Skip),
             (None, OnConflict::KeepBoth) => Some(Resolve::KeepBoth),
             _ => None,

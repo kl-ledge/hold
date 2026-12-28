@@ -3149,6 +3149,7 @@ impl Core {
             danger: false,
             note: None,
             names: Vec::new(),
+            limit: None,
             id: d.check,
             shown: d.shown,
         };
@@ -3156,6 +3157,7 @@ impl Core {
             DialogKind::Copy => DialogView {
                 on_conflict: Some(OnConflict::Ask),
                 note: self.replaced_is_lost(d.field.as_ref()),
+                limit: self.replace_limit(d.field.as_ref()),
                 ..plain(
                     "Copier",
                     words::transfer_prompt(Mode::Copy, &d.sources),
@@ -3165,6 +3167,7 @@ impl Core {
             DialogKind::Move => DialogView {
                 on_conflict: Some(OnConflict::Ask),
                 note: self.replaced_is_lost(d.field.as_ref()),
+                limit: self.replace_limit(d.field.as_ref()),
                 ..plain(
                     "Déplacer",
                     words::transfer_prompt(Mode::Move, &d.sources),

@@ -372,6 +372,9 @@ pub struct DialogView {
     pub note: Option<String>,
     /// The names the note is about.
     pub names: Vec<String>,
+    /// Copy or Move to a server: what « Remplacer » cannot promise there, the same data as a
+    /// conflict's (`null` elsewhere, and on a server whose rename refuses a name taken).
+    pub limit: Option<LimitView>,
     /// The window's own number, the same as long as it is open.
     pub id: u64,
     /// What the window says, as a number: sent back with its main button, which counts only

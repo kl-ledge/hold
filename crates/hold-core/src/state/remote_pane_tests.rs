@@ -203,3 +203,48 @@ fn cards_and_the_copy_window_write_a_server_as_its_address() {
     );
     assert_eq!(core.replaced_is_lost(Some(&field(r"E:\Sauvegarde\"))), None);
 }
+
+#[test]
+fn the_copy_window_says_the_limit_of_replace_on_a_server_that_overwrites_as_data() {
+    let settings = Settings {
+        connections: json!([vps()]),
+        ..Settings::default()
+    };
+    let env = Env {
+        secrets: Arc::new(MemoryStore::default()),
+        offered: &[RemoteKind::Sftp],
+        ..Env::plain()
+    };
+    let mut core = Core::new(settings, PathBuf::from(r"D:\Projets"), env);
+    let mut feed = Feed::of(&core.start());
+    feed.batch(&mut core, vec![dir("berth")], true);
+    let tab = tab_view(&core).id;
+    let attempt = core.connection_open(tab, C1).connect[0].attempt;
+    core.on_remote_open(C1, attempt, Ok(()));
+    let field = |value: &str| crate::ops::view::FieldView {
+        value: value.to_string(),
+        select: [0, 0],
+    };
+    let there = field(r"<sftp c1>/var/www/site\");
+    let said = Some(crate::ops::view::LimitView {
+        kind: LimitKind::Overwrites,
+        server: "vps-prod".into(),
+        send_back: false,
+    });
+    // (not known yet: said, as the engine does)
+    assert_eq!(core.replace_limit(Some(&there)), said);
+    core.on_remote_names(C1, attempt, true);
+    assert_eq!(core.replace_limit(Some(&there)), said);
+    assert_eq!(
+        serde_json::to_value(core.replace_limit(Some(&there))).unwrap(),
+        json!({ "kind": "overwrites", "server": "vps-prod", "sendBack": false })
+    );
+    // a late answer is not taken
+    core.on_remote_names(C1, attempt + 7, false);
+    assert_eq!(core.replace_limit(Some(&there)), said);
+    // its rename refuses a name taken: « Remplacer » promises, nothing said
+    core.on_remote_names(C1, attempt, false);
+    assert_eq!(core.replace_limit(Some(&there)), None);
+    // a disk: nothing
+    assert_eq!(core.replace_limit(Some(&field(r"E:\Sauvegarde\"))), None);
+}

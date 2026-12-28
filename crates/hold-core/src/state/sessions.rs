@@ -180,6 +180,9 @@ struct Live {
     typed: Option<(Secret, bool)>,
     /// « Garder … comme connexion » is offered.
     keep: bool,
+    /// Its rename overwrites a name taken, as the engine found once it opened (spec l.311);
+    /// `None` until it says.
+    overwrites: Option<bool>,
 }
 
 impl Live {
@@ -240,6 +243,7 @@ impl Core {
                 ask: None,
                 typed: None,
                 keep: false,
+                overwrites: None,
             },
         );
         self.connect(at.connection, None, None, fx);
@@ -286,6 +290,45 @@ impl Core {
                 step: Some(step.to_string()),
             };
         }
+    }
+
+    /// What the engine found of the session of `id`, `attempt`, once open: whether its rename
+    /// overwrites a name taken. Late: nothing.
+    pub fn on_remote_names(&mut self, id: ConnectionId, attempt: u64, overwrites: bool) -> Effects {
+        if let Some(live) = self.sessions.live.get_mut(&id)
+            && live.attempt == attempt
+        {
+            live.overwrites = Some(overwrites);
+        }
+        Effects::default()
+    }
+
+    /// Under « Si un fichier existe » of the Copy or Move window whose destination is on a
+    /// server: what « Remplacer » cannot promise there, as data (spec l.311 and l.314). Said
+    /// unless the server's session found its rename refuses a name taken (not known: said, as
+    /// the engine does).
+    pub(crate) fn replace_limit(
+        &self,
+        field: Option<&crate::ops::view::FieldView>,
+    ) -> Option<crate::ops::view::LimitView> {
+        let typed = field?.value.trim().trim_end_matches('\\');
+        let at = RemoteLocation::from_path(std::path::Path::new(typed))?;
+        let known = self
+            .sessions
+            .live
+            .get(&at.connection)
+            .and_then(|l| l.overwrites);
+        if known == Some(false) {
+            return None;
+        }
+        Some(crate::ops::view::LimitView {
+            kind: super::LimitKind::Overwrites,
+            server: self
+                .book
+                .find(at.connection)
+                .map_or_else(|| at.connection.to_string(), |c| c.name.clone()),
+            send_back: false,
+        })
     }
 
     /// The engine's answer for the session of `id`, `attempt`. Open, the listings that wait
@@ -631,6 +674,7 @@ impl Core {
                         ask: None,
                         typed: None,
                         keep: false,
+                        overwrites: None,
                     },
                 );
             }

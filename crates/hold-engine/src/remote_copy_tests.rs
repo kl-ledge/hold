@@ -716,15 +716,20 @@ fn a_link_to_a_folder_on_the_server_is_never_gone_into_by_a_copy() {
 
 /// The limits the conflict questions of a copy of `a.txt` to `dest` carry.
 fn limits_asked(s: &Setup, dest: PathBuf, name: &str) -> Vec<Option<ReplaceLimit>> {
+    limits_asked_by(s, dest, name, OnConflict::Ask)
+}
+
+/// The limits of the questions a copy of `a.txt` to `dest` asks under `rule`, each answered
+/// « Ignorer ».
+fn limits_asked_by(
+    s: &Setup,
+    dest: PathBuf,
+    name: &str,
+    rule: OnConflict,
+) -> Vec<Option<ReplaceLimit>> {
     let dir = scratch_dir(name);
     fs::write(dir.join("a.txt"), b"mine").unwrap();
-    let work = transfer(
-        Mode::Copy,
-        dir.join("a.txt"),
-        "a.txt",
-        dest,
-        OnConflict::Ask,
-    );
+    let work = transfer(Mode::Copy, dir.join("a.txt"), "a.txt", dest, rule);
     let asked = Arc::new(Mutex::new(Vec::new()));
     let seen = asked.clone();
     let ctl = OpCtl::answering(move |list| {
@@ -770,4 +775,39 @@ fn replacing_on_a_server_that_overwrites_carries_its_limit() {
         })]
     );
     assert_eq!(s.server.file("/srv/a.txt").unwrap(), b"there");
+}
+
+#[test]
+fn replace_chosen_beforehand_on_a_server_that_overwrites_is_asked_with_its_limit() {
+    let s = setup();
+    s.server.put("/srv/a.txt", b"there");
+    s.server.set_overwrites(true);
+    let asked = limits_asked_by(&s, at("/srv"), "replace-overwrites", OnConflict::Replace);
+    assert_eq!(
+        asked,
+        [Some(ReplaceLimit {
+            kind: LimitKind::Overwrites,
+            connection: ConnectionId::Saved(1),
+            send_back: false,
+        })],
+        "one question"
+    );
+    assert_eq!(
+        s.server.file("/srv/a.txt").unwrap(),
+        b"there",
+        "nothing overwritten"
+    );
+    // « Garder les deux » chosen beforehand stays without a question
+    let kept = limits_asked_by(&s, at("/srv"), "keep-overwrites", OnConflict::KeepBoth);
+    assert!(kept.is_empty());
+    assert_eq!(s.server.file("/srv/a.txt").unwrap(), b"there");
+}
+
+#[test]
+fn replace_chosen_beforehand_on_a_safe_server_asks_nothing() {
+    let s = setup();
+    s.server.put("/srv/a.txt", b"there");
+    let asked = limits_asked_by(&s, at("/srv"), "replace-safe", OnConflict::Replace);
+    assert!(asked.is_empty());
+    assert_eq!(s.server.file("/srv/a.txt").unwrap(), b"mine");
 }

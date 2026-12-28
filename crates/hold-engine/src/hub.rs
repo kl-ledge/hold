@@ -1938,8 +1938,16 @@ impl Inner {
                     });
                 // (the secret goes before the state hears the answer)
                 drop(job);
+                let open = result.is_ok();
                 if let Some(inner) = me.upgrade() {
                     inner.intent(move |core| core.on_remote_open(id, attempt, result));
+                }
+                // (then whether its rename overwrites: the Copy window says it, spec l.311)
+                if open && let Some(session) = remote.session(id) {
+                    let overwrites = !session.refuses_taken_names();
+                    if let Some(inner) = me.upgrade() {
+                        inner.intent(move |core| core.on_remote_names(id, attempt, overwrites));
+                    }
                 }
             });
         if started.is_err() {
