@@ -235,7 +235,7 @@ fn describe(
     reasons.dedup();
     BadCertificate {
         host: host.to_string(),
-        name: names,
+        names,
         valid_from: day(from),
         valid_to: day(to),
         fingerprint: certificate::fingerprint(digest),
@@ -377,13 +377,14 @@ impl<'a> Cert<'a> {
         Some(cert)
     }
 
-    /// « *.autre.fr, autre.fr »: its names, else its common name.
-    fn names(&self) -> String {
-        if self.dns.is_empty() {
-            self.cn.clone().unwrap_or_default()
-        } else {
-            self.dns.join(", ")
+    /// Its names (maquette certificat-ip): its host names then its addresses, each in its
+    /// order; its common name only when it names neither.
+    fn names(&self) -> Vec<String> {
+        if self.dns.is_empty() && self.ips.is_empty() {
+            return self.cn.iter().cloned().collect();
         }
+        let ips = self.ips.iter().map(std::net::IpAddr::to_string);
+        self.dns.iter().cloned().chain(ips).collect()
     }
 }
 
@@ -516,7 +517,7 @@ mod tests {
         assert_eq!(day(c.not_after), "12/11/2026");
         assert_eq!(c.issuer, c.subject);
         assert_eq!(c.cn.as_deref(), Some("minio.maison.lan"));
-        assert_eq!(c.names(), "minio.maison.lan, *.maison.lan");
+        assert_eq!(c.names(), ["minio.maison.lan", "*.maison.lan"]);
         assert_eq!(Cert::read(b"pas un certificat"), None);
     }
 
@@ -535,7 +536,7 @@ mod tests {
             bad.reasons,
             [
                 CertReason::WrongName {
-                    issued_for: "minio.maison.lan, *.maison.lan".into(),
+                    issued_for: vec!["minio.maison.lan".into(), "*.maison.lan".into()],
                     expected: "nas.ailleurs.fr".into()
                 },
                 CertReason::Expired {
@@ -580,7 +581,8 @@ mod tests {
         let v4: std::net::IpAddr = "192.0.2.10".parse().unwrap();
         let v6: std::net::IpAddr = "2001:db8::10".parse().unwrap();
         assert_eq!(c.ips, [v4, v6]);
-        assert_eq!(c.names(), "srv.exemple.lan");
+        // host names, then addresses (maquette certificat-ip)
+        assert_eq!(c.names(), ["srv.exemple.lan", "192.0.2.10", "2001:db8::10"]);
         assert!(Cert::read(SELF_SIGNED).unwrap().ips.is_empty());
         assert_eq!(address("[2001:db8::10]"), Some(v6));
         assert_eq!(address("srv.exemple.lan"), None);
@@ -615,7 +617,11 @@ mod tests {
                 reasons(absent),
                 [
                     CertReason::WrongName {
-                        issued_for: "srv.exemple.lan".into(),
+                        issued_for: vec![
+                            "srv.exemple.lan".into(),
+                            "192.0.2.10".into(),
+                            "2001:db8::10".into()
+                        ],
                         expected: absent.into()
                     },
                     CertReason::SelfSigned,
@@ -623,6 +629,20 @@ mod tests {
                 "{absent}"
             );
         }
+        // the window, from the certificate itself (maquette certificat-ip)
+        let bad = describe(
+            ADDRESSES,
+            "192.0.2.99",
+            secs(2027, 6, 1),
+            &CertificateError::UnknownIssuer,
+            &digest,
+            false,
+        );
+        assert_eq!(bad.title(), "Le certificat de 192.0.2.99 n'est pas valide");
+        assert_eq!(bad.name(), "srv.exemple.lan, 192.0.2.10, 2001:db8::10");
+        assert!(bad
+            .text(certificate::CertFor::Ftp)
+            .starts_with("Le certificat est émis pour srv.exemple.lan, 192.0.2.10 et 2001:db8::10, pas pour 192.0.2.99. "));
         // a certificate with names and no address is not one for an address
         let digest: [u8; 32] = Sha256::digest(SELF_SIGNED).into();
         let bad = describe(
@@ -666,7 +686,8 @@ mod tests {
                 reasons(name),
                 [
                     CertReason::WrongName {
-                        issued_for: "ip.exemple.lan".into(),
+                        // (a subjectAltName there: its common name is not one of its names)
+                        issued_for: vec!["192.0.2.20".into()],
                         expected: name.into()
                     },
                     CertReason::SelfSigned,

@@ -864,7 +864,7 @@ fn question_view(live: &Live, ask: &Ask) -> RemoteQuestion {
             view.text = plain(&bad.text(kind));
             let [one, two] = bad.fingerprint_lines();
             view.keys = vec![
-                key("Nom", &bad.name, bad.name_at_fault()),
+                key("Nom", &bad.name(), bad.name_at_fault()),
                 key("Valide", &bad.valid(), bad.dates_at_fault()),
                 key("SHA-256", &one, false),
                 key("\u{a0}", &two, false),

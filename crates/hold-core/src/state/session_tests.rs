@@ -408,14 +408,14 @@ fn a_refused_certificate_is_trusted_only_after_a_second_confirmation_and_noted()
         attempt,
         Err(Refusal::Certificate(Box::new(BadCertificate {
             host: "vps-prod.exemple.fr".into(),
-            name: "*.autre.fr".into(),
+            names: vec!["*.autre.fr".into()],
             valid_from: "13/08/2026".into(),
             valid_to: "12/11/2027".into(),
             fingerprint: fingerprint.clone(),
             reasons: vec![
                 CertReason::SelfSigned,
                 CertReason::WrongName {
-                    issued_for: "*.autre.fr".into(),
+                    issued_for: vec!["*.autre.fr".into()],
                     expected: "vps-prod.exemple.fr".into(),
                 },
             ],
