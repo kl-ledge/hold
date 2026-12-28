@@ -20,8 +20,8 @@ pub enum RemoteKind {
 /// The kinds Hold offers: a card in the choice of the kind, an address recognised, a line in
 /// the drives' window. Each view PR adds its kind (plan, « Inerte sur main »): SMB with
 /// Paramètres › Connexions, the first PR where a connection can be created; SFTP with its form,
-/// its pane and its copies.
-pub const OFFERED_KINDS: &[RemoteKind] = &[RemoteKind::Smb, RemoteKind::Sftp];
+/// its pane and its copies; FTP with its form (PR 13).
+pub const OFFERED_KINDS: &[RemoteKind] = &[RemoteKind::Smb, RemoteKind::Sftp, RemoteKind::Ftp];
 
 /// Whether `kind` is offered by `offered` (Hold's is [`OFFERED_KINDS`]; tests give theirs).
 pub fn is_offered(offered: &[RemoteKind], kind: RemoteKind) -> bool {
@@ -176,12 +176,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn smb_and_sftp_are_offered() {
-        assert_eq!(OFFERED_KINDS, &[RemoteKind::Smb, RemoteKind::Sftp]);
+    fn smb_sftp_and_ftp_are_offered() {
+        assert_eq!(
+            OFFERED_KINDS,
+            &[RemoteKind::Smb, RemoteKind::Sftp, RemoteKind::Ftp]
+        );
         for kind in RemoteKind::ALL {
             assert_eq!(
                 is_offered(OFFERED_KINDS, kind),
-                matches!(kind, RemoteKind::Smb | RemoteKind::Sftp),
+                matches!(kind, RemoteKind::Smb | RemoteKind::Sftp | RemoteKind::Ftp),
                 "{kind:?}"
             );
         }
