@@ -59,6 +59,9 @@ pub struct ConnectionsView {
     pub sessions: Vec<super::SessionView>,
     /// « Tester » in the form, and its line (PR 2c).
     pub trial: Option<super::TrialView>,
+    /// The S3 component, hold-s3.exe: installed, missing or silent, with its texts.
+    #[serde(default)]
+    pub s3: crate::remote::ComponentView,
 }
 
 /// What « Créer » or « Appliquer » of Paramètres › Connexions answers: the connection
@@ -168,6 +171,7 @@ impl Core {
             groups: self.book.groups().to_vec(),
             sessions: self.sessions_view(),
             trial: self.trial_view(),
+            s3: self.component_view(),
         }
     }
 

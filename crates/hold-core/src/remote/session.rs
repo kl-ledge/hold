@@ -56,6 +56,11 @@ pub enum Refusal {
     /// The server's TLS certificate is refused (« Le certificat de … n'est pas valide »):
     /// Hold did not connect, and trusting it notes its fingerprint in the connection.
     Certificate(Box<super::certificate::BadCertificate>),
+    /// The program that carries this kind is not installed (hold-s3.exe, beside hold.exe):
+    /// nothing was started.
+    ComponentMissing,
+    /// The program that carries this kind is there, but did not start or answer.
+    ComponentSilent,
 }
 
 /// How a session that was open is now.
@@ -278,6 +283,12 @@ pub fn refusal_alert(refusal: &Refusal, connection: &Connection) -> Option<Alert
             connection.name.clone(),
             format!(" a refusé la connexion : {why}"),
         ),
+        Refusal::ComponentMissing => {
+            alert(super::component::S3_MISSING, String::new(), String::new())
+        }
+        Refusal::ComponentSilent => {
+            alert(super::component::S3_SILENT, String::new(), String::new())
+        }
         Refusal::NeedsSecret { .. }
         | Refusal::SecretRefused
         | Refusal::UnknownHost { .. }

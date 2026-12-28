@@ -132,6 +132,20 @@ impl Core {
                 .flatten()
         });
         let attempt = self.sessions.next();
+        // (without hold-s3.exe nothing is started: the line says so at once)
+        if !self.component_ready(draft.kind()) {
+            let os_message = self.env.os_message.clone();
+            let refused = TrialFailure::Refused(Refusal::ComponentMissing);
+            let (line, spans) = failure_line(&draft, refused, &*os_message);
+            self.sessions.trial = Some(Trial {
+                attempt,
+                line: Some(line),
+                connection: draft,
+                failed: true,
+                spans,
+            });
+            return fx;
+        }
         let held = match self.held_for(&draft) {
             Held::No => false,
             Held::Same => true,
@@ -208,6 +222,15 @@ impl Core {
         if trial.attempt != attempt || trial.line.is_some() {
             return;
         }
+        let kind = trial.connection.kind();
+        let refusal = match &result {
+            Err(TrialFailure::Refused(refusal)) => Some(refusal.clone()),
+            _ => None,
+        };
+        self.component_answered(kind, refusal.as_ref());
+        let Some(trial) = self.sessions.trial.as_mut() else {
+            return;
+        };
         let ((line, spans), failed) = match result.map(Into::into) {
             Ok(tried) => (
                 success_line(&trial.connection, &tried, session_account.as_deref()),
@@ -334,6 +357,10 @@ fn failure_line(
             let line = messages::list_failed(error, Path::new(&shown), os_message)
                 .unwrap_or_else(|| plain(""));
             return (line, None);
+        }
+        // (« Tester » says it short, to fit the form's bottom line)
+        TrialFailure::Refused(Refusal::ComponentMissing) => {
+            return plain(crate::remote::component::S3_MISSING_SHORT);
         }
         TrialFailure::Refused(refusal) => refusal,
         TrialFailure::Connect(super::ConnectError::Refused) => Refusal::SecretRefused,

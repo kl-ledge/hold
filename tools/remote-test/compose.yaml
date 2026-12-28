@@ -1,7 +1,7 @@
 # The servers the remote sources are tested against (plan, « Les tests sans vrai serveur »):
-# SFTP for PR 7; S3 (MinIO) and FTP come with their PRs. Started by up.sh, never by hand: it
-# checks the subnet below is free and makes the key and password of the test accounts, which
-# never enter git (keys/).
+# SFTP for PR 7, S3 (MinIO, and Versity's gateway for If-Match) for PR 10; FTP comes with its
+# PR. Started by up.sh, never by hand: it checks the subnet below is free and makes the key and
+# password of the test accounts, which never enter git (keys/).
 #
 # The subnet is declared, never chosen by Docker, so that it never
 # collides with a network the machine already uses.
@@ -23,6 +23,53 @@ services:
     networks:
       hold-remote-test:
         ipv4_address: 10.80.15.10
+
+  s3:
+    # MinIO (S3 with If-Match, versions on request). minio/minio is no longer published on
+    # Docker Hub; Bitnami's last build of it is. The tests make their own buckets (with and
+    # without versions) under the root account; its secret key is made by up.sh.
+    image: bitnamilegacy/minio:latest@sha256:451fe6858cb770cc9d0e77ba811ce287420f781c7c1b806a386f6896471a349c
+    environment:
+      MINIO_ROOT_USER: hold
+      MINIO_ROOT_PASSWORD: "${HOLD_S3_SECRET:?run tools/remote-test/up.sh}"
+    ports:
+      - "127.0.0.1:9000:9000"
+    networks:
+      hold-remote-test:
+        ipv4_address: 10.80.15.11
+
+  s3-tls:
+    # The same MinIO over HTTPS, with a certificate that signed itself (keys/tls, made by
+    # up.sh): what Windows refuses and the person may trust by its fingerprint (spec,
+    # « Certificats TLS »).
+    image: bitnamilegacy/minio:latest@sha256:451fe6858cb770cc9d0e77ba811ce287420f781c7c1b806a386f6896471a349c
+    environment:
+      MINIO_ROOT_USER: hold
+      MINIO_ROOT_PASSWORD: "${HOLD_S3_SECRET:?run tools/remote-test/up.sh}"
+      MINIO_SCHEME: https
+    volumes:
+      - ./keys/tls:/certs:ro
+    ports:
+      - "127.0.0.1:9443:9000"
+    networks:
+      hold-remote-test:
+        ipv4_address: 10.80.15.12
+
+  s3-if-match:
+    # An S3 that honours If-Match on DeleteObject too, which the MinIO above does not (it
+    # refuses a PutObject whose ETag is wrong and deletes anyway): the spec's case « avec
+    # If-Match ». Versity's gateway on a folder of its own, under the same key as MinIO; no
+    # versions here.
+    image: versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158
+    command: ["posix", "/tmp"]
+    environment:
+      ROOT_ACCESS_KEY: hold
+      ROOT_SECRET_KEY: "${HOLD_S3_SECRET:?run tools/remote-test/up.sh}"
+    ports:
+      - "127.0.0.1:9002:7070"
+    networks:
+      hold-remote-test:
+        ipv4_address: 10.80.15.13
 
 networks:
   hold-remote-test:

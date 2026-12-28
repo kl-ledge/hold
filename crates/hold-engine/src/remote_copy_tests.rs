@@ -713,3 +713,244 @@ fn a_link_to_a_folder_on_the_server_is_never_gone_into_by_a_copy() {
     assert!(!dest.join("app/data").exists());
     assert_eq!(outcome.links, 2, "« 2 liens ignorés »");
 }
+
+/// A server that publishes in place (an S3) guaranteeing `conditions`, `/srv/a.txt` there.
+fn in_place(conditions: crate::remote::Conditions) -> Setup {
+    let s = setup();
+    s.server.set_in_place(true);
+    s.server.set_conditions(conditions);
+    s.server.put("/srv/a.txt", b"there");
+    s
+}
+
+/// Copies `a.txt` (`mine`) to `/srv`, `rule` for its name taken; what it says.
+fn send_a(s: &Setup, name: &str, rule: OnConflict) -> Outcome {
+    let dir = scratch_dir(name);
+    fs::write(dir.join("a.txt"), b"mine").unwrap();
+    let work = transfer(Mode::Copy, dir.join("a.txt"), "a.txt", at("/srv"), rule);
+    s.ops.run(&work, &ctl())
+}
+
+#[test]
+fn in_place_a_new_file_goes_under_its_name_with_no_temporary_one() {
+    let s = in_place(crate::remote::Conditions::default());
+    s.server.put("/srv/a.txt", b"x");
+    let dir = scratch_dir("in-place-new");
+    fs::write(dir.join("b.txt"), b"mine").unwrap();
+    let work = transfer(
+        Mode::Copy,
+        dir.join("b.txt"),
+        "b.txt",
+        at("/srv"),
+        OnConflict::Ask,
+    );
+    let outcome = s.ops.run(&work, &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(s.server.file("/srv/b.txt").unwrap(), b"mine");
+    assert_eq!(s.server.paths(), ["/srv", "/srv/a.txt", "/srv/b.txt"]);
+}
+
+#[test]
+fn in_place_with_if_match_the_file_is_replaced_in_one_go() {
+    let s = in_place(crate::remote::Conditions {
+        if_match: true,
+        versions: false,
+    });
+    let outcome = send_a(&s, "in-place-match", OnConflict::Replace);
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(s.server.file("/srv/a.txt").unwrap(), b"mine");
+    // (nothing put aside: the server has no rename that keeps it)
+    assert!(outcome.kept_old.is_empty());
+    assert_eq!(s.server.paths(), ["/srv", "/srv/a.txt"]);
+}
+
+#[test]
+fn in_place_a_write_between_the_control_and_the_action_is_refused() {
+    let s = in_place(crate::remote::Conditions {
+        if_match: true,
+        versions: false,
+    });
+    // (a second client writes, same size: only the ETag tells)
+    s.server.write_before_put(b"THERE");
+    let dir = scratch_dir("in-place-race");
+    fs::write(dir.join("a.txt"), b"mine").unwrap();
+    let work = transfer(
+        Mode::Copy,
+        dir.join("a.txt"),
+        "a.txt",
+        at("/srv"),
+        OnConflict::Replace,
+    );
+    let asked = Arc::new(Mutex::new(0));
+    let count = asked.clone();
+    let ctl = OpCtl::answering(move |list| {
+        *count.lock().unwrap() += list.len();
+        list.iter()
+            .map(|c| (hold_core::path::join(&c.folder, &c.name), Resolve::Skip))
+            .collect()
+    });
+    let outcome = s.ops.run(&work, &ctl);
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(*asked.lock().unwrap(), 1, "asked again, as the spec says");
+    assert_eq!(
+        s.server.file("/srv/a.txt").unwrap(),
+        b"THERE",
+        "theirs kept"
+    );
+}
+
+#[test]
+fn in_place_without_if_match_a_bucket_with_versions_is_replaced() {
+    let s = in_place(crate::remote::Conditions {
+        if_match: false,
+        versions: true,
+    });
+    let outcome = send_a(&s, "in-place-versions", OnConflict::Replace);
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(s.server.file("/srv/a.txt").unwrap(), b"mine");
+}
+
+#[test]
+fn in_place_without_conditions_nor_versions_nothing_is_replaced() {
+    let s = in_place(crate::remote::Conditions::default());
+    let outcome = send_a(&s, "in-place-none", OnConflict::Replace);
+    assert_eq!(outcome.failed.len(), 1, "{:?}", outcome.failed);
+    assert_eq!(
+        outcome.failed[0].message,
+        RemoteError::Unsupported.message()
+    );
+    assert_eq!(s.server.file("/srv/a.txt").unwrap(), b"there");
+}
+
+/// Copies `big.bin` to an S3 in memory cut after 100 Kio, which keeps what the cut left (an
+/// upload in parts) when `keep`, and abandons it meanwhile when `forget`.
+fn in_place_cut_send(name: &str, keep: bool, forget: bool) -> (Setup, Outcome) {
+    let mut s = setup();
+    s.server.set_in_place(true);
+    s.server.set_resumes(keep);
+    if forget {
+        let server = s.server.clone();
+        s.ops.pause = Box::new(move |_| {
+            server.drop_kept();
+            server.set_health(Health::Open);
+        });
+    }
+    let dir = scratch_dir(name);
+    fs::write(dir.join("big.bin"), content()).unwrap();
+    s.server.cut_at(100 * 1024);
+    let work = transfer(
+        Mode::Copy,
+        dir.join("big.bin"),
+        "big.bin",
+        at("/srv"),
+        OnConflict::Ask,
+    );
+    let outcome = s.ops.run(&work, &ctl());
+    (s, outcome)
+}
+
+#[test]
+fn in_place_a_cut_upload_goes_on_from_what_the_server_kept() {
+    let (s, outcome) = in_place_cut_send("in-place-resume", true, false);
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(outcome.restarted, 0, "resumed where it was cut");
+    assert_eq!(s.server.file("/srv/big.bin").unwrap(), content());
+    assert_eq!(
+        s.server.paths(),
+        ["/srv", "/srv/big.bin"],
+        "no temporary one"
+    );
+}
+
+#[test]
+fn in_place_a_cut_upload_starts_again_when_nothing_is_kept() {
+    for (name, keep, forget) in [
+        ("in-place-none", false, false),
+        ("in-place-gone", true, true),
+    ] {
+        let (s, outcome) = in_place_cut_send(name, keep, forget);
+        assert!(outcome.failed.is_empty(), "{name}: {:?}", outcome.failed);
+        assert_eq!(outcome.restarted, 1, "{name}: « repris depuis le début »");
+        assert_eq!(s.server.file("/srv/big.bin").unwrap(), content());
+    }
+}
+
+#[test]
+fn in_place_what_a_cut_kept_of_another_source_is_not_gone_on_from() {
+    let s = setup();
+    s.server.set_in_place(true);
+    s.server.set_resumes(true);
+    let dir = scratch_dir("in-place-other");
+    fs::write(dir.join("big.bin"), content()).unwrap();
+    s.server.cut_at(100 * 1024);
+    let work = transfer(
+        Mode::Copy,
+        dir.join("big.bin"),
+        "big.bin",
+        at("/srv"),
+        OnConflict::Ask,
+    );
+    let mut cut_for_good = OpCtl::answering(|_| Vec::new());
+    let _ = &mut cut_for_good;
+    // (cut for good: no wait left; the upload stays kept for the source as it was)
+    let mut s = s;
+    s.ops.waits = Vec::new();
+    let outcome = s.ops.run(&work, &ctl());
+    assert_eq!(outcome.failed.len(), 1);
+    // the source changes: what was kept is not its own
+    let mut other = content();
+    other[0] ^= 1;
+    fs::write(dir.join("big.bin"), &other).unwrap();
+    s.server.set_health(Health::Open);
+    s.ops.waits = vec![Duration::ZERO; 3];
+    let outcome = s.ops.run(&work, &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(s.server.file("/srv/big.bin").unwrap(), other);
+}
+
+/// Receives `big.bin` from a server whose reads resume (S3), cut after 100 Kio; when
+/// `changed`, the file is written again on the server while the connection is lost.
+fn resumed_receive(name: &str, changed: bool) -> (Outcome, std::path::PathBuf, Vec<u8>) {
+    let mut s = setup();
+    s.server.set_reads_resume(true);
+    s.server.put("/srv/big.bin", &content());
+    let mut other = content();
+    other[0] ^= 0xff;
+    if changed {
+        let (server, bytes) = (s.server.clone(), other.clone());
+        s.ops.pause = Box::new(move |_| {
+            server.put("/srv/big.bin", &bytes);
+            server.set_health(Health::Open);
+        });
+    }
+    let dir = scratch_dir(name);
+    s.server.cut_at(100 * 1024);
+    let work = transfer(
+        Mode::Copy,
+        at("/srv/big.bin"),
+        "big.bin",
+        dir.clone(),
+        OnConflict::Ask,
+    );
+    let outcome = s.ops.run(&work, &ctl());
+    let want = if changed { other } else { content() };
+    (outcome, dir, want)
+}
+
+#[test]
+fn a_cut_reception_goes_on_where_the_server_says_the_file_is_the_same() {
+    let (outcome, dir, want) = resumed_receive("receive-resumed", false);
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(outcome.restarted, 0, "gone on, not started again");
+    assert!(outcome.verified);
+    assert_eq!(fs::read(dir.join("big.bin")).unwrap(), want);
+}
+
+#[test]
+fn a_cut_reception_of_a_file_changed_meanwhile_starts_again() {
+    let (outcome, dir, want) = resumed_receive("receive-changed", true);
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(outcome.restarted, 1, "never two versions in one file");
+    assert!(outcome.verified);
+    assert_eq!(fs::read(dir.join("big.bin")).unwrap(), want);
+}

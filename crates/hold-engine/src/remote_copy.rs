@@ -33,7 +33,7 @@ use hold_core::state::{Conflict, Facts, RoomChoice};
 use sha2::{Digest, Sha256};
 
 use crate::ops::OpCtl;
-use crate::remote::{RemoteError, Session};
+use crate::remote::{PutWhen, RemoteError, Session};
 use crate::remote_journal::{Journal, Stage, Step};
 use crate::remote_ops::{RemoteOps, join, last_name};
 
@@ -464,6 +464,9 @@ impl<'a> Run<'a> {
         name: &str,
         replace: Option<Stamp>,
     ) -> Result<FileDone, RemoteError> {
+        if session.publishes_in_place() {
+            return self.publish_in_place(from, session, folder, name, replace);
+        }
         let size = fs::metadata(from).map_err(|e| local(&e))?.len();
         let start = self.progress.bytes;
         let mut done = FileDone::default();
@@ -573,6 +576,124 @@ impl<'a> Run<'a> {
         Ok(done)
     }
 
+    /// Sends the file `from` (on the disk) to `folder` on a server that publishes in place (S3),
+    /// under `name`: in one write, with neither a temporary name nor an old file put aside (spec,
+    /// « Remplacer, publier, annuler »). A new file is never written over one there. A file
+    /// replaced must still be the one the question showed; then it is replaced on condition of
+    /// its ETag (`If-Match`), or without where the bucket keeps the versions. Neither: nothing is
+    /// replaced, until the confirmation the spec asks for exists.
+    fn publish_in_place(
+        &mut self,
+        from: &Path,
+        session: &Arc<dyn Session>,
+        folder: &str,
+        name: &str,
+        replace: Option<Stamp>,
+    ) -> Result<FileDone, RemoteError> {
+        let size = fs::metadata(from).map_err(|e| local(&e))?.len();
+        let target = join(folder, name);
+        let mut old_etag = None;
+        let if_match = match replace {
+            None => None,
+            Some(was) => {
+                // (the file there is still the one the question showed: else asked again)
+                let etag = match session.tag(&target)? {
+                    Some((now, etag)) if unchanged(&was, &now) => etag,
+                    _ => return Err(RemoteError::Changed),
+                };
+                old_etag = Some(etag.clone());
+                let can = session.conditions(folder);
+                if can.if_match {
+                    Some(Some(etag))
+                } else if can.versions {
+                    // (the old one stays in the bucket as a version: nothing is lost)
+                    Some(None)
+                } else {
+                    return Err(RemoteError::Unsupported);
+                }
+            }
+        };
+        // (noted before it is written: a cut is settled at the reconnection)
+        let hash = local_hash(from, size).map_err(|e| local(&e))?;
+        if let Some(connection) = self.to {
+            self.journal
+                .note(Step {
+                    connection,
+                    folder: folder.to_string(),
+                    name: name.to_string(),
+                    temp: String::new(),
+                    aside: None,
+                    hash: Some(hash),
+                    stage: Stage::InPlace,
+                    old_etag: old_etag.clone(),
+                })
+                .map_err(|e| local(&e))?;
+        }
+        let when = match if_match {
+            None => PutWhen::Absent,
+            Some(Some(etag)) => PutWhen::Etag(etag),
+            Some(None) => PutWhen::Anything,
+        };
+        // (the source's identity: an upload cut goes on only for the same bytes, spec l.281)
+        let key: String = hash.iter().map(|b| format!("{b:02x}")).collect();
+        let start = self.progress.bytes;
+        let mut done = FileDone::default();
+        let mut tries = 0;
+        let mut at = 0u64;
+        loop {
+            let ctl = self.ctl;
+            let mut file = File::open(from).map_err(|e| local(&e))?;
+            file.seek(SeekFrom::Start(at)).map_err(|e| local(&e))?;
+            let written = {
+                let mut data = Counted {
+                    inner: file,
+                    run: self,
+                };
+                session.put_resumable(&target, &when, &key, at, &mut data, &|| ctl.cancelled())
+            };
+            match written {
+                Ok(_) => break,
+                Err(RemoteError::Lost) if self.wait_again(&mut tries) => {
+                    // (what the server kept of it, else from the start: « repris depuis le
+                    // début »)
+                    self.progress.bytes = start;
+                    match session.resumable(&target, &key) {
+                        Some(kept) if kept <= size => {
+                            at = kept;
+                            self.progress.bytes += kept;
+                        }
+                        _ => {
+                            at = 0;
+                            done.restarted = true;
+                        }
+                    }
+                }
+                Err(e) => {
+                    self.progress.bytes = start;
+                    // (cut for good: the journal keeps it, for the reconnection; refused:
+                    // nothing was written)
+                    if e != RemoteError::Lost {
+                        self.forget(folder, name);
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        self.forget(folder, name);
+        // the file done: checked by the SHA-256 the service keeps, else by its size
+        let there = session.stat(&target)?.map_or(0, |s| s.size);
+        if there != size {
+            return Err(RemoteError::Other(messages::copy_differs(name)));
+        }
+        if let Some(h) = session.check_file(&target, size) {
+            if h != hash {
+                return Err(RemoteError::Other(messages::copy_differs(name)));
+            }
+            done.verified = true;
+        }
+        Ok(done)
+    }
+
     /// Notes in the journal the step about to be sent for `name` in `folder`.
     fn note(
         &mut self,
@@ -595,6 +716,7 @@ impl<'a> Run<'a> {
                 aside: aside.map(str::to_string),
                 hash,
                 stage,
+                old_etag: None,
             })
             .map_err(|e| local(&e))
     }
@@ -629,8 +751,10 @@ impl<'a> Run<'a> {
         Err(RemoteError::Exists)
     }
 
-    /// Receives the file `path` from a server into the file `to` on the disk, made new: never
-    /// resumed. Gives the hash of what was received.
+    /// Receives the file `path` from a server into the file `to` on the disk, made new. A cut
+    /// goes on from the bytes received where the server can say the file did not change
+    /// ([`Session::reads_resume`], S3); else, or the file changed, it starts again. Gives the
+    /// hash of what was received.
     fn receive(
         &mut self,
         session: &Arc<dyn Session>,
@@ -645,24 +769,40 @@ impl<'a> Run<'a> {
             .map_err(|e| local(&e))?;
         let mut tries = 0;
         let mut restarted = false;
+        let mut hasher = Sha256::new();
+        let mut from = 0;
         loop {
             let ctl = self.ctl;
             let mut out = Hashed {
                 inner: &mut file,
-                hasher: Sha256::new(),
+                hasher,
                 run: self,
             };
-            let got = session.read(path, 0, &mut out, &|| ctl.cancelled());
-            let hash: [u8; 32] = out.hasher.finalize().into();
-            match got {
-                Ok(_) => return Ok((hash, restarted)),
+            let got = session.read(path, from, &mut out, &|| ctl.cancelled());
+            hasher = out.hasher;
+            let again = match got {
+                Ok(_) => return Ok((hasher.finalize().into(), restarted)),
                 Err(RemoteError::Lost) if self.wait_again(&mut tries) => {
-                    self.progress.bytes = start;
-                    file.set_len(0).map_err(|e| local(&e))?;
-                    file.seek(SeekFrom::Start(0)).map_err(|e| local(&e))?;
-                    restarted = true;
+                    let at = file.stream_position().map_err(|e| local(&e))?;
+                    if session.reads_resume() {
+                        // (the bytes received stay; the rest only while the file is the same)
+                        from = at;
+                        false
+                    } else {
+                        true
+                    }
                 }
+                // changed since its read began: never two versions in one file
+                Err(RemoteError::Changed) if from > 0 => true,
                 Err(e) => return Err(e),
+            };
+            if again {
+                self.progress.bytes = start;
+                file.set_len(0).map_err(|e| local(&e))?;
+                file.seek(SeekFrom::Start(0)).map_err(|e| local(&e))?;
+                hasher = Sha256::new();
+                from = 0;
+                restarted = true;
             }
         }
     }

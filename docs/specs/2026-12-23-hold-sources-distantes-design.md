@@ -326,7 +326,7 @@ Deux choses différentes : **savoir** qu'un fichier n'a pas changé (une identit
 
 ### Tests des garanties
 
-Contre des serveurs en conteneurs et MinIO (avec et sans `If-Match`, avec et sans versions), avec un mandataire réseau qui coupe à la demande et un second client qui écrit :
+Contre des serveurs en conteneurs ~~et MinIO (avec et sans `If-Match`, avec et sans versions)~~, dont un S3 qui respecte `If-Match` à l'écriture et à la suppression (en test : Versity S3 Gateway) et un S3 qui ne le respecte pas à la suppression (en test : MinIO, qui supprime malgré un mauvais ETag), avec et sans versions *(correction de fait, constatée le 2026-12-28 : MinIO refuse une écriture à mauvais ETag mais supprime quand même ; il ne donne donc que le cas sans `If-Match`)*, avec un mandataire réseau qui coupe à la demande et un second client qui écrit :
 - contenu changé **à taille et date égales** : pendant une coupure (pas de reprise), dans le temporaire d'un envoi SFTP (pas de reprise), après une publication coupée (état indéterminé, rien supprimé) ;
 - écriture du second client **entre le contrôle et l'action** : F6 depuis SFTP (rien supprimé seul), remplacement SFTP et FTP (ancien gardé, jamais supprimé seul), S3 avec `If-Match` (refusé), S3 sans (confirmation montrée, puis relecture de l'ETag) ;
 - écriture du second client **à taille et date égales**, et **entre un hachage `check-file` et une suppression** : l'ancien mis de côté n'est jamais supprimé sans le bouton ; renvois F4 répétés sur SFTP et FTP (un ancien gardé par renvoi) ;
