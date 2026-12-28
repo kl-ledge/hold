@@ -163,7 +163,7 @@ Le compte, le mot de passe et l'adresse de chaque serveur sont donnés à celui 
 | 7.5 | F4 sur SFTP ou FTP, quatre renvois, fermer l'éditeur | « … renvoyé 4 fois · 4 anciens gardés sur vps-prod » et « Supprimer les 4 anciens… » | |
 | 7.6 | Fermer Hold avec une copie modifiée non renvoyée | La question de la maquette `fermeture-non-renvoyes`, avant « Des copies sont en cours » ; Échap vaut « Garder la copie » | |
 | 7.7 | Tuer Hold (Gestionnaire des tâches) pendant une édition, le relancer | « Modifications non renvoyées » avec la copie ; maquettes `NonRenvoyes`, `non-renvoyes-etats` | |
-| 7.8 | « Renvoyer… » dans cette fenêtre | « Renvoi à vps-prod… », boutons grisés pendant le renvoi | |
+| 7.8 | « Renvoyer… » dans cette fenêtre | « Renvoi à vps-prod… » ; pendant le renvoi, « Abandonner… » et « Renvoyer… » sont grisés, « Ouvrir la copie » et « Garder pour plus tard » restent actifs (ce dernier ferme la fenêtre, le renvoi continue) | |
 | 7.9 | Supprimer la connexion de l'édition, puis relancer Hold | « Sa connexion a été supprimée : Hold ne sait plus vers quel serveur le renvoyer. » | |
 | 7.10 | Effacer la copie d'édition de son dossier, puis relancer Hold | « La copie n'est plus dans son dossier : il n'y a rien à renvoyer. » | |
 
