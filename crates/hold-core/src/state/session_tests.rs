@@ -755,6 +755,29 @@ fn f5_into_the_folder_it_is_in_on_such_a_server_says_the_same() {
     );
 }
 
+#[test]
+fn a_ctrl_drop_into_the_folder_it_is_in_on_such_a_server_says_the_same() {
+    use crate::dnd::DropKeys;
+    let (mut core, _) = core();
+    on_vps_file(&mut core, &["index.html", "site.css"], "site.css");
+    let tab = tab_view(&core).id;
+    let ctrl = DropKeys {
+        ctrl: true,
+        shift: false,
+        alt: false,
+    };
+    let items = vec![(www("/var/www/css/site.css"), false)];
+    let fx = core.on_drop(tab, None, items, ctrl);
+    assert!(fx.ops.is_empty(), "nothing started");
+    assert_eq!(
+        tab_view(&core).alert.map(|a| a.text()).as_deref(),
+        Some(
+            "vps-prod ne sait pas dupliquer un fichier : copiez-le vers l'autre volet, puis \
+             renvoyez-le."
+        )
+    );
+}
+
 /// A copy of the person through vps-prod, under way.
 fn copy_through_vps(core: &mut Core) -> crate::ops::OpId {
     core.act(crate::keymap::Action::Down, 10, 1); // (off `..`)

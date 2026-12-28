@@ -590,7 +590,13 @@ impl Core {
             .into_iter()
             .partition(|s| path::parent(&s.path).is_some_and(|parent| path::same(&parent, &dir)));
         let mut works = Vec::new();
-        if !here.is_empty() && !cut {
+        // (on SFTP or FTP nothing duplicates: Shift F5's words, the others still pasted)
+        let refused = (!here.is_empty() && !cut)
+            .then(|| self.duplicate_refusal(&dir))
+            .flatten();
+        if let Some(text) = &refused {
+            self.say(p, t, text);
+        } else if !here.is_empty() && !cut {
             works.push(Work::Duplicate {
                 sources: here,
                 name: None,

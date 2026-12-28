@@ -557,7 +557,7 @@ impl Core {
 
     /// Why nothing can be duplicated in `folder`: a folder of a server that cannot copy on
     /// itself (SFTP, FTP), with the spec's words; `None` elsewhere (the disk, S3).
-    fn duplicate_refusal(&self, folder: &Path) -> Option<String> {
+    pub(super) fn duplicate_refusal(&self, folder: &Path) -> Option<String> {
         use crate::remote::kind::refusal;
         use crate::remote::{RemoteKind, RemoteLocation};
         let at = RemoteLocation::from_path(folder).filter(|at| at.kind != RemoteKind::S3)?;
