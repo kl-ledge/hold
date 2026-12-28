@@ -137,7 +137,9 @@ fn a_session_cut_is_said_lost_then_open_again_as_it_answers() {
     let state = |s: &Snapshot| s.connections.sessions.first().map(|v| v.state.clone());
     until(&rx, |s| state(s) == Some(SessionState::Open));
     remote.set_health(hold_core::remote::Health::Lost { tries: 1 });
-    until(&rx, |s| matches!(state(s), Some(SessionState::Lost { tries: 1 })));
+    until(&rx, |s| {
+        matches!(state(s), Some(SessionState::Lost { tries: 1 }))
+    });
     remote.set_health(hold_core::remote::Health::Open);
     until(&rx, |s| state(s) == Some(SessionState::Open));
 }

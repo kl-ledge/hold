@@ -3365,9 +3365,10 @@ fn watch_health(
     id: hold_core::remote::ConnectionId,
     session: Arc<dyn crate::remote::Session>,
 ) {
-    let same = |s: &Arc<dyn crate::remote::Session>| {
-        std::ptr::eq(Arc::as_ptr(s).cast::<()>(), Arc::as_ptr(&session).cast::<()>())
-    };
+    // (the session by its address: « Reconnecter » puts another one under the same id)
+    let mine = Arc::as_ptr(&session).cast::<()>().addr();
+    let same =
+        move |s: &Arc<dyn crate::remote::Session>| Arc::as_ptr(s).cast::<()>().addr() == mine;
     let _ = std::thread::Builder::new()
         .name("hold-remote-health".into())
         .spawn(move || {
