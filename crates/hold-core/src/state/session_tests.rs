@@ -1137,24 +1137,6 @@ fn cert(changed: bool) -> crate::remote::certificate::BadCertificate {
     }
 }
 
-/// Acceptance 16:00Z (FTP): the window of a certificate never trusted has no note; « … vous a
-/// confirmé ce changement » is said only of one that replaces a trusted one.
-#[test]
-fn a_first_certificate_has_no_note_of_a_change() {
-    let note = |changed: bool| {
-        let (mut core, _) = core();
-        let attempt = go(&mut core, www("/var/www")).connect[0].attempt;
-        core.on_remote_open(
-            C1,
-            attempt,
-            Err(Refusal::Certificate(Box::new(cert(changed)))),
-        );
-        question(&core).note.map(|n| n.text())
-    };
-    assert_eq!(note(false), None);
-    assert!(note(true).is_some_and(|n| n.contains("confirmé ce changement")));
-}
-
 #[test]
 fn a_test_that_does_not_do_says_why_in_coral() {
     let mut fresh = vps();

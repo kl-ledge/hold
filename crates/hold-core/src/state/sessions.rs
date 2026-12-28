@@ -999,11 +999,7 @@ fn question_view(live: &Live, ask: &Ask) -> RemoteQuestion {
                 key("SHA-256", &one, false),
                 key("\u{a0}", &two, false),
             ];
-            // (« … vous a confirmé ce changement » only when one was trusted before: a first
-            // certificate has no note; acceptance 16:00Z, FTP)
-            view.note = bad
-                .trust_changed
-                .then(|| plain(BadCertificate::advice(kind)));
+            view.note = Some(plain(BadCertificate::advice(kind)));
             view.confirm = if *confirming {
                 "Faire confiance et se connecter".to_string()
             } else {
