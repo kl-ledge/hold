@@ -68,7 +68,14 @@ fn at(path: &str) -> PathBuf {
 
 /// A folder of its own on this PC, emptied.
 fn scratch_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("hold-remote-copy-{name}-{}", std::process::id()));
+    // (a number of its own: two tests of one name never share a folder, nor delete it under
+    // each other when they run at once)
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "hold-remote-copy-{name}-{}-{n}",
+        std::process::id()
+    ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
@@ -848,7 +855,7 @@ fn in_place_without_if_match_a_bucket_with_versions_is_replaced() {
 #[test]
 fn in_place_without_conditions_nor_versions_nothing_is_replaced() {
     let s = in_place(crate::remote::Conditions::default());
-    let outcome = send_a(&s, "in-place-none", OnConflict::Replace);
+    let outcome = send_a(&s, "in-place-no-conditions", OnConflict::Replace);
     assert_eq!(outcome.failed.len(), 1, "{:?}", outcome.failed);
     assert_eq!(
         outcome.failed[0].message,
