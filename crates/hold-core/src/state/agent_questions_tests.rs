@@ -61,6 +61,7 @@ fn shown(core: &Core) -> Option<OpId> {
         | QuestionView::Room { op, .. }
         | QuestionView::SendBack { op, .. }
         | QuestionView::Streams { op, .. }
+        | QuestionView::ReplaceConfirm { op, .. }
         | QuestionView::Delete { op, .. } => Some(op),
         QuestionView::UnsentAbandon { .. } => None,
     })

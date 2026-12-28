@@ -1931,6 +1931,22 @@ export type QuestionView =
   | { kind: "room"; op: number; text: string }
   | { kind: "streams"; op: number; text: string }
   /**
+   * « Remplacer sur ovh-perso » (maquette `remplacer-sans-condition`): « Remplacer » toward a server that cannot promise it, asked
+   * once for the files of a copy. `files`: one file with its size and date, or the names (5 at most past 6), `more` after them.
+   * Buttons: `replace`, « Garder les deux » when `keepBoth`, « Annuler », the default. `ask`: the box of a send back of F4.
+   */
+  | {
+      kind: "replaceConfirm";
+      op: number;
+      title: string;
+      text: string;
+      files: string[];
+      more: string | null;
+      replace: string;
+      keepBoth: boolean;
+      ask: string | null;
+    }
+  /**
    * « Renvoyer nginx.conf → vps-prod » (F4 on a server's file, PR 8b1): the file may have changed there. `why`: it changed, or
    * Hold cannot know (`note` says why, in secondary ink). Buttons: `replace`, « Garder les deux » (under `freeName`), « Annuler »,
    * the default.
