@@ -40,6 +40,20 @@ Validée comme proposée, avec cette règle (précision de hold-pc) :
 - Exemple : SAN `IP:192.0.2.20` et CN `ip.exemple.lan`, joint par `ip.exemple.lan` : « Le certificat est émis pour
   192.0.2.20, pas pour ip.exemple.lan. »
 
+## Deux cas précisés, validés par le propriétaire (2026-12-28)
+
+Relevés par hold-pc sur `feat/remote-tls-ip` (pilot-lead, `qitem-20261228071330-64975ceb897b55cf`). Sans
+nouvelle capture : seuls des textes changent.
+
+- **Quatre noms** : le texte s'accorde au singulier, « … émis pour srv.exemple.lan, www.exemple.lan, 192.0.2.10
+  et 1 autre, pas pour 192.0.2.99. » La règle des trois premiers noms ne change pas.
+- **Noms illisibles** (Hold ne lit pas les noms du certificat, mais la vérification refuse le nom) :
+  - la raison est « Le certificat n'est pas émis pour 192.0.2.99. », puis la suite habituelle, « Hold ne s'est pas
+    connecté, et ne passe jamais en FTP sans chiffrement à votre place. » ;
+  - la ligne « Nom » reste et dit « Noms illisibles », en Geist 12 px, encre secondaire, pas en mono : ce n'est pas
+    un nom. Ni absente (le cadre sauterait), ni vide (on croirait à un défaut d'affichage) ;
+  - le reste ne change pas : le titre, « Valide », l'empreinte, le texte de confiance et les boutons.
+
 ## Captures (`captures/`, sombre et clair)
 
 | Capture | Ce qu'elle montre |
