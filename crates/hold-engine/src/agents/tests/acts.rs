@@ -155,6 +155,7 @@ impl Fake {
                 },
                 mismatched: false,
                 free_name: "a (2).txt".into(),
+                limit: None,
             }]);
             Outcome {
                 cancelled: answer.is_none(),

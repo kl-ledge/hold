@@ -180,6 +180,7 @@ fn conflicts_and_room_use_lot_3_windows() {
             there: THERE,
             mismatched: false,
             free_name: "lisez (2).txt".into(),
+            limit: None,
         }],
     );
     let question = core.snapshot().ops.question.unwrap();
@@ -220,6 +221,7 @@ fn redo_extracts_again() {
         there: THERE,
         mismatched: false,
         free_name: "lisez (2).txt".into(),
+        limit: None,
     };
     core.on_op_conflicts(job.id, vec![conflict]);
     core.answer_conflict(job.id, 0, ConflictChoice::Replace, false);

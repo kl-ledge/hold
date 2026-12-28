@@ -26,6 +26,7 @@
     "danger": false,
     "note": "Hold les passe à Windows, comme l'Explorateur : ils servent ensuite pour tous les partages de ce serveur.",
     "names": [],
+    "limit": null,
     "id": 1,
     "shown": 1
   },
@@ -53,6 +54,7 @@
     "danger": false,
     "note": "Hold les passe à Windows, comme l'Explorateur : ils servent ensuite pour tous les partages de ce serveur.",
     "names": [],
+    "limit": null,
     "id": 1,
     "shown": 1
   }

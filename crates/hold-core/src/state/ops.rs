@@ -35,7 +35,7 @@ use crate::ops::queue::{Lanes, Queue};
 use crate::ops::undo::{History, Record, inverse};
 use crate::ops::view::{
     ApprovalItem, CardAction, CardState, DialogKind, DialogView, FieldView, FormatView, Indicator,
-    KeptKind, OpCard, OpsView, OpsWindow, QuestionView,
+    KeptKind, LimitView, OpCard, OpsView, OpsWindow, QuestionView,
 };
 use crate::ops::{
     About, ArchiveEdit, Done, Failure, Mode, OnConflict, OpId, Outcome, Progress, Resolve,
@@ -159,6 +159,34 @@ pub struct Conflict {
     pub mismatched: bool,
     /// The name « Garder les deux » would give (`rapport (2).pdf`).
     pub free_name: String,
+    /// What « Remplacer » cannot promise at a server's destination; `None` where it can.
+    pub limit: Option<ReplaceLimit>,
+}
+
+/// What « Remplacer » cannot promise on the server of a copy's destination (spec, « Remplacer,
+/// publier, annuler »): data only, the view words it. « Remplacer » is then confirmed for each
+/// copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReplaceLimit {
+    /// Why.
+    pub kind: LimitKind,
+    /// The server: the connection of the destination.
+    pub connection: crate::remote::ConnectionId,
+    /// The copy is a send back of F4 (« Renvoyer »): the window offers « Ne plus demander pour
+    /// <nom> jusqu'à la fin de cette édition ».
+    pub send_back: bool,
+}
+
+/// Why « Remplacer » cannot promise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LimitKind {
+    /// SFTP or FTP whose rename overwrites a name taken: an entry made under the name by someone
+    /// else during the send could be overwritten (spec l.311).
+    Overwrites,
+    /// S3 that neither replaces on condition (`If-Match`) nor keeps versions: a change made to
+    /// the file between the question and the end of the send is lost (spec l.314).
+    NoConditions,
 }
 
 /// Ask what the recycle bin refuses of `paths` (a network drive, a USB key, an item larger
@@ -488,6 +516,17 @@ pub(crate) struct Ops {
     pub(super) unsent: super::unsent::UnsentState,
 }
 
+impl Ops {
+    /// What the open Copy, Move or Compress window's destination field holds, if one is open.
+    pub(super) fn dialog_target(&self) -> Option<&str> {
+        self.dialog
+            .as_ref()?
+            .field
+            .as_ref()
+            .map(|f| f.value.as_str())
+    }
+}
+
 /// A Ctrl Z waiting for the « Supprimer définitivement » window (sources distantes).
 #[derive(Debug)]
 struct UndoDelete {
@@ -563,8 +602,14 @@ impl Core {
             Action::CopyToOther if self.in_archive(p, t) => {
                 self.copy_out(p, t, self.selection(p, t));
             }
-            Action::CopyToOther => self.open_transfer(p, t, Mode::Copy),
-            Action::MoveToOther => self.open_transfer(p, t, Mode::Move),
+            Action::CopyToOther => {
+                self.open_transfer(p, t, Mode::Copy);
+                self.ask_names_for_dialog(fx);
+            }
+            Action::MoveToOther => {
+                self.open_transfer(p, t, Mode::Move);
+                self.ask_names_for_dialog(fx);
+            }
             Action::Compress => self.open_compress(p, t),
             Action::Unpack => self.open_unpack(p, t),
             Action::CheckArchive => self.check_archives(p, t, fx),
@@ -3376,6 +3421,14 @@ impl Core {
                     },
                     for_rest: words::for_the_rest(others),
                     refusal: refusal.clone(),
+                    limit: c.limit.map(|l| LimitView {
+                        kind: l.kind,
+                        // (the connection gone since: its number, rather than nothing)
+                        server: self
+                            .connection(l.connection)
+                            .map_or_else(|| l.connection.to_string(), |c| c.name.clone()),
+                        send_back: l.send_back,
+                    }),
                 }
             }
         }
@@ -3404,6 +3457,7 @@ impl Core {
             danger: false,
             note: None,
             names: Vec::new(),
+            limit: None,
             id: d.check,
             shown: d.shown,
         };
@@ -3411,6 +3465,7 @@ impl Core {
             DialogKind::Copy => DialogView {
                 on_conflict: Some(OnConflict::Ask),
                 note: self.replaced_is_lost(d.field.as_ref()),
+                limit: self.replace_limit(d.field.as_ref()),
                 ..plain(
                     "Copier",
                     words::transfer_prompt(Mode::Copy, &d.sources),
@@ -3420,6 +3475,7 @@ impl Core {
             DialogKind::Move => DialogView {
                 on_conflict: Some(OnConflict::Ask),
                 note: self.replaced_is_lost(d.field.as_ref()),
+                limit: self.replace_limit(d.field.as_ref()),
                 ..plain(
                     "Déplacer",
                     words::transfer_prompt(Mode::Move, &d.sources),
