@@ -77,6 +77,7 @@ export function Pane({
   drives = [],
   connections = NO_CONNECTIONS,
   offeredKinds = [],
+  connectionsSettings = false,
   drivesOpen = false,
   onDrives = () => {},
   favorites = [],
@@ -106,6 +107,8 @@ export function Pane({
   connections?: ConnectionsView;
   /** The remote kinds offered: a connection of another kind has no line. */
   offeredKinds?: readonly RemoteKind[];
+  /** Paramètres › Connexions exists: the drives' window has « Nouvelle connexion… », « Gérer les connexions… » and F4. */
+  connectionsSettings?: boolean;
   drivesOpen?: boolean;
   onDrives?: (open: boolean) => void;
   favorites?: readonly FavoriteView[];
@@ -200,6 +203,7 @@ export function Pane({
           path={tab.path}
           connections={connections}
           offered={offeredKinds}
+          manage={connectionsSettings}
           pane={name}
           left={left}
           onClose={close}

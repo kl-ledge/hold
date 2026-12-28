@@ -6,6 +6,7 @@ import { ColorRulesList } from "./colorRules";
 import { Columns } from "./columns";
 import { TagNames } from "./tags";
 import { KEYS_LEAD } from "./keys";
+import { CONNECTIONS_LEAD, CONNECTIONS_LEAD_SHOWN } from "./connections";
 import { archives, copies, favorites, search, viewer } from "./more";
 import { ACCENT_TINTS } from "../lib/accent";
 import { effectiveTerminal, HOSTS, knownSections, sameDistro, scaleText, shellName, SIDEBAR_FOLDERS, sortText, UI_SCALES } from "./facts";
@@ -74,6 +75,8 @@ export interface Section {
   name: string;
   /** The sentence under the title: what it sets. */
   lead: string;
+  /** The lead as shown, when some of its words are drawn apart (Connexions: `\\serveur` in Geist Mono); `lead` stays its text. */
+  leadShown?: ReactNode;
   blocks: (ctx: SectionContext) => Block[];
   /** « Rétablir cette rubrique » is offered (not in Favoris). */
   reset: boolean;
@@ -82,7 +85,19 @@ export interface Section {
 }
 
 export type SectionId =
-  "general" | "display" | "panes" | "sidebar" | "favorites" | "keys" | "copies" | "search" | "commandLine" | "archives" | "viewer" | "about";
+  | "general"
+  | "display"
+  | "panes"
+  | "connections"
+  | "sidebar"
+  | "favorites"
+  | "keys"
+  | "copies"
+  | "search"
+  | "commandLine"
+  | "archives"
+  | "viewer"
+  | "about";
 
 /** Hold's accents, Berth's five; each swatch shows the tint of the theme in front (`accent.css`). */
 export const ACCENTS: readonly Swatch<AccentName>[] = (Object.keys(ACCENT_TINTS) as (keyof typeof ACCENT_TINTS)[]).map((value) => ({
@@ -712,8 +727,32 @@ const keys: Section = {
   reset: false,
 };
 
-/** The sections of the window, in the order of the list (mockup). */
-export const SECTIONS: readonly Section[] = [general, display, panes, sidebar, favorites, keys, copies, search, commandLine, archives, viewer, about];
+/** Connexions: its list and form (`connections.tsx`), not a form of rows (sources distantes, PR 5). */
+const connections: Section = {
+  id: "connections",
+  name: "Connexions",
+  lead: CONNECTIONS_LEAD,
+  leadShown: CONNECTIONS_LEAD_SHOWN,
+  blocks: () => [],
+  reset: false,
+};
+
+/** The sections of the window, in the order of the list (mockup; Connexions after Volets et onglets, `Reglages.dc.html`). */
+export const SECTIONS: readonly Section[] = [
+  general,
+  display,
+  panes,
+  connections,
+  sidebar,
+  favorites,
+  keys,
+  copies,
+  search,
+  commandLine,
+  archives,
+  viewer,
+  about,
+];
 
 /**
  * Whether a row answers « Chercher un réglage »: its label, sub-text or `words` hold what was typed, case and accents ignored.

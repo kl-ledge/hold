@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-connection-test-clear"
+description = "Enables the connection_test_clear command without any pre-configured scope."
+commands.allow = ["connection_test_clear"]
+
+[[permission]]
+identifier = "deny-connection-test-clear"
+description = "Denies the connection_test_clear command without any pre-configured scope."
+commands.deny = ["connection_test_clear"]

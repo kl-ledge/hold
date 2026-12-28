@@ -357,8 +357,14 @@ function isTrial(value: unknown): value is TrialView {
     typeof value.button === "string" &&
     typeof value.busy === "boolean" &&
     (value.line === null || isAlert(value.line)) &&
+    (value.spans === undefined || (Array.isArray(value.spans) && value.spans.every(isLinePiece))) &&
     typeof value.failed === "boolean"
   );
+}
+
+/** A piece of a status line (`hold_core::messages::Span`): its text, in Geist Mono when `mono`. */
+function isLinePiece(value: unknown): boolean {
+  return isRecord(value) && typeof value.text === "string" && typeof value.mono === "boolean";
 }
 
 function isFavorite(value: unknown): value is FavoriteView {
@@ -1291,8 +1297,16 @@ function isSettings(value: unknown): boolean {
         typeof value.keys.changes === "number" &&
         Array.isArray(value.keys.rows) &&
         value.keys.rows.every((r) => isRecord(r) && typeof r.label === "string" && Array.isArray(r.cells)) &&
-        Array.isArray(value.keys.categories)))
+        Array.isArray(value.keys.categories))) &&
+    (value.go === null || isSettingsGo(value.go))
   );
+}
+
+/** Where the Settings window is asked to go: a sequence number and a new connection, the list, or one connection. */
+function isSettingsGo(value: unknown): boolean {
+  if (!isRecord(value) || typeof value.seq !== "number" || !isRecord(value.to)) return false;
+  const to = value.to;
+  return to.kind === "new" || to.kind === "list" || (to.kind === "connection" && typeof to.id === "string");
 }
 
 /** A row of Paramètres › Favoris: its address, name and, for a group, its rows. */

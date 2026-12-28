@@ -29,6 +29,11 @@ vi.mock("../lib/ipc", () => ({
   settingsShowFile: () => (calls.push("showFile"), Promise.resolve()),
   // Réessayer's attempt: answered when the test says so
   settingsSaveNow: () => (calls.push("saveNow"), new Promise<boolean>((resolve) => (saved.answer = resolve))),
+  intents: {
+    connectionForm: () => Promise.resolve(null),
+    connectionTestClear: () => Promise.resolve(),
+    settingsWent: (seq: number) => (calls.push(`went ${seq}`), Promise.resolve()),
+  },
 }));
 /** The answer to the attempt Réessayer asked for. */
 const saved: { answer: (worked: boolean) => void } = { answer: () => {} };
@@ -69,6 +74,7 @@ test("the window opens on Général, with the sections at left and the bottom li
     "Général",
     "Affichage",
     "Volets et onglets",
+    "Connexions",
     "Barre latérale",
     "Favoris",
     "Raccourcis clavier",
@@ -255,6 +261,7 @@ test("« Chercher un réglage » greys the sections without a match; Entrée ope
   expect([...nav.querySelectorAll("[data-unfound]")].map((b) => b.textContent)).toEqual([
     "Général",
     "Volets et onglets",
+    "Connexions",
     "Barre latérale",
     "Favoris",
     "Raccourcis clavier",
@@ -688,4 +695,14 @@ test("Affichage › Étiquettes: the six names under the block's title; the tags
   expect(screen.getByRole("status").textContent).toBe("Les étiquettes des fichiers introuvables sont retirées.");
   expect(screen.queryByRole("button", { name: "Les retirer" })).toBeNull();
   lost.count = 0;
+});
+
+test("the drives' window asks for Connexions: the window opens there, on a new connection, and says it went", async () => {
+  render(<SettingsWindow settings={{ ...settings, go: { seq: 3, to: { kind: "new" } } }} theme={theme} offered={["smb"]} />);
+  await act(async () => {});
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Connexions");
+  expect(screen.getByRole("status").textContent).toBe("Choisissez un type : 1 ou un clic.");
+  expect(calls).toContain("went 3");
+  // (the window's own bottom line gives way to the form's)
+  expect(document.querySelector(".hold-set-foot")?.hasAttribute("hidden")).toBe(true);
 });

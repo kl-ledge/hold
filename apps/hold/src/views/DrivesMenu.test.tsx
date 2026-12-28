@@ -307,3 +307,66 @@ test("an SMB connection's question has its box, unticked; ticked, it goes with �
   await Promise.resolve();
   expect(invoke).toHaveBeenCalledWith("connection_delete", { id: "c4", forget: true });
 });
+
+/**
+ * The popup with Paramètres › Connexions there (`connectionsSettings`): its two lines at the bottom.
+ * @param drivesShown - The drives.
+ * @returns The menu and `onClose`.
+ */
+const managed = (drivesShown: DriveView[] = drives) => {
+  const onClose = vi.fn();
+  render(
+    <DrivesMenu
+      drives={drivesShown}
+      current="D:"
+      tab={7}
+      path="D:\\Projets"
+      connections={connections(four, [])}
+      offered={["smb", "sftp"]}
+      manage
+      pane="Volet gauche"
+      left={40}
+      onClose={onClose}
+    />,
+  );
+  return { el: screen.getByRole("menu", { name: "Lecteurs et connexions, Volet gauche" }), onClose };
+};
+
+test("« Nouvelle connexion… » and « Gérer les connexions… » close the list, N and G open Paramètres there", () => {
+  const { el, onClose } = managed();
+  const acts = [...el.querySelectorAll(".hold-drives-act")].map((a) => a.textContent);
+  expect(acts).toEqual(["Nouvelle connexion…", "Gérer les connexions…"]);
+  expect(el.querySelector(".hold-drives-scroll .hold-drives-act")).toBeNull();
+  fireEvent.keyDown(el, { key: "n" });
+  expect(invoke).toHaveBeenCalledWith("settings_go_connections", { to: { kind: "new" } });
+  expect(onClose).toHaveBeenCalledTimes(1);
+  fireEvent.keyDown(el, { key: "g" });
+  expect(invoke).toHaveBeenCalledWith("settings_go_connections", { to: { kind: "list" } });
+});
+
+test("without any connection the two lines still show (design-ux 1); without Paramètres › Connexions, none", () => {
+  render(<DrivesMenu drives={drives} current="D:" tab={7} manage pane="Volet gauche" left={40} onClose={vi.fn()} />);
+  const acts = () => [...document.querySelectorAll(".hold-drives-act")].map((a) => a.textContent);
+  expect(acts()).toEqual(["Nouvelle connexion…", "Gérer les connexions…"]);
+  cleanup();
+  menu();
+  expect(acts()).toEqual([]);
+});
+
+test("a drive N: wins over « Nouvelle connexion… », whose N is then not underlined (design-ux 2)", () => {
+  const { el } = managed([...drives, drive("N:\\", "Réseau (N:)", "net")]);
+  const lineN = [...el.querySelectorAll(".hold-drives-act")][0]!;
+  expect(lineN.querySelector("u")).toBeNull();
+  expect([...el.querySelectorAll(".hold-drives-act")][1]!.querySelector("u")?.textContent).toBe("G");
+  fireEvent.keyDown(el, { key: "n" });
+  expect(invoke).toHaveBeenCalledWith("drive_open", expect.objectContaining({ root: "N:\\" }));
+  expect(invoke).not.toHaveBeenCalledWith("settings_go_connections", expect.anything());
+});
+
+test("F4 on a connection opens its form in Paramètres", () => {
+  const { el } = managed();
+  const row = el.querySelector<HTMLElement>(".hold-connection")!;
+  row.focus();
+  fireEvent.keyDown(row, { key: "F4" });
+  expect(invoke).toHaveBeenCalledWith("settings_go_connections", { to: { kind: "connection", id: expect.any(String) } });
+});

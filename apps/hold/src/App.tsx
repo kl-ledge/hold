@@ -740,6 +740,7 @@ export function App() {
                   drives={snapshot.drives}
                   connections={snapshot.connections}
                   offeredKinds={snapshot.offeredKinds}
+                  connectionsSettings={snapshot.connectionsSettings}
                   index={i}
                   drivesOpen={drivesOn === i}
                   onDrives={(open) => showDrives(open ? i : null)}

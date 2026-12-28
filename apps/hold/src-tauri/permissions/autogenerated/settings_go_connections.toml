@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-settings-go-connections"
+description = "Enables the settings_go_connections command without any pre-configured scope."
+commands.allow = ["settings_go_connections"]
+
+[[permission]]
+identifier = "deny-settings-go-connections"
+description = "Denies the settings_go_connections command without any pre-configured scope."
+commands.deny = ["settings_go_connections"]

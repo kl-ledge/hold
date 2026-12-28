@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { keepFocus, keepRun, modalKey } from "./modalKeys";
+import { keepFocus, keepRun, modalKey, tabWithin } from "./modalKeys";
 
 /**
  * Rust's question before removing a connection (decision 42), cut for Hold's usual window: the
@@ -14,8 +14,8 @@ export function splitQuestion(question: string): { title: string; text: string }
 }
 
 /**
- * Suppr on a connection of the drives' window: Hold's usual window (`.hold-modal`), over the
- * drives' window, which stays open under the veil (design-ux, complement of the scene
+ * Suppr on a connection of the drives' window, and « Supprimer… » in Paramètres › Connexions (review-qa m-j): Hold's
+ * usual window (`.hold-modal`), over the window it was asked in, which stays open under the veil (design-ux, complement of the scene
  * « connexions », 2026-12-26). « Annuler » has the keyboard (Entrée, Échap); « Supprimer » in red.
  * An SMB connection has a box, unticked, between the text and the buttons: « Oublier aussi le
  * mot de passe de nas retenu par Windows ».
@@ -37,9 +37,10 @@ export function ConnectionDeleteDialog({
   const [ticked, setTicked] = useState(false);
   const cancel = useRef<HTMLButtonElement>(null);
   useEffect(() => cancel.current?.focus(), []);
-  const onKeyDown = (event: React.KeyboardEvent) => {
-    // (the drives' window under it hears nothing)
+  const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    // (the window under it hears nothing, and Tab stays in it: review-qa m-j)
     event.stopPropagation();
+    if (tabWithin(event.currentTarget, event)) return;
     modalKey(event, onCancel);
   };
   return (

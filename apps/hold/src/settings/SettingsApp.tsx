@@ -1,4 +1,5 @@
 import { useRootAccent } from "../lib/accent";
+import { intents } from "../lib/ipc";
 import { useRootTheme } from "../lib/theme";
 import { useSnapshot } from "../lib/useSnapshot";
 import { SettingsWindow } from "./SettingsWindow";
@@ -16,5 +17,20 @@ export function SettingsApp() {
   // (a folder inside an archive cannot be a favourite: « Ajouter le dossier du volet » is greyed there)
   const tab = snapshot.panes[snapshot.activePane]?.tab;
   const pane = tab && tab.archive === null ? tab.path : null;
-  return <SettingsWindow settings={snapshot.settings} theme={snapshot.theme} keymap={snapshot.keymap} pane={pane} update={snapshot.update} />;
+  // « Ouvrir dans le volet » opens in the files window's active tab
+  const openIn = tab
+    ? (id: string) => void intents.connectionOpen(tab.id, id).catch((error: unknown) => console.error("connection_open failed", error))
+    : null;
+  return (
+    <SettingsWindow
+      settings={snapshot.settings}
+      theme={snapshot.theme}
+      keymap={snapshot.keymap}
+      pane={pane}
+      update={snapshot.update}
+      connections={snapshot.connections}
+      offered={snapshot.offeredKinds}
+      openIn={openIn}
+    />
+  );
 }

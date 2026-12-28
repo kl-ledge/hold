@@ -1,21 +1,10 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { intents } from "../lib/ipc";
+import { digitOf } from "../lib/keyboard";
 import { KIND_NAMES, liveWords, remotePlace, shownConnections } from "../lib/remote";
 import { send } from "../lib/send";
 import { ConnectionDeleteDialog } from "./ConnectionDeleteDialog";
-import type { ConnectionView, ConnectionsView, DriveView, RemoteKind, TabId } from "../lib/snapshot";
-
-/**
- * The digit 1 to 9 of a key, by its place, as the rest of Hold reads them (`lib/keyboard.ts`): AZERTY's top row
- * gives & é " without Shift; the keypad's, with Verr Num.
- * @param event - The key.
- * @returns The digit, or `null`.
- */
-function digitOf(event: { code: string; key: string }): number | null {
-  const d = /^(Digit|Numpad)([1-9])$/.exec(event.code);
-  if (d === null || (d[1] === "Numpad" && event.key !== d[2])) return null;
-  return Number(d[2]);
-}
+import type { ConnectionView, ConnectionsGo, ConnectionsView, DriveView, RemoteKind, TabId } from "../lib/snapshot";
 
 /**
  * A drive's name cut before its letter: « work (\\srvfichier1) » and « (W:) ». The label alone
@@ -93,10 +82,15 @@ export const NO_CONNECTIONS: ConnectionsView = { list: [], groups: [], sessions:
  * kind (« SFTP »), « connectée » while its session answers, a check for the pane's connection,
  * and its address in Geist Mono. A digit, a click or Entrée opens it in the pane, at its start
  * folder. Without a connection shown, the popup is the one of lot 1.
+ * With Paramètres › Connexions (`manage`, PR 5), the last two lines, out of the scrolling,
+ * « Nouvelle connexion… » (N) and « Gérer les connexions… » (G) open Paramètres on Connexions,
+ * on a new connection or on the list, even without a connection; F4 opens the connection under
+ * the cursor there. A drive whose letter is N or G keeps its letter: the line's letter is then not
+ * underlined, and the line is chosen by ↑ ↓ and Entrée, or a click (design-ux, PR 5).
  * @param props - `drives`, `current` (the pane's drive, `D:`), `tab` (the pane's active tab,
  * where a drive opens), `path` (its path: a remote one names its connection), `connections`,
- * `offered` (the kinds offered), `pane` (« Volet gauche », « Volet droit »), `left` (its place
- * in the pane, in pixels), `onClose`.
+ * `offered` (the kinds offered), `manage` (Paramètres › Connexions exists), `pane` (« Volet
+ * gauche », « Volet droit »), `left` (its place in the pane, in pixels), `onClose`.
  * @returns The popup.
  */
 export function DrivesMenu({
@@ -106,6 +100,7 @@ export function DrivesMenu({
   path = "",
   connections = NO_CONNECTIONS,
   offered = [],
+  manage = false,
   pane,
   left,
   onClose,
@@ -116,6 +111,7 @@ export function DrivesMenu({
   path?: string;
   connections?: ConnectionsView;
   offered?: readonly RemoteKind[];
+  manage?: boolean;
   pane: string;
   left: number;
   onClose: () => void;
@@ -150,7 +146,7 @@ export function DrivesMenu({
     if (!gone || shown.some((c) => c.id === gone.id)) return;
     after.current = null;
     const left = rows();
-    const drivesShown = items().filter((i) => !i.classList.contains("hold-connection"));
+    const drivesShown = items().filter((i) => i.classList.contains("hold-drive") && !i.classList.contains("hold-connection"));
     (left[Math.min(gone.index, left.length - 1)] ?? drivesShown[drivesShown.length - 1])?.focus();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ids]);
@@ -160,6 +156,11 @@ export function DrivesMenu({
   };
   const connect = (c: ConnectionView) => {
     send("connection_open", intents.connectionOpen(tab, c.id));
+    onClose();
+  };
+  // N, G, F4: Paramètres opens on Connexions, and the popup closes
+  const manageAt = (to: ConnectionsGo) => {
+    send("settings_go_connections", intents.settingsGoConnections(to));
     onClose();
   };
   const ask = async (c: ConnectionView) => {
@@ -203,9 +204,16 @@ export function DrivesMenu({
       if (!c) return;
       // (a question Rust could not give leaves the window as it is)
       ask(c).catch(() => undefined);
+    } else if (event.key === "F4" && plain && manage) {
+      const c = focusedConnection();
+      if (!c) return;
+      manageAt({ kind: "connection", id: c.id });
     } else if (/^[a-z]$/i.test(event.key) && plain) {
       const d = drives.find((x) => x.root[0]?.toUpperCase() === event.key.toUpperCase());
+      const key = event.key.toUpperCase();
       if (d) open(d);
+      else if (manage && key === "N") manageAt({ kind: "new" });
+      else if (manage && key === "G") manageAt({ kind: "list" });
     } else if (digitOf(event) !== null && plain) {
       const c = shown[(digitOf(event) as number) - 1];
       if (c) connect(c);
@@ -214,12 +222,24 @@ export function DrivesMenu({
   };
   // the connections, each group under its title (decision 38: those without a group first, without a title)
   let group: string | null = null;
+  const wide = shown.length > 0 || manage;
+  // a drive's letter wins over N and G (design-ux, PR 5): the line then promises no key
+  const hasDrive = (letter: string) => drives.some((d) => d.root[0]?.toUpperCase() === letter);
+  const keyed = (letter: string, rest: string) =>
+    hasDrive(letter) ? (
+      <span>{letter + rest}</span>
+    ) : (
+      <span>
+        <u>{letter}</u>
+        {rest}
+      </span>
+    );
   return (
     <div
       ref={ref}
       role="menu"
       aria-label={shown.length > 0 ? `Lecteurs et connexions, ${pane}` : `Lecteurs, ${pane}`}
-      className={`hold-menu hold-drives${shown.length > 0 ? " has-connections" : ""}`}
+      className={`hold-menu hold-drives${wide ? " has-connections" : ""}`}
       style={{ left: `${left}px` }}
       onKeyDown={onKeyDown}
     >
@@ -336,6 +356,24 @@ export function DrivesMenu({
           </>
         )}
       </div>
+      {manage && (
+        <>
+          <div className="hold-menu-sep" />
+          <button type="button" role="menuitem" className="hold-drives-act" onClick={() => manageAt({ kind: "new" })}>
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+            {keyed("N", "ouvelle connexion…")}
+          </button>
+          <button type="button" role="menuitem" className="hold-drives-act" onClick={() => manageAt({ kind: "list" })}>
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" />
+            </svg>
+            {keyed("G", "érer les connexions…")}
+          </button>
+        </>
+      )}
       {asking && (
         <ConnectionDeleteDialog
           question={asking.question}
