@@ -1102,6 +1102,7 @@ fn conflict(name: &str, mismatched: bool) -> Conflict {
         there: THERE,
         mismatched,
         free_name: format!("{name} (2)"),
+        limit: None,
     }
 }
 
@@ -1461,4 +1462,65 @@ fn no_cut_copy_shows_until_the_journal_is_read() {
     let json = serde_json::to_value(&view).unwrap();
     assert_eq!(json["cut"], serde_json::json!([]));
     assert_eq!(json["cutNote"], serde_json::Value::Null);
+}
+
+#[test]
+fn a_conflict_on_a_server_that_overwrites_carries_its_limit_as_data() {
+    use crate::ops::view::LimitView;
+    use crate::remote::{Connection, ConnectionId, RemoteKind};
+    use crate::state::{LimitKind, ReplaceLimit};
+    let mut core = sample();
+    let mut vps = Connection::new(ConnectionId::Saved(0), "vps-prod", RemoteKind::Sftp);
+    vps.settings = crate::remote::ConnectionSettings::Sftp {
+        host: "srv.exemple.lan".into(),
+        port: 22,
+        user: "deploy".into(),
+        auth: crate::remote::connection::SftpAuth::Password,
+        key: String::new(),
+    };
+    let (id, _) = core.connection_create(vps, None).unwrap();
+    act(&mut core, Action::Last);
+    let op = running_copy(&mut core, r"E:\Sauvegarde", 1);
+    let limit = |connection| ReplaceLimit {
+        kind: LimitKind::Overwrites,
+        connection,
+        send_back: false,
+    };
+    core.on_op_conflicts(
+        op,
+        vec![
+            Conflict {
+                limit: Some(limit(id)),
+                ..conflict("a.txt", false)
+            },
+            conflict("b.txt", false),
+        ],
+    );
+    let Some(QuestionView::Conflict { limit: shown, .. }) = ops(&core).question else {
+        panic!("a conflict is asked");
+    };
+    let shown = shown.expect("the limit is shown");
+    assert_eq!(
+        shown,
+        LimitView {
+            kind: LimitKind::Overwrites,
+            server: "vps-prod".into(),
+            send_back: false,
+        }
+    );
+    // what the view reads: data, no text
+    assert_eq!(
+        serde_json::to_value(&shown).unwrap(),
+        serde_json::json!({"kind": "overwrites", "server": "vps-prod", "sendBack": false})
+    );
+    assert_eq!(
+        serde_json::to_value(LimitKind::NoConditions).unwrap(),
+        serde_json::json!("noConditions")
+    );
+    // a file on a disk, or a server that refuses to overwrite: none
+    core.answer_conflict(op, 0, ConflictChoice::Skip, false);
+    let Some(QuestionView::Conflict { limit, .. }) = ops(&core).question else {
+        panic!("the next conflict is asked");
+    };
+    assert_eq!(limit, None);
 }
