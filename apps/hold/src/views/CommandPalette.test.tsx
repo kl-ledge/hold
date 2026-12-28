@@ -95,3 +95,17 @@ test("a click runs an action; Échap, Ctrl K, Ctrl Maj P and a click elsewhere c
   fireEvent.click(document.querySelector(".hold-pal-foot")!);
   expect(onClose).toHaveBeenCalledTimes(4);
 });
+
+test("a server's folder is said by its address, never by Hold's identifier", () => {
+  render(
+    <CommandPalette
+      view={view}
+      keymap={fixture.keymap as KeyBinding[]}
+      tab={{ ...tab, path: "<sftp c1>/depot", cursorName: "fichier.txt" }}
+      place="sftp://vps-prod/depot"
+      onRun={vi.fn()}
+      onClose={vi.fn()}
+    />,
+  );
+  expect(document.querySelector(".hold-pal-foot")!.textContent).toBe("Sur sftp://vps-prod/depot · fichier.txt sous le curseur");
+});

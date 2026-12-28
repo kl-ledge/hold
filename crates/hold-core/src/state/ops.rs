@@ -605,13 +605,27 @@ impl Core {
     /// Why nothing can be duplicated in `folder`: a folder of a server that cannot copy on
     /// itself (SFTP, FTP), with the spec's words; `None` elsewhere (the disk, S3).
     pub(super) fn duplicate_refusal(&self, folder: &Path) -> Option<String> {
+        use crate::remote::RemoteLocation;
         use crate::remote::kind::refusal;
-        use crate::remote::{RemoteKind, RemoteLocation};
-        let at = RemoteLocation::from_path(folder).filter(|at| at.kind != RemoteKind::S3)?;
-        let name = self
-            .any_connection(at.connection)
-            .map_or_else(String::new, |c| c.name.clone());
-        Some(refusal::duplicate(&name))
+        let at = RemoteLocation::from_path(folder).filter(|at| !at.kind.allows().duplicate)?;
+        Some(refusal::duplicate(&self.connection_name(at.connection)))
+    }
+
+    /// Why Ctrl C, Ctrl X give nothing to other programs from `folder`: a folder of a server
+    /// whose files no other program can take (SFTP, FTP, S3), with the spec's words; `None`
+    /// elsewhere.
+    pub(super) fn clipboard_refusal(&self, folder: &Path) -> Option<String> {
+        use crate::remote::RemoteLocation;
+        use crate::remote::kind::refusal;
+        let at = RemoteLocation::from_path(folder).filter(|at| !at.kind.allows().clipboard_out)?;
+        Some(refusal::clipboard_out(&self.connection_name(at.connection)))
+    }
+
+    /// The name a connection is shown by (a connection of a day: its host); empty when it is
+    /// gone.
+    fn connection_name(&self, id: crate::remote::ConnectionId) -> String {
+        self.any_connection(id)
+            .map_or_else(String::new, |c| c.name.clone())
     }
 
     /// Whether an operation of the person's is not over yet; `running`: not waiting nor paused.
@@ -3412,7 +3426,16 @@ impl Core {
             percent,
             status,
             detail: self.with_addresses(&detail),
-            errors: op.failures.clone(),
+            // (and a server's path in a failure, never `<sftp c1>`: acceptance 16:00Z)
+            errors: op
+                .failures
+                .iter()
+                .map(|f| crate::ops::Failure {
+                    name: self.with_addresses(&f.name),
+                    message: self.with_addresses(&f.message),
+                    ..f.clone()
+                })
+                .collect(),
             close: state == CardState::Errors
                 || (state == CardState::Done && (op.stays() || !actions.is_empty())),
             end,
@@ -3509,7 +3532,8 @@ impl Core {
                             &drawn(&c.name),
                             Path::new(&drawn(&c.folder.to_string_lossy())),
                         ),
-                        false => words::conflict_text(&c.name, &c.folder),
+                        // (a server's folder by its address, never `<sftp c1>`)
+                        false => self.with_addresses(&words::conflict_text(&c.name, &c.folder)),
                     },
                     new_line: words::conflict_line(
                         "Nouveau",
