@@ -421,7 +421,9 @@ export function SettingsWindow({
               onClick={() => go(s.id)}
               onKeyDown={onNavKey}
             >
-              <span className="hold-set-nav-name">{s.name}</span>
+              <span className="hold-set-nav-name" title={s.name}>
+                {s.name}
+              </span>
               {searching && found > 0 && <span className="hold-set-nav-badge">{found}</span>}
               {!searching && (waiting[s.id] ?? 0) > 0 && (
                 <span className="hold-set-nav-badge" aria-label={`${waiting[s.id]} en attente`}>

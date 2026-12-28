@@ -169,6 +169,11 @@
 }
 .hold-set-nav-name {
   flex: 1;
+  /* (one line, cut at its end: « Modifications non renvoyées » and its counter, maquette rubriques-f4) */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .hold-set-nav-badge {
   font-size: 11px;
