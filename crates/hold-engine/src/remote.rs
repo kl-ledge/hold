@@ -22,7 +22,7 @@ use hold_core::ops::Stamp;
 use hold_core::remote::{
     Connection, ConnectionId, Health, Refusal, RemoteKind, RemoteLocation, Secret,
 };
-use hold_core::state::TrialFailure;
+use hold_core::state::{TrialFailure, Tried};
 
 use crate::lister::DirSource;
 
@@ -432,7 +432,8 @@ impl RemoteDirs {
     }
 
     /// « Tester »: opens a session of its own to `connection` (never the tabs'), lists its
-    /// start folder, and closes it; how long it took. It asks nothing and trusts no key.
+    /// start folder, and closes it; how long it took, and how many entries it listed (the
+    /// buckets of an S3 account without a bucket). It asks nothing and trusts no key.
     ///
     /// # Errors
     ///
@@ -441,15 +442,19 @@ impl RemoteDirs {
         &self,
         connection: &Connection,
         secret: Option<&Secret>,
-    ) -> Result<std::time::Duration, TrialFailure> {
+    ) -> Result<Tried, TrialFailure> {
         let started = std::time::Instant::now();
         let session = (self.source)
             .connect(connection, secret, None, &mut |_| {})
             .map_err(TrialFailure::Refused)?;
-        session
+        let listed = session
             .list(&connection.start, 1000, &|| false, &mut |_| {})
             .map_err(TrialFailure::List)?;
-        Ok(started.elapsed())
+        Ok(Tried {
+            took: started.elapsed(),
+            account: None,
+            count: Some(listed as u64),
+        })
     }
 
     /// Closes the session of `id` (`Ctrl Maj F`, the connection removed); nothing when there

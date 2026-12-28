@@ -155,3 +155,41 @@ fn a_component_found_missing_by_the_engine_is_said_silent() {
     assert_eq!(alert(&core).as_deref(), Some(S3_SILENT));
     assert_eq!(core.snapshot().connections.s3.state, ComponentState::Mute);
 }
+
+#[test]
+fn tester_on_an_account_without_a_bucket_says_how_many_are_visible() {
+    use crate::remote::ConnectionSettings;
+    use crate::state::Tried;
+    let (mut core, _) = world(true);
+    // (C1 has no bucket: all the account's)
+    let draft = core.connection(C1).unwrap().clone();
+    let tried = |count| Tried {
+        took: Duration::from_millis(400),
+        account: None,
+        count: Some(count),
+    };
+    let attempt = core.connection_test(draft.clone(), None).test[0].attempt;
+    core.on_connection_test(attempt, Ok::<_, TrialFailure>(tried(3)));
+    assert_eq!(
+        trial(&core),
+        ("Connexion réussie : 3 buckets visibles.".to_string(), false)
+    );
+    let attempt = core.connection_test(draft, None).test[0].attempt;
+    core.on_connection_test(attempt, Ok::<_, TrialFailure>(tried(1)));
+    assert_eq!(
+        trial(&core),
+        ("Connexion réussie : 1 bucket visible.".to_string(), false)
+    );
+    // with a bucket, the time it took, as for the other kinds
+    let mut draft = core.connection(C1).unwrap().clone();
+    let ConnectionSettings::S3 { bucket, .. } = &mut draft.settings else {
+        panic!("an S3 connection")
+    };
+    *bucket = "photos".into();
+    let attempt = core.connection_test(draft, None).test[0].attempt;
+    core.on_connection_test(attempt, Ok::<_, TrialFailure>(tried(12)));
+    assert_eq!(
+        trial(&core),
+        ("Connexion réussie en 0,4 s.".to_string(), false)
+    );
+}

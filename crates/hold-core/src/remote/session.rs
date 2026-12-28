@@ -406,6 +406,15 @@ pub fn tried_ok(secs: f64) -> String {
     format!("Connexion réussie en {tenths} s.")
 }
 
+/// « Connexion réussie : 3 buckets visibles. »: « Tester » on an S3 account without a bucket
+/// (spec, the form's « Tester », its short form; design-ux, 2026-12-28).
+pub fn tried_buckets(count: u64) -> String {
+    match count {
+        0 | 1 => format!("Connexion réussie : {count} bucket visible."),
+        n => format!("Connexion réussie : {n} buckets visibles."),
+    }
+}
+
 /// « Mot de passe demandé par vps-prod : indiquez-le ci-dessus pour tester. », when « Tester »
 /// had no secret to give and the form has the field for it (a password, an S3 secret key);
 /// « Phrase de passe demandée par vps-prod. » when it has not (a key's passphrase, an agent).

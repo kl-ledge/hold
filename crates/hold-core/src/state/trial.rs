@@ -299,6 +299,13 @@ fn success_line(
     session_account: Option<&str>,
 ) -> (Alert, Option<Vec<Span>>) {
     let ok = || (plain(&session::tried_ok(tried.took.as_secs_f64())), None);
+    // (S3 without a bucket: its start lists the account's buckets, spec « Tester »)
+    if let crate::remote::ConnectionSettings::S3 { bucket, .. } = &c.settings
+        && bucket.trim().is_empty()
+        && let Some(count) = tried.count
+    {
+        return (plain(&session::tried_buckets(count)), None);
+    }
     let crate::remote::ConnectionSettings::Smb { share, .. } = &c.settings else {
         return ok();
     };
