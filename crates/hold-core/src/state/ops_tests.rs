@@ -867,12 +867,19 @@ fn a_move_that_kept_its_sources_keeps_its_card() {
     assert_eq!(card.state, CardState::Done);
     assert!(card.close, "« Fermer »");
     assert!(
-        card.end.as_deref().unwrap().starts_with("Copie faite. Les 2 sources sur "),
+        card.end
+            .as_deref()
+            .unwrap()
+            .starts_with("Copie faite. Les 2 sources sur "),
         "{:?}",
         card.end
     );
     assert_eq!(card.actions.len(), 1);
-    assert!(card.actions[0].label.starts_with("Supprimer les sources sur "));
+    assert!(
+        card.actions[0]
+            .label
+            .starts_with("Supprimer les sources sur ")
+    );
     advance(&clock, 60_000);
     core.tick_ops();
     assert_eq!(ops(&core).cards.len(), 1, "until « Fermer »");
