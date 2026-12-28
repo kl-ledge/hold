@@ -21,6 +21,20 @@ use crate::remote::certificate::{BadCertificate, CertFor};
 use crate::remote::session::{self, Health, Refusal, SessionState};
 use crate::remote::{Connection, ConnectionId, RemoteKind, RemoteLocation, Secret, SecretSlot};
 
+/// Asks the open session of a connection whether its rename overwrites a name taken
+/// (`Session::refuses_taken_names_in`): two test names written and removed in `folder`. The
+/// answer comes back through [`Core::on_remote_names`]. Asked when the Copy or Move window opens
+/// toward it, never while browsing (spec l.309).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamesJob {
+    /// The connection whose session is asked.
+    pub connection: ConnectionId,
+    /// Its session's attempt, given back with the answer.
+    pub attempt: u64,
+    /// Where it is asked: the folder a copy goes to, which Hold may write in.
+    pub folder: String,
+}
+
 /// Opens a session to `connection` off the state's lock; the steps come back through
 /// [`Core::on_remote_step`], the end through [`Core::on_remote_open`], with `attempt`.
 #[derive(Debug, Clone)]
@@ -193,6 +207,11 @@ struct Live {
     typed: Option<(Secret, bool)>,
     /// « Garder … comme connexion » is offered.
     keep: bool,
+    /// Its rename overwrites a name taken, as the engine found once it opened (spec l.311);
+    /// `None` until it says.
+    overwrites: Option<bool>,
+    /// It was asked ([`NamesJob`]): once per session.
+    names_asked: bool,
 }
 
 impl Live {
@@ -259,6 +278,8 @@ impl Core {
                 ask: None,
                 typed: None,
                 keep: false,
+                overwrites: None,
+                names_asked: false,
             },
         );
         // (without hold-s3.exe nothing is started: the tab stays, the alert says what to do)
@@ -312,6 +333,99 @@ impl Core {
                 step: Some(step.to_string()),
             };
         }
+    }
+
+    /// What the engine found of the session of `id`, `attempt`, once open: whether its rename
+    /// overwrites a name taken. Late: nothing.
+    pub fn on_remote_names(&mut self, id: ConnectionId, attempt: u64, overwrites: bool) -> Effects {
+        if let Some(live) = self.sessions.live.get_mut(&id)
+            && live.attempt == attempt
+        {
+            live.overwrites = Some(overwrites);
+        }
+        Effects::default()
+    }
+
+    /// The server folder the destination `typed` of the Copy or Move window names: a server's
+    /// path as Hold writes it (`<sftp c1>/var/www\`), or an address as Ctrl L reads it
+    /// (`sftp://vps-prod/var/www/`, the field's form since the copy toward a server, PR 40);
+    /// several connections of that server, the one whose session is open, if only one is.
+    /// Reads only: a connection of a day is not opened here.
+    fn dialog_server(&self, typed: &str) -> Option<RemoteLocation> {
+        let typed = typed.trim();
+        let internal = typed.strip_suffix('\\').unwrap_or(typed);
+        if let Some(at) = RemoteLocation::from_path(std::path::Path::new(internal)) {
+            return Some(at);
+        }
+        match self.book.resolve(typed, self.env.offered)?.ok()? {
+            book::Resolved::Saved(at) => Some(at),
+            book::Resolved::Candidates(ids) => {
+                let mut open = ids.iter().filter(|id| self.sessions.live.contains_key(id));
+                let (Some(&id), None) = (open.next(), open.next()) else {
+                    return None;
+                };
+                let address = crate::remote::Address::parse(typed).ok()?;
+                Some(RemoteLocation {
+                    kind: address.kind,
+                    connection: id,
+                    path: address.path.clone(),
+                })
+            }
+            book::Resolved::Typed(_) => None,
+        }
+    }
+
+    /// The Copy or Move window opened toward a server whose session is open: whether its rename
+    /// overwrites a name taken is asked there, once per session.
+    pub(crate) fn ask_names_for_dialog(&mut self, fx: &mut Effects) {
+        let Some(target) = self.ops.dialog_target() else {
+            return;
+        };
+        let Some(at) = self.dialog_server(target) else {
+            return;
+        };
+        let Some(live) = self.sessions.live.get_mut(&at.connection) else {
+            return;
+        };
+        if live.names_asked
+            || live.overwrites.is_some()
+            || !matches!(live.state, SessionState::Open)
+        {
+            return;
+        }
+        live.names_asked = true;
+        fx.probe_names.push(NamesJob {
+            connection: at.connection,
+            attempt: live.attempt,
+            folder: at.path,
+        });
+    }
+
+    /// Under « Si un fichier existe » of the Copy or Move window whose destination is on a
+    /// server: what « Remplacer » cannot promise there, as data (spec l.311 and l.314). Said
+    /// unless the server's session found its rename refuses a name taken (not known: said, as
+    /// the engine does).
+    pub(crate) fn replace_limit(
+        &self,
+        field: Option<&crate::ops::view::FieldView>,
+    ) -> Option<crate::ops::view::LimitView> {
+        let at = self.dialog_server(&field?.value)?;
+        let known = self
+            .sessions
+            .live
+            .get(&at.connection)
+            .and_then(|l| l.overwrites);
+        if known == Some(false) {
+            return None;
+        }
+        Some(crate::ops::view::LimitView {
+            kind: super::LimitKind::Overwrites,
+            server: self
+                .book
+                .find(at.connection)
+                .map_or_else(|| at.connection.to_string(), |c| c.name.clone()),
+            send_back: false,
+        })
     }
 
     /// The engine's answer for the session of `id`, `attempt`. Open, the listings that wait
@@ -686,6 +800,8 @@ impl Core {
                         ask: None,
                         typed: None,
                         keep: false,
+                        overwrites: None,
+                        names_asked: false,
                     },
                 );
             }

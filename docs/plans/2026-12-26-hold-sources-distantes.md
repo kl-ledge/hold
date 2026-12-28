@@ -217,6 +217,24 @@ La spec a sa propre table, « Décisions du propriétaire (2026-12-23) », numé
 
 Prochain bloc libre après ce plan : 159. Un bloc épuisé se complète par pilot-lead, jamais en prenant celui d'une autre PR.
 
+## Contrat de l'instantané : la limite de « Remplacer »
+
+Ajouté le 2026-12-28 (pilot-lead, qitem-20261228023042), pour dev-front et hold-pc. Spec, « Remplacer, publier, annuler », l.311 et l.314. Ce sont des données seulement, et la vue écrit les textes de la spec.
+
+- `QuestionView::Conflict` (`kind: "conflict"`) a un champ de plus, `limit` : `null`, ou `{ "kind": "overwrites" | "noConditions", "server": "<nom de la connexion>", "sendBack": <bool> }`.
+  - `null` : le disque, SMB, ou un serveur dont le renommage refuse un nom pris. « Remplacer » y est sûr, et la fenêtre garde sa ligne habituelle.
+  - `overwrites` : SFTP ou FTP dont le renommage écrase (`Session::refuses_taken_names()` faux, sondé une fois par connexion). La fenêtre « Si un fichier existe » affiche alors, à la place de la ligne sous le choix : « Sur <server>, un fichier créé par quelqu'un d'autre pendant l'envoi pourrait être écrasé. » « Remplacer » y demande une confirmation par copie. Ce cas est de la release 15.
+  - `noConditions` : S3 sans `If-Match` ni versions. C'est la fenêtre « Remplacer sur <server> » de l.314, avec une seule confirmation qui nomme les fichiers. Le moteur ne le remplit qu'avec la PR 10 et ne remplace pas avant. Ce cas n'est pas émis en release 15.
+  - `server` : le nom de la connexion tel que la personne l'a donné (`vps-prod`). Si la connexion a été supprimée entre-temps, c'est son numéro.
+  - `sendBack` : la copie est un renvoi de F4. La fenêtre propose alors la case « Ne plus demander pour <nom> jusqu'à la fin de cette édition », décochée par défaut. Le champ est toujours faux tant que le renvoi de F4 ne passe pas par cette question.
+- Le nom du fichier, et les noms des autres fichiers en conflit, restent ceux de la question (`text`, `forRest`, et les conflits suivants).
+- « Remplacer » choisi d'avance dans la fenêtre Copier ou Déplacer (`OnConflict::Replace`, et la règle `replace` d'un agent) n'écrase jamais en silence sur un serveur qui écrase : le moteur pose alors la question `conflict` avec sa `limit`, comme pour « Demander ». Tous les conflits de la copie arrivent ensemble, ce qui permet la confirmation par copie ou une seule confirmation qui nomme les fichiers. Sur un serveur sûr, et pour « Garder les deux » ou « Ignorer » choisis d'avance, rien n'est demandé. (Revue de feat/conflict-limit, décision du lead du 2026-12-28.)
+- `DialogView` (la fenêtre Copier ou Déplacer) a aussi un champ `limit`, de la même forme. Il n'est rempli que pour Copier et Déplacer, quand le champ de destination est sur un serveur, et vaut `null` ailleurs. La fenêtre affiche alors sous « Si un fichier existe » la ligne « Sur <server>, un fichier créé par quelqu'un d'autre pendant l'envoi pourrait être écrasé. ». Il suit la destination tapée, comme `note`.
+  - L'état apprend si le serveur écrase par une sonde lancée à l'ouverture de la fenêtre Copier ou Déplacer vers ce serveur, une seule fois par session, dans le dossier de destination. L'effet est `Effects.probe_names` (`NamesJob { connection, attempt, folder }`). Le hub appelle `Session::refuses_taken_names_in(folder)` sur un fil à part et le dit par l'intention interne `on_remote_names(id, attempt, overwrites)`. Parcourir un serveur ne sonde jamais, puisque la sonde écrit deux noms de test (décision du lead du 2026-12-28, m1).
+  - Tant qu'il ne le sait pas (session pas ouverte, sonde pas revenue, ou copie lancée sans la fenêtre), la limite est dite, prudemment. Sans la fenêtre (agent, glisser), le moteur sonde au premier conflit, dans le dossier de destination. Elle disparaît dès que la sonde dit que le renommage refuse un nom pris.
+  - En release 15, `kind` y vaut toujours `overwrites` et `sendBack` faux.
+- Côté moteur, `hold_core::state::Conflict` porte `limit: Option<ReplaceLimit { kind: LimitKind, connection: ConnectionId, send_back: bool }>`. `remote_copy` le remplit pour une destination sur un serveur dont `refuses_taken_names()` est faux. Le code Windows de la copie sur disque et SMB met `None`.
+
 # PR 1 : ce plan et l'ADR 0008 (`docs/sources-distantes-plan`) — doc
 
 - [x] Ce plan.

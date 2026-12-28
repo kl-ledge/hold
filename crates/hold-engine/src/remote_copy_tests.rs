@@ -989,3 +989,101 @@ fn a_cut_reception_of_a_file_changed_meanwhile_starts_again() {
     assert!(outcome.verified);
     assert_eq!(fs::read(dir.join("big.bin")).unwrap(), want);
 }
+
+/// The limits the conflict questions of a copy of `a.txt` to `dest` carry.
+fn limits_asked(s: &Setup, dest: PathBuf, name: &str) -> Vec<Option<ReplaceLimit>> {
+    limits_asked_by(s, dest, name, OnConflict::Ask)
+}
+
+/// The limits of the questions a copy of `a.txt` to `dest` asks under `rule`, each answered
+/// « Ignorer ».
+fn limits_asked_by(
+    s: &Setup,
+    dest: PathBuf,
+    name: &str,
+    rule: OnConflict,
+) -> Vec<Option<ReplaceLimit>> {
+    let dir = scratch_dir(name);
+    fs::write(dir.join("a.txt"), b"mine").unwrap();
+    let work = transfer(Mode::Copy, dir.join("a.txt"), "a.txt", dest, rule);
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let seen = asked.clone();
+    let ctl = OpCtl::answering(move |list| {
+        seen.lock().unwrap().extend(list.iter().map(|c| c.limit));
+        list.iter()
+            .map(|c| (hold_core::path::join(&c.folder, &c.name), Resolve::Skip))
+            .collect()
+    });
+    let outcome = s.ops.run(&work, &ctl);
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    asked.lock().unwrap().clone()
+}
+
+#[test]
+fn replacing_on_a_server_that_overwrites_carries_its_limit() {
+    let s = setup();
+    s.server.put("/srv/a.txt", b"there");
+    // a server whose rename refuses a name taken: « Remplacer » promises
+    assert_eq!(limits_asked(&s, at("/srv"), "safe"), [None]);
+    // SFTP that overwrites
+    s.server.set_overwrites(true);
+    let sftp = ReplaceLimit {
+        kind: LimitKind::Overwrites,
+        connection: ConnectionId::Saved(1),
+        send_back: false,
+    };
+    assert_eq!(limits_asked(&s, at("/srv"), "sftp"), [Some(sftp)]);
+    // FTP that overwrites: the same, for its own connection
+    let ftp = Connection::new(ConnectionId::Saved(2), "ovh-perso", RemoteKind::Ftp);
+    s.ops.dirs().open(&ftp, None, None, &mut |_| {}).unwrap();
+    let ftp_at = RemoteLocation {
+        kind: RemoteKind::Ftp,
+        connection: ConnectionId::Saved(2),
+        path: "/srv".into(),
+    }
+    .to_path()
+    .unwrap();
+    assert_eq!(
+        limits_asked(&s, ftp_at, "ftp"),
+        [Some(ReplaceLimit {
+            connection: ConnectionId::Saved(2),
+            ..sftp
+        })]
+    );
+    assert_eq!(s.server.file("/srv/a.txt").unwrap(), b"there");
+}
+
+#[test]
+fn replace_chosen_beforehand_on_a_server_that_overwrites_is_asked_with_its_limit() {
+    let s = setup();
+    s.server.put("/srv/a.txt", b"there");
+    s.server.set_overwrites(true);
+    let asked = limits_asked_by(&s, at("/srv"), "replace-overwrites", OnConflict::Replace);
+    assert_eq!(
+        asked,
+        [Some(ReplaceLimit {
+            kind: LimitKind::Overwrites,
+            connection: ConnectionId::Saved(1),
+            send_back: false,
+        })],
+        "one question"
+    );
+    assert_eq!(
+        s.server.file("/srv/a.txt").unwrap(),
+        b"there",
+        "nothing overwritten"
+    );
+    // « Garder les deux » chosen beforehand stays without a question
+    let kept = limits_asked_by(&s, at("/srv"), "keep-overwrites", OnConflict::KeepBoth);
+    assert!(kept.is_empty());
+    assert_eq!(s.server.file("/srv/a.txt").unwrap(), b"there");
+}
+
+#[test]
+fn replace_chosen_beforehand_on_a_safe_server_asks_nothing() {
+    let s = setup();
+    s.server.put("/srv/a.txt", b"there");
+    let asked = limits_asked_by(&s, at("/srv"), "replace-safe", OnConflict::Replace);
+    assert!(asked.is_empty());
+    assert_eq!(s.server.file("/srv/a.txt").unwrap(), b"mine");
+}

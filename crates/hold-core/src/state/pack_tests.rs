@@ -665,6 +665,7 @@ fn a_conflict_s_answer_is_kept_for_a_redo() {
         there: THERE,
         mismatched: false,
         free_name: "a (2).txt".into(),
+        limit: None,
     };
     core.on_op_conflicts(id, vec![conflict]);
     core.answer_conflict(id, 0, ConflictChoice::Replace, false);
