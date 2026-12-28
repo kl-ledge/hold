@@ -12,7 +12,7 @@ use super::*;
 use crate::remote::connection::{SftpAuth, SmbAccount};
 use crate::remote::{
     BookError, Connection, ConnectionId, ConnectionSettings, MemoryStore, RemoteKind, Secret,
-    SecretSlot,
+    SecretSlot, SecretStore,
 };
 use crate::settings::Settings;
 
@@ -548,4 +548,171 @@ fn the_drives_window_opens_parametres_on_connexions_until_it_went_there() {
     core.settings_go_connections(ConnectionsGo::List);
     core.settings_window_open(false);
     assert_eq!(core.snapshot().settings.go, None);
+}
+
+/// The SFTP form says which secrets are kept for the connection (`keeps`), read without the
+/// secret (m1 of PR 9, rule of design-ux, qitem-20261228075252).
+#[test]
+fn the_sftp_form_says_what_is_kept_without_reading_it() {
+    let (mut core, store) = core_with(Settings::default());
+    let form = json!({ "name": "vps-prod", "kind": "sftp", "host": "srv.exemple.lan",
+        "port": 22, "user": "deploy", "auth": "password", "remember": true });
+    let (answer, _) = core.connection_create_form(
+        connection_draft(&form).unwrap(),
+        Some(Secret::new(PASSWORD)),
+        false,
+    );
+    let id = answer.id.unwrap();
+    let written = core.connection_form(id).unwrap();
+    assert_eq!(
+        written["keeps"],
+        json!({ "password": true, "passphrase": false })
+    );
+    assert!(!written.to_string().contains(PASSWORD));
+    // nothing kept: both false
+    store.delete(&format!("Hold/{id}/password")).unwrap();
+    assert_eq!(
+        core.connection_form(id).unwrap()["keeps"],
+        json!({ "password": false, "passphrase": false })
+    );
+}
+
+/// « Appliquer » with « Retenir » unticked forgets the password kept, even with one typed; the
+/// form's « Appliquer » with « Retenir » still ticked and nothing typed keeps it.
+#[test]
+fn applying_the_sftp_form_without_retenir_forgets_the_password() {
+    let (mut core, store) = core_with(Settings::default());
+    let form = json!({ "name": "vps-prod", "kind": "sftp", "host": "srv.exemple.lan",
+        "port": 22, "user": "deploy", "auth": "password", "remember": true });
+    let (answer, _) = core.connection_create_form(
+        connection_draft(&form).unwrap(),
+        Some(Secret::new(PASSWORD)),
+        false,
+    );
+    let id = answer.id.unwrap();
+    let written = core.connection_form(id).unwrap();
+    // ticked, nothing typed: kept
+    core.connection_apply_form(id, connection_draft(&written).unwrap(), None, false);
+    assert_eq!(store.targets(), [format!("Hold/{id}/password")]);
+    // unticked, a password typed: forgotten all the same, not kept
+    let mut unticked = written.clone();
+    unticked["remember"] = json!(false);
+    let (applied, _) = core.connection_apply_form(
+        id,
+        connection_draft(&unticked).unwrap(),
+        Some(Secret::new("autre")),
+        false,
+    );
+    assert_eq!(applied.line.as_deref(), Some("Appliqué."));
+    assert!(store.targets().is_empty());
+    assert_eq!(alert(&core), None);
+}
+
+/// « Appliquer » with the authentication changed forgets the secret the old one kept: the
+/// password for « Clé » or « Agent SSH », the passphrase for « Mot de passe » or « Agent SSH ».
+#[test]
+fn applying_another_authentication_forgets_the_old_secret() {
+    let (mut core, store) = core_with(Settings::default());
+    let form = json!({ "name": "vps-prod", "kind": "sftp", "host": "srv.exemple.lan",
+        "port": 22, "user": "deploy", "auth": "password", "remember": true });
+    let (answer, _) = core.connection_create_form(
+        connection_draft(&form).unwrap(),
+        Some(Secret::new(PASSWORD)),
+        false,
+    );
+    let id = answer.id.unwrap();
+    // to « Clé », its passphrase typed: the password goes, the passphrase is kept
+    let mut key = core.connection_form(id).unwrap();
+    key["auth"] = json!("key");
+    key["key"] = json!(r"C:\Users\alice\.ssh\id_ed25519");
+    core.connection_apply_form(
+        id,
+        connection_draft(&key).unwrap(),
+        Some(Secret::new("phrase")),
+        false,
+    );
+    assert_eq!(store.targets(), [format!("Hold/{id}/passphrase")]);
+    assert_eq!(
+        core.connection_form(id).unwrap()["keeps"],
+        json!({ "password": false, "passphrase": true })
+    );
+    // to « Agent SSH »: the passphrase goes too
+    let mut agent = core.connection_form(id).unwrap();
+    agent["auth"] = json!("agent");
+    core.connection_apply_form(id, connection_draft(&agent).unwrap(), None, false);
+    assert!(store.targets().is_empty());
+}
+
+/// Windows refusing to forget does not stop « Appliquer » (decision 44): the change is applied,
+/// and the alert line says it with Windows' answer.
+#[test]
+fn a_password_windows_does_not_forget_is_said_and_the_change_applied() {
+    let (mut core, store) = core_with(Settings::default());
+    let form = json!({ "name": "vps-prod", "kind": "sftp", "host": "srv.exemple.lan",
+        "port": 22, "user": "deploy", "auth": "password", "remember": true });
+    let (answer, _) = core.connection_create_form(
+        connection_draft(&form).unwrap(),
+        Some(Secret::new(PASSWORD)),
+        false,
+    );
+    let id = answer.id.unwrap();
+    let mut unticked = core.connection_form(id).unwrap();
+    unticked["remember"] = json!(false);
+    unticked["port"] = json!(2222);
+    store.fail_with(Some("Accès refusé (5)"));
+    let (applied, _) =
+        core.connection_apply_form(id, connection_draft(&unticked).unwrap(), None, false);
+    store.fail_with(None);
+    assert_eq!(applied.line.as_deref(), Some("Appliqué."));
+    assert!(!core.connection(id).unwrap().remember);
+    assert_eq!(
+        alert(&core).as_deref(),
+        Some(
+            "Le mot de passe et la phrase de passe retenus n'ont pas pu être effacés : Windows a répondu Accès refusé (5). Ils restent dans le Gestionnaire d'identification de Windows."
+        ),
+        "a store that cannot say what it keeps is asked to forget both, as at a removal"
+    );
+}
+
+/// « Appliquer » with another server, user or key and nothing typed forgets the old account's
+/// secret: it never goes to the new one (M1 of review-qa on the SFTP form).
+#[test]
+fn applying_another_account_forgets_the_old_one_s_secret() {
+    let (mut core, store) = core_with(Settings::default());
+    let form = json!({ "name": "vps-prod", "kind": "sftp", "host": "srv.exemple.lan",
+        "port": 22, "user": "deploy", "auth": "password", "remember": true });
+    let (answer, _) = core.connection_create_form(
+        connection_draft(&form).unwrap(),
+        Some(Secret::new(PASSWORD)),
+        false,
+    );
+    let id = answer.id.unwrap();
+    // another user, nothing typed: forgotten
+    let mut other = core.connection_form(id).unwrap();
+    other["user"] = json!("alice");
+    core.connection_apply_form(id, connection_draft(&other).unwrap(), None, false);
+    assert!(store.targets().is_empty());
+    // another server with a password typed: the new one is kept
+    other["host"] = json!("srv2.exemple.lan");
+    core.connection_apply_form(
+        id,
+        connection_draft(&other).unwrap(),
+        Some(Secret::new("autre")),
+        false,
+    );
+    assert_eq!(store.targets(), [format!("Hold/{id}/password")]);
+    // a key's passphrase, then another key: forgotten
+    let mut key = core.connection_form(id).unwrap();
+    key["auth"] = json!("key");
+    key["key"] = json!(r"C:\Users\alice\.ssh\id_ed25519");
+    core.connection_apply_form(
+        id,
+        connection_draft(&key).unwrap(),
+        Some(Secret::new("phrase")),
+        false,
+    );
+    assert_eq!(store.targets(), [format!("Hold/{id}/passphrase")]);
+    key["key"] = json!(r"C:\Users\alice\.ssh\id_rsa");
+    core.connection_apply_form(id, connection_draft(&key).unwrap(), None, false);
+    assert!(store.targets().is_empty());
 }
