@@ -732,6 +732,30 @@ fn shift_f5_on_a_server_that_cannot_duplicate_says_so_and_opens_nothing() {
     assert!(core.snapshot().dialog.is_none());
 }
 
+#[test]
+fn f5_into_the_folder_it_is_in_on_such_a_server_says_the_same() {
+    use crate::ops::OnConflict;
+    let (mut core, _) = core();
+    on_vps_file(&mut core, &["index.html", "site.css"], "site.css");
+    core.act(crate::keymap::Action::CopyToOther, 10, 1);
+    // (both panes on /var/www/css: the copy would be a duplicate)
+    let here = www("/var/www/css");
+    let fx = core.dialog_submit(
+        here.to_str().unwrap(),
+        OnConflict::Ask,
+        false,
+        core.dialog_shown(),
+    );
+    assert!(fx.ops.is_empty(), "nothing started");
+    assert_eq!(
+        core.snapshot().dialog.and_then(|d| d.refusal).as_deref(),
+        Some(
+            "vps-prod ne sait pas dupliquer un fichier : copiez-le vers l'autre volet, puis \
+             renvoyez-le."
+        )
+    );
+}
+
 /// A copy of the person through vps-prod, under way.
 fn copy_through_vps(core: &mut Core) -> crate::ops::OpId {
     core.act(crate::keymap::Action::Down, 10, 1); // (off `..`)

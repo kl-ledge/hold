@@ -548,19 +548,23 @@ impl Core {
     /// Shift F5 in a folder of a server that cannot copy on itself (SFTP, FTP): the alert line
     /// says so, word for word from the spec, and nothing opens.
     fn refused_duplicate(&mut self, p: usize, t: usize) -> bool {
-        use crate::remote::kind::refusal;
-        use crate::remote::{RemoteKind, RemoteLocation};
-        let Some(at) = RemoteLocation::from_path(self.tab(p, t).path()) else {
+        let Some(text) = self.duplicate_refusal(self.tab(p, t).path()) else {
             return false;
         };
-        if at.kind == RemoteKind::S3 {
-            return false;
-        }
+        self.say(p, t, &text);
+        true
+    }
+
+    /// Why nothing can be duplicated in `folder`: a folder of a server that cannot copy on
+    /// itself (SFTP, FTP), with the spec's words; `None` elsewhere (the disk, S3).
+    fn duplicate_refusal(&self, folder: &Path) -> Option<String> {
+        use crate::remote::kind::refusal;
+        use crate::remote::{RemoteKind, RemoteLocation};
+        let at = RemoteLocation::from_path(folder).filter(|at| at.kind != RemoteKind::S3)?;
         let name = self
             .any_connection(at.connection)
             .map_or_else(String::new, |c| c.name.clone());
-        self.say(p, t, &refusal::duplicate(&name));
-        true
+        Some(refusal::duplicate(&name))
     }
 
     /// The keys of lot 3, on the active pane (from [`act`](Self::act)).
@@ -1257,6 +1261,14 @@ impl Core {
                         return fx;
                     }
                 };
+                // F5 into the folder it is in duplicates: on SFTP or FTP, the refusal of Shift
+                // F5, not the engine's « impossible sur ce serveur » (review of hold-pc, PR 10)
+                if matches!(work, Work::Duplicate { .. })
+                    && let Some(text) = self.duplicate_refusal(&d.base)
+                {
+                    refuse(self, text);
+                    return fx;
+                }
                 if let Work::Transfer { dest, folder, .. } | Work::Extract { dest, folder, .. } =
                     &mut work
                 {
