@@ -474,7 +474,7 @@ test("each connection has its address line; the kinds offered and Paramètres �
   const noAddress = Object.fromEntries(Object.entries(list[0]!).filter(([k]) => k !== "address"));
   expect(isSnapshot({ ...fixture, connections: { ...sessions.connections, list: [noAddress] } })).toBe(false);
   // SMB is offered with Paramètres › Connexions (decision 69)
-  expect(fixture.offeredKinds).toEqual(["smb", "sftp"]);
+  expect(fixture.offeredKinds).toEqual(["smb", "sftp", "ftp"]);
   expect(fixture.connectionsSettings).toBe(true);
   expect(isSnapshot({ ...fixture, offeredKinds: ["sftp", "smb"] })).toBe(true);
   expect(isSnapshot({ ...fixture, offeredKinds: ["webdav"] })).toBe(false);
