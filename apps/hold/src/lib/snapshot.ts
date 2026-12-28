@@ -1115,7 +1115,7 @@ export interface SessionView {
 }
 
 /** What a session asks: a secret (« Se connecter à vps-prod »), a new host's key, a key that changed. */
-export type RemoteQuestionKind = "secret" | "hostNew" | "keyChanged" | "leave";
+export type RemoteQuestionKind = "secret" | "hostNew" | "keyChanged" | "certificate" | "leave";
 
 /** A line of the keys' box (« Hôte », « Clé », « Connue », « Reçue »), the value in Geist Mono. */
 export interface KeyLine {
@@ -1123,6 +1123,9 @@ export interface KeyLine {
   value: string;
   /** The key received when it changed. */
   coral: boolean;
+  /** The value is not data of the certificate (« Noms illisibles », no name read): the normal
+   * font and the secondary ink, never in coral. */
+  muted: boolean;
 }
 
 /** What a session asks the person, as its window shows it. The secret typed is never in it. */

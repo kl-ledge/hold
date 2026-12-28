@@ -53,6 +53,9 @@ pub enum Refusal {
         /// The key received.
         received: String,
     },
+    /// The server's TLS certificate is refused (« Le certificat de … n'est pas valide »):
+    /// Hold did not connect, and trusting it notes its fingerprint in the connection.
+    Certificate(Box<super::certificate::BadCertificate>),
 }
 
 /// How a session that was open is now.
@@ -278,7 +281,8 @@ pub fn refusal_alert(refusal: &Refusal, connection: &Connection) -> Option<Alert
         Refusal::NeedsSecret { .. }
         | Refusal::SecretRefused
         | Refusal::UnknownHost { .. }
-        | Refusal::KeyChanged { .. } => return None,
+        | Refusal::KeyChanged { .. }
+        | Refusal::Certificate(_) => return None,
     })
 }
 

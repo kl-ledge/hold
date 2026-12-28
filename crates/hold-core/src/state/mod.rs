@@ -53,6 +53,7 @@ mod tab;
 mod tags;
 mod trial;
 mod typed;
+mod unsent;
 mod watch;
 mod windows_account;
 
@@ -244,6 +245,7 @@ pub use settings::{
 };
 pub use tab::View;
 pub use trial::{TrialFailure, TrialJob, TrialView, Tried};
+pub use unsent::{UnsentEdition, UnsentFound, UnsentView};
 pub use watch::WatchJob;
 
 pub(crate) use pane::Pane;
@@ -461,6 +463,9 @@ pub struct Effects {
     /// Journals of cut copies the person gave up (« Abandonner »): the engine removes their
     /// temporary files, then them (lot 8).
     pub cut_discard: Vec<std::path::PathBuf>,
+    /// Editions sent back from « Modifications non renvoyées » (PR 8b2): the engine removes
+    /// their folder if it is settled, as at the start.
+    pub unsent_settle: Vec<std::path::PathBuf>,
     /// What the recycle bin refuses, for the Delete window.
     pub bin_checks: Vec<BinCheckJob>,
     /// Whether the Copy and Move windows' destination will do.

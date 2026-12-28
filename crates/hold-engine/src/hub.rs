@@ -226,6 +226,8 @@ pub struct RemoteConfig {
     /// Where F4 receives a server's file to change it, and sends it back from; `None` refuses
     /// it.
     pub editions: Option<crate::edition::Editions>,
+    /// Where copies from one server to another pass on this PC; `None` refuses them.
+    pub scratch: Option<crate::remote_copy::Scratch>,
 }
 
 impl RemoteConfig {
@@ -235,6 +237,7 @@ impl RemoteConfig {
             source,
             received: None,
             editions: None,
+            scratch: None,
         }
     }
 }
@@ -496,9 +499,9 @@ impl Hub {
         let (remote, received) = match config.remote {
             Some(c) => (
                 Some(Arc::new(RemoteDirs::new(results.clone(), c.source))),
-                (c.received, c.editions),
+                (c.received, c.editions, c.scratch),
             ),
-            None => (None, (None, None)),
+            None => (None, (None, None, None)),
         };
         let listed: Arc<dyn DirSource> = match &remote {
             Some(remote) => remote.clone(),
@@ -509,12 +512,15 @@ impl Hub {
         let ops_source = config.ops.map(|source| match &remote {
             Some(dirs) => {
                 let mut ops = crate::remote_ops::RemoteOps::new(source, dirs.clone());
-                let (received, editions) = received;
+                let (received, editions, scratch) = received;
                 if let Some(received) = received {
                     ops = ops.with_received(received);
                 }
                 if let Some(editions) = editions {
                     ops = ops.with_editions(editions);
+                }
+                if let Some(scratch) = scratch {
+                    ops = ops.with_scratch(scratch);
                 }
                 Arc::new(ops) as Arc<dyn OpSource>
             }
@@ -652,6 +658,8 @@ impl Hub {
         // the copies an earlier Hold left cut off (lot 8)
         if let Some(ops) = &inner.ops {
             ops.find_interrupted();
+            // and the editions of F4 it kept (PR 8b2)
+            ops.find_unsent();
         }
         let weak = Arc::downgrade(&inner);
         let _ = std::thread::Builder::new()
@@ -1527,6 +1535,10 @@ impl Inner {
         for journal in &fx.cut_discard {
             ops.discard(journal.clone());
         }
+        for dir in &fx.unsent_settle {
+            ops.settle_unsent(dir.clone());
+        }
+
         for job in &fx.dest_checks {
             ops.check_dest(job.clone());
         }
@@ -2919,6 +2931,15 @@ impl OpSink for OpsTo {
     fn interrupted(&self, found: Vec<hold_core::ops::CutCopy>) {
         if !found.is_empty() {
             self.intent(move |core| core.on_interrupted(found));
+        }
+    }
+
+    fn unsent(&self, found: Vec<hold_core::state::UnsentFound>) {
+        if !found.is_empty() {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0));
+            self.intent(move |core| core.on_unsent(found, now));
         }
     }
     fn link_check(&self, id: u64, facts: hold_core::links::LinkFacts) {

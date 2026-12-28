@@ -286,10 +286,16 @@ function isSessionState(value: unknown): value is SessionState {
   }
 }
 
-const REMOTE_QUESTION_KINDS = ["secret", "hostNew", "keyChanged", "leave"];
+const REMOTE_QUESTION_KINDS = ["secret", "hostNew", "keyChanged", "certificate", "leave"];
 
 function isKeyLine(value: unknown): value is KeyLine {
-  return isRecord(value) && typeof value.label === "string" && typeof value.value === "string" && typeof value.coral === "boolean";
+  return (
+    isRecord(value) &&
+    typeof value.label === "string" &&
+    typeof value.value === "string" &&
+    typeof value.coral === "boolean" &&
+    typeof value.muted === "boolean"
+  );
 }
 
 function isRemoteQuestion(value: unknown): value is RemoteQuestion {

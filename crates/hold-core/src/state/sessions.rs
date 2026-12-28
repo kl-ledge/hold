@@ -17,8 +17,9 @@ use super::{Core, Effects, ListJob};
 use crate::listing::ListError;
 use crate::messages::Alert;
 use crate::remote::book;
+use crate::remote::certificate::{BadCertificate, CertFor};
 use crate::remote::session::{self, Health, Refusal, SessionState};
-use crate::remote::{Connection, ConnectionId, RemoteLocation, Secret, SecretSlot};
+use crate::remote::{Connection, ConnectionId, RemoteKind, RemoteLocation, Secret, SecretSlot};
 
 /// Opens a session to `connection` off the state's lock; the steps come back through
 /// [`Core::on_remote_step`], the end through [`Core::on_remote_open`], with `attempt`.
@@ -46,6 +47,8 @@ pub enum RemoteQuestionKind {
     HostNew,
     /// « L'empreinte de vps-prod a changé ».
     KeyChanged,
+    /// « Le certificat de minio.maison.lan n'est pas valide ».
+    Certificate,
     /// `Ctrl Maj F` while copies of the connection go on: « 2 copies avec vps-prod sont en
     /// cours. »
     Leave,
@@ -61,6 +64,9 @@ pub struct KeyLine {
     pub value: String,
     /// In coral: the key received when it changed.
     pub coral: bool,
+    /// The value is not data of the certificate (« Noms illisibles », no name read): in the
+    /// normal font and the secondary ink, never in coral (maquette certificat, the owner).
+    pub muted: bool,
 }
 
 /// « Retenir … dans le Gestionnaire d'identification de Windows ».
@@ -160,6 +166,13 @@ enum Ask {
         known: String,
         received: String,
         /// « Remplacer l'empreinte… » was pressed: « Remplacer » confirms.
+        confirming: bool,
+    },
+    /// The server's certificate refused.
+    Certificate {
+        bad: Box<BadCertificate>,
+        /// « Faire confiance à ce certificat… » was pressed: « Faire confiance et se
+        /// connecter » confirms.
         confirming: bool,
     },
     /// `Ctrl Maj F` with copies under way.
@@ -361,6 +374,10 @@ impl Core {
                 received,
                 confirming: false,
             },
+            Err(Refusal::Certificate(bad)) => Ask::Certificate {
+                bad,
+                confirming: false,
+            },
             Err(refusal) => {
                 let connection = live.connection.clone();
                 let retry = super::remote_open::retries(&refusal, &live.waiting);
@@ -429,6 +446,24 @@ impl Core {
                 return fx;
             }
             Some(Ask::KeyChanged { received, .. }) => received.clone(),
+            Some(Ask::Certificate { confirming, .. }) if !*confirming => {
+                *confirming = true;
+                return fx;
+            }
+            Some(Ask::Certificate { bad, .. }) => {
+                // noted in the connection (`trustedCert`), asked again if it changes; an
+                // address typed keeps it in its session until Hold closes
+                let noted = bad.fingerprint.clone();
+                live.connection.trusted_cert = Some(noted.clone());
+                live.ask = None;
+                // (only the trust changes in the connection: what was applied since stays)
+                if let Some(mut kept) = self.book.find(id).cloned() {
+                    kept.trusted_cert = Some(noted);
+                    let _ = self.book.apply(id, kept);
+                }
+                self.connect(id, None, None, &mut fx);
+                return fx;
+            }
             _ => return fx,
         };
         live.ask = None;
@@ -754,6 +789,7 @@ fn question_view(live: &Live, ask: &Ask) -> RemoteQuestion {
         label: label.to_string(),
         value: value.to_string(),
         coral,
+        muted: false,
     };
     let mut view = RemoteQuestion {
         kind: RemoteQuestionKind::Secret,
@@ -816,6 +852,40 @@ fn question_view(live: &Live, ask: &Ask) -> RemoteQuestion {
                 "Remplacer".to_string()
             } else {
                 "Remplacer l'empreinte…".to_string()
+            };
+            view.danger = *confirming;
+            view.cancel = "Ne pas se connecter".to_string();
+            view.cancel_default = true;
+        }
+        Ask::Certificate { bad, confirming } => {
+            let kind = match c.kind() {
+                RemoteKind::Ftp => CertFor::Ftp,
+                _ => CertFor::Other,
+            };
+            view.kind = RemoteQuestionKind::Certificate;
+            view.title = bad.title();
+            view.warn = true;
+            view.text = plain(&bad.text(kind));
+            let [one, two] = bad.fingerprint_lines();
+            view.keys = vec![
+                if bad.names.is_empty() {
+                    // (no name read: « Noms illisibles », not data of the certificate)
+                    KeyLine {
+                        muted: true,
+                        ..key("Nom", &bad.name(), false)
+                    }
+                } else {
+                    key("Nom", &bad.name(), bad.name_at_fault())
+                },
+                key("Valide", &bad.valid(), bad.dates_at_fault()),
+                key("SHA-256", &one, false),
+                key("\u{a0}", &two, false),
+            ];
+            view.note = Some(plain(BadCertificate::advice(kind)));
+            view.confirm = if *confirming {
+                "Faire confiance et se connecter".to_string()
+            } else {
+                "Faire confiance à ce certificat…".to_string()
             };
             view.danger = *confirming;
             view.cancel = "Ne pas se connecter".to_string();

@@ -289,13 +289,13 @@ Prochain bloc libre après ce plan : 159. Un bloc épuisé se complète par pilo
   - [x] **Inerte :** SFTP n'est pas dans `offered_kinds`.
 - **PR 8 (F4 et copies temporaires, back).**
   - Coupée en deux par pilot-lead le 2026-12-27, chacune complète et verte seule : **PR 8a** (`feat/remote-edit`) les copies temporaires d'Entrée, F3 et Ctrl Q, et le journal d'édition avec ses règles d'effacement ; **PR 8b**, empilée sur la 8a, le renvoi de F4, la question à la fermeture, « Modifications non renvoyées » au lancement et la liste des anciens gardés.
-  - La 8b est coupée à son tour par pilot-lead le 2026-12-27, chacune inerte jusqu'à la PR 9 : **PR 8b1** (`feat/remote-resend`, empilée sur la 8a) F4, la surveillance de la copie, le contrôle du serveur, le renvoi et les questions « a changé » et « ne peut pas savoir » ; **PR 8b2**, empilée sur la 8b1, la question à la fermeture, « Modifications non renvoyées » au lancement et la liste des anciens gardés. Condition : la 8b1 ne perd aucune modification si Hold se ferme entre deux ; le journal d'édition garde ce qui n'est pas renvoyé, que la 8b2 montre au lancement.
+  - La 8b est coupée à son tour par pilot-lead le 2026-12-27, chacune inerte jusqu'à la PR 9 : **PR 8b1** (`feat/remote-resend`, empilée sur la 8a) F4, la surveillance de la copie, le contrôle du serveur, le renvoi et les questions « a changé » et « ne peut pas savoir » ; **PR 8b2**, empilée sur la 8b1, la question à la fermeture, « Modifications non renvoyées » au lancement et la liste des anciens gardés. Condition : la 8b1 ne perd aucune modification si Hold se ferme entre deux ; le journal d'édition garde ce qui n'est pas renvoyé, que la 8b2 montre au lancement. La 8b2 est coupée par pilot-lead le 2026-12-27 : **PR 8b2** (`feat/remote-unsent`) « Modifications non renvoyées » au lancement seulement ; **PR 8b3** la liste des anciens gardés (registre `anciens.json`, rubrique de Paramètres, « Supprimer… » avec la limite, `delete_on_server` pour les cartes de la PR 9) et la question à la fermeture, après le branchement de `hold-remote` dans l'application.
   - [x] Entrée, F3, Ctrl Q : copie sous `%TEMP%\Hold\<instance>\<id>\`, en lecture seule, effacée à la fermeture ; 2 Mo de texte et 16 Mo d'image au plus ; l'aperçu attend 300 ms. *(PR 8a : Entrée reçoit la copie ; Ctrl Q et F3 lisent en mémoire, sans rien écrire sur le disque. L'application branche le dossier temporaire et la marque de zone dans la PR 9.)*
-  - [ ] F4 : copie sous `%LOCALAPPDATA%\Hold\Édition\<id d'édition>\`, `edition.json` écrit avant l'éditeur, verrou `.instance`.
-  - [ ] Renvoi à chaque enregistrement, un à la fois, contrôle du serveur avant (ETag, `check-file`, ou relecture et SHA-256 jusqu'à 16 Mo), les trois réponses de la spec.
-  - [ ] Ce qui est effacé, et seulement cela ; la question à la fermeture ; « Modifications non renvoyées » au lancement, avec et sans journal.
-  - [ ] La liste des « Anciens fichiers gardés sur les serveurs » (décision 14).
-  - [ ] Tests : les plantages simulés de la spec, à chaque étape ; deux instances.
+  - [x] F4 : copie sous `%LOCALAPPDATA%\dev.hold.app\Édition\<id d'édition>\`, `edition.json` écrit avant l'éditeur, verrou `.instance`. *(PR 8b1.)*
+  - [x] Renvoi à chaque enregistrement, un à la fois, contrôle du serveur avant (ETag, `check-file`, ou relecture et SHA-256 jusqu'à 16 Mo), les trois réponses de la spec. *(PR 8b1.)*
+  - [ ] Ce qui est effacé, et seulement cela ; la question à la fermeture ; « Modifications non renvoyées » au lancement, avec et sans journal. *(PR 8b2 : « Modifications non renvoyées » au lancement, avec et sans journal. La question à la fermeture va à la 8b3.)*
+  - [ ] La liste des « Anciens fichiers gardés sur les serveurs » (décision 14). *(PR 8b3.)*
+  - [x] Tests : les plantages simulés de la spec, à chaque étape ; deux instances. *(PR 8b1 ; la 8b2 ajoute ceux de la lecture au lancement.)*
   - [ ] **Inerte :** rien ne l'atteint tant qu'aucun type n'est proposé.
 - **PR 9 (SFTP, front).** Maquettes : `Sftp`, `SftpClair`, `MotDePasse`, `HoteInconnu`, `Empreinte`, `EmpreinteClair`, `NonRenvoyes`, `Copier`.
   - [ ] Le volet SFTP et la carte « Renvoyer nginx.conf → vps-prod ».
@@ -318,7 +318,7 @@ Prochain bloc libre après ce plan : 159. Un bloc épuisé se complète par pilo
   - [ ] `x-amz-meta-mtime` écrite par F5 et F6, lue seulement quand elle sert (décision 12).
   - [ ] Renommer un fichier par copie conditionnelle puis suppression ; refus pour un dossier ; Maj F5 par copie sur le serveur ; objet archivé (Glacier) refusé avec son texte.
   - [ ] La réconciliation après coupure (remplacé, pas remplacé, indéterminé).
-  - [ ] La vérification TLS du choix 6, partagée avec FTP ; la confiance donnée à un certificat, notée par son empreinte.
+  - [x] La vérification TLS du choix 6, partagée avec FTP ; la confiance donnée à un certificat, notée par son empreinte. (Sortie de la PR 10 sur `feat/remote-tls`, avant elle ; essayée sous Windows : `docs/recette/2026-12-27-tls-windows.md`.)
   - [ ] Tests contre MinIO de la spec (« S3 : buckets, préfixes et objets », « Tests des garanties »).
   - [ ] Poids sur `hold.exe` noté dans l'ADR 0008.
   - [ ] **Inerte :** S3 n'est pas dans `offered_kinds`.
