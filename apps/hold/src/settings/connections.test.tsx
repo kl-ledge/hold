@@ -636,7 +636,11 @@ test("an SFTP address composed from Rust's parts, and parsed back (dev-back2)", 
     port: 2222,
   });
   expect(sftpParse("vps-prod")).toEqual({ host: "vps-prod", user: "", start: "" });
-  expect(sftpParse("sftp://moi@[2001:db8::1]:22/")).toEqual({ host: "[2001:db8::1]", user: "moi", start: "/", port: 22 });
+  expect(sftpParse("sftp://moi@[2001:db8::1]:22/")).toEqual({ host: "2001:db8::1", user: "moi", start: "/", port: 22 });
+  expect(sftpCompose({ kind: "sftp", host: "2001:db8::1", port: 22, user: "moi", start: "/" })).toBe("sftp://moi@[2001:db8::1]:22/");
+  // « / » is the root, kept; an empty start is the home folder (review-qa m1)
+  expect(sftpParse(sftpCompose({ kind: "sftp", host: "vps-prod", port: 22, user: "deploy", start: "/" })).start).toBe("/");
+  expect(sftpCompose({ kind: "sftp", host: "vps-prod", port: 22, user: "deploy", start: "var/www" })).toBe("sftp://deploy@vps-prod:22/var/www");
 });
 
 test("the name proposed for SFTP: the host as written, whole (design-ux, 47acd491, 5)", () => {

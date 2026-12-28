@@ -136,8 +136,11 @@ export function sftpCompose(d: Draft): string {
   const text = (k: string) => (typeof d[k] === "string" ? (d[k] as string) : "");
   const user = text("user");
   const port = typeof d.port === "number" && d.port > 0 ? `:${d.port}` : "";
-  const start = text("start").replace(/^\/+/, "");
-  return `sftp://${user ? `${user}@` : ""}${text("host")}${port}${start ? `/${start}` : ""}`;
+  // (« / » is the root, an empty start the home folder: kept as they are, a « / » added only if it is missing)
+  const start = text("start");
+  const host = text("host");
+  // an IPv6 host goes in brackets, which Rust's parts never keep (review-qa m2)
+  return `sftp://${user ? `${user}@` : ""}${host.includes(":") ? `[${host}]` : host}${port}${start && !start.startsWith("/") ? `/${start}` : start}`;
 }
 
 /**
@@ -149,7 +152,9 @@ export function sftpParse(address: string): { host: string; user: string; start:
   const rest = address.trim().replace(/^sftp:\/\//i, "");
   const m = /^(?:([^@/]*)@)?(\[[^\]]*\]|[^:/@]*)(?::(\d+))?(\/.*)?$/.exec(rest);
   if (!m) return { host: rest, user: "", start: "" };
-  const parts: { host: string; user: string; start: string; port?: number } = { host: m[2] ?? "", user: m[1] ?? "", start: m[4] ?? "" };
+  // (an IPv6 host without its brackets, as Rust keeps it and resolves it: review-qa m2)
+  const host = (m[2] ?? "").replace(/^\[(.*)\]$/, "$1");
+  const parts: { host: string; user: string; start: string; port?: number } = { host, user: m[1] ?? "", start: m[4] ?? "" };
   if (m[3]) parts.port = Number(m[3]);
   return parts;
 }
