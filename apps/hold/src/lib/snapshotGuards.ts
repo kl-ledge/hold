@@ -887,7 +887,17 @@ function isApprovalItems(value: unknown): value is ApprovalItem[] {
 }
 
 function isQuestion(value: unknown): value is QuestionView {
-  if (!isRecord(value) || !isCount(value.op)) return false;
+  if (!isRecord(value)) return false;
+  // (the only question without an operation: Rust's `UnsentAbandon`)
+  if (value.kind === "unsentAbandon")
+    return (
+      typeof value.id === "string" &&
+      typeof value.title === "string" &&
+      typeof value.text === "string" &&
+      isNullableString(value.mono) &&
+      typeof value.confirm === "string"
+    );
+  if (!isCount(value.op)) return false;
   if (value.kind === "delete") return isCount(value.count) && isApprovalItems(value.items);
   if (typeof value.text !== "string") return false;
   if (value.kind === "room" || value.kind === "streams") return true;

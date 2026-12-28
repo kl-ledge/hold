@@ -2199,3 +2199,11 @@
   color: var(--at-ink);
   font-weight: 500;
 }
+
+/* « Renvoi à vps-prod… » under a card while it goes back (non-renvoyes-etats 1): the main ink and the small ring */
+.hold-f4-say[data-busy] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--at-ink);
+}

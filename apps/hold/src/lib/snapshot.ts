@@ -2014,7 +2014,13 @@ export type QuestionView =
       freeName: string;
     }
   /** `items`: every one of them. */
-  | { kind: "delete"; op: number; count: number; items: ApprovalItem[] };
+  | { kind: "delete"; op: number; count: number; items: ApprovalItem[] }
+  /**
+   * « Abandonner les modifications de nginx.conf ? » or « Supprimer ce dossier d'édition ? » (« Modifications non renvoyées »,
+   * PR 8b2): the window « Supprimer définitivement »'s, « Annuler » the default, `confirm` in red; `mono`, the address in `text`,
+   * in Geist Mono. Answered with `answerUnsentAbandon(id, confirmed)`. No `op`: it is not an operation's.
+   */
+  | { kind: "unsentAbandon"; id: string; title: string; text: string; mono: string | null; confirm: string };
 
 /** An item of a permanent deletion. */
 export interface ApprovalItem {
