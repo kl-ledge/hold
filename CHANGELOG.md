@@ -2,6 +2,16 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
+## 0.10.0 - 2026-12-28
+
+The sidebar's « Connexions » shows the connections under their groups, which fold with a click.
+
+Tried: the tests on Linux and on Windows in CI, and the release workflow's smoke test. The groups in the sidebar were not tried by hand in Hold's window.
+
+### Features
+
+- the sidebar's « Connexions »: the connections without a group first, then each group of Paramètres › Connexions, in the order of the drives' window; a click on a group folds it. Folded, it is lit when the active pane is on one of its connections. Groups are unfolded again each time the bar shows
+
 ## 0.9.13 - 2026-12-28
 
 S3 connections work from the installed Hold: the installer brings `hold-s3.exe`, which 0.9.12 left out.
