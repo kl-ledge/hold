@@ -110,8 +110,18 @@ export function actionsOf(item: UnsentView): Actions {
  * @returns The line.
  */
 function sayOf(item: Edition): ReactNode {
-  if (item.copyMissing) return <span className="hold-f4-say" data-warn>{COPY_MISSING}</span>;
-  if (item.connectionGone) return <span className="hold-f4-say" data-warn>{CONNECTION_GONE}</span>;
+  if (item.copyMissing)
+    return (
+      <span className="hold-f4-say" data-warn>
+        {COPY_MISSING}
+      </span>
+    );
+  if (item.connectionGone)
+    return (
+      <span className="hold-f4-say" data-warn>
+        {CONNECTION_GONE}
+      </span>
+    );
   if (item.sending)
     return (
       <span className="hold-f4-say" data-busy>
@@ -249,25 +259,17 @@ function Pair({ label, value, dim }: { label: string; value: string; dim?: boole
  * @param props - `items`, `Snapshot.unsent`; `locked`, while settings.json does not read.
  * @returns The section's list, or its empty state.
  */
-export function UnsentSection({
-  items,
-  locked,
-  question = null,
-}: {
-  items: readonly UnsentView[];
-  locked: boolean;
-  question?: QuestionView | null;
-}) {
+export function UnsentSection({ items, locked, question = null }: { items: readonly UnsentView[]; locked: boolean; question?: QuestionView | null }) {
   const [chosenId, setChosenId] = useState<string | null>(null);
   const asked = question?.kind === "unsentAbandon" ? <UnsentAbandonDialog key={question.id} question={question} /> : null;
   if (items.length === 0) {
     return (
       <>
-      <div className="hold-f4-empty">
-        <b>Aucune modification non renvoyée.</b>
-        <span>Un fichier modifié par F4 que Hold n’a pas pu renvoyer apparaîtra ici.</span>
-      </div>
-      {asked}
+        <div className="hold-f4-empty">
+          <b>Aucune modification non renvoyée.</b>
+          <span>Un fichier modifié par F4 que Hold n’a pas pu renvoyer apparaîtra ici.</span>
+        </div>
+        {asked}
       </>
     );
   }
@@ -283,12 +285,12 @@ export function UnsentSection({
   };
   return (
     <>
-    <div className="hold-f4-list" role="list" aria-label="Modifications non renvoyées" onKeyDown={move}>
-      {items.map((item) => (
-        <Card key={item.id} item={item} chosen={item === chosen} locked={locked} choose={() => setChosenId(item.id)} />
-      ))}
-    </div>
-    {asked}
+      <div className="hold-f4-list" role="list" aria-label="Modifications non renvoyées" onKeyDown={move}>
+        {items.map((item) => (
+          <Card key={item.id} item={item} chosen={item === chosen} locked={locked} choose={() => setChosenId(item.id)} />
+        ))}
+      </div>
+      {asked}
     </>
   );
 }

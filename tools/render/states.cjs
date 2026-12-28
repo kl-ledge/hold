@@ -1839,8 +1839,18 @@ LOT6["reglages-anciens"] = (s) => {
 // Paramètres › « Modifications non renvoyées »: the maquettes rubriques-f4 (non-renvoyees, -vide) and non-renvoyes-etats
 const COPIES = "%LOCALAPPDATA%\\Hold\\Édition\\";
 const edition = (id, file, modified, to, copy, more = {}) => ({
-  kind: "edition", id, file, modified, to, copy: COPIES + copy,
-  maybeSent: false, sending: false, connectionGone: false, copyMissing: false, text: "", ...more,
+  kind: "edition",
+  id,
+  file,
+  modified,
+  to,
+  copy: COPIES + copy,
+  maybeSent: false,
+  sending: false,
+  connectionGone: false,
+  copyMissing: false,
+  text: "",
+  ...more,
 });
 const unsentIn = (s, unsent) => {
   reglages(s);
@@ -1853,7 +1863,11 @@ LOT6["reglages-non-renvoyees"] = (s) =>
     edition("u1", "nginx.conf", "26/12/2026 09:41", "sftp://vps-prod/etc/nginx/nginx.conf", "e7f2\\nginx.conf", { maybeSent: true }),
     edition("u2", "deploy.yml", "10:12", "sftp://deploy@vps-staging.exemple.fr/srv/app/.github/workflows/deploy.yml", "91ac\\deploy.yml"),
     {
-      kind: "orphan", id: "u3", folder: COPIES + "5b0d", more: null, text: "",
+      kind: "orphan",
+      id: "u3",
+      folder: COPIES + "5b0d",
+      more: null,
+      text: "",
       files: ["rapport-trimestriel-2026-T4.xlsx · modifié le 24/12/2026 à 17:03", "notes.txt · modifié le 24/12/2026 à 16:40"],
     },
   ]);

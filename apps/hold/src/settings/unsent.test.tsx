@@ -49,7 +49,10 @@ const orphan: UnsentView = {
 /** The card of `name`. */
 const card = (name: string) => screen.getByText(name).closest<HTMLElement>(".hold-f4-card")!;
 /** Its buttons, left to right, `!` before a greyed one. */
-const buttons = (name: string) => within(card(name)).getAllByRole("button").map((b) => `${(b as HTMLButtonElement).disabled ? "!" : ""}${b.textContent}`);
+const buttons = (name: string) =>
+  within(card(name))
+    .getAllByRole("button")
+    .map((b) => `${(b as HTMLButtonElement).disabled ? "!" : ""}${b.textContent}`);
 
 test("the line next to the name and the server of « Renvoi à … » (rubriques-f4, non-renvoyes-etats 1)", () => {
   expect(modifiedText("10:12")).toBe("modifié à 10:12");
@@ -140,7 +143,9 @@ test("non-renvoyes-etats 1: while it goes back, « Renvoi à vps-prod… », Aba
 });
 
 test("non-renvoyes-etats 2: its connection deleted, the coral line, no « Renvoyer… », Entrée opens the copy", () => {
-  render(<UnsentSection locked={false} items={[edition({ connectionGone: true, to: "/srv/app/.github/workflows/deploy.yml", file: "deploy.yml" })]} />);
+  render(
+    <UnsentSection locked={false} items={[edition({ connectionGone: true, to: "/srv/app/.github/workflows/deploy.yml", file: "deploy.yml" })]} />,
+  );
   const c = card("deploy.yml");
   expect(within(c).getByText("/srv/app/.github/workflows/deploy.yml")).toBeTruthy();
   const line = within(c).getByText("Sa connexion a été supprimée : Hold ne sait plus vers quel serveur le renvoyer.");
@@ -200,9 +205,18 @@ test("« Abandonner… »'s question over the section: the address in Geist Mono
   fireEvent.click(within(dialog).getByRole("button", { name: "Abandonner" }));
   expect(calls).toEqual([["answer", "u1", false]]);
   // a folder: « Supprimer », and no address
-  rerender(<UnsentSection locked={false} items={[orphan]} question={{ ...question, id: "u3", title: "Supprimer ce dossier d'édition ?", text: "Il va à la corbeille.", mono: null, confirm: "Supprimer" }} />);
+  rerender(
+    <UnsentSection
+      locked={false}
+      items={[orphan]}
+      question={{ ...question, id: "u3", title: "Supprimer ce dossier d'édition ?", text: "Il va à la corbeille.", mono: null, confirm: "Supprimer" }}
+    />,
+  );
   fireEvent.click(screen.getByRole("button", { name: "Supprimer" }));
-  expect(calls).toEqual([["answer", "u1", false], ["answer", "u3", true]]);
+  expect(calls).toEqual([
+    ["answer", "u1", false],
+    ["answer", "u3", true],
+  ]);
   // another question is not this section's
   rerender(<UnsentSection locked={false} items={[orphan]} question={{ kind: "room", op: 1, text: "Pas assez de place." }} />);
   expect(screen.queryByRole("alertdialog")).toBeNull();
