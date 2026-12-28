@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-unsent-open"
+description = "Enables the unsent_open command without any pre-configured scope."
+commands.allow = ["unsent_open"]
+
+[[permission]]
+identifier = "deny-unsent-open"
+description = "Denies the unsent_open command without any pre-configured scope."
+commands.deny = ["unsent_open"]

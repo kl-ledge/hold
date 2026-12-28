@@ -1194,8 +1194,12 @@
     "sessions": [],
     "trial": null
   },
-  "offeredKinds": [],
-  "connectionsSettings": false,
+  "keptOld": [],
+  "closeUnsent": null,
+  "offeredKinds": [
+    "smb"
+  ],
+  "connectionsSettings": true,
   "ops": {
     "window": "closed",
     "header": "Copies · 0 sur 0",
@@ -1309,6 +1313,11 @@
           },
           {
             "id": "recents",
+            "shown": false,
+            "folded": false
+          },
+          {
+            "id": "connections",
             "shown": false,
             "folded": false
           }
@@ -1439,6 +1448,11 @@
             "id": "recents",
             "shown": false,
             "folded": false
+          },
+          {
+            "id": "connections",
+            "shown": false,
+            "folded": false
           }
         ],
         "folders": {
@@ -1514,7 +1528,8 @@
     },
     "favorites": [],
     "drives": [],
-    "keys": null
+    "keys": null,
+    "go": null
   },
   "theme": {
     "theme": "dark",
@@ -1553,6 +1568,11 @@
           "id": "recents",
           "shown": false,
           "folded": false
+        },
+        {
+          "id": "connections",
+          "shown": false,
+          "folded": false
         }
       ],
       "folders": {
@@ -1569,5 +1589,9 @@
     "folders": [],
     "recents": [],
     "lit": "favorite:0/0"
-  }
+  },
+  "unsent": [],
+  "unsentShown": false,
+  "unsentTitle": null,
+  "unsentCurrent": null
 }

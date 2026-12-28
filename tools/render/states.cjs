@@ -470,6 +470,8 @@ const card = (id, title, state, percent, status, detail, errors = []) => ({
   detail,
   errors,
   close: state === "errors",
+  end: null,
+  actions: [],
 });
 const RUNNING = card(1, "1\u00a0248 fichiers → E:\\Sauvegarde", "running", 62, "62 %", "184 Mo/s · encore 0:41");
 const WAITING = [
@@ -512,11 +514,30 @@ const DIALOG = (kind, title, text, button, more = {}) => ({
   ...more,
 });
 
+/** vps-prod connecting in the right pane at `step`, its session asking `question` (fields left out: their empty value). */
+function asking(s, step, question) {
+  LOT3.distantconnexion(s);
+  s.panes[1].tab.connecting.step = step;
+  s.connections.sessions[0].question = {
+    attempt: 1,
+    warn: false,
+    keys: [],
+    note: null,
+    field: false,
+    refusal: null,
+    remember: null,
+    busy: null,
+    cancelDefault: false,
+    danger: false,
+    ...question,
+  };
+}
+
 /** What each lot 3 state puts in the snapshot (`ops3` of its entry in STATES). */
 const LOT3 = {
   // remote sources, PR 4: the four connections of the mockup (Distant.dc.html, conns()), vps-prod connected
   connexions: (s) => {
-    const conn = (id, name, kind, address) => ({ id, name, kind, group: null, address });
+    const conn = (id, name, kind, address) => ({ id, name, kind, group: null, address, letter: null, inDrives: false, ftps: kind === "ftp" });
     s.offeredKinds = ["smb", "sftp", "ftp", "s3"];
     s.connections = {
       list: [
@@ -547,7 +568,7 @@ const LOT3 = {
   // fourteen connections in groups (fenetre-lecteurs/index.html, MANY; validated 2026-12-26)
   connexionsbeaucoup: (s) => {
     LOT3.connexions(s);
-    const conn = (id, name, kind, address, group = null) => ({ id, name, kind, group, address });
+    const conn = (id, name, kind, address, group = null) => ({ id, name, kind, group, address, letter: null, inDrives: false, ftps: kind === "ftp" });
     const clients = "Clients, sauvegardes de fin de mois des serveurs de fichiers";
     s.connections.list = [
       conn("c1", "vps-prod", "sftp", "deploy@vps-prod.exemple.fr"),
@@ -609,6 +630,56 @@ const LOT3 = {
     tab.summary = "Connexion…";
     Object.assign(s.connections.sessions[0], { state: { kind: "connecting", step: null }, title: "Connexion à vps-prod…" });
   },
+  // remote sources, PR 9: what a session asks (Distant.dc.html, scenes « mot-de-passe », « hote-inconnu », « empreinte »),
+  // the right pane connecting under its window
+  motdepasse: (s) =>
+    asking(s, "Mot de passe demandé", {
+      kind: "secret",
+      title: "Se connecter à vps-prod",
+      text: { before: "La clé id_ed25519 n'a pas suffi. Mot de passe de ", subject: "deploy@vps-prod.exemple.fr", after: " :" },
+      field: true,
+      refusal: "Mot de passe refusé par vps-prod.",
+      remember: { label: "Retenir le mot de passe dans le Gestionnaire d'identification de Windows", checked: false },
+      confirm: "Se connecter",
+      cancel: "Annuler",
+    }),
+  hoteinconnu: (s) =>
+    asking(s, "Vérification de l'hôte", {
+      kind: "hostNew",
+      title: "Première connexion à vps-prod",
+      text: {
+        before: "Hold ne connaît pas encore ce serveur. Vérifiez que son empreinte est bien celle que donne son administrateur :",
+        subject: "",
+        after: "",
+      },
+      keys: [
+        { label: "Hôte", value: "vps-prod.exemple.fr:22 (203.0.113.10)", coral: false },
+        { label: "Clé", value: "ED25519 SHA256:k3J0wqQ8m2vZx9TfL4bN7cR1yU6pE5sA0dH8gK2jW3o", coral: false },
+      ],
+      note: { before: "Faire confiance l'ajoute à ", subject: "C:\\Users\\moi\\.ssh\\known_hosts", after: ", comme le fait ssh." },
+      confirm: "Faire confiance et se connecter",
+      cancel: "Annuler",
+    }),
+  empreinte: (s) =>
+    asking(s, "Vérification de l'hôte", {
+      kind: "keyChanged",
+      title: "L'empreinte de vps-prod a changé",
+      warn: true,
+      text: {
+        before:
+          "Le serveur ne présente plus la clé que vous aviez acceptée. C'est normal s'il a été réinstallé ; sinon quelqu'un se fait peut-être passer pour lui. Hold ne s'est pas connecté.",
+        subject: "",
+        after: "",
+      },
+      keys: [
+        { label: "Connue", value: "ED25519 SHA256:k3J0wqQ8m2vZx9TfL4bN7cR1yU6pE5sA0dH8gK2jW3o", coral: false },
+        { label: "Reçue", value: "ED25519 SHA256:Qz81vHn0Lr4YpT2aKc9Xe6Wm3Bf7Ds5Ug1Jo8Ni4Ek", coral: true },
+      ],
+      note: { before: "Remplacez l'empreinte seulement si l'administrateur du serveur vous a confirmé ce changement.", subject: "", after: "" },
+      confirm: "Remplacer l'empreinte…",
+      cancel: "Ne pas se connecter",
+      cancelDefault: true,
+    }),
   compte: (s) => {
     s.dialog = DIALOG(
       "account",
@@ -760,6 +831,18 @@ STATES.push(
     mockup: { file: "sources-distantes/Distant.dc.html", setup: "c => { c.props = { ...c.props, scene: 'smb-identifiants' }; }" },
   },
   { name: "compterefuse", state: "normal", ops3: "compterefuse" },
+  ...[
+    ["motdepasse", "mot-de-passe"],
+    ["hoteinconnu", "hote-inconnu"],
+    ["empreinte", "empreinte"],
+  ].map(([name, scene]) => ({
+    name,
+    state: "normal",
+    split: true,
+    popupPane: "droit",
+    ops3: name,
+    mockup: { file: "sources-distantes/Distant.dc.html", props: { scene }, themes: true },
+  })),
   {
     name: "supprimer",
     state: "normal",
@@ -1443,6 +1526,215 @@ STATES.push(
     settingsAct: SETTINGS_ACT[scene],
     mockup: { file: "lot-6/Parametres.dc.html", props: { scene }, themes: true },
   })),
+);
+
+// remote sources, PR 5: Paramètres › Connexions (docs/mockups/sources-distantes/Reglages.dc.html), the mockup's list;
+// SMB alone offered (decision 69)
+const reglages = (s) => {
+  const conn = (id, name, kind, group, address) => ({ id, name, kind, group, address });
+  s.offeredKinds = ["smb"];
+  s.connections = {
+    list: [
+      conn("c1", "vps-prod", "sftp", "Travail", "deploy@vps-prod.exemple.fr"),
+      conn("c2", "vps-preprod", "sftp", "Travail", "deploy@preprod.exemple.fr"),
+      conn("c3", "srv", "smb", "Travail", "\\\\srv.exemple.lan\\depot"),
+      conn("c4", "aws-perso", "s3", "Perso", "s3://photos-famille · eu-west-3"),
+      conn("c5", "ovh-perso", "ftp", "Perso", "ftps://moiperso@ftp.cluster021.web.exemple.fr"),
+      conn("c6", "photos (nas)", "smb", "Perso", "\\\\nas\\photos · NAS\\jdupont"),
+    ],
+    groups: ["Travail", "Perso"],
+    sessions: [],
+    trial: null,
+  };
+  s.connectionForms = {
+    c6: {
+      id: "c6",
+      name: "photos (nas)",
+      kind: "smb",
+      group: "Perso",
+      remember: true,
+      share: "\\\\nas\\photos",
+      account: "other",
+      user: "NAS\\jdupont",
+      letter: null,
+    },
+  };
+};
+LOT6["reglages-smb"] = (s) => {
+  reglages(s);
+  s.connections.trial = {
+    button: "Tester",
+    busy: false,
+    line: { before: "Connexion réussie : 2 312 éléments dans ", subject: "\\\\nas\\photos", after: "." },
+    failed: false,
+  };
+};
+// an SFTP connection (mockup Reglages.dc.html, scene sftp): the address composed by Rust, « Clé », the host key Hold
+// accepted (dev-back2, aee5c62d)
+LOT6["reglages-sftp"] = (s) => {
+  reglages(s);
+  s.offeredKinds = ["smb", "sftp"];
+  s.connectionForms.c1 = {
+    id: "c1",
+    name: "vps-prod",
+    kind: "sftp",
+    group: "Travail",
+    remember: true,
+    host: "vps-prod.exemple.fr",
+    port: 22,
+    user: "deploy",
+    start: "/var/www/site",
+    address: "sftp://deploy@vps-prod.exemple.fr:22/var/www/site",
+    auth: "key",
+    key: "C:\\Users\\moi\\.ssh\\id_ed25519",
+    hostKey: {
+      key: "ED25519 SHA256:k3J0wqQ8m2vZx9TfL4bN7cR1yU6pE5sA0dH8gK2jW3o",
+      file: "C:\\Users\\moi\\.ssh\\known_hosts",
+      accepted: "23/12/2026",
+      help: "Acceptée le 23/12/2026, lue dans C:\\Users\\moi\\.ssh\\known_hosts.",
+    },
+  };
+  s.connections.trial = { button: "Tester", busy: false, line: { before: "Connexion réussie en 0,4 s.", subject: "", after: "" }, failed: false };
+};
+// a new SFTP connection (design-ux, 47acd491, 5): the host key not checked yet, Nom from the host
+LOT6["reglages-nouvelle-sftp"] = (s) => {
+  reglages(s);
+  s.offeredKinds = ["smb", "sftp"];
+};
+// « Mon compte Windows » while Windows keeps another account's password for nas (owner, e91df7b6, A; no new drawing:
+// a box with its help, in the form of ReglagesSmb)
+LOT6["reglages-smb-oublier"] = (s) => {
+  reglages(s);
+  s.connectionForms.c6 = { ...s.connectionForms.c6, account: "windows", user: "", remember: false };
+  s.serverKept = "NAS\\jdupont";
+};
+// « Tester » of an SMB share that Windows opened with another account (owner, e91df7b6, C): its line in pieces, the
+// account and the share in Geist Mono (design-ux, 14:57Z)
+LOT6["reglages-smb-tester-compte"] = (s) => {
+  reglages(s);
+  s.connections.trial = {
+    button: "Tester",
+    busy: false,
+    line: { before: "Connexion réussie avec NAS\\jdupont : 2 312 éléments dans ", subject: "\\\\nas\\photos", after: "." },
+    spans: [
+      { text: "Connexion réussie avec ", mono: false },
+      { text: "NAS\\jdupont", mono: true },
+      { text: " : 2 312 éléments dans ", mono: false },
+      { text: "\\\\nas\\photos", mono: true },
+      { text: ".", mono: false },
+    ],
+    failed: false,
+  };
+};
+// a password Windows keeps for NAS\jdupont: dots in ink, as in the mockup's scene smb (design-ux m-l, review-qa n1)
+LOT6["reglages-smb-retenu"] = (s) => {
+  reglages(s);
+  s.connectionForms.c6 = { ...s.connectionForms.c6, windowsKeeps: true };
+};
+LOT6["reglages-type"] = reglages;
+LOT6["reglages-nouvelle-smb"] = reglages;
+// without any connection (owner, mockup connexions-vide): A, the type's step opens by itself; B, after « Annuler ». The
+// four kinds offered, as in the mockup's captures (docs/mockups/sources-distantes/connexions-vide/captures)
+LOT6["reglages-vide"] = (s) => {
+  reglages(s);
+  s.offeredKinds = ["smb", "s3", "sftp", "ftp"];
+  s.connections = { ...s.connections, list: [], groups: [] };
+  s.connectionForms = {};
+};
+// « Nouvelle connexion » under 760 px with the text enlarged (Ctrl =, Taille de l'interface 125 %): the fields scroll,
+// the title, the bottom line and its buttons stay (spec, « Nouvelle connexion »)
+LOT6["reglages-nouvelle-smb-720-agrandi"] = (s) => {
+  reglages(s);
+  s.theme.uiScale = 125;
+};
+STATES.push(
+  {
+    name: "reglages-smb",
+    state: "normal",
+    ops6: "reglages-smb",
+    settingsSection: "Connexions",
+    settingsAct: { click: '[data-id="c6"]', fill: ['[aria-label="Mot de passe"]', "motdepasse"] },
+    mockup: { file: "sources-distantes/Reglages.dc.html", props: { scene: "smb" }, themes: true },
+  },
+  {
+    name: "reglages-sftp",
+    state: "normal",
+    ops6: "reglages-sftp",
+    settingsSection: "Connexions",
+    settingsAct: { click: '[data-id="c1"]' },
+    mockup: { file: "sources-distantes/Reglages.dc.html", props: { scene: "sftp" }, themes: true },
+  },
+  {
+    name: "reglages-nouvelle-sftp",
+    state: "normal",
+    ops6: "reglages-nouvelle-sftp",
+    settingsSection: "Connexions",
+    settingsAct: { click: ".hold-conn-new", key: "2", fill: ['[aria-label="Adresse"]', "sftp://deploy@vps-prod.exemple.fr/var/www"] },
+  },
+  {
+    name: "reglages-type",
+    state: "normal",
+    ops6: "reglages-type",
+    settingsSection: "Connexions",
+    settingsAct: { click: ".hold-conn-new" },
+    mockup: { file: "sources-distantes/Reglages.dc.html", props: { scene: "type" }, themes: true },
+  },
+  { name: "reglages-vide-a", state: "normal", ops6: "reglages-vide", settingsSection: "Connexions" },
+  {
+    name: "reglages-vide-b",
+    state: "normal",
+    ops6: "reglages-vide",
+    settingsSection: "Connexions",
+    settingsAct: { click: ".hold-conn-actions .hold-conn-button:not([data-primary])" },
+  },
+  // under 760 px of height: the form scrolls, its bottom line stays (spec)
+  {
+    name: "reglages-smb-1180x720",
+    state: "normal",
+    ops6: "reglages-smb",
+    settingsSection: "Connexions",
+    settingsAct: { click: '[data-id="c6"]' },
+    size: [1180, 720],
+  },
+  {
+    name: "reglages-smb-retenu",
+    state: "normal",
+    ops6: "reglages-smb-retenu",
+    settingsSection: "Connexions",
+    settingsAct: { click: '[data-id="c6"]' },
+    mockup: { file: "sources-distantes/Reglages.dc.html", props: { scene: "smb" }, themes: true },
+  },
+  {
+    name: "reglages-smb-tester-compte",
+    state: "normal",
+    ops6: "reglages-smb-tester-compte",
+    settingsSection: "Connexions",
+    settingsAct: { click: '[data-id="c6"]' },
+  },
+  {
+    name: "reglages-smb-oublier",
+    state: "normal",
+    ops6: "reglages-smb-oublier",
+    settingsSection: "Connexions",
+    settingsAct: { click: '[data-id="c6"]' },
+  },
+  // (no mockup draws a new SMB connection: NouvelleSmb.dc.html is « alternative non retenue »; the form is ReglagesSmb's
+  // with « Nom » before « Groupe », design-ux qitem-20261227012431-ba2ca17b)
+  {
+    name: "reglages-nouvelle-smb",
+    state: "normal",
+    ops6: "reglages-nouvelle-smb",
+    settingsSection: "Connexions",
+    settingsAct: { click: ".hold-conn-new", key: "1", fill: ['[aria-label="Adresse"]', "\\\\nas\\photos"] },
+  },
+  {
+    name: "reglages-nouvelle-smb-720-agrandi",
+    state: "normal",
+    ops6: "reglages-nouvelle-smb-720-agrandi",
+    settingsSection: "Connexions",
+    settingsAct: { click: ".hold-conn-new", key: "1", fill: ['[aria-label="Adresse"]', "\\\\nas\\photos"] },
+    size: [1180, 720],
+  },
 );
 
 // Copies with a limit and the check on (no mockup draws it: the field takes the limit, Rétablir is active)
@@ -2199,10 +2491,45 @@ const BARRE = {
     s.favorites = [];
   },
   barreSansSection: (s) => bar(s, { sections: shownOnly() }, { lit: null }),
+  // sources distantes, PR 6: Connexions checked, the mockup's three connections, the active pane on vps-prod (lit)
+  barreConnexions: (s) => withConnections(s),
+  barreConnexionsUnVolet: (s) => withConnections(s, false),
+  barreConnexionsEtroite: (s) => withConnections(s),
+  // none saved yet: « Aucune connexion. « + » en crée une. » (design-ux, 2026-12-27)
+  barreConnexionsVide: (s) => withConnections(s, true, []),
+  // what the owner sees today, SMB alone offered (decision 69): « photos » lit, its share in the active pane; « films »
+  // with a letter Windows has not given yet, « SMB · Z: » (review-qa, PR 6 M1)
+  barreConnexionsSmb: (s) => {
+    const conn = (id, name, address, letter) => ({ id, name, kind: "smb", group: null, address, letter, inDrives: false, ftps: false });
+    const sections = [...shownOnly("favorites", "folders", "drives"), { id: "connections", shown: true, folded: false }];
+    bar(s, { sections }, { lit: "connection:c1" });
+    s.offeredKinds = ["smb"];
+    s.connections.list = [conn("c1", "photos", "\\\\nas\\photos", null), conn("c2", "films", "\\\\nas\\films", "Z:")];
+  },
 };
+/** The bar with Connexions checked (`sections` as Rust gives them once a kind is offered), the right pane on vps-prod. */
+function withConnections(s, remote = true, list = null) {
+  const conn = (id, name, kind, address) => ({ id, name, kind, group: null, address, letter: null, inDrives: false, ftps: kind === "ftp" });
+  const sections = [...shownOnly("favorites", "folders", "drives"), { id: "connections", shown: true, folded: false }];
+  bar(s, { sections }, { lit: list === null && remote ? "connection:c1" : "favorite:0" });
+  s.offeredKinds = ["smb", "sftp", "ftp", "s3"];
+  s.connections.list = list ?? [
+    conn("c1", "vps-prod", "sftp", "deploy@vps-prod.exemple.fr"),
+    conn("c2", "photos-famille", "s3", "photos-famille · eu-west-3"),
+    conn("c3", "ovh-perso", "ftp", "moiperso@ftp.cluster021.web.exemple.fr"),
+  ];
+  if (remote && list === null) {
+    const keep = s.connections.list;
+    LOT3.distant(s);
+    s.connections.list = keep;
+    s.activePane = s.panes.length - 1;
+  }
+}
 for (const name of Object.keys(BARRE)) {
-  // (the mockup's stage: 1180 × 760, the narrow window 720 px wide)
-  STATES.push({ name, state: "normal", split: name !== "barreUnVolet", barre: name, size: [name === "barreEtroite" ? 720 : 1180, 760] });
+  // (the mockup's stage: 1180 × 760, the narrow windows 720 px wide)
+  const narrow = name.endsWith("Etroite");
+  const one = name.endsWith("UnVolet");
+  STATES.push({ name, state: "normal", split: !one, barre: name, size: [narrow ? 720 : 1180, 760] });
 }
 module.exports.BARRE = BARRE;
 // ---- Lot 8: Ctrl M, the multi-rename (docs/mockups/lot-8, « Renommage multiple » and « Renommage refusé ») ----

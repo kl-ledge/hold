@@ -63,6 +63,7 @@ pub(super) fn disk() -> Core {
         total: 2 << 30,
         free: 1 << 30,
         no_media: false,
+        share: None,
     }]);
     core
 }

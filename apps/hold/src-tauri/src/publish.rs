@@ -245,7 +245,7 @@ impl Outside for TauriOut {
             &job.address,
             &job.server,
             &job.user,
-            job.password.expose(),
+            (!job.stored).then(|| job.password.expose()),
             job.remember,
         )
     }
@@ -256,6 +256,17 @@ impl Outside for TauriOut {
 
     fn disconnect(&self) {
         hold_win::accounts::close_all();
+    }
+
+    fn close_server(&self, server: &str) {
+        hold_win::accounts::close_server(server);
+    }
+
+    fn try_share(
+        &self,
+        share: &Path,
+    ) -> Result<(u64, Option<String>), hold_core::listing::ListError> {
+        hold_win::accounts::try_share(share)
     }
 
     fn quit(&self) {

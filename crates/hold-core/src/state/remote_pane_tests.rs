@@ -204,6 +204,478 @@ fn cards_and_the_copy_window_write_a_server_as_its_address() {
     assert_eq!(core.replaced_is_lost(Some(&field(r"E:\Sauvegarde\"))), None);
 }
 
+/// Connexions in the sidebar (PR 6): offered with a remote kind, its row lit when the active pane
+/// is on the connection; left out of the bar and of Paramètres while no kind is offered.
+#[test]
+fn the_sidebar_offers_connexions_and_lights_the_pane_s_connection() {
+    use crate::settings::SectionId;
+    let ids = |core: &Core| -> Vec<SectionId> {
+        (core.snapshot().sidebar.settings.sections.iter())
+            .map(|s| s.id)
+            .collect()
+    };
+    let mut core = opened(vps(), RemoteKind::Sftp, "/var/www/site", vec![]);
+    assert!(ids(&core).contains(&SectionId::Connections));
+    assert_eq!(core.snapshot().sidebar.lit, None, "unchecked by default");
+    core.apply_setting(SettingChange::SidebarSectionShown(SectionSwitch {
+        id: SectionId::Connections,
+        on: true,
+    }));
+    assert_eq!(
+        core.snapshot().sidebar.lit.as_deref(),
+        Some("connection:c1")
+    );
+
+    // no remote kind offered (SMB is, since PR 5): no Connexions section
+    let plain = Core::new(
+        Settings::default(),
+        PathBuf::from(r"D:\Projets"),
+        Env {
+            offered: &[],
+            ..Env::plain()
+        },
+    );
+    assert!(!ids(&plain).contains(&SectionId::Connections));
+    let view = plain.settings_view();
+    let has = |p: &crate::settings::Prefs| {
+        (p.sidebar.known_sections().iter()).any(|s| s.id == SectionId::Connections)
+    };
+    assert!(!has(&view.values.prefs) && !has(&view.defaults.prefs));
+}
+
+/// An SMB connection with a letter says it (« SMB · Z: ») and, once Windows has that letter on
+/// its share, is a drive of LECTEURS only (spec l. 82, design-ux, PR 6); the letter on another
+/// share, or no letter, leaves it in CONNEXIONS.
+#[test]
+fn an_smb_connection_whose_letter_is_connected_is_a_drive() {
+    use crate::drive::{Drive, DriveKind};
+    let settings = Settings {
+        connections: json!([
+            { "id": "c1", "name": "photos", "kind": "smb", "share": r"\\nas\photos",
+              "account": "windows", "letter": "z" },
+            { "id": "c2", "name": "films", "kind": "smb", "share": r"\\nas\films" },
+        ]),
+        ..Settings::default()
+    };
+    let env = Env {
+        secrets: Arc::new(MemoryStore::default()),
+        offered: &[RemoteKind::Smb],
+        ..Env::plain()
+    };
+    let mut core = Core::new(settings, PathBuf::from(r"D:\Projets"), env);
+    let view = |core: &Core| {
+        (core.snapshot().connections.list.iter())
+            .map(|c| (c.letter.clone(), c.in_drives))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(view(&core), [(Some("Z:".into()), false), (None, false)]);
+    let z = |share: &str| Drive {
+        root: PathBuf::from(r"Z:\"),
+        letter: 'Z',
+        label: String::new(),
+        kind: DriveKind::Network,
+        total: 0,
+        free: 0,
+        no_media: false,
+        share: Some(share.into()),
+    };
+    core.set_drives(vec![z(r"\\NAS\photos")]);
+    assert_eq!(view(&core), [(Some("Z:".into()), true), (None, false)]);
+    core.set_drives(vec![z(r"\\nas\autre")]);
+    assert_eq!(
+        view(&core)[0],
+        (Some("Z:".into()), false),
+        "Z: on another share"
+    );
+}
+
+/// The sidebar lights an SMB connection's row while the active pane is on its share or under it
+/// (spec of the sidebar l.56; review-qa, PR 6 M1), not while its letter is a drive of LECTEURS.
+#[test]
+fn the_sidebar_lights_an_smb_connection_on_its_share() {
+    use crate::drive::{Drive, DriveKind};
+    use crate::settings::SectionId;
+    let settings = Settings {
+        connections: json!([
+            { "id": "c1", "name": "films", "kind": "smb", "share": r"\\nas\films" },
+            { "id": "c2", "name": "photos", "kind": "smb", "share": r"\\nas\photos",
+              "account": "windows", "letter": "z" },
+        ]),
+        ..Settings::default()
+    };
+    let env = Env {
+        secrets: Arc::new(MemoryStore::default()),
+        offered: &[RemoteKind::Smb],
+        ..Env::plain()
+    };
+    let mut core = Core::new(settings, PathBuf::from(r"D:\Projets"), env);
+    core.apply_setting(SettingChange::SidebarSectionShown(SectionSwitch {
+        id: SectionId::Connections,
+        on: true,
+    }));
+    let lit_at = |core: &mut Core, at: &str| {
+        let tab = super::tests::tab_view(core).id;
+        core.navigate(tab, at);
+        assert_eq!(super::tests::tab_view(core).path, at, "the pane went there");
+        core.snapshot().sidebar.lit
+    };
+    assert_eq!(
+        lit_at(&mut core, r"\\nas\films").as_deref(),
+        Some("connection:c1")
+    );
+    assert_eq!(
+        lit_at(&mut core, r"\\NAS\Films\2024").as_deref(),
+        Some("connection:c1"),
+        "under it, any case"
+    );
+    assert_eq!(
+        lit_at(&mut core, r"\\nas\photos\x").as_deref(),
+        Some("connection:c2")
+    );
+    assert_eq!(lit_at(&mut core, r"\\nas\autre"), None);
+    // c2's letter connected to its share: a drive of LECTEURS, its row is not lit
+    core.set_drives(vec![Drive {
+        root: PathBuf::from(r"Z:\"),
+        letter: 'Z',
+        label: String::new(),
+        kind: DriveKind::Network,
+        total: 0,
+        free: 0,
+        no_media: false,
+        share: Some(r"\\nas\photos".into()),
+    }]);
+    assert_ne!(
+        lit_at(&mut core, r"\\nas\photos").as_deref(),
+        Some("connection:c2")
+    );
+}
+
+/// An FTP connection that encrypts is « FTPS » in the sidebar and the drives' window, a plain one
+/// « FTP » (spec l.169, design-ux, PR 6): the snapshot says which.
+#[test]
+fn an_ftp_connection_says_whether_it_encrypts() {
+    let settings = Settings {
+        connections: json!([
+            { "id": "c1", "name": "ovh-perso", "kind": "ftp", "host": "ftp.exemple.fr" },
+            { "id": "c2", "name": "vieux", "kind": "ftp", "host": "ftp.exemple.fr", "tls": "implicit" },
+            { "id": "c3", "name": "clair", "kind": "ftp", "host": "ftp.exemple.fr", "tls": "none" },
+            { "id": "c4", "name": "vps", "kind": "sftp", "host": "vps.exemple.fr" },
+        ]),
+        ..Settings::default()
+    };
+    let core = Core::new(settings, PathBuf::from(r"D:\Projets"), Env::plain());
+    let ftps: Vec<_> = (core.snapshot().connections.list.iter())
+        .map(|c| c.ftps)
+        .collect();
+    assert_eq!(ftps, [true, true, false, false]);
+}
+
+/// A finished copy with a server says what it kept there and gives its buttons (design-ux, PR 9;
+/// spec l.283–308).
+#[test]
+fn a_copy_with_a_server_ends_with_what_it_kept_there() {
+    use super::ops::ServerEnd;
+    use crate::ops::view::KeptKind;
+    let core = opened(vps(), RemoteKind::Sftp, "/var/www/site", vec![]);
+    let at = |name: &str| PathBuf::from(format!("<sftp c1>/var/www/site/{name}"));
+    let end = |sources: usize, olds: &[&str], restarted| {
+        core.server_end(&ServerEnd {
+            verified: false,
+            kept_sources: (0..sources).map(|i| at(&format!("f{i}.txt"))).collect(),
+            kept_old: olds.iter().map(|o| at(o)).collect(),
+            restarted,
+        })
+    };
+    let line = |sources, olds: &[&str], restarted| end(sources, olds, restarted).0;
+    let buttons = |sources, olds: &[&str]| {
+        (end(sources, olds, 0).1.into_iter())
+            .map(|a| (a.kind, a.label))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(line(0, &[], 0), None);
+    assert_eq!(
+        line(0, &[".rapport.pdf.hold-3-ancien"], 0).as_deref(),
+        Some("rapport.pdf remplacé · l'ancien est gardé sous .rapport.pdf.hold-3-ancien")
+    );
+    let twelve: Vec<String> = (0..12).map(|i| format!(".f{i}.hold-3-ancien")).collect();
+    let twelve: Vec<&str> = twelve.iter().map(String::as_str).collect();
+    assert_eq!(
+        line(0, &twelve, 0).as_deref(),
+        Some("12 fichiers remplacés · les anciens sont gardés à côté, en fichiers cachés")
+    );
+    assert_eq!(
+        line(1, &[], 0).as_deref(),
+        Some("Copie faite. La source sur vps-prod est gardée.")
+    );
+    assert_eq!(
+        line(3, &[], 0).as_deref(),
+        Some("Copie faite. Les 3 sources sur vps-prod sont gardées.")
+    );
+    assert_eq!(
+        line(3, &[".a.hold-1-ancien", ".b.hold-1-ancien"], 0).as_deref(),
+        Some("Copie faite. Les 3 sources et les 2 anciens remplacés sont gardés sur vps-prod.")
+    );
+    assert_eq!(
+        line(1, &[".a.hold-1-ancien"], 0).as_deref(),
+        Some("Copie faite. La source et l'ancien remplacé sont gardés sur vps-prod.")
+    );
+    assert_eq!(
+        line(3, &[".a.hold-1-ancien"], 0).as_deref(),
+        Some("Copie faite. Les 3 sources et l'ancien remplacé sont gardés sur vps-prod.")
+    );
+    assert_eq!(
+        line(0, &[], 1).as_deref(),
+        Some("1 fichier repris depuis le début")
+    );
+    assert_eq!(
+        line(1, &[], 2).as_deref(),
+        Some("Copie faite. La source sur vps-prod est gardée. · 2 fichiers repris depuis le début")
+    );
+    assert_eq!(buttons(0, &[]), []);
+    assert_eq!(
+        buttons(3, &[".a.hold-1-ancien", ".b.hold-1-ancien"]),
+        [
+            (
+                KeptKind::Sources,
+                "Supprimer les sources sur vps-prod…".to_string()
+            ),
+            (KeptKind::Olds, "Supprimer les 2 anciens…".to_string()),
+        ]
+    );
+    assert_eq!(
+        buttons(1, &[".a.hold-1-ancien"]),
+        [
+            (
+                KeptKind::Sources,
+                "Supprimer la source sur vps-prod…".to_string()
+            ),
+            (KeptKind::Olds, "Supprimer l'ancien…".to_string()),
+        ]
+    );
+}
+
+/// An outcome that put the old file `name` of `/etc/nginx` aside on vps-prod.
+fn put_aside(names: &[&str]) -> crate::ops::Outcome {
+    crate::ops::Outcome {
+        kept_old: (names.iter())
+            .map(|n| PathBuf::from(format!("<sftp c1>/etc/nginx/{n}")))
+            .collect(),
+        ..Default::default()
+    }
+}
+
+/// The ids of Paramètres › « Anciens fichiers gardés », by group.
+fn kept_ids(core: &Core) -> Vec<(String, Vec<String>)> {
+    (core.snapshot().kept_old.into_iter())
+        .map(|g| (g.name, g.items.into_iter().map(|i| i.id).collect()))
+        .collect()
+}
+
+/// Every old file a replacement puts aside joins « Anciens fichiers gardés », grouped by
+/// server, the most recent first; the list goes to `anciens.json` and comes back from it
+/// (PR 8b3, maquette `rubriques-f4`, scène `anciens`).
+#[test]
+fn the_old_files_kept_on_a_server_are_listed_by_server() {
+    let mut core = opened(vps(), RemoteKind::Sftp, "/var/www/site", vec![]);
+    assert!(core.snapshot().kept_old.is_empty());
+    let rev = core.kept_olds_revision();
+    core.on_op_done(
+        crate::ops::OpId(900),
+        put_aside(&[".nginx.conf.hold-2c71-ancien"]),
+    );
+    assert_ne!(core.kept_olds_revision(), rev);
+    let groups = core.snapshot().kept_old;
+    assert_eq!(groups.len(), 1);
+    assert_eq!(
+        (groups[0].connection.as_str(), groups[0].name.as_str()),
+        ("c1", "vps-prod")
+    );
+    let item = &groups[0].items[0];
+    assert_eq!(item.name, ".nginx.conf.hold-2c71-ancien");
+    assert_eq!(item.replaced, "sftp://vps-prod/etc/nginx/nginx.conf");
+    assert!(item.at.contains(" à "), "{}", item.at);
+    // a name Hold does not give is not one of its old files
+    core.on_op_done(crate::ops::OpId(901), put_aside(&["nginx.conf"]));
+    assert_eq!(kept_ids(&core)[0].1.len(), 1);
+    // read back at the next launch, after what this one kept
+    let json = core.kept_olds_json();
+    let mut next = opened(vps(), RemoteKind::Sftp, "/var/www/site", vec![]);
+    next.set_kept_olds(crate::kept_olds::KeptOlds::from_json(&json).unwrap());
+    assert_eq!(kept_ids(&next), kept_ids(&core));
+}
+
+/// « Supprimer les 2 anciens… »: the « Supprimer définitivement » window with the server's
+/// limit; confirmed, the deletion goes, and what went, or was already gone, leaves the list,
+/// the card saying « déjà absent de vps-prod » without an error (spec l.308, `rubriques-f4`).
+#[test]
+fn deleting_kept_old_files_says_the_limit_and_takes_them_off_the_list() {
+    let mut core = opened(vps(), RemoteKind::Sftp, "/var/www/site", vec![]);
+    let clock = super::ops_tests::clocked(&mut core);
+    let names = [".a.hold-1-ancien", ".b.hold-2-ancien", ".c.hold-3-ancien"];
+    core.on_op_done(crate::ops::OpId(900), put_aside(&names));
+    let ids = kept_ids(&core)[0].1.clone();
+    let a = ids
+        .iter()
+        .find(|i| i.ends_with("/.a.hold-1-ancien"))
+        .unwrap()
+        .clone();
+    let b = ids
+        .iter()
+        .find(|i| i.ends_with("/.b.hold-2-ancien"))
+        .unwrap()
+        .clone();
+    core.kept_old_delete(&[a.clone(), b.clone()]);
+    let d = core.snapshot().dialog.expect("the window");
+    assert_eq!(d.title, "Supprimer définitivement");
+    assert!(d.danger);
+    assert_eq!(
+        d.note.as_deref(),
+        Some(
+            "vps-prod ne permet pas de supprimer à condition : une modification faite sur l'ancien depuis le remplacement serait perdue."
+        )
+    );
+    let fx = core.dialog_submit("", crate::ops::OnConflict::default(), false, d.shown);
+    let job = &fx.ops[0];
+    let crate::ops::Work::Delete { sources, seen } = &job.work else {
+        panic!("{:?}", job.work);
+    };
+    assert!(seen.is_empty());
+    assert_eq!(
+        sources.iter().map(|s| s.path.clone()).collect::<Vec<_>>(),
+        vec![
+            PathBuf::from("<sftp c1>/etc/nginx/.a.hold-1-ancien"),
+            PathBuf::from("<sftp c1>/etc/nginx/.b.hold-2-ancien"),
+        ]
+    );
+    core.on_op_lanes(
+        job.id,
+        crate::ops::queue::Lanes {
+            connections: vec![C1],
+            ..Default::default()
+        },
+    );
+    // (long enough for a card)
+    super::ops_tests::advance(&clock, 700);
+    core.tick_ops();
+    // .b was deleted outside Hold: already gone, no failure
+    let outcome = crate::ops::Outcome {
+        failed: vec![crate::ops::Failure {
+            name: ".b.hold-2-ancien".into(),
+            message: "introuvable".into(),
+            check: None,
+        }],
+        absent: vec![PathBuf::from("<sftp c1>/etc/nginx/.b.hold-2-ancien")],
+        ..Default::default()
+    };
+    core.on_op_done(job.id, outcome);
+    assert_eq!(kept_ids(&core)[0].1.len(), 1, "only .c is left");
+    let card = (core.snapshot().ops.cards.into_iter())
+        .find(|c| c.id == job.id)
+        .expect("its card");
+    assert!(card.errors.is_empty());
+    assert!(
+        card.detail.ends_with(" · déjà absent de vps-prod"),
+        "{}",
+        card.detail
+    );
+}
+
+/// A deletion that failed, or that was cancelled, leaves the old files on the list; the window
+/// closed without it, nothing goes.
+#[test]
+fn kept_old_files_not_deleted_stay_on_the_list() {
+    let mut core = opened(vps(), RemoteKind::Sftp, "/var/www/site", vec![]);
+    core.on_op_done(crate::ops::OpId(900), put_aside(&[".a.hold-1-ancien"]));
+    let id = kept_ids(&core)[0].1[0].clone();
+    core.kept_old_delete(std::slice::from_ref(&id));
+    let shown = core.snapshot().dialog.unwrap().shown;
+    core.dialog_cancel(shown);
+    assert!(core.snapshot().dialog.is_none());
+    core.kept_old_delete(std::slice::from_ref(&id));
+    let shown = core.snapshot().dialog.unwrap().shown;
+    let fx = core.dialog_submit("", crate::ops::OnConflict::default(), false, shown);
+    let failed = crate::ops::Outcome {
+        failed: vec![crate::ops::Failure {
+            name: ".a.hold-1-ancien".into(),
+            message: "accès refusé".into(),
+            check: None,
+        }],
+        ..Default::default()
+    };
+    core.on_op_done(fx.ops[0].id, failed);
+    assert_eq!(kept_ids(&core)[0].1, vec![id]);
+}
+
+/// Two old files of one name in two folders, one already gone, the other refused: only the one
+/// gone leaves the list, and the refusal stays said (review m2).
+#[test]
+fn kept_old_files_of_one_name_are_told_apart_by_their_path() {
+    let mut core = opened(vps(), RemoteKind::Sftp, "/var/www/site", vec![]);
+    let olds = crate::ops::Outcome {
+        kept_old: vec![
+            PathBuf::from("<sftp c1>/site/a/.index.html.hold-1-ancien"),
+            PathBuf::from("<sftp c1>/site/b/.index.html.hold-1-ancien"),
+        ],
+        ..Default::default()
+    };
+    core.on_op_done(crate::ops::OpId(900), olds);
+    let ids = kept_ids(&core)[0].1.clone();
+    core.kept_old_delete(&ids);
+    let shown = core.snapshot().dialog.unwrap().shown;
+    let fx = core.dialog_submit("", crate::ops::OnConflict::default(), false, shown);
+    let failure = |message: &str| crate::ops::Failure {
+        name: ".index.html.hold-1-ancien".into(),
+        message: message.into(),
+        check: None,
+    };
+    let done = crate::ops::Outcome {
+        failed: vec![failure("introuvable"), failure("accès refusé")],
+        absent: vec![PathBuf::from("<sftp c1>/site/a/.index.html.hold-1-ancien")],
+        ..Default::default()
+    };
+    let job = fx.ops[0].id;
+    core.on_op_lanes(
+        job,
+        crate::ops::queue::Lanes {
+            connections: vec![C1],
+            ..Default::default()
+        },
+    );
+    core.on_op_done(job, done);
+    assert_eq!(
+        kept_ids(&core)[0].1,
+        vec!["c1:/site/b/.index.html.hold-1-ancien"]
+    );
+}
+
+/// A deleted connection's old files stay listed, said unreachable (review m4).
+#[test]
+fn kept_old_files_of_a_deleted_connection_say_it() {
+    let mut core = opened(vps(), RemoteKind::Sftp, "/var/www/site", vec![]);
+    let gone = crate::ops::Outcome {
+        kept_old: vec![PathBuf::from("<sftp c9>/etc/.a.hold-1-ancien")],
+        ..Default::default()
+    };
+    core.on_op_done(crate::ops::OpId(900), put_aside(&[".a.hold-1-ancien"]));
+    core.on_op_done(crate::ops::OpId(901), gone);
+    let groups = core.snapshot().kept_old;
+    let gone: Vec<(String, bool)> = (groups.into_iter())
+        .map(|g| (g.connection, g.connection_gone))
+        .collect();
+    assert_eq!(gone, [("c1".into(), false), ("c9".into(), true)]);
+}
+
+/// « Ouvrir le dossier »: the server's folder in the active pane.
+#[test]
+fn opening_a_kept_old_file_s_folder_goes_there() {
+    let mut core = opened(vps(), RemoteKind::Sftp, "/var/www/site", vec![]);
+    core.on_op_done(crate::ops::OpId(900), put_aside(&[".a.hold-1-ancien"]));
+    let id = kept_ids(&core)[0].1[0].clone();
+    let fx = core.kept_old_open_folder(&id);
+    let feed = Feed::of(&fx);
+    assert_eq!(feed.job.dir, PathBuf::from("<sftp c1>/etc/nginx"));
+}
+
 #[test]
 fn the_copy_window_says_the_limit_of_replace_on_a_server_that_overwrites_as_data() {
     let settings = Settings {
@@ -233,6 +705,11 @@ fn the_copy_window_says_the_limit_of_replace_on_a_server_that_overwrites_as_data
     });
     // (not known yet: said, as the engine does)
     assert_eq!(core.replace_limit(Some(&there)), said);
+    // the field written as an address, as Ctrl L reads it (PR 40): the same server
+    assert_eq!(
+        core.replace_limit(Some(&field("sftp://vps-prod/var/www/site/"))),
+        said
+    );
     core.on_remote_names(C1, attempt, true);
     assert_eq!(core.replace_limit(Some(&there)), said);
     assert_eq!(

@@ -177,6 +177,92 @@ pub fn answer_streams(app: AppHandle, op: OpId, anyway: bool) {
     hub(&app).intent(move |core| core.answer_streams(op, anyway));
 }
 
+/// « Renvoyer… » on « Modifications non renvoyées »'s item `id` (PR 8b2): through the server's
+/// check, as a save's send.
+#[tauri::command]
+pub fn unsent_send(app: AppHandle, id: String) {
+    hub(&app).intent(move |core| core.unsent_send(&id));
+}
+
+/// « Ouvrir la copie » (an edition), « Ouvrir le dossier » (a folder without a journal).
+#[tauri::command]
+pub fn unsent_open(app: AppHandle, id: String) {
+    hub(&app).intent(move |core| core.unsent_open(&id));
+}
+
+/// « Ouvrir le dossier »: the edition's folder in the active pane.
+#[tauri::command]
+pub fn unsent_open_folder(app: AppHandle, id: String) {
+    hub(&app).intent(move |core| core.unsent_open_folder(&id));
+}
+
+/// « Abandonner… », « Supprimer le dossier… »: the confirmation only.
+#[tauri::command]
+pub fn unsent_abandon(app: AppHandle, id: String) {
+    hub(&app).intent(move |core| core.unsent_abandon(&id));
+}
+
+/// The confirmation's answer: « Abandonner » or « Supprimer » (`confirmed`), « Annuler ».
+#[tauri::command]
+pub fn answer_unsent_abandon(app: AppHandle, id: String, confirmed: bool) {
+    hub(&app).intent(move |core| core.answer_unsent_abandon(&id, confirmed));
+}
+
+/// « Garder pour plus tard »: this item only.
+#[tauri::command]
+pub fn unsent_later(app: AppHandle, id: String) {
+    hub(&app).intent(move |core| core.unsent_later(&id));
+}
+
+/// The window's cross, or Escape: this item and all the next ones.
+#[tauri::command]
+pub fn unsent_later_all(app: AppHandle) {
+    hub(&app).intent(|core| core.unsent_later_all());
+}
+
+/// Paramètres › « Anciens fichiers gardés »: « Supprimer… » (one id) and « Supprimer les 3
+/// anciens… » (a server's ids): the « Supprimer définitivement » window with the server's limit
+/// (PR 8b3).
+#[tauri::command]
+pub fn kept_old_delete(app: AppHandle, ids: Vec<String>) {
+    hub(&app).intent(move |core| core.kept_old_delete(&ids));
+}
+
+/// « Ouvrir le dossier » of an old file kept: its server's folder in the active pane.
+#[tauri::command]
+pub fn kept_old_open_folder(app: AppHandle, id: String) {
+    hub(&app).intent(move |core| core.kept_old_open_folder(&id));
+}
+
+/// A finished card's « Supprimer les sources sur vps-prod… » (`sources`), « Supprimer
+/// l'ancien… » (`olds`): the « Supprimer définitivement » window with the server's limit.
+#[tauri::command]
+pub fn op_delete_kept(app: AppHandle, op: OpId, kind: hold_core::ops::view::KeptKind) {
+    hub(&app).intent(move |core| core.op_delete_kept(op, kind));
+}
+
+/// The question at closing (PR 8b3, one window for all the copies): « Tout renvoyer » (`send`),
+/// « Garder les copies » (`keep`, also Escape and the cross), « Abandonner les changements… »
+/// (`abandon`, then its confirmation).
+#[tauri::command]
+pub fn answer_close_unsent(app: AppHandle, choice: hold_core::state::CloseChoice) {
+    hub(&app).intent(move |core| core.answer_close_unsent(choice));
+}
+
+/// The confirmation of « Abandonner les changements »: confirmed, or « Annuler », back to the
+/// question.
+#[tauri::command]
+pub fn answer_close_unsent_abandon(app: AppHandle, confirmed: bool) {
+    hub(&app).intent(move |core| core.answer_close_unsent_abandon(confirmed));
+}
+
+/// The view shows the question at closing (PR 9, at its start): from now on, closing with a
+/// copy of F4 not sent asks it; until then Hold closes as before.
+#[tauri::command]
+pub fn close_unsent_shown(app: AppHandle) {
+    hub(&app).intent(|core| core.close_unsent_shown());
+}
+
 /// A right-click on tab `tab`'s list drawn at `generation` (`at`: a row, under the rows), or
 /// Shift F10 and the menu key (`selection`), at `x`, `y` in the page's pixels: the menu opens
 /// there, in screen pixels (a row's or the pointer's place).

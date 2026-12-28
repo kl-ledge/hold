@@ -171,6 +171,41 @@ fn without_check_file_it_is_only_copied() {
 }
 
 #[test]
+fn a_file_sent_keeps_its_date_where_the_server_sets_dates() {
+    let s = setup();
+    s.server.set_dates(true);
+    let dir = scratch_dir("dated");
+    let file = dir.join("a.txt");
+    fs::write(&file, b"abc").unwrap();
+    let date = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(date)
+        .unwrap();
+    let work = transfer(Mode::Copy, file, "a.txt", at("/srv"), OnConflict::Ask);
+    let outcome = s.ops.run(&work, &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(s.server.modified("/srv/a.txt"), Some(1_700_000_000_000));
+
+    // a server that cannot (no MFMT): copied all the same, its date its own
+    s.server.set_dates(false);
+    fs::write(dir.join("b.txt"), b"def").unwrap();
+    let work = transfer(
+        Mode::Copy,
+        dir.join("b.txt"),
+        "b.txt",
+        at("/srv"),
+        OnConflict::Ask,
+    );
+    let outcome = s.ops.run(&work, &ctl());
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(s.server.file("/srv/b.txt").unwrap(), b"def");
+    assert_eq!(s.server.modified("/srv/b.txt"), None);
+}
+
+#[test]
 fn a_cut_send_resumes_when_the_hashes_are_equal() {
     let s = setup();
     let dir = scratch_dir("resume");

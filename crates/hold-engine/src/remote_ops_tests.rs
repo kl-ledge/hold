@@ -188,6 +188,30 @@ fn a_deletion_on_the_server_takes_a_folder_with_all_it_holds() {
     );
 }
 
+/// What is already gone is a failure, as before, and also said as absent: the list of the old
+/// files kept takes it as deleted (PR 8b3).
+#[test]
+fn a_deletion_on_the_server_says_what_was_already_gone() {
+    let s = setup(true);
+    let source = |path: &str, name: &str| Source {
+        path: at(path),
+        name: name.into(),
+        is_dir: false,
+    };
+    let work = Work::Delete {
+        sources: vec![
+            source("/var/www/index.html", "index.html"),
+            source("/var/www/.parti.hold-1-ancien", ".parti.hold-1-ancien"),
+        ],
+        seen: Vec::new(),
+    };
+    let outcome = s.ops.run(&work, &ctl());
+    assert_eq!(outcome.absent, vec![at("/var/www/.parti.hold-1-ancien")]);
+    assert_eq!(outcome.failed.len(), 1);
+    assert_eq!(outcome.failed[0].name, ".parti.hold-1-ancien");
+    assert!(s.server.file("/var/www/index.html").is_none());
+}
+
 #[test]
 fn a_server_has_no_recycle_bin() {
     let s = setup(true);

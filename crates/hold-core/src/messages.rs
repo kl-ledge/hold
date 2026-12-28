@@ -41,6 +41,40 @@ impl Alert {
     }
 }
 
+/// A piece of a sentence of the SMB form: the server, the account and the drive letter in Geist
+/// Mono (`mono`), the rest in the text's font (design-ux, PR 5). The sentence is its pieces put
+/// end to end.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Span {
+    /// Its words.
+    pub text: String,
+    /// In Geist Mono.
+    pub mono: bool,
+}
+
+impl Span {
+    fn plain(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            mono: false,
+        }
+    }
+
+    fn mono(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            mono: true,
+        }
+    }
+}
+
+/// The sentence `spans` make.
+#[must_use]
+pub fn joined(spans: &[Span]) -> String {
+    spans.iter().map(|s| s.text.as_str()).collect()
+}
+
 /// The alert for a folder that could not be listed; `None` for a listing that was only
 /// abandoned. `os_message` gives Windows' own message for an error code Hold has no
 /// sentence for.
@@ -168,6 +202,46 @@ pub fn letter_not_given(letter: char, share: &Path, words: &str, code: u32) -> S
     )
 }
 
+/// The line after « Créer » (`created`) or « Appliquer » of an SMB connection with « Mon compte
+/// Windows » while Windows stays connected to `server` with `user`, another account than the
+/// session's, by the drive `letter` or another program (PR 5, B, the owner's decision): in
+/// pieces, the server, the account and the letter in Geist Mono.
+pub fn windows_stays(created: bool, server: &str, user: &str, letter: Option<char>) -> Vec<Span> {
+    let done = if created { "Créé." } else { "Appliqué." };
+    let mut spans = vec![
+        Span::plain(format!("{done} Windows reste connecté à ")),
+        Span::mono(server),
+        Span::plain(" avec "),
+        Span::mono(user),
+    ];
+    let then = " : Hold utilisera ce compte tant que cet accès est ouvert.";
+    match letter {
+        Some(l) => spans.extend([
+            Span::plain(" par le lecteur "),
+            Span::mono(format!("{}:", l.to_ascii_uppercase())),
+            Span::plain(then),
+        ]),
+        None => spans.push(Span::plain(format!(" par un autre programme{then}"))),
+    }
+    spans
+}
+
+/// « Tester » of an SMB connection that Windows opened with `user`, not the session's account
+/// (PR 5, C): « Connexion réussie avec NAS\jdupont : 2 312 éléments dans \\nas\photos. », the
+/// account and the share in Geist Mono.
+pub fn tried_with_account(user: &str, count: u64, share: &str) -> Vec<Span> {
+    vec![
+        Span::plain("Connexion réussie avec "),
+        Span::mono(user),
+        Span::plain(format!(
+            " : {} dans ",
+            counted(count, "élément", "éléments")
+        )),
+        Span::mono(share),
+        Span::plain("."),
+    ]
+}
+
 /// Connected, but the password is asked again next time.
 pub fn password_not_kept(server: &str) -> String {
     format!("Connecté à {server}, mais Windows n'a pas retenu le mot de passe.")
@@ -179,28 +253,67 @@ pub fn connect_failed(
     server: &str,
     os_message: &dyn Fn(u32) -> String,
 ) -> String {
+    joined(&connect_failed_spans(error, server, os_message))
+}
+
+/// [`connect_failed`] in pieces, the server, the account and the drive in Geist Mono: what
+/// « Tester » of an SMB connection with « Un autre compte » says too (PR 5).
+pub fn connect_failed_spans(
+    error: &ConnectError,
+    server: &str,
+    os_message: &dyn Fn(u32) -> String,
+) -> Vec<Span> {
     match error {
-        ConnectError::Refused => format!("Identifiants refusés par {server}."),
-        ConnectError::Conflict(c) => account_conflict(c, server),
-        ConnectError::Os(code) => {
-            format!("Connexion impossible à {server} : {}", os_message(*code))
-        }
+        ConnectError::Refused => vec![
+            Span::plain("Identifiants refusés par "),
+            Span::mono(server),
+            Span::plain("."),
+        ],
+        ConnectError::Conflict(c) => account_conflict_spans(c, server),
+        ConnectError::Os(code) => vec![
+            Span::plain("Connexion impossible à "),
+            Span::mono(server),
+            Span::plain(format!(" : {}", os_message(*code))),
+        ],
     }
 }
 
 /// The account window's text while Windows is connected to `server` with another account.
 #[must_use]
 pub fn account_conflict(conflict: &AccountConflict, server: &str) -> String {
+    joined(&account_conflict_spans(conflict, server))
+}
+
+/// [`account_conflict`] in pieces, the server, the account and the drive in Geist Mono.
+#[must_use]
+pub fn account_conflict_spans(conflict: &AccountConflict, server: &str) -> Vec<Span> {
     match conflict {
-        AccountConflict::Hold { user } => format!("Hold est déjà connecté à {server} avec {user}."),
+        AccountConflict::Hold { user } => vec![
+            Span::plain("Hold est déjà connecté à "),
+            Span::mono(server),
+            Span::plain(" avec "),
+            Span::mono(user.as_str()),
+            Span::plain("."),
+        ],
         AccountConflict::Other { drive } => {
-            let who = match drive {
-                Some(d) => format!("lecteur {d} ou un autre programme"),
-                None => "un lecteur réseau ou un autre programme".to_string(),
-            };
-            format!(
-                "Windows est déjà connecté à {server} avec un autre compte ({who}). Hold ne ferme pas cet accès."
-            )
+            let start = Span::plain("Windows est déjà connecté à ");
+            let end = "). Hold ne ferme pas cet accès.";
+            match drive {
+                Some(d) => vec![
+                    start,
+                    Span::mono(server),
+                    Span::plain(" avec un autre compte (lecteur "),
+                    Span::mono(d.as_str()),
+                    Span::plain(format!(" ou un autre programme{end}")),
+                ],
+                None => vec![
+                    start,
+                    Span::mono(server),
+                    Span::plain(format!(
+                        " avec un autre compte (un lecteur réseau ou un autre programme{end}"
+                    )),
+                ],
+            }
         }
     }
 }

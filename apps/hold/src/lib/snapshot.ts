@@ -1079,6 +1079,12 @@ export interface ConnectionView {
   group: string | null;
   /** Its line under the name in the drives' window (`deploy@vps-prod.exemple.fr`, `photos-famille · eu-west-3`). Never a secret. */
   address: string;
+  /** An SMB share's drive letter (`Z:`), shown with its kind; `null` otherwise. */
+  letter: string | null;
+  /** Windows has that letter on the share: a drive of LECTEURS, not in CONNEXIONS (spec l. 82). */
+  inDrives: boolean;
+  /** An FTP connection that encrypts (FTPS explicit or implicit): « FTPS »; « FTP » for plain FTP. */
+  ftps: boolean;
 }
 
 /** How a remote connection's session is: connecting at a step (as the kind words it), open, slow, lost with the tries made (3: only « Reconnecter » is left). */
@@ -1109,7 +1115,7 @@ export interface SessionView {
 }
 
 /** What a session asks: a secret (« Se connecter à vps-prod »), a new host's key, a key that changed. */
-export type RemoteQuestionKind = "secret" | "hostNew" | "keyChanged" | "leave";
+export type RemoteQuestionKind = "secret" | "hostNew" | "keyChanged" | "certificate" | "leave";
 
 /** A line of the keys' box (« Hôte », « Clé », « Connue », « Reçue »), the value in Geist Mono. */
 export interface KeyLine {
@@ -1117,6 +1123,9 @@ export interface KeyLine {
   value: string;
   /** The key received when it changed. */
   coral: boolean;
+  /** The value is not data of the certificate (« Noms illisibles », no name read): the normal
+   * font and the secondary ink, never in coral. */
+  muted: boolean;
 }
 
 /** What a session asks the person, as its window shows it. The secret typed is never in it. */
@@ -1162,10 +1171,46 @@ export interface TrialView {
   button: string;
   busy: boolean;
   line: Alert | null;
+  /** The SMB lines in pieces, the server, the account and the letter in Geist Mono (design-ux, PR 5): shown in place of `line` when there. */
+  spans?: Span[];
   failed: boolean;
 }
 
-export type SectionId = "favorites" | "folders" | "drives" | "recents";
+/** A piece of a status line, in Geist Mono when `mono` (`hold_core::messages::Span`). */
+export interface Span {
+  text: string;
+  mono: boolean;
+}
+
+/** Where Paramètres › Connexions is asked to go: a new connection (« Nouvelle connexion… »), the list (« Gérer les connexions… »), one connection (F4). */
+export type ConnectionsGo = { kind: "new" } | { kind: "list" } | { kind: "connection"; id: string };
+
+/** `SettingsView.go`: where the drives' window asks the Settings window to go, until `settingsWent(seq)` says it went. */
+export interface SettingsGo {
+  seq: number;
+  to: ConnectionsGo;
+}
+
+/** A field of the connection form a refusal goes under. */
+export type FormField = "name" | "host" | "port" | "share" | "address" | "key" | "group";
+
+/** A refusal under a field of the form (« Ce nom est déjà pris. »), in coral; the form stays open. */
+export interface FieldError {
+  field: FormField;
+  text: string;
+}
+
+/** What « Créer » and « Appliquer » answer: the connection created, the line (« Appliqué. »), the refusals under the fields, or `gone` for a connection removed meanwhile. */
+export interface FormAnswer {
+  id: string | null;
+  line: string | null;
+  /** The line Windows gives after « Créer » or « Appliquer » (owner, e91df7b6, B), in pieces: shown in place of `line` when there. */
+  spans?: Span[];
+  refusals: FieldError[];
+  gone: boolean;
+}
+
+export type SectionId = "favorites" | "folders" | "drives" | "recents" | "connections";
 /** One of Windows' folders the sidebar may show. */
 export type FolderId = "desktop" | "documents" | "downloads" | "pictures" | "music" | "videos";
 /** A section of the sidebar: Paramètres' box (`shown`) and its title folded in the bar. */
@@ -1446,6 +1491,8 @@ export interface SettingsView {
   drives: DriveRow[];
   /** Raccourcis clavier while the window is open (`null` otherwise). */
   keys: KeysView | null;
+  /** Where the drives' window asks the window to go (Connexions), until it says it went there. */
+  go: SettingsGo | null;
 }
 
 /** Where a row is in `favorites` as written: its index in each list, down through `items`. Entries Hold cannot read count, so indexes may skip. */
@@ -1772,8 +1819,21 @@ export interface OpCard {
   detail: string;
   /** What could not be done, for « Détails ». */
   errors: Failure[];
-  /** It stays until « Fermer », which it shows: an error, or the result of a test. */
+  /** It stays until « Fermer », which it shows: an error, the result of a test, or a card with an action. */
   close: boolean;
+  /** The end line under the detail, plain text that wraps: what a copy with a server kept there, the files sent again from their start; `null` when none. */
+  end: string | null;
+  /** Its buttons left of « Fermer », in this order: delete the sources kept, then the old files. */
+  actions: CardAction[];
+}
+
+/** What a copy with a server left there for the person to delete. */
+export type KeptKind = "sources" | "olds";
+
+/** A button of a finished card (« Supprimer les sources sur vps-prod… »), which opens « Supprimer définitivement » with the server's limit. */
+export interface CardAction {
+  kind: KeptKind;
+  label: string;
 }
 
 /** A copy Hold stopped in the middle of (lot 8, decision 26): it waits for « Reprendre » or « Abandonner ». */
@@ -1828,6 +1888,21 @@ export type QuestionView =
     }
   | { kind: "room"; op: number; text: string }
   | { kind: "streams"; op: number; text: string }
+  /**
+   * « Renvoyer nginx.conf → vps-prod » (F4 on a server's file, PR 8b1): the file may have changed there. `why`: it changed, or
+   * Hold cannot know (`note` says why, in secondary ink). Buttons: `replace`, « Garder les deux » (under `freeName`), « Annuler »,
+   * the default.
+   */
+  | {
+      kind: "sendBack";
+      op: number;
+      why: "changed" | "cannotKnow";
+      title: string;
+      text: string;
+      note: string | null;
+      replace: string;
+      freeName: string;
+    }
   /** `items`: every one of them. */
   | { kind: "delete"; op: number; count: number; items: ApprovalItem[] };
 

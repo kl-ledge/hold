@@ -114,11 +114,45 @@ impl Core {
     /// the session once its share is read (decision 28, [`letter_after`](Self::letter_after); the
     /// share still opens by its address). Nothing for a connection gone or of a kind not offered.
     pub fn connection_open(&mut self, tab: TabId, id: ConnectionId) -> Effects {
-        let Some(c) = self.connection(id) else {
+        let Some(text) = self.connection_start(id) else {
             return Effects::default();
         };
+        self.letter_waits(id);
+        self.navigate(tab, &text)
+    }
+
+    /// Ctrl click, the middle button or « Ouvrir dans un nouvel onglet » on a connection of the
+    /// sidebar (spec of the sidebar l.54, review PR 6): as [`connection_open`](Self::connection_open),
+    /// in a new tab after `tab`.
+    pub fn connection_open_tab(&mut self, tab: TabId, id: ConnectionId) -> Effects {
+        let mut fx = Effects::default();
+        let Some((p, t)) = self.locate(tab) else {
+            return fx;
+        };
+        let Some(text) = self.connection_start(id) else {
+            return fx;
+        };
+        // (a server's path, or an SMB share's UNC path)
+        let dir = RemoteLocation::from_path(std::path::Path::new(&text))
+            .and_then(|at| at.to_path())
+            .or_else(|| path::clean(&text));
+        let Some(dir) = dir else {
+            return fx;
+        };
+        // (a letter waits only for a share that opens, review-qa2)
+        self.letter_waits(id);
+        self.focus(p, t, &mut fx);
+        self.begin();
+        self.open_dir_in_new_tab(p, t, dir, &mut fx);
+        self.follow_preview(&mut fx);
+        fx
+    }
+
+    /// Where connection `id` opens; `None` for a connection gone or of a kind not offered.
+    fn connection_start(&self, id: ConnectionId) -> Option<String> {
+        let c = self.connection(id)?;
         if !is_offered(self.env.offered, c.kind()) {
-            return Effects::default();
+            return None;
         }
         let path = start_path(c);
         let at = RemoteLocation {
@@ -131,12 +165,16 @@ impl Core {
             Some(p) => p.to_string_lossy().into_owned(),
             None => path,
         };
+        Some(text)
+    }
+
+    /// Connection `id`'s letter waits for its share's first reading ([`letter_after`](Self::letter_after)).
+    fn letter_waits(&mut self, id: ConnectionId) {
         if let Some(job) = self.connection_letter(id) {
             self.letters_after
                 .retain(|j| !path::same(&j.share, &job.share));
             self.letters_after.push(job);
         }
-        self.navigate(tab, &text)
     }
 
     /// Tab `tab` has read its folder: a letter waiting for the share of that folder is given

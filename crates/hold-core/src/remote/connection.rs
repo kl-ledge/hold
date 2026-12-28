@@ -2,6 +2,7 @@
 //! secret, the fields of its kind, its group. Read leniently and written back with what this
 //! Hold does not know (a field of a newer Hold stays, in its place at the end).
 
+use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::{ConnectionId, RemoteKind};
@@ -31,6 +32,24 @@ pub enum FtpTls {
     Implicit,
     /// « Aucun : FTP simple ».
     None,
+}
+
+impl FtpTls {
+    /// Its port when none is written: 990 in implicit FTPS, 21 otherwise (rule validated by
+    /// Ledge for PR 12). A port written is always kept, `:21` included.
+    pub fn default_port(self) -> u16 {
+        match self {
+            Self::Implicit => 990,
+            Self::Explicit | Self::None => 21,
+        }
+    }
+
+    /// The port a session uses: `port` when one was written (`:21` included), else its
+    /// [default](Self::default_port), worked out at each use so that changing the encryption
+    /// still moves an unwritten port between 21 and 990.
+    pub fn port(self, port: Option<u16>) -> u16 {
+        port.unwrap_or(self.default_port())
+    }
 }
 
 /// Which S3 service.
@@ -91,8 +110,9 @@ pub enum ConnectionSettings {
     Ftp {
         /// The host.
         host: String,
-        /// 21 by default.
-        port: u16,
+        /// The port written, if one was (`:21` included); `None` uses [`FtpTls::port`]'s
+        /// default at each use, 21 or 990 in implicit FTPS, never written down.
+        port: Option<u16>,
         /// The user; empty with `anonymous`.
         user: String,
         /// « Anonyme ».
@@ -152,7 +172,7 @@ impl ConnectionSettings {
             },
             RemoteKind::Ftp => Self::Ftp {
                 host: String::new(),
-                port: 21,
+                port: None,
                 user: String::new(),
                 anonymous: false,
                 tls: FtpTls::Explicit,
@@ -244,7 +264,6 @@ impl Connection {
                 ..
             } => {
                 *host = a.host.clone();
-                *port = a.port.unwrap_or(21);
                 *anonymous = a.user.is_none();
                 *u = user;
                 *tls = if address.tls {
@@ -252,6 +271,7 @@ impl Connection {
                 } else {
                     FtpTls::None
                 };
+                *port = a.port;
             }
             ConnectionSettings::S3 { bucket, .. } => *bucket = a.host.clone(),
             ConnectionSettings::Smb { .. } => {}
@@ -294,8 +314,12 @@ impl Connection {
                 host, port, user, ..
             } => format!("sftp://{user}@{host}:{port}"),
             ConnectionSettings::Ftp {
-                host, port, user, ..
-            } => format!("ftp://{user}@{host}:{port}"),
+                host,
+                port,
+                user,
+                tls,
+                ..
+            } => format!("ftp://{user}@{host}:{}", tls.port(*port)),
             ConnectionSettings::S3 {
                 service,
                 endpoint,
@@ -354,18 +378,25 @@ impl Connection {
                 },
                 key: text("key"),
             },
-            RemoteKind::Ftp => ConnectionSettings::Ftp {
-                host: text("host"),
-                port: port(21),
-                user: text("user"),
-                anonymous: flag("anonymous", false),
-                tls: match text("tls").as_str() {
+            RemoteKind::Ftp => {
+                let tls = match text("tls").as_str() {
                     "implicit" => FtpTls::Implicit,
                     "none" => FtpTls::None,
                     _ => FtpTls::Explicit,
-                },
-                passive: flag("passive", true),
-            },
+                };
+                ConnectionSettings::Ftp {
+                    host: text("host"),
+                    port: o
+                        .get("port")
+                        .and_then(Value::as_u64)
+                        .and_then(|p| u16::try_from(p).ok())
+                        .filter(|p| *p > 0),
+                    user: text("user"),
+                    anonymous: flag("anonymous", false),
+                    tls,
+                    passive: flag("passive", true),
+                }
+            }
             RemoteKind::S3 => ConnectionSettings::S3 {
                 service: match text("service").as_str() {
                     "compatible" => S3Service::Compatible,
@@ -456,7 +487,10 @@ impl Connection {
                 passive,
             } => {
                 put("host", host.clone().into());
-                put("port", (*port).into());
+                // (no port written: none in the file nor in the form, the default at use)
+                if let Some(port) = port {
+                    put("port", (*port).into());
+                }
                 put("user", user.clone().into());
                 put("anonymous", (*anonymous).into());
                 let tls = match tls {
@@ -533,8 +567,21 @@ impl Connection {
                     ));
                 }
             }
-            ConnectionSettings::Sftp { host: h, port, .. }
-            | ConnectionSettings::Ftp { host: h, port, .. } => host(h, *port, &mut errors),
+            ConnectionSettings::Sftp { host: h, port, .. } => host(h, *port, &mut errors),
+            ConnectionSettings::Ftp {
+                host: h,
+                port,
+                tls,
+                user,
+                anonymous,
+                ..
+            } => {
+                host(h, tls.port(*port), &mut errors);
+                // (« Anonyme » unticked needs a user: design-ux, PR 13, point a)
+                if !anonymous && user.trim().is_empty() {
+                    errors.push(FieldError::new(Field::User, crate::messages::USER_NEEDED));
+                }
+            }
             ConnectionSettings::S3 { .. } => {}
         }
         errors
@@ -585,7 +632,8 @@ fn is_unc_server_or_share(share: &str) -> bool {
 }
 
 /// A field of the form, for its refusal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Field {
     /// « Nom ».
     Name,
@@ -593,6 +641,8 @@ pub enum Field {
     Host,
     /// « Port ».
     Port,
+    /// The user (FTP's, in its address).
+    User,
     /// « Partage ».
     Share,
     /// « Groupe ».
@@ -600,7 +650,8 @@ pub enum Field {
 }
 
 /// A refusal under a field, the form staying open.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FieldError {
     /// Under which field.
     pub field: Field,
@@ -726,7 +777,7 @@ mod tests {
         let c = Connection::read(&json!({"id": "c1", "kind": "ftp", "port": 70000})).unwrap();
         assert!(matches!(
             c.settings,
-            ConnectionSettings::Ftp { port: 21, .. }
+            ConnectionSettings::Ftp { port: None, .. }
         ));
     }
 
@@ -750,6 +801,31 @@ mod tests {
             sftp.field_errors(),
             vec![FieldError::new(Field::Host, "Indiquez un hôte.")]
         );
+        let ftp = |user: &str, anonymous: bool| {
+            let mut c = Connection::new(ConnectionId::Saved(1), "x", RemoteKind::Ftp);
+            if let ConnectionSettings::Ftp {
+                host,
+                user: u,
+                anonymous: a,
+                ..
+            } = &mut c.settings
+            {
+                *host = "ftp.exemple.fr".into();
+                *u = user.into();
+                *a = anonymous;
+            }
+            c.field_errors()
+        };
+        assert_eq!(
+            ftp("", false),
+            vec![FieldError::new(Field::User, "Indiquez un utilisateur.")]
+        );
+        assert_eq!(
+            ftp(" ", false),
+            vec![FieldError::new(Field::User, "Indiquez un utilisateur.")]
+        );
+        assert!(ftp("moi", false).is_empty());
+        assert!(ftp("", true).is_empty(), "« Anonyme » needs no user");
         let mut smb = Connection::new(ConnectionId::Saved(1), "x", RemoteKind::Smb);
         assert_eq!(
             smb.field_errors()[0].text,

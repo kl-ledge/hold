@@ -701,6 +701,9 @@ pub struct SettingsView {
     pub drives: Vec<DriveRow>,
     /// Raccourcis clavier, while the window is open (`None` otherwise).
     pub keys: Option<super::keys::KeysView>,
+    /// Where the window is asked to go (the drives' window's « Nouvelle connexion… »,
+    /// « Gérer les connexions… », F4), until it says it went there.
+    pub go: Option<super::connections::SettingsGo>,
 }
 
 /// Looks at the favourites' folders, off the window's thread and the state's lock; the
@@ -752,6 +755,10 @@ pub struct DriveRow {
 #[derive(Debug, Default)]
 pub(crate) struct SettingsState {
     pub(crate) file: SettingsFile,
+    /// Where the window is asked to go ([`SettingsView::go`]).
+    pub(crate) go: Option<super::connections::SettingsGo>,
+    /// The last [`SettingsGo::seq`] given.
+    pub(crate) go_seq: u64,
     /// The settings could not be saved, five times running ([`SettingsView::not_saved`]).
     pub(crate) not_saved: Option<SaveFailure>,
     /// Notes on settings that took their default when the file was read last.
@@ -917,7 +924,7 @@ impl Core {
         let change = change.kept();
         // (a move that leaves the order as it is: no change, and Annuler stays as it was)
         if let SettingChange::SidebarMove(m) = change
-            && m.order(&self.prefs.sidebar.known_sections()).is_none()
+            && m.order(&self.movable_sections()).is_none()
         {
             return fx;
         }
@@ -1268,6 +1275,7 @@ impl Core {
             }
             // (Annuler puts back this box alone: a title folded since stays folded)
             SettingChange::SidebarSectionShown(sw) => {
+                self.take_up_connections(sw.id);
                 let s = self.prefs.sidebar.section_mut(sw.id);
                 let before = s.map_or(sw.on, |s| swap(&mut s.shown, sw.on));
                 SettingChange::SidebarSectionShown(SectionSwitch {
@@ -1276,6 +1284,7 @@ impl Core {
                 })
             }
             SettingChange::SidebarSectionFolded(sw) => {
+                self.take_up_connections(sw.id);
                 let s = self.prefs.sidebar.section_mut(sw.id);
                 let before = s.map_or(sw.on, |s| swap(&mut s.folded, sw.on));
                 SettingChange::SidebarSectionFolded(SectionSwitch {
@@ -1284,6 +1293,8 @@ impl Core {
                 })
             }
             SettingChange::SidebarMove(m) => {
+                // (any move that changes the order: Connexions has its place in it, review PR 6)
+                self.take_up_connections(SectionId::Connections);
                 let known = self.prefs.sidebar.known_sections();
                 let before = known.iter().map(|s| s.id).collect();
                 if let Some(next) = m.order(&known) {
@@ -1588,6 +1599,7 @@ impl Core {
         self.settings_open = open;
         if !open {
             self.settings_state.keymap_preview = None;
+            self.settings_state.go = None;
         }
         let mut fx = Effects {
             find_terminals: open,
@@ -1754,10 +1766,15 @@ impl Core {
                     searches: self.search.history.len(),
                     names: self.advanced_names.len(),
                 },
-                prefs: self.prefs.clone(),
+                prefs: {
+                    let mut prefs = self.prefs.clone();
+                    self.offered_entries(&mut prefs.sidebar.sections);
+                    prefs
+                },
             },
             defaults: {
-                let d = Settings::default();
+                let mut d = Settings::default();
+                self.offered_entries(&mut d.prefs.sidebar.sections);
                 SettingsValues {
                     show_hidden: d.show_hidden,
                     letters: d.letters,
@@ -1796,6 +1813,7 @@ impl Core {
                 Vec::new()
             },
             keys: self.settings_open.then(|| self.keys_view()),
+            go: s.go.clone(),
         }
     }
 

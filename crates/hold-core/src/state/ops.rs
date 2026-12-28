@@ -34,8 +34,8 @@ use crate::ops::pack::{self, PackFormat};
 use crate::ops::queue::{Lanes, Queue};
 use crate::ops::undo::{History, Record, inverse};
 use crate::ops::view::{
-    ApprovalItem, CardState, DialogKind, DialogView, FieldView, FormatView, Indicator, LimitView,
-    OpCard, OpsView, OpsWindow, QuestionView,
+    ApprovalItem, CardAction, CardState, DialogKind, DialogView, FieldView, FormatView, Indicator,
+    KeptKind, LimitView, OpCard, OpsView, OpsWindow, QuestionView,
 };
 use crate::ops::{
     About, ArchiveEdit, Done, Failure, Mode, OnConflict, OpId, Outcome, Progress, Resolve,
@@ -293,6 +293,8 @@ struct Op {
     answer: Option<OpAnswer>,
     /// What its card says once all went well, when that is more than its title.
     result: Option<String>,
+    /// What a copy with a server checked, kept there and sent again (the engine's `Outcome`).
+    server: ServerEnd,
     /// « File d'attente »: behind the queue.
     queued: bool,
     /// « Fermer » on its error card.
@@ -369,6 +371,15 @@ impl Op {
     fn by_items(&self) -> bool {
         matches!(self.work, Work::Recycle { .. } | Work::Delete { .. })
     }
+}
+
+/// The end of a copy or move with a server, for its card (PR 9).
+#[derive(Debug, Clone, Default)]
+pub(super) struct ServerEnd {
+    pub(super) verified: bool,
+    pub(super) kept_sources: Vec<PathBuf>,
+    pub(super) kept_old: Vec<PathBuf>,
+    pub(super) restarted: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -454,6 +465,8 @@ struct Dialog {
     quiet: bool,
     /// [`DialogKind::Quit`]'s: it asks for the update that is ready, and not to quit.
     update: bool,
+    /// The server's limit under the text, for the deletion of what a copy kept there (PR 8b3).
+    limit: Option<String>,
 }
 
 /// An operation asked in the Copy or Move window, which waits for its [`DestCheckJob`].
@@ -493,6 +506,14 @@ pub(crate) struct Ops {
     undo_delete: Option<UndoDelete>,
     /// The files of servers being changed with F4, each sent back at its saves.
     pub(super) editing: Vec<super::editing::Editing>,
+    /// The question at closing, while it is asked (PR 8b3).
+    pub(super) closing: Option<super::closing::Closing>,
+    /// Every copy of it answered: the next [`Core::quit`] goes past it.
+    pub(super) closing_answered: bool,
+    /// The view shows the question at closing (PR 9): until then it is not asked.
+    pub(super) close_unsent_shown: bool,
+    /// The editions an earlier Hold kept, and the window « Modifications non renvoyées ».
+    pub(super) unsent: super::unsent::UnsentState,
 }
 
 impl Ops {
@@ -674,6 +695,11 @@ impl Core {
     /// Alt F4, « Quitter »: with operations under way, the agents' too, the window « Des copies sont en
     /// cours » asks first.
     pub(super) fn quit(&mut self, fx: &mut Effects) {
+        // (a copy of F4 with changes its server does not have: asked first, PR 8b3)
+        let answered = std::mem::take(&mut self.ops.closing_answered);
+        if !answered && self.closing_asks() {
+            return;
+        }
         if self.has_unfinished_ops() {
             let (p, t) = self.active();
             self.open_dialog(p, t, DialogKind::Quit, Vec::new(), None);
@@ -738,6 +764,7 @@ impl Core {
         field: Option<FieldView>,
     ) {
         self.give_back_undo_delete();
+        self.kept_window_closed();
         self.ops.next_check += 1;
         // (whole archives are files of the disk, wherever the tab is)
         let out = match kind {
@@ -764,6 +791,7 @@ impl Core {
             shown: self.ops.next_check,
             quiet: false,
             update: false,
+            limit: None,
         });
     }
 
@@ -1166,6 +1194,7 @@ impl Core {
             if (d.check..=d.shown).contains(&shown) {
                 self.ops.dialog = None;
                 self.give_back_undo_delete();
+                self.kept_window_closed();
             }
             return Effects::default();
         }
@@ -1391,6 +1420,19 @@ impl Core {
                     self.tick_ops();
                     return fx;
                 }
+                // (what a copy kept on a server: the list waits for the deletion's end)
+                if d.limit.is_some() {
+                    let work = Work::Delete {
+                        sources: d.sources.clone(),
+                        seen: Vec::new(),
+                    };
+                    let (tab, check) = (d.tab, d.check);
+                    self.ops.dialog = None;
+                    let op = self.start_op(work, tab, Origin::New, false, &mut fx);
+                    self.kept_delete_started(check, op);
+                    self.tick_ops();
+                    return fx;
+                }
                 vec![Work::Delete {
                     sources: d.sources.clone(),
                     seen: Vec::new(),
@@ -1565,6 +1607,7 @@ impl Core {
             failures: Vec::new(),
             fatal: None,
             links: 0,
+            server: ServerEnd::default(),
             answer: None,
             result: None,
             queued,
@@ -1739,6 +1782,13 @@ impl Core {
         let Some(Work::SendBack { file, .. }) = found.map(|o| o.work.clone()) else {
             return Effects::default();
         };
+        if self.closing_sends(id) {
+            // closing: a send that would ask is not sent; its copy stays for the next launch
+            // (maquette fermeture-non-renvoyes, owner's decision 1)
+            let mut fx = Effects::default();
+            self.give_answer(id, OpAnswer::SendBack(None), &mut fx);
+            return fx;
+        }
         self.ops.questions.push_back(Question::SendBack {
             op: id,
             question: why,
@@ -2184,7 +2234,20 @@ impl Core {
     /// goes to what it made, renamed or brought back in the folder open. An agent's does none of
     /// that ([`agent_op`](Self::agent_op) says how it went).
     pub fn on_op_done(&mut self, id: OpId, outcome: Outcome) -> Effects {
+        let mut outcome = outcome;
+        let absent = self.kept_delete_done(id, &mut outcome);
+        self.kept_olds_add(&outcome, crate::sizes_cache::now_secs() * 1000);
         let mut fx = self.op_over(id, outcome);
+        if let Some(absent) = absent
+            && let Some(op) = self.ops.list.iter_mut().find(|o| o.id == id)
+        {
+            let done = op
+                .result
+                .clone()
+                .unwrap_or_else(|| words::done_detail(&op.work, &op.title));
+            op.result = Some(format!("{done} · {absent}"));
+        }
+        self.closing_op_done(id, &mut fx);
         self.close_when_free(&mut fx);
         fx
     }
@@ -2262,6 +2325,12 @@ impl Core {
         op.failures = outcome.failed.clone();
         op.fatal = outcome.fatal.clone();
         op.links = outcome.links;
+        op.server = ServerEnd {
+            verified: outcome.verified,
+            kept_sources: outcome.kept_sources.clone(),
+            kept_old: outcome.kept_old.clone(),
+            restarted: outcome.restarted,
+        };
         op.result = match (&op.work, outcome.done.last()) {
             (Work::Check { archives }, _) => Some(words::checked(
                 archives.len(),
@@ -2360,6 +2429,7 @@ impl Core {
         }
         if let Work::SendBack { .. } = &work {
             self.edition_sent(id, outcome.send_back.as_ref(), &mut fx);
+            self.unsent_sent(id, outcome.send_back.as_ref(), &mut fx);
         }
         let opened = match &work {
             Work::OpenMember { member, .. } => Some(member.name().to_string()),
@@ -2615,6 +2685,31 @@ impl Core {
         );
     }
 
+    /// What finished operation `op`'s card offers to delete: the sources it kept, or the old
+    /// files it put aside; `None` when there is none, or no such card.
+    pub(super) fn op_kept(&self, op: OpId, kind: KeptKind) -> Option<Vec<PathBuf>> {
+        let o = self.ops.list.iter().find(|o| o.id == op)?;
+        let paths = match kind {
+            KeptKind::Sources => o.server.kept_sources.clone(),
+            KeptKind::Olds => o.server.kept_old.clone(),
+        };
+        (!paths.is_empty()).then_some(paths)
+    }
+
+    /// The « Supprimer définitivement » window just opened says the server's `limit`, and
+    /// deletes only the server's files (never into an archive the active tab is in); its
+    /// number, if it is open.
+    pub(super) fn kept_window(&mut self, limit: String) -> Option<u64> {
+        let d = self.ops.dialog.as_mut()?;
+        if d.kind != DialogKind::Delete {
+            return None;
+        }
+        d.into = None;
+        d.out = None;
+        d.limit = Some(limit);
+        Some(d.check)
+    }
+
     /// The undo a « Supprimer définitivement » window waited for, closed without it: it can be
     /// asked again.
     fn give_back_undo_delete(&mut self) {
@@ -2866,6 +2961,8 @@ impl Core {
                         detail: reason.text_named(|id| self.book.name_of(id).map(String::from)),
                         errors: Vec::new(),
                         close: false,
+                        end: None,
+                        actions: Vec::new(),
                     });
                 }
                 continue;
@@ -2944,7 +3041,9 @@ impl Core {
             cards,
             waiting,
             indicator: indicator.or(cuts_only),
-            question: question.map(|q| self.question_view(q)),
+            question: self
+                .unsent_question()
+                .or_else(|| question.map(|q| self.question_view(q))),
             asked_by: agents.and_then(|q| self.agents.name_of(q.op())),
             asked_for: (agents.filter(|q| !matches!(q, Question::Approval { .. })))
                 .and_then(|q| Some(self.agents.op(q.op())?.words.asks.tip.clone())),
@@ -2970,7 +3069,12 @@ impl Core {
         let (state, status, detail) = match (stage, op.state) {
             (Stage::Result(pace::Outcome::Done), _) => (
                 CardState::Done,
-                "fini".to_string(),
+                // (every file compared by its hash, design-ux PR 9)
+                match op.server.verified {
+                    true => "vérifié",
+                    false => "fini",
+                }
+                .to_string(),
                 match &op.result {
                     Some(result) => result.clone(),
                     None => words::done_detail(&op.work, &op.title),
@@ -3035,6 +3139,10 @@ impl Core {
             }
             _ => detail,
         };
+        let (end, actions) = match state {
+            CardState::Done => self.server_end(&op.server),
+            _ => (None, Vec::new()),
+        };
         OpCard {
             id: op.id,
             // (a remote path is written as its address: `→ sftp://vps-prod/var/www/site`)
@@ -3044,8 +3152,42 @@ impl Core {
             status,
             detail: self.with_addresses(&detail),
             errors: op.failures.clone(),
-            close: state == CardState::Errors || (state == CardState::Done && op.stays()),
+            close: state == CardState::Errors
+                || (state == CardState::Done && (op.stays() || !actions.is_empty())),
+            end,
+            actions,
         }
+    }
+
+    /// A finished copy with a server's end line and buttons: what it kept there, which the person
+    /// deletes from the card, and the files sent again from their start (design-ux, PR 9).
+    pub(super) fn server_end(&self, end: &ServerEnd) -> (Option<String>, Vec<CardAction>) {
+        let server = |paths: &[PathBuf]| {
+            let at = RemoteLocation::from_path(paths.first()?)?;
+            Some(
+                self.book
+                    .find(at.connection)
+                    .map_or_else(|| at.connection.to_string(), |c| c.name.clone()),
+            )
+        };
+        let name = server(&end.kept_sources)
+            .or_else(|| server(&end.kept_old))
+            .unwrap_or_default();
+        let line = words::server_end(&name, end.kept_sources.len(), &end.kept_old, end.restarted);
+        let mut actions = Vec::new();
+        if !end.kept_sources.is_empty() {
+            actions.push(CardAction {
+                kind: KeptKind::Sources,
+                label: words::delete_sources_button(&name, end.kept_sources.len()),
+            });
+        }
+        if !end.kept_old.is_empty() {
+            actions.push(CardAction {
+                kind: KeptKind::Olds,
+                label: words::delete_olds_button(end.kept_old.len()),
+            });
+        }
+        (line, actions)
     }
 
     fn question_view(&self, q: &Question) -> QuestionView {
@@ -3231,6 +3373,7 @@ impl Core {
             },
             DialogKind::Delete => DialogView {
                 danger: true,
+                note: d.limit.clone(),
                 ..plain(
                     "Supprimer définitivement",
                     words::delete_prompt(&d.sources),

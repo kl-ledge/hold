@@ -286,10 +286,16 @@ function isSessionState(value: unknown): value is SessionState {
   }
 }
 
-const REMOTE_QUESTION_KINDS = ["secret", "hostNew", "keyChanged", "leave"];
+const REMOTE_QUESTION_KINDS = ["secret", "hostNew", "keyChanged", "certificate", "leave"];
 
 function isKeyLine(value: unknown): value is KeyLine {
-  return isRecord(value) && typeof value.label === "string" && typeof value.value === "string" && typeof value.coral === "boolean";
+  return (
+    isRecord(value) &&
+    typeof value.label === "string" &&
+    typeof value.value === "string" &&
+    typeof value.coral === "boolean" &&
+    typeof value.muted === "boolean"
+  );
 }
 
 function isRemoteQuestion(value: unknown): value is RemoteQuestion {
@@ -351,8 +357,14 @@ function isTrial(value: unknown): value is TrialView {
     typeof value.button === "string" &&
     typeof value.busy === "boolean" &&
     (value.line === null || isAlert(value.line)) &&
+    (value.spans === undefined || (Array.isArray(value.spans) && value.spans.every(isLinePiece))) &&
     typeof value.failed === "boolean"
   );
+}
+
+/** A piece of a status line (`hold_core::messages::Span`): its text, in Geist Mono when `mono`. */
+function isLinePiece(value: unknown): boolean {
+  return isRecord(value) && typeof value.text === "string" && typeof value.mono === "boolean";
 }
 
 function isFavorite(value: unknown): value is FavoriteView {
@@ -772,7 +784,10 @@ function isCard(value: unknown): value is OpCard {
     typeof value.detail === "string" &&
     Array.isArray(value.errors) &&
     value.errors.every(isFailure) &&
-    typeof value.close === "boolean"
+    typeof value.close === "boolean" &&
+    isNullableString(value.end) &&
+    Array.isArray(value.actions) &&
+    value.actions.every((a) => isRecord(a) && (a.kind === "sources" || a.kind === "olds") && typeof a.label === "string")
   );
 }
 
@@ -811,6 +826,14 @@ function isQuestion(value: unknown): value is QuestionView {
   if (value.kind === "delete") return isCount(value.count) && isApprovalItems(value.items);
   if (typeof value.text !== "string") return false;
   if (value.kind === "room" || value.kind === "streams") return true;
+  if (value.kind === "sendBack")
+    return (
+      (value.why === "changed" || value.why === "cannotKnow") &&
+      typeof value.title === "string" &&
+      isNullableString(value.note) &&
+      typeof value.replace === "string" &&
+      typeof value.freeName === "string"
+    );
   return (
     value.kind === "conflict" &&
     isCount(value.at) &&
@@ -1198,7 +1221,7 @@ export function isSnapshot(value: unknown): value is Snapshot {
   );
 }
 
-const SECTION_IDS = ["favorites", "folders", "drives", "recents"];
+const SECTION_IDS = ["favorites", "folders", "drives", "recents", "connections"];
 const FOLDER_IDS = ["desktop", "documents", "downloads", "pictures", "music", "videos"];
 
 /** The sidebar: its settings (the known sections only), Windows' folders, the recents, the row lit. */
@@ -1285,8 +1308,16 @@ function isSettings(value: unknown): boolean {
         typeof value.keys.changes === "number" &&
         Array.isArray(value.keys.rows) &&
         value.keys.rows.every((r) => isRecord(r) && typeof r.label === "string" && Array.isArray(r.cells)) &&
-        Array.isArray(value.keys.categories)))
+        Array.isArray(value.keys.categories))) &&
+    (value.go === null || isSettingsGo(value.go))
   );
+}
+
+/** Where the Settings window is asked to go: a sequence number and a new connection, the list, or one connection. */
+function isSettingsGo(value: unknown): boolean {
+  if (!isRecord(value) || typeof value.seq !== "number" || !isRecord(value.to)) return false;
+  const to = value.to;
+  return to.kind === "new" || to.kind === "list" || (to.kind === "connection" && typeof to.id === "string");
 }
 
 /** A row of Paramètres › Favoris: its address, name and, for a group, its rows. */

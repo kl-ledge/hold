@@ -271,17 +271,18 @@ Ajouté le 2026-12-28 (pilot-lead, qitem-20261228023042), pour dev-front et hold
   - [x] Les états : connexion en cours dès 300 ms avec l'étape et « Annuler », perdue (liste à 50 %, point corail, essais), lente, injoignable, refusée, vide.
   - [x] La fenêtre d'identifiants SMB avec les deux cas du conflit.
   - [x] Les cartes de copie avec l'adresse, la source en tête du détail, la ligne « un fichier remplacé ne va pas à la corbeille ».
-  - [ ] SMB entre dans `offered_kinds`.
+  - ~~SMB entre dans `offered_kinds`.~~ Déplacé dans la PR 5 (décision 69, pilot-lead, 2026-12-27).
   - [x] **Inerte jusqu'à la PR 5 :** CONNEXIONS ne s'affiche que s'il y a une connexion, et aucune ne peut encore être créée ; « Nouvelle connexion… » et « Gérer… » attendent la rubrique de Paramètres (champ `connectionsSettings` de l'instantané, faux jusqu'à la PR 5).
 - **PR 5 (Paramètres › Connexions, front).** Maquettes : `ReglagesSftp`, `ReglagesClair`, `ReglagesType`, `ReglagesNouvelle`, `ReglagesSmb`.
-  - [ ] La rubrique après « Volets et onglets » : liste de 340 px, « Nouvelle connexion », « Filtrer », groupes repliables, lignes de 48 px, glisser et `Alt ↑` `Alt ↓`, menu du groupe.
-  - [ ] Le choix du type : une carte par type de `offered_kinds` seulement (SMB ici), touches `1`…`4`, flèches, Entrée ; Échap retire la ligne neuve.
-  - [ ] Le formulaire SMB, l'adresse collée qui remplit les champs, le nom proposé, « Tester » sur la même ligne, « Ouvrir dans le volet », « Créer » ou « Appliquer ».
-  - [ ] Changements non appliqués (« Appliquer », « Abandonner », « Rester ») ; suppression qui dit les onglets, les copies et le secret.
+  - [x] La rubrique après « Volets et onglets » : liste de 340 px, « Nouvelle connexion », « Filtrer », groupes repliables, lignes de 48 px, glisser et `Alt ↑` `Alt ↓`, menu du groupe.
+  - [x] Le choix du type : une carte par type de `offered_kinds` seulement (SMB ici), touches `1`…`4`, flèches, Entrée ; Échap retire la ligne neuve.
+  - [x] Le formulaire SMB, l'adresse collée qui remplit les champs, le nom proposé, « Tester » sur la même ligne, « Ouvrir dans le volet », « Créer » ou « Appliquer ».
+  - [x] Changements non appliqués (« Appliquer », « Abandonner », « Rester ») ; suppression qui dit les onglets, les copies et le secret.
   - [ ] Hauteur sous 760 px et texte agrandi.
-  - [ ] `connectionsSettings` passe à vrai.
-  - [ ] La question de suppression demande au magasin quels secrets il garde par `SecretStore::holds(target, server)`, qui compare `Comment` sans lire le blob, à la place de `recall` dans `kept_slots` (remarque 1 de review-qa2 sur la PR 2b).
-  - [ ] Une création écrit `settings.json` tout de suite : sinon une relecture du fichier, modifié hors de Hold avant l'écriture, la perd (remarque 4 de review-qa2 sur la PR 2b).
+  - [x] `connectionsSettings` passe à vrai.
+  - [x] SMB entre dans `offered_kinds` (venu de la PR 4, décision 69).
+  - [x] La question de suppression demande au magasin quels secrets il garde par `SecretStore::holds(target, server)`, qui compare `Comment` sans lire le blob, à la place de `recall` dans `kept_slots` (remarque 1 de review-qa2 sur la PR 2b).
+  - [x] Une création écrit `settings.json` tout de suite : sinon une relecture du fichier, modifié hors de Hold avant l'écriture, la perd (remarque 4 de review-qa2 sur la PR 2b).
 - **PR 6 (barre latérale, front et `hold-core`).** Spec de la barre latérale, ligne « Connexions ».
   - [ ] `SectionId::Connections`, décochée par défaut, proposée seulement si `offered_kinds` n'est pas vide (section, menu, réglage) ; une section `connections` déjà écrite par un autre Hold est reprise.
   - [ ] Les lignes : icône du type, nom, type ; « + » ouvre Paramètres › Connexions ; la ligne éclairée quand le volet actif est sur cette connexion.
@@ -306,13 +307,13 @@ Ajouté le 2026-12-28 (pilot-lead, qitem-20261228023042), pour dev-front et hold
   - [x] **Inerte :** SFTP n'est pas dans `offered_kinds`.
 - **PR 8 (F4 et copies temporaires, back).**
   - Coupée en deux par pilot-lead le 2026-12-27, chacune complète et verte seule : **PR 8a** (`feat/remote-edit`) les copies temporaires d'Entrée, F3 et Ctrl Q, et le journal d'édition avec ses règles d'effacement ; **PR 8b**, empilée sur la 8a, le renvoi de F4, la question à la fermeture, « Modifications non renvoyées » au lancement et la liste des anciens gardés.
-  - La 8b est coupée à son tour par pilot-lead le 2026-12-27, chacune inerte jusqu'à la PR 9 : **PR 8b1** (`feat/remote-resend`, empilée sur la 8a) F4, la surveillance de la copie, le contrôle du serveur, le renvoi et les questions « a changé » et « ne peut pas savoir » ; **PR 8b2**, empilée sur la 8b1, la question à la fermeture, « Modifications non renvoyées » au lancement et la liste des anciens gardés. Condition : la 8b1 ne perd aucune modification si Hold se ferme entre deux ; le journal d'édition garde ce qui n'est pas renvoyé, que la 8b2 montre au lancement.
+  - La 8b est coupée à son tour par pilot-lead le 2026-12-27, chacune inerte jusqu'à la PR 9 : **PR 8b1** (`feat/remote-resend`, empilée sur la 8a) F4, la surveillance de la copie, le contrôle du serveur, le renvoi et les questions « a changé » et « ne peut pas savoir » ; **PR 8b2**, empilée sur la 8b1, la question à la fermeture, « Modifications non renvoyées » au lancement et la liste des anciens gardés. Condition : la 8b1 ne perd aucune modification si Hold se ferme entre deux ; le journal d'édition garde ce qui n'est pas renvoyé, que la 8b2 montre au lancement. La 8b2 est coupée par pilot-lead le 2026-12-27 : **PR 8b2** (`feat/remote-unsent`) « Modifications non renvoyées » au lancement seulement ; **PR 8b3** la liste des anciens gardés (registre `anciens.json`, rubrique de Paramètres, « Supprimer… » avec la limite, `delete_on_server` pour les cartes de la PR 9) et la question à la fermeture, après le branchement de `hold-remote` dans l'application.
   - [x] Entrée, F3, Ctrl Q : copie sous `%TEMP%\Hold\<instance>\<id>\`, en lecture seule, effacée à la fermeture ; 2 Mo de texte et 16 Mo d'image au plus ; l'aperçu attend 300 ms. *(PR 8a : Entrée reçoit la copie ; Ctrl Q et F3 lisent en mémoire, sans rien écrire sur le disque. L'application branche le dossier temporaire et la marque de zone dans la PR 9.)*
-  - [ ] F4 : copie sous `%LOCALAPPDATA%\dev.hold.app\Édition\<id d'édition>\`, `edition.json` écrit avant l'éditeur, verrou `.instance`.
-  - [ ] Renvoi à chaque enregistrement, un à la fois, contrôle du serveur avant (ETag, `check-file`, ou relecture et SHA-256 jusqu'à 16 Mo), les trois réponses de la spec.
-  - [ ] Ce qui est effacé, et seulement cela ; la question à la fermeture ; « Modifications non renvoyées » au lancement, avec et sans journal.
-  - [ ] La liste des « Anciens fichiers gardés sur les serveurs » (décision 14).
-  - [ ] Tests : les plantages simulés de la spec, à chaque étape ; deux instances.
+  - [x] F4 : copie sous `%LOCALAPPDATA%\dev.hold.app\Édition\<id d'édition>\`, `edition.json` écrit avant l'éditeur, verrou `.instance`. *(PR 8b1.)*
+  - [x] Renvoi à chaque enregistrement, un à la fois, contrôle du serveur avant (ETag, `check-file`, ou relecture et SHA-256 jusqu'à 16 Mo), les trois réponses de la spec. *(PR 8b1.)*
+  - [x] Ce qui est effacé, et seulement cela ; la question à la fermeture ; « Modifications non renvoyées » au lancement, avec et sans journal. *(PR 8b2 : « Modifications non renvoyées » au lancement, avec et sans journal. PR 8b3 : la question à la fermeture, en données et intentions, selon la maquette `fermeture-non-renvoyes` validée : une fenêtre pour toutes les copies, Échap et la croix valent « Garder », un renvoi en échec garde la copie et ferme. Elle n'est posée qu'une fois la fenêtre de la PR 9 annoncée (`close_unsent_shown`) ; d'ici là Hold ferme comme avant.)*
+  - [x] La liste des « Anciens fichiers gardés sur les serveurs » (décision 14). *(PR 8b3 : registre `anciens.json`, connexions enregistrées seulement ; rubrique par serveur, « Supprimer… » et la limite, « déjà absent » ; `op_delete_kept` pour les cartes de la PR 9. Les anciens d'un renvoi F4 y entrent aussi. Une connexion supprimée est signalée (`connectionGone`), son affichage attend une maquette. La suppression des sources gardées ne refait pas encore le contrôle de `check-file` de la décision 13.)*
+  - [x] Tests : les plantages simulés de la spec, à chaque étape ; deux instances. *(PR 8b1 ; la 8b2 ajoute ceux de la lecture au lancement.)*
   - [ ] **Inerte :** rien ne l'atteint tant qu'aucun type n'est proposé.
 - **PR 9 (SFTP, front).** Maquettes : `Sftp`, `SftpClair`, `MotDePasse`, `HoteInconnu`, `Empreinte`, `EmpreinteClair`, `NonRenvoyes`, `Copier`.
   - [ ] Le volet SFTP et la carte « Renvoyer nginx.conf → vps-prod ».
@@ -335,7 +336,7 @@ Ajouté le 2026-12-28 (pilot-lead, qitem-20261228023042), pour dev-front et hold
   - [ ] `x-amz-meta-mtime` écrite par F5 et F6, lue seulement quand elle sert (décision 12).
   - [ ] Renommer un fichier par copie conditionnelle puis suppression ; refus pour un dossier ; Maj F5 par copie sur le serveur ; objet archivé (Glacier) refusé avec son texte.
   - [ ] La réconciliation après coupure (remplacé, pas remplacé, indéterminé).
-  - [ ] La vérification TLS du choix 6, partagée avec FTP ; la confiance donnée à un certificat, notée par son empreinte.
+  - [x] La vérification TLS du choix 6, partagée avec FTP ; la confiance donnée à un certificat, notée par son empreinte. (Sortie de la PR 10 sur `feat/remote-tls`, avant elle ; essayée sous Windows : `docs/recette/2026-12-27-tls-windows.md`.)
   - [ ] Tests contre MinIO de la spec (« S3 : buckets, préfixes et objets », « Tests des garanties »).
   - [ ] Poids sur `hold.exe` noté dans l'ADR 0008.
   - [ ] **Inerte :** S3 n'est pas dans `offered_kinds`.
@@ -350,14 +351,20 @@ Ajouté le 2026-12-28 (pilot-lead, qitem-20261228023042), pour dev-front et hold
 # PR 12 et 13 : FTP et FTPS
 
 - **PR 12 (FTP, back).**
-  - [ ] `suppaftp` (choix 6) : FTPS explicite par défaut, implicite, simple sur choix de l'utilisateur ; « Ce serveur ne propose pas le chiffrement. » ; jamais de repli en clair.
-  - [ ] Passif par défaut, actif ; seconde connexion de contrôle pour parcourir pendant une copie.
-  - [ ] `MLSD` si le serveur le donne, sinon `LIST` (dates à la minute) ; `MFMT` pour garder la date.
-  - [ ] Renommage sans écrasement sondé (`RNFR`/`RNTO`) ; l'ancien toujours gardé ; confirmation à chaque remplacement si le serveur écrase.
-  - [ ] Jamais de reprise ; « repris depuis le début ».
-  - [ ] Tests contre `pure-ftpd` ou `vsftpd`, en FTPS avec un certificat auto-signé (refusé, puis accepté par son empreinte).
-  - [ ] Poids sur `hold.exe` noté dans l'ADR 0008.
-  - [ ] **Inerte :** FTP n'est pas dans `offered_kinds`.
+  - [x] `suppaftp` (choix 6) : FTPS explicite par défaut, implicite, simple sur choix de l'utilisateur ; « Ce serveur ne propose pas le chiffrement. » ; jamais de repli en clair. *(FTP simple et le refus sans `AUTH TLS` faits ; FTPS explicite et implicite sur la vérification TLS commune, `feat/remote-tls`, en TLS 1.2 : les connexions des fichiers reprennent la session TLS de la connexion de contrôle ; en implicite, `PBSZ 0` et `PROT P` demandés par Hold.)*
+  - [x] Passif par défaut, actif ; seconde connexion de contrôle pour parcourir pendant une copie.
+  - [x] `MLSD` si le serveur le donne, sinon `LIST` (dates à la minute) ; `MFMT` pour garder la date (`Session::set_modified`, posé sur le temporaire avant sa publication).
+  - [x] Renommage sans écrasement sondé (`RNFR`/`RNTO`) ; l'ancien toujours gardé ; confirmation à chaque remplacement si le serveur écrase.
+  - [x] Jamais de reprise ; « repris depuis le début ».
+  - [x] Tests contre `pure-ftpd` ou `vsftpd`, en FTPS avec un certificat auto-signé (refusé, puis accepté par son empreinte). *(FTP simple contre `proftpd` et `vsftpd` dans `tools/remote-test` : le `pure-ftpd` d'Alpine n'a ni `FEAT`, ni `MLSD`, ni `MFMT`. FTPS contre `proftpd` (explicite, chiffrement exigé) et `vsftpd` (implicite, port 990), certificat auto-signé de `ftps.exemple.lan` : refusé, accepté par son empreinte, refusé quand la confiance change ; fichiers en passif et actif.)*
+  - [x] Poids sur `hold.exe` noté dans l'ADR 0008.
+  - [x] **Inerte :** FTP n'est pas dans `offered_kinds`.
+  - Limites connues (sans `MLST`, l'existence d'un nom vient de `SIZE`, sondé une fois par session, ou du listing de son dossier) :
+    - un `SIZE` interdit dans certains dossiers seulement n'est pas couvert par la sonde : une fois `SIZE` jugé fiable, son `550` y vaut « absent » ;
+    - le listing compare les noms à la casse près : sur un serveur insensible à la casse, sans `MLST` ni `SIZE` fiable, « a.txt » à côté de « A.txt » serait lu absent (très rare).
+  - Écart voulu pour cette release : le résultat de la sonde de renommage sans écrasement reste en mémoire pour la session, comme pour SFTP (PR 7), et n'est pas noté dans la clé `probed` de la connexion, ce que demandent la spec (« Renommage sans écrasement » : « note dans la connexion ») et l'ADR 0008 (« dans la connexion, clé `probed` »). La sonde est donc refaite à chaque session : deux fichiers vides à noms propres à Hold (`.hold-probe-…`) créés dans le dossier, l'un renommé sur l'autre, puis tous deux supprimés ; aucun fichier de la personne n'est touché. Tâche à venir, à part : écrire ce résultat dans `probed`, revérifié si la version annoncée par le serveur change.
+    - Le dossier sondé est celui de destination du renommage ; hors renommage (la question posée par la copie), le dossier d'accueil de la connexion.
+    - Si les fichiers de sonde ne peuvent pas être créés, rien n'est gardé : Hold vérifie le nom avant ce renommage et sonde de nouveau au suivant. Si une suppression échoue, un fichier `.hold-probe-…` vide peut rester dans le dossier.
 - **PR 13 (FTP, front).** Maquettes : `Ftp`, `ReglagesFtp`.
   - [ ] Le volet FTPS, `ftps` ou `ftp` à droite de la puce.
   - [ ] Le formulaire FTP, « Anonyme », et l'avertissement corail sans chiffrement.

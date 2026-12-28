@@ -60,8 +60,35 @@ pub struct OpCard {
     pub detail: String,
     /// The items not done, for « Détails »: name, then Windows' message.
     pub errors: Vec<Failure>,
-    /// It stays until « Fermer », which it shows: an error, or the result of a test.
+    /// It stays until « Fermer », which it shows: an error, the result of a test, or a card with
+    /// an action.
     pub close: bool,
+    /// The end line under the detail, plain text that wraps: what a copy with a server kept
+    /// there, the files sent again from their start (design-ux, PR 9); `None` when there is none.
+    pub end: Option<String>,
+    /// Its buttons left of « Fermer », in this order: delete the sources kept, then the old files.
+    pub actions: Vec<CardAction>,
+}
+
+/// A button of a finished card, which opens « Supprimer définitivement » with the limit of the
+/// server (spec l.290, l.308).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CardAction {
+    /// What it deletes, for `op_delete_kept`.
+    pub kind: KeptKind,
+    /// « Supprimer les sources sur vps-prod… », « Supprimer les 12 anciens… ».
+    pub label: String,
+}
+
+/// What a copy with a server left there for the person to delete.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum KeptKind {
+    /// The sources a move copied and kept (decision 13).
+    Sources,
+    /// The old files a replacement put aside.
+    Olds,
 }
 
 /// The title bar's indicator, while the copies window is tucked away.
@@ -166,6 +193,24 @@ pub enum QuestionView {
         op: OpId,
         /// [`streams_text`](super::messages::streams_text).
         text: String,
+    },
+    /// « Abandonner les modifications de nginx.conf ? » or « Supprimer ce dossier d'édition ? »
+    /// (« Modifications non renvoyées », PR 8b2; texts of design-ux): the window « Supprimer
+    /// définitivement »'s, with « Annuler », the default, and `confirm` in red. Answered with
+    /// `answer_unsent_abandon(id, confirmed)`.
+    #[serde(rename_all = "camelCase")]
+    UnsentAbandon {
+        /// The item of `unsent`.
+        id: String,
+        /// `Abandonner les modifications de nginx.conf ?`.
+        title: String,
+        /// `La copie modifiée va à la corbeille ; sftp://vps-prod/etc/nginx/nginx.conf ne change
+        /// pas.`
+        text: String,
+        /// The address in `text`, in Geist Mono; `None` when there is none.
+        mono: Option<String>,
+        /// `Abandonner`, `Supprimer`.
+        confirm: String,
     },
     /// « Supprimer définitivement », which an agent asks: nothing is deleted before the answer.
     #[serde(rename_all = "camelCase")]

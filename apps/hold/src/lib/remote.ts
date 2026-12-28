@@ -27,14 +27,27 @@ export function remotePlace(path: string): RemotePlace | null {
 export const KIND_NAMES: Record<RemoteKind, string> = { smb: "SMB", sftp: "SFTP", ftp: "FTP", s3: "S3" };
 
 /**
- * The connections the drives' window lists: those of a kind offered, in the order Rust gives
- * (without a group first, then each group, decision 38).
+ * The connections the drives' window and the sidebar list: those of a kind offered, in the order Rust gives
+ * (without a group first, then each group, decision 38), but an SMB share whose letter Windows has: that one is
+ * a drive of LECTEURS only (spec l. 82, design-ux, PR 6).
  * @param connections - The snapshot's connections.
  * @param offered - The kinds offered (`offeredKinds`).
  * @returns The connections shown.
  */
 export function shownConnections(connections: ConnectionsView, offered: readonly RemoteKind[]): ConnectionView[] {
-  return connections.list.filter((c) => offered.includes(c.kind));
+  return connections.list.filter((c) => offered.includes(c.kind) && !c.inDrives);
+}
+
+/**
+ * A connection's kind as its line shows it: « SMB · Z: » for an SMB share with a letter, « FTPS » for an FTP that
+ * encrypts (design-ux, PR 6).
+ * @param c - The connection.
+ * @returns The kind's words.
+ */
+export function kindWords(c: ConnectionView): string {
+  // (spec l.169, design-ux, PR 6: « FTPS » when it encrypts)
+  const kind = c.ftps ? "FTPS" : KIND_NAMES[c.kind];
+  return c.letter === null ? kind : `${kind} · ${c.letter}`;
 }
 
 /**

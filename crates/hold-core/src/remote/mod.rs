@@ -5,23 +5,26 @@
 //! address is written and read ([`address`]), the saved connections of `settings.json`
 //! ([`connection`], [`book`]) and the store of their secrets ([`secret`]).
 //!
-//! **Inert:** no kind is offered yet ([`kind::OFFERED_KINDS`] is empty), so no address is
-//! recognised and nothing shows the connections; each view PR adds its kind.
+//! Only the kinds of [`kind::OFFERED_KINDS`] are recognised and shown (SMB so far); each view
+//! PR adds its kind.
 
 pub mod address;
 pub mod book;
+pub mod certificate;
 pub mod connection;
 pub mod id;
 pub mod kind;
 pub mod location;
 pub mod secret;
 pub mod session;
+pub mod windows;
 
 pub use address::{Address, AddressError, Authority};
 pub use book::{Book, BookError};
-pub use connection::{Connection, ConnectionSettings, Field, FieldError, SERVER_MAX};
+pub use connection::{Connection, ConnectionSettings, Field, FieldError, FtpTls, SERVER_MAX};
 pub use id::ConnectionId;
 pub use kind::{OFFERED_KINDS, RemoteKind};
 pub use location::RemoteLocation;
 pub use secret::{MemoryStore, Secret, SecretSlot, SecretStore, StoreError};
 pub use session::{Health, LOST_TRIES, Refusal, SessionState};
+pub use windows::{MemoryUses, ServerUse, WindowsUses};

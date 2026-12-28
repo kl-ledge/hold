@@ -159,8 +159,9 @@ async function act(page, name) {
     } else await page.click(".hold-agents-chip");
   }
   // the sidebar: the group Photos unfolded, as the mockup draws it; the narrow window's bar opened over the panes
-  if (/^barre(?!Masquee|Vide|SansSection|Lecteurs|Etroite)/.test(name)) await page.click('.hold-side-row[aria-expanded="false"] >> text=Photos');
-  if (name === "barreEtroite") {
+  if (/^barre(?!Masquee|Vide|SansSection|Lecteurs|Etroite|Connexions)/.test(name))
+    await page.click('.hold-side-row[aria-expanded="false"] >> text=Photos');
+  if (name === "barreEtroite" || name === "barreConnexionsEtroite") {
     await page.click("[data-side-toggle]");
     await page.click('.hold-side-row[aria-expanded="false"] >> text=Photos');
   }
@@ -245,6 +246,10 @@ async function render(browser, base, shot) {
             return snap.compareFilesLines
               ? { ...snap.compareFilesLines, start: args.start, rows: snap.compareFilesLines.rows.slice(args.start, args.start + args.count) }
               : null;
+          // Paramètres › Connexions: a connection's form as Rust writes it (states.cjs `connectionForms`)
+          if (cmd === "connection_form") return snap.connectionForms?.[args.id] ?? null;
+          // the account Windows keeps for the share's server (« Mon compte Windows », A; states.cjs `serverKept`)
+          if (cmd === "connection_server_kept") return snap.serverKept ?? null;
           if (cmd === "keymap_try") return snap.keyTry ?? { kind: "free", keys: args.keys, shown: args.keys };
           // drag and drop (PR 15): what the scene's drag answers (`act`, « glisser »)
           if (cmd === "drag_keys") return window.__holdDrag?.keys ?? { ctrl: false, shift: false, alt: false, right: false };

@@ -279,6 +279,13 @@ fn run_remote(this: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
                         outcome.cancelled = true;
                         break;
                     }
+                    // (already gone: a failure as before, and said, for the old files a
+                    // replacement kept, which the list takes as deleted — PR 8b3. Only the
+                    // item itself: a file inside it gone meanwhile is a failure of the item)
+                    Err(e @ RemoteError::NotFound) if matches!(session.stat(&at), Ok(None)) => {
+                        outcome.failed.push(failure(name, &e));
+                        outcome.absent.push(path.clone());
+                    }
                     Err(e) => outcome.failed.push(failure(name, &e)),
                 }
             }
@@ -695,6 +702,26 @@ impl OpSource for RemoteOps {
 
     fn interrupted(&self) -> Vec<CutCopy> {
         self.inner.interrupted()
+    }
+
+    fn unsent(&self) -> Vec<hold_core::state::UnsentFound> {
+        let Some(editions) = &self.editions else {
+            return Vec::new();
+        };
+        let kept = editions.sweep();
+        let dirs: Vec<PathBuf> = kept.iter().map(|k| k.dir.clone()).collect();
+        let refused = self.inner.bin_refused(&dirs);
+        kept.into_iter()
+            .map(|k| {
+                let bin = !refused.iter().any(|r| hold_core::path::same(r, &k.dir));
+                crate::edition::unsent_found(k, bin)
+            })
+            .collect()
+    }
+
+    fn unsent_settle(&self, dir: &Path) {
+        // (not ours while another Hold holds it: left as it is)
+        let _ = crate::edition::settle_unheld(dir);
     }
 
     fn discard(&self, journal: &Path) {

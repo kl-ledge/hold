@@ -17,8 +17,9 @@ use super::{Core, Effects, ListJob};
 use crate::listing::ListError;
 use crate::messages::Alert;
 use crate::remote::book;
+use crate::remote::certificate::{BadCertificate, CertFor};
 use crate::remote::session::{self, Health, Refusal, SessionState};
-use crate::remote::{Connection, ConnectionId, RemoteLocation, Secret, SecretSlot};
+use crate::remote::{Connection, ConnectionId, RemoteKind, RemoteLocation, Secret, SecretSlot};
 
 /// Asks the open session of a connection whether its rename overwrites a name taken
 /// (`Session::refuses_taken_names_in`): two test names written and removed in `folder`. The
@@ -60,6 +61,8 @@ pub enum RemoteQuestionKind {
     HostNew,
     /// « L'empreinte de vps-prod a changé ».
     KeyChanged,
+    /// « Le certificat de minio.maison.lan n'est pas valide ».
+    Certificate,
     /// `Ctrl Maj F` while copies of the connection go on: « 2 copies avec vps-prod sont en
     /// cours. »
     Leave,
@@ -75,6 +78,9 @@ pub struct KeyLine {
     pub value: String,
     /// In coral: the key received when it changed.
     pub coral: bool,
+    /// The value is not data of the certificate (« Noms illisibles », no name read): in the
+    /// normal font and the secondary ink, never in coral (maquette certificat, the owner).
+    pub muted: bool,
 }
 
 /// « Retenir … dans le Gestionnaire d'identification de Windows ».
@@ -174,6 +180,13 @@ enum Ask {
         known: String,
         received: String,
         /// « Remplacer l'empreinte… » was pressed: « Remplacer » confirms.
+        confirming: bool,
+    },
+    /// The server's certificate refused.
+    Certificate {
+        bad: Box<BadCertificate>,
+        /// « Faire confiance à ce certificat… » was pressed: « Faire confiance et se
+        /// connecter » confirms.
         confirming: bool,
     },
     /// `Ctrl Maj F` with copies under way.
@@ -320,14 +333,42 @@ impl Core {
         Effects::default()
     }
 
+    /// The server folder the destination `typed` of the Copy or Move window names: a server's
+    /// path as Hold writes it (`<sftp c1>/var/www\`), or an address as Ctrl L reads it
+    /// (`sftp://vps-prod/var/www/`, the field's form since the copy toward a server, PR 40);
+    /// several connections of that server, the one whose session is open, if only one is.
+    /// Reads only: a connection of a day is not opened here.
+    fn dialog_server(&self, typed: &str) -> Option<RemoteLocation> {
+        let typed = typed.trim();
+        let internal = typed.strip_suffix('\\').unwrap_or(typed);
+        if let Some(at) = RemoteLocation::from_path(std::path::Path::new(internal)) {
+            return Some(at);
+        }
+        match self.book.resolve(typed, self.env.offered)?.ok()? {
+            book::Resolved::Saved(at) => Some(at),
+            book::Resolved::Candidates(ids) => {
+                let mut open = ids.iter().filter(|id| self.sessions.live.contains_key(id));
+                let (Some(&id), None) = (open.next(), open.next()) else {
+                    return None;
+                };
+                let address = crate::remote::Address::parse(typed).ok()?;
+                Some(RemoteLocation {
+                    kind: address.kind,
+                    connection: id,
+                    path: address.path.clone(),
+                })
+            }
+            book::Resolved::Typed(_) => None,
+        }
+    }
+
     /// The Copy or Move window opened toward a server whose session is open: whether its rename
     /// overwrites a name taken is asked there, once per session.
     pub(crate) fn ask_names_for_dialog(&mut self, fx: &mut Effects) {
         let Some(target) = self.ops.dialog_target() else {
             return;
         };
-        let typed = target.trim().trim_end_matches('\\');
-        let Some(at) = RemoteLocation::from_path(std::path::Path::new(typed)) else {
+        let Some(at) = self.dialog_server(target) else {
             return;
         };
         let Some(live) = self.sessions.live.get_mut(&at.connection) else {
@@ -355,8 +396,7 @@ impl Core {
         &self,
         field: Option<&crate::ops::view::FieldView>,
     ) -> Option<crate::ops::view::LimitView> {
-        let typed = field?.value.trim().trim_end_matches('\\');
-        let at = RemoteLocation::from_path(std::path::Path::new(typed))?;
+        let at = self.dialog_server(&field?.value)?;
         let known = self
             .sessions
             .live
@@ -448,6 +488,10 @@ impl Core {
                 received,
                 confirming: false,
             },
+            Err(Refusal::Certificate(bad)) => Ask::Certificate {
+                bad,
+                confirming: false,
+            },
             Err(refusal) => {
                 let connection = live.connection.clone();
                 let retry = super::remote_open::retries(&refusal, &live.waiting);
@@ -516,6 +560,24 @@ impl Core {
                 return fx;
             }
             Some(Ask::KeyChanged { received, .. }) => received.clone(),
+            Some(Ask::Certificate { confirming, .. }) if !*confirming => {
+                *confirming = true;
+                return fx;
+            }
+            Some(Ask::Certificate { bad, .. }) => {
+                // noted in the connection (`trustedCert`), asked again if it changes; an
+                // address typed keeps it in its session until Hold closes
+                let noted = bad.fingerprint.clone();
+                live.connection.trusted_cert = Some(noted.clone());
+                live.ask = None;
+                // (only the trust changes in the connection: what was applied since stays)
+                if let Some(mut kept) = self.book.find(id).cloned() {
+                    kept.trusted_cert = Some(noted);
+                    let _ = self.book.apply(id, kept);
+                }
+                self.connect(id, None, None, &mut fx);
+                return fx;
+            }
             _ => return fx,
         };
         live.ask = None;
@@ -843,6 +905,7 @@ fn question_view(live: &Live, ask: &Ask) -> RemoteQuestion {
         label: label.to_string(),
         value: value.to_string(),
         coral,
+        muted: false,
     };
     let mut view = RemoteQuestion {
         kind: RemoteQuestionKind::Secret,
@@ -905,6 +968,40 @@ fn question_view(live: &Live, ask: &Ask) -> RemoteQuestion {
                 "Remplacer".to_string()
             } else {
                 "Remplacer l'empreinte…".to_string()
+            };
+            view.danger = *confirming;
+            view.cancel = "Ne pas se connecter".to_string();
+            view.cancel_default = true;
+        }
+        Ask::Certificate { bad, confirming } => {
+            let kind = match c.kind() {
+                RemoteKind::Ftp => CertFor::Ftp,
+                _ => CertFor::Other,
+            };
+            view.kind = RemoteQuestionKind::Certificate;
+            view.title = bad.title();
+            view.warn = true;
+            view.text = plain(&bad.text(kind));
+            let [one, two] = bad.fingerprint_lines();
+            view.keys = vec![
+                if bad.names.is_empty() {
+                    // (no name read: « Noms illisibles », not data of the certificate)
+                    KeyLine {
+                        muted: true,
+                        ..key("Nom", &bad.name(), false)
+                    }
+                } else {
+                    key("Nom", &bad.name(), bad.name_at_fault())
+                },
+                key("Valide", &bad.valid(), bad.dates_at_fault()),
+                key("SHA-256", &one, false),
+                key("\u{a0}", &two, false),
+            ];
+            view.note = Some(plain(BadCertificate::advice(kind)));
+            view.confirm = if *confirming {
+                "Faire confiance et se connecter".to_string()
+            } else {
+                "Faire confiance à ce certificat…".to_string()
             };
             view.danger = *confirming;
             view.cancel = "Ne pas se connecter".to_string();

@@ -120,6 +120,7 @@ mod tests {
             total: 1000,
             free,
             no_media: false,
+            share: None,
         }
     }
 

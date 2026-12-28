@@ -16,6 +16,7 @@ mod agent_panel;
 mod agents;
 mod archives;
 mod clip;
+mod closing;
 mod command;
 mod compare;
 mod compare_files;
@@ -33,6 +34,7 @@ mod groups;
 mod intents;
 mod jumps;
 mod kept;
+mod kept_olds;
 mod keys;
 mod links;
 #[cfg(test)]
@@ -53,7 +55,9 @@ mod tab;
 mod tags;
 mod trial;
 mod typed;
+mod unsent;
 mod watch;
+mod windows_account;
 
 #[cfg(test)]
 mod account_tests;
@@ -163,6 +167,8 @@ mod undo_tests;
 mod watch_tests;
 #[cfg(test)]
 mod window_tests;
+#[cfg(test)]
+mod windows_account_tests;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -189,6 +195,7 @@ pub use clip::{
     ClipJob, CopiedFrom, CopiedView, CopiedWhat, MenuAt, MenuChoice, MenuJob, MenuTarget,
     PropertiesJob,
 };
+pub use closing::{CloseChoice, CloseUnsent, CloseUnsentView};
 pub use compare::{
     CompareChoices, CompareCounts, CompareEnd, CompareEndView, CompareJob, CompareLineView,
     CompareLines, CompareSideView, CompareView, SyncConfirmView, SyncPart, SyncPartView,
@@ -198,7 +205,10 @@ pub use compare_files::{
     CompareFilesState, CompareFilesVerdict, CompareFilesView, FileFacts, FileSide, FilesRead,
     SAVE_CLOSED, Written,
 };
-pub use connections::{CONNECTIONS_SETTINGS, ConnectionView, ConnectionsView};
+pub use connections::{
+    CONNECTIONS_SETTINGS, ConnectionView, ConnectionsGo, ConnectionsView, FormAnswer, SettingsGo,
+    connection_draft, form_is_saved,
+};
 pub use disk_usage::{DiskUsageJob, MAX_USAGE_ROWS, NO_DISK_USAGE};
 pub use drops::DropHint;
 pub use duplicates::{
@@ -206,6 +216,7 @@ pub use duplicates::{
     MIN_UNREADABLE, NOTHING_MARKED, PROTECTED_TEXT, keep_one_text, parse_min,
 };
 pub use git::{GitJob, GitLine};
+pub use kept_olds::{KeptOldGroup, KeptOldView};
 pub use keys::{
     FileFault, KEYMAP_FILE_MAX, KeyCategoryView, KeyCell, KeyDone, KeyLoser, KeyRow, KeymapFileJob,
     KeymapPreview, KeymapState, KeysView, SchemeDiffRow,
@@ -237,7 +248,8 @@ pub use settings::{
     SettingsView, UiScaleStep,
 };
 pub use tab::View;
-pub use trial::{TrialFailure, TrialJob, TrialView};
+pub use trial::{TrialFailure, TrialJob, TrialView, Tried};
+pub use unsent::{UnsentEdition, UnsentFound, UnsentView};
 pub use watch::WatchJob;
 
 pub(crate) use pane::Pane;
@@ -455,6 +467,9 @@ pub struct Effects {
     /// Journals of cut copies the person gave up (« Abandonner »): the engine removes their
     /// temporary files, then them (lot 8).
     pub cut_discard: Vec<std::path::PathBuf>,
+    /// Editions sent back from « Modifications non renvoyées » (PR 8b2): the engine removes
+    /// their folder if it is settled, as at the start.
+    pub unsent_settle: Vec<std::path::PathBuf>,
     /// What the recycle bin refuses, for the Delete window.
     pub bin_checks: Vec<BinCheckJob>,
     /// Whether the Copy and Move windows' destination will do.
@@ -470,6 +485,9 @@ pub struct Effects {
     pub accounts: Vec<AccountJob>,
     /// Drive letters to give SMB shares, for the session only (decision 28).
     pub letters: Vec<LetterJob>,
+    /// SMB servers, in lower case, whose accesses opened by Hold close: « Oublier le mot de
+    /// passe de nas retenu par Windows » (PR 5), once that server's copies are over.
+    pub close_servers: Vec<String>,
     /// Sessions to open to remote connections (sources distantes).
     pub connect: Vec<ConnectJob>,
     /// Whether a server's rename overwrites a name taken, to ask in a folder, once per session
@@ -601,6 +619,7 @@ impl Effects {
         self.passwords.extend(other.passwords);
         self.accounts.extend(other.accounts);
         self.letters.extend(other.letters);
+        self.close_servers.extend(other.close_servers);
         self.connect.extend(other.connect);
         self.probe_names.extend(other.probe_names);
         self.disconnect.extend(other.disconnect);
@@ -681,6 +700,7 @@ impl Effects {
             && self.passwords.is_empty()
             && self.accounts.is_empty()
             && self.letters.is_empty()
+            && self.close_servers.is_empty()
             && self.connect.is_empty()
             && self.probe_names.is_empty()
             && self.disconnect.is_empty()
@@ -762,8 +782,11 @@ pub struct Env {
     /// Where the remote connections' secrets are kept: Windows' Credential Manager, or the
     /// store in memory of the tests and of Linux (sources distantes, decision 161).
     pub secrets: Arc<dyn crate::remote::SecretStore>,
-    /// The remote kinds offered: Hold's [`OFFERED_KINDS`](crate::remote::OFFERED_KINDS), empty
-    /// until each kind's PR; tests give theirs.
+    /// What Windows is connected to, for « Mon compte Windows » (PR 5): Windows itself, or
+    /// the memory of the tests and of Linux.
+    pub windows: Arc<dyn crate::remote::WindowsUses>,
+    /// The remote kinds offered: Hold's [`OFFERED_KINDS`](crate::remote::OFFERED_KINDS), each
+    /// added by its kind's PR; tests give theirs.
     pub offered: &'static [crate::remote::RemoteKind],
 }
 
@@ -777,6 +800,7 @@ impl Env {
             vars: Arc::new(NoVars),
             icons: Arc::new(crate::icons::PlainKinds),
             secrets: Arc::new(crate::remote::MemoryStore::default()),
+            windows: Arc::new(crate::remote::MemoryUses::default()),
             offered: crate::remote::OFFERED_KINDS,
         }
     }
@@ -849,6 +873,8 @@ pub struct Core {
     pub(crate) kept: crate::sizes_cache::KeptSizes,
     /// The colour tags (lot 8), read from `tags.json` once at start.
     pub(crate) tags: crate::tags::TagStore,
+    /// The old files kept on servers, and the deletions of what copies kept there (PR 8b3).
+    kept_olds: kept_olds::KeptOldsState,
     /// The view asked for the tags in the rows ([`Core::tags_show`]): masked on main until
     /// PR 32 (decision 216).
     pub(crate) tags_shown: bool,
@@ -951,6 +977,7 @@ impl Core {
             clock: ops::Clock(Arc::new(std::time::Instant::now)),
             kept: crate::sizes_cache::KeptSizes::default(),
             tags: crate::tags::TagStore::default(),
+            kept_olds: kept_olds::KeptOldsState::default(),
             tags_shown: false,
             menu: None,
             next_menu: 0,

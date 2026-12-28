@@ -109,6 +109,7 @@ fn state() -> Core {
             total: 511_101_108_224,
             free: 201_863_462_912,
             no_media: false,
+            share: None,
         },
         Drive {
             root: r"D:\".into(),
@@ -118,6 +119,7 @@ fn state() -> Core {
             total: 1_979_120_929_996,
             free: 657_129_996_288,
             no_media: false,
+            share: None,
         },
     ]);
     core.set_update(UpdateView::Ready {

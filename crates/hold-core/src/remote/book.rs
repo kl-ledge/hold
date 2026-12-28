@@ -281,14 +281,34 @@ impl Book {
         true
     }
 
-    /// Makes a group (its menu); returns its name as kept.
+    /// Makes a group (its menu « Nouveau groupe »), right after the group `after`, last when
+    /// `after` is `None` or not a group; returns its name as kept. A name already taken is
+    /// followed by the first free « (2) », « (3) »…, as « Dupliquer » names (design-ux,
+    /// qitem-20261227020406-cc6dd0e1), so that the name given is never refused.
     ///
     /// # Errors
     ///
-    /// The refusal under « Groupe » (decision 41).
-    pub fn add_group(&mut self, name: &str) -> Result<String, FieldError> {
-        let name = check_group(name, self.groups.iter().map(String::as_str))?;
-        self.groups.push(name.clone());
+    /// The refusal under « Groupe » for an empty name (decision 41).
+    pub fn add_group(&mut self, name: &str, after: Option<&str>) -> Result<String, FieldError> {
+        let base = check_group(name, None)?;
+        let taken = |n: &str| {
+            self.groups
+                .iter()
+                .any(|g| g.to_lowercase() == n.to_lowercase())
+        };
+        let name = (1..)
+            .map(|i| {
+                if i == 1 {
+                    base.clone()
+                } else {
+                    format!("{base} ({i})")
+                }
+            })
+            .find(|n| !taken(n))
+            .expect("a free number");
+        let at = (after.and_then(|a| self.groups.iter().position(|g| g == a)))
+            .map_or(self.groups.len(), |i| i + 1);
+        self.groups.insert(at, name.clone());
         Ok(name)
     }
 
@@ -326,8 +346,8 @@ impl Book {
     }
 
     /// Which connection the typed `text` names. `None` when it is no address of an offered
-    /// kind: the pane then reads it as a path, as before (with [`super::OFFERED_KINDS`] empty,
-    /// `sftp://…` gives the refusal of a path not found).
+    /// kind: the pane then reads it as a path, as before (while SFTP is not in
+    /// [`super::OFFERED_KINDS`], `sftp://…` gives the refusal of a path not found).
     pub fn resolve(&self, text: &str, offered: &[RemoteKind]) -> Option<Result<Resolved, String>> {
         let address = match Address::parse(text) {
             Ok(a) if is_offered(offered, a.kind) => a,
@@ -463,19 +483,23 @@ impl Book {
     }
 }
 
-/// Whether `c` is on the server `address` names: same kind, host (without case), port and user.
+/// Whether `c` is on the server `address` names: same kind, host (without case), port and user;
+/// an address without a port is on `c`'s default one (990 for implicit FTPS).
 fn same_server(c: &Connection, address: &Address) -> bool {
     let a = &address.authority;
-    let (host, port, user) = match &c.settings {
+    let (host, port, user, default) = match &c.settings {
         ConnectionSettings::Sftp {
             host, port, user, ..
-        }
-        | ConnectionSettings::Ftp {
-            host, port, user, ..
-        } => (host, *port, user),
+        } => (host, *port, user, 22),
+        ConnectionSettings::Ftp {
+            host,
+            port,
+            user,
+            tls,
+            ..
+        } => (host, tls.port(*port), user, tls.default_port()),
         ConnectionSettings::S3 { .. } | ConnectionSettings::Smb { .. } => return false,
     };
-    let default = if c.kind() == RemoteKind::Sftp { 22 } else { 21 };
     c.kind() == address.kind
         && host.eq_ignore_ascii_case(&a.host)
         && port == a.port.unwrap_or(default)

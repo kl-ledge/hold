@@ -83,6 +83,9 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.`;
 
+/** The Apache License 2.0, as apache.org gives it (its appendix names no holder: none is put in). */
+const APACHE2 = () => tidy(text(join(root, "tools/licences/apache-2.0.txt")));
+
 /** The licence files of a package's folder, the ones of the code it carries included. */
 function licenceFiles(name, dir, named) {
   const found = readdirSync(dir, { recursive: true, withFileTypes: true })
@@ -104,7 +107,13 @@ function licenceFiles(name, dir, named) {
 
 /** For a package without any licence file: the standard text of the licence it declares. */
 function standard({ name, version, licence, holder }) {
-  const [id, make] = /\bMIT\b/.test(licence) ? ["MIT", MIT] : /\bBSD-3-Clause\b/.test(licence) ? ["BSD-3-Clause", BSD3] : [];
+  const [id, make] = /\bMIT\b/.test(licence)
+    ? ["MIT", MIT]
+    : /\bBSD-3-Clause\b/.test(licence)
+      ? ["BSD-3-Clause", BSD3]
+      : /\bApache-2\.0\b/.test(licence)
+        ? ["Apache-2.0", APACHE2]
+        : [];
   if (!make) throw new Error(`${name} ${version}: no licence file, and no standard text here for ${licence}`);
   return { note: `The package ships no licence text: below is the standard text of ${id}.`, texts: [{ file: id, body: make(holder) }] };
 }

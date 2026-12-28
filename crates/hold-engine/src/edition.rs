@@ -419,6 +419,33 @@ impl Editions {
     }
 }
 
+/// What the start found kept in an edition, for « Modifications non renvoyées » (PR 8b2); `bin`:
+/// its folder can go to the recycle bin.
+pub fn unsent_found(kept: Kept, bin: bool) -> hold_core::state::UnsentFound {
+    let edition = kept.journal.map(|j| hold_core::state::UnsentEdition {
+        connection: j.connection,
+        remote: j.remote,
+        copy: j.copy,
+        maybe_sent: j.last.is_some_and(|s| s.state == SendState::Sending),
+    });
+    hold_core::state::UnsentFound {
+        dir: kept.dir,
+        edition,
+        files: kept.files,
+        bin,
+    }
+}
+
+/// The edition in `dir`, sent back from « Modifications non renvoyées »: removed if it is
+/// settled and no running Hold holds it; else left as it is.
+pub fn settle_unheld(dir: &Path) -> Option<Finished> {
+    if !is_real(dir) {
+        return None;
+    }
+    let instance = lock(dir).ok()??;
+    Some(settle(dir, Some(instance)))
+}
+
 /// Locks `.instance` in `dir`, making it if need be: `None` when another Hold holds it.
 fn lock(dir: &Path) -> io::Result<Option<File>> {
     let file = OpenOptions::new()

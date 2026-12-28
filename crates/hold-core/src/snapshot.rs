@@ -17,7 +17,7 @@ use crate::messages::{self, Alert};
 use crate::ops::names;
 use crate::ops::view::{DialogView, OpsView, RenameView};
 use crate::path;
-use crate::settings::{FolderId, Letters, SectionId};
+use crate::settings::{FolderId, Letters, SectionEntry, SectionId, SidebarSection};
 use crate::sort::SortSpec;
 use crate::state::{
     AdvancedWindow, AgentsView, Content, CopiedView, Core, DuplicatesView, ListState, ResultsTab,
@@ -57,6 +57,11 @@ pub struct Snapshot {
     /// The saved remote connections and their groups (sources distantes): nothing shows them
     /// before the views of the kinds' PRs. Never a secret.
     pub connections: crate::state::ConnectionsView,
+    /// Paramètres › « Anciens fichiers gardés » (PR 8b3): by server, the most recent first.
+    pub kept_old: Vec<crate::state::KeptOldGroup>,
+    /// The question at closing (PR 8b3, maquette `fermeture-non-renvoyes`): one window for the
+    /// copies of F4 with changes their server does not have; `None` when it is not asked.
+    pub close_unsent: Option<crate::state::CloseUnsent>,
     /// The remote kinds offered ([`OFFERED_KINDS`](crate::remote::OFFERED_KINDS)): a saved
     /// connection of another kind has no line in the drives' window (plan, « Inerte sur main »).
     pub offered_kinds: Vec<crate::remote::RemoteKind>,
@@ -111,6 +116,16 @@ pub struct Snapshot {
     pub copied: Option<CopiedView>,
     /// The sidebar: its settings, Windows' folders, the recent folders and the row lit.
     pub sidebar: SidebarView,
+    /// « Modifications non renvoyées » (PR 8b2): what F4 left to send back, editions with a
+    /// journal first, the oldest change first, then folders without one. The Settings section
+    /// shows them all; the window, one at a time.
+    pub unsent: Vec<crate::state::UnsentView>,
+    /// The window « Modifications non renvoyées » is shown.
+    pub unsent_shown: bool,
+    /// Its title: `Modifications non renvoyées (1 sur 3)`; `None` while it is not shown.
+    pub unsent_title: Option<String>,
+    /// The id of the item of `unsent` it shows; `None` while it is not shown.
+    pub unsent_current: Option<String>,
 }
 
 /// The sidebar as the files window draws it (`Snapshot.sidebar`). The favourites and the
@@ -603,7 +618,7 @@ impl Core {
                 visible: s.visible,
                 side: s.side,
                 width: s.width,
-                sections: s.known_sections(),
+                sections: self.offered_sections(),
                 folders: s.folders,
                 drive_space: s.drive_space,
                 recents: s.recents,
@@ -611,6 +626,48 @@ impl Core {
             folders,
             recents,
             lit,
+        }
+    }
+
+    /// The known sections of the sidebar, Connexions left out while no remote kind is offered
+    /// (spec of the sidebar: before, nothing shows it, neither the bar, its menu nor Paramètres).
+    pub(crate) fn offered_sections(&self) -> Vec<SidebarSection> {
+        let mut entries = self.prefs.sidebar.sections.clone();
+        self.offered_entries(&mut entries);
+        entries.iter().filter_map(SectionEntry::known).collect()
+    }
+
+    /// Connexions, once offered, in a file written before it: unchecked, at the end (where
+    /// [`SectionId::ALL`] puts it), until a change of it writes it there.
+    pub(crate) fn take_up_connections(&mut self, id: SectionId) {
+        let missing =
+            !(self.prefs.sidebar.known_sections().iter()).any(|s| s.id == SectionId::Connections);
+        if id == SectionId::Connections && missing && !self.env.offered.is_empty() {
+            (self.prefs.sidebar.sections)
+                .push(SectionEntry::Known(SectionId::Connections.default_entry()));
+        }
+    }
+
+    /// The known sections in the order a move works on, the sidebar's: with Connexions at the end,
+    /// once offered, in a file written before it.
+    pub(crate) fn movable_sections(&self) -> Vec<SidebarSection> {
+        let mut known = self.prefs.sidebar.known_sections();
+        if !self.env.offered.is_empty() && !known.iter().any(|s| s.id == SectionId::Connections) {
+            known.push(SectionId::Connections.default_entry());
+        }
+        known
+    }
+
+    /// `sections` for a view, as [`offered_sections`](Self::offered_sections) leaves them.
+    pub(crate) fn offered_entries(&self, sections: &mut Vec<SectionEntry>) {
+        let has = |s: &[SectionEntry]| {
+            s.iter()
+                .any(|e| e.known().is_some_and(|k| k.id == SectionId::Connections))
+        };
+        if self.env.offered.is_empty() {
+            sections.retain(|e| e.known().is_none_or(|k| k.id != SectionId::Connections));
+        } else if !has(sections) {
+            sections.push(SectionEntry::Known(SectionId::Connections.default_entry()));
         }
     }
 
@@ -626,7 +683,7 @@ impl Core {
         let (ap, at) = self.active();
         let here = self.tab(ap, at).path();
         let is_here = |p: &str| path::same(std::path::Path::new(p), here);
-        let open: Vec<SectionId> = (self.prefs.sidebar.known_sections().into_iter())
+        let open: Vec<SectionId> = (self.offered_sections().into_iter())
             .filter(|s| s.shown && !s.folded)
             .map(|s| s.id)
             .collect();
@@ -643,6 +700,12 @@ impl Core {
                 SectionId::Recents => {
                     (recents.iter().position(|r| is_here(&r.path))).map(|i| format!("recent:{i}"))
                 }
+                // (the connection the active pane is on: its own place, or for an SMB one, its
+                // share or a folder under it, unless that share is a drive of LECTEURS)
+                SectionId::Connections => crate::remote::RemoteLocation::from_path(here)
+                    .map(|at| at.connection)
+                    .or_else(|| self.smb_connection_at(here))
+                    .map(|id| format!("connection:{id}")),
                 // (the last resort, below)
                 SectionId::Drives => None,
             };
@@ -765,6 +828,8 @@ impl Core {
                 .collect(),
             favorites: self.favorite_views(&tree, &favorites::RESERVED),
             connections: self.connections_view(),
+            kept_old: self.kept_old_groups(),
+            close_unsent: self.close_unsent_view(),
             offered_kinds: self.env.offered.to_vec(),
             connections_settings: crate::state::CONNECTIONS_SETTINGS,
             ops: self.ops_view(),
@@ -789,6 +854,10 @@ impl Core {
             ),
             copied: self.copied.clone(),
             sidebar: self.sidebar_view(&tree),
+            unsent: self.unsent_views(),
+            unsent_shown: self.unsent_current().is_some(),
+            unsent_title: self.unsent_title(),
+            unsent_current: self.unsent_current().map(str::to_string),
             file_colors: match self.prefs.display.color_rules.enabled {
                 true => (self.prefs.display.color_rules.rules.iter())
                     .map(|r| r.color.clone())

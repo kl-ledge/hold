@@ -52,6 +52,10 @@ pub struct Drive {
     pub free: u64,
     /// A removable drive with nothing in it (an empty slot of a card reader).
     pub no_media: bool,
+    /// The share a network letter is connected to (`\\nas\photos`), as Windows says it;
+    /// `None` for another drive, or when Windows did not say. An SMB connection whose letter is
+    /// this drive shows in LECTEURS only (spec l. 82, design-ux, PR 6).
+    pub share: Option<String>,
 }
 
 impl Drive {
@@ -65,6 +69,7 @@ impl Drive {
             total: 0,
             free: 0,
             no_media: false,
+            share: None,
         }
     }
 
@@ -116,6 +121,7 @@ mod tests {
             total: 0,
             free: 0,
             no_media: false,
+            share: None,
         };
         assert_eq!(
             d('C', "Système", DriveKind::Fixed).name_fr(),
@@ -164,6 +170,7 @@ mod tests {
             total: 400,
             free: 100,
             no_media: false,
+            share: None,
         };
         assert!((d.used_fraction() - 0.75).abs() < 1e-6);
         assert_eq!(Drive { total: 0, ..d }.used_fraction(), 0.0);

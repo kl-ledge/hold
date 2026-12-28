@@ -1,0 +1,798 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { ConnectionsView, FormAnswer, RemoteKind, SettingsGo } from "../lib/snapshot";
+
+const calls: [string, ...unknown[]][] = [];
+/** What « Créer » or « Appliquer » answers. */
+const answer: { next: FormAnswer } = { next: { id: null, line: "Appliqué.", refusals: [], gone: false } };
+const forms: Record<string, Record<string, unknown>> = {
+  c1: {
+    id: "c1",
+    name: "photos (nas)",
+    kind: "smb",
+    group: "Perso",
+    remember: true,
+    share: "\\\\nas\\photos",
+    account: "other",
+    user: "NAS\\jdupont",
+    letter: null,
+  },
+  c2: { id: "c2", name: "depot", kind: "smb", group: null, remember: true, share: "\\\\srv\\depot", account: "windows", user: "", letter: null },
+};
+/** What « Dupliquer » answers: the copy's id. */
+const duplicated: { id: string | null } = { id: null };
+/** The account Windows keeps for a share's server, by share. */
+const keptBy: Record<string, string> = {};
+/** What « Parcourir… » picks. */
+const picked: { path: string | null } = { path: null };
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: () => Promise.resolve(picked.path) }));
+vi.mock("../lib/ipc", () => ({
+  intents: {
+    connectionForm: (id: string) => Promise.resolve(forms[id] ?? null),
+    connectionCreate: (form: unknown, password: unknown, forget: unknown) => (
+      calls.push(["create", form, password, forget]),
+      Promise.resolve({ ...answer.next, id: "c9" })
+    ),
+    connectionApply: (id: string, form: unknown, password: unknown, forget: unknown) => (
+      calls.push(["apply", id, form, password, forget]),
+      Promise.resolve(answer.next)
+    ),
+    connectionServerKept: (form: { share?: string }) => Promise.resolve(keptBy[form.share ?? ""] ?? null),
+    connectionDuplicate: (id: string) => (calls.push(["duplicate", id]), Promise.resolve(duplicated.id)),
+    connectionMove: (id: string, by: number) => (calls.push(["move", id, by]), Promise.resolve()),
+    connectionPlace: (...a: unknown[]) => (calls.push(["place", ...a]), Promise.resolve()),
+    connectionGroupAdd: (name: string, after: string | null) => (calls.push(["groupAdd", name, after]), Promise.resolve("Nouveau groupe (2)")),
+    connectionGroupRename: (old: string, name: string) => (
+      calls.push(["groupRename", old, name]),
+      name.trim() === "" ? Promise.reject("Indiquez un nom.") : Promise.resolve()
+    ),
+    connectionGroupRemove: (name: string) => (calls.push(["groupRemove", name]), Promise.resolve()),
+    connectionTest: (form: unknown, password: unknown) => (calls.push(["test", form, password]), Promise.resolve()),
+    connectionTestClear: () => (calls.push(["testClear"]), Promise.resolve()),
+    connectionDeleteQuestion: () => Promise.resolve("Supprimer photos (nas) ?"),
+    connectionDeleteForget: () => Promise.resolve("Oublier aussi le mot de passe de nas retenu par Windows"),
+    connectionDelete: (id: string, forget: boolean) => (calls.push(["delete", id, forget]), Promise.resolve()),
+    settingsWent: (seq: number) => (calls.push(["went", seq]), Promise.resolve()),
+  },
+}));
+
+const { sftpName, sftpCompose, sftpParse, ConnectionsSection, CONNECTIONS_LEAD, CONNECTIONS_LEAD_SHOWN, chooseText, cardsOf, smbName } =
+  await import("./connections");
+
+const connections: ConnectionsView = {
+  list: [
+    {
+      id: "c2",
+      name: "depot",
+      kind: "smb",
+      group: null,
+      address: "\\\\srv\\depot",
+      letter: null,
+      inDrives: false,
+      ftps: false,
+    },
+    {
+      id: "c1",
+      name: "photos (nas)",
+      kind: "smb",
+      group: "Perso",
+      address: "\\\\nas\\photos · NAS\\jdupont",
+      letter: null,
+      inDrives: false,
+      ftps: false,
+    },
+  ],
+  groups: ["Travail", "Perso"],
+  sessions: [],
+  trial: null,
+};
+
+/**
+ * Renders the section.
+ * @param more - `go`, `openIn`.
+ * @returns What the test reads.
+ */
+async function shown(more: Props = {}) {
+  const close = vi.fn();
+  const guard = { current: null };
+  const element = (props: Props) => (
+    <ConnectionsSection
+      connections={props.view ?? connections}
+      offered={props.offered ?? ["smb"]}
+      go={props.go ?? null}
+      locked={false}
+      openIn={props.openIn ?? null}
+      guard={guard}
+      close={close}
+    />
+  );
+  const view = render(element(more));
+  await act(async () => {});
+  /** Renders it again with other props, as a new snapshot does. */
+  const again = async (props: Props) => {
+    view.rerender(element(props));
+    await act(async () => {});
+  };
+  return { ...view, close, guard, again };
+}
+type Props = { go?: SettingsGo | null; openIn?: ((id: string) => void) | null; view?: ConnectionsView; offered?: RemoteKind[] };
+
+beforeEach(() => {
+  calls.length = 0;
+  answer.next = { id: null, line: "Appliqué.", refusals: [], gone: false };
+  duplicated.id = null;
+});
+afterEach(cleanup);
+
+test("the name proposed from the share (design-ux 5)", () => {
+  expect(smbName("\\\\nas\\photos")).toBe("photos (nas)");
+  expect(smbName("\\\\nas")).toBe("nas");
+  expect(smbName("\\\\nas\\")).toBe("nas");
+  expect(smbName("nas")).toBe("");
+});
+
+test("only the kinds offered have a card, numbered 1 to n; the bottom line follows (design-ux, bac8530d)", () => {
+  expect(cardsOf(["smb"]).map((c) => [c.key, c.name])).toEqual([["1", "Partage SMB"]]);
+  expect(cardsOf(["sftp", "smb"]).map((c) => [c.key, c.name])).toEqual([
+    ["1", "Partage SMB"],
+    ["2", "SFTP"],
+  ]);
+  expect(chooseText(1)).toBe("Choisissez un type : 1 ou un clic.");
+  expect(chooseText(2)).toBe("Choisissez un type : 1 ou 2, ou un clic.");
+  expect(chooseText(3)).toBe("Choisissez un type : 1, 2 ou 3, ou un clic.");
+  expect(chooseText(4)).toBe("Choisissez un type : 1, 2, 3 ou 4, ou un clic.");
+});
+
+test("the list: those without a group first, then each group, empty ones with their title", async () => {
+  await shown();
+  const list = screen.getByRole("listbox", { name: "Connexions" });
+  expect(
+    within(list)
+      .getAllByRole("option")
+      .map((o) => o.querySelector(".hold-conn-name")?.textContent),
+  ).toEqual(["depot", "photos (nas)"]);
+  expect([...list.querySelectorAll(".hold-conn-cap")].map((c) => c.textContent)).toEqual(["Travail", "Perso"]);
+  // the first row's form, with Dupliquer and Supprimer…
+  expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", "depot");
+  expect(screen.getByRole("button", { name: "Dupliquer" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Appliquer" })).toHaveProperty("disabled", true);
+});
+
+test("« Nouvelle connexion »: the type first, then the SMB form with Nom; « Créer » sends it, no password under « Mon compte Windows »", async () => {
+  await shown();
+  fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
+  expect(screen.getByRole("status").textContent).toBe("Choisissez un type : 1 ou un clic.");
+  expect(screen.getAllByRole("radio").map((r) => r.textContent)).toEqual(["1Partage SMBWindows, NAS, Samba\\\\nas\\photos"]);
+  expect(screen.getByText("type à choisir")).toBeTruthy();
+  // 2, 3, 4 do nothing; 1 chooses SMB
+  fireEvent.keyDown(screen.getByRole("radio"), { key: "é", code: "Digit2" });
+  expect(screen.getByRole("button", { name: "Continuer" })).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("radio"), { key: "&", code: "Digit1" });
+  expect(screen.getByRole("button", { name: "Créer" })).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toBe("Pas encore testée.");
+  // « Ouvrir dans le volet » greyed before Créer (design-ux 6)
+  expect(screen.getByRole("button", { name: "Ouvrir dans le volet" })).toHaveProperty("disabled", true);
+  // under « Mon compte Windows », no user, password nor Retenir (design-ux 3)
+  expect(screen.queryByRole("textbox", { name: "Utilisateur" })).toBeNull();
+  fireEvent.change(screen.getByRole("textbox", { name: "Adresse" }), { target: { value: "\\\\nas\\photos" } });
+  expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", "photos (nas)");
+  expect(screen.getByText("Proposé d’après l’adresse ; modifiable.")).toBeTruthy();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Créer" })));
+  const create = calls.find((c) => c[0] === "create");
+  expect(create?.[1]).toMatchObject({ kind: "smb", name: "photos (nas)", share: "\\\\nas\\photos", account: "windows", user: "" });
+  expect(create?.[2]).toBeNull();
+});
+
+test("« Un autre compte » shows Utilisateur, Mot de passe and Retenir; what was typed stays while the form is open", async () => {
+  await shown();
+  fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
+  fireEvent.keyDown(screen.getByRole("radio"), { key: "Enter" });
+  fireEvent.click(screen.getByRole("radio", { name: "Un autre compte" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Utilisateur" }), { target: { value: "NAS\\moi" } });
+  expect(screen.getByRole("checkbox", { name: "Retenir pour ce serveur dans le Gestionnaire d’identification de Windows" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("radio", { name: "Mon compte Windows" }));
+  expect(screen.queryByRole("textbox", { name: "Utilisateur" })).toBeNull();
+  fireEvent.click(screen.getByRole("radio", { name: "Un autre compte" }));
+  expect(screen.getByRole("textbox", { name: "Utilisateur" })).toHaveProperty("value", "NAS\\moi");
+});
+
+test("a form changed and not applied asks before another row: Appliquer, Abandonner, Rester", async () => {
+  await shown();
+  fireEvent.change(screen.getByRole("textbox", { name: "Nom" }), { target: { value: "dépôt" } });
+  fireEvent.click(screen.getByText("photos (nas)"));
+  const dialog = screen.getByRole("dialog", { name: "Les changements de depot ne sont pas appliqués." });
+  expect(
+    within(dialog)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["Appliquer", "Abandonner", "Rester"]);
+  expect(document.activeElement?.textContent).toBe("Rester");
+  await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Appliquer" })));
+  expect(calls.find((c) => c[0] === "apply")?.slice(0, 2)).toEqual(["apply", "c2"]);
+  await act(async () => {});
+  expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", "photos (nas)");
+});
+
+test("Alt ↑ Alt ↓ move a row within its group", async () => {
+  await shown();
+  fireEvent.keyDown(screen.getByText("photos (nas)").closest("[role=option]")!, { key: "ArrowUp", altKey: true });
+  expect(calls).toContainEqual(["move", "c1", -1]);
+});
+
+test("the group's menu (design-ux 7): three entries on a group, only « Nouveau groupe » on a row without one", async () => {
+  await shown();
+  fireEvent.contextMenu(screen.getByText("Travail"));
+  expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Nouveau groupe", "Renommer", "Supprimer le groupe"]);
+  await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Nouveau groupe" })));
+  expect(calls).toContainEqual(["groupAdd", "Nouveau groupe", "Travail"]);
+  fireEvent.contextMenu(screen.getByText("depot").closest("[role=option]")!);
+  expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Nouveau groupe"]);
+});
+
+test("renaming a group: Entrée with a refused name shows the refusal and stays; Échap gives the name back", async () => {
+  await shown();
+  fireEvent.contextMenu(screen.getByText("Travail"));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Renommer" }));
+  const field = screen.getByRole("textbox", { name: "Nom du groupe" });
+  fireEvent.change(field, { target: { value: " " } });
+  await act(async () => fireEvent.keyDown(field, { key: "Enter" }));
+  expect(screen.getByText("Indiquez un nom.")).toBeTruthy();
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(screen.queryByRole("textbox", { name: "Nom du groupe" })).toBeNull();
+});
+
+test("the drives' window's F4 opens the connection, then says it went", async () => {
+  await shown({ go: { seq: 4, to: { kind: "connection", id: "c1" } } });
+  await act(async () => {});
+  expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", "photos (nas)");
+  expect(calls).toContainEqual(["went", 4]);
+});
+
+test("Supprimer… asks with the box « Oublier aussi … » unticked", async () => {
+  await shown({ go: { seq: 1, to: { kind: "connection", id: "c1" } } });
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Supprimer…" })));
+  // the drives' window's question (review-qa m-j)
+  const dialog = screen.getByRole("alertdialog", { name: "Supprimer photos (nas) ?" });
+  const box = within(dialog).getByRole("checkbox", { name: "Oublier aussi le mot de passe de nas retenu par Windows" });
+  expect((box as HTMLInputElement).checked).toBe(false);
+  fireEvent.click(box);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Supprimer" }));
+  expect(calls).toContainEqual(["delete", "c1", true]);
+});
+
+test("a click on a group's title folds it, and again unfolds it", async () => {
+  await shown();
+  const cap = screen.getByText("Perso");
+  fireEvent.click(cap);
+  expect(screen.queryByText("photos (nas)")).toBeNull();
+  expect(cap.closest("[aria-expanded]")?.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(cap);
+  expect(screen.getByText("photos (nas)")).toBeTruthy();
+});
+
+test("« Ouvrir dans le volet » stays greyed on a new connection until « Créer » succeeds, even with a tab to open in (owner, 06ad4dfe)", async () => {
+  const openIn = vi.fn();
+  await shown({ openIn });
+  const open = () => screen.getByRole("button", { name: "Ouvrir dans le volet" });
+  fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
+  fireEvent.keyDown(screen.getByRole("radio"), { key: "&", code: "Digit1" });
+  expect(open()).toHaveProperty("disabled", true);
+  // a refused « Créer »: still new, still greyed
+  answer.next = { id: null, line: null, refusals: [{ field: "share", text: "Adresse à compléter." }], gone: false };
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Créer" })));
+  expect(open()).toHaveProperty("disabled", true);
+  fireEvent.click(open());
+  expect(openIn).not.toHaveBeenCalled();
+  // a saved connection: active
+  answer.next = { id: null, line: "Appliqué.", refusals: [], gone: false };
+  await act(async () => fireEvent.click(screen.getByText("photos (nas)")));
+  expect(open()).toHaveProperty("disabled", false);
+});
+
+test("« Créer » shows the line Rust gives, as « Appliquer » does (owner, e91df7b6, B)", async () => {
+  await shown();
+  fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
+  fireEvent.keyDown(screen.getByRole("radio"), { key: "&", code: "Digit1" });
+  fireEvent.change(screen.getByRole("textbox", { name: "Adresse" }), { target: { value: "\\\\nas\\photos" } });
+  answer.next = {
+    id: null,
+    line: null,
+    spans: [
+      { text: "Créé. Windows reste connecté à ", mono: false },
+      { text: "nas", mono: true },
+      { text: " avec ", mono: false },
+      { text: "NAS\\jdupont", mono: true },
+      { text: " par le lecteur ", mono: false },
+      { text: "Z:", mono: true },
+      { text: " : Hold utilisera ce compte tant que cet accès est ouvert.", mono: false },
+    ],
+    refusals: [],
+    gone: false,
+  };
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Créer" })));
+  const status = screen.getByRole("status");
+  expect(status.textContent).toBe(
+    "Créé. Windows reste connecté à nas avec NAS\\jdupont par le lecteur Z: : Hold utilisera ce compte tant que cet accès est ouvert.",
+  );
+  // the server, the account and the letter in Geist Mono (design-ux, 14:57Z)
+  expect([...status.querySelectorAll(".hold-conn-mono")].map((m) => m.textContent)).toEqual(["nas", "NAS\\jdupont", "Z:"]);
+});
+
+test("« Tester »'s SMB line in pieces: the account and the share in Geist Mono, the line's text as its title", async () => {
+  const before = "Connexion réussie avec ";
+  await shown({
+    view: {
+      ...connections,
+      trial: {
+        button: "Tester",
+        busy: false,
+        line: { before: "Connexion réussie avec NAS\\jdupont : 2 312 éléments dans ", subject: "\\\\nas\\photos", after: "." },
+        spans: [
+          { text: before, mono: false },
+          { text: "NAS\\jdupont", mono: true },
+          { text: " : 2 312 éléments dans ", mono: false },
+          { text: "\\\\nas\\photos", mono: true },
+          { text: ".", mono: false },
+        ],
+        failed: false,
+      },
+    },
+  });
+  await act(async () => fireEvent.click(screen.getByText("photos (nas)")));
+  const status = screen.getByRole("status");
+  expect(status.textContent).toBe("Connexion réussie avec NAS\\jdupont : 2 312 éléments dans \\\\nas\\photos.");
+  expect([...status.querySelectorAll(".hold-conn-mono")].map((m) => m.textContent)).toEqual(["NAS\\jdupont", "\\\\nas\\photos"]);
+});
+
+test("« Mon compte Windows » with another account kept by Windows: the box, unticked, sent at « Appliquer » (owner, e91df7b6, A)", async () => {
+  keptBy["\\\\srv\\depot"] = "SRV\\ancien";
+  await shown();
+  await act(async () => fireEvent.click(screen.getByText("depot")));
+  const box = screen.getByRole("checkbox", { name: "Oublier le mot de passe de srv retenu par Windows" });
+  expect(box.getAttribute("aria-checked")).toBe("false");
+  const help = [...document.querySelectorAll(".hold-conn-hint")].find((h) => h.textContent?.startsWith("Windows l’a retenu"));
+  expect(help?.textContent).toBe(
+    "Windows l’a retenu pour SRV\\ancien : tant qu’il est là, Hold et l’Explorateur se connectent à srv avec ce compte, pas avec le vôtre.",
+  );
+  // the account and the server in Geist Mono, the rest in text (design-ux, 14:57Z)
+  expect([...(help?.querySelectorAll(".hold-conn-mono") ?? [])].map((m) => m.textContent)).toEqual(["SRV\\ancien", "srv"]);
+  // ticking it is a change: « Appliquer » sends it
+  fireEvent.click(box);
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Appliquer" })));
+  expect(calls.find((c) => c[0] === "apply")?.[4]).toBe(true);
+  // under « Un autre compte », no box
+  fireEvent.click(screen.getByRole("radio", { name: "Un autre compte" }));
+  expect(screen.queryByRole("checkbox", { name: /^Oublier le mot de passe/ })).toBeNull();
+  delete keptBy["\\\\srv\\depot"];
+});
+
+test("no account kept by Windows, or not known: no box", async () => {
+  for (const k of Object.keys(keptBy)) delete keptBy[k];
+  await shown();
+  await act(async () => fireEvent.click(screen.getByText("depot")));
+  expect(screen.queryByRole("checkbox", { name: /^Oublier le mot de passe/ })).toBeNull();
+});
+
+test("F4 on the connection already chosen keeps its form (review-qa2 M1)", async () => {
+  const { again } = await shown({ go: { seq: 1, to: { kind: "connection", id: "c1" } } });
+  expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", "photos (nas)");
+  await again({ go: { seq: 2, to: { kind: "connection", id: "c1" } } });
+  expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", "photos (nas)");
+  expect(screen.getByRole("button", { name: "Appliquer" })).toBeTruthy();
+  expect(calls).toContainEqual(["went", 2]);
+});
+
+test("« Créer » and « Dupliquer » show the new connection before the snapshot lists it, not the first row (review-qa2 M2)", async () => {
+  forms.c9 = { ...forms.c1, id: "c9", name: "photos 2 (nas)", group: null };
+  const { again } = await shown();
+  fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
+  fireEvent.keyDown(screen.getByRole("radio"), { key: "&", code: "Digit1" });
+  fireEvent.change(screen.getByRole("textbox", { name: "Adresse" }), { target: { value: "\\\\nas\\photos2" } });
+  answer.next = { id: null, line: "Créé.", refusals: [], gone: false };
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Créer" })));
+  expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", "photos 2 (nas)");
+  expect(screen.getByRole("status").textContent).toBe("Créé.");
+  // the snapshot lists it: still on it
+  const listed = {
+    ...connections,
+    list: [
+      ...connections.list,
+      {
+        id: "c9",
+        name: "photos 2 (nas)",
+        kind: "smb" as const,
+        group: null,
+        address: "\\\\nas\\photos2",
+        letter: null,
+        inDrives: false,
+        ftps: false,
+      },
+    ],
+  };
+  await again({ view: listed });
+  expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", "photos 2 (nas)");
+  // Dupliquer: the copy, not listed yet
+  forms.c8 = { ...forms.c2, id: "c8", name: "depot (2)" };
+  duplicated.id = "c8";
+  await act(async () => fireEvent.click(screen.getByText("depot")));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Dupliquer" })));
+  expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", "depot (2)");
+  delete forms.c9;
+  delete forms.c8;
+});
+
+test("« Annuler » unticks « Oublier le mot de passe … » (review-qa2 m1)", async () => {
+  keptBy["\\\\srv\\depot"] = "SRV\\ancien";
+  await shown();
+  await act(async () => fireEvent.click(screen.getByText("depot")));
+  const box = () => screen.getByRole("checkbox", { name: "Oublier le mot de passe de srv retenu par Windows" });
+  fireEvent.click(box());
+  expect(box().getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
+  expect(box().getAttribute("aria-checked")).toBe("false");
+  expect(screen.getByRole("button", { name: "Appliquer" })).toHaveProperty("disabled", true);
+  delete keptBy["\\\\srv\\depot"];
+});
+
+test("a row dropped on a row of a group takes that place, once (review-qa2 m2)", async () => {
+  await shown();
+  const target = screen.getByText("photos (nas)").closest("[role=option]")!;
+  fireEvent.drop(target, { dataTransfer: { getData: () => "c2" } });
+  expect(calls.filter((c) => c[0] === "place")).toEqual([["place", "c2", "Perso", 0]]);
+});
+
+test("↑ ↓ pass over a folded group's rows (review-qa2 m3)", async () => {
+  const view: ConnectionsView = {
+    ...connections,
+    // in the list's order vps comes between them; on screen Travail, folded, hides it
+    list: [
+      connections.list[0]!,
+      { id: "c3", name: "vps", kind: "smb", group: "Travail", address: "\\\\vps\\www", letter: null, inDrives: false, ftps: false },
+      connections.list[1]!,
+    ],
+  };
+  forms.c3 = { ...forms.c2, id: "c3", name: "vps", group: "Travail" };
+  await shown({ view });
+  fireEvent.click(screen.getByText("Travail"));
+  await act(async () => fireEvent.keyDown(screen.getByText("depot").closest("[role=option]")!, { key: "ArrowDown" }));
+  expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", "photos (nas)");
+  delete forms.c3;
+});
+
+test("at the type's step, a digit typed in « Filtrer » is written, not a choice (review-qa2 d1)", async () => {
+  await shown();
+  fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
+  fireEvent.keyDown(screen.getByRole("searchbox", { name: "Filtrer" }), { key: "&", code: "Digit1" });
+  expect(screen.getByRole("status").textContent).toBe("Choisissez un type : 1 ou un clic.");
+});
+
+test("at the type's step, the digit is read by its key: AZERTY's top row and the keypad choose, a & typed elsewhere does not (review-qa M3)", async () => {
+  await shown();
+  fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
+  // the key alone (no physical place) is not a digit
+  fireEvent.keyDown(screen.getByRole("radio"), { key: "1" });
+  expect(screen.getByRole("status").textContent).toBe("Choisissez un type : 1 ou un clic.");
+  fireEvent.keyDown(screen.getByRole("radio"), { key: "1", code: "Numpad1" });
+  expect(screen.getByRole("button", { name: "Créer" })).toBeTruthy();
+});
+
+test("Échap closing « Groupe »'s list stays in the form (review-qa M4)", async () => {
+  await shown();
+  fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
+  fireEvent.keyDown(screen.getByRole("radio"), { key: "&", code: "Digit1" });
+  fireEvent.click(screen.getByRole("button", { name: "Groupe" }));
+  expect(screen.getByRole("listbox", { name: "Groupe" })).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("listbox", { name: "Groupe" }), { key: "Escape" });
+  expect(screen.queryByRole("listbox", { name: "Groupe" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Créer" })).toBeTruthy();
+  // a second Échap, on the form, goes back as before
+  fireEvent.keyDown(screen.getByRole("button", { name: "Groupe" }), { key: "Escape" });
+  expect(screen.queryByRole("button", { name: "Créer" })).toBeNull();
+});
+
+test("leaving the section (another section, Paramètres closed) clears « Tester »'s line in Rust (decision 167, review-qa M5)", async () => {
+  const { unmount } = await shown();
+  calls.length = 0;
+  unmount();
+  expect(calls).toEqual([["testClear"]]);
+});
+
+test("a connection removed elsewhere while its form is shown, changed: the form goes, the first row is chosen (review-qa m-e)", async () => {
+  const { again } = await shown();
+  fireEvent.click(screen.getByText("photos (nas)"));
+  await act(async () => {});
+  fireEvent.change(screen.getByRole("textbox", { name: "Nom" }), { target: { value: "photos changé" } });
+  // Suppr in the drives' window: the snapshot comes without it
+  await again({ view: { ...connections, list: connections.list.filter((c) => c.id !== "c1") } });
+  expect((screen.getByRole("textbox", { name: "Nom" }) as HTMLInputElement).value).toBe("depot");
+  expect(screen.queryByDisplayValue("photos changé")).toBeNull();
+});
+
+test("without any connection, the type's step opens; « Annuler » shows the page without any, its button goes back (mockup connexions-vide)", async () => {
+  await shown({ view: { ...connections, list: [], groups: [] } });
+  // A: the draft alone in the list, the card focused, the bottom line of the type's step
+  expect(screen.getByText("type à choisir")).toBeTruthy();
+  expect(document.activeElement?.textContent).toContain("Partage SMB");
+  expect(screen.getByRole("button", { name: "Continuer" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
+  await act(async () => {});
+  // B: nothing in the list, the short page, no bar, the focus on its « Nouvelle connexion »
+  expect(screen.getByText("Aucune connexion enregistrée.")).toBeTruthy();
+  expect(screen.getByText("Aucune connexion")).toBeTruthy();
+  expect(screen.queryByText("type à choisir")).toBeNull();
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Annuler" })).toBeNull();
+  const button = document.querySelector<HTMLButtonElement>(".hold-conn-nothing button")!;
+  expect(document.activeElement).toBe(button);
+  fireEvent.click(button);
+  await act(async () => {});
+  expect(screen.getByText("type à choisir")).toBeTruthy();
+  // Échap at the type's step goes back to B too
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  await act(async () => {});
+  expect(screen.getByText("Aucune connexion enregistrée.")).toBeTruthy();
+});
+
+test("the last connection removed elsewhere: the page without any connection (mockup connexions-vide, B)", async () => {
+  const one = { ...connections, list: connections.list.filter((c) => c.id === "c2"), groups: [] };
+  const { again } = await shown({ view: one });
+  expect((screen.getByRole("textbox", { name: "Nom" }) as HTMLInputElement).value).toBe("depot");
+  await again({ view: { ...one, list: [] } });
+  expect(screen.queryByRole("textbox", { name: "Nom" })).toBeNull();
+  expect(screen.getByText("Aucune connexion")).toBeTruthy();
+  expect(screen.getByText("Aucune connexion enregistrée.")).toBeTruthy();
+});
+
+test("« Mot de passe » shows dots while Windows keeps one for the account, never sent back (design-ux m-l)", async () => {
+  forms.c1 = { ...forms.c1, windowsKeeps: true };
+  try {
+    await shown();
+    fireEvent.click(screen.getByText("photos (nas)"));
+    await act(async () => {});
+    const field = () => screen.getByRole("textbox", { name: "Utilisateur" });
+    const dots = () => document.querySelector<HTMLInputElement>('input[aria-label="Mot de passe"]')!.placeholder;
+    expect(dots()).toBe("••••••••••");
+    // another user: the kept one is not his
+    fireEvent.change(field(), { target: { value: "NAS\\autre" } });
+    expect(dots()).toBe("");
+    fireEvent.change(field(), { target: { value: "NAS\\jdupont" } });
+    expect(dots()).toBe("••••••••••");
+    // « Appliquer » sends the form without the flag
+    fireEvent.change(screen.getByRole("textbox", { name: "Nom" }), { target: { value: "photos" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Appliquer" })));
+    const applied = calls.find((c) => c[0] === "apply");
+    expect(applied?.[2]).not.toHaveProperty("windowsKeeps");
+  } finally {
+    delete forms.c1.windowsKeeps;
+  }
+});
+
+test("« Créer » clicked twice sends one (review-qa2 d2)", async () => {
+  await shown();
+  fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
+  fireEvent.keyDown(screen.getByRole("radio"), { key: "&", code: "Digit1" });
+  fireEvent.change(screen.getByRole("textbox", { name: "Adresse" }), { target: { value: "\\\\nas\\photos" } });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Créer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Créer" }));
+  });
+  expect(calls.filter((c) => c[0] === "create")).toHaveLength(1);
+});
+
+test("a password typed goes when « Mon compte Windows » is chosen: nothing left to ask about (review-qa2 d4)", async () => {
+  await shown();
+  await act(async () => fireEvent.click(screen.getByText("photos (nas)")));
+  fireEvent.change(screen.getByLabelText("Mot de passe"), { target: { value: "secret" } });
+  fireEvent.click(screen.getByRole("radio", { name: "Mon compte Windows" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Un autre compte" }));
+  expect(screen.getByLabelText("Mot de passe")).toHaveProperty("value", "");
+});
+
+test("the lead as shown: \\\\serveur in Geist Mono, the same words as its text (review-qa2 m4)", () => {
+  const { container } = render(<p>{CONNECTIONS_LEAD_SHOWN}</p>);
+  expect(container.textContent).toBe(CONNECTIONS_LEAD);
+  expect([...container.querySelectorAll(".hold-conn-mono")].map((m) => m.textContent)).toEqual(["\\\\serveur"]);
+});
+
+/** A saved SFTP connection, as Rust gives its form: the address composed, the host key read (dev-back2, aee5c62d). */
+const sftpForm = {
+  id: "c5",
+  name: "vps-prod",
+  kind: "sftp",
+  group: null,
+  remember: true,
+  host: "vps-prod.exemple.fr",
+  port: 22,
+  user: "deploy",
+  start: "/var/www/site",
+  auth: "key",
+  key: "C:\\Users\\moi\\.ssh\\id_ed25519",
+  hostKey: {
+    key: "ED25519 SHA256:k3J0wqQ8m2vZx9TfL4bN7cR1yU6pE5sA0dH8gK2jW3o",
+    file: "C:\\Users\\moi\\.ssh\\known_hosts",
+    accepted: "23/12/2026",
+    help: "Acceptée le 23/12/2026, lue dans C:\\Users\\moi\\.ssh\\known_hosts.",
+  },
+};
+const withSftp: ConnectionsView = {
+  ...connections,
+  list: [
+    ...connections.list,
+    { id: "c5", name: "vps-prod", kind: "sftp", group: null, address: "deploy@vps-prod.exemple.fr", letter: null, inDrives: false, ftps: false },
+  ],
+};
+const hintOf = (label: string) => screen.getByLabelText(label).closest(".hold-conn-cell")?.querySelector(".hold-conn-hint")?.textContent;
+
+test("an SFTP address composed from Rust's parts, and parsed back (dev-back2)", () => {
+  expect(sftpCompose({ kind: "sftp", host: "vps-prod.exemple.fr", port: 22, user: "deploy", start: "/var/www/site" })).toBe(
+    "sftp://deploy@vps-prod.exemple.fr:22/var/www/site",
+  );
+  expect(sftpCompose({ kind: "sftp", host: "vps-prod", port: 22, user: "", start: "" })).toBe("sftp://vps-prod:22");
+  expect(sftpParse("sftp://deploy@vps-prod.exemple.fr:2222/var/www")).toEqual({
+    host: "vps-prod.exemple.fr",
+    user: "deploy",
+    start: "/var/www",
+    port: 2222,
+  });
+  expect(sftpParse("vps-prod")).toEqual({ host: "vps-prod", user: "", start: "" });
+  expect(sftpParse("sftp://moi@[2001:db8::1]:22/")).toEqual({ host: "2001:db8::1", user: "moi", start: "/", port: 22 });
+  expect(sftpCompose({ kind: "sftp", host: "2001:db8::1", port: 22, user: "moi", start: "/" })).toBe("sftp://moi@[2001:db8::1]:22/");
+  // « / » is the root, kept; an empty start is the home folder (review-qa m1)
+  expect(sftpParse(sftpCompose({ kind: "sftp", host: "vps-prod", port: 22, user: "deploy", start: "/" })).start).toBe("/");
+  expect(sftpCompose({ kind: "sftp", host: "vps-prod", port: 22, user: "deploy", start: "var/www" })).toBe("sftp://deploy@vps-prod:22/var/www");
+});
+
+test("the name proposed for SFTP: the host as written, whole (design-ux, 47acd491, 5)", () => {
+  expect(sftpName("sftp://deploy@vps-prod.exemple.fr:22/var/www")).toBe("vps-prod.exemple.fr");
+  expect(sftpName("sftp://vps-prod.exemple.fr")).toBe("vps-prod.exemple.fr");
+  expect(sftpName("vps-prod")).toBe("vps-prod");
+  expect(sftpName("sftp://deploy@[2001:db8::1]:22/")).toBe("[2001:db8::1]");
+  expect(sftpName("")).toBe("");
+});
+
+test("an SFTP connection: Adresse, Authentification « Clé » with Parcourir…, the host key read only with Rust's line", async () => {
+  forms.c5 = sftpForm;
+  await shown({ view: withSftp, offered: ["smb", "sftp"] });
+  await act(async () => fireEvent.click(screen.getByText("vps-prod")));
+  expect(screen.getByRole("textbox", { name: "Adresse" })).toHaveProperty("value", "sftp://deploy@vps-prod.exemple.fr:22/var/www/site");
+  expect(hintOf("Adresse")).toBe(
+    "Le type, l’hôte, le port, l’utilisateur et le dossier de départ se lisent dans l’adresse. Un nom de ~/.ssh/config marche aussi.",
+  );
+  expect(screen.getByRole("radio", { name: "Clé" }).getAttribute("aria-checked")).toBe("true");
+  expect(screen.getByRole("textbox", { name: "Clé" })).toHaveProperty("value", "C:\\Users\\moi\\.ssh\\id_ed25519");
+  const hostKey = screen.getByRole("textbox", { name: "Empreinte de l’hôte" });
+  expect(hostKey).toHaveProperty("value", "ED25519 SHA256:k3J0wqQ8m2vZx9TfL4bN7cR1yU6pE5sA0dH8gK2jW3o");
+  expect(hostKey).toHaveProperty("readOnly", true);
+  expect(hintOf("Empreinte de l’hôte")).toBe("Acceptée le 23/12/2026, lue dans C:\\Users\\moi\\.ssh\\known_hosts.");
+  // Parcourir… puts the file picked in Clé
+  picked.path = "C:\\Users\\moi\\.ssh\\id_rsa";
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Parcourir…" })));
+  expect(screen.getByRole("textbox", { name: "Clé" })).toHaveProperty("value", "C:\\Users\\moi\\.ssh\\id_rsa");
+  // Appliquer sends the address, not the host key
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Appliquer" })));
+  const apply = calls.find((c) => c[0] === "apply");
+  // (as the parts Rust keeps: the view composes the address, dev-back2)
+  expect(apply?.[2]).toMatchObject({
+    host: "vps-prod.exemple.fr",
+    port: 22,
+    user: "deploy",
+    start: "/var/www/site",
+    key: "C:\\Users\\moi\\.ssh\\id_rsa",
+  });
+  expect(apply?.[2]).not.toHaveProperty("address");
+  expect(apply?.[2]).not.toHaveProperty("hostKey");
+  expect(apply?.[3]).toBeNull();
+  delete forms.c5;
+  picked.path = null;
+});
+
+test("SFTP, a password kept: dots, typing replaces them, back to « Mot de passe » brings them; never sent (design-ux m1)", async () => {
+  forms.c5 = { ...sftpForm, auth: "password", keeps: { password: true, passphrase: false } };
+  try {
+    await shown({ view: withSftp, offered: ["smb", "sftp"] });
+    await act(async () => fireEvent.click(screen.getByText("vps-prod")));
+    const field = () => document.querySelector<HTMLInputElement>('input[aria-label="Mot de passe"]');
+    expect(field()!.placeholder).toBe("••••••••••");
+    expect(field()!.hasAttribute("data-kept")).toBe(true);
+    expect(screen.getByRole("checkbox", { name: /Retenir le mot de passe/ }).getAttribute("aria-checked")).toBe("true");
+    // « Clé », then back: nothing is forgotten before « Appliquer »
+    fireEvent.click(screen.getByRole("radio", { name: "Clé" }));
+    expect(field()).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "Mot de passe" }));
+    expect(field()!.placeholder).toBe("••••••••••");
+    // « Retenir… » off and « Appliquer »: the form says so; Rust forgets, the flag is never sent back
+    fireEvent.click(screen.getByRole("checkbox", { name: /Retenir le mot de passe/ }));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Appliquer" })));
+    const apply = calls.find((c) => c[0] === "apply");
+    expect(apply?.[2]).toMatchObject({ auth: "password", remember: false });
+    expect(apply?.[2]).not.toHaveProperty("keeps");
+    expect(apply?.[3]).toBeNull();
+  } finally {
+    delete forms.c5;
+  }
+});
+
+test("SFTP, another host or user typed: no dots, the kept password is not that account's (review-qa m1)", async () => {
+  forms.c5 = { ...sftpForm, auth: "password", keeps: { password: true, passphrase: false } };
+  try {
+    await shown({ view: withSftp, offered: ["smb", "sftp"] });
+    await act(async () => fireEvent.click(screen.getByText("vps-prod")));
+    const dots = () => document.querySelector<HTMLInputElement>('input[aria-label="Mot de passe"]')!.placeholder;
+    const address = () => screen.getByRole("textbox", { name: "Adresse" });
+    expect(dots()).toBe("••••••••••");
+    const remember = () => screen.getByRole("checkbox", { name: /Retenir le mot de passe/ }).getAttribute("aria-checked");
+    fireEvent.change(address(), { target: { value: "sftp://admin@autre.exemple.fr:22/var/www/site" } });
+    expect(dots()).toBe("");
+    expect(remember()).toBe("false");
+    fireEvent.change(address(), { target: { value: "sftp://deploy@vps-prod.exemple.fr:22/" } });
+    expect(dots()).toBe("••••••••••");
+    expect(remember()).toBe("true");
+    fireEvent.change(address(), { target: { value: "sftp://admin@vps-prod.exemple.fr:22/var/www/site" } });
+    expect(dots()).toBe("");
+    // another port: Rust forgets it too (dev-back2, ce1eff59)
+    fireEvent.change(address(), { target: { value: "sftp://deploy@vps-prod.exemple.fr:2222/var/www/site" } });
+    expect(dots()).toBe("");
+  } finally {
+    delete forms.c5;
+  }
+});
+
+test("SFTP, no password kept: an empty field, no dots (design-ux m1)", async () => {
+  forms.c5 = { ...sftpForm, auth: "password", keeps: { password: false, passphrase: false } };
+  try {
+    await shown({ view: withSftp, offered: ["smb", "sftp"] });
+    await act(async () => fireEvent.click(screen.getByText("vps-prod")));
+    expect(document.querySelector<HTMLInputElement>('input[aria-label="Mot de passe"]')!.placeholder).toBe("");
+  } finally {
+    delete forms.c5;
+  }
+});
+
+test("SFTP « Mot de passe »: the field and « Retenir … », ticked; « Agent SSH » shows neither and drops what was typed", async () => {
+  forms.c5 = { ...sftpForm, auth: "agent" };
+  await shown({ view: withSftp, offered: ["smb", "sftp"] });
+  await act(async () => fireEvent.click(screen.getByText("vps-prod")));
+  expect(screen.queryByRole("textbox", { name: "Clé" })).toBeNull();
+  expect(screen.queryByLabelText("Mot de passe")).toBeNull();
+  fireEvent.click(screen.getByRole("radio", { name: "Mot de passe" }));
+  fireEvent.change(screen.getByLabelText("Mot de passe"), { target: { value: "secret" } });
+  const keep = screen.getByRole("checkbox", { name: "Retenir le mot de passe dans le Gestionnaire d’identification de Windows" });
+  expect(keep.getAttribute("aria-checked")).toBe("true");
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Appliquer" })));
+  expect(calls.find((c) => c[0] === "apply")?.[3]).toBe("secret");
+  fireEvent.click(screen.getByRole("radio", { name: "Agent SSH" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Mot de passe" }));
+  expect(screen.getByLabelText("Mot de passe")).toHaveProperty("value", "");
+  delete forms.c5;
+});
+
+test("a new SFTP connection: the example in the empty address, Nom from the host, the host key not checked yet (design-ux, 47acd491)", async () => {
+  await shown({ offered: ["smb", "sftp"] });
+  fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
+  fireEvent.keyDown(screen.getAllByRole("radio")[0]!, { key: "é", code: "Digit2" });
+  const address = screen.getByRole("textbox", { name: "Adresse" });
+  expect(address.getAttribute("placeholder")).toBe("sftp://utilisateur@serveur/dossier");
+  expect(document.activeElement).toBe(address);
+  expect(screen.getByRole("radio", { name: "Agent SSH" }).getAttribute("aria-checked")).toBe("true");
+  expect(screen.getByRole("textbox", { name: "Empreinte de l’hôte" })).toHaveProperty("value", "Pas encore vérifiée");
+  expect(hintOf("Empreinte de l’hôte")).toBe("Vous la vérifierez à la première ouverture dans le volet.");
+  fireEvent.change(address, { target: { value: "sftp://deploy@vps-prod.exemple.fr/var/www" } });
+  expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", "vps-prod.exemple.fr");
+  expect(screen.getByRole("status").textContent).toBe("Pas encore testée.");
+  expect(screen.getByRole("button", { name: "Ouvrir dans le volet" })).toHaveProperty("disabled", true);
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Créer" })));
+  const create = calls.find((c) => c[0] === "create");
+  expect(create?.[1]).toMatchObject({
+    kind: "sftp",
+    name: "vps-prod.exemple.fr",
+    host: "vps-prod.exemple.fr",
+    user: "deploy",
+    start: "/var/www",
+    auth: "agent",
+  });
+  // (no port written: none sent, Rust's default; the address itself never goes)
+  expect(create?.[1]).not.toHaveProperty("port");
+  expect(create?.[1]).not.toHaveProperty("address");
+  expect(create?.[2]).toBeNull();
+});

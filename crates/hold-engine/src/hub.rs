@@ -39,6 +39,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use hold_core::archive::ArchiveFault;
+use hold_core::archive::Password;
 use hold_core::archive::{ArchivePlace, Place, opens_on_enter};
 use hold_core::command::{file_url_paths, program_path};
 use hold_core::drive::{Drive, KnownFolder};
@@ -49,7 +50,9 @@ use hold_core::ops::queue::Lanes;
 use hold_core::ops::{OpId, Outcome, SendBackQuestion};
 use hold_core::paste::{Clipped, Pasted};
 use hold_core::path;
+use hold_core::remote::ConnectionSettings;
 use hold_core::remote::Refusal as RemoteRefusal;
+use hold_core::remote::connection::SmbAccount;
 use hold_core::rows::RowsPage;
 use hold_core::search::{Hit, Query, RootState, is_system, rank};
 use hold_core::settings::Settings;
@@ -60,8 +63,8 @@ use hold_core::state::{
     Conflict, ConnectError, ConnectJob, Content, CopiedFrom, Core, DestRefused, EditJob, Effects,
     FavoriteCheckJob, FileFault, FilesRead, FindJob, FindProgress, HereEnd, HereJob, IndexRoots,
     KEYMAP_FILE_MAX, KeymapFileJob, LetterJob, ListJob, LookJob, NamesJob, PasswordJob, Refusal,
-    SearchJob, SettingsFile, SortJob, TerminalJob, TrialFailure, TrialJob, Unreadable, ViewToken,
-    WatchJob,
+    SearchJob, SettingsFile, SortJob, TerminalJob, TrialFailure, TrialJob, Tried, Unreadable,
+    ViewToken, WatchJob,
 };
 use hold_core::terminal::Installed;
 
@@ -155,6 +158,29 @@ pub trait Outside: Send + Sync + 'static {
     /// Closes the connections [`connect`](Self::connect) opened, before Hold exits. Blocks for a
     /// short while.
     fn disconnect(&self);
+    /// Closes the connections Hold opened to the SMB server `server` (in lower case): « Oublier le
+    /// mot de passe de nas retenu par Windows » (PR 5). Blocks: called on a worker thread. By
+    /// default nothing is closed.
+    fn close_server(&self, _server: &str) {}
+    /// « Tester » an SMB connection (PR 5, C): lists `share` through Windows and names the
+    /// account Windows used, if it says. Blocks: called on a worker thread. By default the share
+    /// is read as a folder, without an account.
+    ///
+    /// # Errors
+    ///
+    /// Why it could not be listed.
+    fn try_share(&self, share: &Path) -> Result<(u64, Option<String>), ListError> {
+        let read = std::fs::read_dir(share).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => ListError::NotFound,
+            std::io::ErrorKind::PermissionDenied => ListError::AccessDenied,
+            _ => ListError::Os(
+                e.raw_os_error()
+                    .and_then(|c| u32::try_from(c).ok())
+                    .unwrap_or(0),
+            ),
+        })?;
+        Ok((read.count() as u64, None))
+    }
     /// One line of the log: `HOLD_TRACE` timings, a settings file that could not be written.
     fn log(&self, line: &str);
     /// Opens the Settings window, or brings it to the front (Ctrl ,, lot 6). Returns at once.
@@ -255,6 +281,9 @@ pub struct HubConfig {
     /// Where the colour tags are kept (`tags.json`, lot 8); read before the first intent,
     /// written after changes. `None` keeps them in memory only.
     pub tags: Option<PathBuf>,
+    /// Where the old files kept on servers are listed (`anciens.json`, PR 8b3); read before
+    /// the first intent, written after changes. `None` keeps them in memory only.
+    pub kept_olds: Option<PathBuf>,
     /// The name index (lot 5), started after the first snapshot; `None` finds nothing.
     pub search: Option<SearchConfig>,
     /// Where the size and date of the search's rows are read; `None` leaves them empty.
@@ -341,6 +370,7 @@ struct Inner {
     kept: Option<(KeptWriter, Mutex<u64>)>,
     /// The tags' writer, and their revision last handed to it.
     tags: Option<(LaterWriter<Vec<u8>>, Mutex<u64>)>,
+    kept_olds: Option<(LaterWriter<Vec<u8>>, Mutex<u64>)>,
     /// The `hold-ops-tick` thread runs.
     ticking: Mutex<bool>,
     /// Hold was told to quit: the window's close goes through.
@@ -467,6 +497,17 @@ impl Hub {
             );
             (writer, Mutex::new(0))
         });
+        let olds_path = config.kept_olds.clone();
+        let kept_olds = config.kept_olds.map(|path| {
+            let log = out.clone();
+            let writer = LaterWriter::start(
+                "hold-anciens-file",
+                TAGS_WRITE_AFTER,
+                move |json: &Vec<u8>| hold_core::kept_olds::save(&path, json),
+                move |line| log.log(&format!("anciens: {line}")),
+            );
+            (writer, Mutex::new(0))
+        });
         // (the searches' results are listed as folders are: ADR 0005)
         let results = Arc::new(ResultsDirs::new(dirs.clone()));
         // (the remote folders too, through their connection's session: PR 2c)
@@ -574,6 +615,7 @@ impl Hub {
                 }),
                 kept,
                 tags,
+                kept_olds,
                 ticking: Mutex::new(false),
                 quitting: AtomicBool::new(false),
                 out,
@@ -629,9 +671,24 @@ impl Hub {
                 });
             }));
         }
+        // and the old files kept on servers (PR 8b3)
+        if let (Some(path), Some(queue)) = (olds_path, lock(&inner.queue).as_ref()) {
+            let _ = queue.send(Box::new(move |inner: &Inner| {
+                let (list, note) = hold_core::kept_olds::load(&path);
+                if let Some(note) = note {
+                    inner.out.log(&note);
+                }
+                inner.apply_intent(move |core| {
+                    core.set_kept_olds(list);
+                    Effects::default()
+                });
+            }));
+        }
         // the copies an earlier Hold left cut off (lot 8)
         if let Some(ops) = &inner.ops {
             ops.find_interrupted();
+            // and the editions of F4 it kept (PR 8b2)
+            ops.find_unsent();
         }
         let weak = Arc::downgrade(&inner);
         let _ = std::thread::Builder::new()
@@ -727,6 +784,13 @@ impl Hub {
     /// ([`Core::has_unfinished_ops`]).
     pub fn has_unfinished_ops(&self) -> bool {
         lock(&self.inner.core).has_unfinished_ops()
+    }
+
+    /// Whether quitting asked something: « Des copies sont en cours » or the question at
+    /// closing (PR 8b3), which a minimized window must show.
+    pub fn quit_asks(&self) -> bool {
+        let core = lock(&self.inner.core);
+        core.has_unfinished_ops() || core.closing_asked()
     }
 
     /// Whether no operation nor question is under way ([`Core::at_rest`]).
@@ -859,6 +923,63 @@ impl Hub {
     /// kind, or a connection gone.
     pub fn connection_delete_forget(&self, id: hold_core::remote::ConnectionId) -> Option<String> {
         lock(&self.inner.core).connection_delete_forget(id)
+    }
+
+    /// The account Windows keeps a password for, for the server of `draft`'s share (PR 5, A):
+    /// what the form's box « Oublier le mot de passe de nas retenu par Windows » names, read
+    /// under the lock; `None` when there is no box.
+    pub fn connection_server_kept(&self, draft: &hold_core::remote::Connection) -> Option<String> {
+        lock(&self.inner.core).connection_server_kept(draft)
+    }
+
+    /// Connection `id` as `settings.json` writes it, for Paramètres › Connexions' form, read
+    /// under the lock; `None` for a connection gone. Never a secret.
+    pub fn connection_form(
+        &self,
+        id: hold_core::remote::ConnectionId,
+    ) -> Option<serde_json::Value> {
+        lock(&self.inner.core).connection_form(id)
+    }
+
+    /// An intent that answers: queued after those sent before it, applied, and its answer
+    /// given back once it is. `None` if the hub went meanwhile. Never call it from an intent.
+    pub fn ask<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Core) -> (T, Effects) + Send + 'static,
+    ) -> Option<T> {
+        let (done, answer) = mpsc::channel();
+        self.inner.enqueue(move |inner| {
+            // (the answer goes once the intent is applied, its settings offered to the writer
+            // among it: « Créer » then writes them at once, without a race with the offer)
+            let mut out = None;
+            inner.apply_intent(|core| {
+                let (answer, fx) = f(core);
+                out = Some(answer);
+                fx
+            });
+            if let Some(out) = out {
+                let _ = done.send(out);
+            }
+        });
+        answer.recv().ok()
+    }
+
+    /// « Créer » in Paramètres › Connexions: the connection saved, then `settings.json`
+    /// written at once, on this thread (review-qa2, PR 2b: a reading of the file changed
+    /// outside Hold before the settings thread's write would lose it). Blocks on the disk:
+    /// never on the window's thread.
+    pub fn connection_create(
+        &self,
+        draft: hold_core::remote::Connection,
+        password: Option<hold_core::remote::Secret>,
+        forget_server: bool,
+    ) -> Option<hold_core::state::FormAnswer> {
+        let answer =
+            self.ask(move |core| core.connection_create_form(draft, password, forget_server))?;
+        if answer.id.is_some() {
+            self.settings_save_now();
+        }
+        Some(answer)
     }
 
     /// The commands run, the most recent first.
@@ -1191,6 +1312,13 @@ impl Inner {
                 writer.offer(core.tags_json());
             }
         }
+        if let Some((writer, offered)) = &self.kept_olds {
+            let mut offered = lock(offered);
+            if core.kept_olds_revision() != *offered && core.kept_olds_writable() {
+                *offered = core.kept_olds_revision();
+                writer.offer(core.kept_olds_json());
+            }
+        }
         let watches = self.watcher.is_some().then(|| core.watches());
         (fx, watches, core.in_archives(), core.forgets_passwords())
     }
@@ -1359,6 +1487,9 @@ impl Inner {
         for job in fx.letters {
             self.map_letter(job);
         }
+        for server in fx.close_servers {
+            self.close_server(server);
+        }
         for job in fx.commands {
             self.command(job);
         }
@@ -1418,6 +1549,9 @@ impl Inner {
             if let Some((writer, _)) = &self.tags {
                 writer.flush();
             }
+            if let Some((writer, _)) = &self.kept_olds {
+                writer.flush();
+            }
             self.out.quit();
         }
     }
@@ -1450,6 +1584,10 @@ impl Inner {
         for journal in &fx.cut_discard {
             ops.discard(journal.clone());
         }
+        for dir in &fx.unsent_settle {
+            ops.settle_unsent(dir.clone());
+        }
+
         for job in &fx.dest_checks {
             ops.check_dest(job.clone());
         }
@@ -1913,6 +2051,16 @@ impl Inner {
         drop(started);
     }
 
+    /// Closes Hold's connections to an SMB server on a thread of their own (PR 5).
+    fn close_server(&self, server: String) {
+        let out = self.out.clone();
+        let started = std::thread::Builder::new()
+            .name("hold-close-server".into())
+            .spawn(move || out.close_server(&server));
+        // (no thread: they close when Hold exits)
+        drop(started);
+    }
+
     /// Opens a remote session on a thread of its own, never the window's nor under the state's
     /// lock, telling the state each step and then the answer. Without a source, nothing
     /// answers: « injoignable ».
@@ -1980,7 +2128,58 @@ impl Inner {
     /// state's lock), and gives the state the answer.
     fn try_connection(&self, job: TrialJob) {
         let attempt = job.attempt;
-        let unreachable = || Err(TrialFailure::Refused(RemoteRefusal::Unreachable));
+        let unreachable = || Err::<Tried, _>(TrialFailure::Refused(RemoteRefusal::Unreachable));
+        if let ConnectionSettings::Smb {
+            share,
+            account,
+            user,
+            ..
+        } = &job.connection.settings
+        {
+            let share = PathBuf::from(share.trim());
+            // « Un autre compte »: the account typed, with its password (decision 167)
+            let account = match account {
+                SmbAccount::Windows => None,
+                // Hold's connection to the server already has this account: listed through it,
+                // never connected again (which would close it first) nor closed (decision 167)
+                SmbAccount::Other if job.held => None,
+                SmbAccount::Other => {
+                    let typed = job.secret.as_ref().filter(|s| !s.is_empty());
+                    // none typed, Windows keeping one for the account (the form's dots, m-l):
+                    // Windows connects with it
+                    let password = match typed {
+                        Some(secret) => Some(Password::new(secret.expose())),
+                        None if job.stored => Some(Password::new("")),
+                        None => None,
+                    };
+                    let Some(password) = password else {
+                        self.intent(move |core| {
+                            let asked = RemoteRefusal::NeedsSecret { tried: None };
+                            core.on_connection_test(
+                                attempt,
+                                Err::<Tried, _>(TrialFailure::Refused(asked)),
+                            );
+                            Effects::default()
+                        });
+                        return;
+                    };
+                    let server = (path::server(&share))
+                        .or_else(|| path::up(&share).and_then(|up| path::server(&up)))
+                        .unwrap_or_default();
+                    Some(AccountJob {
+                        ask: 0,
+                        address: share.clone(),
+                        server,
+                        user: user.trim().to_string(),
+                        password,
+                        remember: false,
+                        stored: typed.is_none(),
+                    })
+                }
+            };
+            self.try_share(attempt, share, account);
+            return;
+        }
         let Some(remote) = self.remote.clone() else {
             self.intent(move |core| {
                 core.on_connection_test(attempt, unreachable());
@@ -2005,6 +2204,58 @@ impl Inner {
         if started.is_err() {
             self.intent(move |core| {
                 core.on_connection_test(attempt, unreachable());
+                Effects::default()
+            });
+        }
+    }
+
+    /// « Tester » an SMB connection on a thread of its own (PR 5, C): with « Un autre compte »,
+    /// Windows first connects to the server with the account typed (`account`), as the window
+    /// « Se connecter à nas » does, the password kept nowhere; then its share is listed through
+    /// Windows, counted, with the account Windows used; then that connection is closed.
+    fn try_share(&self, attempt: u64, share: PathBuf, account: Option<AccountJob>) {
+        let (me, out) = (self.me.clone(), self.out.clone());
+        let started = std::thread::Builder::new()
+            .name("hold-share-test".into())
+            .spawn(move || {
+                let began = Instant::now();
+                // (the server of a connection the test opened itself, closed once listed)
+                let mut opened = None;
+                let connected = account.map_or(Ok(true), |job| {
+                    let done = out.connect(&job);
+                    if done.is_ok() {
+                        opened = Some(job.server.to_lowercase());
+                    }
+                    done
+                });
+                let result = match connected {
+                    Err(e) => Err(TrialFailure::Connect(e)),
+                    Ok(_) => (out.try_share(&share))
+                        .map(|(count, account)| Tried {
+                            took: began.elapsed(),
+                            account,
+                            count: Some(count),
+                        })
+                        .map_err(TrialFailure::List),
+                };
+                // a test keeps nothing open (decision 167): Hold had no connection to that
+                // server before it (else `held`, or refused), so the one closed is its own
+                if let Some(server) = opened {
+                    out.close_server(&server);
+                }
+                if let Some(inner) = me.upgrade() {
+                    inner.intent(move |core| {
+                        core.on_connection_test(attempt, result);
+                        Effects::default()
+                    });
+                }
+            });
+        if started.is_err() {
+            self.intent(move |core| {
+                core.on_connection_test(
+                    attempt,
+                    Err::<Tried, _>(TrialFailure::Refused(RemoteRefusal::Unreachable)),
+                );
                 Effects::default()
             });
         }
@@ -2752,6 +3003,15 @@ impl OpSink for OpsTo {
     fn interrupted(&self, found: Vec<hold_core::ops::CutCopy>) {
         if !found.is_empty() {
             self.intent(move |core| core.on_interrupted(found));
+        }
+    }
+
+    fn unsent(&self, found: Vec<hold_core::state::UnsentFound>) {
+        if !found.is_empty() {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0));
+            self.intent(move |core| core.on_unsent(found, now));
         }
     }
     fn link_check(&self, id: u64, facts: hold_core::links::LinkFacts) {
