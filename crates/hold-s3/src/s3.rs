@@ -835,15 +835,9 @@ impl Session for S3Session {
             if self.head(&b).await?.is_some() || self.folder(&b).await? {
                 return Err(RemoteError::Exists);
             }
-            self.client
-                .copy_object()
-                .bucket(&b.bucket)
-                .key(&b.key)
-                .copy_source(copy_source(&a))
-                .copy_source_if_match(&head.etag)
-                .send()
-                .await
-                .map_err(|e| fault(&e))?;
+            // (over 5 GiB in parts, as Shift F5: one CopyObject cannot)
+            self.copy_to(&a, &b, head.size, &head.etag, &|| false)
+                .await?;
             self.client
                 .delete_object()
                 .bucket(&a.bucket)
