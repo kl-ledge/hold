@@ -183,6 +183,26 @@ fn explicit_ftps_to_a_server_without_tls_is_refused_never_sent_in_the_clear() {
     }
 }
 
+/// A server that takes TLS on its control connection but refuses `PROT P` (tools/remote-test,
+/// ftps-noprot): explicit FTPS on 21, implicit on 990.
+const NO_PROT: &str = "10.80.16.15";
+
+#[test]
+#[ignore = "needs tools/remote-test/up.sh and HOLD_REMOTE_TESTS=1"]
+fn ftps_to_a_server_that_refuses_to_encrypt_the_files_is_refused_never_sent_in_the_clear() {
+    for (port, tls) in [(21, FtpTls::Explicit), (990, FtpTls::Implicit)] {
+        let mut c = connection(NO_PROT, port, "mdp", tls, true);
+        // its certificate trusted, so that what is refused next is the files' encryption
+        c.trusted_cert = Some(refused_certificate(&c).fingerprint);
+        let answer = Ftp.connect(&c, Some(&password()), None, &mut |_| {});
+        assert!(
+            matches!(answer, Err(Refusal::FilesNotEncrypted)),
+            "{tls:?}: {:?}",
+            answer.map(|_| ())
+        );
+    }
+}
+
 /// The certificate an FTPS server refused shows, asked as the core asks it.
 fn refused_certificate(c: &Connection) -> BadCertificate {
     match Ftp.connect(c, Some(&password()), None, &mut |_| {}) {

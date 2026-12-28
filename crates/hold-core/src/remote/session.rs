@@ -59,10 +59,17 @@ pub enum Refusal {
     /// An explicit FTPS connection whose server does not take `AUTH TLS` (« Ce serveur ne
     /// propose pas le chiffrement. »): never sent in the clear instead (decision 10).
     NoEncryption,
+    /// An FTPS connection, explicit or implicit, whose server encrypts its control connection
+    /// but refuses `PBSZ` or `PROT P` (« Ce serveur chiffre la connexion, mais refuse de
+    /// chiffrer les fichiers »): the files are never sent in the clear instead (decision 10).
+    FilesNotEncrypted,
 }
 
 /// « Ce serveur ne propose pas le chiffrement. » (spec, « Certificats TLS »).
 pub const NO_ENCRYPTION: &str = "Ce serveur ne propose pas le chiffrement.";
+
+/// The words for [`Refusal::FilesNotEncrypted`] (the owner's, qitem-20261228070005-f25bb10f).
+pub const FILES_NOT_ENCRYPTED: &str = "Ce serveur chiffre la connexion, mais refuse de chiffrer les fichiers : Hold ne s'est pas connecté.";
 
 /// How a session that was open is now.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -285,6 +292,7 @@ pub fn refusal_alert(refusal: &Refusal, connection: &Connection) -> Option<Alert
             format!(" a refusé la connexion : {why}"),
         ),
         Refusal::NoEncryption => alert(NO_ENCRYPTION, String::new(), String::new()),
+        Refusal::FilesNotEncrypted => alert(FILES_NOT_ENCRYPTED, String::new(), String::new()),
         Refusal::NeedsSecret { .. }
         | Refusal::SecretRefused
         | Refusal::UnknownHost { .. }
@@ -500,6 +508,13 @@ mod tests {
                 .unwrap()
                 .text(),
             "Ce serveur ne propose pas le chiffrement."
+        );
+        // `AUTH TLS` taken, the files' encryption refused: what it is, not « ne propose pas »
+        assert_eq!(
+            refusal_alert(&Refusal::FilesNotEncrypted, &vps())
+                .unwrap()
+                .text(),
+            "Ce serveur chiffre la connexion, mais refuse de chiffrer les fichiers : Hold ne s'est pas connecté."
         );
     }
 

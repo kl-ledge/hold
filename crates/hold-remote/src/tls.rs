@@ -8,6 +8,7 @@
 //! Windows names one reason; the certificate itself says the others (its dates, its names,
 //! whether it signed itself), read here so that every reason is said (design-ux).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use hold_core::remote::certificate::{self, BadCertificate, CertReason};
@@ -22,16 +23,27 @@ use sha2::{Digest, Sha256};
 /// reading it empties it, so a configuration used again (a connection opened again, the
 /// connections of the files) never shows an older refusal in place of what failed now.
 #[derive(Debug, Clone, Default)]
-pub struct Check(Arc<Mutex<Option<BadCertificate>>>);
+pub struct Check {
+    refused: Arc<Mutex<Option<BadCertificate>>>,
+    reached: Arc<AtomicBool>,
+}
 
 impl Check {
     /// The certificate the last handshake refused, if it did; once.
     pub fn refused(&self) -> Option<BadCertificate> {
-        self.0.lock().ok().and_then(|mut g| g.take())
+        self.refused.lock().ok().and_then(|mut g| g.take())
+    }
+
+    /// A handshake of this configuration got as far as the server's certificate: the server
+    /// took the TLS it was asked for (explicit FTPS: `AUTH TLS` was taken). A session taken up
+    /// shows no certificate: this says a full handshake, the first of a new configuration.
+    pub fn reached(&self) -> bool {
+        self.reached.load(Ordering::SeqCst)
     }
 
     fn note(&self, bad: Option<BadCertificate>) {
-        if let Ok(mut slot) = self.0.lock() {
+        self.reached.store(true, Ordering::SeqCst);
+        if let Ok(mut slot) = self.refused.lock() {
             *slot = bad;
         }
     }

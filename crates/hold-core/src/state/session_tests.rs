@@ -143,6 +143,30 @@ fn an_unreachable_host_leaves_the_tab_where_it_was() {
     assert_eq!(alert.text(), "Nom d'hôte introuvable : vps-prod.exemple.fr");
 }
 
+/// The tab's alert line (decision 163) for an FTPS server that refuses to encrypt: `AUTH TLS`
+/// refused, or the files' encryption refused after it.
+#[test]
+fn an_ftps_server_that_refuses_to_encrypt_says_what_it_refused() {
+    for (refusal, said) in [
+        (
+            Refusal::NoEncryption,
+            "Ce serveur ne propose pas le chiffrement.",
+        ),
+        (
+            Refusal::FilesNotEncrypted,
+            "Ce serveur chiffre la connexion, mais refuse de chiffrer les fichiers : Hold ne s'est pas connecté.",
+        ),
+    ] {
+        let (mut core, _) = core();
+        let attempt = go(&mut core, www("/var/www")).connect[0].attempt;
+        core.on_remote_open(C1, attempt, Err(refusal));
+        let tab = tab_view(&core);
+        assert_eq!(tab.path, r"D:\Projets");
+        assert_eq!(tab.alert.map(|a| a.text()).as_deref(), Some(said));
+        assert!(core.snapshot().connections.sessions.is_empty());
+    }
+}
+
 #[test]
 fn a_lost_session_says_its_tries_and_the_listings_wait_for_its_return() {
     let (mut core, _) = core();
@@ -998,6 +1022,16 @@ fn a_test_that_does_not_do_says_why_in_coral() {
             vps_form(),
             TrialFailure::Refused(Refusal::SecretRefused),
             "Mot de passe refusé par vps-prod.",
+        ),
+        (
+            vps_form(),
+            TrialFailure::Refused(Refusal::NoEncryption),
+            "Ce serveur ne propose pas le chiffrement.",
+        ),
+        (
+            vps_form(),
+            TrialFailure::Refused(Refusal::FilesNotEncrypted),
+            "Ce serveur chiffre la connexion, mais refuse de chiffrer les fichiers : Hold ne s'est pas connecté.",
         ),
         (
             fresh,

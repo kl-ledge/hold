@@ -1,7 +1,8 @@
 #!/bin/sh
 # Makes the test account `mdp` (its password in HOLD_FTP_PASSWORD, from up.sh), with `depot`,
 # the folder it writes in, and a public folder for « Anonyme »; then starts the server named
-# by $1 (`proftpd`, `vsftpd`, or the same with TLS: `proftpd-tls`, `vsftpd-tls`) in the
+# by $1 (`proftpd`, `vsftpd`, or the same with TLS: `proftpd-tls`, `vsftpd-tls`; or
+# `proftpd-noprot`, TLS on the control and `PROT P` refused) in the
 # foreground, its passive ports (proftpd.conf, vsftpd.conf) on $2, the container's address.
 set -eu
 
@@ -38,6 +39,11 @@ case "$server" in
         mkdir -p /run/proftpd
         exec proftpd --nodaemon --config /etc/proftpd/hold-tls.conf
         ;;
+    proftpd-noprot)
+        certificate
+        mkdir -p /run/proftpd
+        exec proftpd --nodaemon --config /etc/proftpd/hold-noprot.conf
+        ;;
     vsftpd)
         exec vsftpd /etc/vsftpd/vsftpd.conf -opasv_address="$address"
         ;;
@@ -52,7 +58,7 @@ case "$server" in
             -orequire_ssl_reuse=YES -ossl_ciphers=HIGH
         ;;
     *)
-        echo "start.sh: proftpd, proftpd-tls, vsftpd or vsftpd-tls, not « $server »" >&2
+        echo "start.sh: proftpd, proftpd-tls, proftpd-noprot, vsftpd or vsftpd-tls, not « $server »" >&2
         exit 2
         ;;
 esac

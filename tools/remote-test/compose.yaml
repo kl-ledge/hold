@@ -73,6 +73,18 @@ services:
       hold-remote-ftp:
         ipv4_address: 10.80.16.13
 
+  # TLS on the control (21 explicit, 990 implicit), `PROT P` refused (tests/ftp.rs)
+  ftps-noprot:
+    build: ./ftp
+    image: hold-remote-test-ftp
+    command: ["proftpd-noprot", "10.80.16.15"]
+    init: true
+    environment:
+      HOLD_FTP_PASSWORD: "${HOLD_SFTP_PASSWORD:?run tools/remote-test/up.sh}"
+    networks:
+      hold-remote-ftp:
+        ipv4_address: 10.80.16.15
+
 networks:
   hold-remote-test:
     name: hold-remote-test

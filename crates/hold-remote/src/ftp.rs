@@ -8,6 +8,9 @@
 //!   serveur ne propose pas le chiffrement. », and nothing is sent in the clear instead
 //!   (decision 10);
 //! - « FTPS implicite »: TLS from the first byte;
+//! - in both, then `PBSZ 0` and `PROT P`, so the files are encrypted too: a server that refuses
+//!   either is refused, « Ce serveur chiffre la connexion, mais refuse de chiffrer les
+//!   fichiers », and no file is sent in the clear instead;
 //! - « Aucun : FTP simple », only when the person chose it in the connection.
 //!
 //! Then signing in (« Anonyme », or the user and the password Hold has, else asked for), binary
@@ -240,7 +243,9 @@ async fn open<S: FnMut(&str)>(params: &Params, step: &mut S) -> Result<Control, 
                     .custom_command(command, &[Status::CommandOk])
                     .await
                     .map_err(|e| match e {
-                        FtpError::UnexpectedResponse(r) if code(&r) >= 500 => Refusal::NoEncryption,
+                        FtpError::UnexpectedResponse(r) if code(&r) >= 500 => {
+                            Refusal::FilesNotEncrypted
+                        }
                         e => refused(e),
                     })?;
             }
@@ -251,11 +256,20 @@ async fn open<S: FnMut(&str)>(params: &Params, step: &mut S) -> Result<Control, 
             let (connector, check) = tls(params)?;
             // `AUTH TLS`, then `PBSZ 0` and `PROT P`: the files' bytes are encrypted too. Never
             // in the clear instead (decision 10): a server that refuses either is refused.
+            // suppaftp sends the three in one call: a refusal before the handshake is of
+            // `AUTH TLS`, one after it (the certificate reached, `check` new to this
+            // connection) of `PBSZ` or `PROT`.
             plain
                 .into_secure(connector, &params.host)
                 .await
                 .map_err(|e| match e {
-                    FtpError::UnexpectedResponse(r) if code(&r) >= 500 => Refusal::NoEncryption,
+                    FtpError::UnexpectedResponse(r) if code(&r) >= 500 => {
+                        if check.reached() {
+                            Refusal::FilesNotEncrypted
+                        } else {
+                            Refusal::NoEncryption
+                        }
+                    }
                     e => secure_refused(e, &check),
                 })?
         }
