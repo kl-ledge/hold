@@ -1111,6 +1111,39 @@ test("« Remplacer sur ovh-perso » is drawn by the main window, and its answer 
   expect(screen.queryByRole("alertdialog")).toBeNull();
 });
 
+test("« Abandonner… » asked from Paramètres, then Paramètres closed: the question is shown here, either answer closes it", async () => {
+  const { getByRole } = render(<App />);
+  await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+  const question = {
+    kind: "unsentAbandon",
+    id: "u1",
+    title: "Abandonner la modification ?",
+    text: "La copie de rapport.txt sera supprimée sans être renvoyée.",
+    mono: "rapport.txt",
+    confirm: "Abandonner",
+  } as const;
+  // Paramètres asked it and was closed without an answer: only the snapshot remains, with its question
+  act(() => push({ ...fixture, ops: { ...fixture.ops, question } } as unknown as Snapshot));
+  const dialog = getByRole("alertdialog", { name: "Abandonner la modification ?" });
+  expect(dialog.querySelector(".hold-modal-address")!.textContent).toBe("rapport.txt");
+  expect(document.activeElement!.textContent).toBe("Annuler");
+  invoke.mockClear();
+  fireEvent.keyDown(document.activeElement!, { key: "Escape", code: "Escape" });
+  expect(sent("answer_unsent_abandon")).toEqual([["answer_unsent_abandon", { id: "u1", confirmed: false }]]);
+  // the confirm answers too, once
+  cleanup();
+  render(<App />);
+  await waitFor(() => expect(screen.getByRole("tab", { name: "berth" })).toBeTruthy());
+  act(() => push({ ...fixture, ops: { ...fixture.ops, question } } as unknown as Snapshot));
+  invoke.mockClear();
+  fireEvent.click(screen.getByRole("button", { name: "Abandonner" }));
+  fireEvent.click(screen.getByRole("button", { name: "Abandonner" }));
+  expect(sent("answer_unsent_abandon")).toEqual([["answer_unsent_abandon", { id: "u1", confirmed: true }]]);
+  // answered in Paramètres instead: the next snapshot has no question, and the window here closes
+  act(() => push({ ...fixture, ops: { ...fixture.ops, question: null } } as unknown as Snapshot));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+});
+
 test("typing in the field sends the text; the title bar's path is cut while it is open", async () => {
   const { getByRole } = render(<App />);
   await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());

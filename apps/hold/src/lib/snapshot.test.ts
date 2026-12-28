@@ -496,3 +496,19 @@ test("« Renvoyer nginx.conf → vps-prod » (PR 8b1) passes the check; a bad re
   expect(isSnapshot({ ...fixture, ops: { ...fixture.ops, question: sendBack } })).toBe(true);
   expect(isSnapshot({ ...fixture, ops: { ...fixture.ops, question: { ...sendBack, why: "maybe" } } })).toBe(false);
 });
+
+test("« Abandonner… »'s question (« Modifications non renvoyées », Rust's UnsentAbandon) passes the check, without an operation", () => {
+  const asked = (question: object) => isSnapshot({ ...fixture, ops: { ...fixture.ops, question } });
+  const question = {
+    kind: "unsentAbandon",
+    id: "u1",
+    title: "Abandonner les modifications de nginx.conf ?",
+    text: "La copie modifiée va à la corbeille ; sftp://vps-prod/etc/nginx/nginx.conf ne change pas.",
+    mono: "sftp://vps-prod/etc/nginx/nginx.conf",
+    confirm: "Abandonner",
+  };
+  expect(asked(question)).toBe(true);
+  expect(asked({ ...question, mono: null })).toBe(true);
+  expect(asked({ ...question, id: 1 })).toBe(false);
+  expect(asked({ ...question, confirm: undefined })).toBe(false);
+});

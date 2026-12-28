@@ -787,6 +787,40 @@ fn shift_f5_on_a_server_that_cannot_duplicate_says_so_and_opens_nothing() {
     assert!(core.snapshot().dialog.is_none());
 }
 
+/// Recette 3.7: the cursor on a file, Shift F5 opens no « Dupliquer » window on SFTP.
+#[test]
+fn shift_f5_on_a_file_of_such_a_server_opens_no_window() {
+    let (mut core, _) = core();
+    on_vps_file(&mut core, &["index.html", "site.css"], "site.css");
+    let fx = core.act(crate::keymap::Action::Duplicate, 10, 1);
+    assert!(fx.ops.is_empty(), "nothing started");
+    assert!(core.snapshot().dialog.is_none(), "no window");
+    assert_eq!(
+        tab_view(&core).alert.map(|a| a.text()).as_deref(),
+        Some(
+            "vps-prod ne sait pas dupliquer un fichier : copiez-le vers l'autre volet, puis \
+             renvoyez-le."
+        )
+    );
+}
+
+/// Recette 3.8: Ctrl C and Ctrl X on SFTP give nothing to other programs, and say why.
+#[test]
+fn ctrl_c_and_ctrl_x_on_such_a_server_say_how_to_take_the_files_out() {
+    use crate::keymap::Action;
+    for action in [Action::ClipCopy, Action::ClipCut] {
+        let (mut core, _) = core();
+        on_vps_file(&mut core, &["index.html", "site.css"], "site.css");
+        let fx = core.act(action, 10, 1);
+        assert!(fx.clip.is_empty(), "{action:?}: nothing to the clipboard");
+        assert_eq!(
+            tab_view(&core).alert.map(|a| a.text()).as_deref(),
+            Some("Pour sortir ces fichiers de vps-prod, copiez-les vers l'autre volet."),
+            "{action:?}"
+        );
+    }
+}
+
 #[test]
 fn f5_into_the_folder_it_is_in_on_such_a_server_says_the_same() {
     use crate::keymap::Action;
@@ -1124,6 +1158,19 @@ fn a_test_says_how_long_it_took_and_opens_no_session() {
     assert_eq!(core.snapshot().connections.trial, None);
 }
 
+/// A self-signed certificate Windows refuses; `changed`: the connection trusted another.
+fn cert(changed: bool) -> crate::remote::certificate::BadCertificate {
+    crate::remote::certificate::BadCertificate {
+        host: "ftps.exemple.lan".into(),
+        names: vec!["ftps.exemple.lan".into()],
+        valid_from: "01/12/2026".into(),
+        valid_to: "01/12/2027".into(),
+        fingerprint: crate::remote::certificate::fingerprint(&[0x7F; 32]),
+        reasons: vec![crate::remote::certificate::CertReason::SelfSigned],
+        trust_changed: changed,
+    }
+}
+
 #[test]
 fn a_test_that_does_not_do_says_why_in_coral() {
     let mut fresh = vps();
@@ -1172,6 +1219,17 @@ fn a_test_that_does_not_do_says_why_in_coral() {
                 known_hosts: r"C:\Users\moi\.ssh\known_hosts".into(),
             }),
             "Première connexion à vps-prod : ouvrez-la dans le volet pour vérifier son empreinte.",
+        ),
+        // (a certificate never trusted, then one that replaces a trusted one: acceptance 1.7)
+        (
+            vps_form(),
+            TrialFailure::Refused(Refusal::Certificate(Box::new(cert(false)))),
+            "Première connexion à vps-prod : ouvrez-la dans le volet pour vérifier son certificat.",
+        ),
+        (
+            vps_form(),
+            TrialFailure::Refused(Refusal::Certificate(Box::new(cert(true)))),
+            "Le certificat de vps-prod a changé : Hold ne s'est pas connecté.",
         ),
         (
             vps_form(),

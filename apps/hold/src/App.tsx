@@ -20,6 +20,7 @@ import { AccountDialog } from "./views/AccountDialog";
 import { RemoteQuestionDialog } from "./views/RemoteQuestionDialog";
 import { SendBackDialog } from "./views/SendBackDialog";
 import { ReplaceConfirmDialog } from "./views/ReplaceConfirmDialog";
+import { UnsentAbandonDialog } from "./settings/unsent";
 import { ConflictDialog } from "./views/ConflictDialog";
 import { CopiesWindow } from "./views/CopiesWindow";
 import { DragDrop } from "./views/DragDrop";
@@ -840,6 +841,8 @@ export function App() {
           view={snapshot.palette}
           keymap={snapshot.keymap}
           tab={active?.tab ?? null}
+          // (the command line's folder: a server's by its address, never `<sftp c1>`)
+          place={snapshot.prompt.replace(/>$/, "")}
           onRun={closePalette}
           onClose={() => closePalette(null)}
         />
@@ -873,6 +876,9 @@ export function App() {
       {snapshot?.ops.question?.kind === "replaceConfirm" && <ReplaceConfirmDialog key={snapshot.ops.question.op} question={snapshot.ops.question} />}
       {snapshot?.ops.question?.kind === "room" && <RoomDialog key={snapshot.ops.question.op} question={snapshot.ops.question} agent={asker} />}
       {snapshot?.ops.question?.kind === "streams" && <StreamsDialog key={snapshot.ops.question.op} question={snapshot.ops.question} />}
+      {/* « Abandonner… » is asked from Paramètres, but the question is the one this window counts as covering it:
+          it is shown here too, so its keys are never dead behind nothing; an answer in either window closes both */}
+      {snapshot?.ops.question?.kind === "unsentAbandon" && <UnsentAbandonDialog key={snapshot.ops.question.id} question={snapshot.ops.question} />}
       {snapshot?.ops.question?.kind === "delete" && agents?.approval?.op === snapshot.ops.question.op && (
         <AgentApproval
           key={agents.approval.op}

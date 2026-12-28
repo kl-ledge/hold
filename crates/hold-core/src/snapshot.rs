@@ -1030,7 +1030,12 @@ impl Core {
                 messages::reading(list.entries.len() as u64)
             },
             filter: tab.filter.as_ref().map(|f| f.text.clone()),
-            alert: tab.alert.clone(),
+            // (a server's folder by its connection's name, never `<sftp c1>`: acceptance 16:00Z)
+            alert: tab.alert.as_ref().map(|a| crate::messages::Alert {
+                before: self.with_addresses(&a.before),
+                subject: self.with_addresses(&a.subject),
+                after: self.with_addresses(&a.after),
+            }),
             retry: Self::retry_button(tab),
             favorite: favorites::contains(tree, dir, &|p| self.favorite_path(p)),
             history: tab

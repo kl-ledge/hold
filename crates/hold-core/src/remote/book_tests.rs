@@ -315,7 +315,7 @@ fn a_typed_address_names_its_connection() {
 }
 
 #[test]
-fn s3_with_a_fixed_bucket_refuses_another() {
+fn s3_with_a_fixed_bucket_opens_it_at_its_root_and_refuses_another() {
     let mut book = Book::default();
     let id = book.create(s3("aws-perso", "photos-famille")).unwrap();
     assert_eq!(
@@ -329,6 +329,27 @@ fn s3_with_a_fixed_bucket_refuses_another() {
     assert_eq!(
         book.resolve("s3://aws-perso/2026/Noël 01.jpg", ALL),
         Some(Err("aws-perso est limitée au bucket photos-famille.".into()))
+    );
+    // its root is its bucket, also when it is named after it (recette 5.1)
+    for typed in ["s3://aws-perso/", "s3://aws-perso"] {
+        assert_eq!(
+            book.resolve(typed, ALL),
+            Some(Ok(Resolved::Saved(RemoteLocation {
+                kind: RemoteKind::S3,
+                connection: id,
+                path: "/photos-famille".into(),
+            }))),
+            "{typed}"
+        );
+    }
+    let named = book.create(s3("recette", "recette")).unwrap();
+    assert_eq!(
+        book.resolve("s3://recette/", ALL),
+        Some(Ok(Resolved::Saved(RemoteLocation {
+            kind: RemoteKind::S3,
+            connection: named,
+            path: "/recette".into(),
+        })))
     );
     let open = book.create(s3("aws-tout", "")).unwrap();
     let Some(Ok(Resolved::Saved(at))) = book.resolve("s3://aws-tout/docs/rapport%20final.pdf", ALL)
