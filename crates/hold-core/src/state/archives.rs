@@ -212,6 +212,14 @@ impl Core {
     /// Whether `action` is not done because tab `t` is inside an archive, said in the alert line;
     /// Alt Enter does nothing, without a word.
     pub(super) fn refused_key(&mut self, p: usize, t: usize, action: Action) -> bool {
+        // (Ctrl C, Ctrl X from SFTP, FTP or S3: no other program could take the files; spec,
+        // « Ce qui change selon le type », recette 3.8)
+        if matches!(action, Action::ClipCopy | Action::ClipCut)
+            && let Some(text) = self.clipboard_refusal(self.tab(p, t).path())
+        {
+            self.say(p, t, &text);
+            return true;
+        }
         match action {
             // (the gestures of folders in an archive Hold changes, lot 8)
             Action::NewFolder
