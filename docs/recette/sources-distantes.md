@@ -22,9 +22,9 @@ Noms : seulement des noms inventés, dans la fiche comme dans les captures. Les 
 |---|---|---|---|
 | SMB | Samba, partages `photos` (garde les flux NTFS) et `sans-flux` (ne les garde pas), compte `alice`, fichiers fictifs | Machine du réseau local (adresse donnée hors fiche ; port 445 joint depuis le PC de test le 2026-12-28) | `\\srv.exemple.lan\photos`, `\\srv.exemple.lan\sans-flux` |
 | SFTP | OpenSSH en conteneur (`tools/remote-test`, `10.80.15.0/24`) | WSL, joint depuis Windows par `127.0.0.1:2222` | `vps-prod` |
-| FTP, FTPS | ProFTPD et vsftpd en conteneurs (`10.80.16.0/24`), dont `ftps-noprot` | WSL, joints depuis Windows par le relais de la PR 12 (voir `docs/recette/2026-12-28-ftps-windows.md`) | `hebergeur-perso` |
+| FTP, FTPS | ProFTPD et vsftpd en conteneurs (`10.80.16.0/24`), dont `ftps-noprot` | WSL, joints depuis Windows par le relais de la PR 12 (voir `docs/recette/2026-12-28-ftps-windows.md` sur la branche de la PR 12, `feat/remote-ftp`) | `hebergeur-perso` |
 | FTPS réel | Un vrai hébergeur, compte du propriétaire | Internet | `hebergeur-perso` (jamais son nom) |
-| S3 | MinIO (et Versity) en conteneur, subnet explicite en `10.80.x.0/24` ; un bucket avec versions, un sans ; un compte limité à un bucket | WSL | `s3-compat` |
+| S3 | MinIO et Versity en conteneurs (`hold-remote-test`, `10.80.15.0/24`) ; un bucket avec versions, un sans ; un compte limité à un bucket. Le service « sans `If-Match` » est celui que la sonde de Hold note ainsi ; s'il n'y en a aucun, 5.6c, 5.10 et 5.12 vont dans « Non vérifié » | WSL | `s3-compat` |
 
 Le compte, le mot de passe et l'adresse de chaque serveur sont donnés à celui qui joue la fiche hors du dépôt. Aucun n'est écrit ici.
 
@@ -37,14 +37,15 @@ Le compte, le mot de passe et l'adresse de chaque serveur sont donnés à celui 
 | 0.3 | Après la fiche : chercher chaque mot de passe et clé secrète utilisés dans `%APPDATA%\Hold\settings.json` | Absents ; `connections` ne porte que des champs sans secret | |
 | 0.4 | Même recherche dans le journal de Hold et dans `trace.log` (lancé avec `HOLD_TRACE=1`) | Absents | |
 | 0.5 | Gestionnaire d'identification (Panneau de configuration › Informations d'identification Windows) | Les cibles `Hold/<id>/password`, `Hold/<id>/secret-key`, `Hold/<id>/passphrase` des connexions retenues ; pour SMB, l'identifiant Windows du serveur, pas de cible `Hold/…` | |
-| 0.6 | Aucune fenêtre UAC pendant toute la fiche | Aucune élévation | |
+| 0.6 | Aucune fenêtre UAC pendant toute la fiche (le service « Agent d'authentification OpenSSH » est démarré avant la fiche, ce qui demande une élévation à Windows, pas à Hold : le noter) | Aucune élévation demandée par Hold | |
 
 ## 1. Connexions : lecteurs et Paramètres
 
 | | Geste | Attendu | Vu |
 |---|---|---|---|
 | 1.1 | Alt F1 | La fenêtre des lecteurs a la rubrique CONNEXIONS, avec « Nouvelle connexion… » (N) et « Gérer les connexions… » (G) ; maquette `fenetre-lecteurs` | |
-| 1.2 | Ctrl , › Connexions sans aucune connexion | L'état vide de la maquette `connexions-vide` | |
+| 1.2 | Ctrl , › Connexions sans aucune connexion | Le choix du type s'ouvre seul, carte 1 au focus, « Choisissez un type : 1, 2, 3 ou 4, ou un clic. » ; maquette `connexions-vide`, état A | |
+| 1.2b | Puis « Annuler » ou Échap | « Aucune connexion enregistrée. », « Aucune connexion », bouton « Nouvelle connexion » ; maquette `connexions-vide`, état B | |
 | 1.3 | « Nouvelle connexion » | Le choix du type : quatre cartes (seulement les types proposés par ce build), touches 1 à 4, Échap retire la ligne neuve sans demande | |
 | 1.4 | Une carte, puis Échap dans le formulaire après avoir rempli un champ | « Abandonner les champs remplis ? », « Rester » par défaut | |
 | 1.5 | Créer une connexion de chaque type proposé | Elle apparaît dans la liste et sous CONNEXIONS, avec son chiffre, son icône et son adresse en mono | |
@@ -70,13 +71,14 @@ Le compte, le mot de passe et l'adresse de chaque serveur sont donnés à celui 
 | 2.7 | Quitter Hold | La lettre disparaît ; `HKCU\Network` inchangé (0.2) | |
 | 2.8 | Explorateur connecté au serveur avec un autre compte, puis Hold avec `alice` | « Windows est déjà connecté à srv.exemple.lan avec un autre compte (lecteur Z: ou un autre programme). Hold ne ferme pas cet accès. » ; « Ouvrir avec le compte déjà connecté » par défaut | |
 | 2.9 | Hold déjà connecté avec un compte, puis un autre compte dans Hold | « Hold est déjà connecté à srv.exemple.lan avec … » ; « Fermer cet accès et réessayer » | |
-| 2.10 | Une seconde connexion SMB sur le même serveur avec un autre compte | Refus à l'enregistrement : « \\srv.exemple.lan a déjà une connexion avec … : Windows n'accepte qu'un compte par serveur. » | |
-| 2.11 | Copier vers `\\srv.exemple.lan` seul | « Indiquez un dossier de ce serveur : \\srv.exemple.lan\partage. » | |
-| 2.12 | Serveur éteint ou injoignable | « \\srv.exemple.lan\photos ne répond pas. » en 2 s au plus ; la fenêtre ne fige pas | |
+| 2.10 | Une seconde connexion SMB sur le même serveur avec un autre compte | Refus à l'enregistrement : « `\\srv.exemple.lan` a déjà une connexion avec … : Windows n'accepte qu'un compte par serveur. » | |
+| 2.11 | Copier vers `\\srv.exemple.lan` seul | « Indiquez un dossier de ce serveur : `\\srv.exemple.lan\partage`. » | |
+| 2.12 | Serveur éteint ou injoignable | « `\\srv.exemple.lan\photos` ne répond pas. » en 2 s au plus ; la fenêtre ne fige pas | |
 | 2.13 | Supprimer la connexion SMB | La case « Oublier aussi le mot de passe de srv.exemple.lan retenu par Windows », décochée | |
 | 2.14 | Redémarrer Hold, puis Windows, et rouvrir `photos` (avec « Retenir ») | Ouvert sans redemander ; sans « Retenir », redemandé | |
-| 2.15 | F5 d'un fichier local qui a un flux NTFS (`Zone.Identifier`) vers `\\srv.exemple.lan\photos` | Copié avec son flux, sans question | |
-| 2.16 | Même copie vers `\\srv.exemple.lan\sans-flux` (partage qui ne garde pas les flux) | La question « Données annexes perdues » ; rien n'est perdu sans réponse | |
+| 2.15 | F5 d'un fichier local qui a un flux NTFS nommé (`note.txt:note`, pas seulement `Zone.Identifier`, jamais signalé) vers `\\srv.exemple.lan\photos` | Copié avec son flux, sans question ni alerte | |
+| 2.16 | F5 du même fichier vers `\\srv.exemple.lan\sans-flux` (partage qui ne garde pas les flux) | Pas de question ; après la copie, la ligne d'alerte : « 1 fichier copié sans ses données annexes : … ne peut pas les garder. L'original les a encore. » | |
+| 2.17 | F6 du même fichier vers `\\srv.exemple.lan\sans-flux` | La question « Données annexes perdues » (« … ne peut pas garder les données annexes de … »), « Annuler » ou « Déplacer quand même » ; rien n'est déplacé sans réponse | |
 
 ## 3. SFTP
 
@@ -92,21 +94,27 @@ Le compte, le mot de passe et l'adresse de chaque serveur sont donnés à celui 
 | 3.8 | Ctrl C dans le volet SFTP | « Pour sortir ces fichiers de vps-prod, copiez-les vers l'autre volet. » | |
 | 3.9 | `Ctrl Alt T` | Le Terminal de Windows avec `ssh` sur ce serveur, dans ce dossier | |
 | 3.10 | Un mot autre que `cd` dans la ligne de commande | « Sur vps-prod, la ligne de commande ne comprend que cd. » | |
-| 3.11 | Conteneur arrêté pendant un listage | « La connexion à vps-prod est perdue. Nouvel essai dans 5 s. », liste à 50 %, « · hors ligne » ; maquette `Perdue` | |
+| 3.11 | Conteneur arrêté pendant un listage | « La connexion à vps-prod est perdue. Nouvel essai dans 5 s. », liste à 50 %, point corail sur la puce, « · hors ligne » ; maquette `Perdue` | |
+| 3.11b | Conteneur laissé arrêté | Trois essais (2 s, 5 s, 15 s), puis « Reconnecter » seul | |
+| 3.11c | Conteneur arrêté pendant un envoi vers `vps-prod`, puis relancé | La copie passe « en pause » (corail), détail « connexion perdue · reprise au retour », et reprend seule ; sans `check-file`, le fichier recommence (« repris depuis le début ») | |
+| 3.11d | F6 d'un fichier de `vps-prod` vers le disque | La carte finit par « Copie faite. Les … sources sur vps-prod sont gardées. » et « Supprimer les sources sur vps-prod… », qui ouvre « Supprimer définitivement » avec « vps-prod ne permet pas de supprimer à condition. Une modification faite sur ces fichiers depuis la copie serait perdue. » | |
 | 3.12 | Hôte inexistant | « Nom d'hôte introuvable : … » ; port fermé : « … ne répond pas (délai de 15 s dépassé). » | |
 
 ## 4. FTP et FTPS
 
 | | Geste | Attendu | Vu |
 |---|---|---|---|
-| 4.1 | Formulaire FTP, choisir « FTPS implicite » | Le port passe de 21 à 990 ; revenu à « explicite », 21 ; un port écrit à la main est gardé ; maquette `ftps-implicite-port` | |
+| 4.1 | Formulaire FTP, choisir « FTPS implicite » | Le port passe de 21 à 990, avec l'aide « Le FTPS implicite utilise en général le port 990. » (seulement en implicite) ; revenu à « explicite », 21 ; un port écrit à la main est gardé ; maquette `ftps-implicite-port` | |
+| 4.1b | Adresse avec `:21` tapé, puis « FTPS implicite » | Le port reste 21 | |
+| 4.1c | Adresse sans port collée dans « Adresse » | Aucun port n'est ajouté à l'adresse ; le port utilisé est 21, ou 990 en implicite | |
 | 4.2 | « Aucun : FTP simple » | « Sans chiffrement, le mot de passe et les fichiers passent en clair sur le réseau. » en corail | |
 | 4.3 | FTPS explicite sur un serveur sans `AUTH TLS` | « Ce serveur ne propose pas le chiffrement. » ; jamais de repli en clair | |
 | 4.4 | FTPS contre `ftps-noprot` (refuse `PROT P`) | « Ce serveur chiffre la connexion, mais refuse de chiffrer les fichiers : Hold ne s'est pas connecté. » | |
 | 4.5 | Parcourir en passif, puis en actif | Les deux listent ; les dates à la minute si le serveur n'a pas `MLSD` | |
 | 4.6 | Envoyer un fichier, l'interrompre | La copie recommence le fichier : « repris depuis le début » | |
-| 4.7 | Remplacer un fichier existant sur un serveur qui écrase au renommage | Fenêtre « Remplacer sur hebergeur-perso » avec « … pourrait être écrasé. », « Annuler » par défaut ; maquette `remplacer-sans-condition` | |
-| 4.8 | Remplacer sur un serveur qui refuse d'écraser | Pas de confirmation ; la carte finit par « … l'ancien est gardé sous .….hold-…-ancien » et « Supprimer l'ancien… » | |
+| 4.7 | Remplacer un fichier existant sur un serveur qui écrase au renommage (conteneur `ftp-vsftpd`) | Fenêtre « Remplacer sur hebergeur-perso » avec « … pourrait être écrasé. », « Annuler » par défaut ; maquette `remplacer-sans-condition` | |
+| 4.8 | Remplacer sur un serveur qui refuse d'écraser (conteneur `ftp-proftpd`, `AllowOverwrite off`) | Pas de confirmation ; la carte finit par « … l'ancien est gardé sous .….hold-…-ancien » et « Supprimer l'ancien… » | |
+| 4.8b | Ctrl , › « Anciens fichiers gardés sur les serveurs », après 4.8 | L'ancien gardé, avec son chemin, « Ouvrir le dossier » et « Supprimer… » | |
 | 4.9 | FTPS d'un vrai hébergeur (compte du propriétaire) | Connexion, listage, envoi et réception d'un petit fichier ; certificat accepté par le magasin de Windows | |
 
 ## 5. S3
@@ -118,7 +126,9 @@ Le compte, le mot de passe et l'adresse de chaque serveur sont donnés à celui 
 | 5.3 | Compte limité à un bucket, sans bucket indiqué | « Ce compte ne peut pas lister les buckets : indiquez le bucket dans la connexion. » | |
 | 5.4 | Bucket de 41 000 objets | « Lecture… 41 000 éléments · bucket s3 », la liste utilisable dès la première page ; maquette `Beaucoup` | |
 | 5.5 | Objet `photos/` non vide à côté du préfixe `photos/` | Ligne grisée « (objet photos/) » avec sa taille ; copié vers le disque : le conflit nommé, « Ignorer cet objet » par défaut | |
-| 5.6 | Maj F6 sur un dossier | « Un dossier S3 ne se renomme pas : … » ; sur un fichier : renommé | |
+| 5.6 | Maj F6 sur un dossier | « Un dossier S3 ne se renomme pas : copiez-le sous le nouveau nom, puis supprimez l'ancien. » | |
+| 5.6b | Maj F6 sur un fichier, service avec `If-Match` | Renommé : l'ancien objet est supprimé | |
+| 5.6c | Maj F6 sur un fichier, service sans `If-Match` | Les deux objets restent ; la ligne d'alerte propose « Supprimer l'ancien… » | |
 | 5.7 | Maj F5 sur un fichier | Copie sur le serveur | |
 | 5.8 | Objet Glacier (ou classe simulée) | « Ce fichier est archivé : il faut le restaurer dans la console S3 avant de le lire. » | |
 | 5.9 | Envoi d'un gros fichier (plus de 100 Mo), coupé puis repris | Reprise par morceaux (même envoi) ; la carte dit « copié » ou « vérifié » selon la somme rendue | |
@@ -146,12 +156,16 @@ Le compte, le mot de passe et l'adresse de chaque serveur sont donnés à celui 
 | | Geste | Attendu | Vu |
 |---|---|---|---|
 | 7.1 | Entrée sur un fichier distant de plus de 600 ms à recevoir | Carte « Recevoir … pour l'ouvrir », puis ouvert en lecture seule | |
-| 7.2 | F3 et Ctrl Q sur un texte de plus de 2 Mo, une image de plus de 16 Mo | La fiche au lieu du contenu | |
+| 7.2 | F3 et Ctrl Q sur un texte de plus de 2 Mo | Ses 2 premiers Mo, avec la ligne « Début du fichier : 2 Mo sur … » (décision 82) | |
+| 7.2b | F3 et Ctrl Q sur une image de plus de 16 Mo | Seulement sa fiche | |
 | 7.3 | F4, modifier, enregistrer | Carte « Renvoyer … → vps-prod » ; le fichier change sur le serveur | |
 | 7.4 | F4, le fichier change sur le serveur entre-temps, puis enregistrer | « … a changé sur vps-prod depuis que vous l'avez ouvert. », « Annuler » par défaut | |
 | 7.5 | F4 sur SFTP ou FTP, quatre renvois, fermer l'éditeur | « … renvoyé 4 fois · 4 anciens gardés sur vps-prod » et « Supprimer les 4 anciens… » | |
 | 7.6 | Fermer Hold avec une copie modifiée non renvoyée | La question de la maquette `fermeture-non-renvoyes`, avant « Des copies sont en cours » ; Échap vaut « Garder la copie » | |
 | 7.7 | Tuer Hold (Gestionnaire des tâches) pendant une édition, le relancer | « Modifications non renvoyées » avec la copie ; maquettes `NonRenvoyes`, `non-renvoyes-etats` | |
+| 7.8 | « Renvoyer… » dans cette fenêtre | « Renvoi à vps-prod… », boutons grisés pendant le renvoi | |
+| 7.9 | Supprimer la connexion de l'édition, puis relancer Hold | « Sa connexion a été supprimée : Hold ne sait plus vers quel serveur le renvoyer. » | |
+| 7.10 | Effacer la copie d'édition de son dossier, puis relancer Hold | « La copie n'est plus dans son dossier : il n'y a rien à renvoyer. » | |
 
 ## 8. Copies et déconnexion
 
@@ -168,10 +182,12 @@ Le compte, le mot de passe et l'adresse de chaque serveur sont donnés à celui 
 
 | | Mesure | Cible | 1 | 2 | 3 |
 |---|---|---|---|---|---|
-| 9.1 | Touche dans l'autre volet pendant qu'un serveur se tait (`intent to snapshot`) | sous 16 ms | | | |
-| 9.2 | Premières lignes SFTP (`first rows`) | sous 300 ms | | | |
-| 9.3 | Liste S3 de 41 000 objets : première page utilisable | dès la première page | | | |
-| 9.4 | Débit d'envoi SFTP d'un fichier de 1 Go, rapporté à `scp` | 80 % au moins | | | |
+| 9.1 | Une touche jusqu'au curseur dessiné, pendant qu'un serveur ne répond pas (`intent to snapshot` pour la part de Rust) | < 16 ms au 95e centile | | | |
+| 9.2 | Ouvrir un dossier SFTP de 1 000 fichiers, session ouverte (`first rows`) | premières lignes < 300 ms | | | |
+| 9.3 | Lister 100 000 objets S3 | la liste utilisable dès la première page | | | |
+| 9.4 | Envoyer un fichier de 1 Go en SFTP, rapporté à `scp` | au moins 80 % du débit de `scp` | | | |
+
+La spec mesure 9.2 et 9.4 « sur réseau local ». Les conteneurs de ce PC sont dans WSL, joints par `127.0.0.1` : un tel chiffre se note comme un chiffre WSL, pas comme un chiffre de réseau local.
 
 ## 10. Captures contre les maquettes
 
@@ -192,4 +208,10 @@ En clair et en sombre, à 1180 et 720 px de large : fenêtre des lecteurs, Param
 
 Ce qui n'a pas été joué, avec la raison (serveur absent, type non proposé dans ce build, compte manquant). Cette liste entre telle quelle dans le compte rendu de la livraison.
 
--
+Prévu d'avance, à confirmer au moment de jouer la fiche :
+
+- 2.14 et 3.5, le redémarrage de Windows : le PC de test porte aussi l'équipe et les conteneurs. À faire par le propriétaire, en dernier.
+- 4.9 et 6.8, le FTPS d'un vrai hébergeur : il faut le compte du propriétaire.
+- La section 5, les lignes S3 de la section 6 et 9.3 : seulement si la PR 10 entre dans le build. 5.8 (Glacier) : un MinIO sans palier d'archivage ne fait pas d'objet archivé.
+- 6.4, 6.6 et 6.7 (certificat expiré, à quatre noms ou plus, aux noms illisibles) : aucun serveur de `tools/remote-test` n'a ces certificats. Leurs textes sont prouvés sous Windows par `tls_check`, pas dans l'application.
+- 9.2 et 9.4 : chiffres WSL, pas de réseau local.
