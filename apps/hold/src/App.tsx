@@ -839,6 +839,8 @@ export function App() {
           view={snapshot.palette}
           keymap={snapshot.keymap}
           tab={active?.tab ?? null}
+          // (the command line's folder: a server's by its address, never `<sftp c1>`)
+          place={snapshot.prompt.replace(/>$/, "")}
           onRun={closePalette}
           onClose={() => closePalette(null)}
         />

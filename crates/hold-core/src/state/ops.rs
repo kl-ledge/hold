@@ -3403,7 +3403,16 @@ impl Core {
             percent,
             status,
             detail: self.with_addresses(&detail),
-            errors: op.failures.clone(),
+            // (and a server's path in a failure, never `<sftp c1>`: acceptance 16:00Z)
+            errors: op
+                .failures
+                .iter()
+                .map(|f| crate::ops::Failure {
+                    name: self.with_addresses(&f.name),
+                    message: self.with_addresses(&f.message),
+                    ..f.clone()
+                })
+                .collect(),
             close: state == CardState::Errors
                 || (state == CardState::Done && (op.stays() || !actions.is_empty())),
             end,
@@ -3500,7 +3509,8 @@ impl Core {
                             &drawn(&c.name),
                             Path::new(&drawn(&c.folder.to_string_lossy())),
                         ),
-                        false => words::conflict_text(&c.name, &c.folder),
+                        // (a server's folder by its address, never `<sftp c1>`)
+                        false => self.with_addresses(&words::conflict_text(&c.name, &c.folder)),
                     },
                     new_line: words::conflict_line(
                         "Nouveau",

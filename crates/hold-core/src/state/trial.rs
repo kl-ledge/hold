@@ -397,6 +397,10 @@ fn failure_line(
         Refusal::NeedsSecret { .. } => session::secret_asked(&name, slot, in_form),
         Refusal::SecretRefused => session::secret_refused(&name, slot),
         Refusal::UnknownHost { .. } => session::tried_host_new(&name),
+        // (a certificate FTPS or S3 refuses: the window of the pane asks, never « Tester »;
+        // design-ux, acceptance 1.7)
+        Refusal::Certificate(bad) if bad.trust_changed => session::tried_cert_changed(&name),
+        Refusal::Certificate(_) => session::tried_cert_new(&name),
         _ => session::tried_key_changed(&name),
     });
     (line, None)

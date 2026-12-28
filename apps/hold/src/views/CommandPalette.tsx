@@ -21,7 +21,7 @@ function Name({ text, hits }: { text: string; hits: ReadonlySet<number> }) {
 }
 
 /** What the action will act on: « Sur `D:\Projets` · 3 éléments marqués ». */
-function Where({ tab }: { tab: TabView }) {
+function Where({ tab, place }: { tab: TabView; place: string }) {
   const n = tab.marked;
   const on =
     n > 0
@@ -31,7 +31,7 @@ function Where({ tab }: { tab: TabView }) {
         : "";
   return (
     <div className="hold-pal-foot">
-      Sur <b>{tab.path}</b>
+      Sur <b>{place}</b>
       {on && ` · ${on}`}
     </div>
   );
@@ -43,19 +43,22 @@ function Where({ tab }: { tab: TabView }) {
  * the keyboard staying in the field; Entrée or a click runs the action, unless it is greyed; Échap, a click elsewhere or
  * the palette's own key closes it. It always opens empty.
  * @param props - `view`, the snapshot's `palette`; `keymap`, for its own key; `tab`, the active tab, that the action acts
- * on; `onRun`, an action chosen; `onClose`.
+ * on; `place`, its folder as the person reads it (a server's by its address, `sftp://vps-prod/depot`, never
+ * `<sftp c1>/depot`), `tab.path` when absent; `onRun`, an action chosen; `onClose`.
  * @returns The palette over the panes.
  */
 export function CommandPalette({
   view,
   keymap,
   tab,
+  place,
   onRun,
   onClose,
 }: {
   view: PaletteView;
   keymap: readonly KeyBinding[];
   tab: TabView | null;
+  place?: string;
   onRun: (action: Action) => void;
   onClose: () => void;
 }) {
@@ -161,7 +164,7 @@ export function CommandPalette({
             </div>
           )}
         </div>
-        {tab && <Where tab={tab} />}
+        {tab && <Where tab={tab} place={place ?? tab.path} />}
       </div>
     </div>
   );

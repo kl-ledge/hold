@@ -2121,8 +2121,17 @@ impl Inner {
                 if result.is_ok() {
                     settle_cuts(journals.as_deref(), &remote, kind, id);
                 }
+                let opened = result.is_ok();
                 if let Some(inner) = me.upgrade() {
                     inner.intent(move |core| core.on_remote_open(id, attempt, result));
+                }
+                // then its health is told to the state as it changes: « perdue… Nouvel essai
+                // dans 5 s. », « hors ligne », « Reconnecter » (acceptance 3.11)
+                if opened
+                    && kind != hold_core::remote::RemoteKind::S3
+                    && let Some(session) = remote.session(id)
+                {
+                    watch_health(me, remote, id, session);
                 }
             });
         if started.is_err() {
@@ -3344,3 +3353,40 @@ fn settle_cuts(
 
 #[cfg(test)]
 mod tests;
+
+/// How often the health of an open session is looked at: it reads a lock, never the network.
+const HEALTH_EVERY: Duration = Duration::from_secs(1);
+
+/// Tells the state each change of the health of `session`, the open session of `id`, on a thread
+/// of its own, until the session is no longer `id`'s (closed, or opened again by « Reconnecter »,
+/// whose session has its own) or the hub is gone. Not for S3, whose health asks its companion.
+fn watch_health(
+    me: Weak<Inner>,
+    remote: Arc<RemoteDirs>,
+    id: hold_core::remote::ConnectionId,
+    session: Arc<dyn crate::remote::Session>,
+) {
+    // (the session by its address: « Reconnecter » puts another one under the same id)
+    let mine = Arc::as_ptr(&session).cast::<()>().addr();
+    let same =
+        move |s: &Arc<dyn crate::remote::Session>| Arc::as_ptr(s).cast::<()>().addr() == mine;
+    let _ = std::thread::Builder::new()
+        .name("hold-remote-health".into())
+        .spawn(move || {
+            let mut said = hold_core::remote::Health::Open;
+            loop {
+                std::thread::sleep(HEALTH_EVERY);
+                if !remote.session(id).is_some_and(|s| same(&s)) {
+                    return;
+                }
+                let Some(inner) = me.upgrade() else {
+                    return;
+                };
+                let now = session.health();
+                if now != said {
+                    said = now;
+                    inner.intent(move |core| core.on_remote_health(id, now));
+                }
+            }
+        });
+}
