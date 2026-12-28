@@ -68,6 +68,21 @@ impl RemoteError {
     }
 }
 
+impl From<ListError> for RemoteError {
+    /// A folder's listing that failed in an operation (a copy, a deletion): said as the
+    /// failures of an operation say it, never as Rust writes the error (review A2 of PR 10).
+    fn from(e: ListError) -> Self {
+        match e {
+            ListError::NotFound => Self::NotFound,
+            ListError::AccessDenied | ListError::Account => Self::Denied("accès refusé".into()),
+            ListError::Cancelled => Self::Cancelled,
+            ListError::NetworkPath | ListError::ServerSilent => Self::Lost,
+            ListError::NotADirectory => Self::Other("ce n'est pas un dossier".into()),
+            _ => Self::Other("le dossier n'a pas pu être lu".into()),
+        }
+    }
+}
+
 /// What a server guarantees where a folder is (spec, « Contrôler, puis agir : ce que chaque
 /// serveur garantit »). Not known, or not tried, is `false`: in doubt, Hold neither deletes nor
 /// replaces by itself.
@@ -1277,6 +1292,30 @@ mod tests {
     use hold_core::remote::RemoteKind;
 
     use super::*;
+
+    #[test]
+    fn a_listing_that_failed_is_said_in_words_never_as_rust_writes_it() {
+        assert_eq!(
+            RemoteError::from(ListError::AccessDenied).message(),
+            "accès refusé"
+        );
+        assert_eq!(
+            RemoteError::from(ListError::NotFound),
+            RemoteError::NotFound
+        );
+        assert_eq!(
+            RemoteError::from(ListError::Cancelled),
+            RemoteError::Cancelled
+        );
+        assert_eq!(
+            RemoteError::from(ListError::ServerSilent),
+            RemoteError::Lost
+        );
+        assert_eq!(
+            RemoteError::from(ListError::Os(5)).message(),
+            "le dossier n'a pas pu être lu"
+        );
+    }
 
     struct Disk;
 

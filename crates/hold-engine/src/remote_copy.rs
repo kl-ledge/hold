@@ -147,7 +147,7 @@ impl End {
                 s.list(&at.path, 1000, &|| ctl.cancelled(), &mut |batch| {
                     names.extend(batch.into_iter().map(|e| (e.name.to_string(), e.is_dir())));
                 })
-                .map_err(|e| RemoteError::Other(format!("{e:?}")))?;
+                .map_err(RemoteError::from)?;
                 Ok(names)
             }
         }

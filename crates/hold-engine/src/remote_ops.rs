@@ -195,7 +195,7 @@ fn delete_all(session: &dyn Session, path: &str, ctl: &OpCtl) -> Result<(), Remo
         .list(path, 1000, &|| ctl.cancelled(), &mut |batch| {
             names.extend(batch.into_iter().map(|e| e.name.to_string()));
         })
-        .map_err(|e| RemoteError::Other(format!("{e:?}")))?;
+        .map_err(RemoteError::from)?;
     for name in names {
         delete_all(session, &join(path, &name), ctl)?;
     }
