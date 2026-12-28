@@ -699,7 +699,7 @@ fn a_connection_of_a_day_takes_what_its_address_says() {
         panic!("{ftp:?}")
     };
     assert_eq!(
-        (host.as_str(), *port, *anonymous),
+        (host.as_str(), tls.port(*port), *anonymous),
         ("ftp.exemple.org", 21, true)
     );
     assert_eq!(

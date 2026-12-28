@@ -497,7 +497,7 @@ fn same_server(c: &Connection, address: &Address) -> bool {
             user,
             tls,
             ..
-        } => (host, *port, user, tls.default_port()),
+        } => (host, tls.port(*port), user, tls.default_port()),
         ConnectionSettings::S3 { .. } | ConnectionSettings::Smb { .. } => return false,
     };
     c.kind() == address.kind

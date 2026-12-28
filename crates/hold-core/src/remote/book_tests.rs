@@ -522,12 +522,12 @@ fn ftp_book(tls: &str, port: Option<u16>) -> (Book, ConnectionId, u16) {
         written["port"] = port.into();
     }
     let c = Connection::read(&written).unwrap();
-    let ConnectionSettings::Ftp { port, .. } = c.settings else {
+    let ConnectionSettings::Ftp { port, tls, .. } = c.settings else {
         panic!("{c:?}")
     };
     let mut book = Book::default();
     let id = book.create(c).unwrap();
-    (book, id, port)
+    (book, id, tls.port(port))
 }
 
 fn on(book: &Book, address: &str) -> Option<ConnectionId> {
@@ -587,9 +587,40 @@ fn explicit_ftps_without_a_port_is_on_21() {
     assert!(matches!(
         typed.settings,
         ConnectionSettings::Ftp {
-            port: 21,
+            port: None,
             tls: FtpTls::Explicit,
             ..
         }
     ));
+}
+
+/// A port never written stays unwritten: saved, read back and written again, it is still the
+/// encryption's, so that choosing implicit FTPS later moves it to 990 (rule 1); a port written,
+/// `:21` included, stays written whatever the encryption (lead, from dev-back2's note on PR 12).
+#[test]
+fn an_unwritten_ftp_port_follows_the_encryption_after_saving() {
+    let (book, id, port) = ftp_book("explicit", None);
+    assert_eq!(port, 21);
+    let saved = book.find(id).unwrap();
+    let written = saved.write();
+    assert!(written.get("port").is_none(), "{written}");
+    let mut again = Connection::read(&written).unwrap();
+    let ConnectionSettings::Ftp { port, tls, .. } = &mut again.settings else {
+        panic!("{again:?}")
+    };
+    assert_eq!(*port, None);
+    *tls = FtpTls::Implicit;
+    assert_eq!(tls.port(*port), 990);
+    assert_eq!(again.server(), "ftp://moi@srv.exemple.lan:990");
+    // written: kept, and written again
+    let (book, id, port) = ftp_book("explicit", Some(21));
+    assert_eq!(port, 21);
+    let written = book.find(id).unwrap().write();
+    assert_eq!(written["port"], 21);
+    let mut again = Connection::read(&written).unwrap();
+    let ConnectionSettings::Ftp { port, tls, .. } = &mut again.settings else {
+        panic!("{again:?}")
+    };
+    *tls = FtpTls::Implicit;
+    assert_eq!(tls.port(*port), 21);
 }

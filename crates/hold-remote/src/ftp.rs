@@ -106,6 +106,8 @@ impl Params {
                 why: texts::NOT_FTP.into(),
             });
         };
+        // (an unwritten port is the encryption's, 21 or 990, worked out now: rule 5)
+        let port = &tls.port(*port);
         // (no user is « Anonyme », as an address typed without one: decision 165)
         let anonymous = *anonymous || user.is_empty();
         Ok(Self {

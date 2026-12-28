@@ -64,7 +64,7 @@ fn connection(host: &str, port: u16, user: &str, tls: FtpTls, passive: bool) -> 
     let mut c = Connection::new(ConnectionId::Typed(1), "ovh-perso", RemoteKind::Ftp);
     c.settings = ConnectionSettings::Ftp {
         host: host.into(),
-        port,
+        port: Some(port),
         user: user.into(),
         anonymous: user.is_empty(),
         tls,

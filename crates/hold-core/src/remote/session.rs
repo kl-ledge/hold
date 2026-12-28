@@ -161,8 +161,9 @@ impl Connection {
     pub fn target(&self) -> String {
         match &self.settings {
             ConnectionSettings::Smb { share, .. } => share.clone(),
-            ConnectionSettings::Sftp { port, .. } | ConnectionSettings::Ftp { port, .. } => {
-                format!("{}:{port}", self.user_at())
+            ConnectionSettings::Sftp { port, .. } => format!("{}:{port}", self.user_at()),
+            ConnectionSettings::Ftp { port, tls, .. } => {
+                format!("{}:{}", self.user_at(), tls.port(*port))
             }
             ConnectionSettings::S3 { .. } => self.host(),
         }

@@ -43,6 +43,13 @@ impl FtpTls {
             Self::Explicit | Self::None => 21,
         }
     }
+
+    /// The port a session uses: `port` when one was written (`:21` included), else its
+    /// [default](Self::default_port), worked out at each use so that changing the encryption
+    /// still moves an unwritten port between 21 and 990.
+    pub fn port(self, port: Option<u16>) -> u16 {
+        port.unwrap_or(self.default_port())
+    }
 }
 
 /// Which S3 service.
@@ -103,8 +110,9 @@ pub enum ConnectionSettings {
     Ftp {
         /// The host.
         host: String,
-        /// [`FtpTls::default_port`] when none is written: 21, or 990 in implicit FTPS.
-        port: u16,
+        /// The port written, if one was (`:21` included); `None` uses [`FtpTls::port`]'s
+        /// default at each use, 21 or 990 in implicit FTPS, never written down.
+        port: Option<u16>,
         /// The user; empty with `anonymous`.
         user: String,
         /// « Anonyme ».
@@ -164,7 +172,7 @@ impl ConnectionSettings {
             },
             RemoteKind::Ftp => Self::Ftp {
                 host: String::new(),
-                port: 21,
+                port: None,
                 user: String::new(),
                 anonymous: false,
                 tls: FtpTls::Explicit,
@@ -263,7 +271,7 @@ impl Connection {
                 } else {
                     FtpTls::None
                 };
-                *port = a.port.unwrap_or(tls.default_port());
+                *port = a.port;
             }
             ConnectionSettings::S3 { bucket, .. } => *bucket = a.host.clone(),
             ConnectionSettings::Smb { .. } => {}
@@ -306,8 +314,12 @@ impl Connection {
                 host, port, user, ..
             } => format!("sftp://{user}@{host}:{port}"),
             ConnectionSettings::Ftp {
-                host, port, user, ..
-            } => format!("ftp://{user}@{host}:{port}"),
+                host,
+                port,
+                user,
+                tls,
+                ..
+            } => format!("ftp://{user}@{host}:{}", tls.port(*port)),
             ConnectionSettings::S3 {
                 service,
                 endpoint,
@@ -374,7 +386,11 @@ impl Connection {
                 };
                 ConnectionSettings::Ftp {
                     host: text("host"),
-                    port: port(tls.default_port()),
+                    port: o
+                        .get("port")
+                        .and_then(Value::as_u64)
+                        .and_then(|p| u16::try_from(p).ok())
+                        .filter(|p| *p > 0),
                     user: text("user"),
                     anonymous: flag("anonymous", false),
                     tls,
@@ -471,7 +487,10 @@ impl Connection {
                 passive,
             } => {
                 put("host", host.clone().into());
-                put("port", (*port).into());
+                // (no port written: none in the file nor in the form, the default at use)
+                if let Some(port) = port {
+                    put("port", (*port).into());
+                }
                 put("user", user.clone().into());
                 put("anonymous", (*anonymous).into());
                 let tls = match tls {
@@ -548,8 +567,10 @@ impl Connection {
                     ));
                 }
             }
-            ConnectionSettings::Sftp { host: h, port, .. }
-            | ConnectionSettings::Ftp { host: h, port, .. } => host(h, *port, &mut errors),
+            ConnectionSettings::Sftp { host: h, port, .. } => host(h, *port, &mut errors),
+            ConnectionSettings::Ftp {
+                host: h, port, tls, ..
+            } => host(h, tls.port(*port), &mut errors),
             ConnectionSettings::S3 { .. } => {}
         }
         errors
@@ -743,7 +764,7 @@ mod tests {
         let c = Connection::read(&json!({"id": "c1", "kind": "ftp", "port": 70000})).unwrap();
         assert!(matches!(
             c.settings,
-            ConnectionSettings::Ftp { port: 21, .. }
+            ConnectionSettings::Ftp { port: None, .. }
         ));
     }
 

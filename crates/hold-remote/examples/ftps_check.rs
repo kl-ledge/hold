@@ -36,7 +36,7 @@ fn main() -> ExitCode {
     let mut c = Connection::new(ConnectionId::Typed(1), "essai", RemoteKind::Ftp);
     c.settings = ConnectionSettings::Ftp {
         host: host.clone(),
-        port,
+        port: Some(port),
         user: String::new(),
         anonymous: true,
         tls,
