@@ -18,7 +18,8 @@ const OLD_ICON = (
  * and « Supprimer les N anciens… » on a group of more than one. ↑ ↓ choose, Entrée opens the folder, Suppr deletes the
  * old file chosen.
  * @param props - `groups`, the snapshot's `keptOld`; `locked`, settings.json does not read (nothing here writes it);
- * `close`, closes the window (« Ouvrir le dossier » closes Paramètres, like « Ouvrir dans le volet »).
+ * `close`, closes the window (« Ouvrir le dossier » closes Paramètres, like « Ouvrir dans le volet »; « Supprimer… »
+ * too, its confirmation being the files window's).
  * @returns The section's list, or its empty state.
  */
 export function KeptOldSection({ groups, locked, close }: { groups: readonly KeptOldGroup[]; locked: boolean; close: () => void }) {
@@ -41,7 +42,11 @@ export function KeptOldSection({ groups, locked, close }: { groups: readonly Kep
     );
   }
 
-  const remove = (which: string[]) => send("kept_old_delete", keptOldDelete(which));
+  // « Supprimer définitivement » opens in the files window: Paramètres closes so that it shows (pilot-lead, 16:28Z)
+  const remove = (which: string[]) => {
+    send("kept_old_delete", keptOldDelete(which));
+    close();
+  };
   const openFolder = (id: string) => {
     send("kept_old_open_folder", keptOldOpenFolder(id));
     close();

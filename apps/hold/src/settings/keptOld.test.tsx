@@ -54,20 +54,20 @@ test("by server, the most recent first; « Supprimer les N anciens… » only on
   expect(cards[0]!.getAttribute("aria-current")).toBe("true");
 });
 
-test("« Supprimer… », « Supprimer les 3 anciens… » and « Ouvrir le dossier », which closes Paramètres", () => {
+test("« Supprimer… », « Supprimer les 3 anciens… » and « Ouvrir le dossier » each close Paramètres", () => {
   const close = vi.fn();
   render(<KeptOldSection groups={GROUPS} locked={false} close={close} />);
   const cards = screen.getAllByRole("listitem");
   fireEvent.click(within(cards[1]!).getByRole("button", { name: "Supprimer…" }));
   fireEvent.click(screen.getByRole("button", { name: "Supprimer les 3 anciens…" }));
-  expect(close).not.toHaveBeenCalled();
+  expect(close).toHaveBeenCalledTimes(2);
   fireEvent.click(within(cards[3]!).getByRole("button", { name: "Ouvrir le dossier" }));
   expect(calls).toEqual([
     ["delete", ["2"]],
     ["delete", ["1", "2", "3"]],
     ["openFolder", "4"],
   ]);
-  expect(close).toHaveBeenCalledTimes(1);
+  expect(close).toHaveBeenCalledTimes(3);
 });
 
 test("↑ ↓ choose, Suppr deletes the old file chosen, Entrée opens its folder", () => {
@@ -86,7 +86,7 @@ test("↑ ↓ choose, Suppr deletes the old file chosen, Entrée opens its folde
     ["delete", ["2"]],
     ["openFolder", "2"],
   ]);
-  expect(close).toHaveBeenCalledTimes(1);
+  expect(close).toHaveBeenCalledTimes(2);
 });
 
 test("empty: its sentence, no list", () => {

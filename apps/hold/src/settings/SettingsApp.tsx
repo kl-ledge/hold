@@ -31,8 +31,8 @@ export function SettingsApp() {
       connections={snapshot.connections}
       offered={snapshot.offeredKinds}
       openIn={openIn}
-      keptOld={snapshot.keptOld}
-      unsent={snapshot.unsent}
+      keptOld={snapshot.keptOld ?? []}
+      unsent={snapshot.unsent ?? []}
       question={snapshot.ops.question}
     />
   );
