@@ -34,7 +34,7 @@ Tried: the tests on Linux and on Windows in CI; the remote tests against Samba, 
 
 ### Fixes
 
-- Paramètres › Affichage › Étiquettes lists and renames the tags again (the window was not allowed to ask)
+- Paramètres › Affichage › Étiquettes lists and renames the tags (the window was not allowed to ask since 0.9.10)
 
 ### Known limits
 
