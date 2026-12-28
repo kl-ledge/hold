@@ -144,7 +144,7 @@ Le compte, le mot de passe et l'adresse de chaque serveur sont donnés à celui 
 | 5.16 | Clés d'accès, identifiant de clé inconnu | « Clé d'accès refusée par s3-compat : vérifiez-la dans la connexion. », rien n'est redemandé, la connexion ne s'ouvre pas | |
 | 5.17 | « Profil AWS » dont la clé est refusée (fichier `.aws` de test) | « Clé du profil default refusée par s3-compat : vérifiez-la dans C:\Users\…\.aws\credentials. » (le chemin réel lu, seul en Geist Mono) ; aucune fenêtre de clé secrète | |
 | 5.18 | Bucket indiqué que le compte n'a pas le droit de lire | « Accès refusé : s3://s3-compat/<bucket> » en ligne d'alerte, la connexion ne s'ouvre pas | |
-| 5.19 | Même formulaire Amazon S3 : coller une adresse Amazon de bucket | La région se remplit seule (même raison que 5.2b) | |
+| 5.19 | Même formulaire Amazon S3 : coller `s3://<bucket>` d'un bucket Amazon public existant (accès internet nécessaire : Hold envoie un seul `HEAD` à `s3.amazonaws.com`, sans compte) | La région se remplit seule, et c'est celle que rend `curl.exe -sI https://s3.amazonaws.com/<bucket>` (en-tête `x-amz-bucket-region`). Le nom du bucket ne s'écrit ni ici ni dans le rapport. Sans internet : non vérifié, avec la raison | |
 
 ## 6. TLS et certificat (FTPS, S3)
 
