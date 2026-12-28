@@ -438,3 +438,53 @@ test("Connexions without a connection says how to make one", () => {
   const { container } = render(<Sidebar {...props} view={filled({}, { sections: [section("connections")] })} />);
   expect(container.querySelector('section[aria-label="Connexions"] .hold-side-empty')?.textContent).toBe("Aucune connexion. « + » en crée une.");
 });
+
+test("Connexions: those without a group first, then each group under a row that folds it; folded, it is lit for its connection", () => {
+  const made = (id: string, name: string, group: string | null, kind: "sftp" | "s3" = "sftp") => ({
+    id,
+    name,
+    kind,
+    group,
+    address: `${name}.exemple.fr`,
+    letter: null,
+    inDrives: false,
+    ftps: false,
+  });
+  const connections = {
+    list: [
+      made("c1", "vps-prod", null),
+      made("c2", "depot", "Travail"),
+      made("c3", "sauvegarde", "Travail"),
+      made("c4", "nas", "Perso"),
+      made("c5", "photos", "Images", "s3"),
+    ],
+    // (an empty group, and one whose only connection is of a kind not offered, draw nothing)
+    groups: ["Travail", "Perso", "Images", "Vide"],
+    sessions: [],
+    trial: null,
+  };
+  const { container, getByRole } = render(
+    <Sidebar
+      {...props}
+      view={filled({ lit: "connection:c3" }, { sections: [section("connections")] })}
+      connections={connections}
+      offeredKinds={["sftp"]}
+    />,
+  );
+  const part = container.querySelector<HTMLElement>('section[aria-label="Connexions"]')!;
+  expect(names(part)).toEqual(["vps-prod", "Travail", "depot", "sauvegarde", "Perso", "nas"]);
+  const indents = [...part.querySelectorAll<HTMLElement>(".hold-side-row")].map((r) => r.style.paddingLeft);
+  expect(indents).toEqual(["8px", "8px", "26px", "26px", "8px", "26px"]);
+  const group = getByRole("button", { name: "Travail" });
+  expect(group.getAttribute("aria-expanded")).toBe("true");
+  expect(group.classList.contains("is-current")).toBe(false);
+  fireEvent.click(group);
+  // (the other group stays unfolded)
+  expect(names(part)).toEqual(["vps-prod", "Travail", "Perso", "nas"]);
+  expect(group.getAttribute("aria-expanded")).toBe("false");
+  expect(group.classList.contains("is-current")).toBe(true);
+  // (folding opens nothing)
+  expect(sent("connection_open")).toEqual([]);
+  fireEvent.click(group);
+  expect(names(part)).toEqual(["vps-prod", "Travail", "depot", "sauvegarde", "Perso", "nas"]);
+});

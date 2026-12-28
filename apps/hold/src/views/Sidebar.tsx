@@ -12,7 +12,18 @@ import {
 import { intents, settingsApply, favoriteEdit } from "../lib/ipc";
 import { send } from "../lib/send";
 import { kindWords, shownConnections } from "../lib/remote";
-import type { ConnectionsView, DriveView, FavoriteView, FolderId, RemoteKind, SectionId, SidebarChange, SidebarView, TabId } from "../lib/snapshot";
+import type {
+  ConnectionsView,
+  ConnectionView,
+  DriveView,
+  FavoriteView,
+  FolderId,
+  RemoteKind,
+  SectionId,
+  SidebarChange,
+  SidebarView,
+  TabId,
+} from "../lib/snapshot";
 import { KIND_ICONS } from "./DrivesMenu";
 
 /** The sections' titles (mockup `SECTIONS`). */
@@ -189,6 +200,8 @@ export function Sidebar({
   const { settings, lit } = view;
   // the favourites' groups unfolded, by address: for the session, folded at launch (plan, decision 5)
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+  // the connections' groups folded, by name: unfolded each time the bar shows, so that every connection does
+  const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set());
   const [menu, setMenu] = useState<Menu | null>(null);
   // the width while the edge is dragged; Rust has it once let go
   const [dragged, setDragged] = useState<number | null>(null);
@@ -234,33 +247,36 @@ export function Sidebar({
       {more}
     </button>
   );
+  /** A set with `key` in it, or without it when it was. */
+  const toggled = (now: ReadonlySet<string>, key: string): ReadonlySet<string> => {
+    const next = new Set(now);
+    if (!next.delete(key)) next.add(key);
+    return next;
+  };
+  const groupRow = (key: string, name: string, tip: string, unfolded: boolean, stands: boolean, depth: number, onFold: () => void) => (
+    <button
+      key={key}
+      type="button"
+      tabIndex={-1}
+      className={`hold-side-row${stands ? " is-current" : ""}`}
+      aria-expanded={unfolded}
+      title={tip}
+      style={{ paddingLeft: 8 + depth * 18 }}
+      onClick={onFold}
+    >
+      <Chevron size={12} />
+      <span className="hold-side-name">{name}</span>
+    </button>
+  );
   const tree = (rows: readonly FavoriteView[], depth: number, trail: string): ReactNode[] =>
     rows.flatMap((f, i) => {
       const at = `${trail}${i}`;
       if (f.items === null) return f.path === null ? [] : [row(`favorite:${at}`, f.path, f.name, <Folder />, depth)];
       const unfolded = open.has(at);
       // folded, the group stands for the favourite lit in it
-      const stands = !unfolded && lit?.startsWith(`favorite:${at}/`) ? " is-current" : "";
+      const stands = !unfolded && lit?.startsWith(`favorite:${at}/`) === true;
       return [
-        <button
-          key={`group:${at}`}
-          type="button"
-          tabIndex={-1}
-          className={`hold-side-row${stands}`}
-          aria-expanded={unfolded}
-          title={f.tip}
-          style={{ paddingLeft: 8 + depth * 18 }}
-          onClick={() =>
-            setOpen((now) => {
-              const next = new Set(now);
-              if (!next.delete(at)) next.add(at);
-              return next;
-            })
-          }
-        >
-          <Chevron size={12} />
-          <span className="hold-side-name">{f.name}</span>
-        </button>,
+        groupRow(`group:${at}`, f.name, f.tip, unfolded, stands, depth, () => setOpen((now) => toggled(now, at))),
         ...(unfolded ? tree(f.items, depth + 1, `${at}/`) : []),
       ];
     });
@@ -301,7 +317,7 @@ export function Sidebar({
       const list = connections === null ? [] : shownConnections(connections, offeredKinds);
       // (design-ux, PR 6: the « + » is the bar's only way to make one, as for Favoris)
       if (list.length === 0) return empty("Aucune connexion. « + » en crée une.");
-      return list.map((c) => (
+      const connection = (c: ConnectionView, depth: number) => (
         <button
           key={`connection:${c.id}`}
           type="button"
@@ -309,7 +325,7 @@ export function Sidebar({
           className={`hold-side-row${isLit(`connection:${c.id}`)}`}
           title={`${c.name} · ${c.address}`}
           data-connection={c.id}
-          style={{ paddingLeft: 8 }}
+          style={{ paddingLeft: 8 + depth * 18 }}
           onClick={(event) => openConnection(c.id, event.ctrlKey ? "tab" : "here")}
           onAuxClick={(event) => {
             if (event.button === 1) openConnection(c.id, "tab");
@@ -319,7 +335,22 @@ export function Sidebar({
           <span className="hold-side-name">{c.name}</span>
           <span className="hold-side-free">{kindWords(c)}</span>
         </button>
-      ));
+      );
+      // (Rust's order, as in the drives' window: those without a group, then each group; a group with none shown has no row)
+      const groups = [...new Set(list.flatMap((c) => (c.group === null ? [] : [c.group])))];
+      return [
+        ...list.filter((c) => c.group === null).map((c) => connection(c, 0)),
+        ...groups.flatMap((g) => {
+          const inside = list.filter((c) => c.group === g);
+          const unfolded = !closed.has(g);
+          // (folded, it stands for its connection lit, as a favourites' group does)
+          const stands = !unfolded && inside.some((c) => lit === `connection:${c.id}`);
+          return [
+            groupRow(`connections:${g}`, g, g, unfolded, stands, 0, () => setClosed((now) => toggled(now, g))),
+            ...(unfolded ? inside.map((c) => connection(c, 1)) : []),
+          ];
+        }),
+      ];
     },
   };
 
