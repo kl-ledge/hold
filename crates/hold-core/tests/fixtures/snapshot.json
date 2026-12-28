@@ -1569,5 +1569,9 @@
     "folders": [],
     "recents": [],
     "lit": "favorite:0/0"
-  }
+  },
+  "unsent": [],
+  "unsentShown": false,
+  "unsentTitle": null,
+  "unsentCurrent": null
 }
