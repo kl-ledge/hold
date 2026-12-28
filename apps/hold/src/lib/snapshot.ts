@@ -1079,6 +1079,12 @@ export interface ConnectionView {
   group: string | null;
   /** Its line under the name in the drives' window (`deploy@vps-prod.exemple.fr`, `photos-famille · eu-west-3`). Never a secret. */
   address: string;
+  /** An SMB share's drive letter (`Z:`), shown with its kind; `null` otherwise. */
+  letter: string | null;
+  /** Windows has that letter on the share: a drive of LECTEURS, not in CONNEXIONS (spec l. 82). */
+  inDrives: boolean;
+  /** An FTP connection that encrypts (FTPS explicit or implicit): « FTPS »; « FTP » for plain FTP. */
+  ftps: boolean;
 }
 
 /** How a remote connection's session is: connecting at a step (as the kind words it), open, slow, lost with the tries made (3: only « Reconnecter » is left). */
@@ -1204,7 +1210,7 @@ export interface FormAnswer {
   gone: boolean;
 }
 
-export type SectionId = "favorites" | "folders" | "drives" | "recents";
+export type SectionId = "favorites" | "folders" | "drives" | "recents" | "connections";
 /** One of Windows' folders the sidebar may show. */
 export type FolderId = "desktop" | "documents" | "downloads" | "pictures" | "music" | "videos";
 /** A section of the sidebar: Paramètres' box (`shown`) and its title folded in the bar. */

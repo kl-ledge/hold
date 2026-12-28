@@ -115,6 +115,7 @@ export const intents = {
   driveOpen: (tab: TabId, root: string) => intent<void>("drive_open", { tab, root }),
   /** A connection of the drives' window: it opens in the pane whose active tab is `tab`, at its start folder. */
   connectionOpen: (tab: TabId, id: string) => intent<void>("connection_open", { tab, id }),
+  connectionOpenTab: (tab: TabId, id: string) => intent<void>("connection_open_tab", { tab, id }),
   /** Suppr on a connection of the drives' window: the question asked before removing it, `null` for a connection gone. */
   connectionDeleteQuestion: (id: string) => invoke<string | null>("connection_delete_question", { id }),
   /** The box of that question for an SMB connection (« Oublier aussi le mot de passe de nas retenu par Windows »), `null` for another kind. */

@@ -203,3 +203,169 @@ fn cards_and_the_copy_window_write_a_server_as_its_address() {
     );
     assert_eq!(core.replaced_is_lost(Some(&field(r"E:\Sauvegarde\"))), None);
 }
+
+/// Connexions in the sidebar (PR 6): offered with a remote kind, its row lit when the active pane
+/// is on the connection; left out of the bar and of Paramètres while no kind is offered.
+#[test]
+fn the_sidebar_offers_connexions_and_lights_the_pane_s_connection() {
+    use crate::settings::SectionId;
+    let ids = |core: &Core| -> Vec<SectionId> {
+        (core.snapshot().sidebar.settings.sections.iter())
+            .map(|s| s.id)
+            .collect()
+    };
+    let mut core = opened(vps(), RemoteKind::Sftp, "/var/www/site", vec![]);
+    assert!(ids(&core).contains(&SectionId::Connections));
+    assert_eq!(core.snapshot().sidebar.lit, None, "unchecked by default");
+    core.apply_setting(SettingChange::SidebarSectionShown(SectionSwitch {
+        id: SectionId::Connections,
+        on: true,
+    }));
+    assert_eq!(
+        core.snapshot().sidebar.lit.as_deref(),
+        Some("connection:c1")
+    );
+
+    // no remote kind offered (SMB is, since PR 5): no Connexions section
+    let plain = Core::new(
+        Settings::default(),
+        PathBuf::from(r"D:\Projets"),
+        Env {
+            offered: &[],
+            ..Env::plain()
+        },
+    );
+    assert!(!ids(&plain).contains(&SectionId::Connections));
+    let view = plain.settings_view();
+    let has = |p: &crate::settings::Prefs| {
+        (p.sidebar.known_sections().iter()).any(|s| s.id == SectionId::Connections)
+    };
+    assert!(!has(&view.values.prefs) && !has(&view.defaults.prefs));
+}
+
+/// An SMB connection with a letter says it (« SMB · Z: ») and, once Windows has that letter on
+/// its share, is a drive of LECTEURS only (spec l. 82, design-ux, PR 6); the letter on another
+/// share, or no letter, leaves it in CONNEXIONS.
+#[test]
+fn an_smb_connection_whose_letter_is_connected_is_a_drive() {
+    use crate::drive::{Drive, DriveKind};
+    let settings = Settings {
+        connections: json!([
+            { "id": "c1", "name": "photos", "kind": "smb", "share": r"\\nas\photos",
+              "account": "windows", "letter": "z" },
+            { "id": "c2", "name": "films", "kind": "smb", "share": r"\\nas\films" },
+        ]),
+        ..Settings::default()
+    };
+    let env = Env {
+        secrets: Arc::new(MemoryStore::default()),
+        offered: &[RemoteKind::Smb],
+        ..Env::plain()
+    };
+    let mut core = Core::new(settings, PathBuf::from(r"D:\Projets"), env);
+    let view = |core: &Core| {
+        (core.snapshot().connections.list.iter())
+            .map(|c| (c.letter.clone(), c.in_drives))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(view(&core), [(Some("Z:".into()), false), (None, false)]);
+    let z = |share: &str| Drive {
+        root: PathBuf::from(r"Z:\"),
+        letter: 'Z',
+        label: String::new(),
+        kind: DriveKind::Network,
+        total: 0,
+        free: 0,
+        no_media: false,
+        share: Some(share.into()),
+    };
+    core.set_drives(vec![z(r"\\NAS\photos")]);
+    assert_eq!(view(&core), [(Some("Z:".into()), true), (None, false)]);
+    core.set_drives(vec![z(r"\\nas\autre")]);
+    assert_eq!(
+        view(&core)[0],
+        (Some("Z:".into()), false),
+        "Z: on another share"
+    );
+}
+
+/// The sidebar lights an SMB connection's row while the active pane is on its share or under it
+/// (spec of the sidebar l.56; review-qa, PR 6 M1), not while its letter is a drive of LECTEURS.
+#[test]
+fn the_sidebar_lights_an_smb_connection_on_its_share() {
+    use crate::drive::{Drive, DriveKind};
+    use crate::settings::SectionId;
+    let settings = Settings {
+        connections: json!([
+            { "id": "c1", "name": "films", "kind": "smb", "share": r"\\nas\films" },
+            { "id": "c2", "name": "photos", "kind": "smb", "share": r"\\nas\photos",
+              "account": "windows", "letter": "z" },
+        ]),
+        ..Settings::default()
+    };
+    let env = Env {
+        secrets: Arc::new(MemoryStore::default()),
+        offered: &[RemoteKind::Smb],
+        ..Env::plain()
+    };
+    let mut core = Core::new(settings, PathBuf::from(r"D:\Projets"), env);
+    core.apply_setting(SettingChange::SidebarSectionShown(SectionSwitch {
+        id: SectionId::Connections,
+        on: true,
+    }));
+    let lit_at = |core: &mut Core, at: &str| {
+        let tab = super::tests::tab_view(core).id;
+        core.navigate(tab, at);
+        assert_eq!(super::tests::tab_view(core).path, at, "the pane went there");
+        core.snapshot().sidebar.lit
+    };
+    assert_eq!(
+        lit_at(&mut core, r"\\nas\films").as_deref(),
+        Some("connection:c1")
+    );
+    assert_eq!(
+        lit_at(&mut core, r"\\NAS\Films\2024").as_deref(),
+        Some("connection:c1"),
+        "under it, any case"
+    );
+    assert_eq!(
+        lit_at(&mut core, r"\\nas\photos\x").as_deref(),
+        Some("connection:c2")
+    );
+    assert_eq!(lit_at(&mut core, r"\\nas\autre"), None);
+    // c2's letter connected to its share: a drive of LECTEURS, its row is not lit
+    core.set_drives(vec![Drive {
+        root: PathBuf::from(r"Z:\"),
+        letter: 'Z',
+        label: String::new(),
+        kind: DriveKind::Network,
+        total: 0,
+        free: 0,
+        no_media: false,
+        share: Some(r"\\nas\photos".into()),
+    }]);
+    assert_ne!(
+        lit_at(&mut core, r"\\nas\photos").as_deref(),
+        Some("connection:c2")
+    );
+}
+
+/// An FTP connection that encrypts is « FTPS » in the sidebar and the drives' window, a plain one
+/// « FTP » (spec l.169, design-ux, PR 6): the snapshot says which.
+#[test]
+fn an_ftp_connection_says_whether_it_encrypts() {
+    let settings = Settings {
+        connections: json!([
+            { "id": "c1", "name": "ovh-perso", "kind": "ftp", "host": "ftp.exemple.fr" },
+            { "id": "c2", "name": "vieux", "kind": "ftp", "host": "ftp.exemple.fr", "tls": "implicit" },
+            { "id": "c3", "name": "clair", "kind": "ftp", "host": "ftp.exemple.fr", "tls": "none" },
+            { "id": "c4", "name": "vps", "kind": "sftp", "host": "vps.exemple.fr" },
+        ]),
+        ..Settings::default()
+    };
+    let core = Core::new(settings, PathBuf::from(r"D:\Projets"), Env::plain());
+    let ftps: Vec<_> = (core.snapshot().connections.list.iter())
+        .map(|c| c.ftps)
+        .collect();
+    assert_eq!(ftps, [true, true, false, false]);
+}

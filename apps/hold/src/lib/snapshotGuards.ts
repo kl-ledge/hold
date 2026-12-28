@@ -1210,7 +1210,7 @@ export function isSnapshot(value: unknown): value is Snapshot {
   );
 }
 
-const SECTION_IDS = ["favorites", "folders", "drives", "recents"];
+const SECTION_IDS = ["favorites", "folders", "drives", "recents", "connections"];
 const FOLDER_IDS = ["desktop", "documents", "downloads", "pictures", "music", "videos"];
 
 /** The sidebar: its settings (the known sections only), Windows' folders, the recents, the row lit. */

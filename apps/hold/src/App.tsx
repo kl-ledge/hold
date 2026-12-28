@@ -722,6 +722,10 @@ export function App() {
             onDone={closeOver}
             onHide={hideSidebar}
             onSettings={() => act("settings")}
+            connections={snapshot.connections}
+            offeredKinds={snapshot.offeredKinds}
+            // (« + »: Paramètres › Connexions on a new connection, as « Nouvelle connexion… » of the drives' window)
+            onNewConnection={() => send("settings_go_connections", intents.settingsGoConnections({ kind: "new" }))}
           />
         )}
         <div className="hold-body">

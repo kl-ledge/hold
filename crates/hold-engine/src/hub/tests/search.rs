@@ -123,6 +123,7 @@ fn drive(letter: char) -> Drive {
         total: 1000,
         free: 10,
         no_media: false,
+        share: None,
     }
 }
 
