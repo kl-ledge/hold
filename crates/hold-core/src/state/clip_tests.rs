@@ -613,8 +613,7 @@ fn several_entries_tick_only_the_colours_all_of_them_have() {
     mark(&mut core, "a.txt");
     mark(&mut core, "b.txt");
     let fx = right_click(&mut core, MenuAt::Selection);
-    // (« Comparer les deux fichiers » is above, on two files)
-    let ticks = labels(&menu_of(&fx).more[1].children);
+    let ticks = labels(&menu_of(&fx).more[0].children);
     assert_eq!(&ticks[..4], ["✓Rouge", "Orange", "Jaune", "Vert"]);
 }
 
