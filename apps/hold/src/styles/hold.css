@@ -2726,16 +2726,14 @@ input:focus-visible {
   accent-color: var(--at-coral);
 }
 
-/* What a remote session asks (MotDePasse, HoteInconnu, Empreinte): 460 px for the secret, 500 px with the keys' box; the
-   coral triangle before the title of a key that changed; the box in Geist Mono 12 px on the well, its labels in Geist. */
+/* What a remote session asks (MotDePasse, HoteInconnu, Empreinte): 460 px for the secret, 500 px with the keys' box,
+   fixed as in the mockups (a longer subject wraps); the coral triangle before the title of a key that changed; the box in Geist Mono 12 px on the well, its labels in Geist. */
 .hold-modal.is-remote {
-  width: fit-content;
-  min-width: 460px;
-  max-width: 520px;
+  width: 460px;
 }
 
 .hold-modal.is-remote.has-keys {
-  min-width: 500px;
+  width: 500px;
 }
 
 .hold-modal.is-remote .hold-modal-title {
