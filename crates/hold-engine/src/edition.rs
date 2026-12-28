@@ -1,6 +1,6 @@
 //! The copies of remote files being changed (F4, « Copies temporaires et F4 » of the remote
-//! sources' spec): `%LOCALAPPDATA%\Hold\Édition\<id d'édition>\`, one folder per edition, which
-//! the sweep of the temporary copies never touches.
+//! sources' spec, decision 168): `%LOCALAPPDATA%\dev.hold.app\Édition\<id d'édition>\`, one
+//! folder per edition, which the sweep of the temporary copies never touches.
 //!
 //! Each folder holds the copy, its journal `edition.json` and `.instance`, which the Hold that
 //! made it keeps locked while it runs. The journal is written beside, flushed, then put in place
@@ -334,7 +334,7 @@ pub struct Kept {
     pub files: Vec<(String, Option<u64>)>,
 }
 
-/// All the editions, in `%LOCALAPPDATA%\Hold\Édition`.
+/// All the editions, in `%LOCALAPPDATA%\dev.hold.app\Édition`.
 #[derive(Debug, Clone)]
 pub struct Editions {
     root: PathBuf,

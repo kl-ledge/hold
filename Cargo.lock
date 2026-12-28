@@ -2243,6 +2243,7 @@ dependencies = [
  "hold-core",
  "hold-engine",
  "hold-mcp",
+ "hold-remote",
  "hold-win",
  "serde_json",
  "tauri",
@@ -2326,6 +2327,8 @@ dependencies = [
  "hold-engine",
  "russh",
  "russh-sftp",
+ "rustls",
+ "rustls-platform-verifier",
  "sha2 0.10.9",
  "tokio",
 ]

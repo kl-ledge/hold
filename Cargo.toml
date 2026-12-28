@@ -15,6 +15,7 @@ all = { level = "deny", priority = -1 }
 hold-archive = { path = "crates/hold-archive" }
 hold-core = { path = "crates/hold-core" }
 hold-engine = { path = "crates/hold-engine" }
+hold-remote = { path = "crates/hold-remote" }
 hold-win = { path = "crates/hold-win" }
 # (hold-mcp: the dates agents give and read; rmcp has it already)
 jiff = { version = "1", default-features = false, features = ["std"] }
