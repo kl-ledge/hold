@@ -2238,7 +2238,7 @@ dependencies = [
 
 [[package]]
 name = "hold"
-version = "0.9.10"
+version = "0.9.11"
 dependencies = [
  "hold-core",
  "hold-engine",
@@ -2255,7 +2255,7 @@ dependencies = [
 
 [[package]]
 name = "hold-archive"
-version = "0.9.10"
+version = "0.9.11"
 dependencies = [
  "bzip2",
  "chrono",
@@ -2279,7 +2279,7 @@ dependencies = [
 
 [[package]]
 name = "hold-core"
-version = "0.9.10"
+version = "0.9.11"
 dependencies = [
  "blake3",
  "proptest",
@@ -2293,7 +2293,7 @@ dependencies = [
 
 [[package]]
 name = "hold-engine"
-version = "0.9.10"
+version = "0.9.11"
 dependencies = [
  "anyhow",
  "blake3",
@@ -2308,7 +2308,7 @@ dependencies = [
 
 [[package]]
 name = "hold-mcp"
-version = "0.9.10"
+version = "0.9.11"
 dependencies = [
  "hold-core",
  "hold-win",
@@ -2321,19 +2321,21 @@ dependencies = [
 
 [[package]]
 name = "hold-remote"
-version = "0.9.10"
+version = "0.9.11"
 dependencies = [
  "hold-core",
  "hold-engine",
  "russh",
  "russh-sftp",
+ "rustls",
+ "rustls-platform-verifier",
  "sha2 0.10.9",
  "tokio",
 ]
 
 [[package]]
 name = "hold-win"
-version = "0.9.10"
+version = "0.9.11"
 dependencies = [
  "anyhow",
  "crc32fast",
