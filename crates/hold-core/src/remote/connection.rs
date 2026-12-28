@@ -569,8 +569,19 @@ impl Connection {
             }
             ConnectionSettings::Sftp { host: h, port, .. } => host(h, *port, &mut errors),
             ConnectionSettings::Ftp {
-                host: h, port, tls, ..
-            } => host(h, tls.port(*port), &mut errors),
+                host: h,
+                port,
+                tls,
+                user,
+                anonymous,
+                ..
+            } => {
+                host(h, tls.port(*port), &mut errors);
+                // (« Anonyme » unticked needs a user: design-ux, PR 13, point a)
+                if !anonymous && user.trim().is_empty() {
+                    errors.push(FieldError::new(Field::User, crate::messages::USER_NEEDED));
+                }
+            }
             ConnectionSettings::S3 { .. } => {}
         }
         errors
@@ -630,6 +641,8 @@ pub enum Field {
     Host,
     /// « Port ».
     Port,
+    /// The user (FTP's, in its address).
+    User,
     /// « Partage ».
     Share,
     /// « Groupe ».
@@ -788,6 +801,31 @@ mod tests {
             sftp.field_errors(),
             vec![FieldError::new(Field::Host, "Indiquez un hôte.")]
         );
+        let ftp = |user: &str, anonymous: bool| {
+            let mut c = Connection::new(ConnectionId::Saved(1), "x", RemoteKind::Ftp);
+            if let ConnectionSettings::Ftp {
+                host,
+                user: u,
+                anonymous: a,
+                ..
+            } = &mut c.settings
+            {
+                *host = "ftp.exemple.fr".into();
+                *u = user.into();
+                *a = anonymous;
+            }
+            c.field_errors()
+        };
+        assert_eq!(
+            ftp("", false),
+            vec![FieldError::new(Field::User, "Indiquez un utilisateur.")]
+        );
+        assert_eq!(
+            ftp(" ", false),
+            vec![FieldError::new(Field::User, "Indiquez un utilisateur.")]
+        );
+        assert!(ftp("moi", false).is_empty());
+        assert!(ftp("", true).is_empty(), "« Anonyme » needs no user");
         let mut smb = Connection::new(ConnectionId::Saved(1), "x", RemoteKind::Smb);
         assert_eq!(
             smb.field_errors()[0].text,
