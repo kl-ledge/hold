@@ -260,6 +260,35 @@ fn the_root_lists_the_buckets_or_only_the_fixed_one() {
     );
 }
 
+/// A key the service refuses never opens the session, with or without a fixed bucket
+/// (review-qa, B1): a wrong secret key is asked again, an unknown access key id said. Without
+/// the fix, the account opened as one that may not list its buckets, and a fixed bucket's
+/// refusal was empty.
+#[test]
+#[ignore = "needs MinIO: tools/remote-test/up.sh"]
+fn a_refused_key_never_opens_the_session() {
+    let (_s, b) = bucket("cle");
+    for fixed in ["", b.as_str()] {
+        let wrong = S3
+            .connect(
+                &connection(fixed),
+                Some(&Secret::new("pas-la-bonne-cle")),
+                None,
+                &mut |_| {},
+            )
+            .err();
+        assert_eq!(wrong, Some(Refusal::SecretRefused), "bucket {fixed:?}");
+        let mut unknown = connection(fixed);
+        if let ConnectionSettings::S3 { access_key_id, .. } = &mut unknown.settings {
+            *access_key_id = "inconnue".into();
+        }
+        let unknown = S3
+            .connect(&unknown, Some(&secret()), None, &mut |_| {})
+            .err();
+        assert_eq!(unknown, Some(Refusal::AccessKeyRefused), "bucket {fixed:?}");
+    }
+}
+
 #[test]
 #[ignore = "needs MinIO: tools/remote-test/up.sh"]
 fn a_page_of_a_thousand_is_followed_by_the_next() {

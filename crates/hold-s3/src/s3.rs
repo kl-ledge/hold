@@ -22,6 +22,7 @@ use aws_sdk_s3::config::{Credentials, Region};
 use aws_sdk_s3::error::{ProvideErrorMetadata, SdkError};
 use aws_sdk_s3::primitives::ByteStream;
 use aws_sdk_s3::types::{BucketVersioningStatus, CompletedMultipartUpload, CompletedPart};
+use aws_smithy_runtime_api::client::orchestrator::HttpResponse;
 use hold_core::entry::{Entry, EntryKind, attrs};
 use hold_core::listing::ListError;
 use hold_core::ops::Stamp;
@@ -439,6 +440,22 @@ const ARCHIVED: &str =
 pub const BUCKETS_REFUSED: &str =
     "Ce compte ne peut pas lister les buckets : indiquez le bucket dans la connexion.";
 
+/// The refusal a connection meets when the service refuses its key (decision 167, design-ux
+/// 2026-12-28): a wrong secret key (`SignatureDoesNotMatch`) is asked again, an access key id
+/// the service does not know (`InvalidAccessKeyId`) is said. `None` for any other answer.
+fn key_refused<E: ProvideErrorMetadata, R>(e: &SdkError<E, R>) -> Option<Refusal> {
+    match e.as_service_error()?.code()? {
+        "SignatureDoesNotMatch" => Some(Refusal::SecretRefused),
+        "InvalidAccessKeyId" => Some(Refusal::AccessKeyRefused),
+        _ => None,
+    }
+}
+
+/// The HTTP status of an answer, when there was one.
+fn status(answer: Option<&HttpResponse>) -> Option<u16> {
+    answer.map(|a| a.status().as_u16())
+}
+
 fn list_fault<E: ProvideErrorMetadata, R: std::fmt::Debug>(e: &SdkError<E, R>) -> ListError {
     match fault(e) {
         RemoteError::NotFound => ListError::NotFound,
@@ -461,7 +478,8 @@ impl S3Session {
         }
     }
 
-    /// The one request that proves the account at connection.
+    /// The one request that proves the account at connection. A key the service refuses never
+    /// opens the session: a wrong secret key is asked again, an unknown access key id said.
     async fn prove(&self) -> Result<(), Refusal> {
         let refused = |e: RemoteError| match e {
             RemoteError::Lost => Refusal::Unreachable,
@@ -474,27 +492,45 @@ impl S3Session {
             },
         };
         match &self.bucket {
-            Some(bucket) => self
-                .client
-                .head_bucket()
-                .bucket(bucket)
-                .send()
-                .await
-                .map(|_| ())
-                .map_err(|e| refused(fault(&e))),
+            Some(bucket) => match self.client.head_bucket().bucket(bucket).send().await {
+                Ok(_) => Ok(()),
+                Err(e) => Err(match key_refused(&e) {
+                    Some(refusal) => refusal,
+                    // (an answer to HEAD has no body, so no code: a 403 is read again)
+                    None if status(e.raw_response()) == Some(403) => self.denied(bucket).await,
+                    None => refused(fault(&e)),
+                }),
+            },
             None => match self.client.list_buckets().send().await {
                 Ok(_) => Ok(()),
-                Err(e) => match fault(&e) {
+                Err(e) => match (key_refused(&e), fault(&e)) {
+                    (Some(refusal), _) => Err(refusal),
                     // (an account that may not list its buckets still opens: the root says so)
-                    RemoteError::Denied(_) => {
+                    (None, RemoteError::Denied(_)) => {
                         self.listable
                             .store(false, std::sync::atomic::Ordering::Relaxed);
                         Ok(())
                     }
-                    other => Err(refused(other)),
+                    (None, other) => Err(refused(other)),
                 },
             },
         }
+    }
+
+    /// Why the fixed `bucket`'s `HeadBucket` was refused, read from a request whose answer has
+    /// a body: its key, or the bucket itself (« Accès refusé : s3://s3-compat/photos-famille »).
+    async fn denied(&self, bucket: &str) -> Refusal {
+        let listed = (self.client.list_objects_v2())
+            .bucket(bucket)
+            .max_keys(1)
+            .send()
+            .await;
+        listed
+            .err()
+            .and_then(|e| key_refused(&e))
+            .unwrap_or_else(|| Refusal::AccessDenied {
+                path: format!("/{bucket}"),
+            })
     }
 
     /// Tries, in the folder `folder`, whether the service honours `If-Match` on `PutObject`

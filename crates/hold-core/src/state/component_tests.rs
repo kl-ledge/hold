@@ -229,3 +229,95 @@ fn an_s3_prefix_is_flagged_and_a_bucket_is_not() {
     let photos = rows.iter().find(|r| r.0 == "photos").expect("the bucket");
     assert_eq!(photos.6 & PREFIX, 0);
 }
+
+/// aws-perso with « Clés d'accès » (its id `AKIAEXEMPLE`) and the bucket `photos`.
+fn with_keys(core: &mut Core) -> Connection {
+    let mut c = core.connection(C1).unwrap().clone();
+    if let crate::remote::ConnectionSettings::S3 {
+        access,
+        access_key_id,
+        bucket,
+        ..
+    } = &mut c.settings
+    {
+        *access = crate::remote::connection::S3Access::Keys;
+        *access_key_id = "AKIAEXEMPLE".into();
+        *bucket = "photos".into();
+    }
+    core.connection_apply(C1, c.clone()).unwrap();
+    c
+}
+
+/// A key the service refuses never opens the session (review-qa, B1; texts of design-ux,
+/// 2026-12-28): a wrong secret key is asked again, in coral under the field; an access key id
+/// it does not know is said in the alert line, nothing asked; a bucket refused is « Accès
+/// refusé » with its address.
+#[test]
+fn a_refused_s3_key_never_opens_and_says_which() {
+    let (mut core, _) = world(true);
+    with_keys(&mut core);
+    let attempt = open(&mut core).connect[0].attempt;
+    core.on_remote_open(C1, attempt, Err(Refusal::SecretRefused));
+    let sessions = core.snapshot().connections.sessions;
+    let asked = sessions[0].question.clone().expect("the key asked again");
+    assert_eq!(
+        asked.refusal.as_deref(),
+        Some("Clé secrète refusée par aws-perso.")
+    );
+    core.remote_cancel(C1);
+    assert!(core.snapshot().connections.sessions.is_empty());
+
+    let attempt = open(&mut core).connect[0].attempt;
+    core.on_remote_open(C1, attempt, Err(Refusal::AccessKeyRefused));
+    let asked = core.snapshot().connections.sessions;
+    assert!(asked.iter().all(|s| s.question.is_none()), "nothing asked");
+    assert_eq!(
+        alert(&core).as_deref(),
+        Some("Clé d'accès refusée par aws-perso : vérifiez-la dans la connexion.")
+    );
+    assert_eq!(
+        tab_view(&core).alert.unwrap().subject,
+        "",
+        "the name in Geist"
+    );
+    assert_eq!(tab_view(&core).path, r"D:\Projets", "the tab stays");
+    assert!(core.snapshot().connections.sessions.is_empty());
+
+    let attempt = open(&mut core).connect[0].attempt;
+    let path = "/photos".to_string();
+    core.on_remote_open(C1, attempt, Err(Refusal::AccessDenied { path }));
+    assert_eq!(
+        alert(&core).as_deref(),
+        Some("Accès refusé : s3://aws-perso/photos")
+    );
+    assert!(core.snapshot().connections.sessions.is_empty());
+}
+
+/// « Tester » with a refused key fails, in coral, with the same words: never « Connexion
+/// réussie » (review-qa, B1).
+#[test]
+fn tester_with_a_refused_s3_key_fails_and_says_which() {
+    let cases = [
+        (Refusal::SecretRefused, "Clé secrète refusée par aws-perso."),
+        (
+            Refusal::AccessKeyRefused,
+            "Clé d'accès refusée par aws-perso : vérifiez-la dans la connexion.",
+        ),
+        (
+            Refusal::AccessDenied {
+                path: "/photos".into(),
+            },
+            "Accès refusé : s3://aws-perso/photos",
+        ),
+    ];
+    for (refusal, said) in cases {
+        let (mut core, _) = world(true);
+        let form = with_keys(&mut core);
+        let fx = core.connection_test(form, Some(crate::remote::Secret::new("fausse")));
+        core.on_connection_test(
+            fx.test[0].attempt,
+            Err::<Tried, _>(TrialFailure::Refused(refusal)),
+        );
+        assert_eq!(trial(&core), (said.to_string(), true));
+    }
+}

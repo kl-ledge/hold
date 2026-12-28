@@ -35,6 +35,16 @@ pub enum Refusal {
     },
     /// The secret typed was refused (« Mot de passe refusé par vps-prod. »): asked again.
     SecretRefused,
+    /// The access key id of the connection is not known to the service (S3's
+    /// `InvalidAccessKeyId`): « Clé d'accès refusée par s3-compat : vérifiez-la dans la
+    /// connexion. » Nothing is asked: the id is in the connection, not a secret.
+    AccessKeyRefused,
+    /// The account signs in, but may not open the start (S3's `HeadBucket` of the fixed
+    /// bucket refused, without a code): « Accès refusé : s3://s3-compat/photos-famille ».
+    AccessDenied {
+        /// The path on the session that was refused (`/photos-famille`).
+        path: String,
+    },
     /// A server Hold has never met (« Première connexion à vps-prod »): its key is shown,
     /// and trusting it adds it where `ssh` keeps them.
     UnknownHost {
@@ -297,6 +307,17 @@ pub fn refusal_alert(refusal: &Refusal, connection: &Connection) -> Option<Alert
             connection.name.clone(),
             format!(" a refusé la connexion : {why}"),
         ),
+        // (the name in Geist, not Geist Mono: no subject; design-ux, 2026-12-28)
+        Refusal::AccessKeyRefused => alert(
+            &access_key_refused(&connection.name),
+            String::new(),
+            String::new(),
+        ),
+        Refusal::AccessDenied { path } => alert(
+            "Accès refusé : ",
+            super::Address::named(connection.kind(), &connection.name, path).to_string(),
+            String::new(),
+        ),
         // (v0.9.12: a missing component is a fault, said as a silent one)
         Refusal::ComponentMissing if !super::component::CHOSEN_AT_INSTALL => {
             alert(super::component::S3_SILENT, String::new(), String::new())
@@ -345,6 +366,12 @@ pub fn secret_refused(name: &str, slot: SecretSlot) -> String {
         SecretSlot::SecretKey => "Clé secrète refusée",
     };
     format!("{refused} par {name}.")
+}
+
+/// « Clé d'accès refusée par s3-compat : vérifiez-la dans la connexion. », an S3 access key id
+/// the service does not know, in the alert line and in « Tester » (design-ux, 2026-12-28).
+pub fn access_key_refused(name: &str) -> String {
+    format!("Clé d'accès refusée par {name} : vérifiez-la dans la connexion.")
 }
 
 /// « Retenir le mot de passe dans le Gestionnaire d'identification de Windows ».
@@ -540,6 +567,40 @@ mod tests {
                 .unwrap()
                 .text(),
             "Ce serveur chiffre la connexion, mais refuse de chiffrer les fichiers : Hold ne s'est pas connecté."
+        );
+    }
+
+    /// The S3 key refused at connection, texts of design-ux (2026-12-28): the name in Geist
+    /// (no subject), the bucket's address in Geist Mono.
+    #[test]
+    fn an_s3_key_or_bucket_refused_says_which() {
+        let mut c = Connection::new(ConnectionId::Saved(2), "s3-compat", RemoteKind::S3);
+        if let ConnectionSettings::S3 { bucket, .. } = &mut c.settings {
+            *bucket = "photos-famille".into();
+        }
+        let key = refusal_alert(&Refusal::AccessKeyRefused, &c).unwrap();
+        assert_eq!(
+            key.text(),
+            "Clé d'accès refusée par s3-compat : vérifiez-la dans la connexion."
+        );
+        assert_eq!(key.subject, "", "the name in the text's font");
+        let denied = refusal_alert(
+            &Refusal::AccessDenied {
+                path: "/photos-famille".into(),
+            },
+            &c,
+        )
+        .unwrap();
+        assert_eq!(
+            denied.text(),
+            "Accès refusé : s3://s3-compat/photos-famille"
+        );
+        assert_eq!(denied.subject, "s3://s3-compat/photos-famille");
+        // a wrong secret key is asked again, by the window: no alert line
+        assert_eq!(refusal_alert(&Refusal::SecretRefused, &c), None);
+        assert_eq!(
+            secret_refused("s3-compat", SecretSlot::SecretKey),
+            "Clé secrète refusée par s3-compat."
         );
     }
 
