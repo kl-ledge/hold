@@ -203,7 +203,7 @@ pub use compare_files::{
 };
 pub use connections::{
     CONNECTIONS_SETTINGS, ConnectionView, ConnectionsGo, ConnectionsView, FormAnswer, SettingsGo,
-    connection_draft,
+    connection_draft, form_is_saved,
 };
 pub use disk_usage::{DiskUsageJob, MAX_USAGE_ROWS, NO_DISK_USAGE};
 pub use drops::DropHint;

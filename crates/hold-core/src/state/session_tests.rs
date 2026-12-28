@@ -971,6 +971,20 @@ fn a_test_of_a_form_changed_to_another_server_keeps_the_saved_secret() {
 }
 
 #[test]
+fn a_new_connection_s_test_never_gets_a_saved_one_s_secret() {
+    // a new connection's draft has the book's next identifier, perhaps vps-prod's, on the same
+    // server: only what is typed is tried (review-qa m-a)
+    let (mut core, _store) = core();
+    let fx = core.connection_test_new(vps_form(), None);
+    assert!(
+        fx.test[0].secret.is_none(),
+        "vps-prod's password given to a new one"
+    );
+    let fx = core.connection_test_new(vps_form(), Some(Secret::new("tapé")));
+    assert_eq!(fx.test[0].secret.as_ref().map(Secret::expose), Some("tapé"));
+}
+
+#[test]
 fn a_secret_typed_for_a_test_never_reaches_the_snapshot() {
     let (mut core, _) = core();
     let typed = "typed-in-the-form-7Xq";

@@ -3,7 +3,7 @@
 
 use hold_core::listing::TabId;
 use hold_core::remote::{ConnectionId, Secret};
-use hold_core::state::{ConnectionsGo, Effects, FormAnswer, connection_draft};
+use hold_core::state::{ConnectionsGo, Effects, FormAnswer, connection_draft, form_is_saved};
 use tauri::AppHandle;
 
 use super::hub;
@@ -196,7 +196,11 @@ pub fn connection_test(app: AppHandle, form: serde_json::Value, password: Option
         return;
     };
     let typed = password.filter(|p| !p.is_empty()).map(Secret::new);
-    hub(&app).intent(move |core| core.connection_test(draft, typed));
+    if form_is_saved(&form) {
+        hub(&app).intent(move |core| core.connection_test(draft, typed));
+    } else {
+        hub(&app).intent(move |core| core.connection_test_new(draft, typed));
+    }
 }
 
 /// The form closed, or a field changed: « Tester » and its line start again.

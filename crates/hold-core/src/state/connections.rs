@@ -112,15 +112,19 @@ pub enum ConnectionsGo {
     },
 }
 
+/// Whether the form's fields are a saved connection's (its `id` is one), not a new one's.
+pub fn form_is_saved(form: &Value) -> bool {
+    (form.get("id").and_then(Value::as_str))
+        .and_then(ConnectionId::parse)
+        .is_some_and(ConnectionId::is_saved)
+}
+
 /// The form's fields as the view sends them: a connection as `settings.json` writes it
 /// ([`Connection::write`]), its `id` left out for a new one. `None` when it is not one
 /// (no kind, an unknown kind).
 pub fn connection_draft(form: &Value) -> Option<Connection> {
     let mut form = form.as_object()?.clone();
-    let saved = (form.get("id").and_then(Value::as_str))
-        .and_then(ConnectionId::parse)
-        .is_some_and(ConnectionId::is_saved);
-    if !saved {
+    if !form_is_saved(&Value::Object(form.clone())) {
         // (a new one: the book gives it its identifier)
         form.insert("id".into(), "c1".into());
     }

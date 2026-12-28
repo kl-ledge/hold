@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react";
 import { intents } from "../lib/ipc";
 import { digitOf } from "../lib/keyboard";
+import { ConnectionDeleteDialog } from "../views/ConnectionDeleteDialog";
 import type { Alert, ConnectionsView, ConnectionView, FieldError, FormAnswer, FormField, RemoteKind, SettingsGo, Span } from "../lib/snapshot";
 import { Check, Segmented, Select, type Choice } from "./controls";
 
@@ -253,10 +254,13 @@ export function ConnectionsSection({
     };
   }, [savedId, formSeq]);
   if (saved && fresh === savedId) setFresh(null);
-  // a connection removed meanwhile (here or in settings.json): the first row is chosen
-  if (chosen?.kind === "saved" && !saved && fresh !== savedId && connections.list.length > 0 && draft === null) {
-    setChosen({ kind: "saved", id: connections.list[0]!.id });
-  }
+  // a connection removed meanwhile (here, in the drives' window or in settings.json): its form goes, the first row is
+  // chosen (review-qa m-e; what was typed in it could not be applied: Rust answers `gone`)
+  const removed = chosen?.kind === "saved" && !saved && fresh !== savedId ? savedId : null;
+  const firstId = connections.list[0]?.id ?? null;
+  useEffect(() => {
+    if (removed !== null && firstId !== null) show({ kind: "saved", id: firstId });
+  }, [removed, firstId]);
 
   /** Clears the form's state, then shows `next`. */
   const show = (next: Chosen) => {
@@ -750,8 +754,8 @@ export function ConnectionsSection({
         />
       )}
       {deleting && (
-        <DeleteQuestion
-          text={deleting.text}
+        <ConnectionDeleteDialog
+          question={deleting.text}
           forget={deleting.forget}
           onCancel={() => setDeleting(null)}
           onDelete={(forget) => {
@@ -1186,64 +1190,6 @@ function Question({
           ))}
           <button ref={stayRef} type="button" className="hold-set-dialog-button" data-primary onClick={onStay}>
             Rester
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/**
- * « Supprimer… »: Rust's question (decision 42), the box « Oublier aussi le mot de passe de nas retenu par Windows »
- * unticked for an SMB connection with « Un autre compte », then « Annuler » and « Supprimer ».
- * @param props - `text`; `forget`, the box's label or `null`; `onCancel`; `onDelete`, with the box.
- * @returns The dialog.
- */
-function DeleteQuestion({
-  text,
-  forget,
-  onCancel,
-  onDelete,
-}: {
-  text: string;
-  forget: string | null;
-  onCancel: () => void;
-  onDelete: (forget: boolean) => void;
-}) {
-  const [ticked, setTicked] = useState(false);
-  const cancelRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => cancelRef.current?.focus(), []);
-  return (
-    <div className="hold-set-veil">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={text}
-        className="hold-set-dialog"
-        style={{ width: 520 }}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            e.preventDefault();
-            e.stopPropagation();
-            onCancel();
-          }
-        }}
-      >
-        <div className="hold-set-dialog-head">
-          <span className="hold-set-dialog-title">{text}</span>
-        </div>
-        {forget && (
-          <div className="hold-set-dialog-items">
-            <Check text={forget} on={ticked} onFlip={setTicked} />
-          </div>
-        )}
-        <div className="hold-set-dialog-foot">
-          <span className="hold-set-dialog-note" />
-          <button ref={cancelRef} type="button" className="hold-set-dialog-button" onClick={onCancel}>
-            Annuler
-          </button>
-          <button type="button" className="hold-set-dialog-button" data-primary onClick={() => onDelete(ticked)}>
-            Supprimer
           </button>
         </div>
       </div>

@@ -104,6 +104,17 @@ impl Core {
     /// secret `typed` in the form, else the one kept for its server. A test under way is
     /// replaced.
     pub fn connection_test(&mut self, draft: Connection, typed: Option<Secret>) -> Effects {
+        self.test_form(draft, typed, true)
+    }
+
+    /// [`Core::connection_test`] for a connection not saved yet: its draft's identifier is the
+    /// book's next one, perhaps a saved connection's, whose kept secret it must never get
+    /// (review-qa m-a): only the secret typed is tried.
+    pub fn connection_test_new(&mut self, draft: Connection, typed: Option<Secret>) -> Effects {
+        self.test_form(draft, typed, false)
+    }
+
+    fn test_form(&mut self, draft: Connection, typed: Option<Secret>, saved: bool) -> Effects {
         let mut fx = Effects::default();
         let store = self.env.secrets.clone();
         let slot = draft.secret_slot();
@@ -111,9 +122,8 @@ impl Core {
         // saved: a form changed to another server must not erase it (decision 159 erases a
         // secret asked for by another server, which a test, changing nothing, never does).
         // (a store that does not answer keeps none: the server asks, and the line says so)
-        let saved = self
-            .connection(draft.id)
-            .filter(|saved| saved.server() == draft.server())
+        let saved = (self.connection(draft.id))
+            .filter(|known| saved && known.server() == draft.server())
             .cloned();
         let secret = typed.or_else(|| {
             let slot = slot?;
@@ -128,13 +138,12 @@ impl Core {
             // Windows takes one account a server: testing another one would close the tabs'
             // connection (decision 167: a test never touches them). Said at once, nothing tried.
             Held::Other { server, user } => {
-                let (line, spans) = held_by_tabs(&server, user.as_deref());
                 self.sessions.trial = Some(Trial {
                     attempt,
                     connection: draft,
-                    line: Some(line),
+                    line: Some(held_by_tabs(&server, user.as_deref())),
                     failed: true,
-                    spans,
+                    spans: None,
                 });
                 return fx;
             }
@@ -245,17 +254,17 @@ enum Held {
 }
 
 /// The line of a test refused because Hold is connected to `server` with another account, for
-/// its tabs: « Hold est déjà connecté à nas avec NAS\admin. », the words of spec l.133 alone,
-/// without its buttons (design-ux, qitem-20261227234325-9188e86d).
-fn held_by_tabs(server: &str, user: Option<&str>) -> (Alert, Option<Vec<Span>>) {
+/// its tabs: « Hold est déjà connecté à nas avec NAS\\admin. », the words of spec l.133 alone,
+/// without its buttons, all in Geist: only paths are in Geist Mono (design-ux,
+/// qitem-20261227234325-9188e86d and qitem-20261228024611-272c348a).
+fn held_by_tabs(server: &str, user: Option<&str>) -> Alert {
     let Some(user) = user else {
-        return (plain(&format!("Hold est déjà connecté à {server}.")), None);
+        return plain(&format!("Hold est déjà connecté à {server}."));
     };
     let conflict = crate::ops::view::AccountConflict::Hold {
         user: user.to_string(),
     };
-    let spans = messages::account_conflict_spans(&conflict, server);
-    (plain(&messages::joined(&spans)), Some(spans))
+    plain(&messages::account_conflict(&conflict, server))
 }
 
 /// What a test that did says: « Connexion réussie en 0,4 s. », or, for an SMB share Windows

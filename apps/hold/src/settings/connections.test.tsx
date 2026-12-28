@@ -230,9 +230,10 @@ test("the drives' window's F4 opens the connection, then says it went", async ()
 test("Supprimer… asks with the box « Oublier aussi … » unticked", async () => {
   await shown({ go: { seq: 1, to: { kind: "connection", id: "c1" } } });
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Supprimer…" })));
-  const dialog = screen.getByRole("dialog", { name: "Supprimer photos (nas) ?" });
+  // the drives' window's question (review-qa m-j)
+  const dialog = screen.getByRole("alertdialog", { name: "Supprimer photos (nas) ?" });
   const box = within(dialog).getByRole("checkbox", { name: "Oublier aussi le mot de passe de nas retenu par Windows" });
-  expect(box.getAttribute("aria-checked")).toBe("false");
+  expect((box as HTMLInputElement).checked).toBe(false);
   fireEvent.click(box);
   fireEvent.click(within(dialog).getByRole("button", { name: "Supprimer" }));
   expect(calls).toContainEqual(["delete", "c1", true]);
@@ -457,6 +458,17 @@ test("leaving the section (another section, Paramètres closed) clears « Tester
   calls.length = 0;
   unmount();
   expect(calls).toEqual([["testClear"]]);
+});
+
+test("a connection removed elsewhere while its form is shown, changed: the form goes, the first row is chosen (review-qa m-e)", async () => {
+  const { again } = await shown();
+  fireEvent.click(screen.getByText("photos (nas)"));
+  await act(async () => {});
+  fireEvent.change(screen.getByRole("textbox", { name: "Nom" }), { target: { value: "photos changé" } });
+  // Suppr in the drives' window: the snapshot comes without it
+  await again({ view: { ...connections, list: connections.list.filter((c) => c.id !== "c1") } });
+  expect((screen.getByRole("textbox", { name: "Nom" }) as HTMLInputElement).value).toBe("depot");
+  expect(screen.queryByDisplayValue("photos changé")).toBeNull();
 });
 
 test("« Mot de passe » shows dots while Windows keeps one for the account, never sent back (design-ux m-l)", async () => {
