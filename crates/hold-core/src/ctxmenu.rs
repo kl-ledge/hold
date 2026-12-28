@@ -85,9 +85,11 @@ pub enum HoldAction {
     GroupBy(GroupBy),
     /// « Aller au dossier du fichier », in a flat view.
     GoToFolder,
+    /// « Comparer les deux fichiers » (decision 235), on two files of the disk.
+    CompareFiles,
 }
 
-const ACTIONS: [HoldAction; 30] = [
+const ACTIONS: [HoldAction; 31] = [
     HoldAction::Cut,
     HoldAction::Copy,
     HoldAction::Paste,
@@ -118,6 +120,7 @@ const ACTIONS: [HoldAction; 30] = [
     HoldAction::GroupBy(GroupBy::Tag),
     HoldAction::GroupBy(GroupBy::Git),
     HoldAction::GoToFolder,
+    HoldAction::CompareFiles,
 ];
 
 impl HoldAction {
@@ -319,6 +322,15 @@ pub fn group_rows(current: GroupBy) -> Vec<ExtraItem> {
         row
     })
     .collect()
+}
+
+/// « Comparer les deux fichiers » (decision 235), at the top of the block of « Étiquette ▸ ».
+pub fn compare_files_row() -> ExtraItem {
+    ExtraItem::action(
+        HoldAction::CompareFiles,
+        "Comparer les deux fichiers",
+        before_properties(),
+    )
 }
 
 /// `children` under `label` as a submenu, a block of its own before « Propriétés ».
