@@ -241,6 +241,23 @@ impl Core {
         {
             fields.insert("windowsKeeps".into(), Value::Bool(true));
         }
+        // the dots of « Mot de passe » and « Phrase de passe » of SFTP and FTP: whether one is
+        // kept at its `Hold/<id>/…` target, read without the secret (PR 9, m1); read, never
+        // written back
+        if matches!(
+            c.settings,
+            ConnectionSettings::Sftp { .. } | ConnectionSettings::Ftp { .. }
+        ) && let Some(fields) = form.as_object_mut()
+        {
+            let kept = self.kept_slots(c);
+            fields.insert(
+                "keeps".into(),
+                serde_json::json!({
+                    "password": kept.contains(&SecretSlot::Password),
+                    "passphrase": kept.contains(&SecretSlot::Passphrase),
+                }),
+            );
+        }
         Some(form)
     }
 
@@ -285,10 +302,17 @@ impl Core {
         forget_server: bool,
     ) -> (FormAnswer, Effects) {
         let keep = password.filter(|_| draft.remember);
+        let was = self.book.find(id).map(signs_in_as);
         match self.connection_apply(id, draft) {
             Ok(line) => {
-                let mut fx =
-                    keep.map_or_else(Effects::default, |s| self.connection_remember(id, s));
+                let mut fx = Effects::default();
+                let moved = was
+                    .filter(|w| Some(w) != self.book.find(id).map(signs_in_as).as_ref())
+                    .map(|(server, _)| server);
+                self.forget_unkept(id, moved, &mut fx);
+                if let Some(s) = keep {
+                    fx.merge(self.connection_remember(id, s));
+                }
                 fx.merge(self.forget_server_of(id, forget_server));
                 (
                     FormAnswer {
@@ -300,6 +324,46 @@ impl Core {
                 )
             }
             Err(e) => (FormAnswer::refused(e), Effects::default()),
+        }
+    }
+
+    /// After « Appliquer » on an SFTP or FTP connection: forgets the secrets it no longer keeps,
+    /// « Retenir » unticked or another authentication (PR 9, m1): the password unless it signs
+    /// in with one, the passphrase unless with a key. `moved`: the server, the user or the key
+    /// changed (the old server given), and the secrets kept for it are the old account's:
+    /// forgotten too (a new one typed is kept after). An open session keeps what it has. Windows
+    /// refusing does not undo the change: the alert line says so (decision 44).
+    fn forget_unkept(&mut self, id: ConnectionId, moved: Option<String>, fx: &mut Effects) {
+        let Some(c) = self.book.find(id) else { return };
+        if !matches!(
+            c.settings,
+            ConnectionSettings::Sftp { .. } | ConnectionSettings::Ftp { .. }
+        ) {
+            return;
+        }
+        let keeps = c.secret_slot().filter(|_| c.remember);
+        let store = self.env.secrets.clone();
+        let server = moved.clone().unwrap_or_else(|| c.server());
+        let mut failed = Vec::new();
+        let mut first = None;
+        for slot in [SecretSlot::Password, SecretSlot::Passphrase] {
+            if Some(slot) == keeps && moved.is_none() {
+                continue;
+            }
+            let Some(target) = slot.target(id) else {
+                continue;
+            };
+            // (a store that cannot say is asked to forget all the same)
+            if matches!(store.holds(&target, &server), Ok(false)) {
+                continue;
+            }
+            if let Err(e) = store.delete(&target) {
+                failed.push(slot);
+                first.get_or_insert(e);
+            }
+        }
+        if let Some(e) = first {
+            self.alert_line(&e.forgotten(&failed), fx);
         }
     }
 
@@ -548,6 +612,16 @@ impl Core {
         self.say(p, t, text);
         self.follow_preview(fx);
     }
+}
+
+/// What a connection's secrets were kept for: its server (`sftp://deploy@vps:22`, the user
+/// in it) and, for SFTP, its key's file, whose passphrase it is.
+fn signs_in_as(c: &Connection) -> (String, Option<String>) {
+    let key = match &c.settings {
+        ConnectionSettings::Sftp { key, .. } => Some(key.clone()),
+        _ => None,
+    };
+    (c.server(), key)
 }
 
 /// The server of an SMB connection with « Un autre compte » (`nas` for `\\nas\photos`);

@@ -1940,6 +1940,13 @@
   color: var(--at-ink);
   opacity: 1;
 }
+/* read only (the SFTP host key): secondary ink; « Pas encore vérifiée » is a sentence, in Geist 13 px (design-ux) */
+.hold-conn-input[data-readonly] {
+  color: var(--at-ink2);
+}
+.hold-conn-input[data-readonly]:not([data-mono]) {
+  font-size: 13px;
+}
 .hold-conn-hint {
   font-size: 12px;
   line-height: 16px;
