@@ -124,3 +124,9 @@ test("a send back F4: the box, unticked, no « Garder les deux »; ticked, « Re
   fireEvent.click(screen.getByRole("button", { name: "Remplacer" }), { detail: 0 });
   expect(invoke).toHaveBeenCalledWith("answer_replace_confirm", { op: 5, choice: "replace", dontAsk: true });
 });
+
+test("two files of one name (index.php here and in blog/) are two lines", () => {
+  render(<ReplaceConfirmDialog question={{ ...three, files: ["index.php", "index.php", "robots.txt"] }} />);
+  const files = [...screen.getByRole("list", { name: "Fichiers remplacés" }).children];
+  expect(files.map((f) => f.textContent)).toEqual(["index.php", "index.php", "robots.txt"]);
+});

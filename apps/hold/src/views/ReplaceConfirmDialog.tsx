@@ -55,8 +55,9 @@ export function ReplaceConfirmDialog({ question }: { question: Extract<QuestionV
         </div>
         <div className="hold-modal-text">{question.text}</div>
         <div className="hold-modal-keys" role="list" aria-label="Fichiers remplacés">
-          {question.files.map((file) => (
-            <div key={file} role="listitem" className="hold-modal-file">
+          {/* (keyed by place: index.php here and in blog/ are two lines with one name) */}
+          {question.files.map((file, at) => (
+            <div key={`${at}:${file}`} role="listitem" className="hold-modal-file">
               {file}
             </div>
           ))}
