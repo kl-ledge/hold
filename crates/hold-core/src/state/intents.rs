@@ -984,7 +984,22 @@ impl Core {
             }
             return fx;
         }
-        let alert = messages::list_failed(error, &dir, &*self.env.os_message);
+        // (the root of an S3 account that may not list its buckets: a connection limited to
+        // one lists it there, so only one with none gets here; recette 5.3)
+        let alert = match crate::remote::RemoteLocation::from_path(&dir) {
+            Some(at)
+                if matches!(error, ListError::AccessDenied)
+                    && at.kind == crate::remote::RemoteKind::S3
+                    && at.path.trim_matches('/').is_empty() =>
+            {
+                Some(Alert {
+                    before: crate::remote::kind::refusal::BUCKETS_REFUSED.to_string(),
+                    subject: String::new(),
+                    after: String::new(),
+                })
+            }
+            _ => messages::list_failed(error, &dir, &*self.env.os_message),
+        };
         if again {
             // (what was said before stays)
             let tab = self.tab(p, t);

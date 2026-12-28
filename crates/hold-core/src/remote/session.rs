@@ -298,6 +298,12 @@ pub fn slow_note(name: &str) -> String {
 /// where it was (spec, « Hôte injoignable, nom introuvable »). `None` for what a window asks
 /// (a secret, a key to trust).
 pub fn refusal_alert(refusal: &Refusal, connection: &Connection) -> Option<Alert> {
+    // (a form with no name yet: its host, as « Tester »'s other lines say it; recette 5.16)
+    let name = if connection.name.trim().is_empty() {
+        connection.host()
+    } else {
+        connection.name.clone()
+    };
     let alert = |before: &str, subject: String, after: String| Alert {
         before: before.to_string(),
         subject,
@@ -315,23 +321,19 @@ pub fn refusal_alert(refusal: &Refusal, connection: &Connection) -> Option<Alert
             String::new(),
         ),
         Refusal::KeyNotFound { path } => alert("Clé introuvable : ", path.clone(), String::new()),
-        Refusal::Refused { why } => alert(
-            "",
-            connection.name.clone(),
-            format!(" a refusé la connexion : {why}"),
-        ),
+        Refusal::Refused { why } => {
+            alert("", name.clone(), format!(" a refusé la connexion : {why}"))
+        }
         // (the name in Geist, not Geist Mono: no subject; design-ux, 2026-12-28)
-        Refusal::AccessKeyRefused => alert(
-            &access_key_refused(&connection.name),
-            String::new(),
-            String::new(),
-        ),
+        Refusal::AccessKeyRefused => {
+            alert(&access_key_refused(&name), String::new(), String::new())
+        }
         Refusal::ProfileKeyRefused {
             profile,
             file,
             key_in_file,
         } => {
-            let refused = format!("Clé du profil {profile} refusée par {}", connection.name);
+            let refused = format!("Clé du profil {profile} refusée par {name}");
             match (file.is_empty(), key_in_file) {
                 (true, _) => alert(&format!("{refused}."), String::new(), String::new()),
                 (false, true) => alert(
@@ -348,7 +350,7 @@ pub fn refusal_alert(refusal: &Refusal, connection: &Connection) -> Option<Alert
         }
         Refusal::AccessDenied { path } => alert(
             "Accès refusé : ",
-            super::Address::named(connection.kind(), &connection.name, path).to_string(),
+            super::Address::named(connection.kind(), &name, path).to_string(),
             String::new(),
         ),
         // (v0.9.12: a missing component is a fault, said as a silent one)

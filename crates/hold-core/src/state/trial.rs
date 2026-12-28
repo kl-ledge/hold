@@ -350,6 +350,14 @@ fn failure_line(
     let slot = c.secret_slot().unwrap_or(SecretSlot::Password);
     let refusal = match failure {
         TrialFailure::List(error) => {
+            // (an S3 account that may not list its buckets, and names none: recette 5.3)
+            if matches!(error, ListError::AccessDenied)
+                && matches!(&c.settings, crate::remote::ConnectionSettings::S3 { bucket, .. }
+                    if bucket.trim().is_empty())
+                && c.start.trim_matches('/').is_empty()
+            {
+                return (plain(crate::remote::kind::refusal::BUCKETS_REFUSED), None);
+            }
             let start = match c.start.as_str() {
                 "" => "/".to_string(),
                 s if s.starts_with('/') => s.to_string(),

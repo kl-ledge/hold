@@ -146,6 +146,11 @@ impl RemoteKind {
 
 /// The refusals of the alert line, word for word from the spec. `name` is the connection's.
 pub mod refusal {
+    /// The root of an S3 account that may not list its buckets, and has none in its
+    /// connection (spec, « S3 : buckets… »; hold-s3's `BUCKETS_REFUSED`).
+    pub const BUCKETS_REFUSED: &str =
+        "Ce compte ne peut pas lister les buckets : indiquez le bucket dans la connexion.";
+
     /// Shift F6 on an S3 folder.
     pub const S3_FOLDER_RENAME: &str =
         "Un dossier S3 ne se renomme pas : copiez-le sous le nouveau nom, puis supprimez l'ancien.";
