@@ -47,6 +47,7 @@ This repository is public, and its history is forever. Nothing in it may name a 
   3. Only the owner decides whether to rewrite history. A later commit that removes the name does not remove it from the history.
 
   Never write the real name in the report, the issue or the fix: say where it is (file and line), not what it is.
+- **Commit authorship is the exception:** the owner signs commits with their own name and e-mail, and the owner has allowed this. A commit's author and committer fields are not a finding: do not report them, do not ask to change them, and do not rewrite them. The rule above covers everything else, commit messages included.
 
 ## Layout and building
 
