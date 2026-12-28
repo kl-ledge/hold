@@ -372,16 +372,20 @@ impl Book {
             if let Some(c) = (self.connections.iter())
                 .find(|c| c.kind() == *kind && c.name.to_lowercase() == folded)
             {
+                let mut path = path.clone();
                 if let ConnectionSettings::S3 { bucket, .. } = &c.settings {
                     let first = path.trim_start_matches('/').split('/').next().unwrap_or("");
-                    if !bucket.is_empty() && first != bucket {
+                    if !bucket.is_empty() && first.is_empty() {
+                        // (its root, s3://aws-perso/: where it opens, its bucket; recette 5.1)
+                        path = format!("/{bucket}");
+                    } else if !bucket.is_empty() && first != bucket {
                         return Some(Err(refusal::other_bucket(&c.name, bucket)));
                     }
                 }
                 return Some(Ok(Resolved::Saved(RemoteLocation {
                     kind: *kind,
                     connection: c.id,
-                    path: path.clone(),
+                    path,
                 })));
             }
         }
