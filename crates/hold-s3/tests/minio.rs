@@ -376,7 +376,7 @@ fn a_certificate_signed_by_itself_is_refused_then_taken_once_trusted() {
         panic!("{:?}", refused.err());
     };
     assert_eq!(bad.host, "localhost");
-    assert_eq!(bad.name, "localhost");
+    assert_eq!(bad.names, ["localhost", "127.0.0.1"]);
     assert_eq!(bad.reasons, [CertReason::SelfSigned]);
     assert!(!bad.trust_changed);
     assert_eq!(bad.fingerprint.len(), 32 * 3 - 1);

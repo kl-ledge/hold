@@ -135,7 +135,7 @@ fn a_silent_component_is_said_after_a_try_only() {
     let attempt = core.connection_test(draft.clone(), None).test[0].attempt;
     core.on_connection_test(
         attempt,
-        Err(TrialFailure::Refused(Refusal::ComponentSilent)),
+        Err::<Tried, _>(TrialFailure::Refused(Refusal::ComponentSilent)),
     );
     assert_eq!(trial(&core), (S3_SILENT.to_string(), true));
     // it answers again: the state forgets it
