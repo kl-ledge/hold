@@ -1124,6 +1124,19 @@ fn a_test_says_how_long_it_took_and_opens_no_session() {
     assert_eq!(core.snapshot().connections.trial, None);
 }
 
+/// A self-signed certificate Windows refuses; `changed`: the connection trusted another.
+fn cert(changed: bool) -> crate::remote::certificate::BadCertificate {
+    crate::remote::certificate::BadCertificate {
+        host: "ftps.exemple.lan".into(),
+        names: vec!["ftps.exemple.lan".into()],
+        valid_from: "01/12/2026".into(),
+        valid_to: "01/12/2027".into(),
+        fingerprint: crate::remote::certificate::fingerprint(&[0x7F; 32]),
+        reasons: vec![crate::remote::certificate::CertReason::SelfSigned],
+        trust_changed: changed,
+    }
+}
+
 #[test]
 fn a_test_that_does_not_do_says_why_in_coral() {
     let mut fresh = vps();
@@ -1172,6 +1185,17 @@ fn a_test_that_does_not_do_says_why_in_coral() {
                 known_hosts: r"C:\Users\moi\.ssh\known_hosts".into(),
             }),
             "Première connexion à vps-prod : ouvrez-la dans le volet pour vérifier son empreinte.",
+        ),
+        // (a certificate never trusted, then one that replaces a trusted one: acceptance 1.7)
+        (
+            vps_form(),
+            TrialFailure::Refused(Refusal::Certificate(Box::new(cert(false)))),
+            "Première connexion à vps-prod : ouvrez-la dans le volet pour vérifier son certificat.",
+        ),
+        (
+            vps_form(),
+            TrialFailure::Refused(Refusal::Certificate(Box::new(cert(true)))),
+            "Le certificat de vps-prod a changé : Hold ne s'est pas connecté.",
         ),
         (
             vps_form(),

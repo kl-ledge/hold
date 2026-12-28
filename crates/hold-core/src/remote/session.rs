@@ -518,6 +518,19 @@ pub fn tried_key_changed(name: &str) -> String {
     format!("L'empreinte de {name} a changé : Hold ne s'est pas connecté.")
 }
 
+/// « Première connexion à hebergeur-perso : ouvrez-la dans le volet pour vérifier son
+/// certificat. », when « Tester » meets a certificate Windows refuses and none was trusted for
+/// the connection (design-ux, acceptance 1.7).
+pub fn tried_cert_new(name: &str) -> String {
+    format!("Première connexion à {name} : ouvrez-la dans le volet pour vérifier son certificat.")
+}
+
+/// « Le certificat de hebergeur-perso a changé : Hold ne s'est pas connecté. », when the
+/// connection trusted another certificate (design-ux, acceptance 1.7).
+pub fn tried_cert_changed(name: &str) -> String {
+    format!("Le certificat de {name} a changé : Hold ne s'est pas connecté.")
+}
+
 /// « Réessayer », the button of a connection that did not open.
 pub const RETRY: &str = "Réessayer";
 
