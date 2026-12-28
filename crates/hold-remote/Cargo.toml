@@ -12,6 +12,10 @@ hold-engine.workspace = true
 # russh's default, wants CMake and NASM
 russh = { version = "0.67", default-features = false, features = ["ring", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
 russh-sftp = "4"
+# TLS (choice 6): rustls on ring, each certificate checked by Windows' store through the
+# platform verifier, both already in Cargo.lock through tauri-plugin-updater (tls.rs)
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
 sha2.workspace = true
 # (the runtime of choice 5: two workers, started at the first remote connection)
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros"] }

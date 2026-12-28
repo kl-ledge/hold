@@ -11,7 +11,7 @@ use crate::ops::{OpId, SendBackEnd, Work};
 /// An edition of a server's file, open in the editor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Editing {
-    /// Its folder, `%LOCALAPPDATA%\Hold\Édition\<id>`.
+    /// Its folder, `%LOCALAPPDATA%\dev.hold.app\Édition\<id>`.
     pub dir: PathBuf,
     /// Where it goes back, `<sftp c1>/…`: « Garder les deux » moves it.
     pub file: PathBuf,

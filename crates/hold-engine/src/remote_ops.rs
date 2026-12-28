@@ -83,8 +83,8 @@ impl RemoteOps {
     }
 
     /// The files of a server changed with F4 are received in an edition of `editions`
-    /// (`%LOCALAPPDATA%\Hold\Édition`), and sent back from it. The free space is asked about as
-    /// for Enter's ([`Received::free`]), when there is one.
+    /// (`%LOCALAPPDATA%\dev.hold.app\Édition`), and sent back from it. The free space is asked
+    /// about as for Enter's ([`Received::free`]), when there is one.
     #[must_use]
     pub fn with_editions(mut self, editions: Editions) -> Self {
         self.editions = Some(editions);
