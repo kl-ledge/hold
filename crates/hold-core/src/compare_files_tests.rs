@@ -36,7 +36,7 @@ fn the_search_stops_at_its_deadline_with_an_answer_still_true() {
     // deadline (n² steps) would find the 1 000 lines the same, and many differences.
     let n = 2_000;
     let (l, r) = swapped_pairs(n);
-    let searched = diff(&l, &r, false);
+    let searched = diff_until(&l, &r, false, far());
     // (the whole search: a difference for each pair swapped)
     assert!(searched.count >= n / 2, "{}", searched.count);
     let stopped = diff_until(&l, &r, false, Instant::now());
