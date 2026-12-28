@@ -91,18 +91,26 @@ pub fn alert_retry(app: AppHandle, tab: TabId) {
     hub(&app).intent(move |core| core.alert_retry(tab));
 }
 
-/// The AWS profiles of « Profil AWS » in the S3 form: their names only, read in
-/// `%USERPROFILE%\.aws` (or where `AWS_CONFIG_FILE` and `AWS_SHARED_CREDENTIALS_FILE` say); no
-/// key is read. An unreadable file gives no name.
+/// The AWS profiles of « Profil AWS » in the S3 form: each name with the region the S3 session
+/// takes with it, read in `%USERPROFILE%\.aws` (or where `AWS_CONFIG_FILE` and
+/// `AWS_SHARED_CREDENTIALS_FILE` say); `AWS_REGION`, then `AWS_DEFAULT_REGION`, before the
+/// profile's, as the SDK reads them. No key is read. An unreadable file gives no profile.
 #[tauri::command]
-pub async fn s3_profiles() -> Vec<String> {
+pub async fn s3_profiles() -> Vec<hold_core::remote::profiles::AwsProfile> {
     use hold_core::remote::profiles::{aws_files, aws_profiles};
     let home = std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .map(std::path::PathBuf::from);
     let (config, credentials) = aws_files(home.as_deref(), |k| std::env::var(k).ok());
     let read = |p: Option<std::path::PathBuf>| p.and_then(|p| std::fs::read_to_string(p).ok());
-    aws_profiles(read(config).as_deref(), read(credentials).as_deref())
+    let mut profiles = aws_profiles(read(config).as_deref(), read(credentials).as_deref());
+    let set = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+    if let Some(region) = set("AWS_REGION").or_else(|| set("AWS_DEFAULT_REGION")) {
+        for p in &mut profiles {
+            p.region = Some(region.clone());
+        }
+    }
+    profiles
 }
 
 /// The region of Amazon bucket `bucket`, for « Région » after `s3://bucket` is pasted under

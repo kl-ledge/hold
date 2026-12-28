@@ -1,44 +1,82 @@
-//! The AWS profiles of « Profil AWS » (spec, S3 form): their names only, read in the sections
-//! of `%USERPROFILE%\.aws\config` (`[default]`, `[profile name]`) and of `.aws\credentials`
-//! (`[name]`). Hold reads no key: the program that signs in reads them itself (choice 3).
+//! The AWS profiles of « Profil AWS » (spec, S3 form): their names and regions, read in the
+//! sections of `%USERPROFILE%\.aws\config` (`[default]`, `[profile name]`) and of
+//! `.aws\credentials` (`[name]`). Hold reads no key: the program that signs in reads them
+//! itself (choice 3).
 
 use std::path::{Path, PathBuf};
 
-/// The names of the profiles in `config` and `credentials` (each may be absent), `default`
-/// first, the others in order without case, each once. A `[sso-session …]` or `[services …]`
-/// section is not a profile.
-pub fn aws_profiles(config: Option<&str>, credentials: Option<&str>) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    let mut add = |name: &str| {
-        let name = name.trim();
-        if !name.is_empty() && !names.iter().any(|n| n == name) {
-            names.push(name.to_string());
-        }
-    };
-    for header in sections(config.unwrap_or("")) {
-        if header == "default" {
-            add(header);
-        } else if let Some(name) = header.strip_prefix("profile ") {
-            add(name);
-        }
-    }
-    for header in sections(credentials.unwrap_or("")) {
-        add(header);
-    }
-    names.sort_by(|a, b| {
-        (a != "default")
-            .cmp(&(b != "default"))
-            .then_with(|| a.to_lowercase().cmp(&b.to_lowercase()))
-    });
-    names
+use serde::Serialize;
+
+/// A profile of « Profil AWS », as the form lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AwsProfile {
+    /// Its name: `default`, `photos`.
+    pub name: String,
+    /// The region the SDK takes with it (`region` in its section; the credentials' over the
+    /// config's, as the SDK merges them: `aws-runtime`, files read config then credentials),
+    /// shown in « Région » (design-ux, 2026-12-28); `None` without one: the S3
+    /// session then takes `us-east-1`.
+    pub region: Option<String>,
 }
 
-/// The headers of an INI text's sections, without their brackets.
-fn sections(text: &str) -> impl Iterator<Item = &str> {
-    text.lines().filter_map(|line| {
-        let line = line.trim();
-        line.strip_prefix('[')?.strip_suffix(']').map(str::trim)
-    })
+/// The profiles in `config` and `credentials` (each may be absent), `default` first, the others
+/// in order without case, each once. A `[sso-session …]` or `[services …]` section is not a
+/// profile.
+pub fn aws_profiles(config: Option<&str>, credentials: Option<&str>) -> Vec<AwsProfile> {
+    let mut profiles: Vec<AwsProfile> = Vec::new();
+    // (`over`: the credentials' file, whose region the SDK reads over the config's)
+    let mut add = |name: &str, region: Option<&str>, over: bool| {
+        let name = name.trim();
+        if name.is_empty() {
+            return;
+        }
+        let region = region.map(str::trim).filter(|r| !r.is_empty());
+        match profiles.iter_mut().find(|p| p.name == name) {
+            Some(p) => {
+                if let Some(region) = region
+                    && (over || p.region.is_none())
+                {
+                    p.region = Some(region.to_string());
+                }
+            }
+            None => profiles.push(AwsProfile {
+                name: name.to_string(),
+                region: region.map(str::to_string),
+            }),
+        }
+    };
+    for (header, region) in sections(config.unwrap_or("")) {
+        if header == "default" {
+            add(header, region, false);
+        } else if let Some(name) = header.strip_prefix("profile ") {
+            add(name, region, false);
+        }
+    }
+    for (header, region) in sections(credentials.unwrap_or("")) {
+        add(header, region, true);
+    }
+    profiles.sort_by(|a, b| {
+        (a.name != "default")
+            .cmp(&(b.name != "default"))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    profiles
+}
+
+/// The sections of an INI text: each header without its brackets, with its `region`.
+fn sections(text: &str) -> Vec<(&str, Option<&str>)> {
+    let mut out: Vec<(&str, Option<&str>)> = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if let Some(header) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            out.push((header.trim(), None));
+        } else if let Some((key, value)) = line.split_once('=')
+            && key.trim() == "region"
+            && let Some((_, region)) = out.last_mut()
+        {
+            *region = Some(value.trim());
+        }
+    }
+    out
 }
 
 /// Where the AWS files are: `AWS_CONFIG_FILE` and `AWS_SHARED_CREDENTIALS_FILE` when set, as
@@ -66,9 +104,34 @@ mod tests {
         let config = "[default]\nregion = eu-west-3\n\n[profile photos]\nregion = eu-west-1\n\
                       [sso-session societe]\nsso_region = eu-west-1\n[ profile Archives ]\n";
         let credentials = "[photos]\naws_access_key_id = AKIAEXEMPLE\n[backup]\n[default]\n";
+        let profiles = aws_profiles(Some(config), Some(credentials));
+        let names: Vec<&str> = profiles.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["default", "Archives", "backup", "photos"]);
+        let regions: Vec<Option<&str>> = profiles.iter().map(|p| p.region.as_deref()).collect();
         assert_eq!(
-            aws_profiles(Some(config), Some(credentials)),
-            ["default", "Archives", "backup", "photos"]
+            regions,
+            [Some("eu-west-3"), None, None, Some("eu-west-1")],
+            "a profile's region, none for one without"
+        );
+    }
+
+    #[test]
+    fn the_credentials_region_comes_over_the_config_s_as_the_sdk_reads_them() {
+        let config = "[profile photos]\nregion = eu-west-1\n";
+        let credentials = "[photos]\nregion = us-west-2\n[backup]\nregion = ap-south-1\n";
+        let profiles = aws_profiles(Some(config), Some(credentials));
+        assert_eq!(
+            profiles,
+            [
+                AwsProfile {
+                    name: "backup".into(),
+                    region: Some("ap-south-1".into()),
+                },
+                AwsProfile {
+                    name: "photos".into(),
+                    region: Some("us-west-2".into()),
+                },
+            ]
         );
     }
 
