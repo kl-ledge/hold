@@ -162,6 +162,18 @@ fn a_rename_that_left_the_old_one_keeps_it_unless_only_its_case_changed() {
         "{:?}",
         outcome.kept_sources
     );
+    // (an accented letter too: été, Été)
+    s.server.put("/var/www/été.txt", b"e");
+    let work = Work::Rename {
+        from: at("/var/www/été.txt"),
+        to: at("/var/www/Été.txt"),
+    };
+    let outcome = s.ops.run(&work, &ctl());
+    assert!(
+        outcome.kept_sources.is_empty(),
+        "{:?}",
+        outcome.kept_sources
+    );
 }
 
 #[test]

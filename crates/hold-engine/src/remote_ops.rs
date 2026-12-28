@@ -317,7 +317,7 @@ fn run_remote(this: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
                     // alone: the card offers to, as for a move's sources — spec l.295)
                     // (a name changed only in its case, on a server that ignores it, finds
                     // the file renamed under its old name: nothing is kept then)
-                    if !old.eq_ignore_ascii_case(&b.path)
+                    if old.to_lowercase() != b.path.to_lowercase()
                         && matches!(session.stat(&old), Ok(Some(_)))
                     {
                         outcome.kept_sources.push(from.clone());
