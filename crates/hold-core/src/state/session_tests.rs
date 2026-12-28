@@ -1074,7 +1074,7 @@ fn f4_received(core: &mut Core) -> (PathBuf, crate::ops::OpId) {
         ..Default::default()
     };
     core.on_op_lanes(id, lanes);
-    let dir = PathBuf::from(r"C:\Users\a\AppData\Local\Hold\Édition\1-2-0");
+    let dir = PathBuf::from(r"C:\Users\a\AppData\Local\dev.hold.app\Édition\1-2-0");
     (dir, id)
 }
 
@@ -1423,9 +1423,9 @@ fn kept_orphan(dir: &str, files: usize) -> crate::state::UnsentFound {
     }
 }
 
-const ED1: &str = r"C:\Users\a\AppData\Local\Hold\Édition\1";
-const ED2: &str = r"C:\Users\a\AppData\Local\Hold\Édition\2";
-const ED3: &str = r"C:\Users\a\AppData\Local\Hold\Édition\3";
+const ED1: &str = r"C:\Users\a\AppData\Local\dev.hold.app\Édition\1";
+const ED2: &str = r"C:\Users\a\AppData\Local\dev.hold.app\Édition\2";
+const ED3: &str = r"C:\Users\a\AppData\Local\dev.hold.app\Édition\3";
 
 /// PR 8b2: at the start, the editions kept come one window at a time, those with a journal
 /// first, the oldest change first, then the folders without one; the title counts them.
