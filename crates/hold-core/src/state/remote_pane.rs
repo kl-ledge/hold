@@ -72,12 +72,20 @@ impl Core {
             title: names
                 .last()
                 .map_or_else(|| name.clone(), |n| (*n).to_string()),
-            // (`ftps://` for an FTP connection over TLS, as the right side and the copy cards say)
-            address: Address {
-                tls: scheme == "ftps",
-                ..Address::named(at.kind, &name, &at.path)
-            }
-            .to_string(),
+            address: match connection {
+                // (a connection of a day as it was typed, with its user and a port not the
+                // default one, as the Copy window's field and the cards write it; design-ux (a))
+                Some(c) if matches!(at.connection, ConnectionId::Typed(_)) => {
+                    super::ops::day_address(c, &at.path).to_string()
+                }
+                // (`ftps://` for an FTP connection over TLS, as the right side and the copy
+                // cards say)
+                _ => Address {
+                    tls: scheme == "ftps",
+                    ..Address::named(at.kind, &name, &at.path)
+                }
+                .to_string(),
+            },
             name,
             crumbs,
             side,
