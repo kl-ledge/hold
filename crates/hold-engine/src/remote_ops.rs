@@ -270,10 +270,11 @@ fn gather(
     Ok(())
 }
 
-/// The failure of a folder a part of which could not be read (spec l.371).
+/// The failure of a folder a part of which could not be read (spec l.371): a whole sentence,
+/// so no name of its own (the view shows the message alone; contract with dev-front2).
 fn unreadable(name: &str) -> Failure {
     Failure {
-        name: name.to_string(),
+        name: String::new(),
         message: format!("Une partie de {name}/ ne peut pas être lue : rien n'est supprimé."),
         check: None,
     }

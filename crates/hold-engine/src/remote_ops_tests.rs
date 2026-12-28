@@ -687,7 +687,7 @@ fn a_folder_a_part_of_which_cannot_be_read_is_not_deleted_at_all() {
     };
     let outcome = s.ops.run(&work, &ctl());
     assert_eq!(outcome.failed.len(), 1, "{:?}", outcome.failed);
-    assert_eq!(outcome.failed[0].name, "site");
+    assert_eq!(outcome.failed[0].name, "", "a whole sentence");
     assert_eq!(
         outcome.failed[0].message,
         "Une partie de site/ ne peut pas être lue : rien n'est supprimé."
