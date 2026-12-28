@@ -1334,8 +1334,13 @@ pub(crate) fn transfer(ops: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
         let rule = match (earlier, on_conflict) {
             (Some(r), _) => Some(r),
             // (on a server that overwrites, « Remplacer » chosen beforehand is never silent: « Remplacer
-            // sur … » confirms it below, spec l.311)
-            (None, OnConflict::Replace) if !there.dir => Some(Resolve::Replace),
+            // sur … » confirms it below, spec l.311; an agent's copy, which asks no such thing,
+            // shows the conflict with its limit, as before)
+            (None, OnConflict::Replace)
+                if !there.dir && (question.limit.is_none() || !ctl.quiet()) =>
+            {
+                Some(Resolve::Replace)
+            }
             (None, OnConflict::Skip) => Some(Resolve::Skip),
             (None, OnConflict::KeepBoth) => Some(Resolve::KeepBoth),
             _ => None,

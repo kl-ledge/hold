@@ -1349,3 +1349,40 @@ fn replace_in_place_without_conditions_nor_versions_confirmed_writes_over() {
     assert_eq!(s.server.file("/srv/a.txt").unwrap(), b"mine");
     assert!(outcome.kept_old.is_empty(), "nothing put aside on S3");
 }
+
+/// An agent's copy asks no « Remplacer sur … »: on a server that overwrites, its « Remplacer »
+/// chosen beforehand shows the conflict, with its limit, and is never silent (review M1).
+#[test]
+fn an_agents_replace_on_a_server_that_overwrites_shows_the_conflict() {
+    let s = setup();
+    s.server.set_overwrites(true);
+    s.server.put("/srv/a.txt", b"there");
+    let dir = scratch_dir("confirm-agent");
+    fs::write(dir.join("a.txt"), b"mine").unwrap();
+    let work = transfer(
+        Mode::Copy,
+        dir.join("a.txt"),
+        "a.txt",
+        at("/srv"),
+        OnConflict::Replace,
+    );
+    let shown = Arc::new(Mutex::new(Vec::new()));
+    let noted = shown.clone();
+    let ctl = OpCtl::answering_as(true, move |list| {
+        noted
+            .lock()
+            .unwrap()
+            .extend(list.iter().map(|c| c.limit.is_some()));
+        list.iter()
+            .map(|c| (hold_core::path::join(&c.folder, &c.name), Resolve::Skip))
+            .collect()
+    });
+    let outcome = s.ops.run(&work, &ctl);
+    assert_eq!(
+        *shown.lock().unwrap(),
+        [true],
+        "the conflict, with its limit"
+    );
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(s.server.file("/srv/a.txt").unwrap(), b"there");
+}
