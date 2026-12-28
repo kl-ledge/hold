@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-connection-place"
+description = "Enables the connection_place command without any pre-configured scope."
+commands.allow = ["connection_place"]
+
+[[permission]]
+identifier = "deny-connection-place"
+description = "Denies the connection_place command without any pre-configured scope."
+commands.deny = ["connection_place"]

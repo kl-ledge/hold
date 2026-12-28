@@ -6,13 +6,17 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 
+use hold_core::listing::ListError;
 use hold_core::ops::view::AccountConflict;
+use hold_core::remote::{ServerUse, WindowsUses};
 use hold_core::state::ConnectError;
-use windows::Win32::Foundation::FILETIME;
+use windows::Win32::Foundation::{FILETIME, HANDLE};
 use windows::Win32::NetworkManagement::WNet::{
-    CONNECT_TEMPORARY, NET_CONNECT_FLAGS, NETRESOURCEW, RESOURCETYPE_ANY, WNetAddConnection2W,
-    WNetCancelConnection2W, WNetGetConnectionW,
+    CONNECT_TEMPORARY, NET_CONNECT_FLAGS, NETRESOURCEW, RESOURCE_CONNECTED, RESOURCETYPE_ANY,
+    WNET_OPEN_ENUM_USAGE, WNetAddConnection2W, WNetCancelConnection2W, WNetCloseEnum,
+    WNetEnumResourceW, WNetGetConnectionW, WNetGetUserW, WNetOpenEnumW,
 };
+use windows::Win32::Security::Authentication::Identity::{GetUserNameExW, NameSamCompatible};
 use windows::Win32::Security::Credentials::{
     CRED_FLAGS, CRED_PERSIST_ENTERPRISE, CRED_TYPE_DOMAIN_PASSWORD, CREDENTIALW, CredWriteW,
 };
@@ -51,10 +55,11 @@ impl Drop for Secret {
     }
 }
 
-/// Connects Windows to `address` (a share, or `server` alone) as `user`. A connection Hold opened
-/// to that server before is closed first: Windows takes one account a server. `remember` has
-/// Windows keep the password for the server; the answer says whether that went as asked. Blocks
-/// for as long as the server takes: off the window's thread.
+/// Connects Windows to `address` (a share, or `server` alone) as `user`, with `password`, or
+/// without one (`None`): Windows then uses the one it keeps for the server. A connection Hold
+/// opened to that server before is closed first: Windows takes one account a server. `remember`
+/// has Windows keep the password for the server; the answer says whether that went as asked.
+/// Blocks for as long as the server takes: off the window's thread.
 ///
 /// # Errors
 ///
@@ -63,7 +68,7 @@ pub fn connect(
     address: &Path,
     server: &str,
     user: &str,
-    password: &str,
+    password: Option<&str>,
     remember: bool,
 ) -> Result<bool, ConnectError> {
     let key = server.to_lowercase();
@@ -73,24 +78,23 @@ pub fn connect(
         Some(_) => format!(r"\\{server}\IPC$"),
         None => address.to_string_lossy().into_owned(),
     };
-    let secret = Secret(wide(password));
+    let secret = password.map(|p| Secret(wide(p)));
     let (mut to, name) = (wide(&remote), wide(user));
     let resource = NETRESOURCEW {
         dwType: RESOURCETYPE_ANY,
         lpRemoteName: PWSTR(to.as_mut_ptr()),
         ..Default::default()
     };
+    // (no password: a null pointer, Windows' default for the server, the one it keeps; an empty
+    // string would be an empty password)
+    let pass = secret
+        .as_ref()
+        .map_or(PCWSTR::null(), |s| PCWSTR(s.0.as_ptr()));
     // SAFETY: `resource` and the NUL-terminated UTF-16 strings outlive the call, which writes to
     // none of them. Without CONNECT_INTERACTIVE no window of Windows opens.
     // https://learn.microsoft.com/windows/win32/api/winnetwk/nf-winnetwk-wnetaddconnection2w
-    let code = unsafe {
-        WNetAddConnection2W(
-            &resource,
-            PCWSTR(secret.0.as_ptr()),
-            PCWSTR(name.as_ptr()),
-            CONNECT_TEMPORARY,
-        )
-    };
+    let code =
+        unsafe { WNetAddConnection2W(&resource, pass, PCWSTR(name.as_ptr()), CONNECT_TEMPORARY) };
     if code.0 != 0 {
         return Err(match failure(code.0) {
             ConnectError::Conflict(_) => ConnectError::Conflict(conflict(&key)),
@@ -102,7 +106,7 @@ pub fn connect(
         remote,
         user: user.to_string(),
     });
-    Ok(!remember || keep(server, user, &secret))
+    Ok(!remember || secret.is_some_and(|secret| keep(server, user, &secret)))
 }
 
 /// Gives `share` (`\\nas\photos`) the drive letter `letter` for the session only
@@ -261,6 +265,186 @@ fn close(which: impl Fn(&str) -> bool) {
     }
 }
 
+/// Closes the connections Hold opened to `server` (any case): « Oublier le mot de passe de nas
+/// retenu par Windows » (PR 5), once that server's copies are over. One still in use stays.
+/// Blocks for as long as the server takes: off the window's thread.
+pub fn close_server(server: &str) {
+    let key = server.to_lowercase();
+    close(|s| s == key);
+}
+
+/// What Windows is connected to, read from Windows (PR 5).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct WindowsConnections;
+
+impl WindowsUses for WindowsConnections {
+    fn session_account(&self) -> Option<String> {
+        session_account()
+    }
+
+    fn uses_of(&self, server: &str) -> Vec<ServerUse> {
+        let key = server.to_lowercase();
+        let session = session_account();
+        let ours = opened();
+        let hold = |remote: &str| {
+            (ours.iter()).any(|o| o.server == key && o.remote.eq_ignore_ascii_case(remote))
+        };
+        connected()
+            .into_iter()
+            .filter(|(_, remote)| server_in(remote).is_some_and(|s| s.to_lowercase() == key))
+            .filter_map(|(local, remote)| {
+                let named = local.as_deref().unwrap_or(&remote);
+                let user = user_of(named, session.as_deref())?;
+                Some(ServerUse {
+                    hold: hold(&remote) || local.as_deref().is_some_and(hold),
+                    letter: local.as_deref().and_then(|l| l.chars().next()),
+                    remote,
+                    user,
+                })
+            })
+            .collect()
+    }
+
+    fn hold_has(&self, server: &str) -> bool {
+        let key = server.to_lowercase();
+        opened().iter().any(|o| o.server == key)
+    }
+
+    fn hold_user(&self, server: &str) -> Option<String> {
+        let key = server.to_lowercase();
+        (opened().iter())
+            .find(|o| o.server == key)
+            .map(|o| o.user.clone())
+    }
+}
+
+/// The session's account as `DOMAINE\moi` (`PC\moi` without a domain).
+fn session_account() -> Option<String> {
+    let mut buffer = vec![0u16; 512];
+    let mut len = buffer.len() as u32;
+    // SAFETY: `buffer` holds `len` units and outlives the call, which writes within it and
+    // gives the length written, without its NUL.
+    // https://learn.microsoft.com/windows/win32/api/secext/nf-secext-getusernameexw
+    let ok = unsafe {
+        GetUserNameExW(
+            NameSamCompatible,
+            Some(PWSTR(buffer.as_mut_ptr())),
+            &mut len,
+        )
+    };
+    let len = (len as usize).min(buffer.len());
+    ok.then(|| String::from_utf16_lossy(&buffer[..len]))
+        .filter(|name| !name.is_empty())
+}
+
+/// The server of a connected `remote` (`\\nas\photos`).
+fn server_in(remote: &str) -> Option<&str> {
+    let server = remote.strip_prefix(r"\\")?.split('\\').next()?;
+    (!server.is_empty()).then_some(server)
+}
+
+/// The account of the connection `name` (a drive, `Z:`, or what is connected,
+/// `\\nas\photos`), as Windows names it. A name without a domain that is the session's own
+/// is the session's account (Windows may give it alone for a connection with the session's
+/// account).
+fn user_of(name: &str, session: Option<&str>) -> Option<String> {
+    let local = wide(name);
+    let mut buffer = vec![0u16; 512];
+    let mut len = buffer.len() as u32;
+    // SAFETY: `local` is NUL-terminated UTF-16 and `buffer` holds `len` units; both outlive
+    // the call, which writes within `buffer` only.
+    // https://learn.microsoft.com/windows/win32/api/winnetwk/nf-winnetwk-wnetgetuserw
+    let code =
+        unsafe { WNetGetUserW(PCWSTR(local.as_ptr()), PWSTR(buffer.as_mut_ptr()), &mut len) };
+    if code.0 != 0 {
+        return None;
+    }
+    let end = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+    let user = String::from_utf16_lossy(&buffer[..end]);
+    Some(with_domain(user, session))
+}
+
+/// `user` with the session's domain when it is the session's name alone.
+fn with_domain(user: String, session: Option<&str>) -> String {
+    let alone = |name: &str| name.rsplit('\\').next().unwrap_or(name).to_lowercase();
+    match session {
+        Some(s) if !user.contains(['\\', '@']) && alone(s) == user.to_lowercase() => s.to_string(),
+        _ => user,
+    }
+}
+
+/// The connections Windows has now: their drive (`Z:`), if any, and what is connected.
+fn connected() -> Vec<(Option<String>, String)> {
+    let mut found = Vec::new();
+    let mut handle = HANDLE::default();
+    // SAFETY: `handle` receives the enumeration, closed by `WNetCloseEnum` below; no resource
+    // is given (the connections of the session).
+    // https://learn.microsoft.com/windows/win32/api/winnetwk/nf-winnetwk-wnetopenenumw
+    let code = unsafe {
+        WNetOpenEnumW(
+            RESOURCE_CONNECTED,
+            RESOURCETYPE_ANY,
+            WNET_OPEN_ENUM_USAGE(0),
+            None,
+            &mut handle,
+        )
+    };
+    if code.0 != 0 {
+        return found;
+    }
+    // (u64: aligned for NETRESOURCEW)
+    let mut buffer = vec![0u64; 8192];
+    loop {
+        let mut count = u32::MAX;
+        let mut size = (buffer.len() * 8) as u32;
+        // SAFETY: `buffer` holds `size` bytes, aligned for NETRESOURCEW, and outlives the call,
+        // which writes within it `count` structures and the strings they point at.
+        // https://learn.microsoft.com/windows/win32/api/winnetwk/nf-winnetwk-wnetenumresourcew
+        let code =
+            unsafe { WNetEnumResourceW(handle, &mut count, buffer.as_mut_ptr().cast(), &mut size) };
+        if code.0 != 0 {
+            // ERROR_NO_MORE_ITEMS, or an error: what was read is all
+            break;
+        }
+        // SAFETY: on success the buffer starts with `count` NETRESOURCEW Windows wrote, whose
+        // strings are within the buffer or null.
+        let read = unsafe {
+            std::slice::from_raw_parts(buffer.as_ptr().cast::<NETRESOURCEW>(), count as usize)
+        };
+        for r in read {
+            // SAFETY: each string is null or NUL-terminated UTF-16 within `buffer`.
+            let text = |p: PWSTR| unsafe { (!p.is_null()).then(|| p.to_string().ok()).flatten() };
+            if let Some(remote) = text(r.lpRemoteName) {
+                found.push((text(r.lpLocalName).filter(|l| !l.is_empty()), remote));
+            }
+        }
+    }
+    // SAFETY: `handle` was opened above and is closed once.
+    // https://learn.microsoft.com/windows/win32/api/winnetwk/nf-winnetwk-wnetcloseenum
+    let _ = unsafe { WNetCloseEnum(handle) };
+    found
+}
+
+/// « Tester » an SMB connection (PR 5, C): lists `share` through Windows, with the account it
+/// has for its server, and names that account. A server alone (`\\nas`) counts its shares.
+/// Blocks for as long as the server takes: off the window's thread.
+///
+/// # Errors
+///
+/// Why the share could not be listed, as for a tab.
+pub fn try_share(share: &Path) -> Result<(u64, Option<String>), ListError> {
+    let mut count = 0u64;
+    crate::listing::list_dir(share, 4096, &|| false, &mut |batch| {
+        count += batch.len() as u64;
+    })?;
+    let session = session_account();
+    let named = share.to_string_lossy();
+    let account = user_of(&named, session.as_deref()).or_else(|| {
+        server_in(&named).and_then(|s| user_of(&format!(r"\\{s}\IPC$"), session.as_deref()))
+    });
+    Ok((count, account))
+}
+
 /// Closes every connection Hold opened, before it exits: a silent server is waited for
 /// [`CLOSE_WITHIN`] at most.
 pub fn close_all() {
@@ -307,6 +491,34 @@ mod tests {
     }
 
     #[test]
+    fn the_session_s_name_alone_is_the_session_s_account() {
+        let session = Some(r"PC\Moi");
+        assert_eq!(with_domain("moi".into(), session), r"PC\Moi");
+        assert_eq!(with_domain("jdupont".into(), session), "jdupont");
+        assert_eq!(with_domain(r"NAS\moi".into(), session), r"NAS\moi");
+        assert_eq!(with_domain("moi".into(), None), "moi");
+    }
+
+    #[test]
+    fn a_connection_s_server_is_read_from_what_is_connected() {
+        assert_eq!(server_in(r"\\nas\photos"), Some("nas"));
+        assert_eq!(server_in(r"\\nas"), Some("nas"));
+        assert_eq!(server_in("Z:"), None);
+    }
+
+    /// Hold's own connections are told apart from Windows' others; this PC's session has an
+    /// account.
+    #[test]
+    fn windows_connections_answer() {
+        assert!(WindowsConnections.session_account().is_some());
+        assert!(
+            WindowsConnections
+                .uses_of("hold-no-such-machine-zq7")
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn a_user_without_a_domain_is_the_server_s() {
         assert_eq!(full_user("nas", "moi"), r"nas\moi");
         assert_eq!(full_user("nas", r"DEV\moi"), r"DEV\moi");
@@ -317,7 +529,7 @@ mod tests {
     #[test]
     fn no_server_no_connection() {
         let address = Path::new(r"\\hold-no-such-machine-zq7");
-        let result = connect(address, "hold-no-such-machine-zq7", "moi", "x", false);
+        let result = connect(address, "hold-no-such-machine-zq7", "moi", Some("x"), false);
         assert!(matches!(result, Err(ConnectError::Os(_))), "{result:?}");
         // (another test may hold an entry of its own server meanwhile)
         assert!(

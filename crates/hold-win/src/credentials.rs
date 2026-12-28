@@ -125,6 +125,33 @@ impl SecretStore for CredentialStore {
         }
     }
 
+    fn holds(&self, target: &str, server: &str) -> Result<bool, StoreError> {
+        let name = wide(target);
+        let mut read: *mut CREDENTIALW = std::ptr::null_mut();
+        // SAFETY: as in `get`: `name` outlives the call, `read` is freed by `CredFree` below.
+        // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-credreadw
+        match unsafe { CredReadW(PCWSTR(name.as_ptr()), CRED_TYPE_GENERIC, None, &mut read) } {
+            Ok(()) => {}
+            Err(e) if not_found(&e) => return Ok(false),
+            Err(e) => return Err(answer(&e)),
+        }
+        // SAFETY: on success `read` points at a CREDENTIALW Windows filled; only its `Comment`
+        // is read. The blob is not read: it is wiped in place, then the buffer is freed once.
+        // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-credfree
+        unsafe {
+            let c = &*read;
+            let kept_for = match c.Comment.is_null() {
+                true => String::new(),
+                false => c.Comment.to_string().unwrap_or_default(),
+            };
+            if !c.CredentialBlob.is_null() {
+                std::ptr::write_bytes(c.CredentialBlob, 0, c.CredentialBlobSize as usize);
+            }
+            CredFree(read.cast());
+            Ok(kept_for == server)
+        }
+    }
+
     fn delete(&self, target: &str) -> Result<(), StoreError> {
         let name = wide(target);
         // SAFETY: `name` is NUL-terminated UTF-16 that outlives the call.
@@ -174,6 +201,39 @@ impl SecretStore for CredentialStore {
         // the call, which only reads them; the blob's size is within `units`.
         // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-credwritew
         unsafe { CredWriteW(&credential, 0) }.map_err(|e| answer(&e))
+    }
+
+    fn server_user(&self, server: &str) -> Result<Option<String>, StoreError> {
+        let name = wide(server);
+        let mut read: *mut CREDENTIALW = std::ptr::null_mut();
+        // SAFETY: `name` is NUL-terminated UTF-16 that outlives the call; `read` receives a
+        // buffer Windows allocates, freed by `CredFree` below.
+        // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-credreadw
+        let found = unsafe {
+            CredReadW(
+                PCWSTR(name.as_ptr()),
+                CRED_TYPE_DOMAIN_PASSWORD,
+                None,
+                &mut read,
+            )
+        };
+        match found {
+            Ok(()) => {}
+            Err(e) if not_found(&e) => return Ok(None),
+            Err(e) => return Err(answer(&e)),
+        }
+        // SAFETY: on success `read` points at a CREDENTIALW Windows filled (its blob, for this
+        // type, is never given to a process); its user is read, then it is freed once.
+        // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-credfree
+        unsafe {
+            let c = &*read;
+            let user = match c.UserName.is_null() {
+                true => None,
+                false => c.UserName.to_string().ok(),
+            };
+            CredFree(read.cast());
+            Ok(user.filter(|u| !u.is_empty()))
+        }
     }
 }
 
@@ -240,8 +300,13 @@ mod tests {
         store
             .put(&target.0, SERVER, &Secret::new("hunter2"))
             .unwrap();
+        // asked only whether it is there, it stays: for its own server, not for another
+        assert!(store.holds(&target.0, SERVER).unwrap());
+        assert!(!store.holds(&target.0, "sftp://root@other:22").unwrap());
+        assert!(store.holds(&target.0, SERVER).unwrap());
         assert_eq!(store.get(&target.0, "sftp://root@other:22").unwrap(), None);
         // removed: even its own server no longer finds it
+        assert!(!store.holds(&target.0, SERVER).unwrap());
         assert_eq!(store.get(&target.0, SERVER).unwrap(), None);
     }
 
@@ -278,28 +343,7 @@ mod tests {
 
     /// The user Windows keeps for the SMB server `server`, if it keeps one.
     fn server_user(server: &str) -> Option<String> {
-        let name = wide(server);
-        let mut read: *mut CREDENTIALW = std::ptr::null_mut();
-        // SAFETY: `name` is NUL-terminated UTF-16 that outlives the call; `read` receives a
-        // buffer Windows allocates, freed by `CredFree` below.
-        // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-credreadw
-        unsafe {
-            CredReadW(
-                PCWSTR(name.as_ptr()),
-                CRED_TYPE_DOMAIN_PASSWORD,
-                None,
-                &mut read,
-            )
-        }
-        .ok()?;
-        // SAFETY: on success `read` points at a CREDENTIALW Windows filled (its blob, for this
-        // type, is never given to a process); it is read, then freed once.
-        // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-credfree
-        unsafe {
-            let user = (*read).UserName.to_string().ok();
-            CredFree(read.cast());
-            user
-        }
+        CredentialStore.server_user(server).unwrap()
     }
 
     /// The SMB server's password (« Retenir », decision 17): written for its user, found under

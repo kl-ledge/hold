@@ -212,12 +212,27 @@ fn arranging_and_groups() {
     assert_eq!(shown(&book), ["b", "a", "c"]);
     assert!(book.place(b, Some("TRAVAIL"), 9));
     assert_eq!(shown(&book), ["a", "c", "b"]);
-    assert_eq!(book.add_group("perso").unwrap(), "perso");
+    assert_eq!(book.add_group("perso", None).unwrap(), "perso");
+    // a name taken gets the first free number, never a refusal
+    assert_eq!(book.add_group(" PERSO ", None).unwrap(), "PERSO (2)");
+    book.add_group("x (3)", None).unwrap();
+    assert_eq!(book.add_group("X", None).unwrap(), "X");
+    assert_eq!(book.add_group("x", None).unwrap(), "x (2)");
+    assert_eq!(book.add_group("x", None).unwrap(), "x (4)");
+    for g in ["PERSO (2)", "x (3)", "X", "x (2)", "x (4)"] {
+        book.remove_group(g);
+    }
     assert_eq!(
-        book.add_group(" PERSO ").unwrap_err().text,
-        "Un groupe porte déjà ce nom."
+        book.add_group(" ", None).unwrap_err().text,
+        "Indiquez un nom."
     );
-    assert_eq!(book.add_group(" ").unwrap_err().text, "Indiquez un nom.");
+    // under the group whose menu it is
+    assert_eq!(
+        book.add_group("clients", Some("TRAVAIL")).unwrap(),
+        "clients"
+    );
+    assert_eq!(book.groups(), ["TRAVAIL", "clients", "perso"]);
+    book.remove_group("clients");
     book.rename_group("TRAVAIL", "BUREAU").unwrap();
     assert_eq!(book.find(c).unwrap().group.as_deref(), Some("BUREAU"));
     book.remove_group("BUREAU");

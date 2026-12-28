@@ -2,6 +2,7 @@
 //! secret, the fields of its kind, its group. Read leniently and written back with what this
 //! Hold does not know (a field of a newer Hold stays, in its place at the end).
 
+use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::{ConnectionId, RemoteKind};
@@ -599,7 +600,8 @@ fn is_unc_server_or_share(share: &str) -> bool {
 }
 
 /// A field of the form, for its refusal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Field {
     /// « Nom ».
     Name,
@@ -614,7 +616,8 @@ pub enum Field {
 }
 
 /// A refusal under a field, the form staying open.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FieldError {
     /// Under which field.
     pub field: Field,

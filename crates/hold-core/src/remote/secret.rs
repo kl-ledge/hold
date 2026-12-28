@@ -239,6 +239,15 @@ pub trait SecretStore: Send + Sync {
     /// What Windows answered (the secret is then asked again).
     fn get(&self, target: &str, server: &str) -> Result<Option<Secret>, StoreError>;
 
+    /// Whether a secret is kept at `target` for `server`, read from what it was kept for (the
+    /// credential's `Comment`) without reading the secret itself; nothing is removed, even one
+    /// kept for another server: the deletion's question asks, it changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// What Windows answered.
+    fn holds(&self, target: &str, server: &str) -> Result<bool, StoreError>;
+
     /// Removes the secret at `target`; none there is not an error.
     ///
     /// # Errors
@@ -263,6 +272,15 @@ pub trait SecretStore: Send + Sync {
     ///
     /// What Windows answered.
     fn keep_server(&self, server: &str, user: &str, secret: &Secret) -> Result<(), StoreError>;
+
+    /// The account Windows keeps a password for, for the SMB server `server`
+    /// (`CRED_TYPE_DOMAIN_PASSWORD`, its `UserName`: `NAS\jdupont`); `None` when it keeps none.
+    /// Never the password. « Mon compte Windows » offers to forget it (PR 5, A).
+    ///
+    /// # Errors
+    ///
+    /// What Windows answered.
+    fn server_user(&self, server: &str) -> Result<Option<String>, StoreError>;
 }
 
 /// The alert line when the password of `server` could not be kept by Windows: the connection is
@@ -310,6 +328,8 @@ pub struct MemoryStore {
     failing: Mutex<Option<String>>,
     servers_forgotten: Mutex<Vec<String>>,
     servers_kept: Mutex<Vec<(String, String)>>,
+    /// The user Windows keeps a password for, by server in lower case.
+    server_users: Mutex<HashMap<String, String>>,
 }
 
 impl MemoryStore {
@@ -373,6 +393,11 @@ impl SecretStore for MemoryStore {
         }
     }
 
+    fn holds(&self, target: &str, server: &str) -> Result<bool, StoreError> {
+        self.check()?;
+        Ok(matches!(self.lock().get(target), Some((for_server, _)) if for_server == server))
+    }
+
     fn delete(&self, target: &str) -> Result<(), StoreError> {
         self.check()?;
         self.lock().remove(target);
@@ -384,6 +409,9 @@ impl SecretStore for MemoryStore {
         (self.servers_forgotten.lock())
             .unwrap_or_else(PoisonError::into_inner)
             .push(server.to_string());
+        (self.server_users.lock())
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&server.to_lowercase());
         Ok(())
     }
 
@@ -392,7 +420,18 @@ impl SecretStore for MemoryStore {
         (self.servers_kept.lock())
             .unwrap_or_else(PoisonError::into_inner)
             .push((server.to_string(), user.to_string()));
+        (self.server_users.lock())
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(server.to_lowercase(), user.to_string());
         Ok(())
+    }
+
+    fn server_user(&self, server: &str) -> Result<Option<String>, StoreError> {
+        self.check()?;
+        Ok((self.server_users.lock())
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&server.to_lowercase())
+            .cloned())
     }
 }
 

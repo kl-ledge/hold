@@ -251,6 +251,14 @@ impl Outside for App {
 
     fn disconnect(&self) {}
 
+    /// Noted in `logs`, as « close_server nas ».
+    fn close_server(&self, server: &str) {
+        self.logs
+            .lock()
+            .unwrap()
+            .push(format!("close_server {server}"));
+    }
+
     /// The folders of the fake disk.
     fn is_dir(&self, path: &Path) -> bool {
         [r"D:\x", r"D:\x\sous", r"D:\programmes", r"D:\grand"]

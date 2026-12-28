@@ -15,7 +15,18 @@ import {
   settingsUndo,
   uiScaleStep,
 } from "../lib/ipc";
-import type { FavoriteAddress, FavoriteRow, KeyBinding, SettingChange, SettingsSection, SettingsView, ThemeView, UpdateView } from "../lib/snapshot";
+import type {
+  ConnectionsView,
+  FavoriteAddress,
+  FavoriteRow,
+  KeyBinding,
+  RemoteKind,
+  SettingChange,
+  SettingsSection,
+  SettingsView,
+  ThemeView,
+  UpdateView,
+} from "../lib/snapshot";
 import { resetCountOf, resetList, SECTION_NAMES, type FactContext } from "./facts";
 import { afterRemoval, favoriteCount } from "./favorites";
 import { AT_REST, BROKEN, changeText, NO_DETAIL, RELOADED, TOAST_MS, type ChangeDetail } from "./footer";
@@ -23,6 +34,7 @@ import { CLEARED, orphansText, useTagOrphans } from "./tags";
 import { GEAR } from "./gear";
 import { NOT_SAVED_REST, NOT_YET_SAVED, notSavedDetail, notSavedTitle } from "./notSaved";
 import { keysRestText, KeysSection, rowFound } from "./keys";
+import { ConnectionsSection, type LeaveGuard } from "./connections";
 import { rowMatches, SECTIONS, type Row, type SectionContext, type SectionId } from "./sections";
 
 /**
@@ -84,6 +96,8 @@ function foundText(count: number, query: string): string {
 
 /** Under 560 px of height, Raccourcis clavier opens scrolled to its search, this many px under the top (mockup `Raccourcis683x384`). */
 const KEYS_SEARCH_GAP = 8;
+/** No connection, before the snapshot has them. */
+const NO_CONNECTIONS: ConnectionsView = { list: [], groups: [], sessions: [], trial: null };
 /** Hold's own update before the first check. */
 const NOT_CHECKED: UpdateView = { state: "idle" };
 /** Where the page scrolls with its head (settings.css, spec 0.8.1). */
@@ -101,7 +115,8 @@ const SCALE_STEPS = { uiScaleUp: "up", uiScaleDown: "down", uiScaleReset: "reset
  * Ctrl =, Ctrl - and Ctrl 0 (or the keys they were changed to) change Taille de l'interface here too, as in the files
  * window (decision of the owner, 2026-12-24); both windows follow, the bottom line says it.
  * @param props - `settings`, `theme` and `keymap`, from the snapshot; `pane`, the active pane's folder; `update`, where
- * Hold's own update stands.
+ * Hold's own update stands; `connections` and `offered`, Connexions' list and the kinds offered; `openIn`, opens a
+ * connection in the files window's active tab (`null` when there is none).
  * @returns The window's content.
  */
 export function SettingsWindow({
@@ -110,14 +125,33 @@ export function SettingsWindow({
   keymap = [],
   pane = null,
   update = NOT_CHECKED,
+  connections = NO_CONNECTIONS,
+  offered = [],
+  openIn = null,
 }: {
   settings: SettingsView;
   theme: ThemeView;
   keymap?: readonly KeyBinding[];
   pane?: string | null;
   update?: UpdateView;
+  connections?: ConnectionsView;
+  offered?: readonly RemoteKind[];
+  openIn?: ((id: string) => void) | null;
 }) {
-  const [current, setCurrent] = useState<SectionId>("general");
+  const [current, setCurrent] = useState<SectionId>(settings.go ? "connections" : "general");
+  // Connexions asks before its form changed is left (another section, the cross, Échap)
+  const leaveGuard = useRef<LeaveGuard | null>(null);
+  const guarded = (then: () => void) => {
+    if (current === "connections" && leaveGuard.current?.(then)) return;
+    then();
+  };
+  const closeGuarded = () => guarded(closeWindow);
+  // the drives' window asks for Connexions (« Nouvelle connexion… », « Gérer les connexions… », F4): the section
+  // opens, then goes there and says so (`settings_went`)
+  const goSeq = settings.go?.seq ?? 0;
+  useEffect(() => {
+    if (goSeq > 0) setCurrent("connections");
+  }, [goSeq]);
   const [query, setQuery] = useState("");
   const [confirm, setConfirm] = useState<SettingsSection | null>(null);
   const detail = useRef<ChangeDetail>(NO_DETAIL);
@@ -239,8 +273,11 @@ export function SettingsWindow({
   const shown = built.find((b) => b.section.id === current);
 
   const go = (id: SectionId, focusNav = false) => {
-    setCurrent(id);
-    if (focusNav) navRef.current?.querySelector<HTMLElement>(`[data-section="${id}"]`)?.focus();
+    if (id === current) return;
+    guarded(() => {
+      setCurrent(id);
+      if (focusNav) navRef.current?.querySelector<HTMLElement>(`[data-section="${id}"]`)?.focus();
+    });
   };
   const step = (delta: number, focusNav: boolean) => {
     const i = SECTIONS.findIndex((s) => s.id === current);
@@ -267,11 +304,13 @@ export function SettingsWindow({
         step(e.shiftKey ? -1 : 1, document.activeElement?.closest("nav") != null);
       } else if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
-        searchRef.current?.focus();
-        searchRef.current?.select();
+        // in Connexions, Ctrl F goes to « Filtrer »
+        const field = current === "connections" ? document.querySelector<HTMLInputElement>(".hold-conn-filter input") : searchRef.current;
+        field?.focus();
+        field?.select();
       } else if (e.key === "Escape" && !e.defaultPrevented) {
         e.preventDefault();
-        closeWindow();
+        closeGuarded();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -294,7 +333,7 @@ export function SettingsWindow({
     e.preventDefault();
     const first = built.find((b) => b.found > 0);
     if (!first) return;
-    setCurrent(first.section.id);
+    guarded(() => setCurrent(first.section.id));
     // After the render that shows the section: the focus goes on its first found row.
     window.setTimeout(() => mainRef.current?.querySelector<HTMLElement>(".hold-set-row button:not(:disabled)")?.focus(), 0);
   };
@@ -327,7 +366,7 @@ export function SettingsWindow({
   const notes = section === "general" ? settings.notes.filter((n) => n.topic === "general") : [];
   return (
     <div className="hold-settings">
-      <SettingsTitleBar />
+      <SettingsTitleBar onClose={closeGuarded} />
       <div className="hold-set-body">
         <nav ref={navRef} aria-label="Rubriques des paramètres" className="hold-set-nav">
           <label className="hold-set-search" data-typed={searching || undefined}>
@@ -380,7 +419,7 @@ export function SettingsWindow({
             {section !== "keys" && (
               <div className="hold-set-head">
                 <h1>{shown.section.name}</h1>
-                <p>{searching ? foundText(shown.found, query.trim()) : shown.section.lead}</p>
+                <p>{searching ? foundText(shown.found, query.trim()) : (shown.section.leadShown ?? shown.section.lead)}</p>
               </div>
             )}
             {broken && (
@@ -443,7 +482,23 @@ export function SettingsWindow({
                 }}
               />
             )}
-            <div ref={mainRef} hidden={section === "keys"} className="hold-set-form" data-locked={broken ? true : undefined}>
+            {section === "connections" && (
+              <ConnectionsSection
+                connections={connections}
+                offered={offered}
+                go={settings.go}
+                locked={broken !== null}
+                openIn={openIn}
+                guard={leaveGuard}
+                close={closeWindow}
+              />
+            )}
+            <div
+              ref={mainRef}
+              hidden={section === "keys" || section === "connections"}
+              className="hold-set-form"
+              data-locked={broken ? true : undefined}
+            >
               {shown.blocks.map((block) => (
                 <section key={block.name || "_"} className={block.className ? `hold-set-block ${block.className}` : "hold-set-block"}>
                   {block.name && <h2 className="hold-set-cap">{block.name}</h2>}
@@ -455,7 +510,8 @@ export function SettingsWindow({
               {searching && shown.found === 0 && <p className="hold-set-none">Aucun réglage pour « {query.trim()} ».</p>}
             </div>
           </div>
-          <footer className="hold-set-foot">
+          {/* (Connexions has its form's own bottom line: Tester, Annuler, Appliquer) */}
+          <footer className="hold-set-foot" hidden={section === "connections"}>
             {toast && !broken && (
               <svg aria-hidden="true" className="hold-set-foot-ok" data-warn={notSaved ? true : undefined} width="14" height="14" viewBox="0 0 24 24">
                 <path d="M5 12.5l4.5 4.5L19 7.5" />
@@ -707,9 +763,10 @@ function SettingRow({ row, found, locked }: { row: Row; found: boolean; locked: 
 /**
  * The Settings window's 40 px title bar (mockup): the gear, « Paramètres », « Fichiers » (the files window to the
  * front, `files_focus`), Réduire and Fermer; no Agrandir. The empty part drags the window.
+ * @param props - `onClose`, Fermer (Connexions may ask first).
  * @returns The title bar.
  */
-function SettingsTitleBar() {
+function SettingsTitleBar({ onClose }: { onClose: () => void }) {
   const win = getCurrentWindow();
   return (
     <header className="hold-titlebar hold-set-titlebar">
@@ -729,7 +786,7 @@ function SettingsTitleBar() {
           <path d="M0 5h10" />
         </svg>
       </button>
-      <button type="button" className="hold-winbtn hold-winbtn-close" aria-label="Fermer" onClick={closeWindow}>
+      <button type="button" className="hold-winbtn hold-winbtn-close" aria-label="Fermer" onClick={onClose}>
         <svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10">
           <path d="M0 0l10 10M10 0L0 10" />
         </svg>

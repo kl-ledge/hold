@@ -19,7 +19,9 @@ use hold_core::archive::Place;
 use hold_core::entry::Entry;
 use hold_core::listing::ListError;
 use hold_core::ops::Stamp;
-use hold_core::remote::{Connection, ConnectionId, Health, Refusal, RemoteLocation, Secret};
+use hold_core::remote::{
+    Connection, ConnectionId, Health, Refusal, RemoteKind, RemoteLocation, Secret,
+};
 use hold_core::state::TrialFailure;
 
 use crate::lister::DirSource;
@@ -224,6 +226,48 @@ pub trait RemoteSource: Send + Sync {
         trust: Option<&str>,
         on_step: &mut dyn FnMut(&str),
     ) -> Result<Arc<dyn Session>, Refusal>;
+}
+
+/// The sessions' sources, one per kind: a connection goes to its kind's. Each kind's PR adds
+/// its own (`hold_remote::sources`); a kind none was given for is refused, which the state never
+/// asks, since it opens only the kinds offered.
+#[derive(Default, Clone)]
+pub struct KindSources {
+    by_kind: Vec<(RemoteKind, Arc<dyn RemoteSource>)>,
+}
+
+impl KindSources {
+    /// `source` opens the sessions of `kind`'s connections (it replaces one given before).
+    #[must_use]
+    pub fn with(mut self, kind: RemoteKind, source: Arc<dyn RemoteSource>) -> Self {
+        self.by_kind.retain(|(k, _)| *k != kind);
+        self.by_kind.push((kind, source));
+        self
+    }
+
+    /// The kinds given a source.
+    pub fn kinds(&self) -> Vec<RemoteKind> {
+        self.by_kind.iter().map(|(k, _)| *k).collect()
+    }
+}
+
+impl RemoteSource for KindSources {
+    fn connect(
+        &self,
+        connection: &Connection,
+        secret: Option<&Secret>,
+        trust: Option<&str>,
+        on_step: &mut dyn FnMut(&str),
+    ) -> Result<Arc<dyn Session>, Refusal> {
+        let kind = connection.settings.kind();
+        match self.by_kind.iter().find(|(k, _)| *k == kind) {
+            Some((_, source)) => source.connect(connection, secret, trust, on_step),
+            // (never shown: the state opens only the kinds offered)
+            None => Err(Refusal::Refused {
+                why: format!("pas de source pour {kind:?}"),
+            }),
+        }
+    }
 }
 
 /// The [`DirSource`] of the remote folders: their paths go to their connection's session,
@@ -917,5 +961,51 @@ mod tests {
             Some(Health::Lost { tries: 2 })
         );
         assert_eq!(listed(&dirs, &www()), Err(ListError::ServerSilent));
+    }
+
+    #[test]
+    fn a_connection_goes_to_its_kinds_source() {
+        let sftp = remote();
+        let ftp = remote();
+        let sources = KindSources::default()
+            .with(RemoteKind::Sftp, sftp.clone())
+            .with(RemoteKind::Ftp, ftp.clone());
+        assert_eq!(sources.kinds(), [RemoteKind::Sftp, RemoteKind::Ftp]);
+        let secret = Secret::new("hunter2");
+        let mut steps = Vec::new();
+        sources
+            .connect(
+                &vps(),
+                Some(&secret),
+                Some("ED25519 SHA256:k3J0"),
+                &mut |s| {
+                    steps.push(s.to_string());
+                },
+            )
+            .unwrap();
+        assert_eq!(steps, ["Sonde du serveur", "Connexion"]);
+        assert_eq!(sftp.given(), [Some("hunter2".to_string())]);
+        assert_eq!(sftp.trusted(), ["ED25519 SHA256:k3J0"]);
+        assert!(ftp.given().is_empty(), "the other kind is not asked");
+    }
+
+    #[test]
+    fn a_kind_without_a_source_is_refused() {
+        let sources = KindSources::default().with(RemoteKind::Ftp, remote());
+        let e = sources.connect(&vps(), None, None, &mut |_| {}).err();
+        assert!(matches!(e, Some(Refusal::Refused { .. })), "{e:?}");
+    }
+
+    #[test]
+    fn a_kind_given_again_keeps_the_last_source() {
+        let first = remote();
+        let last = remote();
+        let sources = KindSources::default()
+            .with(RemoteKind::Sftp, first.clone())
+            .with(RemoteKind::Sftp, last.clone());
+        assert_eq!(sources.kinds(), [RemoteKind::Sftp]);
+        sources.connect(&vps(), None, None, &mut |_| {}).unwrap();
+        assert!(first.given().is_empty());
+        assert_eq!(last.given(), [None]);
     }
 }

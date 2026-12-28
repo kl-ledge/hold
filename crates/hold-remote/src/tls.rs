@@ -250,9 +250,16 @@ fn describe(
         if c.not_before != 0 && now < c.not_before {
             reasons.push(CertReason::NotYetValid { from: day(from) });
         }
-        // (an address in figures is matched by Windows against the certificate's addresses)
-        let figures = host.parse::<std::net::IpAddr>().is_ok();
-        if !figures && !c.dns.is_empty() && !c.dns.iter().any(|n| matches_name(n, host)) {
+        // (an address in figures against the certificate's addresses, a name against its
+        // names; a certificate that names nothing but its common name is left to Windows)
+        let wrong = match address(host) {
+            Some(ip) => !(c.dns.is_empty() && c.ips.is_empty()) && !c.ips.contains(&ip),
+            None => {
+                !(c.dns.is_empty() && c.ips.is_empty())
+                    && !c.dns.iter().any(|n| matches_name(n, host))
+            }
+        };
+        if wrong {
             reasons.push(wrong_name);
         }
     }
@@ -260,13 +267,22 @@ fn describe(
     reasons.dedup();
     BadCertificate {
         host: host.to_string(),
-        name: names,
+        names,
         valid_from: day(from),
         valid_to: day(to),
         fingerprint: certificate::fingerprint(digest),
         reasons,
         trust_changed: trusted_another,
     }
+}
+
+/// `host` when it is an address in figures: `192.0.2.10`, `2001:db8::10` or `[2001:db8::10]`.
+fn address(host: &str) -> Option<std::net::IpAddr> {
+    let bare = host
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(host);
+    bare.parse().ok()
 }
 
 /// « chaîne incomplète (os error -2146762487) », as the platform's verifier words a code of
@@ -353,6 +369,8 @@ struct Cert<'a> {
     cn: Option<String>,
     /// Its names (`subjectAltName`, `dNSName`).
     dns: Vec<String>,
+    /// Its addresses (`subjectAltName`, `iPAddress`).
+    ips: Vec<std::net::IpAddr>,
 }
 
 impl<'a> Cert<'a> {
@@ -379,24 +397,26 @@ impl<'a> Cert<'a> {
             not_after: after,
             cn: common_name(subject),
             dns: Vec::new(),
+            ips: Vec::new(),
         };
         // the optional parts: unique ids [1] [2], extensions [3]
         while let Some((tag, body, next)) = any_tagged(r) {
             if tag == 0xA3 {
-                cert.dns = alt_names(body).unwrap_or_default();
+                (cert.dns, cert.ips) = alt_names(body).unwrap_or_default();
             }
             r = next;
         }
         Some(cert)
     }
 
-    /// « *.autre.fr, autre.fr »: its names, else its common name.
-    fn names(&self) -> String {
-        if self.dns.is_empty() {
-            self.cn.clone().unwrap_or_default()
-        } else {
-            self.dns.join(", ")
+    /// Its names (maquette certificat-ip): its host names then its addresses, each in its
+    /// order; its common name only when it names neither.
+    fn names(&self) -> Vec<String> {
+        if self.dns.is_empty() && self.ips.is_empty() {
+            return self.cn.iter().cloned().collect();
         }
+        let ips = self.ips.iter().map(std::net::IpAddr::to_string);
+        self.dns.iter().cloned().chain(ips).collect()
     }
 }
 
@@ -470,8 +490,9 @@ fn common_name(mut name: &[u8]) -> Option<String> {
     None
 }
 
-/// The `dNSName`s of the `subjectAltName` (2.5.29.17) among the extensions `[3]`.
-fn alt_names(extensions: &[u8]) -> Option<Vec<String>> {
+/// The `dNSName`s and `iPAddress`es (IPv4 in 4 bytes, IPv6 in 16) of the `subjectAltName`
+/// (2.5.29.17) among the extensions `[3]`.
+fn alt_names(extensions: &[u8]) -> Option<(Vec<String>, Vec<std::net::IpAddr>)> {
     const SAN: &[u8] = &[0x55, 0x1D, 0x11];
     let (mut list, _) = tlv(extensions, 0x30)?;
     while let Some((ext, next)) = tlv(list, 0x30) {
@@ -483,20 +504,30 @@ fn alt_names(extensions: &[u8]) -> Option<Vec<String>> {
             }
             let (octets, _) = tlv(rest, 0x04)?;
             let (mut names, _) = tlv(octets, 0x30)?;
-            let mut out = Vec::new();
+            let (mut dns, mut ips) = (Vec::new(), Vec::new());
             while let Some((tag, body, more)) = any_tagged(names) {
-                if tag == 0x82
-                    && let Ok(name) = std::str::from_utf8(body)
-                {
-                    out.push(name.to_string());
+                match tag {
+                    0x82 => {
+                        if let Ok(name) = std::str::from_utf8(body) {
+                            dns.push(name.to_string());
+                        }
+                    }
+                    0x87 => {
+                        if let Ok(v4) = <[u8; 4]>::try_from(body) {
+                            ips.push(std::net::IpAddr::from(v4));
+                        } else if let Ok(v6) = <[u8; 16]>::try_from(body) {
+                            ips.push(std::net::IpAddr::from(v6));
+                        }
+                    }
+                    _ => {}
                 }
                 names = more;
             }
-            return Some(out);
+            return Some((dns, ips));
         }
         list = next;
     }
-    Some(Vec::new())
+    Some((Vec::new(), Vec::new()))
 }
 
 #[cfg(test)]
@@ -518,7 +549,7 @@ mod tests {
         assert_eq!(day(c.not_after), "12/11/2026");
         assert_eq!(c.issuer, c.subject);
         assert_eq!(c.cn.as_deref(), Some("minio.maison.lan"));
-        assert_eq!(c.names(), "minio.maison.lan, *.maison.lan");
+        assert_eq!(c.names(), ["minio.maison.lan", "*.maison.lan"]);
         assert_eq!(Cert::read(b"pas un certificat"), None);
     }
 
@@ -537,7 +568,7 @@ mod tests {
             bad.reasons,
             [
                 CertReason::WrongName {
-                    issued_for: "minio.maison.lan, *.maison.lan".into(),
+                    issued_for: vec!["minio.maison.lan".into(), "*.maison.lan".into()],
                     expected: "nas.ailleurs.fr".into()
                 },
                 CertReason::Expired {
@@ -569,6 +600,161 @@ mod tests {
             false,
         );
         assert_eq!(as_ca.reasons, [CertReason::SelfSigned]);
+    }
+
+    /// Self-signed for `srv.exemple.lan`, `192.0.2.10` and `2001:db8::10`, valid from
+    /// 28/12/2026 to 25/12/2036 (openssl, its key thrown away).
+    const ADDRESSES: &[u8] = include_bytes!("../tests/data/adresses.der");
+
+    #[test]
+    fn a_certificate_s_addresses_are_read() {
+        let c = Cert::read(ADDRESSES).unwrap();
+        assert_eq!(c.dns, ["srv.exemple.lan"]);
+        let v4: std::net::IpAddr = "192.0.2.10".parse().unwrap();
+        let v6: std::net::IpAddr = "2001:db8::10".parse().unwrap();
+        assert_eq!(c.ips, [v4, v6]);
+        // host names, then addresses (maquette certificat-ip)
+        assert_eq!(c.names(), ["srv.exemple.lan", "192.0.2.10", "2001:db8::10"]);
+        assert!(Cert::read(SELF_SIGNED).unwrap().ips.is_empty());
+        assert_eq!(address("[2001:db8::10]"), Some(v6));
+        assert_eq!(address("srv.exemple.lan"), None);
+    }
+
+    /// An address in figures is matched against the certificate's addresses: Windows gives
+    /// one reason only, the name is read here.
+    #[test]
+    fn an_address_in_figures_not_in_the_certificate_is_its_name_at_fault() {
+        let digest: [u8; 32] = Sha256::digest(ADDRESSES).into();
+        let reasons = |host: &str| {
+            describe(
+                ADDRESSES,
+                host,
+                secs(2027, 6, 1),
+                &CertificateError::UnknownIssuer,
+                &digest,
+                false,
+            )
+            .reasons
+        };
+        for there in [
+            "192.0.2.10",
+            "2001:db8::10",
+            "[2001:db8::10]",
+            "srv.exemple.lan",
+        ] {
+            assert_eq!(reasons(there), [CertReason::SelfSigned], "{there}");
+        }
+        for absent in ["192.0.2.99", "2001:db8::99", "[2001:db8::99]"] {
+            assert_eq!(
+                reasons(absent),
+                [
+                    CertReason::WrongName {
+                        issued_for: vec![
+                            "srv.exemple.lan".into(),
+                            "192.0.2.10".into(),
+                            "2001:db8::10".into()
+                        ],
+                        expected: absent.into()
+                    },
+                    CertReason::SelfSigned,
+                ],
+                "{absent}"
+            );
+        }
+        // the window, from the certificate itself (maquette certificat-ip)
+        let bad = describe(
+            ADDRESSES,
+            "192.0.2.99",
+            secs(2027, 6, 1),
+            &CertificateError::UnknownIssuer,
+            &digest,
+            false,
+        );
+        assert_eq!(bad.title(), "Le certificat de 192.0.2.99 n'est pas valide");
+        assert_eq!(bad.name(), "srv.exemple.lan, 192.0.2.10, 2001:db8::10");
+        assert!(bad
+            .text(certificate::CertFor::Ftp)
+            .starts_with("Le certificat est émis pour srv.exemple.lan, 192.0.2.10 et 2001:db8::10, pas pour 192.0.2.99. "));
+        // a certificate with names and no address is not one for an address
+        let digest: [u8; 32] = Sha256::digest(SELF_SIGNED).into();
+        let bad = describe(
+            SELF_SIGNED,
+            "192.0.2.10",
+            secs(2026, 9, 1),
+            &CertificateError::UnknownIssuer,
+            &digest,
+            false,
+        );
+        assert!(
+            matches!(bad.reasons[0], CertReason::WrongName { .. }),
+            "{:?}",
+            bad.reasons
+        );
+    }
+
+    /// Self-signed for the address `192.0.2.20` only (its common name `ip.exemple.lan`), valid
+    /// from 28/12/2026 to 25/12/2036 (openssl, its key thrown away).
+    const ADDRESS_ONLY: &[u8] = include_bytes!("../tests/data/adresse-seule.der");
+
+    /// A certificate that names addresses only is not one for a name, its common name
+    /// included (a name given, the common name no longer counts).
+    #[test]
+    fn a_name_against_a_certificate_of_addresses_only_is_at_fault() {
+        let digest: [u8; 32] = Sha256::digest(ADDRESS_ONLY).into();
+        let reasons = |host: &str| {
+            describe(
+                ADDRESS_ONLY,
+                host,
+                secs(2027, 6, 1),
+                &CertificateError::UnknownIssuer,
+                &digest,
+                false,
+            )
+            .reasons
+        };
+        assert_eq!(reasons("192.0.2.20"), [CertReason::SelfSigned]);
+        for name in ["ip.exemple.lan", "srv.exemple.lan"] {
+            assert_eq!(
+                reasons(name),
+                [
+                    CertReason::WrongName {
+                        // (a subjectAltName there: its common name is not one of its names)
+                        issued_for: vec!["192.0.2.20".into()],
+                        expected: name.into()
+                    },
+                    CertReason::SelfSigned,
+                ],
+                "{name}"
+            );
+        }
+    }
+
+    /// Self-signed with no name at all, neither `subjectAltName` nor common name (its subject
+    /// `O=Essai`), valid from 28/12/2026 to 25/12/2036 (openssl, its key thrown away).
+    const NO_NAME: &[u8] = include_bytes!("../tests/data/sans-nom.der");
+
+    /// Its dates read, no name: Windows says the name is wrong, and the window says what it is
+    /// not for (the owner's words, 07:34Z).
+    #[test]
+    fn a_certificate_with_its_dates_and_no_name_read_says_what_it_is_not_for() {
+        let digest: [u8; 32] = Sha256::digest(NO_NAME).into();
+        let bad = describe(
+            NO_NAME,
+            "192.0.2.99",
+            secs(2027, 6, 1),
+            &CertificateError::NotValidForName,
+            &digest,
+            false,
+        );
+        assert!(bad.names.is_empty());
+        assert_eq!(bad.valid(), "du 28/12/2026 au 25/12/2036");
+        assert_eq!(bad.name(), "Noms illisibles");
+        assert!(bad.name_at_fault());
+        assert_eq!(bad.title(), "Le certificat de 192.0.2.99 n'est pas valide");
+        assert!(
+            bad.text(certificate::CertFor::Ftp)
+                .starts_with("Le certificat n'est pas émis pour 192.0.2.99. ")
+        );
     }
 
     /// A refusal as the platform's verifier gives a code of Windows it does not name: its

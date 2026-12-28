@@ -1117,6 +1117,9 @@ export interface KeyLine {
   value: string;
   /** The key received when it changed. */
   coral: boolean;
+  /** The value is not data of the certificate (« Noms illisibles », no name read): the normal
+   * font and the secondary ink, never in coral. */
+  muted: boolean;
 }
 
 /** What a session asks the person, as its window shows it. The secret typed is never in it. */
@@ -1162,7 +1165,43 @@ export interface TrialView {
   button: string;
   busy: boolean;
   line: Alert | null;
+  /** The SMB lines in pieces, the server, the account and the letter in Geist Mono (design-ux, PR 5): shown in place of `line` when there. */
+  spans?: Span[];
   failed: boolean;
+}
+
+/** A piece of a status line, in Geist Mono when `mono` (`hold_core::messages::Span`). */
+export interface Span {
+  text: string;
+  mono: boolean;
+}
+
+/** Where Paramètres › Connexions is asked to go: a new connection (« Nouvelle connexion… »), the list (« Gérer les connexions… »), one connection (F4). */
+export type ConnectionsGo = { kind: "new" } | { kind: "list" } | { kind: "connection"; id: string };
+
+/** `SettingsView.go`: where the drives' window asks the Settings window to go, until `settingsWent(seq)` says it went. */
+export interface SettingsGo {
+  seq: number;
+  to: ConnectionsGo;
+}
+
+/** A field of the connection form a refusal goes under. */
+export type FormField = "name" | "host" | "port" | "share" | "group";
+
+/** A refusal under a field of the form (« Ce nom est déjà pris. »), in coral; the form stays open. */
+export interface FieldError {
+  field: FormField;
+  text: string;
+}
+
+/** What « Créer » and « Appliquer » answer: the connection created, the line (« Appliqué. »), the refusals under the fields, or `gone` for a connection removed meanwhile. */
+export interface FormAnswer {
+  id: string | null;
+  line: string | null;
+  /** The line Windows gives after « Créer » or « Appliquer » (owner, e91df7b6, B), in pieces: shown in place of `line` when there. */
+  spans?: Span[];
+  refusals: FieldError[];
+  gone: boolean;
 }
 
 export type SectionId = "favorites" | "folders" | "drives" | "recents";
@@ -1446,6 +1485,8 @@ export interface SettingsView {
   drives: DriveRow[];
   /** Raccourcis clavier while the window is open (`null` otherwise). */
   keys: KeysView | null;
+  /** Where the drives' window asks the window to go (Connexions), until it says it went there. */
+  go: SettingsGo | null;
 }
 
 /** Where a row is in `favorites` as written: its index in each list, down through `items`. Entries Hold cannot read count, so indexes may skip. */

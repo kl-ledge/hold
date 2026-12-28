@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/hold-archive", "crates/hold-core", "crates/hold-engine", "crates/hold-mcp", "crates/hold-remote", "crates/hold-win", "apps/hold/src-tauri"]
 
 [workspace.package]
-version = "0.9.10"
+version = "0.9.11"
 edition = "2024"
 license = "Apache-2.0"
 publish = false
@@ -15,6 +15,7 @@ all = { level = "deny", priority = -1 }
 hold-archive = { path = "crates/hold-archive" }
 hold-core = { path = "crates/hold-core" }
 hold-engine = { path = "crates/hold-engine" }
+hold-remote = { path = "crates/hold-remote" }
 hold-win = { path = "crates/hold-win" }
 # (hold-mcp: the dates agents give and read; rmcp has it already)
 jiff = { version = "1", default-features = false, features = ["std"] }

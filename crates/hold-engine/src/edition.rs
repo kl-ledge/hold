@@ -1,6 +1,6 @@
 //! The copies of remote files being changed (F4, « Copies temporaires et F4 » of the remote
-//! sources' spec): `%LOCALAPPDATA%\Hold\Édition\<id d'édition>\`, one folder per edition, which
-//! the sweep of the temporary copies never touches.
+//! sources' spec, decision 168): `%LOCALAPPDATA%\dev.hold.app\Édition\<id d'édition>\`, one
+//! folder per edition, which the sweep of the temporary copies never touches.
 //!
 //! Each folder holds the copy, its journal `edition.json` and `.instance`, which the Hold that
 //! made it keeps locked while it runs. The journal is written beside, flushed, then put in place
@@ -334,7 +334,7 @@ pub struct Kept {
     pub files: Vec<(String, Option<u64>)>,
 }
 
-/// All the editions, in `%LOCALAPPDATA%\Hold\Édition`.
+/// All the editions, in `%LOCALAPPDATA%\dev.hold.app\Édition`.
 #[derive(Debug, Clone)]
 pub struct Editions {
     root: PathBuf,
@@ -417,6 +417,33 @@ impl Editions {
         kept.sort_by(|a, b| a.dir.cmp(&b.dir));
         kept
     }
+}
+
+/// What the start found kept in an edition, for « Modifications non renvoyées » (PR 8b2); `bin`:
+/// its folder can go to the recycle bin.
+pub fn unsent_found(kept: Kept, bin: bool) -> hold_core::state::UnsentFound {
+    let edition = kept.journal.map(|j| hold_core::state::UnsentEdition {
+        connection: j.connection,
+        remote: j.remote,
+        copy: j.copy,
+        maybe_sent: j.last.is_some_and(|s| s.state == SendState::Sending),
+    });
+    hold_core::state::UnsentFound {
+        dir: kept.dir,
+        edition,
+        files: kept.files,
+        bin,
+    }
+}
+
+/// The edition in `dir`, sent back from « Modifications non renvoyées »: removed if it is
+/// settled and no running Hold holds it; else left as it is.
+pub fn settle_unheld(dir: &Path) -> Option<Finished> {
+    if !is_real(dir) {
+        return None;
+    }
+    let instance = lock(dir).ok()??;
+    Some(settle(dir, Some(instance)))
 }
 
 /// Locks `.instance` in `dir`, making it if need be: `None` when another Hold holds it.

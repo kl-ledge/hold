@@ -20,7 +20,9 @@ import type {
   CompareFilesLines,
   CompareFilesSaved,
   CompareLines,
+  ConnectionsGo,
   FavoriteEdit,
+  FormAnswer,
   JumpFrom,
   KeyResolve,
   KeyScheme,
@@ -125,6 +127,40 @@ export const intents = {
   remoteReconnect: (id: string) => intent<void>("remote_reconnect", { id }),
   /** « Réessayer », at the end of tab `tab`'s alert line, after a connection that did not open. */
   alertRetry: (tab: TabId) => intent<void>("alert_retry", { tab }),
+  /** Paramètres › Connexions' form: connection `id` as `settings.json` writes it, `null` for a connection gone. Never a secret. */
+  connectionForm: (id: string) => invoke<Record<string, unknown> | null>("connection_form", { id }),
+  /** « Créer »: `form`, a connection as `settings.json` writes it without its `id`, and the password typed; `settings.json` is written before the answer. `null`: the form is not a connection. */
+  connectionCreate: (form: Record<string, unknown>, password: string | null, forgetServer: boolean) =>
+    invoke<FormAnswer | null>("connection_create", { form, password, forgetServer }),
+  /** « Appliquer » on connection `id`: the line, or the refusals under the fields. */
+  connectionApply: (id: string, form: Record<string, unknown>, password: string | null, forgetServer: boolean) =>
+    invoke<FormAnswer | null>("connection_apply", { id, form, password, forgetServer }),
+  /**
+   * The account Windows keeps a password for, for the server of `form`'s share, when it is not the session's (owner,
+   * e91df7b6, A): `null` when there is none, or it is the session's, or the form is not SMB. Its own call, as the address
+   * changes (Rust: `Core::connection_server_kept`).
+   */
+  connectionServerKept: (form: Record<string, unknown>) => invoke<string | null>("connection_server_kept", { form }),
+  /** « Dupliquer »: the copy's identifier, `null` for a connection gone. */
+  connectionDuplicate: (id: string) => invoke<string | null>("connection_duplicate", { id }),
+  /** `Alt ↑` (`by` = -1) and `Alt ↓` (1) on connection `id`, within its group. */
+  connectionMove: (id: string, by: number) => intent<void>("connection_move", { id, by }),
+  /** Connection `id` dropped in `group` (`null`: those without one) at `index` among that group's connections. */
+  connectionPlace: (id: string, group: string | null, index: number) => intent<void>("connection_place", { id, group, index }),
+  /** « Nouveau groupe », right after the group `after` (`null`: last): its name as kept, numbered « (2) »… when taken; an empty name is refused (thrown, as Tauri gives an `Err`). */
+  connectionGroupAdd: (name: string, after: string | null) => invoke<string>("connection_group_add", { name, after }),
+  /** « Renommer » group `old` to `new`; the refusal is thrown. */
+  connectionGroupRename: (old: string, name: string) => invoke<void>("connection_group_rename", { old, new: name }),
+  /** « Supprimer le groupe »: its connections go among those without one. */
+  connectionGroupRemove: (name: string) => intent<void>("connection_group_remove", { name }),
+  /** « Tester »: `form` tried as it is, with the password typed, else the one kept; the line comes in `connections.trial`. */
+  connectionTest: (form: Record<string, unknown>, password: string | null) => intent<void>("connection_test", { form, password }),
+  /** The form closed, or a field changed: « Tester » and its line start again. */
+  connectionTestClear: () => intent<void>("connection_test_clear"),
+  /** The drives' window's « Nouvelle connexion… », « Gérer les connexions… » or F4: Paramètres opens on Connexions there. */
+  settingsGoConnections: (to: ConnectionsGo) => intent<void>("settings_go_connections", { to }),
+  /** The Settings window went where `settings.go` asked (`seq`). */
+  settingsWent: (seq: number) => intent<void>("settings_went", { seq }),
   /** A favourite chosen in the menu of the pane whose active tab is `tab`: its folder opens there. */
   favoriteOpen: (tab: TabId, path: string) => intent<void>("favorite_open", { tab, path }),
   /** « Ajouter le dossier courant »: tab `tab`'s folder, last of the first level. */
@@ -260,6 +296,55 @@ export const answerSendBack = (op: number, choice: SendBackChoice | null) => int
  * @returns The command's pending result.
  */
 export const answerStreams = (op: number, anyway: boolean) => intent<void>("answer_streams", { op, anyway });
+
+/**
+ * « Renvoyer… » on « Modifications non renvoyées »: sent as a save is.
+ * @param id - The item shown.
+ * @returns The command's pending result.
+ */
+export const unsentSend = (id: string) => intent<void>("unsent_send", { id });
+
+/**
+ * « Ouvrir la copie » (an edition), « Ouvrir le dossier » (a folder without a journal).
+ * @param id - The item shown.
+ * @returns The command's pending result.
+ */
+export const unsentOpen = (id: string) => intent<void>("unsent_open", { id });
+
+/**
+ * « Ouvrir le dossier »: the edition's folder in the active pane.
+ * @param id - The item shown.
+ * @returns The command's pending result.
+ */
+export const unsentOpenFolder = (id: string) => intent<void>("unsent_open_folder", { id });
+
+/**
+ * « Abandonner… », « Supprimer le dossier… »: asks first (the question `unsentAbandon`).
+ * @param id - The item shown.
+ * @returns The command's pending result.
+ */
+export const unsentAbandon = (id: string) => intent<void>("unsent_abandon", { id });
+
+/**
+ * The answer to `unsentAbandon`.
+ * @param id - The item asked about.
+ * @param confirmed - « Abandonner » or « Supprimer », else « Annuler ».
+ * @returns The command's pending result.
+ */
+export const answerUnsentAbandon = (id: string, confirmed: boolean) => intent<void>("answer_unsent_abandon", { id, confirmed });
+
+/**
+ * « Garder pour plus tard »: this item only, until the next start.
+ * @param id - The item shown.
+ * @returns The command's pending result.
+ */
+export const unsentLater = (id: string) => intent<void>("unsent_later", { id });
+
+/**
+ * The window's cross, or Escape: this item and all the next ones, until the next start.
+ * @returns The command's pending result.
+ */
+export const unsentLaterAll = () => intent<void>("unsent_later_all");
 
 /**
  * « Pause » on a card.

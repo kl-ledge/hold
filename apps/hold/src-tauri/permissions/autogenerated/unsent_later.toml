@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-unsent-later"
+description = "Enables the unsent_later command without any pre-configured scope."
+commands.allow = ["unsent_later"]
+
+[[permission]]
+identifier = "deny-unsent-later"
+description = "Denies the unsent_later command without any pre-configured scope."
+commands.deny = ["unsent_later"]
