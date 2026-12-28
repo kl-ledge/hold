@@ -88,6 +88,34 @@ test("the window opens on Général, with the sections at left and the bottom li
   expect(screen.getByRole("status").textContent).toBe("Les changements sont enregistrés aussitôt.");
 });
 
+test("with SFTP offered, « Modifications non renvoyées » and « Anciens fichiers gardés » follow Connexions, with their counters", () => {
+  const kept = [
+    {
+      connection: "c1",
+      name: "vps-prod",
+      connectionGone: false,
+      items: [
+        { id: "1", name: ".a.hold-1-ancien", replaced: "sftp://vps-prod/a", at: "27/12/2026 à 10:31" },
+        { id: "2", name: ".b.hold-2-ancien", replaced: "sftp://vps-prod/b", at: "27/12/2026 à 10:18" },
+      ],
+    },
+  ];
+  render(<SettingsWindow settings={settings} theme={theme} offered={["smb", "sftp"]} keptOld={kept} unsent={[]} />);
+  const nav = screen.getByRole("navigation", { name: "Rubriques des paramètres" });
+  const names = [...nav.querySelectorAll("[data-section]")].map((b) => b.querySelector(".hold-set-nav-name")?.textContent);
+  expect(names.slice(3, 6)).toEqual(["Connexions", "Modifications non renvoyées", "Anciens fichiers gardés"]);
+  // a counter only where something waits
+  expect(nav.querySelector('[data-section="keptOld"] .hold-set-nav-badge')?.textContent).toBe("2");
+  expect(nav.querySelector('[data-section="unsent"] .hold-set-nav-badge')).toBeNull();
+  fireEvent.click(nav.querySelector('[data-section="keptOld"]')!);
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Anciens fichiers gardés");
+  expect(screen.getByRole("status").textContent).toBe("↑ ↓ choisit · Entrée ouvre le dossier · Suppr supprime l’ancien choisi");
+  fireEvent.click(nav.querySelector('[data-section="unsent"]')!);
+  expect(screen.getByText("Aucune modification non renvoyée.")).toBeTruthy();
+  // (empty: no bottom line, as the maquette)
+  expect(screen.getByRole("status").textContent).toBe("");
+});
+
 test("a choice is sent at once", () => {
   render(<SettingsWindow settings={settings} theme={theme} />);
   fireEvent.click(screen.getByRole("radio", { name: "Sombre" }));

@@ -17,6 +17,9 @@ import {
 } from "../lib/ipc";
 import type {
   ConnectionsView,
+  KeptOldGroup,
+  QuestionView,
+  UnsentView,
   FavoriteAddress,
   FavoriteRow,
   KeyBinding,
@@ -35,7 +38,9 @@ import { GEAR } from "./gear";
 import { NOT_SAVED_REST, NOT_YET_SAVED, notSavedDetail, notSavedTitle } from "./notSaved";
 import { keysRestText, KeysSection, rowFound } from "./keys";
 import { ConnectionsSection, type LeaveGuard } from "./connections";
-import { rowMatches, SECTIONS, type Row, type SectionContext, type SectionId } from "./sections";
+import { KeptOldSection } from "./keptOld";
+import { rowMatches, SECTIONS, SFTP_SECTIONS, type Row, type SectionContext, type SectionId } from "./sections";
+import { UnsentSection } from "./unsent";
 
 /**
  * Runs a call without waiting; a failure is logged.
@@ -128,6 +133,9 @@ export function SettingsWindow({
   connections = NO_CONNECTIONS,
   offered = [],
   openIn = null,
+  keptOld = [],
+  unsent = [],
+  question = null,
 }: {
   settings: SettingsView;
   theme: ThemeView;
@@ -137,7 +145,17 @@ export function SettingsWindow({
   connections?: ConnectionsView;
   offered?: readonly RemoteKind[];
   openIn?: ((id: string) => void) | null;
+  keptOld?: readonly KeptOldGroup[];
+  unsent?: readonly UnsentView[];
+  question?: QuestionView | null;
 }) {
+  // (« Modifications non renvoyées » and « Anciens fichiers gardés » exist only while SFTP is offered: maquette rubriques-f4)
+  const sections = offered.includes("sftp") ? SECTIONS : SECTIONS.filter((s) => !SFTP_SECTIONS.includes(s.id));
+  // their counters in the list at left; none at zero (maquette rubriques-f4)
+  const waiting: Partial<Record<SectionId, number>> = {
+    unsent: unsent.length,
+    keptOld: keptOld.reduce((n, g) => n + g.items.length, 0),
+  };
   const [current, setCurrent] = useState<SectionId>(settings.go ? "connections" : "general");
   // Connexions asks before its form changed is left (another section, the cross, Échap)
   const leaveGuard = useRef<LeaveGuard | null>(null);
@@ -256,7 +274,7 @@ export function SettingsWindow({
   };
   const searching = query.trim() !== "";
   const [keysFoot, setKeysFoot] = useState<string | null>(null);
-  const built = SECTIONS.map((section) => {
+  const built = sections.map((section) => {
     const blocks = section
       .blocks(ctx)
       .map((block) => ({ ...block, rows: block.rows.filter((row) => rowMatches(row, query)) }))
@@ -280,8 +298,8 @@ export function SettingsWindow({
     });
   };
   const step = (delta: number, focusNav: boolean) => {
-    const i = SECTIONS.findIndex((s) => s.id === current);
-    const next = SECTIONS[(i + delta + SECTIONS.length) % SECTIONS.length];
+    const i = sections.findIndex((s) => s.id === current);
+    const next = sections[(i + delta + sections.length) % sections.length];
     if (next) go(next.id, focusNav);
   };
 
@@ -362,7 +380,9 @@ export function SettingsWindow({
               ? orphansText(orphans)
               : cleared && section === "display"
                 ? CLEARED
-                : (shown.section.rest ?? AT_REST);
+                : (section === "unsent" || section === "keptOld") && !waiting[section]
+                  ? ""
+                  : (shown.section.rest ?? AT_REST);
   const notes = section === "general" ? settings.notes.filter((n) => n.topic === "general") : [];
   return (
     <div className="hold-settings">
@@ -401,8 +421,15 @@ export function SettingsWindow({
               onClick={() => go(s.id)}
               onKeyDown={onNavKey}
             >
-              <span className="hold-set-nav-name">{s.name}</span>
+              <span className="hold-set-nav-name" title={s.name}>
+                {s.name}
+              </span>
               {searching && found > 0 && <span className="hold-set-nav-badge">{found}</span>}
+              {!searching && (waiting[s.id] ?? 0) > 0 && (
+                <span className="hold-set-nav-badge" aria-label={`${waiting[s.id]} en attente`}>
+                  {waiting[s.id]}
+                </span>
+              )}
               {!searching && s.id === "keys" && settings.notDefault.keys > 0 && (
                 <span className="hold-set-nav-badge" title={settings.notDefault.keys > 1 ? `${settings.notDefault.keys} modifiés` : "1 modifié"}>
                   {settings.notDefault.keys}
@@ -493,9 +520,11 @@ export function SettingsWindow({
                 close={closeWindow}
               />
             )}
+            {section === "unsent" && <UnsentSection items={unsent} question={question} locked={broken !== null} />}
+            {section === "keptOld" && <KeptOldSection groups={keptOld} locked={broken !== null} close={closeWindow} />}
             <div
               ref={mainRef}
-              hidden={section === "keys" || section === "connections"}
+              hidden={section === "keys" || section === "connections" || section === "unsent" || section === "keptOld"}
               className="hold-set-form"
               data-locked={broken ? true : undefined}
             >

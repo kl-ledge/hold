@@ -169,6 +169,11 @@
 }
 .hold-set-nav-name {
   flex: 1;
+  /* (one line, cut at its end: « Modifications non renvoyées » and its counter, maquette rubriques-f4) */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .hold-set-nav-badge {
   font-size: 11px;
@@ -2038,4 +2043,172 @@
 }
 .hold-conn-controls .hold-set-check {
   text-align: left;
+}
+
+/* Paramètres › « Modifications non renvoyées » and « Anciens fichiers gardés » (maquette sources-distantes/rubriques-f4) */
+.hold-f4-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 24px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.hold-f4-group {
+  display: contents;
+}
+.hold-f4-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 4px 2px;
+}
+.hold-f4-group-name {
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--at-ink2);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.hold-f4-group-count {
+  font-size: 12px;
+  color: var(--at-ink2);
+}
+.hold-f4-group-head .hold-f4-button {
+  margin-left: auto;
+}
+/* one item: icon | text | actions */
+.hold-f4-card {
+  flex: none;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  align-items: start;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--at-card);
+  box-shadow: 0 0 0 1px var(--at-line);
+  outline: none;
+}
+.hold-f4-card[aria-current] {
+  box-shadow: 0 0 0 1px var(--at-coral);
+}
+.hold-f4-icon {
+  margin-top: 2px;
+  color: var(--at-ink2);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.hold-f4-icon[data-warn] {
+  color: var(--at-coral);
+}
+.hold-f4-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.hold-f4-line {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  min-width: 0;
+}
+.hold-f4-name {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.hold-f4-name.hold-f4-mono {
+  font-weight: 500;
+  font-size: 12px;
+}
+.hold-f4-mono {
+  font-family: "Geist Mono", monospace;
+}
+.hold-f4-when {
+  flex: none;
+  color: var(--at-ink2);
+  font-size: 12px;
+}
+.hold-f4-kv {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  gap: 0 8px;
+  font-size: 12px;
+  line-height: 18px;
+}
+.hold-f4-kv[data-wide] {
+  grid-template-columns: 72px minmax(0, 1fr);
+}
+.hold-f4-kv > span:nth-child(odd) {
+  color: var(--at-ink2);
+}
+.hold-f4-kv .hold-f4-mono {
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hold-f4-kv [data-dim] {
+  color: var(--at-ink2);
+}
+.hold-f4-say {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--at-ink2);
+}
+.hold-f4-say[data-warn] {
+  color: var(--at-coral);
+}
+.hold-f4-acts {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.hold-settings .hold-f4-button {
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--at-raise);
+  color: var(--at-ink);
+  font: inherit;
+  white-space: nowrap;
+}
+.hold-settings .hold-f4-button[data-quiet] {
+  background: transparent;
+  color: var(--at-ink2);
+}
+.hold-settings .hold-f4-button:disabled {
+  opacity: 0.45;
+}
+.hold-f4-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  color: var(--at-ink2);
+  text-align: center;
+}
+.hold-f4-empty b {
+  color: var(--at-ink);
+  font-weight: 500;
+}
+
+/* « Renvoi à vps-prod… » under a card while it goes back (non-renvoyes-etats 1): the main ink and the small ring */
+.hold-f4-say[data-busy] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--at-ink);
 }

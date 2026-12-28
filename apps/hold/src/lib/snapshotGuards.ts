@@ -31,6 +31,8 @@ import type {
   DriveView,
   ConnectionView,
   ComponentView,
+  KeptOldGroup,
+  UnsentView,
   ConnectionsView,
   KeyLine,
   RemoteQuestion,
@@ -350,6 +352,42 @@ function isConnections(value: unknown): value is ConnectionsView {
     value.sessions.every(isSession) &&
     (value.trial === null || isTrial(value.trial)) &&
     (value.s3 === undefined || isComponent(value.s3))
+  );
+}
+
+function isKeptOldGroup(value: unknown): value is KeptOldGroup {
+  return (
+    isRecord(value) &&
+    typeof value.connection === "string" &&
+    typeof value.name === "string" &&
+    typeof value.connectionGone === "boolean" &&
+    Array.isArray(value.items) &&
+    value.items.every(
+      (i) => isRecord(i) && typeof i.id === "string" && typeof i.name === "string" && typeof i.replaced === "string" && typeof i.at === "string",
+    )
+  );
+}
+
+function isUnsent(value: unknown): value is UnsentView {
+  if (!isRecord(value) || typeof value.id !== "string" || typeof value.text !== "string") return false;
+  if (value.kind === "edition") {
+    return (
+      typeof value.file === "string" &&
+      typeof value.modified === "string" &&
+      typeof value.to === "string" &&
+      typeof value.copy === "string" &&
+      typeof value.maybeSent === "boolean" &&
+      typeof value.sending === "boolean" &&
+      typeof value.connectionGone === "boolean" &&
+      typeof value.copyMissing === "boolean"
+    );
+  }
+  return (
+    value.kind === "orphan" &&
+    typeof value.folder === "string" &&
+    Array.isArray(value.files) &&
+    value.files.every((f) => typeof f === "string") &&
+    (value.more === null || typeof value.more === "string")
   );
 }
 
@@ -849,7 +887,17 @@ function isApprovalItems(value: unknown): value is ApprovalItem[] {
 }
 
 function isQuestion(value: unknown): value is QuestionView {
-  if (!isRecord(value) || !isCount(value.op)) return false;
+  if (!isRecord(value)) return false;
+  // (the only question without an operation: Rust's `UnsentAbandon`)
+  if (value.kind === "unsentAbandon")
+    return (
+      typeof value.id === "string" &&
+      typeof value.title === "string" &&
+      typeof value.text === "string" &&
+      isNullableString(value.mono) &&
+      typeof value.confirm === "string"
+    );
+  if (!isCount(value.op)) return false;
   if (value.kind === "delete") return isCount(value.count) && isApprovalItems(value.items);
   if (typeof value.text !== "string") return false;
   if (value.kind === "room" || value.kind === "streams") return true;
@@ -1226,6 +1274,8 @@ export function isSnapshot(value: unknown): value is Snapshot {
     Array.isArray(value.offeredKinds) &&
     value.offeredKinds.every((k) => typeof k === "string" && REMOTE_KINDS.includes(k)) &&
     typeof value.connectionsSettings === "boolean" &&
+    (value.keptOld === undefined || (Array.isArray(value.keptOld) && value.keptOld.every(isKeptOldGroup))) &&
+    (value.unsent === undefined || (Array.isArray(value.unsent) && value.unsent.every(isUnsent))) &&
     isOps(value.ops) &&
     (value.agents === null || isAgents(value.agents)) &&
     (value.dialog === null || isDialog(value.dialog)) &&
