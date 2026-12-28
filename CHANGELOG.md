@@ -32,6 +32,10 @@ Tried: the tests on Linux and on Windows in CI; the remote tests against Samba, 
 - a refused certificate lists its names and then its addresses; « Noms illisibles » is shown in the normal font and the secondary ink
 - « Comparer deux fichiers par contenu » takes a key again in Paramètres › Raccourcis, and is found with Ctrl K
 
+### Fixes
+
+- Paramètres › Affichage › Étiquettes lists and renames the tags again (the window was not allowed to ask)
+
 ### Known limits
 
 - an address typed as the destination of F5 or F6 does not open a server by itself: open it in a pane first
