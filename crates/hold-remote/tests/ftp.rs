@@ -806,13 +806,16 @@ fn size_denied(command: &str) -> Option<&'static str> {
         .then_some("550 Permission denied.")
 }
 
-/// A session of the account `mdp` through a [`vsftpd_relay`] that answers as `answer`, and a
-/// folder of its own there with `a.txt`, « 0123456789 ».
-fn through(answer: fn(&str) -> Option<&'static str>, name: &str) -> (Arc<dyn Session>, String) {
+/// A new session of the account `mdp` through a [`vsftpd_relay`] that answers as `answer`.
+fn session_through(answer: fn(&str) -> Option<&'static str>) -> Arc<dyn Session> {
     let c = connection("127.0.0.1", vsftpd_relay(answer), "mdp", FtpTls::None, true);
-    let s = Ftp
-        .connect(&c, Some(&password()), None, &mut |_| {})
-        .unwrap();
+    Ftp.connect(&c, Some(&password()), None, &mut |_| {})
+        .unwrap()
+}
+
+/// [`session_through`], and a folder of its own there with `a.txt`, « 0123456789 ».
+fn through(answer: fn(&str) -> Option<&'static str>, name: &str) -> (Arc<dyn Session>, String) {
+    let s = session_through(answer);
     let dir = folder(s.as_ref(), name);
     let path = format!("{dir}/a.txt");
     put(s.as_ref(), &path, b"0123456789").unwrap();
@@ -844,8 +847,77 @@ fn without_size_a_file_there_is_known_and_never_replaced() {
 #[ignore = "needs tools/remote-test/up.sh and HOLD_REMOTE_TESTS=1"]
 fn a_size_refused_for_a_file_there_is_found_out_and_it_is_never_replaced() {
     let (s, path) = through(size_denied, "size-refuse");
-    // the 550 of a name absent cannot tell; the listing tells that a.txt is there: SIZE's 550
-    // is not trusted for the session
+    // its first question is of a.txt, there: SIZE's 550 for it, and the folder's listing that
+    // finds it, make SIZE not trusted for the session (a new name asked first:
+    // a_new_name_asked_first_has_size_probed_on_a_file_of_its_folder)
+    never_replaced(s.as_ref(), &path);
+}
+
+static SIZES: AtomicU64 = AtomicU64::new(0);
+static LISTS: AtomicU64 = AtomicU64::new(0);
+static DENIED: AtomicU64 = AtomicU64::new(0);
+
+/// As vsftpd itself, its `SIZE` and `LIST` counted.
+fn counted(command: &str) -> Option<&'static str> {
+    if command.starts_with("SIZE ") {
+        SIZES.fetch_add(1, Ordering::SeqCst);
+    }
+    if command.starts_with("LIST") {
+        LISTS.fetch_add(1, Ordering::SeqCst);
+    }
+    None
+}
+
+/// As [`size_denied`], its `SIZE` counted.
+fn size_denied_counted(command: &str) -> Option<&'static str> {
+    command.starts_with("SIZE ").then(|| {
+        DENIED.fetch_add(1, Ordering::SeqCst);
+        "550 Permission denied."
+    })
+}
+
+/// The most common case: a new name asked first in a session. SIZE's 550 for it cannot tell,
+/// so SIZE is asked of a file of its folder.
+#[test]
+#[ignore = "needs tools/remote-test/up.sh and HOLD_REMOTE_TESTS=1"]
+fn a_new_name_asked_first_has_size_probed_on_a_file_of_its_folder() {
+    // a server whose SIZE answers: a.txt's size makes it trusted, its 550 « absent » from then
+    let (_, path) = through(counted, "sonde-fiable");
+    let dir = path.rsplit_once('/').unwrap().0;
+    let s = session_through(counted);
+    let (sizes, lists) = (SIZES.load(Ordering::SeqCst), LISTS.load(Ordering::SeqCst));
+    assert!(s.stat(&format!("{dir}/aucun.txt")).unwrap().is_none());
+    assert_eq!(
+        SIZES.load(Ordering::SeqCst) - sizes,
+        2,
+        "aucun.txt, then a.txt"
+    );
+    assert_eq!(LISTS.load(Ordering::SeqCst) - lists, 1);
+    assert!(s.stat(&format!("{dir}/autre.txt")).unwrap().is_none());
+    assert_eq!(
+        LISTS.load(Ordering::SeqCst) - lists,
+        1,
+        "trusted: no listing"
+    );
+    assert_eq!(s.stat(&path).unwrap().map(|st| st.size), Some(10));
+    // a server that refuses SIZE everywhere: a.txt's 550 makes it not trusted, and the
+    // listing tells from then on, SIZE no more asked
+    let (_, path) = through(size_denied_counted, "sonde-refusee");
+    let dir = path.rsplit_once('/').unwrap().0;
+    let s = session_through(size_denied_counted);
+    let denied = DENIED.load(Ordering::SeqCst);
+    assert!(s.stat(&format!("{dir}/aucun.txt")).unwrap().is_none());
+    assert_eq!(
+        DENIED.load(Ordering::SeqCst) - denied,
+        2,
+        "aucun.txt, then a.txt"
+    );
+    assert_eq!(s.stat(&path).unwrap().map(|st| st.size), Some(10));
+    assert_eq!(
+        DENIED.load(Ordering::SeqCst) - denied,
+        2,
+        "not trusted: no SIZE"
+    );
     never_replaced(s.as_ref(), &path);
 }
 
