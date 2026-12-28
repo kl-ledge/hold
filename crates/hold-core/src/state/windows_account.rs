@@ -30,6 +30,27 @@ pub(super) fn windows_server(c: &Connection) -> Option<String> {
 }
 
 impl Core {
+    /// Whether Windows keeps a password for the account of `draft`, an SMB share with « Un autre
+    /// compte », in the Credential Manager (`CRED_TYPE_DOMAIN_PASSWORD`, spec l.130): known
+    /// without reading it. The form shows dots for it, and « Tester » without a password typed
+    /// lets Windows use it (design-ux, qitem-20261227234325-9188e86d, m-l).
+    pub(super) fn windows_keeps_password(&self, draft: &Connection) -> bool {
+        let ConnectionSettings::Smb {
+            share,
+            account: SmbAccount::Other,
+            user,
+            ..
+        } = &draft.settings
+        else {
+            return false;
+        };
+        let Some((_, server)) = address_of(Path::new(share.trim())) else {
+            return false;
+        };
+        let kept = self.env.secrets.server_user(&server).ok().flatten();
+        kept.is_some_and(|kept| !user.trim().is_empty() && same_account(&kept, user.trim()))
+    }
+
     /// The account Windows keeps a password for, for the server of `draft`'s share: what the box
     /// « Oublier le mot de passe de nas retenu par Windows » names (PR 5, A). `None` when `draft`
     /// is not SMB with « Mon compte Windows », Windows keeps none, it is the session's account,

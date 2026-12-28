@@ -55,10 +55,11 @@ impl Drop for Secret {
     }
 }
 
-/// Connects Windows to `address` (a share, or `server` alone) as `user`. A connection Hold opened
-/// to that server before is closed first: Windows takes one account a server. `remember` has
-/// Windows keep the password for the server; the answer says whether that went as asked. Blocks
-/// for as long as the server takes: off the window's thread.
+/// Connects Windows to `address` (a share, or `server` alone) as `user`, with `password`, or
+/// without one (`None`): Windows then uses the one it keeps for the server. A connection Hold
+/// opened to that server before is closed first: Windows takes one account a server. `remember`
+/// has Windows keep the password for the server; the answer says whether that went as asked.
+/// Blocks for as long as the server takes: off the window's thread.
 ///
 /// # Errors
 ///
@@ -67,7 +68,7 @@ pub fn connect(
     address: &Path,
     server: &str,
     user: &str,
-    password: &str,
+    password: Option<&str>,
     remember: bool,
 ) -> Result<bool, ConnectError> {
     let key = server.to_lowercase();
@@ -77,24 +78,23 @@ pub fn connect(
         Some(_) => format!(r"\\{server}\IPC$"),
         None => address.to_string_lossy().into_owned(),
     };
-    let secret = Secret(wide(password));
+    let secret = password.map(|p| Secret(wide(p)));
     let (mut to, name) = (wide(&remote), wide(user));
     let resource = NETRESOURCEW {
         dwType: RESOURCETYPE_ANY,
         lpRemoteName: PWSTR(to.as_mut_ptr()),
         ..Default::default()
     };
+    // (no password: a null pointer, Windows' default for the server, the one it keeps; an empty
+    // string would be an empty password)
+    let pass = secret
+        .as_ref()
+        .map_or(PCWSTR::null(), |s| PCWSTR(s.0.as_ptr()));
     // SAFETY: `resource` and the NUL-terminated UTF-16 strings outlive the call, which writes to
     // none of them. Without CONNECT_INTERACTIVE no window of Windows opens.
     // https://learn.microsoft.com/windows/win32/api/winnetwk/nf-winnetwk-wnetaddconnection2w
-    let code = unsafe {
-        WNetAddConnection2W(
-            &resource,
-            PCWSTR(secret.0.as_ptr()),
-            PCWSTR(name.as_ptr()),
-            CONNECT_TEMPORARY,
-        )
-    };
+    let code =
+        unsafe { WNetAddConnection2W(&resource, pass, PCWSTR(name.as_ptr()), CONNECT_TEMPORARY) };
     if code.0 != 0 {
         return Err(match failure(code.0) {
             ConnectError::Conflict(_) => ConnectError::Conflict(conflict(&key)),
@@ -106,7 +106,7 @@ pub fn connect(
         remote,
         user: user.to_string(),
     });
-    Ok(!remember || keep(server, user, &secret))
+    Ok(!remember || secret.is_some_and(|secret| keep(server, user, &secret)))
 }
 
 /// Gives `share` (`\\nas\photos`) the drive letter `letter` for the session only
@@ -308,6 +308,13 @@ impl WindowsUses for WindowsConnections {
     fn hold_has(&self, server: &str) -> bool {
         let key = server.to_lowercase();
         opened().iter().any(|o| o.server == key)
+    }
+
+    fn hold_user(&self, server: &str) -> Option<String> {
+        let key = server.to_lowercase();
+        (opened().iter())
+            .find(|o| o.server == key)
+            .map(|o| o.user.clone())
     }
 }
 
@@ -522,7 +529,7 @@ mod tests {
     #[test]
     fn no_server_no_connection() {
         let address = Path::new(r"\\hold-no-such-machine-zq7");
-        let result = connect(address, "hold-no-such-machine-zq7", "moi", "x", false);
+        let result = connect(address, "hold-no-such-machine-zq7", "moi", Some("x"), false);
         assert!(matches!(result, Err(ConnectError::Os(_))), "{result:?}");
         // (another test may hold an entry of its own server meanwhile)
         assert!(

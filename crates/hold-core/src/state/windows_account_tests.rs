@@ -328,7 +328,14 @@ fn a_test_of_a_share_names_another_account() {
         attempt,
         Err::<Tried, _>(TrialFailure::List(ListError::NotFound)),
     );
-    assert!(trial_line(&w.core).1);
+    // named by the share typed, not by an smb:// address made of the connection's name (review-qa M2)
+    assert_eq!(
+        trial_line(&w.core),
+        (
+            "Ce dossier n'existe plus : \\\\nas\\photos".to_string(),
+            true
+        )
+    );
 }
 
 /// The form (PR 5, A + B): the box ticked at « Créer » forgets the server's password once the
@@ -449,4 +456,107 @@ fn a_test_with_another_account_says_why_windows_did_not_connect() {
         t.line.unwrap().text(),
         "Mot de passe demandé par photos : indiquez-le ci-dessus pour tester."
     );
+}
+
+/// Decision 167 (review-qa M1): « Tester » with « Un autre compte » never touches the tabs'
+/// connection. Hold connected to the server with another account: refused at once, nothing
+/// tried; with the account typed: listed through it (`held`); with none: tried, the engine
+/// closing its own connection after.
+#[test]
+fn a_test_with_another_account_never_touches_the_tabs_connection() {
+    let mut w = world();
+    let mut draft = smb(r"\\nas\photos", SmbAccount::Other);
+    if let ConnectionSettings::Smb { user, .. } = &mut draft.settings {
+        *user = r"NAS\bob".into();
+    }
+    let typed = || Some(Secret::new("secret"));
+    // no connection of Hold's to nas: tried, connecting
+    let fx = w.core.connection_test(draft.clone(), typed());
+    assert_eq!(fx.test.len(), 1);
+    assert!(!fx.test[0].held);
+    // Hold's, as NAS\alice: refused, no job, in coral
+    w.windows.add(
+        "nas",
+        crate::remote::ServerUse {
+            remote: r"\\nas\photos".into(),
+            user: r"NAS\alice".into(),
+            letter: Some('Z'),
+            hold: true,
+        },
+    );
+    let fx = w.core.connection_test(draft.clone(), typed());
+    assert!(fx.test.is_empty());
+    // the words of spec l.133, alone (design-ux)
+    assert_eq!(
+        trial_line(&w.core),
+        (
+            "Hold est déjà connecté à nas avec NAS\\alice.".to_string(),
+            true
+        )
+    );
+    // Hold's, as NAS\bob (any case): listed through it, not connected again
+    w.windows.close("nas", true);
+    w.windows.add(
+        "nas",
+        crate::remote::ServerUse {
+            remote: r"\\nas\IPC$".into(),
+            user: r"nas\BOB".into(),
+            letter: None,
+            hold: true,
+        },
+    );
+    let fx = w.core.connection_test(draft.clone(), typed());
+    assert_eq!(fx.test.len(), 1);
+    assert!(fx.test[0].held);
+    // Hold's, whose account is not known: refused all the same
+    w.windows.close("nas", true);
+    w.windows.hold_opened("nas");
+    let fx = w.core.connection_test(draft.clone(), typed());
+    assert!(fx.test.is_empty());
+    assert_eq!(
+        trial_line(&w.core),
+        ("Hold est déjà connecté à nas.".to_string(), true)
+    );
+    // « Mon compte Windows » connects nothing: never refused for this
+    let mine = smb(r"\\nas\photos", SmbAccount::Windows);
+    assert_eq!(w.core.connection_test(mine, None).test.len(), 1);
+}
+
+/// m-l and m-b (design-ux, qitem-20261227234325-9188e86d): Windows keeping a password for the
+/// account of an « Un autre compte » share shows dots in the form, and « Tester » without a
+/// password typed lets Windows use it; for another account, or none kept, it is asked for.
+#[test]
+fn a_password_windows_keeps_shows_dots_and_is_used_by_tester() {
+    let mut w = world();
+    let mut draft = smb(r"\\nas\photos", SmbAccount::Other);
+    if let ConnectionSettings::Smb { user, .. } = &mut draft.settings {
+        *user = r"NAS\jdupont".into();
+    }
+    let (id, _) = w.core.connection_create(draft.clone(), None).unwrap();
+    let keeps = |core: &Core| {
+        core.connection_form(id)
+            .unwrap()
+            .get("windowsKeeps")
+            .cloned()
+    };
+    // none kept: no dots, the test asks (no job without a secret is `stored`)
+    assert_eq!(keeps(&w.core), None);
+    assert!(!w.core.connection_test(draft.clone(), None).test[0].stored);
+    // kept for nas as nas\JDUPONT (any case): dots, and the test lets Windows use it
+    w.store
+        .keep_server("nas", r"nas\JDUPONT", &Secret::new("x"))
+        .unwrap();
+    assert_eq!(keeps(&w.core), Some(serde_json::Value::Bool(true)));
+    assert!(w.core.connection_test(draft.clone(), None).test[0].stored);
+    // a password typed is the one tried
+    let fx = w
+        .core
+        .connection_test(draft.clone(), Some(Secret::new("tapé")));
+    assert!(!fx.test[0].stored);
+    // kept for another account of nas: neither
+    w.store
+        .keep_server("nas", r"NAS\autre", &Secret::new("x"))
+        .unwrap();
+    assert_eq!(keeps(&w.core), None);
+    assert!(!w.core.connection_test(draft, None).test[0].stored);
 }

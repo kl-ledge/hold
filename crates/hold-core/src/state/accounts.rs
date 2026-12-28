@@ -32,6 +32,9 @@ pub struct AccountJob {
     pub password: Password,
     /// Windows keeps it, for Explorer too.
     pub remember: bool,
+    /// No password given (`password` is empty): Windows uses the one it keeps for the server
+    /// (« Tester » of a connection whose form shows dots, m-l).
+    pub stored: bool,
 }
 
 /// Gives an SMB share the drive letter of its saved connection, for Hold's session only
@@ -236,6 +239,7 @@ impl Core {
             user: ask.user.clone(),
             password,
             remember,
+            stored: false,
         });
         fx
     }
@@ -427,6 +431,7 @@ impl Core {
             user: ask.user.clone(),
             password,
             remember: ask.remember,
+            stored: false,
         });
         self.follow_preview(fx);
     }

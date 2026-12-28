@@ -2056,8 +2056,19 @@ impl Inner {
             // « Un autre compte »: the account typed, with its password (decision 167)
             let account = match account {
                 SmbAccount::Windows => None,
+                // Hold's connection to the server already has this account: listed through it,
+                // never connected again (which would close it first) nor closed (decision 167)
+                SmbAccount::Other if job.held => None,
                 SmbAccount::Other => {
-                    let Some(secret) = job.secret.as_ref().filter(|s| !s.is_empty()) else {
+                    let typed = job.secret.as_ref().filter(|s| !s.is_empty());
+                    // none typed, Windows keeping one for the account (the form's dots, m-l):
+                    // Windows connects with it
+                    let password = match typed {
+                        Some(secret) => Some(Password::new(secret.expose())),
+                        None if job.stored => Some(Password::new("")),
+                        None => None,
+                    };
+                    let Some(password) = password else {
                         self.intent(move |core| {
                             let asked = RemoteRefusal::NeedsSecret { tried: None };
                             core.on_connection_test(
@@ -2076,8 +2087,9 @@ impl Inner {
                         address: share.clone(),
                         server,
                         user: user.trim().to_string(),
-                        password: Password::new(secret.expose()),
+                        password,
                         remember: false,
+                        stored: typed.is_none(),
                     })
                 }
             };
@@ -2116,14 +2128,22 @@ impl Inner {
     /// « Tester » an SMB connection on a thread of its own (PR 5, C): with « Un autre compte »,
     /// Windows first connects to the server with the account typed (`account`), as the window
     /// « Se connecter à nas » does, the password kept nowhere; then its share is listed through
-    /// Windows, counted, with the account Windows used.
+    /// Windows, counted, with the account Windows used; then that connection is closed.
     fn try_share(&self, attempt: u64, share: PathBuf, account: Option<AccountJob>) {
         let (me, out) = (self.me.clone(), self.out.clone());
         let started = std::thread::Builder::new()
             .name("hold-share-test".into())
             .spawn(move || {
                 let began = Instant::now();
-                let connected = account.map_or(Ok(true), |job| out.connect(&job));
+                // (the server of a connection the test opened itself, closed once listed)
+                let mut opened = None;
+                let connected = account.map_or(Ok(true), |job| {
+                    let done = out.connect(&job);
+                    if done.is_ok() {
+                        opened = Some(job.server.to_lowercase());
+                    }
+                    done
+                });
                 let result = match connected {
                     Err(e) => Err(TrialFailure::Connect(e)),
                     Ok(_) => (out.try_share(&share))
@@ -2134,6 +2154,11 @@ impl Inner {
                         })
                         .map_err(TrialFailure::List),
                 };
+                // a test keeps nothing open (decision 167): Hold had no connection to that
+                // server before it (else `held`, or refused), so the one closed is its own
+                if let Some(server) = opened {
+                    out.close_server(&server);
+                }
                 if let Some(inner) = me.upgrade() {
                     inner.intent(move |core| {
                         core.on_connection_test(attempt, result);

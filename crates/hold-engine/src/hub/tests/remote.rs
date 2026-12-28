@@ -10,6 +10,12 @@ use crate::remote::MemoryRemote;
 
 /// A hub on `D:\x` with connection `c1` (vps-prod, SFTP offered), whose sessions `remote` opens.
 fn rig(remote: Arc<MemoryRemote>) -> (Hub, Receiver<Snapshot>) {
+    let (hub, rx, _) = rig_app(remote);
+    (hub, rx)
+}
+
+/// [`rig`], with its fake app, whose `logs` note the servers closed.
+fn rig_app(remote: Arc<MemoryRemote>) -> (Hub, Receiver<Snapshot>, Arc<App>) {
     let (tx, rx) = mpsc::channel();
     let disk = Arc::new(Disk::default());
     let app = Arc::new(App {
@@ -37,7 +43,7 @@ fn rig(remote: Arc<MemoryRemote>) -> (Hub, Receiver<Snapshot>) {
     let hub = Hub::new(
         core,
         disk.clone(),
-        app,
+        app.clone(),
         HubConfig {
             remote: Some(crate::hub::RemoteConfig::new(remote)),
             search: None,
@@ -63,7 +69,7 @@ fn rig(remote: Arc<MemoryRemote>) -> (Hub, Receiver<Snapshot>) {
         },
     );
     hub.intent(Core::start);
-    (hub, rx)
+    (hub, rx, app)
 }
 
 #[track_caller]
@@ -198,8 +204,14 @@ fn a_test_lists_the_start_folder_and_says_so_without_a_session() {
 fn a_test_of_a_share_with_another_account_tries_the_account_typed() {
     use hold_core::remote::connection::SmbAccount;
     use hold_core::remote::{Connection, ConnectionSettings, Secret};
-    let (hub, rx) = rig(source());
+    let (hub, rx, app) = rig_app(source());
     until(&rx, |s| s.panes[0].tab.listing == ListingState::Ready);
+    let closed = || -> Vec<String> {
+        let logs = app.logs.lock().unwrap();
+        logs.iter()
+            .filter_map(|l| l.strip_prefix("close_server ").map(String::from))
+            .collect()
+    };
     let mut form = Connection::new(ConnectionId::Saved(0), "photos", RemoteKind::Smb);
     form.settings = ConnectionSettings::Smb {
         share: r"\\nas\photos".into(),
@@ -225,8 +237,12 @@ fn a_test_of_a_share_with_another_account_tries_the_account_typed() {
         answer(Some("faux")),
         ("Mot de passe refusé par photos.".to_string(), true)
     );
+    // refused: nothing opened, nothing to close
+    assert!(closed().is_empty());
     let (line, failed) = answer(Some("bon"));
     assert!(failed && !line.contains("refusé"), "listed after: {line}");
+    // the connection the test opened is closed once listed (decision 167, review-qa M1)
+    assert_eq!(closed(), vec!["nas".to_string()]);
     assert_eq!(
         answer(None),
         (

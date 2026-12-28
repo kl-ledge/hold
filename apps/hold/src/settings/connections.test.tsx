@@ -459,6 +459,30 @@ test("leaving the section (another section, Paramètres closed) clears « Tester
   expect(calls).toEqual([["testClear"]]);
 });
 
+test("« Mot de passe » shows dots while Windows keeps one for the account, never sent back (design-ux m-l)", async () => {
+  forms.c1 = { ...forms.c1, windowsKeeps: true };
+  try {
+    await shown();
+    fireEvent.click(screen.getByText("photos (nas)"));
+    await act(async () => {});
+    const field = () => screen.getByRole("textbox", { name: "Utilisateur" });
+    const dots = () => document.querySelector<HTMLInputElement>('input[aria-label="Mot de passe"]')!.placeholder;
+    expect(dots()).toBe("••••••••••");
+    // another user: the kept one is not his
+    fireEvent.change(field(), { target: { value: "NAS\\autre" } });
+    expect(dots()).toBe("");
+    fireEvent.change(field(), { target: { value: "NAS\\jdupont" } });
+    expect(dots()).toBe("••••••••••");
+    // « Appliquer » sends the form without the flag
+    fireEvent.change(screen.getByRole("textbox", { name: "Nom" }), { target: { value: "photos" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Appliquer" })));
+    const applied = calls.find((c) => c[0] === "apply");
+    expect(applied?.[2]).not.toHaveProperty("windowsKeeps");
+  } finally {
+    delete forms.c1.windowsKeeps;
+  }
+});
+
 test("« Créer » clicked twice sends one (review-qa2 d2)", async () => {
   await shown();
   fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));

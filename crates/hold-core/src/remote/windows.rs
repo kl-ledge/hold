@@ -32,6 +32,14 @@ pub trait WindowsUses: Send + Sync {
     /// Whether Hold opened a connection to `server` (its name, any case) that is still open:
     /// from Hold's own list, not from what Windows lists (spec l.133, « l'accès est à Hold »).
     fn hold_has(&self, server: &str) -> bool;
+
+    /// The account of Hold's connection to `server` (its name, any case), from Hold's own list;
+    /// `None` when Hold has none. By default, read from what Windows lists of Hold's.
+    fn hold_user(&self, server: &str) -> Option<String> {
+        (self.uses_of(server).into_iter())
+            .find(|u| u.hold)
+            .map(|u| u.user)
+    }
 }
 
 /// Whether `a` and `b` name the same account, as Windows compares them: without case.

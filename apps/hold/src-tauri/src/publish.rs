@@ -245,7 +245,7 @@ impl Outside for TauriOut {
             &job.address,
             &job.server,
             &job.user,
-            job.password.expose(),
+            (!job.stored).then(|| job.password.expose()),
             job.remember,
         )
     }

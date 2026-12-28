@@ -55,6 +55,8 @@ const NEW_GROUP = "Nouveau groupe";
 const NOT_TESTED = "Pas encore testée.";
 /** Under the cards. */
 const ONCE = "Pour ouvrir un serveur une seule fois, tapez son adresse dans la ligne du chemin du volet : rien n’est enregistré.";
+/** « Mot de passe » while Windows keeps one for the account (mockup `Reglages.dc.html`, scene smb; design-ux m-l). */
+const KEPT_DOTS = "••••••••••";
 /** Under « Adresse » of an SMB connection (mockup, scene `smb`). */
 const SMB_HINT = "Un serveur seul (\\\\nas) montre ses partages. Sans connexion enregistrée, taper l’adresse dans la ligne du chemin suffit.";
 
@@ -124,7 +126,10 @@ function filled(d: Draft, password: string): boolean {
  * @returns What Rust reads.
  */
 function sent(d: Draft): Draft {
-  return d.kind === "smb" && d.account !== "other" ? { ...d, user: "" } : d;
+  // (`windowsKeeps` is Rust's to read, never the form's to write)
+  const rest = { ...d };
+  delete rest.windowsKeeps;
+  return rest.kind === "smb" && rest.account !== "other" ? { ...rest, user: "" } : rest;
 }
 
 /**
@@ -210,6 +215,9 @@ export function ConnectionsSection({
   const saved = savedId ? (connections.list.find((c) => c.id === savedId) ?? null) : null;
   const isNew = chosen?.kind === "new";
   const dirty = draft !== null && (isNew ? filled(draft, password) : shape(draft) !== base || password !== "" || forgetServer);
+  // dots in « Mot de passe »: Windows keeps one for the account as saved (design-ux m-l), while share and user are those
+  const saved0 = base && base !== "null" ? (JSON.parse(base) as Draft) : null;
+  const keeps = draft?.windowsKeeps === true && saved0 !== null && draft.share === saved0.share && draft.user === saved0.user && password === "";
   // the account kept for the share's server, read again as the server changes; only under « Mon compte Windows »
   const keptFor = draft?.kind === "smb" && draft.account !== "other" ? smbServer(typeof draft.share === "string" ? draft.share : "") : "";
   useEffect(() => {
@@ -376,7 +384,7 @@ export function ConnectionsSection({
       else back();
     } else if (savedId) {
       // Annuler: the form as saved
-      setDraft(JSON.parse(base) as Draft);
+      setDraft({ ...(JSON.parse(base) as Draft), ...(draft?.windowsKeeps === true ? { windowsKeeps: true } : {}) });
       setPassword("");
       setForgetServer(false);
       setRefusals([]);
@@ -645,6 +653,7 @@ export function ConnectionsSection({
           )}
           {draft && (chosen?.kind === "saved" || isNew) && (
             <ConnectionForm
+              keeps={keeps}
               draft={draft}
               isNew={isNew}
               groups={connections.groups}
@@ -770,6 +779,7 @@ function ConnectionForm({
   isNew,
   groups,
   password,
+  keeps,
   kept,
   forgetServer,
   onForgetServer,
@@ -785,6 +795,8 @@ function ConnectionForm({
   isNew: boolean;
   groups: readonly string[];
   password: string;
+  /** Windows keeps a password for this « Un autre compte » (m-l): « Mot de passe » shows dots while none is typed. */
+  keeps: boolean;
   kept: string | null;
   forgetServer: boolean;
   onForgetServer: (on: boolean) => void;
@@ -884,6 +896,7 @@ function ConnectionForm({
                     data-mono
                     type="password"
                     aria-label="Mot de passe"
+                    placeholder={keeps ? KEPT_DOTS : undefined}
                     value={password}
                     disabled={locked}
                     onChange={(e) => onPassword(e.target.value)}

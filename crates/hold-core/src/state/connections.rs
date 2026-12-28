@@ -179,7 +179,16 @@ impl Core {
     /// Connection `id` as `settings.json` writes it, for its form: never a secret. `None` for
     /// a connection removed meanwhile.
     pub fn connection_form(&self, id: ConnectionId) -> Option<Value> {
-        self.book.find(id).map(Connection::write)
+        let c = self.book.find(id)?;
+        let mut form = c.write();
+        // the dots of « Mot de passe »: Windows keeps one for its account (m-l); read, never
+        // written back (the view leaves it out of what it sends)
+        if self.windows_keeps_password(c)
+            && let Some(fields) = form.as_object_mut()
+        {
+            fields.insert("windowsKeeps".into(), Value::Bool(true));
+        }
+        Some(form)
     }
 
     /// « Créer » in Paramètres › Connexions: `draft` saved, and `password`, typed in the form,

@@ -27,6 +27,13 @@ pub struct TrialJob {
     pub secret: Option<Secret>,
     /// Given back with the answer: an older test's is dropped.
     pub attempt: u64,
+    /// An SMB share with « Un autre compte » whose server Hold is already connected to with
+    /// that account (for its tabs): the test lists the share through that connection, never
+    /// connects again (which would close it first), and closes nothing (decision 167).
+    pub held: bool,
+    /// An SMB share with « Un autre compte », no password typed, whose account Windows keeps one
+    /// for: Windows connects with it (no password given), as the form's dots say (m-l).
+    pub stored: bool,
 }
 
 /// What a test that did found.
@@ -115,6 +122,23 @@ impl Core {
                 .flatten()
         });
         let attempt = self.sessions.next();
+        let held = match self.held_for(&draft) {
+            Held::No => false,
+            Held::Same => true,
+            // Windows takes one account a server: testing another one would close the tabs'
+            // connection (decision 167: a test never touches them). Said at once, nothing tried.
+            Held::Other { server, user } => {
+                let (line, spans) = held_by_tabs(&server, user.as_deref());
+                self.sessions.trial = Some(Trial {
+                    attempt,
+                    connection: draft,
+                    line: Some(line),
+                    failed: true,
+                    spans,
+                });
+                return fx;
+            }
+        };
         self.sessions.trial = Some(Trial {
             attempt,
             connection: draft.clone(),
@@ -122,12 +146,41 @@ impl Core {
             failed: false,
             spans: None,
         });
+        let stored = secret.is_none() && self.windows_keeps_password(&draft);
         fx.test.push(TrialJob {
             connection: draft,
             secret,
             attempt,
+            held,
+            stored,
         });
         fx
+    }
+
+    /// For an SMB share with « Un autre compte »: whether Hold is already connected to its server
+    /// for the tabs, and with which account. Read from Hold's own list (`hold_has`); the account
+    /// from what Windows lists of Hold's connections, unknown counting as another.
+    fn held_for(&self, draft: &Connection) -> Held {
+        let crate::remote::ConnectionSettings::Smb {
+            share,
+            account: crate::remote::connection::SmbAccount::Other,
+            user,
+            ..
+        } = &draft.settings
+        else {
+            return Held::No;
+        };
+        let Some((_, server)) = super::accounts::address_of(Path::new(share.trim())) else {
+            return Held::No;
+        };
+        let windows = &self.env.windows;
+        if !windows.hold_has(&server) {
+            return Held::No;
+        }
+        match windows.hold_user(&server) {
+            Some(held) if crate::remote::windows::same_account(&held, user.trim()) => Held::Same,
+            held => Held::Other { server, user: held },
+        }
     }
 
     /// The engine's answer to the test `attempt`: what it found (how long it took; for an SMB
@@ -175,6 +228,34 @@ impl Core {
             spans: trial.spans.clone(),
         })
     }
+}
+
+/// Hold's connection to an SMB server, as « Tester » with « Un autre compte » finds it.
+enum Held {
+    /// None: the test connects with the account typed, then closes its connection.
+    No,
+    /// With the account typed: the test lists through it.
+    Same,
+    /// With another account, to `server` as the address writes it; `user` from Hold's own list
+    /// (Windows always has it there).
+    Other {
+        server: String,
+        user: Option<String>,
+    },
+}
+
+/// The line of a test refused because Hold is connected to `server` with another account, for
+/// its tabs: « Hold est déjà connecté à nas avec NAS\admin. », the words of spec l.133 alone,
+/// without its buttons (design-ux, qitem-20261227234325-9188e86d).
+fn held_by_tabs(server: &str, user: Option<&str>) -> (Alert, Option<Vec<Span>>) {
+    let Some(user) = user else {
+        return (plain(&format!("Hold est déjà connecté à {server}.")), None);
+    };
+    let conflict = crate::ops::view::AccountConflict::Hold {
+        user: user.to_string(),
+    };
+    let spans = messages::account_conflict_spans(&conflict, server);
+    (plain(&messages::joined(&spans)), Some(spans))
 }
 
 /// What a test that did says: « Connexion réussie en 0,4 s. », or, for an SMB share Windows
@@ -235,7 +316,12 @@ fn failure_line(
                 s if s.starts_with('/') => s.to_string(),
                 s => format!("/{s}"),
             };
-            let shown = Address::named(c.kind(), &name, &start).to_string();
+            // an SMB share has no address of Hold's own (no smb:// scheme): the share typed is
+            // named, as the line of a test that did says it (review-qa M2)
+            let shown = match &c.settings {
+                crate::remote::ConnectionSettings::Smb { share, .. } => share.trim().to_string(),
+                _ => Address::named(c.kind(), &name, &start).to_string(),
+            };
             let line = messages::list_failed(error, Path::new(&shown), os_message)
                 .unwrap_or_else(|| plain(""));
             return (line, None);
