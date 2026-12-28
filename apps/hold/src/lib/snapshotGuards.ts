@@ -784,7 +784,10 @@ function isCard(value: unknown): value is OpCard {
     typeof value.detail === "string" &&
     Array.isArray(value.errors) &&
     value.errors.every(isFailure) &&
-    typeof value.close === "boolean"
+    typeof value.close === "boolean" &&
+    isNullableString(value.end) &&
+    Array.isArray(value.actions) &&
+    value.actions.every((a) => isRecord(a) && (a.kind === "sources" || a.kind === "olds") && typeof a.label === "string")
   );
 }
 
@@ -823,6 +826,14 @@ function isQuestion(value: unknown): value is QuestionView {
   if (value.kind === "delete") return isCount(value.count) && isApprovalItems(value.items);
   if (typeof value.text !== "string") return false;
   if (value.kind === "room" || value.kind === "streams") return true;
+  if (value.kind === "sendBack")
+    return (
+      (value.why === "changed" || value.why === "cannotKnow") &&
+      typeof value.title === "string" &&
+      isNullableString(value.note) &&
+      typeof value.replace === "string" &&
+      typeof value.freeName === "string"
+    );
   return (
     value.kind === "conflict" &&
     isCount(value.at) &&

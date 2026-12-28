@@ -600,6 +600,83 @@ pub fn streams_kept_from_agent(n: u64, drive: &str) -> String {
     )
 }
 
+/// A copy or move with a server's end line, under the card's detail (design-ux, PR 9; spec,
+/// « Copier entre local et distant », l.283–308): what it kept there, then the files sent again
+/// from their start. `server` names where the sources are kept; `olds` are the old files a
+/// replacement put aside (`.rapport.pdf.hold-…-ancien`). `None` when there is nothing to say.
+pub fn server_end(
+    server: &str,
+    sources: usize,
+    olds: &[PathBuf],
+    restarted: u64,
+) -> Option<String> {
+    let kept = match (sources, olds) {
+        (0, []) => None,
+        (0, [old]) => {
+            let hidden = old
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let name = hidden
+                .strip_prefix('.')
+                .and_then(|n| n.rfind(".hold-").map(|at| n[..at].to_string()))
+                .unwrap_or_else(|| hidden.clone());
+            Some(format!(
+                "{name} remplacé · l'ancien est gardé sous {hidden}"
+            ))
+        }
+        (0, olds) => Some(format!(
+            "{} fichiers remplacés · les anciens sont gardés à côté, en fichiers cachés",
+            count_fr(olds.len() as u64)
+        )),
+        (1, []) => Some(format!("Copie faite. La source sur {server} est gardée.")),
+        (n, []) => Some(format!(
+            "Copie faite. Les {} sources sur {server} sont gardées.",
+            count_fr(n as u64)
+        )),
+        (n, olds) => {
+            let sources = match n {
+                1 => "La source".to_string(),
+                n => format!("Les {} sources", count_fr(n as u64)),
+            };
+            let olds = match olds.len() {
+                1 => "l'ancien remplacé".to_string(),
+                n => format!("les {} anciens remplacés", count_fr(n as u64)),
+            };
+            Some(format!(
+                "Copie faite. {sources} et {olds} sont gardés sur {server}."
+            ))
+        }
+    };
+    let again = match restarted {
+        0 => None,
+        1 => Some("1 fichier repris depuis le début".to_string()),
+        n => Some(format!("{} fichiers repris depuis le début", count_fr(n))),
+    };
+    match (kept, again) {
+        (Some(kept), Some(again)) => Some(format!("{kept} · {again}")),
+        (kept, again) => kept.or(again),
+    }
+}
+
+/// The button that deletes the sources a move kept on `server`: « Supprimer la source sur
+/// vps-prod… », « Supprimer les sources sur vps-prod… ».
+pub fn delete_sources_button(server: &str, n: usize) -> String {
+    match n {
+        1 => format!("Supprimer la source sur {server}…"),
+        _ => format!("Supprimer les sources sur {server}…"),
+    }
+}
+
+/// The button that deletes the old files a replacement kept: « Supprimer l'ancien… »,
+/// « Supprimer les 12 anciens… ».
+pub fn delete_olds_button(n: usize) -> String {
+    match n {
+        1 => "Supprimer l'ancien…".to_string(),
+        n => format!("Supprimer les {} anciens…", count_fr(n as u64)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

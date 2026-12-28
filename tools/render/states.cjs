@@ -470,6 +470,8 @@ const card = (id, title, state, percent, status, detail, errors = []) => ({
   detail,
   errors,
   close: state === "errors",
+  end: null,
+  actions: [],
 });
 const RUNNING = card(1, "1\u00a0248 fichiers → E:\\Sauvegarde", "running", 62, "62 %", "184 Mo/s · encore 0:41");
 const WAITING = [
@@ -511,6 +513,25 @@ const DIALOG = (kind, title, text, button, more = {}) => ({
   shown: 1,
   ...more,
 });
+
+/** vps-prod connecting in the right pane at `step`, its session asking `question` (fields left out: their empty value). */
+function asking(s, step, question) {
+  LOT3.distantconnexion(s);
+  s.panes[1].tab.connecting.step = step;
+  s.connections.sessions[0].question = {
+    attempt: 1,
+    warn: false,
+    keys: [],
+    note: null,
+    field: false,
+    refusal: null,
+    remember: null,
+    busy: null,
+    cancelDefault: false,
+    danger: false,
+    ...question,
+  };
+}
 
 /** What each lot 3 state puts in the snapshot (`ops3` of its entry in STATES). */
 const LOT3 = {
@@ -609,6 +630,56 @@ const LOT3 = {
     tab.summary = "Connexion…";
     Object.assign(s.connections.sessions[0], { state: { kind: "connecting", step: null }, title: "Connexion à vps-prod…" });
   },
+  // remote sources, PR 9: what a session asks (Distant.dc.html, scenes « mot-de-passe », « hote-inconnu », « empreinte »),
+  // the right pane connecting under its window
+  motdepasse: (s) =>
+    asking(s, "Mot de passe demandé", {
+      kind: "secret",
+      title: "Se connecter à vps-prod",
+      text: { before: "La clé id_ed25519 n'a pas suffi. Mot de passe de ", subject: "deploy@vps-prod.exemple.fr", after: " :" },
+      field: true,
+      refusal: "Mot de passe refusé par vps-prod.",
+      remember: { label: "Retenir le mot de passe dans le Gestionnaire d'identification de Windows", checked: false },
+      confirm: "Se connecter",
+      cancel: "Annuler",
+    }),
+  hoteinconnu: (s) =>
+    asking(s, "Vérification de l'hôte", {
+      kind: "hostNew",
+      title: "Première connexion à vps-prod",
+      text: {
+        before: "Hold ne connaît pas encore ce serveur. Vérifiez que son empreinte est bien celle que donne son administrateur :",
+        subject: "",
+        after: "",
+      },
+      keys: [
+        { label: "Hôte", value: "vps-prod.exemple.fr:22 (203.0.113.10)", coral: false },
+        { label: "Clé", value: "ED25519 SHA256:k3J0wqQ8m2vZx9TfL4bN7cR1yU6pE5sA0dH8gK2jW3o", coral: false },
+      ],
+      note: { before: "Faire confiance l'ajoute à ", subject: "C:\\Users\\moi\\.ssh\\known_hosts", after: ", comme le fait ssh." },
+      confirm: "Faire confiance et se connecter",
+      cancel: "Annuler",
+    }),
+  empreinte: (s) =>
+    asking(s, "Vérification de l'hôte", {
+      kind: "keyChanged",
+      title: "L'empreinte de vps-prod a changé",
+      warn: true,
+      text: {
+        before:
+          "Le serveur ne présente plus la clé que vous aviez acceptée. C'est normal s'il a été réinstallé ; sinon quelqu'un se fait peut-être passer pour lui. Hold ne s'est pas connecté.",
+        subject: "",
+        after: "",
+      },
+      keys: [
+        { label: "Connue", value: "ED25519 SHA256:k3J0wqQ8m2vZx9TfL4bN7cR1yU6pE5sA0dH8gK2jW3o", coral: false },
+        { label: "Reçue", value: "ED25519 SHA256:Qz81vHn0Lr4YpT2aKc9Xe6Wm3Bf7Ds5Ug1Jo8Ni4Ek", coral: true },
+      ],
+      note: { before: "Remplacez l'empreinte seulement si l'administrateur du serveur vous a confirmé ce changement.", subject: "", after: "" },
+      confirm: "Remplacer l'empreinte…",
+      cancel: "Ne pas se connecter",
+      cancelDefault: true,
+    }),
   compte: (s) => {
     s.dialog = DIALOG(
       "account",
@@ -760,6 +831,18 @@ STATES.push(
     mockup: { file: "sources-distantes/Distant.dc.html", setup: "c => { c.props = { ...c.props, scene: 'smb-identifiants' }; }" },
   },
   { name: "compterefuse", state: "normal", ops3: "compterefuse" },
+  ...[
+    ["motdepasse", "mot-de-passe"],
+    ["hoteinconnu", "hote-inconnu"],
+    ["empreinte", "empreinte"],
+  ].map(([name, scene]) => ({
+    name,
+    state: "normal",
+    split: true,
+    popupPane: "droit",
+    ops3: name,
+    mockup: { file: "sources-distantes/Distant.dc.html", props: { scene }, themes: true },
+  })),
   {
     name: "supprimer",
     state: "normal",

@@ -1819,8 +1819,21 @@ export interface OpCard {
   detail: string;
   /** What could not be done, for « Détails ». */
   errors: Failure[];
-  /** It stays until « Fermer », which it shows: an error, or the result of a test. */
+  /** It stays until « Fermer », which it shows: an error, the result of a test, or a card with an action. */
   close: boolean;
+  /** The end line under the detail, plain text that wraps: what a copy with a server kept there, the files sent again from their start; `null` when none. */
+  end: string | null;
+  /** Its buttons left of « Fermer », in this order: delete the sources kept, then the old files. */
+  actions: CardAction[];
+}
+
+/** What a copy with a server left there for the person to delete. */
+export type KeptKind = "sources" | "olds";
+
+/** A button of a finished card (« Supprimer les sources sur vps-prod… »), which opens « Supprimer définitivement » with the server's limit. */
+export interface CardAction {
+  kind: KeptKind;
+  label: string;
 }
 
 /** A copy Hold stopped in the middle of (lot 8, decision 26): it waits for « Reprendre » or « Abandonner ». */
@@ -1875,6 +1888,21 @@ export type QuestionView =
     }
   | { kind: "room"; op: number; text: string }
   | { kind: "streams"; op: number; text: string }
+  /**
+   * « Renvoyer nginx.conf → vps-prod » (F4 on a server's file, PR 8b1): the file may have changed there. `why`: it changed, or
+   * Hold cannot know (`note` says why, in secondary ink). Buttons: `replace`, « Garder les deux » (under `freeName`), « Annuler »,
+   * the default.
+   */
+  | {
+      kind: "sendBack";
+      op: number;
+      why: "changed" | "cannotKnow";
+      title: string;
+      text: string;
+      note: string | null;
+      replace: string;
+      freeName: string;
+    }
   /** `items`: every one of them. */
   | { kind: "delete"; op: number; count: number; items: ApprovalItem[] };
 

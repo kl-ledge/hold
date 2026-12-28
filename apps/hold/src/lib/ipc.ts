@@ -12,6 +12,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { afterIntents, intent } from "./intentOrder";
 import type {
+  KeptKind,
   Action,
   Advanced,
   ColumnId,
@@ -124,6 +125,10 @@ export const intents = {
   connectionDelete: (id: string, forget: boolean) => intent<void>("connection_delete", { id, forget }),
   /** « Annuler » (or Échap) while connection `id` connects. */
   remoteCancel: (id: string) => intent<void>("remote_cancel", { id }),
+  /** A key's question of connection `id`, drawn for `attempt`: « Faire confiance et se connecter », « Remplacer l'empreinte… » (it asks to confirm in the same window), then « Remplacer ». */
+  remoteTrust: (id: string, attempt: number) => intent<void>("remote_trust", { id, attempt }),
+  /** « Mettre en pause et se déconnecter » in `Ctrl Maj F`'s question of connection `id`, drawn for `attempt`. */
+  remoteLeave: (id: string, attempt: number) => intent<void>("remote_leave", { id, attempt }),
   /** « Reconnecter », on a lost session. */
   remoteReconnect: (id: string) => intent<void>("remote_reconnect", { id }),
   /** « Réessayer », at the end of tab `tab`'s alert line, after a connection that did not open. */
@@ -244,6 +249,16 @@ export const passwordSubmit = (shown: number, password: string) => intent<void>(
  */
 export const accountSubmit = (shown: number, user: string, password: string, remember: boolean) =>
   intent<void>("account_submit", { shown, user, password, remember });
+/**
+ * « Se connecter » in the secret's question of a remote connection (Entrée). The view forgets the secret once it is sent.
+ * @param id - The connection.
+ * @param attempt - The question's `attempt` as drawn: nothing happens for an older question.
+ * @param secret - The password or passphrase typed.
+ * @param remember - It is kept once the server takes it.
+ * @returns The command's pending result.
+ */
+export const remoteSubmit = (id: string, attempt: number, secret: string, remember: boolean) =>
+  intent<void>("remote_submit", { id, attempt, secret, remember });
 /** The main button while Windows holds another account on that server: `password` is the field's, used only for Hold's own access. */
 export const accountConflictAccept = (shown: number, password: string) => intent<void>("account_conflict_accept", { shown, password });
 
@@ -374,6 +389,15 @@ export const opCancel = (id: number) => intent<void>("op_cancel", { id });
  * @returns The command's pending result.
  */
 export const opDismiss = (id: number) => intent<void>("op_dismiss", { id });
+
+/**
+ * A button of a finished card with a server (« Supprimer les sources sur vps-prod… », « Supprimer les 2 anciens… »): « Supprimer
+ * définitivement » opens for what the operation kept there, with the server's limit (spec l.290, l.308).
+ * @param op - The operation.
+ * @param kind - What it kept: the sources of a move, or the old files of a replacement.
+ * @returns The command's pending result.
+ */
+export const opDeleteKept = (op: number, kind: KeptKind) => intent<void>("op_delete_kept", { op, kind });
 
 /**
  * « Réduire dans la barre de titre » (`minimized`), a click on the indicator (`open`).
