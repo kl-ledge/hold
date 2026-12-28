@@ -20,7 +20,7 @@ use crate::settings::Settings;
 const PASSWORD: &str = "hunter2-Zq9";
 const C1: ConnectionId = ConnectionId::Saved(1);
 
-fn vps() -> Connection {
+pub(super) fn vps() -> Connection {
     let mut c = Connection::new(ConnectionId::Saved(0), "vps-prod", RemoteKind::Sftp);
     c.settings = ConnectionSettings::Sftp {
         host: "vps-prod.exemple.fr".into(),
@@ -244,7 +244,8 @@ fn no_secret_reaches_the_snapshot_or_the_settings() {
 #[test]
 fn inert_while_its_kind_is_not_offered() {
     let (mut core, _) = core();
-    core.env.offered = crate::remote::OFFERED_KINDS;
+    // (SFTP not offered, as before its view: SMB alone)
+    core.env.offered = &[RemoteKind::Smb];
     let fx = go(&mut core, www("/var/www"));
     assert!(fx.connect.is_empty() && fx.list.is_empty());
     let tab = tab_view(&core);
@@ -2411,4 +2412,85 @@ fn the_old_file_a_send_back_put_aside_is_listed() {
     assert_eq!(groups.len(), 1);
     assert_eq!(groups[0].name, "vps-prod");
     assert_eq!(groups[0].items[0].name, ".site.css.hold-3f9a0c1e-ancien");
+}
+
+/// A connection of a day typed with its user and port: F5 toward its pane proposes its whole
+/// address, which reads back to it; the line under « Si un fichier existe » names it by its
+/// host; the copy over, its pane is listed again (hold-pc's Windows proof, C1, C2 and r1).
+#[test]
+fn f5_toward_a_server_of_a_day_proposes_its_whole_address_and_lists_it_after() {
+    use crate::keymap::Action;
+    use crate::ops::{OnConflict, Outcome, Work};
+    let (mut core, _) = core();
+    core.act(Action::TwoPanes, 10, 1);
+    if core.active().0 == 0 {
+        core.act(Action::OtherPane, 10, 1);
+    }
+    let attempt = type_in(&mut core, "sftp://ops@backup.exemple.fr:2222/srv").connect[0].attempt;
+    core.on_remote_open(T1, attempt, Ok(()));
+    core.act(Action::OtherPane, 10, 1);
+    assert_eq!(core.active().0, 0);
+    let (p, t) = core.active();
+    let up = u32::from(core.tab(p, t).up());
+    core.tab_mut(p, t).cursor.row = up + 1;
+    core.act(Action::CopyToOther, 10, 1);
+    let dialog = core.snapshot().dialog.expect("the Copy window");
+    let field = dialog.field.clone().expect("its field");
+    assert_eq!(field.value, "sftp://ops@backup.exemple.fr:2222/srv/");
+    assert_eq!(
+        core.replaced_is_lost(Some(&field)).as_deref(),
+        Some("Sur backup.exemple.fr, un fichier remplacé ne va pas à la corbeille : il est perdu.")
+    );
+    let fx = core.dialog_submit(&field.value, OnConflict::Ask, false, core.dialog_shown());
+    let op = &fx.ops[0];
+    let Work::Transfer { dest, .. } = &op.work else {
+        panic!("{:?}", op.work)
+    };
+    // (the folder as the field writes it, `/` at its end, as for a saved connection)
+    let at = RemoteLocation::from_path(dest).unwrap();
+    assert_eq!((at.connection, at.path.trim_end_matches('/')), (T1, "/srv"));
+    // over: the server's pane is listed again
+    let fx = core.on_op_done(op.id, Outcome::default());
+    let listed: Vec<_> = (fx.list.iter())
+        .filter_map(|job| RemoteLocation::from_path(&job.dir))
+        .collect();
+    assert!(
+        listed
+            .iter()
+            .any(|at| at.connection == T1 && at.path == "/srv"),
+        "{:?}",
+        fx.list
+    );
+}
+
+/// A connection of a day is never shown as `t1`: its pane, and the paths written as addresses
+/// in the cards and sentences, say its host, with the user and port it was typed with
+/// (design-ux, decision 165, spec l.52).
+#[test]
+fn a_server_of_a_day_is_shown_by_its_host_never_its_number() {
+    let (mut core, _) = core();
+    let attempt = type_in(&mut core, "sftp://ops@backup.exemple.fr:2222/srv").connect[0].attempt;
+    core.on_remote_open(T1, attempt, Ok(()));
+    let srv = RemoteLocation {
+        kind: RemoteKind::Sftp,
+        connection: T1,
+        path: "/srv".into(),
+    }
+    .to_path()
+    .unwrap();
+    let pane = core.remote_pane(&srv).expect("a server's pane");
+    assert_eq!(pane.name, "backup.exemple.fr");
+    assert_eq!(pane.crumbs[0].0, "backup.exemple.fr");
+    let inner = RemoteLocation {
+        kind: RemoteKind::Sftp,
+        connection: T1,
+        path: "/srv/www".into(),
+    }
+    .to_path()
+    .unwrap();
+    let text = format!("3 dossiers → {}", inner.display());
+    assert_eq!(
+        core.with_addresses(&text),
+        "3 dossiers → sftp://ops@backup.exemple.fr:2222/srv/www"
+    );
 }

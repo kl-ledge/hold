@@ -346,33 +346,12 @@ impl Core {
         Effects::default()
     }
 
-    /// The server folder the destination `typed` of the Copy or Move window names: a server's
-    /// path as Hold writes it (`<sftp c1>/var/www\`), or an address as Ctrl L reads it
-    /// (`sftp://vps-prod/var/www/`, the field's form since the copy toward a server, PR 40);
-    /// several connections of that server, the one whose session is open, if only one is.
-    /// Reads only: a connection of a day is not opened here.
+    /// The server folder the destination `typed` of the Copy or Move window names, as the
+    /// window reads it (`dest_location`: a server's path as Hold writes it, an address
+    /// of a saved connection or of a day, the one open of several), whether its session is open
+    /// or not; `None` for a path of the disk or an address that names no folder yet.
     fn dialog_server(&self, typed: &str) -> Option<RemoteLocation> {
-        let typed = typed.trim();
-        let internal = typed.strip_suffix('\\').unwrap_or(typed);
-        if let Some(at) = RemoteLocation::from_path(std::path::Path::new(internal)) {
-            return Some(at);
-        }
-        match self.book.resolve(typed, self.env.offered)?.ok()? {
-            book::Resolved::Saved(at) => Some(at),
-            book::Resolved::Candidates(ids) => {
-                let mut open = ids.iter().filter(|id| self.sessions.live.contains_key(id));
-                let (Some(&id), None) = (open.next(), open.next()) else {
-                    return None;
-                };
-                let address = crate::remote::Address::parse(typed).ok()?;
-                Some(RemoteLocation {
-                    kind: address.kind,
-                    connection: id,
-                    path: address.path.clone(),
-                })
-            }
-            book::Resolved::Typed(_) => None,
-        }
+        self.dest_location(typed, false)?.ok()
     }
 
     /// The Copy or Move window opened toward a server whose session is open: whether its rename
@@ -421,8 +400,7 @@ impl Core {
         Some(crate::ops::view::LimitView {
             kind: super::LimitKind::Overwrites,
             server: self
-                .book
-                .find(at.connection)
+                .any_connection(at.connection)
                 .map_or_else(|| at.connection.to_string(), |c| c.name.clone()),
             send_back: false,
         })
