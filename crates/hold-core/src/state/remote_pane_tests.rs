@@ -781,6 +781,40 @@ fn whether_a_server_overwrites_is_asked_when_the_copy_window_opens_toward_it_onc
     assert!(toward(&mut core).is_empty(), "once per session");
 }
 
+#[test]
+fn a_rename_on_s3_that_kept_the_old_object_says_where() {
+    let mut core = opened(
+        json!({ "id": "c1", "name": "s3-compat", "kind": "s3", "service": "compatible",
+                "endpoint": "https://s3.exemple.lan", "bucket": "photos", "start": "" }),
+        RemoteKind::S3,
+        "/photos",
+        vec![file("photo.jpg", 3)],
+    );
+    let tab = tab_view(&core).id;
+    core.act(crate::keymap::Action::Down, 10, 1); // (off `..`)
+    core.act(crate::keymap::Action::RenameInPlace, 10, 1);
+    let job = core
+        .rename_commit(tab, "photo-2026.jpg", false)
+        .ops
+        .remove(0);
+    let crate::ops::Work::Rename { from, .. } = &job.work else {
+        panic!("a rename: {:?}", job.work);
+    };
+    // (the service did not promise If-Match: the copy is made, the old one stays)
+    let from = from.clone();
+    core.on_op_done(
+        job.id,
+        crate::ops::Outcome {
+            kept_sources: vec![from],
+            ..crate::ops::Outcome::default()
+        },
+    );
+    assert_eq!(
+        tab_view(&core).alert.unwrap().text(),
+        "photo.jpg renommé en photo-2026.jpg · l'ancien est gardé sur s3-compat."
+    );
+}
+
 /// The line under « Si un fichier existe » of the Copy or Move window toward a server (spec,
 /// « Garanties et cas limites »), by the destination's field as the window reads it.
 fn line_toward(core: &Core, value: &str) -> Option<String> {

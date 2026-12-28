@@ -59,6 +59,9 @@ pub struct ConnectionsView {
     pub sessions: Vec<super::SessionView>,
     /// « Tester » in the form, and its line (PR 2c).
     pub trial: Option<super::TrialView>,
+    /// The S3 component, hold-s3.exe: installed, missing or silent, with its texts.
+    #[serde(default)]
+    pub s3: crate::remote::ComponentView,
 }
 
 /// What « Créer » or « Appliquer » of Paramètres › Connexions answers: the connection
@@ -168,6 +171,7 @@ impl Core {
             groups: self.book.groups().to_vec(),
             sessions: self.sessions_view(),
             trial: self.trial_view(),
+            s3: self.component_view(),
         }
     }
 
@@ -242,7 +246,9 @@ impl Core {
         // written back
         if matches!(
             c.settings,
-            ConnectionSettings::Sftp { .. } | ConnectionSettings::Ftp { .. }
+            ConnectionSettings::Sftp { .. }
+                | ConnectionSettings::Ftp { .. }
+                | ConnectionSettings::S3 { .. }
         ) && let Some(fields) = form.as_object_mut()
         {
             let kept = self.kept_slots(c);
@@ -251,6 +257,7 @@ impl Core {
                 serde_json::json!({
                     "password": kept.contains(&SecretSlot::Password),
                     "passphrase": kept.contains(&SecretSlot::Passphrase),
+                    "secretKey": kept.contains(&SecretSlot::SecretKey),
                 }),
             );
         }
@@ -323,9 +330,10 @@ impl Core {
         }
     }
 
-    /// After « Appliquer » on an SFTP or FTP connection: forgets the secrets it no longer keeps,
-    /// « Retenir » unticked or another authentication (PR 9, m1): the password unless it signs
-    /// in with one, the passphrase unless with a key. `moved`: the server, the user or the key
+    /// After « Appliquer » on an SFTP, FTP or S3 connection: forgets the secrets it no longer
+    /// keeps, « Retenir » unticked or another authentication (PR 9, m1): the password unless it
+    /// signs in with one, the passphrase unless with a key, S3's secret key unless with « Clés
+    /// d'accès » (its server holds the key id and the endpoint: another one is « moved »). `moved`: the server, the user or the key
     /// changed (the old server given), and the secrets kept for it are the old account's:
     /// forgotten too (a new one typed is kept after). An open session keeps what it has. Windows
     /// refusing does not undo the change: the alert line says so (decision 44).
@@ -333,7 +341,9 @@ impl Core {
         let Some(c) = self.book.find(id) else { return };
         if !matches!(
             c.settings,
-            ConnectionSettings::Sftp { .. } | ConnectionSettings::Ftp { .. }
+            ConnectionSettings::Sftp { .. }
+                | ConnectionSettings::Ftp { .. }
+                | ConnectionSettings::S3 { .. }
         ) {
             return;
         }
@@ -342,7 +352,11 @@ impl Core {
         let server = moved.clone().unwrap_or_else(|| c.server());
         let mut failed = Vec::new();
         let mut first = None;
-        for slot in [SecretSlot::Password, SecretSlot::Passphrase] {
+        let slots: &[SecretSlot] = match c.settings {
+            ConnectionSettings::S3 { .. } => &[SecretSlot::SecretKey],
+            _ => &[SecretSlot::Password, SecretSlot::Passphrase],
+        };
+        for &slot in slots {
             if Some(slot) == keeps && moved.is_none() {
                 continue;
             }

@@ -267,6 +267,7 @@ impl Core {
             return;
         };
         let attempt = self.sessions.next();
+        let kind = connection.kind();
         self.sessions.live.insert(
             connection.id,
             Live {
@@ -281,6 +282,13 @@ impl Core {
                 names_asked: false,
             },
         );
+        // (without hold-s3.exe nothing is started: the tab stays, the alert says what to do)
+        if !self.component_ready(kind) {
+            let alert = (self.sessions.live.get(&at.connection))
+                .and_then(|l| session::refusal_alert(&Refusal::ComponentMissing, &l.connection));
+            self.end_session(at.connection, alert, fx);
+            return;
+        }
         self.connect(at.connection, None, None, fx);
     }
 
@@ -414,12 +422,19 @@ impl Core {
         result: Result<(), Refusal>,
     ) -> Effects {
         let mut fx = Effects::default();
+        let kind = match self.sessions.live.get(&id) {
+            Some(live)
+                if live.attempt == attempt
+                    && matches!(live.state, SessionState::Connecting { .. }) =>
+            {
+                live.connection.kind()
+            }
+            _ => return fx,
+        };
+        self.component_answered(kind, result.as_ref().err());
         let Some(live) = self.sessions.live.get_mut(&id) else {
             return fx;
         };
-        if live.attempt != attempt || !matches!(live.state, SessionState::Connecting { .. }) {
-            return fx;
-        }
         let typed = live.typed.take();
         let asked = match result {
             Ok(()) => {

@@ -5,21 +5,29 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+default = ["sftp"]
+# (hold-s3.exe takes the TLS check and the companion's wire, without SSH or FTP)
+sftp = ["dep:russh", "dep:russh-sftp", "dep:suppaftp"]
+
 [dependencies]
 hold-core.workspace = true
 hold-engine.workspace = true
 # SFTP (sftp.rs, from rustyfiles): pure Rust SSH on ring, already here through rustls; aws-lc-rs,
 # russh's default, wants CMake and NASM
-russh = { version = "0.67", default-features = false, features = ["ring", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
-russh-sftp = "4"
+russh = { optional = true, version = "0.67", default-features = false, features = ["ring", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
+russh-sftp = { version = "4", optional = true }
 # TLS (choice 6): rustls on ring, each certificate checked by Windows' store through the
 # platform verifier, both already in Cargo.lock through tauri-plugin-updater (tls.rs)
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-platform-verifier = "0.7"
+# (the companion programs' wire: a JSON line, then the bytes it announces)
+serde.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 # FTP and FTPS (ftp.rs, choice 6): the asynchronous client on the runtime below, with rustls on
 # ring, which takes the ClientConfig Hold gives it; « deprecated » is its implicit FTPS
-suppaftp = { version = "13.1", default-features = false, features = ["tokio", "tokio-rustls-ring", "deprecated"] }
+suppaftp = { optional = true, version = "13.1", default-features = false, features = ["tokio", "tokio-rustls-ring", "deprecated"] }
 # (the runtime of choice 5: two workers, started at the first remote connection)
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros"] }
 

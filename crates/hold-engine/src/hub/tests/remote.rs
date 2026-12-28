@@ -301,6 +301,7 @@ fn cut_step(
         aside: Some("/var/www/.a.txt.hold-abcd1234-ancien".into()),
         hash,
         stage,
+        old_etag: None,
     }
 }
 

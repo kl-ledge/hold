@@ -158,7 +158,16 @@ impl Core {
             .partition(|s| path::parent(&s.path).is_some_and(|p| path::same(&p, &dest)));
         let mut dragged = elsewhere.clone();
         let mut works = Vec::new();
-        if !here.is_empty() && mode == Mode::Copy {
+        // (on SFTP or FTP nothing duplicates: Shift F5's words, the others still copied)
+        let refused = (!here.is_empty() && mode == Mode::Copy)
+            .then(|| self.duplicate_refusal(&dest))
+            .flatten();
+        if let Some(text) = &refused
+            && let Some((p, t)) = self.locate(tab)
+        {
+            self.say(p, t, text);
+        }
+        if refused.is_none() && !here.is_empty() && mode == Mode::Copy {
             dragged.extend(here.iter().cloned());
             works.push(Work::Duplicate {
                 sources: here,
@@ -185,7 +194,9 @@ impl Core {
             self.start_op(work, tab, Origin::New, false, &mut fx);
         }
         self.tick_ops();
-        if let Some((p, t)) = self.locate(tab) {
+        if refused.is_none()
+            && let Some((p, t)) = self.locate(tab)
+        {
             let text = match mode {
                 Mode::Copy => messages::DROP_COPY_STARTED,
                 Mode::Move => messages::DROP_MOVE_STARTED,

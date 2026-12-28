@@ -22,13 +22,18 @@ pub const LINK: u8 = 2;
 pub const MARKED: u8 = 4;
 /// Flag of a group's header: the group is folded (lot 8).
 pub const FOLDED: u8 = 8;
+/// Flag of a row: the folder is an S3 prefix, drawn as a dotted folder (maquette
+/// `sources-distantes`, scène s3); the row stays a `dir` for everything else. Not on a bucket
+/// (the list of a connection without one), nor on `..`.
+pub const PREFIX: u8 = 16;
 
 /// One row: `[name, ext, size, modified, kind, icon, flags, attributes, color]`. A folder's size is
 /// `<DOSSIER>`, `…` while it is walked, then its size (`1,2 Mo`, `1,2 Mo+` when a subfolder
 /// could not be read). `kind` is `up` (`..`), `dir`, `file`, or `group`: the header of a group
 /// of « Regrouper par » (lot 8), its label as `name`, its count of entries as `size`, the flag
 /// [`FOLDED`] when folded, the other cells empty; `icon` is the key of its picture for the `hold-icon` protocol (see
-/// [`icons`]; `..` has a plain folder's); `flags` are [`HIDDEN`], [`LINK`] and [`MARKED`];
+/// [`icons`]; `..` has a plain folder's); `flags` are [`HIDDEN`], [`LINK`], [`MARKED`] and
+/// [`PREFIX`];
 /// `attributes`, while the Attr. column is shown (`display.columns`), the letters of
 /// [`attributes`] (empty for `..`). With Ext. not shown, the name keeps its extension and
 /// `ext` is empty. When the columns shown or their order change, every tab's rows get a new
@@ -179,6 +184,10 @@ impl Core {
         let dir = tab.path();
         let inside = tab.inside();
         let server = crate::path::server(dir).is_some();
+        // (in a bucket, every folder is a prefix; a connection's top lists buckets)
+        let in_bucket = crate::remote::RemoteLocation::from_path(dir).is_some_and(|at| {
+            at.kind == crate::remote::RemoteKind::S3 && !at.path.trim_matches('/').is_empty()
+        });
         let folder = match server {
             true if crate::path::is_wsl(dir) => "<LINUX>",
             true => "<PARTAGE>",
@@ -242,7 +251,8 @@ impl Core {
                         let is_dir = e.kind == EntryKind::Dir;
                         let flags = if e.is_hidden() { HIDDEN } else { 0 }
                             | if e.link { LINK } else { 0 }
-                            | if tab.marks.is(i) { MARKED } else { 0 };
+                            | if tab.marks.is(i) { MARKED } else { 0 }
+                            | if in_bucket && is_dir { PREFIX } else { 0 };
                         // (a result found in an archive: no path of it goes to Windows)
                         let member = || tab.result_member(&e.name).is_some();
                         let (key, path) = if inside || server || member() {

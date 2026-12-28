@@ -27,6 +27,9 @@ pub(crate) enum Stage {
     Aside,
     /// Its temporary copy is being renamed to its name.
     Publishing,
+    /// It is being written under its name in one go, on a server that publishes in place (S3):
+    /// no temporary copy, no old file aside.
+    InPlace,
 }
 
 impl Stage {
@@ -35,13 +38,19 @@ impl Stage {
             Stage::Sending => "envoi",
             Stage::Aside => "mise de côté",
             Stage::Publishing => "publication",
+            Stage::InPlace => "publication en place",
         }
     }
 
     fn of(word: &str) -> Option<Self> {
-        [Stage::Sending, Stage::Aside, Stage::Publishing]
-            .into_iter()
-            .find(|s| s.word() == word)
+        [
+            Stage::Sending,
+            Stage::Aside,
+            Stage::Publishing,
+            Stage::InPlace,
+        ]
+        .into_iter()
+        .find(|s| s.word() == word)
     }
 }
 
@@ -59,6 +68,8 @@ pub(crate) struct Step {
     /// The SHA-256 of its source, when known.
     pub hash: Option<[u8; 32]>,
     pub stage: Stage,
+    /// Published in place over a file: that file's ETag, as seen before the write.
+    pub old_etag: Option<String>,
 }
 
 fn hex(hash: &[u8; 32]) -> String {
@@ -86,6 +97,7 @@ impl Step {
             "ancien": self.aside,
             "hachage": self.hash.as_ref().map(hex),
             "étape": self.stage.word(),
+            "etagAncien": self.old_etag,
         })
     }
 
@@ -99,6 +111,7 @@ impl Step {
             aside: text("ancien"),
             hash: text("hachage").and_then(|h| unhex(&h)),
             stage: Stage::of(&text("étape")?)?,
+            old_etag: text("etagAncien"),
         })
     }
 }
@@ -270,6 +283,7 @@ fn settle(step: &Step, at: &RemoteLocation, session: &dyn Session) -> Option<Rec
         temp: temp_there.then(|| here(&step.temp)),
     };
     match step.stage {
+        Stage::InPlace => settle_in_place(step, &target, path, session),
         Stage::Sending => Some(not_published(temp_there)),
         Stage::Aside => match (final_there.is_some(), aside_there) {
             // (the old one went aside: it is put back, the new one never being published)
@@ -306,3 +320,32 @@ fn settle(step: &Step, at: &RemoteLocation, session: &dyn Session) -> Option<Rec
 #[cfg(test)]
 #[path = "remote_journal_tests.rs"]
 mod tests;
+
+/// What a publication in place (S3) cut left (spec, « Reconnexion, S3 sans conditions »): the
+/// object read again, compared with the old one noted and the new one sent. `None` when the server
+/// does not answer.
+fn settle_in_place(
+    step: &Step,
+    target: &str,
+    path: PathBuf,
+    session: &dyn Session,
+) -> Option<Reconciled> {
+    let now = session.tag(target).ok()?;
+    let not_published = Reconciled::NotPublished {
+        path: path.clone(),
+        temp: None,
+    };
+    match now {
+        // (the old one still there, or nothing where nothing was)
+        Some((_, etag)) if step.old_etag.as_ref() == Some(&etag) => Some(not_published),
+        None if step.old_etag.is_none() => Some(not_published),
+        Some((f, _)) if step.hash.is_some() && session.check_file(target, f.size) == step.hash => {
+            Some(Reconciled::Published { path, old: None })
+        }
+        // (neither the old one nor the new one, or unreadable: nothing republished nor deleted)
+        _ => Some(Reconciled::Unknown {
+            path,
+            kept: Vec::new(),
+        }),
+    }
+}

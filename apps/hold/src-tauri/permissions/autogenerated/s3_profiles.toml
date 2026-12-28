@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-s3-profiles"
+description = "Enables the s3_profiles command without any pre-configured scope."
+commands.allow = ["s3_profiles"]
+
+[[permission]]
+identifier = "deny-s3-profiles"
+description = "Denies the s3_profiles command without any pre-configured scope."
+commands.deny = ["s3_profiles"]

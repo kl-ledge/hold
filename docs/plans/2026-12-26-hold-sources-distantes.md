@@ -161,7 +161,7 @@ Pilot-lead confirme chaque recommandation, ou la fait trancher par coord quand e
 
 **Serveurs en conteneurs** (tests marqués `#[ignore]`, lancés avec `HOLD_REMOTE_TESTS=1`) :
 - SFTP : `atmoz/sftp` (OpenSSH), avec un compte à clé et un compte à mot de passe.
-- S3 : MinIO, un bucket avec versions et un sans ; un compte limité à un bucket. Un service « sans `If-Match` » est simulé par le mandataire ci-dessous, qui refuse ces en-têtes (`501 NotImplemented`).
+- S3 : un S3 qui respecte `If-Match` à l'écriture et à la suppression (en test : Versity S3 Gateway) ; un S3 qui ne le respecte pas à la suppression (en test : MinIO, qui supprime malgré un mauvais ETag), avec un bucket avec versions et un sans ; un compte limité à un bucket. Un service qui refuse ces en-têtes (`501 NotImplemented`) est simulé par le mandataire ci-dessous.
 - FTP et FTPS : `pure-ftpd` (ou `vsftpd`), explicite et implicite, avec un certificat auto-signé pour les tests de certificat.
 - Un mandataire TCP écrit dans les tests de `hold-remote`, qui coupe à la demande, ralentit, ou coupe après l'écriture et avant la réponse ; et un second client qui écrit pendant une copie (tests de la spec, « Tests des garanties »).
 - Samba n'est **pas** utilisé : le SMB de Hold passe par Windows, que Linux ne teste pas.
@@ -329,12 +329,18 @@ Ajouté le 2026-12-28 (pilot-lead, qitem-20261228023042), pour dev-front et hold
 - **PR 10 (S3, back).**
   - [ ] Le SDK (choix 3) et ses trois vérifications, ou le repli dit à pilot-lead.
   - [ ] Service Amazon ou compatible, point d'accès, région, adresse avec le bucket dans le chemin ; profil AWS ou clés d'accès (clé secrète au Gestionnaire).
+    - Région vide (décision de l'équipe, pilot-lead, 2026-12-28 ; la spec ne dit rien) : celle du profil AWS, sinon `us-east-1`. Sur Amazon avec un bucket fixé, si le bucket est dans une autre région, Hold prend celle qu'Amazon renvoie (`x-amz-bucket-region`, sur la réponse de `HeadBucket`), au lieu d'échouer. Sans bucket fixé, les buckets d'une autre région ne sont pas suivis.
+    - Aide du formulaire (design-ux, (b'), 2026-12-28 ; accord du lead) : après le collage de `s3://bucket` sous « Amazon S3 », la vue appelle `s3_bucket_region(bucket) -> string | null`. La commande fait un `HEAD /<bucket>` sans compte sur `s3.amazonaws.com` et lit `x-amz-bucket-region`, qu'Amazon renvoie même sur un refus : aucun secret ni profil ne part. `null` pour toute erreur, jamais de texte ; une région choisie à la main n'est pas écrasée (vue).
   - [ ] Liste des buckets, refusée → la ligne d'alerte de la spec ; bucket fixé ; préfixes, marqueurs, objet `photos/` non vide, objet et préfixe de même nom.
   - [ ] Pages de 1 000 ; liste incomplète et opérations récursives qui énumèrent d'abord.
-  - [ ] `If-Match` sondé au premier usage et noté (`probed`) ; versions du bucket lues ; les quatre lignes de « Remplacer » pour S3 ; confirmation avant chaque publication sans conditions ni versions, ETag relu juste avant.
+  - [ ] `If-Match` sondé au premier usage et gardé en mémoire pour la session, comme les noms pris de SFTP (décision du 2026-12-28 ; l'écrire dans `probed` de la connexion sera une tâche à part, pour SFTP comme pour S3) ; versions du bucket lues ; les quatre lignes de « Remplacer » pour S3 ; confirmation avant chaque publication sans conditions ni versions, ETag relu juste avant.
   - [ ] Envoi par morceaux, reprise par `UploadId` ; réception par plage avec `If-Match` ; somme de contrôle rendue par le service.
   - [ ] `x-amz-meta-mtime` écrite par F5 et F6, lue seulement quand elle sert (décision 12).
   - [ ] Renommer un fichier par copie conditionnelle puis suppression ; refus pour un dossier ; Maj F5 par copie sur le serveur ; objet archivé (Glacier) refusé avec son texte.
+    - Limites connues de Maj F5 (revue de review-qa, 2026-12-28) :
+      - MinIO ignore `If-None-Match` sur `CopyObject` (Versity le respecte ; les deux le respectent sur `CompleteMultipartUpload`). Sur un tel service, seule la vérification du nom protège une copie d'un seul tenant : un objet créé par un autre client entre cette vérification et la copie est écrasé, dans une fenêtre de quelques millisecondes, la même que celle du renommage. Quand `If-None-Match` refuse, l'erreur dit « a changé depuis la question » et non « le nom est déjà pris sur le serveur » (`PreconditionFailed` donne `Changed`) ; cela n'arrive qu'en cas de course.
+      - Au-delà de 5 Gio, la copie en morceaux (`UploadPartCopy`) ne reporte que les métadonnées et le type : `Content-Encoding`, `Content-Disposition`, `Cache-Control`, `Content-Language`, les étiquettes et la classe de stockage sont perdus. « Gardé tel quel » ne vaut donc qu'en dessous de 5 Gio.
+      - Non éprouvé : `x-amz-copy-source-if-match` quand la source change entre la lecture et la copie.
   - [ ] La réconciliation après coupure (remplacé, pas remplacé, indéterminé).
   - [x] La vérification TLS du choix 6, partagée avec FTP ; la confiance donnée à un certificat, notée par son empreinte. (Sortie de la PR 10 sur `feat/remote-tls`, avant elle ; essayée sous Windows : `docs/recette/2026-12-27-tls-windows.md`.)
   - [ ] Tests contre MinIO de la spec (« S3 : buckets, préfixes et objets », « Tests des garanties »).

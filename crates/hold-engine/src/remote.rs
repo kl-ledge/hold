@@ -22,7 +22,7 @@ use hold_core::ops::Stamp;
 use hold_core::remote::{
     Connection, ConnectionId, Health, Refusal, RemoteKind, RemoteLocation, Secret,
 };
-use hold_core::state::TrialFailure;
+use hold_core::state::{TrialFailure, Tried};
 
 use crate::lister::DirSource;
 
@@ -66,6 +66,45 @@ impl RemoteError {
             Self::Unsupported => "impossible sur ce serveur".into(),
         }
     }
+}
+
+impl From<ListError> for RemoteError {
+    /// A folder's listing that failed in an operation (a copy, a deletion): said as the
+    /// failures of an operation say it, never as Rust writes the error (review A2 of PR 10).
+    fn from(e: ListError) -> Self {
+        match e {
+            ListError::NotFound => Self::NotFound,
+            ListError::AccessDenied | ListError::Account => Self::Denied("accès refusé".into()),
+            ListError::Cancelled => Self::Cancelled,
+            ListError::NetworkPath | ListError::ServerSilent => Self::Lost,
+            ListError::NotADirectory => Self::Other("ce n'est pas un dossier".into()),
+            _ => Self::Other("le dossier n'a pas pu être lu".into()),
+        }
+    }
+}
+
+/// What a server guarantees where a folder is (spec, « Contrôler, puis agir : ce que chaque
+/// serveur garantit »). Not known, or not tried, is `false`: in doubt, Hold neither deletes nor
+/// replaces by itself.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Conditions {
+    /// A write and a deletion refused by the server when the file is no longer the one seen
+    /// (S3's `If-Match` on `PutObject` and `DeleteObject`).
+    pub if_match: bool,
+    /// The server keeps the versions a write or a deletion replaces (an S3 bucket's
+    /// versioning, enabled).
+    pub versions: bool,
+}
+
+/// What a write in place may go over ([`Session::put_resumable`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PutWhen {
+    /// Only where nothing is: a new file (`If-None-Match: *`).
+    Absent,
+    /// Only over the file whose ETag is this one (`If-Match`).
+    Etag(String),
+    /// Over whatever is there: the caller has said why it may (a bucket with versions).
+    Anything,
 }
 
 /// An open connection to a server.
@@ -137,10 +176,122 @@ pub trait Session: Send + Sync {
         Err(RemoteError::Unsupported)
     }
 
+    /// Copies `from` to `to` on the server itself (Shift F5, spec « Ce qui change selon le
+    /// type »): a file, or a folder (`dir`) with all it holds; never over what is at `to`
+    /// ([`RemoteError::Exists`]). `dir` says which where S3 has an object and a prefix of the
+    /// same name. Only S3 can: the others refuse it, and the state says so first.
+    ///
+    /// # Errors
+    ///
+    /// Why it did not; what a folder's copy made before stays.
+    fn duplicate(
+        &self,
+        from: &str,
+        to: &str,
+        dir: bool,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(), RemoteError> {
+        let _ = (from, to, dir, cancelled);
+        Err(RemoteError::Unsupported)
+    }
+
     /// Whether [`rename`](Self::rename) refuses a name that is taken, as the server does it:
     /// asked once per session, by its own test names.
     fn refuses_taken_names(&self) -> bool {
         false
+    }
+
+    /// What the server guarantees in the folder `folder`: tried once per session by the kind
+    /// that can (S3: its own test object, then the bucket's versioning), kept in memory, never
+    /// in the connection. A kind without conditions says none.
+    fn conditions(&self, folder: &str) -> Conditions {
+        let _ = folder;
+        Conditions::default()
+    }
+
+    /// Whether a read cut can go on from where it stopped ([`read`](Self::read) with a `from`
+    /// past 0) with the certainty of reading the same file: the server refuses the rest of a
+    /// file changed since its read began ([`RemoteError::Changed`]), as S3 does with
+    /// `If-Match` on a range. A kind without that says no, and a cut read starts again.
+    fn reads_resume(&self) -> bool {
+        false
+    }
+
+    /// Whether a write under a file's own name replaces it in one go, the server having no
+    /// rename that would keep the old one aside (S3): a copy then publishes under the name
+    /// itself, with neither a temporary name nor an old file put aside
+    /// ([`put_over`](Self::put_over)). A kind that renames says no.
+    fn publishes_in_place(&self) -> bool {
+        false
+    }
+
+    /// What is at the file `path` and its ETag, read together (one `HeadObject`): what a
+    /// conditional [`put_over`](Self::put_over) names. `None` when no file is there.
+    ///
+    /// # Errors
+    ///
+    /// Why the server could not say; [`RemoteError::Unsupported`] for a kind without ETags.
+    fn tag(&self, path: &str) -> Result<Option<(Stamp, String)>, RemoteError> {
+        let _ = path;
+        Err(RemoteError::Unsupported)
+    }
+
+    /// Writes `data` over the file `path` in one go, all of it or nothing; the bytes written.
+    /// With `if_match`, only while the file's ETag is still that one: else the server refuses
+    /// and nothing is written ([`RemoteError::Changed`]). Without, whatever is there is
+    /// replaced: the caller has said why it may.
+    ///
+    /// # Errors
+    ///
+    /// Why it did not; [`RemoteError::NotFound`] when no file is there.
+    fn put_over(
+        &self,
+        path: &str,
+        if_match: Option<&str>,
+        data: &mut dyn Read,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<u64, RemoteError> {
+        let _ = (path, if_match, data, cancelled);
+        Err(RemoteError::Unsupported)
+    }
+
+    /// Writes `data` under `path` in place, as [`write`](Self::write) does a new file (`when`
+    /// [`PutWhen::Absent`]) and [`put_over`](Self::put_over) an old one, and keeps what a cut
+    /// left of it under `key`, the identity of its source, where the server can (S3's upload in
+    /// parts, under its `UploadId`, in the session's memory): with `from` > 0, the write goes on
+    /// from that byte, as [`resumable`](Self::resumable) gave it. A kind that cannot keep it
+    /// writes from 0 only.
+    ///
+    /// # Errors
+    ///
+    /// As [`write`](Self::write) and [`put_over`](Self::put_over);
+    /// [`RemoteError::Unsupported`] for `from` > 0 where nothing is kept.
+    fn put_resumable(
+        &self,
+        path: &str,
+        when: &PutWhen,
+        key: &str,
+        from: u64,
+        data: &mut dyn Read,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<u64, RemoteError> {
+        let _ = key;
+        if from != 0 {
+            return Err(RemoteError::Unsupported);
+        }
+        match when {
+            PutWhen::Absent => self.write(path, 0, data, cancelled),
+            PutWhen::Etag(etag) => self.put_over(path, Some(etag), data, cancelled),
+            PutWhen::Anything => self.put_over(path, None, data, cancelled),
+        }
+    }
+
+    /// How many bytes of `path` a cut [`put_resumable`](Self::put_resumable) of the source
+    /// `key` left kept on the server, to go on from; `None` when nothing is (another source,
+    /// the upload gone, a kind that keeps nothing): the file starts again.
+    fn resumable(&self, path: &str, key: &str) -> Option<u64> {
+        let _ = (path, key);
+        None
     }
 
     /// [`refuses_taken_names`](Self::refuses_taken_names), asked in `folder` (where a copy
@@ -315,7 +466,8 @@ impl RemoteDirs {
     }
 
     /// « Tester »: opens a session of its own to `connection` (never the tabs'), lists its
-    /// start folder, and closes it; how long it took. It asks nothing and trusts no key.
+    /// start folder, and closes it; how long it took, and how many entries it listed (the
+    /// buckets of an S3 account without a bucket). It asks nothing and trusts no key.
     ///
     /// # Errors
     ///
@@ -324,15 +476,19 @@ impl RemoteDirs {
         &self,
         connection: &Connection,
         secret: Option<&Secret>,
-    ) -> Result<std::time::Duration, TrialFailure> {
+    ) -> Result<Tried, TrialFailure> {
         let started = std::time::Instant::now();
         let session = (self.source)
             .connect(connection, secret, None, &mut |_| {})
             .map_err(TrialFailure::Refused)?;
-        session
+        let listed = session
             .list(&connection.start, 1000, &|| false, &mut |_| {})
             .map_err(TrialFailure::List)?;
-        Ok(started.elapsed())
+        Ok(Tried {
+            took: started.elapsed(),
+            account: None,
+            count: Some(listed as u64),
+        })
     }
 
     /// Closes the session of `id` (`Ctrl Maj F`, the connection removed); nothing when there
@@ -422,6 +578,8 @@ pub struct MemoryTree {
     checks: bool,
     /// Its renames replace what is there (a server that does not refuse a taken name).
     overwrites: bool,
+    /// What it guarantees (S3 with `If-Match`, a bucket with versions); none by default.
+    conditions: Conditions,
     /// The next read or write is cut after this many bytes: the connection is lost.
     cut_at: Option<u64>,
     /// Its symbolic links, to the path they lead to.
@@ -432,6 +590,26 @@ pub struct MemoryTree {
     dates: bool,
     /// The bytes its reads gave, all told.
     read: u64,
+    /// It publishes in place, with ETags (an S3).
+    in_place: bool,
+    /// What a second client writes over the next file put over, just before it is.
+    before_put: Option<Vec<u8>>,
+    /// It keeps what a cut write in place left, by path and source (S3's uploads in parts).
+    resumes: bool,
+    /// What it kept, by path and source.
+    kept: BTreeMap<(String, String), Vec<u8>>,
+    /// A read resumed after a cut goes on only while the file is as its read from the start
+    /// found it (S3's range under `If-Match`).
+    reads_resume: bool,
+    /// The ETag each file had at its last read from the start.
+    read_tags: BTreeMap<String, String>,
+    /// How long its copies on the server take (Shift F5): a long one says nothing meanwhile.
+    duplicate_takes: Option<std::time::Duration>,
+    /// Its renames copy and leave the old one where it is (S3 without `If-Match`).
+    rename_keeps_old: bool,
+    /// The next write in place is made, then its answer is lost (the connection cut just
+    /// after the service applied it).
+    answer_lost: bool,
 }
 
 impl MemoryTree {
@@ -536,6 +714,21 @@ impl MemoryRemote {
         lock(&self.tree).cut_at = Some(bytes);
     }
 
+    /// Its renames copy and leave the old one (S3 without `If-Match`).
+    pub fn rename_keeps_old(&self) {
+        lock(&self.tree).rename_keeps_old = true;
+    }
+
+    /// Its next write in place is made, and its answer lost.
+    pub fn lose_next_answer(&self) {
+        lock(&self.tree).answer_lost = true;
+    }
+
+    /// Its copies on the server (Shift F5) take `time`, stopped as soon as asked.
+    pub fn duplicates_in(&self, time: std::time::Duration) {
+        lock(&self.tree).duplicate_takes = Some(time);
+    }
+
     /// Its sessions set a file's date (`true`), as `MFMT` does, or cannot.
     pub fn set_dates(&self, yes: bool) {
         lock(&self.tree).dates = yes;
@@ -549,6 +742,45 @@ impl MemoryRemote {
     /// Its renames replace a taken name (`true`), as some servers do, or refuse it.
     pub fn set_overwrites(&self, yes: bool) {
         lock(&self.tree).overwrites = yes;
+    }
+
+    /// What its sessions say they guarantee, everywhere.
+    pub fn set_conditions(&self, conditions: Conditions) {
+        lock(&self.tree).conditions = conditions;
+    }
+
+    /// Its sessions publish in place and give ETags (`true`), as an S3 does, or rename.
+    pub fn set_in_place(&self, yes: bool) {
+        lock(&self.tree).in_place = yes;
+    }
+
+    /// Keeps what a cut write in place left, to go on from (an S3's uploads in parts).
+    pub fn set_resumes(&self, yes: bool) {
+        lock(&self.tree).resumes = yes;
+    }
+
+    /// Its reads cut go on from where they stopped, under the file's ETag (`true`), as S3's do.
+    pub fn set_reads_resume(&self, yes: bool) {
+        lock(&self.tree).reads_resume = yes;
+    }
+
+    /// Forgets what it kept of cut writes (an upload abandoned on the service).
+    pub fn drop_kept(&self) {
+        lock(&self.tree).kept.clear();
+    }
+
+    /// A second client writes `bytes` over the next file put over, just before it is: between
+    /// the control and the action.
+    pub fn write_before_put(&self, bytes: &[u8]) {
+        lock(&self.tree).before_put = Some(bytes.to_vec());
+    }
+
+    /// The ETag its sessions give for `bytes`.
+    #[must_use]
+    pub fn etag_of(bytes: &[u8]) -> String {
+        use sha2::Digest;
+        let sum: [u8; 32] = sha2::Sha256::digest(bytes).into();
+        sum[..16].iter().map(|b| format!("{b:02x}")).collect()
     }
 }
 
@@ -644,6 +876,15 @@ impl Session for MemorySession {
             tree.items.get(tree.followed(path)).cloned().flatten()
         };
         let bytes = bytes.ok_or(RemoteError::NotFound)?;
+        {
+            let mut tree = lock(&self.tree);
+            let now = MemoryRemote::etag_of(&bytes);
+            if from == 0 {
+                tree.read_tags.insert(path.to_string(), now);
+            } else if tree.reads_resume && tree.read_tags.get(path).is_some_and(|was| *was != now) {
+                return Err(RemoteError::Changed);
+            }
+        }
         let rest = bytes.get(from as usize..).unwrap_or_default();
         let mut written = 0;
         for chunk in rest.chunks(4096) {
@@ -728,7 +969,10 @@ impl Session for MemorySession {
             .cloned()
             .collect();
         for old in moved {
-            let item = tree.items.remove(&old).flatten();
+            let item = match tree.rename_keeps_old {
+                true => tree.items.get(&old).cloned().flatten(),
+                false => tree.items.remove(&old).flatten(),
+            };
             let new = format!("{to}{}", &old[from.len()..]);
             if let Some(date) = tree.modified.remove(&old) {
                 tree.modified.insert(new.clone(), date);
@@ -738,8 +982,205 @@ impl Session for MemorySession {
         Ok(())
     }
 
+    fn duplicate(
+        &self,
+        from: &str,
+        to: &str,
+        _dir: bool,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(), RemoteError> {
+        self.alive()?;
+        let takes = lock(&self.tree).duplicate_takes;
+        if let Some(takes) = takes {
+            let begun = std::time::Instant::now();
+            while begun.elapsed() < takes {
+                if cancelled() {
+                    return Err(RemoteError::Cancelled);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
+        let mut tree = lock(&self.tree);
+        if !tree.items.contains_key(from) {
+            return Err(RemoteError::NotFound);
+        }
+        if tree.items.contains_key(to) {
+            return Err(RemoteError::Exists);
+        }
+        let below = format!("{from}/");
+        let copied: Vec<String> = tree
+            .items
+            .keys()
+            .filter(|k| *k == from || k.starts_with(&below))
+            .cloned()
+            .collect();
+        for old in copied {
+            if cancelled() {
+                return Err(RemoteError::Cancelled);
+            }
+            let item = tree.items.get(&old).cloned().flatten();
+            tree.items
+                .insert(format!("{to}{}", &old[from.len()..]), item);
+        }
+        Ok(())
+    }
+
     fn refuses_taken_names(&self) -> bool {
         !lock(&self.tree).overwrites
+    }
+
+    fn conditions(&self, _folder: &str) -> Conditions {
+        lock(&self.tree).conditions
+    }
+
+    fn publishes_in_place(&self) -> bool {
+        lock(&self.tree).in_place
+    }
+
+    fn reads_resume(&self) -> bool {
+        lock(&self.tree).reads_resume
+    }
+
+    fn tag(&self, path: &str) -> Result<Option<(Stamp, String)>, RemoteError> {
+        self.alive()?;
+        let tree = lock(&self.tree);
+        if !tree.in_place {
+            return Err(RemoteError::Unsupported);
+        }
+        Ok(match tree.items.get(path) {
+            Some(Some(bytes)) => Some((
+                Stamp {
+                    dir: false,
+                    size: bytes.len() as u64,
+                    modified_ms: 0,
+                    id: None,
+                },
+                MemoryRemote::etag_of(bytes),
+            )),
+            _ => None,
+        })
+    }
+
+    fn put_over(
+        &self,
+        path: &str,
+        if_match: Option<&str>,
+        data: &mut dyn Read,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<u64, RemoteError> {
+        self.alive()?;
+        if !lock(&self.tree).in_place {
+            return Err(RemoteError::Unsupported);
+        }
+        // (taken whole first: the object changes in one go, or not at all)
+        let mut body = Vec::new();
+        let mut buf = [0u8; 4096];
+        loop {
+            if cancelled() {
+                return Err(RemoteError::Cancelled);
+            }
+            let n = data
+                .read(&mut buf)
+                .map_err(|e| RemoteError::Local(e.to_string()))?;
+            if n == 0 {
+                break;
+            }
+            body.extend_from_slice(&buf[..n]);
+        }
+        self.alive()?;
+        let mut tree = lock(&self.tree);
+        if let Some(theirs) = tree.before_put.take()
+            && let Some(Some(bytes)) = tree.items.get_mut(path)
+        {
+            *bytes = theirs;
+        }
+        let Some(Some(bytes)) = tree.items.get_mut(path) else {
+            return Err(RemoteError::NotFound);
+        };
+        if if_match.is_some_and(|etag| etag != MemoryRemote::etag_of(bytes)) {
+            return Err(RemoteError::Changed);
+        }
+        let n = body.len() as u64;
+        *bytes = body;
+        Ok(n)
+    }
+
+    fn put_resumable(
+        &self,
+        path: &str,
+        when: &PutWhen,
+        key: &str,
+        from: u64,
+        data: &mut dyn Read,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<u64, RemoteError> {
+        self.alive()?;
+        let id = (path.to_string(), key.to_string());
+        let mut body = {
+            let mut tree = lock(&self.tree);
+            if !tree.in_place {
+                return Err(RemoteError::Unsupported);
+            }
+            match (from, tree.kept.remove(&id)) {
+                (0, _) => Vec::new(),
+                (from, Some(kept)) if kept.len() as u64 == from => kept,
+                _ => return Err(RemoteError::Unsupported),
+            }
+        };
+        let mut buf = [0u8; 4096];
+        loop {
+            if cancelled() {
+                return Err(RemoteError::Cancelled);
+            }
+            let n = data
+                .read(&mut buf)
+                .map_err(|e| RemoteError::Local(e.to_string()))?;
+            if n == 0 {
+                break;
+            }
+            body.extend_from_slice(&buf[..n]);
+            if let Err(e) = self.cut(body.len() as u64 - from) {
+                let mut tree = lock(&self.tree);
+                if tree.resumes {
+                    tree.kept.insert(id, body);
+                }
+                return Err(e);
+            }
+        }
+        self.alive()?;
+        let mut tree = lock(&self.tree);
+        if let Some(theirs) = tree.before_put.take()
+            && let Some(Some(bytes)) = tree.items.get_mut(path)
+        {
+            *bytes = theirs;
+        }
+        let there = tree.items.get(path).cloned();
+        match (when, &there) {
+            (PutWhen::Absent, Some(_)) => return Err(RemoteError::Exists),
+            (PutWhen::Etag(_) | PutWhen::Anything, None | Some(None)) => {
+                return Err(RemoteError::NotFound);
+            }
+            (PutWhen::Etag(etag), Some(Some(bytes))) if *etag != MemoryRemote::etag_of(bytes) => {
+                return Err(RemoteError::Changed);
+            }
+            _ => {}
+        }
+        if !Self::folder_there(&tree, parent(path)) {
+            return Err(RemoteError::NotFound);
+        }
+        let n = body.len() as u64 - from;
+        tree.items.insert(path.to_string(), Some(body));
+        if std::mem::take(&mut tree.answer_lost) {
+            return Err(RemoteError::Lost);
+        }
+        Ok(n)
+    }
+
+    fn resumable(&self, path: &str, key: &str) -> Option<u64> {
+        lock(&self.tree)
+            .kept
+            .get(&(path.to_string(), key.to_string()))
+            .map(|b| b.len() as u64)
     }
 
     fn is_link(&self, path: &str) -> Result<bool, RemoteError> {
@@ -861,6 +1302,30 @@ mod tests {
     use hold_core::remote::RemoteKind;
 
     use super::*;
+
+    #[test]
+    fn a_listing_that_failed_is_said_in_words_never_as_rust_writes_it() {
+        assert_eq!(
+            RemoteError::from(ListError::AccessDenied).message(),
+            "accès refusé"
+        );
+        assert_eq!(
+            RemoteError::from(ListError::NotFound),
+            RemoteError::NotFound
+        );
+        assert_eq!(
+            RemoteError::from(ListError::Cancelled),
+            RemoteError::Cancelled
+        );
+        assert_eq!(
+            RemoteError::from(ListError::ServerSilent),
+            RemoteError::Lost
+        );
+        assert_eq!(
+            RemoteError::from(ListError::Os(5)).message(),
+            "le dossier n'a pas pu être lu"
+        );
+    }
 
     struct Disk;
 

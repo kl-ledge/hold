@@ -216,11 +216,83 @@ fn delete_all(session: &dyn Session, path: &str, ctl: &OpCtl) -> Result<(), Remo
         .list(path, 1000, &|| ctl.cancelled(), &mut |batch| {
             names.extend(batch.into_iter().map(|e| e.name.to_string()));
         })
-        .map_err(|e| RemoteError::Other(format!("{e:?}")))?;
+        .map_err(RemoteError::from)?;
     for name in names {
         delete_all(session, &join(path, &name), ctl)?;
     }
     session.remove_dir(path)
+}
+
+/// Shift F5 on the server (S3 alone can: the state refuses it before for the others). Each
+/// source is copied in its own folder under `name` (one source, named in the window) or its
+/// free name, `nom (2).ext` as on the disk; never over what is there.
+fn duplicate(
+    this: &RemoteOps,
+    sources: &[Source],
+    name: Option<&str>,
+    ctl: &OpCtl,
+    outcome: &mut Outcome,
+) {
+    for source in sources {
+        if ctl.cancelled() {
+            outcome.cancelled = true;
+            return;
+        }
+        let (session, from) = match this.session(&source.path) {
+            Some(Ok(found)) => found,
+            Some(Err(e)) => {
+                outcome.fatal = Some(e.message());
+                return;
+            }
+            None => {
+                outcome.fatal = Some(RemoteError::Unsupported.message());
+                return;
+            }
+        };
+        let Some(at) = RemoteLocation::from_path(&source.path) else {
+            continue;
+        };
+        let dir = remote_parent(&from);
+        let copy = match (name, sources) {
+            (Some(name), [_]) => name.to_string(),
+            _ => hold_core::ops::names::free_name(&source.name, source.is_dir, |n| {
+                matches!(session.stat(&join(dir, n)), Ok(Some(_)))
+            }),
+        };
+        let to = join(dir, &copy);
+        let Some(to_path) = (RemoteLocation {
+            path: to.clone(),
+            ..at
+        })
+        .to_path() else {
+            continue;
+        };
+        match session.duplicate(&from, &to, source.is_dir, &|| ctl.cancelled()) {
+            Ok(()) => {
+                outcome.done.push(Done::Copied {
+                    from: source.path.clone(),
+                    to: to_path.clone(),
+                    made: None,
+                });
+                if let Ok(Some(stamp)) = session.stat(&to) {
+                    outcome.seen.push((to_path, stamp));
+                }
+            }
+            Err(RemoteError::Cancelled) => {
+                outcome.cancelled = true;
+                return;
+            }
+            Err(e) => outcome.failed.push(failure(&source.name, &e)),
+        }
+    }
+}
+
+/// The folder of a server's path (`/` for one at the root).
+fn remote_parent(path: &str) -> &str {
+    match path.rfind('/') {
+        Some(0) | None => "/",
+        Some(i) => &path[..i],
+    }
 }
 
 /// Carries out on the server what only touches it: a rename, a new folder or file, a deletion.
@@ -241,6 +313,15 @@ fn run_remote(this: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
                         from: from.clone(),
                         to: to.clone(),
                     });
+                    // (S3 without `If-Match` copies and leaves the old one, never deleted
+                    // alone: the card offers to, as for a move's sources — spec l.295)
+                    // (a name changed only in its case, on a server that ignores it, finds
+                    // the file renamed under its old name: nothing is kept then)
+                    if old.to_lowercase() != b.path.to_lowercase()
+                        && matches!(session.stat(&old), Ok(Some(_)))
+                    {
+                        outcome.kept_sources.push(from.clone());
+                    }
                     if let Ok(Some(stamp)) = session.stat(&b.path) {
                         outcome.seen.push((to.clone(), stamp));
                     }
@@ -270,6 +351,9 @@ fn run_remote(this: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
                 }
                 Err(e) => outcome.failed.push(failure(last_name(&at), &e)),
             }
+        }
+        Work::Duplicate { sources, name } => {
+            duplicate(this, sources, name.as_deref(), ctl, &mut outcome)
         }
         Work::Transfer { .. } => return remote_copy::transfer(this, work, ctl),
         Work::Receive { file, .. } => return receive(this, file, ctl),

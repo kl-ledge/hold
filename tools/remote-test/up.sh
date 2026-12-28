@@ -15,7 +15,8 @@ declare -A ours=([10.80.15.0/24]=hold-remote-test [10.80.16.0/24]=hold-remote-ft
 keys="$here/keys"
 
 if [[ "${1:-}" == "down" ]]; then
-    HOLD_SFTP_PASSWORD=unused docker compose -f "$here/compose.yaml" down --remove-orphans
+    HOLD_SFTP_PASSWORD=unused HOLD_S3_SECRET=unused \
+        docker compose -f "$here/compose.yaml" down --remove-orphans
     exit 0
 fi
 
@@ -38,9 +39,23 @@ fi
 if [[ ! -f "$keys/password" ]]; then
     (umask 077 && head -c 18 /dev/urandom | base64 | tr -d '/+=' > "$keys/password")
 fi
+if [[ ! -f "$keys/s3-secret" ]]; then
+    (umask 077 && head -c 24 /dev/urandom | base64 | tr -d '/+=' > "$keys/s3-secret")
+fi
 
-HOLD_SFTP_PASSWORD="$(cat "$keys/password")" \
+if [[ ! -f "$keys/tls/public.crt" ]]; then
+    # (a throwaway key the container reads as another user: the folder is git's ignored keys/)
+    mkdir -p "$keys/tls"
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
+        -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
+        -addext "basicConstraints=critical,CA:FALSE" \
+        -keyout "$keys/tls/private.key" -out "$keys/tls/public.crt" 2>/dev/null
+    chmod 755 "$keys/tls" && chmod 644 "$keys/tls/private.key" "$keys/tls/public.crt"
+fi
+
+HOLD_SFTP_PASSWORD="$(cat "$keys/password")" HOLD_S3_SECRET="$(cat "$keys/s3-secret")" \
     docker compose -f "$here/compose.yaml" up -d --build --wait
 echo "up.sh: SFTP on 127.0.0.1:2222 (accounts mdp, cle); FTP on 10.80.16.10 (proftpd) and"
-echo "up.sh: 10.80.16.11 (vsftpd), port 21 (account mdp, and anonymous). Then:"
+echo "up.sh: 10.80.16.11 (vsftpd), port 21 (account mdp, and anonymous); S3 on 127.0.0.1:9000,"
+echo "up.sh: HTTPS on 9443 and with If-Match on 9002 (key hold). Then:"
 echo "  HOLD_REMOTE_TESTS=1 cargo test -p hold-remote -- --ignored"

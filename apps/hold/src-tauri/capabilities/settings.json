@@ -34,6 +34,8 @@
     "allow-connection-delete-forget",
     "allow-connection-delete",
     "allow-connection-form",
+    "allow-s3-profiles",
+    "allow-s3-bucket-region",
     "allow-connection-create",
     "allow-connection-apply",
     "allow-connection-server-kept",

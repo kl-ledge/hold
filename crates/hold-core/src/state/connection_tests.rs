@@ -566,14 +566,14 @@ fn the_sftp_form_says_what_is_kept_without_reading_it() {
     let written = core.connection_form(id).unwrap();
     assert_eq!(
         written["keeps"],
-        json!({ "password": true, "passphrase": false })
+        json!({ "password": true, "passphrase": false, "secretKey": false })
     );
     assert!(!written.to_string().contains(PASSWORD));
     // nothing kept: both false
     store.delete(&format!("Hold/{id}/password")).unwrap();
     assert_eq!(
         core.connection_form(id).unwrap()["keeps"],
-        json!({ "password": false, "passphrase": false })
+        json!({ "password": false, "passphrase": false, "secretKey": false })
     );
 }
 
@@ -634,7 +634,7 @@ fn applying_another_authentication_forgets_the_old_secret() {
     assert_eq!(store.targets(), [format!("Hold/{id}/passphrase")]);
     assert_eq!(
         core.connection_form(id).unwrap()["keeps"],
-        json!({ "password": false, "passphrase": true })
+        json!({ "password": false, "passphrase": true, "secretKey": false })
     );
     // to « Agent SSH »: the passphrase goes too
     let mut agent = core.connection_form(id).unwrap();
@@ -715,4 +715,48 @@ fn applying_another_account_forgets_the_old_one_s_secret() {
     key["key"] = json!(r"C:\Users\alice\.ssh\id_rsa");
     core.connection_apply_form(id, connection_draft(&key).unwrap(), None, false);
     assert!(store.targets().is_empty());
+}
+
+/// S3 with « Clés d'accès »: the form says whether its secret key is kept, and « Appliquer »
+/// forgets it with « Profil AWS », « Retenir » unticked, or another key id or endpoint
+/// (the old account's), as for SFTP.
+#[test]
+fn the_s3_form_keeps_its_secret_key_only_for_the_same_keys() {
+    let store = Arc::new(MemoryStore::default());
+    let env = Env {
+        secrets: store.clone(),
+        offered: &[crate::remote::RemoteKind::S3],
+        ..Env::plain()
+    };
+    let mut core = Core::new(Settings::default(), PathBuf::from(r"D:\Projets"), env);
+    let form = json!({ "name": "aws-compat", "kind": "s3", "service": "compatible",
+        "endpoint": "https://s3.exemple.lan:9000", "access": "keys",
+        "accessKeyId": "AKIAEXEMPLE", "remember": true });
+    let typed = || Some(Secret::new("cle-secrete"));
+    let (answer, _) = core.connection_create_form(connection_draft(&form).unwrap(), typed(), false);
+    let id = answer.id.unwrap();
+    let key = format!("Hold/{id}/secret-key");
+    assert_eq!(store.targets(), std::slice::from_ref(&key));
+    let written = core.connection_form(id).unwrap();
+    assert_eq!(
+        written["keeps"],
+        json!({ "password": false, "passphrase": false, "secretKey": true })
+    );
+    assert!(!written.to_string().contains("cle-secrete"));
+    // the same keys, nothing typed: kept
+    core.connection_apply_form(id, connection_draft(&written).unwrap(), None, false);
+    assert_eq!(store.targets(), std::slice::from_ref(&key));
+    // another key id, nothing typed: the old account's secret goes
+    let mut other = written.clone();
+    other["accessKeyId"] = json!("AKIAAUTRE");
+    core.connection_apply_form(id, connection_draft(&other).unwrap(), None, false);
+    assert!(store.targets().is_empty());
+    // typed again, then « Profil AWS »: forgotten
+    core.connection_apply_form(id, connection_draft(&other).unwrap(), typed(), false);
+    assert_eq!(store.targets(), std::slice::from_ref(&key));
+    let mut profile = core.connection_form(id).unwrap();
+    profile["access"] = json!("profile");
+    core.connection_apply_form(id, connection_draft(&profile).unwrap(), None, false);
+    assert!(store.targets().is_empty());
+    assert_eq!(alert(&core), None);
 }
