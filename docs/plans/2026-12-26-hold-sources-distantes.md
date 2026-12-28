@@ -317,6 +317,10 @@ Prochain bloc libre après ce plan : 159. Un bloc épuisé se complète par pilo
   - [ ] Envoi par morceaux, reprise par `UploadId` ; réception par plage avec `If-Match` ; somme de contrôle rendue par le service.
   - [ ] `x-amz-meta-mtime` écrite par F5 et F6, lue seulement quand elle sert (décision 12).
   - [ ] Renommer un fichier par copie conditionnelle puis suppression ; refus pour un dossier ; Maj F5 par copie sur le serveur ; objet archivé (Glacier) refusé avec son texte.
+    - Limites connues de Maj F5 (revue de review-qa, 2026-12-28) :
+      - MinIO ignore `If-None-Match` sur `CopyObject` (Versity le respecte ; les deux le respectent sur `CompleteMultipartUpload`). Sur un tel service, seule la vérification du nom protège une copie d'un seul tenant : un objet créé par un autre client entre cette vérification et la copie est écrasé, dans une fenêtre de quelques millisecondes, la même que celle du renommage. Quand `If-None-Match` refuse, l'erreur dit « a changé depuis la question » et non « le nom est déjà pris sur le serveur » (`PreconditionFailed` donne `Changed`) ; cela n'arrive qu'en cas de course.
+      - Au-delà de 5 Gio, la copie en morceaux (`UploadPartCopy`) ne reporte que les métadonnées et le type : `Content-Encoding`, `Content-Disposition`, `Cache-Control`, `Content-Language`, les étiquettes et la classe de stockage sont perdus. « Gardé tel quel » ne vaut donc qu'en dessous de 5 Gio.
+      - Non éprouvé : `x-amz-copy-source-if-match` quand la source change entre la lecture et la copie.
   - [ ] La réconciliation après coupure (remplacé, pas remplacé, indéterminé).
   - [x] La vérification TLS du choix 6, partagée avec FTP ; la confiance donnée à un certificat, notée par son empreinte. (Sortie de la PR 10 sur `feat/remote-tls`, avant elle ; essayée sous Windows : `docs/recette/2026-12-27-tls-windows.md`.)
   - [ ] Tests contre MinIO de la spec (« S3 : buckets, préfixes et objets », « Tests des garanties »).
