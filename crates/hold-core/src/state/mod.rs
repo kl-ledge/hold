@@ -213,8 +213,8 @@ pub use keys::{
 pub use links::{LinkCheckJob, LinkKindView, LinkView, NO_LINK_HERE};
 pub use multi_rename::{MultiRenameView, NO_MULTI_RENAME, RenameLineView, RenameLines};
 pub use ops::{
-    Asker, BinCheckJob, Conflict, ConflictChoice, DestCheckJob, DestRefused, Facts, OpAnswer,
-    OpControl, OpJob, RenameCheckJob, RoomChoice, SendBackChoice,
+    Asker, BinCheckJob, Conflict, ConflictChoice, DestCheckJob, DestRefused, Facts, LimitKind,
+    OpAnswer, OpControl, OpJob, RenameCheckJob, ReplaceLimit, RoomChoice, SendBackChoice,
 };
 pub use pane::MAX_CLOSED;
 pub use passwords::PasswordJob;

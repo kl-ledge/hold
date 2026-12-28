@@ -713,3 +713,61 @@ fn a_link_to_a_folder_on_the_server_is_never_gone_into_by_a_copy() {
     assert!(!dest.join("app/data").exists());
     assert_eq!(outcome.links, 2, "« 2 liens ignorés »");
 }
+
+/// The limits the conflict questions of a copy of `a.txt` to `dest` carry.
+fn limits_asked(s: &Setup, dest: PathBuf, name: &str) -> Vec<Option<ReplaceLimit>> {
+    let dir = scratch_dir(name);
+    fs::write(dir.join("a.txt"), b"mine").unwrap();
+    let work = transfer(
+        Mode::Copy,
+        dir.join("a.txt"),
+        "a.txt",
+        dest,
+        OnConflict::Ask,
+    );
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let seen = asked.clone();
+    let ctl = OpCtl::answering(move |list| {
+        seen.lock().unwrap().extend(list.iter().map(|c| c.limit));
+        list.iter()
+            .map(|c| (hold_core::path::join(&c.folder, &c.name), Resolve::Skip))
+            .collect()
+    });
+    let outcome = s.ops.run(&work, &ctl);
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    asked.lock().unwrap().clone()
+}
+
+#[test]
+fn replacing_on_a_server_that_overwrites_carries_its_limit() {
+    let s = setup();
+    s.server.put("/srv/a.txt", b"there");
+    // a server whose rename refuses a name taken: « Remplacer » promises
+    assert_eq!(limits_asked(&s, at("/srv"), "safe"), [None]);
+    // SFTP that overwrites
+    s.server.set_overwrites(true);
+    let sftp = ReplaceLimit {
+        kind: LimitKind::Overwrites,
+        connection: ConnectionId::Saved(1),
+        send_back: false,
+    };
+    assert_eq!(limits_asked(&s, at("/srv"), "sftp"), [Some(sftp)]);
+    // FTP that overwrites: the same, for its own connection
+    let ftp = Connection::new(ConnectionId::Saved(2), "ovh-perso", RemoteKind::Ftp);
+    s.ops.dirs().open(&ftp, None, None, &mut |_| {}).unwrap();
+    let ftp_at = RemoteLocation {
+        kind: RemoteKind::Ftp,
+        connection: ConnectionId::Saved(2),
+        path: "/srv".into(),
+    }
+    .to_path()
+    .unwrap();
+    assert_eq!(
+        limits_asked(&s, ftp_at, "ftp"),
+        [Some(ReplaceLimit {
+            connection: ConnectionId::Saved(2),
+            ..sftp
+        })]
+    );
+    assert_eq!(s.server.file("/srv/a.txt").unwrap(), b"there");
+}

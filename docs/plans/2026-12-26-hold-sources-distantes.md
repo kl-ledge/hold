@@ -217,6 +217,19 @@ La spec a sa propre table, « Décisions du propriétaire (2026-12-23) », numé
 
 Prochain bloc libre après ce plan : 159. Un bloc épuisé se complète par pilot-lead, jamais en prenant celui d'une autre PR.
 
+## Contrat de l'instantané : la limite de « Remplacer »
+
+Ajouté le 2026-12-28 (pilot-lead, qitem-20261228023042), pour dev-front et hold-pc. Spec, « Remplacer, publier, annuler », l.311 et l.314. Ce sont des données seulement, et la vue écrit les textes de la spec.
+
+- `QuestionView::Conflict` (`kind: "conflict"`) a un champ de plus, `limit` : `null`, ou `{ "kind": "overwrites" | "noConditions", "server": "<nom de la connexion>", "sendBack": <bool> }`.
+  - `null` : le disque, SMB, ou un serveur dont le renommage refuse un nom pris. « Remplacer » y est sûr, et la fenêtre garde sa ligne habituelle.
+  - `overwrites` : SFTP ou FTP dont le renommage écrase (`Session::refuses_taken_names()` faux, sondé une fois par connexion). La fenêtre « Si un fichier existe » affiche alors, à la place de la ligne sous le choix : « Sur <server>, un fichier créé par quelqu'un d'autre pendant l'envoi pourrait être écrasé. » « Remplacer » y demande une confirmation par copie. Ce cas est de la release 15.
+  - `noConditions` : S3 sans `If-Match` ni versions. C'est la fenêtre « Remplacer sur <server> » de l.314, avec une seule confirmation qui nomme les fichiers. Le moteur ne le remplit qu'avec la PR 10 et ne remplace pas avant. Ce cas n'est pas émis en release 15.
+  - `server` : le nom de la connexion tel que la personne l'a donné (`vps-prod`). Si la connexion a été supprimée entre-temps, c'est son numéro.
+  - `sendBack` : la copie est un renvoi de F4. La fenêtre propose alors la case « Ne plus demander pour <nom> jusqu'à la fin de cette édition », décochée par défaut. Le champ est toujours faux tant que le renvoi de F4 ne passe pas par cette question.
+- Le nom du fichier, et les noms des autres fichiers en conflit, restent ceux de la question (`text`, `forRest`, et les conflits suivants).
+- Côté moteur, `hold_core::state::Conflict` porte `limit: Option<ReplaceLimit { kind: LimitKind, connection: ConnectionId, send_back: bool }>`. `remote_copy` le remplit pour une destination sur un serveur dont `refuses_taken_names()` est faux. Le code Windows de la copie sur disque et SMB met `None`.
+
 # PR 1 : ce plan et l'ADR 0008 (`docs/sources-distantes-plan`) — doc
 
 - [x] Ce plan.

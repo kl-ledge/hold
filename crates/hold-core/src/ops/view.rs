@@ -81,6 +81,21 @@ pub struct Indicator {
     pub label: String,
 }
 
+/// What « Remplacer » cannot promise on a server, for the conflict window: data only, the view
+/// words it (spec, « Remplacer, publier, annuler »).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LimitView {
+    /// `overwrites` (SFTP, FTP whose rename overwrites) or `noConditions` (S3 without
+    /// `If-Match` nor versions).
+    pub kind: crate::state::LimitKind,
+    /// The connection's name, as the person gave it (`vps-prod`).
+    pub server: String,
+    /// A send back of F4: the window offers « Ne plus demander pour <nom> jusqu'à la fin de
+    /// cette édition ».
+    pub send_back: bool,
+}
+
 /// The question an operation waits on, one at a time, in the order they were asked.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
@@ -108,6 +123,10 @@ pub enum QuestionView {
         for_rest: Option<String>,
         /// A name typed in « Renommer… » refused, under the field.
         refusal: Option<String>,
+        /// What « Remplacer » cannot promise on the destination's server: the window says it
+        /// in place of the line under the choice, and « Remplacer » asks to be confirmed.
+        /// `None` where it can (the disk, SMB, a server that refuses to overwrite).
+        limit: Option<LimitView>,
     },
     /// « Pas assez de place ».
     #[serde(rename_all = "camelCase")]

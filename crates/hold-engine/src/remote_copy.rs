@@ -29,7 +29,7 @@ use hold_core::ops::names::free_name;
 use hold_core::ops::{About, Done, Failure, Mode, OnConflict, Outcome, Progress, Resolve, Source};
 use hold_core::ops::{Stamp, Work};
 use hold_core::remote::{ConnectionId, RemoteLocation};
-use hold_core::state::{Conflict, Facts, RoomChoice};
+use hold_core::state::{Conflict, Facts, LimitKind, ReplaceLimit, RoomChoice};
 use sha2::{Digest, Sha256};
 
 use crate::ops::OpCtl;
@@ -924,6 +924,21 @@ fn conflict_of(item: &Item, there: Stamp) -> Conflict {
         there,
         mismatched: there.dir,
         free_name: free,
+        limit: limit_of(&parent),
+    }
+}
+
+/// What « Remplacer » cannot promise in the folder `folder` (spec, « Remplacer, publier,
+/// annuler »): on a server whose rename overwrites a name taken, an entry made under the name
+/// during the send could be overwritten. The disk, and a server that refuses, promise.
+fn limit_of(folder: &End) -> Option<ReplaceLimit> {
+    match folder {
+        End::Server(s, at) if !s.refuses_taken_names() => Some(ReplaceLimit {
+            kind: LimitKind::Overwrites,
+            connection: at.connection,
+            send_back: false,
+        }),
+        _ => None,
     }
 }
 
