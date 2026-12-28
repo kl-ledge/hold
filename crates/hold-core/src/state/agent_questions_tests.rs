@@ -56,12 +56,13 @@ fn asking(core: &mut Core, agent: AgentId) -> (OpId, Effects) {
 
 /// The operation whose question is on screen.
 fn shown(core: &Core) -> Option<OpId> {
-    ops(core).question.map(|q| match q {
+    ops(core).question.and_then(|q| match q {
         QuestionView::Conflict { op, .. }
         | QuestionView::Room { op, .. }
         | QuestionView::SendBack { op, .. }
         | QuestionView::Streams { op, .. }
-        | QuestionView::Delete { op, .. } => op,
+        | QuestionView::Delete { op, .. } => Some(op),
+        QuestionView::UnsentAbandon { .. } => None,
     })
 }
 

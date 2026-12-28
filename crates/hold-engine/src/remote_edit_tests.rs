@@ -383,3 +383,48 @@ fn a_send_left_halfway_keeps_the_edition_for_the_next_start() {
     assert!(matches!(held.finish(), Finished::Kept(_)));
     assert!(copy.exists());
 }
+
+/// PR 8b2: an edition an earlier Hold left changed and not sent back is what the start finds
+/// for « Modifications non renvoyées »; once sent from there, its folder goes.
+#[test]
+fn the_start_finds_an_edition_left_unsent_and_its_send_from_there_removes_it() {
+    let s = setup("unsent");
+    let (dir, copy) = edit(&s);
+    std::fs::write(&copy, b"worker 4;").unwrap();
+    // (Hold ended: the folder is no longer held)
+    drop(lock(&s.ops.held).remove(&dir));
+    let found = s.ops.unsent();
+    assert_eq!(found.len(), 1, "{found:?}");
+    let f = &found[0];
+    assert_eq!(f.dir, dir);
+    let e = f.edition.as_ref().expect("its journal reads");
+    assert_eq!(e.connection, ConnectionId::Saved(1));
+    assert_eq!(e.remote, FILE);
+    assert_eq!(e.copy, "nginx.conf");
+    assert!(!e.maybe_sent);
+    assert_eq!(f.files.len(), 1);
+    assert_eq!(f.files[0].0, "nginx.conf");
+    // « Renvoyer… »: sent, then settled
+    let (ctl, _) = answering(None);
+    let outcome = send_back(&s, &dir, &ctl);
+    assert_eq!(outcome.send_back, Some(SendBackEnd::Sent { to: at(FILE) }));
+    s.ops.unsent_settle(&dir);
+    assert!(!dir.exists(), "sent as it is: the edition goes");
+    assert_eq!(s.server.file(FILE).unwrap(), b"worker 4;");
+}
+
+/// A folder held by a running Hold is not ours to settle; one without a journal is kept.
+#[test]
+fn settling_leaves_what_is_held_or_has_no_journal() {
+    let s = setup("unsettled");
+    let (dir, _) = edit(&s);
+    s.ops.unsent_settle(&dir);
+    assert!(dir.exists(), "held by this Hold");
+    drop(lock(&s.ops.held).remove(&dir));
+    std::fs::remove_file(dir.join(crate::edition::JOURNAL)).unwrap();
+    s.ops.unsent_settle(&dir);
+    assert!(dir.exists(), "no journal: kept");
+    let found = s.ops.unsent();
+    assert_eq!(found.len(), 1);
+    assert!(found[0].edition.is_none());
+}

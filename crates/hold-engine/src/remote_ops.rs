@@ -697,6 +697,26 @@ impl OpSource for RemoteOps {
         self.inner.interrupted()
     }
 
+    fn unsent(&self) -> Vec<hold_core::state::UnsentFound> {
+        let Some(editions) = &self.editions else {
+            return Vec::new();
+        };
+        let kept = editions.sweep();
+        let dirs: Vec<PathBuf> = kept.iter().map(|k| k.dir.clone()).collect();
+        let refused = self.inner.bin_refused(&dirs);
+        kept.into_iter()
+            .map(|k| {
+                let bin = !refused.iter().any(|r| hold_core::path::same(r, &k.dir));
+                crate::edition::unsent_found(k, bin)
+            })
+            .collect()
+    }
+
+    fn unsent_settle(&self, dir: &Path) {
+        // (not ours while another Hold holds it: left as it is)
+        let _ = crate::edition::settle_unheld(dir);
+    }
+
     fn discard(&self, journal: &Path) {
         self.inner.discard(journal);
     }
