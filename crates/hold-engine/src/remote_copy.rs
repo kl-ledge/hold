@@ -147,7 +147,7 @@ impl End {
                 s.list(&at.path, 1000, &|| ctl.cancelled(), &mut |batch| {
                     names.extend(batch.into_iter().map(|e| (e.name.to_string(), e.is_dir())));
                 })
-                .map_err(|e| RemoteError::Other(format!("{e:?}")))?;
+                .map_err(listed)?;
                 Ok(names)
             }
         }
@@ -340,6 +340,22 @@ struct Run<'a> {
     all_verified: bool,
     /// Files copied.
     files: u64,
+}
+
+/// What a server's folder that could not be listed shows on the card, in the words the copies
+/// already use; never the error's own name (« AccessDenied », review of PR 10, A2).
+fn listed(e: hold_core::listing::ListError) -> RemoteError {
+    use hold_core::listing::ListError;
+    match e {
+        ListError::NotFound => RemoteError::NotFound,
+        ListError::Cancelled => RemoteError::Cancelled,
+        ListError::AccessDenied | ListError::Account => {
+            RemoteError::Denied(crate::ops::words::ACCESS_DENIED.into())
+        }
+        ListError::NotADirectory => RemoteError::Denied("c'est un fichier".into()),
+        // (the server stopped answering, or failed otherwise)
+        _ => RemoteError::Lost,
+    }
 }
 
 /// A random name part of 8 letters and digits, for the temporary names of one copy.
