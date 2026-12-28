@@ -370,6 +370,20 @@ const UP_FLOOR: u64 = 32 * 1024;
 /// The slowest a copy on the service may be (8 MiB/s), for CopyObject and UploadPartCopy.
 const COPY_FLOOR: u64 = 8 * 1024 * 1024;
 
+/// How long the service may take to join an upload's parts (CompleteMultipartUpload): it
+/// may take minutes for a big object, answering only at the end (review-qa@hold-pc, r3).
+const JOIN_SECONDS: u64 = 300;
+
+/// The delays of joining an upload's parts.
+fn joining() -> aws_sdk_s3::config::Builder {
+    aws_sdk_s3::config::Builder::default().timeout_config(
+        aws_sdk_s3::config::timeout::TimeoutConfig::builder()
+            .connect_timeout(Duration::from_secs(CONNECT_SECONDS))
+            .operation_attempt_timeout(Duration::from_secs(JOIN_SECONDS))
+            .build(),
+    )
+}
+
 /// The delays of one request that moves `bytes` at `floor` bytes a second at the slowest.
 fn moving(bytes: u64, floor: u64) -> aws_sdk_s3::config::Builder {
     aws_sdk_s3::config::Builder::default().timeout_config(
@@ -1346,6 +1360,8 @@ impl S3Session {
             Over::Etag(etag) => join.if_match(etag),
             Over::Anything => join,
         }
+        .customize()
+        .config_override(joining())
         .send()
         .await;
         match joined {
@@ -1414,6 +1430,8 @@ impl S3Session {
             Over::Etag(etag) => join.if_match(etag),
             Over::Anything => join,
         }
+        .customize()
+        .config_override(joining())
         .send()
         .await;
         match joined {
@@ -1771,6 +1789,8 @@ impl S3Session {
                         .build(),
                 )
                 .if_none_match("*")
+                .customize()
+                .config_override(joining())
                 .send()
                 .await
                 .map(|_| ())
@@ -1888,6 +1908,16 @@ mod tests {
         assert_eq!(
             took(moving(0, UP_FLOOR)),
             Some(Duration::from_secs(ASK_SECONDS))
+        );
+    }
+
+    #[test]
+    fn joining_the_parts_is_given_minutes() {
+        let join = joining().build();
+        assert_eq!(
+            join.timeout_config()
+                .and_then(|t| t.operation_attempt_timeout()),
+            Some(Duration::from_secs(JOIN_SECONDS))
         );
     }
 
