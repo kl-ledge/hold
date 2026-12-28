@@ -47,6 +47,9 @@ services:
       MINIO_ROOT_USER: hold
       MINIO_ROOT_PASSWORD: "${HOLD_S3_SECRET:?run tools/remote-test/up.sh}"
       MINIO_SCHEME: https
+      # (the image's own client checks the server at start and refuses this certificate signed
+      # by itself: the container stopped. Hold never uses that client.)
+      MINIO_SKIP_CLIENT: "yes"
     volumes:
       - ./keys/tls:/certs:ro
     ports:
