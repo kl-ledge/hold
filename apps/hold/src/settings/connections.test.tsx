@@ -660,6 +660,43 @@ test("an SFTP connection: Adresse, Authentification « Clé » with Parcourir…
   picked.path = null;
 });
 
+test("SFTP, a password kept: dots, typing replaces them, back to « Mot de passe » brings them; never sent (design-ux m1)", async () => {
+  forms.c5 = { ...sftpForm, auth: "password", keeps: { password: true, passphrase: false } };
+  try {
+    await shown({ view: withSftp, offered: ["smb", "sftp"] });
+    await act(async () => fireEvent.click(screen.getByText("vps-prod")));
+    const field = () => document.querySelector<HTMLInputElement>('input[aria-label="Mot de passe"]');
+    expect(field()!.placeholder).toBe("••••••••••");
+    expect(field()!.hasAttribute("data-kept")).toBe(true);
+    expect(screen.getByRole("checkbox", { name: /Retenir le mot de passe/ }).getAttribute("aria-checked")).toBe("true");
+    // « Clé », then back: nothing is forgotten before « Appliquer »
+    fireEvent.click(screen.getByRole("radio", { name: "Clé" }));
+    expect(field()).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "Mot de passe" }));
+    expect(field()!.placeholder).toBe("••••••••••");
+    // « Retenir… » off and « Appliquer »: the form says so; Rust forgets, the flag is never sent back
+    fireEvent.click(screen.getByRole("checkbox", { name: /Retenir le mot de passe/ }));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Appliquer" })));
+    const apply = calls.find((c) => c[0] === "apply");
+    expect(apply?.[2]).toMatchObject({ auth: "password", remember: false });
+    expect(apply?.[2]).not.toHaveProperty("keeps");
+    expect(apply?.[3]).toBeNull();
+  } finally {
+    delete forms.c5;
+  }
+});
+
+test("SFTP, no password kept: an empty field, no dots (design-ux m1)", async () => {
+  forms.c5 = { ...sftpForm, auth: "password", keeps: { password: false, passphrase: false } };
+  try {
+    await shown({ view: withSftp, offered: ["smb", "sftp"] });
+    await act(async () => fireEvent.click(screen.getByText("vps-prod")));
+    expect(document.querySelector<HTMLInputElement>('input[aria-label="Mot de passe"]')!.placeholder).toBe("");
+  } finally {
+    delete forms.c5;
+  }
+});
+
 test("SFTP « Mot de passe »: the field and « Retenir … », ticked; « Agent SSH » shows neither and drops what was typed", async () => {
   forms.c5 = { ...sftpForm, auth: "agent" };
   await shown({ view: withSftp, offered: ["smb", "sftp"] });

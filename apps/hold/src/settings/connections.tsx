@@ -170,6 +170,7 @@ function sent(d: Draft): Draft {
   const rest = { ...d };
   delete rest.windowsKeeps;
   delete rest.hostKey;
+  delete rest.keeps;
   return rest.kind === "smb" && rest.account !== "other" ? { ...rest, user: "" } : rest;
 }
 
@@ -443,7 +444,7 @@ export function ConnectionsSection({
     } else if (savedId) {
       // Annuler: the form as saved
       // (with what Rust gave to read only: the dots, the host key)
-      const readOnly = draft ? { windowsKeeps: draft.windowsKeeps, hostKey: draft.hostKey } : {};
+      const readOnly = draft ? { windowsKeeps: draft.windowsKeeps, hostKey: draft.hostKey, keeps: draft.keeps } : {};
       setDraft({ ...(JSON.parse(base) as Draft), ...readOnly });
       setPassword("");
       setForgetServer(false);
@@ -1081,6 +1082,9 @@ function SftpFields({
   const text = (k: string) => (typeof draft[k] === "string" ? (draft[k] as string) : "");
   const auth = draft.auth === "key" || draft.auth === "password" ? draft.auth : "agent";
   const hostKey = isHostKey(draft.hostKey) ? draft.hostKey : null;
+  // dots while Hold keeps a password for it (Rust's `keeps`, design-ux m1): typing replaces them; nothing is forgotten
+  // before « Appliquer », which forgets it when « Retenir… » is off or the authentication is no longer « Mot de passe »
+  const kept = typeof draft.keeps === "object" && draft.keeps !== null && (draft.keeps as { password?: unknown }).password === true;
   const browse = () =>
     openFile(text("key") ? { directory: false, defaultPath: text("key") } : { directory: false }).then(
       (picked) => {
@@ -1138,6 +1142,8 @@ function SftpFields({
               data-mono
               type="password"
               aria-label="Mot de passe"
+              placeholder={kept ? KEPT_DOTS : undefined}
+              data-kept={kept || undefined}
               value={password}
               disabled={locked}
               onChange={(e) => onPassword(e.target.value)}
