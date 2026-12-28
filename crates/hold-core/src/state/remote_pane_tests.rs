@@ -890,3 +890,15 @@ fn replace_toward_s3_says_the_old_file_is_lost() {
         None
     );
 }
+
+/// Acceptance 16:00Z: the alert line writes a server's folder by its address, with the
+/// connection's name, never Hold's own `<sftp c1>`.
+#[test]
+fn the_alert_line_names_a_server_never_by_its_identifier() {
+    let mut core = opened(vps(), RemoteKind::Sftp, "/var/www/site", vec![]);
+    let (p, t) = core.active();
+    core.tab_mut(p, t).alert = Some(crate::messages::folder_not_found("<sftp c1>/var/www/x"));
+    let text = tab_view(&core).alert.unwrap().text();
+    assert_eq!(text, "Dossier introuvable : sftp://vps-prod/var/www/x");
+    assert!(!text.contains("<sftp"));
+}
