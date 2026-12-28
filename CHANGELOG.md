@@ -12,7 +12,7 @@ Hold connects to servers: Paramètres › Connexions and the sidebar's « Connex
 
 Prepared, not visible yet: the S3 connections.
 
-Known limits of the connections: they were not tried by hand on Windows. A copy to a server cut in the middle is not taken up again; cut in the middle of « Remplacer », it may leave the old file beside, under a hidden name, and Hold does not put it back. A copy goes only to a connection already open in a pane.
+Known limits of the connections: they were not tried by hand on Windows. A copy to a server cut in the middle is not taken up again. Cut in the middle of « Remplacer », the old file gets its name back when the connection opens again, but for a cut during the last renaming, where Hold touches nothing. A copy goes only to a connection already open in a pane.
 
 Tried: the tests on Linux and on Windows in CI, and the release workflow's smoke test. Not tried by hand in Hold's window on Windows: the palette, the root's row, opening from the measure and the connections.
 
