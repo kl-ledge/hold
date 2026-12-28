@@ -349,3 +349,36 @@ fn a_refused_profile_key_is_said_and_nothing_is_asked() {
     core.on_connection_test(attempt, Err::<Tried, _>(TrialFailure::Refused(refusal())));
     assert_eq!(trial(&core), (said.to_string(), true));
 }
+
+/// Recette 5.16 and 5.3, « Tester » on a form with neither a name nor a bucket yet: a key
+/// refused names the service's address, never an empty name; an account that may not list its
+/// buckets says to give one.
+#[test]
+fn tester_without_a_name_nor_a_bucket_names_the_endpoint_and_asks_for_a_bucket() {
+    let (mut core, _) = world(true);
+    let mut form = with_keys(&mut core);
+    form.name = String::new();
+    form.start = String::new();
+    if let crate::remote::ConnectionSettings::S3 {
+        bucket, endpoint, ..
+    } = &mut form.settings
+    {
+        bucket.clear();
+        *endpoint = "https://s3.exemple.lan".into();
+    }
+    let cases = [
+        (
+            TrialFailure::Refused(Refusal::AccessKeyRefused),
+            "Clé d'accès refusée par https://s3.exemple.lan : vérifiez-la dans la connexion.",
+        ),
+        (
+            TrialFailure::List(crate::listing::ListError::AccessDenied),
+            "Ce compte ne peut pas lister les buckets : indiquez le bucket dans la connexion.",
+        ),
+    ];
+    for (failure, said) in cases {
+        let fx = core.connection_test(form.clone(), Some(crate::remote::Secret::new("fausse")));
+        core.on_connection_test(fx.test[0].attempt, Err::<Tried, _>(failure));
+        assert_eq!(trial(&core).0, said);
+    }
+}
