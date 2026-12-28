@@ -139,6 +139,10 @@ Le compte, le mot de passe et l'adresse de chaque serveur sont donnés à celui 
 | 5.12 | F6 depuis S3 sans `If-Match` | « Copie faite. Les … sources sur s3-compat sont gardées. » et « Supprimer les sources sur s3-compat… » | |
 | 5.13 | Date d'un fichier copié vers S3 puis revenu | La date d'origine (métadonnée `mtime`) | |
 | 5.14 | Liste refusée dans un sous-dossier, puis F8 sur le dossier | « Une partie de photos/ ne peut pas être lue : rien n'est supprimé. » | |
+| 5.15 | Clés d'accès, clé secrète fausse, avec puis sans bucket indiqué ; puis « Tester » | La connexion ne s'ouvre pas : « Clé secrète refusée par s3-compat. » et la clé est redemandée ; rien n'est retenu. « Tester » échoue avec les mêmes mots | |
+| 5.16 | Clés d'accès, identifiant de clé inconnu | « Clé d'accès refusée par s3-compat : vérifiez-la dans la connexion. », rien n'est redemandé, la connexion ne s'ouvre pas | |
+| 5.17 | « Profil AWS » dont la clé est refusée (fichier `.aws` de test) | « Clé du profil default refusée par s3-compat : vérifiez-la dans C:\Users\…\.aws\credentials. » (le chemin réel lu, seul en Geist Mono) ; aucune fenêtre de clé secrète | |
+| 5.18 | Bucket indiqué que le compte n'a pas le droit de lire | « Accès refusé : s3://s3-compat/<bucket> » en ligne d'alerte, la connexion ne s'ouvre pas | |
 
 ## 6. TLS et certificat (FTPS, S3)
 
