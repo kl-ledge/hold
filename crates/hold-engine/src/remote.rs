@@ -610,6 +610,8 @@ pub struct MemoryTree {
     /// The next write in place is made, then its answer is lost (the connection cut just
     /// after the service applied it).
     answer_lost: bool,
+    /// Folders its listing refuses (an account without the right on a part of a bucket).
+    unreadable: std::collections::BTreeSet<String>,
 }
 
 impl MemoryTree {
@@ -775,6 +777,11 @@ impl MemoryRemote {
         lock(&self.tree).before_put = Some(bytes.to_vec());
     }
 
+    /// Its listing of `folder` is refused, as an account without the right there sees it.
+    pub fn refuse_listing(&self, folder: &str) {
+        lock(&self.tree).unreadable.insert(folder.to_string());
+    }
+
     /// The ETag its sessions give for `bytes`.
     #[must_use]
     pub fn etag_of(bytes: &[u8]) -> String {
@@ -826,6 +833,9 @@ impl Session for MemorySession {
             return Err(ListError::ServerSilent);
         }
         let path = lock(&self.tree).followed(path).to_string();
+        if lock(&self.tree).unreadable.contains(&path) {
+            return Err(ListError::AccessDenied);
+        }
         let entries = lock(&self.folders)
             .get(&path)
             .cloned()

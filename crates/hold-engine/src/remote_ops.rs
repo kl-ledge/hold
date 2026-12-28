@@ -199,28 +199,84 @@ pub(crate) fn fatal(error: &RemoteError) -> Outcome {
     }
 }
 
-/// Deletes `path` on the server, a folder with all it holds; stops at the first refusal.
-fn delete_all(session: &dyn Session, path: &str, ctl: &OpCtl) -> Result<(), RemoteError> {
+/// Deletes `path` on the server, a folder with all it holds: all of it read first, then
+/// deleted, so that a part that cannot be read leaves everything there ([`Delete::Unreadable`],
+/// spec l.371); the deletion stops at the first refusal.
+fn delete_all(session: &dyn Session, path: &str, ctl: &OpCtl) -> Result<(), Delete> {
+    let mut all = Vec::new();
+    gather(session, path, ctl, &mut all)?;
+    for (at, dir) in all {
+        if ctl.cancelled() {
+            return Err(Delete::Failed(RemoteError::Cancelled));
+        }
+        if dir {
+            session.remove_dir(&at)
+        } else {
+            session.remove_file(&at)
+        }
+        .map_err(Delete::Failed)?;
+    }
+    Ok(())
+}
+
+/// Why [`delete_all`] did not.
+#[derive(Debug)]
+enum Delete {
+    /// A folder in it could not be read: nothing was deleted.
+    Unreadable,
+    /// What the server said, the deletion begun or not.
+    Failed(RemoteError),
+}
+
+impl From<RemoteError> for Delete {
+    fn from(e: RemoteError) -> Self {
+        Self::Failed(e)
+    }
+}
+
+/// What deleting `path` takes, into `all`: each path with whether it goes as a folder, the
+/// deepest first and `path` last. A folder refused to be read is [`Delete::Unreadable`].
+fn gather(
+    session: &dyn Session,
+    path: &str,
+    ctl: &OpCtl,
+    all: &mut Vec<(String, bool)>,
+) -> Result<(), Delete> {
     if ctl.cancelled() {
-        return Err(RemoteError::Cancelled);
+        return Err(Delete::Failed(RemoteError::Cancelled));
     }
     let Some(stamp) = session.stat(path)? else {
-        return Err(RemoteError::NotFound);
+        return Err(Delete::Failed(RemoteError::NotFound));
     };
     // (a link goes itself, as a file: never what it leads to, a folder say)
     if !stamp.dir || session.is_link(path)? {
-        return session.remove_file(path);
+        all.push((path.to_string(), false));
+        return Ok(());
     }
     let mut names = Vec::new();
     session
         .list(path, 1000, &|| ctl.cancelled(), &mut |batch| {
             names.extend(batch.into_iter().map(|e| e.name.to_string()));
         })
-        .map_err(RemoteError::from)?;
+        .map_err(|e| match e {
+            hold_core::listing::ListError::AccessDenied
+            | hold_core::listing::ListError::Account => Delete::Unreadable,
+            e => Delete::Failed(RemoteError::from(e)),
+        })?;
     for name in names {
-        delete_all(session, &join(path, &name), ctl)?;
+        gather(session, &join(path, &name), ctl, all)?;
     }
-    session.remove_dir(path)
+    all.push((path.to_string(), true));
+    Ok(())
+}
+
+/// The failure of a folder a part of which could not be read (spec l.371).
+fn unreadable(name: &str) -> Failure {
+    Failure {
+        name: name.to_string(),
+        message: format!("Une partie de {name}/ ne peut pas être lue : rien n'est supprimé."),
+        check: None,
+    }
 }
 
 /// Shift F5 on the server (S3 alone can: the state refuses it before for the others). Each
@@ -380,18 +436,21 @@ fn run_remote(this: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
                 }
                 match delete_all(session.as_ref(), &at, ctl) {
                     Ok(()) => {}
-                    Err(RemoteError::Cancelled) => {
+                    Err(Delete::Unreadable) => outcome.failed.push(unreadable(name)),
+                    Err(Delete::Failed(RemoteError::Cancelled)) => {
                         outcome.cancelled = true;
                         break;
                     }
                     // (already gone: a failure as before, and said, for the old files a
                     // replacement kept, which the list takes as deleted — PR 8b3. Only the
                     // item itself: a file inside it gone meanwhile is a failure of the item)
-                    Err(e @ RemoteError::NotFound) if matches!(session.stat(&at), Ok(None)) => {
+                    Err(Delete::Failed(e @ RemoteError::NotFound))
+                        if matches!(session.stat(&at), Ok(None)) =>
+                    {
                         outcome.failed.push(failure(name, &e));
                         outcome.absent.push(path.clone());
                     }
-                    Err(e) => outcome.failed.push(failure(name, &e)),
+                    Err(Delete::Failed(e)) => outcome.failed.push(failure(name, &e)),
                 }
             }
         }

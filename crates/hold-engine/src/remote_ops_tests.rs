@@ -658,3 +658,44 @@ fn a_reception_tells_its_progress_tries_again_after_a_cut_and_asks_for_room_firs
     dir.clear();
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Recette 5.14 (spec l.371): F8 on a folder a part of which cannot be read deletes nothing,
+/// not even what comes before that part, and says why in the spec's words.
+#[test]
+fn a_folder_a_part_of_which_cannot_be_read_is_not_deleted_at_all() {
+    let s = setup(true);
+    s.server.folder(
+        "/var/www/site",
+        vec![
+            Entry::new("a.txt", EntryKind::File, 1, 0, 0),
+            Entry::new("z", EntryKind::Dir, 0, 0, 0),
+        ],
+    );
+    s.server.folder(
+        "/var/www/site/z",
+        vec![Entry::new("b.txt", EntryKind::File, 1, 0, 0)],
+    );
+    s.server.put("/var/www/site/z/b.txt", b"b");
+    s.server.refuse_listing("/var/www/site/z");
+    let work = Work::Delete {
+        sources: vec![Source {
+            path: at("/var/www/site"),
+            name: "site".into(),
+            is_dir: true,
+        }],
+        seen: Vec::new(),
+    };
+    let outcome = s.ops.run(&work, &ctl());
+    assert_eq!(outcome.failed.len(), 1, "{:?}", outcome.failed);
+    assert_eq!(outcome.failed[0].name, "site");
+    assert_eq!(
+        outcome.failed[0].message,
+        "Une partie de site/ ne peut pas être lue : rien n'est supprimé."
+    );
+    assert_eq!(
+        s.server.file("/var/www/site/a.txt").unwrap(),
+        b"a",
+        "a.txt kept"
+    );
+    assert_eq!(s.server.file("/var/www/site/z/b.txt").unwrap(), b"b");
+}
