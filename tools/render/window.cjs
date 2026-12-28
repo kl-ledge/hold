@@ -184,7 +184,8 @@ async function render(browser, base, shot) {
     active: shot.popupPane === "droit" ? 1 : 0,
     marked: shot.marked,
   });
-  if (shot.ops3) LOT3[shot.ops3](snapshot);
+  // (a lot 3 scene may bring its own rows: a bucket's, PR 11)
+  const three = shot.ops3 ? LOT3[shot.ops3](snapshot) : undefined;
   if (shot.ops4) LOT4[shot.ops4](snapshot);
   // (a lot 6 scene may give its rows another face: the Attr. letters, Ext. kept in Nom)
   const six = shot.ops6 ? LOT6[shot.ops6](snapshot) : undefined;
@@ -193,7 +194,7 @@ async function render(browser, base, shot) {
   else if (!shot.settingsSection) snapshot.sidebar = { ...snapshot.sidebar, settings: { ...snapshot.sidebar.settings, visible: false } };
   const rowOf = six?.row ? (id, i) => six.row(rows(id, i), i) : rows;
   // (a results tab brings its rows and their folders)
-  const pages = (shot.ops5 && LOT5[shot.ops5](snapshot)) || {};
+  const pages = (shot.ops5 && LOT5[shot.ops5](snapshot)) || three?.pages || {};
   const [width, height] = shot.size ?? [1280, 800];
   const served = Object.fromEntries(
     snapshot.panes.map(({ tab }) => [
