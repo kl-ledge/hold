@@ -33,7 +33,7 @@ impl Core {
     /// other, SMB included (its UNC paths keep the lot 1 pane).
     pub(crate) fn remote_pane(&self, dir: &Path) -> Option<RemotePane> {
         let at = RemoteLocation::from_path(dir)?;
-        let connection = self.book.find(at.connection);
+        let connection = self.any_connection(at.connection);
         // (a connection removed while its tab was open: its identifier, until the tab leaves)
         let name = connection.map_or_else(|| at.connection.to_string(), |c| c.name.clone());
         let lost = matches!(
@@ -106,11 +106,18 @@ impl Core {
             });
             match head {
                 Some((len, kind, id)) => {
-                    let name = self
-                        .book
-                        .find(id)
-                        .map_or_else(|| id.to_string(), |c| c.name.clone());
-                    out.push_str(&format!("{}://{name}", self.scheme_of(kind, id)));
+                    match self.any_connection(id) {
+                        // (a connection of a day as it was typed: its user and port with its
+                        // host, never `t1`; design-ux, spec l.52)
+                        Some(c) if matches!(id, ConnectionId::Typed(_)) => {
+                            let server = super::ops::day_address(c, "").to_string();
+                            out.push_str(server.trim_end_matches('/'));
+                        }
+                        c => {
+                            let name = c.map_or_else(|| id.to_string(), |c| c.name.clone());
+                            out.push_str(&format!("{}://{name}", self.scheme_of(kind, id)));
+                        }
+                    }
                     rest = &tail[len..];
                 }
                 None => {
@@ -125,7 +132,7 @@ impl Core {
 
     /// The scheme an address shows: `ftps` for an FTP connection over TLS, else the kind's.
     fn scheme_of(&self, kind: RemoteKind, id: ConnectionId) -> &'static str {
-        match (kind, self.book.find(id).map(|c| &c.settings)) {
+        match (kind, self.any_connection(id).map(|c| &c.settings)) {
             (RemoteKind::Ftp, Some(ConnectionSettings::Ftp { tls, .. }))
                 if *tls != FtpTls::None =>
             {
@@ -150,21 +157,39 @@ impl Core {
         )
     }
 
-    /// Under « Si un fichier existe », when the Copy or Move window's destination is on a server:
-    /// `Sur vps-prod, un fichier remplacé ne va pas à la corbeille : il est perdu.` (spec, « Copier
-    /// entre local et distant »).
+    /// Under « Si un fichier existe », when the Copy or Move window's destination is on a
+    /// server, what « Remplacer » does there (spec, « Garanties et cas limites »):
+    /// - SFTP or FTP whose rename refuses a name taken (l.313): `Sur vps-prod, l'ancien fichier
+    ///   est gardé à côté sous un nom caché ; vous pourrez le supprimer ensuite.`
+    /// - SFTP or FTP whose rename overwrites, or not known yet (l.311, the prudent line):
+    ///   `Sur vps-prod, un fichier créé par quelqu'un d'autre pendant l'envoi pourrait être
+    ///   écrasé.`
+    /// - S3 (l.202): `Sur aws-perso, un fichier remplacé ne va pas à la corbeille : il est
+    ///   perdu.` A bucket that keeps the versions would say nothing (l.303), but whether it does
+    ///   is not known here: the prudent line.
+    ///
+    /// The server by its connection's name, a connection of a day by its host.
     pub(crate) fn replaced_is_lost(
         &self,
         field: Option<&crate::ops::view::FieldView>,
     ) -> Option<String> {
-        let typed = field?.value.trim().trim_end_matches('\\');
-        let at = RemoteLocation::from_path(Path::new(typed))?;
+        // (the field as the window reads it: an address, or a server's path as Hold writes it)
+        let at = self.dest_location(&field?.value, false)?.ok()?;
         let name = self
-            .book
-            .find(at.connection)
+            .any_connection(at.connection)
             .map_or_else(|| at.connection.to_string(), |c| c.name.clone());
-        Some(format!(
-            "Sur {name}, un fichier remplacé ne va pas à la corbeille : il est perdu."
-        ))
+        Some(match at.kind {
+            RemoteKind::Sftp | RemoteKind::Ftp => match self.renames_safely(at.connection) {
+                Some(true) => format!(
+                    "Sur {name}, l'ancien fichier est gardé à côté sous un nom caché ; vous pourrez le supprimer ensuite."
+                ),
+                _ => format!(
+                    "Sur {name}, un fichier créé par quelqu'un d'autre pendant l'envoi pourrait être écrasé."
+                ),
+            },
+            RemoteKind::S3 | RemoteKind::Smb => {
+                format!("Sur {name}, un fichier remplacé ne va pas à la corbeille : il est perdu.")
+            }
+        })
     }
 }

@@ -57,8 +57,20 @@ vi.mock("../lib/ipc", () => ({
   },
 }));
 
-const { sftpName, sftpCompose, sftpParse, ConnectionsSection, CONNECTIONS_LEAD, CONNECTIONS_LEAD_SHOWN, chooseText, cardsOf, smbName } =
-  await import("./connections");
+const {
+  ftpCompose,
+  ftpName,
+  ftpParse,
+  sftpName,
+  sftpCompose,
+  sftpParse,
+  ConnectionsSection,
+  CONNECTIONS_LEAD,
+  CONNECTIONS_LEAD_SHOWN,
+  chooseText,
+  cardsOf,
+  smbName,
+} = await import("./connections");
 
 const connections: ConnectionsView = {
   list: [
@@ -795,4 +807,240 @@ test("a new SFTP connection: the example in the empty address, Nom from the host
   expect(create?.[1]).not.toHaveProperty("port");
   expect(create?.[1]).not.toHaveProperty("address");
   expect(create?.[2]).toBeNull();
+});
+
+/** A saved FTPS connection, as Rust gives its form: no port written, it follows the encryption (dev-back, bec38ebc). */
+const ftpForm = {
+  id: "c6",
+  name: "ovh-perso",
+  kind: "ftp",
+  group: null,
+  remember: true,
+  host: "ftp.exemple.fr",
+  user: "moi",
+  anonymous: false,
+  tls: "explicit",
+  passive: true,
+  start: "/www",
+};
+const withFtp: ConnectionsView = {
+  ...connections,
+  list: [
+    ...connections.list,
+    { id: "c6", name: "ovh-perso", kind: "ftp", group: null, address: "ftps://moi@ftp.exemple.fr", letter: null, inDrives: false, ftps: true },
+  ],
+};
+
+/**
+ * Shows the saved FTP connection `c6` with `form`.
+ * @param form - What Rust gives.
+ */
+async function ftpShown(form: Record<string, unknown>) {
+  forms.c6 = form;
+  await shown({ view: withFtp, offered: ["smb", "ftp"] });
+  await act(async () => fireEvent.click(screen.getByText("ovh-perso")));
+}
+const ftpAddress = () => screen.getByRole("textbox", { name: "Adresse" });
+const ftpApplied = async () => {
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Appliquer" })));
+  return calls.find((c) => c[0] === "apply");
+};
+
+test("an FTP address composed from Rust's parts, the port shown by its encryption when none is written, and parsed back", () => {
+  expect(ftpCompose({ host: "ftp.exemple.fr", user: "moi", tls: "explicit", start: "/www" })).toBe("ftps://moi@ftp.exemple.fr:21/www");
+  expect(ftpCompose({ host: "ftp.exemple.fr", user: "moi", tls: "implicit", start: "/www" })).toBe("ftps://moi@ftp.exemple.fr:990/www");
+  expect(ftpCompose({ host: "ftp.exemple.fr", user: "moi", tls: "none", port: 2121, start: "" })).toBe("ftp://moi@ftp.exemple.fr:2121");
+  expect(ftpCompose({ host: "ftp.exemple.fr", user: "moi", anonymous: true, tls: "explicit", start: "/" })).toBe("ftps://ftp.exemple.fr:21/");
+  expect(ftpCompose({ host: "2001:db8::1", user: "", tls: "explicit", start: "" })).toBe("ftps://[2001:db8::1]:21");
+  expect(ftpParse("ftps://moi@ftp.exemple.fr:990/www")).toEqual({ host: "ftp.exemple.fr", user: "moi", start: "/www", port: 990, scheme: "ftps" });
+  expect(ftpParse("ftp://ftp.exemple.fr")).toEqual({ host: "ftp.exemple.fr", user: "", start: "", scheme: "ftp" });
+  expect(ftpParse("ftp.exemple.fr/www")).toEqual({ host: "ftp.exemple.fr", user: "", start: "/www", scheme: null });
+  expect(ftpName("ftps://moi@ftp.exemple.fr/www")).toBe("ftp.exemple.fr");
+});
+
+test("an FTP connection (mockup scene ftp): Adresse and its hint, Chiffrement, Anonyme, Mot de passe, Retenir, Mode", async () => {
+  try {
+    await ftpShown(ftpForm);
+    expect(ftpAddress()).toHaveProperty("value", "ftps://moi@ftp.exemple.fr:21/www");
+    expect(hintOf("Adresse")).toBe("ftps:// choisit le chiffrement ; ftp:// sans chiffrement est accepté mais signalé.");
+    expect(screen.getByRole("radio", { name: "FTPS explicite" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("checkbox", { name: "Anonyme" }).getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByLabelText("Mot de passe")).toBeTruthy();
+    expect(
+      screen.getByRole("checkbox", { name: "Retenir le mot de passe dans le Gestionnaire d’identification de Windows" }).getAttribute("aria-checked"),
+    ).toBe("true");
+    expect(screen.getByRole("radio", { name: "Passif" }).getAttribute("aria-checked")).toBe("true");
+    // the order of the mockup and of design-ux (a): Adresse, Chiffrement, Anonyme, Mot de passe, Retenir, Mode, Groupe
+    const labels = [...document.querySelectorAll(".hold-conn-label")].map((l) => l.textContent);
+    expect(labels).toEqual(["Adresse", "Chiffrement", "", "Mot de passe", "", "Mode", "Groupe"]);
+    // nothing changed: « Appliquer » greyed
+    expect(screen.getByRole("button", { name: "Appliquer" })).toHaveProperty("disabled", true);
+    fireEvent.click(screen.getByRole("radio", { name: "Actif" }));
+    const apply = await ftpApplied();
+    expect(apply?.[2]).toMatchObject({
+      kind: "ftp",
+      host: "ftp.exemple.fr",
+      user: "moi",
+      start: "/www",
+      tls: "explicit",
+      passive: false,
+      anonymous: false,
+    });
+    // no port written: none sent, it follows the encryption (dev-back, bec38ebc); the view's own fields never go
+    for (const k of ["port", "address", "portWanted", "userBefore", "keeps"]) expect(apply?.[2]).not.toHaveProperty(k);
+  } finally {
+    delete forms.c6;
+  }
+});
+
+test("FTPS implicite: the port shown goes 21 → 990 and back, with the 990 hint; no port sent (rules 1, 3, 5)", async () => {
+  try {
+    await ftpShown(ftpForm);
+    const hint = () => screen.getByRole("radio", { name: "FTPS implicite" }).closest(".hold-conn-cell")?.querySelector(".hold-conn-hint");
+    expect(hint()).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "FTPS implicite" }));
+    expect(ftpAddress()).toHaveProperty("value", "ftps://moi@ftp.exemple.fr:990/www");
+    expect(hint()?.textContent).toBe("Le FTPS implicite utilise en général le port 990.");
+    expect(hint()?.hasAttribute("data-refused")).toBe(false);
+    const apply = await ftpApplied();
+    expect(apply?.[2]).toMatchObject({ tls: "implicit" });
+    expect(apply?.[2]).not.toHaveProperty("port");
+    fireEvent.click(screen.getByRole("radio", { name: "FTPS explicite" }));
+    expect(ftpAddress()).toHaveProperty("value", "ftps://moi@ftp.exemple.fr:21/www");
+  } finally {
+    delete forms.c6;
+  }
+});
+
+test("a port changed by hand, :21 typed included, no longer follows the encryption and is sent (rules 2 and 4)", async () => {
+  try {
+    await ftpShown(ftpForm);
+    fireEvent.change(ftpAddress(), { target: { value: "ftps://moi@ftp.exemple.fr:2121/www" } });
+    fireEvent.click(screen.getByRole("radio", { name: "FTPS implicite" }));
+    expect(ftpAddress()).toHaveProperty("value", "ftps://moi@ftp.exemple.fr:2121/www");
+    expect(screen.getByText("Le FTPS implicite utilise en général le port 990.")).toBeTruthy();
+    expect((await ftpApplied())?.[2]).toMatchObject({ port: 2121, tls: "implicit" });
+  } finally {
+    delete forms.c6;
+  }
+  cleanup();
+  calls.length = 0;
+  try {
+    // a port Rust gives is a wanted one, :21 included: it stays as the encryption changes
+    await ftpShown({ ...ftpForm, port: 21 });
+    fireEvent.click(screen.getByRole("radio", { name: "FTPS implicite" }));
+    expect(ftpAddress()).toHaveProperty("value", "ftps://moi@ftp.exemple.fr:21/www");
+    expect((await ftpApplied())?.[2]).toMatchObject({ port: 21 });
+  } finally {
+    delete forms.c6;
+  }
+});
+
+test("Aucun : FTP simple: ftp:// in the address and the warning in coral in the 990 hint's place; ftp:// typed chooses it", async () => {
+  try {
+    await ftpShown(ftpForm);
+    fireEvent.click(screen.getByRole("radio", { name: "Aucun : FTP simple" }));
+    expect(ftpAddress()).toHaveProperty("value", "ftp://moi@ftp.exemple.fr:21/www");
+    const warning = screen.getByText("Sans chiffrement, le mot de passe et les fichiers passent en clair sur le réseau.");
+    expect(warning.hasAttribute("data-refused")).toBe(true);
+    expect(screen.queryByText("Le FTPS implicite utilise en général le port 990.")).toBeNull();
+    fireEvent.change(ftpAddress(), { target: { value: "ftps://moi@ftp.exemple.fr:21/www" } });
+    expect(screen.getByRole("radio", { name: "FTPS explicite" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByRole("radio", { name: "FTPS implicite" }));
+    // ftp:// typed over implicit FTPS: no encryption, the port not wanted back to 21
+    fireEvent.change(ftpAddress(), { target: { value: "ftp://moi@ftp.exemple.fr:990/www" } });
+    expect(screen.getByRole("radio", { name: "Aucun : FTP simple" }).getAttribute("aria-checked")).toBe("true");
+    expect(ftpAddress()).toHaveProperty("value", "ftp://moi@ftp.exemple.fr:21/www");
+  } finally {
+    delete forms.c6;
+  }
+});
+
+test("Anonyme (design-ux, a): the user leaves the address, the password lines hide; unticked, the user comes back", async () => {
+  try {
+    await ftpShown({ ...ftpForm, keeps: { password: true, passphrase: false } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Anonyme" }));
+    expect(ftpAddress()).toHaveProperty("value", "ftps://ftp.exemple.fr:21/www");
+    expect(screen.queryByLabelText("Mot de passe")).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: /Retenir le mot de passe/ })).toBeNull();
+    const apply = await ftpApplied();
+    expect(apply?.[2]).toMatchObject({ anonymous: true, user: "" });
+    expect(apply?.[3]).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Anonyme" }));
+    expect(ftpAddress()).toHaveProperty("value", "ftps://moi@ftp.exemple.fr:21/www");
+    expect(document.activeElement).toBe(ftpAddress());
+    expect(screen.getByLabelText("Mot de passe")).toHaveProperty("value", "");
+    // utilisateur@ typed unticks it
+    fireEvent.click(screen.getByRole("checkbox", { name: "Anonyme" }));
+    fireEvent.change(ftpAddress(), { target: { value: "ftps://bob@ftp.exemple.fr:21/www" } });
+    expect(screen.getByRole("checkbox", { name: "Anonyme" }).getAttribute("aria-checked")).toBe("false");
+  } finally {
+    delete forms.c6;
+  }
+});
+
+test("FTP, Rust's refusals of the host, the port or the user show under the address, and go as it changes", async () => {
+  try {
+    await ftpShown(ftpForm);
+    answer.next = { id: null, line: null, refusals: [{ field: "user", text: "Indiquez un utilisateur." }], gone: false };
+    fireEvent.change(ftpAddress(), { target: { value: "ftps://ftp.exemple.fr:21/www" } });
+    await ftpApplied();
+    expect(hintOf("Adresse")).toBe("Indiquez un utilisateur.");
+    fireEvent.change(ftpAddress(), { target: { value: "ftps://moi@ftp.exemple.fr:21/www" } });
+    expect(hintOf("Adresse")).toBe("ftps:// choisit le chiffrement ; ftp:// sans chiffrement est accepté mais signalé.");
+  } finally {
+    delete forms.c6;
+  }
+});
+
+test("FTP, a password kept: dots for the account saved only; another user, host or port used, none (as SFTP's)", async () => {
+  try {
+    await ftpShown({ ...ftpForm, keeps: { password: true, passphrase: false } });
+    const dots = () => document.querySelector<HTMLInputElement>('input[aria-label="Mot de passe"]')!.placeholder;
+    expect(dots()).toBe("••••••••••");
+    fireEvent.change(ftpAddress(), { target: { value: "ftps://bob@ftp.exemple.fr:21/www" } });
+    expect(dots()).toBe("");
+    fireEvent.change(ftpAddress(), { target: { value: "ftps://moi@FTP.exemple.fr:21/" } });
+    expect(dots()).toBe("••••••••••");
+    // implicit FTPS uses 990: another server for Rust, which forgets the password
+    fireEvent.click(screen.getByRole("radio", { name: "FTPS implicite" }));
+    expect(dots()).toBe("");
+  } finally {
+    delete forms.c6;
+  }
+});
+
+test("a new FTP connection (design-ux, c): the example, FTPS explicite and Passif, Nom from the host, no port typed none sent", async () => {
+  await shown({ offered: ["smb", "ftp"] });
+  fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
+  fireEvent.keyDown(screen.getAllByRole("radio")[0]!, { key: "é", code: "Digit2" });
+  const address = ftpAddress();
+  expect(address.getAttribute("placeholder")).toBe("ftps://utilisateur@serveur/dossier");
+  expect(document.activeElement).toBe(address);
+  expect(hintOf("Adresse")).toBe("ftps:// choisit le chiffrement ; ftp:// sans chiffrement est accepté mais signalé.");
+  expect(screen.getByRole("radio", { name: "FTPS explicite" }).getAttribute("aria-checked")).toBe("true");
+  expect(screen.getByRole("radio", { name: "Passif" }).getAttribute("aria-checked")).toBe("true");
+  expect(screen.getByRole("checkbox", { name: "Anonyme" }).getAttribute("aria-checked")).toBe("false");
+  expect(screen.getByRole("checkbox", { name: /Retenir le mot de passe/ }).getAttribute("aria-checked")).toBe("true");
+  const labels = [...document.querySelectorAll(".hold-conn-label")].map((l) => l.textContent);
+  expect(labels).toEqual(["Adresse", "Chiffrement", "", "Mot de passe", "", "Mode", "Nom", "Groupe"]);
+  fireEvent.change(address, { target: { value: "ftps://moi@ftp.exemple.fr/www" } });
+  expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", "ftp.exemple.fr");
+  // no port typed: implicit FTPS adds none (rule 5)
+  fireEvent.click(screen.getByRole("radio", { name: "FTPS implicite" }));
+  expect(ftpAddress()).toHaveProperty("value", "ftps://moi@ftp.exemple.fr/www");
+  fireEvent.change(screen.getByLabelText("Mot de passe"), { target: { value: "secret" } });
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Créer" })));
+  const create = calls.find((c) => c[0] === "create");
+  expect(create?.[1]).toMatchObject({
+    kind: "ftp",
+    name: "ftp.exemple.fr",
+    host: "ftp.exemple.fr",
+    user: "moi",
+    start: "/www",
+    tls: "implicit",
+    passive: true,
+  });
+  expect(create?.[1]).not.toHaveProperty("port");
+  expect(create?.[2]).toBe("secret");
 });

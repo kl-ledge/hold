@@ -2405,6 +2405,8 @@ fn conflict_of(c: &fastcopy::Conflict, id: Option<u128>) -> Conflict {
         },
         there: stamp_there(c, id),
         mismatched: c.mismatched(),
+        // (the disk and SMB replace on condition)
+        limit: None,
     }
 }
 

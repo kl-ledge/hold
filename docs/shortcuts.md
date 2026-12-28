@@ -100,7 +100,7 @@ La séparation entre les deux volets se tire à la souris, et un double-clic rem
 | Étiquette |  |  |  |
 | Comparer deux fichiers par contenu |  |  |  |
 
-« Comparer deux fichiers par contenu » n’a pas de touche par défaut, comme dans Total Commander : elle prend les deux fichiers marqués du volet actif, sinon le fichier sous le curseur de chaque volet (lot 8, décision 235). Dans Comparer les dossiers, `Entrée` sur une ligne présente des deux côtés ouvre la même comparaison (décision 234). L’écran « Comparer les fichiers » a ses propres touches, qui ne valent que là : voir les règles plus bas (décisions 228, 239 et 240).
+« Comparer deux fichiers par contenu » n’a pas de touche par défaut, comme dans Total Commander : elle prend les deux fichiers marqués du volet actif, sinon le fichier sous le curseur de chaque volet (lot 8, décision 235). Le menu contextuel l’a aussi quand deux fichiers sont marqués : « Comparer les deux fichiers ». Dans Comparer les dossiers, `Entrée` sur une ligne présente des deux côtés ouvre la même comparaison (décision 234). L’écran « Comparer les fichiers » a ses propres touches, qui ne valent que là : voir les règles plus bas (décisions 228, 239 et 240).
 
 ## Archives
 
