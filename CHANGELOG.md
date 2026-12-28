@@ -2,19 +2,19 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
-## 0.9.12 - 2026-12-28
+## 0.9.13 - 2026-12-28
 
 Ctrl K opens the command palette: a piece of a function's name finds it and runs it, with its key of the moment beside it. A function that can do nothing where you are is greyed and says why.
 
 « Utilisation du disque » measures a whole drive or share, from the first row of its root, and opens what it shows in the other pane.
 
-Hold connects to servers: Paramètres › Connexions and the sidebar's « Connexions » section keep SMB, SFTP and FTP connections (FTPS too). A connection opens in a pane, F5 and F6 copy and move to it and from it, and F4 edits a file there.
+Hold connects to servers: Paramètres › Connexions and the sidebar's « Connexions » section keep SMB, SFTP, FTP (FTPS too) and S3 connections. A connection opens in a pane, F5 and F6 copy and move to it and from it, and F4 edits a file there.
 
-Prepared, not visible yet: the S3 connections.
+0.9.12 was not published: its changes are here.
 
-Known limits of the connections: they were not tried by hand on Windows. A copy to a server cut in the middle is not taken up again. Cut in the middle of « Remplacer », the old file gets its name back when the connection opens again, but for a cut during the last renaming, where Hold touches nothing. A copy goes only to a connection already open in a pane.
+Known limits of the connections: when the session is lost during a copy, the copy ends in error instead of waiting. A copy to an SFTP or FTP server cut in the middle is not taken up again. Cut in the middle of « Remplacer », the old file gets its name back when the connection opens again, but for a cut during the last renaming, where Hold touches nothing. A copy goes only to a connection already open in a pane.
 
-Tried: the tests on Linux and on Windows in CI, and the release workflow's smoke test. Not tried by hand in Hold's window on Windows: the palette, the root's row, opening from the measure and the connections.
+Tried: the tests on Linux and on Windows in CI, and the release workflow's smoke test. The connections were tried in part on Windows, on an earlier build; the fixes that came out of it are below and were not all tried again there. Not tried by hand in Hold's window on Windows: the palette, the root's row and opening from the measure.
 
 ### Features
 
@@ -22,6 +22,7 @@ Tried: the tests on Linux and on Windows in CI, and the release workflow's smoke
 - the first row of a drive's, a share's or a Linux distribution's root is the root itself: Ctrl Maj U on it measures all of it, « Chercher les doublons » too
 - a row of the measure, a cell of its map or a copy among the duplicates opens in the other pane: the button on the row, right-click, Ctrl PgPréc, or Ctrl ↑ for a new tab
 - Paramètres › Connexions: SMB, SFTP (SSH agent, key or password) and FTP (FTPS explicit or implicit, or in the clear with a warning), with « Tester »; the sidebar's « Connexions » section and « Nouvelle connexion… » in the drives' window
+- S3 connections, to Amazon or a compatible service: by access keys or an AWS profile, with the bucket's region found from an Amazon address; Maj F5 copies on the service itself
 - a server's certificate that Windows refuses is shown with the names it is for, and can be trusted by its fingerprint
 - « Remplacer » on a server says what it can promise there, and asks first where the server overwrites on renaming
 - files edited on a server with F4 and not sent back are asked about when Hold closes; the old files kept on servers are listed and can be deleted
@@ -30,6 +31,12 @@ Tried: the tests on Linux and on Windows in CI, and the release workflow's smoke
 
 - « Comparer deux fichiers par contenu » takes a key again in Paramètres › Raccourcis, and is no longer said to be missing from Hold
 - a move to a server that cannot keep a file's extra data asks first, as toward a FAT32 disk
+- a server's session that is cut is said to be lost, with « Reconnecter », and open again when the server answers; it stayed « connectée »
+- the command line of a server's pane understands `cd` only, and says so: another word was run as a program on the PC
+- Ctrl C and Ctrl X in an SFTP, FTP or S3 pane say to copy the files to the other pane, where they said nothing
+- « Tester » on a certificate never seen no longer says that its fingerprint has changed
+- a port outside 1 to 65535 is refused in Paramètres › Connexions; the default one was taken without a word
+- a server is named by its address in the alert line, the questions and the palette, and a connection opened from a typed address shows it whole
 
 ## 0.9.11 - 2026-12-28
 
