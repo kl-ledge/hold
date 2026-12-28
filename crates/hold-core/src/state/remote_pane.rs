@@ -33,7 +33,7 @@ impl Core {
     /// other, SMB included (its UNC paths keep the lot 1 pane).
     pub(crate) fn remote_pane(&self, dir: &Path) -> Option<RemotePane> {
         let at = RemoteLocation::from_path(dir)?;
-        let connection = self.book.find(at.connection);
+        let connection = self.any_connection(at.connection);
         // (a connection removed while its tab was open: its identifier, until the tab leaves)
         let name = connection.map_or_else(|| at.connection.to_string(), |c| c.name.clone());
         let lost = matches!(
@@ -106,11 +106,18 @@ impl Core {
             });
             match head {
                 Some((len, kind, id)) => {
-                    let name = self
-                        .book
-                        .find(id)
-                        .map_or_else(|| id.to_string(), |c| c.name.clone());
-                    out.push_str(&format!("{}://{name}", self.scheme_of(kind, id)));
+                    match self.any_connection(id) {
+                        // (a connection of a day as it was typed: its user and port with its
+                        // host, never `t1`; design-ux, spec l.52)
+                        Some(c) if matches!(id, ConnectionId::Typed(_)) => {
+                            let server = super::ops::day_address(c, "").to_string();
+                            out.push_str(server.trim_end_matches('/'));
+                        }
+                        c => {
+                            let name = c.map_or_else(|| id.to_string(), |c| c.name.clone());
+                            out.push_str(&format!("{}://{name}", self.scheme_of(kind, id)));
+                        }
+                    }
                     rest = &tail[len..];
                 }
                 None => {
@@ -125,7 +132,7 @@ impl Core {
 
     /// The scheme an address shows: `ftps` for an FTP connection over TLS, else the kind's.
     fn scheme_of(&self, kind: RemoteKind, id: ConnectionId) -> &'static str {
-        match (kind, self.book.find(id).map(|c| &c.settings)) {
+        match (kind, self.any_connection(id).map(|c| &c.settings)) {
             (RemoteKind::Ftp, Some(ConnectionSettings::Ftp { tls, .. }))
                 if *tls != FtpTls::None =>
             {

@@ -2384,8 +2384,9 @@ fn f5_toward_a_server_of_a_day_proposes_its_whole_address_and_lists_it_after() {
     let Work::Transfer { dest, .. } = &op.work else {
         panic!("{:?}", op.work)
     };
+    // (the folder as the field writes it, `/` at its end, as for a saved connection)
     let at = RemoteLocation::from_path(dest).unwrap();
-    assert_eq!((at.connection, at.path.as_str()), (T1, "/srv"));
+    assert_eq!((at.connection, at.path.trim_end_matches('/')), (T1, "/srv"));
     // over: the server's pane is listed again
     let fx = core.on_op_done(op.id, Outcome::default());
     let listed: Vec<_> = (fx.list.iter())
@@ -2397,5 +2398,37 @@ fn f5_toward_a_server_of_a_day_proposes_its_whole_address_and_lists_it_after() {
             .any(|at| at.connection == T1 && at.path == "/srv"),
         "{:?}",
         fx.list
+    );
+}
+
+/// A connection of a day is never shown as `t1`: its pane, and the paths written as addresses
+/// in the cards and sentences, say its host, with the user and port it was typed with
+/// (design-ux, decision 165, spec l.52).
+#[test]
+fn a_server_of_a_day_is_shown_by_its_host_never_its_number() {
+    let (mut core, _) = core();
+    let attempt = type_in(&mut core, "sftp://ops@backup.exemple.fr:2222/srv").connect[0].attempt;
+    core.on_remote_open(T1, attempt, Ok(()));
+    let srv = RemoteLocation {
+        kind: RemoteKind::Sftp,
+        connection: T1,
+        path: "/srv".into(),
+    }
+    .to_path()
+    .unwrap();
+    let pane = core.remote_pane(&srv).expect("a server's pane");
+    assert_eq!(pane.name, "backup.exemple.fr");
+    assert_eq!(pane.crumbs[0].0, "backup.exemple.fr");
+    let inner = RemoteLocation {
+        kind: RemoteKind::Sftp,
+        connection: T1,
+        path: "/srv/www".into(),
+    }
+    .to_path()
+    .unwrap();
+    let text = format!("3 dossiers → {}", inner.display());
+    assert_eq!(
+        core.with_addresses(&text),
+        "3 dossiers → sftp://ops@backup.exemple.fr:2222/srv/www"
     );
 }

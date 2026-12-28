@@ -413,8 +413,7 @@ impl Core {
         Some(crate::ops::view::LimitView {
             kind: super::LimitKind::Overwrites,
             server: self
-                .book
-                .find(at.connection)
+                .any_connection(at.connection)
                 .map_or_else(|| at.connection.to_string(), |c| c.name.clone()),
             send_back: false,
         })

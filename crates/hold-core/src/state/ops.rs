@@ -3314,8 +3314,7 @@ impl Core {
         let server = |paths: &[PathBuf]| {
             let at = RemoteLocation::from_path(paths.first()?)?;
             Some(
-                self.book
-                    .find(at.connection)
+                self.any_connection(at.connection)
                     .map_or_else(|| at.connection.to_string(), |c| c.name.clone()),
             )
         };
@@ -3655,7 +3654,7 @@ fn into_archive(
 /// The address of `path` on connection of a day `c`, with what it was typed with (user, port,
 /// `ftps`), so that reading it again finds `c` (`Connection::typed` gives the same settings).
 /// S3's path is the bucket's own, without it in front.
-fn day_address(c: &crate::remote::Connection, path: &str) -> crate::remote::Address {
+pub(super) fn day_address(c: &crate::remote::Connection, path: &str) -> crate::remote::Address {
     use crate::remote::{Address, Authority, ConnectionSettings, FtpTls};
     let (user, port, tls, path) = match &c.settings {
         ConnectionSettings::Sftp { port, user, .. } => (
