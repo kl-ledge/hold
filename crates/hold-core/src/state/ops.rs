@@ -3616,7 +3616,7 @@ fn day_address(c: &crate::remote::Connection, path: &str) -> crate::remote::Addr
             ..
         } => (
             (!*anonymous && !user.is_empty()).then(|| user.clone()),
-            (*port != 21).then_some(*port),
+            *port,
             !matches!(tls, FtpTls::None),
             path.to_string(),
         ),
