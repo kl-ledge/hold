@@ -415,19 +415,25 @@ impl Remote {
         let mut local: Option<String> = None;
         let mut last = Instant::now();
         loop {
+            // (a frame that cannot be sent: the program is gone, never tried again in a loop)
             if !ended && !stopped && ahead < WINDOW {
-                match fill(data, &mut piece) {
-                    Ok(0) => ended = call.send(&Body::End, &[]),
+                let sent = match fill(data, &mut piece) {
+                    Ok(0) => {
+                        ended = true;
+                        call.send(&Body::End, &[])
+                    }
                     Ok(n) => {
-                        if !call.send(&Body::Data, &piece[..n]) {
-                            return Err(RemoteError::Lost);
-                        }
                         ahead += 1;
+                        call.send(&Body::Data, &piece[..n])
                     }
                     Err(e) => {
                         local = Some(e.to_string());
-                        stopped = call.send(&Body::Cancel, &[]);
+                        stopped = true;
+                        call.send(&Body::Cancel, &[])
                     }
+                };
+                if !sent {
+                    return Err(RemoteError::Lost);
                 }
                 continue;
             }
@@ -452,7 +458,10 @@ impl Remote {
                 Next::Silent => {}
             }
             if !stopped && cancelled() {
-                stopped = call.send(&Body::Cancel, &[]);
+                if !call.send(&Body::Cancel, &[]) {
+                    return Err(RemoteError::Lost);
+                }
+                stopped = true;
                 last = Instant::now();
             }
         }

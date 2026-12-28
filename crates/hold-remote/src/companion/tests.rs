@@ -451,3 +451,94 @@ fn a_request_given_up_without_its_answer_is_stopped_in_the_program() {
         "the program is told to stop it, rather than finish it unseen"
     );
 }
+
+/// A program that answers `Hello` and the connection, takes a request and its first piece,
+/// then dies; `gone` once it has.
+fn dying_after_a_piece(gone: &Arc<AtomicBool>) -> Companion {
+    let gone = gone.clone();
+    Companion::started_by(move || {
+        let (from_hold, to_program) = io::pipe()?;
+        let (from_program, to_hold) = io::pipe()?;
+        let gone = gone.clone();
+        std::thread::spawn(move || {
+            let mut input = io::BufReader::new(from_hold);
+            let mut out = to_hold;
+            for _ in 0..2 {
+                let Ok(Some((h, _))) = super::wire::receive(&mut input) else {
+                    return;
+                };
+                let answer = match h.body {
+                    super::wire::Body::Hello { .. } => super::wire::Body::Hi {
+                        version: super::wire::VERSION,
+                    },
+                    _ => super::wire::Body::Connected { session: 1 },
+                };
+                let _ = super::wire::send(&mut out, h.id, &answer, &[]);
+            }
+            // (the request, then its first piece; no `Ack`)
+            for _ in 0..2 {
+                let _ = super::wire::receive(&mut input);
+            }
+            drop((input, out));
+            gone.store(true, Ordering::Relaxed);
+        });
+        Ok((Box::new(from_program), Box::new(to_program), None))
+    })
+}
+
+/// A file of one whole piece, whose next read waits for the program to die, then ends
+/// (`Ok(0)`) or fails.
+struct LastPiece {
+    gone: Arc<AtomicBool>,
+    given: usize,
+    fails: bool,
+}
+
+impl Read for LastPiece {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.given < super::wire::CHUNK {
+            let n = buf.len().min(super::wire::CHUNK - self.given);
+            buf[..n].fill(3);
+            self.given += n;
+            return Ok(n);
+        }
+        while !self.gone.load(Ordering::Relaxed) {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        // (time for Hold to see the program gone)
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        if self.fails {
+            Err(io::Error::other("lecture impossible"))
+        } else {
+            Ok(0)
+        }
+    }
+}
+
+/// The program dying before `End` (or the `Cancel` of a file that cannot be read) is sent:
+/// the copy is lost, at once; it never turns round in a loop at 100 % of a core (review-qa,
+/// M3).
+#[test]
+fn an_upload_whose_end_or_cancel_cannot_be_sent_is_lost() {
+    for fails in [false, true] {
+        let gone = Arc::new(AtomicBool::new(false));
+        let s = open(&dying_after_a_piece(&gone));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let source = LastPiece {
+            gone: gone.clone(),
+            given: 0,
+            fails,
+        };
+        std::thread::spawn(move || {
+            let mut source = source;
+            let _ = tx.send(s.write("/b/f", 0, &mut source, &|| false));
+        });
+        let sent = rx.recv_timeout(std::time::Duration::from_secs(10));
+        assert_eq!(
+            sent,
+            Ok(Err(RemoteError::Lost)),
+            "the read {}",
+            if fails { "failing" } else { "ended" }
+        );
+    }
+}
