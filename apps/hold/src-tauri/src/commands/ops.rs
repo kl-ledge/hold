@@ -241,6 +241,29 @@ pub fn op_delete_kept(app: AppHandle, op: OpId, kind: hold_core::ops::view::Kept
     hub(&app).intent(move |core| core.op_delete_kept(op, kind));
 }
 
+/// The question at closing (PR 8b3): « Renvoyer », « Garder la copie », « Abandonner les
+/// changements » for the copies `ids` (one, or all of them).
+#[tauri::command]
+pub fn answer_close_unsent(
+    app: AppHandle,
+    ids: Vec<String>,
+    choice: hold_core::state::CloseChoice,
+) {
+    hub(&app).intent(move |core| core.answer_close_unsent(&ids, choice));
+}
+
+/// The confirmation of « Abandonner les changements »: confirmed, or back to the question.
+#[tauri::command]
+pub fn answer_close_unsent_abandon(app: AppHandle, confirmed: bool) {
+    hub(&app).intent(move |core| core.answer_close_unsent_abandon(confirmed));
+}
+
+/// The question at closing's cross, or Escape: Hold does not close.
+#[tauri::command]
+pub fn close_unsent_cancel(app: AppHandle) {
+    hub(&app).intent(|core| core.close_unsent_cancel());
+}
+
 /// A right-click on tab `tab`'s list drawn at `generation` (`at`: a row, under the rows), or
 /// Shift F10 and the menu key (`selection`), at `x`, `y` in the page's pixels: the menu opens
 /// there, in screen pixels (a row's or the pointer's place).

@@ -16,6 +16,7 @@ mod agent_panel;
 mod agents;
 mod archives;
 mod clip;
+mod closing;
 mod command;
 mod compare;
 mod compare_files;
@@ -191,6 +192,7 @@ pub use clip::{
     ClipJob, CopiedFrom, CopiedView, CopiedWhat, MenuAt, MenuChoice, MenuJob, MenuTarget,
     PropertiesJob,
 };
+pub use closing::{CloseChoice, CloseUnsentView};
 pub use compare::{
     CompareChoices, CompareCounts, CompareEnd, CompareEndView, CompareJob, CompareLineView,
     CompareLines, CompareSideView, CompareView, SyncConfirmView, SyncPart, SyncPartView,

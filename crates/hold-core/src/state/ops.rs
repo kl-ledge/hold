@@ -478,6 +478,10 @@ pub(crate) struct Ops {
     undo_delete: Option<UndoDelete>,
     /// The files of servers being changed with F4, each sent back at its saves.
     pub(super) editing: Vec<super::editing::Editing>,
+    /// The question at closing, while it is asked (PR 8b3).
+    pub(super) closing: Option<super::closing::Closing>,
+    /// Every copy of it answered: the next [`Core::quit`] goes past it.
+    pub(super) closing_answered: bool,
     /// The editions an earlier Hold kept, and the window « Modifications non renvoyées ».
     pub(super) unsent: super::unsent::UnsentState,
 }
@@ -644,6 +648,11 @@ impl Core {
     /// Alt F4, « Quitter »: with operations under way, the agents' too, the window « Des copies sont en
     /// cours » asks first.
     pub(super) fn quit(&mut self, fx: &mut Effects) {
+        // (a copy of F4 with changes its server does not have: asked first, PR 8b3)
+        let answered = std::mem::take(&mut self.ops.closing_answered);
+        if !answered && self.closing_asks() {
+            return;
+        }
         if self.has_unfinished_ops() {
             let (p, t) = self.active();
             self.open_dialog(p, t, DialogKind::Quit, Vec::new(), None);

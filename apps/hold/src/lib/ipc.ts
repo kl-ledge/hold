@@ -335,6 +335,29 @@ export const keptOldOpenFolder = (id: string) => intent<void>("kept_old_open_fol
 export const opDeleteKept = (op: number, kind: "sources" | "olds") => intent<void>("op_delete_kept", { op, kind });
 
 /**
+ * The question at closing: « Renvoyer » (`send`), « Garder la copie » (`keep`), « Abandonner les changements »
+ * (`abandon`, confirmed with `answerCloseUnsentAbandon`).
+ * @param ids - The copies answered: one, or all of them.
+ * @param choice - The answer.
+ * @returns The command's pending result.
+ */
+export const answerCloseUnsent = (ids: string[], choice: "send" | "keep" | "abandon") =>
+  intent<void>("answer_close_unsent", { ids, choice });
+
+/**
+ * The confirmation of « Abandonner les changements ».
+ * @param confirmed - Confirmed, else back to the question.
+ * @returns The command's pending result.
+ */
+export const answerCloseUnsentAbandon = (confirmed: boolean) => intent<void>("answer_close_unsent_abandon", { confirmed });
+
+/**
+ * The question at closing's cross, or Escape: Hold does not close.
+ * @returns The command's pending result.
+ */
+export const closeUnsentCancel = () => intent<void>("close_unsent_cancel");
+
+/**
  * « Pause » on a card.
  * @param id - The operation.
  * @returns The command's pending result.

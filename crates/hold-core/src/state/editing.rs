@@ -21,6 +21,9 @@ pub(crate) struct Editing {
     pub sending: Option<OpId>,
     /// Saved again during that send: sent again at its end.
     pub again: bool,
+    /// Its last send did not go (« Annuler » to its question, or a failure): the copy has
+    /// changes the server does not (the question at closing, PR 8b3).
+    pub unsent: bool,
 }
 
 impl Core {
@@ -41,6 +44,7 @@ impl Core {
                 tab,
                 sending: None,
                 again: false,
+                unsent: false,
             });
             fx.watch_editions.push(copy.to_path_buf());
         }
@@ -62,7 +66,7 @@ impl Core {
         fx
     }
 
-    fn send_edition(&mut self, at: usize, fx: &mut Effects) {
+    pub(super) fn send_edition(&mut self, at: usize, fx: &mut Effects) {
         let e = &self.ops.editing[at];
         let work = Work::SendBack {
             edition: e.dir.clone(),
@@ -83,6 +87,7 @@ impl Core {
         };
         let e = &mut self.ops.editing[at];
         e.sending = None;
+        e.unsent = !matches!(end, Some(SendBackEnd::Sent { .. } | SendBackEnd::Nothing));
         if let Some(SendBackEnd::Sent { to }) = end {
             e.file.clone_from(to);
         }
