@@ -20,7 +20,7 @@ use crate::settings::Settings;
 const PASSWORD: &str = "hunter2-Zq9";
 const C1: ConnectionId = ConnectionId::Saved(1);
 
-fn vps() -> Connection {
+pub(super) fn vps() -> Connection {
     let mut c = Connection::new(ConnectionId::Saved(0), "vps-prod", RemoteKind::Sftp);
     c.settings = ConnectionSettings::Sftp {
         host: "vps-prod.exemple.fr".into(),
