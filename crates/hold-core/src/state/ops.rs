@@ -1801,11 +1801,46 @@ impl Core {
     /// Operation `id`, a move, would lose the extra data of `files` files, which `drive` cannot
     /// keep: « Données annexes perdues ».
     pub fn on_op_streams(&mut self, id: OpId, files: u64, drive: &str) -> Effects {
+        let drive = self.connections_named(drive);
         self.ops.questions.push_back(Question::Streams {
             op: id,
-            text: words::streams_text(files, drive),
+            text: words::streams_text(files, &drive),
         });
         self.question_asked(id)
+    }
+
+    /// `text` with each server the engine wrote as its connection alone (`<sftp c1>`, not followed
+    /// by a path) named as the person reads it, the connection's name (`vps-prod`), in the texts
+    /// of the extra data a server cannot keep (issue 6, design-ux (a)). A path on a server, and a
+    /// connection Hold no longer knows, stay as they are.
+    pub(super) fn connections_named(&self, text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(start) = rest.find('<') {
+            let (before, from) = rest.split_at(start);
+            out.push_str(before);
+            let named = from.find('>').and_then(|end| {
+                let (token, after) = from.split_at(end + 1);
+                if after.starts_with('/') {
+                    return None;
+                }
+                let at = RemoteLocation::from_path(Path::new(&format!("{token}/")))?;
+                let name = &self.any_connection(at.connection)?.name;
+                Some((name.clone(), after))
+            });
+            match named {
+                Some((name, after)) => {
+                    out.push_str(&name);
+                    rest = after;
+                }
+                None => {
+                    out.push('<');
+                    rest = &from[1..];
+                }
+            }
+        }
+        out.push_str(rest);
+        out
     }
 
     /// A button of « Renvoyer nginx.conf → vps-prod »: « Remplacer quand même » or « Remplacer »,
@@ -2252,7 +2287,10 @@ impl Core {
         fx
     }
 
-    fn op_over(&mut self, id: OpId, outcome: Outcome) -> Effects {
+    fn op_over(&mut self, id: OpId, mut outcome: Outcome) -> Effects {
+        // (a server the files' extra data could not go to is named as the person reads it)
+        outcome.no_streams = (outcome.no_streams.take()).map(|t| self.connections_named(&t));
+        outcome.fatal = (outcome.fatal.take()).map(|t| self.connections_named(&t));
         let mut fx = Effects::default();
         let now = self.now();
         self.ops.queue.remove(id);
