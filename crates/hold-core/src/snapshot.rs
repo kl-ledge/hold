@@ -111,6 +111,16 @@ pub struct Snapshot {
     pub copied: Option<CopiedView>,
     /// The sidebar: its settings, Windows' folders, the recent folders and the row lit.
     pub sidebar: SidebarView,
+    /// « Modifications non renvoyées » (PR 8b2): what F4 left to send back, editions with a
+    /// journal first, the oldest change first, then folders without one. The Settings section
+    /// shows them all; the window, one at a time.
+    pub unsent: Vec<crate::state::UnsentView>,
+    /// The window « Modifications non renvoyées » is shown.
+    pub unsent_shown: bool,
+    /// Its title: `Modifications non renvoyées (1 sur 3)`; `None` while it is not shown.
+    pub unsent_title: Option<String>,
+    /// The id of the item of `unsent` it shows; `None` while it is not shown.
+    pub unsent_current: Option<String>,
 }
 
 /// The sidebar as the files window draws it (`Snapshot.sidebar`). The favourites and the
@@ -837,6 +847,10 @@ impl Core {
             ),
             copied: self.copied.clone(),
             sidebar: self.sidebar_view(&tree),
+            unsent: self.unsent_views(),
+            unsent_shown: self.unsent_current().is_some(),
+            unsent_title: self.unsent_title(),
+            unsent_current: self.unsent_current().map(str::to_string),
             file_colors: match self.prefs.display.color_rules.enabled {
                 true => (self.prefs.display.color_rules.rules.iter())
                     .map(|r| r.color.clone())

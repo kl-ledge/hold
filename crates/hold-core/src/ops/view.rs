@@ -175,6 +175,24 @@ pub enum QuestionView {
         /// [`streams_text`](super::messages::streams_text).
         text: String,
     },
+    /// « Abandonner les modifications de nginx.conf ? » or « Supprimer ce dossier d'édition ? »
+    /// (« Modifications non renvoyées », PR 8b2; texts of design-ux): the window « Supprimer
+    /// définitivement »'s, with « Annuler », the default, and `confirm` in red. Answered with
+    /// `answer_unsent_abandon(id, confirmed)`.
+    #[serde(rename_all = "camelCase")]
+    UnsentAbandon {
+        /// The item of `unsent`.
+        id: String,
+        /// `Abandonner les modifications de nginx.conf ?`.
+        title: String,
+        /// `La copie modifiée va à la corbeille ; sftp://vps-prod/etc/nginx/nginx.conf ne change
+        /// pas.`
+        text: String,
+        /// The address in `text`, in Geist Mono; `None` when there is none.
+        mono: Option<String>,
+        /// `Abandonner`, `Supprimer`.
+        confirm: String,
+    },
     /// « Supprimer définitivement », which an agent asks: nothing is deleted before the answer.
     #[serde(rename_all = "camelCase")]
     Delete {

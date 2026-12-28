@@ -2,11 +2,20 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
-## Unreleased
+## 0.9.11 - 2026-12-28
+
+Network shares say more: opening a server shows the steps on the way, and a copy into a share never opened asks for the account instead of failing. Moving files to a disk that would lose part of their data asks first.
+
+Prepared, not visible yet: the remote connections (SMB, SFTP, FTP, S3).
+
+Tried: the tests on Linux and on Windows in CI, and the release workflow's smoke test. Not tried by hand in Hold's window on Windows.
 
 ### Features
 
 - moving files to a disk that cannot keep the extra data other programs added to them (FAT32, exFAT, some shares; not WSL, which writes it to a file beside): « Données annexes perdues » asks first, « Annuler » or « Déplacer quand même »; a copy there says in the alert line that they are without it, and an agent's move is refused with the reason. The mark « came from the Internet » alone is not told
+- a copy or a move into a share never opened, that refuses the Windows session's account, opens « Se connecter à … » and goes on once the account is taken; it failed with « Accès refusé »
+- opening a server that takes time shows « Connexion à … » in the pane, with the step it is at
+- when a server already has another account open, the account window says whether Hold or another program holds it, and offers what can be done
 
 ### Fixes
 
