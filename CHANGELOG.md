@@ -42,7 +42,7 @@ Tried: the tests on Linux and on Windows in CI; the remote tests against Samba, 
 - on S3, Annuler does not stop the rename of an object over 5 GiB once its copy has started
 - on S3, renaming only the case of a name (`été` to `Été`) on a service without If-Match keeps both objects without saying so; other renames there say that the old one is kept
 - the refusal of an AWS profile's key shows the path in the text's font, not in Geist Mono
-- in Paramètres › « Anciens fichiers gardés », « Supprimer… » on an old file from a connection opened by a typed address closes Paramètres but asks nothing and deletes nothing; the old file can be deleted from the server's pane
+- in Paramètres › « Anciens fichiers gardés », the address of an old file from a connection opened by a typed address shows the host only, without the user nor the port
 - a copy to an SFTP or FTP server cut while it sends leaves its temporary file on the server, without a word
 - for an FTPS certificate seen for the first time, the note under « Faire confiance » still speaks of a change
 - after « Faire confiance » to an FTPS certificate, the password may be asked again
