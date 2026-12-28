@@ -329,10 +329,7 @@ fn hidden(name: &str) -> u32 {
 }
 
 /// What a failed request says, as the engine names it.
-fn fault<E: ProvideErrorMetadata, R>(e: &SdkError<E, R>) -> RemoteError
-where
-    R: std::fmt::Debug,
-{
+fn fault<E: ProvideErrorMetadata>(e: &SdkError<E, HttpResponse>) -> RemoteError {
     match e {
         // the account failed before anything went out (a profile absent, an SSO token
         // expired, `credential_process` in error): not a server that does not answer
@@ -344,6 +341,10 @@ where
             let code = s.err().code().unwrap_or_default();
             let message = s.err().message().unwrap_or(code).to_string();
             match code {
+                // (an answer to HEAD has no body: a 403 says no more, never an empty text)
+                "" if s.raw().status().as_u16() == 403 => {
+                    RemoteError::Denied(hold_engine::ops::words::ACCESS_DENIED.into())
+                }
                 "NoSuchKey" | "NoSuchBucket" | "NotFound" => RemoteError::NotFound,
                 "PreconditionFailed" | "ConditionalRequestConflict" => RemoteError::Changed,
                 "AccessDenied"
@@ -456,7 +457,7 @@ fn status(answer: Option<&HttpResponse>) -> Option<u16> {
     answer.map(|a| a.status().as_u16())
 }
 
-fn list_fault<E: ProvideErrorMetadata, R: std::fmt::Debug>(e: &SdkError<E, R>) -> ListError {
+fn list_fault<E: ProvideErrorMetadata>(e: &SdkError<E, HttpResponse>) -> ListError {
     match fault(e) {
         RemoteError::NotFound => ListError::NotFound,
         RemoteError::Denied(_) => ListError::AccessDenied,
@@ -2021,5 +2022,24 @@ mod tests {
         assert_eq!(fault(&copy).message(), text);
         let read = SdkError::service_error(GetObjectError::generic(archived()), answer());
         assert_eq!(fault(&read).message(), text);
+    }
+
+    /// A 403 to HEAD comes without a body, so without a code: « Accès refusé. », never an
+    /// empty text (review-qa, m2).
+    #[test]
+    fn a_head_refused_without_a_code_says_access_denied() {
+        use aws_sdk_s3::operation::head_object::HeadObjectError;
+        use aws_smithy_runtime_api::http::{Response, StatusCode};
+        use aws_smithy_types::body::SdkBody;
+        use aws_smithy_types::error::ErrorMetadata;
+        let answer =
+            |status| Response::new(StatusCode::try_from(status).unwrap(), SdkBody::empty());
+        let bare = || HeadObjectError::generic(ErrorMetadata::builder().build());
+        let head = SdkError::service_error(bare(), answer(403));
+        assert_eq!(fault(&head), RemoteError::Denied("Accès refusé.".into()));
+        assert_eq!(list_fault(&head), ListError::AccessDenied);
+        // (another status without a code is not said as a refusal)
+        let other = SdkError::service_error(bare(), answer(500));
+        assert_eq!(fault(&other), RemoteError::Other(String::new()));
     }
 }
