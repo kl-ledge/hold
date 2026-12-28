@@ -2570,8 +2570,7 @@ impl Core {
         if shown {
             tab.expect = None;
             tab.cursor.target = Target::Entry(name);
-            let up = tab.up();
-            tab.cursor.resolve(&tab.list, up);
+            tab.find_cursor();
         } else {
             tab.expect = Some(name);
         }

@@ -1,8 +1,16 @@
 import { useState } from "react";
 import type { RowKind } from "../lib/snapshot";
 
+/** A drive, for the root's row, as the drives' menu draws a disk. */
+const DRIVE = (
+  <>
+    <rect x="3" y="7" width="18" height="10" rx="2" />
+    <path d="M7 12h.01M11 12h6" />
+  </>
+);
+
 /**
- * The mockup's folder or file icon: the coral-gold folder, or the outlined page.
+ * The mockup's folder or file icon: the coral-gold folder, the outlined page, or the root's drive.
  * @param props - `kind` of the row, `size` in pixels, `dim` for a hidden entry.
  * @returns The icon.
  */
@@ -12,6 +20,13 @@ function StandIn({ kind, size, dim }: { kind: RowKind; size: number; dim: boolea
       <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" className="hold-icon-file" strokeWidth={size > 16 ? 1.2 : 1.8}>
         <path d="M6 3h8l4 4v14H6z" />
         <path d="M14 3v4h4" />
+      </svg>
+    );
+  }
+  if (kind === "root") {
+    return (
+      <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" className="hold-drive-icon" strokeWidth={size > 16 ? 1.2 : 1.8}>
+        {DRIVE}
       </svg>
     );
   }

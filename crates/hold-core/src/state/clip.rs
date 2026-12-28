@@ -732,10 +732,9 @@ impl Core {
     /// The cursor of tab `t` on the entry named `name`; false when the list has it no more.
     fn cursor_on_name(&mut self, p: usize, t: usize, name: &str) -> bool {
         let tab = self.tab_mut(p, t);
-        let up = tab.up();
         tab.cursor = Cursor::on(Target::Entry(Arc::from(name)));
-        tab.cursor.resolve(&tab.list, up);
-        let there = tab.list.entry_at(tab.cursor.row, up);
+        tab.find_cursor();
+        let there = tab.list.entry_at(tab.cursor.row, tab.up());
         there.is_some_and(|e| *e.name == *name)
     }
 }

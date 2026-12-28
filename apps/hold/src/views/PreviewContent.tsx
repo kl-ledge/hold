@@ -88,6 +88,9 @@ export function Facts({ facts }: { facts: PreviewView["facts"] }) {
   );
 }
 
+/** The type of a root, on its row. */
+const ROOT_TYPES: readonly string[] = ["Lecteur", "Partage", "Distribution Linux"];
+
 /**
  * What stands for a file that is not drawn: its icon, a sentence when there is one, and its
  * facts where no other place shows them.
@@ -98,14 +101,17 @@ function Details({ preview, line, facts }: { preview: PreviewView; line: string 
   // (the cursor is on nothing: an empty folder)
   if (preview.name === "") return null;
   const up = preview.name === "..";
-  const folder = preview.facts.some(([label, value]) => label === "Type" && value === "Dossier");
+  const type = preview.facts.find(([label]) => label === "Type")?.[1] ?? "";
+  const folder = type === "Dossier";
+  // (the root's row; a file's type is never one of these)
+  const root = ROOT_TYPES.includes(type);
   const scale = window.devicePixelRatio || 1;
   return (
     <div className="hold-details">
       <RowIcon
         key={preview.icon}
-        kind={up ? "up" : folder ? "dir" : "file"}
-        size={up || folder ? 72 : 56}
+        kind={up ? "up" : root ? "root" : folder ? "dir" : "file"}
+        size={up || root || folder ? 72 : 56}
         box={{ width: 96, height: 80 }}
         src={iconUrl(preview.icon, scale)}
         scale={scale}

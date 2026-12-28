@@ -63,8 +63,7 @@ impl Core {
             return;
         }
         tab.list.groups = groups;
-        let up = tab.up();
-        tab.cursor.resolve(&tab.list, up);
+        tab.find_cursor();
     }
 
     /// [`regroup`](Self::regroup), and the rows asked again in their new order.

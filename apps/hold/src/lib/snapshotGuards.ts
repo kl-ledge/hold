@@ -1372,7 +1372,7 @@ function isSearch(value: unknown): value is SearchView {
   );
 }
 
-const ROW_KINDS: readonly string[] = ["up", "dir", "file", "group"];
+const ROW_KINDS: readonly string[] = ["up", "root", "dir", "file", "group"];
 
 function isRow(value: unknown): value is Row {
   return (

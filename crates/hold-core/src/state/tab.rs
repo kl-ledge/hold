@@ -163,7 +163,11 @@ impl Listing {
 /// in or the order changes; or the top row (`..`, or the first entry).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Target {
+    /// Where the cursor goes on arriving in a folder: the top row, or, at a root, the first
+    /// entry (the root's own row is above it).
     Top,
+    /// The root's row, gone to by a key or a click.
+    Root,
     Entry(Arc<str>),
     /// A group's header (« Regrouper par », lot 8).
     Group(GroupKey),
@@ -191,8 +195,9 @@ impl Cursor {
 
     /// Finds the cursor's entry in `list` again. While the entry has not come in, the row
     /// shown is the top one; once the listing is done without it, the cursor stays at the
-    /// row it had, on whatever entry is there now.
-    pub fn resolve(&mut self, list: &Listing, up: bool) {
+    /// row it had, on whatever entry is there now. `up`: the list has a top row, which is the
+    /// root's when `root`.
+    pub fn resolve(&mut self, list: &Listing, up: bool, root: bool) {
         let rows = list.rows(up);
         let name = match &self.target {
             Target::Entry(name) => name,
@@ -210,8 +215,9 @@ impl Cursor {
                 }
                 return;
             }
-            Target::Top => {
-                self.row = 0;
+            Target::Top | Target::Root => {
+                let first = self.target == Target::Top && root && rows > 1;
+                self.row = u32::from(first);
                 self.missing_from = None;
                 return;
             }
@@ -245,7 +251,9 @@ impl Cursor {
         self.target = match (list.entry_at(self.row, up), list.head_at(self.row, up)) {
             (Some(e), _) => Target::Entry(e.name.clone()),
             (None, Some(h)) => Target::Group(h.key.clone()),
-            (None, None) => Target::Top,
+            // (nothing but the top row yet: the entries to come take the cursor)
+            (None, None) if rows <= 1 => Target::Top,
+            (None, None) => Target::Root,
         };
     }
 }
@@ -814,9 +822,20 @@ impl Tab {
         self.history.current()
     }
 
-    /// Whether the list has a `..` row.
+    /// Whether the list has a row above its entries: `..`, or the root's.
     pub fn up(&self) -> bool {
-        crate::path::has_parent_row(self.path())
+        crate::path::has_parent_row(self.path()) || self.root_row()
+    }
+
+    /// Whether that row is the root's, which stands for the whole drive or share.
+    pub fn root_row(&self) -> bool {
+        crate::path::is_root(self.path())
+    }
+
+    /// Finds the cursor's entry in the list again ([`Cursor::resolve`]).
+    pub fn find_cursor(&mut self) {
+        let (up, root) = (self.up(), self.root_row());
+        self.cursor.resolve(&self.list, up, root);
     }
 
     /// Whether the tab shows the inside of an archive, or may: a folder being read whose place
