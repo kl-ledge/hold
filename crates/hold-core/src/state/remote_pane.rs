@@ -157,11 +157,10 @@ impl Core {
         &self,
         field: Option<&crate::ops::view::FieldView>,
     ) -> Option<String> {
-        let typed = field?.value.trim().trim_end_matches('\\');
-        let at = RemoteLocation::from_path(Path::new(typed))?;
+        // (the field as the window reads it: an address, or a server's path as Hold writes it)
+        let at = self.dest_location(&field?.value, false)?.ok()?;
         let name = self
-            .book
-            .find(at.connection)
+            .any_connection(at.connection)
             .map_or_else(|| at.connection.to_string(), |c| c.name.clone());
         Some(format!(
             "Sur {name}, un fichier remplacé ne va pas à la corbeille : il est perdu."

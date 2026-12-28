@@ -2317,3 +2317,51 @@ fn the_old_file_a_send_back_put_aside_is_listed() {
     assert_eq!(groups[0].name, "vps-prod");
     assert_eq!(groups[0].items[0].name, ".site.css.hold-3f9a0c1e-ancien");
 }
+
+/// A connection of a day typed with its user and port: F5 toward its pane proposes its whole
+/// address, which reads back to it; the line under « Si un fichier existe » names it by its
+/// host; the copy over, its pane is listed again (hold-pc's Windows proof, C1, C2 and r1).
+#[test]
+fn f5_toward_a_server_of_a_day_proposes_its_whole_address_and_lists_it_after() {
+    use crate::keymap::Action;
+    use crate::ops::{OnConflict, Outcome, Work};
+    let (mut core, _) = core();
+    core.act(Action::TwoPanes, 10, 1);
+    if core.active().0 == 0 {
+        core.act(Action::OtherPane, 10, 1);
+    }
+    let attempt = type_in(&mut core, "sftp://ops@backup.exemple.fr:2222/srv").connect[0].attempt;
+    core.on_remote_open(T1, attempt, Ok(()));
+    core.act(Action::OtherPane, 10, 1);
+    assert_eq!(core.active().0, 0);
+    let (p, t) = core.active();
+    let up = u32::from(core.tab(p, t).up());
+    core.tab_mut(p, t).cursor.row = up + 1;
+    core.act(Action::CopyToOther, 10, 1);
+    let dialog = core.snapshot().dialog.expect("the Copy window");
+    let field = dialog.field.clone().expect("its field");
+    assert_eq!(field.value, "sftp://ops@backup.exemple.fr:2222/srv/");
+    assert_eq!(
+        core.replaced_is_lost(Some(&field)).as_deref(),
+        Some("Sur backup.exemple.fr, un fichier remplacé ne va pas à la corbeille : il est perdu.")
+    );
+    let fx = core.dialog_submit(&field.value, OnConflict::Ask, false, core.dialog_shown());
+    let op = &fx.ops[0];
+    let Work::Transfer { dest, .. } = &op.work else {
+        panic!("{:?}", op.work)
+    };
+    let at = RemoteLocation::from_path(dest).unwrap();
+    assert_eq!((at.connection, at.path.as_str()), (T1, "/srv"));
+    // over: the server's pane is listed again
+    let fx = core.on_op_done(op.id, Outcome::default());
+    let listed: Vec<_> = (fx.list.iter())
+        .filter_map(|job| RemoteLocation::from_path(&job.dir))
+        .collect();
+    assert!(
+        listed
+            .iter()
+            .any(|at| at.connection == T1 && at.path == "/srv"),
+        "{:?}",
+        fx.list
+    );
+}
