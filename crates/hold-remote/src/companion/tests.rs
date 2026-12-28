@@ -409,3 +409,45 @@ fn a_long_copy_on_the_service_says_it_is_alive_until_it_is_done() {
         .unwrap();
     assert!(s.stat("/b/a (2).bin").unwrap().is_some());
 }
+
+#[test]
+fn a_request_given_up_without_its_answer_is_stopped_in_the_program() {
+    use super::wire::{self, Body, VERSION};
+    // (a program that opens, then never answers a rename: it tells which request it was
+    // told to stop)
+    let (stopped, told) = std::sync::mpsc::channel();
+    let silent = Companion::started_by(move || {
+        let (from_hold, to_program) = io::pipe()?;
+        let (from_program, mut to_hold) = io::pipe()?;
+        let stopped = stopped.clone();
+        std::thread::spawn(move || {
+            let mut input = io::BufReader::new(from_hold);
+            let mut renamed = None;
+            while let Ok(Some((header, _))) = wire::receive(&mut input) {
+                let answer = match header.body {
+                    Body::Hello { .. } => Some(Body::Hi { version: VERSION }),
+                    Body::Connect { .. } => Some(Body::Connected { session: 1 }),
+                    Body::Rename { .. } => {
+                        renamed = Some(header.id);
+                        None
+                    }
+                    Body::Cancel if Some(header.id) == renamed => {
+                        let _ = stopped.send(header.id);
+                        None
+                    }
+                    _ => None,
+                };
+                if let Some(answer) = answer {
+                    wire::send(&mut to_hold, header.id, &answer, &[]).unwrap();
+                }
+            }
+        });
+        Ok((Box::new(from_program), Box::new(to_program), None))
+    });
+    let s = open(&silent);
+    assert_eq!(s.rename("/b/a.txt", "/b/b.txt"), Err(RemoteError::Lost));
+    assert!(
+        told.recv_timeout(std::time::Duration::from_secs(2)).is_ok(),
+        "the program is told to stop it, rather than finish it unseen"
+    );
+}
