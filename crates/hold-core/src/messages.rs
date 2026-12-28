@@ -914,6 +914,14 @@ pub fn dest_not_open(name: &str, moves: bool) -> String {
     format!("Ouvrez d'abord {name} dans un volet pour y {verb}.")
 }
 
-/// Under the field of « Copier » and « Déplacer »: several connections answer the address typed.
-/// PROVISIONAL: the final words are design-ux's.
-pub const DEST_CHOOSE: &str = "Plusieurs connexions répondent à cette adresse : ouvrez celle voulue dans un volet, puis copiez.";
+/// Under the field of « Copier » and « Déplacer »: several saved connections answer the
+/// address typed, and none or several of them are open in a pane (design-ux, 2026-12-28):
+/// « vps-prod et vps-preprod répondent à cette adresse : ouvrez celle que vous voulez dans un
+/// volet, puis copiez. » (« puis déplacez. » for F6); beyond three, « et N autres ».
+pub fn dest_choose(names: &[String], moves: bool) -> String {
+    let verb = if moves { "déplacez" } else { "copiez" };
+    let names = crate::remote::certificate::listed(names);
+    format!(
+        "{names} répondent à cette adresse : ouvrez celle que vous voulez dans un volet, puis {verb}."
+    )
+}

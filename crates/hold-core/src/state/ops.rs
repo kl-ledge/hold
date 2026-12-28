@@ -808,7 +808,7 @@ impl Core {
     /// in a pane: a copy needs its session (pilot-lead, 2026-12-28).
     fn remote_dest(&mut self, typed: &str, moves: bool) -> Option<Result<PathBuf, String>> {
         use crate::remote::book::Resolved;
-        use crate::remote::{Connection, ConnectionId, RemoteKind, RemoteLocation};
+        use crate::remote::{Address, Connection, ConnectionId, RemoteLocation};
         let typed = typed.trim();
         let internal = typed.strip_suffix('\\').unwrap_or(typed);
         let at = match RemoteLocation::from_path(Path::new(internal)) {
@@ -816,7 +816,26 @@ impl Core {
             None => match self.book.resolve(typed, self.env.offered)? {
                 Err(text) => return Some(Err(text)),
                 Ok(Resolved::Saved(at)) => at,
-                Ok(Resolved::Candidates(_)) => return Some(Err(alerts::DEST_CHOOSE.to_string())),
+                // several connections of that server: the one open in a pane, if only one is
+                // (design-ux, 2026-12-28)
+                Ok(Resolved::Candidates(ids)) => {
+                    let open: Vec<ConnectionId> = ids
+                        .iter()
+                        .copied()
+                        .filter(|id| self.session_live(*id))
+                        .collect();
+                    let (Ok(address), [id]) = (Address::parse(typed), open.as_slice()) else {
+                        let names: Vec<String> = (ids.iter())
+                            .filter_map(|id| self.any_connection(*id).map(|c| c.name.clone()))
+                            .collect();
+                        return Some(Err(alerts::dest_choose(&names, moves)));
+                    };
+                    RemoteLocation {
+                        kind: address.kind,
+                        connection: *id,
+                        path: inner_path(&address),
+                    }
+                }
                 // a server of no saved connection: one of a day already open, else refused
                 // (nothing opens from this window)
                 Ok(Resolved::Typed(address)) => {
@@ -830,18 +849,10 @@ impl Core {
                         };
                         return Some(Err(alerts::dest_not_open(&server.to_string(), moves)));
                     };
-                    // S3: the path starts with its bucket (`RemoteLocation::path`)
-                    let path = match address.kind {
-                        RemoteKind::S3 => match address.path.as_str() {
-                            "/" => format!("/{}", address.authority.host),
-                            p => format!("/{}{p}", address.authority.host),
-                        },
-                        _ => address.path.clone(),
-                    };
                     RemoteLocation {
                         kind: address.kind,
                         connection: c.id,
-                        path,
+                        path: inner_path(&address),
                     }
                 }
             },
@@ -3450,6 +3461,19 @@ fn into_archive(
         archive: place.file,
         edit,
     }))
+}
+
+/// The folder an address names on its server, as
+/// [`RemoteLocation::path`](crate::remote::RemoteLocation) keeps it: S3's starts with its
+/// bucket, the address's host.
+fn inner_path(address: &crate::remote::Address) -> String {
+    match address.kind {
+        crate::remote::RemoteKind::S3 => match address.path.as_str() {
+            "/" => format!("/{}", address.authority.host),
+            p => format!("/{}{p}", address.authority.host),
+        },
+        _ => address.path.clone(),
+    }
 }
 
 /// A destination as the Copy window's field proposes it: the folder and `\`, all selected.

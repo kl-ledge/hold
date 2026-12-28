@@ -190,7 +190,7 @@ fn reason_text(r: &CertReason) -> String {
 
 /// « a », « a et b », « a, b et c »; beyond three, the first three and « et N autres »
 /// (« et 1 autre » for one more).
-fn listed(names: &[String]) -> String {
+pub(crate) fn listed(names: &[String]) -> String {
     match names {
         [] => String::new(),
         [one] => one.clone(),

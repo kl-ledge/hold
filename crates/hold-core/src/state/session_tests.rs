@@ -2013,3 +2013,40 @@ fn a_destination_on_a_server_not_open_says_to_open_it_first() {
         Some("Ouvrez d'abord vps-prod dans un volet pour y déplacer.")
     );
 }
+
+/// An address several saved connections answer: the one open in a pane takes the copy; none
+/// open, the window names them (design-ux, 2026-12-28).
+#[test]
+fn an_address_of_several_connections_takes_the_one_open() {
+    use crate::keymap::Action;
+    use crate::ops::{OnConflict, Work};
+    let (mut core, _) = core();
+    let mut twin = vps();
+    twin.name = "vps-preprod".into();
+    core.connection_create(twin, None).unwrap();
+    // (the address of both: host, port and user)
+    let typed = "sftp://deploy@vps-prod.exemple.fr/var/www/";
+    let (p, t) = core.active();
+    let up = u32::from(core.tab(p, t).up());
+    core.tab_mut(p, t).cursor.row = up + 1;
+    core.act(Action::CopyToOther, 10, 1);
+    let fx = core.dialog_submit(typed, OnConflict::Ask, false, core.dialog_shown());
+    assert!(fx.ops.is_empty());
+    assert_eq!(
+        core.snapshot().dialog.and_then(|d| d.refusal).as_deref(),
+        Some(
+            "vps-prod et vps-preprod répondent à cette adresse : ouvrez celle que vous voulez \
+             dans un volet, puis copiez."
+        )
+    );
+    core.dialog_cancel(core.dialog_shown());
+    // vps-prod open beside: it is the one
+    local_beside_vps(&mut core);
+    core.act(Action::CopyToOther, 10, 1);
+    let fx = core.dialog_submit(typed, OnConflict::Ask, false, core.dialog_shown());
+    assert!(
+        matches!(&fx.ops[0].work, Work::Transfer { dest, .. } if *dest == www("/var/www")),
+        "{:?}",
+        fx.ops
+    );
+}
