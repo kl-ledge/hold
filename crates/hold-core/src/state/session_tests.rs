@@ -1918,3 +1918,98 @@ fn an_unsent_edition_says_when_its_connection_or_its_copy_is_gone() {
     }
     assert!(!core.unsent_send("u3").ops.is_empty());
 }
+
+/// The other pane on vps-prod's /var/www/css (its session open), the active one back on
+/// `D:\Projets` with its cursor on a.txt.
+fn local_beside_vps(core: &mut Core) {
+    use crate::keymap::Action;
+    core.act(Action::OtherPane, 10, 1);
+    let attempt = go(core, www("/var/www/css")).connect[0].attempt;
+    core.on_remote_open(C1, attempt, Ok(()));
+    core.act(Action::OtherPane, 10, 1);
+    let (p, t) = core.active();
+    let up = u32::from(core.tab(p, t).up());
+    core.tab_mut(p, t).cursor.row = up + 1; // (a.txt, after berth)
+}
+
+/// F5 and F6 toward a pane on a server: the window proposes the folder's address, and
+/// that address, sent back as it is, copies or moves there (spec, F5 « la destination écrite en
+/// adresse »; it proposed the server's inner path, which it then refused as a name).
+#[test]
+fn f5_and_f6_toward_a_server_s_pane_propose_its_address_and_copy_there() {
+    use crate::keymap::Action;
+    use crate::ops::{Mode, OnConflict, Work};
+    for (action, want) in [
+        (Action::CopyToOther, Mode::Copy),
+        (Action::MoveToOther, Mode::Move),
+    ] {
+        let (mut core, _) = core();
+        local_beside_vps(&mut core);
+        core.act(action, 10, 1);
+        let proposed = core.snapshot().dialog.unwrap().field.unwrap().value;
+        assert_eq!(proposed, "sftp://vps-prod/var/www/css/");
+        let fx = core.dialog_submit(&proposed, OnConflict::Ask, false, core.dialog_shown());
+        assert_eq!(core.snapshot().dialog.and_then(|d| d.refusal), None);
+        let Some(Work::Transfer {
+            mode,
+            sources,
+            dest,
+            ..
+        }) = fx.ops.first().map(|j| j.work.clone())
+        else {
+            panic!("a copy or a move: {:?}", fx.ops);
+        };
+        assert_eq!((mode, dest), (want, www("/var/www/css")));
+        assert_eq!(sources[0].name, "a.txt");
+    }
+}
+
+/// A server's inner path, typed or pasted, is read as the address is.
+#[test]
+fn a_server_s_inner_path_is_a_destination_too() {
+    use crate::keymap::Action;
+    use crate::ops::{OnConflict, Work};
+    let (mut core, _) = core();
+    local_beside_vps(&mut core);
+    core.act(Action::CopyToOther, 10, 1);
+    let inner = format!("{}\\", www("/var/www/css").to_str().unwrap());
+    let fx = core.dialog_submit(&inner, OnConflict::Ask, false, core.dialog_shown());
+    assert!(
+        matches!(&fx.ops[0].work, Work::Transfer { dest, .. } if *dest == www("/var/www/css")),
+        "{:?}",
+        fx.ops
+    );
+}
+
+/// A destination on a server no pane has open is refused under the field, the window staying
+/// open: a copy needs its session (pilot-lead and design-ux, 2026-12-28).
+#[test]
+fn a_destination_on_a_server_not_open_says_to_open_it_first() {
+    use crate::keymap::Action;
+    use crate::ops::OnConflict;
+    let (mut core, _) = core();
+    let (p, t) = core.active();
+    let up = u32::from(core.tab(p, t).up());
+    core.tab_mut(p, t).cursor.row = up + 1;
+    core.act(Action::CopyToOther, 10, 1);
+    let refusal = |core: &mut Core, typed: &str| {
+        let fx = core.dialog_submit(typed, OnConflict::Ask, false, core.dialog_shown());
+        assert!(fx.ops.is_empty(), "nothing started");
+        core.snapshot().dialog.and_then(|d| d.refusal)
+    };
+    assert_eq!(
+        refusal(&mut core, "sftp://vps-prod/var/www/").as_deref(),
+        Some("Ouvrez d'abord vps-prod dans un volet pour y copier.")
+    );
+    assert_eq!(
+        refusal(&mut core, "sftp://srv2.exemple.lan/var/www/").as_deref(),
+        Some("Ouvrez d'abord sftp://srv2.exemple.lan dans un volet pour y copier.")
+    );
+    // F6 says its own verb
+    core.dialog_cancel(core.dialog_shown());
+    core.act(Action::MoveToOther, 10, 1);
+    assert_eq!(
+        refusal(&mut core, "sftp://vps-prod/").as_deref(),
+        Some("Ouvrez d'abord vps-prod dans un volet pour y déplacer.")
+    );
+}

@@ -768,7 +768,10 @@ impl Core {
             Mode::Copy => DialogKind::Copy,
             Mode::Move => DialogKind::Move,
         };
-        self.open_dialog(p, t, kind, sources, Some(destination(&dir)));
+        let field = self
+            .remote_destination(&dir)
+            .unwrap_or_else(|| destination(&dir));
+        self.open_dialog(p, t, kind, sources, Some(field));
         if let Some(d) = &mut self.ops.dialog {
             d.into = into;
         }
@@ -779,6 +782,76 @@ impl Core {
     fn other_folder(&self, p: usize) -> PathBuf {
         let other = if self.panes.len() > 1 { 1 - p } else { p };
         self.disk_folder(other, self.panes[other].active)
+    }
+
+    /// The field of F5 and F6 toward a server's folder: its address, by the connection's name
+    /// (`sftp://vps-prod/var/www/`), as Ctrl L reads it back; `None` for a folder of the disk.
+    fn remote_destination(&self, dir: &Path) -> Option<FieldView> {
+        use crate::remote::{Address, RemoteLocation};
+        let at = RemoteLocation::from_path(dir)?;
+        let name = &self.any_connection(at.connection)?.name;
+        let path = match at.path.ends_with('/') {
+            true => at.path.clone(),
+            false => format!("{}/", at.path),
+        };
+        let value = Address::named(at.kind, name, &path).to_string();
+        let len = value.encode_utf16().count() as u32;
+        Some(FieldView {
+            value,
+            select: [0, len],
+        })
+    }
+
+    /// Where the destination `typed` in the Copy or Move window is when it names a server's
+    /// folder: an address read as Ctrl L reads it, or a server's path as Hold writes it; `None`
+    /// for anything else, read as a path of the disk. Refused when it names no connection open
+    /// in a pane: a copy needs its session (pilot-lead, 2026-12-28).
+    fn remote_dest(&mut self, typed: &str, moves: bool) -> Option<Result<PathBuf, String>> {
+        use crate::remote::book::Resolved;
+        use crate::remote::{Connection, ConnectionId, RemoteKind, RemoteLocation};
+        let typed = typed.trim();
+        let internal = typed.strip_suffix('\\').unwrap_or(typed);
+        let at = match RemoteLocation::from_path(Path::new(internal)) {
+            Some(at) => at,
+            None => match self.book.resolve(typed, self.env.offered)? {
+                Err(text) => return Some(Err(text)),
+                Ok(Resolved::Saved(at)) => at,
+                Ok(Resolved::Candidates(_)) => return Some(Err(alerts::DEST_CHOOSE.to_string())),
+                // a server of no saved connection: one of a day already open, else refused
+                // (nothing opens from this window)
+                Ok(Resolved::Typed(address)) => {
+                    let probe = Connection::typed(ConnectionId::Typed(0), &address);
+                    let Some(c) = (self.typed.list.iter()).find(|c| c.settings == probe.settings)
+                    else {
+                        // (the server, without the folder the field still shows)
+                        let server = crate::remote::Address {
+                            path: String::new(),
+                            ..address
+                        };
+                        return Some(Err(alerts::dest_not_open(&server.to_string(), moves)));
+                    };
+                    // S3: the path starts with its bucket (`RemoteLocation::path`)
+                    let path = match address.kind {
+                        RemoteKind::S3 => match address.path.as_str() {
+                            "/" => format!("/{}", address.authority.host),
+                            p => format!("/{}{p}", address.authority.host),
+                        },
+                        _ => address.path.clone(),
+                    };
+                    RemoteLocation {
+                        kind: address.kind,
+                        connection: c.id,
+                        path,
+                    }
+                }
+            },
+        };
+        if !self.session_live(at.connection) {
+            let name = (self.any_connection(at.connection))
+                .map_or_else(|| typed.to_string(), |c| c.name.clone());
+            return Some(Err(alerts::dest_not_open(&name, moves)));
+        }
+        at.to_path().map(Ok)
     }
 
     /// Alt F5: a new archive in the other pane's folder, its name selected without its extension.
@@ -1223,7 +1296,12 @@ impl Core {
                     Mode::Move
                 };
                 let typed = self.env.vars.expand(text);
-                let made = dest::read(&typed, &d.base).map_err(|e| e.text());
+                // a server's folder, written as an address (spec, F5 « la destination écrite en
+                // adresse ») or as its path; anything else, a path of the disk
+                let made = match self.remote_dest(&typed, mode == Mode::Move) {
+                    Some(made) => made,
+                    None => dest::read(&typed, &d.base).map_err(|e| e.text()),
+                };
                 let made = made.and_then(|dest| match d.out.clone() {
                     Some(out) => {
                         check::extract(out.archive, out.members, out.base, dest, on_conflict)
@@ -1245,7 +1323,9 @@ impl Core {
                         || d.field
                             .as_ref()
                             .is_some_and(|f| path::same(Path::new(&f.value), dest));
-                    if !self.known_folder(dest) {
+                    // (a server's folder is no archive: nothing to look at first)
+                    let remote = crate::remote::RemoteLocation::from_path(dest).is_some();
+                    if !remote && !self.known_folder(dest) {
                         self.look_first(work, queued, &mut fx);
                         return fx;
                     }
