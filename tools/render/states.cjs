@@ -623,6 +623,22 @@ const LOT3 = {
     s.prompt = "sftp://vps-prod/var/www/site>";
   },
   distantperdu: (s) => LOT3.distant(s, true),
+  // « Remplacer sur ovh-perso » (remplacer-sans-condition, ftp-2 and ftp-3): over the remote pane, the question of the copy
+  remplacerun: (s) => {
+    LOT3.distant(s);
+    s.ops.question = {
+      kind: "replaceConfirm", op: 3, title: "Remplacer sur ovh-perso",
+      text: "Sur ovh-perso, un fichier créé par quelqu'un d'autre pendant l'envoi pourrait être écrasé.",
+      files: ["index.php · 18,6 Ko · du 22/12/2026 à 18:40"], more: null, replace: "Remplacer", keepBoth: true, ask: null,
+    };
+  },
+  remplacerplusieurs: (s) => {
+    LOT3.remplacerun(s);
+    s.ops.question = {
+      ...s.ops.question, op: 4, title: "Remplacer 3 fichiers sur ovh-perso",
+      files: ["index.php", "robots.txt", "sitemap.xml"], replace: "Remplacer les 3",
+    };
+  },
   // the right pane on aws-perso (Distant.dc.html, scene « s3 »): a bucket's prefixes as folders without a date, the
   // region at the side, the alert of a folder renamed; `many`: 41 000 objects being read (Beaucoup.dc.html, scene
   // « beaucoup »); `alert`: another alert line (the S3 component that does not answer: design-ux, e293890b). Returns
@@ -898,6 +914,8 @@ STATES.push(
     mockup: { file: "sources-distantes/Distant.dc.html", props: { scene: "beaucoup" }, themes: true },
   },
   { name: "distants3muet", state: "normal", split: true, popupPane: "droit", ops3: "distants3muet" },
+  { name: "remplacerun", state: "normal", split: true, ops3: "remplacerun" },
+  { name: "remplacerplusieurs", state: "normal", split: true, ops3: "remplacerplusieurs" },
   {
     name: "distantperdu",
     state: "normal",

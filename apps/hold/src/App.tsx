@@ -19,6 +19,7 @@ import { AgentsPanel } from "./views/AgentsPanel";
 import { AccountDialog } from "./views/AccountDialog";
 import { RemoteQuestionDialog } from "./views/RemoteQuestionDialog";
 import { SendBackDialog } from "./views/SendBackDialog";
+import { ReplaceConfirmDialog } from "./views/ReplaceConfirmDialog";
 import { ConflictDialog } from "./views/ConflictDialog";
 import { CopiesWindow } from "./views/CopiesWindow";
 import { DragDrop } from "./views/DragDrop";
@@ -869,6 +870,9 @@ export function App() {
         <ConflictDialog key={`${snapshot.ops.question.op}:${snapshot.ops.question.at}`} question={snapshot.ops.question} agent={asker} />
       )}
       {snapshot?.ops.question?.kind === "sendBack" && <SendBackDialog key={snapshot.ops.question.op} question={snapshot.ops.question} />}
+      {snapshot?.ops.question?.kind === "replaceConfirm" && (
+        <ReplaceConfirmDialog key={snapshot.ops.question.op} question={snapshot.ops.question} />
+      )}
       {snapshot?.ops.question?.kind === "room" && <RoomDialog key={snapshot.ops.question.op} question={snapshot.ops.question} agent={asker} />}
       {snapshot?.ops.question?.kind === "streams" && <StreamsDialog key={snapshot.ops.question.op} question={snapshot.ops.question} />}
       {snapshot?.ops.question?.kind === "delete" && agents?.approval?.op === snapshot.ops.question.op && (

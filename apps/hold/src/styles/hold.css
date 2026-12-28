@@ -2827,6 +2827,37 @@ input:focus-visible {
   font-family: var(--hold-font);
 }
 
+/* « Remplacer sur ovh-perso » (remplacer-sans-condition): the form of the remote windows, 480 px, the coral triangle before
+   the title; the files in the Geist Mono box, one a line, « et 7 autres » in secondary ink. */
+.hold-modal.is-replace {
+  width: 480px;
+}
+
+.hold-modal.is-replace .hold-modal-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.hold-modal.is-replace .hold-modal-keys {
+  gap: 6px;
+  padding: 12px;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.hold-modal-file {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--at-ink);
+}
+
+.hold-modal-file.is-more {
+  color: var(--at-ink2);
+  font-family: var(--hold-font);
+}
+
 /* The copies window (canvas/Main.dc.html): a floating card at the bottom right, over the panes,
    above the function key bar; a card per operation (Apercu.dc.html). */
 .hold-copies {

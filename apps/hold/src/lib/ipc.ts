@@ -309,6 +309,9 @@ export const answerRoom = (op: number, choice: RoomChoice | null) => intent<void
  * @returns The command's pending result.
  */
 export const answerSendBack = (op: number, choice: SendBackChoice | null) => intent<void>("answer_send_back", { op, choice });
+/** « Remplacer sur ovh-perso »'s answer: `null` is « Annuler »; `dontAsk`, a send back F4's box ticked. */
+export const answerReplaceConfirm = (op: number, choice: SendBackChoice | null, dontAsk: boolean) =>
+  intent<void>("answer_replace_confirm", { op, choice, dontAsk });
 
 /**
  * A button of « Données annexes perdues ».

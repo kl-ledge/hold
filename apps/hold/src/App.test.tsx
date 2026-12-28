@@ -1087,6 +1087,30 @@ test("a question of the copies over the search keeps its keys: the field lets go
   }
 });
 
+test("« Remplacer sur ovh-perso » is drawn by the main window, and its answer goes to Hold", async () => {
+  const { getByRole } = render(<App />);
+  await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+  const question = {
+    kind: "replaceConfirm",
+    op: 9,
+    title: "Remplacer sur ovh-perso",
+    text: "Sur ovh-perso, un fichier créé par quelqu'un d'autre pendant l'envoi pourrait être écrasé.",
+    files: ["index.php · 18,6 Ko · du 22/12/2026 à 18:40"],
+    more: null,
+    replace: "Remplacer",
+    keepBoth: true,
+    ask: null,
+  } as const;
+  act(() => push({ ...fixture, ops: { ...fixture.ops, question } } as unknown as Snapshot));
+  expect(getByRole("alertdialog", { name: "Remplacer sur ovh-perso" })).toBeTruthy();
+  expect(document.activeElement!.textContent).toBe("Annuler");
+  invoke.mockClear();
+  fireEvent.click(getByRole("button", { name: "Garder les deux" }));
+  expect(sent("answer_replace_confirm")).toEqual([["answer_replace_confirm", { op: 9, choice: "keepBoth", dontAsk: false }]]);
+  act(() => push({ ...fixture, ops: { ...fixture.ops, question: null } } as unknown as Snapshot));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+});
+
 test("typing in the field sends the text; the title bar's path is cut while it is open", async () => {
   const { getByRole } = render(<App />);
   await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
