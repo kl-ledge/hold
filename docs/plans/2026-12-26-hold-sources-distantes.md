@@ -311,6 +311,7 @@ Prochain bloc libre après ce plan : 159. Un bloc épuisé se complète par pilo
 - **PR 10 (S3, back).**
   - [ ] Le SDK (choix 3) et ses trois vérifications, ou le repli dit à pilot-lead.
   - [ ] Service Amazon ou compatible, point d'accès, région, adresse avec le bucket dans le chemin ; profil AWS ou clés d'accès (clé secrète au Gestionnaire).
+    - Région vide (décision de l'équipe, pilot-lead, 2026-12-28 ; la spec ne dit rien) : celle du profil AWS, sinon `us-east-1`. Sur Amazon avec un bucket fixé, si le bucket est dans une autre région, Hold prend celle qu'Amazon renvoie (`x-amz-bucket-region`, sur la réponse de `HeadBucket`), au lieu d'échouer. Sans bucket fixé, les buckets d'une autre région ne sont pas suivis.
   - [ ] Liste des buckets, refusée → la ligne d'alerte de la spec ; bucket fixé ; préfixes, marqueurs, objet `photos/` non vide, objet et préfixe de même nom.
   - [ ] Pages de 1 000 ; liste incomplète et opérations récursives qui énumèrent d'abord.
   - [ ] `If-Match` sondé au premier usage et gardé en mémoire pour la session, comme les noms pris de SFTP (décision du 2026-12-28 ; l'écrire dans `probed` de la connexion sera une tâche à part, pour SFTP comme pour S3) ; versions du bucket lues ; les quatre lignes de « Remplacer » pour S3 ; confirmation avant chaque publication sans conditions ni versions, ETag relu juste avant.

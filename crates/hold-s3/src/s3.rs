@@ -70,9 +70,9 @@ impl RemoteSource for S3 {
         on_step(steps::CONNECTING);
         let (http, check) = crate::https::client(connection.trusted_cert.as_deref())
             .map_err(|why| Refusal::Refused { why })?;
-        let client = hold_remote::runtime().block_on(params.client(http));
+        let client = hold_remote::runtime().block_on(params.client(http.clone()));
         on_step(steps::READING);
-        let session = S3Session {
+        let mut session = S3Session {
             client,
             bucket: params.bucket.clone(),
             listable: std::sync::atomic::AtomicBool::new(true),
@@ -81,7 +81,23 @@ impl RemoteSource for S3 {
             kept: Mutex::new(HashMap::new()),
             read_tags: Mutex::new(HashMap::new()),
         };
-        match hold_remote::runtime().block_on(within(CONNECT_SECONDS, session.prove())) {
+        let mut proved = hold_remote::runtime().block_on(within(CONNECT_SECONDS, session.prove()));
+        // Amazon without a region (none typed, none in the profile: us-east-1) answers a
+        // fixed bucket of another region with that region (x-amz-bucket-region): the session
+        // goes on there rather than failing (team's decision, 2026-12-28; plan, PR 10)
+        if proved.is_err()
+            && params.endpoint.is_none()
+            && let Some(region) = hold_remote::runtime().block_on(session.bucket_region())
+            && session.client.config().region().map(ToString::to_string) != Some(region.clone())
+        {
+            let params = Params {
+                region: Some(region),
+                ..params
+            };
+            session.client = hold_remote::runtime().block_on(params.client(http));
+            proved = hold_remote::runtime().block_on(within(CONNECT_SECONDS, session.prove()));
+        }
+        match proved {
             Ok(()) => Ok(Arc::new(session)),
             // the certificate refused says why, whatever the request made of it
             Err(refusal) => Err(match check.refused() {
@@ -337,6 +353,19 @@ fn list_fault<E: ProvideErrorMetadata, R: std::fmt::Debug>(e: &SdkError<E, R>) -
 }
 
 impl S3Session {
+    /// The region Amazon gives for the fixed bucket (`x-amz-bucket-region`, on the answer to
+    /// HeadBucket, a 301 when asked in another region); `None` without a bucket or a header.
+    async fn bucket_region(&self) -> Option<String> {
+        let bucket = self.bucket.as_ref()?;
+        let header = |h: &aws_smithy_runtime_api::http::Headers| {
+            h.get("x-amz-bucket-region").map(str::to_string)
+        };
+        match self.client.head_bucket().bucket(bucket).send().await {
+            Ok(out) => out.bucket_region().map(str::to_string),
+            Err(e) => e.raw_response().and_then(|r| header(r.headers())),
+        }
+    }
+
     /// The one request that proves the account at connection.
     async fn prove(&self) -> Result<(), Refusal> {
         let refused = |e: RemoteError| match e {
