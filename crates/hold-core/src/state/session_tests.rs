@@ -1898,6 +1898,34 @@ fn closing_answered_send_does_not_ask_when_the_server_s_file_changed() {
     assert!(core.editions_open().iter().any(|e| e.dir == dir), "kept");
 }
 
+/// « Renvoyer » at closing never opens a session, so never asks a password or a key to trust:
+/// a send whose session is gone fails « connexion perdue », Hold closes and the copy comes
+/// back at the next launch, where « Renvoyer » connects with the person there (design-ux,
+/// decision 1 applied to the session's questions).
+#[test]
+fn closing_answered_send_asks_no_password_nor_key() {
+    let (mut core, _) = core();
+    let dir = edited_not_sent(&mut core);
+    core.close_unsent_shown();
+    core.act(crate::keymap::Action::Quit, 10, 1);
+    let fx = core.answer_close_unsent(crate::state::CloseChoice::Send);
+    assert!(fx.connect.is_empty(), "no session opened: {:?}", fx.connect);
+    let op = sent(&mut core, &fx);
+    let lost = crate::ops::Outcome {
+        failed: vec![crate::ops::Failure {
+            name: "site.css".into(),
+            message: "connexion perdue".into(),
+            check: None,
+        }],
+        ..Default::default()
+    };
+    let fx = core.on_op_done(op, lost);
+    assert!(fx.connect.is_empty());
+    assert!(core.snapshot().ops.question.is_none());
+    assert!(fx.quit);
+    assert!(core.editions_open().iter().any(|e| e.dir == dir), "kept");
+}
+
 /// « Abandonner les changements… » asks for a confirmation; « Annuler » goes back to the
 /// question; confirmed, the copies' folders go to the recycle bin and Hold closes once they are
 /// there, not through « Des copies sont en cours » (review m1).
