@@ -18,6 +18,7 @@ use hold_core::remote::RemoteKind;
 use hold_engine::remote::KindSources;
 
 pub mod companion;
+pub mod region;
 #[cfg(feature = "sftp")]
 pub mod sftp;
 pub mod tls;

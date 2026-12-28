@@ -105,6 +105,18 @@ pub async fn s3_profiles() -> Vec<String> {
     aws_profiles(read(config).as_deref(), read(credentials).as_deref())
 }
 
+/// The region of Amazon bucket `bucket`, for « Région » after `s3://bucket` is pasted under
+/// « Amazon S3 » (design-ux's (b')): asked without any account, `None` for any failure, never a
+/// text.
+#[tauri::command]
+pub async fn s3_bucket_region(bucket: String) -> Option<String> {
+    let asked = move || hold_remote::region::bucket_region(&bucket);
+    tauri::async_runtime::spawn_blocking(asked)
+        .await
+        .ok()
+        .flatten()
+}
+
 /// Connection `id` as `settings.json` writes it, for Paramètres › Connexions' form; `None` for
 /// a connection gone. Never a secret.
 #[tauri::command]
