@@ -89,6 +89,7 @@ Le compte, le mot de passe et l'adresse de chaque serveur sont donnés à celui 
 | 3.3 | Authentification par l'agent OpenSSH de Windows (service lancé, clé chargée) | Connecté sans mot de passe ; l'étape « Authentification par … » s'affiche si c'est long | |
 | 3.4 | Clé avec phrase de passe | « Phrase de passe de id_ed25519 » ; refusée : texte en corail, la fenêtre reste | |
 | 3.5 | Mot de passe, « Retenir » cochée, puis redémarrage de Hold et de Windows | Pas redemandé ; sans « Retenir », redemandé après le redémarrage de Hold | |
+| 3.5b | F6 d'un fichier local qui a un flux NTFS nommé vers un volet `vps-prod` | La question « Données annexes perdues » avec « vps-prod » à la place du lecteur, comme pour un disque FAT32 ; « Annuler » ne déplace rien ; « Déplacer quand même » déplace le fichier sans son flux, puis le message après le choix | |
 | 3.6 | Parcourir, trier, marquer, F7, Maj F6, F8 | Comme un dossier local ; F8 dit « définitivement » | |
 | 3.7 | Maj F5 | « vps-prod ne sait pas dupliquer un fichier : … » | |
 | 3.8 | Ctrl C dans le volet SFTP | « Pour sortir ces fichiers de vps-prod, copiez-les vers l'autre volet. » | |
