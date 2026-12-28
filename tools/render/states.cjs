@@ -1518,6 +1518,14 @@ LOT6["reglages-smb-retenu"] = (s) => {
 };
 LOT6["reglages-type"] = reglages;
 LOT6["reglages-nouvelle-smb"] = reglages;
+// without any connection (owner, mockup connexions-vide): A, the type's step opens by itself; B, after « Annuler ». The
+// four kinds offered, as in the mockup's captures (docs/mockups/sources-distantes/connexions-vide/captures)
+LOT6["reglages-vide"] = (s) => {
+  reglages(s);
+  s.offeredKinds = ["smb", "s3", "sftp", "ftp"];
+  s.connections = { ...s.connections, list: [], groups: [] };
+  s.connectionForms = {};
+};
 // « Nouvelle connexion » under 760 px with the text enlarged (Ctrl =, Taille de l'interface 125 %): the fields scroll,
 // the title, the bottom line and its buttons stay (spec, « Nouvelle connexion »)
 LOT6["reglages-nouvelle-smb-720-agrandi"] = (s) => {
@@ -1540,6 +1548,14 @@ STATES.push(
     settingsSection: "Connexions",
     settingsAct: { click: ".hold-conn-new" },
     mockup: { file: "sources-distantes/Reglages.dc.html", props: { scene: "type" }, themes: true },
+  },
+  { name: "reglages-vide-a", state: "normal", ops6: "reglages-vide", settingsSection: "Connexions" },
+  {
+    name: "reglages-vide-b",
+    state: "normal",
+    ops6: "reglages-vide",
+    settingsSection: "Connexions",
+    settingsAct: { click: ".hold-conn-actions .hold-conn-button:not([data-primary])" },
   },
   // under 760 px of height: the form scrolls, its bottom line stays (spec)
   {

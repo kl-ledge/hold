@@ -471,6 +471,41 @@ test("a connection removed elsewhere while its form is shown, changed: the form 
   expect(screen.queryByDisplayValue("photos changé")).toBeNull();
 });
 
+test("without any connection, the type's step opens; « Annuler » shows the page without any, its button goes back (mockup connexions-vide)", async () => {
+  await shown({ view: { ...connections, list: [], groups: [] } });
+  // A: the draft alone in the list, the card focused, the bottom line of the type's step
+  expect(screen.getByText("type à choisir")).toBeTruthy();
+  expect(document.activeElement?.textContent).toContain("Partage SMB");
+  expect(screen.getByRole("button", { name: "Continuer" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
+  await act(async () => {});
+  // B: nothing in the list, the short page, no bar, the focus on its « Nouvelle connexion »
+  expect(screen.getByText("Aucune connexion enregistrée.")).toBeTruthy();
+  expect(screen.getByText("Aucune connexion")).toBeTruthy();
+  expect(screen.queryByText("type à choisir")).toBeNull();
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Annuler" })).toBeNull();
+  const button = document.querySelector<HTMLButtonElement>(".hold-conn-nothing button")!;
+  expect(document.activeElement).toBe(button);
+  fireEvent.click(button);
+  await act(async () => {});
+  expect(screen.getByText("type à choisir")).toBeTruthy();
+  // Échap at the type's step goes back to B too
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  await act(async () => {});
+  expect(screen.getByText("Aucune connexion enregistrée.")).toBeTruthy();
+});
+
+test("the last connection removed elsewhere: the page without any connection (mockup connexions-vide, B)", async () => {
+  const one = { ...connections, list: connections.list.filter((c) => c.id === "c2"), groups: [] };
+  const { again } = await shown({ view: one });
+  expect((screen.getByRole("textbox", { name: "Nom" }) as HTMLInputElement).value).toBe("depot");
+  await again({ view: { ...one, list: [] } });
+  expect(screen.queryByRole("textbox", { name: "Nom" })).toBeNull();
+  expect(screen.getByText("Aucune connexion")).toBeTruthy();
+  expect(screen.getByText("Aucune connexion enregistrée.")).toBeTruthy();
+});
+
 test("« Mot de passe » shows dots while Windows keeps one for the account, never sent back (design-ux m-l)", async () => {
   forms.c1 = { ...forms.c1, windowsKeeps: true };
   try {

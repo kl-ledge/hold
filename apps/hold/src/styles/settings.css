@@ -1810,6 +1810,26 @@
 .hold-conn-once {
   font-size: 12px;
 }
+/* Connexions without any connection (mockup connexions-vide, B): a short page, at most 560 px wide */
+.hold-conn-none {
+  display: block;
+  padding: 10px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--at-ink2);
+}
+.hold-conn-nothing {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 560px;
+}
+.hold-conn-nothing > span:nth-child(n + 3) {
+  padding-top: 8px;
+}
+.hold-settings .hold-conn-nothing .hold-conn-button {
+  padding: 0 12px;
+}
 .hold-conn-cards {
   display: grid;
   grid-template-columns: 1fr 1fr;

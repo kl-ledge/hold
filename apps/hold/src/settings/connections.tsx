@@ -55,6 +55,11 @@ const NEW_GROUP = "Nouveau groupe";
 /** The status before « Tester ». */
 const NOT_TESTED = "Pas encore testée.";
 /** Under the cards. */
+/** Paramètres › Connexions without any connection, after « Annuler » (owner, mockup connexions-vide, B). */
+const NONE_TITLE = "Aucune connexion";
+const NONE_TEXT =
+  "Une connexion garde un serveur, son compte et son dossier de départ. Elle s’ouvre ensuite sous la puce du lecteur (Alt F1, Alt F2).";
+const NONE_LIST = "Aucune connexion enregistrée.";
 const ONCE = "Pour ouvrir un serveur une seule fois, tapez son adresse dans la ligne du chemin du volet : rien n’est enregistré.";
 /** « Mot de passe » while Windows keeps one for the account (mockup `Reglages.dc.html`, scene smb; design-ux m-l). */
 const KEPT_DOTS = "••••••••••";
@@ -169,7 +174,10 @@ export function ConnectionsSection({
   guard: MutableRefObject<LeaveGuard | null>;
   close: () => void;
 }) {
-  const [chosen, setChosen] = useState<Chosen>(() => (connections.list[0] ? { kind: "saved", id: connections.list[0].id } : null));
+  // without any connection, the type's step opens by itself (owner, mockup connexions-vide, A)
+  const [chosen, setChosen] = useState<Chosen>(() =>
+    connections.list[0] ? { kind: "saved", id: connections.list[0].id } : locked ? null : { kind: "type" },
+  );
   const [draft, setDraft] = useState<Draft | null>(null);
   const [base, setBase] = useState<string>("");
   const [password, setPassword] = useState("");
@@ -259,7 +267,8 @@ export function ConnectionsSection({
   const removed = chosen?.kind === "saved" && !saved && fresh !== savedId ? savedId : null;
   const firstId = connections.list[0]?.id ?? null;
   useEffect(() => {
-    if (removed !== null && firstId !== null) show({ kind: "saved", id: firstId });
+    // the last one removed: the page without any connection (mockup connexions-vide, B)
+    if (removed !== null) show(firstId !== null ? { kind: "saved", id: firstId } : null);
   }, [removed, firstId]);
 
   /** Clears the form's state, then shows `next`. */
@@ -312,10 +321,14 @@ export function ConnectionsSection({
   // review-qa M5): Rust keeps it until told
   useEffect(() => () => send("connection_test_clear", intents.connectionTestClear()), []);
 
-  // at the type's step, the focus is on the cards (1 to 4 choose one, they do not go into « Filtrer »)
+  // at the type's step, the focus is on the cards (1 to 4 choose one, they do not go into « Filtrer »); without any
+  // connection, on « Nouvelle connexion » (mockup connexions-vide, B)
+  const none = chosen === null && connections.list.length === 0;
+  const noneRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (chosen?.kind === "type") cardsRef.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
-  }, [chosen?.kind]);
+    else if (none) noneRef.current?.focus();
+  }, [chosen?.kind, none]);
 
   const set = (patch: Draft) => {
     if (!draft) return;
@@ -568,6 +581,7 @@ export function ConnectionsSection({
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => e.target === e.currentTarget && drop(e, null, ungrouped.length)}
         >
+          {connections.list.length === 0 && !newRow && <span className="hold-conn-none">{NONE_LIST}</span>}
           {ungrouped.map((c, i) => row(c, i))}
           {groups.map((g) => (
             <div key={g.name} className="hold-conn-group" onDragOver={(e) => e.preventDefault()} onDrop={(e) => drop(e, g.name, g.rows.length)}>
@@ -655,6 +669,18 @@ export function ConnectionsSection({
               <span className="hold-conn-once">{ONCE}</span>
             </>
           )}
+          {none && (
+            <div className="hold-conn-nothing">
+              <span className="hold-conn-type-title">{NONE_TITLE}</span>
+              <span className="hold-conn-type-text">{NONE_TEXT}</span>
+              <span>
+                <button ref={noneRef} type="button" className="hold-conn-button" disabled={locked} onClick={startNew}>
+                  {NEW_NAME}
+                </button>
+              </span>
+              <span className="hold-conn-once">{ONCE}</span>
+            </div>
+          )}
           {draft && (chosen?.kind === "saved" || isNew) && (
             <ConnectionForm
               keeps={keeps}
@@ -684,50 +710,53 @@ export function ConnectionsSection({
             />
           )}
         </div>
-        <div className="hold-conn-bar">
-          {chosen?.kind !== "type" && draft && (
-            <button
-              type="button"
-              className="hold-conn-button"
-              disabled={locked || Boolean(trial?.busy)}
-              onClick={() => send("connection_test", intents.connectionTest(sent(draft), passwordSent()))}
-            >
-              {trial?.button ?? "Tester"}
-            </button>
-          )}
-          <span className="hold-conn-status" role="status" data-failed={statusFailed || undefined} title={status}>
-            {statusSpans ? statusSpans.map((piece, i) => (piece.mono ? <Mono key={i}>{piece.text}</Mono> : piece.text)) : status}
-          </span>
-          {/* the buttons together: on a line of their own when the place lacks, in their order, on the right (design-ux, 18:40Z) */}
-          <span className="hold-conn-actions">
+        {/* (nothing to test or apply without any connection: no bar, mockup connexions-vide, B) */}
+        {!none && (
+          <div className="hold-conn-bar">
             {chosen?.kind !== "type" && draft && (
               <button
                 type="button"
                 className="hold-conn-button"
-                disabled={isNew || !openIn}
-                onClick={() => savedId && leave(() => openIn?.(savedId))}
+                disabled={locked || Boolean(trial?.busy)}
+                onClick={() => send("connection_test", intents.connectionTest(sent(draft), passwordSent()))}
               >
-                Ouvrir dans le volet
+                {trial?.button ?? "Tester"}
               </button>
             )}
-            {(chosen?.kind === "type" || draft) && (
-              <>
-                <button type="button" className="hold-conn-button" onClick={cancel}>
-                  Annuler
-                </button>
+            <span className="hold-conn-status" role="status" data-failed={statusFailed || undefined} title={status}>
+              {statusSpans ? statusSpans.map((piece, i) => (piece.mono ? <Mono key={i}>{piece.text}</Mono> : piece.text)) : status}
+            </span>
+            {/* the buttons together: on a line of their own when the place lacks, in their order, on the right (design-ux, 18:40Z) */}
+            <span className="hold-conn-actions">
+              {chosen?.kind !== "type" && draft && (
                 <button
                   type="button"
                   className="hold-conn-button"
-                  data-primary
-                  disabled={locked || (chosen?.kind === "saved" && !dirty)}
-                  onClick={() => (chosen?.kind === "type" ? show({ kind: "new", of: hotCard }) : submit())}
+                  disabled={isNew || !openIn}
+                  onClick={() => savedId && leave(() => openIn?.(savedId))}
                 >
-                  {chosen?.kind === "type" ? "Continuer" : isNew ? "Créer" : "Appliquer"}
+                  Ouvrir dans le volet
                 </button>
-              </>
-            )}
-          </span>
-        </div>
+              )}
+              {(chosen?.kind === "type" || draft) && (
+                <>
+                  <button type="button" className="hold-conn-button" onClick={cancel}>
+                    Annuler
+                  </button>
+                  <button
+                    type="button"
+                    className="hold-conn-button"
+                    data-primary
+                    disabled={locked || (chosen?.kind === "saved" && !dirty)}
+                    onClick={() => (chosen?.kind === "type" ? show({ kind: "new", of: hotCard }) : submit())}
+                  >
+                    {chosen?.kind === "type" ? "Continuer" : isNew ? "Créer" : "Appliquer"}
+                  </button>
+                </>
+              )}
+            </span>
+          </div>
+        )}
       </div>
 
       {menu && !locked && (
