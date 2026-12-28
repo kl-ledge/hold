@@ -125,6 +125,7 @@ Le compte, le mot de passe et l'adresse de chaque serveur sont donnés à celui 
 | 5.0 | Installer le build (sans aucune case de composant dans v0.9.12), puis le désinstaller | `hold-s3.exe` est dans le dossier de `hold.exe`, et une connexion S3 s'ouvre sans la phrase du composant absent (maquette `composant-s3`) ; la désinstallation le retire | |
 | 5.1 | Connexion « Autre service compatible S3 », point d'accès MinIO, clés d'accès, « Retenir la clé secrète » | Ouverte ; la clé secrète est dans le Gestionnaire, pas dans `settings.json` | |
 | 5.2 | Accès par « Profil AWS » (`%USERPROFILE%\.aws`) | La liste des profils ; Hold ne copie pas les clés | |
+| 5.2b | Paramètres › Connexions › Nouvelle › Amazon S3 › « Profil AWS », avec le `.aws` de test | La liste montre les profils du `.aws` de test, sans erreur ni liste vide. Seule preuve possible : la CI ne lance pas la fenêtre, et Windows refuse une commande que l'ACL de Tauri n'autorise pas | |
 | 5.3 | Compte limité à un bucket, sans bucket indiqué | « Ce compte ne peut pas lister les buckets : indiquez le bucket dans la connexion. » | |
 | 5.4 | Bucket de 41 000 objets | « Lecture… 41 000 éléments · bucket s3 », la liste utilisable dès la première page ; maquette `Beaucoup` | |
 | 5.5 | Objet `photos/` non vide à côté du préfixe `photos/` | Ligne grisée « (objet photos/) » avec sa taille ; copié vers le disque : le conflit nommé, « Ignorer cet objet » par défaut | |
@@ -143,6 +144,7 @@ Le compte, le mot de passe et l'adresse de chaque serveur sont donnés à celui 
 | 5.16 | Clés d'accès, identifiant de clé inconnu | « Clé d'accès refusée par s3-compat : vérifiez-la dans la connexion. », rien n'est redemandé, la connexion ne s'ouvre pas | |
 | 5.17 | « Profil AWS » dont la clé est refusée (fichier `.aws` de test) | « Clé du profil default refusée par s3-compat : vérifiez-la dans C:\Users\…\.aws\credentials. » (le chemin réel lu, seul en Geist Mono) ; aucune fenêtre de clé secrète | |
 | 5.18 | Bucket indiqué que le compte n'a pas le droit de lire | « Accès refusé : s3://s3-compat/<bucket> » en ligne d'alerte, la connexion ne s'ouvre pas | |
+| 5.19 | Même formulaire Amazon S3 : coller une adresse Amazon de bucket | La région se remplit seule (même raison que 5.2b) | |
 
 ## 6. TLS et certificat (FTPS, S3)
 
