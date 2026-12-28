@@ -224,8 +224,8 @@ pub use keys::{
 pub use links::{LinkCheckJob, LinkKindView, LinkView, NO_LINK_HERE};
 pub use multi_rename::{MultiRenameView, NO_MULTI_RENAME, RenameLineView, RenameLines};
 pub use ops::{
-    Asker, BinCheckJob, Conflict, ConflictChoice, DestCheckJob, DestRefused, Facts, OpAnswer,
-    OpControl, OpJob, RenameCheckJob, RoomChoice, SendBackChoice,
+    Asker, BinCheckJob, Conflict, ConflictChoice, DestCheckJob, DestRefused, Facts, LimitKind,
+    OpAnswer, OpControl, OpJob, RenameCheckJob, ReplaceLimit, RoomChoice, SendBackChoice,
 };
 pub use pane::MAX_CLOSED;
 pub use passwords::PasswordJob;
@@ -239,7 +239,7 @@ pub use search::{
     SearchJob, SearchRow, SearchView,
 };
 pub use sessions::{
-    ConnectJob, KeyLine, RememberView, RemoteQuestion, RemoteQuestionKind, SessionView,
+    ConnectJob, KeyLine, NamesJob, RememberView, RemoteQuestion, RemoteQuestionKind, SessionView,
 };
 pub use settings::{
     DriveChoice, DriveRow, FavoriteCheckJob, FolderSwitch, HistoryCount, LastChange, MoveTo,
@@ -490,6 +490,9 @@ pub struct Effects {
     pub close_servers: Vec<String>,
     /// Sessions to open to remote connections (sources distantes).
     pub connect: Vec<ConnectJob>,
+    /// Whether a server's rename overwrites a name taken, to ask in a folder, once per session
+    /// ([`NamesJob`]).
+    pub probe_names: Vec<NamesJob>,
     /// Remote sessions to close: before the sessions to open.
     pub disconnect: Vec<crate::remote::ConnectionId>,
     /// « Tester » in a connection's form.
@@ -618,6 +621,7 @@ impl Effects {
         self.letters.extend(other.letters);
         self.close_servers.extend(other.close_servers);
         self.connect.extend(other.connect);
+        self.probe_names.extend(other.probe_names);
         self.disconnect.extend(other.disconnect);
         self.test.extend(other.test);
         self.password_stops.extend(other.password_stops);
@@ -698,6 +702,7 @@ impl Effects {
             && self.letters.is_empty()
             && self.close_servers.is_empty()
             && self.connect.is_empty()
+            && self.probe_names.is_empty()
             && self.disconnect.is_empty()
             && self.test.is_empty()
             && self.password_stops.is_empty()

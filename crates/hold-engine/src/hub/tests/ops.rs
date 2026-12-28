@@ -433,6 +433,7 @@ fn agent_asks(fake: &Arc<FakeOps>) -> Arc<Answered> {
                 there: THERE,
                 mismatched: false,
                 free_name: "a (2).txt".into(),
+                limit: None,
             }]);
             let cancelled = answer.is_none();
             *got.lock().unwrap() = Some(answer);
@@ -612,6 +613,7 @@ fn question_blocks_op_thread_not_hub() {
             there: THERE,
             mismatched: false,
             free_name: "a (2).txt".into(),
+            limit: None,
         };
         let answer = ctl.ask(vec![conflict]);
         let cancelled = answer.is_none();
