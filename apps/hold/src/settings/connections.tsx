@@ -897,6 +897,7 @@ function ConnectionForm({
                     type="password"
                     aria-label="Mot de passe"
                     placeholder={keeps ? KEPT_DOTS : undefined}
+                    data-kept={keeps || undefined}
                     value={password}
                     disabled={locked}
                     onChange={(e) => onPassword(e.target.value)}

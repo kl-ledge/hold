@@ -1915,6 +1915,11 @@
   flex: 1 1 auto;
   height: 34px;
 }
+/* the dots of a password Windows keeps: drawn in ink, as a password typed (mockup Reglages.dc.html, scene smb; review-qa n1) */
+.hold-conn-input[data-kept]::placeholder {
+  color: var(--at-ink);
+  opacity: 1;
+}
 .hold-conn-hint {
   font-size: 12px;
   line-height: 16px;
