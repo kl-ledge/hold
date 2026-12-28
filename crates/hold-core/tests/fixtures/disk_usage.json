@@ -46,7 +46,8 @@
     "unreadable": 0,
     "onlineOnly": 0,
     "stopped": false,
-    "gone": false
+    "gone": false,
+    "say": ""
   },
   "stopped": {
     "path": "D:\\Projets\\berth",
@@ -124,6 +125,7 @@
     "unreadable": 3,
     "onlineOnly": 2,
     "stopped": true,
-    "gone": false
+    "gone": false,
+    "say": ""
   }
 }

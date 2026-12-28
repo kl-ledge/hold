@@ -1624,8 +1624,13 @@ export type Content =
   /** It could not be read: the whole sentence. */
   | { kind: "failed"; message: string };
 
+/** What « Ouvrir dans le volet » opens in the measure: a row (or its cell), a copy of the doublons, or what is under its cursor. */
+export type UsageItem = { kind: "row"; row: number } | { kind: "copy"; group: number; copy: number } | { kind: "cursor" };
+
 /** Utilisation du disque (lot 8): the folder seen, its map and its list. Tab gives it the keyboard (decision 70), which Rust routes. */
 export interface DiskUsageView {
+  /** The entry asked for is gone from the disk: « « rushes » est introuvable : … »; empty otherwise. */
+  say: string;
   /** The folder seen: the one measured, or one below it. */
   path: string;
   /** The walk goes on: « Mesure… N fichiers » and « Arrêter ». */

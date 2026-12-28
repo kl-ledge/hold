@@ -10,7 +10,6 @@
 //! front comes (decision 201). Nothing can start a search before the page calls a command.
 
 use std::collections::BTreeSet;
-#[cfg(test)]
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -119,6 +118,20 @@ impl Dups {
     pub(super) fn token(&self) -> u64 {
         self.token
     }
+
+    /// The cursor goes on copy `copy` of group `group`; `None` when there is none.
+    pub(super) fn point(&mut self, group: usize, copy: usize) -> Option<()> {
+        self.outcome.as_ref()?.groups.get(group)?.files.get(copy)?;
+        self.cursor = (group, copy);
+        self.say = None;
+        Some(())
+    }
+
+    /// The path of the copy under the cursor.
+    pub(super) fn pointed(&self) -> Option<PathBuf> {
+        let group = self.outcome.as_ref()?.groups.get(self.cursor.0)?;
+        group.files.get(self.cursor.1).map(|c| c.path.clone())
+    }
 }
 
 /// The search, as the measure's pane will show it (PR 21).
@@ -225,6 +238,7 @@ impl Core {
             fx.stop_duplicates = Some(old.token);
         }
         usage.min = min;
+        usage.say = None;
         usage.dups = Some(Dups {
             token,
             min,
@@ -282,6 +296,7 @@ impl Core {
         if let Some(usage) = self.disk_usage.as_mut() {
             usage.stop_dups(&mut fx);
             usage.dups = None;
+            usage.say = None;
         }
         fx
     }
@@ -317,6 +332,7 @@ impl Core {
     pub(super) fn duplicates_key(&mut self, action: Action, page: i64) -> Option<Effects> {
         let d = self.disk_usage.as_ref()?.dups.as_ref()?;
         let cursor = d.cursor;
+        self.disk_usage.as_mut()?.say = None;
         match action {
             Action::Up => self.duplicates_move(-1),
             Action::Down => self.duplicates_move(1),
@@ -327,8 +343,8 @@ impl Core {
             Action::Mark => self.duplicates_toggle(cursor.0, cursor.1),
             Action::Delete => return Some(self.duplicates_recycle()),
             Action::SearchStop => return Some(self.duplicates_close()),
-            // (Tab and Ctrl Maj U are the measure's; Entrée and Retour arrière do nothing here)
-            Action::OtherPane | Action::DiskUsage => return None,
+            // (Tab, Ctrl Maj U and Ctrl ↑ are the measure's; Entrée and Retour arrière do nothing here)
+            Action::OtherPane | Action::DiskUsage | Action::TabOpenUnderCursor => return None,
             _ => {}
         }
         Some(Effects::default())
@@ -367,6 +383,9 @@ impl Core {
     /// Space on a copy: marks it, or unmarks it. A copy of Windows or of a program is refused,
     /// and so is the last copy of a group not marked yet.
     pub fn duplicates_toggle(&mut self, group: usize, copy: usize) {
+        if let Some(usage) = self.disk_usage.as_mut() {
+            usage.say = None;
+        }
         let Some(d) = self.disk_usage.as_mut().and_then(|u| u.dups.as_mut()) else {
             return;
         };

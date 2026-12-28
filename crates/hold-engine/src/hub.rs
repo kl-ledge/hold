@@ -1438,6 +1438,18 @@ impl Inner {
             let sink: Arc<dyn UsageSink> = Arc::new(UsageTo(self.me.clone()));
             measurer.start(job.token, job.root, sink);
         }
+        if let Some(job) = fx.usage_there {
+            // (a thread of its own: a share that does not answer holds nothing else)
+            let me = self.me.clone();
+            let _ = std::thread::Builder::new()
+                .name("hold-usage-there".into())
+                .spawn(move || {
+                    let there = crate::disk_usage::still_there(&job.path);
+                    if let Some(inner) = me.upgrade() {
+                        inner.intent(move |core| core.on_usage_there(job.check, there));
+                    }
+                });
+        }
         if let (Some(measurer), Some(token)) = (&self.measurer, fx.stop_duplicates) {
             measurer.stop_duplicates(token);
         }

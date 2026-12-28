@@ -114,6 +114,7 @@ fn main() {
             "advanced_stop",
             "disk_usage_enter",
             "disk_usage_up",
+            "disk_usage_open",
             "disk_usage_stop",
             "group_by",
             "group_toggle",
