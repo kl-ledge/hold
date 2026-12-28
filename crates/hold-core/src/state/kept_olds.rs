@@ -22,6 +22,9 @@ pub struct KeptOldGroup {
     pub connection: String,
     /// Its connection's name, the group's title: `vps-prod`.
     pub name: String,
+    /// Its connection was deleted: Hold cannot reach the server any more, « Supprimer… » and
+    /// « Ouvrir le dossier » do nothing (how it shows awaits a maquette).
+    pub connection_gone: bool,
     /// The most recent first.
     pub items: Vec<KeptOldView>,
 }
@@ -60,11 +63,14 @@ pub(super) struct KeptOldsState {
     pub(super) asked: Option<KeptAsked>,
     /// The deletions started from it.
     pub(super) deleting: Vec<(OpId, KeptAsked)>,
+    /// `anciens.json` could not be read nor set aside: not written this launch.
+    pub(super) unwritable: bool,
 }
 
 impl Core {
     /// The list read from `anciens.json`, once at start; what this launch already kept stays.
     pub fn set_kept_olds(&mut self, read: KeptOlds) {
+        self.kept_olds.unwritable = read.unwritable;
         let mut list = read;
         for old in self.kept_olds.list.list() {
             list.add(old.clone());
@@ -75,6 +81,11 @@ impl Core {
     /// Changes each time the list does: the writer compares it.
     pub fn kept_olds_revision(&self) -> u64 {
         self.kept_olds.list.revision()
+    }
+
+    /// Whether `anciens.json` may be written: not when it could not be read nor set aside.
+    pub fn kept_olds_writable(&self) -> bool {
+        !self.kept_olds.unwritable
     }
 
     /// What `anciens.json` holds now.
@@ -120,6 +131,7 @@ impl Core {
                     None => o.replaced.clone(),
                 };
                 KeptOldGroup {
+                    connection_gone: found.is_none(),
                     connection: c.to_string(),
                     name: found.map_or_else(|| c.to_string(), |k| k.name.clone()),
                     items: (items.into_iter())
@@ -246,17 +258,28 @@ impl Core {
     pub(super) fn kept_delete_done(&mut self, op: OpId, outcome: &mut Outcome) -> Option<String> {
         let at = self.kept_olds.deleting.iter().position(|(o, _)| *o == op)?;
         let (_, asked) = self.kept_olds.deleting.remove(at);
-        let name = |p: &PathBuf| crate::path::file_name(p).unwrap_or_default().to_string();
-        let absent: Vec<String> = outcome.absent.iter().map(name).collect();
-        outcome.failed.retain(|f| !absent.contains(&f.name));
+        // (by its whole path: two old files of one copy share their name in two folders)
+        let absent: Vec<RemoteLocation> = (outcome.absent.iter())
+            .filter_map(|p| RemoteLocation::from_path(p))
+            .collect();
+        // one failure taken off per file already gone, of its name: another of that name
+        // that failed stays failed
+        for gone in &outcome.absent {
+            let name = crate::path::file_name(gone).unwrap_or_default();
+            if let Some(at) = outcome.failed.iter().position(|f| f.name == name) {
+                outcome.failed.remove(at);
+            }
+        }
         let failed: Vec<&str> = outcome.failed.iter().map(|f| f.name.as_str()).collect();
         let stopped = outcome.cancelled || outcome.fatal.is_some();
         for id in &asked.ids {
             let Some(old) = self.kept_olds.list.find(id) else {
                 continue;
             };
-            let gone = absent.iter().any(|a| a == old.name())
-                || (!stopped && !failed.contains(&old.name()));
+            let was_absent =
+                (absent.iter()).any(|a| a.connection == old.connection && a.path == old.path);
+            // (a failure of its name, though maybe another's: it stays, to be tried again)
+            let gone = was_absent || (!stopped && !failed.contains(&old.name()));
             if gone {
                 self.kept_olds.list.remove(id);
             }

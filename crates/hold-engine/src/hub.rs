@@ -759,6 +759,13 @@ impl Hub {
         lock(&self.inner.core).has_unfinished_ops()
     }
 
+    /// Whether quitting asked something: « Des copies sont en cours » or the question at
+    /// closing (PR 8b3), which a minimized window must show.
+    pub fn quit_asks(&self) -> bool {
+        let core = lock(&self.inner.core);
+        core.has_unfinished_ops() || core.closing_asked()
+    }
+
     /// Whether no operation nor question is under way ([`Core::at_rest`]).
     pub fn at_rest(&self) -> bool {
         lock(&self.inner.core).at_rest()
@@ -1223,7 +1230,7 @@ impl Inner {
         }
         if let Some((writer, offered)) = &self.kept_olds {
             let mut offered = lock(offered);
-            if core.kept_olds_revision() != *offered {
+            if core.kept_olds_revision() != *offered && core.kept_olds_writable() {
                 *offered = core.kept_olds_revision();
                 writer.offer(core.kept_olds_json());
             }

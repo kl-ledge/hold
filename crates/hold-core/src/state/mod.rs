@@ -192,7 +192,7 @@ pub use clip::{
     ClipJob, CopiedFrom, CopiedView, CopiedWhat, MenuAt, MenuChoice, MenuJob, MenuTarget,
     PropertiesJob,
 };
-pub use closing::{CloseChoice, CloseUnsentView};
+pub use closing::{CloseChoice, CloseUnsent, CloseUnsentView};
 pub use compare::{
     CompareChoices, CompareCounts, CompareEnd, CompareEndView, CompareJob, CompareLineView,
     CompareLines, CompareSideView, CompareView, SyncConfirmView, SyncPart, SyncPartView,

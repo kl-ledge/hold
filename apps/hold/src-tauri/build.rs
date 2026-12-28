@@ -71,7 +71,7 @@ fn main() {
             "op_delete_kept",
             "answer_close_unsent",
             "answer_close_unsent_abandon",
-            "close_unsent_cancel",
+            "close_unsent_shown",
             "context_menu",
             "agent_answer",
             "agent_later",

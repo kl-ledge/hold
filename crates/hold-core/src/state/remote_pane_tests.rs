@@ -440,6 +440,65 @@ fn kept_old_files_not_deleted_stay_on_the_list() {
     assert_eq!(kept_ids(&core)[0].1, vec![id]);
 }
 
+/// Two old files of one name in two folders, one already gone, the other refused: only the one
+/// gone leaves the list, and the refusal stays said (review m2).
+#[test]
+fn kept_old_files_of_one_name_are_told_apart_by_their_path() {
+    let mut core = opened(vps(), RemoteKind::Sftp, "/var/www/site", vec![]);
+    let olds = crate::ops::Outcome {
+        kept_old: vec![
+            PathBuf::from("<sftp c1>/site/a/.index.html.hold-1-ancien"),
+            PathBuf::from("<sftp c1>/site/b/.index.html.hold-1-ancien"),
+        ],
+        ..Default::default()
+    };
+    core.on_op_done(crate::ops::OpId(900), olds);
+    let ids = kept_ids(&core)[0].1.clone();
+    core.kept_old_delete(&ids);
+    let shown = core.snapshot().dialog.unwrap().shown;
+    let fx = core.dialog_submit("", crate::ops::OnConflict::default(), false, shown);
+    let failure = |message: &str| crate::ops::Failure {
+        name: ".index.html.hold-1-ancien".into(),
+        message: message.into(),
+        check: None,
+    };
+    let done = crate::ops::Outcome {
+        failed: vec![failure("introuvable"), failure("accès refusé")],
+        absent: vec![PathBuf::from("<sftp c1>/site/a/.index.html.hold-1-ancien")],
+        ..Default::default()
+    };
+    let job = fx.ops[0].id;
+    core.on_op_lanes(
+        job,
+        crate::ops::queue::Lanes {
+            connections: vec![C1],
+            ..Default::default()
+        },
+    );
+    core.on_op_done(job, done);
+    assert_eq!(
+        kept_ids(&core)[0].1,
+        vec!["c1:/site/b/.index.html.hold-1-ancien"]
+    );
+}
+
+/// A deleted connection's old files stay listed, said unreachable (review m4).
+#[test]
+fn kept_old_files_of_a_deleted_connection_say_it() {
+    let mut core = opened(vps(), RemoteKind::Sftp, "/var/www/site", vec![]);
+    let gone = crate::ops::Outcome {
+        kept_old: vec![PathBuf::from("<sftp c9>/etc/.a.hold-1-ancien")],
+        ..Default::default()
+    };
+    core.on_op_done(crate::ops::OpId(900), put_aside(&[".a.hold-1-ancien"]));
+    core.on_op_done(crate::ops::OpId(901), gone);
+    let groups = core.snapshot().kept_old;
+    let gone: Vec<(String, bool)> = (groups.into_iter())
+        .map(|g| (g.connection, g.connection_gone))
+        .collect();
+    assert_eq!(gone, [("c1".into(), false), ("c9".into(), true)]);
+}
+
 /// « Ouvrir le dossier »: the server's folder in the active pane.
 #[test]
 fn opening_a_kept_old_file_s_folder_goes_there() {

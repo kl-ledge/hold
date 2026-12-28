@@ -482,6 +482,8 @@ pub(crate) struct Ops {
     pub(super) closing: Option<super::closing::Closing>,
     /// Every copy of it answered: the next [`Core::quit`] goes past it.
     pub(super) closing_answered: bool,
+    /// The view shows the question at closing (PR 9): until then it is not asked.
+    pub(super) close_unsent_shown: bool,
     /// The editions an earlier Hold kept, and the window « Modifications non renvoyées ».
     pub(super) unsent: super::unsent::UnsentState,
 }
@@ -2193,6 +2195,7 @@ impl Core {
                 .unwrap_or_else(|| words::done_detail(&op.work, &op.title));
             op.result = Some(format!("{done} · {absent}"));
         }
+        self.closing_op_done(id, &mut fx);
         self.close_when_free(&mut fx);
         fx
     }

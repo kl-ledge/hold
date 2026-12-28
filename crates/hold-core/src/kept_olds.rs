@@ -56,6 +56,9 @@ impl KeptOld {
 pub struct KeptOlds {
     list: Vec<KeptOld>,
     revision: u64,
+    /// The file was there but could not be read, nor set aside: this launch must not write
+    /// over it (the list it holds would be lost).
+    pub unwritable: bool,
 }
 
 impl KeptOlds {
@@ -125,7 +128,11 @@ impl KeptOlds {
                 })
             })
             .collect();
-        Some(Self { list, revision: 0 })
+        Some(Self {
+            list,
+            revision: 0,
+            unwritable: false,
+        })
     }
 }
 
@@ -144,18 +151,33 @@ struct Item {
     at: u64,
 }
 
-/// Reads the list at `path`: empty when there is no file; a damaged file is set aside beside it
-/// (`<name>.bad-<secs>`), never written over, and the list starts empty. The note says what
-/// happened, for the log.
+/// Reads the list at `path`: empty when there is no file; a damaged or unreadable file is set
+/// aside beside it (`<name>.bad-<secs>`), never written over, and the list starts empty; one
+/// that cannot be set aside either is not written this launch ([`KeptOlds::unwritable`]). The
+/// note says what happened, for the log.
 pub fn load(path: &Path) -> (KeptOlds, Option<String>) {
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
         Err(e) if e.kind() == ErrorKind::NotFound => return (KeptOlds::default(), None),
         Err(e) => {
-            return (
-                KeptOlds::default(),
-                Some(format!("anciens: {} unreadable: {e}", path.display())),
-            );
+            return match set_aside(path) {
+                Ok(backup) => (
+                    KeptOlds::default(),
+                    Some(format!(
+                        "anciens: unreadable ({e}), moved to {}",
+                        backup.display()
+                    )),
+                ),
+                Err(moved) => (
+                    KeptOlds {
+                        unwritable: true,
+                        ..KeptOlds::default()
+                    },
+                    Some(format!(
+                        "anciens: unreadable ({e}) and could not be moved aside ({moved}): not written this launch"
+                    )),
+                ),
+            };
         }
     };
     if let Some(list) = KeptOlds::from_json(&bytes) {
@@ -240,5 +262,22 @@ mod tests {
         assert!(note.unwrap().starts_with("anciens: damaged, moved to"));
         assert!(!path.exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A file there but unreadable is set aside, never written over (review m3): here a folder
+    /// in its place, which cannot be read as a file.
+    #[test]
+    fn an_unreadable_list_is_set_aside() {
+        let dir =
+            std::env::temp_dir().join(format!("hold-anciens-unreadable-{}", std::process::id()));
+        let path = dir.join("anciens.json");
+        std::fs::create_dir_all(path.join("x")).unwrap();
+        let (list, note) = load(&path);
+        assert!(list.list().is_empty() && !list.unwritable);
+        assert!(note.unwrap().contains("unreadable"));
+        assert!(!path.exists(), "moved aside");
+        let aside: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().collect();
+        assert_eq!(aside.len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

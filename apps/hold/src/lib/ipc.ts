@@ -335,26 +335,26 @@ export const keptOldOpenFolder = (id: string) => intent<void>("kept_old_open_fol
 export const opDeleteKept = (op: number, kind: "sources" | "olds") => intent<void>("op_delete_kept", { op, kind });
 
 /**
- * The question at closing: « Renvoyer » (`send`), « Garder la copie » (`keep`), « Abandonner les changements »
- * (`abandon`, confirmed with `answerCloseUnsentAbandon`).
- * @param ids - The copies answered: one, or all of them.
+ * The question at closing, one window for all the copies: « Tout renvoyer » (`send`), « Garder les copies » (`keep`,
+ * also Escape and the cross), « Abandonner les changements… » (`abandon`, confirmed with `answerCloseUnsentAbandon`).
  * @param choice - The answer.
  * @returns The command's pending result.
  */
-export const answerCloseUnsent = (ids: string[], choice: "send" | "keep" | "abandon") => intent<void>("answer_close_unsent", { ids, choice });
+export const answerCloseUnsent = (choice: "send" | "keep" | "abandon") => intent<void>("answer_close_unsent", { choice });
 
 /**
  * The confirmation of « Abandonner les changements ».
- * @param confirmed - Confirmed, else back to the question.
+ * @param confirmed - Confirmed, else « Annuler », back to the question.
  * @returns The command's pending result.
  */
 export const answerCloseUnsentAbandon = (confirmed: boolean) => intent<void>("answer_close_unsent_abandon", { confirmed });
 
 /**
- * The question at closing's cross, or Escape: Hold does not close.
+ * The view shows the question at closing (at its start): until it says so, Hold closes without asking, the copies of
+ * F4 not sent coming back at the next launch.
  * @returns The command's pending result.
  */
-export const closeUnsentCancel = () => intent<void>("close_unsent_cancel");
+export const closeUnsentShown = () => intent<void>("close_unsent_shown");
 
 /**
  * « Pause » on a card.

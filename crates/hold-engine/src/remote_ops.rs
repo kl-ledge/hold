@@ -280,8 +280,9 @@ fn run_remote(this: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
                         break;
                     }
                     // (already gone: a failure as before, and said, for the old files a
-                    // replacement kept, which the list takes as deleted — PR 8b3)
-                    Err(e @ RemoteError::NotFound) => {
+                    // replacement kept, which the list takes as deleted — PR 8b3. Only the
+                    // item itself: a file inside it gone meanwhile is a failure of the item)
+                    Err(e @ RemoteError::NotFound) if matches!(session.stat(&at), Ok(None)) => {
                         outcome.failed.push(failure(name, &e));
                         outcome.absent.push(path.clone());
                     }

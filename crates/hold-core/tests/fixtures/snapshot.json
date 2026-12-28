@@ -1195,8 +1195,7 @@
     "trial": null
   },
   "keptOld": [],
-  "closeUnsent": [],
-  "closeUnsentAbandon": [],
+  "closeUnsent": null,
   "offeredKinds": [],
   "connectionsSettings": false,
   "ops": {

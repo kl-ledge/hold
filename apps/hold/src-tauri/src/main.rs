@@ -123,7 +123,7 @@ fn main() {
             commands::ops::op_delete_kept,
             commands::ops::answer_close_unsent,
             commands::ops::answer_close_unsent_abandon,
-            commands::ops::close_unsent_cancel,
+            commands::ops::close_unsent_shown,
             commands::ops::context_menu,
             commands::agents::agent_answer,
             commands::agents::agent_later,

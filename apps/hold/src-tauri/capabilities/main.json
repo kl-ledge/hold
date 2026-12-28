@@ -80,7 +80,7 @@
     "allow-op-delete-kept",
     "allow-answer-close-unsent",
     "allow-answer-close-unsent-abandon",
-    "allow-close-unsent-cancel",
+    "allow-close-unsent-shown",
     "allow-context-menu",
     "allow-agent-answer",
     "allow-agent-later",

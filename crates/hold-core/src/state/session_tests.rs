@@ -1802,83 +1802,113 @@ fn edited_not_sent(core: &mut Core) -> PathBuf {
     dir
 }
 
-/// Closing with a copy not sent asks first (spec l.398): « Garder la copie » closes, the copy
-/// kept for the next launch; Escape does not close.
+/// The question at closing, if asked.
+fn closing(core: &Core) -> Option<crate::state::CloseUnsent> {
+    core.snapshot().close_unsent
+}
+
+/// Closing with a copy not sent asks first, in one window (spec l.398, maquette
+/// `fermeture-non-renvoyes`): « Garder la copie », as Escape and the cross, closes, the copy kept
+/// for the next launch.
 #[test]
 fn closing_with_a_copy_not_sent_asks_first() {
     let (mut core, _) = core();
     let dir = edited_not_sent(&mut core);
-    let id = dir.to_string_lossy().into_owned();
+    core.close_unsent_shown();
     let fx = core.act(crate::keymap::Action::Quit, 10, 1);
     assert!(!fx.quit);
-    let s = core.snapshot();
+    let asked = closing(&core).expect("asked");
+    assert!(!asked.sending && !asked.abandon);
+    let copy = &asked.copies[0];
     assert_eq!(
-        s.close_unsent,
-        vec![crate::state::CloseUnsentView {
-            id: id.clone(),
-            file: "site.css".into(),
-            server: "vps-prod".into(),
-            text: "site.css modifié n'a pas été renvoyé à vps-prod.".into(),
-        }]
+        (copy.file.as_str(), copy.server.as_str(), copy.text.as_str()),
+        (
+            "site.css",
+            "vps-prod",
+            "site.css modifié n'a pas été renvoyé à vps-prod."
+        )
     );
-    core.close_unsent_cancel();
-    assert!(core.snapshot().close_unsent.is_empty());
+    assert_eq!(copy.to, "sftp://vps-prod/var/www/css/site.css");
+    assert_eq!(copy.copy, dir.join("site.css").to_string_lossy());
+    assert!(!copy.modified.is_empty());
     assert!(
         !core.act(crate::keymap::Action::Quit, 10, 1).quit,
-        "asked again"
+        "still asked"
     );
-    let fx = core.answer_close_unsent(std::slice::from_ref(&id), crate::state::CloseChoice::Keep);
+    let fx = core.answer_close_unsent(crate::state::CloseChoice::Keep);
     assert!(fx.quit);
     assert!(fx.ops.is_empty(), "nothing deleted, nothing sent");
+    assert!(core.editions_open().iter().any(|e| e.dir == dir), "kept");
 }
 
-/// « Renvoyer » sends the copy, and Hold closes through « Des copies sont en cours », which
-/// the send keeps open; with nothing to send, Hold closes at once.
+/// « Renvoyer » sends the copies, the window saying so with its buttons off, and Hold closes
+/// once the sends are over, a failed one included: its copy comes back at the next launch
+/// (owner's decision 1).
 #[test]
-fn closing_answered_send_sends_then_closes_as_with_copies() {
+fn closing_answered_send_sends_then_closes_even_if_a_send_fails() {
     let (mut core, _) = core();
-    let dir = edited_not_sent(&mut core);
-    let id = dir.to_string_lossy().into_owned();
+    edited_not_sent(&mut core);
+    core.close_unsent_shown();
     core.act(crate::keymap::Action::Quit, 10, 1);
-    let fx = core.answer_close_unsent(&[id], crate::state::CloseChoice::Send);
+    let fx = core.answer_close_unsent(crate::state::CloseChoice::Send);
     assert!(!fx.quit);
-    assert!(matches!(fx.ops[0].work, crate::ops::Work::SendBack { .. }));
-    assert_eq!(
-        core.snapshot().dialog.map(|d| d.title).as_deref(),
-        Some("Des copies sont en cours")
+    let op = sent(&mut core, &fx);
+    let asked = closing(&core).expect("shown while it sends");
+    assert!(asked.sending && asked.copies[0].sending);
+    assert!(
+        core.snapshot().dialog.is_none(),
+        "not « Des copies sont en cours »"
     );
-    assert!(core.snapshot().close_unsent.is_empty());
+    // answers are off meanwhile
+    assert!(
+        core.answer_close_unsent(crate::state::CloseChoice::Keep)
+            .ops
+            .is_empty()
+    );
+    assert!(closing(&core).is_some());
+    let failed = crate::ops::Outcome {
+        failed: vec![crate::ops::Failure {
+            name: "site.css".into(),
+            message: "vps-prod ne répond pas".into(),
+            check: None,
+        }],
+        ..Default::default()
+    };
+    let fx = core.on_op_done(op, failed);
+    assert!(fx.quit);
+    assert!(closing(&core).is_none());
 }
 
-/// « Abandonner les changements » asks for a confirmation; confirmed, the copy's folder goes
-/// to the recycle bin and Hold closes once that is done; not confirmed, back to the question.
+/// « Abandonner les changements… » asks for a confirmation; « Annuler » goes back to the
+/// question; confirmed, the copies' folders go to the recycle bin and Hold closes once they are
+/// there, not through « Des copies sont en cours » (review m1).
 #[test]
-fn closing_answered_abandon_confirms_then_bins_the_copy() {
+fn closing_answered_abandon_confirms_then_bins_the_copies() {
     let (mut core, _) = core();
     let dir = edited_not_sent(&mut core);
-    let id = dir.to_string_lossy().into_owned();
+    core.close_unsent_shown();
     core.act(crate::keymap::Action::Quit, 10, 1);
-    let fx = core.answer_close_unsent(
-        std::slice::from_ref(&id),
-        crate::state::CloseChoice::Abandon,
-    );
+    let fx = core.answer_close_unsent(crate::state::CloseChoice::Abandon);
     assert!(fx.ops.is_empty());
-    assert_eq!(core.snapshot().close_unsent_abandon, vec![id.clone()]);
+    assert!(closing(&core).unwrap().abandon);
     core.answer_close_unsent_abandon(false);
-    let s = core.snapshot();
-    assert!(s.close_unsent_abandon.is_empty());
-    assert_eq!(s.close_unsent.len(), 1, "back to the question");
-    core.answer_close_unsent(
-        std::slice::from_ref(&id),
-        crate::state::CloseChoice::Abandon,
-    );
+    assert!(!closing(&core).unwrap().abandon, "back to the question");
+    core.answer_close_unsent(crate::state::CloseChoice::Abandon);
     let fx = core.answer_close_unsent_abandon(true);
     let crate::ops::Work::Recycle { sources } = &fx.ops[0].work else {
         panic!("{:?}", fx.ops[0].work);
     };
     assert_eq!(sources[0].path, dir);
+    assert!(!fx.quit, "once binned");
     assert!(core.editions_open().is_empty());
-    assert!(core.snapshot().close_unsent.is_empty());
+    assert!(
+        core.snapshot().dialog.is_none(),
+        "{:?}",
+        core.snapshot().dialog
+    );
+    let bin = fx.ops[0].id;
+    core.on_op_lanes(bin, crate::ops::queue::Lanes::default());
+    assert!(core.on_op_done(bin, crate::ops::Outcome::default()).quit);
 }
 
 /// A copy sent as it was saved is not asked about: Hold closes at once.
@@ -1899,5 +1929,72 @@ fn closing_with_every_copy_sent_does_not_ask() {
         to: www("/var/www/css/site.css"),
     };
     send_done(&mut core, op, to);
+    core.close_unsent_shown();
     assert!(core.act(crate::keymap::Action::Quit, 10, 1).quit);
+}
+
+/// Until the view says it shows the question at closing (PR 9), Hold closes as before, « Quitter »
+/// and Alt F4 alike (the same action): the copy not sent stays, for « Modifications non
+/// renvoyées » at the next launch.
+#[test]
+fn closing_without_the_view_s_question_closes_and_keeps_the_copy() {
+    let (mut core, _) = core();
+    let dir = edited_not_sent(&mut core);
+    let fx = core.act(crate::keymap::Action::Quit, 10, 1);
+    assert!(fx.quit);
+    assert!(fx.ops.is_empty(), "nothing sent, nothing binned");
+    assert!(closing(&core).is_none());
+    assert!(!core.closing_asked());
+    assert!(core.editions_open().iter().any(|e| e.dir == dir), "kept");
+}
+
+/// « Abandonner » answered, then a save in the editor sends the copy: the confirmation does not
+/// bin what the send reads (review M2), and a new « Abandonner » is refused while it goes; the
+/// copy's `sending` says why.
+#[test]
+fn closing_abandon_confirmed_after_a_save_does_not_bin_a_copy_being_sent() {
+    let (mut core, _) = core();
+    let dir = edited_not_sent(&mut core);
+    core.close_unsent_shown();
+    core.act(crate::keymap::Action::Quit, 10, 1);
+    core.answer_close_unsent(crate::state::CloseChoice::Abandon);
+    let fx = core.on_edition_saved(&dir);
+    sent(&mut core, &fx);
+    let fx = core.answer_close_unsent_abandon(true);
+    assert!(fx.ops.is_empty(), "{:?}", fx.ops);
+    assert!(!fx.quit);
+    let asked = closing(&core).unwrap();
+    assert!(asked.copies[0].sending && !asked.abandon);
+    core.answer_close_unsent(crate::state::CloseChoice::Abandon);
+    assert!(!closing(&core).unwrap().abandon);
+}
+
+/// The old file a send back put aside joins « Anciens fichiers gardés » (review M1).
+#[test]
+fn the_old_file_a_send_back_put_aside_is_listed() {
+    let (mut core, _) = core();
+    let (dir, id) = f4_received(&mut core);
+    core.on_op_done(
+        id,
+        crate::ops::Outcome {
+            copy: Some(dir.join("site.css")),
+            ..Default::default()
+        },
+    );
+    let fx = core.on_edition_saved(&dir);
+    let op = sent(&mut core, &fx);
+    core.on_op_done(
+        op,
+        crate::ops::Outcome {
+            send_back: Some(crate::ops::SendBackEnd::Sent {
+                to: www("/var/www/css/site.css"),
+            }),
+            kept_old: vec![www("/var/www/css/.site.css.hold-3f9a0c1e-ancien")],
+            ..Default::default()
+        },
+    );
+    let groups = core.snapshot().kept_old;
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].name, "vps-prod");
+    assert_eq!(groups[0].items[0].name, ".site.css.hold-3f9a0c1e-ancien");
 }

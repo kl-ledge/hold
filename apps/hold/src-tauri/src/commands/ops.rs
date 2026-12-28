@@ -241,27 +241,26 @@ pub fn op_delete_kept(app: AppHandle, op: OpId, kind: hold_core::ops::view::Kept
     hub(&app).intent(move |core| core.op_delete_kept(op, kind));
 }
 
-/// The question at closing (PR 8b3): « Renvoyer », « Garder la copie », « Abandonner les
-/// changements » for the copies `ids` (one, or all of them).
+/// The question at closing (PR 8b3, one window for all the copies): « Tout renvoyer » (`send`),
+/// « Garder les copies » (`keep`, also Escape and the cross), « Abandonner les changements… »
+/// (`abandon`, then its confirmation).
 #[tauri::command]
-pub fn answer_close_unsent(
-    app: AppHandle,
-    ids: Vec<String>,
-    choice: hold_core::state::CloseChoice,
-) {
-    hub(&app).intent(move |core| core.answer_close_unsent(&ids, choice));
+pub fn answer_close_unsent(app: AppHandle, choice: hold_core::state::CloseChoice) {
+    hub(&app).intent(move |core| core.answer_close_unsent(choice));
 }
 
-/// The confirmation of « Abandonner les changements »: confirmed, or back to the question.
+/// The confirmation of « Abandonner les changements »: confirmed, or « Annuler », back to the
+/// question.
 #[tauri::command]
 pub fn answer_close_unsent_abandon(app: AppHandle, confirmed: bool) {
     hub(&app).intent(move |core| core.answer_close_unsent_abandon(confirmed));
 }
 
-/// The question at closing's cross, or Escape: Hold does not close.
+/// The view shows the question at closing (PR 9, at its start): from now on, closing with a
+/// copy of F4 not sent asks it; until then Hold closes as before.
 #[tauri::command]
-pub fn close_unsent_cancel(app: AppHandle) {
-    hub(&app).intent(|core| core.close_unsent_cancel());
+pub fn close_unsent_shown(app: AppHandle) {
+    hub(&app).intent(|core| core.close_unsent_shown());
 }
 
 /// A right-click on tab `tab`'s list drawn at `generation` (`at`: a row, under the rows), or
