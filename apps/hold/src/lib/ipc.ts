@@ -262,6 +262,55 @@ export const answerSendBack = (op: number, choice: SendBackChoice | null) => int
 export const answerStreams = (op: number, anyway: boolean) => intent<void>("answer_streams", { op, anyway });
 
 /**
+ * « Renvoyer… » on « Modifications non renvoyées »: sent as a save is.
+ * @param id - The item shown.
+ * @returns The command's pending result.
+ */
+export const unsentSend = (id: string) => intent<void>("unsent_send", { id });
+
+/**
+ * « Ouvrir la copie » (an edition), « Ouvrir le dossier » (a folder without a journal).
+ * @param id - The item shown.
+ * @returns The command's pending result.
+ */
+export const unsentOpen = (id: string) => intent<void>("unsent_open", { id });
+
+/**
+ * « Ouvrir le dossier »: the edition's folder in the active pane.
+ * @param id - The item shown.
+ * @returns The command's pending result.
+ */
+export const unsentOpenFolder = (id: string) => intent<void>("unsent_open_folder", { id });
+
+/**
+ * « Abandonner… », « Supprimer le dossier… »: asks first (the question `unsentAbandon`).
+ * @param id - The item shown.
+ * @returns The command's pending result.
+ */
+export const unsentAbandon = (id: string) => intent<void>("unsent_abandon", { id });
+
+/**
+ * The answer to `unsentAbandon`.
+ * @param id - The item asked about.
+ * @param confirmed - « Abandonner » or « Supprimer », else « Annuler ».
+ * @returns The command's pending result.
+ */
+export const answerUnsentAbandon = (id: string, confirmed: boolean) => intent<void>("answer_unsent_abandon", { id, confirmed });
+
+/**
+ * « Garder pour plus tard »: this item only, until the next start.
+ * @param id - The item shown.
+ * @returns The command's pending result.
+ */
+export const unsentLater = (id: string) => intent<void>("unsent_later", { id });
+
+/**
+ * The window's cross, or Escape: this item and all the next ones, until the next start.
+ * @returns The command's pending result.
+ */
+export const unsentLaterAll = () => intent<void>("unsent_later_all");
+
+/**
  * « Pause » on a card.
  * @param id - The operation.
  * @returns The command's pending result.

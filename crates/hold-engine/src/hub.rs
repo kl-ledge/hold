@@ -625,6 +625,8 @@ impl Hub {
         // the copies an earlier Hold left cut off (lot 8)
         if let Some(ops) = &inner.ops {
             ops.find_interrupted();
+            // and the editions of F4 it kept (PR 8b2)
+            ops.find_unsent();
         }
         let weak = Arc::downgrade(&inner);
         let _ = std::thread::Builder::new()
@@ -1440,6 +1442,10 @@ impl Inner {
         for journal in &fx.cut_discard {
             ops.discard(journal.clone());
         }
+        for dir in &fx.unsent_settle {
+            ops.settle_unsent(dir.clone());
+        }
+
         for job in &fx.dest_checks {
             ops.check_dest(job.clone());
         }
@@ -2719,6 +2725,15 @@ impl OpSink for OpsTo {
     fn interrupted(&self, found: Vec<hold_core::ops::CutCopy>) {
         if !found.is_empty() {
             self.intent(move |core| core.on_interrupted(found));
+        }
+    }
+
+    fn unsent(&self, found: Vec<hold_core::state::UnsentFound>) {
+        if !found.is_empty() {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0));
+            self.intent(move |core| core.on_unsent(found, now));
         }
     }
     fn link_check(&self, id: u64, facts: hold_core::links::LinkFacts) {

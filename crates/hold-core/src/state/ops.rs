@@ -465,6 +465,8 @@ pub(crate) struct Ops {
     undo_delete: Option<UndoDelete>,
     /// The files of servers being changed with F4, each sent back at its saves.
     pub(super) editing: Vec<super::editing::Editing>,
+    /// The editions an earlier Hold kept, and the window « Modifications non renvoyées ».
+    pub(super) unsent: super::unsent::UnsentState,
 }
 
 /// A Ctrl Z waiting for the « Supprimer définitivement » window (sources distantes).
@@ -2315,6 +2317,7 @@ impl Core {
         }
         if let Work::SendBack { .. } = &work {
             self.edition_sent(id, outcome.send_back.as_ref(), &mut fx);
+            self.unsent_sent(id, outcome.send_back.as_ref(), &mut fx);
         }
         let opened = match &work {
             Work::OpenMember { member, .. } => Some(member.name().to_string()),
@@ -2899,7 +2902,9 @@ impl Core {
             cards,
             waiting,
             indicator: indicator.or(cuts_only),
-            question: question.map(|q| self.question_view(q)),
+            question: self
+                .unsent_question()
+                .or_else(|| question.map(|q| self.question_view(q))),
             asked_by: agents.and_then(|q| self.agents.name_of(q.op())),
             asked_for: (agents.filter(|q| !matches!(q, Question::Approval { .. })))
                 .and_then(|q| Some(self.agents.op(q.op())?.words.asks.tip.clone())),
