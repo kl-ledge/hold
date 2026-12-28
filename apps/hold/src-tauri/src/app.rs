@@ -123,6 +123,15 @@ fn editions_dir_in(local: &Path, debug: bool) -> PathBuf {
         .join("Édition")
 }
 
+/// The folder of the journals of the copies to a server (sources distantes, « Coupure pendant
+/// la publication »): `%LOCALAPPDATA%\dev.hold.app\journal-distant`, beside the copies' journal
+/// and out of the installer's folder, which an update empties: what a cut left is settled when
+/// the server's session opens again, after a restart too. Without %LOCALAPPDATA% nothing is
+/// noted.
+fn remote_journals_dir() -> Option<PathBuf> {
+    thumbs_dir()?.parent().map(|d| d.join("journal-distant"))
+}
+
 /// The remote sources (sources distantes): what this Hold speaks (`hold-remote`), where Enter
 /// receives a server's file before opening it, where F4 receives one to change it, and where a
 /// copy from one server to another passes. They are opened only for the kinds offered.
@@ -136,6 +145,7 @@ fn remote_config(temp: &Arc<TempDir>) -> RemoteConfig {
             free: free(),
         }),
         editions: editions_dir().map(Editions::new),
+        journals: remote_journals_dir(),
         // (in this Hold's own temporary folder: what one that ended badly left goes with it)
         scratch: Some(Scratch {
             dir: temp.path().to_path_buf(),
