@@ -125,6 +125,7 @@ Le compte, le mot de passe et l'adresse de chaque serveur sont donnés à celui 
 | 5.0 | Installer le build (sans aucune case de composant dans v0.9.12), puis le désinstaller | `hold-s3.exe` est dans le dossier de `hold.exe`, et une connexion S3 s'ouvre sans la phrase du composant absent (maquette `composant-s3`) ; la désinstallation le retire | |
 | 5.1 | Connexion « Autre service compatible S3 », point d'accès MinIO, clés d'accès, « Retenir la clé secrète » | Ouverte ; la clé secrète est dans le Gestionnaire, pas dans `settings.json` | |
 | 5.2 | Accès par « Profil AWS » (`%USERPROFILE%\.aws`) | La liste des profils ; Hold ne copie pas les clés | |
+| 5.2b | Paramètres › Connexions › Nouvelle › Amazon S3 › « Profil AWS », avec le `.aws` de test | La liste montre les profils du `.aws` de test, sans erreur ni liste vide. Seule preuve possible : la CI ne lance pas la fenêtre, et Windows refuse une commande que l'ACL de Tauri n'autorise pas | |
 | 5.3 | Compte limité à un bucket, sans bucket indiqué | « Ce compte ne peut pas lister les buckets : indiquez le bucket dans la connexion. » | |
 | 5.4 | Bucket de 41 000 objets | « Lecture… 41 000 éléments · bucket s3 », la liste utilisable dès la première page ; maquette `Beaucoup` | |
 | 5.5 | Objet `photos/` non vide à côté du préfixe `photos/` | Ligne grisée « (objet photos/) » avec sa taille ; copié vers le disque : le conflit nommé, « Ignorer cet objet » par défaut | |
@@ -139,6 +140,11 @@ Le compte, le mot de passe et l'adresse de chaque serveur sont donnés à celui 
 | 5.12 | F6 depuis S3 sans `If-Match` | « Copie faite. Les … sources sur s3-compat sont gardées. » et « Supprimer les sources sur s3-compat… » | |
 | 5.13 | Date d'un fichier copié vers S3 puis revenu | La date d'origine (métadonnée `mtime`) | |
 | 5.14 | Liste refusée dans un sous-dossier, puis F8 sur le dossier | « Une partie de photos/ ne peut pas être lue : rien n'est supprimé. » | |
+| 5.15 | Clés d'accès, clé secrète fausse, avec puis sans bucket indiqué ; puis « Tester » | La connexion ne s'ouvre pas : « Clé secrète refusée par s3-compat. » et la clé est redemandée ; rien n'est retenu. « Tester » échoue avec les mêmes mots | |
+| 5.16 | Clés d'accès, identifiant de clé inconnu | « Clé d'accès refusée par s3-compat : vérifiez-la dans la connexion. », rien n'est redemandé, la connexion ne s'ouvre pas | |
+| 5.17 | « Profil AWS » dont la clé est refusée (fichier `.aws` de test) | « Clé du profil default refusée par s3-compat : vérifiez-la dans C:\Users\…\.aws\credentials. » (le chemin réel lu, seul en Geist Mono) ; aucune fenêtre de clé secrète | |
+| 5.18 | Bucket indiqué que le compte n'a pas le droit de lire | « Accès refusé : s3://s3-compat/<bucket> » en ligne d'alerte, la connexion ne s'ouvre pas | |
+| 5.19 | Même formulaire Amazon S3 : coller `s3://<bucket>` d'un bucket Amazon public existant (accès internet nécessaire : Hold envoie un seul `HEAD` à `s3.amazonaws.com`, sans compte) | La région se remplit seule, et c'est celle que rend `curl.exe -sI https://s3.amazonaws.com/<bucket>` (en-tête `x-amz-bucket-region`). Le nom du bucket ne s'écrit ni ici ni dans le rapport. Sans internet : non vérifié, avec la raison | |
 
 ## 6. TLS et certificat (FTPS, S3)
 
@@ -181,6 +187,23 @@ Le compte, le mot de passe et l'adresse de chaque serveur sont donnés à celui 
 | 8.4 | `Ctrl Maj F` avec 2 copies en cours | « 2 copies avec vps-prod sont en cours. », « Continuer les copies » par défaut | |
 | 8.5 | Après la déconnexion | Chaque onglet de la connexion revient au dernier dossier local ; Alt ← y revient en se reconnectant | |
 | 8.6 | Un serveur muet pendant qu'on navigue dans l'autre volet | La fenêtre répond ; seul l'onglet de ce serveur attend | |
+
+## 8b. Comparer deux fichiers (#48, dans la même release)
+
+| | Geste | Attendu | Vu |
+|---|---|---|---|
+| 8b.1 | Marquer exactement deux fichiers du disque, clic droit | « Comparer les deux fichiers », juste au-dessus de « Étiquette » ; il ouvre la comparaison des deux | |
+| 8b.2 | Clic droit sur un seul fichier, puis sur une sélection de deux éléments dont un dossier | Pas de « Comparer les deux fichiers » | |
+| 8b.3 | Paramètres › Raccourcis clavier, « Comparer deux fichiers par contenu » : lui donner une touche, l'essayer sur deux fichiers marqués | La touche ouvre la même comparaison | |
+
+## 8c. Palette et usage disque (#52, #53, #55, hors équipe : rien ne casse)
+
+Ces trois PR sont dans la release sans maquette ni revue de l'équipe. Ce passage dure cinq minutes et vérifie seulement que rien ne casse ; tout le reste de ces fonctions est « non vérifié, hors équipe ».
+
+| | Geste | Attendu | Vu |
+|---|---|---|---|
+| 8c.1 | Ctrl K dans la fenêtre principale, puis choisir une action sans risque dans la liste | La palette s'ouvre, l'action se lance, la palette se referme ; Échap la referme sans rien faire | |
+| 8c.2 | Ouvrir l'usage disque sur un lecteur, attendre le premier résultat, le refermer | Il s'ouvre, montre le lecteur, se referme, et le volet revient où il était | |
 
 ## 9. Mesures (règles du banc, `README.md`)
 
