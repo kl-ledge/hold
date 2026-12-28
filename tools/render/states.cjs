@@ -16,6 +16,8 @@ const sz = (text) => text.replace(/ (o|Ko|Mo|Go|To)$/, `${NBSP}$1`);
 const HIDDEN = 1;
 const up = ["..", "", "<HAUT>", "", "up", null, 0, null, null];
 const D = (name, date, hidden) => [name, "", "<DOSSIER>", date, "dir", null, hidden ? HIDDEN : 0, null, null];
+/** An S3 prefix: a folder with the flag ROW_PREFIX (16). */
+const prefix = (row) => row.map((v, k) => (k === 6 ? v | 16 : v));
 const F = (name, ext, size, date, hidden) => [name, ext, sz(size), date, "file", null, hidden ? HIDDEN : 0, null, null];
 
 // the drives of the mockup's popup (`drivesData()`): root, name, free, total, use, icon
@@ -617,6 +619,73 @@ const LOT3 = {
     s.prompt = "sftp://vps-prod/var/www/site>";
   },
   distantperdu: (s) => LOT3.distant(s, true),
+  // the right pane on aws-perso (Distant.dc.html, scene « s3 »): a bucket's prefixes as folders without a date, the
+  // region at the side, the alert of a folder renamed; `many`: 41 000 objects being read (Beaucoup.dc.html, scene
+  // « beaucoup »); `alert`: another alert line (the S3 component that does not answer: design-ux, e293890b). Returns
+  // its rows (`pages`)
+  distants3: (s, { many = false, alert } = {}) => {
+    LOT3.connexions(s);
+    s.connections.sessions[0] = { ...s.connections.sessions[0], id: "c2", name: "aws-perso" };
+    const pane = s.panes[1];
+    const base = "<s3 c2>";
+    const dirs = many ? ["cameras", "jardin"] : ["photos-famille", "2026", "12"];
+    const rows = many
+      ? [
+          up,
+          ...Array.from({ length: 17 }, (_, k) => {
+            const n = k + 1;
+            const day = n < 10 ? "1" : "2";
+            const hour = String(6 + n).padStart(2, "0");
+            return F(
+              `cam-01_2026-12-2${day}T${hour}-00-00`,
+              "jpg",
+              `${(2.1 + n / 10).toFixed(1).replace(".", ",")} Mo`,
+              `2${day}/12/2026 ${hour}:00`,
+            );
+          }),
+        ]
+      : [
+          up,
+          // (prefixes: the flag ROW_PREFIX, 16, a dashed folder)
+          prefix(D("Marché de Noël", "")),
+          prefix(D("Réveillon", "")),
+          F("IMG_4102", "jpg", "4,1 Mo", "21/12/2026 20:14"),
+          F("IMG_4103", "jpg", "3,8 Mo", "21/12/2026 20:14"),
+          F("IMG_4107", "heic", "2,6 Mo", "21/12/2026 20:15"),
+          F("VID_0098", "mp4", "18,9 Mo", "21/12/2026 20:16"),
+          F("carte-voeux", "pdf", "1,4 Mo", "22/12/2026 08:03"),
+          F("liste-cadeaux", "txt", "612 o", "22/12/2026 08:03"),
+        ];
+    pane.tabs[0] = { ...pane.tabs[0], title: dirs[dirs.length - 1], kind: "s3" };
+    const at = (k) => `${base}/${dirs.slice(0, k).join("/")}`;
+    pane.tab = {
+      ...pane.tab,
+      path: at(dirs.length),
+      drive: "aws-perso",
+      crumbs: [{ name: "aws-perso", path: `${base}/` }, ...dirs.map((name, k) => ({ name, path: at(k + 1) }))],
+      free: "s3 · eu-west-3",
+      rowCount: many ? 41_001 : rows.length,
+      received: many ? 1024 : rows.length,
+      listing: many ? "reading" : "ready",
+      cursor: many ? 0 : 1,
+      cursorName: many ? ".." : "Marché de Noël",
+      summary: many ? `Lecture… 41${NBSP}000 éléments · bucket s3` : `2 dossiers · 7 fichiers, 30,8${NBSP}Mo · bucket s3`,
+      favorite: false,
+      alert:
+        alert === undefined
+          ? many
+            ? null
+            : { before: "Un dossier S3 ne se renomme pas : copiez-le sous le nouveau nom, puis supprimez l'ancien.", subject: "", after: "" }
+          : alert,
+      history: [{ name: dirs[dirs.length - 1], path: at(dirs.length), step: 0 }],
+    };
+    s.prompt = `s3://aws-perso/${dirs.join("/")}>`;
+    const list = many ? (i) => (i === 0 ? up : rows[((i - 1) % 17) + 1]) : (i) => rows[i];
+    return { pages: { [pane.tab.id]: { rows: Array.from({ length: Math.min(pane.tab.rowCount, 1024) }, (_, i) => withKey(list(i), "details")) } } };
+  },
+  distantbeaucoup: (s) => LOT3.distants3(s, { many: true }),
+  distants3muet: (s) =>
+    LOT3.distants3(s, { alert: { before: "Le composant S3 de Hold ne répond pas : réinstallez Hold pour le réparer.", subject: "", after: "" } }),
   // « Connexion à vps-prod… » in the right pane (Distant.dc.html, scene « connexion »)
   distantconnexion: (s) => {
     LOT3.distant(s);
@@ -807,6 +876,24 @@ STATES.push(
     ops3: "distant",
     mockup: { file: "sources-distantes/Distant.dc.html", props: { scene: "sftp" }, themes: true },
   },
+  // remote sources, PR 11: a pane on an S3 bucket, 41 000 objects being read, the S3 component that does not answer
+  {
+    name: "distants3",
+    state: "normal",
+    split: true,
+    popupPane: "droit",
+    ops3: "distants3",
+    mockup: { file: "sources-distantes/Distant.dc.html", props: { scene: "s3" }, themes: true },
+  },
+  {
+    name: "distantbeaucoup",
+    state: "normal",
+    split: true,
+    popupPane: "droit",
+    ops3: "distantbeaucoup",
+    mockup: { file: "sources-distantes/Distant.dc.html", props: { scene: "beaucoup" }, themes: true },
+  },
+  { name: "distants3muet", state: "normal", split: true, popupPane: "droit", ops3: "distants3muet" },
   {
     name: "distantperdu",
     state: "normal",

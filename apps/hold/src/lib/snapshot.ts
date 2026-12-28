@@ -2141,6 +2141,8 @@ export const ROW_LINK = 2;
 export const ROW_MARKED = 4;
 /** Flag of a group's header (lot 8): the group is folded. */
 export const ROW_FOLDED = 8;
+/** Flag of a folder (`dir`) on S3: a prefix, drawn as a dashed folder (mockup `Distant.dc.html`, scene s3). */
+export const ROW_PREFIX = 16;
 
 /** « Regrouper par » (lot 8): a tab's grouping, `none` when not grouped. */
 export type GroupBy = "none" | "type" | "date" | "size" | "tag" | "git";
