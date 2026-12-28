@@ -23,6 +23,13 @@ pub const S3_MISSING_SHORT: &str = "Le composant S3 de Hold n'est pas installé.
 pub const S3_SILENT: &str =
     "Le composant S3 de Hold ne répond pas : réinstallez Hold pour le réparer.";
 
+/// Whether the installer lets one leave the component out (« Connexions S3 »). Not in v0.9.12:
+/// hold-s3.exe is always installed, so one missing is a fault, a file removed or quarantined,
+/// never a choice: it is said as a silent one, the card stays offered, and [`S3_CARD`] and
+/// [`S3_MISSING`] wait for the installer's box and its own validated scene (design-ux,
+/// 2026-12-28, qitem-20261228112304-e293890b). The two causes stay apart for the journal.
+pub const CHOSEN_AT_INSTALL: bool = false;
+
 /// Whether the program of a kind is installed: Windows looks beside hold.exe; the tests say.
 pub trait Components: Send + Sync {
     /// Whether `kind` can run here: always for a kind hold.exe carries itself.
@@ -70,7 +77,7 @@ impl ComponentView {
     /// The view of a component `installed` or not, `silent` at its last try.
     pub fn of(installed: bool, silent: bool) -> Self {
         let text = |s: &str| Some(s.to_string());
-        match (installed, silent) {
+        match (installed || !CHOSEN_AT_INSTALL, silent || !installed) {
             (false, _) => Self {
                 state: ComponentState::Missing,
                 card: text(S3_CARD),
@@ -98,13 +105,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_missing_component_says_what_to_do_a_silent_one_only_after_a_try() {
-        let missing = ComponentView::of(false, false);
-        assert_eq!(missing.state, ComponentState::Missing);
-        assert_eq!(missing.card.as_deref(), Some(S3_CARD));
-        assert_eq!(missing.line.as_deref(), Some(S3_MISSING));
-        assert_eq!(missing.short.as_deref(), Some(S3_MISSING_SHORT));
+    fn a_missing_component_is_said_as_a_silent_one_a_silent_one_only_after_a_try() {
+        // (v0.9.12: no box in the installer, a missing file is a fault)
+        assert_eq!(
+            ComponentView::of(false, false),
+            ComponentView::of(true, true)
+        );
         let mute = ComponentView::of(true, true);
+        assert_eq!(mute.state, ComponentState::Mute);
         assert_eq!((mute.card, mute.line), (None, None));
         assert_eq!(mute.short.as_deref(), Some(S3_SILENT));
         assert_eq!(

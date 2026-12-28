@@ -359,8 +359,14 @@ fn failure_line(
             return (line, None);
         }
         // (« Tester » says it short, to fit the form's bottom line)
+        // (v0.9.12: a missing component is a fault, said as a silent one)
+        TrialFailure::Refused(Refusal::ComponentMissing)
+            if !crate::remote::component::CHOSEN_AT_INSTALL =>
+        {
+            Refusal::ComponentSilent
+        }
         TrialFailure::Refused(Refusal::ComponentMissing) => {
-            return plain(crate::remote::component::S3_MISSING_SHORT);
+            return (plain(crate::remote::component::S3_MISSING_SHORT), None);
         }
         TrialFailure::Refused(refusal) => refusal,
         TrialFailure::Connect(super::ConnectError::Refused) => Refusal::SecretRefused,

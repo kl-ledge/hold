@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use super::tests::{Feed, dir, tab_view};
 use super::*;
-use crate::remote::component::{ComponentState, S3_CARD, S3_MISSING, S3_MISSING_SHORT, S3_SILENT};
+use crate::remote::component::{ComponentState, S3_SILENT};
 use crate::remote::{Components, Connection, ConnectionId, Refusal, RemoteKind, RemoteLocation};
 use crate::settings::Settings;
 
@@ -73,10 +73,11 @@ fn trial(core: &Core) -> (String, bool) {
 fn the_snapshot_says_whether_the_component_is_there() {
     let (mut core, beside) = world(false);
     let s3 = core.snapshot().connections.s3;
-    assert_eq!(s3.state, ComponentState::Missing);
-    assert_eq!(s3.card.as_deref(), Some(S3_CARD));
-    assert_eq!(s3.line.as_deref(), Some(S3_MISSING));
-    assert_eq!(s3.short.as_deref(), Some(S3_MISSING_SHORT));
+    // (v0.9.12: always installed, so a missing file is a fault: said as a silent component,
+    // the card offered, no line under the address)
+    assert_eq!(s3.state, ComponentState::Mute);
+    assert_eq!((s3.card.as_deref(), s3.line.as_deref()), (None, None));
+    assert_eq!(s3.short.as_deref(), Some(S3_SILENT));
     // installed meanwhile: read again when the cards show
     beside.0.store(true, Ordering::Relaxed);
     core.connection_kinds_shown();
@@ -91,7 +92,7 @@ fn without_the_component_an_s3_connection_does_not_open() {
     let fx = open(&mut core);
     assert!(fx.connect.is_empty(), "nothing started");
     assert_eq!(tab_view(&core).path, r"D:\Projets", "the tab stays");
-    assert_eq!(alert(&core).as_deref(), Some(S3_MISSING));
+    assert_eq!(alert(&core).as_deref(), Some(S3_SILENT));
     assert!(core.snapshot().connections.sessions.is_empty());
 }
 
@@ -100,10 +101,7 @@ fn the_component_is_read_again_before_an_s3_connection_opens() {
     let (mut core, beside) = world(true);
     beside.0.store(false, Ordering::Relaxed);
     assert!(open(&mut core).connect.is_empty());
-    assert_eq!(
-        core.snapshot().connections.s3.state,
-        ComponentState::Missing
-    );
+    assert_eq!(core.snapshot().connections.s3.state, ComponentState::Mute);
     beside.0.store(true, Ordering::Relaxed);
     assert_eq!(open(&mut core).connect.len(), 1);
 }
@@ -114,7 +112,7 @@ fn tester_without_the_component_says_it_short_at_once() {
     let draft = core.connection(C1).unwrap().clone();
     let fx = core.connection_test(draft, None);
     assert!(fx.test.is_empty(), "nothing started");
-    assert_eq!(trial(&core), (S3_MISSING_SHORT.to_string(), true));
+    assert_eq!(trial(&core), (S3_SILENT.to_string(), true));
 }
 
 #[test]
@@ -150,13 +148,10 @@ fn a_silent_component_is_said_after_a_try_only() {
 }
 
 #[test]
-fn a_component_found_missing_by_the_engine_is_missing() {
+fn a_component_found_missing_by_the_engine_is_said_silent() {
     let (mut core, _) = world(true);
     let attempt = open(&mut core).connect[0].attempt;
     core.on_remote_open(C1, attempt, Err(Refusal::ComponentMissing));
-    assert_eq!(alert(&core).as_deref(), Some(S3_MISSING));
-    assert_eq!(
-        core.snapshot().connections.s3.state,
-        ComponentState::Missing
-    );
+    assert_eq!(alert(&core).as_deref(), Some(S3_SILENT));
+    assert_eq!(core.snapshot().connections.s3.state, ComponentState::Mute);
 }

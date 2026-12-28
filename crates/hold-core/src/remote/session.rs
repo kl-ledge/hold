@@ -283,6 +283,10 @@ pub fn refusal_alert(refusal: &Refusal, connection: &Connection) -> Option<Alert
             connection.name.clone(),
             format!(" a refusé la connexion : {why}"),
         ),
+        // (v0.9.12: a missing component is a fault, said as a silent one)
+        Refusal::ComponentMissing if !super::component::CHOSEN_AT_INSTALL => {
+            alert(super::component::S3_SILENT, String::new(), String::new())
+        }
         Refusal::ComponentMissing => {
             alert(super::component::S3_MISSING, String::new(), String::new())
         }
