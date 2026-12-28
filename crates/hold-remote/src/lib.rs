@@ -63,13 +63,13 @@ mod tests {
     }
 
     /// A kind offered that speaks a network protocol has its source here: offered without one,
-    /// its connections would open on a refusal (SMB is Windows', through its paths). S3's comes
-    /// with PR 10, which this one follows.
+    /// its connections would open on a refusal (SMB is Windows', through its paths; S3 is
+    /// hold-s3.exe's, which the application adds where it finds the program).
     #[test]
-    fn every_offered_kind_but_smb_has_its_source() {
+    fn every_offered_kind_but_smb_and_s3_has_its_source() {
         let kinds = super::sources().kinds();
         for kind in hold_core::remote::OFFERED_KINDS {
-            if *kind != RemoteKind::Smb {
+            if !matches!(kind, RemoteKind::Smb | RemoteKind::S3) {
                 assert!(kinds.contains(kind), "{kind:?} offered without a source");
             }
         }
