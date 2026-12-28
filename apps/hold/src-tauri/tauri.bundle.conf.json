@@ -1,7 +1,10 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "bundle": {
-    "resources": { "../../../target/release/hold-mcp.exe": "hold-mcp.exe" },
+    "resources": {
+      "../../../target/release/hold-mcp.exe": "hold-mcp.exe",
+      "../../../target/release/hold-s3.exe": "hold-s3.exe"
+    },
     "windows": { "nsis": { "installerHooks": "installer/hooks.nsh" } }
   }
 }

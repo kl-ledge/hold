@@ -1,4 +1,4 @@
-; What Hold's installer and uninstaller do about hold-mcp.exe, included by Tauri's NSIS script
+; What Hold's installer and uninstaller do about hold-mcp.exe and hold-s3.exe, included by Tauri's NSIS script
 ; (bundle.windows.nsis.installerHooks, tauri.bundle.conf.json).
 ;
 ; An agent's client keeps hold-mcp.exe open, starts it again as soon as it is killed, and
@@ -11,6 +11,9 @@
 ; Hold is closed here too, and Hold alone: the processes of this account whose program is the
 ; hold.exe installed. Any other program that has the file open is waited for, never ended; Tauri's
 ; own check, which ends them all, is taken out (no-check.nsh).
+;
+; hold-s3.exe, S3's component, is hold.exe's child: it ends when Hold is closed, as its pipe
+; closes. One still ending then is ended, and its file waited for, before anything is written.
 ;
 ; Tauri's script writes hold.exe first, then the other files, and nothing takes hold.exe back. So
 ; what could stop it half way is looked for before anything is touched. If the installation gives up
@@ -265,6 +268,22 @@ Var HoldDenied
   !endif
 !macroend
 
+; Ends this account's hold-s3.exe, once Hold is closed: each one ends when its hold.exe closes the
+; pipe, and keeps no data. More than once: one may have been ending.
+!macro HOLD_S3_END
+  StrCpy $HoldMcpTry 0
+  ${Do}
+    nsis_tauri_utils::KillProcessCurrentUser "hold-s3.exe"
+    Pop $HoldMcpKilled
+    ${If} $HoldMcpKilled = 2 ; none is left
+      ${ExitDo}
+    ${EndIf}
+    Sleep 500
+    IntOp $HoldMcpTry $HoldMcpTry + 1
+  ${LoopUntil} $HoldMcpTry >= 3
+  ClearErrors
+!macroend
+
 ; Deletes what was put aside, now or by an earlier installation. What still runs stays for the next.
 !macro HOLD_MCP_FORGET
   StrCpy $HoldMcpTry 0
@@ -302,6 +321,9 @@ Var HoldDenied
   !insertmacro HOLD_ASK
   !insertmacro HOLD_MCP_ASIDE "Rien n'a été installé."
   !insertmacro HOLD_CLOSE "Rien n'a été installé."
+  ; (after Hold: a hold-s3.exe that runs cannot be written)
+  !insertmacro HOLD_S3_END
+  !insertmacro HOLD_WRITABLE "hold-s3.exe"
   !insertmacro HOLD_NO_CHECK
 !macroend
 
@@ -313,6 +335,7 @@ Var HoldDenied
   !insertmacro HOLD_ASK
   !insertmacro HOLD_MCP_ASIDE "Rien n'a été désinstallé."
   !insertmacro HOLD_CLOSE "Rien n'a été désinstallé."
+  !insertmacro HOLD_S3_END
   !insertmacro HOLD_NO_CHECK
 !macroend
 

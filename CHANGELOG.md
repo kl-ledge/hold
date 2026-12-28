@@ -2,6 +2,16 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
+## 0.9.13 - 2026-12-28
+
+S3 connections work from the installed Hold: the installer brings `hold-s3.exe`, which 0.9.12 left out.
+
+Tried: the tests on Linux and on Windows in CI, and the release workflow, which now stops when the installer lacks `hold-s3.exe` or `hold-mcp.exe`. Not tried by hand.
+
+### Fixes
+
+- the installer now brings `hold-s3.exe`; 0.9.12 left it out, so S3 showed as not installed. An update closes a `hold-s3.exe` still running before it replaces it
+
 ## 0.9.12 - 2026-12-28
 
 Ctrl K opens the command palette: a piece of a function's name finds it and runs it, with its key of the moment beside it. A function that can do nothing where you are is greyed and says why.
