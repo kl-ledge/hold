@@ -2804,6 +2804,12 @@ input:focus-visible {
   color: var(--at-coral);
 }
 
+/* a value that is not the certificate's data (« Noms illisibles »): never mono, never coral */
+.hold-modal-key > span.is-muted {
+  color: var(--at-ink2);
+  font-family: var(--hold-font);
+}
+
 /* The copies window (canvas/Main.dc.html): a floating card at the bottom right, over the panes,
    above the function key bar; a card per operation (Apercu.dc.html). */
 .hold-copies {

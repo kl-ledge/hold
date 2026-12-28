@@ -1194,6 +1194,8 @@
     "sessions": [],
     "trial": null
   },
+  "keptOld": [],
+  "closeUnsent": null,
   "offeredKinds": [
     "smb"
   ],

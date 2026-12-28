@@ -121,6 +121,7 @@ Le compte, le mot de passe et l'adresse de chaque serveur sont donnés à celui 
 
 | | Geste | Attendu | Vu |
 |---|---|---|---|
+| 5.0 | Installer le build (sans aucune case de composant dans v0.9.12), puis le désinstaller | `hold-s3.exe` est dans le dossier de `hold.exe`, et une connexion S3 s'ouvre sans la phrase du composant absent (maquette `composant-s3`) ; la désinstallation le retire | |
 | 5.1 | Connexion « Autre service compatible S3 », point d'accès MinIO, clés d'accès, « Retenir la clé secrète » | Ouverte ; la clé secrète est dans le Gestionnaire, pas dans `settings.json` | |
 | 5.2 | Accès par « Profil AWS » (`%USERPROFILE%\.aws`) | La liste des profils ; Hold ne copie pas les clés | |
 | 5.3 | Compte limité à un bucket, sans bucket indiqué | « Ce compte ne peut pas lister les buckets : indiquez le bucket dans la connexion. » | |
@@ -171,7 +172,9 @@ Le compte, le mot de passe et l'adresse de chaque serveur sont donnés à celui 
 
 | | Geste | Attendu | Vu |
 |---|---|---|---|
-| 8.1 | F5 du local vers chaque type | La fenêtre « Copier » avec la destination en adresse ; sous « Si un fichier existe », la phrase du type | |
+| 8.1 | F5 d'un fichier et d'un dossier du PC vers un volet `vps-prod` (SFTP), par la fenêtre « Copier » | La destination écrite en adresse ; sous « Si un fichier existe », la phrase du type ; la copie arrive sur le serveur (Ctrl R dans le volet distant la montre) | |
+| 8.1b | Même F5 vers un volet `hebergeur-perso` (FTP), puis vers un volet `s3-compat` (S3) | Même chose pour chaque type | |
+| 8.1c | F6 d'un fichier et d'un dossier du PC vers chacun des trois volets (SFTP, FTP, S3), par la fenêtre | Déplacés : présents sur le serveur, retirés du PC seulement après leur copie finie | |
 | 8.2 | Deux copies vers deux serveurs différents | Elles avancent ensemble ; deux vers le même serveur : « vps-prod, une copie à la fois » | |
 | 8.3 | Copie d'une source distante vers une autre | Le détail dit que les octets passent par ce PC | |
 | 8.4 | `Ctrl Maj F` avec 2 copies en cours | « 2 copies avec vps-prod sont en cours. », « Continuer les copies » par défaut | |

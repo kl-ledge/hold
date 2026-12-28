@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-kept-old-open-folder"
+description = "Enables the kept_old_open_folder command without any pre-configured scope."
+commands.allow = ["kept_old_open_folder"]
+
+[[permission]]
+identifier = "deny-kept-old-open-folder"
+description = "Denies the kept_old_open_folder command without any pre-configured scope."
+commands.deny = ["kept_old_open_folder"]

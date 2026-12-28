@@ -937,6 +937,9 @@ pub struct Outcome {
     pub kept_old: Vec<PathBuf>,
     /// The files sent again from their start after a cut (« repris depuis le début »).
     pub restarted: u64,
+    /// What a deletion on a server found already gone: also in `failed`, as before; the
+    /// deletions of what a copy kept there take them as done (PR 8b3).
+    pub absent: Vec<PathBuf>,
     /// How a send back of an edition ended ([`Work::SendBack`]).
     pub send_back: Option<SendBackEnd>,
 }

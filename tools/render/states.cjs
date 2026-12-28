@@ -1569,6 +1569,38 @@ LOT6["reglages-smb"] = (s) => {
     failed: false,
   };
 };
+// an SFTP connection (mockup Reglages.dc.html, scene sftp): the address composed by Rust, « Clé », the host key Hold
+// accepted (dev-back2, aee5c62d)
+LOT6["reglages-sftp"] = (s) => {
+  reglages(s);
+  s.offeredKinds = ["smb", "sftp"];
+  s.connectionForms.c1 = {
+    id: "c1",
+    name: "vps-prod",
+    kind: "sftp",
+    group: "Travail",
+    remember: true,
+    host: "vps-prod.exemple.fr",
+    port: 22,
+    user: "deploy",
+    start: "/var/www/site",
+    address: "sftp://deploy@vps-prod.exemple.fr:22/var/www/site",
+    auth: "key",
+    key: "C:\\Users\\moi\\.ssh\\id_ed25519",
+    hostKey: {
+      key: "ED25519 SHA256:k3J0wqQ8m2vZx9TfL4bN7cR1yU6pE5sA0dH8gK2jW3o",
+      file: "C:\\Users\\moi\\.ssh\\known_hosts",
+      accepted: "23/12/2026",
+      help: "Acceptée le 23/12/2026, lue dans C:\\Users\\moi\\.ssh\\known_hosts.",
+    },
+  };
+  s.connections.trial = { button: "Tester", busy: false, line: { before: "Connexion réussie en 0,4 s.", subject: "", after: "" }, failed: false };
+};
+// a new SFTP connection (design-ux, 47acd491, 5): the host key not checked yet, Nom from the host
+LOT6["reglages-nouvelle-sftp"] = (s) => {
+  reglages(s);
+  s.offeredKinds = ["smb", "sftp"];
+};
 // « Mon compte Windows » while Windows keeps another account's password for nas (owner, e91df7b6, A; no new drawing:
 // a box with its help, in the form of ReglagesSmb)
 LOT6["reglages-smb-oublier"] = (s) => {
@@ -1623,6 +1655,21 @@ STATES.push(
     settingsSection: "Connexions",
     settingsAct: { click: '[data-id="c6"]', fill: ['[aria-label="Mot de passe"]', "motdepasse"] },
     mockup: { file: "sources-distantes/Reglages.dc.html", props: { scene: "smb" }, themes: true },
+  },
+  {
+    name: "reglages-sftp",
+    state: "normal",
+    ops6: "reglages-sftp",
+    settingsSection: "Connexions",
+    settingsAct: { click: '[data-id="c1"]' },
+    mockup: { file: "sources-distantes/Reglages.dc.html", props: { scene: "sftp" }, themes: true },
+  },
+  {
+    name: "reglages-nouvelle-sftp",
+    state: "normal",
+    ops6: "reglages-nouvelle-sftp",
+    settingsSection: "Connexions",
+    settingsAct: { click: ".hold-conn-new", key: "2", fill: ['[aria-label="Adresse"]', "sftp://deploy@vps-prod.exemple.fr/var/www"] },
   },
   {
     name: "reglages-type",
