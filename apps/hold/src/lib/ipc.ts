@@ -917,6 +917,16 @@ export const multiRenameCancel = (id: number) => intent<void>("multi_rename_canc
  * @returns The slice.
  */
 export const multiRenameLines = (id: number, start: number, count: number) => invoke<RenameLines | null>("multi_rename_lines", { id, start, count });
+// ---- Ctrl K, la palette de commandes ----
+// Ctrl K goes through `intents.act`.
+
+/**
+ * The palette closes.
+ * @param ran - The action chosen in it, kept among the last used: the view runs it once the palette is gone; `null` for
+ * Échap or a click elsewhere.
+ * @returns The command's pending result.
+ */
+export const paletteClose = (ran: Action | null) => intent<void>("palette_close", { ran });
 // ---- Lot 8: Ctrl Maj F5, « Créer un lien » ----
 // Ctrl Maj F5 goes through `intents.act`; these are the window's kinds and buttons.
 

@@ -187,6 +187,7 @@ fn main() {
             commands::multi_rename::multi_rename_confirm,
             commands::multi_rename::multi_rename_cancel,
             commands::multi_rename::multi_rename_lines,
+            commands::palette::palette_close,
             commands::links::link_set_kind,
             commands::links::link_confirm,
             commands::links::link_cancel,

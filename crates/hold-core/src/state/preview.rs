@@ -206,6 +206,12 @@ impl Core {
         }
     }
 
+    /// Whether the quick view, open, is on a video or a sound.
+    pub(super) fn quick_has_media(&self) -> bool {
+        let shown = self.preview.shown.as_ref();
+        self.preview.quick && shown.is_some_and(|s| matches!(s.content, Content::Media { .. }))
+    }
+
     /// Whether the viewer still wants what was asked with `token`.
     pub(super) fn views_member(&self, token: ViewToken) -> bool {
         let asked = self.preview.asked.as_ref();

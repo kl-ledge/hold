@@ -214,6 +214,7 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     advanced: null,
     // lot 8: Ctrl M's window closed
     multiRename: null,
+    palette: null,
     link: null,
     // lot 8: « Comparer les dossiers » closed
     compare: null,
@@ -2978,6 +2979,17 @@ for (const name of ["comparer", "comparer-asymetrique", "comparer-confirmation"]
     [720, 420],
   ])
     STATES.push({ name: `${name}-${size[0]}x${size[1]}`, state: "normal", split: true, ops6: name, size });
+
+// La palette de commandes (Ctrl K, docs/mockups/palette), as Rust writes it (crates/hold-core/tests/fixtures/palette.json);
+// what is typed in it is window.cjs's
+const PALETTE = require("../../crates/hold-core/tests/fixtures/palette.json").palette;
+const PALETTES = { palette: "", "palette-recherche": "volet", "palette-impossible": "doubl", "palette-rien": "imprimer", "palette-etroite": "copi" };
+module.exports.PALETTES = PALETTES;
+for (const name of Object.keys(PALETTES)) {
+  LOT6[name] = (s) => (s.palette = PALETTE);
+  const size = name === "palette-etroite" ? [683, 760] : [1180, 760];
+  STATES.push({ name, state: "normal", split: true, marked: ["Cargo.lock", "Cargo.toml", "CHANGELOG.md"], ops6: name, size });
+}
 
 // lot 8: Ctrl Maj F5, « Créer un lien », as Rust writes it (crates/hold-core/tests/fixtures/link.json): the junction
 // and the hard link greyed with their reason; « lien » with every name free, « lien-refuse » with a name taken

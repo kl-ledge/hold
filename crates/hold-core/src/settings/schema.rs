@@ -130,6 +130,8 @@ pub enum Letters {
 
 /// How many commands the command line's history keeps (« les 50 dernières »).
 pub const COMMAND_HISTORY: usize = 50;
+/// How many actions of the command palette `paletteRecent` keeps.
+pub const PALETTE_RECENT: usize = 5;
 
 /// Everything Hold keeps between launches.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -172,6 +174,11 @@ pub struct Settings {
     /// twice in a row. What is not a string is left out; not a list, none.
     #[serde(deserialize_with = "commands_or_none")]
     pub command_history: Vec<String>,
+    /// The last actions run from the command palette (Ctrl K), the most recent first,
+    /// [`PALETTE_RECENT`] at most (`multiRename`). What is not a string is left out; not a list,
+    /// none.
+    #[serde(deserialize_with = "commands_or_none")]
+    pub palette_recent: Vec<String>,
     /// The favourites menu (Ctrl D): `{"name", "path"?, "items"?}` each, first level first
     /// (`docs/shortcuts.md`); none at the first launch. Kept as written, as `keymap` is:
     /// `favorites::read` takes what it can use, and an entry it cannot is neither an error nor
@@ -286,6 +293,7 @@ impl Default for Settings {
             agents: true,
             editor: None,
             command_history: Vec::new(),
+            palette_recent: Vec::new(),
             favorites: serde_json::Value::Array(Vec::new()),
             search_history: Vec::new(),
             index_drives: Vec::new(),
@@ -411,6 +419,7 @@ impl Settings {
             w.height = w.height.max(MIN_HEIGHT);
         }
         self.command_history.truncate(COMMAND_HISTORY);
+        self.palette_recent.truncate(PALETTE_RECENT);
         self.search_history.truncate(SEARCH_HISTORY);
         self.advanced_names.truncate(ADVANCED_NAMES);
         self.recent_folders.truncate(RECENT_FOLDERS);

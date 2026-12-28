@@ -73,6 +73,11 @@ impl Core {
         {
             return Effects::default();
         }
+        if action == Action::CommandPalette && !self.viewing() {
+            self.palette_toggle();
+            return Effects::default();
+        }
+        self.palette = false;
         if let Some(fx) = self.search_action(action) {
             return fx;
         }
