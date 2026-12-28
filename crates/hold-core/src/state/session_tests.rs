@@ -2378,7 +2378,9 @@ fn f5_toward_a_server_of_a_day_proposes_its_whole_address_and_lists_it_after() {
     assert_eq!(field.value, "sftp://ops@backup.exemple.fr:2222/srv/");
     assert_eq!(
         core.replaced_is_lost(Some(&field)).as_deref(),
-        Some("Sur backup.exemple.fr, un fichier remplacé ne va pas à la corbeille : il est perdu.")
+        Some(
+            "Sur backup.exemple.fr, un fichier créé par quelqu'un d'autre pendant l'envoi pourrait être écrasé."
+        )
     );
     let fx = core.dialog_submit(&field.value, OnConflict::Ask, false, core.dialog_shown());
     let op = &fx.ops[0];

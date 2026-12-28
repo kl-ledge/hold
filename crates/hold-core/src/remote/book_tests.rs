@@ -252,7 +252,11 @@ fn nothing_typed_is_an_address_of_a_kind_not_offered() {
         "sftp://h:0/",
         r"C:\x",
     ] {
-        assert_eq!(book.resolve(text, &[]), None, "{text}");
+        assert_eq!(
+            book.resolve(text, &[crate::remote::RemoteKind::Smb]),
+            None,
+            "{text}"
+        );
     }
 }
 
