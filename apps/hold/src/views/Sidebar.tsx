@@ -11,7 +11,9 @@ import {
 } from "react";
 import { intents, settingsApply, favoriteEdit } from "../lib/ipc";
 import { send } from "../lib/send";
-import type { DriveView, FavoriteView, FolderId, SectionId, SidebarChange, SidebarView, TabId } from "../lib/snapshot";
+import { kindWords, shownConnections } from "../lib/remote";
+import type { ConnectionsView, DriveView, FavoriteView, FolderId, RemoteKind, SectionId, SidebarChange, SidebarView, TabId } from "../lib/snapshot";
+import { KIND_ICONS } from "./DrivesMenu";
 
 /** The sections' titles (mockup `SECTIONS`). */
 export const SECTION_TITLES: Record<SectionId, string> = {
@@ -19,6 +21,7 @@ export const SECTION_TITLES: Record<SectionId, string> = {
   folders: "Dossiers",
   drives: "Lecteurs",
   recents: "Récents",
+  connections: "Connexions",
 };
 /** The bar's width by default, and its bounds, in px at 100 %. */
 const WIDTH = { usual: 220, least: 160, most: 360, step: 10 };
@@ -135,7 +138,8 @@ const roomOf = (free: string | null) => (free === null ? null : free.split(" lib
 export type OpenIn = "here" | "tab" | "other";
 
 /** The bar's menu: a row's (its folder) or the bar's (a section's when from its title). */
-type Menu = { x: number; y: number; path: string } | { x: number; y: number; section: SectionId | null };
+type Menu =
+  { x: number; y: number; path: string } | { x: number; y: number; connection: string } | { x: number; y: number; section: SectionId | null };
 
 /**
  * Sends a change of the sidebar's settings.
@@ -151,7 +155,10 @@ const apply = (change: SidebarChange) => send("settings_apply", settingsApply(ch
  * @param props - `view`, the snapshot's sidebar; `favorites` and `drives`, the snapshot's; `tab`, the active pane's tab;
  * `other`, the other pane's tab with two panes, else `null`; `over`, drawn over the panes (a narrow window);
  * `onDone`, a row or an item chosen (the narrow window's bar closes); `onHide`, « Masquer la barre latérale »;
- * `onSettings`, « Tous les réglages… ».
+ * `onSettings`, « Tous les réglages… »; `connections` and `offeredKinds`, the snapshot's, for Connexions (sources
+ * distantes, PR 6: a click opens the connection in the active pane at its start folder, Ctrl click or the middle button
+ * in a new tab, a right click gives its menu); `onNewConnection`, its « + » (Paramètres › Connexions), drawn with the
+ * section only; `null` for none.
  * @returns The bar.
  */
 export function Sidebar({
@@ -163,6 +170,9 @@ export function Sidebar({
   onDone = () => {},
   onHide,
   onSettings,
+  connections = null,
+  offeredKinds = [],
+  onNewConnection = null,
 }: {
   view: SidebarView;
   favorites: readonly FavoriteView[];
@@ -172,6 +182,9 @@ export function Sidebar({
   onDone?: () => void;
   onHide: () => void;
   onSettings: () => void;
+  connections?: ConnectionsView | null;
+  offeredKinds?: readonly RemoteKind[];
+  onNewConnection?: (() => void) | null;
 }) {
   const { settings, lit } = view;
   // the favourites' groups unfolded, by address: for the session, folded at launch (plan, decision 5)
@@ -194,6 +207,13 @@ export function Sidebar({
       if (event.button === 1) openRow(path, "tab");
     },
   });
+  // a connection opens where a folder would (spec of the sidebar l.54, review PR 6)
+  const openConnection = (id: string, how: OpenIn) => {
+    if (tab === null) return;
+    if (how === "tab") send("connection_open_tab", intents.connectionOpenTab(tab, id));
+    else send("connection_open", intents.connectionOpen(how === "other" && other !== null ? other : tab, id));
+    onDone();
+  };
   const isLit = (key: string) => (lit === key ? " is-current" : "");
 
   // (`label`: a name of its own for a row that says more than its name, a drive and its room)
@@ -277,15 +297,41 @@ export function Sidebar({
       }),
     recents: () =>
       view.recents.length ? view.recents.map((r, i) => row(`recent:${i}`, r.path, r.name, <Folder />)) : empty("Aucun dossier récent."),
+    connections: () => {
+      const list = connections === null ? [] : shownConnections(connections, offeredKinds);
+      // (design-ux, PR 6: the « + » is the bar's only way to make one, as for Favoris)
+      if (list.length === 0) return empty("Aucune connexion. « + » en crée une.");
+      return list.map((c) => (
+        <button
+          key={`connection:${c.id}`}
+          type="button"
+          tabIndex={-1}
+          className={`hold-side-row${isLit(`connection:${c.id}`)}`}
+          title={`${c.name} · ${c.address}`}
+          data-connection={c.id}
+          style={{ paddingLeft: 8 }}
+          onClick={(event) => openConnection(c.id, event.ctrlKey ? "tab" : "here")}
+          onAuxClick={(event) => {
+            if (event.button === 1) openConnection(c.id, "tab");
+          }}
+        >
+          <Line>{KIND_ICONS[c.kind]}</Line>
+          <span className="hold-side-name">{c.name}</span>
+          <span className="hold-side-free">{kindWords(c)}</span>
+        </button>
+      ));
+    },
   };
 
-  const openMenu = (x: number, y: number, more: { path: string } | { section: SectionId | null }) => setMenu({ x, y, ...more });
+  const openMenu = (x: number, y: number, more: { path: string } | { connection: string } | { section: SectionId | null }) =>
+    setMenu({ x, y, ...more });
   const onMenu = (event: MouseEvent) => {
     event.preventDefault();
     const target = event.target as Element;
     const path = target.closest<HTMLElement>("[data-open]")?.dataset.open;
+    const connection = target.closest<HTMLElement>("[data-connection]")?.dataset.connection;
     const section = (target.closest<HTMLElement>("[data-section]")?.dataset.section ?? null) as SectionId | null;
-    openMenu(event.clientX, event.clientY, path !== undefined ? { path } : { section });
+    openMenu(event.clientX, event.clientY, path !== undefined ? { path } : connection !== undefined ? { connection } : { section });
   };
 
   // ---- the edge ----
@@ -366,6 +412,18 @@ export function Sidebar({
                         <Act d={PLUS} />
                       </button>
                     )}
+                    {id === "connections" && onNewConnection !== null && (
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        className="hold-side-act"
+                        aria-label="Nouvelle connexion"
+                        title="Nouvelle connexion"
+                        onClick={onNewConnection}
+                      >
+                        <Act d={PLUS} />
+                      </button>
+                    )}
                     <button
                       type="button"
                       tabIndex={-1}
@@ -414,6 +472,7 @@ export function Sidebar({
             pick();
           }}
           openRow={openRow}
+          openConnection={openConnection}
           onHide={onHide}
           onSettings={() => {
             onSettings();
@@ -438,6 +497,7 @@ function SidebarMenu({
   onClose,
   onPick,
   openRow,
+  openConnection,
   onHide,
   onSettings,
 }: {
@@ -448,6 +508,7 @@ function SidebarMenu({
   onClose: () => void;
   onPick: (pick: () => void) => void;
   openRow: (path: string, how: OpenIn) => void;
+  openConnection: (id: string, how: OpenIn) => void;
   onHide: () => void;
   onSettings: () => void;
 }) {
@@ -509,6 +570,14 @@ function SidebarMenu({
         ? item("Retirer des favoris", () => send("favorite_edit", favoriteEdit({ op: "remove", at })))
         : item("Ajouter aux favoris", () => send("favorite_edit", favoriteEdit({ op: "add", path, after: null }))),
     ];
+  } else if ("connection" in menu) {
+    // (a connection's: where it opens, review PR 6)
+    const { connection } = menu;
+    items = [
+      item("Ouvrir", () => openConnection(connection, "here")),
+      item("Ouvrir dans un nouvel onglet", () => openConnection(connection, "tab")),
+      ...(split ? [item("Ouvrir dans l’autre volet", () => openConnection(connection, "other"))] : []),
+    ];
   } else {
     const { section } = menu;
     const sections = view.settings.sections;
@@ -548,7 +617,7 @@ function SidebarMenu({
     <div
       ref={box}
       role="menu"
-      aria-label={"path" in menu ? "Dossier" : "Barre latérale"}
+      aria-label={"path" in menu ? "Dossier" : "connection" in menu ? "Connexion" : "Barre latérale"}
       className="hold-menu hold-side-menu"
       style={{ position: "fixed", ...place }}
       onKeyDown={onKey}

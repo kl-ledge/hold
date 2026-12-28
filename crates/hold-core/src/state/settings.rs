@@ -924,7 +924,7 @@ impl Core {
         let change = change.kept();
         // (a move that leaves the order as it is: no change, and Annuler stays as it was)
         if let SettingChange::SidebarMove(m) = change
-            && m.order(&self.prefs.sidebar.known_sections()).is_none()
+            && m.order(&self.movable_sections()).is_none()
         {
             return fx;
         }
@@ -1275,6 +1275,7 @@ impl Core {
             }
             // (Annuler puts back this box alone: a title folded since stays folded)
             SettingChange::SidebarSectionShown(sw) => {
+                self.take_up_connections(sw.id);
                 let s = self.prefs.sidebar.section_mut(sw.id);
                 let before = s.map_or(sw.on, |s| swap(&mut s.shown, sw.on));
                 SettingChange::SidebarSectionShown(SectionSwitch {
@@ -1283,6 +1284,7 @@ impl Core {
                 })
             }
             SettingChange::SidebarSectionFolded(sw) => {
+                self.take_up_connections(sw.id);
                 let s = self.prefs.sidebar.section_mut(sw.id);
                 let before = s.map_or(sw.on, |s| swap(&mut s.folded, sw.on));
                 SettingChange::SidebarSectionFolded(SectionSwitch {
@@ -1291,6 +1293,8 @@ impl Core {
                 })
             }
             SettingChange::SidebarMove(m) => {
+                // (any move that changes the order: Connexions has its place in it, review PR 6)
+                self.take_up_connections(SectionId::Connections);
                 let known = self.prefs.sidebar.known_sections();
                 let before = known.iter().map(|s| s.id).collect();
                 if let Some(next) = m.order(&known) {
@@ -1762,10 +1766,15 @@ impl Core {
                     searches: self.search.history.len(),
                     names: self.advanced_names.len(),
                 },
-                prefs: self.prefs.clone(),
+                prefs: {
+                    let mut prefs = self.prefs.clone();
+                    self.offered_entries(&mut prefs.sidebar.sections);
+                    prefs
+                },
             },
             defaults: {
-                let d = Settings::default();
+                let mut d = Settings::default();
+                self.offered_entries(&mut d.prefs.sidebar.sections);
                 SettingsValues {
                     show_hidden: d.show_hidden,
                     letters: d.letters,

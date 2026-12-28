@@ -242,6 +242,7 @@ test("a section's menu (« ⋯ »): Monter, Descendre, the sections to check, th
     "Dossiers",
     "Lecteurs",
     "Récents",
+    "Connexions",
     "Placer à droite",
     "Masquer la barre latérale",
     "Tous les réglages…",
@@ -251,7 +252,7 @@ test("a section's menu (« ⋯ »): Monter, Descendre, the sections to check, th
     within(menu)
       .getAllByRole("menuitemcheckbox")
       .map((i) => i.getAttribute("aria-checked")),
-  ).toEqual(["true", "true", "true", "false"]);
+  ).toEqual(["true", "true", "true", "false", "false"]);
   // (the first item that acts has the keyboard)
   expect(document.activeElement?.textContent).toBe("Descendre");
   fireEvent.click(within(menu).getByRole("menuitem", { name: "Monter" }));
@@ -346,4 +347,94 @@ test("the edge dragged: the width follows, and Rust has it once let go only", ()
 test("favoriteAt finds a favourite in a group, by Windows' comparison", () => {
   expect(favoriteAt(FAVORITES, "c:\\users\\camille\\images\\")).toEqual([2, 1]);
   expect(favoriteAt(FAVORITES, "D:\\Ailleurs")).toBeNull();
+});
+
+test("Connexions: kind icon, name and kind; a click opens the connection in the active pane; its row lit; « + » when given", () => {
+  const connections = {
+    list: [
+      {
+        id: "c1",
+        name: "vps-prod",
+        kind: "sftp" as const,
+        group: null,
+        address: "deploy@vps-prod.exemple.fr",
+        letter: null,
+        inDrives: false,
+        ftps: false,
+      },
+      { id: "c2", name: "photos", kind: "smb" as const, group: null, address: "\\\\nas\\photos", letter: null, inDrives: false, ftps: false },
+    ],
+    groups: [],
+    sessions: [],
+    trial: null,
+  };
+  const onNew = vi.fn();
+  const { container } = render(
+    <Sidebar
+      {...props}
+      view={filled({ lit: "connection:c1" }, { sections: [section("connections")] })}
+      connections={connections}
+      offeredKinds={["sftp"]}
+      onNewConnection={onNew}
+    />,
+  );
+  const part = within(container.querySelector<HTMLElement>('section[aria-label="Connexions"]')!);
+  // (a kind not offered is not listed, as in the drives' window)
+  const rows = part.getAllByRole("button").filter((b) => b.classList.contains("hold-side-row"));
+  expect(rows.map((r) => r.textContent)).toEqual(["vps-prodSFTP"]);
+  expect(rows[0]!.classList.contains("is-current")).toBe(true);
+  fireEvent.click(rows[0]!);
+  expect(sent("connection_open")).toEqual([{ tab: 2, id: "c1" }]);
+  fireEvent.click(part.getByRole("button", { name: "Nouvelle connexion" }));
+  expect(onNew).toHaveBeenCalled();
+});
+
+test("a connection opens in a new tab by Ctrl click or the middle button; its right click gives where it opens", () => {
+  const connections = {
+    list: [
+      {
+        id: "c1",
+        name: "vps-prod",
+        kind: "sftp" as const,
+        group: null,
+        address: "deploy@vps-prod.exemple.fr",
+        letter: null,
+        inDrives: false,
+        ftps: false,
+      },
+    ],
+    groups: [],
+    sessions: [],
+    trial: null,
+  };
+  const { container, getByRole } = render(
+    <Sidebar {...props} other={5} view={filled({}, { sections: [section("connections")] })} connections={connections} offeredKinds={["sftp"]} />,
+  );
+  const row = container.querySelector<HTMLElement>('section[aria-label="Connexions"] .hold-side-row')!;
+  fireEvent.click(row, { ctrlKey: true });
+  fireEvent(row, new MouseEvent("auxclick", { bubbles: true, button: 1 }));
+  expect(sent("connection_open_tab")).toEqual([
+    { tab: 2, id: "c1" },
+    { tab: 2, id: "c1" },
+  ]);
+  expect(sent("connection_open")).toEqual([]);
+  fireEvent.contextMenu(row);
+  const menu = getByRole("menu", { name: "Connexion" });
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((i) => i.textContent),
+  ).toEqual(["Ouvrir", "Ouvrir dans un nouvel onglet", "Ouvrir dans l’autre volet"]);
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Ouvrir dans l’autre volet" }));
+  expect(sent("connection_open")).toEqual([{ tab: 5, id: "c1" }]);
+});
+
+test("Connexions has no « + » until Paramètres has its section", () => {
+  const { container } = render(<Sidebar {...props} view={filled({}, { sections: [section("connections")] })} />);
+  expect(container.querySelector('[aria-label="Nouvelle connexion"]')).toBeNull();
+});
+
+test("Connexions without a connection says how to make one", () => {
+  const { container } = render(<Sidebar {...props} view={filled({}, { sections: [section("connections")] })} />);
+  expect(container.querySelector('section[aria-label="Connexions"] .hold-side-empty')?.textContent).toBe("Aucune connexion. « + » en crée une.");
 });

@@ -17,7 +17,7 @@ use crate::messages::{self, Alert};
 use crate::ops::names;
 use crate::ops::view::{DialogView, OpsView, RenameView};
 use crate::path;
-use crate::settings::{FolderId, Letters, SectionId};
+use crate::settings::{FolderId, Letters, SectionEntry, SectionId, SidebarSection};
 use crate::sort::SortSpec;
 use crate::state::{
     AdvancedWindow, AgentsView, Content, CopiedView, Core, DuplicatesView, ListState, ResultsTab,
@@ -613,7 +613,7 @@ impl Core {
                 visible: s.visible,
                 side: s.side,
                 width: s.width,
-                sections: s.known_sections(),
+                sections: self.offered_sections(),
                 folders: s.folders,
                 drive_space: s.drive_space,
                 recents: s.recents,
@@ -621,6 +621,48 @@ impl Core {
             folders,
             recents,
             lit,
+        }
+    }
+
+    /// The known sections of the sidebar, Connexions left out while no remote kind is offered
+    /// (spec of the sidebar: before, nothing shows it, neither the bar, its menu nor Paramètres).
+    pub(crate) fn offered_sections(&self) -> Vec<SidebarSection> {
+        let mut entries = self.prefs.sidebar.sections.clone();
+        self.offered_entries(&mut entries);
+        entries.iter().filter_map(SectionEntry::known).collect()
+    }
+
+    /// Connexions, once offered, in a file written before it: unchecked, at the end (where
+    /// [`SectionId::ALL`] puts it), until a change of it writes it there.
+    pub(crate) fn take_up_connections(&mut self, id: SectionId) {
+        let missing =
+            !(self.prefs.sidebar.known_sections().iter()).any(|s| s.id == SectionId::Connections);
+        if id == SectionId::Connections && missing && !self.env.offered.is_empty() {
+            (self.prefs.sidebar.sections)
+                .push(SectionEntry::Known(SectionId::Connections.default_entry()));
+        }
+    }
+
+    /// The known sections in the order a move works on, the sidebar's: with Connexions at the end,
+    /// once offered, in a file written before it.
+    pub(crate) fn movable_sections(&self) -> Vec<SidebarSection> {
+        let mut known = self.prefs.sidebar.known_sections();
+        if !self.env.offered.is_empty() && !known.iter().any(|s| s.id == SectionId::Connections) {
+            known.push(SectionId::Connections.default_entry());
+        }
+        known
+    }
+
+    /// `sections` for a view, as [`offered_sections`](Self::offered_sections) leaves them.
+    pub(crate) fn offered_entries(&self, sections: &mut Vec<SectionEntry>) {
+        let has = |s: &[SectionEntry]| {
+            s.iter()
+                .any(|e| e.known().is_some_and(|k| k.id == SectionId::Connections))
+        };
+        if self.env.offered.is_empty() {
+            sections.retain(|e| e.known().is_none_or(|k| k.id != SectionId::Connections));
+        } else if !has(sections) {
+            sections.push(SectionEntry::Known(SectionId::Connections.default_entry()));
         }
     }
 
@@ -636,7 +678,7 @@ impl Core {
         let (ap, at) = self.active();
         let here = self.tab(ap, at).path();
         let is_here = |p: &str| path::same(std::path::Path::new(p), here);
-        let open: Vec<SectionId> = (self.prefs.sidebar.known_sections().into_iter())
+        let open: Vec<SectionId> = (self.offered_sections().into_iter())
             .filter(|s| s.shown && !s.folded)
             .map(|s| s.id)
             .collect();
@@ -653,6 +695,12 @@ impl Core {
                 SectionId::Recents => {
                     (recents.iter().position(|r| is_here(&r.path))).map(|i| format!("recent:{i}"))
                 }
+                // (the connection the active pane is on: its own place, or for an SMB one, its
+                // share or a folder under it, unless that share is a drive of LECTEURS)
+                SectionId::Connections => crate::remote::RemoteLocation::from_path(here)
+                    .map(|at| at.connection)
+                    .or_else(|| self.smb_connection_at(here))
+                    .map(|id| format!("connection:{id}")),
                 // (the last resort, below)
                 SectionId::Drives => None,
             };

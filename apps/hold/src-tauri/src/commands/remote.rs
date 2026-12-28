@@ -15,6 +15,13 @@ pub fn connection_open(app: AppHandle, tab: TabId, id: ConnectionId) {
     hub(&app).intent(move |core| core.connection_open(tab, id));
 }
 
+/// Ctrl click, the middle button or « Ouvrir dans un nouvel onglet » on a connection of the
+/// sidebar: it opens in a new tab after `tab`.
+#[tauri::command]
+pub fn connection_open_tab(app: AppHandle, tab: TabId, id: ConnectionId) {
+    hub(&app).intent(move |core| core.connection_open_tab(tab, id));
+}
+
 /// Suppr on a connection of the drives' window: the question asked before removing it
 /// (decision 42), `None` for a connection gone.
 #[tauri::command]
@@ -40,6 +47,36 @@ pub fn connection_delete(app: AppHandle, id: ConnectionId, forget: bool) {
 #[tauri::command]
 pub fn remote_cancel(app: AppHandle, id: ConnectionId) {
     hub(&app).intent(move |core| core.remote_cancel(id));
+}
+
+/// « Se connecter » in the secret's question of connection `id`, drawn for `attempt`: the
+/// engine connects again with `secret`, kept once the server takes it when `remember`. It is
+/// written nowhere here.
+#[tauri::command]
+pub fn remote_submit(
+    app: AppHandle,
+    id: ConnectionId,
+    attempt: u64,
+    secret: String,
+    remember: bool,
+) {
+    let secret = Secret::new(secret);
+    hub(&app).intent(move |core| core.remote_submit(id, attempt, secret, remember));
+}
+
+/// The answering button of a key's question of connection `id`, drawn for `attempt`: « Faire
+/// confiance et se connecter », « Remplacer l'empreinte… » (which asks to confirm in the same
+/// window), then « Remplacer ».
+#[tauri::command]
+pub fn remote_trust(app: AppHandle, id: ConnectionId, attempt: u64) {
+    hub(&app).intent(move |core| core.remote_trust(id, attempt));
+}
+
+/// « Mettre en pause et se déconnecter » in `Ctrl Maj F`'s question of connection `id`, drawn
+/// for `attempt`.
+#[tauri::command]
+pub fn remote_leave(app: AppHandle, id: ConnectionId, attempt: u64) {
+    hub(&app).intent(move |core| core.remote_leave(id, attempt));
 }
 
 /// « Reconnecter », on a lost session.

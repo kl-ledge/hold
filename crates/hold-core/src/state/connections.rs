@@ -12,7 +12,10 @@ use serde_json::Value;
 
 use super::{Core, Effects};
 use crate::remote::book::{self, BookError};
-use crate::remote::{Connection, ConnectionId, FieldError, RemoteKind, Secret, SecretSlot};
+use crate::remote::{
+    Connection, ConnectionId, ConnectionSettings, FieldError, FtpTls, RemoteKind, Secret,
+    SecretSlot,
+};
 
 /// Paramètres › Connexions is there (plan, PR 5): the drives' window shows « Nouvelle
 /// connexion… » and « Gérer les connexions… », and F4 there opens a connection in it.
@@ -32,6 +35,15 @@ pub struct ConnectionView {
     pub group: Option<String>,
     /// Its line under the name in the drives' window ([`Connection::address_line`]).
     pub address: String,
+    /// The drive letter of an SMB connection (`Z:`), shown with its kind (« SMB · Z: »);
+    /// `None` for another kind or a connection without one (design-ux, PR 6).
+    pub letter: Option<String>,
+    /// Windows has that letter connected to the connection's share: the connection shows in
+    /// LECTEURS only, as a network drive, and not in CONNEXIONS (spec l. 82, design-ux, PR 6).
+    pub in_drives: bool,
+    /// An FTP connection that encrypts (FTPS explicit or implicit): its kind is written « FTPS »,
+    /// « FTP » for plain FTP (spec l.169, design-ux, PR 6). `false` for another kind.
+    pub ftps: bool,
 }
 
 /// The saved connections, in the order they are shown (decision 38), and the groups.
@@ -136,18 +148,51 @@ impl Core {
     pub(crate) fn connections_view(&self) -> ConnectionsView {
         ConnectionsView {
             list: (self.book.displayed().into_iter())
-                .map(|c| ConnectionView {
-                    id: c.id,
-                    name: c.name.clone(),
-                    kind: c.kind(),
-                    group: c.group.clone(),
-                    address: c.address_line(),
+                .map(|c| {
+                    let job = self.connection_letter(c.id);
+                    ConnectionView {
+                        id: c.id,
+                        name: c.name.clone(),
+                        kind: c.kind(),
+                        group: c.group.clone(),
+                        address: c.address_line(),
+                        letter: job.as_ref().map(|j| format!("{}:", j.letter)),
+                        in_drives: job.is_some_and(|j| self.drive_holds(&j)),
+                        ftps: matches!(
+                            c.settings,
+                            ConnectionSettings::Ftp { tls, .. } if tls != FtpTls::None
+                        ),
+                    }
                 })
                 .collect(),
             groups: self.book.groups().to_vec(),
             sessions: self.sessions_view(),
             trial: self.trial_view(),
         }
+    }
+
+    /// Windows has letter `job.letter` connected to `job.share`.
+    /// The SMB connection of CONNEXIONS whose share holds `here` (its share or a folder under
+    /// it, names compared without case): the sidebar lights its row. Not one whose letter is a
+    /// drive of LECTEURS (spec l.82): that drive is lit instead.
+    pub(crate) fn smb_connection_at(&self, here: &std::path::Path) -> Option<ConnectionId> {
+        (self.book.displayed().into_iter())
+            .find(|c| {
+                let ConnectionSettings::Smb { share, .. } = &c.settings else {
+                    return false;
+                };
+                crate::path::below(std::path::Path::new(share.trim()), here).is_some()
+                    && !(self.connection_letter(c.id)).is_some_and(|j| self.drive_holds(&j))
+            })
+            .map(|c| c.id)
+    }
+
+    fn drive_holds(&self, job: &super::LetterJob) -> bool {
+        (self.drives.iter()).any(|d| {
+            d.letter.eq_ignore_ascii_case(&job.letter)
+                && (d.share.as_deref())
+                    .is_some_and(|s| crate::path::same(std::path::Path::new(s), &job.share))
+        })
     }
 
     /// The connection `id` as saved, for its form.

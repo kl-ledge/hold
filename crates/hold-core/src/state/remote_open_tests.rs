@@ -105,6 +105,29 @@ fn a_locked_tab_opens_the_connection_in_a_new_tab() {
     assert_ne!(s.panes[0].tab.id, tab);
 }
 
+/// Ctrl click, the middle button or « Ouvrir dans un nouvel onglet » in the sidebar (review PR 6):
+/// a new tab at its start folder; the tab clicked from keeps its folder.
+#[test]
+fn a_connection_opens_in_a_new_tab() {
+    let mut core = with(vps("/var/www"), &[RemoteKind::Sftp]);
+    let tab = tab_view(&core).id;
+    let fx = core.connection_open_tab(tab, C1);
+    assert_eq!(fx.connect.len(), 1);
+    let s = core.snapshot();
+    assert_eq!(s.panes[0].tabs.len(), 2);
+    assert_ne!(s.panes[0].tab.id, tab);
+    let fx = core.on_remote_open(C1, fx.connect[0].attempt, Ok(()));
+    assert_eq!(fx.list[0].dir, sftp("/var/www"));
+    let mut core = with(vps("/var/www"), &[]);
+    let fx = core.connection_open_tab(tab_view(&core).id, C1);
+    assert!(fx.connect.is_empty());
+    assert_eq!(
+        core.snapshot().panes[0].tabs.len(),
+        1,
+        "a kind not offered: nothing"
+    );
+}
+
 #[test]
 fn nothing_for_a_kind_not_offered_or_a_connection_gone() {
     let mut core = with(vps("/var/www"), &[]);

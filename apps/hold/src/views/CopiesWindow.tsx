@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { cutDiscard, cutResume, opCancel, opDismiss, opPause, opResume, opsWindow } from "../lib/ipc";
+import { cutDiscard, cutResume, opCancel, opDeleteKept, opDismiss, opPause, opResume, opsWindow } from "../lib/ipc";
 import { send } from "../lib/send";
 import type { CutCard, OpCard, OpsView } from "../lib/snapshot";
 
@@ -7,7 +7,9 @@ import type { CutCard, OpCard, OpsView } from "../lib/snapshot";
  * One card: the title on one line (cut by …) and the state at its right, the 6 px bar, the
  * detail in Geist Mono, then its buttons: « Pause » or « Reprendre » and « Annuler » while it
  * runs, « Annuler » while it waits or asks, « Fermer » once it ended in error or tested an
- * archive, with « Détails » when something was wrong.
+ * archive, with « Détails » when something was wrong. A copy with a server has its end line under
+ * the detail (what it kept there, the files sent again from their start), and its buttons left of
+ * « Fermer » (« Supprimer les sources sur vps-prod… », « Supprimer les 2 anciens… »; design-ux, PR 9).
  * @param props - `card`, the snapshot's.
  * @returns The card.
  */
@@ -40,6 +42,16 @@ function Card({ card }: { card: OpCard }) {
   } else if (card.close) {
     buttons = (
       <>
+        {card.actions.map((a) => (
+          <button
+            key={a.kind}
+            type="button"
+            className="hold-copy-button is-raised"
+            onClick={() => send("op_delete_kept", opDeleteKept(card.id, a.kind))}
+          >
+            {a.label}
+          </button>
+        ))}
         {card.errors.length > 0 && (
           <button type="button" className="hold-copy-button is-raised" aria-expanded={details} onClick={() => setDetails(!details)}>
             Détails
@@ -68,6 +80,7 @@ function Card({ card }: { card: OpCard }) {
         <span style={{ width: `${card.percent}%` }} />
       </span>
       <span className="hold-copy-detail">{card.detail}</span>
+      {card.end !== null && <span className="hold-copy-end">{card.end}</span>}
       {failed && details && (
         <ul className="hold-copy-errors">
           {card.errors.map((e, i) => (

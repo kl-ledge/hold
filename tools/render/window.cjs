@@ -159,8 +159,9 @@ async function act(page, name) {
     } else await page.click(".hold-agents-chip");
   }
   // the sidebar: the group Photos unfolded, as the mockup draws it; the narrow window's bar opened over the panes
-  if (/^barre(?!Masquee|Vide|SansSection|Lecteurs|Etroite)/.test(name)) await page.click('.hold-side-row[aria-expanded="false"] >> text=Photos');
-  if (name === "barreEtroite") {
+  if (/^barre(?!Masquee|Vide|SansSection|Lecteurs|Etroite|Connexions)/.test(name))
+    await page.click('.hold-side-row[aria-expanded="false"] >> text=Photos');
+  if (name === "barreEtroite" || name === "barreConnexionsEtroite") {
     await page.click("[data-side-toggle]");
     await page.click('.hold-side-row[aria-expanded="false"] >> text=Photos');
   }

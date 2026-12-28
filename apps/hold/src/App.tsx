@@ -17,6 +17,8 @@ import { AgentApproval } from "./views/AgentApproval";
 import { shownName } from "./views/agentLogos";
 import { AgentsPanel } from "./views/AgentsPanel";
 import { AccountDialog } from "./views/AccountDialog";
+import { RemoteQuestionDialog } from "./views/RemoteQuestionDialog";
+import { SendBackDialog } from "./views/SendBackDialog";
 import { ConflictDialog } from "./views/ConflictDialog";
 import { CopiesWindow } from "./views/CopiesWindow";
 import { DragDrop } from "./views/DragDrop";
@@ -141,9 +143,12 @@ export function App() {
   // Paramètres › Ligne de commande: hidden, the line is neither drawn nor reached by its keys
   const lineShown = snapshot?.settings.values.commandLine.visible ?? true;
   const lineOn = useRef(true);
+  // what a remote session asks (« Se connecter à vps-prod », a host's key, Ctrl Maj F with copies): its window
+  const asking = snapshot?.connections.sessions.find((session) => session.question !== null) ?? null;
   const covered =
     snapshot !== null &&
     (snapshot.dialog !== null ||
+      asking !== null ||
       snapshot.ops.question !== null ||
       snapshot.advanced !== null ||
       snapshot.multiRename !== null ||
@@ -722,6 +727,10 @@ export function App() {
             onDone={closeOver}
             onHide={hideSidebar}
             onSettings={() => act("settings")}
+            connections={snapshot.connections}
+            offeredKinds={snapshot.offeredKinds}
+            // (« + »: Paramètres › Connexions on a new connection, as « Nouvelle connexion… » of the drives' window)
+            onNewConnection={() => send("settings_go_connections", intents.settingsGoConnections({ kind: "new" }))}
           />
         )}
         <div className="hold-body">
@@ -805,6 +814,9 @@ export function App() {
           behind={snapshot.ops.question !== null}
         />
       )}
+      {asking?.question && (
+        <RemoteQuestionDialog key={`${asking.id}:${asking.question.attempt}:${asking.question.kind}`} id={asking.id} question={asking.question} />
+      )}
       {snapshot?.advanced && <AdvancedSearch window={snapshot.advanced} />}
       {snapshot?.dialog && !snapshot.dialog.account && (
         <OpDialog key={snapshot.dialog.id} dialog={snapshot.dialog} keymap={snapshot.keymap} behind={snapshot.ops.question !== null} />
@@ -812,6 +824,7 @@ export function App() {
       {snapshot?.ops.question?.kind === "conflict" && (
         <ConflictDialog key={`${snapshot.ops.question.op}:${snapshot.ops.question.at}`} question={snapshot.ops.question} agent={asker} />
       )}
+      {snapshot?.ops.question?.kind === "sendBack" && <SendBackDialog key={snapshot.ops.question.op} question={snapshot.ops.question} />}
       {snapshot?.ops.question?.kind === "room" && <RoomDialog key={snapshot.ops.question.op} question={snapshot.ops.question} agent={asker} />}
       {snapshot?.ops.question?.kind === "streams" && <StreamsDialog key={snapshot.ops.question.op} question={snapshot.ops.question} />}
       {snapshot?.ops.question?.kind === "delete" && agents?.approval?.op === snapshot.ops.question.op && (
