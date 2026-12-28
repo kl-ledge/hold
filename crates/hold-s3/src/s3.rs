@@ -363,6 +363,23 @@ where
     }
 }
 
+/// The slowest a link up may be for Hold to wait on it, in bytes a second (256 kbit/s): a
+/// request that sends `bytes` gets [`ASK_SECONDS`] plus their time at that pace, never 20 s for
+/// a part of 8 MiB (review M5 of PR 10).
+const UP_FLOOR: u64 = 32 * 1024;
+/// The slowest a copy on the service may be (8 MiB/s), for CopyObject and UploadPartCopy.
+const COPY_FLOOR: u64 = 8 * 1024 * 1024;
+
+/// The delays of one request that moves `bytes` at `floor` bytes a second at the slowest.
+fn moving(bytes: u64, floor: u64) -> aws_sdk_s3::config::Builder {
+    aws_sdk_s3::config::Builder::default().timeout_config(
+        aws_sdk_s3::config::timeout::TimeoutConfig::builder()
+            .connect_timeout(Duration::from_secs(CONNECT_SECONDS))
+            .operation_attempt_timeout(Duration::from_secs(ASK_SECONDS + bytes / floor))
+            .build(),
+    )
+}
+
 /// Whether `e`, or what it comes from, is the account's keys that could not be had.
 fn account(e: &(dyn std::error::Error + 'static)) -> bool {
     use aws_credential_types::provider::error::{CredentialsError, TokenError};
@@ -630,6 +647,7 @@ impl S3Session {
         use sha2::Digest;
         // (the service checks it on arrival and keeps it: what check_file gives back)
         let sum = aws_smithy_types::base64::encode(sha2::Sha256::digest(&body));
+        let size = body.len() as u64;
         let req = self
             .client
             .put_object()
@@ -642,7 +660,9 @@ impl S3Session {
             Over::Etag(etag) => req.if_match(etag),
             Over::Anything => req,
         };
-        req.send()
+        req.customize()
+            .config_override(moving(size, UP_FLOOR))
+            .send()
             .await
             .map(|_| ())
             .map_err(|e| over.refused(fault(&e)))
@@ -1505,6 +1525,8 @@ impl S3Session {
                 .upload_id(id)
                 .part_number(number)
                 .body(ByteStream::from(chunk))
+                .customize()
+                .config_override(moving(n, UP_FLOOR))
                 .send()
                 .await
                 .map_err(|e| fault(&e))?;
@@ -1596,6 +1618,8 @@ impl S3Session {
             .copy_source(copy_source(a))
             .copy_source_if_match(etag)
             .if_none_match("*")
+            .customize()
+            .config_override(moving(size, COPY_FLOOR))
             .send()
             .await
             .map(|_| ())
@@ -1713,6 +1737,8 @@ impl S3Session {
                     .copy_source(copy_source(a))
                     .copy_source_if_match(etag)
                     .copy_source_range(format!("bytes={first}-{last}"))
+                    .customize()
+                    .config_override(moving(last + 1 - first, COPY_FLOOR))
                     .send()
                     .await
                     .map_err(|e| fault(&e))?;
@@ -1845,6 +1871,23 @@ mod tests {
                 Some(std::path::Path::new("/home/alice/.aws/config"))
             ),
             "Le profil photos n'a pas donné de clés : vérifiez-le dans /home/alice/.aws/config."
+        );
+    }
+
+    #[test]
+    fn a_part_of_8_mib_is_given_its_time_at_256_kbit_s() {
+        let took = |b: aws_sdk_s3::config::Builder| {
+            b.build()
+                .timeout_config()
+                .and_then(|t| t.operation_attempt_timeout())
+        };
+        assert_eq!(
+            took(moving(8 * 1024 * 1024, UP_FLOOR)),
+            Some(Duration::from_secs(ASK_SECONDS + 256))
+        );
+        assert_eq!(
+            took(moving(0, UP_FLOOR)),
+            Some(Duration::from_secs(ASK_SECONDS))
         );
     }
 
