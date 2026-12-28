@@ -190,6 +190,15 @@ Le compte, le mot de passe et l'adresse de chaque serveur sont donnés à celui 
 | 8b.2 | Clic droit sur un seul fichier, puis sur une sélection de deux éléments dont un dossier | Pas de « Comparer les deux fichiers » | |
 | 8b.3 | Paramètres › Raccourcis clavier, « Comparer deux fichiers par contenu » : lui donner une touche, l'essayer sur deux fichiers marqués | La touche ouvre la même comparaison | |
 
+## 8c. Palette et usage disque (#52, #53, #55, hors équipe : rien ne casse)
+
+Ces trois PR sont dans la release sans maquette ni revue de l'équipe. Ce passage dure cinq minutes et vérifie seulement que rien ne casse ; tout le reste de ces fonctions est « non vérifié, hors équipe ».
+
+| | Geste | Attendu | Vu |
+|---|---|---|---|
+| 8c.1 | Ctrl K dans la fenêtre principale, puis choisir une action sans risque dans la liste | La palette s'ouvre, l'action se lance, la palette se referme ; Échap la referme sans rien faire | |
+| 8c.2 | Ouvrir l'usage disque sur un lecteur, attendre le premier résultat, le refermer | Il s'ouvre, montre le lecteur, se referme, et le volet revient où il était | |
+
 ## 9. Mesures (règles du banc, `README.md`)
 
 | | Mesure | Cible | 1 | 2 | 3 |
