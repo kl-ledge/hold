@@ -115,6 +115,16 @@ pub trait OpSource: Send + Sync + 'static {
     fn discard(&self, journal: &Path) {
         let _ = journal;
     }
+    /// The editions of F4 an earlier Hold kept (PR 8b2), settled first. Blocks: called on a
+    /// worker.
+    fn unsent(&self) -> Vec<hold_core::state::UnsentFound> {
+        Vec::new()
+    }
+    /// The edition in `dir` was sent back from « Modifications non renvoyées »: its folder goes
+    /// if it is settled. Blocks: called on a worker.
+    fn unsent_settle(&self, dir: &Path) {
+        let _ = dir;
+    }
     /// What Windows allows for links to `sources` in `dest` (Ctrl Maj F5), of `names` those
     /// already there. Blocks: called on a worker. Elsewhere than on Windows, nothing but the
     /// shortcut.
@@ -149,6 +159,10 @@ pub trait OpSink: Send + Sync + 'static {
     fn rename_check(&self, tab: TabId, check: u64, existing: Option<String>);
     /// The copies an earlier Hold left cut off, found at the start.
     fn interrupted(&self, found: Vec<CutCopy>) {
+        let _ = found;
+    }
+    /// The editions an earlier Hold kept, found at the start (PR 8b2).
+    fn unsent(&self, found: Vec<hold_core::state::UnsentFound>) {
         let _ = found;
     }
     /// What Windows allows for the links of Ctrl Maj F5's window `id`.
@@ -357,6 +371,23 @@ impl Operations {
         let _ = std::thread::Builder::new()
             .name("hold-cut".into())
             .spawn(move || sink.interrupted(source.interrupted()));
+    }
+
+    /// Looks for the editions an earlier Hold kept, on a `hold-editions` thread, and tells the
+    /// sink.
+    pub fn find_unsent(&self) {
+        let (source, sink) = (self.source.clone(), self.sink.clone());
+        let _ = std::thread::Builder::new()
+            .name("hold-editions".into())
+            .spawn(move || sink.unsent(source.unsent()));
+    }
+
+    /// The edition in `dir`, sent back: removed if settled, on a `hold-editions` thread.
+    pub fn settle_unsent(&self, dir: PathBuf) {
+        let source = self.source.clone();
+        let _ = std::thread::Builder::new()
+            .name("hold-editions".into())
+            .spawn(move || source.unsent_settle(&dir));
     }
 
     /// Forgets the cut copy of `journal`, on a `hold-cut` thread.
