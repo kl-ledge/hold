@@ -16,6 +16,11 @@ fn rig(remote: Arc<MemoryRemote>) -> (Hub, Receiver<Snapshot>) {
 
 /// [`rig`], with its fake app, whose `logs` note the servers closed.
 fn rig_app(remote: Arc<MemoryRemote>) -> (Hub, Receiver<Snapshot>, Arc<App>) {
+    rig_with(crate::hub::RemoteConfig::new(remote))
+}
+
+/// [`rig_app`] with the remote sources of `config`.
+fn rig_with(config: crate::hub::RemoteConfig) -> (Hub, Receiver<Snapshot>, Arc<App>) {
     let (tx, rx) = mpsc::channel();
     let disk = Arc::new(Disk::default());
     let app = Arc::new(App {
@@ -45,7 +50,7 @@ fn rig_app(remote: Arc<MemoryRemote>) -> (Hub, Receiver<Snapshot>, Arc<App>) {
         disk.clone(),
         app.clone(),
         HubConfig {
-            remote: Some(crate::hub::RemoteConfig::new(remote)),
+            remote: Some(config),
             search: None,
             facts: None,
             finder: None,
@@ -250,5 +255,128 @@ fn a_test_of_a_share_with_another_account_tries_the_account_typed() {
             "Mot de passe demandé par photos : indiquez-le ci-dessus pour tester.".to_string(),
             true
         )
+    );
+}
+
+/// A1: a copy to vps-prod cut off left `step` in a journal of `name`'s folder; the session opens
+/// again (navigating to it): what it left is settled before the folder lists.
+fn reopened_after(
+    name: &str,
+    step: crate::remote_journal::Step,
+    put: &[(&str, &[u8])],
+) -> (Arc<MemoryRemote>, PathBuf) {
+    let remote = source();
+    remote.set_checks(true);
+    for (path, bytes) in put {
+        remote.put(path, bytes);
+    }
+    let journals =
+        std::env::temp_dir().join(format!("hold-hub-journals-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&journals);
+    std::fs::create_dir_all(&journals).unwrap();
+    crate::remote_journal::Journal::new(Some(&journals), "abcd1234")
+        .note(step)
+        .unwrap();
+    let mut config = crate::hub::RemoteConfig::new(remote.clone());
+    config.journals = Some(journals.clone());
+    let (hub, rx, _) = rig_with(config);
+    let s = until(&rx, |s| s.panes[0].tab.listing == ListingState::Ready);
+    let tab = s.panes[0].tab.id;
+    hub.intent(move |core| core.navigate(tab, WWW));
+    until(&rx, |s| {
+        s.panes[0].tab.path == WWW && s.panes[0].tab.listing == ListingState::Ready
+    });
+    (remote, journals)
+}
+
+fn cut_step(
+    stage: crate::remote_journal::Stage,
+    hash: Option<[u8; 32]>,
+) -> crate::remote_journal::Step {
+    crate::remote_journal::Step {
+        connection: ConnectionId::Saved(1),
+        folder: "/var/www".into(),
+        name: "a.txt".into(),
+        temp: "/var/www/.a.txt.hold-abcd1234-1".into(),
+        aside: Some("/var/www/.a.txt.hold-abcd1234-ancien".into()),
+        hash,
+        stage,
+    }
+}
+
+fn sha(bytes: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes).into()
+}
+
+#[test]
+fn an_old_file_put_aside_by_a_cut_is_back_under_its_name_when_its_server_opens_again() {
+    use crate::remote_journal::Stage;
+    let (remote, journals) = reopened_after(
+        "aside",
+        cut_step(Stage::Aside, Some(sha(b"new"))),
+        &[
+            ("/var/www/.a.txt.hold-abcd1234-ancien", b"old"),
+            ("/var/www/.a.txt.hold-abcd1234-1", b"new"),
+        ],
+    );
+    assert_eq!(remote.file("/var/www/a.txt").as_deref(), Some(&b"old"[..]));
+    assert!(
+        remote
+            .file("/var/www/.a.txt.hold-abcd1234-ancien")
+            .is_none()
+    );
+    // (the temporary copy is not deleted by itself)
+    assert_eq!(
+        remote.file("/var/www/.a.txt.hold-abcd1234-1").as_deref(),
+        Some(&b"new"[..])
+    );
+    assert_eq!(std::fs::read_dir(&journals).unwrap().count(), 0, "settled");
+}
+
+#[test]
+fn a_temporary_copy_cut_while_sending_stays_and_nothing_is_published() {
+    use crate::remote_journal::Stage;
+    let mut step = cut_step(Stage::Sending, None);
+    step.aside = None;
+    let (remote, journals) = reopened_after(
+        "sending",
+        step,
+        &[("/var/www/.a.txt.hold-abcd1234-1", b"ne")],
+    );
+    assert!(remote.file("/var/www/a.txt").is_none());
+    assert_eq!(
+        remote.file("/var/www/.a.txt.hold-abcd1234-1").as_deref(),
+        Some(&b"ne"[..])
+    );
+    assert_eq!(std::fs::read_dir(&journals).unwrap().count(), 0, "settled");
+}
+
+#[test]
+fn what_hold_cannot_tell_after_a_cut_is_left_as_it_is() {
+    use crate::remote_journal::Stage;
+    // (published or not: the file there is neither the new one nor gone)
+    let (remote, _) = reopened_after(
+        "unknown",
+        cut_step(Stage::Publishing, Some(sha(b"new"))),
+        &[
+            ("/var/www/a.txt", b"someone else's"),
+            ("/var/www/.a.txt.hold-abcd1234-ancien", b"old"),
+            ("/var/www/.a.txt.hold-abcd1234-1", b"new"),
+        ],
+    );
+    assert_eq!(
+        remote.file("/var/www/a.txt").as_deref(),
+        Some(&b"someone else's"[..])
+    );
+    assert_eq!(
+        remote
+            .file("/var/www/.a.txt.hold-abcd1234-ancien")
+            .as_deref(),
+        Some(&b"old"[..])
+    );
+    assert_eq!(
+        remote.file("/var/www/.a.txt.hold-abcd1234-1").as_deref(),
+        Some(&b"new"[..])
     );
 }
