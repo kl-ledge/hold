@@ -228,7 +228,7 @@ pub use search::{
     SearchJob, SearchRow, SearchView,
 };
 pub use sessions::{
-    ConnectJob, KeyLine, RememberView, RemoteQuestion, RemoteQuestionKind, SessionView,
+    ConnectJob, KeyLine, NamesJob, RememberView, RemoteQuestion, RemoteQuestionKind, SessionView,
 };
 pub use settings::{
     DriveChoice, DriveRow, FavoriteCheckJob, FolderSwitch, HistoryCount, LastChange, MoveTo,
@@ -472,6 +472,9 @@ pub struct Effects {
     pub letters: Vec<LetterJob>,
     /// Sessions to open to remote connections (sources distantes).
     pub connect: Vec<ConnectJob>,
+    /// Whether a server's rename overwrites a name taken, to ask in a folder, once per session
+    /// ([`NamesJob`]).
+    pub probe_names: Vec<NamesJob>,
     /// Remote sessions to close: before the sessions to open.
     pub disconnect: Vec<crate::remote::ConnectionId>,
     /// « Tester » in a connection's form.
@@ -599,6 +602,7 @@ impl Effects {
         self.accounts.extend(other.accounts);
         self.letters.extend(other.letters);
         self.connect.extend(other.connect);
+        self.probe_names.extend(other.probe_names);
         self.disconnect.extend(other.disconnect);
         self.test.extend(other.test);
         self.password_stops.extend(other.password_stops);
@@ -678,6 +682,7 @@ impl Effects {
             && self.accounts.is_empty()
             && self.letters.is_empty()
             && self.connect.is_empty()
+            && self.probe_names.is_empty()
             && self.disconnect.is_empty()
             && self.test.is_empty()
             && self.password_stops.is_empty()

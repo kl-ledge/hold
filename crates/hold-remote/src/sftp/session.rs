@@ -534,6 +534,14 @@ impl Session for SftpSession {
     }
 
     fn refuses_taken_names(&self) -> bool {
+        let home = match self.inner.link() {
+            Ok(link) => link.home.clone(),
+            Err(_) => return lock(&self.inner.refuses).unwrap_or(false),
+        };
+        self.refuses_taken_names_in(&home)
+    }
+
+    fn refuses_taken_names_in(&self, folder: &str) -> bool {
         let inner = &self.inner;
         if let Some(known) = *lock(&inner.refuses) {
             return known;
@@ -541,7 +549,8 @@ impl Session for SftpSession {
         let Ok(link) = inner.link() else {
             return false;
         };
-        match crate::runtime().block_on(inner.probe(&link, &link.home)) {
+        let dir = on_server(&link.home, folder);
+        match crate::runtime().block_on(inner.probe(&link, &dir)) {
             Some(known) => {
                 *lock(&inner.refuses) = Some(known);
                 known

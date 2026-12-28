@@ -495,6 +495,17 @@ pub(crate) struct Ops {
     pub(super) editing: Vec<super::editing::Editing>,
 }
 
+impl Ops {
+    /// What the open Copy, Move or Compress window's destination field holds, if one is open.
+    pub(super) fn dialog_target(&self) -> Option<&str> {
+        self.dialog
+            .as_ref()?
+            .field
+            .as_ref()
+            .map(|f| f.value.as_str())
+    }
+}
+
 /// A Ctrl Z waiting for the « Supprimer définitivement » window (sources distantes).
 #[derive(Debug)]
 struct UndoDelete {
@@ -570,8 +581,14 @@ impl Core {
             Action::CopyToOther if self.in_archive(p, t) => {
                 self.copy_out(p, t, self.selection(p, t));
             }
-            Action::CopyToOther => self.open_transfer(p, t, Mode::Copy),
-            Action::MoveToOther => self.open_transfer(p, t, Mode::Move),
+            Action::CopyToOther => {
+                self.open_transfer(p, t, Mode::Copy);
+                self.ask_names_for_dialog(fx);
+            }
+            Action::MoveToOther => {
+                self.open_transfer(p, t, Mode::Move);
+                self.ask_names_for_dialog(fx);
+            }
             Action::Compress => self.open_compress(p, t),
             Action::Unpack => self.open_unpack(p, t),
             Action::CheckArchive => self.check_archives(p, t, fx),

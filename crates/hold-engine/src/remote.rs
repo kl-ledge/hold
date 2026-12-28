@@ -143,6 +143,14 @@ pub trait Session: Send + Sync {
         false
     }
 
+    /// [`refuses_taken_names`](Self::refuses_taken_names), asked in `folder` (where a copy
+    /// goes, which Hold may write in) when not known yet: still once per session. Browsing a
+    /// server never asks it, since asking writes two test names (spec l.309).
+    fn refuses_taken_names_in(&self, folder: &str) -> bool {
+        let _ = folder;
+        self.refuses_taken_names()
+    }
+
     /// Deletes the file `path`.
     ///
     /// # Errors

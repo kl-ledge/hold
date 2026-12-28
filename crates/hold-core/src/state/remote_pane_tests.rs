@@ -248,3 +248,45 @@ fn the_copy_window_says_the_limit_of_replace_on_a_server_that_overwrites_as_data
     // a disk: nothing
     assert_eq!(core.replace_limit(Some(&field(r"E:\Sauvegarde\"))), None);
 }
+
+#[test]
+fn whether_a_server_overwrites_is_asked_when_the_copy_window_opens_toward_it_once() {
+    let settings = Settings {
+        connections: json!([vps()]),
+        ..Settings::default()
+    };
+    let env = Env {
+        secrets: Arc::new(MemoryStore::default()),
+        offered: &[RemoteKind::Sftp],
+        ..Env::plain()
+    };
+    let mut core = Core::new(settings, PathBuf::from(r"D:\Projets"), env);
+    let mut feed = Feed::of(&core.start());
+    feed.batch(&mut core, vec![dir("berth")], true);
+    let tab = tab_view(&core).id;
+    let attempt = core.connection_open(tab, C1).connect[0].attempt;
+    // browsing it asks nothing (asking writes two test names)
+    let fx = core.on_remote_open(C1, attempt, Ok(()));
+    assert!(fx.probe_names.is_empty());
+    let a = crate::ops::Source::new(std::path::Path::new(r"D:\Projets"), "a.txt", false);
+    let toward = |core: &mut Core| {
+        // (one pane: the window offers the pane's own folder, the server's)
+        let (p, t) = core.locate(tab).unwrap();
+        core.open_transfer_of(p, t, crate::ops::Mode::Copy, vec![a.clone()]);
+        let mut fx = Effects::default();
+        core.ask_names_for_dialog(&mut fx);
+        let shown = core.dialog_shown();
+        core.dialog_cancel(shown);
+        fx.probe_names
+    };
+    assert_eq!(
+        toward(&mut core),
+        [NamesJob {
+            connection: C1,
+            attempt,
+            folder: "/var/www/site".into(),
+        }],
+        "in the folder the copy goes to"
+    );
+    assert!(toward(&mut core).is_empty(), "once per session");
+}

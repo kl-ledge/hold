@@ -556,7 +556,7 @@ impl<'a> Run<'a> {
                 Err(e) => return Err(e),
             }
         }
-        if !session.refuses_taken_names() && session.stat(&target)?.is_some() {
+        if !session.refuses_taken_names_in(folder) && session.stat(&target)?.is_some() {
             return Err(RemoteError::Exists);
         }
         let aside = done.old.clone();
@@ -933,7 +933,7 @@ fn conflict_of(item: &Item, there: Stamp) -> Conflict {
 /// during the send could be overwritten. The disk, and a server that refuses, promise.
 fn limit_of(folder: &End) -> Option<ReplaceLimit> {
     match folder {
-        End::Server(s, at) if !s.refuses_taken_names() => Some(ReplaceLimit {
+        End::Server(s, at) if !s.refuses_taken_names_in(&at.path) => Some(ReplaceLimit {
             kind: LimitKind::Overwrites,
             connection: at.connection,
             send_back: false,

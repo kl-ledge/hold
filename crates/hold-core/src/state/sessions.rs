@@ -20,6 +20,20 @@ use crate::remote::book;
 use crate::remote::session::{self, Health, Refusal, SessionState};
 use crate::remote::{Connection, ConnectionId, RemoteLocation, Secret, SecretSlot};
 
+/// Asks the open session of a connection whether its rename overwrites a name taken
+/// (`Session::refuses_taken_names_in`): two test names written and removed in `folder`. The
+/// answer comes back through [`Core::on_remote_names`]. Asked when the Copy or Move window opens
+/// toward it, never while browsing (spec l.309).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamesJob {
+    /// The connection whose session is asked.
+    pub connection: ConnectionId,
+    /// Its session's attempt, given back with the answer.
+    pub attempt: u64,
+    /// Where it is asked: the folder a copy goes to, which Hold may write in.
+    pub folder: String,
+}
+
 /// Opens a session to `connection` off the state's lock; the steps come back through
 /// [`Core::on_remote_step`], the end through [`Core::on_remote_open`], with `attempt`.
 #[derive(Debug, Clone)]
@@ -183,6 +197,8 @@ struct Live {
     /// Its rename overwrites a name taken, as the engine found once it opened (spec l.311);
     /// `None` until it says.
     overwrites: Option<bool>,
+    /// It was asked ([`NamesJob`]): once per session.
+    names_asked: bool,
 }
 
 impl Live {
@@ -244,6 +260,7 @@ impl Core {
                 typed: None,
                 keep: false,
                 overwrites: None,
+                names_asked: false,
             },
         );
         self.connect(at.connection, None, None, fx);
@@ -301,6 +318,33 @@ impl Core {
             live.overwrites = Some(overwrites);
         }
         Effects::default()
+    }
+
+    /// The Copy or Move window opened toward a server whose session is open: whether its rename
+    /// overwrites a name taken is asked there, once per session.
+    pub(crate) fn ask_names_for_dialog(&mut self, fx: &mut Effects) {
+        let Some(target) = self.ops.dialog_target() else {
+            return;
+        };
+        let typed = target.trim().trim_end_matches('\\');
+        let Some(at) = RemoteLocation::from_path(std::path::Path::new(typed)) else {
+            return;
+        };
+        let Some(live) = self.sessions.live.get_mut(&at.connection) else {
+            return;
+        };
+        if live.names_asked
+            || live.overwrites.is_some()
+            || !matches!(live.state, SessionState::Open)
+        {
+            return;
+        }
+        live.names_asked = true;
+        fx.probe_names.push(NamesJob {
+            connection: at.connection,
+            attempt: live.attempt,
+            folder: at.path,
+        });
     }
 
     /// Under « Si un fichier existe » of the Copy or Move window whose destination is on a
@@ -675,6 +719,7 @@ impl Core {
                         typed: None,
                         keep: false,
                         overwrites: None,
+                        names_asked: false,
                     },
                 );
             }

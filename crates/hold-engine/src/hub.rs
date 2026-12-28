@@ -59,8 +59,9 @@ use hold_core::state::{
     AccountJob, CommandJob, CommandKind, CompareEnd, CompareFilesJob, CompareJob, CompareLines,
     Conflict, ConnectError, ConnectJob, Content, CopiedFrom, Core, DestRefused, EditJob, Effects,
     FavoriteCheckJob, FileFault, FilesRead, FindJob, FindProgress, HereEnd, HereJob, IndexRoots,
-    KEYMAP_FILE_MAX, KeymapFileJob, LetterJob, ListJob, LookJob, PasswordJob, Refusal, SearchJob,
-    SettingsFile, SortJob, TerminalJob, TrialFailure, TrialJob, Unreadable, ViewToken, WatchJob,
+    KEYMAP_FILE_MAX, KeymapFileJob, LetterJob, ListJob, LookJob, NamesJob, PasswordJob, Refusal,
+    SearchJob, SettingsFile, SortJob, TerminalJob, TrialFailure, TrialJob, Unreadable, ViewToken,
+    WatchJob,
 };
 use hold_core::terminal::Installed;
 
@@ -1254,6 +1255,9 @@ impl Inner {
         for job in fx.connect {
             self.open_session(job);
         }
+        for job in fx.probe_names {
+            self.ask_names(job);
+        }
         for job in fx.test {
             self.try_connection(job);
         }
@@ -1938,16 +1942,8 @@ impl Inner {
                     });
                 // (the secret goes before the state hears the answer)
                 drop(job);
-                let open = result.is_ok();
                 if let Some(inner) = me.upgrade() {
                     inner.intent(move |core| core.on_remote_open(id, attempt, result));
-                }
-                // (then whether its rename overwrites: the Copy window says it, spec l.311)
-                if open && let Some(session) = remote.session(id) {
-                    let overwrites = !session.refuses_taken_names();
-                    if let Some(inner) = me.upgrade() {
-                        inner.intent(move |core| core.on_remote_names(id, attempt, overwrites));
-                    }
                 }
             });
         if started.is_err() {
@@ -1955,6 +1951,29 @@ impl Inner {
                 core.on_remote_open(id, attempt, Err(RemoteRefusal::Unreachable))
             });
         }
+    }
+
+    /// Asks a session, on a thread of its own, whether its rename overwrites a name taken, in
+    /// the folder a copy goes to (it writes two test names there), and tells the state.
+    fn ask_names(&self, job: NamesJob) {
+        let Some(remote) = self.remote.clone() else {
+            return;
+        };
+        let me = self.me.clone();
+        let started = std::thread::Builder::new()
+            .name("hold-remote-names".into())
+            .spawn(move || {
+                let Some(session) = remote.session(job.connection) else {
+                    return;
+                };
+                let overwrites = !session.refuses_taken_names_in(&job.folder);
+                if let Some(inner) = me.upgrade() {
+                    let (id, attempt) = (job.connection, job.attempt);
+                    inner.intent(move |core| core.on_remote_names(id, attempt, overwrites));
+                }
+            });
+        // (no thread: not known, the window keeps saying the limit)
+        drop(started);
     }
 
     /// « Tester » a connection's form on a thread of its own (never the window's, nor under the

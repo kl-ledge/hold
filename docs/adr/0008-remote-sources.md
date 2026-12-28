@@ -79,6 +79,7 @@ Les choix ci-dessous sont ceux du plan (« Laissé à l'équipe », choix 1 à 7
 - Empreinte d'hôte SSH : `~/.ssh/known_hosts` d'OpenSSH, lu et écrit comme `ssh` (décision 6 du propriétaire). Écriture par fichier à côté puis remplacement d'un coup ; les lignes hachées (`|1|…`) se lisent.
 - Certificat TLS de confiance : son empreinte SHA-256 dans la connexion (`settings.json`, clé `trustedCert`). Une empreinte n'est pas un secret.
 - Ce que Hold sonde au premier usage (S3 accepte `If-Match`, le serveur refuse d'écraser au renommage, version annoncée) : dans la connexion, clé `probed`.
+- Précisé le 2026-12-28 : le refus d'écraser au renommage se sonde à la première copie vers la connexion (fenêtre Copier ou Déplacer vers ce serveur, sinon premier conflit), dans le dossier de destination. Jamais en parcourant un serveur, puisque la sonde y écrit deux noms de test.
 - Pour une adresse tapée sans connexion : tout cela reste en mémoire jusqu'à la fermeture de Hold.
 
 ## Conséquences
