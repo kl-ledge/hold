@@ -1923,10 +1923,16 @@ fn an_unsent_edition_says_when_its_connection_or_its_copy_is_gone() {
 /// `D:\Projets` with its cursor on a.txt.
 fn local_beside_vps(core: &mut Core) {
     use crate::keymap::Action;
-    core.act(Action::OtherPane, 10, 1);
+    // (the state starts with one pane: the second one shown, made active)
+    core.act(Action::TwoPanes, 10, 1);
+    if core.active().0 == 0 {
+        core.act(Action::OtherPane, 10, 1);
+    }
+    assert_eq!(core.active().0, 1, "the right pane");
     let attempt = go(core, www("/var/www/css")).connect[0].attempt;
     core.on_remote_open(C1, attempt, Ok(()));
     core.act(Action::OtherPane, 10, 1);
+    assert_eq!(core.active().0, 0, "back on the left pane");
     let (p, t) = core.active();
     let up = u32::from(core.tab(p, t).up());
     core.tab_mut(p, t).cursor.row = up + 1; // (a.txt, after berth)
