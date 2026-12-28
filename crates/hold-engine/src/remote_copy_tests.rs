@@ -1163,26 +1163,19 @@ fn replacing_on_a_server_that_overwrites_carries_its_limit() {
     assert_eq!(s.server.file("/srv/a.txt").unwrap(), b"there");
 }
 
+/// A person's « Remplacer » chosen beforehand on a server that overwrites is confirmed by
+/// « Remplacer sur … » (`replace_on_a_server_that_overwrites_is_confirmed_first`), no longer by
+/// the conflict window.
 #[test]
 fn replace_chosen_beforehand_on_a_server_that_overwrites_is_asked_with_its_limit() {
     let s = setup();
     s.server.put("/srv/a.txt", b"there");
     s.server.set_overwrites(true);
     let asked = limits_asked_by(&s, at("/srv"), "replace-overwrites", OnConflict::Replace);
-    assert_eq!(
-        asked,
-        [Some(ReplaceLimit {
-            kind: LimitKind::Overwrites,
-            connection: ConnectionId::Saved(1),
-            send_back: false,
-        })],
-        "one question"
-    );
-    assert_eq!(
-        s.server.file("/srv/a.txt").unwrap(),
-        b"there",
-        "nothing overwritten"
-    );
+    assert!(asked.is_empty(), "no conflict window: {asked:?}");
+    // (the test handle confirms « Remplacer »)
+    assert_eq!(s.server.file("/srv/a.txt").unwrap(), b"mine");
+    s.server.put("/srv/a.txt", b"there");
     // « Garder les deux » chosen beforehand stays without a question
     let kept = limits_asked_by(&s, at("/srv"), "keep-overwrites", OnConflict::KeepBoth);
     assert!(kept.is_empty());

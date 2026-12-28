@@ -1586,7 +1586,7 @@ fn replace_on_a_server_that_cannot_promise_it_is_confirmed() {
     assert_eq!(ops(&core).question, None);
 
     // several, S3: one question that names them, 5 past 6
-    let b = running_copy(&mut core, r"E:\b", 1);
+    let b = running_copy(&mut core, r"F:\b", 2);
     core.on_op_replace_confirm(b, &ask(LimitKind::NoConditions, 12));
     let Some(QuestionView::ReplaceConfirm {
         title,
