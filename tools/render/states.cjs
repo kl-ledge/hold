@@ -1836,6 +1836,34 @@ LOT6["reglages-anciens"] = (s) => {
   ];
   s.unsent = [];
 };
+// Paramètres › « Modifications non renvoyées »: the maquettes rubriques-f4 (non-renvoyees, -vide) and non-renvoyes-etats
+const COPIES = "%LOCALAPPDATA%\\Hold\\Édition\\";
+const edition = (id, file, modified, to, copy, more = {}) => ({
+  kind: "edition", id, file, modified, to, copy: COPIES + copy,
+  maybeSent: false, sending: false, connectionGone: false, copyMissing: false, text: "", ...more,
+});
+const unsentIn = (s, unsent) => {
+  reglages(s);
+  s.offeredKinds = ["smb", "sftp", "ftp"];
+  s.keptOld = [];
+  s.unsent = unsent;
+};
+LOT6["reglages-non-renvoyees"] = (s) =>
+  unsentIn(s, [
+    edition("u1", "nginx.conf", "26/12/2026 09:41", "sftp://vps-prod/etc/nginx/nginx.conf", "e7f2\\nginx.conf", { maybeSent: true }),
+    edition("u2", "deploy.yml", "10:12", "sftp://deploy@vps-staging.exemple.fr/srv/app/.github/workflows/deploy.yml", "91ac\\deploy.yml"),
+    {
+      kind: "orphan", id: "u3", folder: COPIES + "5b0d", more: null, text: "",
+      files: ["rapport-trimestriel-2026-T4.xlsx · modifié le 24/12/2026 à 17:03", "notes.txt · modifié le 24/12/2026 à 16:40"],
+    },
+  ]);
+LOT6["reglages-non-renvoyees-vide"] = (s) => unsentIn(s, []);
+LOT6["reglages-non-renvoyees-etats"] = (s) =>
+  unsentIn(s, [
+    edition("u1", "nginx.conf", "26/12/2026 09:41", "sftp://vps-prod/etc/nginx/nginx.conf", "e7f2\\nginx.conf", { sending: true }),
+    edition("u2", "deploy.yml", "10:12", "/srv/app/.github/workflows/deploy.yml", "91ac\\deploy.yml", { connectionGone: true }),
+    edition("u4", "site.conf", "25/12/2026 18:20", "sftp://vps-prod/etc/nginx/sites-available/site.conf", "3c7e\\site.conf", { copyMissing: true }),
+  ]);
 LOT6["reglages-type"] = reglages;
 LOT6["reglages-nouvelle-smb"] = reglages;
 // without any connection (owner, mockup connexions-vide): A, the type's step opens by itself; B, after « Annuler ». The
@@ -1908,6 +1936,9 @@ STATES.push(
   },
   { name: "reglages-s3", state: "normal", ops6: "reglages-s3", settingsSection: "Connexions", settingsAct: { click: '[data-id="c4"]' } },
   { name: "reglages-anciens", state: "normal", ops6: "reglages-anciens", settingsSection: "Anciens fichiers gardés" },
+  { name: "reglages-non-renvoyees", state: "normal", ops6: "reglages-non-renvoyees", settingsSection: "Modifications non renvoyées" },
+  { name: "reglages-non-renvoyees-vide", state: "normal", ops6: "reglages-non-renvoyees-vide", settingsSection: "Modifications non renvoyées" },
+  { name: "reglages-non-renvoyees-etats", state: "normal", ops6: "reglages-non-renvoyees-etats", settingsSection: "Modifications non renvoyées" },
   {
     name: "reglages-s3-compatible",
     state: "normal",
