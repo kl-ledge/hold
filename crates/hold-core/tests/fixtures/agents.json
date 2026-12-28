@@ -1383,7 +1383,8 @@
         "replaceTip": null,
         "freeName": "rapport (2).pdf",
         "forRest": "Faire de même pour l'autre conflit",
-        "refusal": null
+        "refusal": null,
+        "limit": null
       },
       "askedBy": "claude-code",
       "askedFor": "copie 12 fichiers vers E:\\Sauvegarde",

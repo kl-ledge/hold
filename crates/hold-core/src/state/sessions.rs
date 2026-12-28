@@ -21,6 +21,20 @@ use crate::remote::certificate::{BadCertificate, CertFor};
 use crate::remote::session::{self, Health, Refusal, SessionState};
 use crate::remote::{Connection, ConnectionId, RemoteKind, RemoteLocation, Secret, SecretSlot};
 
+/// Asks the open session of a connection whether its rename overwrites a name taken
+/// (`Session::refuses_taken_names_in`): two test names written and removed in `folder`. The
+/// answer comes back through [`Core::on_remote_names`]. Asked when the Copy or Move window opens
+/// toward it, never while browsing (spec l.309).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamesJob {
+    /// The connection whose session is asked.
+    pub connection: ConnectionId,
+    /// Its session's attempt, given back with the answer.
+    pub attempt: u64,
+    /// Where it is asked: the folder a copy goes to, which Hold may write in.
+    pub folder: String,
+}
+
 /// Opens a session to `connection` off the state's lock; the steps come back through
 /// [`Core::on_remote_step`], the end through [`Core::on_remote_open`], with `attempt`.
 #[derive(Debug, Clone)]
@@ -193,6 +207,11 @@ struct Live {
     typed: Option<(Secret, bool)>,
     /// « Garder … comme connexion » is offered.
     keep: bool,
+    /// Its rename overwrites a name taken, as the engine found once it opened (spec l.311);
+    /// `None` until it says.
+    overwrites: Option<bool>,
+    /// It was asked ([`NamesJob`]): once per session.
+    names_asked: bool,
 }
 
 impl Live {
@@ -222,6 +241,11 @@ impl Sessions {
 }
 
 impl Core {
+    /// Whether connection `id` has a session, open or opening, that a copy can use.
+    pub(crate) fn session_live(&self, id: ConnectionId) -> bool {
+        self.sessions.live.contains_key(&id)
+    }
+
     /// Starts `job`: at once, or once its connection's session lists.
     pub(super) fn send_list(&mut self, job: ListJob, fx: &mut Effects) {
         let Some(at) = RemoteLocation::from_path(&job.dir) else {
@@ -253,6 +277,8 @@ impl Core {
                 ask: None,
                 typed: None,
                 keep: false,
+                overwrites: None,
+                names_asked: false,
             },
         );
         self.connect(at.connection, None, None, fx);
@@ -299,6 +325,81 @@ impl Core {
                 step: Some(step.to_string()),
             };
         }
+    }
+
+    /// What the engine found of the session of `id`, `attempt`, once open: whether its rename
+    /// overwrites a name taken. Late: nothing.
+    pub fn on_remote_names(&mut self, id: ConnectionId, attempt: u64, overwrites: bool) -> Effects {
+        if let Some(live) = self.sessions.live.get_mut(&id)
+            && live.attempt == attempt
+        {
+            live.overwrites = Some(overwrites);
+        }
+        Effects::default()
+    }
+
+    /// The server folder the destination `typed` of the Copy or Move window names, as the
+    /// window reads it (`dest_location`: a server's path as Hold writes it, an address
+    /// of a saved connection or of a day, the one open of several), whether its session is open
+    /// or not; `None` for a path of the disk or an address that names no folder yet.
+    fn dialog_server(&self, typed: &str) -> Option<RemoteLocation> {
+        self.dest_location(typed, false)?.ok()
+    }
+
+    /// Whether the open session of `id` renames without overwriting a name taken, as the
+    /// engine found when the Copy or Move window first opened toward it; `None` until it says.
+    pub(super) fn renames_safely(&self, id: ConnectionId) -> Option<bool> {
+        let live = self.sessions.live.get(&id)?;
+        live.overwrites.map(|overwrites| !overwrites)
+    }
+
+    /// The Copy or Move window opened toward a server whose session is open: whether its rename
+    /// overwrites a name taken is asked there, once per session.
+    pub(crate) fn ask_names_for_dialog(&mut self, fx: &mut Effects) {
+        let Some(target) = self.ops.dialog_target() else {
+            return;
+        };
+        let Some(at) = self.dialog_server(target) else {
+            return;
+        };
+        let Some(live) = self.sessions.live.get_mut(&at.connection) else {
+            return;
+        };
+        if live.names_asked
+            || live.overwrites.is_some()
+            || !matches!(live.state, SessionState::Open)
+        {
+            return;
+        }
+        live.names_asked = true;
+        fx.probe_names.push(NamesJob {
+            connection: at.connection,
+            attempt: live.attempt,
+            folder: at.path,
+        });
+    }
+
+    /// Under « Si un fichier existe » of the Copy or Move window whose destination is on an
+    /// SFTP or FTP server: what « Remplacer » cannot promise there, as data (spec l.311 and
+    /// l.314). Said unless the server's session found its rename refuses a name taken (not
+    /// known: said, as the engine does).
+    pub(crate) fn replace_limit(
+        &self,
+        field: Option<&crate::ops::view::FieldView>,
+    ) -> Option<crate::ops::view::LimitView> {
+        let at = self.dialog_server(&field?.value)?;
+        if !matches!(at.kind, RemoteKind::Sftp | RemoteKind::Ftp)
+            || self.renames_safely(at.connection) == Some(true)
+        {
+            return None;
+        }
+        Some(crate::ops::view::LimitView {
+            kind: super::LimitKind::Overwrites,
+            server: self
+                .any_connection(at.connection)
+                .map_or_else(|| at.connection.to_string(), |c| c.name.clone()),
+            send_back: false,
+        })
     }
 
     /// The engine's answer for the session of `id`, `attempt`. Open, the listings that wait
@@ -666,6 +767,8 @@ impl Core {
                         ask: None,
                         typed: None,
                         keep: false,
+                        overwrites: None,
+                        names_asked: false,
                     },
                 );
             }

@@ -3951,6 +3951,54 @@ input:focus-visible {
   stroke-width: 1.8;
 }
 
+/* « Ouvrir dans le volet gauche », at the end of the name: on the row hovered or under the cursor. The icon points to the
+   pane beside the measure. */
+.l8-go {
+  flex: none;
+  display: none;
+  place-items: center;
+  width: 24px;
+  height: 22px;
+  margin-left: auto;
+  border-radius: 6px;
+  background: var(--at-raise);
+  box-shadow: inset 0 0 0 1px var(--at-line2);
+}
+
+:is(.l8-urow, .l8-dup):is(:hover, .is-cursor) .l8-go {
+  display: grid;
+}
+
+.l8-go svg {
+  fill: none;
+  stroke: var(--at-ink);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.l8-go:hover {
+  background: var(--at-ink);
+}
+
+.l8-go:hover svg {
+  stroke: var(--at-pane);
+}
+
+.l8-go.is-right svg,
+.l8-go-menu.is-right svg:not(.is-tab) {
+  transform: scaleX(-1);
+}
+
+/* the measure's menu: where the right click was */
+.l8-go-menu {
+  position: fixed;
+  z-index: 20;
+  width: 236px;
+  font-size: var(--text-base);
+  color: var(--at-ink);
+}
+
 /* What the walk could not count, and why the totals stop where they do: the pane's status line. */
 .l8-usage-notes {
   flex: none;
@@ -4044,7 +4092,14 @@ input:focus-visible {
   border-radius: 3px;
   box-shadow: inset 0 0 0 1.5px var(--at-line3);
 }
+.l8-dwhere {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
 .l8-dpath {
+  flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

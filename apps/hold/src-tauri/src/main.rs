@@ -166,6 +166,7 @@ fn main() {
             commands::search::advanced_stop,
             commands::disk_usage::disk_usage_enter,
             commands::disk_usage::disk_usage_up,
+            commands::disk_usage::disk_usage_open,
             commands::disk_usage::disk_usage_stop,
             commands::groups::group_by,
             commands::groups::group_toggle,

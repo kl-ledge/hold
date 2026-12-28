@@ -346,8 +346,8 @@ impl Book {
     }
 
     /// Which connection the typed `text` names. `None` when it is no address of an offered
-    /// kind: the pane then reads it as a path, as before (while SFTP is not in
-    /// [`super::OFFERED_KINDS`], `sftp://…` gives the refusal of a path not found).
+    /// kind: the pane then reads it as a path, as before (while FTP is not in
+    /// [`super::OFFERED_KINDS`], `ftp://…` gives the refusal of a path not found).
     pub fn resolve(&self, text: &str, offered: &[RemoteKind]) -> Option<Result<Resolved, String>> {
         let address = match Address::parse(text) {
             Ok(a) if is_offered(offered, a.kind) => a,

@@ -601,6 +601,20 @@ test("while the measure has the keyboard (Tab, decision 70), only its keys go to
   expect(keydownIn({ usage: false }, { key: "a", code: "KeyA" }).line.type).toHaveBeenCalledWith("a");
 });
 
+test("in the measure, Ctrl PgPréc opens what is under its cursor, Retour arrière goes up, Ctrl ↑ opens a new tab", () => {
+  const openUsage = vi.fn();
+  const usage = { usage: true, openUsage };
+  expect(keydownIn(usage, { key: "PageUp", code: "PageUp", ctrlKey: true }).ran).toEqual([]);
+  expect(openUsage).toHaveBeenCalledTimes(1);
+  expect(keydownIn(usage, { key: "PageUp", code: "PageUp", ctrlKey: true, repeat: true }).event.defaultPrevented).toBe(true);
+  expect(openUsage).toHaveBeenCalledTimes(1);
+  expect(keydownIn(usage, { key: "Backspace", code: "Backspace" }).ran).toEqual(["parent"]);
+  expect(keydownIn(usage, { key: "ArrowUp", code: "ArrowUp", ctrlKey: true }).ran).toEqual(["tabOpenUnderCursor"]);
+  // (in the list, it is « dossier parent » as before)
+  expect(keydownIn({ usage: false, openUsage }, { key: "PageUp", code: "PageUp", ctrlKey: true }).ran).toEqual(["parent"]);
+  expect(openUsage).toHaveBeenCalledTimes(1);
+});
+
 test("while the viewer is open only its keys act, and nothing reaches the panes or the command line", () => {
   const viewer = { viewer: true };
   for (const [init, action] of [

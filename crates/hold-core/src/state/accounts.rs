@@ -568,6 +568,7 @@ impl Core {
             danger: false,
             note: Some(messages::ACCOUNT_NOTE.to_string()),
             names: Vec::new(),
+            limit: None,
             id: ask.shown,
             shown: ask.shown,
         })

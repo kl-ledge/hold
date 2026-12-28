@@ -920,3 +920,24 @@ mod tests {
         );
     }
 }
+
+/// Under the field of « Copier » and « Déplacer »: the server named (a connection's name, or
+/// an address's server without its folder) has no session open in a pane, and a copy needs it
+/// (pilot-lead and design-ux, 2026-12-28, qitem-20261228114801-05979df3; the rule of SMB, spec
+/// l.139): « Ouvrez d'abord vps-prod dans un volet pour y copier. », « … pour y déplacer. ».
+pub fn dest_not_open(name: &str, moves: bool) -> String {
+    let verb = if moves { "déplacer" } else { "copier" };
+    format!("Ouvrez d'abord {name} dans un volet pour y {verb}.")
+}
+
+/// Under the field of « Copier » and « Déplacer »: several saved connections answer the
+/// address typed, and none or several of them are open in a pane (design-ux, 2026-12-28):
+/// « vps-prod et vps-preprod répondent à cette adresse : ouvrez celle que vous voulez dans un
+/// volet, puis copiez. » (« puis déplacez. » for F6); beyond three, « et N autres ».
+pub fn dest_choose(names: &[String], moves: bool) -> String {
+    let verb = if moves { "déplacez" } else { "copiez" };
+    let names = crate::remote::certificate::listed(names);
+    format!(
+        "{names} répondent à cette adresse : ouvrez celle que vous voulez dans un volet, puis {verb}."
+    )
+}

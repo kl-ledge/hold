@@ -1604,6 +1604,46 @@ LOT6["reglages-nouvelle-sftp"] = (s) => {
   reglages(s);
   s.offeredKinds = ["smb", "sftp"];
 };
+// an FTPS connection (mockup Reglages.dc.html, scene ftp): no port written, the view shows 21 by its encryption
+// (dev-back, bec38ebc); a password kept (dots); `tls` and `anonymous` for the states of design-ux (5097d8e6) and of
+// ftps-implicite-port
+const reglagesFtp = (s, more) => {
+  reglages(s);
+  s.offeredKinds = ["smb", "sftp", "ftp"];
+  s.connectionForms.c5 = {
+    id: "c5",
+    name: "ovh-perso",
+    kind: "ftp",
+    group: "Perso",
+    remember: true,
+    host: "ftp.cluster021.web.exemple.fr",
+    user: "moiperso",
+    anonymous: false,
+    tls: "explicit",
+    passive: true,
+    start: "/www",
+    keeps: { password: true, passphrase: false },
+    ...more,
+  };
+  s.connections.trial = {
+    button: "Tester",
+    busy: false,
+    line: { before: "Connexion réussie en 0,9 s · certificat valide jusqu’au 03/2027.", subject: "", after: "" },
+    failed: false,
+  };
+};
+LOT6["reglages-ftp"] = (s) => reglagesFtp(s, {});
+// FTPS implicite, no port written: `:990` and the hint (ftps-implicite-port, rules 1 and 3)
+LOT6["reglages-ftp-implicite"] = (s) => reglagesFtp(s, { tls: "implicit" });
+// Aucun : FTP simple: `ftp://` and the warning in coral in the hint's place (design-ux, b)
+LOT6["reglages-ftp-clair"] = (s) => reglagesFtp(s, { tls: "none" });
+// « Anonyme »: no user in the address, no password lines (design-ux, a)
+LOT6["reglages-ftp-anonyme"] = (s) => reglagesFtp(s, { anonymous: true, user: "", keeps: { password: false, passphrase: false } });
+// a new FTP connection (design-ux, c)
+LOT6["reglages-nouvelle-ftp"] = (s) => {
+  reglages(s);
+  s.offeredKinds = ["smb", "sftp", "ftp"];
+};
 // « Mon compte Windows » while Windows keeps another account's password for nas (owner, e91df7b6, A; no new drawing:
 // a box with its help, in the form of ReglagesSmb)
 LOT6["reglages-smb-oublier"] = (s) => {
@@ -1673,6 +1713,28 @@ STATES.push(
     ops6: "reglages-nouvelle-sftp",
     settingsSection: "Connexions",
     settingsAct: { click: ".hold-conn-new", key: "2", fill: ['[aria-label="Adresse"]', "sftp://deploy@vps-prod.exemple.fr/var/www"] },
+  },
+  {
+    name: "reglages-ftp",
+    state: "normal",
+    ops6: "reglages-ftp",
+    settingsSection: "Connexions",
+    settingsAct: { click: '[data-id="c5"]' },
+    mockup: { file: "sources-distantes/Reglages.dc.html", props: { scene: "ftp" }, themes: true },
+  },
+  ...["implicite", "clair", "anonyme"].map((v) => ({
+    name: `reglages-ftp-${v}`,
+    state: "normal",
+    ops6: `reglages-ftp-${v}`,
+    settingsSection: "Connexions",
+    settingsAct: { click: '[data-id="c5"]' },
+  })),
+  {
+    name: "reglages-nouvelle-ftp",
+    state: "normal",
+    ops6: "reglages-nouvelle-ftp",
+    settingsSection: "Connexions",
+    settingsAct: { click: ".hold-conn-new", key: "3", fill: ['[aria-label="Adresse"]', "ftps://moiperso@ftp.cluster021.web.exemple.fr/www"] },
   },
   {
     name: "reglages-type",
@@ -2777,6 +2839,7 @@ function usageView(node, path, more = {}) {
     canGoUp: false,
     unreadable: 0,
     onlineOnly: 0,
+    say: "",
     stopped: false,
     gone: false,
     ...more,
@@ -2790,6 +2853,9 @@ function measured(s, view) {
 }
 LOT6.mesure = (s) => measured(s, usageView(USAGE, BERTH));
 // Tab: the keyboard in the measure, its cursor on packages
+LOT6["mesure-menu"] = LOT6.mesure;
+LOT6["mesure-introuvable"] = (s) =>
+  measured(s, usageView(USAGE, BERTH, { keys: true, say: "« apps » est introuvable : supprimé, déplacé ou renommé depuis la mesure." }));
 LOT6["mesure-clavier"] = (s) => measured(s, usageView(USAGE, BERTH, { keys: true, cursor: 1 }));
 // the walk goes on: only the measured folder's entries, those finished so far (decisions 75, 78)
 LOT6["mesure-encours"] = (s) => {
@@ -2812,7 +2878,17 @@ for (const [name, state] of [
     const dups = DUPS[state];
     s.duplicates = { ...dups, path: BERTH, noneText: dups.noneText.replace(dups.path, BERTH) };
   };
-for (const name of ["mesure", "mesure-clavier", "mesure-encours", "mesure-dossier", "doublons", "doublons-lecture", "doublons-aucun"])
+for (const name of [
+  "mesure",
+  "mesure-menu",
+  "mesure-introuvable",
+  "mesure-clavier",
+  "mesure-encours",
+  "mesure-dossier",
+  "doublons",
+  "doublons-lecture",
+  "doublons-aucun",
+])
   for (const size of [
     [1180, 760],
     [720, 760],

@@ -87,6 +87,7 @@ pub(super) fn conflict(name: &str) -> Conflict {
         there: THERE,
         mismatched: false,
         free_name: format!("{name} (2)"),
+        limit: None,
     }
 }
 

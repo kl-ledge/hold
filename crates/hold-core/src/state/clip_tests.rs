@@ -381,6 +381,33 @@ fn right_click_marked_row_menu_for_shown_marks() {
 }
 
 #[test]
+fn two_files_marked_get_the_comparison_in_their_menu() {
+    let mut core = sample();
+    let compares = |fx: &Effects| {
+        let rows = &menu_of(fx).more;
+        rows.first().and_then(|r| r.hold_action()) == Some(HoldAction::CompareFiles)
+    };
+    mark(&mut core, "a.txt");
+    let fx = right_click(&mut core, MenuAt::Row(row("a.txt")));
+    assert!(!compares(&fx), "one file");
+    mark(&mut core, "b.txt");
+    let fx = right_click(&mut core, MenuAt::Row(row("a.txt")));
+    assert!(compares(&fx));
+    let menu = menu_of(&fx).menu;
+    let job = core
+        .on_menu(menu, MenuChoice::Hold(HoldAction::CompareFiles))
+        .compare_files
+        .expect("the files to read");
+    assert_eq!((job.left, job.right), (p(r"D:\x\a.txt"), p(r"D:\x\b.txt")));
+    // a folder among them
+    let mut core = sample();
+    mark(&mut core, "a.txt");
+    mark(&mut core, "docs");
+    let fx = right_click(&mut core, MenuAt::Row(row("a.txt")));
+    assert!(!compares(&fx), "a file and a folder");
+}
+
+#[test]
 fn background_menu_and_parent_row_nothing() {
     let mut core = sample();
     let fx = right_click(&mut core, MenuAt::Row(row("..")));
@@ -598,7 +625,8 @@ fn several_entries_tick_only_the_colours_all_of_them_have() {
     mark(&mut core, "a.txt");
     mark(&mut core, "b.txt");
     let fx = right_click(&mut core, MenuAt::Selection);
-    let ticks = labels(&menu_of(&fx).more[0].children);
+    // (« Comparer les deux fichiers » is above, on two files)
+    let ticks = labels(&menu_of(&fx).more[1].children);
     assert_eq!(&ticks[..4], ["✓Rouge", "Orange", "Jaune", "Vert"]);
 }
 
