@@ -1123,6 +1123,9 @@ export interface KeyLine {
   value: string;
   /** The key received when it changed. */
   coral: boolean;
+  /** The value is not data of the certificate (« Noms illisibles », no name read): the normal
+   * font and the secondary ink, never in coral. */
+  muted: boolean;
 }
 
 /** What a session asks the person, as its window shows it. The secret typed is never in it. */

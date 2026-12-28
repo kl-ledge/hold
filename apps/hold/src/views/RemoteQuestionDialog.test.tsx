@@ -33,8 +33,8 @@ const hostNew: RemoteQuestion = {
   title: "Première connexion à vps-prod",
   text: plain("Hold ne connaît pas encore ce serveur. Vérifiez que son empreinte est bien celle que donne son administrateur :"),
   keys: [
-    { label: "Hôte", value: "vps-prod.exemple.fr:22 (203.0.113.10)", coral: false },
-    { label: "Clé", value: "ED25519 SHA256:k3J0wqQ8m2vZx9TfL4bN7cR1yU6pE5sA0dH8gK2jW3o", coral: false },
+    { label: "Hôte", value: "vps-prod.exemple.fr:22 (203.0.113.10)", coral: false, muted: false },
+    { label: "Clé", value: "ED25519 SHA256:k3J0wqQ8m2vZx9TfL4bN7cR1yU6pE5sA0dH8gK2jW3o", coral: false, muted: false },
   ],
   note: { before: "Faire confiance l'ajoute à ", subject: "C:\\Users\\moi\\.ssh\\known_hosts", after: ", comme le fait ssh." },
   field: false,
@@ -48,8 +48,8 @@ const keyChanged = (confirming: boolean): RemoteQuestion => ({
   warn: true,
   text: plain("Le serveur ne présente plus la clé que vous aviez acceptée."),
   keys: [
-    { label: "Connue", value: "ED25519 SHA256:k3J0", coral: false },
-    { label: "Reçue", value: "ED25519 SHA256:Qz81", coral: true },
+    { label: "Connue", value: "ED25519 SHA256:k3J0", coral: false, muted: false },
+    { label: "Reçue", value: "ED25519 SHA256:Qz81", coral: true, muted: false },
   ],
   note: plain("Remplacez l'empreinte seulement si l'administrateur du serveur vous a confirmé ce changement."),
   confirm: confirming ? "Remplacer" : "Remplacer l'empreinte…",

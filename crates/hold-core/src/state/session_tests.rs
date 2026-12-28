@@ -397,6 +397,45 @@ fn a_changed_key_is_replaced_only_after_a_second_confirmation() {
     );
 }
 
+/// « Nom » of a refused certificate: its names in Geist Mono, in coral when at fault; with no
+/// name read, « Noms illisibles » muted (the normal font, the secondary ink), never in coral.
+#[test]
+fn the_name_line_of_a_certificate_with_no_name_read_is_muted_never_coral() {
+    use crate::remote::certificate::{BadCertificate, CertReason};
+    let nom = |names: Vec<String>| {
+        let (mut core, _) = core();
+        let attempt = go(&mut core, www("/var/www")).connect[0].attempt;
+        core.on_remote_open(
+            C1,
+            attempt,
+            Err(Refusal::Certificate(Box::new(BadCertificate {
+                host: "vps-prod.exemple.fr".into(),
+                names: names.clone(),
+                valid_from: "13/08/2026".into(),
+                valid_to: "12/11/2027".into(),
+                fingerprint: crate::remote::certificate::fingerprint(&[0xAB; 32]),
+                reasons: vec![CertReason::WrongName {
+                    issued_for: names,
+                    expected: "vps-prod.exemple.fr".into(),
+                }],
+                trust_changed: false,
+            }))),
+        );
+        let q = question(&core);
+        assert!(q.keys[1..].iter().all(|k| !k.muted), "only « Nom »");
+        let k = &q.keys[0];
+        (k.label.clone(), k.value.clone(), k.coral, k.muted)
+    };
+    assert_eq!(
+        nom(Vec::new()),
+        ("Nom".into(), "Noms illisibles".into(), false, true)
+    );
+    assert_eq!(
+        nom(vec!["*.autre.fr".into()]),
+        ("Nom".into(), "*.autre.fr".into(), true, false)
+    );
+}
+
 #[test]
 fn a_refused_certificate_is_trusted_only_after_a_second_confirmation_and_noted() {
     use crate::remote::certificate::{BadCertificate, CertReason};
@@ -408,14 +447,14 @@ fn a_refused_certificate_is_trusted_only_after_a_second_confirmation_and_noted()
         attempt,
         Err(Refusal::Certificate(Box::new(BadCertificate {
             host: "vps-prod.exemple.fr".into(),
-            name: "*.autre.fr".into(),
+            names: vec!["*.autre.fr".into()],
             valid_from: "13/08/2026".into(),
             valid_to: "12/11/2027".into(),
             fingerprint: fingerprint.clone(),
             reasons: vec![
                 CertReason::SelfSigned,
                 CertReason::WrongName {
-                    issued_for: "*.autre.fr".into(),
+                    issued_for: vec!["*.autre.fr".into()],
                     expected: "vps-prod.exemple.fr".into(),
                 },
             ],
