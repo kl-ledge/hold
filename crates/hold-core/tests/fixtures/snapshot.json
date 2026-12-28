@@ -604,6 +604,16 @@
       "context": "both"
     },
     {
+      "keys": "Ctrl+K",
+      "action": "commandPalette",
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Shift+P",
+      "action": "commandPalette",
+      "context": "list"
+    },
+    {
       "keys": "Ctrl+,",
       "action": "settings",
       "context": "list"
@@ -1231,6 +1241,7 @@
   "indexTip": "",
   "advanced": null,
   "multiRename": null,
+  "palette": null,
   "link": null,
   "compare": null,
   "compareFiles": null,

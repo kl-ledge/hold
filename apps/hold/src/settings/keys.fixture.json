@@ -67,7 +67,7 @@
         "id": "windowTools",
         "label": "Fenêtre et outils",
         "count": 9,
-        "notYet": 4
+        "notYet": 3
       }
     ],
     "rows": [
@@ -2975,7 +2975,7 @@
         "action": "commandPalette",
         "label": "Palette de commandes",
         "category": "windowTools",
-        "notYet": true,
+        "notYet": false,
         "changed": false,
         "parametric": null,
         "cells": [

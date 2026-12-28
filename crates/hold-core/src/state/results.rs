@@ -307,7 +307,7 @@ impl Results {
         }
     }
 
-    fn running(&self) -> bool {
+    pub(super) fn running(&self) -> bool {
         matches!(self.state, Run::Running(_))
     }
 
@@ -932,9 +932,8 @@ impl Core {
             self.known_in_archive(to, tt, &dir, place);
         }
         let tab = self.tab_mut(to, tt);
-        let up = tab.up();
         tab.cursor = Cursor::on(Target::Entry(name));
-        tab.cursor.resolve(&tab.list, up);
+        tab.find_cursor();
     }
 
     /// Enter on the result on `row`, found in an archive: a folder of the archive is entered;
@@ -1006,7 +1005,7 @@ impl Core {
             r.reached = Some(to.to_path_buf());
             r.back_to = match was {
                 Target::Entry(name) => Some(name.clone()),
-                Target::Top | Target::Group(_) => None,
+                Target::Top | Target::Root | Target::Group(_) => None,
             };
         } else if r.reached.as_deref().is_some_and(|d| path::same(d, from)) {
             r.reached = None;

@@ -122,3 +122,37 @@ test("the status line says what was not counted, and why the totals stop", () =>
   render(<DiskUsagePane view={stopped} />);
   expect(document.querySelectorAll(".l8-usage-notes > span")).toHaveLength(3);
 });
+
+test("a row's button opens it in the pane beside, and does not go into it; « .. » has none", async () => {
+  render(<DiskUsagePane view={measure("stopped", { canGoUp: true })} />);
+  const rows = [...document.querySelectorAll<HTMLElement>(".l8-urow")];
+  expect(rows[0]!.querySelector(".l8-go")).toBeNull();
+  fireEvent.click(rows[1]!.querySelector('[aria-label="Ouvrir dans le volet gauche"]')!);
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalled());
+  expect(invoke.mock.calls).toEqual([["disk_usage_open", { item: { kind: "row", row: 0 }, newTab: false }]]);
+});
+
+test("a right click on a row or a cell offers the pane beside and a new tab; Échap closes it, « N autres » has none", async () => {
+  render(<DiskUsagePane view={measure("stopped")} side="right" />);
+  fireEvent.contextMenu(document.querySelector(".l8-cell.is-rest")!);
+  expect(screen.queryByRole("menu")).toBeNull();
+  fireEvent.contextMenu(document.querySelectorAll(".l8-urow")[1]!);
+  const items = screen.getAllByRole("menuitem");
+  expect(items.map((i) => i.textContent)).toEqual(["Ouvrir dans le volet droit", "Ouvrir dans un nouvel onglet"]);
+  expect(document.activeElement).toBe(items[0]);
+  fireEvent.keyDown(items[0]!, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(items[1]);
+  fireEvent.keyDown(items[1]!, { key: "Escape" });
+  expect(screen.queryByRole("menu")).toBeNull();
+  fireEvent.contextMenu(document.querySelector(".l8-cell.is-file")!);
+  fireEvent.click(screen.getByRole("menuitem", { name: "Ouvrir dans un nouvel onglet" }));
+  expect(screen.queryByRole("menu")).toBeNull();
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalled());
+  expect(invoke.mock.calls).toEqual([["disk_usage_open", { item: { kind: "row", row: 1 }, newTab: true }]]);
+});
+
+test("an entry gone is said above the map", () => {
+  const say = "« target » est introuvable : supprimé, déplacé ou renommé depuis la mesure.";
+  render(<DiskUsagePane view={measure("stopped", { say })} />);
+  expect(screen.getByRole("alert").textContent).toBe(say);
+});

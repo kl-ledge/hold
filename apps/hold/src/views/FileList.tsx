@@ -256,6 +256,13 @@ export function renameSpan(cells: readonly Cell[]): number {
   return span;
 }
 
+/** What the root's row says after its name, by its Taille cell. */
+const ROOT_NOTES: Readonly<Record<string, string>> = {
+  "<LECTEUR>": "Tout le lecteur",
+  "<PARTAGE>": "Tout le partage",
+  "<LINUX>": "Toute la distribution",
+};
+
 /**
  * One cell of a row; the cells under the rename field are not drawn.
  * @param cell - The column.
@@ -282,6 +289,7 @@ function cellOf(cell: Cell, at: number, d: Drawn): ReactNode {
               {d.extAside && row[1] ? `${row[0]}.${row[1]}` : row[0]}
             </span>
           )}
+          {row[4] === "root" && <span className="hold-root-note">{ROOT_NOTES[row[2]] ?? ""}</span>}
         </span>
       );
     case "folder":

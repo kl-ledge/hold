@@ -249,3 +249,16 @@ fn a_new_measure_stops_the_last() {
     // the first one ended too, stopped or finished: it never waits forever
     wait_done(&sink, 1);
 }
+
+#[test]
+fn an_entry_still_there_is_told_from_one_gone() {
+    let dir = std::env::temp_dir().join(format!("hold-usage-there-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("a.txt");
+    std::fs::write(&file, b"x").unwrap();
+    assert!(still_there(&dir) && still_there(&file));
+    std::fs::remove_file(&file).unwrap();
+    assert!(!still_there(&file));
+    std::fs::remove_dir(&dir).unwrap();
+    assert!(!still_there(&file), "its folder gone too");
+}

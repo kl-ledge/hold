@@ -4,13 +4,18 @@
 //! is kept while the pane is open, for the doublons (PR 20, [`super::duplicates`]), and
 //! dropped when it closes, with their search.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::duplicates::{Dups, START_MIN};
+use serde::{Deserialize, Serialize};
+
+use super::intents::Step;
+use super::tab::{Cursor, Target};
 use super::{Core, Effects};
 use crate::disk_tree::{DiskTree, UsageNews, UsageProgress};
 use crate::keymap::Action;
+use crate::path;
 use crate::snapshot::{DiskUsageView, UsageCellView, UsageRowView};
 use crate::sort::natural_cmp;
 use crate::treemap::{Rect, squarify};
@@ -35,6 +40,50 @@ pub struct DiskUsageJob {
     pub root: PathBuf,
 }
 
+/// What « Ouvrir dans le volet » opens in the measure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum UsageItem {
+    /// The row under the measure's cursor, or the copy under the doublons' (the keys).
+    Cursor,
+    /// This row of the list, or its cell of the map.
+    Row {
+        /// Its index in the view's rows.
+        row: u32,
+    },
+    /// This copy of the doublons.
+    Copy {
+        /// Its group.
+        group: u32,
+        /// Its place in the group.
+        copy: u32,
+    },
+}
+
+/// An entry of the measure to look for before a pane opens it: the measure may be old. The
+/// answer goes to [`Core::on_usage_there`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsageThereJob {
+    /// The look: a later one makes its answer late.
+    pub check: u64,
+    /// The entry.
+    pub path: PathBuf,
+}
+
+/// The entry being looked for, and how it opens once found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Opening {
+    check: u64,
+    path: PathBuf,
+    dir: bool,
+    new_tab: bool,
+}
+
+/// An entry the measure still shows, gone from the disk.
+fn gone_text(name: &str) -> String {
+    format!("« {name} » est introuvable : supprimé, déplacé ou renommé depuis la mesure.")
+}
+
 /// The measure open.
 #[derive(Debug)]
 pub(crate) struct Usage {
@@ -52,6 +101,10 @@ pub(crate) struct Usage {
     pub(super) dups: Option<Dups>,
     /// The doublons' minimum size, in bytes.
     pub(super) min: u64,
+    /// The entry a pane is about to open, looked for on the disk.
+    opening: Option<Opening>,
+    /// What went wrong with it, until the next gesture.
+    pub(super) say: Option<String>,
 }
 
 /// A line, before the view.
@@ -148,6 +201,8 @@ impl Core {
             keys: false,
             dups: None,
             min: START_MIN,
+            opening: None,
+            say: None,
         });
         fx.disk_usage = Some(DiskUsageJob { token, root });
         fx
@@ -182,6 +237,7 @@ impl Core {
         let Some(usage) = self.disk_usage.as_mut() else {
             return;
         };
+        usage.say = None;
         let lines = usage.lines();
         if let Some(Line {
             dir: true,
@@ -200,6 +256,7 @@ impl Core {
         let Some(usage) = self.disk_usage.as_mut() else {
             return;
         };
+        usage.say = None;
         let Some(parent) = usage.tree.as_ref().and_then(|t| t.parent(usage.at)) else {
             return;
         };
@@ -218,7 +275,103 @@ impl Core {
             let n = usage.lines().len().min(MAX_USAGE_ROWS);
             let to = (usage.cursor as i64 + by).clamp(0, n.saturating_sub(1) as i64);
             usage.cursor = to as usize;
+            usage.say = None;
         }
+    }
+
+    /// « Ouvrir dans le volet » (`new_tab`: « dans un nouvel onglet »): the cursor goes on
+    /// `item`, which is looked for on the disk first. Nothing on what the lists do not have.
+    pub fn disk_usage_open(&mut self, item: UsageItem, new_tab: bool) -> Effects {
+        let mut fx = Effects::default();
+        self.usage_token += 1;
+        let check = self.usage_token;
+        let Some(usage) = self.disk_usage.as_mut() else {
+            return fx;
+        };
+        usage.say = None;
+        let row = match (item, usage.dups.as_mut()) {
+            (UsageItem::Row { row }, _) => Some(row as usize),
+            (UsageItem::Cursor, None) => Some(usage.cursor),
+            (UsageItem::Cursor, Some(_)) | (UsageItem::Copy { .. }, _) => None,
+        };
+        let found = match (row, item) {
+            (Some(row), _) => {
+                let line = (usage.lines().into_iter().take(MAX_USAGE_ROWS)).nth(row);
+                line.map(|l| {
+                    usage.cursor = row;
+                    let seen = usage.tree.as_ref().map(|t| t.path(usage.at));
+                    let seen = seen.unwrap_or_else(|| usage.root.clone());
+                    (path::join(&seen, &l.name), l.dir)
+                })
+            }
+            (None, item) => usage.dups.as_mut().and_then(|d| {
+                if let UsageItem::Copy { group, copy } = item {
+                    d.point(group as usize, copy as usize)?;
+                }
+                Some((d.pointed()?, false))
+            }),
+        };
+        if let Some((path, dir)) = found {
+            usage.opening = Some(Opening {
+                check,
+                path: path.clone(),
+                dir,
+                new_tab,
+            });
+            fx.usage_there = Some(UsageThereJob { check, path });
+        }
+        fx
+    }
+
+    /// Whether the entry looked for as `check` is still there: the pane beside the measure
+    /// shows it (a folder: its inside; a file: its folder, the cursor on it) and takes the
+    /// keyboard, the measure left as it is. Gone: the measure says so, no pane moves.
+    pub fn on_usage_there(&mut self, check: u64, there: bool) -> Effects {
+        let mut fx = Effects::default();
+        let Some(usage) = self.disk_usage.as_mut() else {
+            return fx;
+        };
+        let Some(open) = usage.opening.take_if(|o| o.check == check) else {
+            return fx;
+        };
+        if !there {
+            let name = path::file_name(&open.path).unwrap_or_default();
+            usage.say = Some(gone_text(name));
+            return fx;
+        }
+        usage.keys = false;
+        let (dir, name) = match (open.dir, path::parent(&open.path)) {
+            (false, Some(parent)) => {
+                let name = path::file_name(&open.path).map(Arc::<str>::from);
+                (parent, name)
+            }
+            _ => (open.path, None),
+        };
+        self.begin();
+        let (p, t) = self.active();
+        if open.new_tab {
+            self.open_dir_in_new_tab(p, t, dir.clone(), &mut fx);
+        } else if path::same(&dir, self.tab(p, t).path()) {
+            self.take_tab(p, t, &dir, name.is_some(), &mut fx);
+        } else {
+            // (a locked tab: in a new one)
+            self.go(p, t, Step::To(dir.clone()), &mut fx);
+        }
+        if let Some(name) = name {
+            self.point_at(&dir, name);
+        }
+        fx
+    }
+
+    /// The active tab, going to `dir`, is to have its cursor on `name`, said gone or hidden if
+    /// the listing does not show it.
+    fn point_at(&mut self, dir: &Path, name: Arc<str>) {
+        let (p, t) = self.active();
+        let tab = self.tab_mut(p, t);
+        tab.expect = None;
+        tab.cursor = Cursor::on(Target::Entry(name.clone()));
+        tab.find_cursor();
+        tab.asked = Some((dir.to_path_buf(), name));
     }
 
     /// The keys of decision 70, before the panes': Tab (to the other pane, where the measure
@@ -252,6 +405,9 @@ impl Core {
                 self.disk_usage_enter(row);
             }
             Action::Parent => self.disk_usage_up(),
+            Action::TabOpenUnderCursor => {
+                return Some(self.disk_usage_open(UsageItem::Cursor, true));
+            }
             Action::SearchStop | Action::DiskUsage => return Some(self.disk_usage_toggle()),
             _ => {}
         }
@@ -342,6 +498,7 @@ impl Core {
             online_only: uncounted.online_only,
             stopped: usage.tree.as_ref().is_some_and(|t| t.stopped()),
             gone: usage.gone,
+            say: usage.say.clone().unwrap_or_default(),
         })
     }
 }

@@ -44,6 +44,7 @@ import type {
   TabId,
   TagColor,
   GroupBy,
+  UsageItem,
 } from "./snapshot";
 import { isCompareFilesLines, isCompareFilesSaved, isCompareLines, isRowsPage } from "./snapshotGuards";
 
@@ -765,6 +766,14 @@ export const diskUsageEnter = (row: number) => intent<void>("disk_usage_enter", 
 export const diskUsageUp = () => intent<void>("disk_usage_up");
 
 /**
+ * « Ouvrir dans le volet gauche »: the pane beside the measure shows the item (a folder: its inside; a file: its folder,
+ * the cursor on it) and takes the keyboard. One gone from the disk is said in `diskUsage.say`, and no pane moves.
+ * @param item - A row, a copy of the doublons, or what is under the measure's cursor.
+ * @param newTab - In a new tab instead of the pane's active one.
+ */
+export const diskUsageOpen = (item: UsageItem, newTab = false) => intent<void>("disk_usage_open", { item, newTab });
+
+/**
  * « Arrêter »: the walk ends with what it found (`diskUsage.stopped`).
  * @returns The command's pending result.
  */
@@ -908,6 +917,16 @@ export const multiRenameCancel = (id: number) => intent<void>("multi_rename_canc
  * @returns The slice.
  */
 export const multiRenameLines = (id: number, start: number, count: number) => invoke<RenameLines | null>("multi_rename_lines", { id, start, count });
+// ---- Ctrl K, la palette de commandes ----
+// Ctrl K goes through `intents.act`.
+
+/**
+ * The palette closes.
+ * @param ran - The action chosen in it, kept among the last used: the view runs it once the palette is gone; `null` for
+ * Échap or a click elsewhere.
+ * @returns The command's pending result.
+ */
+export const paletteClose = (ran: Action | null) => intent<void>("palette_close", { ran });
 // ---- Lot 8: Ctrl Maj F5, « Créer un lien » ----
 // Ctrl Maj F5 goes through `intents.act`; these are the window's kinds and buttons.
 

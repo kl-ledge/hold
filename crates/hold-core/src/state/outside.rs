@@ -114,7 +114,14 @@ impl Core {
     /// Tab `t` of pane `p`, already on `dir`, becomes the active one; read again, its quick
     /// filter dropped, when `again` (an entry just made may not be in its list) or when its
     /// listing failed.
-    fn take_tab(&mut self, p: usize, t: usize, dir: &Path, again: bool, fx: &mut Effects) {
+    pub(super) fn take_tab(
+        &mut self,
+        p: usize,
+        t: usize,
+        dir: &Path,
+        again: bool,
+        fx: &mut Effects,
+    ) {
         let gone = Missing::Climb {
             alert: Some(dir.to_path_buf()),
         };

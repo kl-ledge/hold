@@ -1723,6 +1723,7 @@ input:focus-visible {
 
 /* Scroll bars: a 6 px thumb in the line colour, 3 px from the edge (the mockup's reading state). */
 .hold-list::-webkit-scrollbar,
+.hold-pal-list::-webkit-scrollbar,
 .hold-set-form::-webkit-scrollbar,
 .hold-set-scroll::-webkit-scrollbar,
 .hold-keys-table::-webkit-scrollbar,
@@ -1742,6 +1743,7 @@ input:focus-visible {
 }
 
 .hold-list::-webkit-scrollbar-thumb,
+.hold-pal-list::-webkit-scrollbar-thumb,
 .hold-set-form::-webkit-scrollbar-thumb,
 .hold-set-scroll::-webkit-scrollbar-thumb,
 .hold-keys-table::-webkit-scrollbar-thumb,
@@ -1764,6 +1766,7 @@ input:focus-visible {
 }
 
 .hold-list::-webkit-scrollbar-track,
+.hold-pal-list::-webkit-scrollbar-track,
 .hold-set-form::-webkit-scrollbar-track,
 .hold-set-scroll::-webkit-scrollbar-track,
 .hold-keys-table::-webkit-scrollbar-track,
@@ -1956,6 +1959,13 @@ input:focus-visible {
   font-family: var(--hold-mono);
   font-size: var(--text-xs);
   line-height: 20px;
+  color: var(--at-ink2);
+}
+
+/* the root's row: « Tout le lecteur » after its name */
+.hold-root-note {
+  flex: none;
+  margin-left: 8px;
   color: var(--at-ink2);
 }
 
@@ -3944,6 +3954,54 @@ input:focus-visible {
   stroke-width: 1.8;
 }
 
+/* « Ouvrir dans le volet gauche », at the end of the name: on the row hovered or under the cursor. The icon points to the
+   pane beside the measure. */
+.l8-go {
+  flex: none;
+  display: none;
+  place-items: center;
+  width: 24px;
+  height: 22px;
+  margin-left: auto;
+  border-radius: 6px;
+  background: var(--at-raise);
+  box-shadow: inset 0 0 0 1px var(--at-line2);
+}
+
+:is(.l8-urow, .l8-dup):is(:hover, .is-cursor) .l8-go {
+  display: grid;
+}
+
+.l8-go svg {
+  fill: none;
+  stroke: var(--at-ink);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.l8-go:hover {
+  background: var(--at-ink);
+}
+
+.l8-go:hover svg {
+  stroke: var(--at-pane);
+}
+
+.l8-go.is-right svg,
+.l8-go-menu.is-right svg:not(.is-tab) {
+  transform: scaleX(-1);
+}
+
+/* the measure's menu: where the right click was */
+.l8-go-menu {
+  position: fixed;
+  z-index: 20;
+  width: 236px;
+  font-size: var(--text-base);
+  color: var(--at-ink);
+}
+
 /* What the walk could not count, and why the totals stop where they do: the pane's status line. */
 .l8-usage-notes {
   flex: none;
@@ -4037,7 +4095,14 @@ input:focus-visible {
   border-radius: 3px;
   box-shadow: inset 0 0 0 1.5px var(--at-line3);
 }
+.l8-dwhere {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
 .l8-dpath {
+  flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -5834,4 +5899,168 @@ input:focus-visible {
 }
 .hold-cmpf-ask .hold-modal-buttons > .is-left {
   margin-right: auto;
+}
+
+/* La palette de commandes (Ctrl K, mockup `docs/mockups/palette`): over the panes, under the title bar */
+.hold-pal-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+}
+
+.hold-pal {
+  position: absolute;
+  top: 52px;
+  left: 50%;
+  translate: -50% 0;
+  display: flex;
+  flex-direction: column;
+  width: min(640px, calc(100% - 32px));
+  max-height: calc(100% - 104px);
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--at-card);
+  color: var(--at-ink);
+  box-shadow:
+    0 0 0 1px var(--at-line2),
+    0 24px 48px -16px rgba(0, 0, 0, 0.6);
+}
+
+.hold-pal-field {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 44px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--at-line);
+}
+
+.hold-pal-field svg {
+  flex: none;
+  fill: none;
+  stroke: var(--at-ink2);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.hold-pal-field input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--at-ink);
+  font: 400 14px var(--hold-font);
+}
+
+.hold-pal-field input::placeholder {
+  color: var(--at-ink2);
+}
+
+.hold-pal-list {
+  flex: 0 1 auto;
+  max-height: 424px;
+  overflow-y: auto;
+  padding: 4px;
+  scroll-padding: 4px;
+}
+
+.hold-pal-head {
+  padding: 8px 10px 4px;
+  font-size: var(--text-sm);
+  line-height: 16px;
+  color: var(--at-ink2);
+}
+
+.hold-pal-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 14px;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 6px;
+}
+
+.hold-pal-row:hover {
+  background: var(--at-raise);
+}
+
+.hold-pal-row.is-cursor {
+  background: var(--hold-cursor);
+  box-shadow: var(--hold-cursor-ring);
+}
+
+.hold-pal-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hold-pal-name b {
+  font-weight: 600;
+  color: var(--at-coral);
+}
+
+.hold-pal-cat {
+  font-size: var(--text-sm);
+  color: var(--at-ink2);
+  white-space: nowrap;
+}
+
+.hold-pal-key {
+  grid-column: 3;
+  min-width: 104px;
+  text-align: right;
+  font: 500 12px var(--hold-mono);
+  color: var(--at-ink2);
+  white-space: nowrap;
+}
+
+/* what can do nothing here, with why */
+.hold-pal-row.is-off .hold-pal-name {
+  color: var(--at-ink2);
+}
+
+.hold-pal-row.is-off .hold-pal-name b {
+  color: inherit;
+}
+
+.hold-pal-none {
+  padding: 40px 24px;
+  text-align: center;
+  color: var(--at-ink2);
+}
+
+.hold-pal-none b {
+  display: block;
+  margin-bottom: 4px;
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--at-ink);
+}
+
+.hold-pal-foot {
+  flex: none;
+  overflow: hidden;
+  padding: 7px 14px;
+  border-top: 1px solid var(--at-line);
+  font-size: var(--text-sm);
+  line-height: 18px;
+  color: var(--at-ink2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hold-pal-foot b {
+  font-weight: 500;
+  color: var(--at-ink);
+}
+
+@media (width < 720px) {
+  .hold-pal-row:not(.is-off) .hold-pal-cat {
+    display: none;
+  }
 }

@@ -29,9 +29,9 @@ beforeEach(() => {
 afterEach(cleanup);
 
 test("a copy's folder is cut by the middle to the width of its column, only the root kept at the start, the whole path in the tip (decision 253)", () => {
-  // (jsdom lays nothing out: the column is 105 px, 14 characters of 7.5 px)
+  // (jsdom lays nothing out: the column is 139 px: 34 px for the button, 14 characters of 7.5 px)
   const box = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-    return { width: this.classList.contains("l8-dpath") ? 105 : 0 } as DOMRect;
+    return { width: this.classList.contains("l8-dwhere") ? 139 : 0 } as DOMRect;
   });
   try {
     render(<DiskUsagePane view={measure} dups={dups()} />);
@@ -88,7 +88,7 @@ test("the groups replace the map: the summary, the title's head in bold, each co
   expect(rows[0]!.querySelector(".l8-dpath")!.getAttribute("title")).toBe(`${USERS}\\Pictures\\Téléphone\\IMG_2041.jpg`);
   expect(rows[0]!.querySelector(".l8-ddate")!.textContent).toBe("12/08/2026 14:03");
   expect(rows[1]!.className).toContain("is-marked");
-  expect(rows[1]!.getAttribute("aria-pressed")).toBe("true");
+  expect(rows[1]!.getAttribute("aria-selected")).toBe("true");
   const dll = screen.getByRole("group", { name: "ffmpeg.dll" }).querySelectorAll(".l8-dup");
   expect(dll[0]!.className).toContain("is-off");
   expect(dll[0]!.querySelector(".l8-dwhy")!.textContent).toBe("Fichier de Windows ou d’un programme : à laisser.");
@@ -106,6 +106,15 @@ test("a click on a copy, « Marquer tous sauf… » and « Chercher les doublons
   expect(invoke).toHaveBeenCalledWith("duplicates_mark_all_but", { keep: "newest" });
   fireEvent.click(screen.getByRole("button", { name: "Chercher les doublons" }));
   await vi.waitFor(() => expect(invoke.mock.calls.map((c) => c[0])).toContain("duplicates_close"));
+});
+
+test("a copy's button opens its folder in the pane beside, a protected one too, and marks nothing", async () => {
+  render(<DiskUsagePane view={measure} dups={dups()} side="right" />);
+  const row = screen.getByRole("group", { name: "ffmpeg.dll" }).querySelector(".l8-dup")!;
+  expect(row.className).toContain("is-off");
+  fireEvent.click(row.querySelector('[aria-label="Ouvrir dans le volet droit"]')!);
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalled());
+  expect(invoke.mock.calls).toEqual([["disk_usage_open", { item: { kind: "copy", group: 2, copy: 0 }, newTab: false }]]);
 });
 
 test("a refusal is said above the groups, and nothing when there is none", () => {

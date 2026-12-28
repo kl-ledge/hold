@@ -43,6 +43,7 @@ mod links_tests;
 mod multi_rename;
 mod ops;
 mod outside;
+mod palette;
 mod pane;
 mod passwords;
 mod preview;
@@ -126,6 +127,8 @@ mod ops_tests;
 mod outside_tests;
 #[cfg(test)]
 mod pack_tests;
+#[cfg(test)]
+mod palette_tests;
 #[cfg(test)]
 mod pane_tests;
 #[cfg(test)]
@@ -212,7 +215,7 @@ pub use connections::{
     CONNECTIONS_SETTINGS, ConnectionView, ConnectionsGo, ConnectionsView, FormAnswer, SettingsGo,
     connection_draft, form_is_saved,
 };
-pub use disk_usage::{DiskUsageJob, MAX_USAGE_ROWS, NO_DISK_USAGE};
+pub use disk_usage::{DiskUsageJob, MAX_USAGE_ROWS, NO_DISK_USAGE, UsageItem, UsageThereJob};
 pub use drops::DropHint;
 pub use duplicates::{
     DupCopyView, DupGroupView, DuplicatesJob, DuplicatesView, KeepCopy, LOWER_THE_MINIMUM,
@@ -230,6 +233,7 @@ pub use ops::{
     Asker, BinCheckJob, Conflict, ConflictChoice, DestCheckJob, DestRefused, Facts, LimitKind,
     OpAnswer, OpControl, OpJob, RenameCheckJob, ReplaceLimit, RoomChoice, SendBackChoice,
 };
+pub use palette::{PaletteLine, PaletteView};
 pub use pane::MAX_CLOSED;
 pub use passwords::PasswordJob;
 pub use preview::{Content, EditJob, PreviewJob, ViewToken};
@@ -456,6 +460,8 @@ pub struct Effects {
     pub duplicates: Option<DuplicatesJob>,
     /// The doublons' search to stop (Arrêter, a new search, the measure closed).
     pub stop_duplicates: Option<u64>,
+    /// The entry of the measure to look for before a pane opens it.
+    pub usage_there: Option<UsageThereJob>,
     /// Lines of the command line to carry out.
     pub commands: Vec<CommandJob>,
     /// Operations to carry out (lot 3): the short ones start now, the others find their
@@ -652,6 +658,9 @@ impl Effects {
             self.compare_files = other.compare_files;
         }
         self.compare_files_stop |= other.compare_files_stop;
+        if other.usage_there.is_some() {
+            self.usage_there = other.usage_there;
+        }
         self.search_facts.extend(other.search_facts);
         if other.index_roots.is_some() {
             self.index_roots = other.index_roots;
@@ -723,6 +732,7 @@ impl Effects {
             && !self.compare_stop
             && self.compare_files.is_none()
             && !self.compare_files_stop
+            && self.usage_there.is_none()
             && self.search_facts.is_empty()
             && self.index_roots.is_none()
             && self.index_excluded.is_none()
@@ -854,6 +864,10 @@ pub struct Core {
     pub(crate) editor: Option<String>,
     /// The commands run, the most recent first.
     pub(crate) command_history: Vec<String>,
+    /// La palette de commandes (Ctrl K) is open.
+    pub(crate) palette: bool,
+    /// The last actions run from it, the most recent first.
+    pub(crate) palette_recent: Vec<crate::keymap::Action>,
     /// The settings' `favorites`, as written (see [`crate::favorites`]).
     pub(crate) favorites: serde_json::Value,
     /// The saved remote connections (`connections`, sources distantes).
@@ -973,6 +987,8 @@ impl Core {
                 .take(crate::settings::COMMAND_HISTORY)
                 .cloned()
                 .collect(),
+            palette: false,
+            palette_recent: palette::read_recent(&settings.palette_recent),
             favorites: settings.favorites.clone(),
             book: crate::remote::Book::read(&settings),
             ops: ops::Ops::default(),
@@ -1115,6 +1131,7 @@ impl Core {
             agents: self.agents_access.on,
             editor: self.editor.clone(),
             command_history: self.command_history.clone(),
+            palette_recent: self.palette_recent_written(),
             favorites: self.favorites.clone(),
             search_history: self.search.history.clone(),
             index_drives: self.search.index_drives.clone(),

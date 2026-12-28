@@ -96,6 +96,8 @@ pub struct Snapshot {
     /// Ctrl M's window, while it is open (lot 8): its lines come by slices
     /// ([`Core::multi_rename_lines`]).
     pub multi_rename: Option<crate::state::MultiRenameView>,
+    /// La palette de commandes (Ctrl K), while it is open.
+    pub palette: Option<crate::state::PaletteView>,
     /// Ctrl Maj F5's window, while it is open (lot 8).
     pub link: Option<crate::state::LinkView>,
     /// « Comparer les dossiers », while it is open (lot 8): its lines come by slices
@@ -224,6 +226,8 @@ pub struct DiskUsageView {
     pub stopped: bool,
     /// The drive went away during the walk.
     pub gone: bool,
+    /// The entry asked for is gone: « « rushes » est introuvable : … »; empty otherwise.
+    pub say: String,
 }
 
 /// A line of the measure's list.
@@ -420,9 +424,9 @@ pub struct TabView {
     pub can_forward: bool,
     /// There is a parent folder.
     pub can_parent: bool,
-    /// The list's first row is `..`.
+    /// The list's first row is `..` (at a drive's or a share's root, it is the root's).
     pub parent_row: bool,
-    /// How many rows the list has, `..` included.
+    /// How many rows the list has, that first one included.
     pub row_count: u32,
     /// The cursor's row.
     pub cursor: u32,
@@ -843,6 +847,7 @@ impl Core {
             index_tip: self.index_tip(),
             advanced: self.advanced_view(),
             multi_rename: self.multi_rename_view(),
+            palette: self.palette_view(),
             link: self.link_view(),
             compare: self.compare_window_view(),
             compare_files: self.compare_files_view(),
@@ -982,7 +987,7 @@ impl Core {
             can_back: tab.history.can_back(),
             can_forward: tab.history.can_forward(),
             can_parent: path::up(dir).is_some(),
-            parent_row: up,
+            parent_row: up && !tab.root_row(),
             row_count: list.rows(up),
             cursor: tab.cursor.row,
             cursor_name: list
