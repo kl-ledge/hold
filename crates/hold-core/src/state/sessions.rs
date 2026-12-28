@@ -64,6 +64,9 @@ pub struct KeyLine {
     pub value: String,
     /// In coral: the key received when it changed.
     pub coral: bool,
+    /// The value is not data of the certificate (« Noms illisibles », no name read): in the
+    /// normal font and the secondary ink, never in coral (maquette certificat, the owner).
+    pub muted: bool,
 }
 
 /// « Retenir … dans le Gestionnaire d'identification de Windows ».
@@ -786,6 +789,7 @@ fn question_view(live: &Live, ask: &Ask) -> RemoteQuestion {
         label: label.to_string(),
         value: value.to_string(),
         coral,
+        muted: false,
     };
     let mut view = RemoteQuestion {
         kind: RemoteQuestionKind::Secret,
@@ -864,7 +868,15 @@ fn question_view(live: &Live, ask: &Ask) -> RemoteQuestion {
             view.text = plain(&bad.text(kind));
             let [one, two] = bad.fingerprint_lines();
             view.keys = vec![
-                key("Nom", &bad.name(), bad.name_at_fault()),
+                if bad.names.is_empty() {
+                    // (no name read: « Noms illisibles », not data of the certificate)
+                    KeyLine {
+                        muted: true,
+                        ..key("Nom", &bad.name(), false)
+                    }
+                } else {
+                    key("Nom", &bad.name(), bad.name_at_fault())
+                },
                 key("Valide", &bad.valid(), bad.dates_at_fault()),
                 key("SHA-256", &one, false),
                 key("\u{a0}", &two, false),
