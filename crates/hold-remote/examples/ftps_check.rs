@@ -98,7 +98,7 @@ fn say(bad: &BadCertificate) {
     println!("{}", bad.text(CertFor::Ftp));
     println!(
         "  Nom      {}{}",
-        bad.name,
+        bad.name(),
         if bad.name_at_fault() {
             "  (en faute)"
         } else {

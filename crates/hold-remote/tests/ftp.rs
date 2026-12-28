@@ -228,7 +228,7 @@ fn ftps_refuses_a_certificate_signed_by_itself_then_takes_it_by_its_fingerprint(
         let bad = refused_certificate(&c);
         assert_eq!(bad.reasons, [CertReason::SelfSigned], "{host}");
         assert_eq!(bad.host, host);
-        assert_eq!(bad.name, "ftps.exemple.lan");
+        assert_eq!(bad.name(), "ftps.exemple.lan");
         assert!(!bad.trust_changed);
         assert_eq!(bad.fingerprint.len(), 32 * 3 - 1, "{}", bad.fingerprint);
         // trusted by its fingerprint, as the connection notes it (`trustedCert`): it opens
