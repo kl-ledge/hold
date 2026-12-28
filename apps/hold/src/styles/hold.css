@@ -2726,6 +2726,84 @@ input:focus-visible {
   accent-color: var(--at-coral);
 }
 
+/* What a remote session asks (MotDePasse, HoteInconnu, Empreinte): 460 px for the secret, 500 px with the keys' box,
+   fixed as in the mockups (a longer subject wraps); the coral triangle before the title of a key that changed; the box in Geist Mono 12 px on the well, its labels in Geist. */
+.hold-modal.is-remote {
+  width: 460px;
+}
+
+.hold-modal.is-remote.has-keys {
+  width: 500px;
+}
+
+.hold-modal.is-remote .hold-modal-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.hold-modal-title-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* « Renvoyer nginx.conf → vps-prod » (design-ux, 2026-12-27): the form of « Ce nom existe déjà », 460 px, growing to
+   520 px for its buttons, which never wrap; the note and the line of « Garder les deux » in 12 px, secondary ink. */
+.hold-modal.is-send-back {
+  width: fit-content;
+  min-width: 460px;
+  max-width: 520px;
+}
+
+.hold-modal-small {
+  color: var(--at-ink2);
+  font-size: var(--text-sm);
+}
+
+.hold-modal-warn {
+  flex: none;
+  color: var(--at-coral);
+}
+
+.hold-modal-keys {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--at-well);
+  box-shadow: inset 0 0 0 1px var(--at-line2);
+  font-family: var(--hold-mono);
+  font-size: var(--text-sm);
+  line-height: 18px;
+}
+
+.hold-modal-key {
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+}
+
+.hold-modal-key > span:first-child {
+  flex: none;
+  width: 52px;
+  color: var(--at-ink2);
+  font-family: var(--hold-font);
+}
+
+.hold-modal-key > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--at-ink);
+}
+
+.hold-modal-key > span.is-coral {
+  color: var(--at-coral);
+}
+
 /* The copies window (canvas/Main.dc.html): a floating card at the bottom right, over the panes,
    above the function key bar; a card per operation (Apercu.dc.html). */
 .hold-copies {
@@ -2853,9 +2931,23 @@ input:focus-visible {
   color: var(--at-ink);
 }
 
+/* (design-ux, PR 9: plain text that wraps, never cut; the buttons speak of it) */
+.hold-copy-end {
+  color: var(--at-ink2);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+/* (a row that does not fit wraps, « Fermer » staying last; no button is cut) */
 .hold-copy-buttons {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
+}
+
+.hold-copy-buttons > .hold-copy-button {
+  flex: none;
+  white-space: nowrap;
 }
 
 .hold-copy-button {

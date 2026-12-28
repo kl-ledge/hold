@@ -225,6 +225,7 @@ fn free_space_short_with_two_panes() {
         total: 1_979_120_929_996,
         free: 657_129_996_288,
         no_media: false,
+        share: None,
     }]);
     assert_eq!(
         tab_view(&core).free.as_deref(),

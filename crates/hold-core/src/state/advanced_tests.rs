@@ -18,6 +18,7 @@ fn drive(letter: char, label: &str, kind: DriveKind, no_media: bool) -> Drive {
         total: 0,
         free: 0,
         no_media,
+        share: None,
     }
 }
 

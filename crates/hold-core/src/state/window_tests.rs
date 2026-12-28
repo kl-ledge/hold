@@ -695,7 +695,9 @@ fn annuler_says_the_value_put_back_without_its_button() {
 
 #[test]
 fn the_defaults_are_sent_as_the_values_are() {
-    let core = listed(r"D:\x", vec![]);
+    let mut core = listed(r"D:\x", vec![]);
+    // no remote kind offered: the Connexions section is not added to the sidebar's defaults
+    core.env.offered = &[];
     let s = core.snapshot().settings;
     assert_eq!(s.defaults.prefs, Settings::default().prefs);
     assert_eq!(
