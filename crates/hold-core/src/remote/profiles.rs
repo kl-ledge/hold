@@ -79,6 +79,48 @@ fn sections(text: &str) -> Vec<(&str, Option<&str>)> {
     out
 }
 
+/// Where the key of a profile is written, as the SDK reads it: the credentials' file over the
+/// config's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyPlace {
+    /// `aws_access_key_id` in its section of `.aws\credentials`.
+    Credentials,
+    /// `aws_access_key_id` in its section of `.aws\config`.
+    Config,
+    /// In neither: SSO, `credential_process`, a role… the profile says where, in the config.
+    Elsewhere,
+}
+
+/// Where `profile`'s key is, in `config` and `credentials` (each may be absent). Reads the
+/// sections' names and whether they have `aws_access_key_id`, never the key.
+pub fn key_place(profile: &str, config: Option<&str>, credentials: Option<&str>) -> KeyPlace {
+    let has_key = |text: Option<&str>, header: &str| {
+        let mut inside = false;
+        for line in text.unwrap_or("").lines().map(str::trim) {
+            if let Some(h) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+                let h = h.trim();
+                inside =
+                    h == header || h.strip_prefix("profile ").map(str::trim) == Some(header.trim());
+                continue;
+            }
+            if inside
+                && let Some((key, _)) = line.split_once('=')
+                && key.trim() == "aws_access_key_id"
+            {
+                return true;
+            }
+        }
+        false
+    };
+    if has_key(credentials, profile) {
+        KeyPlace::Credentials
+    } else if has_key(config, profile) {
+        KeyPlace::Config
+    } else {
+        KeyPlace::Elsewhere
+    }
+}
+
 /// Where the AWS files are: `AWS_CONFIG_FILE` and `AWS_SHARED_CREDENTIALS_FILE` when set, as
 /// the SDK reads them, else `.aws\config` and `.aws\credentials` under `home`.
 pub fn aws_files(
@@ -139,6 +181,23 @@ mod tests {
     fn no_file_no_profile() {
         assert!(aws_profiles(None, None).is_empty());
         assert!(aws_profiles(Some("region = x\n"), Some("")).is_empty());
+    }
+
+    #[test]
+    fn a_profile_s_key_is_found_in_credentials_then_config_else_elsewhere() {
+        let credentials = "[photos]\naws_access_key_id = AKIAEXEMPLE\n[backup]\nregion = x\n";
+        let config = "[profile backup]\naws_access_key_id = AKIAEXEMPLE\n\
+                      [profile sso]\nsso_session = exemple\n[default]\nregion = eu-west-3\n";
+        let at = |p: &str| key_place(p, Some(config), Some(credentials));
+        assert_eq!(at("photos"), KeyPlace::Credentials);
+        assert_eq!(
+            at("backup"),
+            KeyPlace::Config,
+            "its section in credentials has no key"
+        );
+        assert_eq!(at("sso"), KeyPlace::Elsewhere);
+        assert_eq!(at("default"), KeyPlace::Elsewhere);
+        assert_eq!(key_place("photos", None, None), KeyPlace::Elsewhere);
     }
 
     #[test]

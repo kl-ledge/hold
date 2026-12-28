@@ -109,6 +109,10 @@ impl RemoteSource for S3 {
                     (Refusal::Refused { why }, Some(name)) if why == ACCOUNT => Refusal::Refused {
                         why: profile_gave_no_keys(&name, aws_config_file().as_deref()),
                     },
+                    // (a profile's key refused: nothing to ask, the key is in the AWS files)
+                    (Refusal::SecretRefused | Refusal::AccessKeyRefused, Some(name)) => {
+                        profile_key_refused(&name)
+                    }
                     (refusal, _) => refusal,
                 },
             }),
@@ -428,10 +432,49 @@ fn profile_gave_no_keys(profile: &str, file: Option<&std::path::Path>) -> String
 
 /// The AWS config file the SDK reads: `AWS_CONFIG_FILE`, else `.aws\config` in the home.
 fn aws_config_file() -> Option<std::path::PathBuf> {
+    aws_files().0
+}
+
+/// The AWS files the SDK reads, config then credentials: `AWS_CONFIG_FILE` and
+/// `AWS_SHARED_CREDENTIALS_FILE`, else `.aws\config` and `.aws\credentials` in the home.
+fn aws_files() -> (Option<std::path::PathBuf>, Option<std::path::PathBuf>) {
     let home = std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .map(std::path::PathBuf::from);
-    hold_core::remote::profiles::aws_files(home.as_deref(), |k| std::env::var(k).ok()).0
+    hold_core::remote::profiles::aws_files(home.as_deref(), |k| std::env::var(k).ok())
+}
+
+/// `profile`'s key refused by the service (review C1 of PR 10; design-ux, 2026-12-28): the
+/// file Hold read it from, `AWS_SHARED_CREDENTIALS_FILE` when set; the config, when the
+/// profile gets its key elsewhere (SSO, `credential_process`).
+fn profile_key_refused(profile: &str) -> Refusal {
+    let (config, credentials) = aws_files();
+    let read =
+        |p: &Option<std::path::PathBuf>| p.as_ref().and_then(|p| std::fs::read_to_string(p).ok());
+    profile_key_refusal(
+        profile,
+        (config.as_deref(), read(&config).as_deref()),
+        (credentials.as_deref(), read(&credentials).as_deref()),
+    )
+}
+
+/// [`profile_key_refused`] from the files' paths and texts.
+fn profile_key_refusal(
+    profile: &str,
+    (config, config_text): (Option<&std::path::Path>, Option<&str>),
+    (credentials, credentials_text): (Option<&std::path::Path>, Option<&str>),
+) -> Refusal {
+    use hold_core::remote::profiles::{KeyPlace, key_place};
+    let (file, key_in_file) = match key_place(profile, config_text, credentials_text) {
+        KeyPlace::Credentials => (credentials, true),
+        KeyPlace::Config => (config, true),
+        KeyPlace::Elsewhere => (config, false),
+    };
+    Refusal::ProfileKeyRefused {
+        profile: profile.to_string(),
+        file: file.map(|f| f.display().to_string()).unwrap_or_default(),
+        key_in_file,
+    }
 }
 
 /// An object archived in Glacier (spec, « Ce qui change selon le type »).
@@ -1928,6 +1971,44 @@ mod tests {
                 Some(std::path::Path::new("/home/alice/.aws/config"))
             ),
             "Le profil photos n'a pas donné de clés : vérifiez-le dans /home/alice/.aws/config."
+        );
+    }
+
+    /// A profile's key refused names the file it is in, else the config (review C1).
+    #[test]
+    fn a_profile_s_refused_key_names_the_file_it_is_in() {
+        use std::path::Path;
+        let config = Path::new("/home/alice/.aws/config");
+        let credentials = Path::new("/home/alice/.aws/credentials");
+        let said = |config_text: &str, credentials_text: &str| {
+            profile_key_refusal(
+                "photos",
+                (Some(config), Some(config_text)),
+                (Some(credentials), Some(credentials_text)),
+            )
+        };
+        let refusal = |file: &Path, key_in_file| Refusal::ProfileKeyRefused {
+            profile: "photos".into(),
+            file: file.display().to_string(),
+            key_in_file,
+        };
+        assert_eq!(
+            said(
+                "[profile photos]\nregion = eu-west-3\n",
+                "[photos]\naws_access_key_id = AKIAEXEMPLE\n"
+            ),
+            refusal(credentials, true)
+        );
+        assert_eq!(
+            said(
+                "[profile photos]\naws_access_key_id = AKIAEXEMPLE\n",
+                "[default]\n"
+            ),
+            refusal(config, true)
+        );
+        assert_eq!(
+            said("[profile photos]\nsso_session = exemple\n", ""),
+            refusal(config, false)
         );
     }
 

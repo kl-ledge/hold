@@ -45,6 +45,19 @@ pub enum Refusal {
         /// The path on the session that was refused (`/photos-famille`).
         path: String,
     },
+    /// The service refused the key of an AWS profile (S3's `SignatureDoesNotMatch` or
+    /// `InvalidAccessKeyId` with « Profil AWS »): « Clé du profil default refusée par s3-compat :
+    /// vérifiez-la dans C:\Users\moi\.aws\credentials. » Nothing is asked: the key is in
+    /// the AWS files, not in Hold.
+    ProfileKeyRefused {
+        /// The profile (`default`), in Geist.
+        profile: String,
+        /// The file Hold read the profile from, in Geist Mono; empty when not known.
+        file: String,
+        /// Whether the key is written in that file; else the profile gets it elsewhere (SSO,
+        /// `credential_process`) and `file` is the config that says how.
+        key_in_file: bool,
+    },
     /// A server Hold has never met (« Première connexion à vps-prod »): its key is shown,
     /// and trusting it adds it where `ssh` keeps them.
     UnknownHost {
@@ -313,6 +326,26 @@ pub fn refusal_alert(refusal: &Refusal, connection: &Connection) -> Option<Alert
             String::new(),
             String::new(),
         ),
+        Refusal::ProfileKeyRefused {
+            profile,
+            file,
+            key_in_file,
+        } => {
+            let refused = format!("Clé du profil {profile} refusée par {}", connection.name);
+            match (file.is_empty(), key_in_file) {
+                (true, _) => alert(&format!("{refused}."), String::new(), String::new()),
+                (false, true) => alert(
+                    &format!("{refused} : vérifiez-la dans "),
+                    file.clone(),
+                    ".".into(),
+                ),
+                (false, false) => alert(
+                    &format!("{refused} : vérifiez le profil {profile} dans "),
+                    file.clone(),
+                    ".".into(),
+                ),
+            }
+        }
         Refusal::AccessDenied { path } => alert(
             "Accès refusé : ",
             super::Address::named(connection.kind(), &connection.name, path).to_string(),
@@ -596,6 +629,24 @@ mod tests {
             "Accès refusé : s3://s3-compat/photos-famille"
         );
         assert_eq!(denied.subject, "s3://s3-compat/photos-famille");
+        // an AWS profile's key: the profile in Geist, the file read in Geist Mono
+        let profile = |file: &str, key_in_file| Refusal::ProfileKeyRefused {
+            profile: "default".into(),
+            file: file.into(),
+            key_in_file,
+        };
+        let kept = refusal_alert(&profile(r"C:\Users\Alice\.aws\credentials", true), &c).unwrap();
+        assert_eq!(
+            kept.text(),
+            r"Clé du profil default refusée par s3-compat : vérifiez-la dans C:\Users\Alice\.aws\credentials."
+        );
+        assert_eq!(kept.subject, r"C:\Users\Alice\.aws\credentials");
+        let elsewhere = refusal_alert(&profile(r"C:\Users\Alice\.aws\config", false), &c).unwrap();
+        assert_eq!(
+            elsewhere.text(),
+            r"Clé du profil default refusée par s3-compat : vérifiez le profil default dans C:\Users\Alice\.aws\config."
+        );
+        assert_eq!(elsewhere.subject, r"C:\Users\Alice\.aws\config");
         // a wrong secret key is asked again, by the window: no alert line
         assert_eq!(refusal_alert(&Refusal::SecretRefused, &c), None);
         assert_eq!(

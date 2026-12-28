@@ -321,3 +321,31 @@ fn tester_with_a_refused_s3_key_fails_and_says_which() {
         assert_eq!(trial(&core), (said.to_string(), true));
     }
 }
+
+/// A key of « Profil AWS » refused (review C1): said in the alert line and in « Tester », the
+/// file read in Geist Mono; never a window asking for a secret key the profile does not take.
+#[test]
+fn a_refused_profile_key_is_said_and_nothing_is_asked() {
+    let said = r"Clé du profil default refusée par aws-perso : vérifiez-la dans C:\Users\Alice\.aws\credentials.";
+    let refusal = || Refusal::ProfileKeyRefused {
+        profile: "default".into(),
+        file: r"C:\Users\Alice\.aws\credentials".into(),
+        key_in_file: true,
+    };
+    let (mut core, _) = world(true);
+    let attempt = open(&mut core).connect[0].attempt;
+    core.on_remote_open(C1, attempt, Err(refusal()));
+    assert!(
+        core.snapshot().connections.sessions.is_empty(),
+        "nothing asked"
+    );
+    assert_eq!(alert(&core).as_deref(), Some(said));
+    assert_eq!(
+        tab_view(&core).alert.unwrap().subject,
+        r"C:\Users\Alice\.aws\credentials"
+    );
+    let draft = core.connection(C1).unwrap().clone();
+    let attempt = core.connection_test(draft, None).test[0].attempt;
+    core.on_connection_test(attempt, Err::<Tried, _>(TrialFailure::Refused(refusal())));
+    assert_eq!(trial(&core), (said.to_string(), true));
+}
