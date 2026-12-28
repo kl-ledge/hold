@@ -99,6 +99,17 @@ fn on_a_file_the_measure_is_of_the_folder_shown() {
 }
 
 #[test]
+fn on_a_root_s_row_the_measure_is_of_the_whole_drive_or_share() {
+    for root in [r"D:\", r"\\nas\partage"] {
+        // only folders: no file to put the cursor on
+        let mut core = listed(root, vec![dir("a"), dir("b")]);
+        act(&mut core, Action::First);
+        let fx = core.disk_usage_toggle();
+        assert_eq!(fx.disk_usage.unwrap().root, PathBuf::from(root));
+    }
+}
+
+#[test]
 fn the_folders_own_entries_show_while_it_is_walked() {
     let (mut core, token) = opened();
     assert!(view(&core).running);

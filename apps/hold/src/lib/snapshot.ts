@@ -2123,7 +2123,7 @@ export interface FunctionKey {
 }
 
 /** What a row is: `group`, a group's header (« Regrouper par », lot 8): its label in `name`, its count in `size`, the other cells empty. */
-export type RowKind = "up" | "dir" | "file" | "group";
+export type RowKind = "up" | "root" | "dir" | "file" | "group";
 
 /** Flag of a row: hidden, written in secondary text. */
 export const ROW_HIDDEN = 1;

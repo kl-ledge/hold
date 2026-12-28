@@ -674,6 +674,22 @@ pub const NOTEPAD: &str = "Bloc-notes";
 /// What the quick view says of `..`.
 pub const PARENT_FOLDER: &str = "Dossier parent";
 
+/// Enter on the root's row: « D:\ est déjà la racine. »
+pub fn already_the_root(root: &Path) -> String {
+    format!("{} est déjà la racine.", root.display())
+}
+
+/// What a root is, for the quick view of its row: its kind, and that it is all of it.
+pub fn root_facts(root: &Path) -> (&'static str, &'static str) {
+    if crate::path::is_wsl(root) {
+        ("Distribution Linux", "Toute la distribution")
+    } else if root.to_string_lossy().starts_with(r"\\") {
+        ("Partage", "Tout le partage")
+    } else {
+        ("Lecteur", "Tout le lecteur")
+    }
+}
+
 /// The viewer's place among the files of the list: `9 / 32`.
 pub fn position(at: u64, files: u64) -> String {
     format!("{} / {}", count_fr(at), count_fr(files))

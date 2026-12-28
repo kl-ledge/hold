@@ -236,16 +236,30 @@ fn going_up_from_the_parent_row_selects_the_folder_too() {
 }
 
 #[test]
-fn parent_row_absent_at_drive_root() {
-    for root in [r"D:\", r"\\nas\partage"] {
+fn a_root_has_its_own_row_in_the_place_of_the_parent_s() {
+    use crate::rows::RowKind;
+    for (root, name, size) in [
+        (r"D:\", r"D:\", "<LECTEUR>"),
+        (r"\\nas\partage", "partage", "<PARTAGE>"),
+        (r"\\wsl.localhost\Ubuntu", "Ubuntu", "<LINUX>"),
+    ] {
         let core = listed(root, vec![dir("x"), file("y.txt", 260)]);
         let v = tab_view(&core);
         assert!(!v.parent_row, "{root}");
         // (a share's server lists its shares: ↑ goes there, without a `..` row)
         assert_eq!(v.can_parent, root.starts_with(r"\\"), "{root}");
-        assert_eq!(v.row_count, 2);
-        assert_eq!(names(&core), ["x", "y.txt"]);
+        assert_eq!(v.row_count, 3);
+        assert_eq!(names(&core), [name, "x", "y.txt"]);
+        let top = &core.rows(v.id, v.generation, 0, 1).unwrap().rows[0];
+        assert_eq!(
+            (top.0.as_str(), top.2.as_str(), top.4),
+            (name, size, RowKind::Root)
+        );
+        assert_eq!(under_cursor(&core), "x", "arriving, on the first entry");
     }
+    // a server's shares and a remote source's root have none
+    let core = listed(r"\\nas", vec![dir("partage")]);
+    assert_eq!(names(&core), ["partage"]);
     let core = listed(r"\\nas\partage\x", vec![dir("y")]);
     assert!(tab_view(&core).parent_row);
     let v = tab_view(&core);
@@ -254,6 +268,50 @@ fn parent_row_absent_at_drive_root() {
         (up.0.as_str(), up.2.as_str(), up.4),
         ("..", "<HAUT>", crate::rows::RowKind::Up)
     );
+}
+
+#[test]
+fn the_root_s_row_is_gone_to_and_stands_for_no_entry() {
+    let mut core = listed(r"D:\", vec![dir("x"), file("y.txt", 260)]);
+    core.act(Action::Up, 10, 1);
+    assert_eq!(
+        (tab_view(&core).cursor, tab_view(&core).cursor_name),
+        (0, None)
+    );
+    // it stays there when the folder is read again
+    let mut feed = Feed::of(&core.act(Action::Refresh, 10, 1));
+    feed.batch(&mut core, vec![dir("x"), file("y.txt", 260)], true);
+    assert_eq!(tab_view(&core).cursor, 0);
+    // neither marked, nor deleted, nor renamed, nor counted
+    core.act(Action::MarkAll, 10, 1);
+    assert_eq!(tab_view(&core).marked, 2);
+    core.act(Action::MarkAll, 10, 1);
+    core.act(Action::First, 10, 1);
+    core.act(Action::Mark, 10, 1);
+    let v = tab_view(&core);
+    assert_eq!(v.marked, 2, "the marks stay as they were");
+    core.act(Action::First, 10, 1);
+    core.act(Action::RenameInPlace, 10, 1);
+    assert_eq!(tab_view(&core).rename, None);
+    // Entrée says it
+    core.act(Action::First, 10, 1);
+    assert!(core.act(Action::Open, 10, 1).is_empty());
+    assert_eq!(
+        tab_view(&core).alert.map(|a| a.text()).as_deref(),
+        Some(r"D:\ est déjà la racine.")
+    );
+    // an empty root: the cursor is on it
+    let core = listed(r"E:\", vec![]);
+    let v = tab_view(&core);
+    assert_eq!((v.cursor, v.row_count, v.empty), (0, 1, true));
+}
+
+#[test]
+fn keys_before_the_first_entry_of_a_root_leave_the_cursor_to_it() {
+    let (mut core, mut feed) = at(r"D:\");
+    core.act(Action::Up, 10, 1);
+    feed.batch(&mut core, vec![dir("x")], true);
+    assert_eq!(under_cursor(&core), "x");
 }
 
 #[test]

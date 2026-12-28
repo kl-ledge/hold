@@ -47,6 +47,28 @@ test("100 000 rows put fewer than 100 rows in the DOM", async () => {
   expect(body.style.height).toBe(`${100_000 * ROW_HEIGHT}px`);
 });
 
+test("a root's row is a drive, with what it stands for after its name", async () => {
+  for (const [size, note] of [
+    ["<LECTEUR>", "Tout le lecteur"],
+    ["<PARTAGE>", "Tout le partage"],
+    ["<LINUX>", "Toute la distribution"],
+  ] as const) {
+    const tab: TabView = { ...base, path: "D:\\", rowCount: 1, cursor: 0, generation: 9 };
+    const cache = new RowCache(
+      async (_tab, generation, start) => ({ generation, start, rows: [["D:\\", "", size, "", "root", null, 0, null, null] as Row] }),
+      () => {},
+    );
+    cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
+    cache.ensure(0, 1);
+    await act(async () => {});
+    const { container } = render(<FileList tab={tab} cache={cache} onLayout={() => {}} steer={{ current: 0 }} />);
+    const name = container.querySelector(".hold-row-name")!;
+    expect(name.textContent).toBe(`D:\\${note}`);
+    expect(name.querySelector(".hold-drive-icon")).not.toBeNull();
+    cleanup();
+  }
+});
+
 test("a row not received yet is drawn empty, at its height and place", () => {
   const tab: TabView = { ...base, rowCount: 3, cursor: 0, generation: 9 };
   const cache = new RowCache(

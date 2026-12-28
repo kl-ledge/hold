@@ -626,9 +626,8 @@ impl Core {
         }
         let tt = self.panes[to].active;
         let tab = self.tab_mut(to, tt);
-        let up = tab.up();
         tab.cursor = Cursor::on(Target::Entry(name));
-        tab.cursor.resolve(&tab.list, up);
+        tab.find_cursor();
         self.search.closed();
         self.search.text.clear();
         self.search.drop_results();

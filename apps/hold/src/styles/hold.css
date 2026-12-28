@@ -1959,6 +1959,13 @@ input:focus-visible {
   color: var(--at-ink2);
 }
 
+/* the root's row: « Tout le lecteur » after its name */
+.hold-root-note {
+  flex: none;
+  margin-left: 8px;
+  color: var(--at-ink2);
+}
+
 /* Linux (WSL) has no letter: its place stays, for the names to line up. */
 .hold-drive-key.is-none {
   box-shadow: none;

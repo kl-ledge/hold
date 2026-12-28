@@ -77,8 +77,9 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
   } else if (state === "alerte") {
     p = "D:\\";
     tabs = ["D:", "Téléchargements", "Documents"];
-    cursor = 3;
+    cursor = 4;
     list = [
+      ["D:\\", "", "<LECTEUR>", "", "root", null, 0, null, null],
       D("Bench", "21/12/2026 10:12"),
       D("Jeux", "02/11/2026 19:40"),
       D("Musique", "14/09/2026 08:05"),
@@ -393,6 +394,8 @@ const thumbKey = (name) => `m:${(Object.keys(THUMBS).indexOf(name) + 1).toString
 function withKey(row, view) {
   // (Icons: a 72 px icon, a thumbnail fitted in the tile's 96 × 80 art box)
   const size = view === "icons" ? 72 : 16;
+  // (a root's row has no key: the view draws a drive)
+  if (row[4] === "root") return row;
   // (`..` has a plain folder's icon, as a folder)
   const key =
     row[4] === "up" || row[4] === "dir"

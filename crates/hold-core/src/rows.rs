@@ -109,6 +109,8 @@ impl ColorRules {
 pub enum RowKind {
     /// `..`, the parent folder.
     Up,
+    /// The root's row, in the place of `..` at a drive's or a share's root: all of it.
+    Root,
     /// A folder.
     Dir,
     /// A file.
@@ -182,6 +184,17 @@ impl Core {
             true => "<PARTAGE>",
             false => "<DOSSIER>",
         };
+        let top = if tab.root_row() {
+            let size = match dir.to_string_lossy().starts_with(r"\\") {
+                true if crate::path::is_wsl(dir) => "<LINUX>",
+                true => "<PARTAGE>",
+                false => "<LECTEUR>",
+            };
+            (crate::path::root_name(dir), size, RowKind::Root, None)
+        } else {
+            let icon = icons::folder_key(tab.view).to_string();
+            ("..".to_string(), "<HAUT>", RowKind::Up, Some(icon))
+        };
         let columns = &self.prefs.display.columns;
         let shows = |id| columns.iter().any(|c| c.id == id);
         let (with_ext, with_attrs) = (
@@ -211,12 +224,12 @@ impl Core {
                     .and_then(|i| Some((i, tab.list.entries.get(i as usize)?)))
                 {
                     None => (
-                        "..".to_string(),
+                        top.0.clone(),
                         String::new(),
-                        "<HAUT>".to_string(),
+                        top.1.to_string(),
                         String::new(),
-                        RowKind::Up,
-                        Some(icons::folder_key(tab.view).to_string()),
+                        top.2,
+                        top.3.clone(),
                         0,
                         with_attrs.then(String::new),
                         None,

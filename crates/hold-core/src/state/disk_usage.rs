@@ -368,10 +368,9 @@ impl Core {
     fn point_at(&mut self, dir: &Path, name: Arc<str>) {
         let (p, t) = self.active();
         let tab = self.tab_mut(p, t);
-        let up = tab.up();
         tab.expect = None;
         tab.cursor = Cursor::on(Target::Entry(name.clone()));
-        tab.cursor.resolve(&tab.list, up);
+        tab.find_cursor();
         tab.asked = Some((dir.to_path_buf(), name));
     }
 
