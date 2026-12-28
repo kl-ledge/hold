@@ -69,6 +69,7 @@ fn step(stage: Stage, hash: Option<[u8; 32]>) -> Step {
         aside: Some("/srv/.a.txt.hold-abcd1234-ancien".into()),
         hash,
         stage,
+        old_etag: None,
     }
 }
 
@@ -210,4 +211,75 @@ fn another_connection_s_steps_and_an_unreadable_journal_stay() {
     assert!(found.is_empty());
     assert!(dir.join("remote-abcd1234.json").exists());
     assert!(dir.join("remote-broken.json").exists(), "never guessed at");
+}
+
+/// A publication in place of `a.txt` (`new`) over the object `old`, noted, then cut.
+fn in_place_cut(name: &str, old: Option<&[u8]>) -> (Arc<MemoryRemote>, Arc<dyn Session>, PathBuf) {
+    let (server, session, dir) = setup(name);
+    server.set_in_place(true);
+    if let Some(old) = old {
+        server.put("/srv/a.txt", old);
+    }
+    noted(
+        &dir,
+        Step {
+            temp: String::new(),
+            aside: None,
+            old_etag: old.map(MemoryRemote::etag_of),
+            ..step(Stage::InPlace, Some(sha(b"new")))
+        },
+    );
+    (server, session, dir)
+}
+
+#[test]
+fn in_place_the_new_object_there_is_published_confirmed() {
+    let (server, session, dir) = in_place_cut("in-place-done", Some(b"old"));
+    server.put("/srv/a.txt", b"new");
+    let found = reconcile(&dir, &root(), session.as_ref());
+    assert_eq!(
+        found,
+        vec![Reconciled::Published {
+            path: at("/srv/a.txt"),
+            old: None,
+        }]
+    );
+    assert!(fs::read_dir(&dir).unwrap().next().is_none(), "settled");
+}
+
+#[test]
+fn in_place_the_old_object_still_there_was_not_replaced() {
+    let (_, session, dir) = in_place_cut("in-place-not", Some(b"old"));
+    let found = reconcile(&dir, &root(), session.as_ref());
+    assert_eq!(
+        found,
+        vec![Reconciled::NotPublished {
+            path: at("/srv/a.txt"),
+            temp: None,
+        }]
+    );
+    // (a new file never written: nothing there)
+    let (_, session, dir) = in_place_cut("in-place-new", None);
+    assert_eq!(
+        reconcile(&dir, &root(), session.as_ref()),
+        vec![Reconciled::NotPublished {
+            path: at("/srv/a.txt"),
+            temp: None,
+        }]
+    );
+}
+
+#[test]
+fn in_place_neither_the_old_nor_the_new_object_is_unknown_and_nothing_is_touched() {
+    let (server, session, dir) = in_place_cut("in-place-unknown", Some(b"old"));
+    server.put("/srv/a.txt", b"someone else's");
+    let found = reconcile(&dir, &root(), session.as_ref());
+    assert_eq!(
+        found,
+        vec![Reconciled::Unknown {
+            path: at("/srv/a.txt"),
+            kept: Vec::new(),
+        }]
+    );
+    assert_eq!(server.file("/srv/a.txt").unwrap(), b"someone else's");
 }

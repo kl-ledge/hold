@@ -35,6 +35,29 @@ pub enum Refusal {
     },
     /// The secret typed was refused (« Mot de passe refusé par vps-prod. »): asked again.
     SecretRefused,
+    /// The access key id of the connection is not known to the service (S3's
+    /// `InvalidAccessKeyId`): « Clé d'accès refusée par s3-compat : vérifiez-la dans la
+    /// connexion. » Nothing is asked: the id is in the connection, not a secret.
+    AccessKeyRefused,
+    /// The account signs in, but may not open the start (S3's `HeadBucket` of the fixed
+    /// bucket refused, without a code): « Accès refusé : s3://s3-compat/photos-famille ».
+    AccessDenied {
+        /// The path on the session that was refused (`/photos-famille`).
+        path: String,
+    },
+    /// The service refused the key of an AWS profile (S3's `SignatureDoesNotMatch` or
+    /// `InvalidAccessKeyId` with « Profil AWS »): « Clé du profil default refusée par s3-compat :
+    /// vérifiez-la dans C:\Users\moi\.aws\credentials. » Nothing is asked: the key is in
+    /// the AWS files, not in Hold.
+    ProfileKeyRefused {
+        /// The profile (`default`), in Geist.
+        profile: String,
+        /// The file Hold read the profile from, in Geist Mono; empty when not known.
+        file: String,
+        /// Whether the key is written in that file; else the profile gets it elsewhere (SSO,
+        /// `credential_process`) and `file` is the config that says how.
+        key_in_file: bool,
+    },
     /// A server Hold has never met (« Première connexion à vps-prod »): its key is shown,
     /// and trusting it adds it where `ssh` keeps them.
     UnknownHost {
@@ -56,6 +79,11 @@ pub enum Refusal {
     /// The server's TLS certificate is refused (« Le certificat de … n'est pas valide »):
     /// Hold did not connect, and trusting it notes its fingerprint in the connection.
     Certificate(Box<super::certificate::BadCertificate>),
+    /// The program that carries this kind is not installed (hold-s3.exe, beside hold.exe):
+    /// nothing was started.
+    ComponentMissing,
+    /// The program that carries this kind is there, but did not start or answer.
+    ComponentSilent,
     /// An explicit FTPS connection whose server does not take `AUTH TLS` (« Ce serveur ne
     /// propose pas le chiffrement. »): never sent in the clear instead (decision 10).
     NoEncryption,
@@ -292,6 +320,47 @@ pub fn refusal_alert(refusal: &Refusal, connection: &Connection) -> Option<Alert
             connection.name.clone(),
             format!(" a refusé la connexion : {why}"),
         ),
+        // (the name in Geist, not Geist Mono: no subject; design-ux, 2026-12-28)
+        Refusal::AccessKeyRefused => alert(
+            &access_key_refused(&connection.name),
+            String::new(),
+            String::new(),
+        ),
+        Refusal::ProfileKeyRefused {
+            profile,
+            file,
+            key_in_file,
+        } => {
+            let refused = format!("Clé du profil {profile} refusée par {}", connection.name);
+            match (file.is_empty(), key_in_file) {
+                (true, _) => alert(&format!("{refused}."), String::new(), String::new()),
+                (false, true) => alert(
+                    &format!("{refused} : vérifiez-la dans "),
+                    file.clone(),
+                    ".".into(),
+                ),
+                (false, false) => alert(
+                    &format!("{refused} : vérifiez le profil {profile} dans "),
+                    file.clone(),
+                    ".".into(),
+                ),
+            }
+        }
+        Refusal::AccessDenied { path } => alert(
+            "Accès refusé : ",
+            super::Address::named(connection.kind(), &connection.name, path).to_string(),
+            String::new(),
+        ),
+        // (v0.9.12: a missing component is a fault, said as a silent one)
+        Refusal::ComponentMissing if !super::component::CHOSEN_AT_INSTALL => {
+            alert(super::component::S3_SILENT, String::new(), String::new())
+        }
+        Refusal::ComponentMissing => {
+            alert(super::component::S3_MISSING, String::new(), String::new())
+        }
+        Refusal::ComponentSilent => {
+            alert(super::component::S3_SILENT, String::new(), String::new())
+        }
         Refusal::NoEncryption => alert(NO_ENCRYPTION, String::new(), String::new()),
         Refusal::FilesNotEncrypted => alert(FILES_NOT_ENCRYPTED, String::new(), String::new()),
         Refusal::NeedsSecret { .. }
@@ -330,6 +399,12 @@ pub fn secret_refused(name: &str, slot: SecretSlot) -> String {
         SecretSlot::SecretKey => "Clé secrète refusée",
     };
     format!("{refused} par {name}.")
+}
+
+/// « Clé d'accès refusée par s3-compat : vérifiez-la dans la connexion. », an S3 access key id
+/// the service does not know, in the alert line and in « Tester » (design-ux, 2026-12-28).
+pub fn access_key_refused(name: &str) -> String {
+    format!("Clé d'accès refusée par {name} : vérifiez-la dans la connexion.")
 }
 
 /// « Retenir le mot de passe dans le Gestionnaire d'identification de Windows ».
@@ -405,6 +480,15 @@ pub const TRYING: &str = "Test…";
 pub fn tried_ok(secs: f64) -> String {
     let tenths = format!("{secs:.1}").replace('.', ",");
     format!("Connexion réussie en {tenths} s.")
+}
+
+/// « Connexion réussie : 3 buckets visibles. »: « Tester » on an S3 account without a bucket
+/// (spec, the form's « Tester », its short form; design-ux, 2026-12-28).
+pub fn tried_buckets(count: u64) -> String {
+    match count {
+        0 | 1 => format!("Connexion réussie : {count} bucket visible."),
+        n => format!("Connexion réussie : {n} buckets visibles."),
+    }
 }
 
 /// « Mot de passe demandé par vps-prod : indiquez-le ci-dessus pour tester. », when « Tester »
@@ -516,6 +600,58 @@ mod tests {
                 .unwrap()
                 .text(),
             "Ce serveur chiffre la connexion, mais refuse de chiffrer les fichiers : Hold ne s'est pas connecté."
+        );
+    }
+
+    /// The S3 key refused at connection, texts of design-ux (2026-12-28): the name in Geist
+    /// (no subject), the bucket's address in Geist Mono.
+    #[test]
+    fn an_s3_key_or_bucket_refused_says_which() {
+        let mut c = Connection::new(ConnectionId::Saved(2), "s3-compat", RemoteKind::S3);
+        if let ConnectionSettings::S3 { bucket, .. } = &mut c.settings {
+            *bucket = "photos-famille".into();
+        }
+        let key = refusal_alert(&Refusal::AccessKeyRefused, &c).unwrap();
+        assert_eq!(
+            key.text(),
+            "Clé d'accès refusée par s3-compat : vérifiez-la dans la connexion."
+        );
+        assert_eq!(key.subject, "", "the name in the text's font");
+        let denied = refusal_alert(
+            &Refusal::AccessDenied {
+                path: "/photos-famille".into(),
+            },
+            &c,
+        )
+        .unwrap();
+        assert_eq!(
+            denied.text(),
+            "Accès refusé : s3://s3-compat/photos-famille"
+        );
+        assert_eq!(denied.subject, "s3://s3-compat/photos-famille");
+        // an AWS profile's key: the profile in Geist, the file read in Geist Mono
+        let profile = |file: &str, key_in_file| Refusal::ProfileKeyRefused {
+            profile: "default".into(),
+            file: file.into(),
+            key_in_file,
+        };
+        let kept = refusal_alert(&profile(r"C:\Users\Alice\.aws\credentials", true), &c).unwrap();
+        assert_eq!(
+            kept.text(),
+            r"Clé du profil default refusée par s3-compat : vérifiez-la dans C:\Users\Alice\.aws\credentials."
+        );
+        assert_eq!(kept.subject, r"C:\Users\Alice\.aws\credentials");
+        let elsewhere = refusal_alert(&profile(r"C:\Users\Alice\.aws\config", false), &c).unwrap();
+        assert_eq!(
+            elsewhere.text(),
+            r"Clé du profil default refusée par s3-compat : vérifiez le profil default dans C:\Users\Alice\.aws\config."
+        );
+        assert_eq!(elsewhere.subject, r"C:\Users\Alice\.aws\config");
+        // a wrong secret key is asked again, by the window: no alert line
+        assert_eq!(refusal_alert(&Refusal::SecretRefused, &c), None);
+        assert_eq!(
+            secret_refused("s3-compat", SecretSlot::SecretKey),
+            "Clé secrète refusée par s3-compat."
         );
     }
 

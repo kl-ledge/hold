@@ -592,6 +592,28 @@ impl Core {
             .unwrap_or_default()
     }
 
+    /// Shift F5 in a folder of a server that cannot copy on itself (SFTP, FTP): the alert line
+    /// says so, word for word from the spec, and nothing opens.
+    fn refused_duplicate(&mut self, p: usize, t: usize) -> bool {
+        let Some(text) = self.duplicate_refusal(self.tab(p, t).path()) else {
+            return false;
+        };
+        self.say(p, t, &text);
+        true
+    }
+
+    /// Why nothing can be duplicated in `folder`: a folder of a server that cannot copy on
+    /// itself (SFTP, FTP), with the spec's words; `None` elsewhere (the disk, S3).
+    pub(super) fn duplicate_refusal(&self, folder: &Path) -> Option<String> {
+        use crate::remote::kind::refusal;
+        use crate::remote::{RemoteKind, RemoteLocation};
+        let at = RemoteLocation::from_path(folder).filter(|at| at.kind != RemoteKind::S3)?;
+        let name = self
+            .any_connection(at.connection)
+            .map_or_else(String::new, |c| c.name.clone());
+        Some(refusal::duplicate(&name))
+    }
+
     /// Whether an operation of the person's is not over yet; `running`: not waiting nor paused.
     pub(super) fn has_copies(&self, running: bool) -> bool {
         let mut list = self.ops.list.iter();
@@ -637,6 +659,8 @@ impl Core {
                 self.open_delete(p, t, permanent, fx);
             }
             Action::DeletePermanent => self.open_delete(p, t, true, fx),
+            // (on a server, only S3 duplicates: spec « Ce qui change selon le type »)
+            Action::Duplicate if self.refused_duplicate(p, t) => {}
             Action::Duplicate => {
                 let sources = self.selection(p, t);
                 match sources.as_slice() {
@@ -1431,6 +1455,14 @@ impl Core {
                         return fx;
                     }
                 };
+                // F5 into the folder it is in duplicates: on SFTP or FTP, the refusal of Shift
+                // F5, not the engine's « impossible sur ce serveur » (review of hold-pc, PR 10)
+                if matches!(work, Work::Duplicate { .. })
+                    && let Some(text) = self.duplicate_refusal(&d.base)
+                {
+                    refuse(self, text);
+                    return fx;
+                }
                 if let Work::Transfer { dest, folder, .. } | Work::Extract { dest, folder, .. } =
                     &mut work
                 {
@@ -2678,6 +2710,18 @@ impl Core {
                 path::file_name(from).unwrap_or_default(),
                 &message,
             )),
+            // (S3 without If-Match: both objects stay, and the person is told where)
+            (Work::Rename { from, to }, None) if !outcome.kept_sources.is_empty() => {
+                let server = RemoteLocation::from_path(from)
+                    .and_then(|at| self.any_connection(at.connection))
+                    .map(|c| c.name.clone())
+                    .unwrap_or_default();
+                Some(alerts::renamed_old_kept(
+                    path::file_name(from).unwrap_or_default(),
+                    path::file_name(to).unwrap_or_default(),
+                    &server,
+                ))
+            }
             // (the sentence says it all: « « x » est ouvert dans un autre programme : … »)
             (Work::MultiRename { .. }, Some(message)) => Some(alerts::sentence(&message)),
             (

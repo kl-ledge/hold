@@ -742,6 +742,67 @@ fn on_vps(core: &mut Core) {
     go(core, www("/var/www/css"));
 }
 
+#[test]
+fn shift_f5_on_a_server_that_cannot_duplicate_says_so_and_opens_nothing() {
+    let (mut core, _) = core();
+    on_vps(&mut core);
+    core.act(crate::keymap::Action::Duplicate, 10, 1);
+    assert_eq!(
+        tab_view(&core).alert.map(|a| a.text()).as_deref(),
+        Some(
+            "vps-prod ne sait pas dupliquer un fichier : copiez-le vers l'autre volet, puis \
+             renvoyez-le."
+        )
+    );
+    assert!(core.snapshot().dialog.is_none());
+}
+
+#[test]
+fn f5_into_the_folder_it_is_in_on_such_a_server_says_the_same() {
+    use crate::keymap::Action;
+    use crate::ops::OnConflict;
+    let (mut core, _) = core();
+    on_vps_file(&mut core, &["index.html", "site.css"], "site.css");
+    // (the other pane on /var/www/css too: F5 proposes it, written as the view shows it)
+    core.act(Action::OtherPane, 10, 1);
+    go(&mut core, www("/var/www/css"));
+    core.act(Action::OtherPane, 10, 1);
+    core.act(Action::CopyToOther, 10, 1);
+    let proposed = core.snapshot().dialog.unwrap().field.unwrap().value;
+    let fx = core.dialog_submit(&proposed, OnConflict::Ask, false, core.dialog_shown());
+    assert!(fx.ops.is_empty(), "nothing started");
+    assert_eq!(
+        core.snapshot().dialog.and_then(|d| d.refusal).as_deref(),
+        Some(
+            "vps-prod ne sait pas dupliquer un fichier : copiez-le vers l'autre volet, puis \
+             renvoyez-le."
+        )
+    );
+}
+
+#[test]
+fn a_ctrl_drop_into_the_folder_it_is_in_on_such_a_server_says_the_same() {
+    use crate::dnd::DropKeys;
+    let (mut core, _) = core();
+    on_vps_file(&mut core, &["index.html", "site.css"], "site.css");
+    let tab = tab_view(&core).id;
+    let ctrl = DropKeys {
+        ctrl: true,
+        shift: false,
+        alt: false,
+    };
+    let items = vec![(www("/var/www/css/site.css"), false)];
+    let fx = core.on_drop(tab, None, items, ctrl);
+    assert!(fx.ops.is_empty(), "nothing started");
+    assert_eq!(
+        tab_view(&core).alert.map(|a| a.text()).as_deref(),
+        Some(
+            "vps-prod ne sait pas dupliquer un fichier : copiez-le vers l'autre volet, puis \
+             renvoyez-le."
+        )
+    );
+}
+
 /// A copy of the person through vps-prod, under way.
 fn copy_through_vps(core: &mut Core) -> crate::ops::OpId {
     core.act(crate::keymap::Action::Down, 10, 1); // (off `..`)

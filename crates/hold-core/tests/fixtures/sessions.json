@@ -104,6 +104,12 @@
         "after": ""
       },
       "failed": false
+    },
+    "s3": {
+      "state": "present",
+      "card": null,
+      "line": null,
+      "short": null
     }
   }
 }

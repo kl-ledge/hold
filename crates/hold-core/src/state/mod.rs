@@ -20,6 +20,7 @@ mod closing;
 mod command;
 mod compare;
 mod compare_files;
+mod component;
 mod connections;
 mod cut;
 mod disk_usage;
@@ -84,6 +85,8 @@ mod command_tests;
 mod compare_files_tests;
 #[cfg(test)]
 mod compare_tests;
+#[cfg(test)]
+mod component_tests;
 #[cfg(test)]
 mod connection_tests;
 #[cfg(test)]
@@ -795,6 +798,9 @@ pub struct Env {
     /// What Windows is connected to, for « Mon compte Windows » (PR 5): Windows itself, or
     /// the memory of the tests and of Linux.
     pub windows: Arc<dyn crate::remote::WindowsUses>,
+    /// Whether the program of a kind Hold carries apart is installed (hold-s3.exe beside
+    /// hold.exe); every one for the tests and Linux.
+    pub components: Arc<dyn crate::remote::Components>,
     /// The remote kinds offered: Hold's [`OFFERED_KINDS`](crate::remote::OFFERED_KINDS), each
     /// added by its kind's PR; tests give theirs.
     pub offered: &'static [crate::remote::RemoteKind],
@@ -811,6 +817,7 @@ impl Env {
             icons: Arc::new(crate::icons::PlainKinds),
             secrets: Arc::new(crate::remote::MemoryStore::default()),
             windows: Arc::new(crate::remote::MemoryUses::default()),
+            components: Arc::new(crate::remote::AllInstalled),
             offered: crate::remote::OFFERED_KINDS,
         }
     }
@@ -873,6 +880,8 @@ pub struct Core {
     pub(crate) accounts: accounts::Accounts,
     /// The remote connections' sessions, open or opening.
     pub(crate) sessions: sessions::Sessions,
+    /// The S3 component: installed or not, silent at its last try.
+    pub(crate) component: component::Component,
     /// The connections of a day, for addresses typed without a connection.
     pub(crate) typed: typed::Typed,
     /// The agents connected.
@@ -986,6 +995,7 @@ impl Core {
             asks: passwords::Asks::default(),
             accounts: accounts::Accounts::default(),
             sessions: sessions::Sessions::default(),
+            component: component::Component::default(),
             typed: typed::Typed::default(),
             agents: agents::Agents::default(),
             agents_access: settings::AgentsAccess::new(settings.agents),

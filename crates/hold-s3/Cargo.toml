@@ -1,0 +1,44 @@
+[package]
+name = "hold-s3"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# hold-s3.exe, Hold's S3 component (the owner's choice, 2026-12-27): the AWS SDK and the S3
+# sessions run here, a program of their own that the installer adds when « Connexions S3 » is
+# ticked, never in hold.exe. hold.exe starts it and speaks to it on its stdin and stdout
+# (hold_remote::companion).
+
+[[bin]]
+name = "hold-s3"
+path = "src/main.rs"
+
+[dependencies]
+hold-core.workspace = true
+hold-engine.workspace = true
+# (the TLS check of choice 6, the runtime and the companion's wire; SSH stays out)
+hold-remote.workspace = true
+# S3 (choice 3): the AWS SDK without its default HTTPS client, which is on aws-lc-rs; rustls on
+# ring instead (choice 6). aws-config reads the profiles of %USERPROFILE%\.aws (keys, SSO,
+# credential_process) without Hold copying a key.
+aws-sdk-s3 = { version = "1", default-features = false, features = ["rt-tokio", "http-1x"] }
+aws-config = { version = "1", default-features = false, features = ["rt-tokio", "credentials-process", "sso"] }
+# (only to tell a failed profile from a server that does not answer: M7)
+aws-credential-types = { version = "1", default-features = false }
+aws-smithy-runtime-api = { version = "1", default-features = false, features = ["client", "http-1x"] }
+aws-smithy-types = { version = "1", default-features = false, features = ["http-body-1-x"] }
+# (Hold's own connector for the SDK, https.rs: its certificates checked by hold_remote::tls)
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "tls12", "ring"] }
+hyper-util = { version = "0.1", default-features = false, features = ["client-legacy", "http1", "tokio"] }
+# (the SHA-256 S3 keeps of an object sent in one go: its check, spec « Vérification »)
+sha2.workspace = true
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros"] }
+
+[dev-dependencies]
+# (tests/minio.rs makes its buckets with the SDK directly, Hold never does)
+aws-smithy-http-client = { version = "1", default-features = false, features = ["rustls-ring"] }
+
+[lints]
+workspace = true

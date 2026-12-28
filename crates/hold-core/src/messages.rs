@@ -555,6 +555,17 @@ pub fn rename_failed(name: &str, message: &str) -> Alert {
     )
 }
 
+/// A rename on S3 that copied without deleting the old one (no `If-Match`: spec l.295,
+/// design-ux 2026-12-28): « photo.jpg renommé en photo-2026.jpg · l'ancien est gardé sur
+/// s3-compat. » (its « Supprimer l'ancien… » is not there yet: a known limit of v0.9.12).
+pub fn renamed_old_kept(from: &str, to: &str, server: &str) -> Alert {
+    Alert::new(
+        "",
+        from,
+        &format!(" renommé en {to} · l'ancien est gardé sur {server}."),
+    )
+}
+
 /// The alert for a folder or file not made (`md` refused, Windows' failure):
 /// `Impossible de créer « … » : ` and the reason.
 pub fn create_failed(name: &str, reason: &str) -> Alert {

@@ -132,6 +132,20 @@ impl Core {
                 .flatten()
         });
         let attempt = self.sessions.next();
+        // (without hold-s3.exe nothing is started: the line says so at once)
+        if !self.component_ready(draft.kind()) {
+            let os_message = self.env.os_message.clone();
+            let refused = TrialFailure::Refused(Refusal::ComponentMissing);
+            let (line, spans) = failure_line(&draft, refused, &*os_message);
+            self.sessions.trial = Some(Trial {
+                attempt,
+                line: Some(line),
+                connection: draft,
+                failed: true,
+                spans,
+            });
+            return fx;
+        }
         let held = match self.held_for(&draft) {
             Held::No => false,
             Held::Same => true,
@@ -208,6 +222,15 @@ impl Core {
         if trial.attempt != attempt || trial.line.is_some() {
             return;
         }
+        let kind = trial.connection.kind();
+        let refusal = match &result {
+            Err(TrialFailure::Refused(refusal)) => Some(refusal.clone()),
+            _ => None,
+        };
+        self.component_answered(kind, refusal.as_ref());
+        let Some(trial) = self.sessions.trial.as_mut() else {
+            return;
+        };
         let ((line, spans), failed) = match result.map(Into::into) {
             Ok(tried) => (
                 success_line(&trial.connection, &tried, session_account.as_deref()),
@@ -276,6 +299,13 @@ fn success_line(
     session_account: Option<&str>,
 ) -> (Alert, Option<Vec<Span>>) {
     let ok = || (plain(&session::tried_ok(tried.took.as_secs_f64())), None);
+    // (S3 without a bucket: its start lists the account's buckets, spec « Tester »)
+    if let crate::remote::ConnectionSettings::S3 { bucket, .. } = &c.settings
+        && bucket.trim().is_empty()
+        && let Some(count) = tried.count
+    {
+        return (plain(&session::tried_buckets(count)), None);
+    }
     let crate::remote::ConnectionSettings::Smb { share, .. } = &c.settings else {
         return ok();
     };
@@ -334,6 +364,16 @@ fn failure_line(
             let line = messages::list_failed(error, Path::new(&shown), os_message)
                 .unwrap_or_else(|| plain(""));
             return (line, None);
+        }
+        // (« Tester » says it short, to fit the form's bottom line)
+        // (v0.9.12: a missing component is a fault, said as a silent one)
+        TrialFailure::Refused(Refusal::ComponentMissing)
+            if !crate::remote::component::CHOSEN_AT_INSTALL =>
+        {
+            Refusal::ComponentSilent
+        }
+        TrialFailure::Refused(Refusal::ComponentMissing) => {
+            return (plain(crate::remote::component::S3_MISSING_SHORT), None);
         }
         TrialFailure::Refused(refusal) => refusal,
         TrialFailure::Connect(super::ConnectError::Refused) => Refusal::SecretRefused,

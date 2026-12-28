@@ -365,6 +365,7 @@ pub fn setup(app: &mut App, started: Instant, asked: OpenRequest) -> tauri::Resu
         icons: Arc::new(hold_win::thumbs::WindowsKinds),
         secrets: Arc::new(hold_win::credentials::CredentialStore),
         windows: Arc::new(hold_win::accounts::WindowsConnections),
+        components: Arc::new(Components::beside_hold()),
         offered: hold_core::remote::OFFERED_KINDS,
     };
     let mut core = Core::new(settings, home(), env);
@@ -564,6 +565,27 @@ pub fn setup(app: &mut App, started: Instant, asked: OpenRequest) -> tauri::Resu
         instance::close_at_rest(app.handle());
     }
     Ok(())
+}
+
+/// The programs of the kinds Hold carries apart, beside hold.exe: hold-s3.exe, which the
+/// installer adds when « Connexions S3 » is ticked (the S3 component).
+struct Components {
+    s3: Option<std::path::PathBuf>,
+}
+
+impl Components {
+    fn beside_hold() -> Self {
+        let dir = std::env::current_exe().ok();
+        Self {
+            s3: dir.and_then(|exe| Some(exe.parent()?.join("hold-s3.exe"))),
+        }
+    }
+}
+
+impl hold_core::remote::Components for Components {
+    fn installed(&self, kind: hold_core::remote::RemoteKind) -> bool {
+        kind != hold_core::remote::RemoteKind::S3 || self.s3.as_ref().is_some_and(|p| p.is_file())
+    }
 }
 
 #[cfg(test)]
