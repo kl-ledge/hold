@@ -67,6 +67,8 @@ const {
   ftpCompose,
   ftpName,
   ftpParse,
+  portRefusal,
+  PORT_REFUSAL,
   sftpName,
   sftpCompose,
   sftpParse,
@@ -1263,5 +1265,77 @@ test("design-ux 4 (13:04Z): the list shows the chosen profile's region, the one 
   } finally {
     s3Profiles.list = ["default", "perso"];
     delete forms.c7;
+  }
+});
+
+test("a port typed outside 1 to 65535 is refused by the view, Rust's text, and the others pass (recette 1.6)", () => {
+  expect(PORT_REFUSAL).toBe("Le port est un nombre de 1 à 65535.");
+  const refused = { field: "port", text: "Le port est un nombre de 1 à 65535." };
+  expect(portRefusal({ kind: "sftp", address: "sftp://x@192.0.2.10:70000/" })).toEqual(refused);
+  expect(portRefusal({ kind: "sftp", address: "sftp://x@192.0.2.10:0/" })).toEqual(refused);
+  expect(portRefusal({ kind: "ftp", address: "ftps://moi@ftp.exemple.fr:70000/www" })).toEqual(refused);
+  expect(portRefusal({ kind: "sftp", address: "sftp://x@192.0.2.10:65535/" })).toBeNull();
+  expect(portRefusal({ kind: "sftp", address: "sftp://x@192.0.2.10:1/" })).toBeNull();
+  expect(portRefusal({ kind: "sftp", address: "sftp://x@192.0.2.10/" })).toBeNull();
+  expect(portRefusal({ kind: "ftp", address: "ftps://moi@ftp.exemple.fr:21/www" })).toBeNull();
+  expect(portRefusal({ kind: "smb", share: "\\\\nas\\photos" })).toBeNull();
+});
+
+test("a new SFTP connection on port 70000: « Créer » sends nothing, the refusal under Adresse, gone as it changes (recette 1.6)", async () => {
+  await shown({ offered: ["smb", "sftp"] });
+  fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
+  fireEvent.keyDown(screen.getAllByRole("radio")[0]!, { key: "é", code: "Digit2" });
+  const address = screen.getByRole("textbox", { name: "Adresse" });
+  fireEvent.change(address, { target: { value: "sftp://x@192.0.2.10:70000/" } });
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Créer" })));
+  expect(calls.find((c) => c[0] === "create")).toBeUndefined();
+  expect(hintOf("Adresse")).toBe("Le port est un nombre de 1 à 65535.");
+  expect(address.closest(".hold-conn-cell")?.querySelector(".hold-conn-hint")?.getAttribute("data-refused")).toBe("true");
+  // « Tester » does not try the default port either
+  fireEvent.click(screen.getByRole("button", { name: "Tester" }));
+  expect(calls.find((c) => c[0] === "test")).toBeUndefined();
+  fireEvent.change(address, { target: { value: "sftp://x@192.0.2.10:2222/" } });
+  expect(hintOf("Adresse")).not.toBe("Le port est un nombre de 1 à 65535.");
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Créer" })));
+  expect(calls.find((c) => c[0] === "create")?.[1]).toMatchObject({ kind: "sftp", host: "192.0.2.10", port: 2222 });
+});
+
+test("a saved SFTP connection moved to port 70000: « Appliquer » sends nothing and says why (recette 1.6)", async () => {
+  try {
+    forms.c5 = sftpForm;
+    await shown({ view: withSftp, offered: ["smb", "sftp"] });
+    await act(async () => fireEvent.click(screen.getByText("vps-prod")));
+    fireEvent.change(screen.getByRole("textbox", { name: "Adresse" }), { target: { value: "sftp://deploy@vps-prod.exemple.fr:70000/var/www/site" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Appliquer" })));
+    expect(calls.find((c) => c[0] === "apply")).toBeUndefined();
+    expect(hintOf("Adresse")).toBe("Le port est un nombre de 1 à 65535.");
+    expect(screen.queryByText("Appliqué.")).toBeNull();
+  } finally {
+    delete forms.c5;
+  }
+});
+
+test("an SFTP refusal of Rust on the host or the port shows under Adresse too (recette 1.6)", async () => {
+  try {
+    forms.c5 = sftpForm;
+    await shown({ view: withSftp, offered: ["smb", "sftp"] });
+    await act(async () => fireEvent.click(screen.getByText("vps-prod")));
+    answer.next = { id: null, line: null, refusals: [{ field: "host", text: "Indiquez un hôte." }], gone: false };
+    fireEvent.change(screen.getByRole("textbox", { name: "Adresse" }), { target: { value: "sftp://deploy@:22/" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Appliquer" })));
+    expect(hintOf("Adresse")).toBe("Indiquez un hôte.");
+  } finally {
+    delete forms.c5;
+  }
+});
+
+test("an FTP connection moved to port 70000: « Appliquer » sends nothing and says why (recette 1.6)", async () => {
+  try {
+    await ftpShown(ftpForm);
+    fireEvent.change(ftpAddress(), { target: { value: "ftps://moi@ftp.exemple.fr:70000/www" } });
+    expect(await ftpApplied()).toBeUndefined();
+    expect(hintOf("Adresse")).toBe("Le port est un nombre de 1 à 65535.");
+  } finally {
+    delete forms.c6;
   }
 });
