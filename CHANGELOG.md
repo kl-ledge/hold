@@ -2,6 +2,35 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
+## 0.9.12 - 2026-12-28
+
+Ctrl K opens the command palette: a piece of a function's name finds it and runs it, with its key of the moment beside it. A function that can do nothing where you are is greyed and says why.
+
+« Utilisation du disque » measures a whole drive or share, from the first row of its root, and opens what it shows in the other pane.
+
+Hold connects to servers: Paramètres › Connexions and the sidebar's « Connexions » section keep SMB, SFTP and FTP connections (FTPS too). A connection opens in a pane, F5 and F6 copy and move to it and from it, and F4 edits a file there.
+
+Prepared, not visible yet: the S3 connections.
+
+Known limits of the connections: they were not tried by hand on Windows. A copy to a server cut in the middle is not taken up again. Cut in the middle of « Remplacer », the old file gets its name back when the connection opens again, but for a cut during the last renaming, where Hold touches nothing. A copy goes only to a connection already open in a pane.
+
+Tried: the tests on Linux and on Windows in CI, and the release workflow's smoke test. Not tried by hand in Hold's window on Windows: the palette, the root's row, opening from the measure and the connections.
+
+### Features
+
+- the command palette (Ctrl K, Ctrl Maj P): the words in any order, without case or accents; the last five functions used first; Entrée or a click runs the function on the pane as it was
+- the first row of a drive's, a share's or a Linux distribution's root is the root itself: Ctrl Maj U on it measures all of it, « Chercher les doublons » too
+- a row of the measure, a cell of its map or a copy among the duplicates opens in the other pane: the button on the row, right-click, Ctrl PgPréc, or Ctrl ↑ for a new tab
+- Paramètres › Connexions: SMB, SFTP (SSH agent, key or password) and FTP (FTPS explicit or implicit, or in the clear with a warning), with « Tester »; the sidebar's « Connexions » section and « Nouvelle connexion… » in the drives' window
+- a server's certificate that Windows refuses is shown with the names it is for, and can be trusted by its fingerprint
+- « Remplacer » on a server says what it can promise there, and asks first where the server overwrites on renaming
+- files edited on a server with F4 and not sent back are asked about when Hold closes; the old files kept on servers are listed and can be deleted
+
+### Fixes
+
+- « Comparer deux fichiers par contenu » takes a key again in Paramètres › Raccourcis, and is no longer said to be missing from Hold
+- a move to a server that cannot keep a file's extra data asks first, as toward a FAT32 disk
+
 ## 0.9.11 - 2026-12-28
 
 Network shares say more: opening a server shows the steps on the way, and a copy into a share never opened asks for the account instead of failing. Moving files to a disk that would lose part of their data asks first.
