@@ -43,7 +43,10 @@ mod tests {
 
     #[test]
     fn sftp_and_ftp_have_their_source() {
-        assert_eq!(super::sources().kinds(), [RemoteKind::Sftp, RemoteKind::Ftp]);
+        assert_eq!(
+            super::sources().kinds(),
+            [RemoteKind::Sftp, RemoteKind::Ftp]
+        );
     }
 
     /// A kind offered that speaks a network protocol has its source here: offered without one,
