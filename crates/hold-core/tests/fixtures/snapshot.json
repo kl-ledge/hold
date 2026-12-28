@@ -1204,7 +1204,8 @@
   "closeUnsent": null,
   "offeredKinds": [
     "smb",
-    "sftp"
+    "sftp",
+    "ftp"
   ],
   "connectionsSettings": true,
   "ops": {

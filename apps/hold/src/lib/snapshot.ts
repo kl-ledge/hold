@@ -1192,7 +1192,7 @@ export interface SettingsGo {
 }
 
 /** A field of the connection form a refusal goes under. */
-export type FormField = "name" | "host" | "port" | "share" | "address" | "key" | "group";
+export type FormField = "name" | "host" | "port" | "user" | "share" | "address" | "key" | "group";
 
 /** A refusal under a field of the form (« Ce nom est déjà pris. »), in coral; the form stays open. */
 export interface FieldError {

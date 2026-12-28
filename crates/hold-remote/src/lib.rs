@@ -30,7 +30,9 @@ pub mod tls;
 /// its line. A kind given a source is still not shown while it is not offered.
 #[cfg(feature = "sftp")]
 pub fn sources() -> KindSources {
-    KindSources::default().with(RemoteKind::Sftp, Arc::new(sftp::Sftp))
+    KindSources::default()
+        .with(RemoteKind::Sftp, Arc::new(sftp::Sftp))
+        .with(RemoteKind::Ftp, Arc::new(ftp::Ftp))
 }
 
 /// The runtime of the remote sessions, started at the first connection (choice 5); hold-s3.exe
@@ -53,7 +55,22 @@ mod tests {
     use hold_core::remote::RemoteKind;
 
     #[test]
-    fn sftp_has_its_source() {
-        assert_eq!(super::sources().kinds(), [RemoteKind::Sftp]);
+    fn sftp_and_ftp_have_their_source() {
+        assert_eq!(
+            super::sources().kinds(),
+            [RemoteKind::Sftp, RemoteKind::Ftp]
+        );
+    }
+
+    /// A kind offered that speaks a network protocol has its source here: offered without one,
+    /// its connections would open on a refusal (SMB is Windows', through its paths).
+    #[test]
+    fn every_offered_kind_but_smb_has_its_source() {
+        let kinds = super::sources().kinds();
+        for kind in hold_core::remote::OFFERED_KINDS {
+            if *kind != RemoteKind::Smb {
+                assert!(kinds.contains(kind), "{kind:?} offered without a source");
+            }
+        }
     }
 }

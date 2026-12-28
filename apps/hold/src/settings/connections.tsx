@@ -76,6 +76,18 @@ const NOT_VERIFIED = "Pas encore vérifiée";
 /** Its help on a new connection, before Rust has one to give (design-ux, 3; Rust's `hostKey.help` says the same). */
 const VERIFY_LATER = "Vous la vérifierez à la première ouverture dans le volet.";
 
+/** Under an FTP connection's address (mockup `Reglages.dc.html`, scene ftp). */
+const FTP_HINT = "ftps:// choisit le chiffrement ; ftp:// sans chiffrement est accepté mais signalé.";
+/** The example in a new FTP connection's empty address (design-ux, qitem-20261228102207-5097d8e6, c). */
+const FTP_EXAMPLE = "ftps://utilisateur@serveur/dossier";
+/** Under « Chiffrement » in implicit FTPS only (mockup ftps-implicite-port, rule 3). */
+const FTP_IMPLICIT_HINT = "Le FTPS implicite utilise en général le port 990.";
+/** Under « Chiffrement » without any, in coral, in the 990 hint's place (spec l.161; design-ux, 5097d8e6, b). */
+const FTP_CLEAR_WARNING = "Sans chiffrement, le mot de passe et les fichiers passent en clair sur le réseau.";
+
+/** An FTP connection's encryption, as Rust writes it (`tls`). */
+type FtpTls = "explicit" | "implicit" | "none";
+
 /** An SFTP connection's host key, as Rust gives it with the form (dev-back2, qitem-20261227185918-aee5c62d5cc93f38). */
 interface HostKey {
   /** `ED25519 SHA256:…`; `null`: not checked yet. */
@@ -160,11 +172,125 @@ export function sftpParse(address: string): { host: string; user: string; start:
 }
 
 /**
- * A form as Rust gives it, for the view: an SFTP connection's parts as one address.
+ * An FTP connection's encryption, read from its form; « FTPS explicite » by default (spec l.159).
+ * @param d - The form.
+ * @returns `explicit`, `implicit` or `none`.
+ */
+export function ftpTls(d: Draft): FtpTls {
+  return d.tls === "implicit" || d.tls === "none" ? d.tls : "explicit";
+}
+
+/**
+ * The port an FTP connection uses when none is written: 990 in implicit FTPS, else 21 (mockup ftps-implicite-port,
+ * rules 1 and 5; Rust's `FtpTls::port`).
+ * @param tls - Its encryption.
+ * @returns The port.
+ */
+export function ftpDefaultPort(tls: FtpTls): number {
+  return tls === "implicit" ? 990 : 21;
+}
+
+/**
+ * An FTP connection's address, composed from the fields Rust keeps, as SFTP's: `ftp://` without encryption, else
+ * `ftps://`; `user@` unless anonymous; the port always shown (the mockup's `…:21/www`): the one written, else its
+ * encryption's (dev-back, bec38ebc: Rust gives `port` only when one was wanted).
+ * @param d - The form as Rust gives it.
+ * @returns `ftps://user@host:port/start`.
+ */
+export function ftpCompose(d: Draft): string {
+  const text = (k: string) => (typeof d[k] === "string" ? (d[k] as string) : "");
+  const tls = ftpTls(d);
+  const user = d.anonymous === true ? "" : text("user");
+  const port = typeof d.port === "number" && d.port > 0 ? d.port : ftpDefaultPort(tls);
+  const start = text("start");
+  const host = text("host");
+  return `${tls === "none" ? "ftp" : "ftps"}://${user ? `${user}@` : ""}${host.includes(":") ? `[${host}]` : host}:${port}${start && !start.startsWith("/") ? `/${start}` : start}`;
+}
+
+/**
+ * An FTP address's parts, as SFTP's: `host`, `user`, `start`, `port` when one is written, and the scheme typed.
+ * @param address - The address typed, `ftp://`, `ftps://` or neither.
+ * @returns Its parts; `scheme` `null` when none is typed.
+ */
+export function ftpParse(address: string): { host: string; user: string; start: string; port?: number; scheme: "ftp" | "ftps" | null } {
+  const trimmed = address.trim();
+  const scheme = /^ftps:\/\//i.test(trimmed) ? "ftps" : /^ftp:\/\//i.test(trimmed) ? "ftp" : null;
+  const { host, user, start, port } = sftpParse(trimmed.replace(/^ftps?:\/\//i, ""));
+  return port === undefined ? { host, user, start, scheme } : { host, user, start, port, scheme };
+}
+
+/**
+ * The name proposed for a new FTP connection: its host as written, whole (design-ux, 5097d8e6, c):
+ * `ftps://moi@ftp.exemple.fr/www` → « ftp.exemple.fr ».
+ * @param address - The address typed.
+ * @returns The name, or "".
+ */
+export function ftpName(address: string): string {
+  return sftpName(address.trim().replace(/^ftps?:\/\//i, ""));
+}
+
+/**
+ * An FTP address with another scheme, encryption or port, its other parts as typed.
+ * @param address - The address.
+ * @param scheme - `ftp` or `ftps`.
+ * @param port - The port to show in place of the one written; `undefined` keeps it.
+ * @returns The address; an empty one stays empty.
+ */
+function ftpRewrite(address: string, scheme: "ftp" | "ftps", port?: number): string {
+  if (address.trim() === "") return address;
+  const rest = address.trim().replace(/^ftps?:\/\//i, "");
+  const moved = port === undefined ? rest : rest.replace(/^((?:[^@/]*@)?(?:\[[^\]]*\]|[^:/@]*)):\d+/, `$1:${port}`);
+  return `${scheme}://${moved}`;
+}
+
+/**
+ * The account an FTP connection's kept password is for: its user (none when anonymous), host without case and port
+ * used, as Rust's server (`ftp://user@host:port`): another one, and Rust forgets it at « Appliquer ».
+ * @param parts - `host`, `user`, `port`, `tls`, `anonymous`.
+ * @returns `user@host:port`.
+ */
+function ftpAccountOf(parts: Draft): string {
+  const user = parts.anonymous === true || typeof parts.user !== "string" ? "" : parts.user;
+  const host = typeof parts.host === "string" ? parts.host.toLowerCase() : "";
+  const port = typeof parts.port === "number" && parts.port > 0 ? parts.port : ftpDefaultPort(ftpTls(parts));
+  return `${user}@${host}:${port}`;
+}
+
+/**
+ * An FTP form as sent: the address as the parts Rust keeps, `port` only when wanted (dev-back, bec38ebc: none sent, it
+ * follows the encryption even saved), the user empty when anonymous; the view's own flags dropped.
+ * @param d - The form shown.
+ * @returns What Rust reads.
+ */
+function ftpSent(d: Draft): Draft {
+  const rest = { ...d };
+  const wanted = rest.portWanted === true;
+  delete rest.portWanted;
+  delete rest.userBefore;
+  if (typeof rest.address !== "string") return rest;
+  const { host, user, start, port } = ftpParse(rest.address);
+  delete rest.address;
+  delete rest.port;
+  const parts: Draft = { host, user: rest.anonymous === true ? "" : user, start };
+  if (wanted && port !== undefined && port > 0) parts.port = port;
+  return { ...rest, ...parts };
+}
+
+/**
+ * A form as Rust gives it, for the view: an SFTP or FTP connection's parts as one address.
  * @param form - Rust's.
  * @returns The form shown.
  */
 function fromRust(form: Draft): Draft {
+  if (form.kind === "ftp" && typeof form.address !== "string") {
+    // (a port in Rust's form is one wanted, `:21` included: it no longer follows the encryption, rule 2)
+    const shown: Draft = { ...form, address: ftpCompose(form), portWanted: typeof form.port === "number" && form.port > 0 };
+    delete shown.host;
+    delete shown.port;
+    delete shown.user;
+    delete shown.start;
+    return shown;
+  }
   if (form.kind !== "sftp" || typeof form.address === "string") return form;
   const shown: Draft = { ...form, address: sftpCompose(form) };
   delete shown.host;
@@ -204,6 +330,9 @@ function blank(of: RemoteKind): Draft {
   if (of === "smb") return { name: "", kind: "smb", group: null, remember: true, share: "", account: "windows", user: "", letter: null };
   // « Agent SSH » by default (spec)
   if (of === "sftp") return { name: "", kind: "sftp", group: null, remember: true, address: "", auth: "agent", key: "" };
+  // « FTPS explicite », « Passif », « Anonyme » unticked, « Retenir… » ticked (spec l.159; design-ux, 5097d8e6, c)
+  if (of === "ftp")
+    return { name: "", kind: "ftp", group: null, remember: true, address: "", tls: "explicit", anonymous: false, passive: true, portWanted: false };
   return { name: "", kind: of, group: null, remember: true };
 }
 
@@ -231,6 +360,7 @@ function sent(d: Draft): Draft {
   delete rest.windowsKeeps;
   delete rest.hostKey;
   delete rest.keeps;
+  if (rest.kind === "ftp") return ftpSent(rest);
   // an SFTP address goes back as the parts Rust keeps
   if (rest.kind === "sftp" && typeof rest.address === "string") {
     const parts = sftpParse(rest.address);
@@ -439,12 +569,18 @@ export function ConnectionsSection({
     const next = { ...draft, ...patch };
     // « Nom » follows the address until it is typed in (design-ux, 5)
     if (isNew && !nameTouched && "share" in patch) next.name = smbName(String(patch.share));
-    if (isNew && !nameTouched && "address" in patch) next.name = sftpName(String(patch.address));
+    if (isNew && !nameTouched && "address" in patch) next.name = (next.kind === "ftp" ? ftpName : sftpName)(String(patch.address));
     // a password typed is « Un autre compte »'s: « Mon compte Windows » sends none, so keeps none (review-qa2 d4)
     if ("account" in patch && patch.account !== "other") setPassword("");
     if ("auth" in patch && patch.auth !== "password") setPassword(""); // (SFTP: only « Mot de passe » sends one)
+    if (patch.anonymous === true) setPassword(""); // (FTP: « Anonyme » sends none; unticked, the field comes back empty)
     setDraft(next);
-    setRefusals((r) => r.filter((e) => !Object.keys(patch).includes(e.field)));
+    // (an FTP address holds Rust's host, port and user: its refusals go as it changes, « Indiquez un utilisateur. » as
+    // « Anonyme » is ticked too)
+    const fields: string[] = Object.keys(patch);
+    if (next.kind === "ftp" && "address" in patch) fields.push("host", "port", "user");
+    if ("anonymous" in patch) fields.push("user");
+    setRefusals((r) => r.filter((e) => !fields.includes(e.field)));
     setLine(null);
     send("connection_test_clear", intents.connectionTestClear());
   };
@@ -452,6 +588,7 @@ export function ConnectionsSection({
   const passwordSent = () => {
     if (draft?.kind === "smb" && draft.account !== "other") return null;
     if (draft?.kind === "sftp" && draft.auth !== "password") return null;
+    if (draft?.kind === "ftp" && draft.anonymous === true) return null; // (« Anonyme » sends none)
     return password || null;
   };
 
@@ -797,6 +934,7 @@ export function ConnectionsSection({
             <ConnectionForm
               keeps={keeps}
               savedAddress={saved0?.kind === "sftp" ? sftpCompose(saved0) : null}
+              savedAccount={saved0?.kind === "ftp" ? ftpAccountOf(saved0) : null}
               draft={draft}
               isNew={isNew}
               groups={connections.groups}
@@ -927,6 +1065,7 @@ function ConnectionForm({
   password,
   keeps,
   savedAddress,
+  savedAccount,
   kept,
   forgetServer,
   onForgetServer,
@@ -946,6 +1085,8 @@ function ConnectionForm({
   keeps: boolean;
   /** An SFTP connection's address as saved: its kept password is for that account only (review-qa m1). */
   savedAddress: string | null;
+  /** An FTP connection's account as saved (`user@host:port`): its kept password is for that one only. */
+  savedAccount: string | null;
   kept: string | null;
   forgetServer: boolean;
   onForgetServer: (on: boolean) => void;
@@ -1086,6 +1227,17 @@ function ConnectionForm({
           <SftpFields
             draft={draft}
             savedAddress={savedAddress}
+            isNew={isNew}
+            password={password}
+            locked={locked}
+            refusal={refusal}
+            onSet={onSet}
+            onPassword={onPassword}
+          />
+        ) : draft.kind === "ftp" ? (
+          <FtpFields
+            draft={draft}
+            savedAccount={savedAccount}
             isNew={isNew}
             password={password}
             locked={locked}
@@ -1258,6 +1410,179 @@ function SftpFields({
         ) : (
           <input className="hold-set-input hold-conn-input" data-readonly aria-label="Empreinte de l’hôte" value={NOT_VERIFIED} readOnly />
         )}
+      </FormRow>
+    </>
+  );
+}
+
+/**
+ * An FTP address with `user` in place of the one written (none for an empty `user`), its other parts as typed.
+ * @param address - The address.
+ * @param user - The user.
+ * @returns The address; an empty one stays empty.
+ */
+function ftpWithUser(address: string, user: string): string {
+  const trimmed = address.trim();
+  if (trimmed === "") return address;
+  const m = /^(ftps?:\/\/)?(?:[^@/]*@)?(.*)$/i.exec(trimmed);
+  return `${m?.[1] ?? ""}${user ? `${user}@` : ""}${m?.[2] ?? trimmed}`;
+}
+
+/**
+ * An FTP connection's fields (mockup `Reglages.dc.html`, scene ftp; ftps-implicite-port; design-ux
+ * qitem-20261228102207-5097d8e6): Adresse, Chiffrement and its hint or warning, « Anonyme », Mot de passe and « Retenir … »,
+ * Mode. The address and « Chiffrement » follow each other (`ftp://` ↔ « Aucun : FTP simple »); the port shown follows the
+ * encryption (21 ↔ 990) until it is changed by hand (rules 1, 2 and 4); « Anonyme » takes the user out of the address and
+ * gives it back.
+ * @param props - The form's `draft`, `savedAccount` (its account as saved), `isNew`, `password`, `locked`, `refusal`,
+ * `onSet`, `onPassword`.
+ * @returns The lines.
+ */
+function FtpFields({
+  draft,
+  savedAccount,
+  isNew,
+  password,
+  locked,
+  refusal,
+  onSet,
+  onPassword,
+}: {
+  draft: Draft;
+  savedAccount: string | null;
+  isNew: boolean;
+  password: string;
+  locked: boolean;
+  refusal: (field: FormField) => string | undefined;
+  onSet: (patch: Draft) => void;
+  onPassword: (password: string) => void;
+}) {
+  const addressRef = useRef<HTMLInputElement>(null);
+  const address = typeof draft.address === "string" ? draft.address : "";
+  const tls = ftpTls(draft);
+  const anonymous = draft.anonymous === true;
+  const wanted = draft.portWanted === true;
+  // the account an address signs in as: its user (none when anonymous), host, and the port it uses
+  const accountOf = (a: string, t: FtpTls, anon: boolean) => {
+    const { host, user, port } = ftpParse(a);
+    return ftpAccountOf({ host, user, port, tls: t, anonymous: anon });
+  };
+  const isSaved = (a: string, t: FtpTls, anon: boolean) => savedAccount !== null && !anon && accountOf(a, t, anon) === savedAccount;
+  // dots while Hold keeps a password for the account as saved (Rust's `keeps`, as SFTP's): another one, none
+  const keepsOne = typeof draft.keeps === "object" && draft.keeps !== null && (draft.keeps as { password?: unknown }).password === true;
+  const kept = keepsOne && isSaved(address, tls, anonymous);
+  // another account: « Retenir… » off; back to the one saved, on again (as SFTP's, review-qa m1)
+  const withRemember = (patch: Draft, a: string, t: FtpTls, anon: boolean): Draft =>
+    keepsOne && isSaved(a, t, anon) !== isSaved(address, tls, anonymous) ? { ...patch, remember: isSaved(a, t, anon) } : patch;
+
+  const onAddress = (next: string) => {
+    const before = ftpParse(address);
+    const parts = ftpParse(next);
+    // a port typed or changed is wanted, `:21` included (rules 2 and 4); none written is none (rule 5)
+    const nowWanted = parts.port === undefined ? false : parts.port !== before.port ? true : wanted;
+    // `ftp://` typed is « Aucun : FTP simple »; `ftps://` typed leaves an FTPS as chosen
+    const nextTls: FtpTls = parts.scheme === "ftp" ? "none" : parts.scheme === "ftps" && tls === "none" ? "explicit" : tls;
+    let a = next;
+    if (nextTls !== tls && !nowWanted && parts.port !== undefined) a = ftpRewrite(next, nextTls === "none" ? "ftp" : "ftps", ftpDefaultPort(nextTls));
+    // `utilisateur@` typed unticks « Anonyme » (design-ux, a)
+    const anon = anonymous && parts.user === "";
+    const patch: Draft = { address: a, portWanted: nowWanted };
+    if (nextTls !== tls) patch.tls = nextTls;
+    if (anon !== anonymous) patch.anonymous = anon;
+    onSet(withRemember(patch, a, nextTls, anon));
+  };
+  const onTls = (t: FtpTls) => {
+    const { port } = ftpParse(address);
+    // the scheme follows; the port too, while not wanted and shown (rules 1 and 5)
+    const a = ftpRewrite(address, t === "none" ? "ftp" : "ftps", !wanted && port !== undefined ? ftpDefaultPort(t) : undefined);
+    onSet(withRemember({ tls: t, address: a }, a, t, anonymous));
+  };
+  const onAnonymous = (on: boolean) => {
+    if (on) {
+      // the user leaves the address, kept to come back (design-ux, a)
+      const a = ftpWithUser(address, "");
+      // (« Retenir… » hidden is left as it is: nothing kept is used while anonymous)
+      onSet({ anonymous: true, address: a, userBefore: ftpParse(address).user });
+    } else {
+      const before = typeof draft.userBefore === "string" ? draft.userBefore : "";
+      const a = before ? ftpWithUser(address, before) : address;
+      onSet(withRemember({ anonymous: false, address: a }, a, tls, false));
+      addressRef.current?.focus();
+    }
+  };
+  const addressRefusal = refusal("address") ?? refusal("host") ?? refusal("port") ?? refusal("user");
+  return (
+    <>
+      <FormRow label="Adresse" hint={addressRefusal ?? FTP_HINT} refused={Boolean(addressRefusal)}>
+        <input
+          ref={addressRef}
+          className="hold-set-input hold-conn-input"
+          data-mono
+          aria-label="Adresse"
+          placeholder={isNew ? FTP_EXAMPLE : undefined}
+          autoFocus={isNew}
+          value={address}
+          disabled={locked}
+          onChange={(e) => onAddress(e.target.value)}
+        />
+      </FormRow>
+      {/* the 990 hint in implicit FTPS, the warning in coral without encryption: one place, never both (design-ux, b) */}
+      <FormRow
+        label="Chiffrement"
+        hint={tls === "implicit" ? FTP_IMPLICIT_HINT : tls === "none" ? FTP_CLEAR_WARNING : undefined}
+        refused={tls === "none"}
+      >
+        <Segmented
+          label="Chiffrement"
+          options={[
+            ["explicit", "FTPS explicite"],
+            ["implicit", "FTPS implicite"],
+            ["none", "Aucun : FTP simple"],
+          ]}
+          value={tls}
+          disabled={locked}
+          onPick={(t) => onTls(t)}
+        />
+      </FormRow>
+      <FormRow label="">
+        <Check text="Anonyme" on={anonymous} disabled={locked} onFlip={onAnonymous} />
+      </FormRow>
+      {!anonymous && (
+        <>
+          <FormRow label="Mot de passe">
+            <input
+              className="hold-set-input hold-conn-input"
+              data-mono
+              type="password"
+              aria-label="Mot de passe"
+              placeholder={kept ? KEPT_DOTS : undefined}
+              data-kept={kept || undefined}
+              value={password}
+              disabled={locked}
+              onChange={(e) => onPassword(e.target.value)}
+            />
+          </FormRow>
+          <FormRow label="">
+            <Check
+              text="Retenir le mot de passe dans le Gestionnaire d’identification de Windows"
+              on={draft.remember !== false}
+              disabled={locked}
+              onFlip={(remember) => onSet({ remember })}
+            />
+          </FormRow>
+        </>
+      )}
+      <FormRow label="Mode">
+        <Segmented
+          label="Mode"
+          options={[
+            ["passive", "Passif"],
+            ["active", "Actif"],
+          ]}
+          value={draft.passive === false ? "active" : "passive"}
+          disabled={locked}
+          onPick={(m) => onSet({ passive: m === "passive" })}
+        />
       </FormRow>
     </>
   );

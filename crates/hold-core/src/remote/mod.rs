@@ -5,7 +5,7 @@
 //! address is written and read ([`address`]), the saved connections of `settings.json`
 //! ([`connection`], [`book`]) and the store of their secrets ([`secret`]).
 //!
-//! Only the kinds of [`kind::OFFERED_KINDS`] are recognised and shown (SMB and SFTP so far);
+//! Only the kinds of [`kind::OFFERED_KINDS`] are recognised and shown (SMB, SFTP and FTP so far);
 //! each view PR adds its kind.
 
 pub mod address;
