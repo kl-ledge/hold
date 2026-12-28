@@ -125,6 +125,23 @@ fn a_remote_folder_opens_its_session_then_lists_through_it() {
     assert_eq!(remote.given(), [None], "one connection, no secret (agent)");
 }
 
+/// Acceptance 3.11: a session cut is said lost by the state as it is, and open again when it
+/// answers again, without Ctrl Maj F: its health is told as it changes.
+#[test]
+fn a_session_cut_is_said_lost_then_open_again_as_it_answers() {
+    let remote = source();
+    let (hub, rx) = rig(remote.clone());
+    let s = until(&rx, |s| s.panes[0].tab.listing == ListingState::Ready);
+    let tab = s.panes[0].tab.id;
+    hub.intent(move |core| core.navigate(tab, WWW));
+    let state = |s: &Snapshot| s.connections.sessions.first().map(|v| v.state.clone());
+    until(&rx, |s| state(s) == Some(SessionState::Open));
+    remote.set_health(hold_core::remote::Health::Lost { tries: 1 });
+    until(&rx, |s| matches!(state(s), Some(SessionState::Lost { tries: 1 })));
+    remote.set_health(hold_core::remote::Health::Open);
+    until(&rx, |s| state(s) == Some(SessionState::Open));
+}
+
 #[test]
 fn a_refused_connection_leaves_the_tab_where_it_was() {
     let remote = source();
