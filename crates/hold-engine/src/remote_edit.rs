@@ -133,6 +133,7 @@ pub(crate) fn send_back(this: &RemoteOps, edition: &Path, file: &Path, ctl: &OpC
             return outcome;
         }
     };
+    let kept = journal.kept.len();
     let end = send_snapshot(
         this,
         &mut journal,
@@ -152,6 +153,17 @@ pub(crate) fn send_back(this: &RemoteOps, edition: &Path, file: &Path, ctl: &OpC
         Ok(end) => outcome.send_back = Some(end),
         Err(RemoteError::Cancelled) => outcome.cancelled = true,
         Err(e) => outcome.failed.push(failure(&name, &e)),
+    }
+    // (the old ones it put aside join « Anciens fichiers gardés », as a copy's do)
+    if let Some(at) = RemoteLocation::from_path(file) {
+        let aside = (journal.kept.iter().skip(kept)).filter_map(|old| {
+            let old = RemoteLocation {
+                path: old.into(),
+                ..at.clone()
+            };
+            old.to_path()
+        });
+        outcome.kept_old.extend(aside);
     }
     if let Some(SendBackEnd::Sent { to }) = &outcome.send_back {
         outcome.done.push(Done::Copied {

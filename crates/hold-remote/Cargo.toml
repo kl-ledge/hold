@@ -17,6 +17,9 @@ russh-sftp = "4"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-platform-verifier = "0.7"
 sha2.workspace = true
+# FTP and FTPS (ftp.rs, choice 6): the asynchronous client on the runtime below, with rustls on
+# ring, which takes the ClientConfig Hold gives it; « deprecated » is its implicit FTPS
+suppaftp = { version = "13.1", default-features = false, features = ["tokio", "tokio-rustls-ring", "deprecated"] }
 # (the runtime of choice 5: two workers, started at the first remote connection)
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros"] }
 

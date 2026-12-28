@@ -25,6 +25,7 @@ pub mod groups;
 pub mod history;
 pub mod icons;
 pub mod jump;
+pub mod kept_olds;
 pub mod keymap;
 pub mod links;
 pub mod listing;

@@ -367,6 +367,43 @@ export const unsentLater = (id: string) => intent<void>("unsent_later", { id });
 export const unsentLaterAll = () => intent<void>("unsent_later_all");
 
 /**
+ * Paramètres › « Anciens fichiers gardés »: « Supprimer… » (one id) or « Supprimer les 3 anciens… » (a server's
+ * ids): the « Supprimer définitivement » window with the server's limit.
+ * @param ids - The old files, all of one server.
+ * @returns The command's pending result.
+ */
+export const keptOldDelete = (ids: string[]) => intent<void>("kept_old_delete", { ids });
+
+/**
+ * « Ouvrir le dossier » of an old file kept: its server's folder in the active pane.
+ * @param id - The old file.
+ * @returns The command's pending result.
+ */
+export const keptOldOpenFolder = (id: string) => intent<void>("kept_old_open_folder", { id });
+
+/**
+ * The question at closing, one window for all the copies: « Tout renvoyer » (`send`), « Garder les copies » (`keep`,
+ * also Escape and the cross), « Abandonner les changements… » (`abandon`, confirmed with `answerCloseUnsentAbandon`).
+ * @param choice - The answer.
+ * @returns The command's pending result.
+ */
+export const answerCloseUnsent = (choice: "send" | "keep" | "abandon") => intent<void>("answer_close_unsent", { choice });
+
+/**
+ * The confirmation of « Abandonner les changements ».
+ * @param confirmed - Confirmed, else « Annuler », back to the question.
+ * @returns The command's pending result.
+ */
+export const answerCloseUnsentAbandon = (confirmed: boolean) => intent<void>("answer_close_unsent_abandon", { confirmed });
+
+/**
+ * The view shows the question at closing (at its start): until it says so, Hold closes without asking, the copies of
+ * F4 not sent coming back at the next launch.
+ * @returns The command's pending result.
+ */
+export const closeUnsentShown = () => intent<void>("close_unsent_shown");
+
+/**
  * « Pause » on a card.
  * @param id - The operation.
  * @returns The command's pending result.

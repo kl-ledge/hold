@@ -371,6 +371,13 @@ fn old_name(name: &str, copy: &str) -> String {
     format!(".{name}.hold-{copy}-ancien")
 }
 
+/// The date of the file `p` on the disk, in milliseconds since 1970.
+fn modified_ms(p: &Path) -> Option<i64> {
+    let at = fs::metadata(p).ok()?.modified().ok()?;
+    let since = at.duration_since(UNIX_EPOCH).ok()?;
+    i64::try_from(since.as_millis()).ok()
+}
+
 /// The SHA-256 of the first `length` bytes of the file `p`.
 fn local_hash(p: &Path, length: u64) -> io::Result<[u8; 32]> {
     let mut hasher = Sha256::new();
@@ -536,6 +543,10 @@ impl<'a> Run<'a> {
             }
             done.verified = true;
             hash = Some(h);
+        }
+        // (its date kept where the server lets it, MFMT: a server that cannot changes nothing)
+        if let Some(ms) = modified_ms(from) {
+            let _ = session.set_modified(&temp, ms);
         }
         let target = join(folder, name);
         if let Some(was) = replace {

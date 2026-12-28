@@ -437,6 +437,8 @@ struct Dialog {
     quiet: bool,
     /// [`DialogKind::Quit`]'s: it asks for the update that is ready, and not to quit.
     update: bool,
+    /// The server's limit under the text, for the deletion of what a copy kept there (PR 8b3).
+    limit: Option<String>,
 }
 
 /// An operation asked in the Copy or Move window, which waits for its [`DestCheckJob`].
@@ -476,6 +478,12 @@ pub(crate) struct Ops {
     undo_delete: Option<UndoDelete>,
     /// The files of servers being changed with F4, each sent back at its saves.
     pub(super) editing: Vec<super::editing::Editing>,
+    /// The question at closing, while it is asked (PR 8b3).
+    pub(super) closing: Option<super::closing::Closing>,
+    /// Every copy of it answered: the next [`Core::quit`] goes past it.
+    pub(super) closing_answered: bool,
+    /// The view shows the question at closing (PR 9): until then it is not asked.
+    pub(super) close_unsent_shown: bool,
     /// The editions an earlier Hold kept, and the window « Modifications non renvoyées ».
     pub(super) unsent: super::unsent::UnsentState,
 }
@@ -642,6 +650,11 @@ impl Core {
     /// Alt F4, « Quitter »: with operations under way, the agents' too, the window « Des copies sont en
     /// cours » asks first.
     pub(super) fn quit(&mut self, fx: &mut Effects) {
+        // (a copy of F4 with changes its server does not have: asked first, PR 8b3)
+        let answered = std::mem::take(&mut self.ops.closing_answered);
+        if !answered && self.closing_asks() {
+            return;
+        }
         if self.has_unfinished_ops() {
             let (p, t) = self.active();
             self.open_dialog(p, t, DialogKind::Quit, Vec::new(), None);
@@ -706,6 +719,7 @@ impl Core {
         field: Option<FieldView>,
     ) {
         self.give_back_undo_delete();
+        self.kept_window_closed();
         self.ops.next_check += 1;
         // (whole archives are files of the disk, wherever the tab is)
         let out = match kind {
@@ -732,6 +746,7 @@ impl Core {
             shown: self.ops.next_check,
             quiet: false,
             update: false,
+            limit: None,
         });
     }
 
@@ -1134,6 +1149,7 @@ impl Core {
             if (d.check..=d.shown).contains(&shown) {
                 self.ops.dialog = None;
                 self.give_back_undo_delete();
+                self.kept_window_closed();
             }
             return Effects::default();
         }
@@ -1356,6 +1372,19 @@ impl Core {
                     let tab = d.tab;
                     self.ops.dialog = None;
                     self.start_op(work, tab, Origin::Undo(undo.record), false, &mut fx);
+                    self.tick_ops();
+                    return fx;
+                }
+                // (what a copy kept on a server: the list waits for the deletion's end)
+                if d.limit.is_some() {
+                    let work = Work::Delete {
+                        sources: d.sources.clone(),
+                        seen: Vec::new(),
+                    };
+                    let (tab, check) = (d.tab, d.check);
+                    self.ops.dialog = None;
+                    let op = self.start_op(work, tab, Origin::New, false, &mut fx);
+                    self.kept_delete_started(check, op);
                     self.tick_ops();
                     return fx;
                 }
@@ -1708,6 +1737,13 @@ impl Core {
         let Some(Work::SendBack { file, .. }) = found.map(|o| o.work.clone()) else {
             return Effects::default();
         };
+        if self.closing_sends(id) {
+            // closing: a send that would ask is not sent; its copy stays for the next launch
+            // (maquette fermeture-non-renvoyes, owner's decision 1)
+            let mut fx = Effects::default();
+            self.give_answer(id, OpAnswer::SendBack(None), &mut fx);
+            return fx;
+        }
         self.ops.questions.push_back(Question::SendBack {
             op: id,
             question: why,
@@ -2153,7 +2189,20 @@ impl Core {
     /// goes to what it made, renamed or brought back in the folder open. An agent's does none of
     /// that ([`agent_op`](Self::agent_op) says how it went).
     pub fn on_op_done(&mut self, id: OpId, outcome: Outcome) -> Effects {
+        let mut outcome = outcome;
+        let absent = self.kept_delete_done(id, &mut outcome);
+        self.kept_olds_add(&outcome, crate::sizes_cache::now_secs() * 1000);
         let mut fx = self.op_over(id, outcome);
+        if let Some(absent) = absent
+            && let Some(op) = self.ops.list.iter_mut().find(|o| o.id == id)
+        {
+            let done = op
+                .result
+                .clone()
+                .unwrap_or_else(|| words::done_detail(&op.work, &op.title));
+            op.result = Some(format!("{done} · {absent}"));
+        }
+        self.closing_op_done(id, &mut fx);
         self.close_when_free(&mut fx);
         fx
     }
@@ -2589,6 +2638,31 @@ impl Core {
             false,
             fx,
         );
+    }
+
+    /// What finished operation `op`'s card offers to delete: the sources it kept, or the old
+    /// files it put aside; `None` when there is none, or no such card.
+    pub(super) fn op_kept(&self, op: OpId, kind: KeptKind) -> Option<Vec<PathBuf>> {
+        let o = self.ops.list.iter().find(|o| o.id == op)?;
+        let paths = match kind {
+            KeptKind::Sources => o.server.kept_sources.clone(),
+            KeptKind::Olds => o.server.kept_old.clone(),
+        };
+        (!paths.is_empty()).then_some(paths)
+    }
+
+    /// The « Supprimer définitivement » window just opened says the server's `limit`, and
+    /// deletes only the server's files (never into an archive the active tab is in); its
+    /// number, if it is open.
+    pub(super) fn kept_window(&mut self, limit: String) -> Option<u64> {
+        let d = self.ops.dialog.as_mut()?;
+        if d.kind != DialogKind::Delete {
+            return None;
+        }
+        d.into = None;
+        d.out = None;
+        d.limit = Some(limit);
+        Some(d.check)
     }
 
     /// The undo a « Supprimer définitivement » window waited for, closed without it: it can be
@@ -3243,6 +3317,7 @@ impl Core {
             },
             DialogKind::Delete => DialogView {
                 danger: true,
+                note: d.limit.clone(),
                 ..plain(
                     "Supprimer définitivement",
                     words::delete_prompt(&d.sources),

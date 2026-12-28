@@ -1,7 +1,7 @@
 use serde_json::json;
 
 use super::*;
-use crate::remote::connection::{ConnectionSettings, SftpAuth, SmbAccount};
+use crate::remote::connection::{ConnectionSettings, FtpTls, SftpAuth, SmbAccount};
 use crate::remote::{MemoryStore, Secret};
 use crate::settings::{Settings, merged};
 
@@ -507,4 +507,116 @@ fn one_account_written_three_ways_is_not_a_second_one() {
     assert!(same_account("nas", "JDupont@dom.lan", r"DOM\jdupont"));
     assert!(!same_account("nas", "jdupont", r"DOM\jdupont"));
     assert!(!same_account("nas", r"NAS\jdupont", r"NAS\autre"));
+}
+
+/// A saved FTP connection of `settings.json` on `srv.exemple.lan`, its encryption `tls`, its port
+/// `port` when one is written; and the book that holds it.
+fn ftp_book(tls: &str, port: Option<u16>) -> (Book, ConnectionId, u16) {
+    let mut written = json!({"id": "c1", "name": "depot", "kind": "ftp",
+        "host": "srv.exemple.lan", "user": "moi", "tls": tls});
+    if let Some(port) = port {
+        written["port"] = port.into();
+    }
+    let c = Connection::read(&written).unwrap();
+    let ConnectionSettings::Ftp { port, tls, .. } = c.settings else {
+        panic!("{c:?}")
+    };
+    let mut book = Book::default();
+    let id = book.create(c).unwrap();
+    (book, id, tls.port(port))
+}
+
+fn on(book: &Book, address: &str) -> Option<ConnectionId> {
+    match book.resolve(address, ALL) {
+        Some(Ok(Resolved::Saved(at))) => Some(at.connection),
+        _ => None,
+    }
+}
+
+/// Implicit FTPS without a port is on 990 (rule validated by Ledge for PR 12).
+#[test]
+fn implicit_ftps_without_a_port_is_on_990() {
+    assert_eq!(FtpTls::Implicit.default_port(), 990);
+    let (book, id, port) = ftp_book("implicit", None);
+    assert_eq!(port, 990);
+    assert_eq!(on(&book, "ftps://moi@srv.exemple.lan/www"), Some(id));
+    assert_eq!(on(&book, "ftps://moi@srv.exemple.lan:990/www"), Some(id));
+    assert_eq!(on(&book, "ftps://moi@srv.exemple.lan:21/www"), None);
+}
+
+/// A port written is kept, `:21` in implicit FTPS too.
+#[test]
+fn implicit_ftps_on_21_written_stays_on_21() {
+    let (book, id, port) = ftp_book("implicit", Some(21));
+    assert_eq!(port, 21);
+    assert_eq!(on(&book, "ftps://moi@srv.exemple.lan:21/www"), Some(id));
+    assert_eq!(on(&book, "ftps://moi@srv.exemple.lan/www"), None);
+}
+
+/// Explicit FTPS (and plain FTP) without a port is on 21.
+#[test]
+fn explicit_ftps_without_a_port_is_on_21() {
+    for tls in ["explicit", "none"] {
+        let (book, id, port) = ftp_book(tls, None);
+        assert_eq!(port, 21, "{tls}");
+        assert_eq!(
+            on(&book, "ftps://moi@srv.exemple.lan/www"),
+            Some(id),
+            "{tls}"
+        );
+        assert_eq!(
+            on(&book, "ftp://moi@srv.exemple.lan:21/www"),
+            Some(id),
+            "{tls}"
+        );
+        assert_eq!(
+            on(&book, "ftps://moi@srv.exemple.lan:990/www"),
+            None,
+            "{tls}"
+        );
+    }
+    // an address typed without a connection: never implicit, on 21
+    let typed = Connection::typed(
+        ConnectionId::Typed(1),
+        &crate::remote::Address::parse("ftps://moi@srv.exemple.lan/").unwrap(),
+    );
+    assert!(matches!(
+        typed.settings,
+        ConnectionSettings::Ftp {
+            port: None,
+            tls: FtpTls::Explicit,
+            ..
+        }
+    ));
+}
+
+/// A port never written stays unwritten: saved, read back and written again, it is still the
+/// encryption's, so that choosing implicit FTPS later moves it to 990 (rule 1); a port written,
+/// `:21` included, stays written whatever the encryption (lead, from dev-back2's note on PR 12).
+#[test]
+fn an_unwritten_ftp_port_follows_the_encryption_after_saving() {
+    let (book, id, port) = ftp_book("explicit", None);
+    assert_eq!(port, 21);
+    let saved = book.find(id).unwrap();
+    let written = saved.write();
+    assert!(written.get("port").is_none(), "{written}");
+    let mut again = Connection::read(&written).unwrap();
+    let ConnectionSettings::Ftp { port, tls, .. } = &mut again.settings else {
+        panic!("{again:?}")
+    };
+    assert_eq!(*port, None);
+    *tls = FtpTls::Implicit;
+    assert_eq!(tls.port(*port), 990);
+    assert_eq!(again.server(), "ftp://moi@srv.exemple.lan:990");
+    // written: kept, and written again
+    let (book, id, port) = ftp_book("explicit", Some(21));
+    assert_eq!(port, 21);
+    let written = book.find(id).unwrap().write();
+    assert_eq!(written["port"], 21);
+    let mut again = Connection::read(&written).unwrap();
+    let ConnectionSettings::Ftp { port, tls, .. } = &mut again.settings else {
+        panic!("{again:?}")
+    };
+    *tls = FtpTls::Implicit;
+    assert_eq!(tls.port(*port), 21);
 }
