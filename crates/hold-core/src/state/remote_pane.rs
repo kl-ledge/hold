@@ -157,9 +157,18 @@ impl Core {
         )
     }
 
-    /// Under « Si un fichier existe », when the Copy or Move window's destination is on a server:
-    /// `Sur vps-prod, un fichier remplacé ne va pas à la corbeille : il est perdu.` (spec, « Copier
-    /// entre local et distant »).
+    /// Under « Si un fichier existe », when the Copy or Move window's destination is on a
+    /// server, what « Remplacer » does there (spec, « Garanties et cas limites »):
+    /// - SFTP or FTP whose rename refuses a name taken (l.313): `Sur vps-prod, l'ancien fichier
+    ///   est gardé à côté sous un nom caché ; vous pourrez le supprimer ensuite.`
+    /// - SFTP or FTP whose rename overwrites, or not known yet (l.311, the prudent line):
+    ///   `Sur vps-prod, un fichier créé par quelqu'un d'autre pendant l'envoi pourrait être
+    ///   écrasé.`
+    /// - S3 (l.202): `Sur aws-perso, un fichier remplacé ne va pas à la corbeille : il est
+    ///   perdu.` A bucket that keeps the versions would say nothing (l.303), but whether it does
+    ///   is not known here: the prudent line.
+    ///
+    /// The server by its connection's name, a connection of a day by its host.
     pub(crate) fn replaced_is_lost(
         &self,
         field: Option<&crate::ops::view::FieldView>,
@@ -169,8 +178,18 @@ impl Core {
         let name = self
             .any_connection(at.connection)
             .map_or_else(|| at.connection.to_string(), |c| c.name.clone());
-        Some(format!(
-            "Sur {name}, un fichier remplacé ne va pas à la corbeille : il est perdu."
-        ))
+        Some(match at.kind {
+            RemoteKind::Sftp | RemoteKind::Ftp => match self.renames_safely(at.connection) {
+                Some(true) => format!(
+                    "Sur {name}, l'ancien fichier est gardé à côté sous un nom caché ; vous pourrez le supprimer ensuite."
+                ),
+                _ => format!(
+                    "Sur {name}, un fichier créé par quelqu'un d'autre pendant l'envoi pourrait être écrasé."
+                ),
+            },
+            RemoteKind::S3 | RemoteKind::Smb => {
+                format!("Sur {name}, un fichier remplacé ne va pas à la corbeille : il est perdu.")
+            }
+        })
     }
 }
