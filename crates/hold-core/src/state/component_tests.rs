@@ -193,3 +193,39 @@ fn tester_on_an_account_without_a_bucket_says_how_many_are_visible() {
         ("Connexion réussie en 0,4 s.".to_string(), false)
     );
 }
+
+/// In a bucket, every folder is an S3 prefix, flagged for its dotted folder (maquette
+/// `sources-distantes`, scène s3); a file is not, nor `..`, nor a bucket in the list of a
+/// connection without one.
+#[test]
+fn an_s3_prefix_is_flagged_and_a_bucket_is_not() {
+    use super::tests::file;
+    use crate::rows::PREFIX;
+    let (mut core, _) = world(true);
+    let attempt = open(&mut core).connect[0].attempt;
+    let fx = core.on_remote_open(C1, attempt, Ok(()));
+    Feed::of(&fx).batch(
+        &mut core,
+        vec![dir("Réveillon"), file("IMG_4102.jpg", 4)],
+        true,
+    );
+    let v = tab_view(&core);
+    let rows = core.rows(v.id, v.generation, 0, 10).unwrap().rows;
+    let flags = |name: &str| (rows.iter().find(|r| r.0.starts_with(name))).map(|r| r.6 & PREFIX);
+    assert_eq!(flags("Réveillon"), Some(PREFIX));
+    assert_eq!(flags("IMG_4102"), Some(0));
+    assert_ne!(flags(".."), Some(PREFIX));
+    // the connection's top: its buckets are no prefixes
+    let top = RemoteLocation {
+        kind: RemoteKind::S3,
+        connection: C1,
+        path: "/".into(),
+    };
+    let tab = tab_view(&core).id;
+    let fx = core.navigate(tab, top.to_path().unwrap().to_str().unwrap());
+    Feed::of(&fx).batch(&mut core, vec![dir("photos")], true);
+    let v = tab_view(&core);
+    let rows = core.rows(v.id, v.generation, 0, 10).unwrap().rows;
+    let photos = rows.iter().find(|r| r.0 == "photos").expect("the bucket");
+    assert_eq!(photos.6 & PREFIX, 0);
+}
