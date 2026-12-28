@@ -509,16 +509,21 @@ export function ConnectionsSection({
 
   const set = (patch: Draft) => {
     if (!draft) return;
-    const next = { ...draft, ...patch };
-    // « Nom » follows the address until it is typed in (design-ux, 5)
-    if (isNew && !nameTouched && "share" in patch) next.name = smbName(String(patch.share));
-    if (isNew && !nameTouched && "address" in patch)
-      next.name = draft.kind === "s3" ? s3Bucket(String(patch.address)) : sftpName(String(patch.address));
+    // from the draft as it is now, not as it was when `set` was made: a late answer (the bucket's region, the AWS
+    // profiles) changes its own field and keeps what was typed meanwhile (review-qa M1, PR 11)
+    const merged = (d: Draft): Draft => {
+      const next = { ...d, ...patch };
+      // « Nom » follows the address until it is typed in (design-ux, 5)
+      if (isNew && !nameTouched && "share" in patch) next.name = smbName(String(patch.share));
+      if (isNew && !nameTouched && "address" in patch)
+        next.name = d.kind === "s3" ? s3Bucket(String(patch.address)) : sftpName(String(patch.address));
+      return next;
+    };
     if ("access" in patch && patch.access !== "keys") setPassword(""); // (S3: only « Clés d’accès » sends a secret key)
     // a password typed is « Un autre compte »'s: « Mon compte Windows » sends none, so keeps none (review-qa2 d4)
     if ("account" in patch && patch.account !== "other") setPassword("");
     if ("auth" in patch && patch.auth !== "password") setPassword(""); // (SFTP: only « Mot de passe » sends one)
-    setDraft(next);
+    setDraft((d) => d && merged(d));
     setRefusals((r) => r.filter((e) => !Object.keys(patch).includes(e.field)));
     setLine(null);
     send("connection_test_clear", intents.connectionTestClear());
@@ -1232,7 +1237,8 @@ function shape(d: Draft): string {
   return JSON.stringify(s);
 }
 
-/** Under an S3 connection's address (mockup `Reglages.dc.html`, scene nouvelle). */
+/** Under an S3 connection's address, « Amazon S3 » only: a compatible service has none (mockup `Reglages.dc.html`, scene
+ * nouvelle; design-ux 13:06Z). */
 const S3_HINT = "Une adresse s3:// collée remplit le bucket et la région.";
 /** Under « Point d’accès » (mockup `Distant.dc.html`, scene nouvelle-s3-compatible). */
 const S3_ENDPOINT_HINT = "L’adresse que donne le fournisseur (MinIO, Wasabi, Scaleway, R2…).";
@@ -1273,14 +1279,17 @@ function S3Fields({
   const text = (k: string) => (typeof draft[k] === "string" ? (draft[k] as string) : "");
   const compatible = draft.service === "compatible";
   const keys = draft.access === "keys";
-  const [profiles, setProfiles] = useState<string[] | null>(null);
+  // each profile with its region, when Rust gives it (design-ux 4: the list shows the region hold-s3 will take)
+  const [profiles, setProfiles] = useState<{ name: string; region: string | null }[] | null>(null);
   useEffect(() => {
     let live = true;
     intents
       .s3Profiles()
-      .then((names) => {
+      .then((given) => {
         if (!live) return;
-        setProfiles(names);
+        const read = given.map((p) => (typeof p === "string" ? { name: p, region: null } : p));
+        const names = read.map((p) => p.name);
+        setProfiles(read);
         // a new connection takes the first profile, `default` (dev-back2: first in the list)
         // (none: « Clés d’accès », since « Profil AWS » would lead nowhere; design-ux 5)
         if (isNew && !text("profile")) onSet(names[0] ? { profile: names[0] } : { access: "keys" });
@@ -1324,15 +1333,20 @@ function S3Fields({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [address, compatible]);
   // the profile written stays a choice even when .aws no longer has it
-  const names = profiles ?? [];
+  const names = (profiles ?? []).map((p) => p.name);
   const profileChoices: Choice<string>[] = (names.includes(text("profile")) || !text("profile") ? names : [text("profile"), ...names]).map((n) => ({
     value: n,
     text: n,
   }));
-  // the region written, else Amazon's default shown (design-ux 4); empty is not written: hold-s3 takes the profile's
+  // the region written, else the chosen profile's, else Amazon's default: the one that will serve (design-ux 4, 13:04Z).
+  // Empty is not written: hold-s3 takes the profile's, so another profile shows its own until one is picked by hand
+  const chosenProfile = text("profile") || names[0] || "";
+  const profileRegion = profiles?.find((p) => p.name === chosenProfile)?.region ?? "";
   const regionChoices: Choice<string>[] = [
     ...S3_REGIONS.map(([code, city]) => ({ value: code, text: `${code} · ${city}` })),
-    ...(text("region") && !S3_REGIONS.some(([code]) => code === text("region")) ? [{ value: text("region"), text: text("region") }] : []),
+    ...[text("region"), profileRegion]
+      .filter((r, i, all) => r && all.indexOf(r) === i && !S3_REGIONS.some(([code]) => code === r))
+      .map((r) => ({ value: r, text: r })),
   ];
   // dots while Hold keeps a secret key for this key and this endpoint (Rust's `keeps.secretKey`): Rust forgets it when
   // either changes, or « Retenir … » is off, or the access is « Profil AWS »
@@ -1342,7 +1356,11 @@ function S3Fields({
     keepsOne && saved !== null && (["accessKeyId", "service", "endpoint", "region"] as const).every((k) => (saved[k] ?? "") === (draft[k] ?? ""));
   return (
     <>
-      <FormRow label="Adresse" hint={refusal("address") ?? componentLine ?? S3_HINT} refused={Boolean(refusal("address") ?? componentLine)}>
+      <FormRow
+        label="Adresse"
+        hint={refusal("address") ?? componentLine ?? (compatible ? undefined : S3_HINT)}
+        refused={Boolean(refusal("address") ?? componentLine)}
+      >
         <input
           className="hold-set-input hold-conn-input"
           data-mono
@@ -1404,7 +1422,7 @@ function S3Fields({
             label="Région"
             className="hold-conn-wide"
             choices={regionChoices}
-            value={text("region") || "us-east-1"}
+            value={text("region") || (keys ? "" : profileRegion) || "us-east-1"}
             disabled={locked}
             onPick={(region) => {
               byHand.current = true;

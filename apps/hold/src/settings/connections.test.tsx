@@ -26,7 +26,7 @@ const duplicated: { id: string | null } = { id: null };
 const keptBy: Record<string, string> = {};
 /** What « Parcourir… » picks. */
 const picked: { path: string | null } = { path: null };
-const s3Profiles: { list: string[]; region: (bucket: string) => Promise<string | null> } = {
+const s3Profiles: { list: (string | { name: string; region: string | null })[]; region: (bucket: string) => Promise<string | null> } = {
   list: ["default", "perso"],
   region: () => Promise.reject(new Error("no command s3_bucket_region")),
 };
@@ -870,6 +870,8 @@ test("a saved compatible S3 with keys: Point d’accès, Région and the path st
     expect(screen.getByRole("radio", { name: "Autre service compatible S3" }).getAttribute("aria-checked")).toBe("true");
     expect(screen.getByRole("textbox", { name: "Point d’accès" })).toHaveProperty("value", "https://s3.exemple.lan:9000");
     expect(hintOf("Point d’accès")).toBe("L’adresse que donne le fournisseur (MinIO, Wasabi, Scaleway, R2…).");
+    // (no help under the address on a compatible service: nothing fills its region; design-ux 13:06Z)
+    expect(hintOf("Adresse")).toBeUndefined();
     expect(screen.getByRole("textbox", { name: "Région" })).toHaveProperty("value", "garage");
     expect(screen.getByRole("checkbox", { name: "Adresse avec le bucket dans le chemin" }).getAttribute("aria-checked")).toBe("true");
     expect(screen.getByRole("textbox", { name: "Clé d’accès" })).toHaveProperty("value", "EXEMPLEACCESSKEY0001");
@@ -967,4 +969,51 @@ test("design-ux (b'): no question for a compatible service, nor without the comm
   await act(async () => new Promise((r) => setTimeout(r, 500)));
   expect(calls.filter((c) => c[0] === "bucketRegion")).toEqual([]);
   expect(screen.getByRole("textbox", { name: "Région" })).toHaveProperty("value", "");
+});
+
+test("review-qa M1: the bucket's region answering late changes the region only, what was typed meanwhile stays", async () => {
+  let answer: (r: string | null) => void = () => {};
+  s3Profiles.region = () => new Promise((r) => (answer = r));
+  try {
+    await shown({ offered: ["smb", "s3"] });
+    fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
+    fireEvent.keyDown(screen.getAllByRole("radio")[0]!, { key: "é", code: "Digit2" });
+    await act(async () => {});
+    fireEvent.change(screen.getByRole("textbox", { name: "Adresse" }), { target: { value: "s3://photos-famille" } });
+    await act(async () => new Promise((r) => setTimeout(r, 500)));
+    fireEvent.click(screen.getByRole("radio", { name: "Clés d’accès" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Clé d’accès" }), { target: { value: "EXEMPLEACCESSKEY0001" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Nom" }), { target: { value: "mes-photos" } });
+    await act(async () => answer("eu-west-3"));
+    expect(screen.getByRole("button", { name: "Région" }).textContent).toContain("eu-west-3 · Paris");
+    expect(screen.getByRole("radio", { name: "Clés d’accès" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("textbox", { name: "Clé d’accès" })).toHaveProperty("value", "EXEMPLEACCESSKEY0001");
+    expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", "mes-photos");
+  } finally {
+    s3Profiles.region = () => Promise.reject(new Error("no command s3_bucket_region"));
+  }
+});
+
+test("design-ux 4 (13:04Z): the list shows the chosen profile's region, the one hold-s3 takes; another profile, its own; none, us-east-1", async () => {
+  s3Profiles.list = [
+    { name: "default", region: null },
+    { name: "perso", region: "eu-west-3" },
+  ];
+  forms.c7 = { ...s3Form, service: "amazon", endpoint: "", region: "", access: "profile", profile: "perso", accessKeyId: "" };
+  try {
+    await shown({ view: withS3, offered: ["smb", "s3"] });
+    await act(async () => fireEvent.click(screen.getByText("archives-compat")));
+    await act(async () => {});
+    const region = () => screen.getByRole("button", { name: "Région" }).textContent;
+    expect(region()).toContain("eu-west-3 · Paris");
+    fireEvent.click(screen.getByRole("button", { name: "Profil" }));
+    fireEvent.click(screen.getByRole("option", { name: "default" }));
+    expect(region()).toContain("us-east-1 · Virginie du Nord");
+    // (shown, not written: hold-s3 takes the profile's)
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Appliquer" })));
+    expect(calls.find((c) => c[0] === "apply")?.[2]).toMatchObject({ profile: "default", region: "" });
+  } finally {
+    s3Profiles.list = ["default", "perso"];
+    delete forms.c7;
+  }
 });

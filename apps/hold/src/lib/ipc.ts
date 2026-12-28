@@ -134,7 +134,7 @@ export const intents = {
   /** « Réessayer », at the end of tab `tab`'s alert line, after a connection that did not open. */
   alertRetry: (tab: TabId) => intent<void>("alert_retry", { tab }),
   /** The AWS profiles read in `%USERPROFILE%\.aws` for an S3 connection's « Profil »: names only, `default` first (dev-back2, 228ae1f3). */
-  s3Profiles: () => invoke<string[]>("s3_profiles"),
+  s3Profiles: () => invoke<(string | { name: string; region: string | null })[]>("s3_profiles"),
   /** The region Amazon gives for `bucket` (`x-amz-bucket-region`), after an address is pasted; `null`: no answer, nothing said (design-ux b'). */
   s3BucketRegion: (bucket: string) => invoke<string | null>("s3_bucket_region", { bucket }),
   /** Paramètres › Connexions' form: connection `id` as `settings.json` writes it, `null` for a connection gone. Never a secret. */
