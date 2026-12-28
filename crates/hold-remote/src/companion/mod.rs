@@ -37,7 +37,10 @@ pub const HELLO_SECONDS: u64 = 5;
 
 /// How long a request may wait for its next frame before the program is taken for gone: the
 /// service's own delays are within (20 s a request, spec « Délais »).
+#[cfg(not(test))]
 const SILENT_SECONDS: u64 = 60;
+#[cfg(test)]
+const SILENT_SECONDS: u64 = 3;
 
 /// How often a request waiting for its answer looks whether the person stopped it.
 const POLL: Duration = Duration::from_millis(100);
@@ -267,6 +270,7 @@ impl Link {
             link: self.clone(),
             id,
             frames: rx,
+            answered: false,
         };
         self.send(id, body, &[]).then_some(call)
     }
@@ -287,6 +291,8 @@ struct Call {
     link: Arc<Link>,
     id: u64,
     frames: Receiver<Frame>,
+    /// Its answer came: nothing to stop when it goes.
+    answered: bool,
 }
 
 /// What came for a request.
@@ -318,7 +324,12 @@ impl Call {
         let mut last = Instant::now();
         loop {
             match self.next(POLL) {
-                Next::Frame(body, _) => return Some(body),
+                // (still at work on the service: a long copy, a rename over 5 GiB)
+                Next::Frame(Body::Alive, _) => last = Instant::now(),
+                Next::Frame(body, _) => {
+                    self.answered = true;
+                    return Some(body);
+                }
                 Next::Gone => return None,
                 Next::Silent if last.elapsed() > Duration::from_secs(SILENT_SECONDS) => {
                     return None;
@@ -336,6 +347,11 @@ impl Call {
 impl Drop for Call {
     fn drop(&mut self) {
         lock(&self.link.calls).remove(&self.id);
+        // given up without its answer (silent, or the person left): the program stops it
+        // rather than finishing it unseen (review M4 of PR 10); one already over drops it
+        if !self.answered {
+            let _ = self.send(&Body::Cancel, &[]);
+        }
     }
 }
 
@@ -408,6 +424,8 @@ impl Remote {
                     ahead = ahead.saturating_sub(1);
                     last = Instant::now();
                 }
+                // (a piece going up slowly, or the parts joined: still at work)
+                Next::Frame(Body::Alive, _) => last = Instant::now(),
                 Next::Frame(Body::Moved { result }, _) => {
                     return match local {
                         Some(why) => Err(RemoteError::Local(why)),

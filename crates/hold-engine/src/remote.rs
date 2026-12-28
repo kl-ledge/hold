@@ -588,6 +588,8 @@ pub struct MemoryTree {
     reads_resume: bool,
     /// The ETag each file had at its last read from the start.
     read_tags: BTreeMap<String, String>,
+    /// How long its copies on the server take (Shift F5): a long one says nothing meanwhile.
+    duplicate_takes: Option<std::time::Duration>,
 }
 
 impl MemoryTree {
@@ -690,6 +692,11 @@ impl MemoryRemote {
     /// [`set_health`](Self::set_health) mends it).
     pub fn cut_at(&self, bytes: u64) {
         lock(&self.tree).cut_at = Some(bytes);
+    }
+
+    /// Its copies on the server (Shift F5) take `time`, stopped as soon as asked.
+    pub fn duplicates_in(&self, time: std::time::Duration) {
+        lock(&self.tree).duplicate_takes = Some(time);
     }
 
     /// Its sessions set a file's date (`true`), as `MFMT` does, or cannot.
@@ -950,6 +957,16 @@ impl Session for MemorySession {
         cancelled: &dyn Fn() -> bool,
     ) -> Result<(), RemoteError> {
         self.alive()?;
+        let takes = lock(&self.tree).duplicate_takes;
+        if let Some(takes) = takes {
+            let begun = std::time::Instant::now();
+            while begun.elapsed() < takes {
+                if cancelled() {
+                    return Err(RemoteError::Cancelled);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
         let mut tree = lock(&self.tree);
         if !tree.items.contains_key(from) {
             return Err(RemoteError::NotFound);

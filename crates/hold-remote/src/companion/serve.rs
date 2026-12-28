@@ -64,7 +64,7 @@ pub fn serve(
     while let Some((header, bytes)) = wire::receive(&mut input)? {
         let id = header.id;
         match header.body {
-            body @ (Body::Data | Body::End | Body::Ack | Body::Cancel) => {
+            body @ (Body::Data | Body::End | Body::Ack | Body::Cancel | Body::Alive) => {
                 // (a request already over: what still comes for it is dropped)
                 if let Some(follow) = lock(&shared.follows).get(&id) {
                     let _ = follow.send((body, bytes));
@@ -83,7 +83,19 @@ pub fn serve(
                 let started = std::thread::Builder::new()
                     .name("hold-companion".into())
                     .spawn(move || {
-                        let answer = answer(&mine, id, body, &follows);
+                        let long = matches!(
+                            body,
+                            Body::Rename { .. }
+                                | Body::Duplicate { .. }
+                                | Body::Write { .. }
+                                | Body::PutOver { .. }
+                                | Body::PutResumable { .. }
+                        );
+                        let answer = if long {
+                            alive_while(&mine, id, || answer(&mine, id, body, &follows))
+                        } else {
+                            answer(&mine, id, body, &follows)
+                        };
                         lock(&mine.follows).remove(&id);
                         let _ = mine.send(id, &answer, &[]);
                     });
@@ -95,6 +107,25 @@ pub fn serve(
         }
     }
     Ok(())
+}
+
+/// `work`, the request `id` saying [`Body::Alive`] every [`wire::ALIVE_SECONDS`] meanwhile: a
+/// copy on the service may take minutes without a frame of its own (review M4 of PR 10).
+fn alive_while(shared: &Shared, id: u64, work: impl FnOnce() -> Body) -> Body {
+    let (done, wait) = mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            let every = std::time::Duration::from_secs(wire::ALIVE_SECONDS);
+            while let Err(mpsc::RecvTimeoutError::Timeout) = wait.recv_timeout(every) {
+                if shared.send(id, &Body::Alive, &[]).is_err() {
+                    break;
+                }
+            }
+        });
+        let answer = work();
+        drop(done);
+        answer
+    })
 }
 
 /// Carries out one request; its answer.

@@ -396,3 +396,16 @@ fn a_cut_upload_goes_on_across_the_wire() {
     );
     assert_eq!(remote.file("/b/a.bin").unwrap(), whole);
 }
+
+#[test]
+fn a_long_copy_on_the_service_says_it_is_alive_until_it_is_done() {
+    let remote = Arc::new(MemoryRemote::default());
+    let s = open(&companion(&remote));
+    s.make_dir("/b").unwrap();
+    s.write("/b/a.bin", 0, &mut &b"abc"[..], &|| false).unwrap();
+    // (longer than the program may stay silent: only its Alive frames keep it waited for)
+    remote.duplicates_in(std::time::Duration::from_secs(super::SILENT_SECONDS + 2));
+    s.duplicate("/b/a.bin", "/b/a (2).bin", false, &|| false)
+        .unwrap();
+    assert!(s.stat("/b/a (2).bin").unwrap().is_some());
+}

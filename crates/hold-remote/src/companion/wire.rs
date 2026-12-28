@@ -18,7 +18,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// The wire's version: a program that answers another is not used.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
+
+/// How often a long request says it is still at work ([`Body::Alive`]).
+#[cfg(not(test))]
+pub const ALIVE_SECONDS: u64 = 15;
+#[cfg(test)]
+pub const ALIVE_SECONDS: u64 = 1;
 
 /// The most bytes a piece carries.
 pub const CHUNK: usize = 256 * 1024;
@@ -182,6 +188,9 @@ pub enum Body {
     Ack,
     /// The person stopped it, or the side that takes the file cannot go on.
     Cancel,
+    /// A long request still at work on the service (a copy there, a rename): sent every
+    /// [`ALIVE_SECONDS`], so that the side that waits does not take it for gone.
+    Alive,
 
     /// The answer to `Hello`.
     Hi {
