@@ -378,15 +378,6 @@ export const keptOldDelete = (ids: string[]) => intent<void>("kept_old_delete", 
 export const keptOldOpenFolder = (id: string) => intent<void>("kept_old_open_folder", { id });
 
 /**
- * A finished card's « Supprimer les sources sur vps-prod… » or « Supprimer l'ancien… »: the « Supprimer
- * définitivement » window with the server's limit.
- * @param op - The operation.
- * @param kind - `sources` or `olds`.
- * @returns The command's pending result.
- */
-export const opDeleteKept = (op: number, kind: "sources" | "olds") => intent<void>("op_delete_kept", { op, kind });
-
-/**
  * The question at closing, one window for all the copies: « Tout renvoyer » (`send`), « Garder les copies » (`keep`,
  * also Escape and the cross), « Abandonner les changements… » (`abandon`, confirmed with `answerCloseUnsentAbandon`).
  * @param choice - The answer.
