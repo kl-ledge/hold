@@ -495,6 +495,24 @@ fn key_refused<E: ProvideErrorMetadata, R>(e: &SdkError<E, R>) -> Option<Refusal
     }
 }
 
+/// What the fixed `bucket`'s refusal was, from the error of the request read again (`None`:
+/// it was not refused): its key, the network cut meanwhile (review b1), else the bucket.
+fn denial<E: ProvideErrorMetadata>(
+    again: Option<&SdkError<E, HttpResponse>>,
+    bucket: &str,
+) -> Refusal {
+    let denied = || Refusal::AccessDenied {
+        path: format!("/{bucket}"),
+    };
+    match again {
+        Some(e) => key_refused(e).unwrap_or_else(|| match fault(e) {
+            RemoteError::Lost => Refusal::Unreachable,
+            _ => denied(),
+        }),
+        None => denied(),
+    }
+}
+
 /// The HTTP status of an answer, when there was one.
 fn status(answer: Option<&HttpResponse>) -> Option<u16> {
     answer.map(|a| a.status().as_u16())
@@ -569,12 +587,7 @@ impl S3Session {
             .max_keys(1)
             .send()
             .await;
-        listed
-            .err()
-            .and_then(|e| key_refused(&e))
-            .unwrap_or_else(|| Refusal::AccessDenied {
-                path: format!("/{bucket}"),
-            })
+        denial(listed.err().as_ref(), bucket)
     }
 
     /// Tries, in the folder `folder`, whether the service honours `If-Match` on `PutObject`
@@ -1972,6 +1985,34 @@ mod tests {
             ),
             "Le profil photos n'a pas donné de clés : vérifiez-le dans /home/alice/.aws/config."
         );
+    }
+
+    /// A bucket refused is read again: a cut meanwhile is not « Accès refusé » (review b1).
+    #[test]
+    fn a_bucket_read_again_tells_a_key_a_cut_and_a_refusal_apart() {
+        use aws_sdk_s3::operation::list_objects_v2::ListObjectsV2Error;
+        use aws_smithy_runtime_api::http::{Response, StatusCode};
+        use aws_smithy_types::body::SdkBody;
+        use aws_smithy_types::error::ErrorMetadata;
+        let answer = |code: &str| {
+            SdkError::service_error(
+                ListObjectsV2Error::generic(ErrorMetadata::builder().code(code).build()),
+                Response::new(StatusCode::try_from(403).unwrap(), SdkBody::empty()),
+            )
+        };
+        let denied = Refusal::AccessDenied {
+            path: "/photos-famille".into(),
+        };
+        let at =
+            |e: Option<&SdkError<ListObjectsV2Error, HttpResponse>>| denial(e, "photos-famille");
+        assert_eq!(
+            at(Some(&answer("SignatureDoesNotMatch"))),
+            Refusal::SecretRefused
+        );
+        assert_eq!(at(Some(&answer("AccessDenied"))), denied);
+        let cut = SdkError::timeout_error("délai dépassé");
+        assert_eq!(at(Some(&cut)), Refusal::Unreachable);
+        assert_eq!(at(None), denied);
     }
 
     /// A profile's key refused names the file it is in, else the config (review C1).
