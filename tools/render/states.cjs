@@ -16,6 +16,8 @@ const sz = (text) => text.replace(/ (o|Ko|Mo|Go|To)$/, `${NBSP}$1`);
 const HIDDEN = 1;
 const up = ["..", "", "<HAUT>", "", "up", null, 0, null, null];
 const D = (name, date, hidden) => [name, "", "<DOSSIER>", date, "dir", null, hidden ? HIDDEN : 0, null, null];
+/** An S3 prefix: a folder with the flag ROW_PREFIX (16). */
+const prefix = (row) => row.map((v, k) => (k === 6 ? v | 16 : v));
 const F = (name, ext, size, date, hidden) => [name, ext, sz(size), date, "file", null, hidden ? HIDDEN : 0, null, null];
 
 // the drives of the mockup's popup (`drivesData()`): root, name, free, total, use, icon
@@ -644,8 +646,9 @@ const LOT3 = {
         ]
       : [
           up,
-          D("Marché de Noël", ""),
-          D("Réveillon", ""),
+          // (prefixes: the flag ROW_PREFIX, 16, a dashed folder)
+          prefix(D("Marché de Noël", "")),
+          prefix(D("Réveillon", "")),
           F("IMG_4102", "jpg", "4,1 Mo", "21/12/2026 20:14"),
           F("IMG_4103", "jpg", "3,8 Mo", "21/12/2026 20:14"),
           F("IMG_4107", "heic", "2,6 Mo", "21/12/2026 20:15"),
