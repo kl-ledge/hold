@@ -951,3 +951,38 @@ fn the_alert_line_names_a_server_never_by_its_identifier() {
     assert_eq!(text, "Dossier introuvable : sftp://vps-prod/var/www/x");
     assert!(!text.contains("<sftp"));
 }
+
+/// Recette 5.6: Shift F6 on an S3 folder says why before any field opens; a file still opens
+/// it.
+#[test]
+fn shift_f6_on_an_s3_folder_says_it_does_not_rename_and_opens_no_field() {
+    let mut core = opened(
+        json!({ "id": "c1", "name": "s3-compat", "kind": "s3", "service": "compatible",
+                "endpoint": "https://s3.exemple.lan", "bucket": "photos", "start": "" }),
+        RemoteKind::S3,
+        "/photos",
+        vec![dir("2026"), file("photo.jpg", 3)],
+    );
+    let on = |core: &mut Core, name: &str| {
+        core.act(crate::keymap::Action::First, 10, 1);
+        for _ in 0..4 {
+            if super::tests::under_cursor(core) == name {
+                return;
+            }
+            core.act(crate::keymap::Action::Down, 10, 1);
+        }
+        panic!("{name} not found");
+    };
+    on(&mut core, "2026");
+    core.act(crate::keymap::Action::RenameInPlace, 10, 1);
+    assert!(tab_view(&core).rename.is_none(), "no field");
+    assert_eq!(
+        tab_view(&core).alert.map(|a| a.text()).as_deref(),
+        Some(
+            "Un dossier S3 ne se renomme pas : copiez-le sous le nouveau nom, puis supprimez l'ancien."
+        )
+    );
+    on(&mut core, "photo.jpg");
+    core.act(crate::keymap::Action::RenameInPlace, 10, 1);
+    assert!(tab_view(&core).rename.is_some(), "a file opens its field");
+}
