@@ -842,6 +842,42 @@ fn done_card_stays_4s() {
     );
 }
 
+/// Recette S3 5.12: a move from a server that cannot delete on a condition keeps its sources; its
+/// card says so with « Supprimer les sources… » and stays until « Fermer », however short it ran.
+#[test]
+fn a_move_that_kept_its_sources_keeps_its_card() {
+    let mut core = sample();
+    let clock = clocked(&mut core);
+    act(&mut core, Action::Last);
+    let id = running_copy(&mut core, r"E:\Sauvegarde", 1);
+    // (two small files: done before the card would show)
+    advance(&clock, 100);
+    core.on_op_done(
+        id,
+        Outcome {
+            kept_sources: vec![
+                PathBuf::from("<s3 c1>/photos/a.jpg"),
+                PathBuf::from("<s3 c1>/photos/b.jpg"),
+            ],
+            ..Outcome::default()
+        },
+    );
+    core.tick_ops();
+    let card = ops(&core).cards[0].clone();
+    assert_eq!(card.state, CardState::Done);
+    assert!(card.close, "« Fermer »");
+    assert!(
+        card.end.as_deref().unwrap().starts_with("Copie faite. Les 2 sources sur "),
+        "{:?}",
+        card.end
+    );
+    assert_eq!(card.actions.len(), 1);
+    assert!(card.actions[0].label.starts_with("Supprimer les sources sur "));
+    advance(&clock, 60_000);
+    core.tick_ops();
+    assert_eq!(ops(&core).cards.len(), 1, "until « Fermer »");
+}
+
 #[test]
 fn minimized_stays_minimized_for_new_ops() {
     let mut core = sample();
