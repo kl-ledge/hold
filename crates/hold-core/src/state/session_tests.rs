@@ -645,6 +645,34 @@ fn a_typed_address_opens_as_a_connection_of_a_day_then_offers_to_keep_it_once() 
     assert_eq!(fx.connect[0].connection.id, ConnectionId::Saved(2));
 }
 
+/// The command line and the title bar give a connection of a day's address as it was typed:
+/// its user, and its port when it is not the default one, as the Copy window's field does
+/// (design-ux (a)); never `t1`.
+#[test]
+fn the_command_line_writes_a_connection_of_a_day_as_it_was_typed() {
+    let address = |typed: &str, folder: &str| {
+        let (mut core, _) = core();
+        core.env.offered = &[RemoteKind::Sftp, RemoteKind::Ftp];
+        let attempt = type_in(&mut core, typed).connect[0].attempt;
+        core.on_remote_open(T1, attempt, Ok(()));
+        let pane = core.remote_pane(std::path::Path::new(folder)).expect("a remote pane");
+        pane.address
+    };
+    assert_eq!(
+        address("sftp://ops@backup.exemple.fr:2222/srv", "<sftp t1>/srv"),
+        "sftp://ops@backup.exemple.fr:2222/srv"
+    );
+    assert_eq!(
+        address("sftp://backup.exemple.fr/srv", "<sftp t1>/srv"),
+        "sftp://backup.exemple.fr/srv",
+        "the default port and no user: the host alone"
+    );
+    assert_eq!(
+        address("ftps://alice@ftp.exemple.org:2121/pub", "<ftp t1>/pub"),
+        "ftps://alice@ftp.exemple.org:2121/pub"
+    );
+}
+
 #[test]
 fn the_offer_closed_does_not_come_back() {
     let (mut core, _) = core();
