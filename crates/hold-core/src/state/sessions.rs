@@ -222,6 +222,11 @@ impl Sessions {
 }
 
 impl Core {
+    /// Whether connection `id` has a session, open or opening, that a copy can use.
+    pub(crate) fn session_live(&self, id: ConnectionId) -> bool {
+        self.sessions.live.contains_key(&id)
+    }
+
     /// Starts `job`: at once, or once its connection's session lists.
     pub(super) fn send_list(&mut self, job: ListJob, fx: &mut Effects) {
         let Some(at) = RemoteLocation::from_path(&job.dir) else {
