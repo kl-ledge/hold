@@ -1935,6 +1935,11 @@
   flex: 1 1 auto;
   height: 34px;
 }
+/* an S3 compatible service's region: a field of 140 px, its box beside (mockup Distant.dc.html, nouvelle-s3-compatible) */
+.hold-conn-input.hold-conn-region {
+  flex: 0 0 140px;
+  width: 140px;
+}
 /* the dots of a password Windows keeps: drawn in ink, as a password typed (mockup Reglages.dc.html, scene smb; review-qa n1) */
 .hold-conn-input[data-kept]::placeholder {
   color: var(--at-ink);

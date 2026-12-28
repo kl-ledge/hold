@@ -1402,6 +1402,7 @@ function S3Fields({
         <FormRow label="Région">
           <Select
             label="Région"
+            className="hold-conn-wide"
             choices={regionChoices}
             value={text("region") || "us-east-1"}
             disabled={locked}
@@ -1463,13 +1464,14 @@ function S3Fields({
           {profileChoices.length > 0 ? (
             <Select
               label="Profil"
+              className="hold-conn-wide"
               choices={profileChoices}
               value={text("profile") || (profileChoices[0]?.value ?? "")}
               disabled={locked}
               onPick={(profile) => onSet({ profile })}
             />
           ) : (
-            <Select label="Profil" choices={[{ value: "", text: "Aucun profil" }]} value="" disabled onPick={() => {}} />
+            <Select label="Profil" className="hold-conn-wide" choices={[{ value: "", text: "Aucun profil" }]} value="" disabled onPick={() => {}} />
           )}
         </FormRow>
       )}
