@@ -30,6 +30,8 @@ fn main() {
             "connection_delete_forget",
             "connection_delete",
             "connection_form",
+            "s3_profiles",
+            "s3_bucket_region",
             "connection_create",
             "connection_apply",
             "connection_server_kept",
