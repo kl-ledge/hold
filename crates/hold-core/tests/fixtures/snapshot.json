@@ -1215,7 +1215,8 @@
   "offeredKinds": [
     "smb",
     "sftp",
-    "ftp"
+    "ftp",
+    "s3"
   ],
   "connectionsSettings": true,
   "ops": {

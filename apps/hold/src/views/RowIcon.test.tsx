@@ -62,3 +62,24 @@ test("a picture painted in device pixels is laid out at its size in CSS pixels",
   const { container } = render(<RowIcon kind="dir" size={72} box={{ width: 96, height: 80 }} scale={2} src={src} />);
   expect(container.querySelector("img")?.getAttribute("srcset")).toBe(`${src} 2x`);
 });
+
+test("an S3 prefix is a dashed folder; a folder, or a file flagged so, keeps its own", () => {
+  const drawn = render(<RowIcon kind="dir" size={16} prefix src="http://hold-icon.localhost/d%3A16?scale=1" />).container;
+  // (no shell picture over it)
+  expect(drawn.querySelector("img")).toBeNull();
+  const prefix = drawn.querySelector("svg");
+  expect(prefix?.getAttribute("class")).toBe("hold-icon-prefix");
+  expect(prefix?.getAttribute("stroke-dasharray")).toBe("3 2");
+  cleanup();
+  expect(
+    render(<RowIcon kind="dir" size={16} />)
+      .container.querySelector("svg")
+      ?.getAttribute("class"),
+  ).toBe("hold-icon-folder");
+  cleanup();
+  expect(
+    render(<RowIcon kind="file" size={16} prefix />)
+      .container.querySelector("svg")
+      ?.getAttribute("class"),
+  ).toBe("hold-icon-file");
+});

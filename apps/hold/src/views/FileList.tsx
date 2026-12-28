@@ -15,6 +15,7 @@ import { middle } from "../lib/middle";
 import type { RowCache } from "../lib/rowCache";
 import {
   ROW_HIDDEN,
+  ROW_PREFIX,
   ROW_MARKED,
   type FileState,
   type RenameView,
@@ -280,7 +281,15 @@ function cellOf(cell: Cell, at: number, d: Drawn): ReactNode {
           className={`hold-row-name${renaming ? " is-renaming" : ""}`}
           style={renaming ? { gridColumn: `${at + 1} / span ${d.span}` } : undefined}
         >
-          <RowIcon kind={row[4]} size={16} dim={d.hidden} generation={d.generation} scale={d.scale} src={d.src} />
+          <RowIcon
+            kind={row[4]}
+            size={16}
+            dim={d.hidden}
+            prefix={(row[6] & ROW_PREFIX) !== 0}
+            generation={d.generation}
+            scale={d.scale}
+            src={d.src}
+          />
           {!renaming && d.tags && <TagDots tags={d.tags} />}
           {renaming ? (
             <RenameField tab={d.tab} rename={renaming} />

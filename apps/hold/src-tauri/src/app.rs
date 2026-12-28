@@ -132,13 +132,28 @@ fn remote_journals_dir() -> Option<PathBuf> {
     thumbs_dir()?.parent().map(|d| d.join("journal-distant"))
 }
 
+/// What this Hold speaks to servers: `hold-remote`'s sources, and S3 through hold-s3.exe where
+/// `components` finds it (one place for it: [`Components::beside_hold`]). Without the program
+/// the source is still given: its connections are refused as the component missing, which
+/// `components` also tells the views (PR 11).
+fn remote_sources(components: &Components) -> hold_engine::remote::KindSources {
+    let sources = hold_remote::sources();
+    match &components.s3 {
+        Some(s3) => sources.with(
+            hold_core::remote::RemoteKind::S3,
+            Arc::new(hold_remote::companion::Companion::program(s3.clone())),
+        ),
+        None => sources,
+    }
+}
+
 /// The remote sources (sources distantes): what this Hold speaks (`hold-remote`), where Enter
 /// receives a server's file before opening it, where F4 receives one to change it, and where a
 /// copy from one server to another passes. They are opened only for the kinds offered.
 fn remote_config(temp: &Arc<TempDir>) -> RemoteConfig {
     let free = || Box::new(|p: &Path| free_at(p)) as FreeSpace;
     RemoteConfig {
-        source: Arc::new(hold_remote::sources()),
+        source: Arc::new(remote_sources(&Components::beside_hold())),
         received: Some(Received {
             temp: temp.clone(),
             mark: Box::new(mark_from_a_server),
@@ -591,6 +606,22 @@ impl hold_core::remote::Components for Components {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A kind offered that speaks a network protocol has its source in the hub: offered without
+    /// one, its connections would open on a refusal (SMB is Windows', through its paths). S3's
+    /// is hold-s3.exe, given even where the program is missing.
+    #[test]
+    fn every_offered_kind_but_smb_has_its_source() {
+        let components = Components {
+            s3: Some(PathBuf::from(r"C:\Hold\hold-s3.exe")),
+        };
+        let kinds = remote_sources(&components).kinds();
+        for kind in hold_core::remote::OFFERED_KINDS {
+            if *kind != hold_core::remote::RemoteKind::Smb {
+                assert!(kinds.contains(kind), "{kind:?} offered without a source");
+            }
+        }
+    }
 
     #[test]
     fn closing_waits_longer_for_operations_that_did_not_stop() {

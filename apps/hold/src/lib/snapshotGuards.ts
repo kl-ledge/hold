@@ -30,6 +30,7 @@ import type {
   DialogView,
   DriveView,
   ConnectionView,
+  ComponentView,
   ConnectionsView,
   KeyLine,
   RemoteQuestion,
@@ -347,7 +348,19 @@ function isConnections(value: unknown): value is ConnectionsView {
     value.groups.every((g) => typeof g === "string") &&
     Array.isArray(value.sessions) &&
     value.sessions.every(isSession) &&
-    (value.trial === null || isTrial(value.trial))
+    (value.trial === null || isTrial(value.trial)) &&
+    (value.s3 === undefined || isComponent(value.s3))
+  );
+}
+
+function isComponent(value: unknown): value is ComponentView {
+  const text = (v: unknown) => v === null || typeof v === "string";
+  return (
+    isRecord(value) &&
+    (value.state === "present" || value.state === "missing" || value.state === "mute") &&
+    text(value.card) &&
+    text(value.line) &&
+    text(value.short)
   );
 }
 
