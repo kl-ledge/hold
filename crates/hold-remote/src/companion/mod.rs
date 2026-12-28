@@ -307,7 +307,22 @@ enum Next {
 impl Call {
     fn next(&mut self, within: Duration) -> Next {
         match self.frames.recv_timeout(within) {
-            Ok((body, bytes)) => Next::Frame(body, bytes),
+            Ok((body, bytes)) => {
+                // (its answer, whichever loop reads it: nothing to stop when it goes)
+                if !matches!(
+                    body,
+                    Body::Data
+                        | Body::End
+                        | Body::Ack
+                        | Body::Cancel
+                        | Body::Alive
+                        | Body::Step { .. }
+                        | Body::Batch { .. }
+                ) {
+                    self.answered = true;
+                }
+                Next::Frame(body, bytes)
+            }
             Err(RecvTimeoutError::Timeout) => Next::Silent,
             Err(RecvTimeoutError::Disconnected) => Next::Gone,
         }
@@ -326,10 +341,7 @@ impl Call {
             match self.next(POLL) {
                 // (still at work on the service: a long copy, a rename over 5 GiB)
                 Next::Frame(Body::Alive, _) => last = Instant::now(),
-                Next::Frame(body, _) => {
-                    self.answered = true;
-                    return Some(body);
-                }
+                Next::Frame(body, _) => return Some(body),
                 Next::Gone => return None,
                 Next::Silent if last.elapsed() > Duration::from_secs(SILENT_SECONDS) => {
                     return None;
