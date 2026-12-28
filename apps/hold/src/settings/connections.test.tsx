@@ -26,10 +26,12 @@ const duplicated: { id: string | null } = { id: null };
 const keptBy: Record<string, string> = {};
 /** What « Parcourir… » picks. */
 const picked: { path: string | null } = { path: null };
+const s3Profiles: { list: string[] } = { list: ["default", "perso"] };
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: () => Promise.resolve(picked.path) }));
 vi.mock("../lib/ipc", () => ({
   intents: {
     connectionForm: (id: string) => Promise.resolve(forms[id] ?? null),
+    s3Profiles: () => Promise.resolve(s3Profiles.list),
     connectionCreate: (form: unknown, password: unknown, forget: unknown) => (
       calls.push(["create", form, password, forget]),
       Promise.resolve({ ...answer.next, id: "c9" })
@@ -795,4 +797,124 @@ test("a new SFTP connection: the example in the empty address, Nom from the host
   expect(create?.[1]).not.toHaveProperty("port");
   expect(create?.[1]).not.toHaveProperty("address");
   expect(create?.[2]).toBeNull();
+});
+
+/** A saved S3 connection, as Rust gives its form (dev-back2's contract, PR 11): no secret, the bucket apart. */
+const s3Form = {
+  id: "c7",
+  name: "archives-compat",
+  kind: "s3",
+  group: null,
+  remember: true,
+  start: "",
+  service: "compatible",
+  endpoint: "https://s3.exemple.lan:9000",
+  region: "garage",
+  pathStyle: true,
+  bucket: "archives",
+  access: "keys",
+  profile: "",
+  accessKeyId: "EXEMPLEACCESSKEY0001",
+  keeps: { secretKey: true, password: false, passphrase: false },
+};
+const withS3: ConnectionsView = {
+  ...connections,
+  list: [
+    ...connections.list,
+    { id: "c7", name: "archives-compat", kind: "s3", group: null, address: "s3://archives", letter: null, inDrives: false, ftps: false },
+  ],
+};
+
+test("a new S3 connection: s3://bucket, Amazon, the first profile, Nom from the bucket; Créer sends the bucket (design-ux, PR 11)", async () => {
+  await shown({ offered: ["smb", "s3"] });
+  fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
+  fireEvent.keyDown(screen.getAllByRole("radio")[0]!, { key: "é", code: "Digit2" });
+  await act(async () => {});
+  const address = screen.getByRole("textbox", { name: "Adresse" });
+  expect(address.getAttribute("placeholder")).toBe("s3://bucket");
+  expect(hintOf("Adresse")).toBe("Une adresse s3:// collée remplit le bucket et la région.");
+  expect(screen.getByRole("radio", { name: "Amazon S3" }).getAttribute("aria-checked")).toBe("true");
+  expect(screen.getByRole("button", { name: "Région" }).textContent).toContain("us-east-1 · Virginie du Nord");
+  expect(screen.getByRole("radio", { name: "Profil AWS" }).getAttribute("aria-checked")).toBe("true");
+  expect(screen.getByRole("button", { name: "Profil" }).textContent).toContain("default");
+  expect(hintOf("Profil")).toBe("Lu dans %USERPROFILE%\\.aws : Hold ne copie pas ses clés.");
+  expect(screen.queryByRole("textbox", { name: "Point d’accès" })).toBeNull();
+  fireEvent.change(address, { target: { value: "s3://photos-famille" } });
+  expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", "photos-famille");
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Créer" })));
+  const create = calls.find((c) => c[0] === "create");
+  expect(create?.[1]).toMatchObject({
+    kind: "s3",
+    name: "photos-famille",
+    bucket: "photos-famille",
+    service: "amazon",
+    access: "profile",
+    profile: "default",
+  });
+  expect(create?.[1]).not.toHaveProperty("address");
+  // (the region left empty: hold-s3 takes the profile's)
+  expect(create?.[1]).toMatchObject({ region: "" });
+  expect(create?.[2]).toBeNull();
+});
+
+test("a saved compatible S3 with keys: Point d’accès, Région and the path style, the secret key's dots for that key only (design-ux, PR 11)", async () => {
+  forms.c7 = s3Form;
+  try {
+    await shown({ view: withS3, offered: ["smb", "s3"] });
+    await act(async () => fireEvent.click(screen.getByText("archives-compat")));
+    expect(screen.getByRole("textbox", { name: "Adresse" })).toHaveProperty("value", "s3://archives");
+    expect(screen.getByRole("radio", { name: "Autre service compatible S3" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("textbox", { name: "Point d’accès" })).toHaveProperty("value", "https://s3.exemple.lan:9000");
+    expect(hintOf("Point d’accès")).toBe("L’adresse que donne le fournisseur (MinIO, Wasabi, Scaleway, R2…).");
+    expect(screen.getByRole("textbox", { name: "Région" })).toHaveProperty("value", "garage");
+    expect(screen.getByRole("checkbox", { name: "Adresse avec le bucket dans le chemin" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("textbox", { name: "Clé d’accès" })).toHaveProperty("value", "EXEMPLEACCESSKEY0001");
+    const secret = () => document.querySelector<HTMLInputElement>('input[aria-label="Clé secrète"]')!;
+    expect(secret().placeholder).toBe("••••••••••");
+    expect(screen.getByRole("checkbox", { name: /Retenir la clé secrète/ }).getAttribute("aria-checked")).toBe("true");
+    // another key: the kept secret is not its
+    fireEvent.change(screen.getByRole("textbox", { name: "Clé d’accès" }), { target: { value: "EXEMPLEAUTRE" } });
+    expect(secret().placeholder).toBe("");
+    fireEvent.change(screen.getByRole("textbox", { name: "Clé d’accès" }), { target: { value: "EXEMPLEACCESSKEY0001" } });
+    expect(secret().placeholder).toBe("••••••••••");
+    // a secret typed goes as the password, never in the form; the address goes back as the bucket
+    fireEvent.change(secret(), { target: { value: "s3cr3t" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Appliquer" })));
+    const apply = calls.find((c) => c[0] === "apply");
+    expect(apply?.[2]).toMatchObject({ bucket: "archives", endpoint: "https://s3.exemple.lan:9000", accessKeyId: "EXEMPLEACCESSKEY0001" });
+    expect(apply?.[2]).not.toHaveProperty("address");
+    expect(apply?.[2]).not.toHaveProperty("keeps");
+    expect(apply?.[3]).toBe("s3cr3t");
+  } finally {
+    delete forms.c7;
+  }
+});
+
+test("S3 without any AWS profile: a new one takes « Clés d’accès »; « Profil » shows « Aucun profil », greyed (design-ux 5)", async () => {
+  s3Profiles.list = [];
+  try {
+    await shown({ offered: ["smb", "s3"] });
+    fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
+    fireEvent.keyDown(screen.getAllByRole("radio")[0]!, { key: "é", code: "Digit2" });
+    await act(async () => {});
+    expect(screen.getByRole("radio", { name: "Clés d’accès" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByRole("radio", { name: "Profil AWS" }));
+    const profile = screen.getByRole("button", { name: "Profil" });
+    expect(profile.textContent).toContain("Aucun profil");
+    expect(profile).toHaveProperty("disabled", true);
+  } finally {
+    s3Profiles.list = ["default", "perso"];
+  }
+});
+
+test("the S3 component absent or not answering: Rust's short line in coral under an S3 address (design-ux, composant S3)", async () => {
+  forms.c7 = s3Form;
+  try {
+    const line = "Le composant S3 de Hold ne répond pas : réinstallez Hold pour le réparer.";
+    await shown({ view: { ...withS3, s3: { state: "mute", card: null, line: null, short: line } }, offered: ["smb", "s3"] });
+    await act(async () => fireEvent.click(screen.getByText("archives-compat")));
+    expect(hintOf("Adresse")).toBe(line);
+  } finally {
+    delete forms.c7;
+  }
 });

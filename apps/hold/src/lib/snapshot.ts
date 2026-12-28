@@ -1164,6 +1164,19 @@ export interface ConnectionsView {
   sessions: SessionView[];
   /** « Tester » in the form, and its line. */
   trial: TrialView | null;
+  /** The S3 component, hold-s3.exe (PR 10, dev-back2): its texts come from Rust; absent until Rust gives it. */
+  s3?: ComponentView;
+}
+
+/** A component of Hold that a kind of connection needs (hold-s3.exe): what to say when it is not there or does not answer. */
+export interface ComponentView {
+  state: "present" | "missing" | "mute";
+  /** In place of the example on the type's card (not shown in v0.9.12: the S3 card is never greyed, design-ux). */
+  card: string | null;
+  /** In coral under the address of a connection of its kind. */
+  line: string | null;
+  /** What « Tester » says. */
+  short: string | null;
 }
 
 /** « Tester » and its line: « Test… » while it tries, then what it found (in coral when it did not do). */

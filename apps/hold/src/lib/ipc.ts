@@ -133,6 +133,8 @@ export const intents = {
   remoteReconnect: (id: string) => intent<void>("remote_reconnect", { id }),
   /** « Réessayer », at the end of tab `tab`'s alert line, after a connection that did not open. */
   alertRetry: (tab: TabId) => intent<void>("alert_retry", { tab }),
+  /** The AWS profiles read in `%USERPROFILE%\.aws` for an S3 connection's « Profil »: names only, `default` first (dev-back2, 228ae1f3). */
+  s3Profiles: () => invoke<string[]>("s3_profiles"),
   /** Paramètres › Connexions' form: connection `id` as `settings.json` writes it, `null` for a connection gone. Never a secret. */
   connectionForm: (id: string) => invoke<Record<string, unknown> | null>("connection_form", { id }),
   /** « Créer »: `form`, a connection as `settings.json` writes it without its `id`, and the password typed; `settings.json` is written before the answer. `null`: the form is not a connection. */
