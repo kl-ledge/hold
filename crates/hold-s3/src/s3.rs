@@ -827,6 +827,36 @@ impl Session for S3Session {
         })
     }
 
+    fn duplicate(
+        &self,
+        from: &str,
+        to: &str,
+        dir: bool,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(), RemoteError> {
+        let (Some(a), Some(b)) = (at(from), at(to)) else {
+            return Err(RemoteError::Unsupported);
+        };
+        self.allowed(&a)?;
+        self.allowed(&b)?;
+        if a.key.is_empty() || b.key.is_empty() {
+            // (a bucket is never made nor copied by Hold)
+            return Err(RemoteError::Unsupported);
+        }
+        hold_remote::runtime().block_on(async {
+            if self.head(&b).await?.is_some() || self.folder(&b).await? {
+                return Err(RemoteError::Exists);
+            }
+            if !dir {
+                let Some(head) = self.head(&a).await? else {
+                    return Err(RemoteError::NotFound);
+                };
+                return self.copy_to(&a, &b, head.size, &head.etag, cancelled).await;
+            }
+            self.copy_folder(&a, &b, cancelled).await
+        })
+    }
+
     fn refuses_taken_names(&self) -> bool {
         // (the rename checks the name, then copies: never over an object seen there)
         true
@@ -1404,6 +1434,214 @@ fn sum(parts: &[(CompletedPart, u64)]) -> u64 {
     parts.iter().map(|(_, n)| *n).sum()
 }
 
+/// Up to this size an object is copied in one request (S3's limit, 5 GiB); above it, in parts.
+static COPY_WHOLE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(5 << 30);
+/// The size of a part of such a copy (at least the size over 10 000 parts, S3's most).
+static COPY_PART: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(512 << 20);
+
+/// Where a copy on the service goes in parts, and their size: for the tests, which cannot copy
+/// 5 GiB. Hold never calls it.
+#[doc(hidden)]
+pub fn copy_in_parts_above(whole: u64, part: u64) {
+    COPY_WHOLE.store(whole, std::sync::atomic::Ordering::Relaxed);
+    COPY_PART.store(part, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Shift F5 (spec « Ce qui change selon le type »): a copy on the service, the object kept as
+/// it is (its metadata, `mtime` with it), never over an object there (`If-None-Match`), and
+/// only of the object read (`x-amz-copy-source-if-match`). An archived one (Glacier) is
+/// refused by the service, with the spec's text ([`fault`]).
+impl S3Session {
+    async fn copy_to(
+        &self,
+        a: &At,
+        b: &At,
+        size: u64,
+        etag: &str,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(), RemoteError> {
+        if cancelled() {
+            return Err(RemoteError::Cancelled);
+        }
+        if size > COPY_WHOLE.load(std::sync::atomic::Ordering::Relaxed) {
+            return self.multipart_copy(a, b, size, etag, cancelled).await;
+        }
+        self.client
+            .copy_object()
+            .bucket(&b.bucket)
+            .key(&b.key)
+            .copy_source(copy_source(a))
+            .copy_source_if_match(etag)
+            .if_none_match("*")
+            .send()
+            .await
+            .map(|_| ())
+            .map_err(|e| fault(&e))
+    }
+
+    /// A folder: each object of its prefix (its marker `photos/` too, empty or not), under the
+    /// same name in `b`'s. What was copied before a refusal stays, as on the disk.
+    async fn copy_folder(
+        &self,
+        a: &At,
+        b: &At,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(), RemoteError> {
+        let (from, to) = (prefix(&a.key), prefix(&b.key));
+        let mut token: Option<String> = None;
+        let mut any = false;
+        loop {
+            if cancelled() {
+                return Err(RemoteError::Cancelled);
+            }
+            let page = self
+                .client
+                .list_objects_v2()
+                .bucket(&a.bucket)
+                .prefix(&from)
+                .max_keys(PAGE)
+                .set_continuation_token(token.take())
+                .send()
+                .await
+                .map_err(|e| fault(&e))?;
+            for o in page.contents() {
+                let Some(key) = o.key() else { continue };
+                any = true;
+                let source = At {
+                    bucket: a.bucket.clone(),
+                    key: key.to_string(),
+                };
+                let copy = At {
+                    bucket: b.bucket.clone(),
+                    key: format!("{to}{}", &key[from.len()..]),
+                };
+                let size = u64::try_from(o.size().unwrap_or(0)).unwrap_or(0);
+                self.copy_to(
+                    &source,
+                    &copy,
+                    size,
+                    o.e_tag().unwrap_or_default(),
+                    cancelled,
+                )
+                .await?;
+            }
+            match page.next_continuation_token() {
+                Some(next) if page.is_truncated() == Some(true) => token = Some(next.to_string()),
+                _ => break,
+            }
+        }
+        if any {
+            Ok(())
+        } else {
+            Err(RemoteError::NotFound)
+        }
+    }
+
+    /// An object over 5 GiB, copied in parts (`UploadPartCopy`), each of the object read; then
+    /// joined, never over an object there. Cancelled or failed, the upload is abandoned.
+    async fn multipart_copy(
+        &self,
+        a: &At,
+        b: &At,
+        size: u64,
+        etag: &str,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(), RemoteError> {
+        // (what copy_object keeps by itself: the metadata and the type)
+        let head = self
+            .client
+            .head_object()
+            .bucket(&a.bucket)
+            .key(&a.key)
+            .if_match(etag)
+            .send()
+            .await
+            .map_err(|e| fault(&e))?;
+        let upload = self
+            .client
+            .create_multipart_upload()
+            .bucket(&b.bucket)
+            .key(&b.key)
+            .set_metadata(head.metadata().cloned())
+            .set_content_type(head.content_type().map(str::to_string))
+            .send()
+            .await
+            .map_err(|e| fault(&e))?;
+        let id = upload.upload_id().unwrap_or_default().to_string();
+        let part = COPY_PART
+            .load(std::sync::atomic::Ordering::Relaxed)
+            .max(size.div_ceil(10_000))
+            .max(1);
+        let copied = async {
+            let mut parts = Vec::new();
+            let (mut first, mut number) = (0u64, 1);
+            while first < size {
+                if cancelled() {
+                    return Err(RemoteError::Cancelled);
+                }
+                let last = (first + part).min(size) - 1;
+                let done = self
+                    .client
+                    .upload_part_copy()
+                    .bucket(&b.bucket)
+                    .key(&b.key)
+                    .upload_id(&id)
+                    .part_number(number)
+                    .copy_source(copy_source(a))
+                    .copy_source_if_match(etag)
+                    .copy_source_range(format!("bytes={first}-{last}"))
+                    .send()
+                    .await
+                    .map_err(|e| fault(&e))?;
+                parts.push(
+                    CompletedPart::builder()
+                        .part_number(number)
+                        .set_e_tag(
+                            done.copy_part_result()
+                                .and_then(|r| r.e_tag())
+                                .map(str::to_string),
+                        )
+                        .build(),
+                );
+                first = last + 1;
+                number += 1;
+            }
+            Ok(parts)
+        }
+        .await;
+        let joined = match copied {
+            Ok(parts) => self
+                .client
+                .complete_multipart_upload()
+                .bucket(&b.bucket)
+                .key(&b.key)
+                .upload_id(&id)
+                .multipart_upload(
+                    CompletedMultipartUpload::builder()
+                        .set_parts(Some(parts))
+                        .build(),
+                )
+                .if_none_match("*")
+                .send()
+                .await
+                .map(|_| ())
+                .map_err(|e| fault(&e)),
+            Err(e) => Err(e),
+        };
+        if joined.is_err() {
+            let _ = self
+                .client
+                .abort_multipart_upload()
+                .bucket(&b.bucket)
+                .key(&b.key)
+                .upload_id(&id)
+                .send()
+                .await;
+        }
+        joined
+    }
+}
+
 /// `x-amz-copy-source` of `at`: `bucket/key`, the key's characters encoded as a URL wants.
 fn copy_source(at: &At) -> String {
     let mut out = format!("{}/", at.bucket);
@@ -1467,5 +1705,30 @@ mod tests {
             key: "2026/Noël 01.jpg".into(),
         };
         assert_eq!(copy_source(&a), "b/2026/No%C3%ABl%2001.jpg");
+    }
+
+    /// The service's answer for an object archived in Glacier, to a copy (Shift F5) and to a
+    /// read: the spec's text, never the service's words.
+    #[test]
+    fn an_archived_object_is_refused_with_the_spec_s_text() {
+        use aws_sdk_s3::operation::copy_object::CopyObjectError;
+        use aws_sdk_s3::operation::get_object::GetObjectError;
+        use aws_smithy_runtime_api::http::{Response, StatusCode};
+        use aws_smithy_types::body::SdkBody;
+        use aws_smithy_types::error::ErrorMetadata;
+        let archived = || {
+            ErrorMetadata::builder()
+                .code("InvalidObjectState")
+                .message("The operation is not valid for the object's storage class")
+                .build()
+        };
+        let answer = || Response::new(StatusCode::try_from(403).unwrap(), SdkBody::empty());
+        let text =
+            "Ce fichier est archivé : il faut le restaurer dans la console S3 avant de le lire.";
+        let copy = SdkError::service_error(CopyObjectError::generic(archived()), answer());
+        assert_eq!(fault(&copy), RemoteError::Denied(text.into()));
+        assert_eq!(fault(&copy).message(), text);
+        let read = SdkError::service_error(GetObjectError::generic(archived()), answer());
+        assert_eq!(fault(&read).message(), text);
     }
 }

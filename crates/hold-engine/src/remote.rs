@@ -161,6 +161,25 @@ pub trait Session: Send + Sync {
         Err(RemoteError::Unsupported)
     }
 
+    /// Copies `from` to `to` on the server itself (Shift F5, spec « Ce qui change selon le
+    /// type »): a file, or a folder (`dir`) with all it holds; never over what is at `to`
+    /// ([`RemoteError::Exists`]). `dir` says which where S3 has an object and a prefix of the
+    /// same name. Only S3 can: the others refuse it, and the state says so first.
+    ///
+    /// # Errors
+    ///
+    /// Why it did not; what a folder's copy made before stays.
+    fn duplicate(
+        &self,
+        from: &str,
+        to: &str,
+        dir: bool,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(), RemoteError> {
+        let _ = (from, to, dir, cancelled);
+        Err(RemoteError::Unsupported)
+    }
+
     /// Whether [`rename`](Self::rename) refuses a name that is taken, as the server does it:
     /// asked once per session, by its own test names.
     fn refuses_taken_names(&self) -> bool {
@@ -878,6 +897,39 @@ impl Session for MemorySession {
             let item = tree.items.remove(&old).flatten();
             let new = format!("{to}{}", &old[from.len()..]);
             tree.items.insert(new, item);
+        }
+        Ok(())
+    }
+
+    fn duplicate(
+        &self,
+        from: &str,
+        to: &str,
+        _dir: bool,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(), RemoteError> {
+        self.alive()?;
+        let mut tree = lock(&self.tree);
+        if !tree.items.contains_key(from) {
+            return Err(RemoteError::NotFound);
+        }
+        if tree.items.contains_key(to) {
+            return Err(RemoteError::Exists);
+        }
+        let below = format!("{from}/");
+        let copied: Vec<String> = tree
+            .items
+            .keys()
+            .filter(|k| *k == from || k.starts_with(&below))
+            .cloned()
+            .collect();
+        for old in copied {
+            if cancelled() {
+                return Err(RemoteError::Cancelled);
+            }
+            let item = tree.items.get(&old).cloned().flatten();
+            tree.items
+                .insert(format!("{to}{}", &old[from.len()..]), item);
         }
         Ok(())
     }

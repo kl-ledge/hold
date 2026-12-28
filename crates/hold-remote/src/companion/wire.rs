@@ -97,6 +97,13 @@ pub enum Body {
         from: String,
         to: String,
     },
+    /// Shift F5 on the server (S3): `Did` answers; `Cancel` stops a folder's copy.
+    Duplicate {
+        session: u64,
+        from: String,
+        to: String,
+        dir: bool,
+    },
     RefusesTakenNames {
         session: u64,
     },

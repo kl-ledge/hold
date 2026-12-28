@@ -202,6 +202,14 @@ fn the_other_operations_cross_the_wire() {
     s.make_dir("/b/new").unwrap();
     assert_eq!(s.make_dir("/b/new"), Err(RemoteError::Exists));
     s.rename("/b/a.txt", "/b/new/a.txt").unwrap();
+    s.duplicate("/b/new/a.txt", "/b/copie.txt", false, &|| false)
+        .unwrap();
+    assert_eq!(
+        s.duplicate("/b/new/a.txt", "/b/copie.txt", false, &|| false),
+        Err(RemoteError::Exists)
+    );
+    assert_eq!(remote.file("/b/copie.txt").unwrap(), b"abc");
+    s.remove_file("/b/copie.txt").unwrap();
     assert!(!s.is_link("/b/new/a.txt").unwrap());
     let sum = s.check_file("/b/new/a.txt", 3).unwrap();
     assert_eq!(

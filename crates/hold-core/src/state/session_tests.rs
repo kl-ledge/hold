@@ -717,6 +717,21 @@ fn on_vps(core: &mut Core) {
     go(core, www("/var/www/css"));
 }
 
+#[test]
+fn shift_f5_on_a_server_that_cannot_duplicate_says_so_and_opens_nothing() {
+    let (mut core, _) = core();
+    on_vps(&mut core);
+    core.act(crate::keymap::Action::Duplicate, 10, 1);
+    assert_eq!(
+        tab_view(&core).alert.map(|a| a.text()).as_deref(),
+        Some(
+            "vps-prod ne sait pas dupliquer un fichier : copiez-le vers l'autre volet, puis \
+             renvoyez-le."
+        )
+    );
+    assert!(core.snapshot().dialog.is_none());
+}
+
 /// A copy of the person through vps-prod, under way.
 fn copy_through_vps(core: &mut Core) -> crate::ops::OpId {
     core.act(crate::keymap::Action::Down, 10, 1); // (off `..`)

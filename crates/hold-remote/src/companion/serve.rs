@@ -116,6 +116,7 @@ fn answer(shared: &Shared, id: u64, body: Body, follows: &Receiver<Follow>) -> B
         | Body::Read { session, .. }
         | Body::Write { session, .. }
         | Body::Rename { session, .. }
+        | Body::Duplicate { session, .. }
         | Body::RefusesTakenNames { session }
         | Body::Conditions { session, .. }
         | Body::RemoveFile { session, .. }
@@ -176,6 +177,11 @@ fn answer(shared: &Shared, id: u64, body: Body, follows: &Receiver<Follow>) -> B
         }
         Body::Rename { from, to, .. } => Body::Did {
             result: s.rename(&from, &to).map_err(wire_err),
+        },
+        Body::Duplicate { from, to, dir, .. } => Body::Did {
+            result: s
+                .duplicate(&from, &to, dir, &|| flow.cancelled())
+                .map_err(wire_err),
         },
         Body::RefusesTakenNames { .. } => Body::Answer {
             result: Ok(s.refuses_taken_names()),

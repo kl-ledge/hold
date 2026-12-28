@@ -556,6 +556,29 @@ impl Session for Remote {
         })
     }
 
+    fn duplicate(
+        &self,
+        from: &str,
+        to: &str,
+        dir: bool,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(), RemoteError> {
+        let body = Body::Duplicate {
+            session: self.session,
+            from: from.to_string(),
+            to: to.to_string(),
+            dir,
+        };
+        match self
+            .link
+            .call(&body)
+            .and_then(|mut call| call.answer(cancelled))
+        {
+            Some(Body::Did { result }) => result.map_err(Into::into),
+            _ => Err(RemoteError::Lost),
+        }
+    }
+
     fn refuses_taken_names(&self) -> bool {
         matches!(
             self.ask(&Body::RefusesTakenNames {

@@ -471,3 +471,195 @@ fn a_file_sent_in_one_go_gives_back_its_sha256() {
         Some(sha2::Sha256::digest(b"bye").into())
     );
 }
+
+/// A bucket of its own on the service at `endpoint`, and a session on it.
+fn bucket_at(endpoint: &str, name: &str) -> (std::sync::Arc<dyn Session>, String) {
+    static N: AtomicU64 = AtomicU64::new(0);
+    let b = format!(
+        "{name}-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    );
+    make_bucket_at(endpoint, &b);
+    let s = S3
+        .connect(
+            &connection_at(endpoint, ""),
+            Some(&secret()),
+            None,
+            &mut |_| {},
+        )
+        .expect("the service opens");
+    (s, b)
+}
+
+/// Puts `key` in `b` with the SDK, with the metadata `mtime` F5 writes.
+fn put_kept(endpoint: &str, b: &str, key: &str, bytes: &[u8]) {
+    sdk_at(endpoint, |c| async move {
+        c.put_object()
+            .bucket(b)
+            .key(key)
+            .metadata("mtime", "1766880000000")
+            .content_type("image/jpeg")
+            .body(bytes.to_vec().into())
+            .send()
+            .await
+            .expect("object put");
+    });
+}
+
+/// What `key` holds in `b`, its metadata `mtime` and its type; `None` when there is none.
+fn object(endpoint: &str, b: &str, key: &str) -> Option<(Vec<u8>, Option<String>, Option<String>)> {
+    let mut out = None;
+    let slot = &mut out;
+    sdk_at(endpoint, |c| async move {
+        if let Ok(o) = c.get_object().bucket(b).key(key).send().await {
+            let mtime = o.metadata().and_then(|m| m.get("mtime").cloned());
+            let kind = o.content_type().map(str::to_string);
+            let bytes = o.body.collect().await.unwrap().into_bytes().to_vec();
+            *slot = Some((bytes, mtime, kind));
+        }
+    });
+    out
+}
+
+/// Shift F5 on the service at `endpoint`: a file and a folder, kept as they are, never over a
+/// name taken. `full_marker`: the folder's marker `photos/` holds bytes (MinIO keeps them; a
+/// gateway on a disk's folders cannot). An object and a prefix of the same name need real S3:
+/// MinIO then lists only the object, even recursively, and a disk cannot hold the two; the
+/// engine says which one is copied (`dir`).
+fn duplicates_on(endpoint: &str, full_marker: bool) {
+    let (s, b) = bucket_at(endpoint, "dupliquer");
+    put_kept(endpoint, &b, "a.jpg", b"photo");
+    let marker: &[u8] = if full_marker { b"le marqueur" } else { b"" };
+    put_kept(endpoint, &b, "photos/", marker);
+    put_kept(endpoint, &b, "photos/1.jpg", b"un");
+    put_kept(endpoint, &b, "photos/2026/2.jpg", b"deux");
+    let at = |key: &str| format!("/{b}/{key}");
+    let none = &|| false;
+
+    s.duplicate(&at("a.jpg"), &at("a (2).jpg"), false, none)
+        .unwrap();
+    let kept = Some((
+        b"photo".to_vec(),
+        Some("1766880000000".to_string()),
+        Some("image/jpeg".to_string()),
+    ));
+    assert_eq!(
+        object(endpoint, &b, "a (2).jpg"),
+        kept,
+        "the object as it is"
+    );
+    assert_eq!(
+        s.duplicate(&at("a.jpg"), &at("a (2).jpg"), false, none),
+        Err(RemoteError::Exists)
+    );
+    assert_eq!(
+        s.duplicate(&at("a.jpg"), &at("photos"), false, none),
+        Err(RemoteError::Exists),
+        "a folder there"
+    );
+    assert_eq!(
+        s.duplicate(&at("rien.jpg"), &at("rien (2).jpg"), false, none),
+        Err(RemoteError::NotFound)
+    );
+
+    // the folder: every object of its prefix, its marker with them
+    s.duplicate(&at("photos"), &at("photos (2)"), true, none)
+        .unwrap();
+    assert_eq!(
+        object(endpoint, &b, "photos (2)/1.jpg").map(|o| o.0),
+        Some(b"un".to_vec())
+    );
+    assert_eq!(
+        object(endpoint, &b, "photos (2)/2026/2.jpg").map(|o| o.0),
+        Some(b"deux".to_vec())
+    );
+    if full_marker {
+        assert_eq!(
+            object(endpoint, &b, "photos (2)/").map(|o| o.0),
+            Some(b"le marqueur".to_vec())
+        );
+    }
+    let listed = names(&list(&*s, &at("photos (2)")).unwrap());
+    assert_eq!(listed, ["1.jpg", "2026/"]);
+    assert_eq!(
+        s.duplicate(&at("photos"), &at("photos (2)"), true, none),
+        Err(RemoteError::Exists),
+        "a folder there"
+    );
+    assert_eq!(
+        s.duplicate(&at("photos"), &at("a.jpg"), true, none),
+        Err(RemoteError::Exists),
+        "an object there"
+    );
+    assert_eq!(
+        object(endpoint, &b, "a.jpg").map(|o| o.0),
+        Some(b"photo".to_vec())
+    );
+}
+
+#[test]
+#[ignore = "needs MinIO: tools/remote-test/up.sh"]
+fn shift_f5_copies_on_minio_as_it_is_never_over_a_name() {
+    duplicates_on(ENDPOINT, true);
+}
+
+#[test]
+#[ignore = "needs MinIO: tools/remote-test/up.sh"]
+fn shift_f5_copies_on_versity_as_it_is_never_over_a_name() {
+    duplicates_on(IF_MATCH_ENDPOINT, false);
+}
+
+/// An object over the limit of one request copies in parts, kept as it is (here the limit is
+/// 1 MiB and the parts 5 MiB, MinIO's least: S3's are 5 GiB and 512 MiB).
+fn duplicates_in_parts_on(endpoint: &str) {
+    hold_s3::s3::copy_in_parts_above(1 << 20, 5 << 20);
+    let (s, b) = bucket_at(endpoint, "parties");
+    let big: Vec<u8> = (0..(12 * 1024 * 1024u32))
+        .map(|i| (i % 251) as u8)
+        .collect();
+    put_kept(endpoint, &b, "gros.bin", &big);
+    s.duplicate(
+        &format!("/{b}/gros.bin"),
+        &format!("/{b}/gros (2).bin"),
+        false,
+        &|| false,
+    )
+    .unwrap();
+    let (bytes, mtime, kind) = object(endpoint, &b, "gros (2).bin").expect("the copy");
+    assert!(bytes == big, "the same bytes");
+    assert_eq!(mtime.as_deref(), Some("1766880000000"));
+    assert_eq!(kind.as_deref(), Some("image/jpeg"));
+    assert_eq!(
+        s.duplicate(
+            &format!("/{b}/gros.bin"),
+            &format!("/{b}/gros (2).bin"),
+            false,
+            &|| false
+        ),
+        Err(RemoteError::Exists)
+    );
+    // (cancelled before it starts: nothing is made)
+    assert_eq!(
+        s.duplicate(
+            &format!("/{b}/gros.bin"),
+            &format!("/{b}/gros (3).bin"),
+            false,
+            &|| true
+        ),
+        Err(RemoteError::Cancelled)
+    );
+    assert_eq!(object(endpoint, &b, "gros (3).bin"), None);
+}
+
+#[test]
+#[ignore = "needs MinIO: tools/remote-test/up.sh"]
+fn a_big_object_copies_in_parts_on_minio() {
+    duplicates_in_parts_on(ENDPOINT);
+}
+
+#[test]
+#[ignore = "needs MinIO: tools/remote-test/up.sh"]
+fn a_big_object_copies_in_parts_on_versity() {
+    duplicates_in_parts_on(IF_MATCH_ENDPOINT);
+}

@@ -141,6 +141,56 @@ fn a_rename_on_the_server_never_takes_a_name_that_is_there() {
 }
 
 #[test]
+fn shift_f5_on_the_server_copies_there_under_the_free_name_never_over_one_taken() {
+    let s = setup(true);
+    let file = Source::new(&at("/var/www"), "index.html", false);
+    let folder = Source::new(&at("/var/www"), "site", true);
+    // (several: each under its free name, as on the disk)
+    let outcome = s.ops.run(
+        &Work::Duplicate {
+            sources: vec![file.clone(), folder],
+            name: None,
+        },
+        &ctl(),
+    );
+    assert_eq!(outcome.failed.len(), 0, "{:?}", outcome.failed);
+    assert_eq!(
+        outcome.done,
+        vec![
+            Done::Copied {
+                from: at("/var/www/index.html"),
+                to: at("/var/www/index (2).html"),
+                made: None,
+            },
+            Done::Copied {
+                from: at("/var/www/site"),
+                to: at("/var/www/site (2)"),
+                made: None,
+            },
+        ]
+    );
+    assert_eq!(outcome.seen.len(), 2, "seen, for Ctrl Z");
+    assert_eq!(s.server.file("/var/www/index (2).html").unwrap(), b"<html>");
+    assert_eq!(s.server.file("/var/www/site (2)/a.txt").unwrap(), b"a");
+    assert_eq!(s.server.file("/var/www/index.html").unwrap(), b"<html>");
+
+    // (one, named in the window; a name taken is refused, never replaced)
+    let named = |name: &str| Work::Duplicate {
+        sources: vec![file.clone()],
+        name: Some(name.into()),
+    };
+    let outcome = s.ops.run(&named("accueil.html"), &ctl());
+    assert!(matches!(outcome.done[..], [Done::Copied { .. }]));
+    assert_eq!(s.server.file("/var/www/accueil.html").unwrap(), b"<html>");
+    s.server.put("/var/www/old.html", b"old");
+    let outcome = s.ops.run(&named("old.html"), &ctl());
+    assert!(outcome.done.is_empty());
+    assert_eq!(outcome.failed.len(), 1);
+    assert_eq!(s.server.file("/var/www/old.html").unwrap(), b"old");
+    assert!(s.disk.ran.lock().unwrap().is_empty());
+}
+
+#[test]
 fn a_new_folder_and_a_new_file_are_made_on_the_server() {
     let s = setup(true);
     let outcome = s.ops.run(

@@ -545,6 +545,24 @@ impl Core {
             .unwrap_or_default()
     }
 
+    /// Shift F5 in a folder of a server that cannot copy on itself (SFTP, FTP): the alert line
+    /// says so, word for word from the spec, and nothing opens.
+    fn refused_duplicate(&mut self, p: usize, t: usize) -> bool {
+        use crate::remote::kind::refusal;
+        use crate::remote::{RemoteKind, RemoteLocation};
+        let Some(at) = RemoteLocation::from_path(self.tab(p, t).path()) else {
+            return false;
+        };
+        if at.kind == RemoteKind::S3 {
+            return false;
+        }
+        let name = self
+            .any_connection(at.connection)
+            .map_or_else(String::new, |c| c.name.clone());
+        self.say(p, t, &refusal::duplicate(&name));
+        true
+    }
+
     /// The keys of lot 3, on the active pane (from [`act`](Self::act)).
     pub(super) fn op_action(&mut self, action: Action, fx: &mut Effects) {
         let (p, t) = self.active();
@@ -568,6 +586,8 @@ impl Core {
                 self.open_delete(p, t, permanent, fx);
             }
             Action::DeletePermanent => self.open_delete(p, t, true, fx),
+            // (on a server, only S3 duplicates: spec « Ce qui change selon le type »)
+            Action::Duplicate if self.refused_duplicate(p, t) => {}
             Action::Duplicate => {
                 let sources = self.selection(p, t);
                 match sources.as_slice() {
