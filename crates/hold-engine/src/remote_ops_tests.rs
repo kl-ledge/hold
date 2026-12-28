@@ -141,6 +141,30 @@ fn a_rename_on_the_server_never_takes_a_name_that_is_there() {
 }
 
 #[test]
+fn a_rename_that_left_the_old_one_keeps_it_unless_only_its_case_changed() {
+    let s = setup(true);
+    s.server.rename_keeps_old();
+    let work = Work::Rename {
+        from: at("/var/www/index.html"),
+        to: at("/var/www/accueil.html"),
+    };
+    let outcome = s.ops.run(&work, &ctl());
+    assert!(matches!(outcome.done[..], [Done::Renamed { .. }]));
+    assert_eq!(outcome.kept_sources, [at("/var/www/index.html")]);
+    // (on a server that ignores the case, the old name finds the file renamed: not kept)
+    let work = Work::Rename {
+        from: at("/var/www/accueil.html"),
+        to: at("/var/www/Accueil.html"),
+    };
+    let outcome = s.ops.run(&work, &ctl());
+    assert!(
+        outcome.kept_sources.is_empty(),
+        "{:?}",
+        outcome.kept_sources
+    );
+}
+
+#[test]
 fn shift_f5_on_the_server_copies_there_under_the_free_name_never_over_one_taken() {
     let s = setup(true);
     let file = Source::new(&at("/var/www"), "index.html", false);

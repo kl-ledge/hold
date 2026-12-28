@@ -605,6 +605,8 @@ pub struct MemoryTree {
     read_tags: BTreeMap<String, String>,
     /// How long its copies on the server take (Shift F5): a long one says nothing meanwhile.
     duplicate_takes: Option<std::time::Duration>,
+    /// Its renames copy and leave the old one where it is (S3 without `If-Match`).
+    rename_keeps_old: bool,
     /// The next write in place is made, then its answer is lost (the connection cut just
     /// after the service applied it).
     answer_lost: bool,
@@ -710,6 +712,11 @@ impl MemoryRemote {
     /// [`set_health`](Self::set_health) mends it).
     pub fn cut_at(&self, bytes: u64) {
         lock(&self.tree).cut_at = Some(bytes);
+    }
+
+    /// Its renames copy and leave the old one (S3 without `If-Match`).
+    pub fn rename_keeps_old(&self) {
+        lock(&self.tree).rename_keeps_old = true;
     }
 
     /// Its next write in place is made, and its answer lost.
@@ -962,7 +969,10 @@ impl Session for MemorySession {
             .cloned()
             .collect();
         for old in moved {
-            let item = tree.items.remove(&old).flatten();
+            let item = match tree.rename_keeps_old {
+                true => tree.items.get(&old).cloned().flatten(),
+                false => tree.items.remove(&old).flatten(),
+            };
             let new = format!("{to}{}", &old[from.len()..]);
             if let Some(date) = tree.modified.remove(&old) {
                 tree.modified.insert(new.clone(), date);
