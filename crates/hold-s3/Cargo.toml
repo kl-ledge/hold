@@ -6,8 +6,8 @@ license.workspace = true
 publish.workspace = true
 
 # hold-s3.exe, Hold's S3 component (the owner's choice, 2026-12-27): the AWS SDK and the S3
-# sessions run here, a program of their own that the installer adds when « Connexions S3 » is
-# ticked, never in hold.exe. hold.exe starts it and speaks to it on its stdin and stdout
+# sessions run here, a program of their own that the installer always puts beside hold.exe,
+# never in hold.exe. hold.exe starts it and speaks to it on its stdin and stdout
 # (hold_remote::companion).
 
 [[bin]]

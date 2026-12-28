@@ -583,7 +583,7 @@ pub fn setup(app: &mut App, started: Instant, asked: OpenRequest) -> tauri::Resu
 }
 
 /// The programs of the kinds Hold carries apart, beside hold.exe: hold-s3.exe, which the
-/// installer adds when « Connexions S3 » is ticked (the S3 component).
+/// installer always puts there (the S3 component).
 struct Components {
     s3: Option<std::path::PathBuf>,
 }

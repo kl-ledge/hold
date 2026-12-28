@@ -1,7 +1,9 @@
 //! The kinds Hold carries in a program of their own (the owner's choice, 2026-12-27): S3 runs in
-//! hold-s3.exe, which the installer adds when « Connexions S3 » is ticked. Without it, S3 stays
+//! hold-s3.exe, which the installer always puts beside hold.exe. One missing is a fault (a file
+//! removed or quarantined), said as a silent one ([`CHOSEN_AT_INSTALL`]); the scene where S3 stays
 //! listed but cannot be chosen nor opened (maquette `sources-distantes/composant-s3`, validated by
-//! the owner on 2026-12-27 at 11:23Z); present but silent, it is said after a try only.
+//! the owner on 2026-12-27 at 11:23Z) waits for an installer's box. Present but silent, it is said
+//! after a try only.
 
 use serde::{Deserialize, Serialize};
 

@@ -1,5 +1,5 @@
 //! A kind Hold carries in a program of its own, beside hold.exe (the owner's choice,
-//! 2026-12-27: S3 in hold-s3.exe, which the installer adds when « Connexions S3 » is ticked).
+//! 2026-12-27: S3 in hold-s3.exe, which the installer always puts beside hold.exe).
 //! [`Companion`] is the [`RemoteSource`] hold.exe uses for it: it starts the program at the
 //! first connection, speaks to it on its stdin and stdout ([`wire`]), and starts it again at the
 //! next connection if it died. Its sessions are the program's, carried over the wire.
