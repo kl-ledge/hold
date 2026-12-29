@@ -819,6 +819,21 @@ test("« Créer » and « Dupliquer » show the new connection before the snapsh
   delete forms.c8;
 });
 
+test.each(["saved", "abandoned"])("text typed before « Dupliquer » answers keeps the page, the copy in the list (%s)", async (how) => {
+  let answer: () => void = () => {};
+  duplicated.id = new Promise<string>((resolve) => (answer = () => resolve("c8"))) as never;
+  await shown();
+  await open("depot");
+  if (how === "abandoned") fireEvent.change(nameField()!, { target: { value: "depot modifié" } });
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Dupliquer" })));
+  if (how === "abandoned") await act(async () => fireEvent.click(screen.getByRole("button", { name: "Abandonner" })));
+  fireEvent.change(nameField()!, { target: { value: "tapé depuis" } });
+  await act(async () => answer());
+  expect(nameField()!.value).toBe("tapé depuis");
+  expect(screen.getByRole("button", { name: "Appliquer" })).toHaveProperty("disabled", false);
+  duplicated.id = null;
+});
+
 test("« Annuler » unticks « Oublier le mot de passe … » (review-qa2 m1)", async () => {
   keptBy["\\\\srv\\depot"] = "SRV\\ancien";
   await shown();

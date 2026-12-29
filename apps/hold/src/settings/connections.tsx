@@ -5,7 +5,7 @@ import { send } from "../lib/send";
 import { ConnectionDeleteDialog } from "../views/ConnectionDeleteDialog";
 import { keepFocus, tabWithin } from "../views/modalKeys";
 import type { ConnectionsView, FieldError, FormAnswer, FormField, RemoteKind, SettingsGo, Span } from "../lib/snapshot";
-import { AddBastionDialog, BastionPane, BastionsSection, type BastionHandle } from "./bastions";
+import { AddBastionDialog, BastionList, BastionPane, type BastionHandle } from "./bastions";
 import { alertText, Mono } from "./formParts";
 import { BastionField, useRoute } from "./via";
 import {
@@ -26,7 +26,7 @@ import {
   ftpAccountOf,
 } from "./connectionDraft";
 import { NEW_NAME, ConnectionForm } from "./connectionForm";
-import { ConnectionList, ConnectionTabs, ListHead, ONCE, type ConnectionsTab } from "./connectionList";
+import { ConnectionList, ConnectionTabs, ONCE, type ConnectionsTab } from "./connectionList";
 import { useFolds } from "./folderActions";
 
 /** Section Connexions' lead, no longer drawn (mockup `Reglages.dc.html`, without « Importer depuis Total Commander », abandoned on 2026-12-25). */
@@ -69,14 +69,11 @@ export type Page =
   | { at: "list"; tab: ConnectionsTab }
   /** `folder`: the one the new connection goes in. */
   | { at: "type"; folder: string | null }
-  /** `id`: `null` for a new one, started in `folder`. */
-  | { at: "connection"; id: string | null; folder?: string | null }
+  /** `id`: `null` for a new one, started in `folder`. `from`: the bastion it was opened from, to go back to. */
+  | { at: "connection"; id: string | null; folder?: string | null; from?: string }
   | { at: "bastion"; id: string };
 
-/** The button that adds, in either list: it has the keyboard when no row has. */
-const ADD = ".hold-conn-new:not(:disabled), .hold-bast-add:not(:disabled)";
-
-/** What has the keyboard in a list: the row of `what`, « Nouvelle connexion » (`add`) or the tab; `on`, once it has it. */
+/** What has the keyboard in a list: the row of `what`, the button that adds (`add`) or the tab; `on`, once it has it. */
 interface Landing {
   what: string;
   on: HTMLElement | null;
@@ -164,6 +161,7 @@ export function ConnectionsSection({
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const pageRef = useRef<HTMLDivElement>(null);
+  const addBastionRef = useRef<HTMLButtonElement>(null);
   const panel = useId();
 
   const savedId = page.at === "connection" ? page.id : null;
@@ -253,11 +251,15 @@ export function ConnectionsSection({
     send("connection_test_clear", intents.connectionTestClear());
   };
 
-  /** The list a page came from, the keyboard on its row; `tab` for another list. */
-  const toList = (tab: ConnectionsTab = page.at === "bastion" ? "bastions" : "connections") => show({ at: "list", tab }, openId ?? "add");
+  // the bastion a connection's page was opened from
+  const from = page.at === "connection" ? page.from : undefined;
+  const cameFrom: ConnectionsTab = page.at === "bastion" || from !== undefined ? "bastions" : "connections";
+
+  /** The list a page came from, the keyboard on its row, or on the bastion it came from; `tab` for another list. */
+  const toList = (tab?: ConnectionsTab) => show({ at: "list", tab: tab ?? cameFrom }, (tab ? undefined : from) ?? openId ?? "add");
 
   /** The list of a connection or a bastion that is gone: its row, if it is still drawn, goes too. */
-  const toGone = () => show({ at: "list", tab: page.at === "bastion" ? "bastions" : "connections" });
+  const toGone = () => show({ at: "list", tab: cameFrom }, from);
 
   // the page just shown takes the keyboard (at the type's step from the start: 1 to 4 choose a card)
   useLayoutEffect(() => {
@@ -282,8 +284,9 @@ export function ConnectionsSection({
       return;
     }
     const tab = find('[role="tab"][aria-selected="true"]');
-    to.on =
-      to.what === "tab" ? tab : (find(`[data-id="${to.what}"]`) ?? (left && typed ? find(".hold-conn-filter input") : null) ?? find(ADD) ?? tab);
+    // (the list shown has one of the two buttons that add; a disabled one takes no keyboard)
+    const add = addBastionRef.current?.disabled === false ? addBastionRef.current : find(".hold-conn-new:not(:disabled)");
+    to.on = to.what === "tab" ? tab : (find(`[data-id="${to.what}"]`) ?? (left && typed ? find(".hold-conn-filter input") : null) ?? add ?? tab);
     to.on?.focus();
   }, [page, connections, folded, toggleFolder, filter]);
 
@@ -327,6 +330,8 @@ export function ConnectionsSection({
     show({ at: "connection", id });
   };
   const openBastion = (id: string) => leave(() => show({ at: "bastion", id }));
+  /** A connection that goes through `bastion`, opened from there: the way back is the bastions' tab. */
+  const openThrough = (id: string, bastion: string) => show({ at: "connection", id, from: bastion });
   // « Bastion »: the one an SFTP connection's form goes through, and the way it goes
   const via = typeof draft?.bastion === "string" ? draft.bastion : null;
   const route = useRoute(
@@ -399,6 +404,19 @@ export function ConnectionsSection({
   // the form as it is when an answer comes, not as it was sent
   const typed = useRef({ draft, password, waiting, forgetServer });
   typed.current = { draft, password, waiting, forgetServer };
+
+  /** The form is still the one of `was`; a password or a tick gone since (applied, or undone) is no loss. */
+  const unchanged = (was: typeof typed.current) => {
+    const now = typed.current;
+    return (
+      now.draft !== null &&
+      was.draft !== null &&
+      shape(now.draft) === shape(was.draft) &&
+      (now.password === was.password || now.password === "") &&
+      (now.forgetServer === was.forgetServer || !now.forgetServer) &&
+      now.waiting === was.waiting
+    );
+  };
 
   const answered = (answer: FormAnswer | null, then?: () => void) => {
     if (!answer) return;
@@ -492,12 +510,15 @@ export function ConnectionsSection({
     if (!savedId) return;
     leave(() => {
       const at = visit.current;
+      const was = typed.current;
       intents
         .connectionDuplicate(savedId)
         .then((id) => {
-          if (!id || visit.current !== at) return;
+          // (typed since: the page stays, the copy is in the list)
+          if (!id || visit.current !== at || !unchanged(was)) return;
           setFresh(id);
-          reach(id);
+          if (from === undefined) reach(id);
+          else openThrough(id, from);
         })
         .catch((error: unknown) => console.error("connection_duplicate failed", error));
     });
@@ -568,10 +589,17 @@ export function ConnectionsSection({
         />
       ) : page.at === "list" ? (
         <div key="bastions" ref={listRef} className="hold-conn-scroll" data-list>
-          <ListHead tabs={tabs("bastions")} />
-          <div role="tabpanel" id={panel} aria-labelledby={`${panel}-bastions`}>
-            <BastionsSection bastions={connections.bastions} locked={locked} onSelect={openBastion} onAdd={() => setAdding(true)} />
-          </div>
+          <BastionList
+            tabs={tabs("bastions")}
+            panel={panel}
+            bastions={connections.bastions}
+            connections={connections.list}
+            locked={locked}
+            addRef={addBastionRef}
+            onOpen={openBastion}
+            onAdd={() => setAdding(true)}
+            onConnection={openThrough}
+          />
         </div>
       ) : (
         <div key={formSeq} ref={pageRef} role="group" aria-label={pageName} tabIndex={-1} className="hold-conn-page">
@@ -584,14 +612,14 @@ export function ConnectionsSection({
               trial={connections.bastionTrial}
               locked={locked}
               handle={bastionForm}
-              onOpen={(id) => leave(() => reach(id))}
+              onOpen={(id) => leave(() => openThrough(id, bastionId))}
               onCancel={() => toList()}
               onGone={toGone}
             />
           ) : (
             <>
               <div className="hold-conn-scroll">
-                {backTo("Connexions")}
+                {backTo(from === undefined ? "Connexions" : "Bastions")}
                 {choosing && (
                   <>
                     <div className="hold-conn-type-head">

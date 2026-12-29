@@ -4,8 +4,6 @@ import type { BastionView, RouteView } from "../lib/snapshot";
 import { Combo, type ComboOption } from "./combo";
 import { BastionIcon, FormRow, Mono } from "./formParts";
 
-/** The list of the bastions, empty. */
-export const NO_BASTION = "Aucun bastion";
 /** The bastion chosen is no longer in the list, as Rust writes it in the connections' list. */
 const GONE = "Bastion introuvable";
 /** The choice of no bastion. */

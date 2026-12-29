@@ -2117,7 +2117,8 @@ LOT6["reglages-bastions-six"] = (s) => {
   LOT6["reglages-bastions"](s);
   for (const n of [3, 4, 5, 6]) {
     const b = { id: `b${n}`, name: `Bastion ${n}`, address: `alice@203.0.113.${n}`, auth: "agent" };
-    s.connections.bastions.push({ ...b, usedBy: [] });
+    // (the third leads to several connections)
+    s.connections.bastions.push({ ...b, usedBy: n === 3 ? ["c1", "c3", "c4", "c5"] : [] });
     s.bastionForms[b.id] = { ...s.bastionForms.b2, ...b };
   }
 };
@@ -2231,7 +2232,8 @@ const bastionScenes = () => {
     },
     introuvable: { ops: "reglages-bastions-introuvable", act: { steps: [['[data-id="c3"]']] } },
     vide: { ops: "reglages-bastions-vide", act: { steps: [tab] } },
-    six: { ops: "reglages-bastions-six", act: { steps: [tab, ['.hold-bast [data-id="b5"]']] } },
+    liste: { act: { steps: [tab] } },
+    six: { ops: "reglages-bastions-six", act: { steps: [tab] } },
   };
   return Object.entries(scenes).flatMap(([name, { ops = "reglages-bastions", act }]) =>
     [

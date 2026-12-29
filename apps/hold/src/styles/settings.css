@@ -2505,27 +2505,6 @@ h1.hold-conn-title {
 }
 
 /* Bastions (mockup sources-distantes/bastions) */
-.hold-bast-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin: 16px 0 8px;
-  font-size: 14px;
-  font-weight: 600;
-}
-.hold-settings .hold-bast-add {
-  height: 24px;
-  padding: 0 8px;
-  border-radius: 6px;
-  background: var(--at-raise);
-  color: var(--at-ink);
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: 0;
-  text-transform: none;
-  white-space: nowrap;
-}
-.hold-settings .hold-bast-add:disabled,
 .hold-settings .hold-conn-button[aria-disabled="true"] {
   opacity: 0.45;
 }
@@ -2535,21 +2514,54 @@ h1.hold-conn-title {
   stroke: currentColor;
   stroke-width: 1.8;
 }
-.hold-bast-used {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  min-width: 0;
-  padding-top: 7px;
+/* The tab « Bastions » (mockup `reglages-connexions`, #A.3.b): a sentence, then a block for each bastion */
+.hold-bast-what {
+  margin: 14px 0 0;
+  color: var(--at-ink2);
 }
-.hold-settings .hold-bast-used button {
+.hold-bast-block {
+  margin-top: 12px;
+}
+.hold-bast-auth {
+  flex: none;
+  color: var(--at-ink2);
+}
+.hold-bast-leads {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 7px 16px;
+  box-sizing: border-box;
+  border-top: 1px solid var(--at-line);
+  color: var(--at-ink2);
+}
+.hold-settings .hold-bast-leads button {
   max-width: 100%;
-  text-align: left;
-  overflow-wrap: anywhere;
-  text-decoration: underline;
-  text-decoration-color: var(--at-line2);
-  text-underline-offset: 3px;
+  height: 26px;
+  padding: 0 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 7px;
+  background: var(--at-raise);
+  color: var(--at-ink);
+}
+/* a bastion's page: the rows of the connections that go through it, in their card */
+.hold-bast-free {
+  margin: 0;
+  padding: 14px 16px;
+  color: var(--at-ink2);
+}
+.hold-form-box > .hold-conn-row:first-child {
+  border-radius: 11px 11px 0 0;
+}
+.hold-form-box > .hold-conn-row:last-child {
+  border-radius: 0 0 11px 11px;
+}
+.hold-form-box > .hold-conn-row:only-child {
+  border-radius: 11px;
 }
 /* The windows and the menus shared with the panes, whose own buttons `.hold-settings button` would strip */
 .hold-settings .hold-modal-button {

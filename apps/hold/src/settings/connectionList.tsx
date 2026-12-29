@@ -348,9 +348,7 @@ export function ConnectionList({
           </span>
         )}
       </span>
-      <svg aria-hidden="true" className="hold-conn-go" width="16" height="16" viewBox="0 0 24 24">
-        <path d="M9 6l6 6-6 6" />
-      </svg>
+      <GoIcon />
     </button>
   );
 
@@ -545,12 +543,21 @@ export function ConnectionList({
   );
 }
 
+/** The chevron at the end of a row that opens a page. */
+export function GoIcon() {
+  return (
+    <svg aria-hidden="true" className="hold-conn-go" width="16" height="16" viewBox="0 0 24 24">
+      <path d="M9 6l6 6-6 6" />
+    </svg>
+  );
+}
+
 /**
  * A kind's icon (mockup's list).
  * @param props - `kind`.
  * @returns The icon.
  */
-function KindIcon({ kind }: { kind: RemoteKind }) {
+export function KindIcon({ kind }: { kind: RemoteKind }) {
   const paths: Record<RemoteKind, ReactNode> = {
     smb: (
       <>

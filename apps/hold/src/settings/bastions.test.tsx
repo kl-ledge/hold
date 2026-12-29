@@ -62,6 +62,10 @@ vi.mock("../lib/ipc", () => ({
     connectionTestClear: () => (calls.push(["connectionTestClear"]), Promise.resolve()),
     connectionApply: (id: string, form: unknown) => (calls.push(["connectionApply", id, form]), rust.connectionApply()),
     connectionCreate: (form: unknown) => (calls.push(["connectionCreate", form]), rust.connectionCreate()),
+    connectionDuplicate: () => Promise.resolve("c9"),
+    connectionDeleteQuestion: () => Promise.resolve("Supprimer ?"),
+    connectionDeleteForget: () => Promise.resolve(null),
+    connectionDelete: (id: string) => (calls.push(["connectionDelete", id]), Promise.resolve()),
     connectionTest: (form: unknown) => (calls.push(["connectionTest", form]), Promise.resolve()),
     s3Profiles: () => Promise.resolve([]),
     connectionRoute: (form: Record<string, unknown>) => (calls.push(["route", form]), rust.route(form)),
@@ -214,9 +218,15 @@ const press = async (el: HTMLElement) => {
   await click(el);
 };
 const button = (name: string, box: HTMLElement = document.body) => within(box).getByRole("button", { name });
+/** Under the tabs of « Bastions ». */
+const SENTENCE = "Un bastion est un serveur SSH par lequel Hold passe pour en atteindre d’autres.";
+/** A bastion's block in the tab. */
+const block = (name: string) => row(name).closest<HTMLElement>(".hold-bast-block")!;
+/** A card of a page, by its title. */
+const card = (name: string) => screen.getByRole("region", { name });
 const adding = () => screen.getByRole("dialog", { name: "Ajouter un bastion" });
 /** « Ajouter un bastion », from the bastions' tab. */
-const openAdd = () => click(button("Ajouter…"));
+const openAdd = () => click(button("Ajouter un bastion"));
 /** What a screen reader says of a field, by the ids it names. */
 const accessible = (el: Element) => {
   const said = (attribute: string) =>
@@ -694,12 +704,12 @@ test("the list says the bastion of a connection, and its kind", async () => {
 
 test("« Ajouter un bastion » sends its fields, and « Annuler » gives the keyboard back", async () => {
   await shown({}, "bastions");
-  button("Ajouter…").focus();
+  button("Ajouter un bastion").focus();
   await openAdd();
   expect(screen.getByText("Il restera dans la liste, pour vos autres connexions.")).toBeTruthy();
   expect(document.activeElement).toBe(within(adding()).getByLabelText("Nom"));
   await click(button("Annuler", adding()));
-  expect(document.activeElement).toBe(button("Ajouter…"));
+  expect(document.activeElement).toBe(button("Ajouter un bastion"));
   await openAdd();
   await type("Nom", "Bastion client", adding());
   await type("Adresse", "alice@203.0.113.20", adding());
@@ -749,7 +759,7 @@ test("« Ajouter » is off while it is sending, and sends once", async () => {
 
 test("the test's question is over the window: Échap closes it alone and lets the test go", async () => {
   const { now, closed } = await shown({}, "bastions");
-  button("Ajouter…").focus();
+  button("Ajouter un bastion").focus();
   await openAdd();
   await click(button("Tester", adding()));
   await now({ bastionTrial: asks(hostNew) });
@@ -767,7 +777,7 @@ test("the test's question is over the window: Échap closes it alone and lets th
   await key("Escape");
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(closed).not.toHaveBeenCalled();
-  expect(document.activeElement).toBe(button("Ajouter…"));
+  expect(document.activeElement).toBe(button("Ajouter un bastion"));
 });
 
 test("the key trusted, then the secret: it leaves the view as it is sent", async () => {
@@ -835,10 +845,11 @@ test("Tab stays in the window, and what is typed in it is not the connection's",
 
 // ---- the section ----
 
-test("no bastion: « Aucun bastion » and « Ajouter… », which opens the page of the new one", async () => {
+test("no bastion: the sentence and « Ajouter un bastion », which opens the page of the new one", async () => {
   const { now } = await shown({ bastions: [], bastionsFolded: true }, "bastions");
-  expect(document.querySelector(".hold-bast .hold-conn-none")!.textContent).toBe("Aucun bastion");
-  await click(button("Ajouter…"));
+  expect(screen.getByRole("tabpanel").textContent).toBe(SENTENCE);
+  expect(rows()).toHaveLength(0);
+  await openAdd();
   bastionForms.b3 = { ...bastionForms.b2!, id: "b3", name: "Bastion client" };
   await click(button("Ajouter", adding()));
   // (shown before the snapshot has it)
@@ -868,13 +879,18 @@ test("the bastions by their keys: ↑ ↓ from a row to the next without opening
 
 // ---- a bastion's page ----
 
-test("a bastion's form: its fields, the host's key, « Utilisé par » and its links", async () => {
+test("a bastion's page: its cards, the host's key, and the connections that go through it", async () => {
   rust.hostKey = { key: "ED25519 SHA256:k3J0wqQ8m2vZx9TfL4bN7cR1yU6pE5sA0dH8gK2jW3o", help: "Lue dans C:\\Users\\Alice\\.ssh\\known_hosts." };
   await shown({}, "bastions");
   await click(row("Bastion test"));
-  expect(document.querySelector(".hold-bast-used")!.textContent).toBe("Aucune connexion");
+  expect(card("Connexions qui passent par lui").textContent).toContain("Aucune pour l’instant.");
   await goBack();
   await click(row("Bastion prod"));
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Bastion prod");
+  expect(within(card("Serveur")).getByLabelText("Nom")).toHaveProperty("value", "Bastion prod");
+  expect(within(card("Serveur")).getByLabelText("Adresse")).toBeTruthy();
+  expect(within(card("Identification")).getByRole("radiogroup")).toBeTruthy();
+  expect(within(card("Identification")).getByLabelText("Empreinte de l’hôte")).toBeTruthy();
   expect(screen.getByLabelText("Adresse")).toHaveProperty("value", "alice@bastion.exemple.fr");
   expect(screen.getByText("Utilisateur, hôte et port (22 par défaut). Un nom de ~/.ssh/config marche aussi.")).toBeTruthy();
   expect(screen.getByLabelText("Empreinte de l’hôte")).toHaveProperty("value", rust.hostKey.key);
@@ -891,7 +907,7 @@ test("a bastion's form: its fields, the host's key, « Utilisé par » and its l
   expect(document.activeElement).toBe(row("Bastion prod"));
   await click(row("Bastion prod"));
   expect(screen.getByLabelText("Adresse")).toHaveProperty("value", "alice@bastion.exemple.fr");
-  await click(button("srv-rapports"));
+  await click(row("srv-rapports"));
   expect(screen.getByLabelText("Nom")).toHaveProperty("value", "srv-rapports");
 });
 
@@ -1064,20 +1080,10 @@ test("the tab folds no more: the setting is another Hold's to write", async () =
   await shown({ bastionsFolded: true }, "bastions");
   expect(rows()).toHaveLength(2);
   await click(row("Bastion prod"));
-  expect(names()).not.toContain("settings");
-});
-
-test("a link of « Utilisé par » opens the connection; back on the list the keyboard is on its row, its folded folder open", async () => {
-  await shown({ groups: ["Travail"], list: view.list.map((c) => (c.id === "c2" ? { ...c, group: "Travail" } : c)) });
   await goBack();
-  await click(screen.getByText("Travail"));
-  expect(screen.queryByText("srv-rapports")).toBeNull();
+  await click(screen.getByRole("tab", { name: /^Connexions/ }));
   await toBastions();
-  await click(row("Bastion prod"));
-  await click(button("srv-rapports"));
-  expect(screen.getByLabelText("Nom")).toHaveProperty("value", "srv-rapports");
-  await goBack();
-  expect(document.activeElement).toBe(row("srv-rapports"));
+  expect(names()).not.toContain("settings");
 });
 
 test("a bastion used by one connection: the sentence is singular", async () => {
@@ -1118,5 +1124,132 @@ test("a bastion free is deleted once confirmed", async () => {
   await click(button("Supprimer", box()));
   expect(last("delete")).toEqual(["delete", "b2"]);
   // (its row goes with the next snapshot: the keyboard is not on it)
-  expect(document.activeElement).toBe(button("Ajouter…"));
+  expect(document.activeElement).toBe(button("Ajouter un bastion"));
+});
+
+// ---- the tab « Bastions » ----
+
+test("two tabs with their counts; ← → go from one to the other, the keyboard on the tab", async () => {
+  await shown({}, "bastions");
+  const tab = (name: string) => screen.getByRole("tab", { name });
+  expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Connexions · 5", "Bastions · 2"]);
+  expect(screen.queryByRole("searchbox", { name: "Filtrer" })).toBeNull();
+  tab("Bastions · 2").focus();
+  await key("ArrowLeft");
+  expect(document.activeElement).toBe(tab("Connexions · 5"));
+  expect(screen.getByRole("searchbox", { name: "Filtrer" })).toBeTruthy();
+  await key("ArrowRight");
+  expect(document.activeElement).toBe(tab("Bastions · 2"));
+  expect(screen.getByRole("tabpanel").textContent).toContain(SENTENCE);
+});
+
+test("each bastion's block: name, address, sign-in, and the connections it leads to", async () => {
+  const twins = [...view.list, { ...conn("c7", "srv-rapports", "sftp", "Bastion prod"), address: "bob@192.0.2.4" }];
+  await shown(
+    {
+      list: twins,
+      bastions: [
+        { ...view.bastions[0]!, usedBy: ["c2", "c7"] },
+        view.bastions[1]!,
+        { id: "b3", name: "Bastion labo", address: "alice@203.0.113.3", auth: "agent", usedBy: [] },
+      ],
+    },
+    "bastions",
+  );
+  const head = (name: string) => [".hold-conn-name", ".hold-conn-addr", ".hold-bast-auth"].map((c) => row(name).querySelector(c)!.textContent);
+  expect(head("Bastion prod")).toEqual(["Bastion prod", "alice@bastion.exemple.fr", "Clé"]);
+  expect(head("Bastion test")[2]).toBe("Mot de passe");
+  expect(head("Bastion labo")[2]).toBe("Agent SSH");
+  const prod = block("Bastion prod");
+  expect(prod.textContent).toContain("Mène à");
+  const leads = within(prod).getAllByRole("button", { name: "srv-rapports" });
+  expect(leads.map((b) => b.title)).toEqual(["srv-rapports.exemple.lan", "bob@192.0.2.4"]);
+  expect(block("Bastion test").textContent).toContain("Aucune connexion ne passe par lui.");
+  expect(block("Bastion test").textContent).not.toContain("Mène à");
+});
+
+test.each(["‹ Bastions", "Annuler", "Échap"])("a connection opened from a block goes back to the tab by %s, on its bastion", async (way) => {
+  await shown({}, "bastions");
+  await click(within(block("Bastion prod")).getByRole("button", { name: "srv-rapports" }));
+  expect(screen.getByLabelText("Nom")).toHaveProperty("value", "srv-rapports");
+  expect(document.querySelector(".hold-conn-back")!.textContent).toBe("Bastions");
+  if (way === "Annuler") await click(button("Annuler"));
+  else if (way === "Échap") await key("Escape");
+  else await goBack();
+  expect(screen.getByRole("tab", { name: "Bastions · 2" }).getAttribute("aria-selected")).toBe("true");
+  expect(document.activeElement).toBe(row("Bastion prod"));
+  // and one opened from the list still goes back to it
+  await click(screen.getByRole("tab", { name: /^Connexions/ }));
+  await click(row("srv-rapports"));
+  expect(document.querySelector(".hold-conn-back")!.textContent).toBe("Connexions");
+  await goBack();
+  expect(document.activeElement).toBe(row("srv-rapports"));
+});
+
+test("a connection opened from a bastion's page goes back to the tab, on that bastion; changed, it asks first", async () => {
+  await shown({ bastions: [view.bastions[1]!, view.bastions[0]!] }, "bastions");
+  await click(row("Bastion prod"));
+  await click(row("srv-rapports"));
+  await type("Nom", "srv-rapports 2");
+  await goBack();
+  await click(button("Abandonner"));
+  expect(document.activeElement).toBe(row("Bastion prod"));
+});
+
+test("a connection opened from a block and deleted goes back to that bastion", async () => {
+  await shown({}, "bastions");
+  await click(within(block("Bastion prod")).getByRole("button", { name: "srv-rapports" }));
+  await click(button("Supprimer…"));
+  await click(button("Supprimer", screen.getByRole("alertdialog")));
+  expect(document.activeElement).toBe(row("Bastion prod"));
+});
+
+test("« Dupliquer » keeps the way back to the bastions", async () => {
+  forms.c9 = sftp("c9", "srv-rapports (2)", "srv-rapports.exemple.lan", { bastion: "b1" });
+  try {
+    await shown({}, "bastions");
+    await click(within(block("Bastion prod")).getByRole("button", { name: "srv-rapports" }));
+    await click(button("Dupliquer"));
+    expect(screen.getByLabelText("Nom")).toHaveProperty("value", "srv-rapports (2)");
+    await goBack();
+    expect(document.activeElement).toBe(row("Bastion prod"));
+  } finally {
+    delete forms.c9;
+  }
+});
+
+test.each([
+  ["a name", () => type("Nom", "Bastion essai encore"), () => screen.getByLabelText<HTMLInputElement>("Nom").value, "Bastion essai encore"],
+  [
+    "a password",
+    () => act(async () => void fireEvent.change(document.querySelector("input[type=password]")!, { target: { value: "s3cret-tapé" } })),
+    () => document.querySelector<HTMLInputElement>("input[type=password]")!.value,
+    "s3cret-tapé",
+  ],
+])("« Appliquer » in the question: %s typed before the answer keeps the bastion's page", async (_, change, now, expected) => {
+  let answer: () => void = () => {};
+  rust.apply = new Promise((resolve) => (answer = () => resolve({ id: null, line: "Appliqué.", refusals: [], gone: false }))) as never;
+  await shown({}, "bastions");
+  await click(row("Bastion test"));
+  await type("Nom", "Bastion essai");
+  await goBack();
+  await click(button("Appliquer", screen.getByRole("dialog")));
+  await change();
+  await act(async () => answer());
+  expect(now()).toBe(expected);
+  expect(button("Appliquer")).toHaveProperty("disabled", false);
+});
+
+test("a password applied by the question of « Dupliquer » does not hold the copy back", async () => {
+  forms.c9 = sftp("c9", "srv-interne (2)", "srv-interne.exemple.lan");
+  try {
+    await shown();
+    await click(screen.getByRole("radio", { name: "Mot de passe" }));
+    await type("Mot de passe", "s3cret-tapé");
+    await click(button("Dupliquer"));
+    await click(button("Appliquer", screen.getByRole("dialog")));
+    expect(screen.getByLabelText("Nom")).toHaveProperty("value", "srv-interne (2)");
+  } finally {
+    delete forms.c9;
+  }
 });
