@@ -23,11 +23,14 @@ Noms : seulement des noms inventés dans cette fiche et dans les captures, même
 
 Dans le Hold actuel, garder :
 
-- au moins deux connexions dans un même groupe, et une connexion sans groupe ;
+- au moins trois connexions : deux dans un même groupe, et une sans groupe ;
+- aucun groupe nommé « Travail », « Bureau » ou « Essai » (la fiche crée ces dossiers) ;
 - une connexion SFTP par mot de passe avec « Retenir » cochée, ouverte une fois ;
 - si possible, un bastion déjà réglé et une connexion qui passe par lui.
 
 Noter leurs noms, leurs groupes et leur ordre. Faire une copie de `%APPDATA%\Hold\settings.json`.
+
+Pour la partie 7, il faut en plus : le service « OpenSSH Authentication Agent » de Windows démarré, avec une clé ajoutée (`ssh-add`), et le fichier de cette clé ; un bastion qui accepte cette clé et qui n'est pas encore dans les bastions de Hold ; une connexion SFTP directe (sans bastion) vers un serveur qu'il joint.
 
 ## 1. Passer à la nouvelle version
 
@@ -43,76 +46,79 @@ Noter leurs noms, leurs groupes et leur ordre. Faire une copie de `%APPDATA%\Hol
 | # | Geste | Ce qu'on doit voir | Résultat |
 |---|---|---|---|
 | 2.1 | Ctrl , | Les rubriques sont rangées par familles : Général, puis Apparence, Fichiers, Réseau, Clavier, Hold ; chacune a son icône ; « Modifications non renvoyées » se lit en entier | |
-| 2.2 | ↑ ↓ dans la colonne des rubriques, puis Ctrl Tab | On passe de rubrique en rubrique dans l'ordre affiché, sans s'arrêter sur les titres de famille | |
+| 2.2 | Cliquer une rubrique, puis ↑ ↓, puis Ctrl Tab | On passe de rubrique en rubrique dans l'ordre affiché, sans s'arrêter sur les titres de famille | |
 | 2.3 | Ouvrir Affichage, Copies, Recherche et index | Chaque groupe est un bloc arrondi avec son titre au-dessus ; la commande est à droite de son libellé ; une liste ou un éditeur prend toute la largeur sous le sien | |
-| 2.4 | « Chercher un réglage » : taper « limite » | La recherche trouve le réglage comme avant | |
+| 2.4 | « Chercher un réglage » : taper « vitesse », Entrée ; puis effacer la recherche par sa croix | La rubrique « Copies » s'ouvre sur son réglage « Vitesse » | |
 
 ## 3. La liste des connexions
 
 | # | Geste | Ce qu'on doit voir | Résultat |
 |---|---|---|---|
 | 3.1 | Ouvrir Connexions | La liste prend toute la largeur : les onglets « Connexions · n » et « Bastions · n », le filtre, puis un bloc par dossier avec son chemin en titre ; les connexions sans dossier sont en premier | |
-| 3.2 | ↑ ↓ sur les lignes, puis Entrée | Le curseur va d'une ligne à l'autre sans rien ouvrir ; Entrée ouvre la page de la connexion | |
-| 3.3 | Alt ↑, Alt ↓ sur une ligne | La connexion monte ou descend dans son dossier | |
+| 3.2 | ↑ ↓ sur les lignes, puis Entrée ; revenir par « ‹ Connexions » | Le curseur va d'une ligne à l'autre sans rien ouvrir ; Entrée ouvre la page de la connexion | |
+| 3.3 | Alt ↑, Alt ↓ sur une ligne d'un dossier qui en a deux | La connexion monte ou descend dans son dossier | |
 | 3.4 | Cliquer le nom d'un dossier, puis recliquer | Le bloc se replie, puis se déplie | |
-| 3.5 | Ctrl F, taper le nom d'un dossier, puis celui d'un bastion | Seules les lignes qui correspondent restent, les dossiers repliés sont ouverts | |
-| 3.6 | Taper un texte qui ne correspond à rien | « Aucune connexion ne correspond. » | |
+| 3.5 | Replier un dossier ; Ctrl F, taper son nom ; puis, s'il y a un bastion, le nom du bastion | Seules les lignes qui correspondent restent, les dossiers repliés sont ouverts | |
+| 3.6 | Taper un texte qui ne correspond à rien ; puis vider le filtre et redéplier le dossier | « Aucune connexion ne correspond. » ; le filtre vidé, toute la liste revient | |
 
 ## 4. Dossiers et sous-dossiers
 
 | # | Geste | Ce qu'on doit voir | Résultat |
 |---|---|---|---|
-| 4.1 | « Nouveau dossier » | Un dossier « Nouveau dossier » apparaît, son nom déjà en champ ; taper « Travail », Entrée | |
-| 4.2 | Survoler le titre « Travail », « Sous-dossier », nommer « Documents » ; recommencer sur « Documents » avec « Production » | Le titre du dernier bloc se lit « Travail / Documents / Production » | |
-| 4.3 | Créer deux dossiers de suite sans changer leur nom | Le second s'appelle « Nouveau dossier (2) » | |
-| 4.4 | Renommer un dossier par son menu « … » : un nom vide, un nom avec `/`, un nom déjà pris au même endroit | « Indiquez un nom. », « Un nom de dossier ne peut pas contenir /. », « Un dossier porte déjà ce nom. » ; Échap rend le nom d'avant | |
-| 4.5 | Renommer « Travail » en « Bureau » | Ses sous-dossiers et leurs connexions suivent | |
-| 4.6 | Cliquer « Documents » dans un chemin ; puis clic droit sur un titre | Le même menu à chaque fois : « Nouveau sous-dossier », « Nouvelle connexion ici », « Renommer », « Déplacer vers… », « Supprimer le dossier » | |
-| 4.7 | « Déplacer vers… » sur un dossier | La liste des destinations ne propose ni le dossier lui-même ni ses sous-dossiers ; « À la racine » le sort de tout dossier | |
-| 4.8 | « Supprimer le dossier » sur un dossier qui contient des connexions et un sous-dossier | Aucune question ; aucune connexion perdue : elles et le sous-dossier remontent d'un niveau | |
-| 4.9 | Fermer Hold, le relancer | Les dossiers, même vides, et l'ordre sont les mêmes | |
+| 4.1 | « Nouveau dossier », taper « Travail », Entrée | Un bloc apparaît en bas, son nom d'abord en champ ; il garde « Travail », avec « Dossier vide. Glissez-y une connexion. » | |
+| 4.2 | Survoler le titre « Travail », « Sous-dossier », taper « Documents », Entrée ; de même sur « Documents » avec « Production » | Le titre du dernier bloc se lit « Travail / Documents / Production » ; « Travail » et « Documents », sans connexion à eux, n'ont pas de bloc | |
+| 4.3 | « Nouveau dossier », Entrée ; recommencer | Les deux s'appellent « Nouveau dossier » puis « Nouveau dossier (2) » | |
+| 4.4 | Sur « Nouveau dossier (2) », menu « … », « Renommer » : un nom vide, un nom avec `/`, puis « Nouveau dossier », chacun suivi d'Entrée ; puis Échap | « Indiquez un nom. », « Un nom de dossier ne peut pas contenir /. », « Un dossier porte déjà ce nom. » ; Échap rend le nom d'avant | |
+| 4.5 | Ouvrir une connexion, « Dossier » : choisir « Travail / Documents », « Appliquer », « ‹ Connexions » ; de même pour une autre avec « Travail / Documents / Production » | Deux blocs, « Travail / Documents » et « Travail / Documents / Production », chacun avec sa connexion | |
+| 4.6 | Cliquer « Travail » dans un de ces chemins, « Renommer », taper « Bureau », Entrée | Les titres deviennent « Bureau / Documents » et « Bureau / Documents / Production » ; les connexions suivent | |
+| 4.7 | Cliquer « Documents » dans « Bureau / Documents / Production », Échap ; puis clic droit sur le titre « Bureau / Documents », Échap | Le même menu à chaque fois : « Nouveau sous-dossier », « Nouvelle connexion ici », « Renommer », « Déplacer vers… », « Supprimer le dossier » | |
+| 4.8 | Sur « Bureau / Documents », « … », « Déplacer vers… », « À la racine » | La liste ne propose ni « Documents », ni « Production », ni « Bureau » où il est déjà ; les titres deviennent « Documents » et « Documents / Production » | |
+| 4.9 | Sur « Documents », « … », « Déplacer vers… », « Bureau » | Les titres redeviennent « Bureau / Documents » et « Bureau / Documents / Production » | |
+| 4.10 | Sur « Bureau / Documents », « … », « Supprimer le dossier » | Aucune question ; aucune connexion perdue : celle de « Documents » est dans « Bureau », et « Production » devient « Bureau / Production » avec la sienne | |
+| 4.11 | Fermer Hold, le relancer, rouvrir Paramètres › Connexions | Les dossiers, même vides, et l'ordre sont les mêmes | |
 
 ## 5. Glisser-déposer
 
 | # | Geste | Ce qu'on doit voir | Résultat |
 |---|---|---|---|
 | 5.1 | Glisser une connexion sur une ligne d'un autre dossier | La cible s'allume ; la connexion se place à cet endroit | |
-| 5.2 | La glisser sur un bloc, puis sur un nom dans un chemin, puis en dehors de tout bloc | Elle va à la fin du dossier, puis dans le dossier parent, puis hors de tout dossier | |
-| 5.3 | Glisser un dossier par son titre sur un autre dossier | Il y entre avec son contenu | |
-| 5.4 | Glisser un dossier sur un de ses sous-dossiers | La cible ne s'allume pas et rien ne bouge | |
+| 5.2 | La glisser sur le bloc « Nouveau dossier », puis sur « Bureau » dans le chemin « Bureau / Production », puis en dehors de tout bloc | Elle va à la fin de « Nouveau dossier », puis dans « Bureau », puis hors de tout dossier | |
+| 5.3 | Glisser « Bureau / Production » par son titre sur le bloc « Nouveau dossier » | Il y entre avec son contenu : « Nouveau dossier / Production » | |
+| 5.4 | Glisser une connexion sur le bloc « Nouveau dossier (2) », y créer un « Sous-dossier » (Entrée), puis glisser « Nouveau dossier (2) » par son titre sur ce sous-dossier | La cible ne s'allume pas et rien ne bouge | |
 
 ## 6. La page d'une connexion
 
 | # | Geste | Ce qu'on doit voir | Résultat |
 |---|---|---|---|
 | 6.1 | Ouvrir une connexion, puis « ‹ Connexions » | Deux blocs, « Serveur » et « Identification » ; au retour la liste est là où on l'avait laissée, le curseur sur la ligne | |
-| 6.2 | « Nouvelle connexion » | Le choix du type d'abord ; 1 à 4 choisissent | |
-| 6.3 | Dans « Dossier », choisir un dossier proposé, puis taper `Essai/Neuf` et « Appliquer » | La connexion y est rangée ; les dossiers absents sont créés | |
-| 6.4 | Changer un champ, puis Échap | « Les changements de … ne sont pas appliqués. », « Rester » par défaut | |
-| 6.5 | Changer un champ, puis « Annuler » | Retour à la liste sans question, rien n'est changé | |
-| 6.6 | « Créer » une nouvelle connexion | La page reste, avec le résultat ; « Ouvrir dans le volet » devient actif | |
-| 6.7 | « Supprimer… » sur une page | La question actuelle ; après confirmation, retour à la liste | |
+| 6.2 | « Nouvelle connexion », une touche de 1 à 4, puis « Annuler » | Le choix du type d'abord, puis la page de ce type ; « Annuler » revient à la liste sans question | |
+| 6.3 | Ouvrir une connexion qui fonctionne ; dans « Dossier », choisir un dossier proposé, puis le remplacer par `Essai/Neuf` ; « Appliquer », « ‹ Connexions » | La connexion est dans le bloc « Essai / Neuf » ; les dossiers absents ont été créés | |
+| 6.4 | La rouvrir, changer « Nom », Échap, puis Entrée | « Les changements de … ne sont pas appliqués. », « Rester » par défaut : Entrée garde la page et le changement | |
+| 6.5 | « Annuler » | Retour à la liste sans question, le nom est celui d'avant | |
+| 6.6 | « Nouvelle connexion », SFTP, l'adresse `sftp://alice@srv-interne.exemple.lan`, « Créer » | La page reste, avec « Créé. » ; « Ouvrir dans le volet » devient actif | |
+| 6.7 | « Supprimer… » sur cette page, puis « Supprimer » | « Supprimer … ? » avec le nom de la connexion, boutons « Annuler » et « Supprimer » ; puis retour à la liste, sans elle | |
 
 ## 7. Le champ « Bastion » et l'onglet « Bastions »
 
 | # | Geste | Ce qu'on doit voir | Résultat |
 |---|---|---|---|
-| 7.1 | Sur une connexion SFTP, champ « Bastion », taper `alice@bastion.exemple.fr` | La liste propose « Créer le bastion alice@bastion.exemple.fr » | |
+| 7.1 | Ouvrir la connexion SFTP directe prévue ; dans « Bastion », taper `alice@bastion.exemple.fr` | La liste propose « Créer le bastion alice@bastion.exemple.fr » | |
 | 7.2 | Entrée | Le bastion est créé et choisi ; dessous : « Hold passe par … » et « Nouveau bastion, avec l'agent SSH : il se règle dans l'onglet Bastions. » | |
-| 7.3 | « Appliquer » (ou « Créer »), puis « Ouvrir dans le volet » | La connexion s'ouvre par le bastion | |
-| 7.4 | Taper dans « Bastion » une adresse sans appuyer sur Entrée, puis « Tester » | Rien n'est envoyé ; le champ reprend le curseur : « Ce bastion n'existe pas encore : Entrée le crée. » | |
-| 7.5 | Taper `rebond`, quitter le champ | « Aucun bastion de ce nom. Tapez utilisateur@serveur pour en créer un. » ; Échap rend le choix d'avant | |
+| 7.3 | « Appliquer », puis « Ouvrir dans le volet » ; revenir ensuite à Paramètres | La connexion s'ouvre par le bastion (Hold peut demander de vérifier les clés des deux serveurs) ; la page est restée | |
+| 7.4 | Remplacer le texte de « Bastion » par `bob@autre.exemple.fr` sans appuyer sur Entrée, puis « Tester » | Rien n'est envoyé ; le champ reprend le curseur : « Ce bastion n'existe pas encore : Entrée le crée. » | |
+| 7.5 | Sélectionner ce texte, taper `rebond`, cliquer ailleurs sur la page ; puis revenir dans le champ, Échap | « Aucun bastion de ce nom. Tapez utilisateur@serveur pour en créer un. » ; Échap, depuis le champ, rend le bastion d'avant | |
 | 7.6 | La croix du champ | La connexion redevient directe | |
-| 7.7 | Onglet « Bastions », ouvrir celui créé | Sa page : régler sa clé, « Tester » ; « ‹ Bastions » revient à l'onglet | |
+| 7.7 | « Annuler » (la connexion garde son bastion), onglet « Bastions », ouvrir celui créé en 7.2 | Sa page | |
+| 7.8 | Y choisir sa clé, « Tester », « Appliquer », « ‹ Bastions » | Le résultat de l'essai s'affiche ; retour à l'onglet sans question | |
 
 ## 8. Ailleurs dans Hold
 
 | # | Geste | Ce qu'on doit voir | Résultat |
 |---|---|---|---|
-| 8.1 | Alt F1 | Le titre de chaque dossier est son chemin, « Travail / Documents » ; les chiffres 1 à 9 suivent l'ordre affiché | |
-| 8.2 | F4 sur une connexion de cette fenêtre ; puis Alt F1 et G | La page de la connexion ; puis la liste | |
-| 8.3 | Barre latérale | Les dossiers s'imbriquent, décalés à chaque niveau, et se replient ; un dossier sans connexion à montrer n'a pas de ligne | |
-| 8.4 | Ouvrir une connexion d'un sous-dossier, replier son dossier parent | Le dossier replié s'allume | |
+| 8.1 | Dans la fenêtre des fichiers, Alt F1, puis Échap | Chaque dossier qui a des connexions a son chemin en titre, dont « Essai / Neuf » ; les chiffres 1 à 9 suivent l'ordre affiché | |
+| 8.2 | Dans la fenêtre des fichiers, Alt F1, curseur sur une connexion, F4 ; revenir à la fenêtre des fichiers, Alt F1, G | F4 ouvre la page de la connexion ; G montre la liste | |
+| 8.3 | Barre latérale, section « Connexions » | Les dossiers s'imbriquent, décalés à chaque niveau, et se replient ; un dossier sans connexion à montrer n'a pas de ligne | |
+| 8.4 | Ouvrir la connexion de « Essai / Neuf », puis replier « Essai » | Le dossier replié s'allume | |
 
 ## 9. Écrans
 
