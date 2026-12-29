@@ -490,3 +490,71 @@ fn a_chain_never_writes_over_a_name_still_there() {
         vec![st("a.txt", "A.txt")]
     );
 }
+
+fn refusals(pairs: &[(&str, &str)], others: &[&str]) -> Vec<Option<Refusal>> {
+    let pairs: Vec<_> = (pairs.iter())
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect();
+    let others: Vec<_> = others.iter().map(|n| n.to_string()).collect();
+    (given(&pairs, &others).into_iter())
+        .map(|l| l.refusal)
+        .collect()
+}
+
+#[test]
+fn names_given_are_checked_as_a_rule_s() {
+    assert_eq!(refusals(&[("a", "b"), ("b", "a")], &["c"]), [None, None]);
+    assert_eq!(refusals(&[("a", "C")], &["c"]), [Some(Refusal::Exists)]);
+    assert_eq!(
+        refusals(&[("a", "x"), ("b", "X")], &[]),
+        [Some(Refusal::Duplicate), Some(Refusal::Duplicate)]
+    );
+    assert_eq!(
+        refusals(&[("a", "b?"), ("c", "CON")], &[]),
+        [Some(Refusal::Forbidden('?')), Some(Refusal::Reserved)]
+    );
+}
+
+/// In WSL, `a` and `A` are two files.
+#[test]
+fn a_twin_by_case_is_another_file() {
+    assert_eq!(refusals(&[("a", "A")], &["A"]), [Some(Refusal::Exists)]);
+    assert_eq!(refusals(&[("a", "A")], &[]), [None]);
+    assert_eq!(refusals(&[("a", "a")], &["A"]), [None]);
+    // Ctrl M's rule sees it too
+    let upper = RenameMask {
+        casing: Casing::Upper,
+        ..RenameMask::default()
+    };
+    let lines = run_in(&[file("a")], &upper, &["A"]);
+    assert_eq!(lines[0].refusal, Some(Refusal::Exists));
+}
+
+#[test]
+fn a_name_that_does_not_change_blocks_nothing() {
+    // WSL: two twins by case and a name Windows reserves, all left alone
+    let pairs = [
+        ("Makefile", "Makefile"),
+        ("makefile", "makefile"),
+        ("aux.c", "aux.c"),
+        ("a", "b"),
+    ];
+    assert_eq!(refusals(&pairs, &[]), [None, None, None, None]);
+    // but its name is still taken
+    assert_eq!(
+        refusals(&[("a", "B"), ("b", "b")], &[]),
+        [Some(Refusal::Duplicate), None]
+    );
+}
+
+#[test]
+fn a_twin_by_case_leaves_its_name_first() {
+    // WSL: `A` is there until it is renamed
+    let pairs = [("a", "A"), ("A", "x")].map(|(a, b)| (a.to_string(), b.to_string()));
+    let mut disk: HashSet<String> = ["a", "A"].iter().map(|s| s.to_string()).collect();
+    for Step { from, to } in plan(&pairs, |i| format!("~t{i}")) {
+        assert!(disk.remove(&from), "missing {from}");
+        assert!(disk.insert(to.clone()), "overwrite {to}");
+    }
+    assert_eq!(disk, ["A", "x"].iter().map(|s| s.to_string()).collect());
+}

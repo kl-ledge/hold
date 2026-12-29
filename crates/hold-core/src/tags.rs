@@ -86,12 +86,16 @@ pub struct TagStore {
 }
 
 /// The key of a path: Windows reads names without case, either separator; a trailing separator
-/// does not count.
+/// does not count, nor which of its two names the server of WSL is given.
 fn key(p: &Path) -> String {
     let text = p.to_string_lossy().replace('/', "\\");
     let trimmed = text.trim_end_matches('\\');
     let trimmed = if trimmed.is_empty() { &*text } else { trimmed };
-    trimmed.to_lowercase()
+    let key = trimmed.to_lowercase();
+    match key.strip_prefix(r"\\wsl$\") {
+        Some(rest) => format!(r"\\wsl.localhost\{rest}"),
+        None => key,
+    }
 }
 
 /// `k` is `root` or a path under it.
@@ -174,6 +178,52 @@ impl TagStore {
             }
         }
         self.revision += 1;
+    }
+
+    /// `paths` get the colours `add` and lose those of `remove`, the others stay. Gives how many
+    /// it changed, and all those that had a colour, changed or not, as they were.
+    pub fn change(
+        &mut self,
+        paths: &[PathBuf],
+        add: &[TagColor],
+        remove: &[TagColor],
+    ) -> (usize, Vec<Tagged>) {
+        let (mut changed, mut before) = (0, Vec::new());
+        for p in paths {
+            let had = self.tags_of(p).to_vec();
+            let kept = |c: &TagColor| (had.contains(c) || add.contains(c)) && !remove.contains(c);
+            let tags: Vec<TagColor> = TagColor::ALL.into_iter().filter(kept).collect();
+            let path = p.clone();
+            if tags != had {
+                changed += 1;
+                match tags.is_empty() {
+                    true => self.items.remove(&key(p)),
+                    false => self.items.insert(key(p), Tagged { path, tags }),
+                };
+            }
+            if !had.is_empty() {
+                before.push(Tagged {
+                    path: p.clone(),
+                    tags: had,
+                });
+            }
+        }
+        self.revision += u64::from(changed > 0);
+        (changed, before)
+    }
+
+    /// What is tagged at `under` or in it (everywhere without it), with one of `colors` (any
+    /// without one), by path.
+    pub fn tagged<'a>(
+        &'a self,
+        under: Option<&Path>,
+        colors: &'a [TagColor],
+    ) -> impl Iterator<Item = &'a Tagged> {
+        let root = under.map(key);
+        (self.items.iter())
+            .filter(move |(k, _)| root.as_ref().is_none_or(|root| is_at_or_under(k, root)))
+            .map(|(_, t)| t)
+            .filter(|t| colors.is_empty() || t.tags.iter().any(|c| colors.contains(c)))
     }
 
     /// « Étiquette › Sans étiquette » on `paths`: their colours come off.

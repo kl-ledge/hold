@@ -11,7 +11,20 @@ const GONE = "Bastion introuvable";
 const VIA_NONE = "Pour un serveur qui ne se joint pas directement.";
 const VIA_BASTION = "Hold ouvre d’abord le bastion, puis le serveur à travers lui. Le terminal (Ctrl Alt T) aussi.";
 /** How long after the last change of the address the way is asked again, in milliseconds. */
-const ROUTE_WAIT = 300;
+export const ROUTE_WAIT = 300;
+
+/**
+ * The sentence of a form whose host a program of `~/.ssh/config` reaches (`ProxyCommand`).
+ * @param props - `program`, its file name.
+ * @returns The sentence.
+ */
+export function ByProgram({ program }: { program: string }) {
+  return (
+    <>
+      Passe par <Mono>{program}</Mono>, selon ~/.ssh/config.
+    </>
+  );
+}
 
 /** The way a connection's form goes, and for which form Rust said it. */
 export interface Route {
@@ -124,6 +137,8 @@ export function ViaField({
       <>
         Votre fichier ~/.ssh/config fait déjà passer « {route.host} » par <Mono>{jump}</Mono> (ProxyJump). Hold fait pareil, sans rien régler ici.
       </>
+    ) : route?.view.program && route.bastion === null ? (
+      <ByProgram program={route.view.program} />
     ) : (
       VIA_NONE
     );

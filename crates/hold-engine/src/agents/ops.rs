@@ -23,17 +23,18 @@ use hold_core::state::{AgentId, AgentOp, AgentOpState, Core, Effects, Env, ToDel
 
 use super::read::{Answer, CLOSING, STOPPED, absolute, open};
 use super::session::Session;
+use crate::finder::is_online_only;
 use crate::lister::BATCH;
 use crate::ops::{BinRefusal, OpSource};
 
 /// The most items of a request.
-const MOST: usize = 10_000;
+pub(super) const MOST: usize = 10_000;
 
 /// The most items of a permanent deletion: the person is shown them all.
 const MOST_DELETED: usize = 1000;
 
 /// How many refused items a message names.
-const NAMED: usize = 10;
+pub(super) const NAMED: usize = 10;
 
 /// Answers a request that acts, but for [`Request::Operation`], which may wait: the session's.
 pub(super) fn answer(session: &Session, env: &Env, request: Request) -> Answer {
@@ -54,6 +55,11 @@ pub(super) fn answer(session: &Session, env: &Env, request: Request) -> Answer {
             on_conflict,
         } => move_(asked, &sources, &folder, on_conflict),
         Request::Rename { path, name } => rename(asked, &path, &name),
+        Request::RenameMany {
+            folder,
+            names,
+            preview,
+        } => super::renames::rename_many(asked, &folder, names, preview),
         Request::CreateFolder { path } => create_folder(asked, &path),
         Request::Compress { sources, archive } => compress(asked, &sources, &archive),
         Request::Extract {
@@ -61,6 +67,17 @@ pub(super) fn answer(session: &Session, env: &Env, request: Request) -> Answer {
             folder,
             on_conflict,
         } => extract(asked, &archives, &folder, on_conflict),
+        Request::TestArchive { archive } => test(asked, archive),
+        Request::Tags {
+            paths,
+            under,
+            colors,
+            offset,
+            max,
+        } => super::tags::tagged(asked, (&paths, under.as_deref(), colors), offset, max),
+        Request::ChangeTags { paths, add, remove } => {
+            super::tags::change(asked, &paths, add, remove)
+        }
         Request::Recycle { paths } => recycle(asked, &paths),
         Request::DeletePermanently { paths } => delete_permanently(asked, &paths),
         Request::Cancel { id } => {
@@ -90,6 +107,11 @@ pub(super) fn answer(session: &Session, env: &Env, request: Request) -> Answer {
         | Request::ListFolder { .. }
         | Request::SearchNames { .. }
         | Request::SearchFiles { .. }
+        | Request::FolderSizes { .. }
+        | Request::Compare { .. }
+        | Request::Duplicates { .. }
+        | Request::Lookup { .. }
+        | Request::StopLookup { .. }
         | Request::Show { .. } => Err(super::session::BROKEN.into()),
     }
 }
@@ -132,6 +154,7 @@ pub(super) fn operation(session: &Session, id: OpId) -> Result<OperationReply, S
         errors: op.errors,
         errors_total: op.errors_total as u32,
         left_out: Box::new(op.left_out),
+        tested: op.tested,
     })
 }
 
@@ -273,18 +296,41 @@ fn compress(mut asked: Asked, sources: &[String], archive: &str) -> Answer {
 fn extract(mut asked: Asked, archives: &[String], folder: &str, on_conflict: OnClash) -> Answer {
     let given = items(archives, MOST)?;
     let folder = asked.folder(folder)?;
+    let archives = whole_archives(&mut asked, given)?;
+    let undoable = asked.bin_at(&folder);
+    let work = check::unpack(&archives, folder, rule(on_conflict))?;
+    asked.start(work, undoable)
+}
+
+/// The archives `given`, on the disk.
+fn whole_archives(asked: &mut Asked, given: Vec<PathBuf>) -> Result<Vec<Source>, String> {
     let found = asked.find_all(given)?;
     let archives = sources_of(on_disk(
         found,
         "Une archive qui est dans une autre se copie d'abord sur le disque.",
     )?);
-    if let Some(dir) = archives.iter().find(|a| a.is_dir) {
-        let dir = quoted(&dir.path);
-        return Err(format!("{dir} est un dossier, pas une archive."));
+    match archives.iter().find(|a| a.is_dir) {
+        Some(dir) => {
+            let dir = quoted(&dir.path);
+            Err(format!("{dir} est un dossier, pas une archive."))
+        }
+        None => Ok(archives),
     }
-    let undoable = asked.bin_at(&folder);
-    let work = check::unpack(&archives, folder, rule(on_conflict))?;
-    asked.start(work, undoable)
+}
+
+/// As Alt Shift F9, for one archive or one part of a set.
+fn test(mut asked: Asked, archive: String) -> Answer {
+    let archives = whole_archives(&mut asked, items(&[archive], 1)?)?;
+    let archives: Vec<PathBuf> = archives.into_iter().map(|a| a.path).collect();
+    let files = &asked.session.agents.sources.dups;
+    let online = |a: &&PathBuf| (files.facts(a)).is_some_and(|f| is_online_only(f.attrs));
+    if let Some(archive) = archives.iter().find(online) {
+        return Err(format!(
+            "{} est en ligne seulement : le tester le téléchargerait en entier. La personne peut d'abord le rendre disponible sur ce PC.",
+            quoted(archive)
+        ));
+    }
+    asked.start(Work::Check { archives }, false)
 }
 
 fn recycle(mut asked: Asked, paths: &[String]) -> Answer {
@@ -359,16 +405,16 @@ fn delete_permanently(mut asked: Asked, paths: &[String]) -> Answer {
 }
 
 /// Something at a path a request names.
-enum Found {
+pub(super) enum Found {
     OnDisk(Here),
     /// In an archive.
     Inside(ArchivePlace, Member, PathBuf),
 }
 
 /// An item of the disk.
-struct Here {
+pub(super) struct Here {
     /// By the way it was given, under the name the disk has for it.
-    source: Source,
+    pub source: Source,
     /// Where it really is ([`Looked::real`](crate::ops::Looked::real)): two ways to one item are
     /// told by it.
     real: PathBuf,
@@ -381,9 +427,9 @@ struct Inside {
 }
 
 /// A request being checked.
-struct Asked<'a> {
-    session: &'a Session,
-    env: &'a Env,
+pub(super) struct Asked<'a> {
+    pub(super) session: &'a Session,
+    pub(super) env: &'a Env,
     /// The folders already looked for in an archive: `None`, not in one.
     inside: HashMap<PathBuf, Option<Inside>>,
 }
@@ -398,7 +444,7 @@ impl<'a> Asked<'a> {
     }
 
     /// Fails once the session is over: nothing is looked at any more.
-    fn goes_on(&self) -> Result<(), String> {
+    pub(super) fn goes_on(&self) -> Result<(), String> {
         match self.session.is_over() {
             true => Err(STOPPED.into()),
             false => Ok(()),
@@ -406,7 +452,7 @@ impl<'a> Asked<'a> {
     }
 
     /// Why `path` could not be looked at.
-    fn unseen(&self, path: &Path, error: ListError) -> String {
+    pub(super) fn unseen(&self, path: &Path, error: ListError) -> String {
         let why = match error {
             ListError::Cancelled => return STOPPED.into(),
             ListError::Archive(ArchiveFault::PasswordNeeded | ArchiveFault::PasswordWrong) => {
@@ -418,7 +464,7 @@ impl<'a> Asked<'a> {
     }
 
     /// What is at `path`, on the disk or in an archive; `None` for nothing.
-    fn find(&mut self, path: &Path) -> Result<Option<Found>, String> {
+    pub(super) fn find(&mut self, path: &Path) -> Result<Option<Found>, String> {
         self.goes_on()?;
         let (Some(dir), Some(name)) = (path::parent(path), path::file_name(path)) else {
             // (a root)
@@ -527,7 +573,7 @@ impl<'a> Asked<'a> {
     }
 
     /// Where the folder `path` really is; as it is given when the disk does not say.
-    fn settled(&self, path: &Path) -> PathBuf {
+    pub(super) fn settled(&self, path: &Path) -> PathBuf {
         let real = self.session.agents.sources.ops.settled(path);
         path::one_wsl(real.unwrap_or_else(|| path.to_path_buf()))
     }
@@ -633,7 +679,7 @@ impl<'a> Asked<'a> {
     }
 
     /// The folder `given`, which is there and can be written in.
-    fn folder(&mut self, given: &str) -> Result<PathBuf, String> {
+    pub(super) fn folder(&mut self, given: &str) -> Result<PathBuf, String> {
         let folder = whole(given)?;
         self.is_folder(&folder)?;
         Ok(folder)
@@ -662,7 +708,7 @@ impl<'a> Asked<'a> {
     }
 
     /// Starts `work`, all checked.
-    fn start(&self, work: Work, undoable: bool) -> Answer {
+    pub(super) fn start(&self, work: Work, undoable: bool) -> Answer {
         // (the disk itself, whatever the texts said: no file is gone through as a folder)
         if let Some(why) = crate::archives::refused(&work) {
             return Err(match why.archive {
@@ -735,7 +781,7 @@ impl<'a> Asked<'a> {
 
 /// The path `given`, whole and tidied, each of its names one Windows can hold: neither a device's,
 /// nor a stream of a file, nor one whose end Windows would drop, which would be another file's.
-fn whole(given: &str) -> Result<PathBuf, String> {
+pub(super) fn whole(given: &str) -> Result<PathBuf, String> {
     let path = absolute(given)?;
     let refused = |e: NameRefusal| format!("{} : {}", quoted(&path), e.text());
     let mut at = path.clone();
@@ -764,7 +810,7 @@ fn item(given: &str) -> Result<PathBuf, String> {
 
 /// Whether `path` is the root of a drive, a share or a server, or as much: the folder where a
 /// distribution of WSL has the drives of Windows, `\\wsl.localhost\Ubuntu\mnt`, or one of them.
-fn is_root(path: &Path) -> bool {
+pub(super) fn is_root(path: &Path) -> bool {
     let mnt = |path: &Path| {
         let up = path::parent(path);
         path::file_name(path).is_some_and(|n| n.eq_ignore_ascii_case("mnt"))
@@ -797,17 +843,22 @@ fn sources_of(all: Vec<Here>) -> Vec<Source> {
     all.into_iter().map(|h| h.source).collect()
 }
 
-/// The paths `given`, `most` at most, each once and none in another.
-fn items(given: &[String], most: usize) -> Result<Vec<PathBuf>, String> {
-    if given.is_empty() {
+/// Refuses no item, and more than `most`.
+pub(super) fn counted(given: usize, most: usize) -> Result<(), String> {
+    if given == 0 {
         return Err("Aucun élément n'est donné.".into());
     }
-    if given.len() > most {
+    if given > most {
         return Err(format!(
-            "{} éléments sont donnés, {most} au plus par demande : faites-en plusieurs.",
-            given.len()
+            "{given} éléments sont donnés, {most} au plus par demande : faites-en plusieurs."
         ));
     }
+    Ok(())
+}
+
+/// The paths `given`, `most` at most, each once and none in another.
+fn items(given: &[String], most: usize) -> Result<Vec<PathBuf>, String> {
+    counted(given.len(), most)?;
     let paths: Result<Vec<_>, _> = given.iter().map(|p| item(p)).collect();
     let paths = paths?;
     let as_source = |path: &PathBuf| Source {
@@ -862,11 +913,11 @@ fn read_only(path: &Path) -> String {
     format!("{} : {}", quoted(path), messages::ARCHIVE_READ_ONLY)
 }
 
-fn gone(path: &Path) -> String {
+pub(super) fn gone(path: &Path) -> String {
     format!("{} n'existe pas.", quoted(path))
 }
 
-fn a_root(path: &Path) -> String {
+pub(super) fn a_root(path: &Path) -> String {
     format!(
         "{} est la racine d'un lecteur, d'un partage ou d'un serveur : Hold n'agit que sur ce qui est dedans.",
         quoted(path)

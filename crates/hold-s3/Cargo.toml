@@ -43,5 +43,9 @@ tokio = { workspace = true, features = ["rt-multi-thread", "net", "time", "sync"
 # (tests/minio.rs makes its buckets with the SDK directly, Hold never does)
 aws-smithy-http-client = { version = "1", default-features = false, features = ["rustls-ring"] }
 
+[build-dependencies]
+# (the icon of the program; tauri-build has it already)
+tauri-winres = "0.3"
+
 [lints]
 workspace = true

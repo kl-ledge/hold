@@ -19,6 +19,7 @@ use hold_core::ops::OpId;
 use hold_core::plain;
 use hold_core::state::AgentId;
 
+use super::lookups::Lookups;
 use super::{Agents, Wire, ops, read};
 
 /// How many requests of a session are carried out at once; more wait their turn.
@@ -42,7 +43,7 @@ const NAME: usize = 64;
 const TOO_LONG: &str = "La réponse est trop longue : demandez moins d'éléments.";
 pub(super) const BROKEN: &str = "Une erreur interne de Hold a interrompu cette demande.";
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(super) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -60,6 +61,8 @@ pub(super) struct Session {
     room: Condvar,
     /// The searches under way in [`Agents::finder`].
     searches: Mutex<Vec<TabId>>,
+    /// The comparisons and searches of duplicates, which go on between two requests.
+    pub(super) lookups: Mutex<Lookups>,
     followed: Mutex<Followed>,
     /// Told at the end.
     ended: Condvar,
@@ -163,6 +166,7 @@ pub(super) fn run(agents: &Arc<Agents>, wire: Box<dyn Wire>) {
         work: Mutex::default(),
         room: Condvar::new(),
         searches: Mutex::default(),
+        lookups: Mutex::default(),
         followed: Mutex::default(),
         ended: Condvar::new(),
     });
@@ -397,6 +401,7 @@ impl Session {
         for &search in lock(&self.searches).iter() {
             self.agents.finder.stop(search);
         }
+        lock(&self.lookups).stop();
         self.close_writer();
     }
 

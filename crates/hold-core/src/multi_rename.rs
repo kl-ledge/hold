@@ -100,7 +100,12 @@ pub struct RenameItem {
 /// `name` in the folder of `item`, from the one the window is on: `2025\\Énergie\\a.pdf`, or
 /// `a.pdf` alone for an entry right in it.
 pub fn under(item: &RenameItem, name: &str) -> String {
-    match item.folder.as_str() {
+    joined(&item.folder, name)
+}
+
+/// `name` in `folder`, `""` for the one the window is on.
+fn joined(folder: &str, name: &str) -> String {
+    match folder {
         "" => name.to_string(),
         folder => format!("{folder}\\{name}"),
     }
@@ -217,7 +222,6 @@ pub fn compute(items: &[RenameItem], mask: &RenameMask, place: &Place) -> Vec<Li
                 None => {}
             }
             to = cased(&to, mask.casing);
-            let refusal = refusal.or_else(|| check(&to).err());
             Line {
                 from: item.name.clone(),
                 to,
@@ -225,28 +229,55 @@ pub fn compute(items: &[RenameItem], mask: &RenameMask, place: &Place) -> Vec<Li
             }
         })
         .collect();
-    // (each in its own folder: two folders may well have the same names)
-    let mut count: HashMap<String, usize> = HashMap::new();
-    for (l, item) in lines.iter().zip(items) {
-        *count.entry(under(item, &l.to).to_lowercase()).or_default() += 1;
-    }
-    let ours: HashSet<String> = (items.iter())
-        .map(|i| under(i, &i.name).to_lowercase())
-        .collect();
-    let others: HashSet<String> = (place.others.iter())
-        .map(|n| n.to_lowercase())
-        .filter(|n| !ours.contains(n))
-        .collect();
-    let checked = lines.iter_mut().zip(items);
-    for (l, item) in checked.filter(|(l, _)| l.refusal.is_none()) {
-        let key = under(item, &l.to).to_lowercase();
-        if count.get(&key).copied().unwrap_or(0) > 1 {
-            l.refusal = Some(Refusal::Duplicate);
-        } else if others.contains(&key) {
-            l.refusal = Some(Refusal::Exists);
-        }
-    }
+    let folders: Vec<&str> = items.iter().map(|i| i.folder.as_str()).collect();
+    settle(&mut lines, &folders, place.others);
     lines
+}
+
+/// The lines of names given one by one, `(old, new)`, in their order, refused as a rule's are;
+/// `others`: the folder's other entries.
+pub fn given(pairs: &[(String, String)], others: &[String]) -> Vec<Line> {
+    let mut lines: Vec<Line> = (pairs.iter())
+        .map(|(from, to)| Line {
+            from: from.clone(),
+            to: to.clone(),
+            refusal: None,
+        })
+        .collect();
+    settle(&mut lines, &vec![""; pairs.len()], others);
+    lines
+}
+
+/// Refuses the names Windows does not take, those two lines would take, and those `others` have.
+/// Each line is in its folder of `folders`: two folders may well have the same names.
+/// A line that does not change is never refused, but its name is taken: WSL can hold names Windows
+/// does not take, and twins by case.
+fn settle(lines: &mut [Line], folders: &[&str], others: &[String]) {
+    let mut count: HashMap<String, usize> = HashMap::new();
+    for (l, folder) in lines.iter().zip(folders) {
+        *count.entry(joined(folder, &l.to).to_lowercase()).or_default() += 1;
+    }
+    // (with their case: a twin by case is not the entry renamed)
+    let ours: HashSet<String> = (lines.iter().zip(folders))
+        .map(|(l, folder)| joined(folder, &l.from))
+        .collect();
+    let others: HashSet<String> = (others.iter())
+        .filter(|n| !ours.contains(n.as_str()))
+        .map(|n| n.to_lowercase())
+        .collect();
+    for (l, folder) in lines.iter_mut().zip(folders) {
+        if l.refusal.is_some() || !l.changes() {
+            continue;
+        }
+        let key = joined(folder, &l.to).to_lowercase();
+        l.refusal = check(&l.to).err().or_else(|| {
+            if count.get(&key).copied().unwrap_or(0) > 1 {
+                Some(Refusal::Duplicate)
+            } else {
+                others.contains(&key).then_some(Refusal::Exists)
+            }
+        });
+    }
 }
 
 /// What is wrong with one new name on its own, Windows' rules.
@@ -621,10 +652,12 @@ pub fn plan(pairs: &[(String, String)], tmp: impl Fn(usize) -> String) -> Vec<St
         .filter(|(_, (a, b))| a != b)
         .collect();
     let olds: HashSet<String> = changed.iter().map(|(_, (a, _))| a.to_lowercase()).collect();
+    // (in WSL, a twin by case can have the very name wanted)
+    let exact: HashSet<&str> = changed.iter().map(|(_, (a, _))| a.as_str()).collect();
     let (mut out, mut direct, mut back) = (Vec::new(), Vec::new(), Vec::new());
     for (i, (old, new)) in changed {
         let case_only = old.to_lowercase() == new.to_lowercase();
-        if !case_only && olds.contains(&new.to_lowercase()) {
+        if exact.contains(new.as_str()) || (!case_only && olds.contains(&new.to_lowercase())) {
             let t = tmp(i);
             out.push(Step {
                 from: old.clone(),

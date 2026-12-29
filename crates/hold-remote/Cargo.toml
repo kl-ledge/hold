@@ -8,7 +8,7 @@ publish.workspace = true
 [features]
 default = ["sftp"]
 # (hold-s3.exe takes the TLS check and the companion's wire, without SSH or FTP)
-sftp = ["dep:russh", "dep:russh-sftp", "dep:suppaftp"]
+sftp = ["dep:russh", "dep:russh-sftp", "dep:suppaftp", "tokio/process"]
 
 [dependencies]
 hold-core.workspace = true
@@ -33,6 +33,12 @@ sha2.workspace = true
 suppaftp = { optional = true, version = "13.1", default-features = false, features = ["tokio", "tokio-rustls-ring", "deprecated"] }
 # (the runtime of choice 5: two workers, started at the first remote connection)
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros"] }
+
+# (its own main: it starts itself again as the program of a `ProxyCommand`)
+[[test]]
+name = "proxy_command"
+harness = false
+required-features = ["sftp"]
 
 [lints]
 workspace = true

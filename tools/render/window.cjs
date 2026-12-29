@@ -266,8 +266,10 @@ async function render(browser, base, shot) {
           if (cmd === "connection_route")
             return {
               jump: args.form.host === "labo" && !args.form.bastion ? "rebond.exemple.fr" : null,
+              program: null,
               line: args.form.bastion === "b9" ? "Le bastion de srv-perdu n'existe plus : choisissez-en un autre dans la connexion." : null,
             };
+          if (cmd === "bastion_route") return { jump: null, program: args.form.address?.includes("client") ? "connect.exe" : null, line: null };
           if (cmd === "bastion_form") return snap.bastionForms?.[args.id] ?? null;
           if (cmd === "bastion_delete_question") return snap.bastionDelete ?? null;
           // the AWS profiles of an S3 connection's « Profil » (states.cjs `s3Profiles`; the mockup's « perso »)
