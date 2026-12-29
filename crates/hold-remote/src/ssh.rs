@@ -96,7 +96,9 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// `hôte:port`, an IPv6 address in its brackets.
+/// `hôte:port`, an IPv6 address in its brackets. The port is always there, 22 too, on purpose: it
+/// says where Hold knocked. `hold_core::remote::bastion::address` leaves 22 out, for `ssh -J` and
+/// the form.
 pub(crate) fn address(host: &str, port: u16) -> String {
     if host.contains(':') {
         format!("[{host}]:{port}")

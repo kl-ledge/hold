@@ -203,7 +203,8 @@ impl Bastion {
 }
 
 /// `user@host:port` as `ssh -J` reads it: no user, no `@`; port 22 not written; an IPv6 host
-/// in brackets.
+/// in brackets. `hold_remote::ssh::address` always writes the port, on purpose: a refusal says
+/// where it knocked; here, `~/.ssh/config` may still give another port than 22.
 pub(crate) fn address(user: &str, host: &str, port: u16) -> String {
     let mut out = String::new();
     if !user.is_empty() {
