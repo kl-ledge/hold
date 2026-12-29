@@ -2,7 +2,7 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
-## Unreleased
+## 0.14.0 - 2026-12-29
 
 After an update, Hold shows what is new in short clips. Ctrl B shows the files of a folder and of all its subfolders in one list. The settings are laid out anew, connections are kept in nested folders, S3 and FTP connections can go through an SSH bastion, FTP through the PC's proxy too, and agents compare folders and synchronise them with your yes, find duplicates, test archives and use the colour tags.
 
@@ -26,6 +26,7 @@ Tried: the tests on Linux and on Windows, some of them on a real disk. S3 and FT
 
 ### Fixes
 
+- `hold-mcp.exe` and `hold-s3.exe` no longer look like `hold.exe` in a list: their small icons are drawn anew
 - comparing folders (Maj F2) tells `a` from `A` in WSL: a file missing on one side could pass for its twin. « Par contenu » reads `a.txt.` itself, and no longer `a.txt` in its place
 
 ### Known limits
