@@ -96,6 +96,15 @@ Git hooks are opt-in: `git config core.hooksPath .githooks` (lefthook, Berth's s
   // From Berth crates/berth-core/src/settings/store.rs at fde6d58, adapted for Hold.
   ```
 
+## Releasing
+
+The steps are in [CONTRIBUTING.md](CONTRIBUTING.md#releasing): follow them in order. A pushed final tag is the deployment: `release.yml` signs the installer that the release pull request tested and publishes it, and every installed Hold is offered it.
+
+- Merge the release pull request with `pnpm release-merge <number>`, never with GitHub's button or `gh pr merge`. If it refuses, do what it says: do not go around it.
+- Merge nothing else into `main` from the moment the release pull request's checks start until it is merged: they would have to run again.
+- Rehearse `release.yml` before the tag when it or `tools/release/` changed since the last release.
+- Never move or delete a tag already pushed. A release that failed for good is replaced by the next version.
+
 ## Commits
 
 Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`), subject under 72 characters, in English.
