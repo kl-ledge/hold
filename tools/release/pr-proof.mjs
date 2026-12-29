@@ -46,7 +46,8 @@ export function proof(api, { repository, workflow, commit }) {
   }
 }
 
-function gh(path) {
+/** A GitHub REST path's JSON, asked with the `gh` command. */
+export function gh(path) {
   return JSON.parse(execFileSync("gh", ["api", path], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
 }
 
