@@ -2,6 +2,21 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
+## 0.11.1 - 2026-12-29
+
+S3 connections open behind a company's proxy.
+
+Tried: the tests on Linux and on Windows in CI, and the release workflow's smoke test; on a real Windows PC behind a proxy, a small program using Hold's S3 code opened an Amazon bucket with an SSO profile. Not tried by hand in Hold's window.
+
+### Fixes
+
+- S3, the sign-in of an AWS profile on SSO and the region asked for a pasted `s3://` bucket go through the proxy of `HTTPS_PROXY` (else `ALL_PROXY`), except for the hosts of `NO_PROXY`. Where the network lets nothing out directly, the connection was refused, often with « Le profil … n'a pas donné de clés » although the profile was right. The PC itself and services at an `http://` address are still reached directly
+
+### Known limits
+
+- only a proxy at an `http://` address is used; Windows' own proxy settings and its automatic script (PAC) are not read
+- when the proxy itself refuses, the message still speaks of the profile or of the service
+
 ## 0.11.0 - 2026-12-28
 
 A toolbar under the title bar holds your shortcuts: Hold's functions and the programs of your PC, one click away.
