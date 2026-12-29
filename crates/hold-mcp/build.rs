@@ -1,5 +1,6 @@
 //! The icon and the name of hold-mcp.exe, for Explorer and the Task Manager: Hold's icon with
-//! its letters on the tray, and as it is at 16 px, where that would not show.
+//! its letters on the tray, drawn
+//! by hand and without the notch up to 24 px, so that it shows in a list.
 
 use std::path::Path;
 

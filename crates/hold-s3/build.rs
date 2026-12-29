@@ -1,5 +1,6 @@
 //! The icon and the name of hold-s3.exe, for Explorer and the Task Manager: Hold's icon with
-//! the connections' bucket on the tray, and as it is at 16 px, where that would not show.
+//! the connections' bucket on the tray, drawn
+//! by hand and without the notch up to 24 px, so that it shows in a list.
 
 use std::path::Path;
 
