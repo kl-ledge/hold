@@ -43,6 +43,7 @@ pub(crate) fn merge(all: &mut Outcome, part: Outcome) {
         files,
         unverified,
         open_ended,
+        unread,
         links,
         links_named,
         skipped,
@@ -69,6 +70,7 @@ pub(crate) fn merge(all: &mut Outcome, part: Outcome) {
     all.files += files;
     all.unverified |= unverified;
     all.open_ended |= open_ended;
+    all.unread += unread;
     all.links += links;
     all.links_named.extend(links_named);
     all.links_named.truncate(hold_archive::LINKS_NAMED);

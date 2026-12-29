@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-bastion-route"
+description = "Enables the bastion_route command without any pre-configured scope."
+commands.allow = ["bastion_route"]
+
+[[permission]]
+identifier = "deny-bastion-route"
+description = "Denies the bastion_route command without any pre-configured scope."
+commands.deny = ["bastion_route"]

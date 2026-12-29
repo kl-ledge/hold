@@ -1,13 +1,14 @@
 //! The requests through the real engine, in a folder of the test's own in the temp folder. Nothing
 //! here goes to the recycle bin.
 
+use hold_core::agents::protocol::DiffKind;
 use hold_core::path;
 
 use super::*;
 use crate::archives::{ArchiveDirs, Tables};
 use crate::temp::TempDir;
 use crate::windows::bin_sweep::BinSweep;
-use crate::windows::{WinDirs, WinOps};
+use crate::windows::{WinDirs, WinDups, WinFind, WinOps};
 
 struct Scratch(PathBuf);
 
@@ -85,9 +86,10 @@ impl Real {
         );
         let sources = AgentSources {
             dirs,
-            index: fake.clone(),
-            find: fake,
+            index: fake,
+            find: Arc::new(WinFind),
             ops,
+            dups: Arc::new(WinDups),
             front: Arc::new(|| {}),
         };
         let agents = Agents::new(hub.handle(), sources);
@@ -366,4 +368,164 @@ fn copied_renamed_moved_then_undone() {
     ] {
         r.agent.refused(body);
     }
+}
+
+#[test]
+fn renamed_in_number_then_undone() {
+    let mut r = Real::new("nombre");
+    std::fs::create_dir_all(r.at("de")).unwrap();
+    for name in ["a", "b", "c"] {
+        std::fs::write(r.at(&format!(r"de\{name}.txt")), name).unwrap();
+    }
+    let pairs = [("a.txt", "b.txt"), ("b.txt", "a.txt"), ("c.txt", "d.txt")];
+    let pairs = pairs.map(|(from, to)| Renaming {
+        from: from.into(),
+        to: to.into(),
+    });
+    let (id, made) = r.done(Request::RenameMany {
+        folder: r.text("de"),
+        names: NewNames::Given(pairs.to_vec()),
+        preview: false,
+    });
+    let mut made = made;
+    made.sort_unstable();
+    let there = ["a", "b", "d"].map(|n| r.text(&format!(r"de\{n}.txt")));
+    assert_eq!(made, there);
+    assert_eq!(r.read(r"de\a.txt").as_deref(), Some("b"));
+    assert_eq!(r.read(r"de\b.txt").as_deref(), Some("a"));
+    assert_eq!(r.names("de"), ["a.txt", "b.txt", "d.txt"]);
+
+    r.done(Request::Undo { id });
+    assert_eq!(r.names("de"), ["a.txt", "b.txt", "c.txt"]);
+    for name in ["a", "b", "c"] {
+        assert_eq!(r.read(&format!(r"de\{name}.txt")).as_deref(), Some(name));
+    }
+}
+
+/// By their contents, and the files with the same.
+#[test]
+fn compared_then_searched_for_duplicates() {
+    let mut r = Real::new("compare");
+    for dir in ["g", "d"] {
+        std::fs::create_dir_all(r.at(dir)).unwrap();
+    }
+    let now = std::time::SystemTime::now();
+    for (at, text) in [
+        (r"g\pareil.txt", "abc"),
+        (r"d\pareil.txt", "abc"),
+        (r"g\autre.txt", "abd"),
+        (r"d\autre.txt", "xyz"),
+        (r"g\seul.txt", "abc"),
+    ] {
+        std::fs::write(r.at(at), text).unwrap();
+        let file = std::fs::File::options().write(true).open(r.at(at)).unwrap();
+        file.set_modified(now).unwrap();
+    }
+    let body = Request::Compare {
+        left: r.text("g"),
+        right: r.text("d"),
+        subfolders: true,
+        contents: true,
+        ignore_date: false,
+        max: 10,
+        wait_s: 60,
+    };
+    let patience = Duration::from_secs(60) + LONG;
+    let Reply::Compared(c) = r.agent.ask_within(body, patience) else {
+        panic!("not compared")
+    };
+    assert!(!c.running);
+    assert_eq!(c.equal, 1);
+    let found: Vec<_> = c.items.iter().map(|d| (d.path.as_str(), d.kind)).collect();
+    assert_eq!(
+        found,
+        [
+            ("autre.txt", DiffKind::Contents),
+            ("seul.txt", DiffKind::OnlyLeft)
+        ]
+    );
+
+    let body = Request::Duplicates {
+        path: r.root.0.to_string_lossy().into_owned(),
+        min: 1,
+        max: 10,
+        wait_s: 60,
+    };
+    let Reply::Duplicates(d) = r.agent.ask_within(body, patience) else {
+        panic!("not searched")
+    };
+    assert_eq!((d.running, d.groups_total, d.wasted), (false, 1, 6));
+    assert_eq!(d.groups[0].copies_total, 3);
+}
+
+/// Windows drops the dot at the end of a plain path: `a.txt.` is not to be read as `a.txt`.
+#[test]
+fn a_name_that_ends_with_a_dot_is_read_as_itself() {
+    let mut r = Real::new("point");
+    let now = std::time::SystemTime::now();
+    for (at, text) in [
+        (r"g\a.txt", "aaaa"),
+        (r"d\a.txt", "aaaa"),
+        (r"g\a.txt.", "aaab"),
+        (r"d\a.txt.", "aaac"),
+    ] {
+        let path = PathBuf::from(format!(r"\\?\{}", r.text(at)));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(now).unwrap();
+    }
+    let body = Request::Compare {
+        left: r.text("g"),
+        right: r.text("d"),
+        subfolders: true,
+        contents: true,
+        ignore_date: false,
+        max: 10,
+        wait_s: 60,
+    };
+    let patience = Duration::from_secs(60) + LONG;
+    let Reply::Compared(c) = r.agent.ask_within(body, patience) else {
+        panic!("not compared")
+    };
+    let found: Vec<_> = c.items.iter().map(|d| (d.path.as_str(), d.kind)).collect();
+    assert_eq!((found, c.equal), (vec![("a.txt.", DiffKind::Contents)], 1));
+}
+
+/// An archive just made is good; one byte of its content changed, it is not.
+#[test]
+fn an_archive_is_tested_good_then_damaged() {
+    let mut r = Real::new("teste");
+    std::fs::create_dir_all(r.at("de")).unwrap();
+    let text = "contenu qui ne se compresse pas : 8f3a91c7e2";
+    std::fs::write(r.at(r"de\a.txt"), text).unwrap();
+    let archive = r.text("a.zip");
+    r.done(Request::Compress {
+        sources: vec![r.text("de")],
+        archive: archive.clone(),
+    });
+    let test = Request::TestArchive {
+        archive: archive.clone(),
+    };
+    let (id, _) = r.agent.started(test.clone());
+    let op = r.agent.operation(id, 60);
+    let good = Tested {
+        files: 1,
+        unverified: false,
+        open_ended: false,
+        unread: 0,
+    };
+    assert_eq!((op.state, op.tested), (AgentOpState::Done, Some(good)));
+
+    let mut bytes = std::fs::read(&archive).unwrap();
+    // (the content follows the first local headers: the name of the file, then its data)
+    let name = b"a.txt";
+    let at = bytes.windows(name.len()).position(|w| w == name).unwrap();
+    let data = at + name.len() + 24;
+    bytes[data] ^= 0xFF;
+    std::fs::write(&archive, bytes).unwrap();
+    let (id, _) = r.agent.started(test);
+    let op = r.agent.operation(id, 60);
+    assert_eq!(op.state, AgentOpState::Failed, "{op:?}");
+    assert!(op.errors_total > 0);
 }

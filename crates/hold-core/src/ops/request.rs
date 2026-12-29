@@ -914,6 +914,8 @@ pub struct Outcome {
     pub unverified: bool,
     /// One of the archives tested does not say where it ends: files may be missing after the last.
     pub open_ended: bool,
+    /// What the archives tested have and Hold does not read: links, unsafe names.
+    pub unread: u64,
     /// Links of the archive left out, or that a new archive has not.
     pub links: u64,
     /// The names of the first of them.
@@ -972,6 +974,21 @@ pub enum SendBackQuestion {
     /// « Hold ne peut pas savoir si nginx.conf a changé sur vps-prod. »: more than 16 MB, and no
     /// hash from the server.
     CannotKnow,
+}
+
+/// What a test of an archive ([`Work::Check`]) read: without an error it is a proof only of what it
+/// could compare.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tested {
+    /// The files read, damaged or not.
+    pub files: u64,
+    /// The format of one keeps no checksum.
+    pub unverified: bool,
+    /// One does not say where it ends.
+    pub open_ended: bool,
+    /// How many links and unsafe names were not read.
+    pub unread: u64,
 }
 
 /// What an operation left out without an error, for who would take it for whole.

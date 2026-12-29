@@ -1340,11 +1340,13 @@ export interface BastionTrialView {
   question: RemoteQuestion | null;
 }
 
-/** Which way a connection goes, for « Passer par »: both empty, directly or by the bastion chosen. */
+/** Which way a connection or a bastion goes, for its form: all empty, directly or by the bastion chosen. */
 export interface RouteView {
   /** The bastion of the `ProxyJump` of `~/.ssh/config`, followed as no other was chosen. */
   jump: string | null;
-  /** Why it goes nowhere, under the field in refusal colour: the bastion chosen gone, several in `~/.ssh/config`, or a `ProxyJump` that does not read. */
+  /** The program of the `ProxyCommand` of `~/.ssh/config` that reaches it (`connect.exe`). */
+  program: string | null;
+  /** Why it goes nowhere, under the field in refusal colour: the bastion chosen gone, several in `~/.ssh/config`, or a `ProxyJump` or `ProxyCommand` that does not read. */
   line: string | null;
 }
 

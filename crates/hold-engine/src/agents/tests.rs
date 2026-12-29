@@ -9,8 +9,9 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use hold_core::agents::protocol::{
-    FilesReply, FolderReply, Frame, Hello, Item, MAX_FRAME, NamesReply, OnClash, OperationReply,
-    PROTOCOL, Reply, Request, Welcome, read_frame, write_frame,
+    FilesReply, FolderReply, Frame, Hello, Item, MAX_FRAME, NamesReply, NewName, NewNames, OnClash,
+    OperationReply, PROTOCOL, Renaming, Reply, Request, SizesReply, TaggedItem, Welcome,
+    read_frame, write_frame,
 };
 use hold_core::archive::{ArchiveFault, ArchivePlace, Place};
 use hold_core::drive::{Drive, DriveKind};
@@ -18,9 +19,10 @@ use hold_core::entry::{Entry, EntryKind, attrs};
 use hold_core::keymap::Action;
 use hold_core::listing::{FolderSize, ListError};
 use hold_core::messages::OpenFailure;
+use hold_core::multi_rename::RenameMask;
 use hold_core::ops::queue::Lanes;
 use hold_core::ops::{
-    Done, Failure, Member as Packed, Mode, OnConflict, OpId, Outcome, Source, Stamp, Work,
+    Done, Failure, Member as Packed, Mode, OnConflict, OpId, Outcome, Source, Stamp, Tested, Work,
 };
 use hold_core::search::{Advanced, ContentRule, DateRule, Hit, Places, Query, Rank, RootState};
 use hold_core::settings::Settings;
@@ -30,6 +32,7 @@ use hold_core::state::{
     AccountJob, AgentOpState, Conflict, ConnectError, Core, Effects, Env, Facts, IndexRoots,
     SearchJob,
 };
+use hold_core::tags::TagColor;
 
 use super::{AgentSources, Agents, Wire, session};
 use crate::finder::{FindIndex, FindSkip, FindSource, LateIndex, Member};
@@ -40,6 +43,7 @@ use crate::search::{SearchService, SearchStart};
 use crate::sizes::SizeSource;
 
 mod acts;
+mod looks;
 #[cfg(windows)]
 mod on_disk;
 
@@ -122,10 +126,18 @@ const DISK: &[(&str, bool)] = &[
     (r"d:\x\sans-numero", true),
     (r"d:\x\docs.zip", false),
     (r"d:\x\secret.zip", false),
+    (r"d:\x\nuage.zip", false),
     (r"d:\x\sous\fond", true),
     (r"d:\x\rapport long.txt", false),
     (r"d:\x\lien", true),
     (r"d:\grand", true),
+    (r"d:\sans fin", true),
+    (r"d:\refusé", true),
+    (r"d:\finales", true),
+    (r"d:\gauche", true),
+    (r"d:\droite", true),
+    (r"d:\lent", true),
+    (r"d:\doubles", true),
     (r"e:\", true),
     (r"e:\y", true),
     (r"e:\y\photos.zip", false),
@@ -243,7 +255,12 @@ impl OpSource for Fake {
 
     fn look(&self, path: &Path) -> Result<Looked, ListError> {
         // (neither the window's thread nor the state's)
-        assert_eq!(std::thread::current().name(), Some("hold-agent-ask"));
+        let thread = std::thread::current();
+        let asks = ["hold-agent-ask", "hold-agent-sizes", "hold-agent-lookup"].map(Some);
+        assert!(asks.contains(&thread.name()), "{thread:?}");
+        if path == Path::new(r"D:\mort") {
+            self.gate.pass();
+        }
         if path == Path::new(r"D:\x\interdit") {
             return Err(ListError::AccessDenied);
         }
@@ -286,7 +303,16 @@ impl DirSource for Fake {
         _cancelled: &dyn Fn() -> bool,
         on_batch: &mut dyn FnMut(Vec<Entry>),
     ) -> Result<usize, ListError> {
-        let entries = match dir_path.to_string_lossy().as_ref() {
+        // (what the comparison joins, on Linux)
+        let entries = match dir_path.to_string_lossy().replace('/', r"\").as_str() {
+            r"D:\gauche" => looks::left(),
+            r"D:\droite" => looks::right(),
+            r"D:\gauche\sous" => vec![file("c.txt", 1), file("d.txt", 1)],
+            r"D:\droite\sous" => vec![file("c.txt", 1)],
+            r"D:\lent" => {
+                self.gate.pass();
+                Vec::new()
+            }
             r"D:\x" => vec![file("b.txt", 2), dir("sous"), file("a.txt", 1)],
             r"D:\caché" => vec![
                 Entry::new("c.txt", EntryKind::File, 1, 0, 0x2),
@@ -303,7 +329,8 @@ impl DirSource for Fake {
             r"D:\x\secret.zip" => {
                 return Err(ListError::Archive(ArchiveFault::PasswordNeeded));
             }
-            r"\\wsl.localhost\Ubuntu\h" => vec![file("a", 1), file("A", 1), file("b", 1)],
+            r"\\wsl.localhost\Ubuntu\h" | r"U:\h" => vec![file("a", 1), file("A", 1), file("b", 1)],
+            r"D:\finales" => vec![file("b.txt", 1), file("notes.", 1)],
             r"D:\panique" => panic!("on purpose"),
             _ => return Err(ListError::NotFound),
         };
@@ -395,10 +422,13 @@ impl FindSource for Fake {
             self.gate.pass();
             return Ok(Vec::new());
         }
-        match dir_path.to_string_lossy().as_ref() {
+        match dir_path.to_string_lossy().replace('/', r"\").as_str() {
+            r"D:\doubles" => Ok(looks::doubles()),
+            r"D:\doubles\programmes" => Ok(vec![file("a.bin", 4)]),
             r"D:\sans fin" => Ok(vec![file("trouvé.txt", 3), dir("bloque")]),
             r"D:\x" => Ok(vec![file("a.txt", 1), file("b.txt", 2), online]),
             r"D:\daté" => Ok(vec![Entry::new("a.txt", EntryKind::File, 1, 0, 0)]),
+            r"D:\refusé" => Err(FindSkip::Refused),
             _ => Err(FindSkip::Gone),
         }
     }
@@ -572,6 +602,7 @@ fn rig_starting(index: impl FnOnce(Arc<Fake>) -> Arc<dyn FindIndex>) -> Rig {
         index: index(fake.clone()),
         find: fake.clone(),
         ops: fake.clone(),
+        dups: fake.clone(),
         front: Arc::new(move || {
             let thread = std::thread::current().name().map(String::from);
             let shown = handle.read(shown).unwrap();
@@ -1295,4 +1326,86 @@ fn a_hub_gone_fails_the_requests() {
     assert_eq!(r.agent().refused(Request::Status), "Hold se ferme.");
     let gone: HubHandle = r.agents.hub.clone();
     assert_eq!(gone.intent_wait(|_| ((), Effects::default())), None);
+}
+
+fn sizes(path: &str, timeout_s: u32) -> Request {
+    Request::FolderSizes {
+        path: path.into(),
+        depth: 1,
+        max: 2,
+        timeout_s,
+    }
+}
+
+#[track_caller]
+fn measured(r: &Rig, body: Request) -> SizesReply {
+    match r.agent().ask(body) {
+        Reply::Sizes(sizes) => sizes,
+        other => panic!("not measured: {other:?}"),
+    }
+}
+
+#[test]
+fn a_folder_is_measured_the_biggest_first() {
+    let r = rig();
+    let s = measured(&r, sizes(r"D:\x", 30));
+    assert_eq!((s.total, s.files, s.items_total), (8, 3, 3));
+    assert_eq!((s.online_only, s.unreadable), (1, 0));
+    let items: Vec<_> = s.items.iter().map(|i| (i.path.as_str(), i.size)).collect();
+    assert_eq!(items, [(r"D:\x\nuage.txt", 5), (r"D:\x\b.txt", 2)]);
+    assert!(!s.timed_out && s.items.iter().all(|i| i.whole));
+}
+
+#[test]
+fn a_disk_that_no_longer_answers_does_not_hold_the_measure() {
+    let r = rig();
+    let began = Instant::now();
+    let s = measured(&r, sizes(r"D:\sans fin", 1));
+    assert!(began.elapsed() < LONG / 2, "held");
+    assert!(s.timed_out);
+    assert_eq!(s.total, 3);
+    let whole: Vec<_> = s.items.iter().map(|i| (i.path.as_str(), i.whole)).collect();
+    assert_eq!(
+        whole,
+        [
+            (r"D:\sans fin\trouvé.txt", true),
+            (r"D:\sans fin\bloque", false)
+        ]
+    );
+}
+
+#[test]
+fn a_measure_ends_with_its_session() {
+    let r = rig();
+    let mut agent = r.agent();
+    agent.send(7, sizes(r"D:\sans fin", 60));
+    until("the measure", || r.fake.gate.waiting() == 1);
+    drop(agent);
+    r.gone();
+}
+
+#[test]
+fn what_is_no_folder_to_measure_is_refused() {
+    let r = rig();
+    let mut agent = r.agent();
+    for path in [
+        r"D:\x\a.txt",
+        r"D:\x\docs.zip",
+        r"D:\absent",
+        r"D:\refusé",
+        "x",
+        r"\\wsl.localhost\Ubuntu\mnt",
+        r"\\wsl.localhost\Ubuntu\mnt\c",
+    ] {
+        agent.refused(sizes(path, 30));
+    }
+}
+
+#[test]
+fn a_disk_already_dead_does_not_hold_the_measure() {
+    let r = rig();
+    let began = Instant::now();
+    let said = r.agent().refused(sizes(r"D:\mort", 1));
+    assert!(began.elapsed() < LONG / 2, "held");
+    assert_eq!(said, "Ce dossier ne répond pas.");
 }
