@@ -16,12 +16,17 @@ use crate::duplicates::find;
 /// How many copies of a group are named.
 const NAMED: usize = 20;
 
+/// How many groups are kept, those that would free the most: the others are only counted.
+const KEPT: usize = 10_000;
+
 /// What a search of duplicates found so far.
 #[derive(Default)]
 pub(super) struct Doubles {
     files: u64,
     read: (u64, u64),
-    groups: Vec<Group>,
+    wasted: u64,
+    groups: Vec<DuplicateGroup>,
+    groups_found: u32,
     skipped: u32,
     unreadable: u32,
     online: u32,
@@ -34,11 +39,12 @@ impl Doubles {
             running,
             files: self.files,
             read: self.read,
-            wasted: self.groups.iter().map(Group::wasted).sum(),
+            wasted: self.wasted,
             groups: (self.groups.iter().skip(offset).take(max))
-                .map(told)
+                .cloned()
                 .collect(),
             groups_total: self.groups.len() as u32,
+            groups_found: self.groups_found,
             skipped: self.skipped,
             unreadable: self.unreadable,
             online_only: self.online,
@@ -117,7 +123,10 @@ pub(super) fn duplicates(
         }
         lookup.found(|all| {
             if let Found::Doubles(d) = all {
-                (d.groups, d.skipped) = (found.groups, found.skipped);
+                d.wasted = found.groups.iter().map(Group::wasted).sum();
+                d.groups_found = found.groups.len() as u32;
+                d.groups = found.groups.iter().take(KEPT).map(told).collect();
+                d.skipped = found.skipped;
             }
         });
         Ok(())

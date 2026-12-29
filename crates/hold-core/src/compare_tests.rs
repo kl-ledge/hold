@@ -1099,3 +1099,45 @@ fn twins_by_case_have_their_own_contents() {
         assert_eq!(met, signs, "{changed}");
     }
 }
+
+/// A file link has the size 0 whatever it leads to: two of them, or one and an empty file, are not
+/// known to be the same.
+#[test]
+fn file_links_are_told_apart_when_asked() {
+    let link = |name: &str| TreeItem {
+        name: name.into(),
+        dir: false,
+        size: 0,
+        modified_ms: T,
+        link: true,
+    };
+    let trees = || {
+        let mut source = Mem::new(&[("vide", 0, T)], &[]);
+        let left = source.left.get_mut("").unwrap();
+        left.extend([link("deux"), link("un")]);
+        let right = source.right.get_mut("").unwrap();
+        let plain = |t: TreeItem| TreeItem { link: false, ..t };
+        right.extend([link("deux"), plain(link("un")), link("vide")]);
+        source
+    };
+    let asked = Options {
+        file_links: true,
+        contents: true,
+        ..Options::default()
+    };
+    let (lines, out) = run(&mut trees(), &asked, &|| false);
+    let said: Vec<_> = lines.iter().map(|l| (path_of(l), l.why)).collect();
+    let one = Some(Why::LinkDiffers);
+    assert_eq!(said, [("un".to_string(), one), ("vide".to_string(), one)]);
+    assert_eq!(out.links_not_entered, 1);
+    // Maj F2 as before
+    let (lines, _) = run(&mut trees(), &Options::default(), &|| false);
+    assert!(lines.iter().all(|l| l.base == Sign::Equal));
+}
+
+/// Two names that cannot be written as text can read the same.
+#[test]
+fn a_name_is_met_once() {
+    let names = |all: &[&str]| all.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    assert_eq!(meet(&names(&["a", "a"]), &names(&["a"])), [Some(0), None]);
+}

@@ -489,8 +489,8 @@ pub enum DiffKind {
     Contents,
     /// A file on one side, a folder on the other.
     FileAndFolder,
-    /// A link on one side, a folder on the other.
-    LinkAndFolder,
+    /// A link on one side only.
+    OneLink,
     /// It could not be read.
     Unreadable,
 }
@@ -525,8 +525,12 @@ pub struct ComparedReply {
     pub items: Vec<Difference>,
     /// How many can be asked for.
     pub items_total: u32,
-    /// The files only online whose contents were not compared.
+    /// The files only online whose contents were not compared, in neither count.
     pub online_only: u64,
+    /// The folders too deep to be entered.
+    pub too_deep: u64,
+    /// The bytes compared so far, of each side.
+    pub read: u64,
     /// The links on both sides, not entered.
     pub links: u64,
     /// The contents were compared, not the sizes and the dates alone.
@@ -577,8 +581,10 @@ pub struct DuplicatesReply {
     pub wasted: u64,
     /// The groups asked for, the biggest waste first.
     pub groups: Vec<DuplicateGroup>,
-    /// How many there are.
+    /// How many can be asked for.
     pub groups_total: u32,
+    /// How many there are.
+    pub groups_found: u32,
     /// The files that could not be compared.
     pub skipped: u32,
     /// The folders that could not be read.
@@ -953,6 +959,8 @@ mod tests {
                 }],
                 items_total: 1,
                 online_only: 1,
+                too_deep: 1,
+                read: 5,
                 links: 1,
                 contents: true,
             }),
@@ -974,6 +982,7 @@ mod tests {
                     copies_total: 2,
                 }],
                 groups_total: 1,
+                groups_found: 2,
                 skipped: 1,
                 unreadable: 1,
                 online_only: 1,

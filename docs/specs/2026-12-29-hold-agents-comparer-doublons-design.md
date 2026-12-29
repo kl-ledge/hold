@@ -24,9 +24,11 @@ Deux outils de plus, `compare_folders` et `find_duplicates`, sur les moteurs de 
 ## `compare_folders`
 
 - `left` et `right` ; `subfolders` (oui par défaut), `contents` (non), `ignore_date` (non).
-- Donne un compte par cas, puis les différences : seulement à gauche, seulement à droite, plus récent à gauche, plus récent à droite, taille différente, contenu différent, fichier contre dossier, lien contre dossier, illisible. Chemins relatifs aux deux dossiers. 200 par réponse, la suite sur demande ; 10 000 gardées, les autres seulement comptées. Un dossier présent d'un seul côté est une ligne, avec tout ce qu'il contient.
+- Donne un compte par cas, puis les différences : seulement à gauche, seulement à droite, plus récent à gauche, plus récent à droite, taille différente, contenu différent, fichier contre dossier, lien d'un seul côté, illisible. Chemins relatifs aux deux dossiers. 200 par réponse, la suite sur demande ; 10 000 gardées, les autres seulement comptées. Un dossier présent d'un seul côté est une ligne, avec tout ce qu'il contient.
 - Sans `contents`, taille et date suffisent, à 2 secondes près. La réponse le dit.
 - Dans WSL, `a` et `A` sont deux fichiers : chacun va avec son nom exact d'abord. Corrige aussi Maj F2.
+- Un lien n'est jamais dit identique : sa taille ne dit rien de ce qu'il montre. Deux liens du même nom sont comptés à part. Maj F2 ne change pas là-dessus.
+- Un dossier trop profond pour être parcouru (256 niveaux) est dit.
 - Refusé : deux fois le même dossier.
 
 ## `find_duplicates`

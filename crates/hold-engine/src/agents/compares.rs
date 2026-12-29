@@ -1,7 +1,7 @@
 //! Two folders compared for an agent, by Maj F2's comparison: only what differs is kept.
 
-use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::io;
 use std::path::Path;
 
 use hold_core::agents::protocol::{ComparedReply, DiffKind, Difference};
@@ -13,7 +13,8 @@ use super::lookups::{self, Found, Lookup};
 use super::read::{Answer, STOPPED, absolute, unlisted};
 use super::session::Session;
 use super::sizes::not_measured;
-use crate::compare::{Event, run_local};
+use crate::compare::{Asker, Event, run_local};
+use crate::duplicates::DupSource;
 use crate::finder::is_online_only;
 
 /// How many differences are kept; the others are only counted.
@@ -28,6 +29,8 @@ pub(super) struct Compared {
     kept: Vec<Difference>,
     online: u64,
     links: u64,
+    too_deep: u64,
+    read: u64,
     contents: bool,
 }
 
@@ -37,12 +40,15 @@ impl Compared {
             id,
             running,
             seen: self.seen,
-            equal: self.equal,
+            // (those left unread are in neither count)
+            equal: self.equal.saturating_sub(self.online),
             counts: self.counts.iter().map(|(kind, n)| (*kind, *n)).collect(),
             items: self.kept.iter().skip(offset).take(max).cloned().collect(),
             items_total: self.kept.len() as u32,
             online_only: self.online,
             links: self.links,
+            too_deep: self.too_deep,
+            read: self.read,
             contents: self.contents,
         }
     }
@@ -74,7 +80,7 @@ fn kind(line: &Line) -> Option<DiffKind> {
     Some(match (line.why, line.base) {
         (Some(Why::ContentDiffers), _) => DiffKind::Contents,
         (Some(Why::KindDiffers), _) => DiffKind::FileAndFolder,
-        (Some(Why::LinkDiffers), _) => DiffKind::LinkAndFolder,
+        (Some(Why::LinkDiffers), _) => DiffKind::OneLink,
         (Some(Why::Unreadable), _) => DiffKind::Unreadable,
         _ if line.right.is_none() => DiffKind::OnlyLeft,
         _ if line.left.is_none() => DiffKind::OnlyRight,
@@ -83,6 +89,43 @@ fn kind(line: &Line) -> Option<DiffKind> {
         (None, Sign::Differs) => DiffKind::Size,
         (None, Sign::Equal | Sign::Bin | Sign::Nothing) => return None,
     })
+}
+
+/// The lookup, as the comparison asks it.
+struct Asking<'a> {
+    lookup: &'a Lookup,
+    files: &'a dyn DupSource,
+}
+
+impl Asking<'_> {
+    fn change(&self, change: impl FnOnce(&mut Compared)) {
+        self.lookup.found(|found| {
+            if let Found::Compared(c) = found {
+                change(c);
+            }
+        });
+    }
+}
+
+impl Asker for Asking<'_> {
+    fn leaves(&self, file: &Path) -> io::Result<bool> {
+        // (one that says nothing of itself could be only online: it is not opened)
+        let facts = self.files.facts(file);
+        let facts = facts.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+        Ok(is_online_only(facts.attrs))
+    }
+
+    fn left_out(&self) {
+        self.change(|c| c.online += 1);
+    }
+
+    fn read(&self, bytes: u64) {
+        self.change(|c| c.read += bytes);
+    }
+
+    fn stopped(&self) -> bool {
+        self.lookup.stopped()
+    }
 }
 
 /// Compares the folders `left` and `right`.
@@ -116,30 +159,19 @@ pub(super) fn compare(
             return Err("C'est deux fois le même dossier.".into());
         }
         find.lower_thread(find.spinning(&job.left) || find.spinning(&job.right));
-        let online = Cell::new(0);
-        // (asked before each pair is read: a comparison nobody follows ends there too)
-        let skip = |file: &Path| {
-            let away = (files.facts(file)).is_some_and(|f| is_online_only(f.attrs));
-            online.set(online.get() + u64::from(away));
-            lookup.stopped() || away
-        };
+        let files = &*files;
+        let asking = Asking { lookup, files };
         let mut end = None;
         run_local(
             &*dirs,
             &job,
             &lookup.halt,
-            &skip,
+            &asking,
             &mut |event| match event {
-                Event::Found { lines, seen } => {
-                    lookup.stopped();
-                    lookup.found(|found| {
-                        if let Found::Compared(c) = found {
-                            c.seen = seen;
-                            c.online = online.get();
-                            lines.into_iter().for_each(|line| c.add(line));
-                        }
-                    });
-                }
+                Event::Found { lines, seen } => asking.change(|c| {
+                    c.seen = seen;
+                    lines.into_iter().for_each(|line| c.add(line));
+                }),
                 Event::Done(how) => end = Some(how),
                 Event::MinuteDates(_) | Event::Progress(_) => {}
             },
@@ -155,10 +187,8 @@ pub(super) fn compare(
         if end.cancelled {
             return Err(STOPPED.into());
         }
-        lookup.found(|found| {
-            if let Found::Compared(c) = found {
-                (c.links, c.online) = (end.links_not_entered as u64, online.get());
-            }
+        asking.change(|c| {
+            (c.links, c.too_deep) = (end.links_not_entered as u64, end.too_deep as u64);
         });
         Ok(())
     };

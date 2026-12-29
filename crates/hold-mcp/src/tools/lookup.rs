@@ -155,7 +155,7 @@ fn word(kind: DiffKind) -> &'static str {
         DiffKind::Size => "other_size",
         DiffKind::Contents => "other_contents",
         DiffKind::FileAndFolder => "file_and_folder",
-        DiffKind::LinkAndFolder => "link_and_folder",
+        DiffKind::OneLink => "link_on_one_side",
         DiffKind::Unreadable => "unreadable",
     }
 }
@@ -279,14 +279,24 @@ impl Server {
         }
         if reply.online_only > 0 {
             missing.push(format!(
-                "{} counted as equal without being read: only online.",
-                count(reply.online_only, "file is", "files are")
+                "{} not compared, and in no count: only online, reading would download.",
+                count(reply.online_only, "file was", "files were")
             ));
         }
         if reply.links > 0 {
             missing.push(format!(
-                "{} not entered.",
-                count(reply.links, "link was", "links were")
+                "{} not followed: what is behind was not compared.",
+                count(
+                    reply.links,
+                    "link on both sides was",
+                    "links on both sides were"
+                )
+            ));
+        }
+        if reply.too_deep > 0 {
+            missing.push(format!(
+                "{} not entered, too deep: what is in there was not compared.",
+                count(reply.too_deep, "folder was", "folders were")
             ));
         }
         let mut differences: BTreeMap<_, Vec<String>> = BTreeMap::new();
@@ -300,8 +310,8 @@ impl Server {
         }
         let meaning = reply.running.then(|| {
             format!(
-                "It goes on, {} files and folders read: this is not all. Call again with search and offset.",
-                reply.seen
+                "It goes on, {} files and folders listed and {} bytes compared: this is not all. Call again with search and offset.",
+                reply.seen, reply.read
             )
         });
         json(&Comparison {
@@ -324,6 +334,12 @@ impl Server {
         let next = offset.saturating_add(reply.groups.len() as u32);
         let left = !reply.running && next < reply.groups_total;
         let mut missing = Vec::new();
+        if reply.groups_found > reply.groups_total {
+            missing.push(format!(
+                "Only the first {} of the {} groups can be read; bytes_to_free is for them all.",
+                reply.groups_total, reply.groups_found
+            ));
+        }
         if reply.skipped > 0 {
             missing.push(format!(
                 "{} not be compared: in use, changed or refused.",

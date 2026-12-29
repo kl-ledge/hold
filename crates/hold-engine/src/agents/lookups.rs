@@ -4,7 +4,7 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use hold_core::agents::protocol::{LookupKind, Reply};
@@ -20,6 +20,10 @@ const ROOM: usize = 2;
 /// How many an agent can still read, those that go on included.
 const KEPT: usize = 8;
 
+/// How many threads an agent can have, those told to stop included: a disk that no longer answers
+/// keeps its own.
+const THREADS: usize = 8;
+
 /// How long one goes on without its agent.
 const IDLE: Duration = Duration::from_secs(5 * 60);
 
@@ -34,6 +38,8 @@ const GIVEN_UP: &str =
 pub(super) struct Lookups {
     last: u64,
     all: Vec<(u64, Arc<Lookup>)>,
+    /// Those whose thread may not have ended, forgotten ones too.
+    threads: Vec<Weak<Lookup>>,
 }
 
 impl Lookups {
@@ -71,6 +77,8 @@ struct State {
     found: Found,
     /// How it ended.
     over: Option<Result<(), String>>,
+    /// Its thread did.
+    ended: bool,
     /// How many requests wait for it, and when the last one went.
     waiting: usize,
     asked: Instant,
@@ -91,6 +99,7 @@ impl Lookup {
             state: Mutex::new(State {
                 found,
                 over: None,
+                ended: false,
                 waiting: 0,
                 asked: Instant::now(),
             }),
@@ -118,7 +127,10 @@ impl Lookup {
     }
 
     fn end(&self, how: Result<(), String>) {
-        lock(&self.state).over.get_or_insert(how);
+        let mut state = lock(&self.state);
+        state.over.get_or_insert(how);
+        state.ended = true;
+        drop(state);
         self.told.notify_all();
     }
 
@@ -148,6 +160,13 @@ pub(super) fn start(
                 going.join(", ")
             ));
         }
+        let ended = |l: &Lookup| lock(&l.state).ended;
+        (lookups.threads).retain(|l| l.upgrade().is_some_and(|l| !ended(&l)));
+        if lookups.threads.len() >= THREADS {
+            return Err(
+                "Trop de recherches arrêtées attendent encore un disque qui ne répond plus.".into(),
+            );
+        }
         if lookups.all.len() >= KEPT
             && let Some(oldest) = lookups.all.iter().position(|(_, l)| !l.goes_on())
         {
@@ -156,6 +175,7 @@ pub(super) fn start(
         lookups.last += 1;
         let id = lookups.last;
         lookups.all.push((id, lookup.clone()));
+        lookups.threads.push(Arc::downgrade(&lookup));
         id
     };
     // (it ended meanwhile, maybe without seeing this one)

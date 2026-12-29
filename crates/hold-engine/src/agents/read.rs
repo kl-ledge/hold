@@ -88,6 +88,7 @@ pub(super) fn answer(session: &Session, request: Request) -> Reply {
                     subfolders,
                     contents,
                     ignore_date,
+                    file_links: true,
                     ..compare::Options::default()
                 };
                 compares::compare(session, env, (&left, &right), options, (max, wait_s))

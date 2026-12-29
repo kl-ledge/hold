@@ -2381,6 +2381,8 @@ fn compared() -> ComparedReply {
         ],
         items_total: 3,
         online_only: 0,
+        too_deep: 0,
+        read: 0,
         links: 0,
         contents: true,
     }
@@ -2464,6 +2466,7 @@ fn what_a_comparison_lacks_is_said() {
         counts: vec![(DiffKind::OnlyLeft, 12_000)],
         online_only: 2,
         links: 1,
+        too_deep: 3,
         ..compared()
     };
     let args = json!({"left": "/mnt/c/a", "right": "/mnt/d/a", "contents": true});
@@ -2474,9 +2477,9 @@ fn what_a_comparison_lacks_is_said() {
         (&json!(3), &json!(3))
     );
     let missing = json["missing"].as_array().unwrap();
-    assert_eq!(missing.len(), 3, "{missing:?}");
+    assert_eq!(missing.len(), 4, "{missing:?}");
     let missing = json["missing"].to_string();
-    for word in ["10000", "12000", "2 files", "1 link"] {
+    for word in ["3 folders", "10000", "12000", "2 files", "1 link"] {
         assert!(missing.contains(word), "{word}: {missing}");
     }
 }
@@ -2528,6 +2531,7 @@ fn duplicates() -> DuplicatesReply {
             copies_total: 2,
         }],
         groups_total: 1,
+        groups_found: 1,
         skipped: 0,
         unreadable: 0,
         online_only: 0,
@@ -2604,6 +2608,7 @@ fn duplicates_say_where_they_are_and_what_they_miss() {
     part.groups[0].copies_total = 30;
     let part = DuplicatesReply {
         groups_total: 60,
+        groups_found: 70,
         skipped: 1,
         unreadable: 2,
         online_only: 3,
@@ -2616,7 +2621,7 @@ fn duplicates_say_where_they_are_and_what_they_miss() {
     );
     assert_eq!(json["groups"][0]["copies_total"], 30);
     let missing = json["missing"].to_string();
-    for word in ["1 file could", "2 folders", "3 files are"] {
+    for word in ["60 of the 70", "1 file could", "2 folders", "3 files are"] {
         assert!(missing.contains(word), "{word}: {missing}");
     }
 }

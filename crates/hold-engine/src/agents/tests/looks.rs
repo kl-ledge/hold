@@ -127,7 +127,7 @@ fn two_folders_are_compared_by_what_differs() {
     let mut agent = r.agent();
     let c = compared(&mut agent, compare(r"D:\gauche", r"D:\droite", 20));
     assert!(!c.running);
-    // pareil.txt, nuage.bin, sous\c.txt
+    // pareil.txt, nuage.bin, sous\c.txt (by size and date alone, an online file is no matter)
     assert_eq!(c.equal, 3);
     let mut found: Vec<_> = (c.items.iter())
         .map(|d| (d.path.as_str(), d.kind, d.is_dir))
@@ -163,7 +163,8 @@ fn a_file_only_online_is_never_read() {
         *contents = true;
     }
     let c = compared(&mut agent, body);
-    assert_eq!(c.online_only, 1);
+    // (nor is it counted as the same)
+    assert_eq!((c.online_only, c.equal), (1, 0));
     let unread = |name: &str| {
         let of = c.items.iter().find(|d| d.path == name);
         of.is_some_and(|d| d.kind == DiffKind::Unreadable)
@@ -279,4 +280,94 @@ fn files_with_the_same_content_are_found() {
             wait_s: 20,
         });
     }
+}
+
+/// What the disk says of itself as it is walked and read.
+struct Odd {
+    /// Its folders have each another.
+    deep: bool,
+    facts: bool,
+}
+
+impl DirSource for Odd {
+    fn list(
+        &self,
+        _: &Path,
+        _: usize,
+        _: &dyn Fn() -> bool,
+        on_batch: &mut dyn FnMut(Vec<Entry>),
+    ) -> Result<usize, ListError> {
+        on_batch(vec![if self.deep { dir("d") } else { file("a", 4) }]);
+        Ok(1)
+    }
+}
+
+impl DupSource for Odd {
+    fn facts(&self, _: &Path) -> Option<FileFacts> {
+        let (size, modified_ms, attrs) = (4, 1000, 0);
+        self.facts.then_some(FileFacts {
+            size,
+            modified_ms,
+            attrs,
+        })
+    }
+
+    fn open(&self, _: &Path) -> Option<(FileKey, Box<dyn Read + Send>)> {
+        panic!("not asked")
+    }
+}
+
+fn odd(odd: Odd) -> ComparedReply {
+    let mut r = rig();
+    let odd = Arc::new(odd);
+    let fake = r.fake.clone();
+    r.agents = Agents::new(
+        r.hub().handle(),
+        AgentSources {
+            dirs: odd.clone(),
+            index: fake.clone(),
+            find: fake.clone(),
+            ops: fake,
+            dups: odd,
+            front: Arc::new(|| {}),
+        },
+    );
+    let mut body = compare(r"D:\gauche", r"D:\droite", 20);
+    if let Request::Compare { contents, .. } = &mut body {
+        *contents = true;
+    }
+    compared(&mut r.agent(), body)
+}
+
+#[test]
+fn folders_too_deep_are_said() {
+    let deep = odd(Odd {
+        deep: true,
+        facts: true,
+    });
+    assert_eq!((deep.running, deep.too_deep), (false, 1));
+}
+
+/// It could be only online: opening it would download it.
+#[test]
+fn a_file_that_says_nothing_of_itself_is_not_opened() {
+    let mute = odd(Odd {
+        deep: false,
+        facts: false,
+    });
+    assert_eq!(mute.counts, [(DiffKind::Unreadable, 1)]);
+}
+
+/// A disk that no longer answers keeps its threads: there is an end to them.
+#[test]
+fn threads_that_do_not_end_are_not_piled_up() {
+    let r = rig();
+    let mut agent = r.agent();
+    for _ in 0..8 {
+        let id = slow(&mut agent).id;
+        let about = About::Compare;
+        agent.ask(Request::StopLookup { id, about });
+    }
+    let said = agent.refused(compare(r"D:\lent", r"D:\x", 0));
+    assert!(said.contains("ne répond"), "{said}");
 }

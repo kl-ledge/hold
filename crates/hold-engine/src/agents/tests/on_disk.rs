@@ -457,3 +457,37 @@ fn compared_then_searched_for_duplicates() {
     assert_eq!((d.running, d.groups_total, d.wasted), (false, 1, 6));
     assert_eq!(d.groups[0].copies_total, 3);
 }
+
+/// Windows drops the dot at the end of a plain path: `a.txt.` is not to be read as `a.txt`.
+#[test]
+fn a_name_that_ends_with_a_dot_is_read_as_itself() {
+    let mut r = Real::new("point");
+    let now = std::time::SystemTime::now();
+    for (at, text) in [
+        (r"g\a.txt", "aaaa"),
+        (r"d\a.txt", "aaaa"),
+        (r"g\a.txt.", "aaab"),
+        (r"d\a.txt.", "aaac"),
+    ] {
+        let path = PathBuf::from(format!(r"\\?\{}", r.text(at)));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(now).unwrap();
+    }
+    let body = Request::Compare {
+        left: r.text("g"),
+        right: r.text("d"),
+        subfolders: true,
+        contents: true,
+        ignore_date: false,
+        max: 10,
+        wait_s: 60,
+    };
+    let patience = Duration::from_secs(60) + LONG;
+    let Reply::Compared(c) = r.agent.ask_within(body, patience) else {
+        panic!("not compared")
+    };
+    let found: Vec<_> = c.items.iter().map(|d| (d.path.as_str(), d.kind)).collect();
+    assert_eq!((found, c.equal), (vec![("a.txt.", DiffKind::Contents)], 1));
+}

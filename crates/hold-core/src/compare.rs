@@ -30,7 +30,7 @@
 //! its lines are given out. So it holds at most (depth × subfolders of one folder) names,
 //! however many files the trees hold, and [`Outcome::peak_pending`] says how many it held.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 
 use serde::{Deserialize, Serialize};
@@ -109,12 +109,11 @@ pub fn name_key(name: &str) -> String {
 /// those left, one of the same [`name_key`]. In WSL a folder can have `Makefile` and `makefile`,
 /// and neither may pass for the other.
 fn meet(left: &[String], right: &[String]) -> Vec<Option<usize>> {
-    let exact: HashMap<&str, usize> = (right.iter().enumerate())
+    // (taken out as it is met: two names no text can write may read the same)
+    let mut exact: HashMap<&str, usize> = (right.iter().enumerate())
         .map(|(i, n)| (n.as_str(), i))
         .collect();
-    let mut met: Vec<Option<usize>> = (left.iter())
-        .map(|n| exact.get(n.as_str()).copied())
-        .collect();
+    let mut met: Vec<Option<usize>> = left.iter().map(|n| exact.remove(n.as_str())).collect();
     let mut taken = vec![false; right.len()];
     for &i in met.iter().flatten() {
         taken[i] = true;
@@ -397,6 +396,9 @@ pub struct Options {
     pub contents: bool,
     /// « Ignorer la date »: files of the same size are equal, unless their contents differ.
     pub ignore_date: bool,
+    /// A link to a file is told from a file, and two of them are not said equal: their size says
+    /// nothing of what they lead to. The window does without.
+    pub file_links: bool,
     /// Folders this many levels below the roots are not entered.
     pub max_depth: usize,
 }
@@ -407,6 +409,7 @@ impl Default for Options {
             subfolders: true,
             contents: false,
             ignore_date: false,
+            file_links: false,
             max_depth: MAX_DEPTH,
         }
     }
@@ -1034,10 +1037,18 @@ fn level(
             l.iter().map(TreeItem::item).collect(),
             r.iter().map(TreeItem::item).collect(),
         );
+        let links = |items: &[TreeItem]| -> HashSet<String> {
+            let links = items.iter().filter(|t| opts.file_links && t.link);
+            links.map(|t| t.name.clone()).collect()
+        };
+        let (on_left, on_right) = (links(&l), links(&r));
         for pair in content_pairs(&li, &ri, &ContentChecks::new(), opts.ignore_date) {
             if cancelled() {
                 out.cancelled = true;
                 break;
+            }
+            if on_left.contains(&pair.left_name) || on_right.contains(&pair.right_name) {
+                continue;
             }
             let left = join(&left_rel, &pair.left_name);
             match source.same_content(&left, &join(&right_rel, &pair.right_name), &pair) {
@@ -1110,6 +1121,19 @@ fn level(
                         right: o.facts(),
                     });
                 }
+            }
+            (Some(t), Some(o)) if opts.file_links && t.link && o.link => {
+                out.links_not_entered += 1;
+            }
+            (Some(t), Some(o)) if opts.file_links && (t.link || o.link) => {
+                let line = Line {
+                    folder: frame.left.clone(),
+                    left: Some(t.facts()),
+                    right: Some(o.facts()),
+                    base: Sign::Differs,
+                    why: Some(Why::LinkDiffers),
+                };
+                emit(out, line);
             }
             _ => {
                 let mut line = pair_line(&frame.left, left, right, &checks, opts.ignore_date);

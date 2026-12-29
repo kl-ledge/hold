@@ -140,8 +140,8 @@ fn io_error(e: ListError) -> io::Error {
 struct Trees<'a, 's> {
     dirs: &'a dyn DirSource,
     servers: Option<Servers<'a>>,
-    /// The files whose contents are not to be read: taken as the same.
-    skip: Option<&'a dyn Fn(&Path) -> bool>,
+    /// Who asked, when it is not the window.
+    asker: Option<&'a dyn Asker>,
     left: &'a Path,
     right: &'a Path,
     /// The options the walk runs with.
@@ -172,7 +172,9 @@ impl Trees<'_, '_> {
 
     /// Stopped by the person, or by a server that no longer answers.
     fn stopped(&self) -> bool {
-        self.cancel.load(Ordering::Relaxed) || self.lost.borrow().is_some()
+        self.cancel.load(Ordering::Relaxed)
+            || self.lost.borrow().is_some()
+            || self.asker.is_some_and(|a| a.stopped())
     }
 
     fn lose(&self, side: Side, folder: &str) {
@@ -313,7 +315,10 @@ impl TreeSource for Trees<'_, '_> {
             .filter(|p| RemoteLocation::from_path(p).is_some())
             .count() as u64;
         if on_servers == 0 {
-            if self.skip.is_some_and(|skip| skip(&a) || skip(&b)) {
+            if let Some(asker) = self.asker
+                && (asker.leaves(&a)? || asker.leaves(&b)?)
+            {
+                asker.left_out();
                 return Ok(Some(true));
             }
             return self.same_on_disk(&a, &b);
@@ -360,8 +365,8 @@ impl TreeSource for Trees<'_, '_> {
 
 impl Trees<'_, '_> {
     fn same_on_disk(&self, left: &Path, right: &Path) -> io::Result<Option<bool>> {
-        let mut a = File::open(left)?;
-        let mut b = File::open(right)?;
+        let mut a = open(left)?;
+        let mut b = open(right)?;
         // (the listing's sizes may be old: a file that changed since is told apart here)
         if a.metadata()?.len() != b.metadata()?.len() {
             return Ok(Some(false));
@@ -371,7 +376,12 @@ impl Trees<'_, '_> {
         compare::same_reader(
             &mut a,
             &mut b,
-            &mut |_| batcher.borrow_mut().poll(),
+            &mut |n| {
+                batcher.borrow_mut().poll();
+                if let Some(asker) = self.asker {
+                    asker.read(n);
+                }
+            },
             &|| self.stopped(),
         )
     }
@@ -392,19 +402,44 @@ pub fn run(
     run_with(dirs, servers, job, cancel, BATCH_EVERY, BATCH_LINES, sink);
 }
 
-/// [`run`] between two folders of this PC, without reading the contents of the files `skip` says:
-/// they are taken as the same, and it is for `skip` to count them.
+/// Opens that very file: Windows drops the dots and the spaces at the end of a plain path, and
+/// would open another.
+#[cfg(windows)]
+fn open(path: &Path) -> io::Result<File> {
+    hold_win::read::open_shared(path)
+}
+
+#[cfg(not(windows))]
+fn open(path: &Path) -> io::Result<File> {
+    File::open(path)
+}
+
+/// Who asks for a comparison without the window: asked on its thread.
+pub trait Asker {
+    /// Whether the contents of `file` are not to be read. Its pair is then taken as the same, and
+    /// [`left_out`](Self::left_out) called. An error makes it unreadable.
+    fn leaves(&self, file: &Path) -> io::Result<bool>;
+    /// A pair was left unread.
+    fn left_out(&self);
+    /// So many more bytes were read of each side.
+    fn read(&self, bytes: u64);
+    /// Whether nobody waits for it any more; asked while a file is read too. It then sets the
+    /// `cancel` of [`run_local`].
+    fn stopped(&self) -> bool;
+}
+
+/// [`run`] between two folders of this PC, for `asker`.
 pub fn run_local(
     dirs: &dyn DirSource,
     job: &CompareJob,
     cancel: &AtomicBool,
-    skip: &dyn Fn(&Path) -> bool,
+    asker: &dyn Asker,
     sink: &mut dyn FnMut(Event),
 ) {
     let from = Sources {
         dirs,
         servers: None,
-        skip: Some(skip),
+        asker: Some(asker),
     };
     run_from(from, job, cancel, (BATCH_EVERY, BATCH_LINES), sink);
 }
@@ -413,7 +448,7 @@ pub fn run_local(
 struct Sources<'a> {
     dirs: &'a dyn DirSource,
     servers: Option<Servers<'a>>,
-    skip: Option<&'a dyn Fn(&Path) -> bool>,
+    asker: Option<&'a dyn Asker>,
 }
 
 fn run_with(
@@ -425,11 +460,11 @@ fn run_with(
     max: usize,
     sink: &mut dyn FnMut(Event),
 ) {
-    let skip = None;
+    let asker = None;
     let from = Sources {
         dirs,
         servers,
-        skip,
+        asker,
     };
     run_from(from, job, cancel, (every, max), sink);
 }
@@ -456,7 +491,7 @@ fn run_from(
     let mut tree = Trees {
         dirs: from.dirs,
         servers: from.servers,
-        skip: from.skip,
+        asker: from.asker,
         left: &job.left,
         right: &job.right,
         options: job.options,
