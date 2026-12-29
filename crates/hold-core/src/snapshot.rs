@@ -517,10 +517,14 @@ pub struct ConnectingView {
 pub struct FlatTab {
     /// The folder it started from.
     pub root: String,
-    /// The gray line under the path: `Lecture… 7 fichiers dans 4 dossiers · Échap arrête`,
-    /// `Vue à plat arrêtée · …`, `Vue à plat · 19 fichiers dans 10 dossiers · Ctrl B ou Retour
-    /// arrière pour revenir · 3 marqués`. The folders skipped are not in it: [`skipped`](Self::skipped).
+    /// The gray line under the path, in three parts. Its name, in bold: `Lecture…`, `Vue à plat
+    /// arrêtée`, `Vue à plat`.
+    pub title: String,
+    /// Its counts: `19 fichiers dans 10 dossiers · 3 marqués`. The folders skipped are not in
+    /// it: they come after, [`skipped`](Self::skipped).
     pub status: String,
+    /// The keys it ends with: `Ctrl B ou Retour arrière pour revenir`, `Échap arrête`.
+    pub hint: String,
     /// It reads: the thin coral bar.
     pub reading: bool,
     /// Once read, the count of the folders skipped, the button that unfolds them: `2 dossiers
@@ -1010,10 +1014,13 @@ impl Core {
             marked,
             summary: if ready {
                 let summary = match path::server(dir) {
+                    _ if flat.is_some() => {
+                        crate::state::flat::foot(list.files, marked, marked_bytes)
+                    }
                     Some(server) => messages::summary_shares(list.dirs, &server, path::is_wsl(dir)),
                     None => messages::summary(list.dirs, list.files, list.bytes),
                 };
-                let summary = if marked > 0 {
+                let summary = if marked > 0 && flat.is_none() {
                     messages::summary_marked(marked, list.dirs + list.files, marked_bytes, &summary)
                 } else {
                     summary

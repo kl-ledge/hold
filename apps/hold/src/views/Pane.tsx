@@ -1,6 +1,7 @@
+import { FlatNote } from "./FlatNote";
 import { ConnectingCard } from "./ConnectingCard";
 import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { cellsOf, DEFAULT_COLUMNS, fitCells, tracksOf, withPulled } from "../lib/columns";
+import { cellsOf, listedIn, DEFAULT_COLUMNS, fitCells, tracksOf, withPulled } from "../lib/columns";
 import { useWidth } from "../lib/useWidth";
 import { isLost, remotePlace } from "../lib/remote";
 
@@ -162,7 +163,7 @@ export function Pane({
   const [pulled, setPulled] = useState<{ id: ColumnId; width: number; on: readonly Column[] } | null>(null);
   // the columns the pane has room for: the others step aside behind « ⋯ n » (spec 0.8.1), the settings untouched
   const width = useWidth(section);
-  const { cells, aside } = fitCells(cellsOf(withPulled(columns, pulled?.on === columns ? pulled : null), tab.results !== null), width);
+  const { cells, aside } = fitCells(cellsOf(withPulled(columns, pulled?.on === columns ? pulled : null), listedIn(tab)), width);
   const onPull = useCallback((p: { id: ColumnId; width: number } | null) => setPulled(p && { ...p, on: columns }), [columns]);
   return (
     <section
@@ -242,6 +243,7 @@ export function Pane({
         />
       )}
       {tab.results?.excludedLine && <div className="hold-results-note">{tab.results.excludedLine}</div>}
+      {tab.flat && <FlatNote key={`${tab.id}:${tab.flat.root}`} flat={tab.flat} />}
       {tab.view === "details" && <ColumnHeaders tab={tab} cells={cells} aside={aside} columns={columns} onPull={onPull} />}
       {tab.connecting ? (
         // (in the list's place, under its headers; keyed by the tab: another tab joining a server waits its own 300 ms)

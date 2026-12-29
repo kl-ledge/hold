@@ -294,6 +294,11 @@
       "context": "list"
     },
     {
+      "keys": "Ctrl+B",
+      "action": "flatView",
+      "context": "list"
+    },
+    {
       "keys": "Ctrl+R",
       "action": "refresh",
       "context": "list"

@@ -57,6 +57,7 @@
     "allow-dialog-submit",
     "allow-dialog-edited",
     "allow-dialog-format",
+    "allow-dialog-keep",
     "allow-dialog-cancel",
     "allow-password-submit",
     "allow-account-submit",

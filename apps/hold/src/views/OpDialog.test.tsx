@@ -36,6 +36,7 @@ function copy(more: Partial<DialogView> = {}): DialogView {
     danger: false,
     note: null,
     names: [],
+    flat: null,
     id: 7,
     shown: 7,
     ...more,
@@ -638,4 +639,32 @@ test("Extraire: which archives get a folder is said under the field, before the 
   after(line, screen.getByRole("combobox", { name: "Si un fichier existe :" }));
   expect(screen.queryByRole("list")).toBeNull();
   expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Annuler", "Extraire"]);
+});
+
+test("from a flat view: where each file goes, as typed, and « Garder les sous-dossiers »", () => {
+  const flat = {
+    keep: false,
+    help: "Recrée « 2025\\Énergie »…",
+    files: [
+      { name: "a.pdf", folder: "2025\\Énergie" },
+      { name: "a.pdf", folder: "" },
+    ],
+    more: "et 3 autres fichiers",
+    twins: "Deux fichiers s'appellent « a.pdf ».",
+    undo: "Ctrl Z les défait.",
+  };
+  render(<OpDialog dialog={copy({ title: "Copier 5 fichiers", text: "Vers", flat })} keymap={keymap} />);
+  const places = () => screen.getAllByRole("listitem").map((l) => l.textContent);
+  expect(places()).toEqual(["a.pdf → E:\\Sauvegarde\\", "a.pdf → E:\\Sauvegarde\\", "et 3 autres fichiers"]);
+  const says = (text: string) => screen.getByRole("dialog").textContent?.includes(text);
+  expect(says("Deux fichiers")).toBe(true);
+  // the question is only for « demander »
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "skip" } });
+  expect([says("Deux fichiers"), says("Ctrl Z les défait.")]).toEqual([false, true]);
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "ask" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Garder les sous-dossiers" }));
+  expect(invoke).toHaveBeenCalledWith("dialog_keep", { shown: 7, keep: true });
+  expect(says("Deux fichiers")).toBe(false);
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "D:\\x" } });
+  expect(places()).toEqual(["a.pdf → D:\\x\\2025\\Énergie\\", "a.pdf → D:\\x\\", "et 3 autres fichiers"]);
 });

@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use super::flat_copy::FromFlat;
 use super::pack::PackFormat;
 use crate::path;
 
@@ -113,6 +114,9 @@ pub enum Work {
         /// `dest` can only be a folder: typed with a final `\\`, or the other pane's. A file
         /// there is then no name to take: the operation is refused.
         folder: bool,
+        /// The flat view the sources come from: each goes to the folder it says, and the second of
+        /// a name asks ([`FromFlat::parts`]). `dest` is then always a folder.
+        flat: Option<FromFlat>,
         /// The rule when a file exists.
         on_conflict: OnConflict,
         /// The conflicts answered, by the path of the file that existed: given again when
@@ -157,7 +161,8 @@ pub enum Work {
     MultiRename {
         /// The folder.
         dir: PathBuf,
-        /// Each entry's name and its new one; only names that change.
+        /// Each entry's name and its new one, in the same folder; only names that change. From a
+        /// flat view, with its subfolder in front: `2025\\a.pdf`, `2025\\b.pdf`.
         names: Vec<(String, String)>,
     },
     /// Ctrl Maj F5 (lot 8): links of one kind in `dest`, each to its original. A name taken

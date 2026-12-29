@@ -951,6 +951,7 @@ mod tests {
             on_conflict: OnConflict::Ask,
             answers: Vec::new(),
             asked: Vec::new(),
+            flat: None,
         }
     }
 

@@ -1,3 +1,4 @@
+import { FLAT_TIP } from "../lib/flat";
 import { type CSSProperties, type Ref, useLayoutEffect, useRef, useState } from "react";
 import { intents } from "../lib/ipc";
 import { send } from "../lib/send";
@@ -192,6 +193,14 @@ export function PathLine({
           }}
         >
           {light}
+          {tab.flat && (
+            <span className="hold-flat-chip" role="img" aria-label={FLAT_TIP} title={FLAT_TIP}>
+              <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24">
+                <path d="M4 6h16M4 12h16M4 18h16" />
+              </svg>
+              <span>À plat</span>
+            </span>
+          )}
           {root && (
             <>
               <button
@@ -238,7 +247,7 @@ export function PathLine({
               <span className="hold-crumb-sep">{sep}</span>
             </>
           )}
-          <span className="hold-crumb-sep hold-crumb-tail">*.*</span>
+          <span className="hold-crumb-sep hold-crumb-tail">{tab.flat ? "**\\*.*" : "*.*"}</span>
         </span>
       )}
       {note !== null && (

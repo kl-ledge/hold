@@ -28,6 +28,67 @@ use hold_core::state::{
     RenameCheckJob, ReplaceAsk, RoomChoice,
 };
 
+/// Adds what a part of an operation did, `part`, to what it did before. Every field is named: one
+/// added to [`Outcome`] does not compile until it is known what becomes of it here.
+pub(crate) fn merge(all: &mut Outcome, part: Outcome) {
+    let Outcome {
+        done,
+        failed,
+        cancelled,
+        fatal,
+        changed,
+        seen,
+        locked,
+        archive,
+        files,
+        unverified,
+        open_ended,
+        unread,
+        links,
+        links_named,
+        skipped,
+        no_streams,
+        copy,
+        program,
+        cut_kept,
+        verified,
+        kept_sources,
+        kept_old,
+        restarted,
+        absent,
+        send_back,
+        account,
+    } = part;
+    all.done.extend(done);
+    all.failed.extend(failed);
+    all.cancelled |= cancelled;
+    all.fatal = all.fatal.take().or(fatal);
+    all.changed += changed;
+    all.seen.extend(seen);
+    all.locked = all.locked.or(locked);
+    all.archive = all.archive.take().or(archive);
+    all.files += files;
+    all.unverified |= unverified;
+    all.open_ended |= open_ended;
+    all.unread += unread;
+    all.links += links;
+    all.links_named.extend(links_named);
+    all.links_named.truncate(hold_archive::LINKS_NAMED);
+    all.skipped += skipped;
+    all.no_streams = all.no_streams.take().or(no_streams);
+    all.copy = all.copy.take().or(copy);
+    all.program |= program;
+    all.cut_kept |= cut_kept;
+    // (a server's: the disk's parts never set them)
+    all.verified |= verified;
+    all.kept_sources.extend(kept_sources);
+    all.kept_old.extend(kept_old);
+    all.restarted += restarted;
+    all.absent.extend(absent);
+    all.send_back = all.send_back.take().or(send_back);
+    all.account = all.account.take().or(account);
+}
+
 /// What [`OpSource::look`] finds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Looked {

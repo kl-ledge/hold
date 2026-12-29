@@ -27,6 +27,7 @@ use crate::messages as alerts;
 use crate::ops::agent_words::{self, Said};
 use crate::ops::check;
 use crate::ops::dest;
+use crate::ops::flat_copy::{FlatCopyView, FromFlat};
 use crate::ops::messages as words;
 use crate::ops::names::{self, NameRefusal};
 use crate::ops::pace::{self, CardIn, SpeedMeter, Stage};
@@ -494,6 +495,8 @@ struct Dialog {
     field: Option<FieldView>,
     /// « Compresser »'s.
     format: Option<PackFormat>,
+    /// Copy or Move from a flat view: the folder it started from, and what the window adds.
+    flat: Option<(PathBuf, FlatCopyView)>,
     refusal: Option<String>,
     /// The window's number when it opened, which the Delete window's check of the recycle bin
     /// has too, and what that refuses (`None` until known).
@@ -883,6 +886,7 @@ impl Core {
             sources,
             field,
             format: (kind == DialogKind::Compress).then_some(self.prefs.archives.format),
+            flat: None,
             refusal: None,
             check: self.ops.next_check,
             refused: None,
@@ -930,9 +934,15 @@ impl Core {
         let field = self
             .remote_destination(&dir)
             .unwrap_or_else(|| destination(&dir));
+        // (what goes into an archive goes to one folder of it)
+        let flat = (into.is_none())
+            .then(|| self.tab(p, t).flat_root())
+            .flatten()
+            .map(|root| (root.to_path_buf(), FlatCopyView::new(mode, root, &sources)));
         self.open_dialog(p, t, kind, sources, Some(field));
         if let Some(d) = &mut self.ops.dialog {
             d.into = into;
+            d.flat = flat;
         }
     }
 
@@ -1445,6 +1455,19 @@ impl Core {
         }
     }
 
+    /// « Garder les sous-dossiers » checked or not in the Copy or Move window `shown`, opened from a
+    /// flat view: nothing starts until the next press.
+    pub fn dialog_keep(&mut self, shown: u64, keep: bool) {
+        if let Some(d) = &mut self.ops.dialog
+            && d.shown == shown
+            && let Some((_, flat)) = &mut d.flat
+        {
+            flat.keep = keep;
+            d.asked = None;
+            d.refusal = None;
+        }
+    }
+
     /// The window's main button (Enter): `text` is its field (empty without one),
     /// `on_conflict` « Si un fichier existe », `queued` « File d'attente » (F2), `shown`
     /// what the view showed of the window ([`DialogView::shown`]). A refusal keeps the window
@@ -1507,7 +1530,16 @@ impl Core {
                     Some(out) => {
                         check::extract(out.archive, out.members, out.base, dest, on_conflict)
                     }
-                    None => check::transfer(d.sources.clone(), dest, mode, on_conflict),
+                    None => match &d.flat {
+                        Some((root, flat)) => {
+                            let from = FromFlat {
+                                root: root.clone(),
+                                keep: flat.keep,
+                            };
+                            check::from_flat(d.sources.clone(), dest, mode, on_conflict, from)
+                        }
+                        None => check::transfer(d.sources.clone(), dest, mode, on_conflict),
+                    },
                 });
                 let mut work = match made {
                     Ok(work) => work,
@@ -1733,8 +1765,10 @@ impl Core {
         let tab = self.tab_mut(p, t);
         let entries = tab.list.entries.clone();
         let mut changed = false;
+        let names: std::collections::HashSet<&str> =
+            sources.iter().map(|s| s.name.as_str()).collect();
         for (i, e) in entries.iter().enumerate() {
-            if tab.marks.is(i as u32) && sources.iter().any(|s| *s.name == *e.name) {
+            if tab.marks.is(i as u32) && names.contains(&*e.name) {
                 tab.marks.unmark(i as u32, &e.name);
                 changed = true;
             }
@@ -2788,14 +2822,20 @@ impl Core {
             mode,
             sources,
             dest,
+            flat,
             ..
         } = work
         else {
             return;
         };
+        // (and the subfolders a flat view's files went to)
+        let kept: std::collections::BTreeSet<PathBuf> = (flat.iter())
+            .flat_map(|from| sources.iter().map(|s| from.folder(dest, &s.path)))
+            .collect();
         // (the destination is a folder, or the new path of one entry: its folder)
         let mut folders: Vec<&Path> = vec![dest.as_path()];
         folders.extend(dest.parent());
+        folders.extend(kept.iter().map(PathBuf::as_path));
         if *mode == Mode::Move {
             folders.extend(sources.iter().filter_map(|s| s.path.parent()));
         }
@@ -3696,29 +3736,37 @@ impl Core {
             note: None,
             names: Vec::new(),
             limit: None,
+            flat: None,
             id: d.check,
             shown: d.shown,
         };
+        // (from a flat view, the window says how many files, and where each goes)
+        let said = |mode: Mode| match &d.flat {
+            Some(_) => (words::flat_title(mode, d.sources.len()), "Vers".to_string()),
+            None => (
+                match mode {
+                    Mode::Copy => "Copier",
+                    Mode::Move => "Déplacer",
+                }
+                .to_string(),
+                words::transfer_prompt(mode, &d.sources),
+            ),
+        };
+        let flat = || d.flat.as_ref().map(|(_, flat)| flat.clone());
         Some(match d.kind {
             DialogKind::Copy => DialogView {
                 on_conflict: Some(OnConflict::Ask),
                 note: self.replaced_is_lost(d.field.as_ref()),
                 limit: self.replace_limit(d.field.as_ref()),
-                ..plain(
-                    "Copier",
-                    words::transfer_prompt(Mode::Copy, &d.sources),
-                    "Copier",
-                )
+                flat: flat(),
+                ..plain(&said(Mode::Copy).0, said(Mode::Copy).1, "Copier")
             },
             DialogKind::Move => DialogView {
                 on_conflict: Some(OnConflict::Ask),
                 note: self.replaced_is_lost(d.field.as_ref()),
                 limit: self.replace_limit(d.field.as_ref()),
-                ..plain(
-                    "Déplacer",
-                    words::transfer_prompt(Mode::Move, &d.sources),
-                    "Déplacer",
-                )
+                flat: flat(),
+                ..plain(&said(Mode::Move).0, said(Mode::Move).1, "Déplacer")
             },
             DialogKind::Compress => DialogView {
                 formats: PackFormat::ALL

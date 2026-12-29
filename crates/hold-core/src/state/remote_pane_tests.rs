@@ -200,6 +200,7 @@ fn cards_and_the_copy_window_write_a_server_as_its_address() {
         on_conflict: crate::ops::OnConflict::Ask,
         answers: Vec::new(),
         asked: Vec::new(),
+        flat: None,
     };
     assert_eq!(core.received_from(&received).as_deref(), Some("vps-prod"));
     let field = |value: &str| crate::ops::view::FieldView {

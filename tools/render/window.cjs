@@ -214,6 +214,8 @@ async function act(page, name) {
     await page.click("[data-side-toggle]");
     await page.click('.hold-side-row[aria-expanded="false"] >> text=Photos');
   }
+  // the flat view: the folders skipped unfolded; the copy's subfolders kept
+  if (name === "aplat-illisibles" || name === "aplat-etroit") await page.click(".hold-flat-skipped");
   if (name === "visionneusezoom") {
     await page.waitForSelector(".hold-view-image:not(.is-coming)");
     for (let i = 0; i < 4; i++) await page.keyboard.press("+");
@@ -473,9 +475,11 @@ async function render(browser, base, shot) {
   // Taille and Modifié stay under their headers, with or without a scroll bar
   const drift = await page.evaluate(() => {
     const size = document.querySelector(".hold-row-size");
-    const date = document.querySelector(".hold-row-date");
+    const date = size?.closest(".hold-pane")?.querySelector(".hold-row-date");
     if (!size || !date) return null;
-    const head = (name) => [...document.querySelectorAll(".hold-column")].find((c) => c.textContent.startsWith(name)).getBoundingClientRect();
+    // (the headers of the row's own pane: the first pane may be empty)
+    const head = (name) =>
+      [...size.closest(".hold-pane").querySelectorAll(".hold-column")].find((c) => c.textContent.startsWith(name)).getBoundingClientRect();
     return { size: head("Taille").right - size.getBoundingClientRect().right, date: head("Modifié").left - date.getBoundingClientRect().left };
   });
   if (drift && (Math.abs(drift.size) > 0.5 || Math.abs(drift.date) > 0.5))
