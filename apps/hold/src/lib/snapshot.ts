@@ -2216,6 +2216,8 @@ export type QuestionView =
     }
   /** `items`: every one of them. */
   | { kind: "delete"; op: number; count: number; items: ApprovalItem[] }
+  /** A synchronisation an agent asks; `erased`: what would be lost for good, a sentence a drive; it is then not `undoable`. */
+  | { kind: "agentSync"; op: number; left: string; right: string; parts: SyncAskPart[]; erased: string[]; undoable: boolean }
   /**
    * « Abandonner les modifications de nginx.conf ? » or « Supprimer ce dossier d'édition ? » (« Modifications non renvoyées »,
    * PR 8b2): the window « Supprimer définitivement »'s, « Annuler » the default, `confirm` in red; `mono`, the address in `text`,
@@ -2223,7 +2225,20 @@ export type QuestionView =
    */
   | { kind: "unsentAbandon"; id: string; title: string; text: string; mono: string | null; confirm: string };
 
-/** An item of a permanent deletion. */
+/** One thing a synchronisation an agent asks would do. */
+export interface SyncAskPart {
+  /** `Copier vers la droite`. */
+  label: string;
+  /** `128 fichiers, 2,1 Go`. */
+  what: string;
+  /** All of those replaced or thrown away, the first of those copied. */
+  items: ApprovalItem[];
+  more: number;
+  /** These are replaced or thrown away: they show at once. */
+  lost: boolean;
+}
+
+/** An item of what an agent asks to allow. */
 export interface ApprovalItem {
   /** Its whole path, what could disguise it written out. */
   path: string;
@@ -2333,7 +2348,7 @@ export interface AgentView {
   ops: AgentOpView[];
 }
 
-/** The permanent deletion on screen: the first items (100 at most) and how many more there are. */
+/** The deletion or the synchronisation on screen: the first items of a deletion (100 at most) and how many more there are. */
 export interface ApprovalView {
   op: number;
   agent: string;

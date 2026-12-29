@@ -1005,6 +1005,24 @@ function isQuestion(value: unknown): value is QuestionView {
     );
   if (!isCount(value.op)) return false;
   if (value.kind === "delete") return isCount(value.count) && isApprovalItems(value.items);
+  if (value.kind === "agentSync")
+    return (
+      typeof value.left === "string" &&
+      typeof value.right === "string" &&
+      Array.isArray(value.parts) &&
+      value.parts.every(
+        (part) =>
+          isRecord(part) &&
+          typeof part.label === "string" &&
+          typeof part.what === "string" &&
+          isApprovalItems(part.items) &&
+          isCount(part.more) &&
+          typeof part.lost === "boolean",
+      ) &&
+      Array.isArray(value.erased) &&
+      value.erased.every((line) => typeof line === "string") &&
+      typeof value.undoable === "boolean"
+    );
   if (typeof value.text !== "string") return false;
   if (value.kind === "room" || value.kind === "streams") return true;
   if (value.kind === "replaceConfirm")

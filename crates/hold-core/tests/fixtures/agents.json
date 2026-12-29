@@ -1393,5 +1393,358 @@
       "cut": [],
       "cutNote": null
     }
+  },
+  "sync": {
+    "agents": {
+      "agents": [
+        {
+          "name": "claude-code",
+          "client": "claude-code",
+          "harness": "claude",
+          "nth": null,
+          "display": "Claude Code",
+          "connected": true,
+          "ops": [
+            {
+              "id": 13,
+              "kind": "copy",
+              "title": "Synchroniser D:\\Photos → E:\\Sauvegarde",
+              "titleTip": "Synchroniser D:\\Photos → E:\\Sauvegarde",
+              "action": "Synchroniser D:\\Photos → E:\\Sauvegarde",
+              "actionTip": "Synchroniser D:\\Photos → E:\\Sauvegarde",
+              "from": "D:\\Photos",
+              "to": "E:\\Sauvegarde",
+              "endedAt": null,
+              "state": "approval",
+              "status": "attend votre réponse",
+              "percent": null,
+              "detail": "dans E:\\Sauvegarde",
+              "detailTip": "dans E:\\Sauvegarde",
+              "errors": [],
+              "errorsMore": 0,
+              "canUndo": false,
+              "canShow": false
+            },
+            {
+              "id": 12,
+              "kind": "deletePermanently",
+              "title": "Supprimer définitivement 102 éléments",
+              "titleTip": "Supprimer définitivement 102 éléments",
+              "action": "Supprimer définitivement 102 éléments",
+              "actionTip": "Supprimer définitivement 102 éléments",
+              "from": "D:\\Factures\\2019",
+              "to": null,
+              "endedAt": null,
+              "state": "approval",
+              "status": "attend votre réponse",
+              "percent": null,
+              "detail": "dans D:\\Factures\\2019",
+              "detailTip": "dans D:\\Factures\\2019",
+              "errors": [],
+              "errorsMore": 0,
+              "canUndo": false,
+              "canShow": false
+            },
+            {
+              "id": 11,
+              "kind": "copy",
+              "title": "Copier 12 fichiers → E:\\Sauvegarde",
+              "titleTip": "Copier 12 fichiers → E:\\Sauvegarde",
+              "action": "Copier 12 fichiers",
+              "actionTip": "Copier 12 fichiers",
+              "from": "D:\\Projets",
+              "to": "E:\\Sauvegarde",
+              "endedAt": null,
+              "state": "asking",
+              "status": "attend votre réponse",
+              "percent": null,
+              "detail": "« rapport.pdf » existe déjà",
+              "detailTip": "« rapport.pdf » existe déjà",
+              "errors": [],
+              "errorsMore": 0,
+              "canUndo": false,
+              "canShow": false
+            },
+            {
+              "id": 9,
+              "kind": "move",
+              "title": "Déplacer 12 fichiers → D:\\Factures",
+              "titleTip": "Déplacer 12 fichiers → D:\\Factures",
+              "action": "Déplacer 12 fichiers",
+              "actionTip": "Déplacer 12 fichiers",
+              "from": "C:\\Scans",
+              "to": "D:\\Factures",
+              "endedAt": null,
+              "state": "running",
+              "status": "62 %",
+              "percent": 62,
+              "detail": "préparation…",
+              "detailTip": "préparation…",
+              "errors": [],
+              "errorsMore": 0,
+              "canUndo": false,
+              "canShow": true
+            },
+            {
+              "id": 10,
+              "kind": "move",
+              "title": "Déplacer 12 fichiers → D:\\Factures",
+              "titleTip": "Déplacer 12 fichiers → D:\\Factures",
+              "action": "Déplacer 12 fichiers",
+              "actionTip": "Déplacer 12 fichiers",
+              "from": "C:\\Scans",
+              "to": "D:\\Factures",
+              "endedAt": null,
+              "state": "waiting",
+              "status": "attend son tour",
+              "percent": null,
+              "detail": "après la copie en cours",
+              "detailTip": "après la copie en cours",
+              "errors": [],
+              "errorsMore": 0,
+              "canUndo": false,
+              "canShow": false
+            },
+            {
+              "id": 8,
+              "kind": "rename",
+              "title": "Renommer scan.pdf → facture-12.pdf",
+              "titleTip": "Renommer scan.pdf → facture-12.pdf",
+              "action": "Renommer scan.pdf en facture-12.pdf",
+              "actionTip": "Renommer scan.pdf en facture-12.pdf",
+              "from": "D:\\Factures",
+              "to": null,
+              "endedAt": 1797780780000,
+              "state": "done",
+              "status": "",
+              "percent": null,
+              "detail": "dans D:\\Factures",
+              "detailTip": "dans D:\\Factures",
+              "errors": [],
+              "errorsMore": 0,
+              "canUndo": true,
+              "canShow": true
+            },
+            {
+              "id": 7,
+              "kind": "deletePermanently",
+              "title": "Supprimer définitivement 3 éléments",
+              "titleTip": "Supprimer définitivement 3 éléments",
+              "action": "Supprimer définitivement 3 éléments",
+              "actionTip": "Supprimer définitivement 3 éléments",
+              "from": "D:\\Factures\\2019",
+              "to": null,
+              "endedAt": 1797780780000,
+              "state": "refused",
+              "status": "refusé",
+              "percent": null,
+              "detail": "rien n’a été supprimé",
+              "detailTip": "rien n’a été supprimé",
+              "errors": [],
+              "errorsMore": 0,
+              "canUndo": false,
+              "canShow": true
+            },
+            {
+              "id": 6,
+              "kind": "move",
+              "title": "Déplacer 12 fichiers → D:\\Factures",
+              "titleTip": "Déplacer 12 fichiers → D:\\Factures",
+              "action": "Déplacer 12 fichiers, 4 déplacés",
+              "actionTip": "Déplacer 12 fichiers, 4 déplacés",
+              "from": "C:\\Scans",
+              "to": "D:\\Factures",
+              "endedAt": 1797780780000,
+              "state": "stopped",
+              "status": "arrêté",
+              "percent": null,
+              "detail": "4 fichiers sur 12 déplacés",
+              "detailTip": "4 fichiers sur 12 déplacés",
+              "errors": [],
+              "errorsMore": 0,
+              "canUndo": true,
+              "canShow": true
+            },
+            {
+              "id": 4,
+              "kind": "move",
+              "title": "Déplacer 12 fichiers → D:\\Factures",
+              "titleTip": "Déplacer 12 fichiers → D:\\Factures",
+              "action": "Déplacer 12 fichiers",
+              "actionTip": "Déplacer 12 fichiers",
+              "from": "C:\\Scans",
+              "to": "D:\\Factures",
+              "endedAt": 1797780780000,
+              "state": "undone",
+              "status": "annulé",
+              "percent": null,
+              "detail": "les 12 fichiers sont revenus dans C:\\Scans",
+              "detailTip": "les 12 fichiers sont revenus dans C:\\Scans",
+              "errors": [],
+              "errorsMore": 0,
+              "canUndo": false,
+              "canShow": true
+            },
+            {
+              "id": 3,
+              "kind": "copy",
+              "title": "Copier 1 248 fichiers → E:\\Sauvegarde",
+              "titleTip": "Copier 1 248 fichiers → E:\\Sauvegarde",
+              "action": "Copier 1 248 fichiers, 2 non copiés",
+              "actionTip": "Copier 1 248 fichiers, 2 non copiés",
+              "from": "D:\\Projets",
+              "to": "E:\\Sauvegarde",
+              "endedAt": 1797780780000,
+              "state": "errors",
+              "status": "des erreurs",
+              "percent": null,
+              "detail": "2 éléments non copiés · 1 lien ignoré",
+              "detailTip": "2 éléments non copiés · 1 lien ignoré",
+              "errors": [
+                {
+                  "name": "notes.db",
+                  "message": "Accès refusé.",
+                  "check": null
+                },
+                {
+                  "name": "cles.pem",
+                  "message": "Accès refusé.",
+                  "check": null
+                },
+                {
+                  "name": "raccourci",
+                  "message": "Lien ignoré, avec ce vers quoi il mène.",
+                  "check": null
+                }
+              ],
+              "errorsMore": 0,
+              "canUndo": true,
+              "canShow": true
+            },
+            {
+              "id": 2,
+              "kind": "copy",
+              "title": "Copier 8 fichiers → \\\\wsl.localhost\\Ubuntu\\home\\projets",
+              "titleTip": "Copier 8 fichiers → \\\\wsl.localhost\\Ubuntu\\home\\projets",
+              "action": "Copier 8 fichiers",
+              "actionTip": "Copier 8 fichiers",
+              "from": "D:\\Projets",
+              "to": "\\\\wsl.localhost\\Ubuntu\\home\\projets",
+              "endedAt": 1797780780000,
+              "state": "done",
+              "status": "",
+              "percent": null,
+              "detail": "ne s’annule pas : pas de corbeille dans WSL",
+              "detailTip": "ne s’annule pas : pas de corbeille dans WSL",
+              "errors": [],
+              "errorsMore": 0,
+              "canUndo": false,
+              "canShow": true
+            }
+          ]
+        },
+        {
+          "name": "codex",
+          "client": "codex",
+          "harness": "codex",
+          "nth": null,
+          "display": "Codex",
+          "connected": false,
+          "ops": [
+            {
+              "id": 1,
+              "kind": "newFolder",
+              "title": "Créer le dossier 2026-12",
+              "titleTip": "Créer le dossier 2026-12",
+              "action": "Créer le dossier 2026-12",
+              "actionTip": "Créer le dossier 2026-12",
+              "from": "E:\\Sauvegarde",
+              "to": null,
+              "endedAt": 1797780780000,
+              "state": "done",
+              "status": "",
+              "percent": null,
+              "detail": "dans E:\\Sauvegarde",
+              "detailTip": "dans E:\\Sauvegarde",
+              "errors": [],
+              "errorsMore": 0,
+              "canUndo": true,
+              "canShow": true
+            }
+          ]
+        }
+      ],
+      "asking": 3,
+      "running": 2,
+      "label": "Agents : 3 demandes, 2 opérations en cours",
+      "approval": {
+        "op": 13,
+        "agent": "claude-code",
+        "title": "Synchroniser Photos → Sauvegarde",
+        "items": [],
+        "more": 0
+      }
+    },
+    "ops": {
+      "window": "closed",
+      "header": "Copies · 0 sur 0",
+      "cards": [],
+      "waiting": [],
+      "waitingButton": null,
+      "indicator": null,
+      "question": {
+        "kind": "agentSync",
+        "op": 13,
+        "left": "D:\\Photos",
+        "right": "E:\\Sauvegarde",
+        "parts": [
+          {
+            "label": "Copier vers la droite",
+            "what": "2 fichiers, 3 o",
+            "items": [
+              {
+                "path": "D:\\Photos\\seul.jpg",
+                "folder": false
+              }
+            ],
+            "more": 0,
+            "lost": false
+          },
+          {
+            "label": "dont remplacer, à droite",
+            "what": "1 fichier",
+            "items": [
+              {
+                "path": "E:\\Sauvegarde\\neuf.jpg",
+                "folder": false
+              }
+            ],
+            "more": 0,
+            "lost": true
+          },
+          {
+            "label": "Envoyer à la corbeille, à droite",
+            "what": "1 204 fichiers, 2,1 Go, dont 1 dossier entier",
+            "items": [
+              {
+                "path": "E:\\Sauvegarde\\vieux",
+                "folder": true
+              }
+            ],
+            "more": 0,
+            "lost": true
+          }
+        ],
+        "erased": [
+          "Sur E:, la corbeille ne prend pas un fichier remplacé : il sera effacé, et rien ne le rendra."
+        ],
+        "undoable": false
+      },
+      "askedBy": "claude-code",
+      "canUndo": false,
+      "canRedo": false,
+      "cut": [],
+      "cutNote": null
+    }
   }
 }

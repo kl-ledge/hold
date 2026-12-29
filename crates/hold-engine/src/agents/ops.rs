@@ -17,6 +17,7 @@ use hold_core::ops::check::{self, quoted};
 use hold_core::ops::dest::{self, DestRefusal};
 use hold_core::ops::names::{self, NameRefusal};
 use hold_core::ops::pack::PackFormat;
+use hold_core::ops::touched::Touched;
 use hold_core::ops::{Member, Mode, OnConflict, OpId, Source, Work};
 use hold_core::path;
 use hold_core::state::{AgentId, AgentOp, AgentOpState, Core, Effects, Env, ToDelete};
@@ -109,6 +110,7 @@ pub(super) fn answer(session: &Session, env: &Env, request: Request) -> Answer {
         | Request::SearchFiles { .. }
         | Request::FolderSizes { .. }
         | Request::Compare { .. }
+        | Request::Sync { .. }
         | Request::Duplicates { .. }
         | Request::Lookup { .. }
         | Request::StopLookup { .. }
@@ -116,7 +118,7 @@ pub(super) fn answer(session: &Session, env: &Env, request: Request) -> Answer {
     }
 }
 
-fn agent(session: &Session) -> Result<AgentId, String> {
+pub(super) fn agent(session: &Session) -> Result<AgentId, String> {
     session.agent.ok_or_else(|| CLOSING.into())
 }
 
@@ -435,7 +437,7 @@ pub(super) struct Asked<'a> {
 }
 
 impl<'a> Asked<'a> {
-    fn new(session: &'a Session, env: &'a Env) -> Self {
+    pub(super) fn new(session: &'a Session, env: &'a Env) -> Self {
         Self {
             session,
             env,
@@ -700,7 +702,7 @@ impl<'a> Asked<'a> {
     }
 
     /// Whether the recycle bin takes what is made in `folder`, or at that path: an undo needs it.
-    fn bin_at(&self, folder: &Path) -> bool {
+    pub(super) fn bin_at(&self, folder: &Path) -> bool {
         // (the bin of a drive may have a size, and the folder's own would be counted)
         let made = path::join(folder, ".hold-undo");
         let refused = self.session.agents.sources.ops.bin_refused(&[made]);
@@ -718,13 +720,16 @@ impl<'a> Asked<'a> {
         }
         let agent = agent(self.session)?;
         // (by a link or another share it may act on what waits to be deleted for good)
-        let mut folders = HashMap::new();
-        let elsewhere = work
-            .touched()
-            .elsewhere(|p, through| self.real(p, through, &mut folders));
+        let elsewhere = self.elsewhere(&work);
         self.started(undoable, move |core| {
             core.agent_start_at(agent, work, undoable, elsewhere)
         })
+    }
+
+    /// What `work` touches, where that really is.
+    pub(super) fn elsewhere(&self, work: &Work) -> Touched {
+        let mut folders = HashMap::new();
+        (work.touched()).elsewhere(|p, through| self.real(p, through, &mut folders))
     }
 
     /// Where `path` really is, there or not yet: the folders above are gone through, and itself with
@@ -749,7 +754,7 @@ impl<'a> Asked<'a> {
     /// Applies `ask`, which gives an operation its number, and says how it began: one that is over
     /// at once was refused by the state, or its agent left. Refused past the operations an agent may
     /// have unfinished.
-    fn started(
+    pub(super) fn started(
         &self,
         undoable: bool,
         ask: impl FnOnce(&mut Core) -> (OpId, Effects) + Send + 'static,
@@ -835,7 +840,7 @@ fn apart(all: Vec<Here>) -> Result<Vec<Here>, String> {
 }
 
 /// Whether `real` is on a server, WSL's apart.
-fn on_network(real: &Path) -> bool {
+pub(super) fn on_network(real: &Path) -> bool {
     real.to_string_lossy().starts_with(r"\\") && !path::is_wsl(real)
 }
 

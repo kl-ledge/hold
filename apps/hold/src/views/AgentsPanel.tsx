@@ -85,8 +85,8 @@ function Place({ path, className = "", whole = false }: { path: string; classNam
 }
 
 /**
- * A permanent deletion, asked, refused, stopped or done: the request is one by its state (`AgentRowState::Approval`),
- * every other by its kind (`AgentOpKind::DeletePermanently`), never by its words, which may change.
+ * A permanent deletion, asked, refused, stopped or done, and any request to allow (`AgentRowState::Approval`): a
+ * synchronisation shows its folders whole too. A deletion is told by its kind (`AgentOpKind::DeletePermanently`), never by its words, which may change.
  * @param op - A line.
  * @returns Whether its path shows whole (spec `2026-12-25-hold-agents-visuel-design.md`, « Une suppression définitive
  * montre toujours le chemin entier »).
@@ -186,7 +186,9 @@ function Operation({
           {op.action}
         </div>
         <div className="hold-agents-flow">
-          {op.from !== null && <Place path={op.from} className={op.state === "approval" ? " is-to" : ""} whole={deletesForGood(op)} />}
+          {op.from !== null && (
+            <Place path={op.from} className={op.state === "approval" && op.to === null ? " is-to" : ""} whole={deletesForGood(op)} />
+          )}
           {op.from !== null && op.to !== null && (
             <svg aria-hidden="true" className="hold-agents-arrow" viewBox="0 0 24 24">
               <path d="M4 12h16M14 6l6 6-6 6" />

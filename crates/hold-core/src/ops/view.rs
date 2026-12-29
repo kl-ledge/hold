@@ -248,9 +248,45 @@ pub enum QuestionView {
         /// Each of them.
         items: Vec<ApprovalItem>,
     },
+    /// A synchronisation, which an agent asks: nothing changes before the answer.
+    AgentSync(SyncAskView),
 }
 
-/// An item of a permanent deletion.
+/// The question of a synchronisation an agent asks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncAskView {
+    /// The operation it will be.
+    pub op: OpId,
+    /// The left folder, whole.
+    pub left: String,
+    /// The right folder, whole.
+    pub right: String,
+    /// What it would do, one line each.
+    pub parts: Vec<SyncAskPart>,
+    /// What would be lost for good, a sentence a drive.
+    pub erased: Vec<String>,
+    /// It can be undone.
+    pub undoable: bool,
+}
+
+/// One thing a synchronisation would do.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncAskPart {
+    /// `Copier vers la droite`.
+    pub label: String,
+    /// `128 fichiers, 2,1 Go`.
+    pub what: String,
+    /// The items: all of those replaced or thrown away, the first of those copied.
+    pub items: Vec<ApprovalItem>,
+    /// How many more there are.
+    pub more: u32,
+    /// These are replaced or thrown away: they show at once.
+    pub lost: bool,
+}
+
+/// An item of what an agent asks the person to allow.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApprovalItem {

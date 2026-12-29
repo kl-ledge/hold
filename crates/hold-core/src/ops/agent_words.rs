@@ -382,9 +382,17 @@ fn title(work: &Work, undoable: bool, whole: bool) -> String {
         Work::Rename { from, to } => {
             format!("Renommer {} → {}", name_at(from, whole), name_at(to, whole))
         }
-        Work::Sync { left, right, .. } => {
+        Work::Sync {
+            left,
+            right,
+            copies,
+            ..
+        } => {
+            let back = (copies.iter())
+                .any(|c| path::same(&c.dest, left) || path::below(left, &c.dest).is_some());
+            let arrow = if back { "↔" } else { "→" };
             format!(
-                "Synchroniser {} ↔ {}",
+                "Synchroniser {} {arrow} {}",
                 folder(left, whole),
                 folder(right, whole)
             )
@@ -557,7 +565,8 @@ fn to(work: &Work) -> Option<PathBuf> {
         Work::Transfer { .. }
         | Work::Extract { .. }
         | Work::Unpack { .. }
-        | Work::Compress { .. } => work.place(),
+        | Work::Compress { .. }
+        | Work::Sync { .. } => work.place(),
         _ => None,
     }
 }
@@ -724,6 +733,8 @@ pub const ALL_BACK: &str = "tout est revenu à sa place";
 pub const UNDOING: &str = "annulation en cours";
 /// A request refused.
 pub const NOTHING_DELETED: &str = "rien n’a été supprimé";
+/// The same, of a synchronisation.
+pub const NOTHING_CHANGED: &str = "rien n’a été changé";
 /// Undone in part, and nothing more of it can be.
 pub const REST_FINAL: &str = "le reste ne s’annule plus";
 /// The state of a request, at the right of its title.

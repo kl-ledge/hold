@@ -340,6 +340,7 @@ impl TreeItem {
             dir: self.dir,
             size: self.size,
             modified_ms: self.modified_ms,
+            link: self.link,
         }
     }
 }
@@ -496,6 +497,9 @@ pub struct Facts {
     pub size: u64,
     /// Unix time in milliseconds; 0 = unknown.
     pub modified_ms: i64,
+    /// A link: what it leads to is not said.
+    #[serde(default)]
+    pub link: bool,
 }
 
 /// One name of the comparison, the left and the right face to face.

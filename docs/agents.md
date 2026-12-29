@@ -44,7 +44,7 @@ Nommez Hold dans vos demandes (« avec hold, range… ») : sinon, l’agent peu
 
 ## Ce que les agents peuvent faire
 
-Vingt-trois outils :
+Vingt-quatre outils :
 
 | Outil | Ce qu’il fait | Votre réponse |
 |---|---|---|
@@ -67,6 +67,7 @@ Vingt-trois outils :
 | `test_archive` | Lit une archive entière et vérifie qu’elle est en bon état, avant de mettre les originaux à la corbeille par exemple ; dit quand le format ne permet pas d’en être sûr | non |
 | `tags` | Lit vos étiquettes de couleur, en met et en retire | non |
 | `recycle` | Met à la corbeille | non |
+| `sync_folders` | Met à jour un dossier d’après un autre, dans un sens ou les deux, ou en miroir (ce qui n’existe qu’à droite va à la corbeille) ; Hold montre tout le plan d’abord | **toujours** |
 | `delete_permanently` | Demande une suppression définitive | **toujours** |
 | `operation` | Dit où en est une de ses opérations | non |
 | `cancel` | Arrête une de ses opérations ; ce qui est fait reste | non |
@@ -98,6 +99,8 @@ L’indicateur à gauche de « Deux volets » apparaît dès qu’un agent s’e
 
 Pour une suppression définitive, la fenêtre dit quel agent demande et montre les chemins entiers (« Tout montrer » au-delà de douze). Entrée refuse ; Échap ou « Plus tard » laisse la question en attente ; le bouton rouge supprime, une demi-seconde après l’ouverture au plus tôt.
 
+Pour une synchronisation, la fenêtre montre les deux dossiers, ce qui sera copié, remplacé et mis à la corbeille, avec les listes (« Voir »). Rien ne change avant « Synchroniser » ; ce bouton est rouge, et une phrase le dit, quand un fichier remplacé serait effacé faute de corbeille ; la synchronisation ne s’annule alors pas. Un fichier changé depuis n’est pas remplacé sans une question, et ni lui ni un dossier dont le contenu a changé ne va à la corbeille.
+
 Votre Ctrl Z ne défait que ce que vous avez fait, jamais le travail d’un agent. Le panneau garde les 100 dernières opérations, jusqu’à la fermeture de Hold.
 
 ## Quand Hold est fermé
@@ -127,6 +130,7 @@ Quand un agent part, ses questions sont retirées et ses autres opérations vont
 - **`folder_sizes`** : au-delà du temps donné, la réponse est partielle, et le dit. Elle compte les fichiers cachés, ne suit pas les liens, et refuse la racine d’une distribution WSL, qui contient aussi les lecteurs de Windows.
 - **`search_names`** ne voit pas ce que l’index laisse de côté (`AppData`, `node_modules`, `.git`, le réseau, les fichiers de WSL). `search_files` y va, plus lentement.
 - **Archives** : un agent n’y écrit pas, et une archive à mot de passe échoue.
+- **`sync_folders`** laisse de côté, et dit à l’agent : ce qui est plus récent à droite (en miroir aussi), ce qu’aucune date ne départage, les liens, les fichiers en ligne seulement, les dossiers qui ne se lisent pas en entier et ce que la corbeille ne prend pas, ou ne garderait pas faute de place. Au plus 10 000 copies, et 1 000 éléments remplacés ou jetés : au-delà, « Comparer les dossiers » dans Hold.
 - **Étiquettes** : ce qu’un agent change se voit tout de suite dans Hold, mais ne s’annule ni au panneau ni par Ctrl Z ; l’agent reçoit les étiquettes d’avant et peut les remettre. Il ne renomme pas vos couleurs. Dans WSL, `a` et `A` partagent leurs étiquettes. Un élément atteint par une jonction n’a pas celles mises sous son vrai chemin.
 - **Liens** : une copie laisse de côté les liens symboliques et les jonctions, et le dit.
 

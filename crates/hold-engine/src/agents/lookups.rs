@@ -13,6 +13,7 @@ use super::compares::Compared;
 use super::doubles::Doubles;
 use super::read::{Answer, LONGEST, MOST, STOPPED};
 use super::session::{BROKEN, Session, lock};
+use super::syncs::Synced;
 
 /// How many go on at once for an agent.
 const ROOM: usize = 2;
@@ -55,6 +56,7 @@ impl Lookups {
 pub(super) enum Found {
     Compared(Compared),
     Doubles(Doubles),
+    Synced(Box<Synced>),
 }
 
 impl Found {
@@ -62,6 +64,7 @@ impl Found {
         match self {
             Found::Compared(_) => LookupKind::Compare,
             Found::Doubles(_) => LookupKind::Duplicates,
+            Found::Synced(_) => LookupKind::Sync,
         }
     }
 
@@ -69,6 +72,7 @@ impl Found {
         match self {
             Found::Compared(c) => Reply::Compared(c.reply(id, running, offset, max)),
             Found::Doubles(d) => Reply::Duplicates(d.reply(id, running, offset, max)),
+            Found::Synced(s) => Reply::Sync(Box::new(s.reply(id, running, max))),
         }
     }
 }
@@ -197,7 +201,7 @@ pub(super) fn start(
 }
 
 /// The lookup `id` of the session, which is about `about`.
-fn its(session: &Session, id: u64, about: LookupKind) -> Result<Arc<Lookup>, String> {
+pub(super) fn its(session: &Session, id: u64, about: LookupKind) -> Result<Arc<Lookup>, String> {
     let lookups = lock(&session.lookups);
     let found = lookups.all.iter().find(|(i, _)| *i == id);
     let lookup = found.map(|(_, l)| l.clone());

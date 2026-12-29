@@ -13,6 +13,7 @@
 
 mod accounts;
 mod agent_panel;
+mod agent_sync;
 mod agents;
 mod archives;
 mod bastions;
@@ -204,6 +205,7 @@ pub use accounts::{AccountJob, ConnectError, LetterJob};
 pub use agent_panel::{
     AgentOpView, AgentRowState, AgentShow, AgentView, AgentsView, ApprovalView, Harness,
 };
+pub use agent_sync::{AgentBin, AgentCopy, AgentSync};
 pub use agents::{AGENT_OPS, AGENT_TOLD, AgentId, AgentOp, AgentOpState, ToDelete};
 pub use bastions::{
     BastionAnswer, BastionDelete, BastionDraft, BastionForm, BastionTestJob, BastionTrialView,

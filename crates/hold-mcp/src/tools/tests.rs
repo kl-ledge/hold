@@ -6,8 +6,9 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use hold_core::agents::protocol::{
-    ComparedReply, DiffKind, Difference, DriveInfo, DuplicateCopy, DuplicateGroup, DuplicatesReply,
-    LookupKind, NewName, NewNames, PaneInfo, Renaming, SizedItem, SizesReply, TaggedItem,
+    Aside, AsideWhy, ComparedReply, DiffKind, Difference, DriveInfo, DuplicateCopy, DuplicateGroup,
+    DuplicatesReply, LookupKind, NewName, NewNames, PaneInfo, Renaming, SizedItem, SizesReply,
+    SyncMode, SyncReply, TaggedItem,
 };
 use hold_core::multi_rename::{Casing, RenameMask};
 use hold_core::ops::{Failure, LeftOut, Tested};
@@ -211,6 +212,7 @@ fn the_tools_are_listed_with_their_words() {
             "search_names",
             "show",
             "status",
+            "sync_folders",
             "tags",
             "test_archive",
             "undo"
@@ -2770,6 +2772,93 @@ fn tags_are_read_or_changed_not_both() {
         json!({"paths": ["/mnt/c/a"], "under": "/mnt/c"}),
     ] {
         let c = called("tags", args.clone(), Reply::Done);
+        assert!(c.error && c.asked.is_none(), "{args}: {}", c.text);
+    }
+}
+
+#[test]
+fn a_synchronisation_is_asked_to_the_person() {
+    let reply = SyncReply {
+        id: 3,
+        asked: Some(OpId(9)),
+        to_right: 5,
+        bytes: 33,
+        replaced: 2,
+        erased: 1,
+        to_bin: 1,
+        aside: vec![Aside {
+            path: r"sous\album".into(),
+            is_dir: true,
+            why: AsideWhy::Online,
+        }],
+        aside_total: 4,
+        links: 1,
+        ..SyncReply::default()
+    };
+    let args = json!({"left": "/mnt/c/a", "right": "/mnt/e/b", "mode": "mirror", "wait_s": 500});
+    let c = called("sync_folders", args, Reply::Sync(reply.into()));
+    let asked = Request::Sync {
+        left: r"C:\a".into(),
+        right: r"E:\b".into(),
+        mode: SyncMode::Mirror,
+        contents: false,
+        max: 200,
+        wait_s: 60,
+    };
+    assert_eq!(c.asked, Some(asked));
+    let json = c.json();
+    assert_eq!(json["state"], "asked_to_the_person");
+    assert_eq!((&json["operation"], json.get("search")), (&json!(9), None));
+    let plan = json!({
+        "files_to_right": 5, "files_to_left": 0, "bytes": 33,
+        "over_older": 2, "lost_for_good": 1, "to_recycle_bin": 1,
+    });
+    assert_eq!(json["plan"], plan);
+    assert_eq!(json["left_alone"], json!({"only_online": ["sous/album/"]}));
+    let missing = json["missing"].to_string();
+    for word in ["same size and date", "first 1 of the 4", "1 link"] {
+        assert!(missing.contains(word), "{missing}");
+    }
+}
+
+#[test]
+fn a_synchronisation_is_followed_until_it_asks() {
+    let running = SyncReply {
+        id: 3,
+        running: true,
+        seen: 40,
+        ..SyncReply::default()
+    };
+    let c = called(
+        "sync_folders",
+        json!({"search": 3}),
+        Reply::Sync(running.into()),
+    );
+    let asked = Request::Lookup {
+        id: 3,
+        about: LookupKind::Sync,
+        offset: 0,
+        max: 200,
+        wait_s: 30,
+    };
+    assert_eq!(c.asked, Some(asked));
+    let json = c.json();
+    assert_eq!(
+        (&json["state"], &json["search"]),
+        (&json!("running"), &json!(3))
+    );
+    assert_eq!((json.get("operation"), json.get("plan")), (None, None));
+
+    let nothing = Reply::Sync(Box::default());
+    let args = json!({"left": "/mnt/c/a", "right": "/mnt/c/b"});
+    let json = called("sync_folders", args, nothing).json();
+    assert_eq!(json["state"], "nothing_to_do");
+    for args in [
+        json!({"left": "/mnt/c/a"}),
+        json!({}),
+        json!({"search": 1, "left": "/mnt/c/a"}),
+    ] {
+        let c = called("sync_folders", args.clone(), Reply::Done);
         assert!(c.error && c.asked.is_none(), "{args}: {}", c.text);
     }
 }

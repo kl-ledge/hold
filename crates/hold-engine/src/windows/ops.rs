@@ -23,7 +23,7 @@ use hold_core::ops::queue::Lanes;
 use hold_core::ops::request::same_volume;
 use hold_core::ops::{
     About, CheckFailed, CutCopy, Done, Failure, FlatPart, FromFlat, Mode, OnConflict, Outcome,
-    Progress, Resolve, Source, Stamp, Step, SyncCopy, Work,
+    Progress, Resolve, Source, Stamp, Step, SyncAllowed, SyncCopy, Work,
 };
 use hold_core::paste::Pasted;
 use hold_core::path;
@@ -174,8 +174,19 @@ impl OpSource for WinOps {
                 on_conflict,
                 answers,
                 asked,
-                ..
-            } => run.sync(copies, bin, (*on_conflict, &given(asked, answers))),
+                left,
+                right,
+                allowed,
+            } => {
+                let allowed = allowed.as_ref().map(|shown| Allowed {
+                    shown,
+                    left,
+                    right,
+                    replaced: answers.iter().map(|(p, _)| p.clone()).collect(),
+                });
+                let how = (*on_conflict, &given(asked, answers));
+                run.sync(copies, bin, how, allowed);
+            }
             Work::Steps(steps) => run.steps(steps),
             Work::Resume {
                 journal,
@@ -791,6 +802,15 @@ fn weight(p: &Path) -> (u64, u64) {
         }
     }
     (items, bytes)
+}
+
+/// An agent's synchronisation, as the person allowed it.
+struct Allowed<'a> {
+    shown: &'a SyncAllowed,
+    left: &'a Path,
+    right: &'a Path,
+    /// The files its copies replace.
+    replaced: Vec<PathBuf>,
 }
 
 /// What an operation in several parts weighs: where its first part is, of all of them and of the
@@ -1789,7 +1809,29 @@ impl<'a> Run<'a> {
     /// right side to the recycle bin, each while it is as the comparison saw it. Never deleted for
     /// good: what the bin does not take stays, named ([`recycle_in`](Self::recycle_in)). The card
     /// goes over the whole of it. A cancel, or a folder that cannot be had, stops it.
-    fn sync(&mut self, copies: &[SyncCopy], bin: &[(Source, Stamp)], how: (OnConflict, &Given)) {
+    ///
+    /// `allowed`: an agent's, which is looked at again first
+    /// ([`still_allowed`](Self::still_allowed)), and throws nothing away once a copy failed.
+    fn sync(
+        &mut self,
+        copies: &[SyncCopy],
+        bin: &[(Source, Stamp)],
+        how: (OnConflict, &Given),
+        allowed: Option<Allowed>,
+    ) {
+        let still;
+        let agents = allowed.is_some();
+        let bin = match allowed {
+            Some(allowed) => {
+                let Some(kept) = self.still_allowed(bin, allowed) else {
+                    return;
+                };
+                still = kept;
+                &still[..]
+            }
+            None => bin,
+        };
+        let failed = self.out.failed.len();
         let mut groups: Vec<(&Path, Vec<Source>)> = Vec::new();
         let mut at: HashMap<String, usize> = HashMap::new();
         for c in copies {
@@ -1813,6 +1855,10 @@ impl<'a> Run<'a> {
         if bin.is_empty() || self.ctl.cancelled() || self.out.fatal.is_some() {
             return;
         }
+        if agents && !bin.is_empty() && self.out.failed.len() > failed {
+            self.fail("", hold_core::messages::SYNC_NOT_ALL_COPIED);
+            return;
+        }
         // (the folders are no longer what was compared: nothing goes to the bin for it)
         if copies.iter().any(|c| is_gone(&c.source.path)) {
             self.out.fatal = Some(self.code(ERROR_FILE_NOT_FOUND));
@@ -1824,6 +1870,59 @@ impl<'a> Run<'a> {
         let seen: HashMap<&Path, &Stamp> =
             (bin.iter()).map(|(s, st)| (s.path.as_path(), st)).collect();
         self.recycle_in(&sources, Some(&seen), true);
+    }
+
+    /// Of `bin`, what is still as the person was shown it, the others named; `None`, said, when the
+    /// recycle bin would no longer keep all that goes there, the files `replaced` too: nothing is then
+    /// done.
+    fn still_allowed(
+        &mut self,
+        bin: &[(Source, Stamp)],
+        Allowed {
+            shown: allowed,
+            left,
+            right,
+            replaced,
+        }: Allowed,
+    ) -> Option<Vec<(Source, Stamp)>> {
+        let ctl = self.ctl;
+        let stop = || ctl.cancelled();
+        let folders: HashMap<String, (u64, u64)> = (allowed.folders.iter())
+            .map(|(p, files, bytes)| (path::key(p), (*files, *bytes)))
+            .collect();
+        let same = |s: &Source, seen: &Stamp| {
+            // (the left has it by now: it is no longer only on the right)
+            let twin = path::below(right, &s.path).map(|inner| path::join(left, &inner));
+            if twin.is_some_and(|twin| exists(&verbatim(&twin))) {
+                return false;
+            }
+            if !s.is_dir {
+                return stamp_of(&s.path).is_some_and(|now| seen.same_item(&now));
+            }
+            let find = super::WinFind;
+            let (tree, gone) = crate::disk_usage::measure(&find, &s.path, &stop, &mut |_| {});
+            let holds = (u64::from(tree.files(0)), tree.size(0));
+            !gone && folders.get(&path::key(&s.path)) == Some(&holds)
+        };
+        let (kept, changed): (Vec<_>, Vec<_>) =
+            bin.iter().cloned().partition(|(s, seen)| same(s, seen));
+        let mut going: Vec<PathBuf> = kept.iter().map(|(s, _)| s.path.clone()).collect();
+        going.extend(replaced);
+        let (never, unsure) = crate::agents::syncs::bin_verdict(self.on, going, &stop);
+        if stop() {
+            self.out.cancelled = true;
+            return None;
+        }
+        let erased: HashSet<String> = allowed.erased.iter().map(|p| path::key(p)).collect();
+        let shown = never.iter().all(|p| erased.contains(&path::key(p)));
+        if !shown || !unsure.is_empty() {
+            self.out.fatal = Some(hold_core::messages::SYNC_NO_ROOM.into());
+            return None;
+        }
+        for (s, _) in &changed {
+            self.fail(&s.name, hold_core::messages::SYNC_CHANGED);
+        }
+        Some(kept)
     }
 
     /// Deletes `sources` for good. With `seen` (an agent's), an item goes only if it is still the
@@ -3154,6 +3253,7 @@ mod tests {
                 on_conflict: OnConflict::ReplaceSame,
                 answers: Vec::new(),
                 asked: Vec::new(),
+                allowed: None,
             };
             let out = ops.run(&work, &OpCtl::answering(|_| Vec::new()));
             assert!(out.fatal.is_some());
@@ -5706,6 +5806,7 @@ mod tests {
                         there: seen_changed,
                     },
                 ],
+                allowed: None,
             };
             let asked = Arc::new(Mutex::new(Vec::new()));
             let told = asked.clone();
@@ -5778,6 +5879,7 @@ mod tests {
                 on_conflict: OnConflict::ReplaceSame,
                 answers: Vec::new(),
                 asked: Vec::new(),
+                allowed: None,
             };
             let ctl = OpCtl::answering(|list| panic!("asked: {list:?}"));
             let out = engine().run(&work, &ctl);
@@ -5834,6 +5936,7 @@ mod tests {
                 on_conflict: OnConflict::ReplaceSame,
                 answers: Vec::new(),
                 asked: Vec::new(),
+                allowed: None,
             };
             let ctl = OpCtl::answering(|_| panic!("nothing is asked"));
             let told = Arc::new(Mutex::new(Vec::new()));
