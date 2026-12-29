@@ -9,6 +9,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
+import { folderName, isWithin, shownPath } from "../lib/folders";
 import { intents, settingsApply, favoriteEdit } from "../lib/ipc";
 import { send } from "../lib/send";
 import { kindWords, shownConnections } from "../lib/remote";
@@ -200,7 +201,7 @@ export function Sidebar({
   const { settings, lit } = view;
   // the favourites' groups unfolded, by address: for the session, folded at launch (plan, decision 5)
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
-  // the connections' groups folded, by name: unfolded each time the bar shows, so that every connection does
+  // the connections' folders folded, by path: unfolded each time the bar shows, so that every connection does
   const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set());
   const [menu, setMenu] = useState<Menu | null>(null);
   // the width while the edge is dragged; Rust has it once let go
@@ -316,7 +317,7 @@ export function Sidebar({
     connections: () => {
       const list = connections === null ? [] : shownConnections(connections, offeredKinds);
       // (design-ux, PR 6: the « + » is the bar's only way to make one, as for Favoris)
-      if (list.length === 0) return empty("Aucune connexion. « + » en crée une.");
+      if (connections === null || list.length === 0) return empty("Aucune connexion. « + » en crée une.");
       const connection = (c: ConnectionView, depth: number) => (
         <button
           key={`connection:${c.id}`}
@@ -336,18 +337,22 @@ export function Sidebar({
           <span className="hold-side-free">{kindWords(c)}</span>
         </button>
       );
-      // (Rust's order, as in the drives' window: those without a group, then each group; a group with none shown has no row)
-      const groups = [...new Set(list.flatMap((c) => (c.group === null ? [] : [c.group])))];
+      // (Rust's order: those without a folder, then the folders, a parent before its children; a folder with nothing
+      // to show at any depth has no row, and a folded one hides all that is inside it)
+      const shownIn = (folder: string) => list.filter((c) => c.group !== null && isWithin(c.group, folder));
       return [
         ...list.filter((c) => c.group === null).map((c) => connection(c, 0)),
-        ...groups.flatMap((g) => {
-          const inside = list.filter((c) => c.group === g);
-          const unfolded = !closed.has(g);
-          // (folded, it stands for its connection lit, as a favourites' group does)
+        ...connections.groups.flatMap((folder) => {
+          const inside = shownIn(folder);
+          if (inside.length === 0 || [...closed].some((f) => f !== folder && isWithin(folder, f))) return [];
+          const depth = folder.split("/").length - 1;
+          const unfolded = !closed.has(folder);
+          // (folded, it stands for the connection lit in it, as a favourites' group does)
           const stands = !unfolded && inside.some((c) => lit === `connection:${c.id}`);
+          const fold = () => setClosed((now) => toggled(now, folder));
           return [
-            groupRow(`connections:${g}`, g, g, unfolded, stands, 0, () => setClosed((now) => toggled(now, g))),
-            ...(unfolded ? inside.map((c) => connection(c, 1)) : []),
+            groupRow(`connections:${folder}`, folderName(folder), shownPath(folder), unfolded, stands, depth, fold),
+            ...(unfolded ? inside.filter((c) => c.group === folder).map((c) => connection(c, depth + 1)) : []),
           ];
         }),
       ];

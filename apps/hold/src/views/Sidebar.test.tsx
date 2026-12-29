@@ -510,3 +510,51 @@ test("Connexions: those without a group first, then each group under a row that 
   fireEvent.click(group);
   expect(names(part)).toEqual(["vps-prod", "Travail", "depot", "sauvegarde", "Perso", "nas"]);
 });
+
+test("Connexions: folders nest, a folder's own connections before its subfolders; folded, it hides all inside and stays lit", () => {
+  const made = (id: string, name: string, group: string) => ({
+    id,
+    name,
+    kind: "sftp" as const,
+    group,
+    address: `${name}.exemple.fr`,
+    letter: null,
+    inDrives: false,
+    ftps: false,
+    via: null,
+  });
+  const connections = {
+    list: [made("c1", "depot", "Travail"), made("c2", "api", "Travail/Prod"), made("c3", "nas", "Perso/Maison")],
+    groups: ["Travail", "Travail/Prod", "Travail/Vide", "Perso", "Perso/Maison"],
+    sessions: [],
+    trial: null,
+    bastions: [],
+    bastionsFolded: false,
+    bastionTrial: null,
+  };
+  const { container, getByRole } = render(
+    <Sidebar
+      {...props}
+      view={filled({ lit: "connection:c2" }, { sections: [section("connections")] })}
+      connections={connections}
+      offeredKinds={["sftp"]}
+    />,
+  );
+  const part = container.querySelector<HTMLElement>('section[aria-label="Connexions"]')!;
+  const all = ["Travail", "depot", "Prod", "api", "Perso", "Maison", "nas"];
+  expect(names(part)).toEqual(all);
+  const indents = [...part.querySelectorAll<HTMLElement>(".hold-side-row")].map((r) => r.style.paddingLeft);
+  expect(indents).toEqual(["8px", "26px", "26px", "44px", "8px", "26px", "44px"]);
+  expect(getByRole("button", { name: "Prod" }).title).toBe("Travail / Prod");
+  const work = getByRole("button", { name: "Travail" });
+  fireEvent.click(work);
+  expect(names(part)).toEqual(["Travail", "Perso", "Maison", "nas"]);
+  expect(work.classList.contains("is-current")).toBe(true);
+  expect(getByRole("button", { name: "Perso" }).classList.contains("is-current")).toBe(false);
+  fireEvent.click(work);
+  // (a subfolder folded alone keeps its own fold, and is the one lit)
+  fireEvent.click(getByRole("button", { name: "Prod" }));
+  expect(names(part)).toEqual(["Travail", "depot", "Prod", "Perso", "Maison", "nas"]);
+  expect(getByRole("button", { name: "Prod" }).classList.contains("is-current")).toBe(true);
+  expect(work.classList.contains("is-current")).toBe(false);
+});

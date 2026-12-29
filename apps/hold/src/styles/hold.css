@@ -2141,7 +2141,7 @@ input:focus-visible {
   background: var(--at-card);
 }
 
-/* A group's title: its name as written, aligned on the icons, cut with an ellipsis. */
+/* A folder's title: its path, aligned on the icons, cut with an ellipsis. */
 .hold-connection-group {
   flex: none;
   height: 22px;
