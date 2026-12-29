@@ -171,11 +171,13 @@ export const intents = {
   /** The folder `path` into `parent` (`null`: the root): its new path, `null` when refused. */
   connectionFolderMove: (path: string, parent: string | null) => invoke<string | null>("connection_folder_move", { path, parent }),
   /**
-   * « Supprimer le dossier »: what is inside goes up to its parent. In the intents' queue, though Rust answers once it is
-   * done and not once it is queued: a connection dropped in the folder just before must be in it by then. The intents sent
-   * after it wait for that answer.
+   * « Supprimer le dossier »: what is inside goes up to its parent; answers once it is done. Asked after the intents sent:
+   * a connection dropped in the folder just before is in it by then.
    */
-  connectionFolderRemove: (path: string) => intent<void>("connection_folder_remove", { path }),
+  connectionFolderRemove: async (path: string) => {
+    await new Promise<void>((queued) => afterIntents(queued));
+    await invoke<void>("connection_folder_remove", { path });
+  },
   /** « Tester »: `form` tried as it is, with the password typed, else the one kept; the line comes in `connections.trial`. */
   connectionTest: (form: Record<string, unknown>, password: string | null) => intent<void>("connection_test", { form, password }),
   /** The form closed, or a field changed: « Tester » and its line start again. */
