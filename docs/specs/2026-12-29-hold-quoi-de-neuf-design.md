@@ -1,6 +1,6 @@
 # Quoi de neuf : présenter les nouveautés après une mise à jour
 
-Date : 2026-12-29 · État : **à valider par le propriétaire.** Rien n'est codé.
+Date : 2026-12-29 · État : **validée par le propriétaire le 2026-12-29.** Rien n'est codé. Plan : [`docs/plans/2026-12-29-hold-quoi-de-neuf.md`](../plans/2026-12-29-hold-quoi-de-neuf.md).
 
 Maquette : [`docs/mockups/quoi-de-neuf/index.html`](../mockups/quoi-de-neuf/index.html), cliquable, à ouvrir dans un navigateur. Modèles, livrés : la page « What's up ? » de Ledge pour la forme et les clips **(P)** (`docs/whats-up/README.md` et `apps/desktop/src/whats-up/` de `kl-ledge/ledge`), la fenêtre « Quoi de neuf » de Berth pour la dernière version vue.
 
@@ -68,7 +68,7 @@ Une ligne « Quoi de neuf » sous « Mises à jour » : un bouton « Revoir », 
 Un dossier par version, `apps/hold/whats-new/<x.y.z>/` : `notes.json`, et pour chaque nouveauté `<id>.webm`, `<id>.webp` (l'image fixe) et `<id>.story.ts` (le scénario qui la filme, non embarqué).
 
 ```json
-{ "version": "0.12.0", "features": [{ "id": "bastion", "title": "Un serveur derrière un bastion SSH", "text": "Dans une connexion SFTP…" }] }
+{ "version": "0.12.0", "features": [{ "id": "bastion", "seconds": 20, "title": "Un serveur derrière un bastion SSH", "text": "Dans une connexion SFTP…" }] }
 ```
 
 - **Textes** : le `build.rs` de `hold-core` embarque les `notes.json`, et la vue les reçoit de Rust avec l'état. Aucun `fetch()`, que la CSP de production refuse (piège de Berth).
@@ -79,7 +79,9 @@ Un dossier par version, `apps/hold/whats-new/<x.y.z>/` : `notes.json`, et pour c
 - **Tournage** : `tools/whats-new/record.ts <x.y.z> <id>`, tiré des outils de Ledge, filme les vues construites avec le faux pont de `tools/render`. `ffmpeg` est nécessaire sur la machine qui filme, pas dans la CI.
 - Un test vérifie chaque dossier : nom égal à `version`, au moins une nouveauté, `id` uniques, textes non vides, fichiers présents et sous 3 Mo.
 
-La 0.12.0 reçoit ses deux clips avec ce lot, filmés dans les vraies vues. Ceux de la maquette viennent des maquettes, pour l'exemple.
+`seconds` est la durée du clip, écrite par l'outil de tournage : la liste et l'en-tête la montrent avant que la vidéo soit chargée.
+
+**Les premiers clips vont dans le dossier de la version qui sort avec ce lot**, et non dans `0.12.0` : une personne déjà installée n'a pas de `lastSeenVersion` et ne voit que les notes les plus récentes. Rangés sous 0.12.0, le bastion et la comparaison avec un serveur ne s'ouvriraient jamais seuls si la version qui sort a ses propres notes. Le plan suppose `0.13.0` ; le propriétaire fixe le numéro, et le dossier est renommé avec lui. Ces clips sont filmés dans les vraies vues, celui du bastion en dernier : la refonte de Paramètres › Connexions, à l'étude, change cet écran. Ceux de la maquette viennent des maquettes, pour l'exemple.
 
 ## La release
 
