@@ -1945,8 +1945,8 @@ LOT6["reglages-non-renvoyees-etats"] = (s) =>
   ]);
 LOT6["reglages-type"] = reglages;
 LOT6["reglages-nouvelle-smb"] = reglages;
-// without any connection (owner, mockup connexions-vide): A, the type's step opens by itself; B, after « Annuler ». The
-// four kinds offered, as in the mockup's captures (docs/mockups/sources-distantes/connexions-vide/captures)
+// without any connection (owner, mockup connexions-vide): the type's step opens by itself (after « Annuler », the state
+// `reglages-connexions-vide`). The four kinds offered, as in the mockup's captures (docs/mockups/sources-distantes/connexions-vide/captures)
 LOT6["reglages-vide"] = (s) => {
   reglages(s);
   s.offeredKinds = ["smb", "s3", "sftp", "ftp"];
@@ -2057,6 +2057,7 @@ const folderMenu = ['[aria-label="Autres actions sur Travail / Documents / Produ
 const folderName = [folderMenu, ['[role="menuitem"] >> text="Renommer"']];
 const connexionsScenes = {
   liste: { steps: [] },
+  filtre: { steps: [['[placeholder="Nom, adresse, dossier ou bastion"]', "zzz"]] },
   fin: { scrollEnd: ".hold-conn-scroll" },
   page: { steps: [['[data-id="c2"]']] },
   menu: { steps: [folderMenu] },
@@ -2079,6 +2080,21 @@ for (const [name, settingsAct] of Object.entries(connexionsScenes))
       settingsAct,
       size,
     });
+// without any connection, after « Annuler » on the type's step: the list, empty
+for (const size of [
+  [1280, 800],
+  [1000, 800],
+  [760, 800],
+  [720, 420],
+])
+  STATES.push({
+    name: `reglages-connexions-vide-${size.join("x")}`,
+    state: "normal",
+    ops6: "reglages-vide",
+    settingsSection: "Connexions",
+    settingsAct: { click: ".hold-conn-actions .hold-conn-button:not([data-primary])" },
+    size,
+  });
 // a connection's page, its two cards (mockup `reglages-connexions`, #A.3.p); « dossiers », the folders « Dossier » suggests
 for (const [name, from, row, list] of [
   ["sftp", "reglages-sftp", "c1"],
@@ -2087,10 +2103,11 @@ for (const [name, from, row, list] of [
   ["smb", "reglages-smb", "c6"],
   ["dossiers", "reglages-sftp", "c1", true],
 ])
+  // (at 1280 × 800, a type's page is the state `reglages-<type>`)
   for (const size of [
     [1280, 800],
     [720, 420],
-  ])
+  ].slice(list ? 0 : 1))
     STATES.push({
       name: `reglages-fiche-${name}-${size.join("x")}`,
       state: "normal",
@@ -2327,14 +2344,7 @@ STATES.push(
     settingsAct: { click: ".hold-conn-new" },
     mockup: { file: "sources-distantes/Reglages.dc.html", props: { scene: "type" }, themes: true },
   },
-  { name: "reglages-vide-a", state: "normal", ops6: "reglages-vide", settingsSection: "Connexions" },
-  {
-    name: "reglages-vide-b",
-    state: "normal",
-    ops6: "reglages-vide",
-    settingsSection: "Connexions",
-    settingsAct: { click: ".hold-conn-actions .hold-conn-button:not([data-primary])" },
-  },
+  { name: "reglages-vide", state: "normal", ops6: "reglages-vide", settingsSection: "Connexions" },
   // under 760 px of height: the form scrolls, its bottom line stays (spec)
   {
     name: "reglages-smb-1180x720",
