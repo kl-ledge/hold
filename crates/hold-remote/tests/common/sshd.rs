@@ -23,6 +23,9 @@ use tokio::runtime::Runtime;
 use tokio::sync::watch;
 use tokio::task::{AbortHandle, JoinHandle};
 
+/// The folder whose opening is never answered.
+pub const STUCK: &str = "/muet";
+
 /// How long [`Sshd::wait_until_closed`] waits before the test fails.
 const PATIENCE: Duration = Duration::from_secs(5);
 
@@ -61,6 +64,8 @@ pub enum Forward {
     Failed,
     /// The channel opened, and nothing ever said in it.
     Silent,
+    /// Never answered, neither opened nor refused.
+    Unanswered,
 }
 
 /// How a server behaves; may be changed while it runs ([`Sshd::set`]).
@@ -112,6 +117,12 @@ struct State {
     passwords: Mutex<Vec<String>>,
     /// The `name:port` of every `direct-tcpip` request, whatever it got.
     asked: Mutex<Vec<String>>,
+    /// Who each of these requests said it comes from, `address:port`.
+    origins: Mutex<Vec<String>>,
+    /// The requests left unanswered (dropped, one would be refused).
+    unanswered: Mutex<Vec<ChannelOpenHandle>>,
+    /// The folders opened by SFTP.
+    listed: Mutex<Vec<String>>,
     /// The sockets of the open connections, to cut them.
     sockets: Mutex<HashMap<u64, std::net::TcpStream>>,
     next: AtomicU64,
@@ -164,6 +175,11 @@ impl Sshd {
         key_text(&lock(&self.state.setup).host_key)
     }
 
+    /// How the server behaves now.
+    pub fn setup(&self) -> Setup {
+        lock(&self.state.setup).clone()
+    }
+
     /// Changes how the server behaves from now on.
     pub fn set(&self, change: impl FnOnce(&mut Setup)) {
         change(&mut lock(&self.state.setup));
@@ -182,6 +198,16 @@ impl Sshd {
     /// The `name:port` of every `direct-tcpip` request received.
     pub fn asked(&self) -> Vec<String> {
         lock(&self.state.asked).clone()
+    }
+
+    /// Who each of these requests said it comes from, `address:port`.
+    pub fn origins(&self) -> Vec<String> {
+        lock(&self.state.origins).clone()
+    }
+
+    /// The folders opened by SFTP; [`STUCK`] is never answered.
+    pub fn listed(&self) -> Vec<String> {
+        lock(&self.state.listed).clone()
     }
 
     /// Waits until no connection is open; fails the test past [`PATIENCE`].
@@ -354,7 +380,7 @@ impl server::Handler for Connection {
         match self.channels.remove(&id) {
             Some(channel) if name == "sftp" => {
                 session.channel_success(id)?;
-                russh_sftp::server::run(channel.into_stream(), Folder).await;
+                russh_sftp::server::run(channel.into_stream(), Folder(self.state.clone())).await;
             }
             _ => session.channel_failure(id)?,
         }
@@ -366,13 +392,14 @@ impl server::Handler for Connection {
         channel: Channel<Msg>,
         host: &str,
         port: u32,
-        _originator: &str,
-        _originator_port: u32,
+        originator: &str,
+        originator_port: u32,
         reply: ChannelOpenHandle,
         _session: &mut Session,
     ) -> Result<(), Self::Error> {
         let asked = format!("{host}:{port}");
         lock(&self.state.asked).push(asked.clone());
+        lock(&self.state.origins).push(format!("{originator}:{originator_port}"));
         let forward = lock(&self.state.setup).forwards.get(&asked).copied();
         let relay = match forward {
             Some(Forward::Forbidden) => {
@@ -383,6 +410,10 @@ impl server::Handler for Connection {
             }
             Some(Forward::Failed) | None => {
                 reply.reject(ChannelOpenFailure::ConnectFailed).await;
+                return Ok(());
+            }
+            Some(Forward::Unanswered) => {
+                lock(&self.state.unanswered).push(reply);
                 return Ok(());
             }
             Some(Forward::To(address)) => {
@@ -411,7 +442,7 @@ impl server::Handler for Connection {
 }
 
 /// The SFTP subsystem: every folder is empty, and `.` is `/home/alice`.
-struct Folder;
+struct Folder(Arc<State>);
 
 fn done(id: u32) -> Status {
     Status {
@@ -441,6 +472,11 @@ impl russh_sftp::server::Handler for Folder {
     }
 
     async fn opendir(&mut self, id: u32, path: SftpString) -> Result<Handle, Self::Error> {
+        let path = path.to_string();
+        lock(&self.0.listed).push(path.clone());
+        if path == STUCK {
+            std::future::pending::<()>().await;
+        }
         Ok(Handle {
             id,
             handle: path.into(),

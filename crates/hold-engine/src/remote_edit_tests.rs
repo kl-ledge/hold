@@ -12,7 +12,7 @@ use super::*;
 use crate::edition::{Editions, Finished, Journal, SendState};
 use crate::lister::DirSource;
 use crate::ops::{OpCtl, OpSource};
-use crate::remote::{MemoryRemote, RemoteDirs};
+use crate::remote::{Access, MemoryRemote, RemoteDirs};
 use crate::remote_ops::RemoteOps;
 
 struct NoDirs;
@@ -77,7 +77,8 @@ fn setup(name: &str) -> Setup {
     server.put(FILE, b"worker 1;");
     let dirs = Arc::new(RemoteDirs::new(Arc::new(NoDirs), server.clone()));
     let vps = Connection::new(ConnectionId::Saved(1), "vps-prod", RemoteKind::Sftp);
-    dirs.open(&vps, None, None, &mut |_| {}).unwrap();
+    dirs.open(&Access::direct(&vps, None, None), &mut |_| {})
+        .unwrap();
     let root = std::env::temp_dir().join(format!("hold-remote-edit-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let mut ops = RemoteOps::new(Arc::new(NoDisk), dirs).with_editions(Editions::new(root.clone()));

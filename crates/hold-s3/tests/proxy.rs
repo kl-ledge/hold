@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use hold_core::remote::connection::{S3Access, S3Service};
 use hold_core::remote::{Connection, ConnectionId, ConnectionSettings, RemoteKind, Secret};
-use hold_engine::remote::RemoteSource;
+use hold_engine::remote::{Access, RemoteSource};
 use hold_remote::companion::Companion;
 
 /// A proxy that notes the first line of each request, then refuses it; its address.
@@ -62,7 +62,10 @@ fn connect(endpoint: &str, https_proxy: &str, no_proxy: &str) {
         profile: String::new(),
         access_key_id: "exemple".into(),
     };
-    let opened = companion.connect(&c, Some(&Secret::new("exemple")), None, &mut |_| {});
+    let opened = companion.connect(
+        &Access::direct(&c, Some(&Secret::new("exemple")), None),
+        &mut |_| {},
+    );
     assert!(opened.is_err(), "no such service");
 }
 

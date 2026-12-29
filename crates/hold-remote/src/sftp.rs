@@ -5,7 +5,8 @@
 //! SSH, with russh.
 //!
 //! Connecting is `ssh`'s work (its text says in which order); the two SFTP channels are then
-//! opened on that connection, all within [`CONNECT_SECONDS`].
+//! opened on that connection, all within [`CONNECT_SECONDS`]. Through a bastion, signing in to it
+//! (`bastion`) comes first, within as much again; the server is then reached by it only.
 //!
 //! The session ([`session`]) keeps two SFTP channels on the one SSH connection: one lists, the
 //! other carries the files, so a folder can be browsed during a copy.
@@ -14,8 +15,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hold_core::remote::session::CONNECT_SECONDS;
-use hold_core::remote::{Connection, ConnectionSettings, Refusal, Secret};
-use hold_engine::remote::{RemoteSource, Session};
+use hold_core::remote::{Connection, ConnectionSettings, Hop, Refusal, Secret};
+use hold_engine::remote::{Access, HopAccess, RemoteSource, Session};
 use russh::client;
 use russh_sftp::client::RawSftpSession;
 
@@ -23,6 +24,7 @@ pub(crate) mod hosts;
 mod session;
 mod wire;
 
+use crate::bastion::Gate;
 pub use crate::ssh::steps;
 use crate::ssh::{self, Checker, Endpoint};
 pub use session::SftpSession;
@@ -44,15 +46,90 @@ pub struct Sftp;
 impl RemoteSource for Sftp {
     fn connect(
         &self,
-        connection: &Connection,
-        secret: Option<&Secret>,
-        trust: Option<&str>,
+        access: &Access<'_>,
         on_step: &mut dyn FnMut(&str),
     ) -> Result<Arc<dyn Session>, Refusal> {
-        let at = endpoint(connection, secret)?;
+        Within::default().connect(access, on_step)
+    }
+
+    fn reach(&self, hop: &HopAccess<'_>, on_step: &mut dyn FnMut(&str)) -> Result<(), Refusal> {
+        Within::default().reach(hop, on_step)
+    }
+}
+
+/// [`Sftp`] with other time limits than [`CONNECT_SECONDS`], for the tests only.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy)]
+pub struct Within {
+    /// To sign in to the bastion.
+    pub bastion: Duration,
+    /// To open the session, once the bastion has let in.
+    pub server: Duration,
+}
+
+impl Default for Within {
+    fn default() -> Self {
+        let each = Duration::from_secs(CONNECT_SECONDS);
+        Self {
+            bastion: each,
+            server: each,
+        }
+    }
+}
+
+impl RemoteSource for Within {
+    fn connect(
+        &self,
+        access: &Access<'_>,
+        on_step: &mut dyn FnMut(&str),
+    ) -> Result<Arc<dyn Session>, Refusal> {
+        let params = Params::of(access, *self)?;
+        let hop_trust = access.hop.and_then(|hop| hop.trust);
         let mut step = |s: &str| on_step(s);
-        let link = crate::runtime().block_on(open_within(&at, trust, &mut step))?;
-        Ok(SftpSession::start(at, link))
+        let link =
+            crate::runtime().block_on(open_within(&params, access.trust, hop_trust, &mut step))?;
+        Ok(SftpSession::start(params, link))
+    }
+
+    fn reach(&self, hop: &HopAccess<'_>, on_step: &mut dyn FnMut(&str)) -> Result<(), Refusal> {
+        let mut step = |s: &str| on_step(s);
+        crate::runtime()
+            .block_on(Gate::open(hop, self.bastion, &mut step))
+            .map(drop)
+    }
+}
+
+/// What a session connects with, kept to connect again (after 15 min unused, or lost): by the
+/// same way, with the same secrets.
+#[derive(Debug, Clone)]
+struct Params {
+    at: Endpoint,
+    /// The connection's name, for the steps; its host without one.
+    name: String,
+    /// The bastion passed through, and its secret. `None`: the connection has none.
+    hop: Option<(Hop, Option<Secret>)>,
+    within: Within,
+}
+
+impl Params {
+    fn of(access: &Access<'_>, within: Within) -> Result<Self, Refusal> {
+        let connection = access.connection;
+        let at = endpoint(connection, access.secret)?;
+        // (whoever calls: a bastion chosen never becomes a direct connection)
+        if connection.bastion.is_some() && access.hop.is_none() {
+            return Err(Refusal::BastionGone);
+        }
+        let name = if connection.name.trim().is_empty() {
+            connection.host()
+        } else {
+            connection.name.clone()
+        };
+        Ok(Self {
+            at,
+            name,
+            hop: access.hop.map(|h| (h.hop.clone(), h.secret.cloned())),
+            within,
+        })
     }
 }
 
@@ -82,28 +159,59 @@ struct Link {
     transfer: Arc<RawSftpSession>,
     /// The user's home folder on the server.
     home: String,
+    /// The bastion's session, which lives and ends with this one.
+    _gate: Option<Gate>,
 }
 
-/// [`open`] within [`CONNECT_SECONDS`]: past it, the server is unreachable.
+/// Opens the session of `params`, through its bastion if it has one: the bastion within its
+/// limit, then the server within its own. Past its limit, each is unreachable. `trust` and
+/// `hop_trust` are the server's and the bastion's keys the person trusted.
 async fn open_within<S: FnMut(&str)>(
-    at: &Endpoint,
+    params: &Params,
     trust: Option<&str>,
+    hop_trust: Option<&str>,
     step: &mut S,
 ) -> Result<Link, Refusal> {
-    tokio::time::timeout(Duration::from_secs(CONNECT_SECONDS), open(at, trust, step))
+    let gate = match &params.hop {
+        Some((hop, secret)) => {
+            let access = HopAccess {
+                hop,
+                secret: secret.as_ref(),
+                trust: hop_trust,
+            };
+            let gate = Gate::open(&access, params.within.bastion, step).await?;
+            step(&steps::behind(&params.name, &hop.name));
+            Some(gate)
+        }
+        None => None,
+    };
+    tokio::time::timeout(params.within.server, open(&params.at, gate, trust, step))
         .await
         .unwrap_or(Err(Refusal::Unreachable))
 }
 
-/// Connects, checks the server's key, signs in and opens the two SFTP channels.
+/// Connects (by `gate`, or directly without one), checks the server's key, signs in and opens
+/// the two SFTP channels.
 async fn open<S: FnMut(&str)>(
     at: &Endpoint,
+    gate: Option<Gate>,
     trust: Option<&str>,
     step: &mut S,
 ) -> Result<Link, Refusal> {
-    let (stream, address) = ssh::dial(at, step).await?;
-    let shown = format!("{}:{} ({})", at.host, at.port, address.ip());
-    let handle = ssh::sign_on(at, stream, shown, trust, step).await?;
+    let handle = match &gate {
+        Some(gate) => {
+            let stream = gate.stream_to(&at.host, at.port).await?;
+            // (no address: only the bastion knows the one it took. And the steps of the server
+            // alone would no longer say which way it goes)
+            let shown = ssh::address(&at.host, at.port);
+            ssh::sign_on(at, stream, shown, trust, &mut |_: &str| {}).await?
+        }
+        None => {
+            let (stream, address) = ssh::dial(at, step).await?;
+            let shown = format!("{}:{} ({})", at.host, at.port, address.ip());
+            ssh::sign_on(at, stream, shown, trust, step).await?
+        }
+    };
 
     let list = channel(&handle).await?;
     let transfer = channel(&handle).await?;
@@ -118,6 +226,7 @@ async fn open<S: FnMut(&str)>(
         list: Arc::new(list),
         transfer: Arc::new(transfer),
         home,
+        _gate: gate,
     })
 }
 

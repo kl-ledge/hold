@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 
 use super::*;
 use crate::lister::DirSource;
-use crate::remote::{MemoryRemote, RemoteDirs};
+use crate::remote::{Access, MemoryRemote, RemoteDirs};
 
 struct NoDirs;
 
@@ -52,7 +52,8 @@ fn setup(name: &str) -> (Arc<MemoryRemote>, Arc<dyn Session>, PathBuf) {
     server.set_checks(true);
     let dirs = RemoteDirs::new(Arc::new(NoDirs), server.clone());
     let vps = Connection::new(C1, "vps-prod", RemoteKind::Sftp);
-    dirs.open(&vps, None, None, &mut |_| {}).unwrap();
+    dirs.open(&Access::direct(&vps, None, None), &mut |_| {})
+        .unwrap();
     let session = dirs.session(C1).unwrap();
     let dir = std::env::temp_dir().join(format!("hold-journal-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);

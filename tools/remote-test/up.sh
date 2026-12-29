@@ -55,7 +55,8 @@ fi
 
 HOLD_SFTP_PASSWORD="$(cat "$keys/password")" HOLD_S3_SECRET="$(cat "$keys/s3-secret")" \
     docker compose -f "$here/compose.yaml" up -d --build --wait
-echo "up.sh: SFTP on 127.0.0.1:2222 (accounts mdp, cle); FTP on 10.80.16.10 (proftpd) and"
+echo "up.sh: SFTP on 127.0.0.1:${HOLD_SFTP_PORT:-2222} (accounts mdp, cle), and behind the"
+echo "up.sh: bastion on 127.0.0.1:2224 (account rebond); FTP on 10.80.16.10 (proftpd) and"
 echo "up.sh: 10.80.16.11 (vsftpd), port 21 (account mdp, and anonymous); S3 on 127.0.0.1:9000,"
 echo "up.sh: HTTPS on 9443 and with If-Match on 9002 (key hold). Then:"
 echo "  HOLD_REMOTE_TESTS=1 cargo test -p hold-remote -- --ignored"

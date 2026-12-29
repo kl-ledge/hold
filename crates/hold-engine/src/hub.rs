@@ -81,7 +81,7 @@ use crate::lister::{DirSource, Lister, ListingSink};
 use crate::menu::{MenuSink, MenuSource, Menus};
 use crate::ops::{OpSink, OpSource, Operations, words};
 use crate::preview::{PreviewSink, PreviewSource, Previews};
-use crate::remote::{RemoteDirs, RemoteSource};
+use crate::remote::{Access, RemoteDirs, RemoteSource};
 use crate::results::ResultsDirs;
 use crate::search::{
     FACT_LIMIT, FactSource, IndexSink, SearchService, SearchStart, StartSearch, read_facts,
@@ -2116,17 +2116,18 @@ impl Inner {
             .spawn(move || {
                 let kind = job.connection.kind();
                 let steps = me.clone();
+                // (a connection that has a bastion is refused by its source without a `hop`)
                 let trust = job.trust.as_deref();
-                let result =
-                    remote.open(&job.connection, job.secret.as_ref(), trust, &mut |step| {
-                        let step = step.to_string();
-                        if let Some(inner) = steps.upgrade() {
-                            inner.intent(move |core| {
-                                core.on_remote_step(id, attempt, &step);
-                                Effects::default()
-                            });
-                        }
-                    });
+                let access = Access::direct(&job.connection, job.secret.as_ref(), trust);
+                let result = remote.open(&access, &mut |step| {
+                    let step = step.to_string();
+                    if let Some(inner) = steps.upgrade() {
+                        inner.intent(move |core| {
+                            core.on_remote_step(id, attempt, &step);
+                            Effects::default()
+                        });
+                    }
+                });
                 // (the secret goes before the state hears the answer)
                 drop(job);
                 // what a cut left on this server is settled before anything else is done there
@@ -2243,7 +2244,8 @@ impl Inner {
         let started = std::thread::Builder::new()
             .name("hold-remote-test".into())
             .spawn(move || {
-                let result = remote.trial(&job.connection, job.secret.as_ref());
+                let access = Access::direct(&job.connection, job.secret.as_ref(), None);
+                let result = remote.trial(&access);
                 // (the secret goes before the state hears the answer)
                 drop(job);
                 if let Some(inner) = me.upgrade() {

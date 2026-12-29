@@ -23,8 +23,8 @@ use hold_core::entry::Entry;
 use hold_core::listing::ListError;
 use hold_core::ops::Stamp;
 use hold_core::remote::session::CONNECT_SECONDS;
-use hold_core::remote::{Components, Connection, Health, Refusal, RemoteKind, Secret};
-use hold_engine::remote::{Conditions, PutWhen, RemoteError, RemoteSource, Session};
+use hold_core::remote::{Components, Health, Refusal, RemoteKind};
+use hold_engine::remote::{Access, Conditions, PutWhen, RemoteError, RemoteSource, Session};
 
 pub use serve::serve;
 use wire::{Body, CHUNK, VERSION, WINDOW};
@@ -144,11 +144,17 @@ fn spawn(program: &Path) -> io::Result<Started> {
 impl RemoteSource for Companion {
     fn connect(
         &self,
-        connection: &Connection,
-        secret: Option<&Secret>,
-        trust: Option<&str>,
+        access: &Access<'_>,
         on_step: &mut dyn FnMut(&str),
     ) -> Result<Arc<dyn Session>, Refusal> {
+        // (its program is not told of a bastion: it would connect directly)
+        access.without_hop()?;
+        let Access {
+            connection,
+            secret,
+            trust,
+            ..
+        } = *access;
         let link = self.link()?;
         let mut call = link
             .call(&Body::Connect {

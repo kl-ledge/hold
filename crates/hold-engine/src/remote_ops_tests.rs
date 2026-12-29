@@ -10,7 +10,7 @@ use hold_core::remote::{Connection, ConnectionId, RemoteKind, RemoteLocation};
 
 use super::*;
 use crate::lister::DirSource;
-use crate::remote::MemoryRemote;
+use crate::remote::{Access, MemoryRemote};
 
 struct NoDirs;
 
@@ -80,7 +80,8 @@ fn setup(open: bool) -> Setup {
     let dirs = Arc::new(RemoteDirs::new(Arc::new(NoDirs), server.clone()));
     if open {
         let vps = Connection::new(ConnectionId::Saved(1), "vps-prod", RemoteKind::Sftp);
-        dirs.open(&vps, None, None, &mut |_| {}).unwrap();
+        dirs.open(&Access::direct(&vps, None, None), &mut |_| {})
+            .unwrap();
     }
     let disk = Arc::new(Disk::default());
     Setup {

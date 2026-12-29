@@ -5,7 +5,9 @@
 #![allow(dead_code)]
 
 use std::path::PathBuf;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Duration;
 
 pub mod sshd;
 
@@ -37,4 +39,19 @@ pub fn known_hosts() -> (PathBuf, MutexGuard<'static, ()>) {
     static LOCK: Mutex<()> = Mutex::new(());
     let path = home().join(".ssh").join("known_hosts");
     (path, LOCK.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+/// Runs the test `body`, and fails it when it has not ended within a minute.
+pub fn timed(body: impl FnOnce() + Send + 'static) {
+    let (done, ended) = mpsc::channel::<()>();
+    let test = std::thread::spawn(move || {
+        let _done = done;
+        body();
+    });
+    if ended.recv_timeout(Duration::from_secs(60)) == Err(RecvTimeoutError::Timeout) {
+        panic!("still running after a minute");
+    }
+    if let Err(panic) = test.join() {
+        std::panic::resume_unwind(panic);
+    }
 }

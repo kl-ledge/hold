@@ -55,6 +55,16 @@ pub mod steps {
     pub fn key(name: &str) -> String {
         format!("Authentification par la clé {name}")
     }
+
+    /// « Connexion au bastion Bastion prod ».
+    pub fn bastion(name: &str) -> String {
+        format!("Connexion au bastion {name}")
+    }
+
+    /// « Connexion à srv-interne par Bastion prod ».
+    pub fn behind(server: &str, bastion: &str) -> String {
+        format!("Connexion à {server} par {bastion}")
+    }
 }
 
 /// The refusals the server's own words do not give (texts of design-ux, decision 80).
@@ -79,6 +89,15 @@ mod texts {
 /// The lock, poisoned or not.
 pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// `hôte:port`, an IPv6 address in its brackets.
+pub(crate) fn address(host: &str, port: u16) -> String {
+    if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
 }
 
 /// One SSH server to open a session to, and what to sign in with: kept by a session to connect

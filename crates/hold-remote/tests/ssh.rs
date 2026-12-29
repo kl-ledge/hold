@@ -11,7 +11,7 @@ use hold_core::remote::connection::SftpAuth;
 use hold_core::remote::{
     Connection, ConnectionId, ConnectionSettings, Refusal, RemoteKind, Secret,
 };
-use hold_engine::remote::{RemoteSource, Session};
+use hold_engine::remote::{Access, RemoteSource, Session};
 use hold_remote::sftp::{Sftp, steps};
 use russh::client::{self, AuthResult};
 use russh::keys::PrivateKeyWithHashAlg;
@@ -40,9 +40,11 @@ fn connect(
     let _known = common::known_hosts();
     let mut said = Vec::new();
     let session = Sftp.connect(
-        &connection(server.port()),
-        Some(&Secret::new(password)),
-        trust,
+        &Access::direct(
+            &connection(server.port()),
+            Some(&Secret::new(password)),
+            trust,
+        ),
         &mut |s| said.push(s.to_string()),
     );
     (session, said)
@@ -210,62 +212,64 @@ impl client::Handler for AnyKey {
 
 #[test]
 fn the_test_server_forwards_a_channel() {
-    let behind = Sshd::start(Setup::with_password(PASSWORD));
-    let own = sshd::new_key();
-    let forwards = [
-        ("interne.exemple.lan:22", Forward::To(behind.address())),
-        ("interdit.exemple.lan:22", Forward::Forbidden),
-        ("panne.exemple.lan:22", Forward::Failed),
-        ("muet.exemple.lan:22", Forward::Silent),
-    ];
-    let setup = Setup {
-        key: Some(own.public_key().clone()),
-        forwards: forwards
-            .map(|(name, forward)| (name.to_string(), forward))
-            .into(),
-        ..Setup::default()
-    };
-    let bastion = Sshd::start(setup);
-
-    sshd::runtime().block_on(async {
-        let config = Arc::new(client::Config::default());
-        let mut outer = client::connect(config.clone(), bastion.address(), AnyKey)
-            .await
-            .expect("the bastion");
-        let own = PrivateKeyWithHashAlg::new(Arc::new(own), None);
-        let signed = outer.authenticate_publickey("bob", own).await;
-        assert!(matches!(signed, Ok(AuthResult::Success)), "{signed:?}");
-
-        let open = async |name: &str| {
-            outer
-                .channel_open_direct_tcpip(name, 22, "127.0.0.1", 0)
-                .await
+    common::timed(|| {
+        let behind = Sshd::start(Setup::with_password(PASSWORD));
+        let own = sshd::new_key();
+        let forwards = [
+            ("interne.exemple.lan:22", Forward::To(behind.address())),
+            ("interdit.exemple.lan:22", Forward::Forbidden),
+            ("panne.exemple.lan:22", Forward::Failed),
+            ("muet.exemple.lan:22", Forward::Silent),
+        ];
+        let setup = Setup {
+            key: Some(own.public_key().clone()),
+            forwards: forwards
+                .map(|(name, forward)| (name.to_string(), forward))
+                .into(),
+            ..Setup::default()
         };
-        for (name, expected) in [
-            (
-                "interdit.exemple.lan",
-                ChannelOpenFailure::AdministrativelyProhibited,
-            ),
-            ("panne.exemple.lan", ChannelOpenFailure::ConnectFailed),
-            ("inconnu.exemple.lan", ChannelOpenFailure::ConnectFailed),
-        ] {
-            match open(name).await {
-                Err(Error::ChannelOpenFailure(why)) => assert_eq!(why, expected, "{name}"),
-                other => panic!("{name}: {:?}", other.map(|_| "opened")),
+        let bastion = Sshd::start(setup);
+
+        sshd::runtime().block_on(async {
+            let config = Arc::new(client::Config::default());
+            let mut outer = client::connect(config.clone(), bastion.address(), AnyKey)
+                .await
+                .expect("the bastion");
+            let own = PrivateKeyWithHashAlg::new(Arc::new(own), None);
+            let signed = outer.authenticate_publickey("bob", own).await;
+            assert!(matches!(signed, Ok(AuthResult::Success)), "{signed:?}");
+
+            let open = async |name: &str| {
+                outer
+                    .channel_open_direct_tcpip(name, 22, "127.0.0.1", 0)
+                    .await
+            };
+            for (name, expected) in [
+                (
+                    "interdit.exemple.lan",
+                    ChannelOpenFailure::AdministrativelyProhibited,
+                ),
+                ("panne.exemple.lan", ChannelOpenFailure::ConnectFailed),
+                ("inconnu.exemple.lan", ChannelOpenFailure::ConnectFailed),
+            ] {
+                match open(name).await {
+                    Err(Error::ChannelOpenFailure(why)) => assert_eq!(why, expected, "{name}"),
+                    other => panic!("{name}: {:?}", other.map(|_| "opened")),
+                }
             }
-        }
-        open("muet.exemple.lan").await.expect("opened, silent");
+            open("muet.exemple.lan").await.expect("opened, silent");
 
-        let channel = open("interne.exemple.lan").await.expect("opened");
-        let mut inner = client::connect_stream(config, channel.into_stream(), AnyKey)
-            .await
-            .expect("the server behind");
-        let signed = inner.authenticate_password("alice", PASSWORD).await;
-        assert!(matches!(signed, Ok(AuthResult::Success)), "{signed:?}");
+            let channel = open("interne.exemple.lan").await.expect("opened");
+            let mut inner = client::connect_stream(config, channel.into_stream(), AnyKey)
+                .await
+                .expect("the server behind");
+            let signed = inner.authenticate_password("alice", PASSWORD).await;
+            assert!(matches!(signed, Ok(AuthResult::Success)), "{signed:?}");
+        });
+
+        assert_eq!(behind.connections(), 1);
+        assert_eq!(behind.passwords(), [PASSWORD]);
+        assert!(bastion.passwords().is_empty());
+        assert_eq!(bastion.asked().len(), 5);
     });
-
-    assert_eq!(behind.connections(), 1);
-    assert_eq!(behind.passwords(), [PASSWORD]);
-    assert!(bastion.passwords().is_empty());
-    assert_eq!(bastion.asked().len(), 5);
 }

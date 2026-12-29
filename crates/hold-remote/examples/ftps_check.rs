@@ -16,7 +16,7 @@ use hold_core::entry::EntryKind;
 use hold_core::remote::certificate::{BadCertificate, CertFor};
 use hold_core::remote::connection::FtpTls;
 use hold_core::remote::{Connection, ConnectionId, ConnectionSettings, Refusal, RemoteKind};
-use hold_engine::remote::{RemoteSource, Session};
+use hold_engine::remote::{Access, RemoteSource, Session};
 use hold_remote::ftp::Ftp;
 
 fn main() -> ExitCode {
@@ -43,7 +43,7 @@ fn main() -> ExitCode {
         passive: true,
     };
     c.trusted_cert = args.get(3).cloned();
-    let session = match Ftp.connect(&c, None, None, &mut |_| {}) {
+    let session = match Ftp.connect(&Access::direct(&c, None, None), &mut |_| {}) {
         Ok(s) => s,
         Err(Refusal::Certificate(bad)) => {
             say(&bad);

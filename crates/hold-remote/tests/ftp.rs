@@ -32,7 +32,7 @@ use hold_core::remote::connection::FtpTls;
 use hold_core::remote::{
     Connection, ConnectionId, ConnectionSettings, Health, Refusal, RemoteKind, Secret,
 };
-use hold_engine::remote::{RemoteError, RemoteSource, Session};
+use hold_engine::remote::{Access, RemoteError, RemoteSource, Session};
 use hold_remote::ftp::Ftp;
 
 /// proftpd of compose.yaml.
@@ -76,7 +76,7 @@ fn connection(host: &str, port: u16, user: &str, tls: FtpTls, passive: bool) -> 
 /// A session of the account `mdp` on `host`, in plain FTP, passive or active.
 fn session(host: &str, passive: bool) -> Arc<dyn Session> {
     let c = connection(host, 21, "mdp", FtpTls::None, passive);
-    Ftp.connect(&c, Some(&password()), None, &mut |_| {})
+    Ftp.connect(&Access::direct(&c, Some(&password()), None), &mut |_| {})
         .unwrap_or_else(|e| panic!("{host}: {e:?}"))
 }
 
@@ -132,7 +132,8 @@ fn signing_in_asks_the_password_refuses_a_wrong_one_and_anonymous_needs_none() {
         let mut said = Vec::new();
         assert!(
             matches!(
-                Ftp.connect(&c, None, None, &mut |s| said.push(s.to_string())),
+                Ftp.connect(&Access::direct(&c, None, None), &mut |s| said
+                    .push(s.to_string())),
                 Err(Refusal::NeedsSecret { tried: None })
             ),
             "{host}"
@@ -141,13 +142,13 @@ fn signing_in_asks_the_password_refuses_a_wrong_one_and_anonymous_needs_none() {
         let wrong = Secret::new("pas le bon");
         assert!(
             matches!(
-                Ftp.connect(&c, Some(&wrong), None, &mut |_| {}),
+                Ftp.connect(&Access::direct(&c, Some(&wrong), None), &mut |_| {}),
                 Err(Refusal::SecretRefused)
             ),
             "{host}"
         );
         let mut said = Vec::new();
-        Ftp.connect(&c, Some(&password()), None, &mut |s| {
+        Ftp.connect(&Access::direct(&c, Some(&password()), None), &mut |s| {
             said.push(s.to_string());
         })
         .unwrap();
@@ -161,7 +162,9 @@ fn signing_in_asks_the_password_refuses_a_wrong_one_and_anonymous_needs_none() {
         );
         // « Anonyme »: no secret, the public folder
         let anonymous = connection(host, 21, "", FtpTls::None, true);
-        let s = Ftp.connect(&anonymous, None, None, &mut |_| {}).unwrap();
+        let s = Ftp
+            .connect(&Access::direct(&anonymous, None, None), &mut |_| {})
+            .unwrap();
         let pub_folder = names(s.as_ref(), "/pub");
         assert_eq!(pub_folder.len(), 1, "{host}: {pub_folder:?}");
         assert_eq!(pub_folder[0].0, "lisez-moi.txt");
@@ -174,7 +177,7 @@ fn signing_in_asks_the_password_refuses_a_wrong_one_and_anonymous_needs_none() {
 fn explicit_ftps_to_a_server_without_tls_is_refused_never_sent_in_the_clear() {
     for host in BOTH {
         let c = connection(host, 21, "mdp", FtpTls::Explicit, true);
-        let answer = Ftp.connect(&c, Some(&password()), None, &mut |_| {});
+        let answer = Ftp.connect(&Access::direct(&c, Some(&password()), None), &mut |_| {});
         assert!(
             matches!(answer, Err(Refusal::NoEncryption)),
             "{host}: {:?}",
@@ -194,7 +197,7 @@ fn ftps_to_a_server_that_refuses_to_encrypt_the_files_is_refused_never_sent_in_t
         let mut c = connection(NO_PROT, port, "mdp", tls, true);
         // its certificate trusted, so that what is refused next is the files' encryption
         c.trusted_cert = Some(refused_certificate(&c).fingerprint);
-        let answer = Ftp.connect(&c, Some(&password()), None, &mut |_| {});
+        let answer = Ftp.connect(&Access::direct(&c, Some(&password()), None), &mut |_| {});
         assert!(
             matches!(answer, Err(Refusal::FilesNotEncrypted)),
             "{tls:?}: {:?}",
@@ -205,7 +208,7 @@ fn ftps_to_a_server_that_refuses_to_encrypt_the_files_is_refused_never_sent_in_t
 
 /// The certificate an FTPS server refused shows, asked as the core asks it.
 fn refused_certificate(c: &Connection) -> BadCertificate {
-    match Ftp.connect(c, Some(&password()), None, &mut |_| {}) {
+    match Ftp.connect(&Access::direct(c, Some(&password()), None), &mut |_| {}) {
         Err(Refusal::Certificate(bad)) => *bad,
         other => panic!("{:?}", other.map(|_| ())),
     }
@@ -215,7 +218,7 @@ fn refused_certificate(c: &Connection) -> BadCertificate {
 fn ftps_session(host: &str, port: u16, tls: FtpTls, passive: bool) -> Arc<dyn Session> {
     let mut c = connection(host, port, "mdp", tls, passive);
     c.trusted_cert = Some(refused_certificate(&c).fingerprint);
-    Ftp.connect(&c, Some(&password()), None, &mut |_| {})
+    Ftp.connect(&Access::direct(&c, Some(&password()), None), &mut |_| {})
         .unwrap_or_else(|e| panic!("{host}: {e:?}"))
 }
 
@@ -237,7 +240,7 @@ fn ftps_refuses_a_certificate_signed_by_itself_then_takes_it_by_its_fingerprint(
         // trusted by its fingerprint, as the connection notes it (`trustedCert`): it opens
         c.trusted_cert = Some(bad.fingerprint.clone());
         let s = Ftp
-            .connect(&c, Some(&password()), None, &mut |_| {})
+            .connect(&Access::direct(&c, Some(&password()), None), &mut |_| {})
             .unwrap_or_else(|e| panic!("{host}: {e:?}"));
         assert!(
             names(s.as_ref(), "/").iter().any(|n| n.0 == "depot"),
@@ -246,7 +249,7 @@ fn ftps_refuses_a_certificate_signed_by_itself_then_takes_it_by_its_fingerprint(
         // typed by hand, in small letters and without « : », it is the same
         c.trusted_cert = Some(bad.fingerprint.replace(':', "").to_lowercase());
         assert!(
-            Ftp.connect(&c, Some(&password()), None, &mut |_| {})
+            Ftp.connect(&Access::direct(&c, Some(&password()), None), &mut |_| {})
                 .is_ok()
         );
         // another certificate trusted: refused again, said as a trust that changed
@@ -257,7 +260,7 @@ fn ftps_refuses_a_certificate_signed_by_itself_then_takes_it_by_its_fingerprint(
         // and « Anonyme » too is never let in past it
         let anonymous = connection(host, port, "", tls, true);
         assert!(matches!(
-            Ftp.connect(&anonymous, None, None, &mut |_| {}),
+            Ftp.connect(&Access::direct(&anonymous, None, None), &mut |_| {}),
             Err(Refusal::Certificate(_))
         ));
     }
@@ -675,7 +678,7 @@ fn a_cut_ends_a_write_leaves_a_part_and_the_session_comes_back() {
     let relay = Cutter::start();
     let c = connection("127.0.0.1", relay.port, "mdp", FtpTls::None, true);
     let s = Ftp
-        .connect(&c, Some(&password()), None, &mut |_| {})
+        .connect(&Access::direct(&c, Some(&password()), None), &mut |_| {})
         .unwrap();
     let dir = folder(s.as_ref(), "coupe");
     let path = format!("{dir}/.gros.bin.hold-1-0");
@@ -832,7 +835,7 @@ fn size_denied(command: &str) -> Option<&'static str> {
 /// A new session of the account `mdp` through a [`vsftpd_relay`] that answers as `answer`.
 fn session_through(answer: fn(&str) -> Option<&'static str>) -> Arc<dyn Session> {
     let c = connection("127.0.0.1", vsftpd_relay(answer), "mdp", FtpTls::None, true);
-    Ftp.connect(&c, Some(&password()), None, &mut |_| {})
+    Ftp.connect(&Access::direct(&c, Some(&password()), None), &mut |_| {})
         .unwrap()
 }
 

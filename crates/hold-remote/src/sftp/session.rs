@@ -26,8 +26,8 @@ use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::protocol::{FileAttributes, OpenFlags, Packet, SftpHandle, Status, StatusCode};
 use tokio::task::JoinHandle;
 
-use super::{Link, open_within, wire};
-use crate::ssh::{Endpoint, lock};
+use super::{Link, Params, open_within, wire};
+use crate::ssh::lock;
 
 /// How long a session may stay unused before it closes (spec, **(R)**).
 const IDLE: Duration = Duration::from_secs(15 * 60);
@@ -44,8 +44,8 @@ pub struct SftpSession {
 }
 
 struct Inner {
-    /// The server, to connect to it again.
-    at: Endpoint,
+    /// The server and the way to it, to connect to it again.
+    params: Params,
     /// The connection; `None` closed (unused) or lost.
     link: Mutex<Option<Arc<Link>>>,
     /// `Some(tries)` while lost.
@@ -77,9 +77,9 @@ impl Drop for Ask<'_> {
 
 impl SftpSession {
     /// The session of `link`, which keeps itself: closed when unused, tried again when lost.
-    pub(super) fn start(at: Endpoint, link: Link) -> Arc<Self> {
+    pub(super) fn start(params: Params, link: Link) -> Arc<Self> {
         let inner = Arc::new(Inner {
-            at,
+            params,
             link: Mutex::new(Some(Arc::new(link))),
             lost: Mutex::new(None),
             asks: Mutex::new(Asks {
@@ -115,7 +115,7 @@ async fn try_again(inner: Weak<Inner>) {
         let Some(strong) = inner.upgrade() else {
             return;
         };
-        if let Ok(link) = open_within(&strong.at, None, &mut |_: &str| {}).await {
+        if let Ok(link) = open_within(&strong.params, None, None, &mut |_: &str| {}).await {
             *lock(&strong.link) = Some(Arc::new(link));
             *lock(&strong.lost) = None;
             return;
@@ -135,7 +135,7 @@ impl Inner {
         if let Some(link) = kept.filter(|l| !l.handle.is_closed()) {
             return Ok(link);
         }
-        match crate::runtime().block_on(open_within(&self.at, None, &mut |_: &str| {})) {
+        match crate::runtime().block_on(open_within(&self.params, None, None, &mut |_: &str| {})) {
             Ok(link) => {
                 let link = Arc::new(link);
                 *lock(&self.link) = Some(link.clone());
@@ -186,13 +186,7 @@ impl Inner {
                 }
                 _ => RemoteError::Other(says(status)),
             },
-            // (the channel closed under a request: russh-sftp 4 drops its answer's sender, as
-            // seen against OpenSSH when the connection is cut, tests/atmoz.rs)
-            SftpError::Timeout | SftpError::IO(_) => {
-                self.lose();
-                RemoteError::Lost
-            }
-            SftpError::UnexpectedBehavior(m) if m == "sender dropped" => {
+            e if cut(e) => {
                 self.lose();
                 RemoteError::Lost
             }
@@ -240,6 +234,19 @@ impl Inner {
         let _ = link.list.remove(a.as_str()).await;
         let _ = link.list.remove(b.as_str()).await;
         refuses
+    }
+}
+
+/// Whether a request failed because the connection is gone. The channel closed under a request:
+/// russh-sftp 4 drops its answer's sender, as seen against OpenSSH when the connection is cut
+/// (tests/atmoz.rs); closed before it, it is not sent.
+fn cut(e: &SftpError) -> bool {
+    match e {
+        SftpError::Timeout | SftpError::IO(_) => true,
+        SftpError::UnexpectedBehavior(m) => {
+            m == "sender dropped" || m == "session closed" || m.starts_with("SendError")
+        }
+        _ => false,
     }
 }
 
@@ -831,6 +838,25 @@ mod tests {
         );
         assert_eq!(says(&status(StatusCode::Failure, "")), "Failure");
         assert_eq!(says(&status(StatusCode::Failure, "disk full")), "disk full");
+    }
+
+    /// The words are russh-sftp's own: an update that changes them fails here.
+    #[test]
+    fn a_request_on_a_closed_channel_is_a_lost_connection() {
+        crate::runtime().block_on(async {
+            let (near, far) = tokio::io::duplex(1024);
+            let sftp = Arc::new(russh_sftp::client::RawSftpSession::new(near));
+            let asking = tokio::spawn({
+                let sftp = sftp.clone();
+                async move { sftp.realpath(".").await }
+            });
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            drop(far);
+            let under_way = asking.await.unwrap().unwrap_err();
+            assert!(cut(&under_way), "{under_way:?}");
+            let after = sftp.realpath(".").await.unwrap_err();
+            assert!(cut(&after), "{after:?}");
+        });
     }
 
     #[test]
