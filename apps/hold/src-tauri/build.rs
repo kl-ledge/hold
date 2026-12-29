@@ -44,6 +44,7 @@ fn main() {
             "connection_test",
             "connection_test_clear",
             "connection_route",
+            "bastion_route",
             "bastion_form",
             "bastion_create",
             "bastion_apply",

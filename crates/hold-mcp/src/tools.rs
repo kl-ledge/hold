@@ -9,7 +9,7 @@ use std::sync::Arc;
 use hold_core::agents::protocol::{
     FilesReply, FolderReply, Item, NamesReply, OnClash, OperationReply, Reply, Request, StatusReply,
 };
-use hold_core::ops::{CheckFailed, LeftOut, OpId};
+use hold_core::ops::{CheckFailed, LeftOut, OpId, Tested};
 use hold_core::path;
 use hold_core::search::{Advanced, ContentRule, DateRule, Places, SizeRule};
 use hold_core::sort::{SortDir, SortKey, SortSpec};
@@ -28,11 +28,19 @@ use serde::{Deserialize, Serialize};
 use crate::link::{ClientName, GivenUp, Link};
 use crate::paths::{Caller, child, in_words, item_name, to_caller, to_windows};
 
+mod lookup;
 mod organize;
 mod pick;
+mod rename_many;
+mod sizes;
+mod tags;
 
+use lookup::{CompareArgs, DuplicatesArgs};
 use organize::OrganizeArgs;
 use pick::Told;
+use rename_many::RenameManyArgs;
+use sizes::FolderSizesArgs;
+use tags::TagsArgs;
 
 /// The most items of a result, and how many without a `limit`.
 const MOST: u32 = 200;
@@ -53,6 +61,7 @@ const NO_BIN: &str =
 const NO_REDO: &str = "An undo cannot be undone.";
 /// Its number may be worth nothing: to Hold, a new connection is another agent.
 const LOST: &str = "It was started, but Hold did not say where it stands; if the connection was cut, operation does not know its number any more. Do not start it again before you looked: at what is in the folder, or by asking the person to look in the Agents panel of Hold.";
+const NOTHING_DONE: &str = "It only reads: there is nothing to undo.";
 const FOR_GOOD: &str = "Once done, it cannot be undone.";
 
 /// The MCP server.
@@ -298,6 +307,17 @@ struct ExtractArgs {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct TestArgs {
+    /// Absolute path of the archive (zip, 7z, rar, tar.gz…); of a set in parts, the first.
+    archive: String,
+    /// Seconds to wait for its end; 0 answers at once.
+    #[serde(default = "short")]
+    #[schemars(range(max = 60))]
+    wait_s: u32,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct RecycleArgs {
     /// Absolute paths of the files and folders, each once, none inside another.
     #[schemars(length(min = 1, max = 10000))]
@@ -479,6 +499,52 @@ impl Server {
     }
 
     #[tool(
+        description = "What takes room in a folder: its total size, then its biggest files and folders, each with all it holds, hidden ones included; links are not followed. It reads the disk and stops after timeout_s seconds with what it found.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn folder_sizes(
+        &self,
+        Parameters(args): Parameters<FolderSizesArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let timeout_s = args.timeout_s.clamp(1, LONGEST);
+        let request = |path: String| Request::FolderSizes {
+            path,
+            depth: args.depth.clamp(1, 3),
+            max: args.limit.clamp(1, MOST),
+            timeout_s,
+        };
+        result(match self.ask_at(&context, &args.path, request).await {
+            Ok(Reply::Sizes(sizes)) => Ok(self.sizes_text(timeout_s, sizes)),
+            other => Err(unexpected(other)),
+        })
+    }
+
+    #[tool(
+        description = "Compares two folders, as to check a backup: how many files are equal, and the paths of what differs (only on one side, newer, other size, other contents). A folder on one side only is one path, for all it holds. It changes nothing: copy what is missing after. When it lasts longer than wait_s, it goes on and gives search, its number: call again with it. 2 searches at once.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn compare_folders(
+        &self,
+        Parameters(args): Parameters<CompareArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        result(self.compared(&context, &args).await)
+    }
+
+    #[tool(
+        description = "Finds the files with the same content under a folder, by reading them: groups, the most room to free first, with the path and date of each copy, the oldest first. It removes nothing: ask the person which to keep, then recycle; leave those marked leave. When it lasts longer than wait_s, it goes on and gives search, its number: call again with it. 2 searches at once.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn find_duplicates(
+        &self,
+        Parameters(args): Parameters<DuplicatesArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        result(self.duplicated(&context, &args).await)
+    }
+
+    #[tool(
         description = "Only when the person asks to see it: this brings Hold's window to the front.",
         annotations(
             read_only_hint = false,
@@ -597,6 +663,23 @@ impl Server {
     }
 
     #[tool(
+        description = "Renames many files and folders of one folder in one operation, all of them or none: give renames, or a rule (names or match, with name, ext, find or casing). {\"folder\": \"/a\", \"match\": [\"*.jpg\"], \"name\": \"trip-[C]\", \"digits\": 3}. Refused whole when one name is not allowed or is taken: nothing is replaced and the person is asked nothing. preview gives the new names and renames nothing. Answers once it is over, or after 10 s, with an operation number for operation to follow; one undo takes it all back.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn rename_many(
+        &self,
+        Parameters(args): Parameters<RenameManyArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        self.renamed(&context, &args).await
+    }
+
+    #[tool(
         description = "Makes a folder, and the folders above it that are missing, in the background: answers once it is over, or after 10 s, with an operation number for operation to follow (32 unfinished at most, beyond it is refused). Refused when something has that name; the person is asked nothing.",
         annotations(
             read_only_hint = false,
@@ -667,6 +750,41 @@ impl Server {
             ..How::default()
         };
         self.start(&context, request, how).await
+    }
+
+    #[tool(
+        description = "Reads a whole archive and compares it with what was packed, writing nothing, as before removing the originals. Only the state done proves it good: done_without_proof says what the test cannot tell, and errors what is damaged. One archive a call. Answers once it is over, or after wait_s seconds, with an operation number for operation to follow. An archive protected by a password, or only online, is not tested.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn test_archive(
+        &self,
+        Parameters(args): Parameters<TestArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let request = to_windows(&args.archive, &self.caller);
+        let request = request.map(|archive| Request::TestArchive { archive });
+        let how = How {
+            wait_s: args.wait_s,
+            ..How::not_undoable(NOTHING_DONE)
+        };
+        self.start(&context, request, how).await
+    }
+
+    #[tool(
+        description = "The colour tags the person puts on files and folders in Hold: reads them (colors gives the person's own name for each), or changes them with add and remove, only when the person asks. A change is at once, seen in Hold, and undo does not take it back: before gives those of paths that had tags, as they were: the others had none. A tag is Hold's own: it is not in the file.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn tags(
+        &self,
+        Parameters(args): Parameters<TagsArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        result(self.tagged(&context, args).await)
     }
 
     #[tool(
@@ -1089,7 +1207,19 @@ impl Server {
                 "done_with_items_left_out",
                 "It is over, but not everything is in it: left_out says what is missing. Tell the person before removing any original.",
             ),
+            AgentOpState::Failed | AgentOpState::Cancelled if op.tested.is_some() => (
+                state,
+                "The archive was not found good: it is damaged, could not be read, or not to its end. Do not rely on it.",
+            ),
+            AgentOpState::Done if op.tested.is_some_and(|t| !proves(t)) => (
+                "done_without_proof",
+                "The archive was read to its end without error, but that does not prove it good: left_out says why. Tell the person before removing any original.",
+            ),
             _ => (state, meaning),
+        };
+        let left_out = match (op.state, op.tested) {
+            (AgentOpState::Done, Some(tested)) => not_proven(tested),
+            _ => left_out,
         };
         let errors = op.errors.into_iter().take(MOST as usize).map(|e| NotDone {
             item: (!e.name.is_empty()).then(|| item_name(&e.name, &self.caller)),
@@ -1167,6 +1297,7 @@ impl Server {
             percent: (!over).then_some(op.percent),
             undoable: op.undoable,
             made: counted.then_some(op.results_total),
+            files_read: op.tested.map(|t| t.files),
             names: made,
             missing,
             left_out,
@@ -1428,6 +1559,9 @@ struct Operation {
     /// How many items it made.
     #[serde(skip_serializing_if = "Option::is_none")]
     made: Option<u32>,
+    /// How many files a test of an archive read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    files_read: Option<u64>,
     #[serde(flatten)]
     names: Made,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1542,6 +1676,34 @@ struct Found {
 
 fn kind(item: &Item) -> &'static str {
     if item.is_dir { "folder" } else { "file" }
+}
+
+/// Whether a test of an archive without error proves them good.
+fn proves(tested: Tested) -> bool {
+    tested.files > 0 && !tested.unverified && !tested.open_ended && tested.unread == 0
+}
+
+/// What a test without error does not tell.
+fn not_proven(tested: Tested) -> Vec<String> {
+    let mut said: Vec<String> = Vec::new();
+    if tested.files == 0 {
+        said.push("There was no file to read.".into());
+    }
+    if tested.unverified {
+        said.push(
+            "Its format keeps no checksum: whether its files are those packed is not known.".into(),
+        );
+    }
+    if tested.open_ended {
+        said.push("It does not say where it ends: files may be missing after the last.".into());
+    }
+    if tested.unread > 0 {
+        said.push(format!(
+            "{} of its items were not read: links, or names Windows cannot hold.",
+            tested.unread
+        ));
+    }
+    said
 }
 
 /// The name at the end of `path`, as the agent writes it.

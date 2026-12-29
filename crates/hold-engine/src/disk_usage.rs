@@ -123,7 +123,8 @@ impl Walk<'_> {
 
 /// Walks `root` and gives its tree, and whether its drive went away during the walk.
 /// `stopped` is asked before each listing: when it says yes, the tree holds what was found.
-/// `progress` is called at once with the folder's own entries, then at most ten times a second.
+/// `progress` is called at once with the folder's own entries, then at most ten times a
+/// second, and once more when the walk is stopped: its `done` says which folders are whole.
 pub fn measure(
     source: &dyn FindSource,
     root: &Path,
@@ -185,6 +186,8 @@ pub fn measure(
             top[k].files = (w.files - files).min(u32::MAX as u64) as u32;
             top[k].done = !w.halted;
             if w.halted {
+                // (which folders are whole)
+                progress(say(&w, &top));
                 break;
             }
         }

@@ -169,7 +169,7 @@ pub fn child(folder: &str, name: &str, caller: &Caller) -> Result<String, String
     let windows = matches!(caller, Caller::Windows);
     if ["", ".", ".."].contains(&name) || name.contains('/') || (windows && name.contains('\\')) {
         return Err(format!(
-            "names are those of items directly in from, not paths: {name:?} is not one."
+            "names are those of items directly in the folder, not paths: {name:?} is not one."
         ));
     }
     let name = if windows {
@@ -226,12 +226,21 @@ fn windows_name(name: &str) -> Result<String, String> {
             r"Hold cannot reach {name:?}: a Windows path cannot carry a name that holds a \ or ends with a dot or a space"
         ));
     }
-    let mapped = |c: char| {
-        let reserved = RESERVED.contains(c) || c < ' ';
-        let shown = char::from_u32(MAPPED + u32::from(c));
-        shown.filter(|_| reserved).unwrap_or(c)
-    };
-    Ok(name.chars().map(mapped).collect())
+    Ok(name.chars().map(windows_char).collect())
+}
+
+/// A part of a name, as Hold has it.
+pub fn part_of_name(text: &str, caller: &Caller) -> String {
+    match caller {
+        Caller::Windows => text.to_string(),
+        Caller::Wsl { .. } => text.chars().map(windows_char).collect(),
+    }
+}
+
+fn windows_char(c: char) -> char {
+    let reserved = RESERVED.contains(c) || c < ' ';
+    let shown = char::from_u32(MAPPED + u32::from(c));
+    shown.filter(|_| reserved).unwrap_or(c)
 }
 
 fn linux_char(c: char) -> char {

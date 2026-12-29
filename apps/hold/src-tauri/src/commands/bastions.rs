@@ -9,12 +9,21 @@ use tauri::AppHandle;
 
 use super::hub;
 
-/// Which way `form`, a connection's, saved or not, goes: the bastion of its `ProxyJump`, or why
+/// Which way `form`, a connection's, saved or not, goes: the bastion of its `ProxyJump`, the
+/// program of its `ProxyCommand`, or why
 /// it has none. `None`: the form is not a connection.
 #[tauri::command]
 pub async fn connection_route(app: AppHandle, form: serde_json::Value) -> Option<RouteView> {
     let draft = connection_draft(&form)?;
     Some(hub(&app).connection_route(&draft))
+}
+
+/// Which way `form`, a bastion's, saved or not, is reached: the program of its `ProxyCommand`,
+/// or why it cannot be. `None`: the form is no object.
+#[tauri::command]
+pub async fn bastion_route(app: AppHandle, form: serde_json::Value) -> Option<RouteView> {
+    let draft = bastion_draft(&form)?;
+    Some(hub(&app).bastion_route(&draft))
 }
 
 /// Bastion `id` for its form; `None` for a bastion gone. Never a secret.

@@ -358,6 +358,8 @@ fn links_in_the_archive_are_skipped_and_counted() {
     let st = st.unwrap();
     assert_eq!((st.files, st.skipped_links), (1, 3));
     assert_eq!(st.links_named, ["d/sym", "d/hard", "Other"]);
+    let tested = crate::check(&arch, None, &Told::new(&out)).unwrap();
+    assert_eq!((tested.files, tested.unread), (1, 3), "a test says them");
     let (some, dest) = (Told::new(&out), out.join("some"));
     let st = Run::new(&arch, &dest).only("", &["d"]).go(&some);
     assert_eq!(st.map(|s| (s.files, s.skipped_links)), Ok((1, 2)));

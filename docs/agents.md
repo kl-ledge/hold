@@ -44,7 +44,7 @@ Nommez Hold dans vos demandes (« avec hold, range… ») : sinon, l’agent peu
 
 ## Ce que les agents peuvent faire
 
-Seize outils :
+Vingt-trois outils :
 
 | Outil | Ce qu’il fait | Votre réponse |
 |---|---|---|
@@ -52,14 +52,20 @@ Seize outils :
 | `list_folder` | Liste les noms d’un dossier ou d’une archive ; les tailles et les dates sur demande | non |
 | `search_names` | Cherche par le nom, tout de suite, dans l’index de Hold | non |
 | `search_files` | Cherche sur le disque, par nom, contenu, taille ou date, et dans les archives par le nom. Donne les chemins ; tailles et dates sur demande, ou quand la recherche porte sur elles | non |
+| `folder_sizes` | Dit ce qui prend de la place dans un dossier : son total, puis ses plus gros éléments, sous-dossiers compris si on le demande | non |
+| `compare_folders` | Compare deux dossiers, pour vérifier une sauvegarde par exemple : ce qui manque d’un côté, ce qui est plus récent, ce qui diffère ; par taille et date, ou par contenu sur demande | non |
+| `find_duplicates` | Cherche les fichiers au même contenu dans un dossier, et dit la place à gagner. Ne supprime rien | non |
 | `show` | Ouvre un dossier, un fichier ou le résultat d’une opération dans Hold, et met Hold devant. L’agent a pour consigne de ne le faire que si vous demandez à voir | non |
 | `copy` | Copie vers un dossier, depuis une archive aussi : des éléments nommés, ou par règle (« tous les `*.jpg` de ce dossier ») | si un nom est pris ou si la place manque |
 | `move` | Déplace vers un dossier, de la même façon | si un nom est pris ou si la place manque |
 | `organize` | Range les fichiers d’un dossier dans plusieurs dossiers en un appel, par règle (`*.jpg`) ou par nom ; crée les dossiers qui manquent, dit ce qui reste et comment tout annuler (dans WSL, les dossiers créés restent, vides) | si un nom est pris ou si la place manque |
 | `rename` | Renomme ; refusé si le nom est pris | non |
+| `rename_many` | Renomme beaucoup d’éléments d’un même dossier en une opération : un par un, ou par une règle comme celle de Ctrl M (« tous les `*.jpg` en `vacances-001`, `vacances-002`… »). Tout ou rien : un seul nom pris ou interdit, et rien n’est renommé. Sur demande, un aperçu qui ne renomme rien | non |
 | `create_folder` | Crée un dossier ; refusé si le nom est pris | non |
 | `compress` | Crée une archive .zip, .7z, .tar.gz ou .tar.zst ; un nom pris donne `photos (2).zip` | non |
 | `extract` | Extrait des archives entières | si un nom est pris ou si la place manque |
+| `test_archive` | Lit une archive entière et vérifie qu’elle est en bon état, avant de mettre les originaux à la corbeille par exemple ; dit quand le format ne permet pas d’en être sûr | non |
+| `tags` | Lit vos étiquettes de couleur, en met et en retire | non |
 | `recycle` | Met à la corbeille | non |
 | `delete_permanently` | Demande une suppression définitive | **toujours** |
 | `operation` | Dit où en est une de ses opérations | non |
@@ -109,16 +115,19 @@ Quand un agent part, ses questions sont retirées et ses autres opérations vont
 
 ## Limites
 
-- **WSL, réseau et clés USB : pas de corbeille.** `recycle` y refuse, sans rien supprimer ; l’agent peut alors vous demander une suppression définitive. Copier, compresser, extraire et créer un dossier y marchent, mais ne s’annulent pas : l’agent et le panneau le disent. Renommer et déplacer s’annulent.
+- **WSL, réseau et clés USB : pas de corbeille.** `recycle` y refuse, sans rien supprimer ; l’agent peut alors vous demander une suppression définitive. Copier, compresser, extraire et créer un dossier y marchent, mais ne s’annulent pas : l’agent et le panneau le disent. Renommer, un par un ou en nombre, et déplacer s’annulent.
 - **Données annexes** : un disque FAT32 ou exFAT, comme beaucoup de clés USB, ne peut pas garder ce qu’un autre programme a ajouté à un fichier, comme des notes. `move` et `organize` y refusent alors de déplacer, et l’agent sait pourquoi ; `copy` copie et dit combien de fichiers ont perdu ces données, que les originaux gardent. La marque « téléchargé d’Internet » seule n’est pas annoncée.
 - **Corbeille trop pleine** : si tout n’y tient pas, `recycle` ne fait rien et nomme les éléments, plutôt que de laisser Windows en vider les plus anciens.
 - **SSH et services** : un agent lancé par une session SSH ou par un service ne peut pas démarrer Hold. Ouvrez Hold vous-même.
 - **Administrateur** : Hold ne demande jamais ces droits pour un agent. Ce que Windows refuse échoue, avec sa raison, même si l’agent tourne dans un terminal d’administrateur.
 - **Chemins** : toujours complets (`C:\…`, `/mnt/c/…`, `/home/…`). Hold n’agit pas sur la racine d’un lecteur ou d’un partage.
 - **Noms** : depuis WSL, un nom qui contient `\` ou finit par un point ou une espace est refusé, comme ceux que Windows se réserve (`CON`, `NUL`…).
-- **Quantités** : 200 éléments par réponse, la suite sur demande pour un dossier ; 10 000 éléments par opération, 1 000 par suppression définitive ; 32 opérations non terminées par agent ; 60 secondes par recherche sur le disque.
+- **Quantités** : 200 éléments par réponse, la suite sur demande pour un dossier ; 10 000 éléments par opération, 1 000 par suppression définitive ; 32 opérations non terminées par agent ; 60 secondes par recherche sur le disque ou par mesure.
+- **`compare_folders` et `find_duplicates`** peuvent durer plus qu’un appel : ils continuent alors dans Hold, et l’agent les suit par leur numéro. Deux à la fois par agent ; ils s’arrêtent quand il part, ou après 5 minutes sans qu’il les suive. Un fichier OneDrive en ligne seulement n’est jamais téléchargé. Les serveurs (SFTP, FTP, S3) sont refusés.
+- **`folder_sizes`** : au-delà du temps donné, la réponse est partielle, et le dit. Elle compte les fichiers cachés, ne suit pas les liens, et refuse la racine d’une distribution WSL, qui contient aussi les lecteurs de Windows.
 - **`search_names`** ne voit pas ce que l’index laisse de côté (`AppData`, `node_modules`, `.git`, le réseau, les fichiers de WSL). `search_files` y va, plus lentement.
 - **Archives** : un agent n’y écrit pas, et une archive à mot de passe échoue.
+- **Étiquettes** : ce qu’un agent change se voit tout de suite dans Hold, mais ne s’annule ni au panneau ni par Ctrl Z ; l’agent reçoit les étiquettes d’avant et peut les remettre. Il ne renomme pas vos couleurs. Dans WSL, `a` et `A` partagent leurs étiquettes. Un élément atteint par une jonction n’a pas celles mises sous son vrai chemin.
 - **Liens** : une copie laisse de côté les liens symboliques et les jonctions, et le dit.
 
 ## Si cela ne marche pas

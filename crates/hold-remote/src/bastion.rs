@@ -19,6 +19,7 @@ use tokio::io::{AsyncRead, AsyncWrite, BufReader, DuplexStream};
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
 
+use crate::program::Running;
 use crate::ssh::{self, Checker, Endpoint, address, steps};
 
 /// What a relay holds, each way, before its writer waits.
@@ -36,8 +37,9 @@ pub(crate) struct Gate {
     line: Line,
 }
 
-/// The connection to the bastion, cut when dropped.
+/// The connection to the bastion, cut when dropped, and the program that carries it, if any.
 struct Line {
+    _running: Option<Running>,
     relay: AbortHandle,
     /// Its sender goes with the relay: closed once the connection has ended.
     over: watch::Receiver<()>,
@@ -138,15 +140,16 @@ impl Gate {
     }
 }
 
-/// The TCP connection to `at` and the SSH session on it. Dropped on the way, nothing of either
-/// is left.
+/// The connection to `at` ([`ssh::dial`]) and the SSH session on it. Dropped on the way, nothing
+/// of either is left.
 async fn sign_on(
     at: &Endpoint,
     trust: Option<&str>,
 ) -> Result<(client::Handle<Checker>, Line), Refusal> {
     // (the bastion's own steps would read as the server's: its first step stands for them)
     let mut quiet = |_: &str| {};
-    let (stream, reached) = ssh::dial(at, &mut quiet).await?;
+    let reached = ssh::dial(at, &mut quiet).await?;
+    let stream = reached.stream;
     let (near, far) = tokio::io::duplex(RELAYED);
     let (running, over) = watch::channel(());
     let relay = tokio::spawn(async move {
@@ -154,11 +157,13 @@ async fn sign_on(
         relay(far, stream).await;
     });
     let line = Line {
+        _running: reached.running,
         relay: relay.abort_handle(),
         over,
     };
-    let shown = format!("{} ({})", address(&at.host, at.port), reached.ip());
-    let handle = ssh::sign_on(at, near, shown, trust, &mut quiet).await?;
+    let handle = ssh::sign_on(at, near, reached.shown, trust, &mut quiet)
+        .await
+        .map_err(|refusal| reached.blame.of(refusal))?;
     Ok((handle, line))
 }
 

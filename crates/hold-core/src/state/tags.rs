@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use crate::listing::TabId;
 use crate::ops::Done;
 use crate::path;
-use crate::tags::{TagColor, TagStore};
+use crate::tags::{TagColor, TagStore, Tagged};
 
 use super::{Core, Effects};
 
@@ -99,6 +99,18 @@ impl Core {
         let paths = self.tag_targets(tab);
         self.tags_edit(|tags| tags.toggle(&paths, color));
         Effects::default()
+    }
+
+    /// What an agent asks: see [`TagStore::change`].
+    pub fn agent_tag(
+        &mut self,
+        paths: &[PathBuf],
+        add: &[TagColor],
+        remove: &[TagColor],
+    ) -> (usize, Vec<Tagged>) {
+        let mut before = (0, Vec::new());
+        self.tags_edit(|tags| before = tags.change(paths, add, remove));
+        before
     }
 
     /// « Étiquette › Sans étiquette » in tab `tab`: their colours come off.

@@ -675,6 +675,7 @@ fn merge(all: &mut Outcome, part: Outcome) {
         files,
         unverified,
         open_ended,
+        unread,
         links,
         links_named,
         skipped,
@@ -701,6 +702,7 @@ fn merge(all: &mut Outcome, part: Outcome) {
     all.files += files;
     all.unverified |= unverified;
     all.open_ended |= open_ended;
+    all.unread += unread;
     all.links += links;
     all.links_named.extend(links_named);
     all.links_named.truncate(LINKS_NAMED);
@@ -2489,6 +2491,7 @@ mod tests {
             files: 2,
             unverified: n == 1,
             open_ended: n == 1,
+            unread: 4,
             links: 15,
             links_named: (0..15).map(|i| format!("{n}-{i}")).collect(),
             skipped: 3,
@@ -2510,6 +2513,7 @@ mod tests {
         let one = part(1);
         assert_eq!((all.done.len(), all.failed.len()), (2, 2));
         assert_eq!((all.changed, all.files, all.skipped), (2, 4, 6));
+        assert_eq!(all.unread, 8);
         assert_eq!((all.links, all.links_named.len()), (30, LINKS_NAMED));
         assert_eq!(all.links_named[..15], one.links_named);
         assert!(all.cancelled && all.unverified && all.open_ended && all.program && all.cut_kept);
