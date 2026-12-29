@@ -88,10 +88,22 @@ impl Default for RenameMask {
 pub struct RenameItem {
     /// Its name.
     pub name: String,
+    /// Its folder under the one the window is on, for the files of a flat view (`2025\\Énergie`);
+    /// `""` for an entry right in it.
+    pub folder: String,
     /// A folder: its name has no extension.
     pub is_dir: bool,
     /// Its last write, in milliseconds since 1970 (0 = unknown), for `[A]`, `[M]`, `[J]`.
     pub modified_ms: i64,
+}
+
+/// `name` in the folder of `item`, from the one the window is on: `2025\\Énergie\\a.pdf`, or
+/// `a.pdf` alone for an entry right in it.
+pub fn under(item: &RenameItem, name: &str) -> String {
+    match item.folder.as_str() {
+        "" => name.to_string(),
+        folder => format!("{folder}\\{name}"),
+    }
 }
 
 /// What the names are computed in.
@@ -99,6 +111,7 @@ pub struct Place<'a> {
     /// The name of the folder the entries are in (`[P]`); empty at a drive's root.
     pub parent: &'a str,
     /// The names of the folder's other entries, outside the renaming: a new name cannot be one.
+    /// Those of its subfolders, for the files of a flat view, as [`under`] writes them.
     pub others: &'a [String],
     /// The time zone of the dates.
     pub tz: &'a dyn LocalOffset,
@@ -212,17 +225,21 @@ pub fn compute(items: &[RenameItem], mask: &RenameMask, place: &Place) -> Vec<Li
             }
         })
         .collect();
+    // (each in its own folder: two folders may well have the same names)
     let mut count: HashMap<String, usize> = HashMap::new();
-    for l in &lines {
-        *count.entry(l.to.to_lowercase()).or_default() += 1;
+    for (l, item) in lines.iter().zip(items) {
+        *count.entry(under(item, &l.to).to_lowercase()).or_default() += 1;
     }
-    let ours: HashSet<String> = items.iter().map(|i| i.name.to_lowercase()).collect();
+    let ours: HashSet<String> = (items.iter())
+        .map(|i| under(i, &i.name).to_lowercase())
+        .collect();
     let others: HashSet<String> = (place.others.iter())
         .map(|n| n.to_lowercase())
         .filter(|n| !ours.contains(n))
         .collect();
-    for l in lines.iter_mut().filter(|l| l.refusal.is_none()) {
-        let key = l.to.to_lowercase();
+    let checked = lines.iter_mut().zip(items);
+    for (l, item) in checked.filter(|(l, _)| l.refusal.is_none()) {
+        let key = under(item, &l.to).to_lowercase();
         if count.get(&key).copied().unwrap_or(0) > 1 {
             l.refusal = Some(Refusal::Duplicate);
         } else if others.contains(&key) {
@@ -459,7 +476,10 @@ impl<'a> Facts<'a> {
             stem,
             ext: ext.strip_prefix('.').unwrap_or(ext),
             counter,
-            parent: place.parent,
+            parent: match item.folder.as_str() {
+                "" => place.parent,
+                folder => crate::entry::shown_name(folder),
+            },
             date,
         }
     }

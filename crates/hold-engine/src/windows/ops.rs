@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hold_archive::{LINKS_NAMED, Secret};
+use hold_core::entry::shown_name;
 use hold_core::links::{LinkKind, NO_SYMLINK};
 use hold_core::listing::ListError;
 use hold_core::multi_rename::{self, Stopped};
@@ -1792,7 +1793,8 @@ impl<'a> Run<'a> {
         let ran = crate::multi_rename::rename_all(
             names,
             |name| exists(&at(name)),
-            |from, to| fileops::rename_quietly(&at(from), to),
+            // (in its own folder: a flat view's names have their subfolder in front)
+            |from, to| fileops::rename_quietly(&at(from), shown_name(to)),
         );
         let stuck = match ran {
             Ok(()) => {
@@ -1812,7 +1814,7 @@ impl<'a> Run<'a> {
             Some(code) => Stopped::Other(self.code(code)),
             None => Stopped::Other(stuck.error.to_string()),
         };
-        let message = multi_rename::stopped(&stuck.name, &why);
+        let message = multi_rename::stopped(shown_name(&stuck.name), &why);
         self.fail(stuck.name, message);
         for (was, now) in stuck.left {
             self.out.done.push(Done::Renamed {

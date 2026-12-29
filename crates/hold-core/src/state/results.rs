@@ -15,7 +15,7 @@
 //! results come back through [`Core::on_found`], its progress through
 //! [`Core::on_find_progress`] and its end through [`Core::on_find_done`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -412,6 +412,47 @@ impl Tab {
             .back_entries()
             .find(|p| results_id(p).is_none())
             .unwrap_or(self.path())
+    }
+}
+
+/// `path` and the folders above it.
+fn with_parents(path: &Path) -> impl Iterator<Item = PathBuf> {
+    std::iter::successors(Some(path.to_path_buf()), |p| {
+        path::parent(p).filter(|up| up != p)
+    })
+}
+
+/// The items an operation renamed: where each is now, by where it was before it.
+#[derive(Default)]
+struct Renamed {
+    /// By the key of the path it had.
+    to: HashMap<String, PathBuf>,
+    /// The key it had, by that of the path it has now.
+    was: HashMap<String, String>,
+}
+
+impl Renamed {
+    /// Adds items renamed at once: their names may be swapped. One renamed before goes on from
+    /// where it was.
+    fn add(&mut self, pairs: &[(PathBuf, PathBuf)]) {
+        let from: Vec<String> = (pairs.iter())
+            .map(|(from, _)| {
+                let from = path::key(from);
+                self.was.remove(&from).unwrap_or(from)
+            })
+            .collect();
+        for (from, (_, to)) in from.into_iter().zip(pairs) {
+            self.was.insert(path::key(to), from.clone());
+            self.to.insert(from, to.clone());
+        }
+    }
+
+    /// The item renamed that `hit` is, or is in, and where it is now.
+    fn of(&self, hit: &Path) -> Option<(PathBuf, &PathBuf)> {
+        if self.to.is_empty() {
+            return None;
+        }
+        with_parents(hit).find_map(|p| self.to.get(&path::key(&p)).map(|to| (p, to)))
     }
 }
 
@@ -1133,11 +1174,16 @@ impl Core {
     /// renamed is under its new name; the search does not run again.
     pub(super) fn results_follow(&mut self, work: &Work, outcome: &Outcome, fx: &mut Effects) {
         let mut gone: Vec<PathBuf> = Vec::new();
-        let mut renamed: Vec<(PathBuf, PathBuf)> = Vec::new();
+        let mut renamed = Renamed::default();
         for d in &outcome.done {
             match d {
                 Done::Moved { from, .. } | Done::Binned { from, .. } => gone.push(from.clone()),
-                Done::Renamed { from, to } => renamed.push((from.clone(), to.clone())),
+                Done::Renamed { from, to } => renamed.add(&[(from.clone(), to.clone())]),
+                Done::RenamedAll { dir, names } => {
+                    let at = |name| path::join(dir, name);
+                    let all: Vec<_> = names.iter().map(|(a, b)| (at(a), at(b))).collect();
+                    renamed.add(&all);
+                }
                 _ => {}
             }
         }
@@ -1156,9 +1202,11 @@ impl Core {
         if !unsure.is_empty() {
             self.results_check(&unsure, fx);
         }
-        if gone.is_empty() && renamed.is_empty() {
+        if gone.is_empty() && renamed.to.is_empty() {
             return;
         }
+        // (a flat view may have 100 000 rows, and as many of them moved)
+        let gone: HashSet<String> = gone.iter().map(|g| path::key(g)).collect();
         for p in 0..self.panes.len() {
             for t in 0..self.panes[p].tabs.len() {
                 let tab = self.tab_mut(p, t);
@@ -1169,38 +1217,33 @@ impl Core {
                 let mut changed = false;
                 r.hits.retain(|e| {
                     let hit = Path::new(&*e.name);
-                    !gone.iter().any(|g| path::below(g, hit).is_some())
+                    gone.is_empty() || !with_parents(hit).any(|p| gone.contains(&path::key(&p)))
                 });
                 changed |= r.hits.len() != before;
                 for e in &mut r.hits {
                     let hit = PathBuf::from(&*e.name);
-                    for (from, to) in &renamed {
-                        if let Some(rest) = path::below(from, &hit) {
-                            let new = match rest.as_str() {
-                                "" => to.clone(),
-                                rest => path::join(to, &rest.replace('/', "\\")),
+                    if let Some((from, to)) = renamed.of(&hit)
+                        && let Some(rest) = path::below(&from, &hit)
+                    {
+                        let new = match rest.as_str() {
+                            "" => to.clone(),
+                            rest => path::join(to, &rest.replace('/', "\\")),
+                        };
+                        let whole = new.to_string_lossy();
+                        let fresh =
+                            Entry::new(shown_name(&whole), e.kind, e.size, e.modified_ms, e.attrs);
+                        let fresh = result_entry(&whole, &fresh);
+                        // (an archive renamed, or a folder it is in: its results follow it)
+                        if let Some((archive, inner)) = r.members.remove(&e.name) {
+                            let archive = match path::below(&from, &archive).as_deref() {
+                                Some("") => to.clone(),
+                                Some(rest) => path::join(to, &rest.replace('/', "\\")),
+                                None => archive,
                             };
-                            let whole = new.to_string_lossy();
-                            let fresh = Entry::new(
-                                shown_name(&whole),
-                                e.kind,
-                                e.size,
-                                e.modified_ms,
-                                e.attrs,
-                            );
-                            let fresh = result_entry(&whole, &fresh);
-                            // (an archive renamed, or a folder it is in: its results follow it)
-                            if let Some((archive, inner)) = r.members.remove(&e.name) {
-                                let archive = match path::below(from, &archive).as_deref() {
-                                    Some("") => to.clone(),
-                                    Some(rest) => path::join(to, &rest.replace('/', "\\")),
-                                    None => archive,
-                                };
-                                r.members.insert(fresh.name.clone(), (archive, inner));
-                            }
-                            *e = fresh;
-                            changed = true;
+                            r.members.insert(fresh.name.clone(), (archive, inner));
                         }
+                        *e = fresh;
+                        changed = true;
                     }
                 }
                 if !changed {
@@ -1211,7 +1254,7 @@ impl Core {
                 if tab.shows_results() {
                     if let Target::Entry(name) = &tab.cursor.target {
                         let at = PathBuf::from(&**name);
-                        if let Some((_, to)) = renamed.iter().find(|(f, _)| path::same(f, &at)) {
+                        if let Some(to) = renamed.to.get(&path::key(&at)) {
                             tab.cursor.target = Target::Entry(to.to_string_lossy().into());
                         }
                     }

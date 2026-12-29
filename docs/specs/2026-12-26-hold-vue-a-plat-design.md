@@ -115,6 +115,8 @@ Retenues par pilot-lead le 2026-12-26 à 10:52Z, sauf mention contraire.
 
 14. **La fenêtre de copie garde son champ et « Si un fichier existe »** (PR 4). La maquette montre la destination en texte et n'a pas ce choix ; la spec demande « la fenêtre habituelle ». Au-delà de 100 fichiers, la liste nomme les 100 premiers, puis dit « et 1 148 autres fichiers ». Avec « Garder les sous-dossiers », la destination est toujours un dossier. Vers le dossier de départ lui-même, F5 fait des copies à côté des originaux et F6 est refusé, comme dans un dossier. Vers une archive, la case n'est pas proposée.
 
+15. **`Ctrl M` renomme chaque fichier dans son propre dossier** (condition de la décision 9, avant le démasquage). Un nom n'est refusé que si le même dossier l'aurait deux fois, ou l'a déjà ; deux dossiers peuvent recevoir le même nom. `[P]` est le dossier de chaque fichier, et le compteur suit l'ordre de la liste. Tout est renommé ou rien, et `Ctrl Z` défait une seule opération. Les résultats d'une recherche refusent toujours `Ctrl M`.
+
 ## Laissé à l'équipe
 
 La forme de l'état dans l'instantané, le parcours (celui de la recherche avancée, décision 10), le découpage exact en PR et les tests. Les règles d'`AGENTS.md` valent : l'état est dans le processus Rust, et le fil de la fenêtre ne fait ni disque ni réseau.

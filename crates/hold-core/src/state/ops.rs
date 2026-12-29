@@ -1765,8 +1765,10 @@ impl Core {
         let tab = self.tab_mut(p, t);
         let entries = tab.list.entries.clone();
         let mut changed = false;
+        let names: std::collections::HashSet<&str> =
+            sources.iter().map(|s| s.name.as_str()).collect();
         for (i, e) in entries.iter().enumerate() {
-            if tab.marks.is(i as u32) && sources.iter().any(|s| *s.name == *e.name) {
+            if tab.marks.is(i as u32) && names.contains(&*e.name) {
                 tab.marks.unmark(i as u32, &e.name);
                 changed = true;
             }

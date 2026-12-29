@@ -19,7 +19,7 @@ pub struct Stuck<E> {
     pub left: Vec<(String, String)>,
 }
 
-/// Renames each `(old, new)` of one folder: all of them, or none. `taken` says whether a
+/// Renames each `(old, new)`, in the same folder: all of them, or none. `taken` says whether a
 /// name is in the folder, case ignored (for the temporary names); `rename` renames one entry
 /// and never replaces an item.
 ///
@@ -32,7 +32,7 @@ pub fn rename_all<E>(
     mut rename: impl FnMut(&str, &str) -> Result<(), E>,
 ) -> Result<(), Stuck<E>> {
     let salt = free_salt(names, &taken);
-    let steps = plan(names, |i| temporary(salt, i));
+    let steps = plan(names, |i| beside(&names[i].0, &temporary(salt, i)));
     // each name now, and the entry's name before
     let mut before: HashMap<String, String> = (names.iter())
         .map(|(old, _)| (old.clone(), old.clone()))
@@ -63,6 +63,14 @@ pub fn rename_all<E>(
     Ok(())
 }
 
+/// `name` in the folder of `old`, which has its subfolder in front in a flat view.
+fn beside(old: &str, name: &str) -> String {
+    match old.rsplit_once('\\') {
+        Some((folder, _)) => format!("{folder}\\{name}"),
+        None => name.to_string(),
+    }
+}
+
 /// A temporary name: `~hold-<salt>-<i>.tmp`.
 fn temporary(salt: u32, i: usize) -> String {
     format!("~hold-{salt}-{i}.tmp")
@@ -75,7 +83,7 @@ fn free_salt(names: &[(String, String)], taken: &impl Fn(&str) -> bool) -> u32 {
         .collect();
     let free = |salt: u32| {
         (0..names.len()).all(|i| {
-            let t = temporary(salt, i);
+            let t = beside(&names[i].0, &temporary(salt, i));
             !ours.contains(&t.to_lowercase()) && !taken(&t)
         })
     };
@@ -146,6 +154,24 @@ mod tests {
 
     fn run(folder: &Folder, names: &[(&str, &str)]) -> Result<(), Stuck<String>> {
         rename_all(&pairs(names), |n| folder.has(n), |a, b| folder.rename(a, b))
+    }
+
+    /// The files of a flat view: each stays in its folder, through a temporary name of it.
+    #[test]
+    fn names_swapped_in_subfolders_go_through_their_own() {
+        let disk = Folder::new(&["a\\x", "a\\y", "b\\x"]);
+        let names: Vec<(String, String)> = [("a\\x", "a\\y"), ("a\\y", "a\\x"), ("b\\x", "b\\y")]
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .to_vec();
+        rename_all(&names, |n| disk.has(n), |a, b| disk.rename(a, b)).unwrap();
+        for (from, to) in disk.renamed.borrow().iter() {
+            let folder = |n: &str| n.rsplit_once('\\').map(|(f, _)| f.to_string());
+            assert!(
+                folder(from).is_some() && folder(from) == folder(to),
+                "{from} {to}"
+            );
+        }
+        assert!(disk.has("b\\y") && !disk.has("b\\x"));
     }
 
     #[test]

@@ -799,3 +799,130 @@ fn one_ctrl_z_undoes_the_whole_copy_and_the_folders_it_made() {
         "the folder after what is in it"
     );
 }
+
+/// Decision 9: Ctrl M renames files of several folders, each in its own.
+#[test]
+fn ctrl_m_renames_each_file_in_its_own_folder() {
+    use crate::multi_rename::RenameMask;
+    use crate::ops::{Done, Outcome, Work};
+    let mut core = invoices();
+    mark_invoices(&mut core);
+    act(&mut core, Action::MultiRename);
+    let v = core.snapshot().multi_rename.expect("the window");
+    assert_eq!(v.count, 3);
+    // the folder's name, then the counter: `[P]` is each file's own folder
+    core.multi_rename_set(
+        v.id,
+        RenameMask {
+            name: "[P]-[N]".into(),
+            ..RenameMask::default()
+        },
+    );
+    let lines = core.multi_rename_lines(v.id, 0, 10).unwrap().lines;
+    let mut to: Vec<&str> = lines.iter().map(|l| l.to.as_str()).collect();
+    to.sort_unstable();
+    assert_eq!(
+        to,
+        [
+            "Garanties-contrat.pdf",
+            "Garanties-lave-linge.pdf",
+            "Énergie-contrat.pdf"
+        ]
+    );
+    // one name for all: refused only where a folder would have it twice
+    core.multi_rename_set(
+        v.id,
+        RenameMask {
+            name: "x".into(),
+            ..RenameMask::default()
+        },
+    );
+    let lines = core.multi_rename_lines(v.id, 0, 10).unwrap().lines;
+    assert_eq!(lines.iter().filter(|l| l.refusal.is_some()).count(), 2);
+    // swapped names, one operation, and the list follows
+    core.multi_rename_set(
+        v.id,
+        RenameMask {
+            find: "contrat".into(),
+            replace: "bail".into(),
+            ..RenameMask::default()
+        },
+    );
+    let job = core.multi_rename_confirm(v.id).ops.remove(0);
+    let Work::MultiRename { dir, mut names } = job.work else {
+        panic!("{:?}", job.work)
+    };
+    assert_eq!(dir, Path::new(r"D:\Factures"));
+    names.sort();
+    let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+    assert_eq!(
+        names,
+        [
+            pair(r"2025\Énergie\contrat.pdf", r"2025\Énergie\bail.pdf"),
+            pair(r"2026\Garanties\contrat.pdf", r"2026\Garanties\bail.pdf"),
+        ]
+    );
+    let done = vec![Done::RenamedAll { dir, names }];
+    let fx = core.on_op_done(
+        job.id,
+        Outcome {
+            done,
+            ..Outcome::default()
+        },
+    );
+    let rows = fx.results[0].entries.as_ref().expect("its rows");
+    let mut now: Vec<&str> = rows.iter().map(|e| &*e.name).collect();
+    now.sort_unstable();
+    assert_eq!(
+        now,
+        [
+            r"D:\Factures\2025\Énergie\bail.pdf",
+            r"D:\Factures\2026\Garanties\bail.pdf",
+            r"D:\Factures\2026\Garanties\lave-linge.pdf",
+            r"D:\Factures\a.txt",
+        ]
+    );
+}
+
+/// Names swapped at once: each row has its file's new name, not renamed twice.
+#[test]
+fn names_swapped_are_followed_once() {
+    use crate::ops::{Done, Outcome};
+    let (mut core, _) = flat();
+    on(&mut core, "a.pdf");
+    let job = {
+        act(&mut core, Action::MultiRename);
+        let id = core.snapshot().multi_rename.unwrap().id;
+        core.multi_rename_set(
+            id,
+            crate::multi_rename::RenameMask {
+                name: "z".into(),
+                ..Default::default()
+            },
+        );
+        core.multi_rename_confirm(id).ops.remove(0)
+    };
+    let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+    let done = vec![Done::RenamedAll {
+        dir: r"D:\Projets".into(),
+        names: vec![pair("a.pdf", r"2023\c.pdf"), pair(r"2023\c.pdf", "a.pdf")],
+    }];
+    let fx = core.on_op_done(
+        job.id,
+        Outcome {
+            done,
+            ..Outcome::default()
+        },
+    );
+    let rows = fx.results[0].entries.as_ref().unwrap();
+    let mut sized: Vec<(&str, u64)> = rows.iter().map(|e| (&*e.name, e.size)).collect();
+    sized.sort_unstable();
+    assert_eq!(
+        sized[..2],
+        [
+            (r"D:\Projets\2023\c.pdf", 10),
+            (r"D:\Projets\2024\client\b.pdf", 30)
+        ]
+    );
+    assert_eq!(sized[2], (r"D:\Projets\a.pdf", 20));
+}
