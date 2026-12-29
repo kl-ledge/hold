@@ -1353,3 +1353,34 @@ fn a_preview_renames_nothing() {
     assert_eq!(reply, Reply::NewNames { lines });
     assert!(r.fake.works().is_empty());
 }
+
+/// `h` of WSL has `a`, `A` and `b`: there, another case is another file.
+#[test]
+fn a_name_in_another_case_is_no_item_of_wsl() {
+    let r = rig();
+    let mut agent = r.agent();
+    for wsl in [r"\\wsl.localhost\Ubuntu\h", r"U:\h"] {
+        let said = agent.refused(rename_many(wsl, &[("B", "c")], false));
+        assert!(said.contains("« B » n'est pas dans ce dossier"), "{said}");
+    }
+    assert!(r.fake.works().is_empty());
+}
+
+/// Hold could not give it its name back.
+#[test]
+fn a_name_windows_misreads_is_not_changed() {
+    let r = rig();
+    let mut agent = r.agent();
+    let pairs = [("b.txt", "c.txt"), ("notes.", "notes")];
+    let said = agent.refused(rename_many(r"D:\finales", &pairs, false));
+    let why = "Un nom ne peut pas finir par un point ou une espace.";
+    assert!(said.contains(why) && said.contains("« notes. »"), "{said}");
+    let Reply::NewNames { lines } = agent.ask(rename_many(r"D:\finales", &pairs, true)) else {
+        panic!("no preview")
+    };
+    assert_eq!(lines[0].refusal, None);
+    assert!(lines[1].refusal.as_ref().is_some_and(|r| r.contains(why)));
+    // left as it is, it stops nothing
+    let same = [("b.txt", "c.txt"), ("notes.", "notes.")];
+    agent.done(&r, rename_many(r"D:\finales", &same, false));
+}

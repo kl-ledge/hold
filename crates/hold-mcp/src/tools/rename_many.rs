@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::pick::{self, Told};
 use super::{FEW, How, MOST, Names, Server, json, result, unexpected};
-use crate::paths::{child, item_name, to_windows};
+use crate::paths::{Caller, child, item_name, part_of_name, to_windows};
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -43,7 +43,8 @@ pub struct RenameManyArgs {
     /// Nothing without it: find is taken out.
     #[serde(default)]
     with: Option<String>,
-    /// find is a regular expression, $1 in with its first group.
+    /// find is a regular expression, $1 in with its first group. It does not
+    /// see the : * ? " < > | of a Linux name, which find alone does.
     #[serde(default)]
     regex: bool,
     #[serde(default)]
@@ -117,7 +118,7 @@ struct Line {
 
 impl RenameManyArgs {
     /// The rule; `None` when nothing of one is given.
-    fn rule(&self) -> Option<RenameMask> {
+    fn rule(&self, caller: &Caller) -> Option<RenameMask> {
         let given = self.name.is_some()
             || self.ext.is_some()
             || self.find.is_some()
@@ -127,7 +128,11 @@ impl RenameManyArgs {
         given.then(|| RenameMask {
             name: self.name.clone().unwrap_or(plain.name),
             ext: self.ext.clone().unwrap_or(plain.ext),
-            find: self.find.clone().unwrap_or_default(),
+            // (an expression has these characters for itself)
+            find: match (&self.find, self.regex) {
+                (Some(text), false) => part_of_name(text, caller),
+                (find, _) => find.clone().unwrap_or_default(),
+            },
             replace: self.with.clone().unwrap_or_default(),
             case_sensitive: self.case_sensitive,
             regex: self.regex,
@@ -183,7 +188,7 @@ impl Server {
         let folder = to_windows(&args.folder, &self.caller)?;
         let own = |name: &String| child(&folder, name, &self.caller);
         let by_rule = !args.names.is_empty() || !args.patterns.is_empty();
-        let mask = match (args.renames.is_empty(), by_rule, args.rule()) {
+        let mask = match (args.renames.is_empty(), by_rule, args.rule(&self.caller)) {
             (false, false, None) => {
                 let pairs = args.renames.iter().map(|pair| {
                     Ok(Renaming {

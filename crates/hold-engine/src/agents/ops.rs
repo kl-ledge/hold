@@ -533,7 +533,7 @@ impl<'a> Asked<'a> {
     }
 
     /// Where the folder `path` really is; as it is given when the disk does not say.
-    fn settled(&self, path: &Path) -> PathBuf {
+    pub(super) fn settled(&self, path: &Path) -> PathBuf {
         let real = self.session.agents.sources.ops.settled(path);
         path::one_wsl(real.unwrap_or_else(|| path.to_path_buf()))
     }

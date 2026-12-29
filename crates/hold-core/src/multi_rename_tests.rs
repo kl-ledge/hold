@@ -527,3 +527,32 @@ fn a_twin_by_case_is_another_file() {
     let lines = run_in(&[file("a")], &upper, &["A"]);
     assert_eq!(lines[0].refusal, Some(Refusal::Exists));
 }
+
+#[test]
+fn a_name_that_does_not_change_blocks_nothing() {
+    // WSL: two twins by case and a name Windows reserves, all left alone
+    let pairs = [
+        ("Makefile", "Makefile"),
+        ("makefile", "makefile"),
+        ("aux.c", "aux.c"),
+        ("a", "b"),
+    ];
+    assert_eq!(refusals(&pairs, &[]), [None, None, None, None]);
+    // but its name is still taken
+    assert_eq!(
+        refusals(&[("a", "B"), ("b", "b")], &[]),
+        [Some(Refusal::Duplicate), None]
+    );
+}
+
+#[test]
+fn a_twin_by_case_leaves_its_name_first() {
+    // WSL: `A` is there until it is renamed
+    let pairs = [("a", "A"), ("A", "x")].map(|(a, b)| (a.to_string(), b.to_string()));
+    let mut disk: HashSet<String> = ["a", "A"].iter().map(|s| s.to_string()).collect();
+    for Step { from, to } in plan(&pairs, |i| format!("~t{i}")) {
+        assert!(disk.remove(&from), "missing {from}");
+        assert!(disk.insert(to.clone()), "overwrite {to}");
+    }
+    assert_eq!(disk, ["A", "x"].iter().map(|s| s.to_string()).collect());
+}

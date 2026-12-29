@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use hold_core::agents::protocol::{Reply, SizedItem, SizesReply};
 use hold_core::disk_tree::{DiskTree, TopEntry, UsageProgress};
+use hold_core::listing::ListError;
 use hold_core::messages;
 use hold_core::ops::check::quoted;
 use hold_core::path;
@@ -18,6 +19,7 @@ use super::ops::is_root;
 use super::read::{Answer, LONGEST, MOST, STOPPED, STOPPING, absolute, unlisted};
 use super::session::{BROKEN, Session};
 use crate::disk_usage::measure;
+use crate::ops::Looked;
 
 /// How many levels of entries are given at most.
 const DEEPEST: u32 = 3;
@@ -28,8 +30,13 @@ const LOOK: Duration = Duration::from_millis(100);
 const SILENT: &str = "Ce dossier ne répond pas.";
 
 enum News {
+    /// Nothing there could be looked at.
+    Unseen(ListError),
+    /// It is not to be measured.
+    Refused(String),
     Progress(UsageProgress),
-    Done(DiskTree, bool),
+    /// Its tree, and whether its drive went away.
+    Done(Box<DiskTree>, bool),
 }
 
 /// Measures the folder `given`, for `timeout_s` seconds at most.
@@ -43,33 +50,32 @@ pub(super) fn folder_sizes(
 ) -> Answer {
     let dir = absolute(given)?;
     let sources = &session.agents.sources;
-    let there = (sources.ops.look(&dir)).map_err(|e| unlisted(e, &dir, env))?;
-    if !there.is_dir {
-        return Err(messages::not_a_folder(&path::title(&dir)));
-    }
-    let of_wsl = |at: &Path| path::is_wsl(at) && is_root(at);
-    if of_wsl(&dir) || of_wsl(&path::one_wsl(there.real)) {
-        return Err(format!(
-            "{} contient aussi les lecteurs de Windows : donnez un dossier plus précis de la distribution.",
-            quoted(&dir)
-        ));
-    }
     let depth = depth.clamp(1, DEEPEST);
     let max = max.clamp(1, MOST) as usize;
     let mut until = Instant::now() + Duration::from_secs(timeout_s.clamp(1, LONGEST).into());
 
     let halt = Arc::new(AtomicBool::new(false));
     let (send, news) = mpsc::channel();
-    let (source, root, stop) = (sources.find.clone(), dir.clone(), halt.clone());
+    let (source, ops) = (sources.find.clone(), sources.ops.clone());
+    let (root, stop) = (dir.clone(), halt.clone());
     let started = std::thread::Builder::new()
         .name("hold-agent-sizes".into())
         .spawn(move || {
+            // (here too: a disk already dead does not hold the reply)
+            let refused = match ops.look(&root) {
+                Err(e) => Some(News::Unseen(e)),
+                Ok(there) => not_measured(&root, there).map(News::Refused),
+            };
+            if let Some(refused) = refused {
+                let _ = send.send(refused);
+                return;
+            }
             source.lower_thread(source.spinning(&root));
             let stopped = || stop.load(Ordering::Relaxed);
             let (tree, gone) = measure(&*source, &root, &stopped, &mut |p| {
                 let _ = send.send(News::Progress(p));
             });
-            let _ = send.send(News::Done(tree, gone));
+            let _ = send.send(News::Done(Box::new(tree), gone));
         });
     if started.is_err() {
         return Err(BROKEN.into());
@@ -79,6 +85,8 @@ pub(super) fn folder_sizes(
     let tree = loop {
         let left = until.saturating_duration_since(Instant::now());
         match news.recv_timeout(left.min(LOOK)) {
+            Ok(News::Unseen(e)) => return Err(unlisted(e, &dir, env)),
+            Ok(News::Refused(why)) => return Err(why),
             Ok(News::Progress(p)) => last = Some(p),
             Ok(News::Done(_, true)) => {
                 return Err(format!("{} n'est plus accessible.", quoted(&dir)));
@@ -140,6 +148,21 @@ pub(super) fn folder_sizes(
     Ok(Reply::Sizes(reply))
 }
 
+/// Why `dir`, which is `there`, is not measured: no folder, or one of WSL that holds the drives of
+/// Windows.
+fn not_measured(dir: &Path, there: Looked) -> Option<String> {
+    if !there.is_dir {
+        return Some(messages::not_a_folder(&path::title(dir)));
+    }
+    let of_wsl = |at: &Path| path::is_wsl(at) && is_root(at);
+    (of_wsl(dir) || of_wsl(&path::one_wsl(there.real))).then(|| {
+        format!(
+            "{} contient aussi les lecteurs de Windows : donnez un dossier plus précis de la distribution.",
+            quoted(dir)
+        )
+    })
+}
+
 fn of_top(dir: &Path, e: &TopEntry) -> SizedItem {
     SizedItem {
         path: path::join(dir, &e.name).to_string_lossy().into_owned(),
@@ -151,7 +174,7 @@ fn of_top(dir: &Path, e: &TopEntry) -> SizedItem {
 }
 
 /// The entries of `tree`, the folder `dir`, down to `depth` levels. `top` says which of the first
-/// level a measure stopped had done: what is below one is whole as it is.
+/// level a measure stopped had done: a folder below one is whole as it is, a file always.
 fn listed(tree: &DiskTree, dir: &Path, top: &[TopEntry], depth: u32) -> Vec<SizedItem> {
     let mut items = Vec::new();
     let mut level: Vec<(u32, PathBuf, bool)> = Vec::new();
@@ -171,7 +194,7 @@ fn listed(tree: &DiskTree, dir: &Path, top: &[TopEntry], depth: u32) -> Vec<Size
                 is_dir: tree.is_dir(i),
                 size: tree.size(i),
                 files: tree.files(i),
-                whole,
+                whole: whole || !tree.is_dir(i),
             });
         }
         level = next;
@@ -230,10 +253,11 @@ mod tests {
     }
 
     #[test]
-    fn below_a_folder_not_done_nothing_is_whole() {
+    fn below_a_folder_not_done_no_folder_is_whole() {
         let done = [top("a", false), top("z", true)];
         let items = listed(&tree(true), Path::new(r"D:\m"), &done, 2);
         let whole: Vec<_> = items.iter().map(|i| i.whole).collect();
-        assert_eq!(whole, [false, true, false, false]);
+        // (a, z, b, f: the size of a file is known at once)
+        assert_eq!(whole, [false, true, false, true]);
     }
 }

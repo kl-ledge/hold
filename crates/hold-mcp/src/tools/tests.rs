@@ -2329,3 +2329,29 @@ fn a_measure_cut_short_says_so() {
         assert!(missing.contains(word), "{word}: {missing}");
     }
 }
+
+#[test]
+fn a_text_to_find_is_as_hold_has_it() {
+    let find = |caller: Caller, regex: bool| {
+        let args =
+            json!({"folder": r"C:\x", "names": ["a"], "find": "1:2?", "with": "-", "regex": regex});
+        let args = match caller {
+            Caller::Windows => args,
+            _ => {
+                let mut args = args;
+                args["folder"] = json!("/mnt/c/x");
+                args
+            }
+        };
+        match called_by(caller, "rename_many", args, Ok(Reply::Done)).asked {
+            Some(Request::RenameMany {
+                names: NewNames::Rule { mask, .. },
+                ..
+            }) => mask.find,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(find(ubuntu(), false), "1\u{f03a}2\u{f03f}");
+    assert_eq!(find(ubuntu(), true), "1:2?");
+    assert_eq!(find(Caller::Windows, false), "1:2?");
+}

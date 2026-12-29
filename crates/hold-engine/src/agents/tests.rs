@@ -130,6 +130,7 @@ const DISK: &[(&str, bool)] = &[
     (r"d:\grand", true),
     (r"d:\sans fin", true),
     (r"d:\refusé", true),
+    (r"d:\finales", true),
     (r"e:\", true),
     (r"e:\y", true),
     (r"e:\y\photos.zip", false),
@@ -247,7 +248,12 @@ impl OpSource for Fake {
 
     fn look(&self, path: &Path) -> Result<Looked, ListError> {
         // (neither the window's thread nor the state's)
-        assert_eq!(std::thread::current().name(), Some("hold-agent-ask"));
+        let thread = std::thread::current();
+        let asks = ["hold-agent-ask", "hold-agent-sizes"].map(Some);
+        assert!(asks.contains(&thread.name()), "{thread:?}");
+        if path == Path::new(r"D:\mort") {
+            self.gate.pass();
+        }
         if path == Path::new(r"D:\x\interdit") {
             return Err(ListError::AccessDenied);
         }
@@ -307,7 +313,8 @@ impl DirSource for Fake {
             r"D:\x\secret.zip" => {
                 return Err(ListError::Archive(ArchiveFault::PasswordNeeded));
             }
-            r"\\wsl.localhost\Ubuntu\h" => vec![file("a", 1), file("A", 1), file("b", 1)],
+            r"\\wsl.localhost\Ubuntu\h" | r"U:\h" => vec![file("a", 1), file("A", 1), file("b", 1)],
+            r"D:\finales" => vec![file("b.txt", 1), file("notes.", 1)],
             r"D:\panique" => panic!("on purpose"),
             _ => return Err(ListError::NotFound),
         };
@@ -1373,4 +1380,13 @@ fn what_is_no_folder_to_measure_is_refused() {
     ] {
         agent.refused(sizes(path, 30));
     }
+}
+
+#[test]
+fn a_disk_already_dead_does_not_hold_the_measure() {
+    let r = rig();
+    let began = Instant::now();
+    let said = r.agent().refused(sizes(r"D:\mort", 1));
+    assert!(began.elapsed() < LONG / 2, "held");
+    assert_eq!(said, "Ce dossier ne répond pas.");
 }
