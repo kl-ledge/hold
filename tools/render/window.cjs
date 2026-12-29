@@ -23,12 +23,36 @@ const MIME = {
   ".webm": "video/webm",
   ".webp": "image/webp",
 };
+
+/**
+ * What a `Range` header asks, as Rust's `portion` reads it (crates/hold-engine/src/preview/media.rs).
+ * @param range - The header.
+ * @param total - How many bytes there are.
+ * @returns The first and the last byte; `null` when none is there; nothing when it is all of it.
+ */
+function portion(range, total) {
+  const [asked, from, to, count] = /^bytes=(?:(\d+)-(\d*)|-(\d+))$/.exec(range ?? "") ?? [];
+  if (!asked || (to && Number(to) < Number(from))) return undefined;
+  const start = count ? Math.max(0, total - Number(count)) : Number(from);
+  return start < total ? [start, to ? Math.min(Number(to), total - 1) : total - 1] : null;
+}
+
 const dist = path.join(root, "apps/hold/dist");
 const server = http.createServer((req, res) => {
   const name = new URL(req.url, "http://x").pathname;
   const file = path.join(dist, name === "/" ? "index.html" : name);
   if (!file.startsWith(dist) || !fs.existsSync(file)) return res.writeHead(404).end();
-  res.writeHead(200, { "content-type": MIME[path.extname(file)] || "application/octet-stream" }).end(fs.readFileSync(file));
+  const bytes = fs.readFileSync(file);
+  const headers = { "content-type": MIME[path.extname(file)] || "application/octet-stream" };
+  // the clips by ranges, as the application does (apps/hold/src-tauri/src/clips.rs)
+  if (path.extname(file) !== ".webm") return res.writeHead(200, headers).end(bytes);
+  headers["accept-ranges"] = "bytes";
+  const part = portion(req.headers.range, bytes.length);
+  if (part === undefined) return res.writeHead(200, headers).end(bytes);
+  if (part === null) return res.writeHead(416, { ...headers, "content-range": `bytes */${bytes.length}` }).end();
+  const [start, last] = part;
+  const range = { "content-range": `bytes ${start}-${last}/${bytes.length}`, "content-length": last - start + 1 };
+  res.writeHead(206, { ...headers, ...range }).end(bytes.subarray(start, last + 1));
 });
 
 /**
