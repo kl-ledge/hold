@@ -3201,8 +3201,21 @@ function comparing(s, asym) {
     endNote: null,
     said: null,
     confirm: null,
+    info: [],
+    download: null,
   };
   s.compareLines = shown;
+}
+/** The right side on S3 (#82): its address, no synchronisation, what to know of its dates; `more`: over the view. */
+function comparingServer(s, more = {}) {
+  comparing(s, false);
+  Object.assign(s.compare, {
+    right: "s3://sauvegardes/association",
+    note: "4 à copier vers la droite (8,3 Mo), 3 vers la gauche (1,3 Mo). 1 différent (≠). Vers un serveur, pas de synchronisation : « Marquer dans les volets », puis F5.",
+    canSync: false,
+    info: ["sauvegardes (S3) : la date comparée est celle du fichier, pas celle de l’envoi."],
+    ...more,
+  });
 }
 /** « Synchroniser… » over the window in « Asymétrique » (decision 59, mockup `confirmHtml`): the left greyed, two to the bin. */
 function confirming(s) {
@@ -3226,7 +3239,23 @@ function confirming(s) {
 LOT6.comparer = (s) => comparing(s, false);
 LOT6["comparer-asymetrique"] = (s) => comparing(s, true);
 LOT6["comparer-confirmation"] = confirming;
-for (const name of ["comparer", "comparer-asymetrique", "comparer-confirmation"])
+LOT6["comparer-distant"] = (s) => comparingServer(s);
+LOT6["comparer-distant-lecture"] = (s) =>
+  comparingServer(s, { busy: "Comparaison… 1 240 fichiers lus · dates lues sur sauvegardes : 318 sur 1 204", end: null });
+LOT6["comparer-distant-contenu"] = (s) =>
+  comparingServer(s, {
+    options: { subfolders: true, contents: true, ignoreDate: false, asymmetric: false },
+    busy: "Noms et tailles lus. En attente de votre accord pour le contenu.",
+    end: null,
+    download: {
+      lead: "Pour comparer le contenu, Hold télécharge depuis sauvegardes les fichiers de même taille des deux côtés :",
+      amount: "2 fichiers, 2,9 Mo.",
+      warning: "Ils sont lus puis jetés : rien n’est gardé sur ce PC. Le fournisseur S3 peut facturer ce transfert.",
+      button: "Télécharger 2,9 Mo et comparer",
+    },
+  });
+const COMPARE_STATES = ["comparer", "comparer-asymetrique", "comparer-confirmation"];
+for (const name of [...COMPARE_STATES, "comparer-distant", "comparer-distant-lecture", "comparer-distant-contenu"])
   for (const size of [
     [1180, 760],
     [720, 420],
@@ -3314,5 +3343,20 @@ LOT6["fichiers-non-texte"] = (s) => comparingFiles(s, "notText");
 LOT6["fichiers-modifie"] = (s) => comparingFiles(s, "differences", { left: { modified: true } });
 LOT6["fichiers-identiques"] = (s) => comparingFiles(s, "same");
 LOT6["fichiers-trop-gros"] = (s) => comparingFiles(s, "tooBig");
-for (const name of ["fichiers-differences", "fichiers-non-texte", "fichiers-modifie", "fichiers-identiques", "fichiers-trop-gros"])
+// (#82: the right file on S3, read only; then while it is downloaded)
+const ON_S3 = { path: "s3://sauvegardes/site/images/logo.svg", onServer: true, readOnly: true };
+LOT6["fichiers-distant"] = (s) =>
+  comparingFiles(s, "differences", {
+    right: ON_S3,
+    fromCompare: false,
+    serverNote: "« logo.svg », à droite, est sur sauvegardes : il se compare, il ne se modifie pas. Les flèches vers lui sont retirées.",
+  });
+LOT6["fichiers-distant-lecture"] = (s) =>
+  comparingFiles(s, "reading", {
+    left: { size: "9,4 Mo", date: "18/12/2026 09:41" },
+    right: { ...ON_S3, size: "9,4 Mo", date: "18/12/2026 09:41" },
+    download: { text: "Téléchargement depuis sauvegardes…", amount: "6,1 Mo sur 9,4 Mo", done: 6100, total: 9400 },
+  });
+const FILE_STATES = ["fichiers-differences", "fichiers-non-texte", "fichiers-modifie", "fichiers-identiques", "fichiers-trop-gros"];
+for (const name of [...FILE_STATES, "fichiers-distant", "fichiers-distant-lecture"])
   STATES.push({ name, state: "normal", split: true, ops6: name, size: [1180, 760] });

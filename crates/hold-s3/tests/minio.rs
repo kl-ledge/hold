@@ -17,7 +17,7 @@ use hold_core::listing::ListError;
 use hold_core::remote::certificate::CertReason;
 use hold_core::remote::connection::{S3Access, S3Service};
 use hold_core::remote::{
-    Connection, ConnectionId, ConnectionSettings, Refusal, RemoteKind, Secret,
+    Connection, ConnectionId, ConnectionSettings, Dates, Refusal, RemoteKind, Secret,
 };
 use hold_engine::remote::{Conditions, RemoteError, RemoteSource, Session};
 use hold_s3::s3::S3;
@@ -729,4 +729,39 @@ fn a_big_object_copies_in_parts_on_minio() {
 #[ignore = "needs MinIO: tools/remote-test/up.sh"]
 fn a_big_object_copies_in_parts_on_versity() {
     duplicates_in_parts_on(IF_MATCH_ENDPOINT);
+}
+
+/// What « Comparer les dossiers » asks: the listed dates are those of the upload, a file's own
+/// date is its metadata `mtime` (decision 12: seconds with decimals, as rclone writes it).
+#[test]
+#[ignore = "needs MinIO: tools/remote-test/up.sh"]
+fn a_files_own_date_is_its_mtime_metadata() {
+    let (s, b) = bucket("dates");
+    let root = format!("/{b}");
+    sdk(|c| {
+        let b = b.clone();
+        async move {
+            for (key, mtime) in [("garde.txt", "1766880000.5"), ("autre.txt", "hier")] {
+                c.put_object()
+                    .bucket(&b)
+                    .key(key)
+                    .metadata("mtime", mtime)
+                    .body(b"a".to_vec().into())
+                    .send()
+                    .await
+                    .expect("object put");
+            }
+        }
+    });
+    put(&*s, &format!("{root}/sans.txt"), b"a").unwrap();
+    assert_eq!(s.dates(), Dates::Apart);
+    let date = |name: &str| s.file_date(&format!("{root}/{name}")).unwrap();
+    assert_eq!(date("garde.txt"), Some(1_766_880_000_500));
+    // none kept, or not a number: unknown, never the upload's
+    assert_eq!(date("sans.txt"), None);
+    assert_eq!(date("autre.txt"), None);
+    assert_eq!(
+        s.file_date(&format!("{root}/rien.txt")),
+        Err(RemoteError::NotFound)
+    );
 }

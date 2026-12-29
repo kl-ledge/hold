@@ -661,6 +661,17 @@ export interface CompareEndView {
 }
 
 /** « Comparer les dossiers », while it is open (lot 8): its head; the lines come by slices (`compareLines`). */
+export interface CompareDownload {
+  /** « Pour comparer le contenu, Hold télécharge depuis … : ». */
+  lead: string;
+  /** `2 fichiers, 2,9 Mo.` */
+  amount: string;
+  /** « Ils sont lus puis jetés : rien n’est gardé sur ce PC. … ». */
+  warning: string;
+  /** `Télécharger 2,9 Mo et comparer` */
+  button: string;
+}
+
 export interface CompareView {
   /** The window's number, given back by its commands. */
   id: number;
@@ -680,7 +691,7 @@ export interface CompareView {
   shown: number;
   /** The bilan under the list, over every line with its way. */
   note: string;
-  /** `Comparaison… 1 240 fichiers lus` while the comparison runs. */
+  /** `Comparaison… 1 240 fichiers lus` while the comparison runs, or what it waits for. */
   busy: string | null;
   /** « Synchroniser… » can be pressed: something is copied or sent to the recycle bin. */
   canSync: boolean;
@@ -694,6 +705,10 @@ export interface CompareView {
   said: string | null;
   /** « Synchroniser… »'s confirmation, while it is open. */
   confirm: SyncConfirmView | null;
+  /** What to know of a server's dates, one sentence each. */
+  info: string[];
+  /** The download asked before contents are compared, while it waits for an answer. */
+  download: CompareDownload | null;
 }
 
 /** A box of « Synchroniser… »'s confirmation (`compareSyncSet`): « Copier vers la droite », « Copier vers la gauche », « Envoyer à la corbeille, à droite ». */
@@ -778,6 +793,8 @@ export interface CompareLines {
 
 /** One side of « Comparer deux fichiers »'s header (lot 8, PR 34). */
 export interface CompareFileSide {
+  /** It is on a server: `path` is its address, and it does not change. */
+  onServer: boolean;
   /** Its full path, in the monospace font. */
   path: string;
   /** Its name. */
@@ -835,8 +852,24 @@ export interface CompareFilesView {
   ignoreSpaces: boolean;
   /** The verdict, when it is all the screen shows. */
   verdict: CompareFilesVerdict | null;
-  /** Opened from « Comparer les dossiers »: « Copier vers… » are there (decision 229). */
+  /** Opened from « Comparer les dossiers », both files of the disk: « Copier vers… » are there (decision 229). */
   fromCompare: boolean;
+  /** Why a file on a server does not change. */
+  serverNote: string | null;
+  /** The download under way, while the screen reads. */
+  download: CompareFilesDownload | null;
+}
+
+/** The download of the files on a server, while they are read. */
+export interface CompareFilesDownload {
+  /** « Téléchargement depuis sauvegardes… ». */
+  text: string;
+  /** `6,1 Mo sur 9,4 Mo`; empty until the sizes are read. */
+  amount: string;
+  /** The bytes received, out of `total`. */
+  done: number;
+  /** 0 until the sizes are read. */
+  total: number;
 }
 
 /** One side of a row: its line's number, its text, the parts changed (`[start, end)` in UTF-16 units, decision 236). */

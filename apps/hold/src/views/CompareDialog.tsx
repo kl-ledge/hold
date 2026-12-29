@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import {
   compareClose,
+  compareDownload,
   compareFilesFromCompare,
   compareFilter,
   compareLines,
@@ -18,6 +19,7 @@ import {
 import { send } from "../lib/send";
 import type {
   CompareChoices,
+  CompareDownload,
   CompareFilters,
   CompareLineView,
   CompareSideView,
@@ -93,8 +95,8 @@ export function boldCounts(text: string): React.ReactNode[] {
   const pieces: React.ReactNode[] = [];
   let depth = 0;
   let plain = "";
-  // (a number, its thousands apart by a space, outside any parenthesis)
-  for (const part of text.split(/(\d+(?:[\u202f\u00a0 ]\d{3})*|[()])/)) {
+  // (a number, its thousands apart by a space, outside any parenthesis; not a key's, « F5 »)
+  for (const part of text.split(/(\b\d+(?:[\u202f\u00a0 ]\d{3})*|[()])/)) {
     if (part === "(") depth++;
     else if (part === ")") depth = Math.max(0, depth - 1);
     if (depth === 0 && /^\d/.test(part)) {
@@ -213,6 +215,56 @@ function SyncConfirm({ id, confirm }: { id: number; confirm: SyncConfirmView }) 
 }
 
 /**
+ * Before files are downloaded from a server to compare their contents: what and how much, and who may charge. The keyboard
+ * starts on « Comparer sans le contenu »: a download is never one key away. Escape says no. Every word is Rust's.
+ * @param props - `id`, the window's number; `ask`, its `CompareView.download`.
+ * @returns The window over « Comparer les dossiers ».
+ */
+function DownloadConfirm({ id, ask }: { id: number; ask: CompareDownload }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    box.current?.querySelector<HTMLElement>("button")?.focus();
+  }, []);
+  const no = () => send("compare_download", compareDownload(id, false));
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    if (box.current && tabWithin(box.current, event)) return;
+    modalKey(event, no);
+  };
+  return (
+    <div className="hold-modal-backdrop" onMouseDown={keepFocus} onClick={keepRun}>
+      <div
+        ref={box}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="hold-cmp-download-title"
+        aria-describedby="hold-cmp-download-text"
+        className="hold-modal hold-cmp-confirm"
+        onKeyDown={onKeyDown}
+      >
+        <div className="hold-modal-title" id="hold-cmp-download-title">
+          Comparer par contenu
+        </div>
+        <div className="hold-cmp-download" id="hold-cmp-download-text">
+          <p>{ask.lead}</p>
+          <p>
+            <b>{ask.amount}</b>
+          </p>
+          <p>{ask.warning}</p>
+        </div>
+        <div className="hold-modal-buttons">
+          <button type="button" className="hold-modal-button is-push" onClick={no}>
+            Comparer sans le contenu
+          </button>
+          <button type="button" className="hold-modal-button is-primary" onClick={() => send("compare_download", compareDownload(id, true))}>
+            {ask.button}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
  * « Comparer les dossiers » (lot 8, variant B, decision 18; mockup `docs/mockups/lot-8`, `compareBHtml`): the two folders
  * face to face, the options, the filters with their counts; the list, each line's sign in the middle, a click on it turning
  * its way; the bilan under it; « Marquer dans les volets », « Fermer », « Synchroniser… ». Every word and number comes from
@@ -236,7 +288,7 @@ export function CompareDialog({ view, under = false, covered = false }: { view: 
   const asking = useRef(false);
 
   // (at the start, and back from the confirmation or the viewer: the keyboard is the list's)
-  const confirming = view.confirm !== null;
+  const confirming = view.confirm !== null || view.download !== null;
   useEffect(() => {
     if (!confirming && !under) list.current?.focus();
   }, [confirming, under]);
@@ -367,6 +419,11 @@ export function CompareDialog({ view, under = false, covered = false }: { view: 
               {filterButton("oneSide", "D’un seul côté")}
             </div>
           </div>
+          {view.info.map((line) => (
+            <div key={line} className="hold-cmp-info">
+              {line}
+            </div>
+          ))}
           {view.alert && (
             <div className="hold-cmp-alert" role="alert">
               {view.alert}
@@ -456,6 +513,7 @@ export function CompareDialog({ view, under = false, covered = false }: { view: 
         </div>
       </div>
       {view.confirm && <SyncConfirm id={view.id} confirm={view.confirm} />}
+      {view.download && !covered && !under && <DownloadConfirm id={view.id} ask={view.download} />}
     </>
   );
 }

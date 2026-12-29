@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use super::compare_files::{NOT_TEXT, ONLY_DISK_FILES, SAME_BYTES, TOO_BIG};
+use super::compare_files::{NOT_TEXT, ONLY_FILES, SAME_BYTES, TOO_BIG};
 use super::tests::{dir, file, tab_view};
 use super::*;
 use crate::compare_files::RowKind;
@@ -157,7 +157,7 @@ fn a_folder_or_nothing_under_a_cursor_is_refused() {
     assert!(
         alert(&core)
             .unwrap()
-            .starts_with(ONLY_DISK_FILES.trim_end_matches('.'))
+            .starts_with(ONLY_FILES.trim_end_matches('.'))
     );
 }
 

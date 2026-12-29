@@ -12,11 +12,12 @@ use crate::compare::Sign;
 use crate::compare_files::{self as cf, Diff, Encoding, LineEnds, NoLines, Row, Text};
 use crate::format::{datetime_fr, size_fr};
 use crate::messages::count_fr;
+use crate::remote::RemoteLocation;
 
 /// The panes give neither two marked files nor a file under each cursor.
 pub const NOT_TWO_FILES: &str = "Comparer deux fichiers : marquez-en deux, ou placez le curseur sur un fichier dans chaque volet.";
-/// A folder, an entry of an archive or a file of a remote source.
-pub const ONLY_DISK_FILES: &str = "Comparer deux fichiers marche entre deux fichiers du disque.";
+/// A folder, an entry of an archive or a server's share.
+pub const ONLY_FILES: &str = "Comparer deux fichiers marche entre deux fichiers, pas entre des dossiers ni dans une archive.";
 /// The verdict of two files the same.
 pub const SAME_BYTES: &str = "Les deux fichiers ont le même contenu, octet pour octet.";
 /// A side's header, in the place of its encoding, when it is not text (scene 35).
@@ -111,6 +112,25 @@ pub enum Written {
     Failed(String),
 }
 
+/// What the engine tells while it downloads the files on a server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FilesProgress {
+    /// The two files' size and date, read before the download.
+    Facts {
+        /// The left file.
+        left: FileFacts,
+        /// The right file.
+        right: FileFacts,
+    },
+    /// The bytes received so far, out of `total`.
+    Received {
+        /// Received.
+        done: u64,
+        /// To receive.
+        total: u64,
+    },
+}
+
 /// The answer to « Enregistrer »; the screen closes nothing by itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -148,8 +168,11 @@ pub struct CompareFileSide {
     pub date: String,
     /// `UTF-8 · LF`, `UTF-8 avec BOM · CRLF`: for a text only.
     pub written: Option<String>,
-    /// Windows' « lecture seule »: it compares, it does not change (decision 241).
+    /// Windows' « lecture seule », or a file on a server: it compares, it does not change
+    /// (decision 241).
     pub read_only: bool,
+    /// It is on a server (`path` is then its address).
+    pub on_server: bool,
     /// « ● modifié »: changed in the screen, not saved.
     pub modified: bool,
 }
@@ -179,6 +202,20 @@ pub struct CompareFilesVerdict {
     pub why: Option<NoLines>,
     /// « Premier octet qui diffère : à la position 1 042 », when they differ.
     pub first_difference: Option<String>,
+}
+
+/// The download of the files on a server, while they are read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompareFilesDownload {
+    /// « Téléchargement depuis sauvegardes… ».
+    pub text: String,
+    /// « 6,1 Mo sur 9,4 Mo »; empty until the sizes are read.
+    pub amount: String,
+    /// The bytes received, out of `total`.
+    pub done: u64,
+    /// The bytes to receive; 0 until the sizes are read.
+    pub total: u64,
 }
 
 /// « Comparer deux fichiers », as the snapshot carries it (without its rows).
@@ -211,8 +248,13 @@ pub struct CompareFilesView {
     pub ignore_spaces: bool,
     /// The verdict, when it is all the screen shows.
     pub verdict: Option<CompareFilesVerdict>,
-    /// Opened from « Comparer les dossiers »: « Copier vers… » are there (decision 229).
+    /// Opened from « Comparer les dossiers », both files of the disk: « Copier vers… » are
+    /// there (decision 229).
     pub from_compare: bool,
+    /// Why a file on a server does not change.
+    pub server_note: Option<String>,
+    /// The download under way, while the screen reads.
+    pub download: Option<CompareFilesDownload>,
 }
 
 /// A slice of the rows.
@@ -243,6 +285,8 @@ pub enum FileSide {
 #[derive(Debug, Clone)]
 pub(crate) struct Side {
     path: PathBuf,
+    /// Its connection's name, when it is on a server.
+    server: Option<String>,
     facts: Option<FileFacts>,
     /// The text as it is in the screen.
     text: Option<Text>,
@@ -254,9 +298,10 @@ pub(crate) struct Side {
 }
 
 impl Side {
-    fn new(path: PathBuf) -> Self {
+    fn new(path: PathBuf, server: Option<String>) -> Self {
         Self {
             path,
+            server,
             facts: None,
             text: None,
             read: None,
@@ -268,9 +313,14 @@ impl Side {
         self.text != self.read
     }
 
-    /// Its text, when it may change: read as text, and not « lecture seule » (decision 241).
+    /// Windows' « lecture seule », or a file on a server: nothing here writes to a server.
+    fn read_only(&self) -> bool {
+        self.server.is_some() || self.facts.as_ref().is_some_and(|f| f.read_only)
+    }
+
+    /// Its text, when it may change: read as text, and not read-only (decision 241).
     fn changeable(&mut self) -> Option<&mut Text> {
-        match self.facts.as_ref().is_some_and(|f| f.read_only) {
+        match self.read_only() {
             true => None,
             false => self.text.as_mut(),
         }
@@ -301,6 +351,8 @@ pub(crate) struct CompareFilesWin {
     redo: Vec<(FileSide, Text)>,
     /// « Recharger » one side: the other's changes, put back on its text read again.
     kept: Option<(FileSide, Text)>,
+    /// The bytes downloaded from the servers, and those to download.
+    downloaded: (u64, u64),
 }
 
 impl CompareFilesWin {
@@ -431,7 +483,7 @@ impl Core {
             return fx;
         }
         if refused {
-            self.say(p, t, ONLY_DISK_FILES);
+            self.say(p, t, ONLY_FILES);
             return fx;
         }
         self.compare_files_open(files[0].path.clone(), files[1].path.clone(), None, &mut fx);
@@ -484,19 +536,42 @@ impl Core {
         fx: &mut Effects,
     ) {
         let token = self.next_window();
+        let server = |core: &Core, path: &Path| {
+            RemoteLocation::from_path(path).map(|_| core.server_name(path))
+        };
+        let (l, r) = (server(self, &left), server(self, &right));
         self.compare_files = Some(CompareFilesWin {
             id: self.next_window(),
             version: 0,
-            left: Side::new(left.clone()),
-            right: Side::new(right.clone()),
+            left: Side::new(left.clone(), l),
+            right: Side::new(right.clone(), r),
             from_compare,
             shown: Shown::Reading(token),
             current: None,
             undo: Vec::new(),
             redo: Vec::new(),
             kept: None,
+            downloaded: (0, 0),
         });
         fx.compare_files = Some(CompareFilesJob { token, left, right });
+    }
+
+    /// What the reading of `token` downloads and how far it is; dropped when late.
+    pub fn on_compare_files_progress(&mut self, token: u64, progress: FilesProgress) {
+        let Some(win) = self.compare_files.as_mut() else {
+            return;
+        };
+        if !matches!(win.shown, Shown::Reading(t) if t == token) {
+            return;
+        }
+        match progress {
+            FilesProgress::Facts { left, right } => {
+                win.left.facts = Some(left);
+                win.right.facts = Some(right);
+            }
+            FilesProgress::Received { done, total } => win.downloaded = (done, total),
+        }
+        win.version += 1;
     }
 
     /// What the engine read for `token`; dropped when late (the screen closed or another).
@@ -737,7 +812,9 @@ impl Core {
             Shown::Verdict(v) => v.title.as_deref() == Some("Différents"),
             Shown::Reading(_) => false,
         };
-        let Some((compare, index)) = win.from_compare.filter(|_| differ) else {
+        // (nothing is synchronised with a server)
+        let servers = win.left.server.is_some() || win.right.server.is_some();
+        let Some((compare, index)) = win.from_compare.filter(|_| differ && !servers) else {
             return fx;
         };
         if win.left.modified() || win.right.modified() {
@@ -773,6 +850,11 @@ impl Core {
         let s = win.side_of(side);
         let name = name(&s.path);
         let named = named(&name, side);
+        if s.server.is_some() {
+            return Err(refused(format!(
+                "{named} est sur un serveur : il ne s'enregistre pas."
+            )));
+        }
         let (Some(facts), Some(text)) = (&s.facts, &s.text) else {
             let why = match &win.shown {
                 Shown::Verdict(v) if v.why == Some(NoLines::TooBig) => {
@@ -860,6 +942,7 @@ impl Core {
         win.undo.retain(|(s, _)| *s == keep);
         win.redo.retain(|(s, _)| *s == keep);
         win.shown = Shown::Reading(token);
+        win.downloaded = (0, 0);
         win.version += 1;
         fx.compare_files = Some(CompareFilesJob {
             token,
@@ -902,7 +985,7 @@ impl Core {
         let win = self.compare_files.as_ref()?;
         let tz = &*self.env.tz;
         let side = |s: &Side| CompareFileSide {
-            path: s.path.to_string_lossy().into_owned(),
+            path: self.with_addresses(&s.path.to_string_lossy()),
             name: name(&s.path),
             size: s
                 .facts
@@ -913,7 +996,8 @@ impl Core {
                 .map(|f| datetime_fr(f.modified_ms, tz))
                 .unwrap_or_default(),
             written: (s.text.as_ref().map(written)).or_else(|| s.said.clone()),
-            read_only: s.facts.as_ref().is_some_and(|f| f.read_only),
+            read_only: s.read_only(),
+            on_server: s.server.is_some(),
             modified: s.modified(),
         };
         let (l, r) = (name(&win.left.path), name(&win.right.path));
@@ -947,7 +1031,59 @@ impl Core {
             starts: diff.map(|d| d.starts.clone()).unwrap_or_default(),
             ignore_spaces: self.compare_files_spaces,
             verdict,
-            from_compare: win.from_compare.is_some(),
+            from_compare: win.from_compare.is_some()
+                && win.left.server.is_none()
+                && win.right.server.is_none(),
+            server_note: server_note(win),
+            download: download(win),
         })
     }
+}
+
+/// « « logo.svg », à droite, est sur sauvegardes : il se compare, il ne se modifie pas. … »
+fn server_note(win: &CompareFilesWin) -> Option<String> {
+    if !matches!(win.shown, Shown::Lines(_)) {
+        return None;
+    }
+    let one = |s: &Side, side: FileSide| {
+        s.server.as_ref().map(|server| {
+            format!(
+                "{} est sur {server} : il se compare, il ne se modifie pas. Les flèches vers lui \
+                 sont retirées.",
+                named(&name(&s.path), side)
+            )
+        })
+    };
+    match (&win.left.server, &win.right.server) {
+        (Some(_), Some(_)) => Some(
+            "Les deux fichiers sont sur un serveur : ils se comparent, ils ne se modifient pas."
+                .to_string(),
+        ),
+        _ => one(&win.left, FileSide::Left).or_else(|| one(&win.right, FileSide::Right)),
+    }
+}
+
+/// What the screen says while it downloads.
+fn download(win: &CompareFilesWin) -> Option<CompareFilesDownload> {
+    if !matches!(win.shown, Shown::Reading(_)) {
+        return None;
+    }
+    let mut servers: Vec<&str> = [&win.left, &win.right]
+        .iter()
+        .filter_map(|s| s.server.as_deref())
+        .collect();
+    servers.dedup();
+    if servers.is_empty() {
+        return None;
+    }
+    let (done, total) = win.downloaded;
+    Some(CompareFilesDownload {
+        text: format!("Téléchargement depuis {}…", servers.join(" et ")),
+        amount: match total {
+            0 => String::new(),
+            _ => format!("{} sur {}", size_fr(done.min(total)), size_fr(total)),
+        },
+        done: done.min(total),
+        total,
+    })
 }

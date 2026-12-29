@@ -203,6 +203,7 @@ fn main() {
             commands::compare::compare_set,
             commands::compare::compare_run,
             commands::compare::compare_stop,
+            commands::compare::compare_download,
             commands::compare::compare_way,
             commands::compare::compare_filter,
             commands::compare::compare_close,

@@ -353,6 +353,8 @@ struct Inner {
     results: Arc<ResultsDirs>,
     /// The remote folders' sessions, which `lister` lists through, when there is a source.
     remote: Option<Arc<RemoteDirs>>,
+    /// Where a file of a server passes while it is compared with another's.
+    scratch: PathBuf,
     /// The journals of the copies to a server, settled as each session opens (A1).
     journals: Option<PathBuf>,
     archives: Option<Arc<dyn ArchiveFinder>>,
@@ -528,6 +530,7 @@ impl Hub {
             ),
             None => (None, (None, None, None), None),
         };
+        let scratch = (received.2.as_ref()).map_or_else(std::env::temp_dir, |s| s.dir.clone());
         let listed: Arc<dyn DirSource> = match &remote {
             Some(remote) => remote.clone(),
             None => results.clone(),
@@ -598,6 +601,7 @@ impl Hub {
                 lister: Lister::new(listed),
                 results,
                 remote: remote.clone(),
+                scratch,
                 journals: journals.clone(),
                 archives: config.archives,
                 sizer: Sizer::new(config.sizes),
@@ -1728,11 +1732,21 @@ impl Inner {
         *lock(&self.comparing) = Some(cancel.clone());
         let token = job.token;
         let me = self.me.clone();
+        // (a server's folders are listed through its session, the others on the disk)
         let dirs = self.dirs.clone();
+        let (remote, scratch) = (self.remote.clone(), self.scratch.clone());
         let spawned = std::thread::Builder::new()
             .name("hold-compare".into())
             .spawn(move || {
-                crate::compare::run(&*dirs, &job, &cancel, &mut |event| {
+                let listed: &dyn DirSource = match &remote {
+                    Some(remote) => &**remote,
+                    None => &*dirs,
+                };
+                let servers = remote.as_deref().map(|dirs| crate::compare::Servers {
+                    dirs,
+                    scratch: &scratch,
+                });
+                crate::compare::run(listed, servers, &job, &cancel, &mut |event| {
                     // (the hub gone, nobody hears: the comparison stops)
                     let Some(inner) = me.upgrade() else {
                         cancel.store(true, Ordering::SeqCst);
@@ -1742,6 +1756,14 @@ impl Inner {
                         crate::compare::Event::Found { lines, seen } => {
                             inner.intent(move |core| core.on_compare_found(token, lines, seen));
                         }
+                        crate::compare::Event::MinuteDates(side) => inner.intent(move |core| {
+                            core.on_compare_minute_dates(token, side);
+                            Effects::default()
+                        }),
+                        crate::compare::Event::Progress(progress) => inner.intent(move |core| {
+                            core.on_compare_progress(token, progress);
+                            Effects::default()
+                        }),
                         crate::compare::Event::Done(end) => inner.intent(move |core| {
                             core.on_compare_done(token, end);
                             Effects::default()
@@ -1785,10 +1807,24 @@ impl Inner {
         *lock(&self.reading_files) = Some(cancel.clone());
         let token = job.token;
         let me = self.me.clone();
+        let (remote, scratch) = (self.remote.clone(), self.scratch.clone());
         let spawned = std::thread::Builder::new()
             .name("hold-compare-files".into())
             .spawn(move || {
-                let Some(read) = crate::compare_files::read(&job, &cancel) else {
+                let servers = remote.as_deref().map(|dirs| crate::compare::Servers {
+                    dirs,
+                    scratch: &scratch,
+                });
+                let mut progress = |progress| {
+                    if let Some(inner) = me.upgrade() {
+                        inner.intent(move |core| {
+                            core.on_compare_files_progress(token, progress);
+                            Effects::default()
+                        });
+                    }
+                };
+                let read = crate::compare_files::read(&job, servers, &cancel, &mut progress);
+                let Some(read) = read else {
                     return;
                 };
                 if let Some(inner) = me.upgrade() {
