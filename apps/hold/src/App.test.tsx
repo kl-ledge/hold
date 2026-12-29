@@ -1740,3 +1740,124 @@ test("the toolbar of the shortcuts: under the title bar, its function runs; shor
     answers.get_snapshot = fixture;
   }
 });
+
+/** « Quoi de neuf » open at start (of a version this Hold has no clip of). */
+const withNews = (more: object = {}) =>
+  ({
+    ...fixture,
+    whatsNew: { ...fixture.whatsNew, open: { from: null, notes: [{ ...fixture.whatsNew.latest, version: "0.0.1" }] } },
+    ...more,
+  }) as unknown as Snapshot;
+const news = () => screen.queryByRole("dialog", { name: "Quoi de neuf dans Hold 0.0.1", hidden: true });
+
+test("« Quoi de neuf » closed: no page", async () => {
+  render(<App />);
+  await waitFor(() => expect(screen.getByRole("tab", { name: "berth" })).toBeTruthy());
+  expect(document.querySelector(".hold-news")).toBeNull();
+});
+
+test("« Quoi de neuf » open: the keys stay in it; closed, they go to the pane again", async () => {
+  answers.get_snapshot = withNews({ letters: "commandLine" });
+  try {
+    render(<App />);
+    await waitFor(() => expect(news()).not.toBeNull());
+    await waitFor(() => expect(screen.getByRole("tab", { name: "berth" })).toBeTruthy());
+    const page = news()!;
+    expect(document.activeElement).toBe(page);
+    expect(page.hasAttribute("inert")).toBe(false);
+    invoke.mockClear();
+    for (const from of [page, document.body]) {
+      for (const key of ["ArrowDown", "F5", "F8", "n"]) fireEvent.keyDown(from, { key, code: key });
+      fireEvent.keyDown(from, { key: "k", code: "KeyK", ctrlKey: true });
+    }
+    expect(sent("act")).toEqual([]);
+    expect((screen.getByRole("textbox", { name: "Ligne de commande" }) as HTMLInputElement).value).toBe("");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Ne plus afficher pour cette version" }));
+    fireEvent.keyDown(page, { key: "Escape", code: "Escape" });
+    expect(sent("whats_new_close")).toEqual([["whats_new_close", { keep: false }]]);
+    act(() => push(fixture as unknown as Snapshot));
+    expect(document.querySelector(".hold-news")).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+    down({ key: "ArrowDown", code: "ArrowDown" });
+    expect(lastOf("act")).toMatchObject({ action: "down" });
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+test("a window or a question is in front of « Quoi de neuf », which has the keyboard again after", async () => {
+  const asked = withAgents("delete");
+  const session = {
+    id: "c1",
+    name: "vps-prod",
+    state: { kind: "connecting", step: null },
+    title: null,
+    target: null,
+    line: null,
+    note: null,
+    button: null,
+    keep: null,
+    oldSettings: false,
+  };
+  const question = {
+    kind: "leave",
+    attempt: 1,
+    title: "Se déconnecter de vps-prod ?",
+    warn: false,
+    text: { before: "Une copie est en cours.", subject: "", after: "" },
+    keys: [],
+    note: null,
+    field: false,
+    refusal: null,
+    remember: null,
+    busy: null,
+    confirm: "Se déconnecter",
+    cancel: "Annuler",
+    cancelDefault: true,
+    danger: false,
+  };
+  const dialog = {
+    id: 1,
+    shown: 1,
+    kind: "newFolder",
+    account: null,
+    title: "Nouveau dossier",
+    text: "Nom du dossier :",
+    field: { value: "", select: [0, 0] },
+    secret: false,
+    refusal: null,
+    busy: null,
+    note: null,
+    names: [],
+    format: null,
+    formats: [],
+    onConflict: null,
+    button: "Créer",
+    cancel: "Annuler",
+    danger: false,
+  };
+  const inFront: [string, object][] = [
+    ["an operation's window", { dialog }],
+    ["« Créer un lien »", { link: linkFixture.link }],
+    ["a conflict", { ops: ownConflict().ops }],
+    ["a deletion an agent asks for", { ops: asked.ops, agents: asked.agents }],
+    ["a server's question", { connections: { ...fixture.connections, sessions: [{ ...session, question }] } }],
+  ];
+  answers.get_snapshot = withNews();
+  try {
+    render(<App />);
+    await waitFor(() => expect(news()).not.toBeNull());
+    for (const [what, more] of inFront) {
+      act(() => push(withNews(more)));
+      expect(news()!.hasAttribute("inert"), what).toBe(true);
+      const over = document.querySelector('[aria-modal="true"]:not(.hold-news)')!;
+      // (drawn after the page, so over it)
+      expect(news()!.compareDocumentPosition(over) & Node.DOCUMENT_POSITION_FOLLOWING, what).toBeTruthy();
+      act(() => push(withNews()));
+      expect(news()!.hasAttribute("inert"), what).toBe(false);
+      expect(document.activeElement, what).toBe(news());
+    }
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});

@@ -14,7 +14,16 @@ const [outDir, theme = "dark", ...only] = process.argv.slice(2);
 if (!outDir) throw new Error("usage: window.cjs <outDir> [theme] [state…]");
 fs.mkdirSync(outDir, { recursive: true });
 
-const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2", ".woff": "font/woff" };
+const MIME = {
+  ".html": "text/html",
+  ".js": "text/javascript",
+  ".css": "text/css",
+  ".woff2": "font/woff2",
+  ".woff": "font/woff",
+  // the clips of « Quoi de neuf »
+  ".webm": "video/webm",
+  ".webp": "image/webp",
+};
 const dist = path.join(root, "apps/hold/dist");
 const server = http.createServer((req, res) => {
   const name = new URL(req.url, "http://x").pathname;

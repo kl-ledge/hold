@@ -45,6 +45,7 @@ import { ShortcutWindows } from "./views/ShortcutWindows";
 import { Sidebar } from "./views/Sidebar";
 import { TitleBar } from "./views/TitleBar";
 import { Viewer, type ViewerHandle } from "./views/Viewer";
+import { WhatsNew } from "./views/WhatsNew";
 
 /**
  * A name or a path as the command line writes it: between quotes when it has a space.
@@ -113,7 +114,8 @@ export function lettersFor(letters: Letters, lineShown: boolean): Letters {
  * inactive pane, or at the right of the only one, and Tab gives it the keyboard; the viewer (F3)
  * is over everything but the operations' windows, and nothing reaches the panes while it is open.
  * The « Agents » panel (its indicator, Ctrl Maj J) is open or closed here alone; its questions are
- * among the operations' ones.
+ * among the operations' ones. « Quoi de neuf » (`whatsNew.open`, after an update) is over the panes and the title bar, and
+ * under any window or question, which it waits for.
  * @returns The window's content.
  */
 export function App() {
@@ -151,7 +153,7 @@ export function App() {
   const lineOn = useRef(true);
   // what a remote session asks (« Se connecter à vps-prod », a host's key, Ctrl Maj F with copies): its window
   const asking = snapshot?.connections.sessions.find((session) => session.question !== null) ?? null;
-  const covered =
+  const windowOpen =
     snapshot !== null &&
     (snapshot.dialog !== null ||
       asking !== null ||
@@ -163,6 +165,9 @@ export function App() {
       // (F3 in « Comparer les dossiers »: the viewer above it has the keyboard)
       (snapshot.compare !== null && snapshot.viewer === null) ||
       snapshot.compareFiles !== null);
+  // « Quoi de neuf », open at start: it covers the panes too, under any of those windows
+  const news = snapshot?.whatsNew.open ?? null;
+  const covered = windowOpen || news !== null;
   // the mask dialog: « Marquer » (true) or « Démarquer » (false), on the active tab then
   const [maskOn, setMaskOn] = useState<{ mark: boolean; tab: number } | null>(null);
   // (at the commit, before the browser hands over a key: a key pressed as the first snapshot
@@ -829,6 +834,15 @@ export function App() {
         </div>
       </div>
       {snapshot?.functionBar && <FunctionBar keys={snapshot.functionKeys} act={act} />}
+      {/* (before the windows: each of them is drawn over it) */}
+      {news && (
+        <WhatsNew
+          notes={news.notes}
+          {...(news.from !== null && { from: news.from })}
+          behind={windowOpen || maskOn !== null}
+          onClose={(keep) => send("whats_new_close", intents.whatsNewClose(keep))}
+        />
+      )}
       {snapshot?.multiRename && <MultiRenameDialog key={snapshot.multiRename.id} view={snapshot.multiRename} />}
       {snapshot?.shortcuts.window && (
         <ShortcutWindows key={`shortcut:${snapshot.shortcuts.window.id}`} view={snapshot.shortcuts.window} rev={snapshot.shortcuts.rev} />

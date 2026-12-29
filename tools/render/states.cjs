@@ -3596,3 +3596,23 @@ LOT6["fichiers-distant-lecture"] = (s) =>
 const FILE_STATES = ["fichiers-differences", "fichiers-non-texte", "fichiers-modifie", "fichiers-identiques", "fichiers-trop-gros"];
 for (const name of [...FILE_STATES, "fichiers-distant", "fichiers-distant-lecture"])
   STATES.push({ name, state: "normal", split: true, ops6: name, size: [1180, 760] });
+
+// « Quoi de neuf » open at start (mockup docs/mockups/quoi-de-neuf), on the notes and the clips of this Hold: « La vidéo ne
+// se lit pas » without its clips; several versions, the older one made up; a single new thing; the smallest window
+const NEWS = require("../../apps/hold/whats-new/0.13.0/notes.json");
+const OLDER = {
+  version: "0.11.0",
+  features: [
+    {
+      id: "raccourcis",
+      seconds: 11,
+      title: "La barre de raccourcis",
+      text: "Sous la barre de titre, vos fonctions de Hold et vos programmes à un clic. Ajoutez-en avec « + », ou déposez un programme sur la barre.",
+    },
+  ],
+};
+LOT6.nouveautes = (s) => (s.whatsNew = { open: { from: null, notes: [NEWS] }, latest: NEWS });
+LOT6["nouveautes-versions"] = (s) => (s.whatsNew = { open: { from: "0.10.0", notes: [NEWS, OLDER] }, latest: NEWS });
+LOT6["nouveautes-une"] = (s) => (s.whatsNew = { open: { from: null, notes: [OLDER] }, latest: OLDER });
+for (const name of ["nouveautes", "nouveautes-versions", "nouveautes-une"]) STATES.push({ name, state: "normal", split: true, ops6: name });
+STATES.push({ name: "nouveautes-etroite", state: "normal", ops6: "nouveautes", size: [720, 420] });

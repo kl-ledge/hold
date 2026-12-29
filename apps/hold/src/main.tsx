@@ -11,6 +11,7 @@ import { SettingsApp } from "./settings/SettingsApp";
 import "./styles/tokens.css";
 import "./styles/hold.css";
 import "./styles/settings.css";
+import "./styles/whats-new.css";
 import "./styles/accent.css";
 
 bootTheme();
