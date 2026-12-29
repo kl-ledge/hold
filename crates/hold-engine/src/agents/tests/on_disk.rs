@@ -491,3 +491,41 @@ fn a_name_that_ends_with_a_dot_is_read_as_itself() {
     let found: Vec<_> = c.items.iter().map(|d| (d.path.as_str(), d.kind)).collect();
     assert_eq!((found, c.equal), (vec![("a.txt.", DiffKind::Contents)], 1));
 }
+
+/// An archive just made is good; one byte of its content changed, it is not.
+#[test]
+fn an_archive_is_tested_good_then_damaged() {
+    let mut r = Real::new("teste");
+    std::fs::create_dir_all(r.at("de")).unwrap();
+    let text = "contenu qui ne se compresse pas : 8f3a91c7e2";
+    std::fs::write(r.at(r"de\a.txt"), text).unwrap();
+    let archive = r.text("a.zip");
+    r.done(Request::Compress {
+        sources: vec![r.text("de")],
+        archive: archive.clone(),
+    });
+    let test = Request::TestArchive {
+        archive: archive.clone(),
+    };
+    let (id, _) = r.agent.started(test.clone());
+    let op = r.agent.operation(id, 60);
+    let good = Tested {
+        files: 1,
+        unverified: false,
+        open_ended: false,
+        unread: 0,
+    };
+    assert_eq!((op.state, op.tested), (AgentOpState::Done, Some(good)));
+
+    let mut bytes = std::fs::read(&archive).unwrap();
+    // (the content follows the first local headers: the name of the file, then its data)
+    let name = b"a.txt";
+    let at = bytes.windows(name.len()).position(|w| w == name).unwrap();
+    let data = at + name.len() + 24;
+    bytes[data] ^= 0xFF;
+    std::fs::write(&archive, bytes).unwrap();
+    let (id, _) = r.agent.started(test);
+    let op = r.agent.operation(id, 60);
+    assert_eq!(op.state, AgentOpState::Failed, "{op:?}");
+    assert!(op.errors_total > 0);
+}

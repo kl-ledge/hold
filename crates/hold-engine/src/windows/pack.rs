@@ -268,6 +268,7 @@ impl Run<'_> {
                     sub.out.files = checked.files;
                     sub.out.unverified = !checked.verified;
                     sub.out.open_ended = !checked.complete;
+                    sub.out.unread = checked.unread;
                     for f in checked.damaged {
                         sub.fail(f.name.replace('/', "\\"), f.message);
                     }
@@ -355,6 +356,7 @@ impl Run<'_> {
         self.out.files += out.files;
         self.out.unverified |= out.unverified;
         self.out.open_ended |= out.open_ended;
+        self.out.unread += out.unread;
         self.add_done(out.done);
         self.out.seen.extend(out.seen);
         !self.out.cancelled

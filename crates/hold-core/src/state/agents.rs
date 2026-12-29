@@ -18,7 +18,9 @@ use crate::ops::messages as words;
 use crate::ops::pace;
 use crate::ops::touched::{Awaited, Touched};
 use crate::ops::undo::{Record, inverse, left_to_undo};
-use crate::ops::{Done, Failure, LeftOut, OnConflict, OpId, Outcome, Resolve, Source, Stamp, Work};
+use crate::ops::{
+    Done, Failure, LeftOut, OnConflict, OpId, Outcome, Resolve, Source, Stamp, Tested, Work,
+};
 use crate::path;
 use crate::plain;
 use crate::search::{RootState, root_letter};
@@ -149,6 +151,8 @@ pub struct AgentOp {
     pub results_total: usize,
     /// What it left out without an error, once over.
     pub left_out: LeftOut,
+    /// What a test of archives read, once over.
+    pub tested: Option<Tested>,
     /// The folder it is about.
     pub place: Option<PathBuf>,
 }
@@ -203,6 +207,7 @@ pub(super) struct End {
     percent: u8,
     errors: Vec<Failure>,
     left_out: LeftOut,
+    tested: Option<Tested>,
     /// What it did and that an undo can still bring back.
     pub record: Record,
     /// A part of it cannot be brought back any more: it will never be wholly undone.
@@ -561,6 +566,7 @@ impl Core {
             results: Vec::new(),
             results_total: 0,
             left_out: LeftOut::default(),
+            tested: None,
             place: op.place.clone(),
         };
         match &op.end {
@@ -573,6 +579,7 @@ impl Core {
                 let shown = left.iter().flat_map(|d| results_of(&end.record.work, d));
                 now.results_total = shown.clone().count();
                 now.left_out = end.left_out.clone();
+                now.tested = end.tested;
                 now.results = shown.take(AGENT_TOLD).collect();
             }
             None => (now.state, now.percent) = self.agent_op_now(id)?,
@@ -683,6 +690,12 @@ impl Core {
             return;
         };
         let left_out = LeftOut::from(&outcome);
+        let tested = matches!(work, Work::Check { .. }).then_some(Tested {
+            files: outcome.files,
+            unverified: outcome.unverified,
+            open_ended: outcome.open_ended,
+            unread: outcome.unread,
+        });
         let said = match state {
             AgentOpState::Refused => Said::plain(agent_words::NOTHING_DELETED),
             AgentOpState::Cancelled => {
@@ -726,6 +739,7 @@ impl Core {
             percent,
             errors,
             left_out,
+            tested,
             said,
             details,
             details_more,
