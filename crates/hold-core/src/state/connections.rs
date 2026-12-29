@@ -572,32 +572,33 @@ impl Core {
         self.book.place(id, group, index)
     }
 
-    /// « Nouveau groupe »: right after the group `after` (the one whose menu it is), last when
-    /// `None`; returns its name as kept, numbered « (2) »… when taken.
+    /// « Nouveau dossier » at the root; returns its path as made. The name and the group
+    /// asked for are not used.
     ///
     /// # Errors
     ///
-    /// « Indiquez un nom. » for an empty name.
+    /// None.
     pub fn connection_group_add(
         &mut self,
-        name: &str,
-        after: Option<&str>,
+        _name: &str,
+        _after: Option<&str>,
     ) -> Result<String, String> {
-        self.book.add_group(name, after).map_err(|e| e.text)
+        Ok(self.book.folder_create(None))
     }
 
-    /// « Renommer » a group.
+    /// « Renommer » a folder.
     ///
     /// # Errors
     ///
     /// The refusal under the field.
     pub fn connection_group_rename(&mut self, old: &str, new: &str) -> Result<(), String> {
-        self.book.rename_group(old, new).map_err(|e| e.text)
+        (self.book.folder_rename(old, new)).map_err(|e| e.text)?;
+        Ok(())
     }
 
-    /// « Supprimer le groupe »: its connections go among those without one.
+    /// « Supprimer le dossier »: what is inside goes up to its parent.
     pub fn connection_group_remove(&mut self, name: &str) {
-        self.book.remove_group(name);
+        self.book.folder_remove(name);
     }
 
     /// Keeps `secret` for connection `id` in the store; Windows' refusal, or that of a connection

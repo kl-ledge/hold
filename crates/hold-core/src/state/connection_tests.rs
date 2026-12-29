@@ -374,13 +374,13 @@ fn groups_and_order_follow_the_intents() {
     assert_eq!(names(&core), ["b", "a"]);
     assert_eq!(
         core.connection_group_add("TRAVAIL", None).unwrap(),
-        "TRAVAIL"
+        "Nouveau dossier"
     );
     assert_eq!(
         core.connection_group_add("travail", None).unwrap(),
-        "travail (2)"
+        "Nouveau dossier (2)"
     );
-    core.connection_group_remove("travail (2)");
+    core.connection_group_remove("Nouveau dossier (2)");
     assert!(core.connection_place(b, Some("TRAVAIL"), 0));
     assert_eq!(names(&core), ["a", "b"], "those without a group first");
     core.connection_group_rename("TRAVAIL", "CLIENTS").unwrap();
