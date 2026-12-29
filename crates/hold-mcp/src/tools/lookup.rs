@@ -161,17 +161,17 @@ fn word(kind: DiffKind) -> &'static str {
 }
 
 /// The part of the arguments that follows a search.
-struct Following {
-    search: Option<u64>,
-    offset: u32,
-    stop: bool,
-    limit: u32,
-    wait_s: u32,
+pub(super) struct Following {
+    pub search: Option<u64>,
+    pub offset: u32,
+    pub stop: bool,
+    pub limit: u32,
+    pub wait_s: u32,
 }
 
 impl Following {
     /// What to ask to follow; `None` to start. `starts`: something to start is given.
-    fn request(&self, about: LookupKind, starts: bool) -> Result<Option<Request>, String> {
+    pub fn request(&self, about: LookupKind, starts: bool) -> Result<Option<Request>, String> {
         match (self.search, starts) {
             (Some(id), false) if self.stop => Ok(Some(Request::StopLookup { id, about })),
             (Some(id), false) => Ok(Some(Request::Lookup {
@@ -188,7 +188,7 @@ impl Following {
     }
 }
 
-const STOPPED: &str = "Stopped.";
+pub(super) const STOPPED: &str = "Stopped.";
 
 impl Server {
     pub(super) async fn compared(

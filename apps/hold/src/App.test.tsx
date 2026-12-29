@@ -1305,6 +1305,10 @@ test("an agent's deletion and its conflict come on screen with its name", async 
     fireEvent.keyDown(document.activeElement!, { key: "F8", code: "F8" });
     expect(invoke).not.toHaveBeenCalledWith("act", expect.anything());
     first.unmount();
+    answers.get_snapshot = { ...fixture, ...(agentsFixture.sync as unknown as Pick<Snapshot, "agents" | "ops">) };
+    const sync = render(<App />);
+    await waitFor(() => expect(sync.getByRole("alertdialog", { name: "Synchroniser Photos → Sauvegarde ?" })).toBeTruthy());
+    sync.unmount();
     answers.get_snapshot = { ...fixture, ...(agentsFixture.conflict as unknown as Pick<Snapshot, "agents" | "ops">) };
     const second = render(<App />);
     await waitFor(() => expect(second.getByRole("dialog", { name: "Ce nom existe déjà" }).textContent).toContain("Claude Code copie 12 fichiers"));

@@ -16,6 +16,7 @@ mod read;
 mod renames;
 mod session;
 mod sizes;
+mod syncs;
 mod tags;
 #[cfg(test)]
 mod tests;

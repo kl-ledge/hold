@@ -19,7 +19,7 @@ use hold_core::state::{Core, Effects, Env};
 
 use super::session::{BROKEN, Session, failed};
 use super::sizes::folder_sizes;
-use super::{compares, doubles, lookups, ops};
+use super::{compares, doubles, lookups, ops, syncs};
 use crate::finder::{FindEnd, FindSink, Found, Progress};
 use crate::lister::BATCH;
 
@@ -93,6 +93,17 @@ pub(super) fn answer(session: &Session, request: Request) -> Reply {
                 };
                 compares::compare(session, env, (&left, &right), options, (max, wait_s))
             }
+            Request::Sync {
+                left,
+                right,
+                mode,
+                contents,
+                max,
+                wait_s,
+            } => {
+                let both = (&*left, &*right);
+                syncs::sync(session, &env, both, mode, contents, (max, wait_s))
+            }
             Request::Duplicates {
                 path,
                 min,
@@ -105,7 +116,8 @@ pub(super) fn answer(session: &Session, request: Request) -> Reply {
                 offset,
                 max,
                 wait_s,
-            } => lookups::follow(session, id, about, offset, (max, wait_s)),
+            } => lookups::follow(session, id, about, offset, (max, wait_s))
+                .and_then(|reply| syncs::asked(session, &env, reply)),
             Request::StopLookup { id, about } => lookups::stop(session, id, about),
             Request::Show { path } => show(session, &path),
             acts => ops::answer(session, &env, acts),

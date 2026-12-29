@@ -138,6 +138,9 @@ const DISK: &[(&str, bool)] = &[
     (r"d:\droite", true),
     (r"d:\lent", true),
     (r"d:\doubles", true),
+    (r"d:\gauche\sous", true),
+    (r"d:\copie", true),
+    (r"\\wsl.localhost\ubuntu\cible", true),
     (r"e:\", true),
     (r"e:\y", true),
     (r"e:\y\photos.zip", false),
@@ -307,6 +310,9 @@ impl DirSource for Fake {
         let entries = match dir_path.to_string_lossy().replace('/', r"\").as_str() {
             r"D:\gauche" => looks::left(),
             r"D:\droite" => looks::right(),
+            r"D:\copie" => vec![file("pareil.txt", 1)],
+            r"\\wsl.localhost\Ubuntu\cible" => vec![dir("SOUS")],
+            r"\\wsl.localhost\Ubuntu\cible\SOUS" => Vec::new(),
             r"D:\gauche\sous" => vec![file("c.txt", 1), file("d.txt", 1)],
             r"D:\droite\sous" => vec![file("c.txt", 1)],
             r"D:\lent" => {
@@ -424,6 +430,8 @@ impl FindSource for Fake {
         }
         match dir_path.to_string_lossy().replace('/', r"\").as_str() {
             r"D:\doubles" => Ok(looks::doubles()),
+            r"D:\gauche\album" => Ok(vec![file("1.jpg", 10), file("2.jpg", 20)]),
+            r"D:\gauche\sous" => Ok(vec![file("c.txt", 1), file("d.txt", 1)]),
             r"D:\doubles\programmes" => Ok(vec![file("a.bin", 4)]),
             r"D:\sans fin" => Ok(vec![file("trouvé.txt", 3), dir("bloque")]),
             r"D:\x" => Ok(vec![file("a.txt", 1), file("b.txt", 2), online]),

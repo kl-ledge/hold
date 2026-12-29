@@ -4,7 +4,7 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 ## Unreleased
 
-Agents compare folders, find duplicates, test archives and use the colour tags.
+Agents compare folders and synchronise them with your yes, find duplicates, test archives and use the colour tags.
 
 Tried: the tests on Linux and on Windows, some of them on a real disk. Not tried with a real agent, on a real WSL folder, nor with OneDrive.
 
@@ -12,6 +12,7 @@ Tried: the tests on Linux and on Windows, some of them on a real disk. Not tried
 
 - agents: `compare_folders` compares two folders, by size and date, or by contents if asked; `find_duplicates` finds the files with the same content and the room to gain, and removes nothing. Both go on in Hold when they last longer than a call. An agent already open must be started again after the update
 - agents: `test_archive` reads a whole archive and says whether it is good, or what the format does not let it prove; `tags` reads the colour tags, and adds or takes them off when asked
+- agents: `sync_folders` brings a folder up to date from another, one way, both ways or as a mirror. Hold compares, then shows the whole plan in one window: nothing changes before your yes, and « Annuler » takes it back where there is a recycle bin
 
 ### Fixes
 

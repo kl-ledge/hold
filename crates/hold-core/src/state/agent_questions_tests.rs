@@ -6,8 +6,11 @@ use std::path::Path;
 use super::agent_ops_tests::{act, conflict, copied, copy, did, disk, op, p, rename};
 use super::ops_tests::{asked_of, copy_to, ops, running_copy, sample};
 use super::*;
+use crate::agents::protocol::{AsideWhy, SyncMode};
+use crate::compare::{Facts as Seen, Line, Sign, Why};
 use crate::keymap::Action;
-use crate::ops::view::{ApprovalItem, DialogKind, QuestionView};
+use crate::ops::touched::Touched;
+use crate::ops::view::{ApprovalItem, DialogKind, QuestionView, SyncAskView};
 use crate::ops::{Done, OnConflict, OpId, Outcome, Resolve, Source, Stamp, Work};
 
 const REFUSED: AgentOpState = AgentOpState::Refused;
@@ -62,6 +65,7 @@ fn shown(core: &Core) -> Option<OpId> {
         | QuestionView::SendBack { op, .. }
         | QuestionView::Streams { op, .. }
         | QuestionView::ReplaceConfirm { op, .. }
+        | QuestionView::AgentSync(SyncAskView { op, .. })
         | QuestionView::Delete { op, .. } => Some(op),
         QuestionView::UnsentAbandon { .. } => None,
     })
@@ -803,4 +807,143 @@ fn it_is_at_rest_once_nothing_runs_nor_asks() {
     assert!(!core.at_rest());
     core.on_op_done(copy, Outcome::default());
     assert!(core.at_rest());
+}
+
+fn seen_as(name: &str, dir: bool, size: u64) -> Option<Seen> {
+    Some(Seen {
+        name: name.into(),
+        dir,
+        size,
+        modified_ms: 1,
+        link: false,
+    })
+}
+
+fn line(left: Option<Seen>, right: Option<Seen>, base: Sign) -> Line {
+    Line {
+        folder: "sous".into(),
+        left,
+        right,
+        base,
+        why: None,
+    }
+}
+
+/// `a` only on the left, `b` newer there, `c` newer on the right, `d` a folder only there.
+fn plan(mode: SyncMode) -> AgentSync {
+    let mut plan = AgentSync::new(r"D:\g".into(), r"E:\d".into(), mode);
+    let file = |name| seen_as(name, false, 5);
+    plan.add(&line(file("a"), None, Sign::Right));
+    plan.add(&line(file("b"), file("B"), Sign::Right));
+    plan.add(&line(file("c"), file("c"), Sign::Left));
+    plan.add(&line(None, seen_as("d", true, 0), Sign::Left));
+    plan
+}
+
+fn aside(plan: &AgentSync) -> Vec<(&str, AsideWhy)> {
+    plan.aside.iter().map(|a| (&*a.path, a.why)).collect()
+}
+
+#[test]
+fn what_a_synchronisation_does_is_its_mode_s() {
+    let newer = (r"sous\c", AsideWhy::NewerRight);
+    let update = plan(SyncMode::Update);
+    assert_eq!((update.to_right.len(), update.to_left.len()), (2, 0));
+    assert!(update.bin.is_empty());
+    assert_eq!(aside(&update), [newer, (r"sous\d", AsideWhy::OnlyRight)]);
+    let both = plan(SyncMode::Both);
+    assert_eq!((both.to_right.len(), both.to_left.len()), (2, 2));
+    assert!(both.aside.is_empty() && both.bin.is_empty());
+    // the newer one stays: the left is not surely right
+    let mirror = plan(SyncMode::Mirror);
+    assert_eq!((mirror.to_right.len(), mirror.to_left.len()), (2, 0));
+    assert_eq!(mirror.bin[0].path(), Path::new(r"E:\d\sous\d"));
+    assert_eq!(aside(&mirror), [newer]);
+}
+
+#[test]
+fn a_synchronisation_leaves_what_nothing_settles() {
+    let mut plan = AgentSync::new(r"D:\g".into(), r"E:\d".into(), SyncMode::Mirror);
+    let file = |name| seen_as(name, false, 5);
+    let linked = |name| seen_as(name, true, 0).map(|f| Seen { link: true, ..f });
+    let why = |why| Line {
+        why: Some(why),
+        ..line(file("x"), file("x"), Sign::Differs)
+    };
+    plan.add(&line(file("="), file("="), Sign::Equal));
+    plan.add(&line(file("x"), file("x"), Sign::Differs));
+    for w in [
+        Why::ContentDiffers,
+        Why::KindDiffers,
+        Why::LinkDiffers,
+        Why::Unreadable,
+    ] {
+        plan.add(&why(w));
+    }
+    // a link only one side has is neither copied nor thrown away
+    plan.add(&line(linked("l"), None, Sign::Right));
+    plan.add(&line(None, linked("m"), Sign::Left));
+    assert!(plan.is_empty());
+    let whys: Vec<_> = plan.aside.iter().map(|a| a.why).collect();
+    let expected = [
+        AsideWhy::Size,
+        AsideWhy::Contents,
+        AsideWhy::FileAndFolder,
+        AsideWhy::Link,
+        AsideWhy::Unreadable,
+        AsideWhy::Link,
+        AsideWhy::Link,
+    ];
+    assert_eq!(whys, expected);
+}
+
+/// However it is asked, a synchronisation starts by the person's yes alone.
+#[test]
+fn a_synchronisation_never_starts_by_itself() {
+    let (mut core, agent) = with_agent();
+    let sync = plan(SyncMode::Mirror);
+    let (id, fx) = core.agent_start(agent, sync.work(), true);
+    assert_eq!(op(&core, id).state, AgentOpState::Failed);
+    assert!(fx.is_empty());
+
+    let id = core.agent_ask_sync(agent, &sync, true, Touched::default());
+    assert_eq!(op(&core, id).state, AgentOpState::Approval);
+    // (out of sight until the person opens it)
+    assert_eq!(shown(&core), None);
+    assert!(core.agent_approve(id, true).is_empty());
+    core.agent_question_open(id);
+    assert_eq!(shown(&core), Some(id));
+    let fx = core.agent_approve(id, true);
+    assert!(!fx.is_empty());
+    assert_ne!(op(&core, id).state, AgentOpState::Approval);
+}
+
+/// The person is shown everything replaced or thrown away, and the copies' true number.
+#[test]
+fn a_synchronisation_shows_all_that_goes() {
+    let (mut core, agent) = with_agent();
+    let mut sync = AgentSync::new(r"D:\g".into(), r"E:\d".into(), SyncMode::Mirror);
+    for i in 0..150 {
+        let name = |what: &str| seen_as(&format!("{what}{i}"), false, 1);
+        sync.add(&line(name("neuf"), None, Sign::Right));
+        sync.add(&line(name("vieux"), name("vieux"), Sign::Right));
+        sync.add(&line(None, name("trop"), Sign::Left));
+    }
+    let id = core.agent_ask_sync(agent, &sync, true, Touched::default());
+    core.agent_question_open(id);
+    let Some(QuestionView::AgentSync(view)) = ops(&core).question else {
+        panic!("the synchronisation");
+    };
+    let parts: Vec<_> = (view.parts.iter())
+        .map(|p| (&*p.what, p.items.len(), p.more))
+        .collect();
+    let expected = [
+        ("300 fichiers, 300\u{a0}o", 100, 50),
+        ("150 fichiers", 150, 0),
+        ("150 éléments", 150, 0),
+    ];
+    assert_eq!(parts, expected);
+    core.agent_approve(id, false);
+    let op = op(&core, id);
+    assert_eq!(op.state, REFUSED);
 }

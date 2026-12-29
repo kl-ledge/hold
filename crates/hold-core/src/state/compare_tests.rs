@@ -76,6 +76,7 @@ fn facts(name: &str, size: u64) -> Facts {
         dir: false,
         size,
         modified_ms: 1_766_244_780_000,
+        link: false,
     }
 }
 

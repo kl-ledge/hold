@@ -309,6 +309,7 @@ fn from_compare(left: &str, right: &str) -> (Core, u64, u64) {
         dir: false,
         size,
         modified_ms: 1_797_586_860_000,
+        link: false,
     };
     let line = Line {
         folder: String::new(),

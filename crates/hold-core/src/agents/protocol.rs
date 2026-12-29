@@ -127,6 +127,96 @@ pub enum LookupKind {
     Compare,
     /// [`Request::Duplicates`].
     Duplicates,
+    /// [`Request::Sync`].
+    Sync,
+}
+
+/// What a synchronisation does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SyncMode {
+    /// What the right lacks, or has older, is copied to it.
+    Update,
+    /// The same, both ways.
+    Both,
+    /// As [`Update`](Self::Update), and what only the right has goes to its recycle bin.
+    Mirror,
+}
+
+/// Why a synchronisation leaves an item as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AsideWhy {
+    /// The right is newer.
+    NewerRight,
+    /// Only the right has it.
+    OnlyRight,
+    /// Other sizes, and no date to tell which is newer.
+    Size,
+    /// The same size and date, other bytes.
+    Contents,
+    /// A file on one side, a folder on the other.
+    FileAndFolder,
+    /// A link.
+    Link,
+    /// It could not be read.
+    Unreadable,
+    /// It is only online, or holds what is: a copy would download it.
+    Online,
+    /// The recycle bin does not take it, or may not keep it.
+    NoBin,
+    /// The name of a folder above it differs by its case, on a disk where that is another folder.
+    OtherCase,
+}
+
+/// An item a synchronisation leaves as it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Aside {
+    /// Its path under the two folders.
+    pub path: String,
+    /// A folder, on a side at least.
+    pub is_dir: bool,
+    /// Why.
+    pub why: AsideWhy,
+}
+
+/// To [`Request::Sync`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncReply {
+    /// The lookup's number.
+    pub id: u64,
+    /// The comparison goes on: nothing is asked yet.
+    pub running: bool,
+    /// How many files and folders were read, both sides.
+    pub seen: u64,
+    /// The operation the person is asked to allow; `None` when nothing is to be done.
+    pub asked: Option<OpId>,
+    /// The files copied to the right, and to the left.
+    pub to_right: u64,
+    /// See [`to_right`](Self::to_right).
+    pub to_left: u64,
+    /// The bytes copied.
+    pub bytes: u64,
+    /// How many files are replaced.
+    pub replaced: u64,
+    /// Of them, those that no recycle bin takes.
+    pub erased: u64,
+    /// How many items go to the recycle bin.
+    pub to_bin: u64,
+    /// What is left as it is, the first of them.
+    pub aside: Vec<Aside>,
+    /// How many there are.
+    pub aside_total: u64,
+    /// The links on both sides, not entered.
+    pub links: u64,
+    /// The folders too deep to be entered.
+    pub too_deep: u64,
+    /// The files only online whose contents were not compared.
+    pub online_only: u64,
+    /// The contents were compared, not the sizes and the dates alone.
+    pub contents: bool,
 }
 
 /// What an agent asks.
@@ -195,6 +285,22 @@ pub enum Request {
         /// Files of the same size are equal, whatever their dates.
         ignore_date: bool,
         /// How many differences at most.
+        max: u32,
+        /// How many seconds to wait for its end, 60 at most.
+        wait_s: u32,
+    },
+    /// Compare two folders, then ask the person to allow what makes them alike: a lookup,
+    /// [`Reply::Sync`]. The question comes with the reply that says the comparison over.
+    Sync {
+        /// The left folder.
+        left: String,
+        /// The right folder.
+        right: String,
+        /// What is done.
+        mode: SyncMode,
+        /// Read the files that nothing else tells apart.
+        contents: bool,
+        /// How many of the items left as they are to give at most.
         max: u32,
         /// How many seconds to wait for its end, 60 at most.
         wait_s: u32,
@@ -371,6 +477,8 @@ pub enum Reply {
     Sizes(SizesReply),
     /// To [`Request::Compare`].
     Compared(ComparedReply),
+    /// To [`Request::Sync`], and to [`Request::Lookup`] about one.
+    Sync(SyncReply),
     /// To [`Request::Duplicates`].
     Duplicates(DuplicatesReply),
     /// To a preview of [`Request::RenameMany`]: every entry given, in its order.
@@ -881,6 +989,14 @@ mod tests {
                 max: 200,
                 wait_s: 30,
             },
+            Request::Sync {
+                left: r"C:\a".into(),
+                right: r"C:\b".into(),
+                mode: SyncMode::Mirror,
+                contents: true,
+                max: 200,
+                wait_s: 30,
+            },
             Request::Duplicates {
                 path: r"C:\a".into(),
                 min: 1 << 40,
@@ -1019,6 +1135,17 @@ mod tests {
                 timed_out: true,
                 unreadable: 1,
                 online_only: 1,
+            }),
+            Reply::Sync(SyncReply {
+                id: 3,
+                asked: Some(OpId(4)),
+                erased: 1,
+                aside: vec![Aside {
+                    path: r"b\c".into(),
+                    is_dir: true,
+                    why: AsideWhy::NoBin,
+                }],
+                ..SyncReply::default()
             }),
             Reply::Compared(ComparedReply {
                 id: 3,

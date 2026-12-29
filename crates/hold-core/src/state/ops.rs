@@ -13,6 +13,7 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
+use super::AgentSync;
 use super::agents::{AgentEnd, AgentId, AgentOpState};
 use super::archives::Out;
 use super::passwords::Waiting;
@@ -35,7 +36,7 @@ use crate::ops::queue::{Lanes, Queue};
 use crate::ops::undo::{History, Record, inverse};
 use crate::ops::view::{
     ApprovalItem, CardAction, CardState, DialogKind, DialogView, FieldView, FormatView, Indicator,
-    KeptKind, LimitView, OpCard, OpsView, OpsWindow, QuestionView,
+    KeptKind, LimitView, OpCard, OpsView, OpsWindow, QuestionView, SyncAskView,
 };
 use crate::ops::{
     About, ArchiveEdit, Done, Failure, Mode, OnConflict, OpId, Outcome, Progress, Resolve,
@@ -454,8 +455,8 @@ enum Question {
         op: OpId,
         view: Box<QuestionView>,
     },
-    /// An agent's permanent deletion, to allow: no operation yet. What it would delete is here and
-    /// nowhere else until then, so that it is what was shown.
+    /// An agent's permanent deletion or synchronisation, to allow: no operation yet. What it would do
+    /// is here and nowhere else until then, so that it is what was shown.
     Approval {
         op: OpId,
         work: Work,
@@ -463,6 +464,8 @@ enum Question {
         title: String,
         /// What is shown of each item, made once: the snapshot has them all.
         items: Vec<ApprovalItem>,
+        /// What a synchronisation shows, instead of `items`.
+        sync: Option<Box<SyncAskView>>,
     },
 }
 
@@ -1355,8 +1358,21 @@ impl Core {
             title: agent_words::deletion(sources),
             items: sources.iter().map(item).collect(),
             work,
+            sync: None,
         };
         self.ops.questions.push_back(asked);
+    }
+
+    /// The synchronisation `sync`, asked by an agent under the number `id`, waits for the person to
+    /// allow it.
+    pub(super) fn ask_sync(&mut self, id: OpId, sync: &AgentSync, work: Work) {
+        self.ops.questions.push_back(Question::Approval {
+            op: id,
+            work,
+            title: sync.title(),
+            items: Vec::new(),
+            sync: Some(Box::new(sync.view(id))),
+        });
     }
 
     /// Takes what the agent's request `id` would do, when it is the question on screen.
@@ -2488,7 +2504,7 @@ impl Core {
         (card.status, card.percent, Said::plain(card.detail))
     }
 
-    /// The permanent deletion on screen: its number and its items.
+    /// What an agent asks to allow, on screen: its number, its title, and the items of a deletion.
     pub(super) fn approval_shown(&self) -> Option<(OpId, &str, &[ApprovalItem])> {
         match &self.ops.questions[self.shown_question()?] {
             Question::Approval {
@@ -3577,6 +3593,9 @@ impl Core {
 
     fn question_view(&self, q: &Question) -> QuestionView {
         match q {
+            Question::Approval {
+                sync: Some(sync), ..
+            } => QuestionView::AgentSync((**sync).clone()),
             Question::Approval { op, items, .. } => QuestionView::Delete {
                 op: *op,
                 count: items.len() as u32,

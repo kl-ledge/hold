@@ -19,8 +19,11 @@ test("the snapshot Rust publishes passes the check", () => {
 
 test("no agent, then a panel in every state and each question of an agent, pass the check", () => {
   expect(fixture.agents).toBeNull();
-  for (const part of [agents.delete, agents.conflict]) expect(isSnapshot({ ...fixture, ...part })).toBe(true);
+  for (const part of [agents.delete, agents.conflict, agents.sync]) expect(isSnapshot({ ...fixture, ...part })).toBe(true);
   expect(agents.delete.ops.question.kind).toBe("delete");
+  expect(agents.sync.ops.question.kind).toBe("agentSync");
+  const sync = { ...agents.sync.ops.question, parts: [{ label: "x" }] };
+  expect(isSnapshot({ ...fixture, ...agents.sync, ops: { ...agents.sync.ops, question: sync } })).toBe(false);
   const agent = agents.conflict.agents.agents[0]!;
   const op = agent.ops[0]!;
   const withAgent = (more: object, opMore: object = {}) => ({

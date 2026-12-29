@@ -1,7 +1,7 @@
 //! The requests through the real engine, in a folder of the test's own in the temp folder. Nothing
 //! here goes to the recycle bin.
 
-use hold_core::agents::protocol::DiffKind;
+use hold_core::agents::protocol::{AsideWhy, DiffKind, SyncMode};
 use hold_core::path;
 
 use super::*;
@@ -528,4 +528,72 @@ fn an_archive_is_tested_good_then_damaged() {
     let op = r.agent.operation(id, 60);
     assert_eq!(op.state, AgentOpState::Failed, "{op:?}");
     assert!(op.errors_total > 0);
+}
+
+/// A mirror waits for the yes, does what it showed and no more, and is undone in one go. A file that
+/// changed between the plan and the yes is not thrown away.
+#[test]
+fn mirrored_once_allowed_then_undone() {
+    let mut r = Real::new("miroir");
+    for dir in [r"g\neuf", "d"] {
+        std::fs::create_dir_all(r.at(dir)).unwrap();
+    }
+    let now = std::time::SystemTime::now();
+    let hour = Duration::from_secs(3600);
+    for (at, text, when) in [
+        (r"g\neuf\x.txt", "x", now),
+        (r"g\a.txt", "nouveau", now),
+        (r"d\a.txt", "ancien", now - hour),
+        (r"g\b.txt", "ancien", now - hour),
+        (r"d\b.txt", "nouveau", now),
+        (r"d\trop.txt", "trop", now),
+        (r"d\change.txt", "avant", now - hour),
+    ] {
+        std::fs::write(r.at(at), text).unwrap();
+        let file = std::fs::File::options().write(true).open(r.at(at)).unwrap();
+        file.set_modified(when).unwrap();
+    }
+    let body = Request::Sync {
+        left: r.text("g"),
+        right: r.text("d"),
+        mode: SyncMode::Mirror,
+        contents: false,
+        max: 10,
+        wait_s: 60,
+    };
+    let Reply::Sync(said) = r.agent.ask_within(body, BIN_READ) else {
+        panic!("not synchronised")
+    };
+    assert!(!said.running);
+    assert_eq!((said.to_right, said.replaced), (2, 1), "{said:?}");
+    assert_eq!((said.to_bin, said.erased), (2, 0), "{said:?}");
+    let aside: Vec<_> = said.aside.iter().map(|a| (&*a.path, a.why)).collect();
+    assert_eq!(aside, [("b.txt", AsideWhy::NewerRight)]);
+    let before = ["a.txt", "b.txt", "change.txt", "trop.txt"];
+    assert_eq!(r.names("d"), before, "nothing before the yes");
+
+    std::fs::write(r.at(r"d\change.txt"), "après, plus long").unwrap();
+    let id = said.asked.unwrap();
+    r._hub.intent_wait(move |core| {
+        core.agent_question_open(id);
+        core.agent_approve(id, true)
+    });
+    let op = r.agent.operation(id, 60);
+    assert_eq!(
+        r.names("d"),
+        ["a.txt", "b.txt", "change.txt", "neuf"],
+        "{op:?}"
+    );
+    assert_eq!(r.read(r"d\a.txt").as_deref(), Some("nouveau"));
+    assert_eq!(r.read(r"d\b.txt").as_deref(), Some("nouveau"));
+    assert_eq!(r.read(r"d\neuf\x.txt").as_deref(), Some("x"));
+    assert_eq!(
+        r.names("g"),
+        ["a.txt", "b.txt", "neuf"],
+        "the left is as it was"
+    );
+
+    r.done(Request::Undo { id });
+    assert_eq!(r.names("d"), before);
+    assert_eq!(r.read(r"d\a.txt").as_deref(), Some("ancien"));
 }

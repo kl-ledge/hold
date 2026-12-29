@@ -1,8 +1,12 @@
 //! What goes on between two requests: a comparison, a search of duplicates.
 
 use hold_core::agents::protocol::{
-    ComparedReply, DiffKind, DuplicatesReply, LookupKind as About, Reply, Request,
+    AsideWhy, ComparedReply, DiffKind, DuplicatesReply, LookupKind as About, Reply, Request,
+    SyncMode, SyncReply,
 };
+
+use hold_core::ops::view::{QuestionView, SyncAskView};
+use hold_core::ops::{OpId, Resolve, Work};
 
 use super::*;
 use crate::duplicates::{DupSource, FileFacts, FileKey};
@@ -114,6 +118,202 @@ fn searched(agent: &mut Client, body: Request) -> DuplicatesReply {
         Reply::Duplicates(reply) => reply,
         other => panic!("not searched: {other:?}"),
     }
+}
+
+fn sync(left: &str, right: &str, mode: SyncMode, wait_s: u32) -> Request {
+    Request::Sync {
+        left: left.into(),
+        right: right.into(),
+        mode,
+        contents: false,
+        max: 200,
+        wait_s,
+    }
+}
+
+#[track_caller]
+fn synced(agent: &mut Client, body: Request) -> SyncReply {
+    match agent.ask(body) {
+        Reply::Sync(reply) => reply,
+        other => panic!("not synchronised: {other:?}"),
+    }
+}
+
+/// The question on screen, once `op`'s is opened.
+#[track_caller]
+fn question(r: &Rig, op: OpId) -> SyncAskView {
+    r.hub().intent_wait(move |core| {
+        core.agent_question_open(op);
+        Effects::default()
+    });
+    let shown = |core: &Core| core.snapshot().ops.question;
+    match r.hub().handle().read(shown) {
+        Some(Some(QuestionView::AgentSync(view))) => view,
+        other => panic!("no question: {other:?}"),
+    }
+}
+
+fn answer(r: &Rig, op: OpId, allow: bool) {
+    r.hub()
+        .intent_wait(move |core| core.agent_approve(op, allow));
+}
+
+fn aside(reply: &SyncReply) -> Vec<(&str, AsideWhy)> {
+    let mut all: Vec<_> = reply.aside.iter().map(|a| (&*a.path, a.why)).collect();
+    all.sort();
+    all
+}
+
+#[test]
+fn a_synchronisation_waits_for_the_person_s_yes() {
+    use AsideWhy::{FileAndFolder, NewerRight, OnlyRight, Size};
+    let r = rig();
+    let mut agent = r.agent();
+    let reply = synced(
+        &mut agent,
+        sync(r"D:\gauche", r"D:\droite", SyncMode::Update, 20),
+    );
+    assert!(!reply.running);
+    // `Seul.txt`, `neuf.txt` over the older, `sous\d.txt`, and the two files of `album`
+    assert_eq!((reply.to_right, reply.to_left, reply.replaced), (5, 0, 1));
+    assert_eq!((reply.bytes, reply.erased, reply.to_bin), (33, 0, 0));
+    let expected = [
+        ("là.txt", OnlyRight),
+        ("mixte", FileAndFolder),
+        ("taille.txt", Size),
+        ("vieux.txt", NewerRight),
+    ];
+    assert_eq!(aside(&reply), expected);
+    let op = reply.asked.expect("a question");
+    assert_eq!(agent.operation(op, 0).state, AgentOpState::Approval);
+    assert!(r.fake.works().is_empty(), "nothing before the yes");
+
+    // asked once, however often it is followed
+    let again = synced(&mut agent, more(reply.id, About::Sync, 0, 10, 0));
+    assert_eq!(again.asked, Some(op));
+
+    let view = question(&r, op);
+    assert_eq!((&*view.left, &*view.right), (r"D:\gauche", r"D:\droite"));
+    let parts: Vec<_> = (view.parts.iter())
+        .map(|p| (&*p.label, &*p.what, p.items.len()))
+        .collect();
+    let copies = ("Copier vers la droite", "5 fichiers, 33\u{a0}o", 3);
+    let over = ("dont remplacer, à droite", "1 fichier", 1);
+    assert_eq!(parts, [copies, over]);
+    assert!(view.erased.is_empty());
+
+    answer(&r, op, true);
+    assert_eq!(agent.operation(op, 60).state, AgentOpState::Done);
+    let works = r.fake.works();
+    let [
+        Work::Sync {
+            copies,
+            bin,
+            answers,
+            ..
+        },
+    ] = works.as_slice()
+    else {
+        panic!("{works:?}");
+    };
+    assert_eq!((copies.len(), bin.len()), (4, 0));
+    let over = PathBuf::from(r"D:\droite\neuf.txt");
+    assert_eq!(*answers, [(over, Resolve::Replace)]);
+}
+
+#[test]
+fn a_synchronisation_refused_changes_nothing() {
+    let r = rig();
+    let mut agent = r.agent();
+    let body = sync(r"D:\gauche", r"D:\droite", SyncMode::Mirror, 20);
+    let reply = synced(&mut agent, body);
+    assert_eq!(reply.to_bin, 1);
+    let op = reply.asked.unwrap();
+    let view = question(&r, op);
+    let bin = view.parts.last().unwrap();
+    assert_eq!(bin.label, "Envoyer à la corbeille, à droite");
+    assert_eq!(bin.items[0].path, r"D:\droite\là.txt");
+    answer(&r, op, false);
+    assert_eq!(agent.operation(op, 60).state, AgentOpState::Refused);
+    assert!(r.fake.works().is_empty());
+    // the agent can take its question back
+    let body = sync(r"D:\gauche", r"D:\droite", SyncMode::Mirror, 20);
+    let op = synced(&mut agent, body).asked.unwrap();
+    assert_eq!(agent.ask(Request::Cancel { id: op }), Reply::Done);
+    assert_eq!(agent.operation(op, 60).state, AgentOpState::Cancelled);
+    assert!(r.fake.works().is_empty());
+}
+
+#[test]
+fn a_synchronisation_goes_both_ways_when_asked() {
+    let r = rig();
+    let mut agent = r.agent();
+    let body = sync(r"D:\gauche", r"D:\droite", SyncMode::Both, 20);
+    let reply = synced(&mut agent, body);
+    assert_eq!((reply.to_right, reply.to_left), (5, 2));
+    assert_eq!((reply.replaced, reply.to_bin), (2, 0));
+    // the same folders again: nothing left aside but what no date settles
+    assert_eq!(aside(&reply).len(), 2);
+}
+
+#[test]
+fn a_synchronisation_with_nothing_to_do_asks_nothing() {
+    let r = rig();
+    let mut agent = r.agent();
+    // (what only the right has stays)
+    let body = sync(r"D:\copie", r"D:\gauche", SyncMode::Update, 20);
+    let reply = synced(&mut agent, body);
+    assert_eq!((reply.asked, reply.to_right), (None, 0));
+    assert!(reply.aside.iter().all(|a| a.why == AsideWhy::OnlyRight));
+    for (left, right) in [
+        (r"D:\gauche", r"D:\gauche"),
+        (r"D:\gauche", r"D:\gauche\sous"),
+        (r"D:\x", r"D:\gauche\absent"),
+        (r"D:\x\a.txt", r"D:\gauche"),
+    ] {
+        agent.refused(sync(left, right, SyncMode::Both, 20));
+    }
+}
+
+/// Only online, it would be downloaded.
+#[test]
+fn a_synchronisation_leaves_what_is_only_online() {
+    let r = rig();
+    let mut agent = r.agent();
+    let body = sync(r"D:\gauche", r"D:\copie", SyncMode::Update, 20);
+    let reply = synced(&mut agent, body);
+    let nuage = ("nuage.bin", AsideWhy::Online);
+    assert!(aside(&reply).contains(&nuage), "{reply:?}");
+}
+
+/// In WSL, `SOUS` is not `sous`: a copy into it would make another folder.
+#[test]
+fn a_synchronisation_makes_no_folder_of_another_case() {
+    let r = rig();
+    let mut agent = r.agent();
+    let to = r"\\wsl.localhost\Ubuntu\cible";
+    let reply = synced(&mut agent, sync(r"D:\gauche", to, SyncMode::Update, 20));
+    let inside = [r"sous\c.txt", r"sous\d.txt"].map(|p| (p, AsideWhy::OtherCase));
+    let aside = aside(&reply);
+    assert!(inside.iter().all(|i| aside.contains(i)), "{aside:?}");
+}
+
+/// Its comparison goes on after the answer; the question comes with the reply that ends it.
+#[test]
+fn a_long_synchronisation_asks_once_followed_to_its_end() {
+    let r = rig();
+    let mut agent = r.agent();
+    let first = synced(
+        &mut agent,
+        sync(r"D:\gauche", r"D:\lent", SyncMode::Update, 0),
+    );
+    assert_eq!((first.running, first.asked), (true, None));
+    r.fake.gate.open();
+    let over = synced(&mut agent, more(first.id, About::Sync, 0, 10, 20));
+    assert!(!over.running && over.asked.is_some());
+    // stopped, it asks nothing
+    let (id, about) = (over.id, About::Sync);
+    assert_eq!(agent.ask(Request::StopLookup { id, about }), Reply::Done);
 }
 
 /// Goes on until the gate opens.

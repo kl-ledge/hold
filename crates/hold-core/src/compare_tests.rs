@@ -771,6 +771,7 @@ fn facts(name: &str, size: u64) -> Facts {
         dir: false,
         size,
         modified_ms: T,
+        link: false,
     }
 }
 
@@ -828,6 +829,7 @@ fn line_of(both: bool, base: Sign, why: Option<Why>) -> Line {
         dir: false,
         size: 1,
         modified_ms: T,
+        link: false,
     };
     Line {
         folder: String::new(),
