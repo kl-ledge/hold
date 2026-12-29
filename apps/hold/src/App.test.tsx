@@ -1835,6 +1835,7 @@ test("a window or a question is in front of « Quoi de neuf », which has the ke
     format: null,
     formats: [],
     onConflict: null,
+    flat: null,
     button: "Créer",
     cancel: "Annuler",
     danger: false,
