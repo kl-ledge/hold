@@ -1,10 +1,10 @@
-//! Hold's icon and name in hold-s3.exe, for Explorer and the Task Manager.
+//! The icon and the name of hold-s3.exe, for Explorer and the Task Manager: Hold's icon with
+//! the connections' bucket on the tray, and as it is at 16 px, where that would not show.
 
 use std::path::Path;
 
 fn main() {
-    let icon =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/hold/src-tauri/icons/icon.ico");
+    let icon = Path::new(env!("CARGO_MANIFEST_DIR")).join("icon.ico");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed={}", icon.display());
     if std::env::var_os("CARGO_CFG_WINDOWS").is_none() {

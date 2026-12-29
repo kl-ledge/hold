@@ -1,9 +1,9 @@
-//! hold-s3.exe carries Hold's icon.
+//! hold-s3.exe carries its icon.
 #![cfg(windows)]
 
 #[test]
-fn the_program_carries_holds_icon() {
-    let ico = include_bytes!("../../../apps/hold/src-tauri/icons/icon.ico");
+fn the_program_carries_its_icon() {
+    let ico = include_bytes!("../icon.ico");
     let exe = std::fs::read(env!("CARGO_BIN_EXE_hold-s3")).unwrap();
     // (an .ico: a header of 6 bytes, then 16 per image, its size at 8 and its place at 12; the
     // resource compiler copies each image as it is, near the end of the program)
