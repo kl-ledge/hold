@@ -729,6 +729,7 @@ fn files_ignored_are_counted() {
             on_conflict: rule,
             answers: Vec::new(),
             asked: Vec::new(),
+            flat: None,
         };
         assert_eq!(own.answering(&copy, answer).skipped, 1);
     }
@@ -751,6 +752,7 @@ fn a_folder_gone_is_no_name_for_an_agent() {
         on_conflict: OnConflict::Ask,
         answers: Vec::new(),
         asked: Vec::new(),
+        flat: None,
     };
     let unpack = Work::Unpack {
         archives: vec![zip.clone()],
@@ -1529,6 +1531,7 @@ fn a_new_folder_with_something_in_it_since_stays() {
         on_conflict: OnConflict::Ask,
         answers: Vec::new(),
         asked: Vec::new(),
+        flat: None,
     };
     let back = undo(&own.run(&copy));
     out_of_bin(&back);

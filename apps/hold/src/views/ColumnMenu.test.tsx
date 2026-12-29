@@ -24,7 +24,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 test("a right click on the headers lists every column but Nom, ticked when shown; Git is there, unticked (decision 255)", async () => {
-  const { container } = render(<ColumnHeaders tab={tab} cells={cellsOf(shown, false)} columns={shown} onPull={() => {}} />);
+  const { container } = render(<ColumnHeaders tab={tab} cells={cellsOf(shown, "folder")} columns={shown} onPull={() => {}} />);
   fireEvent.contextMenu(container.firstElementChild!, { clientX: 40, clientY: 30 });
   const menu = screen.getByRole("menu", { name: "Colonnes" });
   const items = [...menu.querySelectorAll('[role="menuitemcheckbox"]')];
@@ -43,7 +43,7 @@ test("a right click on the headers lists every column but Nom, ticked when shown
 });
 
 test("Échap or a click elsewhere closes the menu with nothing sent; ↓ moves between its items", () => {
-  const { container } = render(<ColumnHeaders tab={tab} cells={cellsOf(shown, false)} columns={shown} onPull={() => {}} />);
+  const { container } = render(<ColumnHeaders tab={tab} cells={cellsOf(shown, "folder")} columns={shown} onPull={() => {}} />);
   fireEvent.contextMenu(container.firstElementChild!, { clientX: 40, clientY: 30 });
   const items = [...screen.getByRole("menu").querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')];
   fireEvent.keyDown(items[0]!, { key: "ArrowDown" });

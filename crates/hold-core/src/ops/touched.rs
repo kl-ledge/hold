@@ -131,6 +131,22 @@ impl Work {
                 mode,
                 sources,
                 dest,
+                flat: Some(from),
+                ..
+            } => {
+                t.written.push(dest.clone());
+                for s in sources {
+                    t.moved
+                        .push(path::join(&from.folder(dest, &s.path), &s.name));
+                }
+                if *mode == Mode::Move {
+                    t.moved.extend(paths(sources));
+                }
+            }
+            Work::Transfer {
+                mode,
+                sources,
+                dest,
                 ..
             }
             | Work::Resume {
@@ -237,6 +253,7 @@ mod tests {
             on_conflict: OnConflict::Ask,
             answers: Vec::new(),
             asked: Vec::new(),
+            flat: None,
         }
     }
 

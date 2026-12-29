@@ -211,6 +211,7 @@ fn an_agent_starts_neither_a_deletion_nor_a_replacement() {
         on_conflict,
         answers,
         asked: Vec::new(),
+        flat: None,
     };
     let extract = |on_conflict, answers| Work::Extract {
         archive: p(r"D:\y\a.zip"),

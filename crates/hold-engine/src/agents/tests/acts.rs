@@ -177,6 +177,7 @@ fn each_request_becomes_its_work() {
         on_conflict: OnConflict::Ask,
         answers: Vec::new(),
         asked: Vec::new(),
+        flat: None,
     };
     let cases = [
         // (tidied on the way)

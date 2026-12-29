@@ -62,6 +62,7 @@ pub(super) fn rename_many(
         (Names::Ruled(_), mask) => {
             let items = chosen.iter().map(|e| RenameItem {
                 name: e.name.to_string(),
+                folder: String::new(),
                 is_dir: e.is_dir(),
                 modified_ms: e.modified_ms,
             });

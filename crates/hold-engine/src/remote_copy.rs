@@ -1017,13 +1017,16 @@ fn end_of(ops: &RemoteOps, p: &Path) -> Result<End, RemoteError> {
     }
 }
 
-/// The answers given before (a redo's), by the destination: for each, the source and the
-/// answer.
-fn before(asked: &[About], answers: &[(PathBuf, Resolve)]) -> HashMap<PathBuf, (PathBuf, Resolve)> {
+/// The answers given before (a redo's), by the source and the destination: several files of a flat
+/// view can go to one place.
+fn answers_before(
+    asked: &[About],
+    answers: &[(PathBuf, Resolve)],
+) -> HashMap<(PathBuf, PathBuf), Resolve> {
     asked
         .iter()
         .zip(answers)
-        .map(|(it, (dst, r))| (dst.clone(), (it.source.clone(), r.clone())))
+        .map(|(it, (dst, r))| ((it.source.clone(), dst.clone()), r.clone()))
         .collect()
 }
 
@@ -1172,9 +1175,335 @@ fn replace_ask(items: &[Item], fates: &HashMap<PathBuf, Fate>, folder: &End) -> 
     ask
 }
 
-/// Copies or moves `sources` to `dest` when a server is at one end.
-#[allow(clippy::too_many_lines)]
+/// What becomes of the names taken, before anything is written.
+struct Settled {
+    /// By their place.
+    fates: HashMap<PathBuf, Fate>,
+    /// « Remplacer sur … » was confirmed for them.
+    confirmed: bool,
+}
+
+impl Settled {
+    /// Those of `items`.
+    fn of(&self, items: &[Item]) -> Settled {
+        Settled {
+            fates: (items.iter())
+                .map(|i| i.to.path())
+                .filter_map(|p| self.fates.get(&p).cloned().map(|f| (p, f)))
+                .collect(),
+            confirmed: self.confirmed,
+        }
+    }
+}
+
+/// Settles the names `items` find taken: as `given` before (a redo's), by the rule, or asked, all
+/// at once. `None`: cancelled.
+fn settle(
+    items: &[Item],
+    given: &HashMap<(PathBuf, PathBuf), Resolve>,
+    on_conflict: OnConflict,
+    (ops, folder_end): (&RemoteOps, &End),
+    ctl: &OpCtl,
+) -> Option<Settled> {
+    // the names taken
+    let mut confirmed = false;
+    let mut fates: HashMap<PathBuf, Fate> = HashMap::new();
+    let mut shown = Vec::new();
+    for item in items.iter().filter(|i| !i.dir) {
+        let Ok(Some(there)) = item.to.stat() else {
+            continue;
+        };
+        let place = item.to.path();
+        let question = conflict_of(item, there);
+        let earlier = given.get(&(item.from.path(), place.clone())).cloned();
+        let rule = match (earlier, on_conflict) {
+            (Some(r), _) => Some(r),
+            // (on a server that overwrites, « Remplacer » chosen beforehand is never silent: « Remplacer
+            // sur … » confirms it below, spec l.311; an agent's copy, which asks no such thing,
+            // shows the conflict with its limit, as before)
+            (None, OnConflict::Replace)
+                if !there.dir && (question.limit.is_none() || !ctl.quiet()) =>
+            {
+                Some(Resolve::Replace)
+            }
+            (None, OnConflict::Skip) => Some(Resolve::Skip),
+            (None, OnConflict::KeepBoth) => Some(Resolve::KeepBoth),
+            _ => None,
+        };
+        match rule {
+            Some(r) => {
+                fates.insert(place, fate(r, &question.name, &question.free_name, there));
+            }
+            None => shown.push(question),
+        }
+    }
+    if !shown.is_empty() {
+        // (an answer names the file there: the view joins its folder and name its own way)
+        let mut places: HashMap<PathBuf, (PathBuf, String, String, Stamp)> = HashMap::new();
+        for c in &shown {
+            let place = end_of(ops, &c.folder)
+                .map_or_else(|_| c.folder.join(&c.name), |f| f.child(&c.name).path());
+            let it = (place.clone(), c.name.clone(), c.free_name.clone(), c.there);
+            places.insert(hold_core::path::join(&c.folder, &c.name), it.clone());
+            places.insert(place, it);
+        }
+        let answered = ctl.ask(shown)?;
+        for (answered, r) in answered {
+            if let Some((place, name, free, there)) = places.get(&answered) {
+                fates.insert(place.clone(), fate(r, name, free, *there));
+            }
+        }
+    }
+
+    // « Remplacer sur … »: once, before any of them is written, for the files a server cannot
+    // promise to replace (spec l.311, l.314)
+    if let Some(ask) = replace_ask(items, &fates, folder_end)
+        && !ctl.quiet()
+    {
+        let keep_both = ctl.replace_confirm(ask)?;
+        if keep_both {
+            // (each takes the free name its conflict offered)
+            for item in items.iter().filter(|i| !i.dir) {
+                let place = item.to.path();
+                if let Some(Fate::Write {
+                    replace: Some(there),
+                    ..
+                }) = fates.get(&place).cloned()
+                {
+                    let question = conflict_of(item, there);
+                    fates.insert(
+                        place,
+                        fate(
+                            Resolve::KeepBoth,
+                            &question.name,
+                            &question.free_name,
+                            there,
+                        ),
+                    );
+                }
+            }
+        } else {
+            confirmed = true;
+        }
+    }
+    Some(Settled { fates, confirmed })
+}
+
+/// What the parts before one did, of a copy in several parts ([`transfer`]).
+#[derive(Default)]
+struct Before {
+    /// It is one of several.
+    several: bool,
+    /// Where they are, in the totals of all.
+    progress: Progress,
+    /// What was settled for all of them but those whose names a part before them takes.
+    settled: Option<Settled>,
+    /// The one under way is of those.
+    again: bool,
+}
+
+/// Copies or moves `sources` to `dest` when a server is at one end; the files of a flat view
+/// part by part, each to its folder ([`FromFlat::parts`](hold_core::ops::FromFlat::parts)).
 pub(crate) fn transfer(ops: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
+    let Work::Transfer {
+        mode,
+        sources,
+        dest,
+        flat: Some(from),
+        on_conflict,
+        answers,
+        asked,
+        ..
+    } = work
+    else {
+        return transfer_part(ops, work, ctl, &mut Before::default());
+    };
+    let size = |s: &Source| fs::metadata(&s.path).map_or(0, |m| m.len());
+    let mut before = Before {
+        several: true,
+        progress: Progress {
+            total_bytes: sources.iter().map(size).sum(),
+            total_items: sources.len() as u64,
+            ..Progress::default()
+        },
+        ..Before::default()
+    };
+    let with = match end_of(ops, dest) {
+        Ok(end) => streams_left(ops, sources, &end, *mode, ctl),
+        Err(e) => {
+            return Outcome {
+                fatal: Some(e.message()),
+                ..Outcome::default()
+            };
+        }
+    };
+    let with = match with {
+        Ok(with) => with,
+        Err(out) => return *out,
+    };
+    let mut all = Outcome::default();
+    let mut verified = true;
+    let parts = from.parts(sources, dest);
+    // one question for them all, before anything is written; what is wrong is told by each part
+    let mut items = Vec::new();
+    for part in parts.iter().filter(|p| !p.again) {
+        for source in &part.sources {
+            if let (Ok(file), Ok(to)) = (end_of(ops, &source.path), end_of(ops, &part.folder)) {
+                let _ = plan(file, to.child(&source.name), 0, ctl, &mut items, &mut 0);
+            }
+        }
+    }
+    if let Ok(top) = end_of(ops, dest) {
+        let given = answers_before(asked, answers);
+        before.settled = settle(&items, &given, *on_conflict, (ops, &top), ctl);
+        if before.settled.is_none() {
+            all.cancelled = true;
+            return all;
+        }
+    }
+    for part in parts {
+        before.again = part.again;
+        let made = match folders_made(ops, dest, &part.folder) {
+            Ok(made) => made,
+            Err(e) => {
+                all.failed.extend(part.sources.iter().map(|s| Failure {
+                    name: s.name.clone(),
+                    message: e.message(),
+                    check: None,
+                }));
+                continue;
+            }
+        };
+        // (each of its own: a Ctrl Z deletes one only while empty)
+        for (path, stamp) in made {
+            all.done.push(Done::Created { path: path.clone() });
+            all.seen.push((path, stamp));
+        }
+        let work = Work::Transfer {
+            mode: *mode,
+            on_conflict: part.rule(*on_conflict),
+            sources: part.sources,
+            dest: part.folder,
+            folder: true,
+            flat: None,
+            answers: answers.clone(),
+            asked: asked.clone(),
+        };
+        let out = transfer_part(ops, &work, ctl, &mut before);
+        verified &= out.verified || out.done.is_empty();
+        let stop = out.cancelled || out.fatal.is_some();
+        crate::ops::merge(&mut all, out);
+        if stop {
+            break;
+        }
+    }
+    all.verified &= verified;
+    if *mode == Mode::Copy {
+        say_streams(&mut all, with.as_ref());
+    }
+    all
+}
+
+/// The folder `folder` made with those above it that are missing, from `dest` down: those it
+/// made, the highest first, with what each was left as.
+fn folders_made(
+    ops: &RemoteOps,
+    dest: &Path,
+    folder: &Path,
+) -> Result<Vec<(PathBuf, Stamp)>, RemoteError> {
+    let top = end_of(ops, dest)?;
+    let mut missing = Vec::new();
+    let mut at = end_of(ops, folder)?;
+    loop {
+        match at.stat()? {
+            Some(s) if s.dir => break,
+            Some(_) => return Err(RemoteError::Exists),
+            None => missing.push(at.clone()),
+        }
+        if at.path() == top.path() {
+            break;
+        }
+        at = at.parent();
+    }
+    let mut made = Vec::new();
+    for end in missing.iter().rev() {
+        end.make_dirs()?;
+        if let Some(stamp) = end.stat()? {
+            made.push((end.path(), stamp));
+        }
+    }
+    Ok(made)
+}
+
+/// The files of `sources` whose extra data stays behind, from the disk to a server (issue 6: as on
+/// a disk that cannot keep it, `windows::ops`), and that server; a move asks before. `Err`: what
+/// the operation ends with instead.
+fn streams_left(
+    ops: &RemoteOps,
+    sources: &[Source],
+    folder: &End,
+    mode: Mode,
+    ctl: &OpCtl,
+) -> Result<Option<(Vec<PathBuf>, String)>, Box<Outcome>> {
+    let with = match folder {
+        End::Server(_, at) => {
+            let disk: Vec<PathBuf> = sources
+                .iter()
+                .filter(|s| RemoteLocation::from_path(&s.path).is_none())
+                .map(|s| s.path.clone())
+                .collect();
+            let Some(with) = (ops.streams)(&disk, &|| ctl.cancelled()) else {
+                return Err(Box::new(Outcome {
+                    cancelled: true,
+                    ..Outcome::default()
+                }));
+            };
+            let server = server_word(at);
+            if !with.is_empty() && mode == Mode::Move {
+                let n = with.len() as u64;
+                if ctl.quiet() {
+                    return Err(Box::new(Outcome {
+                        fatal: Some(messages::streams_kept_from_agent(n, &server)),
+                        ..Outcome::default()
+                    }));
+                }
+                if !ctl.streams(n, &server) {
+                    return Err(Box::new(Outcome {
+                        cancelled: true,
+                        ..Outcome::default()
+                    }));
+                }
+            }
+            Some((with, server))
+        }
+        End::Disk(_) => None,
+    };
+    Ok(with)
+}
+
+/// Says how many files copied are without the extra data `with` tells (a move asked before).
+fn say_streams(out: &mut Outcome, with: Option<&(Vec<PathBuf>, String)>) {
+    let Some((with, server)) = with else { return };
+    let copied: Vec<&PathBuf> = out
+        .done
+        .iter()
+        .filter_map(|d| match d {
+            Done::Copied { from, .. } => Some(from),
+            _ => None,
+        })
+        .collect();
+    let n = with
+        .iter()
+        .filter(|p| copied.iter().any(|top| p.starts_with(top)))
+        .count() as u64;
+    if n > 0 {
+        out.no_streams = Some(messages::streams_not_copied(n, server));
+    }
+}
+
+/// [`transfer`] to one folder. What it did is added to `before`.
+#[allow(clippy::too_many_lines)]
+fn transfer_part(ops: &RemoteOps, work: &Work, ctl: &OpCtl, before: &mut Before) -> Outcome {
     let Work::Transfer {
         mode,
         sources,
@@ -1183,6 +1512,7 @@ pub(crate) fn transfer(ops: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
         on_conflict,
         answers,
         asked,
+        flat: _,
     } = work
     else {
         return Outcome::default();
@@ -1258,40 +1588,13 @@ pub(crate) fn transfer(ops: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
             }),
         }
     }
-    // (from the disk to a server: the files' extra data stays behind, issue 6, as on a disk that
-    // cannot keep it, `windows::ops`)
-    let with_streams = match &folder_end {
-        End::Server(_, at) => {
-            let disk: Vec<PathBuf> = sources
-                .iter()
-                .filter(|s| RemoteLocation::from_path(&s.path).is_none())
-                .map(|s| s.path.clone())
-                .collect();
-            let Some(with) = (ops.streams)(&disk, &|| ctl.cancelled()) else {
-                return Outcome {
-                    cancelled: true,
-                    ..Outcome::default()
-                };
-            };
-            let server = server_word(at);
-            if !with.is_empty() && *mode == Mode::Move {
-                let n = with.len() as u64;
-                if ctl.quiet() {
-                    return Outcome {
-                        fatal: Some(messages::streams_kept_from_agent(n, &server)),
-                        ..Outcome::default()
-                    };
-                }
-                if !ctl.streams(n, &server) {
-                    return Outcome {
-                        cancelled: true,
-                        ..Outcome::default()
-                    };
-                }
-            }
-            Some((with, server))
-        }
-        End::Disk(_) => None,
+    let with_streams = match before.several {
+        // (asked and said once, for all of them)
+        true => None,
+        false => match streams_left(ops, sources, &folder_end, *mode, ctl) {
+            Ok(with) => with,
+            Err(out) => return *out,
+        },
     };
     let copy = copy_name();
     let mut run = Run {
@@ -1300,12 +1603,15 @@ pub(crate) fn transfer(ops: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
         journal: Journal::new(ops.journals.as_deref(), &copy),
         to: None,
         copy,
-        progress: Progress {
-            total_bytes: items.iter().map(|i| i.size).sum(),
-            total_items: items.iter().filter(|i| !i.dir).count() as u64,
-            ..Progress::default()
+        progress: match before.several {
+            true => before.progress,
+            false => Progress {
+                total_bytes: items.iter().map(|i| i.size).sum(),
+                total_items: items.iter().filter(|i| !i.dir).count() as u64,
+                ..Progress::default()
+            },
         },
-        reported: 0,
+        reported: before.progress.bytes,
         outcome: Outcome {
             failed,
             links,
@@ -1317,96 +1623,22 @@ pub(crate) fn transfer(ops: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
     };
     run.report();
 
-    // the names taken
-    let given = before(asked, answers);
-    let mut fates: HashMap<PathBuf, Fate> = HashMap::new();
-    let mut shown = Vec::new();
-    for item in items.iter().filter(|i| !i.dir) {
-        let Ok(Some(there)) = item.to.stat() else {
-            continue;
-        };
-        let place = item.to.path();
-        let question = conflict_of(item, there);
-        let earlier = given
-            .get(&place)
-            .filter(|(src, _)| *src == item.from.path())
-            .map(|(_, r)| r.clone());
-        let rule = match (earlier, on_conflict) {
-            (Some(r), _) => Some(r),
-            // (on a server that overwrites, « Remplacer » chosen beforehand is never silent: « Remplacer
-            // sur … » confirms it below, spec l.311; an agent's copy, which asks no such thing,
-            // shows the conflict with its limit, as before)
-            (None, OnConflict::Replace)
-                if !there.dir && (question.limit.is_none() || !ctl.quiet()) =>
-            {
-                Some(Resolve::Replace)
-            }
-            (None, OnConflict::Skip) => Some(Resolve::Skip),
-            (None, OnConflict::KeepBoth) => Some(Resolve::KeepBoth),
-            _ => None,
-        };
-        match rule {
-            Some(r) => {
-                fates.insert(place, fate(r, &question.name, &question.free_name, there));
-            }
-            None => shown.push(question),
-        }
-    }
-    if !shown.is_empty() {
-        // (an answer names the file there: the view joins its folder and name its own way)
-        let mut places: HashMap<PathBuf, (PathBuf, String, String, Stamp)> = HashMap::new();
-        for c in &shown {
-            let place = end_of(ops, &c.folder)
-                .map_or_else(|_| c.folder.join(&c.name), |f| f.child(&c.name).path());
-            let it = (place.clone(), c.name.clone(), c.free_name.clone(), c.there);
-            places.insert(hold_core::path::join(&c.folder, &c.name), it.clone());
-            places.insert(place, it);
-        }
-        let Some(answered) = ctl.ask(shown) else {
-            run.outcome.cancelled = true;
-            return run.outcome;
-        };
-        for (answered, r) in answered {
-            if let Some((place, name, free, there)) = places.get(&answered) {
-                fates.insert(place.clone(), fate(r, name, free, *there));
-            }
-        }
-    }
-
-    // « Remplacer sur … »: once, before any of them is written, for the files a server cannot
-    // promise to replace (spec l.311, l.314)
-    if let Some(ask) = replace_ask(&items, &fates, &folder_end)
-        && !ctl.quiet()
-    {
-        let Some(keep_both) = ctl.replace_confirm(ask) else {
-            run.outcome.cancelled = true;
-            return run.outcome;
-        };
-        if keep_both {
-            // (each takes the free name its conflict offered)
-            for item in items.iter().filter(|i| !i.dir) {
-                let place = item.to.path();
-                if let Some(Fate::Write {
-                    replace: Some(there),
-                    ..
-                }) = fates.get(&place).cloned()
-                {
-                    let question = conflict_of(item, there);
-                    fates.insert(
-                        place,
-                        fate(
-                            Resolve::KeepBoth,
-                            &question.name,
-                            &question.free_name,
-                            there,
-                        ),
-                    );
+    // (of a copy in several parts, asked once for all of them)
+    let settled = match before.settled.as_ref().filter(|_| !before.again) {
+        Some(all) => all.of(&items),
+        None => {
+            let given = answers_before(asked, answers);
+            match settle(&items, &given, *on_conflict, (ops, &folder_end), ctl) {
+                Some(settled) => settled,
+                None => {
+                    run.outcome.cancelled = true;
+                    return run.outcome;
                 }
             }
-        } else {
-            run.confirmed = true;
         }
-    }
+    };
+    let mut fates = settled.fates;
+    run.confirmed = settled.confirmed;
 
     // the copies
     // (a source something of which was skipped or failed is not whole: a move keeps it. That
@@ -1589,29 +1821,12 @@ pub(crate) fn transfer(ops: &RemoteOps, work: &Work, ctl: &OpCtl) -> Outcome {
             made: made_in[top].take().map(|(_, made)| made.into()),
         });
     }
-    // a copy: said, with what it left behind (a move asked before)
-    if *mode == Mode::Copy
-        && let Some((with, server)) = &with_streams
-    {
-        let copied: Vec<&PathBuf> = run
-            .outcome
-            .done
-            .iter()
-            .filter_map(|d| match d {
-                Done::Copied { from, .. } => Some(from),
-                _ => None,
-            })
-            .collect();
-        let n = with
-            .iter()
-            .filter(|p| copied.iter().any(|top| p.starts_with(top)))
-            .count() as u64;
-        if n > 0 {
-            run.outcome.no_streams = Some(messages::streams_not_copied(n, server));
-        }
+    if *mode == Mode::Copy {
+        say_streams(&mut run.outcome, with_streams.as_ref());
     }
     run.outcome.verified = run.files > 0 && run.all_verified;
     run.report();
+    before.progress = run.progress;
     run.outcome
 }
 

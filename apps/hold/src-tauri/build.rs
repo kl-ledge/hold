@@ -74,6 +74,7 @@ fn main() {
             "dialog_submit",
             "dialog_edited",
             "dialog_format",
+            "dialog_keep",
             "dialog_cancel",
             "password_submit",
             "account_submit",

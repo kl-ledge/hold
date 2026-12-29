@@ -312,6 +312,8 @@ export interface TabView {
   rename: RenameView | null;
   /** The tab shows a search's results (lot 5): the rows then have the « Dossier » column, `drive` is empty. */
   results: ResultsTab | null;
+  /** The tab shows its folder flat (Ctrl B): the rows have the « Chemin » column; `path`, `drive` and `crumbs` are the folder's it started from, `results` is `null`. */
+  flat: FlatTab | null;
   /** Lot 8 (PR 30, decision 208): the pane line's Git part, beside the folder; absent without Git or out of a repository. */
   git?: GitLine;
   /** Lot 8: the tab's « Regrouper par », for the check of its menu; absent when it is not grouped. */
@@ -327,6 +329,26 @@ export type FileState = "modified" | "added" | "deleted" | "renamed" | "untracke
 
 /** Lot 8 (PR 30): « main · 2 ↑ 1 ↓ », or « Git trop lent ici : état non montré » (decision 109). */
 export type GitLine = { kind: "branch"; head: string; ahead: number; behind: number } | { kind: "slow" };
+
+/** What a flat view (Ctrl B) shows besides its list. */
+export interface FlatTab {
+  /** The folder it started from. */
+  root: string;
+  /** The gray line's name, in bold: `Lecture…`, `Vue à plat arrêtée`, `Vue à plat`. */
+  title: string;
+  /** Its counts: `19 fichiers dans 10 dossiers · 3 marqués`. */
+  status: string;
+  /** The keys it ends with: `Ctrl B ou Retour arrière pour revenir`. */
+  hint: string;
+  /** It reads: the thin coral bar. */
+  reading: boolean;
+  /** Once read, the button that unfolds the folders skipped: `2 dossiers illisibles, sautés`; `null` without any. */
+  skipped: string | null;
+  /** The folders skipped, each with why: `accès refusé`. */
+  skippedFolders: { path: string; reason: string }[];
+  /** Once read, without a single file: said in the list's place. */
+  empty: { title: string; text: string } | null;
+}
 
 /** A search's results tab (lot 5, Partie 3). */
 export interface ResultsTab {
@@ -2358,6 +2380,22 @@ export type DialogKind =
 /** What a new archive is. */
 export type PackFormat = "zip" | "sevenZ" | "tarGz" | "tarZst";
 
+/** What the Copy or Move window opened from a flat view (Ctrl B) adds. */
+export interface FlatCopyView {
+  /** « Garder les sous-dossiers » is checked: never when the window opens. */
+  keep: boolean;
+  /** The line under it: which subfolders it makes again. */
+  help: string;
+  /** The first files, each with its subfolder (`2025\\Énergie`, `""` for one right in the folder). */
+  files: { name: string; folder: string }[];
+  /** `et 1 148 autres fichiers`, or `null`. */
+  more: string | null;
+  /** Two files of one name to one folder, when « demander » is chosen; or `null`. */
+  twins: string | null;
+  /** The last line otherwise. */
+  undo: string;
+}
+
 /** An operation window: its texts, its field, its buttons. */
 export interface DialogView {
   kind: DialogKind;
@@ -2387,6 +2425,8 @@ export interface DialogView {
   note: string | null;
   /** The names the note lists. */
   names: string[];
+  /** Copy or Move from a flat view: where each file goes and « Garder les sous-dossiers »; `null` in the others. */
+  flat: FlatCopyView | null;
   /** The window's own number, the same as long as it is open. */
   id: number;
   /** What the window says, as a number: sent back with the main button, which counts only for the window drawn. */
@@ -2466,7 +2506,7 @@ export interface RowsPage {
   start: number;
   /** The rows. */
   rows: Row[];
-  /** In a results tab only: the « Dossier » column of each row, `[shown, whole]`; the whole path is the tip. */
+  /** In a results tab and a flat view: the « Dossier » or « Chemin » column of each row, `[shown, whole]`; the whole path is the tip. */
   folders?: [shown: string, whole: string][];
   /** Once the view asked for them (`tags_show`, lot 8): each row's colour tags, in the menu's order; empty for `..` and an untagged row. */
   tags?: TagColor[][];

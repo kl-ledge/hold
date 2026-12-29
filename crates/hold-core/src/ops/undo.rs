@@ -35,9 +35,21 @@ pub struct Record {
 /// recycle bin before the file it replaced comes back from there. Each step carries what
 /// the operation left (`seen`): an item changed since is left alone.
 pub fn inverse(done: &[Done], seen: &[(PathBuf, Stamp)]) -> Vec<Step> {
-    // (the last one counts; an extraction can leave a great many)
-    let seen: HashMap<&Path, Stamp> = seen.iter().map(|(p, s)| (p.as_path(), *s)).collect();
-    let at = |p: &Path| seen.get(p).copied();
+    // (the last one counts; an extraction can leave a great many. A place taken twice, the second
+    // file replacing the first, has a stamp for each: from the last, each thing done there has its
+    // own, and those without one the last)
+    let mut stamps: HashMap<&Path, Vec<Stamp>> = HashMap::new();
+    for (p, s) in seen {
+        stamps.entry(p.as_path()).or_default().push(*s);
+    }
+    let last: HashMap<&Path, Stamp> = (stamps.iter())
+        .filter_map(|(p, its)| its.last().map(|s| (*p, *s)))
+        .collect();
+    let stamps = std::cell::RefCell::new(stamps);
+    let at = |p: &Path| {
+        let own = stamps.borrow_mut().get_mut(p).and_then(Vec::pop);
+        own.or_else(|| last.get(p).copied())
+    };
     done.iter()
         .rev()
         .map(|d| match d {
@@ -520,6 +532,34 @@ mod tests {
     }
 
     /// The copy of what a move left where it was goes only while its original is there.
+    /// Two files of a flat view to one place, the second replacing the first: each is known by its
+    /// own stamp, or the first would stay there as « changed ».
+    #[test]
+    fn a_place_taken_twice_is_undone_with_the_stamp_of_each() {
+        let stamp = |size| Stamp {
+            dir: false,
+            size,
+            modified_ms: 1,
+            id: None,
+        };
+        let moved = |from: &str| Done::Moved {
+            from: p(from),
+            to: p(r"E:\x.txt"),
+        };
+        let done = [moved(r"D:\a\x.txt"), moved(r"D:\c\x.txt")];
+        let seen = [(p(r"E:\x.txt"), stamp(1)), (p(r"E:\x.txt"), stamp(2))];
+        let sizes = |seen: &[(PathBuf, Stamp)]| {
+            (inverse(&done, seen).iter())
+                .map(|s| match s {
+                    Step::Move { seen, .. } => seen.map(|s| s.size),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(sizes(&seen), [Some(2), Some(1)]);
+        assert_eq!(sizes(&seen[1..]), [Some(2), Some(2)]);
+    }
+
     #[test]
     fn a_copy_whose_original_stayed_knows_it() {
         let done = [Done::Stayed {

@@ -456,7 +456,7 @@ test("lot 8: a group's header, the tags' dots before the name, the Git column's 
       { id: "name", width: null },
       { id: "git", width: null },
     ],
-    false,
+    "folder",
   );
   const { container } = render(<FileList tab={tab} cells={cells} cache={cache} onLayout={() => {}} steer={{ current: 0 }} />);
   await act(async () => {});

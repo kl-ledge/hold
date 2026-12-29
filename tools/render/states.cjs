@@ -517,6 +517,7 @@ const DIALOG = (kind, title, text, button, more = {}) => ({
   danger: false,
   note: null,
   names: [],
+  flat: null,
   id: 1,
   shown: 1,
   ...more,
@@ -1368,6 +1369,68 @@ function results(s, done) {
   return { [RESULTS_TAB]: { rows, folders: FOUND.map(([, w]) => [w, `${P}\\${w}`]) } };
 }
 
+/** The flat view's files (docs/mockups/vue-a-plat/index.html, `TREE`): by subfolder, « name|size|date ». */
+const FLAT_TREE = {
+  "": ["releve-annuel-2025.pdf|412 Ko|02/01/2026 09:14", "a-classer.txt|1,1 Ko|20/12/2026 18:02"],
+  2024: ["2024-impots.pdf|1,4 Mo|30/05/2024 21:40"],
+  "2024\\Eau": ["2024-03-eau.pdf|88 Ko|12/03/2024 08:10", "2024-09-eau.pdf|91 Ko|11/09/2024 08:12"],
+  "2024\\Énergie": ["2024-01-energie.pdf|176 Ko|15/01/2024 07:55", "2024-07-energie.pdf|181 Ko|15/07/2024 07:58"],
+  2025: [],
+  "2025\\Eau": ["2025-03-eau.pdf|90 Ko|12/03/2025 08:11", "2025-09-eau.pdf|92 Ko|10/09/2025 08:09"],
+  "2025\\Énergie": [
+    "2025-01-energie.pdf|179 Ko|15/01/2025 07:51",
+    "2025-07-energie.pdf|183 Ko|15/07/2025 07:50",
+    "contrat-energie.pdf|640 Ko|04/02/2025 16:22",
+  ],
+  "2025\\Internet": ["2025-internet-annuel.pdf|61 Ko|03/01/2025 10:00"],
+  2026: ["01-eau.pdf|92 Ko|14/01/2026 08:10", "02-energie.pdf|184 Ko|15/02/2026 07:52", "03-internet.pdf|61 Ko|03/03/2026 10:01"],
+  "2026\\Garanties": [
+    "lave-linge.pdf|1,2 Mo|22/06/2026 14:30",
+    "contrat-energie.pdf|702 Ko|05/02/2026 11:47",
+    "ticket-frigo.jpg|2,3 Mo|28/08/2026 19:05",
+  ],
+};
+
+/** `D:\\Factures` flat (Ctrl B) in the left pane, its files by name, as the mockup draws it; `more` over what it says. */
+function flatView(s, more = {}, tab = {}) {
+  const files = Object.entries(FLAT_TREE)
+    .flatMap(([dir, list]) => list.map((f) => [dir, ...f.split("|")]))
+    .sort((a, b) => a[1].localeCompare(b[1], "fr", { numeric: true }));
+  const shown = more.empty ? [] : files;
+  const rows = shown.map(([, name, size, date]) => {
+    const dot = name.lastIndexOf(".");
+    return withKey(F(name.slice(0, dot), name.slice(dot + 1), size.replace(" ", NBSP), date), "details");
+  });
+  const root = more.empty ? "D:\\Factures\\Vide" : "D:\\Factures";
+  const crumbs = root.split("\\").map((name, i, all) => ({ name, path: i === 0 ? "D:\\" : all.slice(0, i + 1).join("\\") }));
+  s.panes[0].tab = {
+    ...s.panes[0].tab,
+    path: root,
+    crumbs,
+    parentRow: false,
+    rowCount: rows.length,
+    received: rows.length,
+    cursor: 0,
+    empty: rows.length === 0,
+    summary: `${rows.length} fichier${rows.length > 1 ? "s" : ""}`,
+    flat: {
+      root,
+      title: "Vue à plat",
+      status: "19 fichiers dans 10 dossiers",
+      hint: "Ctrl B ou Retour arrière pour revenir",
+      reading: false,
+      skipped: null,
+      skippedFolders: [],
+      empty: null,
+      ...more,
+    },
+    ...tab,
+  };
+  s.panes[0].tabs[s.panes[0].activeTab].title = crumbs.at(-1).name;
+  s.prompt = `${root}>`;
+  return { [s.panes[0].tab.id]: { rows, folders: shown.map(([dir]) => [dir && `${dir}\\`, dir ? `${root}\\${dir}` : root]) } };
+}
+
 /** What each lot 5 state puts in the snapshot (`ops5` of its entry in STATES). */
 const LOT5 = {
   frappe: (s) => {
@@ -1515,6 +1578,37 @@ const LOT5 = {
     return pages;
   },
   avanceeliste: (s) => LOT5.avancee(s),
+  aplat: (s) => flatView(s),
+  aplatlecture: (s) => flatView(s, { title: "Lecture…", status: "7 fichiers dans 4 dossiers", hint: "Échap arrête", reading: true }),
+  aplatarretee: (s) =>
+    flatView(s, { title: "Vue à plat arrêtée", status: "19 fichiers lus, la suite n'est pas listée", hint: "Ctrl B deux fois relance" }),
+  aplatillisibles: (s) =>
+    flatView(s, {
+      skipped: "2 dossiers illisibles, sautés",
+      skippedFolders: ["2025\\Scans privés", "System Volume Information"].map((d) => ({ path: `D:\\Factures\\${d}`, reason: "accès refusé" })),
+    }),
+  aplatvide: (s) =>
+    flatView(s, {
+      status: "aucun fichier",
+      empty: { title: "Aucun fichier", text: "« Vide » et ses 3 sous-dossiers ne contiennent aucun fichier." },
+    }),
+  aplaticones: (s) => flatView(s, {}, { view: "icons" }),
+  aplatcopier: (s) => {
+    const names = ["2025\\Énergie|contrat-energie.pdf", "2026\\Garanties|contrat-energie.pdf", "2026\\Garanties|lave-linge.pdf"];
+    s.dialog = DIALOG("copy", "Copier 3 fichiers", "Vers", "Copier", {
+      field: { value: "E:\\Sauvegarde\\2026-12\\", select: [0, 22] },
+      onConflict: "ask",
+      flat: {
+        keep: false,
+        help: "Recrée « 2025\\Énergie », « 2026\\Garanties »… dans le dossier de destination. Décoché, tous les fichiers vont au même endroit.",
+        files: names.map((n) => ({ folder: n.split("|")[0], name: n.split("|")[1] })),
+        more: null,
+        twins: "Deux fichiers s'appellent « contrat-energie.pdf » : la file des copies posera la question habituelle pour le second.",
+        undo: "Les copies passent par la file des copies ; Ctrl Z les défait.",
+      },
+    });
+    return flatView(s, { status: "19 fichiers dans 10 dossiers · 3 marqués" }, { summary: `19 fichiers · 3 marqués, 2,5${NBSP}Mo` });
+  },
   resultats: (s) => results(s, false),
   fin: (s) => results(s, true),
 };
@@ -1547,6 +1641,15 @@ STATES.push(
   })),
   // Ctrl F in the open folder, and everywhere with every key of its foot: no mockup
   ...["dossier", "dossiervide", "partout"].map((scene) => ({ name: `recherche-${scene}`, state: "normal", split: true, ops5: scene })),
+  // the flat view (Ctrl B; docs/mockups/vue-a-plat/index.html, its captures beside it)
+  ...["", "lecture", "arretee", "illisibles", "vide", "icones", "copier"].map((scene) => ({
+    name: `aplat${scene && `-${scene}`}`,
+    state: "normal",
+    split: true,
+    ops5: `aplat${scene}`,
+    whole: true,
+  })),
+  { name: "aplat-etroit", state: "normal", split: true, ops5: "aplatillisibles", size: [760, 640] },
   // the field closed, and under 960 px a magnifier: no mockup
   { name: "recherche-fermee", state: "normal" },
   { name: "recherche-loupe", state: "normal", size: [900, 640] },

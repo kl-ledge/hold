@@ -203,6 +203,16 @@ fn ctrl_left_leaves_for_the_file_s_folder_ctrl_right_opens_it_beside() {
     assert_eq!(fx.list[0].dir, Path::new(r"D:\Projets\2024"));
 }
 
+/// The gray line, as it reads.
+fn line(f: &crate::snapshot::FlatTab) -> String {
+    let skipped = f
+        .skipped
+        .as_ref()
+        .map_or(String::new(), |s| format!(" · {s}"));
+    let sep = if f.reading { " " } else { " · " };
+    format!("{}{sep}{}{skipped} · {}", f.title, f.status, f.hint)
+}
+
 fn flat_view(core: &Core) -> crate::snapshot::FlatTab {
     tab_view(core).flat.expect("a flat view")
 }
@@ -232,7 +242,7 @@ fn the_gray_line_counts_files_and_folders_while_reading() {
     let f = flat_view(&core);
     assert!(f.reading);
     assert_eq!(
-        f.status,
+        line(&f),
         "Lecture… 3 fichiers dans 2 dossiers · Échap arrête"
     );
     assert!(f.skipped.is_none() && f.empty.is_none());
@@ -252,8 +262,8 @@ fn the_gray_line_once_read_with_marks_and_folders_skipped() {
     let f = flat_view(&core);
     assert!(!f.reading);
     assert_eq!(
-        f.status,
-        "Vue à plat · 3 fichiers dans 3 dossiers · Ctrl B ou Retour arrière pour revenir"
+        line(&f),
+        "Vue à plat · 3 fichiers dans 3 dossiers · 1 dossier illisible, sauté · Ctrl B ou Retour arrière pour revenir"
     );
     assert_eq!(f.skipped.as_deref(), Some("1 dossier illisible, sauté"));
     assert_eq!(
@@ -266,8 +276,8 @@ fn the_gray_line_once_read_with_marks_and_folders_skipped() {
     on(&mut core, "a.pdf");
     act(&mut core, Action::Mark);
     assert_eq!(
-        flat_view(&core).status,
-        "Vue à plat · 3 fichiers dans 3 dossiers · Ctrl B ou Retour arrière pour revenir · 1 marqué"
+        line(&flat_view(&core)),
+        "Vue à plat · 3 fichiers dans 3 dossiers · 1 marqué · 1 dossier illisible, sauté · Ctrl B ou Retour arrière pour revenir"
     );
     // the plural
     let two = done(
@@ -283,10 +293,7 @@ fn the_gray_line_once_read_with_marks_and_folders_skipped() {
     let f = flat_view(&core);
     assert_eq!(f.skipped.as_deref(), Some("2 dossiers illisibles, sautés"));
     assert_eq!(f.skipped_folders[1].reason, "en ligne seulement");
-    assert!(
-        f.status
-            .starts_with("Vue à plat · 3 fichiers dans 1 dossier · ")
-    );
+    assert!(line(&f).starts_with("Vue à plat · 3 fichiers dans 1 dossier · "));
 }
 
 #[test]
@@ -297,7 +304,7 @@ fn escape_stops_the_reading_and_keeps_what_was_read() {
     let f = flat_view(&core);
     assert!(!f.reading);
     assert_eq!(
-        f.status,
+        line(&f),
         "Vue à plat arrêtée · 3 fichiers lus, la suite n'est pas listée · Ctrl B deux fois relance"
     );
     assert_eq!(tab_view(&core).row_count, 3);
@@ -325,7 +332,7 @@ fn a_folder_without_files_says_so() {
     let empty = |dirs: u64| skipping(dirs, 0);
     let f = empty(4);
     assert_eq!(
-        f.status,
+        line(&f),
         "Vue à plat · aucun fichier · Ctrl B ou Retour arrière pour revenir"
     );
     let e = f.empty.expect("the empty state");
@@ -358,7 +365,7 @@ fn a_folder_without_files_says_so() {
     served.serve(&mut core, &fx);
     let f = flat_view(&core);
     assert!(f.empty.is_none());
-    assert_eq!(f.status, "Lecture… 0 fichier dans 0 dossier · Échap arrête");
+    assert_eq!(line(&f), "Lecture… 0 fichier dans 0 dossier · Échap arrête");
 }
 
 /// 300 000 files, in the walk's batches of 200, one every 10 ms on the test's clock (spec,
@@ -551,21 +558,501 @@ fn the_entry_that_holds_a_file() {
     assert_eq!(holder(r"E:\b.pdf"), None);
 }
 
-/// Decision 9: Ctrl B stays reserved until PR 5 makes the view real; the action works on its
-/// intent all the same (the tests above go through `act`).
+/// The view is real, and Ctrl M works in it (decision 9): the key does it, in both schemes.
 #[test]
-fn ctrl_b_stays_reserved_until_the_view_is_real() {
-    use crate::keymap::{KeyScheme, effective, effective_all};
-    assert!(!Action::FlatView.is_coded());
-    let none = serde_json::json!([]);
+fn ctrl_b_shows_the_flat_view() {
+    use crate::keymap::{KeyScheme, effective};
+    assert!(Action::FlatView.is_coded());
     for scheme in [KeyScheme::Hold, KeyScheme::Explorer] {
-        let (matched, _) = effective(scheme, &none);
-        assert!(matched.iter().all(|b| b.action != Action::FlatView));
-        assert!(matched.iter().all(|b| b.keys != "Ctrl+B"));
-        let (all, _) = effective_all(scheme, &none);
+        let (matched, _) = effective(scheme, &serde_json::json!([]));
         assert!(
-            all.iter()
+            matched
+                .iter()
                 .any(|b| b.action == Action::FlatView && b.keys == "Ctrl+B")
         );
     }
+}
+
+/// The foot counts files alone, then the marks; hidden files read are neither counted nor said
+/// while Ctrl H masks them.
+#[test]
+fn the_foot_and_the_counts_are_the_files_shown() {
+    let (mut core, _) = flat();
+    assert_eq!(tab_view(&core).summary, "3 fichiers");
+    on(&mut core, "a.pdf");
+    act(&mut core, Action::Mark);
+    assert_eq!(tab_view(&core).summary, "3 fichiers · 1 marqué, 10\u{a0}o");
+
+    let mut core = listed(r"D:\Vide", vec![dir("a")]);
+    let mut served = Served::default();
+    let fx = act(&mut core, Action::FlatView);
+    served.serve(&mut core, &fx);
+    let (tab, run) = (tab_view(&core).id, run_of(&core));
+    let hidden = Entry::new(
+        "caché.txt",
+        crate::entry::EntryKind::File,
+        1,
+        0,
+        crate::entry::attrs::HIDDEN,
+    );
+    let found = vec![(PathBuf::from(r"D:\Vide\a\caché.txt"), hidden)];
+    arrive(&mut core, &mut served, run, found);
+    assert!(core.on_find_done(tab, run, done(2, vec![])));
+    assert!(flat_view(&core).empty.is_some(), "nothing to show");
+    let fx = act(&mut core, Action::ToggleHidden);
+    served.serve(&mut core, &fx);
+    assert!(flat_view(&core).empty.is_none());
+    assert_eq!(flat_view(&core).status, "1 fichier dans 2 dossiers");
+}
+
+/// `D:\Factures` flat: two files of one name, a third beside one of them, one of its own; the
+/// first three marked.
+fn invoices() -> Core {
+    let mut core = listed(r"D:\Factures", vec![dir("2025"), dir("2026")]);
+    let mut served = Served::default();
+    let fx = act(&mut core, Action::FlatView);
+    served.serve(&mut core, &fx);
+    let run = run_of(&core);
+    arrive(
+        &mut core,
+        &mut served,
+        run,
+        vec![
+            found(r"D:\Factures\2025\Énergie\contrat.pdf", 10),
+            found(r"D:\Factures\2026\Garanties\contrat.pdf", 20),
+            found(r"D:\Factures\2026\Garanties\lave-linge.pdf", 30),
+            found(r"D:\Factures\a.txt", 1),
+        ],
+    );
+    core
+}
+
+fn mark_invoices(core: &mut Core) {
+    act(core, Action::MarkAll);
+    on(core, "a.txt");
+    act(core, Action::Mark);
+    assert_eq!(tab_view(core).marked, 3);
+}
+
+/// The work F5 or F6 starts toward `dest`, « Garder les sous-dossiers » as `keep`.
+fn started(core: &mut Core, action: Action, dest: &str, keep: bool) -> crate::ops::Work {
+    act(core, action);
+    if keep {
+        core.dialog_keep(core.dialog_shown(), true);
+        assert!(core.snapshot().dialog.unwrap().flat.unwrap().keep);
+    }
+    let fx = core.dialog_submit(
+        dest,
+        crate::ops::OnConflict::Ask,
+        false,
+        core.dialog_shown(),
+    );
+    let fx = super::ops_tests::looked(core, fx);
+    fx.ops.into_iter().next().expect("an operation").work
+}
+
+/// Where each source goes, in the order the engine carries them.
+fn places(work: &crate::ops::Work) -> Vec<(String, String)> {
+    let crate::ops::Work::Transfer {
+        sources,
+        dest,
+        flat: Some(from),
+        ..
+    } = work
+    else {
+        panic!("{work:?}")
+    };
+    (from.parts(sources, dest).into_iter())
+        .flat_map(|part| {
+            let folder = part.folder;
+            part.sources.into_iter().map(move |s| {
+                assert!(!s.name.contains('\\'), "its name alone: {}", s.name);
+                (folder.to_string_lossy().into_owned(), s.name)
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn f5_from_a_flat_view_says_where_each_file_goes() {
+    let mut core = invoices();
+    mark_invoices(&mut core);
+    act(&mut core, Action::CopyToOther);
+    let d = core.snapshot().dialog.expect("the window");
+    assert_eq!(
+        (d.title.as_str(), d.text.as_str()),
+        ("Copier 3 fichiers", "Vers")
+    );
+    let flat = d.flat.expect("from a flat view");
+    assert!(!flat.keep, "unchecked at each opening");
+    let mut files: Vec<(&str, &str)> = (flat.files.iter())
+        .map(|f| (f.name.as_str(), f.folder.as_str()))
+        .collect();
+    files.sort_unstable();
+    assert_eq!(
+        files,
+        [
+            ("contrat.pdf", r"2025\Énergie"),
+            ("contrat.pdf", r"2026\Garanties"),
+            ("lave-linge.pdf", r"2026\Garanties"),
+        ]
+    );
+    assert_eq!(
+        flat.help,
+        r"Recrée « 2025\Énergie », « 2026\Garanties »… dans le dossier de destination. Décoché, tous les fichiers vont au même endroit."
+    );
+    assert_eq!(
+        flat.twins.as_deref(),
+        Some(
+            "Deux fichiers s'appellent « contrat.pdf » : la file des copies posera la question habituelle pour le second."
+        )
+    );
+    assert_eq!(
+        flat.undo,
+        "Les copies passent par la file des copies ; Ctrl Z les défait."
+    );
+    assert_eq!(flat.more, None);
+    // checked, then opened again: unchecked
+    core.dialog_keep(d.shown, true);
+    core.dialog_cancel(d.shown);
+    act(&mut core, Action::MoveToOther);
+    let d = core.snapshot().dialog.expect("the window");
+    assert_eq!(d.title, "Déplacer 3 fichiers");
+    assert!(!d.flat.unwrap().keep);
+}
+
+#[test]
+fn a_usual_copy_has_no_subfolders_to_keep() {
+    let mut core = listed(r"D:\x", vec![file("a.txt", 1)]);
+    on(&mut core, "a.txt");
+    act(&mut core, Action::CopyToOther);
+    let d = core.snapshot().dialog.expect("the window");
+    assert_eq!(d.title, "Copier");
+    assert!(d.flat.is_none());
+    core.dialog_keep(d.shown, true);
+    assert!(core.snapshot().dialog.unwrap().flat.is_none());
+}
+
+#[test]
+fn unchecked_every_file_goes_to_one_folder_checked_to_its_own() {
+    let mut core = invoices();
+    mark_invoices(&mut core);
+    let work = started(&mut core, Action::CopyToOther, r"E:\x", false);
+    let to = places(&work);
+    assert!(to.iter().all(|(folder, _)| folder == r"E:\x"));
+    assert_eq!(to[2].1, "contrat.pdf", "the second of the name comes last");
+    assert_eq!(tab_view(&core).marked, 0, "the marks go");
+
+    let mut core = invoices();
+    mark_invoices(&mut core);
+    let work = started(&mut core, Action::MoveToOther, r"E:\x", true);
+    let mut to = places(&work);
+    to.sort();
+    let to: Vec<(&str, &str)> = to.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    assert_eq!(
+        to,
+        [
+            (r"E:\x\2025\Énergie", "contrat.pdf"),
+            (r"E:\x\2026\Garanties", "contrat.pdf"),
+            (r"E:\x\2026\Garanties", "lave-linge.pdf"),
+        ]
+    );
+    // what waits to be deleted for good is looked up at those places
+    let items = [PathBuf::from(r"E:\x\2025\Énergie\contrat.pdf")];
+    assert!(
+        work.touched()
+            .hits(&crate::ops::touched::Awaited::new(&items))
+            .is_some()
+    );
+}
+
+#[test]
+fn keeping_the_subfolders_in_the_same_folder_copies_beside_and_moves_nothing() {
+    let mut core = invoices();
+    on(&mut core, "lave-linge.pdf");
+    let work = started(&mut core, Action::CopyToOther, r"D:\Factures", true);
+    assert!(matches!(work, crate::ops::Work::Duplicate { .. }));
+    act(&mut core, Action::MoveToOther);
+    let shown = core.dialog_shown();
+    core.dialog_keep(shown, true);
+    let fx = core.dialog_submit(r"D:\Factures", crate::ops::OnConflict::Ask, false, shown);
+    assert!(fx.ops.is_empty());
+    assert_eq!(
+        core.snapshot().dialog.unwrap().refusal.as_deref(),
+        Some("Ces éléments sont déjà dans ce dossier.")
+    );
+    // (its own subfolder given as destination, checked: made again in it)
+    core.dialog_cancel(shown);
+    let work = started(
+        &mut core,
+        Action::CopyToOther,
+        r"D:\Factures\2026\Garanties",
+        true,
+    );
+    assert_eq!(
+        places(&work)[0].0,
+        r"D:\Factures\2026\Garanties\2026\Garanties"
+    );
+}
+
+#[test]
+fn one_ctrl_z_undoes_the_whole_copy_and_the_folders_it_made() {
+    use crate::ops::{Done, Outcome, Step, Work};
+    let mut core = invoices();
+    mark_invoices(&mut core);
+    act(&mut core, Action::CopyToOther);
+    let shown = core.dialog_shown();
+    core.dialog_keep(shown, true);
+    let fx = core.dialog_submit(r"E:\x", crate::ops::OnConflict::Ask, false, shown);
+    let fx = super::ops_tests::looked(&mut core, fx);
+    assert_eq!(fx.ops.len(), 1, "one operation");
+    let to = r"E:\x\2025\Énergie\contrat.pdf";
+    core.on_op_done(
+        fx.ops[0].id,
+        Outcome {
+            done: vec![
+                Done::Unpacked {
+                    path: r"E:\x\2025".into(),
+                    made: Vec::new().into(),
+                },
+                Done::Copied {
+                    from: r"D:\Factures\2025\Énergie\contrat.pdf".into(),
+                    to: to.into(),
+                    made: None,
+                },
+            ],
+            ..Outcome::default()
+        },
+    );
+    let fx = act(&mut core, Action::Undo);
+    let Work::Steps(steps) = &fx.ops[0].work else {
+        panic!("{:?}", fx.ops[0].work)
+    };
+    assert!(matches!(&steps[0], Step::Recycle(p, _) if p == Path::new(to)));
+    assert!(
+        matches!(&steps[1], Step::RecycleMade { path, .. } if path == Path::new(r"E:\x\2025")),
+        "the folder after what is in it"
+    );
+}
+
+/// Decision 9: Ctrl M renames files of several folders, each in its own.
+#[test]
+fn ctrl_m_renames_each_file_in_its_own_folder() {
+    use crate::multi_rename::RenameMask;
+    use crate::ops::{Done, Outcome, Work};
+    let mut core = invoices();
+    mark_invoices(&mut core);
+    act(&mut core, Action::MultiRename);
+    let v = core.snapshot().multi_rename.expect("the window");
+    assert_eq!(v.count, 3);
+    // the folder's name, then the counter: `[P]` is each file's own folder
+    core.multi_rename_set(
+        v.id,
+        RenameMask {
+            name: "[P]-[N]".into(),
+            ..RenameMask::default()
+        },
+    );
+    let lines = core.multi_rename_lines(v.id, 0, 10).unwrap().lines;
+    let mut to: Vec<&str> = lines.iter().map(|l| l.to.as_str()).collect();
+    to.sort_unstable();
+    assert_eq!(
+        to,
+        [
+            "Garanties-contrat.pdf",
+            "Garanties-lave-linge.pdf",
+            "Énergie-contrat.pdf"
+        ]
+    );
+    // one name for all: refused only where a folder would have it twice
+    core.multi_rename_set(
+        v.id,
+        RenameMask {
+            name: "x".into(),
+            ..RenameMask::default()
+        },
+    );
+    let lines = core.multi_rename_lines(v.id, 0, 10).unwrap().lines;
+    assert_eq!(lines.iter().filter(|l| l.refusal.is_some()).count(), 2);
+    // swapped names, one operation, and the list follows
+    core.multi_rename_set(
+        v.id,
+        RenameMask {
+            find: "contrat".into(),
+            replace: "bail".into(),
+            ..RenameMask::default()
+        },
+    );
+    let job = core.multi_rename_confirm(v.id).ops.remove(0);
+    let Work::MultiRename { dir, mut names } = job.work else {
+        panic!("{:?}", job.work)
+    };
+    assert_eq!(dir, Path::new(r"D:\Factures"));
+    names.sort();
+    let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+    assert_eq!(
+        names,
+        [
+            pair(r"2025\Énergie\contrat.pdf", r"2025\Énergie\bail.pdf"),
+            pair(r"2026\Garanties\contrat.pdf", r"2026\Garanties\bail.pdf"),
+        ]
+    );
+    let done = vec![Done::RenamedAll { dir, names }];
+    let fx = core.on_op_done(
+        job.id,
+        Outcome {
+            done,
+            ..Outcome::default()
+        },
+    );
+    let rows = fx.results[0].entries.as_ref().expect("its rows");
+    let mut now: Vec<&str> = rows.iter().map(|e| &*e.name).collect();
+    now.sort_unstable();
+    assert_eq!(
+        now,
+        [
+            r"D:\Factures\2025\Énergie\bail.pdf",
+            r"D:\Factures\2026\Garanties\bail.pdf",
+            r"D:\Factures\2026\Garanties\lave-linge.pdf",
+            r"D:\Factures\a.txt",
+        ]
+    );
+}
+
+/// Names swapped at once: each row has its file's new name, not renamed twice.
+#[test]
+fn names_swapped_are_followed_once() {
+    use crate::ops::{Done, Outcome};
+    let (mut core, _) = flat();
+    on(&mut core, "a.pdf");
+    let job = {
+        act(&mut core, Action::MultiRename);
+        let id = core.snapshot().multi_rename.unwrap().id;
+        core.multi_rename_set(
+            id,
+            crate::multi_rename::RenameMask {
+                name: "z".into(),
+                ..Default::default()
+            },
+        );
+        core.multi_rename_confirm(id).ops.remove(0)
+    };
+    let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+    let done = vec![Done::RenamedAll {
+        dir: r"D:\Projets".into(),
+        names: vec![pair("a.pdf", r"2023\c.pdf"), pair(r"2023\c.pdf", "a.pdf")],
+    }];
+    let fx = core.on_op_done(
+        job.id,
+        Outcome {
+            done,
+            ..Outcome::default()
+        },
+    );
+    let rows = fx.results[0].entries.as_ref().unwrap();
+    let mut sized: Vec<(&str, u64)> = rows.iter().map(|e| (&*e.name, e.size)).collect();
+    sized.sort_unstable();
+    assert_eq!(
+        sized[..2],
+        [
+            (r"D:\Projets\2023\c.pdf", 10),
+            (r"D:\Projets\2024\client\b.pdf", 30)
+        ]
+    );
+    assert_eq!(sized[2], (r"D:\Projets\a.pdf", 20));
+}
+
+/// One file, the box unchecked: what is typed may be its new name, as from a folder.
+#[test]
+fn one_file_can_take_the_name_typed() {
+    use crate::ops::{FromFlat, Mode, OnConflict, Source, Work, check};
+    let one = |keep| {
+        let source = Source {
+            path: r"D:\Factures\2025\a.pdf".into(),
+            name: r"D:\Factures\2025\a.pdf".into(),
+            is_dir: false,
+        };
+        let from = FromFlat {
+            root: r"D:\Factures".into(),
+            keep,
+        };
+        let dest = PathBuf::from(r"E:\neuf.pdf");
+        match check::from_flat(vec![source], dest, Mode::Copy, OnConflict::Ask, from) {
+            Ok(Work::Transfer { flat, .. }) => flat.is_some(),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!([one(false), one(true)], [false, true]);
+}
+
+/// Ctrl M: a name one of the view's folders has is refused in the window.
+#[test]
+fn ctrl_m_refuses_the_name_of_a_folder_of_the_view() {
+    let (mut core, _) = flat();
+    on(&mut core, "a.pdf");
+    act(&mut core, Action::MultiRename);
+    let id = core.snapshot().multi_rename.unwrap().id;
+    core.multi_rename_set(
+        id,
+        crate::multi_rename::RenameMask {
+            name: "2024".into(),
+            ext: String::new(),
+            ..Default::default()
+        },
+    );
+    let lines = core.multi_rename_lines(id, 0, 10).unwrap().lines;
+    assert!(lines[0].refusal.is_some(), "{lines:?}");
+}
+
+/// F6 to another folder of the view: the row follows its file; the one it replaced goes.
+#[test]
+fn a_file_moved_within_the_view_stays_in_it() {
+    use crate::ops::{Done, Outcome};
+    let names = |done: Vec<Done>| {
+        let mut core = invoices();
+        mark_invoices(&mut core);
+        act(&mut core, Action::MultiRename);
+        let id = core.snapshot().multi_rename.unwrap().id;
+        core.multi_rename_set(
+            id,
+            crate::multi_rename::RenameMask {
+                find: "contrat".into(),
+                replace: "z".into(),
+                ..Default::default()
+            },
+        );
+        // (any operation: only what it did is followed)
+        let job = core.multi_rename_confirm(id).ops.remove(0);
+        let fx = core.on_op_done(
+            job.id,
+            Outcome {
+                done,
+                ..Outcome::default()
+            },
+        );
+        let rows = fx.results[0].entries.as_ref().unwrap();
+        let mut names: Vec<String> = rows.iter().map(|e| e.name.to_string()).collect();
+        names.sort_unstable();
+        names
+    };
+    let moved = |from: &str, to: &str| Done::Moved {
+        from: from.into(),
+        to: to.into(),
+    };
+    let tri = r"D:\Factures\Tri\contrat.pdf";
+    let one = r"D:\Factures\2025\Énergie\contrat.pdf";
+    let two = r"D:\Factures\2026\Garanties\contrat.pdf";
+    let rows = names(vec![moved(one, tri)]);
+    assert_eq!(rows.len(), 4);
+    assert!(rows.contains(&tri.to_string()), "{rows:?}");
+    // out of it: gone
+    assert_eq!(names(vec![moved(one, r"E:\contrat.pdf")]).len(), 3);
+    // the second replaced the first
+    let binned = Done::Binned {
+        from: tri.into(),
+        bin: r"D:\$Recycle.Bin\x".into(),
+    };
+    let rows = names(vec![moved(one, tri), binned, moved(two, tri)]);
+    assert_eq!(rows.iter().filter(|r| *r == tri).count(), 1, "{rows:?}");
+    assert_eq!(rows.len(), 3);
 }

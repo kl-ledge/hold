@@ -1,7 +1,8 @@
+import { EmptyList } from "./EmptyList";
 import { tintOf } from "./IconGrid";
 import { GroupHead } from "./GroupHead";
 import { useEffect, useLayoutEffect, useRef, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
-import { cellsOf, DEFAULT_COLUMNS, type Cell } from "../lib/columns";
+import { cellsOf, listedIn, DEFAULT_COLUMNS, type Cell } from "../lib/columns";
 import { useFollowCursor, useKeptPlace, type Steer } from "../lib/followCursor";
 import { iconUrl, isTypeKey } from "../lib/icons";
 import { intents } from "../lib/ipc";
@@ -45,7 +46,7 @@ const FOLDER_CHAR = 7;
  * and a page on either side in the DOM. A row not received yet is drawn empty at its place,
  * so that nothing moves when it comes. The row being renamed (Maj F6) holds the rename field
  * over its Nom and Ext. columns. In a search's results tab, the « Dossier » column follows the
- * name: the folder under the one searched, cut by the middle, the whole one in its tooltip. The cells follow
+ * name: the folder under the one searched, cut by the middle, the whole one in its tooltip; in a flat view it is « Chemin ». The cells follow
  * `display.columns` (`cells`); Attr. writes the row's letters, nothing when it has none.
  * @param props - `tab` (the active tab's view), `cells` (the columns, in their order), `cache` (its rows), `onLayout` (how many
  * rows a page holds, for PgUp and PgDn, and one column), `steer` (the keys and clicks sent, see `useFollowCursor`).
@@ -53,7 +54,7 @@ const FOLDER_CHAR = 7;
  */
 export function FileList({
   tab,
-  cells = cellsOf(DEFAULT_COLUMNS, tab.results !== null),
+  cells = cellsOf(DEFAULT_COLUMNS, listedIn(tab)),
   extAside = false,
   colors = [],
   cache,
@@ -212,7 +213,7 @@ export function FileList({
       <div className="hold-list-body" style={{ height: `${tab.rowCount * rowHeight}px` }}>
         {rows}
       </div>
-      {tab.empty && <div className="hold-empty">Ce dossier est vide.</div>}
+      <EmptyList tab={tab} />
     </div>
   );
 }

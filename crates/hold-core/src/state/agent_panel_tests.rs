@@ -63,6 +63,7 @@ fn moving(n: usize) -> Work {
         on_conflict: OnConflict::Ask,
         answers: Vec::new(),
         asked: Vec::new(),
+        flat: None,
     }
 }
 
@@ -732,6 +733,7 @@ fn the_action_counts_what_failed_or_what_was_done_before_a_stop() {
         on_conflict: OnConflict::Ask,
         answers: Vec::new(),
         asked: Vec::new(),
+        flat: None,
     };
     let (id, _) = core.agent_start(agent, copy12, true);
     let failed = |name: &str| Failure {

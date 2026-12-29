@@ -482,6 +482,9 @@ pub struct DialogView {
     /// Copy or Move to a server: what « Remplacer » cannot promise there, the same data as a
     /// conflict's (`null` elsewhere, and on a server whose rename refuses a name taken).
     pub limit: Option<LimitView>,
+    /// Copy or Move from a flat view: where each file goes and « Garder les sous-dossiers »;
+    /// `null` in the others.
+    pub flat: Option<super::flat_copy::FlatCopyView>,
     /// The window's own number, the same as long as it is open.
     pub id: u64,
     /// What the window says, as a number: sent back with its main button, which counts only

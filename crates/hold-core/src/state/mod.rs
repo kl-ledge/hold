@@ -31,7 +31,7 @@ mod duplicates;
 mod editing;
 mod favorites;
 mod filters;
-mod flat;
+pub(crate) mod flat;
 mod git;
 mod groups;
 mod intents;
