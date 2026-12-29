@@ -23,6 +23,7 @@ Tried: the tests on Linux and on Windows, some of them on a real disk. S3 and FT
 
 ### Fixes
 
+- dragging files out of a folder that changes at that very moment (a download, a copy) could do nothing: they leave now
 - comparing folders (Maj F2) tells `a` from `A` in WSL: a file missing on one side could pass for its twin. « Par contenu » reads `a.txt.` itself, and no longer `a.txt` in its place
 
 ### Known limits

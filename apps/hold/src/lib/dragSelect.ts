@@ -36,10 +36,10 @@ export interface DragView {
   marked: (row: number) => boolean | undefined;
   steer: Steer;
   /**
-   * A drag from a marked row, past `DRAG_THRESHOLD` px: it takes the marks out (PR 15, `carryOut`).
-   * Without it, a press on a marked row does nothing more.
+   * A press on a marked row: what it gives is called past `DRAG_THRESHOLD` px, and takes the marks out (PR 15,
+   * `carryOut`). Without it, a press on a marked row does nothing more.
    */
-  carry?: (row: number) => void;
+  carry?: (row: number) => () => void;
 }
 
 /**
@@ -170,7 +170,7 @@ function pressedRow(target: EventTarget | null | undefined): number | null {
 
 /**
  * A left press on a marked row (decision 144): past `DRAG_THRESHOLD` px, the button still held,
- * `view.carry` takes the marks out; let go before, with Ctrl, the row is unmarked, the click its
+ * what `view.carry` gave at the press takes the marks out; let go before, with Ctrl, the row is unmarked, the click its
  * own `mousedown` left to the press (`clickWaits`). The window's listeners go at once: once the
  * drag is the system's, the window hears nothing more of it.
  * @param event - The `mousedown`.
@@ -187,6 +187,8 @@ function pressToCarry(
 ): void {
   // (the right button's drag ends on a menu, decision 23: the system's drag knows which button it is)
   const held = right ? 2 : 1;
+  // (at the press: the list may be read again before the pointer has gone far enough)
+  const carry = view.carry?.(anchor);
   const done = () => {
     win.removeEventListener("mousemove", move, true);
     win.removeEventListener("mouseup", left, true);
@@ -201,7 +203,7 @@ function pressToCarry(
     if (Math.hypot(e.clientX - event.clientX, e.clientY - event.clientY) < DRAG_THRESHOLD) return;
     e.preventDefault();
     done();
-    view.carry?.(anchor);
+    carry?.();
   };
   const left = (e: MouseEvent) => {
     if (e.button !== (right ? 2 : 0)) return;
