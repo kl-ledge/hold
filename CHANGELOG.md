@@ -11,6 +11,7 @@ Tried: the tests on Linux and on Windows in CI, and the release workflow's smoke
 ### Fixes
 
 - S3, the sign-in of an AWS profile on SSO and the region asked for a pasted `s3://` bucket go through the proxy of `HTTPS_PROXY` (else `ALL_PROXY`), except for the hosts of `NO_PROXY`. Where the network lets nothing out directly, the connection was refused, often with « Le profil … n'a pas donné de clés » although the profile was right. The PC itself and services at an `http://` address are still reached directly
+- « Tester » on a connection not created yet, when the server's key or certificate has never been seen, says to create the connection first, then to open it in the pane; it named « Ouvrir dans le volet », greyed until « Créer »
 
 ### Known limits
 
