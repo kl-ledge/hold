@@ -157,10 +157,12 @@ pub fn embedded() -> &'static [Notes] {
     &NOTES
 }
 
-/// The notes of a readable version at or below `installed`, newest first.
+/// The notes of a readable version at or below `installed`, newest first. Those without a feature
+/// are left out: the page would be open with nothing drawn, and no way to close it.
 fn up_to<'a>(all: &'a [Notes], installed: &Version) -> Vec<(Version, &'a Notes)> {
     let mut list: Vec<(Version, &Notes)> = all
         .iter()
+        .filter(|notes| !notes.features.is_empty())
         .filter_map(|notes| Version::parse(&notes.version).map(|v| (v, notes)))
         .filter(|(v, _)| v <= installed)
         .collect();
@@ -405,6 +407,21 @@ mod tests {
         assert_eq!(latest(&all(), "0.12.5"), Some(notes("0.12.0")));
         assert_eq!(latest(&all(), "0.12.0"), Some(notes("0.12.0")));
         assert_eq!(latest(&all(), "0.10.0"), None);
+    }
+
+    #[test]
+    fn notes_without_a_feature_are_skipped() {
+        let empty = Notes {
+            features: Vec::new(),
+            ..notes("0.13.0")
+        };
+        let list = [empty.clone(), notes("0.12.0")];
+        let got = at_start(&list, "0.13.0", Some("0.11.0"), Origin::Kept);
+        assert_eq!(got.show, [notes("0.12.0")]);
+        assert_eq!(latest(&list, "0.13.0"), Some(notes("0.12.0")));
+        // (alone, nothing opens: there would be nothing to close it with)
+        let alone = at_start(&[empty], "0.13.0", Some("0.12.0"), Origin::Kept);
+        assert_eq!((alone.show, alone.seen), (vec![], Some("0.13.0".into())));
     }
 
     #[test]

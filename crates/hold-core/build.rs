@@ -39,5 +39,8 @@ fn read(file: &Path) -> Value {
     if !complete {
         fail("expected a version, and features with id, seconds, title and text");
     }
+    if notes["features"] == Value::Array(Vec::new()) {
+        fail("no feature: Hold would open « Quoi de neuf » with nothing in it");
+    }
     notes
 }
