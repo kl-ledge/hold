@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use super::dest::{self, Dest};
+use super::flat_copy::FromFlat;
 use super::names::NameRefusal;
 use super::pack::{self, PackFormat};
 use super::request::{Member, Mode, OnConflict, Source, Work};
@@ -69,8 +70,56 @@ pub fn transfer(
             on_conflict,
             answers: Vec::new(),
             asked: Vec::new(),
+            flat: None,
         }),
     }
+}
+
+/// [`transfer`] of files of the flat view `from` to the folder `dest`: with « Garder les
+/// sous-dossiers », each in its own subfolder there. To the folder the flat view started from,
+/// that is where each already is: a copy goes beside it, a move is refused.
+pub fn from_flat(
+    sources: Vec<Source>,
+    dest: PathBuf,
+    mode: Mode,
+    on_conflict: OnConflict,
+    from: FromFlat,
+) -> Result<Work, String> {
+    // (the list names them by their whole path)
+    let sources: Vec<Source> = (sources.into_iter())
+        .map(|s| Source {
+            name: path::file_name(&s.path).unwrap_or(&s.name).to_string(),
+            ..s
+        })
+        .collect();
+    let mut work = if !from.keep {
+        transfer(sources, dest, mode, on_conflict)?
+    } else {
+        dest::not_a_server(&dest).map_err(|e| e.text())?;
+        if path::same(&from.root, &dest) {
+            return match mode {
+                Mode::Copy => Ok(Work::Duplicate {
+                    sources,
+                    name: None,
+                }),
+                Mode::Move => Err(dest::DestRefusal::MoveInPlace.text()),
+            };
+        }
+        Work::Transfer {
+            mode,
+            sources,
+            dest,
+            folder: true,
+            on_conflict,
+            answers: Vec::new(),
+            asked: Vec::new(),
+            flat: None,
+        }
+    };
+    if let Work::Transfer { flat, .. } = &mut work {
+        *flat = Some(from);
+    }
+    Ok(work)
 }
 
 /// The copy to the folder `dest` of `members`, all in the folder `base` of `archive`.
@@ -251,6 +300,7 @@ mod tests {
                 on_conflict: OnConflict::Skip,
                 answers: Vec::new(),
                 asked: Vec::new(),
+                flat: None,
             })
         );
         let server = to(&[(r"D:\x\b.txt", false)], r"\\nas", Mode::Copy);

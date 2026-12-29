@@ -254,6 +254,13 @@ export const dialogEdited = (shown: number) => intent<void>("dialog_edited", { s
  * @returns What the field is to hold: the same name, with the format's extension.
  */
 export const dialogFormat = (shown: number, text: string, format: PackFormat) => intent<string>("dialog_format", { shown, text, format });
+/**
+ * « Garder les sous-dossiers » checked or not, in the Copy or Move window opened from a flat view.
+ * @param shown - The window drawn (`DialogView.shown`).
+ * @param keep - Checked.
+ * @returns A promise settled once the state has it.
+ */
+export const dialogKeep = (shown: number, keep: boolean) => intent("dialog_keep", { shown, keep });
 
 /**
  * Échap, « Annuler », « Continuer les copies »: the operation window closes.

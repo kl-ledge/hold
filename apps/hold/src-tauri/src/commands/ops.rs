@@ -40,6 +40,16 @@ pub fn dialog_edited(app: AppHandle, shown: u64) {
     });
 }
 
+/// « Garder les sous-dossiers » checked or not in the Copy or Move window drawn with `shown`,
+/// opened from a flat view.
+#[tauri::command]
+pub fn dialog_keep(app: AppHandle, shown: u64, keep: bool) {
+    hub(&app).intent(move |core| {
+        core.dialog_keep(shown, keep);
+        Effects::default()
+    });
+}
+
 /// Another format chosen in the « Compresser » window drawn with `shown`, whose field holds `text`.
 /// Gives what the field is to hold: the same name, with the format's extension.
 #[tauri::command]

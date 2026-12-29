@@ -2336,6 +2336,22 @@ export type DialogKind =
 /** What a new archive is. */
 export type PackFormat = "zip" | "sevenZ" | "tarGz" | "tarZst";
 
+/** What the Copy or Move window opened from a flat view (Ctrl B) adds. */
+export interface FlatCopyView {
+  /** « Garder les sous-dossiers » is checked: never when the window opens. */
+  keep: boolean;
+  /** The line under it: which subfolders it makes again. */
+  help: string;
+  /** The first files, each with its subfolder (`2025\\Énergie`, `""` for one right in the folder). */
+  files: { name: string; folder: string }[];
+  /** `et 1 148 autres fichiers`, or `null`. */
+  more: string | null;
+  /** Two files of one name to one folder, when « demander » is chosen; or `null`. */
+  twins: string | null;
+  /** The last line otherwise. */
+  undo: string;
+}
+
 /** An operation window: its texts, its field, its buttons. */
 export interface DialogView {
   kind: DialogKind;
@@ -2365,6 +2381,8 @@ export interface DialogView {
   note: string | null;
   /** The names the note lists. */
   names: string[];
+  /** Copy or Move from a flat view: where each file goes and « Garder les sous-dossiers »; `null` in the others. */
+  flat: FlatCopyView | null;
   /** The window's own number, the same as long as it is open. */
   id: number;
   /** What the window says, as a number: sent back with the main button, which counts only for the window drawn. */

@@ -517,6 +517,7 @@ const DIALOG = (kind, title, text, button, more = {}) => ({
   danger: false,
   note: null,
   names: [],
+  flat: null,
   id: 1,
   shown: 1,
   ...more,

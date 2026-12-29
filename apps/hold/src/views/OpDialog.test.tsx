@@ -36,6 +36,7 @@ function copy(more: Partial<DialogView> = {}): DialogView {
     danger: false,
     note: null,
     names: [],
+    flat: null,
     id: 7,
     shown: 7,
     ...more,

@@ -21,8 +21,8 @@ use hold_core::ops::names;
 use hold_core::ops::queue::Lanes;
 use hold_core::ops::request::same_volume;
 use hold_core::ops::{
-    About, CheckFailed, CutCopy, Done, Failure, Mode, OnConflict, Outcome, Progress, Resolve,
-    Source, Stamp, Step, SyncCopy, Work,
+    About, CheckFailed, CutCopy, Done, Failure, FromFlat, Mode, OnConflict, Outcome, Progress,
+    Resolve, Source, Stamp, Step, SyncCopy, Work,
 };
 use hold_core::paste::Pasted;
 use hold_core::path;
@@ -107,6 +107,22 @@ impl OpSource for WinOps {
                 mode,
                 sources,
                 dest,
+                flat: Some(from),
+                on_conflict,
+                answers,
+                asked,
+                ..
+            } => run.transfer_flat(
+                *mode,
+                (sources, from),
+                dest,
+                (*on_conflict, &given(asked, answers)),
+            ),
+            Work::Transfer {
+                mode,
+                sources,
+                dest,
+                flat: None,
                 folder: _,
                 on_conflict,
                 answers,
@@ -660,65 +676,6 @@ fn split_existing(p: &Path) -> (PathBuf, String) {
     (dir, rest)
 }
 
-/// Adds what a part of an operation did, `part`, to what it did before. Every field is named: one
-/// added to [`Outcome`] does not compile until it is known what becomes of it here.
-fn merge(all: &mut Outcome, part: Outcome) {
-    let Outcome {
-        done,
-        failed,
-        cancelled,
-        fatal,
-        changed,
-        seen,
-        locked,
-        archive,
-        files,
-        unverified,
-        open_ended,
-        links,
-        links_named,
-        skipped,
-        no_streams,
-        copy,
-        program,
-        cut_kept,
-        verified,
-        kept_sources,
-        kept_old,
-        restarted,
-        absent,
-        send_back,
-        account,
-    } = part;
-    all.done.extend(done);
-    all.failed.extend(failed);
-    all.cancelled |= cancelled;
-    all.fatal = all.fatal.take().or(fatal);
-    all.changed += changed;
-    all.seen.extend(seen);
-    all.locked = all.locked.or(locked);
-    all.archive = all.archive.take().or(archive);
-    all.files += files;
-    all.unverified |= unverified;
-    all.open_ended |= open_ended;
-    all.links += links;
-    all.links_named.extend(links_named);
-    all.links_named.truncate(LINKS_NAMED);
-    all.skipped += skipped;
-    all.no_streams = all.no_streams.take().or(no_streams);
-    all.copy = all.copy.take().or(copy);
-    all.program |= program;
-    all.cut_kept |= cut_kept;
-    // (a server's: the disk's parts never set them)
-    all.verified |= verified;
-    all.kept_sources.extend(kept_sources);
-    all.kept_old.extend(kept_old);
-    all.restarted += restarted;
-    all.absent.extend(absent);
-    all.send_back = all.send_back.take().or(send_back);
-    all.account = all.account.take().or(account);
-}
-
 /// Whether all that is in `copy`, a file or a folder, is at `original` and reads: some of each file
 /// is read, for an error, or a file emptied since, is no original. A link is not followed, and is no
 /// original either. False once `stop` says so.
@@ -835,6 +792,22 @@ fn weight(p: &Path) -> (u64, u64) {
     (items, bytes)
 }
 
+/// What an operation in several parts weighs: where its first part is, of all of them and of the
+/// `more` items after them, and the items and bytes of each.
+fn span_of<'a>(parts: impl Iterator<Item = &'a [Source]>, more: u64) -> (Span, Vec<(u64, u64)>) {
+    let weights: Vec<(u64, u64)> = parts
+        .map(|sources| {
+            (sources.iter().map(|s| weight(&s.path))).fold((0, 0), |(i, b), (j, c)| (i + j, b + c))
+        })
+        .collect();
+    let span = Span {
+        all_bytes: weights.iter().map(|w| w.1).sum(),
+        all_items: weights.iter().map(|w| w.0).sum::<u64>() + more,
+        ..Span::default()
+    };
+    (span, weights)
+}
+
 /// One operation being carried out, and what it did so far.
 pub(super) struct Run<'a> {
     pub(super) on: &'a WinOps,
@@ -859,6 +832,8 @@ pub(super) struct Run<'a> {
     skips: bool,
     /// The files copied without their extra data so far (a synchronisation copies in several parts).
     no_streams: u64,
+    /// The person already let a move in several parts go without the files' extra data.
+    streams_let_go: bool,
 }
 
 impl<'a> Run<'a> {
@@ -876,6 +851,7 @@ impl<'a> Run<'a> {
             skipped: Arc::default(),
             skips: false,
             no_streams: 0,
+            streams_let_go: false,
         }
     }
 
@@ -1360,9 +1336,64 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// Copies or moves the files of a flat view (Ctrl B), each to the folder it goes to
+    /// ([`FromFlat::parts`]), as one operation. A folder that cannot be made fails its files, not
+    /// the others.
+    fn transfer_flat(
+        &mut self,
+        mode: Mode,
+        (sources, from): (&[Source], &FromFlat),
+        dest: &Path,
+        how: (OnConflict, &Given),
+    ) {
+        // (once for all of them)
+        if mode == Mode::Move && loses_streams(&existing(dest)) {
+            if !self.moves_without_streams(sources, dest) {
+                return;
+            }
+            self.streams_let_go = true;
+        }
+        match make_dirs(dest) {
+            Ok(Some(made)) => self.out.done.push(folder_made(made, dest)),
+            Ok(None) => {}
+            Err(e) => {
+                self.out.fatal = Some(code_text(e.raw_os_error().unwrap_or(0)));
+                return;
+            }
+        }
+        let parts = from.parts(sources, dest);
+        let (mut span, weights) = span_of(parts.iter().map(|p| &p.sources[..]), 0);
+        for (part, (items, bytes)) in parts.iter().zip(weights) {
+            if self.ctl.cancelled() || self.out.fatal.is_some() {
+                return;
+            }
+            self.whole = Some(span);
+            match make_dirs(&part.folder) {
+                Ok(made) => {
+                    if let Some(made) = made {
+                        self.out.done.push(folder_made(made, &part.folder));
+                    }
+                    let how = (part.rule(how.0), how.1);
+                    self.transfer_into(mode, &part.sources, &part.folder, how, false);
+                }
+                Err(e) => {
+                    let why = code_text(e.raw_os_error().unwrap_or(0));
+                    for s in &part.sources {
+                        self.fail(&s.name, &why);
+                    }
+                }
+            }
+            span.items += items;
+            span.bytes += bytes;
+        }
+    }
+
     /// Whether a move into `folder`, whose disk cannot keep the files' extra data, goes on: the
     /// person is asked when some have any, an agent refused.
     fn moves_without_streams(&mut self, sources: &[Source], folder: &Path) -> bool {
+        if self.streams_let_go {
+            return true;
+        }
         let paths: Vec<PathBuf> = sources.iter().map(|s| s.path.clone()).collect();
         let Some(with) = streams::with_streams(&paths, || self.ctl.cancelled()) else {
             self.out.cancelled = true;
@@ -1608,7 +1639,7 @@ impl<'a> Run<'a> {
     }
 
     fn merge(&mut self, other: Outcome) {
-        merge(&mut self.out, other);
+        crate::ops::merge(&mut self.out, other);
     }
 
     /// What has each name when its turn comes: an item that another replaced while the operation
@@ -1685,17 +1716,7 @@ impl<'a> Run<'a> {
             });
             groups[i].1.push(c.source.clone());
         }
-        let weights: Vec<(u64, u64)> = (groups.iter())
-            .map(|(_, sources)| {
-                (sources.iter().map(|s| weight(&s.path)))
-                    .fold((0, 0), |(i, b), (j, c)| (i + j, b + c))
-            })
-            .collect();
-        let mut span = Span {
-            all_bytes: weights.iter().map(|w| w.1).sum(),
-            all_items: weights.iter().map(|w| w.0).sum::<u64>() + bin.len() as u64,
-            ..Span::default()
-        };
+        let (mut span, weights) = span_of(groups.iter().map(|(_, s)| &s[..]), bin.len() as u64);
         for ((dest, sources), (items, bytes)) in groups.iter().zip(weights) {
             if self.ctl.cancelled() || self.out.fatal.is_some() {
                 return;
@@ -2505,8 +2526,8 @@ mod tests {
             account: (n == 1).then(|| r"\\nas\photos".into()),
         };
         let mut all = Outcome::default();
-        merge(&mut all, part(1));
-        merge(&mut all, part(2));
+        crate::ops::merge(&mut all, part(1));
+        crate::ops::merge(&mut all, part(2));
         let one = part(1);
         assert_eq!((all.done.len(), all.failed.len()), (2, 2));
         assert_eq!((all.changed, all.files, all.skipped), (2, 4, 6));
@@ -2664,6 +2685,7 @@ mod tests {
                 on_conflict: OnConflict::Ask,
                 answers: Vec::new(),
                 asked: Vec::new(),
+                flat: None,
             };
             let out = engine().run(&work, &ctl);
             out_of_bin(&out);
@@ -2822,6 +2844,7 @@ mod tests {
                         on_conflict: OnConflict::Ask,
                         answers: Vec::new(),
                         asked: Vec::new(),
+                        flat: None,
                     };
                     let case = format!("{mode:?} {far} {dotted}");
                     let out = engine().run(&work, &ctl);
@@ -2873,6 +2896,7 @@ mod tests {
                             on_conflict: OnConflict::Ask,
                             answers: Vec::new(),
                             asked: Vec::new(),
+                            flat: None,
                         };
                         let out = engine().run(&work, &ctl);
                         assert!(out.failed.is_empty() && out.fatal.is_none(), "{out:?}");
@@ -2954,6 +2978,7 @@ mod tests {
                 on_conflict: OnConflict::Replace,
                 answers: Vec::new(),
                 asked: Vec::new(),
+                flat: None,
             };
             let out = engine().run(&work, &ctl);
             assert_eq!(read("a.txt."), "encore");
@@ -2983,6 +3008,7 @@ mod tests {
                     on_conflict: OnConflict::Ask,
                     answers: Vec::new(),
                     asked: Vec::new(),
+                    flat: None,
                 };
                 engine().run(&work, &OpCtl::answering(|_| Vec::new()))
             };
@@ -3049,6 +3075,71 @@ mod tests {
             assert_eq!(told, ["parti.txt"]);
             assert_eq!(names(&right.join("sous")), ["a.txt"]);
             assert_eq!(names(&right), ["droite.txt", "sous"]);
+        }
+
+        /// F5 and F6 from a flat view: with « Garder les sous-dossiers », each file in its own
+        /// folder, made again, and one Ctrl Z takes it all back; without it, all in one folder, the
+        /// second of a name asked about once the first is there. « Remplacer » chosen beforehand
+        /// does not lose the first.
+        #[test]
+        fn the_files_of_a_flat_view_go_where_the_window_said() {
+            let b = Scratch::new("flat");
+            let (root, to) = (b.0.join("plat"), b.0.join("cible"));
+            let work = |mode, keep, on_conflict| {
+                let _ = std::fs::remove_dir_all(&root);
+                let _ = std::fs::remove_dir_all(&to);
+                let mut sources = Vec::new();
+                for (dir, name) in [
+                    ("a\\b", "x.txt"),
+                    ("c", "x.txt"),
+                    ("c", "y.txt"),
+                    ("", "z.txt"),
+                ] {
+                    let folder = path::join(&root, dir);
+                    std::fs::create_dir_all(&folder).unwrap();
+                    let file = folder.join(name);
+                    std::fs::write(&file, dir).unwrap();
+                    sources.push(source(&file));
+                }
+                Work::Transfer {
+                    mode,
+                    sources,
+                    dest: to.clone(),
+                    folder: true,
+                    on_conflict,
+                    answers: Vec::new(),
+                    asked: Vec::new(),
+                    flat: Some(FromFlat {
+                        root: root.clone(),
+                        keep,
+                    }),
+                }
+            };
+            for mode in [Mode::Copy, Mode::Move] {
+                let (out, asked) = asked_twice(&work(mode, true, OnConflict::Ask), |_| {});
+                assert!(out.fatal.is_none() && out.failed.is_empty(), "{out:#?}");
+                assert!(asked.is_empty(), "no name is taken: {asked:?}");
+                assert_eq!(names(&to), ["a", "c", "z.txt"]);
+                assert_eq!(names(&to.join("a").join("b")), ["x.txt"]);
+                assert_eq!(names(&to.join("c")), ["x.txt", "y.txt"]);
+                assert!(root.join("a").join("b").is_dir(), "its folders stay");
+                let steps = hold_core::ops::undo::inverse(&out.done, &out.seen);
+                let undo = engine().run(&Work::Steps(steps), &OpCtl::answering(|_| Vec::new()));
+                assert!(undo.failed.is_empty() && undo.changed == 0, "{undo:#?}");
+                assert!(!to.exists(), "what it made goes: {undo:#?}");
+                assert_eq!(names(&root.join("c")), ["x.txt", "y.txt"]);
+                out_of_bin(&undo);
+
+                let (out, asked) = asked_twice(&work(mode, false, OnConflict::Ask), |_| {});
+                assert_eq!(asked, [["x.txt"]], "the usual question, for the second");
+                assert_eq!(names(&to), ["x.txt", "y.txt", "z.txt"]);
+                assert_eq!(std::fs::read_to_string(to.join("x.txt")).unwrap(), "c");
+                out_of_bin(&out);
+
+                let (out, asked) = asked_twice(&work(mode, false, OnConflict::Replace), |_| {});
+                assert!(asked.is_empty() && out.failed.is_empty(), "{out:#?}");
+                assert_eq!(names(&to), ["x (2).txt", "x.txt", "y.txt", "z.txt"]);
+            }
         }
 
         /// A file that became a folder since it was shown, and the reverse, stay: all that a folder
@@ -3165,6 +3256,7 @@ mod tests {
                 on_conflict: OnConflict::Ask,
                 answers: Vec::new(),
                 asked: Vec::new(),
+                flat: None,
             }
         }
 
@@ -3242,6 +3334,7 @@ mod tests {
                         there: stamp_of(&dest.join("a.txt")).unwrap(),
                     })
                     .collect(),
+                flat: None,
             };
             let asked = Arc::new(Mutex::new(Vec::new()));
             let (told, again) = (asked.clone(), Arc::new(Mutex::new(work.clone())));
@@ -4019,6 +4112,7 @@ mod tests {
                 on_conflict: OnConflict::Replace,
                 answers: Vec::new(),
                 asked: Vec::new(),
+                flat: None,
             };
             let ctl = OpCtl::answering(|_| Vec::new());
             let out = engine().run(&work, &ctl);
@@ -4858,6 +4952,7 @@ mod tests {
                     on_conflict: OnConflict::Replace,
                     answers: Vec::new(),
                     asked: Vec::new(),
+                    flat: None,
                 };
                 let run = |work: &Work| engine().run(work, &OpCtl::answering(|_| Vec::new()));
                 let out = run(&work);
@@ -4991,6 +5086,7 @@ mod tests {
                     on_conflict: OnConflict::KeepBoth,
                     answers: Vec::new(),
                     asked: Vec::new(),
+                    flat: None,
                 };
                 engine().run(&work, &OpCtl::answering_as(quiet, |_| Vec::new()))
             };
@@ -5164,6 +5260,7 @@ mod tests {
                 on_conflict,
                 answers: Vec::new(),
                 asked: Vec::new(),
+                flat: None,
             };
             refusing(&[(&at("cible"), "WD,AD")], || {
                 let out = quietly(work(&["a.txt", "plein", "avec-lien"], OnConflict::Ask));
@@ -5210,6 +5307,7 @@ mod tests {
                     on_conflict: OnConflict::Ask,
                     answers: Vec::new(),
                     asked: Vec::new(),
+                    flat: None,
                 });
                 assert!(out.failed.is_empty() && out.fatal.is_none(), "{out:?}");
                 assert_eq!(out.done.len(), 1, "{out:?}");
@@ -5275,6 +5373,7 @@ mod tests {
                     on_conflict: OnConflict::Ask,
                     answers: Vec::new(),
                     asked: Vec::new(),
+                    flat: None,
                 },
                 &OpCtl::answering(|_| panic!("nothing is taken")),
             );

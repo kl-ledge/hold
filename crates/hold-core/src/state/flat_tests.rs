@@ -569,3 +569,233 @@ fn ctrl_b_stays_reserved_until_the_view_is_real() {
         );
     }
 }
+
+/// `D:\Factures` flat: two files of one name, a third beside one of them, one of its own; the
+/// first three marked.
+fn invoices() -> Core {
+    let mut core = listed(r"D:\Factures", vec![dir("2025"), dir("2026")]);
+    let mut served = Served::default();
+    let fx = act(&mut core, Action::FlatView);
+    served.serve(&mut core, &fx);
+    let run = run_of(&core);
+    arrive(
+        &mut core,
+        &mut served,
+        run,
+        vec![
+            found(r"D:\Factures\2025\Énergie\contrat.pdf", 10),
+            found(r"D:\Factures\2026\Garanties\contrat.pdf", 20),
+            found(r"D:\Factures\2026\Garanties\lave-linge.pdf", 30),
+            found(r"D:\Factures\a.txt", 1),
+        ],
+    );
+    core
+}
+
+fn mark_invoices(core: &mut Core) {
+    act(core, Action::MarkAll);
+    on(core, "a.txt");
+    act(core, Action::Mark);
+    assert_eq!(tab_view(core).marked, 3);
+}
+
+/// The work F5 or F6 starts toward `dest`, « Garder les sous-dossiers » as `keep`.
+fn started(core: &mut Core, action: Action, dest: &str, keep: bool) -> crate::ops::Work {
+    act(core, action);
+    if keep {
+        core.dialog_keep(core.dialog_shown(), true);
+        assert!(core.snapshot().dialog.unwrap().flat.unwrap().keep);
+    }
+    let fx = core.dialog_submit(
+        dest,
+        crate::ops::OnConflict::Ask,
+        false,
+        core.dialog_shown(),
+    );
+    let fx = super::ops_tests::looked(core, fx);
+    fx.ops.into_iter().next().expect("an operation").work
+}
+
+/// Where each source goes, in the order the engine carries them.
+fn places(work: &crate::ops::Work) -> Vec<(String, String)> {
+    let crate::ops::Work::Transfer {
+        sources,
+        dest,
+        flat: Some(from),
+        ..
+    } = work
+    else {
+        panic!("{work:?}")
+    };
+    (from.parts(sources, dest).into_iter())
+        .flat_map(|part| {
+            let folder = part.folder;
+            part.sources.into_iter().map(move |s| {
+                assert!(!s.name.contains('\\'), "its name alone: {}", s.name);
+                (folder.to_string_lossy().into_owned(), s.name)
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn f5_from_a_flat_view_says_where_each_file_goes() {
+    let mut core = invoices();
+    mark_invoices(&mut core);
+    act(&mut core, Action::CopyToOther);
+    let d = core.snapshot().dialog.expect("the window");
+    assert_eq!(
+        (d.title.as_str(), d.text.as_str()),
+        ("Copier 3 fichiers", "Vers")
+    );
+    let flat = d.flat.expect("from a flat view");
+    assert!(!flat.keep, "unchecked at each opening");
+    let mut files: Vec<(&str, &str)> = (flat.files.iter())
+        .map(|f| (f.name.as_str(), f.folder.as_str()))
+        .collect();
+    files.sort_unstable();
+    assert_eq!(
+        files,
+        [
+            ("contrat.pdf", r"2025\Énergie"),
+            ("contrat.pdf", r"2026\Garanties"),
+            ("lave-linge.pdf", r"2026\Garanties"),
+        ]
+    );
+    assert_eq!(
+        flat.help,
+        r"Recrée « 2025\Énergie », « 2026\Garanties »… dans le dossier de destination. Décoché, tous les fichiers vont au même endroit."
+    );
+    assert_eq!(
+        flat.twins.as_deref(),
+        Some(
+            "Deux fichiers s'appellent « contrat.pdf » : la file des copies posera la question habituelle pour le second."
+        )
+    );
+    assert_eq!(
+        flat.undo,
+        "Les copies passent par la file des copies ; Ctrl Z les défait."
+    );
+    assert_eq!(flat.more, None);
+    // checked, then opened again: unchecked
+    core.dialog_keep(d.shown, true);
+    core.dialog_cancel(d.shown);
+    act(&mut core, Action::MoveToOther);
+    let d = core.snapshot().dialog.expect("the window");
+    assert_eq!(d.title, "Déplacer 3 fichiers");
+    assert!(!d.flat.unwrap().keep);
+}
+
+#[test]
+fn a_usual_copy_has_no_subfolders_to_keep() {
+    let mut core = listed(r"D:\x", vec![file("a.txt", 1)]);
+    on(&mut core, "a.txt");
+    act(&mut core, Action::CopyToOther);
+    let d = core.snapshot().dialog.expect("the window");
+    assert_eq!(d.title, "Copier");
+    assert!(d.flat.is_none());
+    core.dialog_keep(d.shown, true);
+    assert!(core.snapshot().dialog.unwrap().flat.is_none());
+}
+
+#[test]
+fn unchecked_every_file_goes_to_one_folder_checked_to_its_own() {
+    let mut core = invoices();
+    mark_invoices(&mut core);
+    let work = started(&mut core, Action::CopyToOther, r"E:\x", false);
+    let to = places(&work);
+    assert!(to.iter().all(|(folder, _)| folder == r"E:\x"));
+    assert_eq!(to[2].1, "contrat.pdf", "the second of the name comes last");
+    assert_eq!(tab_view(&core).marked, 0, "the marks go");
+
+    let mut core = invoices();
+    mark_invoices(&mut core);
+    let work = started(&mut core, Action::MoveToOther, r"E:\x", true);
+    let mut to = places(&work);
+    to.sort();
+    let to: Vec<(&str, &str)> = to.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    assert_eq!(
+        to,
+        [
+            (r"E:\x\2025\Énergie", "contrat.pdf"),
+            (r"E:\x\2026\Garanties", "contrat.pdf"),
+            (r"E:\x\2026\Garanties", "lave-linge.pdf"),
+        ]
+    );
+    // what waits to be deleted for good is looked up at those places
+    let items = [PathBuf::from(r"E:\x\2025\Énergie\contrat.pdf")];
+    assert!(
+        work.touched()
+            .hits(&crate::ops::touched::Awaited::new(&items))
+            .is_some()
+    );
+}
+
+#[test]
+fn keeping_the_subfolders_in_the_same_folder_copies_beside_and_moves_nothing() {
+    let mut core = invoices();
+    on(&mut core, "lave-linge.pdf");
+    let work = started(&mut core, Action::CopyToOther, r"D:\Factures", true);
+    assert!(matches!(work, crate::ops::Work::Duplicate { .. }));
+    act(&mut core, Action::MoveToOther);
+    let shown = core.dialog_shown();
+    core.dialog_keep(shown, true);
+    let fx = core.dialog_submit(r"D:\Factures", crate::ops::OnConflict::Ask, false, shown);
+    assert!(fx.ops.is_empty());
+    assert_eq!(
+        core.snapshot().dialog.unwrap().refusal.as_deref(),
+        Some("Ces éléments sont déjà dans ce dossier.")
+    );
+    // (its own subfolder given as destination, checked: made again in it)
+    core.dialog_cancel(shown);
+    let work = started(
+        &mut core,
+        Action::CopyToOther,
+        r"D:\Factures\2026\Garanties",
+        true,
+    );
+    assert_eq!(
+        places(&work)[0].0,
+        r"D:\Factures\2026\Garanties\2026\Garanties"
+    );
+}
+
+#[test]
+fn one_ctrl_z_undoes_the_whole_copy_and_the_folders_it_made() {
+    use crate::ops::{Done, Outcome, Step, Work};
+    let mut core = invoices();
+    mark_invoices(&mut core);
+    act(&mut core, Action::CopyToOther);
+    let shown = core.dialog_shown();
+    core.dialog_keep(shown, true);
+    let fx = core.dialog_submit(r"E:\x", crate::ops::OnConflict::Ask, false, shown);
+    let fx = super::ops_tests::looked(&mut core, fx);
+    assert_eq!(fx.ops.len(), 1, "one operation");
+    let to = r"E:\x\2025\Énergie\contrat.pdf";
+    core.on_op_done(
+        fx.ops[0].id,
+        Outcome {
+            done: vec![
+                Done::Unpacked {
+                    path: r"E:\x\2025".into(),
+                    made: Vec::new().into(),
+                },
+                Done::Copied {
+                    from: r"D:\Factures\2025\Énergie\contrat.pdf".into(),
+                    to: to.into(),
+                    made: None,
+                },
+            ],
+            ..Outcome::default()
+        },
+    );
+    let fx = act(&mut core, Action::Undo);
+    let Work::Steps(steps) = &fx.ops[0].work else {
+        panic!("{:?}", fx.ops[0].work)
+    };
+    assert!(matches!(&steps[0], Step::Recycle(p, _) if p == Path::new(to)));
+    assert!(
+        matches!(&steps[1], Step::RecycleMade { path, .. } if path == Path::new(r"E:\x\2025")),
+        "the folder after what is in it"
+    );
+}

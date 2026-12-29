@@ -411,6 +411,60 @@ pub fn transfer_prompt(mode: Mode, sources: &[Source]) -> String {
     }
 }
 
+/// The Copy and Move windows' title from a flat view: `Copier 3 fichiers`.
+pub fn flat_title(mode: Mode, n: usize) -> String {
+    let verb = match mode {
+        Mode::Copy => "Copier",
+        Mode::Move => "Déplacer",
+    };
+    format!("{verb} {}", counted(n, "fichier", "fichiers"))
+}
+
+/// The line under « Garder les sous-dossiers »: `Recrée « 2025\Énergie », « 2026\Garanties »…
+/// dans le dossier de destination. Décoché, tous les fichiers vont au même endroit.` `folders`:
+/// the first subfolders of the files, two at most.
+pub fn keep_help(folders: &[String]) -> String {
+    let made = match folders {
+        [] => "Recrée les sous-dossiers".to_string(),
+        [one] => format!("Recrée « {one} »"),
+        [one, two, ..] => format!("Recrée « {one} », « {two} »…"),
+    };
+    format!(
+        "{made} dans le dossier de destination. Décoché, tous les fichiers vont au même endroit."
+    )
+}
+
+/// `n` files of the name `name` go to one folder: the queue asks for those after the first.
+pub fn twins(name: &str, n: usize) -> String {
+    match n {
+        2 => format!(
+            "Deux fichiers s'appellent « {name} » : la file des copies posera la question \
+             habituelle pour le second."
+        ),
+        _ => format!(
+            "{} fichiers s'appellent « {name} » : la file des copies posera la question \
+             habituelle pour les suivants.",
+            count_fr(n as u64)
+        ),
+    }
+}
+
+/// The last line of the Copy and Move windows from a flat view.
+pub fn flat_undo(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Copy => "Les copies passent par la file des copies ; Ctrl Z les défait.",
+        Mode::Move => "Les déplacements passent par la file des copies ; Ctrl Z les défait.",
+    }
+}
+
+/// What follows the files the window names: `et 1 148 autres fichiers`.
+pub fn more_files(n: usize) -> String {
+    match n {
+        1 => "et 1 autre fichier".to_string(),
+        n => format!("et {} autres fichiers", count_fr(n as u64)),
+    }
+}
+
 /// The « Compresser » window's text: `Compresser « photos » dans :`.
 pub fn compress_prompt(sources: &[Source]) -> String {
     match sources {
@@ -800,6 +854,7 @@ mod tests {
             on_conflict: OnConflict::Ask,
             answers: Vec::new(),
             asked: Vec::new(),
+            flat: None,
         }
     }
 
