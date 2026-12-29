@@ -44,7 +44,7 @@ Nommez Hold dans vos demandes (« avec hold, range… ») : sinon, l’agent peu
 
 ## Ce que les agents peuvent faire
 
-Vingt et un outils :
+Vingt-trois outils :
 
 | Outil | Ce qu’il fait | Votre réponse |
 |---|---|---|
@@ -64,6 +64,8 @@ Vingt et un outils :
 | `create_folder` | Crée un dossier ; refusé si le nom est pris | non |
 | `compress` | Crée une archive .zip, .7z, .tar.gz ou .tar.zst ; un nom pris donne `photos (2).zip` | non |
 | `extract` | Extrait des archives entières | si un nom est pris ou si la place manque |
+| `test_archive` | Lit une archive entière et vérifie qu’elle est en bon état, avant de mettre les originaux à la corbeille par exemple ; dit quand le format ne permet pas d’en être sûr | non |
+| `tags` | Lit vos étiquettes de couleur, en met et en retire | non |
 | `recycle` | Met à la corbeille | non |
 | `delete_permanently` | Demande une suppression définitive | **toujours** |
 | `operation` | Dit où en est une de ses opérations | non |
@@ -125,6 +127,7 @@ Quand un agent part, ses questions sont retirées et ses autres opérations vont
 - **`folder_sizes`** : au-delà du temps donné, la réponse est partielle, et le dit. Elle compte les fichiers cachés, ne suit pas les liens, et refuse la racine d’une distribution WSL, qui contient aussi les lecteurs de Windows.
 - **`search_names`** ne voit pas ce que l’index laisse de côté (`AppData`, `node_modules`, `.git`, le réseau, les fichiers de WSL). `search_files` y va, plus lentement.
 - **Archives** : un agent n’y écrit pas, et une archive à mot de passe échoue.
+- **Étiquettes** : ce qu’un agent change se voit tout de suite dans Hold, mais ne s’annule ni au panneau ni par Ctrl Z ; l’agent reçoit les étiquettes d’avant et peut les remettre. Il ne renomme pas vos couleurs. Dans WSL, `a` et `A` partagent leurs étiquettes. Un élément atteint par une jonction n’a pas celles mises sous son vrai chemin.
 - **Liens** : une copie laisse de côté les liens symboliques et les jonctions, et le dit.
 
 ## Si cela ne marche pas

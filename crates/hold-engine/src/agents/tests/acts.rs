@@ -1384,3 +1384,143 @@ fn a_name_windows_misreads_is_not_changed() {
     let same = [("b.txt", "c.txt"), ("notes.", "notes.")];
     agent.done(&r, rename_many(r"D:\finales", &same, false));
 }
+
+fn test(archive: &str) -> Request {
+    let archive = archive.into();
+    Request::TestArchive { archive }
+}
+
+#[test]
+fn an_archive_is_tested_and_what_it_proves_is_told() {
+    let r = rig();
+    let mut agent = r.agent();
+    r.fake.behave(|_, _| Outcome {
+        files: 12,
+        unverified: true,
+        unread: 3,
+        ..Outcome::default()
+    });
+    let (id, undoable) = agent.started(test(r"D:\x\docs.zip"));
+    assert!(!undoable);
+    let op = agent.operation(id, 60);
+    let tested = Tested {
+        files: 12,
+        unverified: true,
+        open_ended: false,
+        unread: 3,
+    };
+    assert_eq!((op.state, op.tested), (AgentOpState::Done, Some(tested)));
+    let archives = vec![r"D:\x\docs.zip".into()];
+    assert_eq!(r.fake.works(), [Work::Check { archives }]);
+    // another operation tests nothing
+    let (_, op) = agent.done(&r, rename(r"D:\x\a.txt", "z.txt"));
+    assert_eq!(op.tested, None);
+    for path in [r"D:\x\sous", r"D:\x\absent.zip", ""] {
+        agent.refused(test(path));
+    }
+    // testing it would download it
+    let said = agent.refused(test(r"D:\x\nuage.zip"));
+    assert!(said.contains("en ligne seulement"), "{said}");
+}
+
+fn tag(paths: &[&str], add: &[TagColor], remove: &[TagColor]) -> Request {
+    Request::ChangeTags {
+        paths: all(paths),
+        add: add.to_vec(),
+        remove: remove.to_vec(),
+    }
+}
+
+fn tags(paths: &[&str], under: Option<&str>, colors: &[TagColor]) -> Request {
+    Request::Tags {
+        paths: all(paths),
+        under: under.map(String::from),
+        colors: colors.to_vec(),
+        offset: 0,
+        max: 10,
+    }
+}
+
+/// The paths tagged and their colours.
+#[track_caller]
+fn tagged(agent: &mut Client, body: Request) -> Vec<(String, Vec<TagColor>, bool)> {
+    match agent.ask(body) {
+        Reply::Tags { items, total, .. } => {
+            assert_eq!(items.len(), total as usize);
+            (items.into_iter())
+                .map(|t| (t.path, t.tags, t.gone))
+                .collect()
+        }
+        other => panic!("no tags: {other:?}"),
+    }
+}
+
+#[test]
+fn tags_are_changed_then_read() {
+    use TagColor::{Blue, Green, Red};
+    let r = rig();
+    let mut agent = r.agent();
+    let (a, b) = (r"D:\x\a.txt", r"D:\x\b.txt");
+    let told = |changed, before: &[(&str, &[TagColor])]| Reply::TagsChanged {
+        changed,
+        before: (before.iter())
+            .map(|(path, tags)| TaggedItem {
+                path: path.to_string(),
+                tags: tags.to_vec(),
+                gone: false,
+            })
+            .collect(),
+    };
+    assert_eq!(agent.ask(tag(&[a], &[Red, Blue], &[])), told(1, &[]));
+    let reply = agent.ask(tag(&[a, b], &[Green], &[Red]));
+    assert_eq!(reply, told(2, &[(a, &[Red, Blue])]));
+    let own = |path: &str, tags: &[TagColor]| (path.to_string(), tags.to_vec(), false);
+    let all = [own(a, &[Green, Blue]), own(b, &[Green])];
+    assert_eq!(tagged(&mut agent, tags(&[], None, &[])), all);
+    assert_eq!(
+        tagged(&mut agent, tags(&[], Some(r"D:\x"), &[Blue])),
+        all[..1]
+    );
+    assert_eq!(tagged(&mut agent, tags(&[b], None, &[])), all[1..]);
+    assert!(tagged(&mut agent, tags(&[], Some(r"E:\"), &[])).is_empty());
+    // the person sees the same, whose names are theirs
+    r.hub().intent_wait(|core| core.tag_rename(Red, "À relire"));
+    let Reply::Tags { names, .. } = agent.ask(tags(&[], None, &[])) else {
+        panic!("no tags")
+    };
+    assert_eq!(
+        (names.len(), &names[0]),
+        (6, &(Red, "À relire".to_string()))
+    );
+    // what is gone since is said
+    let gone = vec![PathBuf::from(r"D:\x\parti.txt")];
+    r.hub().intent_wait(move |core| {
+        core.agent_tag(&gone, &[Red], &[]);
+        Effects::default()
+    });
+    let parti = (r"D:\x\parti.txt".to_string(), vec![Red], true);
+    assert_eq!(tagged(&mut agent, tags(&[], None, &[Red])), [parti]);
+}
+
+#[test]
+fn tags_in_doubt_change_nothing() {
+    use TagColor::Red;
+    let r = rig();
+    let mut agent = r.agent();
+    let a = r"D:\x\a.txt";
+    for body in [
+        tag(&[a, r"D:\x\absent"], &[Red], &[]),
+        tag(&[a, r"D:\x\docs.zip\lisez.txt"], &[Red], &[]),
+        tag(&[a], &[Red], &[Red]),
+        tag(&[a], &[], &[]),
+        tag(&[], &[Red], &[]),
+        tag(&["a.txt"], &[Red], &[]),
+        tag(&[a; 201], &[Red], &[]),
+    ] {
+        agent.refused(body);
+    }
+    assert!(tagged(&mut agent, tags(&[], None, &[])).is_empty());
+    // a folder and what is in it, together
+    agent.ask(tag(&[r"D:\x\sous", r"D:\x\sous\c.txt"], &[Red], &[]));
+    assert_eq!(tagged(&mut agent, tags(&[], None, &[])).len(), 2);
+}

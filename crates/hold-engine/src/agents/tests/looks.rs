@@ -54,7 +54,7 @@ pub(super) fn doubles() -> Vec<Entry> {
 
 impl DupSource for Fake {
     fn facts(&self, file: &Path) -> Option<FileFacts> {
-        let online = file.ends_with("nuage.bin");
+        let online = file.to_string_lossy().contains("nuage");
         Some(FileFacts {
             size: 4,
             modified_ms: 1000,
