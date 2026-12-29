@@ -21,7 +21,6 @@ use hold_core::remote::{
     Connection, ConnectionId, ConnectionSettings, Health, Hop, Refusal, RemoteKind, Secret,
 };
 use hold_engine::remote::{Access, HopAccess, RemoteSource, Session};
-use hold_remote::ftp::Ftp;
 use hold_remote::sftp::{Sftp, Within};
 use russh::MethodKind;
 use russh::keys::PrivateKey;
@@ -710,23 +709,5 @@ fn reach_stops_at_the_bastion() {
         assert_eq!(reach(&scene).0, Err(refusal));
         assert!(scene.bastion.asked().is_empty());
         assert_eq!(scene.server.connections(), 0);
-    });
-}
-
-#[test]
-fn ftp_goes_through_no_bastion() {
-    timed(|| {
-        let mut scene = Scene::new("ftp.exemple.lan");
-        scene.connection.settings = ConnectionSettings::new(RemoteKind::Ftp);
-        if let ConnectionSettings::Ftp { host, port, .. } = &mut scene.connection.settings {
-            *host = "127.0.0.1".into();
-            *port = Some(scene.server.port());
-        }
-        let refusal = Refusal::Refused {
-            why: "pas de bastion pour ce type".into(),
-        };
-        assert_eq!(refused(Ftp.connect(&scene.access(), &mut |_| {})), refusal);
-        assert_eq!(scene.server.connections(), 0);
-        assert_eq!(scene.bastion.connections(), 0);
     });
 }

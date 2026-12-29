@@ -2850,6 +2850,8 @@ dependencies = [
  "http",
  "hyper-rustls",
  "hyper-util",
+ "russh",
+ "russh-sftp",
  "rustls",
  "sha2 0.10.9",
  "tauri-winres",

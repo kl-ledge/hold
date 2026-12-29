@@ -4,12 +4,15 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 ## Unreleased
 
-Agents compare folders and synchronise them with your yes, find duplicates, test archives and use the colour tags.
+S3 and FTP connections can go through an SSH bastion, FTP through the PC's proxy too, and agents compare folders and synchronise them with your yes, find duplicates, test archives and use the colour tags.
 
-Tried: the tests on Linux and on Windows, some of them on a real disk. Not tried with a real agent, on a real WSL folder, nor with OneDrive.
+Tried: the tests on Linux and on Windows, some of them on a real disk. S3 and FTP through a real OpenSSH bastion, in containers. Not tried with a real agent, on a real WSL folder, nor with OneDrive; nor a bucket or an FTP server behind a bastion or a proxy by hand in Hold's window.
 
 ### Features
 
+- « Passer par » in an S3 connection: a bucket that only a private network reaches opens through one of the bastions of Paramètres › Connexions. Every request to the service goes through it, never directly nor through the PC's proxy; signing in to an AWS account (SSO) goes as before. The secret key kept stays kept when the bastion changes
+- « Passer par » in an FTP connection too: its commands and its files go through the bastion, in passive mode
+- « Proxy » in an FTP connection: « Celui du PC » goes through the HTTP proxy of `HTTPS_PROXY`. Many proxies let the connection through and not the transfers, whose ports change: Hold tries one as it connects, and says so
 - agents: `compare_folders` compares two folders, by size and date, or by contents if asked; `find_duplicates` finds the files with the same content and the room to gain, and removes nothing. Both go on in Hold when they last longer than a call. An agent already open must be started again after the update
 - agents: `test_archive` reads a whole archive and says whether it is good, or what the format does not let it prove; `tags` reads the colour tags, and adds or takes them off when asked
 - agents: `sync_folders` brings a folder up to date from another, one way, both ways or as a mirror. Hold compares, then shows the whole plan in one window: nothing changes before your yes, and « Annuler » takes it back where there is a recycle bin; without one, the window says which old versions are erased
@@ -20,6 +23,7 @@ Tried: the tests on Linux and on Windows, some of them on a real disk. Not tried
 
 ### Known limits
 
+- SMB goes through no bastion; a `ProxyJump` of `~/.ssh/config` is not followed for S3 nor FTP: the bastion is chosen in the connection
 - agents: a tag an agent changes is not undone by Ctrl Z nor in the « Agents » panel; the agent is told the tags before
 - agents: the symbolic links of WSL may not be known as links when two folders are compared
 

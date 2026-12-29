@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
 import type { KeyBinding, SettingChange, SettingsView, ThemeView } from "../lib/snapshot";
@@ -73,19 +73,33 @@ test("the window opens on Général, with the sections at left and the bottom li
   expect([...nav.querySelectorAll("[data-section]")].map((b) => b.textContent)).toEqual([
     "Général",
     "Affichage",
-    "Volets et onglets",
-    "Connexions",
     "Barre latérale",
+    "Volets et onglets",
     "Favoris",
-    "Raccourcis clavier",
     "Copies",
     "Recherche et index",
-    "Ligne de commande",
     "Archives",
     "Visionneuse",
+    "Connexions",
+    "Raccourcis clavier",
+    "Ligne de commande",
     "À propos",
   ]);
   expect(screen.getByRole("status").textContent).toBe("Les changements sont enregistrés aussitôt.");
+});
+
+test("the sections stand by family, Général first without one; ↓ skips the titles", () => {
+  render(<SettingsWindow settings={settings} theme={theme} offered={["smb", "sftp"]} keptOld={[]} unsent={[]} />);
+  const nav = screen.getByRole("navigation", { name: "Rubriques des paramètres" });
+  expect([...nav.querySelectorAll(".hold-set-nav-family")].map((f) => f.textContent)).toEqual(["Apparence", "Fichiers", "Réseau", "Clavier", "Hold"]);
+  const network = within(nav).getByRole("group", { name: "Réseau" });
+  expect([...network.querySelectorAll(".hold-set-nav-name")].map((n) => n.textContent)).toEqual([
+    "Connexions",
+    "Modifications non renvoyées",
+    "Anciens fichiers gardés",
+  ]);
+  fireEvent.keyDown(nav.querySelector('[data-section="general"]')!, { key: "ArrowDown" });
+  expect(document.activeElement?.getAttribute("data-section")).toBe("display");
 });
 
 test("with SFTP offered, « Modifications non renvoyées » and « Anciens fichiers gardés » follow Connexions, with their counters", () => {
@@ -103,7 +117,7 @@ test("with SFTP offered, « Modifications non renvoyées » and « Anciens fichi
   render(<SettingsWindow settings={settings} theme={theme} offered={["smb", "sftp"]} keptOld={kept} unsent={[]} />);
   const nav = screen.getByRole("navigation", { name: "Rubriques des paramètres" });
   const names = [...nav.querySelectorAll("[data-section]")].map((b) => b.querySelector(".hold-set-nav-name")?.textContent);
-  expect(names.slice(3, 6)).toEqual(["Connexions", "Modifications non renvoyées", "Anciens fichiers gardés"]);
+  expect(names.slice(9, 12)).toEqual(["Connexions", "Modifications non renvoyées", "Anciens fichiers gardés"]);
   // a counter only where something waits
   expect(nav.querySelector('[data-section="keptOld"] .hold-set-nav-badge')?.textContent).toBe("2");
   expect(nav.querySelector('[data-section="unsent"] .hold-set-nav-badge')).toBeNull();
@@ -114,6 +128,40 @@ test("with SFTP offered, « Modifications non renvoyées » and « Anciens fichi
   expect(screen.getByText("Aucune modification non renvoyée.")).toBeTruthy();
   // (empty: no bottom line, as the maquette)
   expect(screen.getByRole("status").textContent).toBe("");
+});
+
+test.each([
+  ["general", []],
+  ["display", ["columns", "colorRules"]],
+  ["sidebar", ["sidebarSections"]],
+  ["panes", []],
+  ["favorites", ["favorites"]],
+  ["copies", []],
+  ["search", ["indexDrives", "indexExcluded"]],
+  ["archives", []],
+  ["viewer", ["editor"]],
+  ["commandLine", []],
+  ["about", []],
+])("%s: each group is a card under its title, its lists and editor under their labels", (id, tall) => {
+  const { container } = render(<SettingsWindow settings={settings} theme={theme} />);
+  fireEvent.click(container.querySelector(`[data-section="${id}"]`)!);
+  const rows = [...container.querySelectorAll<HTMLElement>(".hold-set-row")];
+  expect(rows.length).toBeGreaterThan(0);
+  expect([...container.querySelectorAll<HTMLElement>(".hold-set-row[data-tall]")].map((r) => r.dataset.row)).toEqual(tall);
+  // the rows, and the one across the block (the tags' names), in the card; the title above it
+  for (const row of container.querySelectorAll(".hold-set-row, .hold-set-wide")) expect(row.parentElement?.className).toBe("hold-set-card");
+  for (const title of container.querySelectorAll(".hold-set-block > h2")) expect(title.nextElementSibling?.className).toBe("hold-set-card");
+  expect(container.querySelector("main")?.getAttribute("data-page")).toBe("form");
+});
+
+test("Raccourcis clavier, Connexions and the SFTP lists keep the whole width", () => {
+  const { container } = render(<SettingsWindow settings={settings} theme={theme} offered={["smb", "sftp"]} keptOld={[]} unsent={[]} />);
+  const page = (id: string) => {
+    fireEvent.click(container.querySelector(`[data-section="${id}"]`)!);
+    return container.querySelector("main")?.getAttribute("data-page");
+  };
+  expect(["keys", "unsent", "keptOld"].map(page)).toEqual(["wide", "wide", "wide"]);
+  expect(page("connections")).toBe("connections");
 });
 
 test("a choice is sent at once", () => {
@@ -288,16 +336,16 @@ test("« Chercher un réglage » greys the sections without a match; Entrée ope
   const nav = screen.getByRole("navigation");
   expect([...nav.querySelectorAll("[data-unfound]")].map((b) => b.textContent)).toEqual([
     "Général",
-    "Volets et onglets",
-    "Connexions",
     "Barre latérale",
+    "Volets et onglets",
     "Favoris",
-    "Raccourcis clavier",
     "Copies",
     "Recherche et index",
-    "Ligne de commande",
     "Archives",
     "Visionneuse",
+    "Connexions",
+    "Raccourcis clavier",
+    "Ligne de commande",
     "À propos",
   ]);
   fireEvent.keyDown(field, { key: "Enter" });

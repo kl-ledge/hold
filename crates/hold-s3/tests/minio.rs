@@ -10,16 +10,19 @@
 //! of the same name as two rows, pages of 1 000, a creation that never replaces (`If-None-Match`),
 //! a rename by conditional copy, a big file in parts, a read resumed by range.
 
+#[path = "../../hold-remote/tests/common/mod.rs"]
+mod common;
+
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use hold_core::entry::{Entry, EntryKind};
 use hold_core::listing::ListError;
 use hold_core::remote::certificate::CertReason;
-use hold_core::remote::connection::{S3Access, S3Service};
+use hold_core::remote::connection::{S3Access, S3Service, SftpAuth};
 use hold_core::remote::{
-    Connection, ConnectionId, ConnectionSettings, Dates, Refusal, RemoteKind, Secret,
+    Connection, ConnectionId, ConnectionSettings, Dates, Hop, Refusal, RemoteKind, Secret,
 };
-use hold_engine::remote::{Access, Conditions, RemoteError, RemoteSource, Session};
+use hold_engine::remote::{Access, Conditions, HopAccess, RemoteError, RemoteSource, Session};
 use hold_s3::s3::S3;
 
 /// The S3 service of compose.yaml.
@@ -398,6 +401,68 @@ fn a_big_file_goes_up_in_parts_and_reads_back_from_a_range() {
     let from = 17 * 1024 * 1024;
     s.read(&path, from, &mut tail, &|| false).unwrap();
     assert_eq!(tail, big[from as usize..]);
+}
+
+/// The same MinIO by the name only the bastion of compose.yaml resolves.
+#[test]
+#[ignore = "needs MinIO: tools/remote-test/up.sh"]
+fn a_bucket_behind_a_bastion_lists_and_takes_a_big_file_both_ways() {
+    common::home();
+    let (_, b) = bucket("rebond");
+    let mut c = connection_at("http://s3:9000", &b);
+    c.bastion = Some("b1".into());
+    let key =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/remote-test/keys/cle");
+    let hop = Hop {
+        id: None,
+        name: "Bastion prod".into(),
+        host: "127.0.0.1".into(),
+        port: 2224,
+        user: "rebond".into(),
+        auth: SftpAuth::Key,
+        key: key.to_string_lossy().into_owned(),
+        remember: false,
+    };
+    let secret = secret();
+    let connect = |trust: Option<&str>| {
+        let access = Access {
+            hop: Some(HopAccess {
+                hop: &hop,
+                secret: None,
+                trust,
+            }),
+            ..Access::direct(&c, Some(&secret), None)
+        };
+        S3.connect(&access, &mut |_| {})
+    };
+    let trust = match connect(None).map(|_| ()) {
+        Err(Refusal::AtBastion { refusal, .. }) => match *refusal {
+            Refusal::UnknownHost { key, .. } => key,
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    };
+    let s = connect(Some(&trust)).unwrap_or_else(|e| panic!("trusted, then {e:?}"));
+    // (in parts, sent and read by several connections at a time)
+    let big: Vec<u8> = (0..(60 * 1024 * 1024u32))
+        .map(|i| (i % 251) as u8)
+        .collect();
+    let copies: Vec<_> = (0..3)
+        .map(|n| {
+            let (s, big, path) = (s.clone(), big.clone(), format!("/{b}/gros-{n}.bin"));
+            std::thread::spawn(move || {
+                assert_eq!(put(&*s, &path, &big).unwrap(), big.len() as u64);
+                let mut back = Vec::new();
+                s.read(&path, 0, &mut back, &|| false).unwrap();
+                assert!(back == big, "{path}");
+            })
+        })
+        .collect();
+    for copy in copies {
+        copy.join().unwrap();
+    }
+    let n = s.list(&format!("/{b}"), 1000, &|| false, &mut |_| {});
+    assert_eq!(n, Ok(3));
 }
 
 /// The S3 service of compose.yaml over HTTPS, its certificate signed by itself.
