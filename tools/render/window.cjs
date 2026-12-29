@@ -260,6 +260,11 @@ async function render(browser, base, shot) {
               : null;
           // Paramètres › Connexions: a connection's form as Rust writes it (states.cjs `connectionForms`)
           if (cmd === "connection_form") return snap.connectionForms?.[args.id] ?? null;
+          // « Passer par » and the bastions (states.cjs, `bastionScenes`)
+          if (cmd === "connection_route")
+            return { jump: args.form.host === "labo" && !args.form.bastion ? "rebond.exemple.fr" : null, gone: false, many: false, unread: false };
+          if (cmd === "bastion_form") return snap.bastionForms?.[args.id] ?? null;
+          if (cmd === "bastion_delete_question") return snap.bastionDelete ?? null;
           // the AWS profiles of an S3 connection's « Profil » (states.cjs `s3Profiles`; the mockup's « perso »)
           if (cmd === "s3_profiles") return snap.s3Profiles ?? ["default", "perso"];
           // the account Windows keeps for the share's server (« Mon compte Windows », A; states.cjs `serverKept`)
@@ -329,6 +334,14 @@ async function render(browser, base, shot) {
     if (shot.settingsAct?.key) await page.keyboard.press(shot.settingsAct.key);
     if (shot.settingsAct?.fill) await page.fill(shot.settingsAct.fill[0], shot.settingsAct.fill[1]);
     for (const k of shot.settingsAct?.press ?? []) await page.keyboard.press(k);
+    // (clicks one after the other, and fields filled, then what Rust publishes: the test of a bastion)
+    for (const [what, value] of shot.settingsAct?.steps ?? []) await (value === undefined ? page.click(what) : page.fill(what, value));
+    if (shot.settingsAct?.connections)
+      await page.evaluate((next) => window.__holdEmit("hold://snapshot", next), {
+        ...snapshot,
+        connections: { ...snapshot.connections, ...shot.settingsAct.connections },
+      });
+    if (shot.settingsAct?.steps) await page.waitForTimeout(200);
     // (scrolls an element to its end, to show what lies under a scrolling body)
     if (shot.settingsAct?.scrollEnd) await page.$eval(shot.settingsAct.scrollEnd, (e) => (e.scrollTop = e.scrollHeight));
     await page.mouse.move(width - 1, height - 1);

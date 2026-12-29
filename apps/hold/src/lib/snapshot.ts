@@ -1100,6 +1100,8 @@ export type SettingChange =
   | { key: "viewerEncoding"; value: ViewerEncoding }
   /** `{ searches: [], names: [] }` is Recherche et index's « Effacer » (Annuler gives them back). */
   | { key: "searchHistory"; value: SearchHistory }
+  /** The section « Bastions » of Paramètres › Connexions, folded by its title: kept without a last change, as `sidebarSectionFolded`. */
+  | { key: "bastionsFolded"; value: boolean }
   /** « Rétablir cette rubrique »: one step for Annuler; `last.change` is this too. */
   | { key: "reset"; value: SettingsSection }
   /** Only in `last.change`, never sent: what a change of Favoris did (`favoriteEdit`). Once `undone`, it stays this. */
@@ -1418,7 +1420,7 @@ export interface SettingsGo {
 }
 
 /** A field of the connection form a refusal goes under. */
-export type FormField = "name" | "host" | "port" | "user" | "share" | "address" | "key" | "group";
+export type FormField = "name" | "host" | "port" | "user" | "share" | "address" | "group";
 
 /** A refusal under a field of the form (« Ce nom est déjà pris. »), in coral; the form stays open. */
 export interface FieldError {

@@ -44,6 +44,7 @@ vi.mock("../lib/ipc", () => ({
       calls.push(["apply", id, form, password, forget]),
       Promise.resolve(answer.next)
     ),
+    connectionRoute: () => Promise.resolve({ jump: null, gone: false, many: false, unread: false }),
     connectionServerKept: (form: { share?: string }) => Promise.resolve(keptBy[form.share ?? ""] ?? null),
     connectionDuplicate: (id: string) => (calls.push(["duplicate", id]), Promise.resolve(duplicated.id)),
     connectionMove: (id: string, by: number) => (calls.push(["move", id, by]), Promise.resolve()),
