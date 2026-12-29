@@ -30,9 +30,13 @@ use crate::paths::{Caller, child, in_words, item_name, to_caller, to_windows};
 
 mod organize;
 mod pick;
+mod rename_many;
+mod sizes;
 
 use organize::OrganizeArgs;
 use pick::Told;
+use rename_many::RenameManyArgs;
+use sizes::FolderSizesArgs;
 
 /// The most items of a result, and how many without a `limit`.
 const MOST: u32 = 200;
@@ -479,6 +483,28 @@ impl Server {
     }
 
     #[tool(
+        description = "What takes room in a folder: its total size, then its biggest files and folders, each with all it holds, hidden ones included; links are not followed. It reads the disk and stops after timeout_s seconds with what it found.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn folder_sizes(
+        &self,
+        Parameters(args): Parameters<FolderSizesArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let timeout_s = args.timeout_s.clamp(1, LONGEST);
+        let request = |path: String| Request::FolderSizes {
+            path,
+            depth: args.depth.clamp(1, 3),
+            max: args.limit.clamp(1, MOST),
+            timeout_s,
+        };
+        result(match self.ask_at(&context, &args.path, request).await {
+            Ok(Reply::Sizes(sizes)) => Ok(self.sizes_text(timeout_s, sizes)),
+            other => Err(unexpected(other)),
+        })
+    }
+
+    #[tool(
         description = "Only when the person asks to see it: this brings Hold's window to the front.",
         annotations(
             read_only_hint = false,
@@ -594,6 +620,23 @@ impl Server {
         let request = to_windows(&args.path, &self.caller);
         let request = request.map(|path| Request::Rename { path, name });
         self.start(&context, request, How::default()).await
+    }
+
+    #[tool(
+        description = "Renames many files and folders of one folder in one operation, all of them or none: give renames, or a rule (names or match, with name, ext, find or casing). {\"folder\": \"/a\", \"match\": [\"*.jpg\"], \"name\": \"trip-[C]\", \"digits\": 3}. Refused whole when one name is not allowed or is taken: nothing is replaced and the person is asked nothing. preview gives the new names and renames nothing. Answers once it is over, or after 10 s, with an operation number for operation to follow; one undo takes it all back.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn rename_many(
+        &self,
+        Parameters(args): Parameters<RenameManyArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        self.renamed(&context, &args).await
     }
 
     #[tool(

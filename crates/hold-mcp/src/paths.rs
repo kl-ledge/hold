@@ -169,7 +169,7 @@ pub fn child(folder: &str, name: &str, caller: &Caller) -> Result<String, String
     let windows = matches!(caller, Caller::Windows);
     if ["", ".", ".."].contains(&name) || name.contains('/') || (windows && name.contains('\\')) {
         return Err(format!(
-            "names are those of items directly in from, not paths: {name:?} is not one."
+            "names are those of items directly in the folder, not paths: {name:?} is not one."
         ));
     }
     let name = if windows {

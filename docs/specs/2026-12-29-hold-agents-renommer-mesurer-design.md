@@ -24,7 +24,7 @@ Comparer des dossiers, chercher les doublons, les étiquettes, les serveurs (SFT
 ## `rename_many`
 
 - **Un dossier par appel** (`folder`), 10 000 éléments au plus.
-- **Des paires** : `renames`, une liste de `{from, to}`. **Ou une règle**, sur les fichiers pris par `match` ou les éléments donnés par `names` : les masques `name` et `ext` (`[N]`, `[E]`, `[C]`, `[P]`, `[Y]`, `[M]`, `[D]`), `find` et `replace` (`regex`, `case_sensitive`), `casing`, et le compteur `start`, `step`, `digits`. Donner les deux est refusé.
+- **Des paires** : `renames`, une liste de `{from, to}`. **Ou une règle**, sur les fichiers pris par `match` ou les éléments donnés par `names` : les masques `name` et `ext` (`[N]`, `[E]`, `[C]`, `[P]`, `[Y]`, `[M]`, `[D]`), `find` et `with` (`regex`, `case_sensitive` ; pas `replace` : aucun outil ne propose ce mot, qui ferait croire qu'on peut écraser un fichier), `casing`, et le compteur `start`, `step`, `digits`. Donner les deux est refusé.
 - `match` suit la règle de `copy` : ni dossiers, ni fichiers cachés. Le compteur suit l'ordre de `names`, puis celui des noms du dossier.
 - **Tout ou rien.** Un seul nom refusé (vide, interdit par Windows, en double, déjà pris) et rien n'est renommé ; la réponse nomme les dix premiers et leur raison. Deux noms peuvent s'échanger.
 - **`preview: true`** donne les nouveaux noms et les refus sans rien renommer : 200 au plus, les refus d'abord.
