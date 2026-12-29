@@ -656,3 +656,73 @@ fn test_goes_through() {
         assert!(core.snapshot().connections.sessions.is_empty());
     }
 }
+
+/// srv-interne's pane, open on `/srv` by `bastion`.
+fn on_private(bastion: Option<&str>) -> Core {
+    let (mut core, _) = behind(bastion, "");
+    let fx = go(&mut core, www("/srv"));
+    answer(&mut core, &fx, Ok(()));
+    core
+}
+
+fn ssh_config(core: &mut Core, config: &'static str) {
+    core.env.ssh_config = Arc::new(move || config.to_string());
+}
+
+fn terminal(core: &mut Core) -> Option<crate::terminal::Ssh> {
+    core.act(crate::keymap::Action::OpenTerminal, 10, 1)
+        .terminal
+        .map(|job| job.ssh.expect("ssh on the server"))
+}
+
+#[test]
+fn ctrl_alt_t_goes_through_the_bastion_chosen() {
+    let mut core = on_private(Some("b1"));
+    let ssh = terminal(&mut core).unwrap();
+    let hop = ssh.bastion.unwrap();
+    assert_eq!(
+        (hop.name.as_str(), hop.host.as_str()),
+        ("Bastion prod", "bastion.exemple.fr")
+    );
+}
+
+#[test]
+fn ctrl_alt_t_without_a_bastion_chosen_leaves_the_file_to_ssh() {
+    let mut core = on_private(None);
+    // a chain written since: ssh.exe follows it, Hold does not even read it
+    core.env.ssh_config = Arc::new(|| panic!("~/.ssh/config read"));
+    assert_eq!(terminal(&mut core).unwrap().bastion, None);
+    assert!(tab_view(&core).alert.is_none());
+}
+
+#[test]
+fn ctrl_alt_t_never_opens_a_terminal_that_would_go_direct() {
+    let said = |core: &mut Core| {
+        assert_eq!(terminal(core), None);
+        tab_view(core).alert.map(|a| a.text()).unwrap()
+    };
+    let mut core = on_private(Some("b1"));
+    set_bastions(&mut core, serde_json::json!([]));
+    assert_eq!(
+        said(&mut core),
+        "Le bastion de srv-interne n'existe plus : choisissez-en un autre dans la connexion."
+    );
+    let mut core = on_private(Some("b1"));
+    ssh_config(
+        &mut core,
+        "Host bastion.exemple.fr\n ProxyJump a.exemple.fr\n",
+    );
+    assert_eq!(
+        said(&mut core),
+        "~/.ssh/config fait passer srv-interne par plusieurs bastions : Hold n'en suit qu'un."
+    );
+    let mut core = on_private(Some("b1"));
+    let mut keyed = two_bastions();
+    keyed[0]["auth"] = "key".into();
+    keyed[0]["key"] = "C:\\clés\\a\"b".into();
+    set_bastions(&mut core, keyed);
+    assert_eq!(
+        said(&mut core),
+        "Clé du bastion Bastion prod introuvable : C:\\clés\\a\"b"
+    );
+}

@@ -222,7 +222,12 @@ impl Core {
                 // (a terminal cannot start inside an archive: beside it; nor in results; nor on
                 // a server, where SFTP's is `ssh` and the local folder one of the history)
                 let (dir, ssh) = match self.remote_terminal(p, t) {
-                    Some(remote) => remote,
+                    Some(Ok(remote)) => remote,
+                    // (a bastion chosen that cannot be gone through: no terminal at all)
+                    Some(Err(alert)) => {
+                        self.tab_mut(p, t).alert = alert;
+                        return fx;
+                    }
                     None => (results.unwrap_or_else(|| self.disk_folder(p, t)), None),
                 };
                 let chosen = self.prefs.command_line.terminal.as_ref();
@@ -2009,15 +2014,18 @@ impl Core {
     }
 }
 
+/// Where Ctrl Alt T's terminal of a remote pane starts, and its `ssh` (SFTP).
+type RemoteTerminal = (PathBuf, Option<crate::terminal::Ssh>);
+
 impl Core {
     /// Ctrl Alt T on a remote pane: the local folder the terminal starts in (the last local one
     /// of the tab's history, else the other pane's, else none: empty) and, on SFTP, `ssh` on
-    /// its server in its folder. `None` on a local pane.
-    fn remote_terminal(
-        &self,
-        p: usize,
-        t: usize,
-    ) -> Option<(PathBuf, Option<crate::terminal::Ssh>)> {
+    /// its server in its folder, through the bastion chosen for it. `None` on a local pane.
+    ///
+    /// # Errors
+    ///
+    /// The alert line of a bastion chosen that cannot be gone through: nothing is to open.
+    fn remote_terminal(&self, p: usize, t: usize) -> Option<Result<RemoteTerminal, Option<Alert>>> {
         use crate::remote::connection::SftpAuth;
         use crate::remote::{ConnectionSettings, RemoteKind, RemoteLocation};
         let at = RemoteLocation::from_path(self.tab(p, t).path())?;
@@ -2031,29 +2039,42 @@ impl Core {
             .map(Path::to_path_buf)
             .or(other.filter(|path| local(path)))
             .unwrap_or_default();
-        let ssh = match (
-            at.kind,
-            self.any_connection(at.connection).map(|c| &c.settings),
-        ) {
-            (
-                RemoteKind::Sftp,
-                Some(ConnectionSettings::Sftp {
+        let ssh = match (at.kind, self.any_connection(at.connection)) {
+            (RemoteKind::Sftp, Some(c)) => {
+                let ConnectionSettings::Sftp {
                     host,
                     port,
                     user,
                     auth,
                     key,
-                }),
-            ) => Some(crate::terminal::Ssh {
-                host: host.clone(),
-                port: *port,
-                user: user.clone(),
-                key: (*auth == SftpAuth::Key && !key.is_empty()).then(|| key.clone()),
-                dir: at.path.clone(),
-            }),
+                } = &c.settings
+                else {
+                    return Some(Ok((dir, None)));
+                };
+                // (none chosen: `~/.ssh/config` is `ssh`'s to follow, not even read here)
+                let way = match &c.bastion {
+                    Some(_) => (self.route_of(c))
+                        .and_then(|hop| hop.map(crate::terminal::writable).transpose()),
+                    None => Ok(None),
+                };
+                let bastion = match way {
+                    Ok(bastion) => bastion,
+                    Err(refusal) => {
+                        return Some(Err(crate::remote::session::refusal_alert(&refusal, c)));
+                    }
+                };
+                Some(crate::terminal::Ssh {
+                    host: host.clone(),
+                    port: *port,
+                    user: user.clone(),
+                    key: (*auth == SftpAuth::Key && !key.is_empty()).then(|| key.clone()),
+                    dir: at.path.clone(),
+                    bastion,
+                })
+            }
             _ => None,
         };
-        Some((dir, ssh))
+        Some(Ok((dir, ssh)))
     }
 }
 

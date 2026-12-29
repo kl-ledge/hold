@@ -132,18 +132,7 @@ impl Bastion {
 
     /// `alice@bastion.exemple.fr`, `:2222` when not 22, an IPv6 host in brackets.
     pub fn address(&self) -> String {
-        let mut out = String::new();
-        if !self.user.is_empty() {
-            out = format!("{}@", self.user);
-        }
-        match self.host.contains(':') {
-            true => out.push_str(&format!("[{}]", self.host)),
-            false => out.push_str(&self.host),
-        }
-        if self.port != 22 {
-            out.push_str(&format!(":{}", self.port));
-        }
-        out
+        address(&self.user, &self.host, self.port)
     }
 
     /// The user, host and port of `utilisateur@hôte:port` as typed; no user: empty; no port:
@@ -198,6 +187,23 @@ impl Bastion {
             None => Ok((user.to_string(), host.to_string(), port)),
         }
     }
+}
+
+/// `user@host:port` as `ssh -J` reads it: no user, no `@`; port 22 not written; an IPv6 host
+/// in brackets.
+pub(crate) fn address(user: &str, host: &str, port: u16) -> String {
+    let mut out = String::new();
+    if !user.is_empty() {
+        out = format!("{user}@");
+    }
+    match host.contains(':') {
+        true => out.push_str(&format!("[{host}]")),
+        false => out.push_str(host),
+    }
+    if port != 22 {
+        out.push_str(&format!(":{port}"));
+    }
+    out
 }
 
 /// A refusal under « Adresse ».

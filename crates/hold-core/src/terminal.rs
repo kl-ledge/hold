@@ -9,6 +9,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::remote::connection::SftpAuth;
+use crate::remote::{Hop, Refusal};
 use crate::settings::{Shell, Terminal, TerminalHost};
 
 /// What this PC has, found by `hold-win` (Windows Terminal and PowerShell 7 on the `PATH` or
@@ -191,6 +193,53 @@ pub struct Ssh {
     pub key: Option<String>,
     /// The folder on the server, from `/`.
     pub dir: String,
+    /// The bastion chosen in Hold, which `ssh` is told to go through. A `ProxyJump` of
+    /// `~/.ssh/config` is not given: `ssh` follows it by itself.
+    pub bastion: Option<Hop>,
+}
+
+/// The key `ssh` is told to sign in to `hop` with; `None` when it takes none from Hold.
+fn hop_key(hop: &Hop) -> Option<&str> {
+    (hop.auth == SftpAuth::Key && !hop.key.is_empty()).then_some(hop.key.as_str())
+}
+
+/// `hop` if [`ssh_command`] can write it: its key path goes between double quotes in a
+/// `ProxyCommand`, which a quote or a control character would leave.
+///
+/// # Errors
+///
+/// The bastion's key is not found.
+pub fn writable(hop: Hop) -> Result<Hop, Refusal> {
+    match hop_key(&hop) {
+        Some(key) if key.contains(|c: char| c == '"' || c.is_control()) => {
+            Err(Refusal::AtBastion {
+                name: hop.name.clone(),
+                address: format!("{}:{}", hop.host, hop.port),
+                refusal: Box::new(Refusal::KeyNotFound { path: key.into() }),
+            })
+        }
+        _ => Ok(hop),
+    }
+}
+
+/// `ssh`'s options to go through `hop`. `-J` takes no key: with one, a `ProxyCommand`, in one
+/// argument, where `ssh` reads `%` (the key's is doubled; a host or a user has none).
+fn through(hop: &Hop) -> [String; 2] {
+    let Some(key) = hop_key(hop) else {
+        let jump = crate::remote::bastion::address(&hop.user, &hop.host, hop.port);
+        return ["-J".into(), jump];
+    };
+    let user = match hop.user.is_empty() {
+        true => String::new(),
+        false => format!(" -l {}", hop.user),
+    };
+    let command = format!(
+        "ProxyCommand=ssh.exe -i \"{}\"{user} -p {} -W [%h]:%p -- {}",
+        key.replace('%', "%%"),
+        hop.port,
+        hop.host,
+    );
+    ["-o".into(), command]
 }
 
 /// The command that opens a terminal of `host` with `ssh` on `ssh`'s server, a shell started
@@ -206,6 +255,9 @@ pub fn ssh_command(host: TerminalHost, ssh: &Ssh, dir: &Path) -> Command {
     if !ssh.user.is_empty() {
         line.extend(["-l".into(), ssh.user.as_str().into()]);
     }
+    if let Some(hop) = &ssh.bastion {
+        line.extend(through(hop).map(OsString::from));
+    }
     line.extend([
         "--".into(),
         ssh.host.as_str().into(),
@@ -217,7 +269,7 @@ pub fn ssh_command(host: TerminalHost, ssh: &Ssh, dir: &Path) -> Command {
             if !dir.as_os_str().is_empty() {
                 args.extend(["-d".into(), dir.into()]);
             }
-            args.extend(line);
+            args.extend(line.iter().map(wt_quoted));
             Command {
                 program: "wt.exe",
                 args: args.iter().map(wt_escaped).collect(),
@@ -240,6 +292,22 @@ fn remote_folder(dir: &str) -> String {
         Some(rest) if rest.starts_with('/') => format!("~/{}", quoted(&rest[1..])),
         _ => quoted(dir),
     }
+}
+
+/// `arg` of the command Windows Terminal is to run: it puts one with a space between quotes and
+/// leaves those it holds as they are, so each is written `\"`, the backslashes before it
+/// doubled (https://learn.microsoft.com/windows/win32/api/shellapi/nf-shellapi-commandlinetoargvw).
+fn wt_quoted(arg: &OsString) -> OsString {
+    let mut out = String::new();
+    let mut slashes = 0;
+    for c in arg.to_string_lossy().chars() {
+        if c == '"' {
+            out.extend(std::iter::repeat_n('\\', slashes + 1));
+        }
+        slashes = if c == '\\' { slashes + 1 } else { 0 };
+        out.push(c);
+    }
+    out.into()
 }
 
 /// `arg` with each `;` written `\;`, as Windows Terminal reads it.
@@ -304,6 +372,7 @@ mod tests {
             user: "deploy".into(),
             key: None,
             dir: "/var/www/l'été".into(),
+            bastion: None,
         };
         let c = ssh_command(TerminalHost::Wt, &ssh, Path::new(r"D:\Projets"));
         assert_eq!(c.program, "wt.exe");
@@ -345,6 +414,130 @@ mod tests {
         let c = ssh_command(TerminalHost::Wt, &ssh, Path::new(""));
         assert_eq!(c.args[0], "ssh.exe");
         assert_eq!(c.args.last().unwrap(), r"cd '/srv/a\;b' && exec $SHELL -l");
+    }
+
+    fn hop(user: &str, host: &str, port: u16, auth: SftpAuth, key: &str) -> Hop {
+        Hop {
+            id: None,
+            name: "Bastion prod".into(),
+            host: host.into(),
+            port,
+            user: user.into(),
+            auth,
+            key: key.into(),
+            remember: false,
+        }
+    }
+
+    /// What `ssh_command` adds for `bastion`, between `-t` and `--`.
+    fn through(host: TerminalHost, bastion: Hop) -> Vec<OsString> {
+        let ssh = Ssh {
+            host: "srv-interne.exemple.lan".into(),
+            port: 22,
+            user: String::new(),
+            key: None,
+            dir: "/srv".into(),
+            bastion: Some(bastion),
+        };
+        let c = ssh_command(host, &ssh, Path::new(""));
+        let at = c.args.iter().position(|a| a == "-t").unwrap();
+        let end = c.args.iter().position(|a| a == "--").unwrap();
+        c.args[at + 1..end].to_vec()
+    }
+
+    #[test]
+    fn a_bastion_with_the_agent_or_a_password_is_a_jump() {
+        for auth in [SftpAuth::Agent, SftpAuth::Password] {
+            let jump = |user, host, port| {
+                // (a key path left from another way of signing in is not used)
+                through(TerminalHost::Console, hop(user, host, port, auth, "~/old"))
+            };
+            assert_eq!(
+                jump("alice", "bastion.exemple.fr", 22),
+                ["-J", "alice@bastion.exemple.fr"]
+            );
+            assert_eq!(
+                jump("alice", "bastion.exemple.fr", 2222),
+                ["-J", "alice@bastion.exemple.fr:2222"]
+            );
+            assert_eq!(
+                jump("alice", "2001:db8::1", 2222),
+                ["-J", "alice@[2001:db8::1]:2222"]
+            );
+            assert_eq!(
+                jump("", "bastion.exemple.fr", 22),
+                ["-J", "bastion.exemple.fr"]
+            );
+        }
+        // « Clé » without a path: no key
+        let keyless = hop("alice", "bastion.exemple.fr", 22, SftpAuth::Key, "");
+        assert_eq!(
+            through(TerminalHost::Console, keyless),
+            ["-J", "alice@bastion.exemple.fr"]
+        );
+    }
+
+    #[test]
+    fn a_bastion_with_a_key_is_a_proxy_command_in_one_argument() {
+        let keyed = |user, key| hop(user, "bastion.exemple.fr", 22, SftpAuth::Key, key);
+        assert_eq!(
+            through(
+                TerminalHost::Console,
+                keyed("alice", r"C:\Users\moi\.ssh\id bastion")
+            ),
+            [
+                "-o",
+                r#"ProxyCommand=ssh.exe -i "C:\Users\moi\.ssh\id bastion" -l alice -p 22 -W [%h]:%p -- bastion.exemple.fr"#
+            ]
+        );
+        // `%` is doubled, `~` stays, no user: no `-l`
+        assert_eq!(
+            through(TerminalHost::Console, keyed("", "~/.ssh/100%h")),
+            [
+                "-o",
+                r#"ProxyCommand=ssh.exe -i "~/.ssh/100%%h" -p 22 -W [%h]:%p -- bastion.exemple.fr"#
+            ]
+        );
+    }
+
+    /// Windows Terminal puts an argument with a space between quotes, the quotes it holds left
+    /// as they are: they are written `\"` for the program that reads them.
+    #[test]
+    fn windows_terminal_gets_each_quote_and_semicolon_escaped() {
+        let keyed = hop(
+            "alice",
+            "bastion.exemple.fr",
+            22,
+            SftpAuth::Key,
+            r"C:\a;b\id bastion",
+        );
+        assert_eq!(
+            through(TerminalHost::Wt, keyed),
+            [
+                "-o",
+                r#"ProxyCommand=ssh.exe -i \"C:\a\;b\id bastion\" -l alice -p 22 -W [%h]:%p -- bastion.exemple.fr"#
+            ]
+        );
+        // (the folder of the server may hold a quote; the backslashes before it doubled)
+        assert_eq!(wt_quoted(&OsString::from(r#"a\"b c\d"#)), r#"a\\\"b c\d"#);
+    }
+
+    #[test]
+    fn a_bastion_key_that_cannot_be_written_is_said_not_found() {
+        for key in ["C:\\a\"b", "C:\\a\nb", "C:\\a\u{7f}"] {
+            let keyed = hop("alice", "bastion.exemple.fr", 22, SftpAuth::Key, key);
+            assert_eq!(
+                writable(keyed),
+                Err(Refusal::AtBastion {
+                    name: "Bastion prod".into(),
+                    address: "bastion.exemple.fr:22".into(),
+                    refusal: Box::new(Refusal::KeyNotFound { path: key.into() }),
+                })
+            );
+        }
+        // without « Clé », the path is not written
+        let agent = hop("alice", "bastion.exemple.fr", 22, SftpAuth::Agent, "a\"b");
+        assert_eq!(writable(agent.clone()), Ok(agent));
     }
 
     #[test]
