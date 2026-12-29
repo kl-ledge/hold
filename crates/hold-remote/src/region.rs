@@ -4,12 +4,15 @@
 //! One request without any account, `HEAD /<bucket>` on `s3.amazonaws.com`: Amazon names the
 //! bucket's region in `x-amz-bucket-region` even when it refuses (403) or redirects (301), so no
 //! key, profile or secret leaves the PC. The path form keeps a bucket with dots under the
-//! certificate of `s3.amazonaws.com`. Any failure gives nothing: the form says nothing then.
+//! certificate of `s3.amazonaws.com`. It goes through the proxy of the environment
+//! ([`crate::proxy`]) where there is one. Any failure gives nothing: the form says nothing then.
 
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::Duration;
+
+use crate::proxy::{Proxies, Proxy};
 
 /// Amazon's global endpoint: it answers for a bucket of any region.
 const HOST: &str = "s3.amazonaws.com";
@@ -26,10 +29,11 @@ pub fn bucket_region(bucket: &str) -> Option<String> {
         return None;
     }
     let (config, _) = crate::tls::config(None).ok()?;
-    let at = (HOST, 443).to_socket_addrs().ok()?.next()?;
-    let tcp = TcpStream::connect_timeout(&at, WAIT).ok()?;
-    tcp.set_read_timeout(Some(WAIT)).ok()?;
-    tcp.set_write_timeout(Some(WAIT)).ok()?;
+    let to = http::Uri::from_static("https://s3.amazonaws.com");
+    let tcp = match Proxies::from_env().of(&to) {
+        Some(proxy) => tunnel(&proxy)?,
+        None => reach(HOST, 443)?,
+    };
     let name = rustls::pki_types::ServerName::try_from(HOST).ok()?;
     let connection = rustls::ClientConnection::new(Arc::new(config), name).ok()?;
     let mut tls = rustls::StreamOwned::new(connection, tcp);
@@ -43,6 +47,41 @@ pub fn bucket_region(bucket: &str) -> Option<String> {
         }
     }
     region_of(&String::from_utf8_lossy(&head))
+}
+
+/// A connection to `host`, each step of it within [`WAIT`].
+fn reach(host: &str, port: u16) -> Option<TcpStream> {
+    let at = (host, port).to_socket_addrs().ok()?.next()?;
+    let tcp = TcpStream::connect_timeout(&at, WAIT).ok()?;
+    tcp.set_read_timeout(Some(WAIT)).ok()?;
+    tcp.set_write_timeout(Some(WAIT)).ok()?;
+    Some(tcp)
+}
+
+/// A connection to [`HOST`] through `proxy`; `None` when it does not open it.
+fn tunnel(proxy: &Proxy) -> Option<TcpStream> {
+    let host = proxy.uri.host()?.trim_matches(['[', ']']);
+    let mut tcp = reach(host, proxy.uri.port_u16().unwrap_or(80))?;
+    let mut ask = format!("CONNECT {HOST}:443 HTTP/1.1\r\nHost: {HOST}:443\r\n").into_bytes();
+    if let Some(auth) = &proxy.auth {
+        ask.extend_from_slice(b"Proxy-Authorization: ");
+        ask.extend_from_slice(auth.as_bytes());
+        ask.extend_from_slice(b"\r\n");
+    }
+    ask.extend_from_slice(b"\r\n");
+    tcp.write_all(&ask).ok()?;
+    // (a byte at a time: what follows the head is Amazon's, for TLS)
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        if head.len() >= HEAD_MAX {
+            return None;
+        }
+        tcp.read_exact(&mut byte).ok()?;
+        head.push(byte[0]);
+    }
+    let head = String::from_utf8_lossy(&head);
+    (head.split_whitespace().nth(1) == Some("200")).then_some(tcp)
 }
 
 /// The request: the bucket in the path, no account.
@@ -104,6 +143,46 @@ mod tests {
             "HEAD /photos HTTP/1.1\r\nHost: s3.amazonaws.com\r\nUser-Agent: Hold\r\n\
              Connection: close\r\n\r\n"
         );
+    }
+
+    /// A proxy that gives `answer` once; what it was asked, and the bytes left for TLS.
+    fn through(answer: &'static str) -> (String, Option<String>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy = Proxy {
+            uri: format!("http://{}", listener.local_addr().unwrap())
+                .parse()
+                .unwrap(),
+            auth: Some(http::HeaderValue::from_static("Basic ZXhlbXBsZQ==")),
+        };
+        let asked = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut head = Vec::new();
+            let mut byte = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") {
+                s.read_exact(&mut byte).unwrap();
+                head.push(byte[0]);
+            }
+            s.write_all(answer.as_bytes()).unwrap();
+            String::from_utf8(head).unwrap()
+        });
+        let left = tunnel(&proxy).map(|mut tcp| {
+            let mut left = String::new();
+            tcp.read_to_string(&mut left).unwrap();
+            left
+        });
+        (asked.join().unwrap(), left)
+    }
+
+    #[test]
+    fn a_proxy_opens_the_way_to_amazon_or_there_is_none() {
+        let (asked, left) = through("HTTP/1.1 200 Connection established\r\n\r\nTLS");
+        assert_eq!(
+            asked,
+            "CONNECT s3.amazonaws.com:443 HTTP/1.1\r\nHost: s3.amazonaws.com:443\r\n\
+             Proxy-Authorization: Basic ZXhlbXBsZQ==\r\n\r\n"
+        );
+        assert_eq!(left.as_deref(), Some("TLS"), "nothing of the tunnel eaten");
+        assert_eq!(through("HTTP/1.1 407 x\r\n\r\n").1, None);
     }
 
     #[test]
