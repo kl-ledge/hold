@@ -6,7 +6,7 @@ import type { BastionAnswer, BastionDelete, BastionTrialView, ConnectionsView, C
 const calls: [string, ...unknown[]][] = [];
 const names = () => calls.map((c) => c[0]);
 const last = (name: string) => calls.filter((c) => c[0] === name).at(-1);
-const straight: RouteView = { jump: null, gone: false, many: false, unread: false };
+const straight: RouteView = { jump: null, line: null };
 /** What Rust answers, a promise where the test chooses when. */
 const rust: {
   route: (form: Record<string, unknown>) => Promise<RouteView | null>;
@@ -69,6 +69,7 @@ vi.mock("../lib/ipc", () => ({
 }));
 
 const { ConnectionsSection } = await import("./connections");
+type LeaveGuard = import("./connections").LeaveGuard;
 
 const conn = (id: string, name: string, kind: ConnectionView["kind"], via: string | null = null): ConnectionView => ({
   id,
@@ -138,7 +139,7 @@ const reached: BastionTrialView = {
  * @returns What the test reads, and `now`, a later snapshot.
  */
 async function shown(more: Partial<ConnectionsView> = {}) {
-  const guard = { current: null };
+  const guard: { current: LeaveGuard | null } = { current: null };
   let current = { ...view, ...more };
   const element = () => (
     <ConnectionsSection
@@ -162,13 +163,13 @@ async function shown(more: Partial<ConnectionsView> = {}) {
     rerender(element());
     await act(async () => {});
   };
-  return { now, closed };
+  return { now, closed, guard };
 }
 const click = (el: HTMLElement) => act(async () => void fireEvent.click(el));
 const key = (k: string, el: Element = document.activeElement ?? document.body) => act(async () => void fireEvent.keyDown(el, { key: k }));
 const type = (label: string, value: string, box: HTMLElement = document.body) =>
   act(async () => void fireEvent.change(within(box).getByLabelText(label), { target: { value } }));
-const field = () => screen.getByRole("button", { name: "Passer par" });
+const field = () => screen.getByRole("button", { name: /^Passer par/ });
 const hint = () => field().closest(".hold-conn-cell")!.querySelector(".hold-conn-hint");
 const entries = () => [...screen.getByRole("menu", { name: "Passer par" }).querySelectorAll<HTMLElement>("[role^=menuitem]")];
 const button = (name: string, box: HTMLElement = document.body) => within(box).getByRole("button", { name });
@@ -178,6 +179,16 @@ const bastions = () => screen.queryByRole("listbox", { name: "Bastions" });
 const openAdd = async () => {
   await click(field());
   await click(screen.getByRole("menuitem", { name: "Ajouter un bastion…" }));
+};
+/** What a screen reader says of a field, by the ids it names. */
+const accessible = (el: Element) => {
+  const said = (attribute: string) =>
+    (el.getAttribute(attribute) ?? "")
+      .split(" ")
+      .map((id) => document.getElementById(id)?.textContent ?? "")
+      .filter(Boolean)
+      .join(" ");
+  return { name: said("aria-labelledby"), description: said("aria-describedby") };
 };
 const status = (box: HTMLElement = document.body) => within(box).getByRole("status").textContent;
 
@@ -271,22 +282,48 @@ test("the jump is in the menu of a connection opened with a bastion chosen", asy
   expect(entries()[0]!.textContent).toBe("Selon ~/.ssh/configrebond.exemple.fr");
 });
 
-test("a bastion gone from the list: « Bastion introuvable », in refusal", async () => {
-  rust.route = (form) => Promise.resolve({ ...straight, gone: form.bastion === "b1" });
+test("a bastion gone from the list: « Bastion introuvable » and Rust's line, in refusal", async () => {
+  const line = "Le bastion de srv-rapports n'existe plus : choisissez-en un autre dans la connexion.";
+  rust.route = (form) => Promise.resolve({ ...straight, line: form.bastion === "b1" ? line : null });
   await shown({ bastions: [] });
   await click(screen.getByText("srv-rapports"));
   expect(field().textContent).toBe("Bastion introuvable");
   expect(field().hasAttribute("data-refused")).toBe(true);
+  expect(hint()!.textContent).toBe(line);
+  expect(hint()!.hasAttribute("data-refused")).toBe(true);
+  expect(accessible(field())).toEqual({ name: "Passer par Bastion introuvable", description: line });
 });
 
-test.each([
-  ["unread", "Le ProxyJump de ~/.ssh/config n’est pas lisible."],
-  ["many", "~/.ssh/config fait passer cet hôte par plusieurs bastions : Hold n’en suit qu’un."],
-])("%s is said under the field, in refusal", async (what, text) => {
-  rust.route = () => Promise.resolve({ ...straight, [what]: true });
+test("why the way does not do is Rust's line, under the field, in refusal", async () => {
+  rust.route = () => Promise.resolve({ ...straight, line: "Le ProxyJump de srv-interne dans ~/.ssh/config n'est pas lisible." });
   await shown();
-  expect(hint()!.textContent).toBe(text);
+  expect(hint()!.textContent).toBe("Le ProxyJump de srv-interne dans ~/.ssh/config n'est pas lisible.");
   expect(hint()!.hasAttribute("data-refused")).toBe(true);
+});
+
+test("a route that fails forgets the one before, and never leaves the field blank", async () => {
+  vi.useFakeTimers();
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  rust.route = () => Promise.resolve({ ...straight, jump: "rebond.exemple.fr" });
+  await shown();
+  expect(field().textContent).toContain("rebond.exemple.fr");
+  rust.route = () => Promise.reject(new Error("gone"));
+  await type("Adresse", "sftp://deploy@autre");
+  await act(async () => void vi.advanceTimersByTime(300));
+  expect(field().textContent).toBe("Aucun bastion");
+  expect(hint()!.textContent).toBe("Pour un serveur qui ne se joint pas directement.");
+  cleanup();
+  await shown({ bastions: [] });
+  await click(screen.getByText("srv-rapports"));
+  expect(field().textContent).toBe("Bastion introuvable");
+  log.mockRestore();
+});
+
+test("« Passer par » is named with its value, its sentence as its description", async () => {
+  await shown();
+  expect(accessible(field())).toEqual({ name: "Passer par Aucun bastion", description: "Pour un serveur qui ne se joint pas directement." });
+  await click(screen.getByText("srv-rapports"));
+  expect(accessible(field()).name).toBe("Passer par Bastion prod alice@bastion.exemple.fr");
 });
 
 test("the route is asked as the form opens, then 300 ms after the address changed; a late answer is ignored", async () => {
@@ -318,7 +355,7 @@ test("no « Passer par » for SMB, FTP nor S3", async () => {
   for (const name of ["nas", "ftp", "photos"]) {
     await click(screen.getByText(name));
     expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", name);
-    expect(screen.queryByRole("button", { name: "Passer par" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Passer par/ })).toBeNull();
   }
 });
 
@@ -634,6 +671,154 @@ test("a test of the bastion at right that ends reads its key again; the question
   expect(closed).not.toHaveBeenCalled();
 });
 
+test("« Rester » under « Ajouter un bastion »: the question is above it and has the keyboard, which goes back to it", async () => {
+  const { guard, closed } = await shown();
+  await type("Nom", "srv-interne 2");
+  await openAdd();
+  const typed = within(adding()).getByLabelText("Nom");
+  const left = vi.fn();
+  await act(async () => void guard.current!(left));
+  const ask = () => screen.queryByRole("dialog", { name: "Les changements de srv-interne ne sont pas appliqués." });
+  const above = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_PRECEDING);
+  expect(above(ask()!, adding())).toBe(true);
+  expect(document.activeElement).toBe(button("Rester", ask()!));
+  // (nothing under it takes the keyboard, and Tab stays inside)
+  await act(async () => typed.focus());
+  expect(document.activeElement).toBe(button("Rester", ask()!));
+  await key("Tab");
+  expect(document.activeElement).toBe(button("Appliquer", ask()!));
+  await key("Escape");
+  expect(ask()).toBeNull();
+  expect(document.activeElement).toBe(typed);
+  // « Abandonner » goes on, the window closed with the form
+  await act(async () => void guard.current!(left));
+  await click(button("Abandonner", ask()!));
+  expect(left).toHaveBeenCalledOnce();
+  expect(closed).not.toHaveBeenCalled();
+});
+
+test("« Rester » above the test's question gives it the keyboard, even one that came meanwhile", async () => {
+  const { guard, now } = await shown();
+  await type("Nom", "srv-interne 2");
+  await openAdd();
+  await click(button("Tester", adding()));
+  await act(async () => void guard.current!(() => {}));
+  const rester = () => screen.getByRole("button", { name: "Rester" });
+  expect(document.activeElement).toBe(rester());
+  await now({ bastionTrial: asks(hostNew) });
+  expect(document.activeElement).toBe(rester());
+  await click(rester());
+  const question = screen.getByRole("dialog", { name: hostNew.title });
+  expect(document.activeElement).toBe(button("Faire confiance et continuer", question));
+  // and one already there keeps its own place
+  await act(async () => button("Annuler", question).focus());
+  await act(async () => void guard.current!(() => {}));
+  await click(rester());
+  expect(document.activeElement).toBe(button("Annuler", question));
+});
+
+test("« Ajouter… » of the section lets go of the test under way at right", async () => {
+  const { now } = await shown();
+  await click(screen.getByText("Bastion test"));
+  await click(button("Tester"));
+  await now({ bastionTrial: { trial: busy, question: null } });
+  calls.length = 0;
+  await click(button("Ajouter…"));
+  expect(names()).toEqual(["clear"]);
+  await click(button("Annuler", adding()));
+  // (the snapshot still has it for a moment: not shown as this form's)
+  expect(status()).toBe("Test annulé.");
+});
+
+test("a bastion left for another row lets its test go", async () => {
+  const { now } = await shown();
+  await click(screen.getByText("Bastion test"));
+  await click(button("Tester"));
+  await now({ bastionTrial: reached });
+  calls.length = 0;
+  await click(screen.getByText("Bastion prod", { selector: ".hold-bast *" }));
+  expect(names()).toContain("clear");
+  expect(status()).toBe("Pas encore testé.");
+});
+
+test("« Appliquer » refused: the first field refused has the keyboard and its refusal", async () => {
+  rust.apply = {
+    id: null,
+    line: null,
+    refusals: [
+      { field: "name", text: "Donnez-lui un nom." },
+      { field: "address", text: "Indiquez son adresse." },
+    ],
+    gone: false,
+  };
+  await shown();
+  await click(screen.getByText("Bastion test"));
+  await type("Nom", "");
+  await click(button("Appliquer"));
+  const input = (label: string) => screen.getByLabelText(label);
+  expect(document.activeElement).toBe(input("Nom"));
+  for (const [label, text] of [
+    ["Nom", "Donnez-lui un nom."],
+    ["Adresse", "Indiquez son adresse."],
+  ] as const) {
+    expect(input(label).getAttribute("aria-invalid")).toBe("true");
+    expect(accessible(input(label)).description).toBe(text);
+  }
+  await type("Nom", "Bastion test");
+  rust.apply = { ...rust.apply, refusals: rust.apply.refusals.slice(1) };
+  await type("Nom", "Bastion essai");
+  await click(button("Appliquer"));
+  expect(document.activeElement).toBe(input("Adresse"));
+});
+
+test("« Appliquer » answered late: a password typed meanwhile stays, and a bastion left is not come back to", async () => {
+  await shown();
+  await click(screen.getByText("Bastion test"));
+  const password = () => document.querySelector<HTMLInputElement>("input[type=password]")!;
+  let answer: () => void = () => {};
+  const late = (gone: boolean) => {
+    rust.apply = new Promise((resolve) => (answer = () => resolve({ id: null, line: "Appliqué.", refusals: [], gone }))) as never;
+  };
+  late(false);
+  await act(async () => void fireEvent.change(password(), { target: { value: "un" } }));
+  await click(button("Appliquer"));
+  await act(async () => void fireEvent.change(password(), { target: { value: "deux" } }));
+  await act(async () => answer());
+  expect(password().value).toBe("deux");
+  late(true);
+  await click(button("Appliquer"));
+  await click(screen.getByText("srv-rapports"));
+  await click(button("Abandonner"));
+  await act(async () => answer());
+  expect(screen.getByLabelText("Nom")).toHaveProperty("value", "srv-rapports");
+});
+
+test("« Gérer les bastions… » without any: the keyboard on « Ajouter… »", async () => {
+  await shown({ bastions: [] });
+  await click(field());
+  await click(screen.getByRole("menuitem", { name: "Gérer les bastions…" }));
+  expect(document.activeElement).toBe(button("Ajouter…"));
+});
+
+test("a link of « Utilisé par » puts the keyboard on the connection's row, its folded group open", async () => {
+  await shown({ groups: ["Travail"], list: view.list.map((c) => (c.id === "c2" ? { ...c, group: "Travail" } : c)) });
+  await click(screen.getByText("Travail"));
+  expect(screen.queryByText("srv-rapports")).toBeNull();
+  await click(screen.getByText("Bastion prod"));
+  await click(button("srv-rapports"));
+  expect(document.activeElement).toBe(screen.getByText("srv-rapports").closest("[role=option]"));
+});
+
+test("a bastion used by one connection: the sentence is singular", async () => {
+  rust.question = { kind: "used", names: ["srv-rapports"] };
+  await shown();
+  await click(screen.getByText("Bastion prod", { selector: ".hold-bast *" }));
+  await click(button("Supprimer…"));
+  expect(screen.getByRole("alertdialog").textContent).toContain(
+    "Cette connexion passe par lui : srv-rapports. Choisissez-lui un autre bastion, ou aucun, avant de le supprimer.",
+  );
+});
+
 test("a bastion used is not deleted: the names of its connections, and « Fermer »", async () => {
   rust.question = { kind: "used", names: ["srv-rapports", "labo"] };
   await shown();
@@ -662,4 +847,5 @@ test("a bastion free is deleted once confirmed", async () => {
   await click(button("Supprimer", box()));
   expect(last("delete")).toEqual(["delete", "b2"]);
   expect(screen.getByLabelText("Nom")).toHaveProperty("value", "srv-interne");
+  expect(document.activeElement).toBe(screen.getByText("srv-interne").closest("[role=option]"));
 });

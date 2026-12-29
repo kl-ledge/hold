@@ -59,7 +59,7 @@ pub struct BastionTrialView {
     pub question: Option<RemoteQuestion>,
 }
 
-/// Which way a connection goes, for « Passer par ». All empty: directly, or by the bastion
+/// Which way a connection goes, for « Passer par ». Both empty: directly, or by the bastion
 /// chosen.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -67,12 +67,10 @@ pub struct RouteView {
     /// The bastion of the `ProxyJump` of `~/.ssh/config` (`rebond.exemple.fr`), followed as no
     /// other was chosen.
     pub jump: Option<String>,
-    /// The bastion chosen is no longer in the list.
-    pub gone: bool,
-    /// `~/.ssh/config` asks for several, or the bastion is itself behind another.
-    pub many: bool,
-    /// The `ProxyJump` does not read.
-    pub unread: bool,
+    /// Why it goes nowhere, under the field, in the words of a connection that did not open:
+    /// the bastion chosen is gone, `~/.ssh/config` asks for several, or its `ProxyJump` does
+    /// not read.
+    pub line: Option<String>,
 }
 
 /// What « Ajouter » or « Appliquer » answers, as [`FormAnswer`](super::FormAnswer) for a
@@ -305,9 +303,7 @@ impl Core {
                 ..nothing
             },
             Err(refusal) => RouteView {
-                gone: refusal == Refusal::BastionGone,
-                many: refusal == Refusal::ManyBastions,
-                unread: refusal == Refusal::ProxyJumpUnread,
+                line: session::refusal_alert(&refusal, draft).map(|alert| alert.text()),
                 ..nothing
             },
         }

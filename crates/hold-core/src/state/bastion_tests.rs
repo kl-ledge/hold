@@ -665,31 +665,47 @@ fn the_route_of_a_draft() {
         Host flou\n ProxyJump a:b:c@d\n\
         Host bastion.exemple.fr\n ProxyJump rebond.exemple.fr\n";
     let (core, _) = behind(None, config);
-    let route = |host: &str, bastion: Option<&str>| {
-        let form = json!({ "kind": "sftp", "name": "", "host": host, "bastion": bastion });
+    let named = |name: &str, host: &str, bastion: Option<&str>| {
+        let form = json!({ "kind": "sftp", "name": name, "host": host, "bastion": bastion });
         core.connection_route(&connection_draft(&form).unwrap())
     };
+    let route = |host: &str, bastion: Option<&str>| named("", host, bastion);
     let none = RouteView::default;
     assert_eq!(route("srv.exemple.lan", None), none());
     assert_eq!(route("labo", Some("b2")), none(), "the one chosen wins");
     let jump = Some("bob@rebond.exemple.fr:2222".to_string());
     assert_eq!(route("labo", None), RouteView { jump, ..none() });
-    let gone = RouteView {
-        gone: true,
-        ..none()
+    // refused: in the words of a connection that did not open, its name else its host
+    let refused = |line: &str| RouteView {
+        jump: None,
+        line: Some(line.to_string()),
     };
-    assert_eq!(route("labo", Some("b7")), gone);
-    let many = RouteView {
-        many: true,
-        ..none()
-    };
-    assert_eq!(route("chaine", None), many);
-    assert_eq!(route("srv.exemple.lan", Some("b1")), many);
-    let unread = RouteView {
-        unread: true,
-        ..none()
-    };
-    assert_eq!(route("flou", None), unread);
+    assert_eq!(
+        named("srv-interne", "labo", Some("b7")),
+        refused(
+            "Le bastion de srv-interne n'existe plus : choisissez-en un autre dans la connexion."
+        )
+    );
+    assert_eq!(
+        route("chaine", None),
+        refused("~/.ssh/config fait passer chaine par plusieurs bastions : Hold n'en suit qu'un.")
+    );
+    assert_eq!(
+        route("srv.exemple.lan", Some("b1")),
+        refused(
+            "~/.ssh/config fait passer srv.exemple.lan par plusieurs bastions : Hold n'en suit qu'un."
+        )
+    );
+    let unread = route("flou", None);
+    assert_eq!(
+        unread,
+        refused("Le ProxyJump de flou dans ~/.ssh/config n'est pas lisible.")
+    );
+    assert_eq!(
+        json!(unread),
+        json!({ "jump": null, "line": unread.line }),
+        "as the view reads it"
+    );
     // a kind that goes through none
     let ftp = connection_draft(&json!({ "kind": "ftp", "host": "labo", "bastion": "b7" }));
     assert_eq!(core.connection_route(&ftp.unwrap()), none());

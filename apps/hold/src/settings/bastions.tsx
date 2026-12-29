@@ -12,32 +12,20 @@ import {
 } from "react";
 import { intents } from "../lib/ipc";
 import { send } from "../lib/send";
-import type { BastionAnswer, BastionDelete, BastionTrialView, BastionView, FieldError, FormField, RemoteQuestion, RouteView } from "../lib/snapshot";
+import type { BastionAnswer, BastionDelete, BastionTrialView, BastionView, FieldError, FormField, RemoteQuestion } from "../lib/snapshot";
 import { RemoteQuestionDialog } from "../views/RemoteQuestionDialog";
 import { keepFocus, keepRun, modalKey, tabWithin } from "../views/modalKeys";
-import { alertText, FormRow, HostKeyRow, isHostKey, Mono, SignInRows, type HostKey, type SshAuth } from "./formParts";
+import { alertText, BastionIcon, Chevron, FormRow, HostKeyRow, isHostKey, SignInRows, type HostKey, type SshAuth } from "./formParts";
+import { NO_BASTION } from "./via";
 
 /** Under a bastion's address (mockup `bastions`). */
 const ADDRESS_HINT = "Utilisateur, hôte et port (22 par défaut). Un nom de ~/.ssh/config marche aussi.";
 /** The example in a new bastion's empty address. */
 const ADDRESS_EXAMPLE = "utilisateur@bastion";
-/** No bastion saved, and none chosen. */
-const NO_BASTION = "Aucun bastion";
-/** The bastion chosen is no longer in the list, as Rust writes it in the connections' list. */
-const GONE = "Bastion introuvable";
 /** The status of a saved bastion before « Tester ». */
 const NOT_TESTED = "Pas encore testé.";
 /** The question of the test given up. */
 const TEST_CANCELLED = "Test annulé.";
-/** Under « Passer par » (mockup). */
-const VIA_NONE = "Pour un serveur qui ne se joint pas directement.";
-const VIA_BASTION = "Hold ouvre d’abord le bastion, puis le serveur à travers lui. Le terminal (Ctrl Alt T) aussi.";
-/** Under « Passer par », in refusal: a `ProxyJump` Hold cannot follow. */
-const JUMP_UNREAD = "Le ProxyJump de ~/.ssh/config n’est pas lisible.";
-const JUMP_MANY = "~/.ssh/config fait passer cet hôte par plusieurs bastions : Hold n’en suit qu’un.";
-/** How long after the last change of the address the way is asked again, in milliseconds. */
-const ROUTE_WAIT = 300;
-
 /** A bastion's fields, as `bastion_create` and `bastion_apply` take them. */
 export interface BastionDraft {
   name: string;
@@ -57,209 +45,14 @@ export interface BastionHandle {
   dirty: boolean;
   /** « Appliquer », then `then` once Rust took it. */
   submit: (then?: () => void) => void;
-}
-
-/** The way a connection's form goes, and for which form Rust said it. */
-export interface Route {
-  /** The host asked about. */
-  host: string;
-  /** The bastion asked about; `null` for none. */
-  bastion: string | null;
-  /** What Rust said of it. */
-  view: RouteView;
-  /** The bastion of `~/.ssh/config`, followed while none is chosen here. */
-  jump: string | null;
-}
-
-/**
- * The way an SFTP connection's form goes: asked as the form opens, then 300 ms after its address or its bastion changed.
- * An answer for an older form is ignored.
- * @param form - The form as sent; `null` while there is none, or for another kind.
- * @param listed - Its bastion is in the snapshot's list: asked again when that changes.
- * @returns The way, `null` until known.
- */
-export function useRoute(form: Record<string, unknown> | null, listed: boolean): Route | null {
-  const [route, setRoute] = useState<Route | null>(null);
-  const opened = useRef(false);
-  const about = form && JSON.stringify([form.host, form.port, form.user, form.bastion, listed]);
-  useEffect(() => {
-    if (!form) {
-      opened.current = false;
-      setRoute(null);
-      return;
-    }
-    let live = true;
-    const bastion = typeof form.bastion === "string" ? form.bastion : null;
-    const ask = () => {
-      const alone = { ...form };
-      delete alone.bastion;
-      // (with a bastion chosen, Rust says nothing of ~/.ssh/config: asked without it, for the menu)
-      Promise.all([intents.connectionRoute(form), bastion === null ? null : intents.connectionRoute(alone)])
-        .then(([view, without]) => {
-          if (live) setRoute(view && { host: String(form.host ?? ""), bastion, view, jump: (without ?? view).jump });
-        })
-        .catch((error: unknown) => console.error("connection_route failed", error));
-    };
-    const timer = opened.current ? setTimeout(ask, ROUTE_WAIT) : undefined;
-    if (!opened.current) ask();
-    opened.current = true;
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- asked again for another way only
-  }, [about]);
-  return route;
-}
-
-/**
- * « Passer par » (mockup `bastions`): the bastion an SFTP connection goes through, its menu and the sentence under it.
- * ↑ ↓ move, Entrée or a click picks, Échap closes the menu alone.
- * @param props - `value`, the bastion chosen (`null` for none); `route`, the way as Rust says it; `bastions`; `locked`;
- * `onPick`; `onAdd` and `onManage`, the menu's last two entries.
- * @returns The line of the form.
- */
-export function ViaField({
-  value,
-  route,
-  bastions,
-  locked,
-  onPick,
-  onAdd,
-  onManage,
-}: {
-  value: string | null;
-  route: Route | null;
-  bastions: readonly BastionView[];
-  locked: boolean;
-  onPick: (id: string | null) => void;
-  onAdd: () => void;
-  onManage: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  if (open && locked) setOpen(false);
-  const boxRef = useRef<HTMLSpanElement>(null);
-  const fieldRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const menu = menuRef.current;
-    (menu?.querySelector<HTMLElement>('[aria-checked="true"]') ?? menu?.querySelector<HTMLElement>("button"))?.focus();
-    // (the form scrolls: all the menu in sight, not its first entry alone)
-    menu?.scrollIntoView?.({ block: "nearest" });
-    const away = (e: MouseEvent) => !boxRef.current?.contains(e.target as Node) && setOpen(false);
-    document.addEventListener("mousedown", away);
-    return () => document.removeEventListener("mousedown", away);
-  }, [open]);
-
-  // (what Rust said of another choice is not said of this one)
-  const said = route && route.bastion === value ? route.view : null;
-  const chosen = bastions.find((b) => b.id === value);
-  const jump = route?.jump ?? null;
-  const none = jump === null ? { name: NO_BASTION, address: "" } : { name: "Selon ~/.ssh/config", address: jump };
-  const gone = !chosen && Boolean(said?.gone);
-  const shown = value === null ? none : (chosen ?? { name: gone ? GONE : "", address: "" });
-  const refusal = said?.unread ? JUMP_UNREAD : said?.many ? JUMP_MANY : null;
-  const sentence =
-    value !== null ? (
-      chosen && VIA_BASTION
-    ) : route && jump !== null ? (
-      <>
-        Votre fichier ~/.ssh/config fait déjà passer « {route.host} » par <Mono>{jump}</Mono> (ProxyJump). Hold fait pareil, sans rien régler ici.
-      </>
-    ) : (
-      VIA_NONE
-    );
-
-  /** Closes the menu, the keyboard back on the field, then does what was picked. */
-  const act = (then: () => void) => {
-    setOpen(false);
-    fieldRef.current?.focus();
-    then();
-  };
-  const onKey = (e: KeyboardEvent) => {
-    if (!open) {
-      if (["ArrowDown", "ArrowUp", "Enter", " "].includes(e.key)) {
-        e.preventDefault();
-        if (!locked) setOpen(true);
-      }
-      return;
-    }
-    const items = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
-    const i = items.indexOf(document.activeElement as HTMLButtonElement);
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
-    } else if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      items[i]?.click();
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      act(() => {});
-    } else if (e.key === "Tab") act(() => {});
-  };
-  const entry = (id: string | null, b: { name: string; address: string }) => (
-    <button
-      key={id ?? ""}
-      type="button"
-      role="menuitemradio"
-      aria-checked={id === value}
-      tabIndex={-1}
-      className="hold-menu-item"
-      onClick={() => act(() => id !== value && onPick(id))}
-    >
-      <span aria-hidden="true" className="hold-via-mark">
-        {id === value && "✓"}
-      </span>
-      <span className="hold-via-name">{b.name}</span>
-      <span className="hold-via-address">{b.address}</span>
-    </button>
-  );
-  const command = (mark: string, text: string, then: () => void) => (
-    <button type="button" role="menuitem" tabIndex={-1} className="hold-menu-item" onClick={() => act(then)}>
-      <span aria-hidden="true" className="hold-via-mark">
-        {mark}
-      </span>
-      {text}
-    </button>
-  );
-  return (
-    <FormRow label="Passer par" hint={refusal ?? sentence} refused={refusal !== null}>
-      <span ref={boxRef} className="hold-set-select-wrap hold-conn-wide" onKeyDown={onKey}>
-        <button
-          ref={fieldRef}
-          type="button"
-          aria-haspopup="menu"
-          aria-expanded={open}
-          aria-label="Passer par"
-          disabled={locked}
-          className="hold-set-select"
-          data-refused={gone || undefined}
-          onClick={() => setOpen(!open)}
-        >
-          {(value !== null || jump !== null) && <BastionIcon />}
-          <span className="hold-via-name">{shown.name}</span>
-          <span className="hold-via-address">{shown.address}</span>
-          <Chevron />
-        </button>
-        {open && (
-          <div ref={menuRef} role="menu" aria-label="Passer par" className="hold-menu hold-set-menu hold-via-menu">
-            {entry(null, none)}
-            {bastions.map((b) => entry(b.id, b))}
-            <div role="separator" className="hold-menu-sep" />
-            {command("+", "Ajouter un bastion…", onAdd)}
-            {command("", "Gérer les bastions…", onManage)}
-          </div>
-        )}
-      </span>
-    </FormRow>
-  );
+  /** Lets go of its test: « Ajouter un bastion », over it, has its own. */
+  stopTest: () => void;
 }
 
 /**
  * « Bastions » under the connections' list: its title, which folds it, « Ajouter… », and the bastions in their order.
  * ↑ ↓ go from a row to the next, Entrée opens the one that has the keyboard. Past four, they scroll here.
- * @param props - `bastions`; `folded`; `selected`, the one open at right; `locked`; `onSelect`; `onAdd`; `onFold`, with
+ * @param props - `bastions`; `folded`; `selected`, the one open at right; `locked`; `addRef`, set to « Ajouter… »; `onSelect`; `onAdd`; `onFold`, with
  * the state wanted.
  * @returns The section.
  */
@@ -268,6 +61,7 @@ export function BastionsSection({
   folded,
   selected,
   locked,
+  addRef,
   onSelect,
   onAdd,
   onFold,
@@ -276,6 +70,7 @@ export function BastionsSection({
   folded: boolean;
   selected: string | null;
   locked: boolean;
+  addRef?: RefObject<HTMLButtonElement | null>;
   onSelect: (id: string) => void;
   onAdd: () => void;
   onFold: (folded: boolean) => void;
@@ -307,7 +102,7 @@ export function BastionsSection({
           <span id={titleId}>Bastions</span>
           {folded && <span className="hold-bast-count">{bastions.length}</span>}
         </button>
-        <button type="button" className="hold-bast-add" disabled={locked} onClick={onAdd}>
+        <button ref={addRef} type="button" className="hold-bast-add" disabled={locked} onClick={onAdd}>
           Ajouter…
         </button>
       </div>
@@ -352,6 +147,8 @@ function useBastion(id: string | null, trial: BastionTrialView | null) {
   const [draft, setDraft] = useState<BastionDraft | null>(id === null ? BLANK : null);
   const [password, setPassword] = useState("");
   const [refusals, setRefusals] = useState<FieldError[]>([]);
+  // how many times Rust refused the form: the keyboard goes to the first field each time
+  const [refused, setRefused] = useState(0);
   const [line, setLine] = useState<string | null>(null);
   // « Tester » was asked by this form, and nothing it tried has changed since
   const [asked, setAsked] = useState(false);
@@ -366,13 +163,23 @@ function useBastion(id: string | null, trial: BastionTrialView | null) {
   const form = () => ({ ...(id === null ? {} : { id }), ...(draft ?? BLANK) });
   const typed = () => (draft?.auth === "password" && password !== "" ? password : null);
   const own = asked ? trial : null;
+  const giveUp = () => {
+    letGo();
+    setLine(TEST_CANCELLED);
+  };
   return {
     draft,
     setDraft,
     password,
     setPassword,
     refusals,
-    setRefusals,
+    refused,
+    /** What Rust refused. */
+    refuse: (list: FieldError[]) => {
+      setRefusals(list);
+      setRefused((n) => n + 1);
+    },
+    clearRefusals: () => setRefusals([]),
     setLine,
     form,
     typed,
@@ -407,11 +214,24 @@ function useBastion(id: string | null, trial: BastionTrialView | null) {
       send("bastion_test", intents.bastionTest(form(), typed()));
     },
     /** « Annuler » in the test's question. */
-    giveUp: () => {
-      letGo();
-      setLine(TEST_CANCELLED);
+    giveUp,
+    /** Another form is about to test: a test that ended goes without a word. */
+    stopTest: () => {
+      if (own?.trial.line) letGo();
+      else if (asked) giveUp();
     },
   };
+}
+
+/**
+ * The keyboard on the first refused field, each time Rust refuses the form.
+ * @param box - What holds the fields.
+ * @param refused - How many times it did.
+ */
+function useRefusedFocus(box: RefObject<HTMLElement | null>, refused: number): void {
+  useEffect(() => {
+    if (refused > 0) box.current?.querySelector<HTMLElement>("[aria-invalid]")?.focus();
+  }, [box, refused]);
 }
 
 /**
@@ -446,6 +266,8 @@ export function BastionForm({
   const refusal = (field: FormField) => refusals.find((r) => r.field === field)?.text;
   const name = refusal("name");
   const address = refusal("address");
+  const id = useId();
+  const nameHint = { "aria-invalid": name ? true : undefined, "aria-describedby": name ? `${id}n` : undefined };
   return (
     <>
       {!isNew && (
@@ -453,6 +275,7 @@ export function BastionForm({
           <input
             className="hold-conn-title"
             aria-label="Nom"
+            {...nameHint}
             value={draft.name}
             disabled={locked}
             onChange={(e) => onSet({ name: e.target.value })}
@@ -462,25 +285,30 @@ export function BastionForm({
           </button>
         </div>
       )}
-      {!isNew && name && <span className="hold-conn-refusal">{name}</span>}
+      {!isNew && name && (
+        <span id={`${id}n`} className="hold-conn-refusal">
+          {name}
+        </span>
+      )}
       <div className="hold-conn-grid">
         {isNew && (
-          <FormRow label="Nom" hint={name} refused>
+          <FormRow label="Nom" hint={name} hintId={`${id}n`} refused>
             <input
               className="hold-set-input hold-conn-input"
               aria-label="Nom"
-              aria-invalid={name ? true : undefined}
+              {...nameHint}
               value={draft.name}
               onChange={(e) => onSet({ name: e.target.value })}
             />
           </FormRow>
         )}
-        <FormRow label="Adresse" hint={address ?? ADDRESS_HINT} refused={Boolean(address)}>
+        <FormRow label="Adresse" hint={address ?? ADDRESS_HINT} hintId={`${id}a`} refused={Boolean(address)}>
           <input
             className="hold-set-input hold-conn-input"
             data-mono
             aria-label="Adresse"
             aria-invalid={address ? true : undefined}
+            aria-describedby={`${id}a`}
             placeholder={isNew ? ADDRESS_EXAMPLE : undefined}
             value={draft.address}
             disabled={locked}
@@ -620,12 +448,7 @@ export function AddBastionDialog({
       live.current = false;
     };
   }, []);
-  const { refusals } = form;
-  useEffect(() => {
-    if (refusals.length > 0 && !boxRef.current?.contains(document.activeElement?.closest("[aria-invalid]") ?? null))
-      boxRef.current?.querySelector<HTMLElement>("[aria-invalid]")?.focus();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- as Rust answers, not as one of them is mended
-  }, [refusals.length > 0]);
+  useRefusedFocus(boxRef, form.refused);
   const add = () => {
     if (sending) return;
     setSending(true);
@@ -634,7 +457,7 @@ export function AddBastionDialog({
       .then((answer) => {
         if (!live.current) return;
         if (answer?.id) onAdded(answer.id);
-        else if (answer) form.setRefusals(answer.refusals);
+        else if (answer) form.refuse(answer.refusals);
       })
       .catch((error: unknown) => console.error("bastion_create failed", error))
       .finally(() => live.current && setSending(false));
@@ -738,6 +561,8 @@ export function BastionPane({
   const [saved, setSaved] = useState<ReturnType<typeof read> | null>(null);
   const [deleting, setDeleting] = useState<BastionDelete | null>(null);
   const testRef = useRef<HTMLButtonElement>(null);
+  const fieldsRef = useRef<HTMLDivElement>(null);
+  useRefusedFocus(fieldsRef, form.refused);
   const busy = useRef(false);
   const live = useRef(true);
   useEffect(() => {
@@ -769,13 +594,14 @@ export function BastionPane({
   useEffect(() => load(), [load, ended]);
 
   const dirty = draft !== null && saved !== null && (form.password !== "" || JSON.stringify(draft) !== JSON.stringify(saved.draft));
-  const answered = (answer: BastionAnswer | null, then?: () => void) => {
-    if (!answer) return;
+  const answered = (answer: BastionAnswer | null, password: string, then?: () => void) => {
+    // (left meanwhile: what comes next was already chosen)
+    if (!answer || !live.current) return;
     if (answer.gone) return onGone();
-    if (answer.refusals.length > 0) return form.setRefusals(answer.refusals);
-    if (live.current && saved && draft) {
+    if (answer.refusals.length > 0) return form.refuse(answer.refusals);
+    if (saved && draft) {
       setSaved({ ...saved, draft });
-      form.setPassword("");
+      form.setPassword((now) => (now === password ? "" : now)); // (the one sent, not one typed since)
       form.letGo();
       form.setLine(answer.line);
       load(draft);
@@ -787,19 +613,19 @@ export function BastionPane({
     busy.current = true;
     intents
       .bastionApply(id, form.form(), form.typed())
-      .then((answer) => answered(answer, then))
+      .then((answer) => answered(answer, form.password, then))
       .catch((error: unknown) => console.error("bastion_apply failed", error))
       .finally(() => {
         busy.current = false;
       });
   };
-  handle.current = { dirty, submit };
+  handle.current = { dirty, submit, stopTest: form.stopTest };
 
   if (!draft || !saved) return null;
   const cancel = () => {
     setDraft(saved.draft);
     form.setPassword("");
-    form.setRefusals([]);
+    form.clearRefusals();
     form.setLine(null);
     form.letGo();
   };
@@ -812,7 +638,7 @@ export function BastionPane({
   const same = draft.address === saved.draft.address;
   return (
     <>
-      <div className="hold-conn-scroll">
+      <div ref={fieldsRef} className="hold-conn-scroll">
         <BastionForm
           draft={draft}
           isNew={false}
@@ -898,7 +724,7 @@ function BastionDeleteDialog({
         </div>
         <div className="hold-modal-text">
           {question.kind === "used"
-            ? `${question.names.length > 1 ? "Ces connexions passent" : "Cette connexion passe"} par lui : ${question.names.join(", ")}. Choisissez-leur un autre bastion, ou aucun, avant de le supprimer.`
+            ? `${question.names.length > 1 ? "Ces connexions passent" : "Cette connexion passe"} par lui : ${question.names.join(", ")}. Choisissez-${question.names.length > 1 ? "leur" : "lui"} un autre bastion, ou aucun, avant de le supprimer.`
             : question.text}
         </div>
         <div className="hold-modal-buttons">
@@ -913,24 +739,5 @@ function BastionDeleteDialog({
         </div>
       </div>
     </div>
-  );
-}
-
-/** A bastion's icon (mockup): a shield, and the way through it. */
-function BastionIcon() {
-  return (
-    <svg aria-hidden="true" className="hold-bast-icon" width="16" height="16" viewBox="0 0 24 24">
-      <path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6z" />
-      <path d="M8.5 12h7M13 9.5l2.5 2.5-2.5 2.5" />
-    </svg>
-  );
-}
-
-/** The chevron of a title that folds, and of a field that opens. */
-function Chevron() {
-  return (
-    <svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10">
-      <path d="M2 3.5l3 3 3-3" />
-    </svg>
   );
 }

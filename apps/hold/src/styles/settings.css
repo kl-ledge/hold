@@ -2173,6 +2173,10 @@
 .hold-bast-dialog {
   max-width: calc(100% - 32px);
 }
+/* « pas appliqués », asked by the title bar or the drives' window: above it, and above its test's question (20) */
+.hold-conn-ask {
+  z-index: 21;
+}
 .hold-bast-dialog-body {
   padding: 4px 24px 20px;
 }

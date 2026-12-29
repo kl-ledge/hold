@@ -2014,6 +2014,12 @@ LOT6["reglages-bastions"] = (s) => {
   };
   s.bastionDelete = { kind: "used", names: ["srv-rapports"] };
 };
+// (a bastion gone: Rust's line under « Passer par », tools/render/window.cjs)
+LOT6["reglages-bastions-introuvable"] = (s) => {
+  LOT6["reglages-bastions"](s);
+  s.connections.list[2] = { ...s.connections.list[2], name: "srv-perdu", via: "Bastion introuvable" };
+  s.connectionForms.c3 = { ...s.connectionForms.c1, id: "c3", name: "srv-perdu", host: "srv-perdu.exemple.lan", bastion: "b9" };
+};
 LOT6["reglages-bastions-replies"] = (s) => {
   LOT6["reglages-bastions"](s);
   s.connections.bastionsFolded = true;
@@ -2072,7 +2078,7 @@ const bastionScenes = () => {
     field: true,
     confirm: "Continuer",
   });
-  const via = '[aria-label="Passer par"]';
+  const via = '.hold-conn-form [aria-haspopup="menu"]';
   const dialog = ".hold-bast-dialog";
   const add = (key) => [
     [via],
@@ -2121,6 +2127,11 @@ const bastionScenes = () => {
     supprimer: { act: { steps: [[b1], [".hold-conn-head >> text=Supprimer…"]] } },
     "supprimer-libre": { ops: "reglages-bastions-libre", act: { steps: [['.hold-bast [data-id="b2"]'], [".hold-conn-head >> text=Supprimer…"]] } },
     config: { act: { steps: [['[data-id="c4"]']] } },
+    // (the drives' window asks for a new connection, `go`, over the test's question)
+    "quitter-question": {
+      act: { steps: [[".hold-conn-title", "srv-interne 2"], ...testing], connections: asked(hostNew), go: { seq: 1, to: { kind: "new" } } },
+    },
+    introuvable: { ops: "reglages-bastions-introuvable", act: { steps: [['[data-id="c3"]']] } },
     vide: { ops: "reglages-bastions-vide", act: { steps: [] } },
     six: { ops: "reglages-bastions-six", act: { steps: [['.hold-bast [data-id="b5"]']] } },
   };

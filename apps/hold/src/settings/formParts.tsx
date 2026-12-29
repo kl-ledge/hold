@@ -49,17 +49,33 @@ export function Mono({ children }: { children: ReactNode }) {
 
 /**
  * A line of the form: its label at left (128 px), its control, the hint under it (in coral for a refusal).
- * @param props - `label`; `hint`; `refused`; `children`.
+ * @param props - `label`; `hint`; `refused`; `labelId` and `hintId`, for a control named or described by them; `children`.
  * @returns The line.
  */
-export function FormRow({ label, hint, refused, children }: { label: string; hint?: ReactNode; refused?: boolean; children: ReactNode }) {
+export function FormRow({
+  label,
+  hint,
+  refused,
+  labelId,
+  hintId,
+  children,
+}: {
+  label: string;
+  hint?: ReactNode;
+  refused?: boolean;
+  labelId?: string;
+  hintId?: string;
+  children: ReactNode;
+}) {
   return (
     <>
-      <span className="hold-conn-label">{label}</span>
+      <span id={labelId} className="hold-conn-label">
+        {label}
+      </span>
       <div className="hold-conn-cell">
         <div className="hold-conn-controls">{children}</div>
         {hint && (
-          <span className="hold-conn-hint" data-refused={refused || undefined}>
+          <span id={hintId} className="hold-conn-hint" data-refused={refused || undefined}>
             {hint}
           </span>
         )}
@@ -181,5 +197,24 @@ export function HostKeyRow({ hostKey, help }: { hostKey: HostKey | null; help?: 
         readOnly
       />
     </FormRow>
+  );
+}
+
+/** A bastion's icon (mockup): a shield, and the way through it. */
+export function BastionIcon() {
+  return (
+    <svg aria-hidden="true" className="hold-bast-icon" width="16" height="16" viewBox="0 0 24 24">
+      <path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6z" />
+      <path d="M8.5 12h7M13 9.5l2.5 2.5-2.5 2.5" />
+    </svg>
+  );
+}
+
+/** The chevron of a title that folds, and of a field that opens. */
+export function Chevron() {
+  return (
+    <svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10">
+      <path d="M2 3.5l3 3 3-3" />
+    </svg>
   );
 }

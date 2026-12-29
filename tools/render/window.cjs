@@ -262,7 +262,10 @@ async function render(browser, base, shot) {
           if (cmd === "connection_form") return snap.connectionForms?.[args.id] ?? null;
           // « Passer par » and the bastions (states.cjs, `bastionScenes`)
           if (cmd === "connection_route")
-            return { jump: args.form.host === "labo" && !args.form.bastion ? "rebond.exemple.fr" : null, gone: false, many: false, unread: false };
+            return {
+              jump: args.form.host === "labo" && !args.form.bastion ? "rebond.exemple.fr" : null,
+              line: args.form.bastion === "b9" ? "Le bastion de srv-perdu n'existe plus : choisissez-en un autre dans la connexion." : null,
+            };
           if (cmd === "bastion_form") return snap.bastionForms?.[args.id] ?? null;
           if (cmd === "bastion_delete_question") return snap.bastionDelete ?? null;
           // the AWS profiles of an S3 connection's « Profil » (states.cjs `s3Profiles`; the mockup's « perso »)
@@ -340,6 +343,7 @@ async function render(browser, base, shot) {
       await page.evaluate((next) => window.__holdEmit("hold://snapshot", next), {
         ...snapshot,
         connections: { ...snapshot.connections, ...shot.settingsAct.connections },
+        ...(shot.settingsAct.go && { settings: { ...snapshot.settings, go: shot.settingsAct.go } }),
       });
     if (shot.settingsAct?.steps) await page.waitForTimeout(200);
     // (scrolls an element to its end, to show what lies under a scrolling body)

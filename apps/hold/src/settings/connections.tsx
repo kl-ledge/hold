@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react";
 import { intents, settingsApply } from "../lib/ipc";
 import { digitOf } from "../lib/keyboard";
 import { ConnectionDeleteDialog } from "../views/ConnectionDeleteDialog";
+import { keepFocus, tabWithin } from "../views/modalKeys";
 import type { ConnectionsView, ConnectionView, FieldError, FormAnswer, FormField, RemoteKind, SettingsGo, Span } from "../lib/snapshot";
-import { AddBastionDialog, BastionPane, BastionsSection, useRoute, ViaField, type BastionHandle } from "./bastions";
+import { AddBastionDialog, BastionPane, BastionsSection, type BastionHandle } from "./bastions";
 import { Check, Segmented, Select, type Choice } from "./controls";
 import { alertText, FormRow, HostKeyRow, isHostKey, KEPT_DOTS, Mono, SignInRows } from "./formParts";
+import { useRoute, ViaField } from "./via";
 
 /** Section Connexions' lead (mockup `Reglages.dc.html`, without « Importer depuis Total Commander », abandoned on 2026-12-25). */
 export const CONNECTIONS_LEAD =
@@ -524,6 +526,7 @@ export function ConnectionsSection({
   const bastion = connections.bastions.find((b) => b.id === bastionId) ?? null;
   const bastionForm = useRef<BastionHandle | null>(null);
   const [adding, setAdding] = useState<"field" | "section" | null>(null);
+  const addBastionRef = useRef<HTMLButtonElement>(null);
   const focusAfter = useRef<string | null>(null);
   useEffect(() => {
     if (savedId === null || focusAfter.current !== savedId) return;
@@ -622,6 +625,13 @@ export function ConnectionsSection({
   };
 
   const showFirst = () => show(connections.list[0] ? { kind: "saved", id: connections.list[0].id } : null);
+  /** Shows connection `c`, the keyboard on its row, in sight even in a folded group or left out by « Filtrer ». */
+  const showRow = (c: ConnectionView) => {
+    focusAfter.current = c.id;
+    setFilter("");
+    if (c.group !== null && folded.has(c.group)) toggleGroup(c.group);
+    show({ kind: "saved", id: c.id });
+  };
   const foldBastions = (folded: boolean) => send("settings_apply", settingsApply({ key: "bastionsFolded", value: folded }));
   const openBastion = (id: string) => {
     if (bastionId === id) return;
@@ -639,7 +649,10 @@ export function ConnectionsSection({
   const manageBastions = () => {
     const first = connections.bastions.find((b) => b.id === via) ?? connections.bastions[0];
     if (first) openBastion(first.id);
-    else if (connections.bastionsFolded) foldBastions(false);
+    else {
+      if (connections.bastionsFolded) foldBastions(false);
+      addBastionRef.current?.focus();
+    }
   };
   const bastionAdded = (id: string) => {
     setAdding(null);
@@ -1010,7 +1023,11 @@ export function ConnectionsSection({
           selected={bastionId}
           locked={locked}
           onSelect={openBastion}
-          onAdd={() => setAdding("section")}
+          addRef={addBastionRef}
+          onAdd={() => {
+            if (bastionId) bastionForm.current?.stopTest();
+            setAdding("section");
+          }}
           onFold={foldBastions}
         />
       </div>
@@ -1025,8 +1042,11 @@ export function ConnectionsSection({
             trial={adding ? null : connections.bastionTrial}
             locked={locked}
             handle={bastionForm}
-            onOpen={choose}
-            onGone={showFirst}
+            onOpen={(id) => {
+              const c = connections.list.find((x) => x.id === id);
+              if (c) leave(() => showRow(c));
+            }}
+            onGone={() => (connections.list[0] ? showRow(connections.list[0]) : show(null))}
           />
         </div>
       ) : (
@@ -1197,17 +1217,6 @@ export function ConnectionsSection({
           }}
         />
       )}
-      {ask && (
-        <Question
-          title={ask.title}
-          buttons={[
-            ...(ask.apply ? [{ text: "Appliquer", act: () => (bastionId ? bastionForm.current?.submit(ask.then) : submit(ask.then)) }] : []),
-            { text: "Abandonner", act: () => ask.then() },
-          ]}
-          onStay={() => setAsk(null)}
-          onDone={() => setAsk(null)}
-        />
-      )}
       {adding && <AddBastionDialog trial={connections.bastionTrial} onAdded={bastionAdded} onClose={() => setAdding(null)} />}
       {deleting && (
         <ConnectionDeleteDialog
@@ -1221,6 +1230,18 @@ export function ConnectionsSection({
             const next = connections.list.find((c) => c.id !== deleting.id);
             show(next ? { kind: "saved", id: next.id } : null);
           }}
+        />
+      )}
+      {/* (last, above « Ajouter un bastion » and its question: the title bar and the drives' window ask over them) */}
+      {ask && (
+        <Question
+          title={ask.title}
+          buttons={[
+            ...(ask.apply ? [{ text: "Appliquer", act: () => (bastionId ? bastionForm.current?.submit(ask.then) : submit(ask.then)) }] : []),
+            { text: "Abandonner", act: () => ask.then() },
+          ]}
+          onStay={() => setAsk(null)}
+          onDone={() => setAsk(null)}
         />
       )}
     </div>
@@ -2121,7 +2142,7 @@ function GroupMenu({
 
 /**
  * A question before leaving a form (spec « Formulaire modifié et non appliqué »): its title, then « Appliquer » when
- * offered, « Abandonner », and « Rester », the default (Échap).
+ * offered, « Abandonner », and « Rester », the default (Échap). Above every window of the section; it alone has the keyboard.
  * @param props - `title`; `buttons`, before « Rester »; `onStay`; `onDone`, once a button other than « Rester » acted.
  * @returns The dialog.
  */
@@ -2137,20 +2158,47 @@ function Question({
   onDone: () => void;
 }) {
   const stayRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => stayRef.current?.focus(), []);
+  const boxRef = useRef<HTMLDivElement>(null);
+  /** Gives the keyboard back: where it was, else in the window that is now the topmost under this one. */
+  const giveBack = useRef(() => {});
+  useLayoutEffect(() => {
+    const box = boxRef.current;
+    const before = document.activeElement;
+    stayRef.current?.focus();
+    // (a window under this one that opens or closes meanwhile takes no keyboard)
+    const keep = (e: FocusEvent) => {
+      if (!box?.contains(e.target as Node)) stayRef.current?.focus();
+    };
+    document.addEventListener("focusin", keep);
+    const release = () => document.removeEventListener("focusin", keep);
+    giveBack.current = () => {
+      release();
+      const under = [...document.querySelectorAll('[aria-modal="true"]')].filter((d) => d !== box).at(-1);
+      const first = under && (under.querySelector("input") ?? under.querySelector(".is-primary") ?? under.querySelector("button"));
+      const back = under?.contains(before) === false ? first : before;
+      if (back instanceof HTMLElement) back.focus();
+    };
+    return release;
+  }, []);
+  const stay = () => {
+    giveBack.current();
+    onStay();
+  };
   return (
-    <div className="hold-set-veil">
+    <div className="hold-set-veil hold-conn-ask" onMouseDown={keepFocus}>
       <div
+        ref={boxRef}
         role="dialog"
         aria-modal="true"
         aria-label={title}
         className="hold-set-dialog"
         style={{ width: 480 }}
         onKeyDown={(e) => {
+          if (tabWithin(e.currentTarget, e)) return;
           if (e.key === "Escape") {
             e.preventDefault();
             e.stopPropagation();
-            onStay();
+            stay();
           }
         }}
       >
@@ -2165,6 +2213,7 @@ function Question({
               type="button"
               className="hold-set-dialog-button"
               onClick={() => {
+                giveBack.current(); // (before what it does, which may move the keyboard on)
                 onDone();
                 b.act();
               }}
@@ -2172,7 +2221,7 @@ function Question({
               {b.text}
             </button>
           ))}
-          <button ref={stayRef} type="button" className="hold-set-dialog-button" data-primary onClick={onStay}>
+          <button ref={stayRef} type="button" className="hold-set-dialog-button" data-primary onClick={stay}>
             Rester
           </button>
         </div>
