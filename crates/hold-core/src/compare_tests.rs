@@ -1043,3 +1043,59 @@ fn the_busy_text_counts_files_read() {
 fn the_refusal_text() {
     assert_eq!(NOT_TWO_FOLDERS, "Comparer marche entre deux dossiers.");
 }
+
+/// The lines of a walk: the left name, the right one, the sign.
+fn met(source: &mut Mem, contents: bool) -> Vec<(Option<String>, Option<String>, Sign)> {
+    let options = Options {
+        contents,
+        ..Options::default()
+    };
+    let mut lines = Vec::new();
+    walk(source, &options, &|| false, &mut |l| lines.push(l));
+    let name = |f: Option<Facts>| f.map(|f| f.name);
+    let mut met: Vec<_> = (lines.into_iter())
+        .map(|l| (name(l.left), name(l.right), l.base))
+        .collect();
+    met.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+    met
+}
+
+/// In WSL, `Makefile` and `makefile` are two files: one missing on a side is told.
+#[test]
+fn twins_by_case_meet_one_to_one() {
+    let some = |n: &str| Some(n.to_string());
+    let both = [("Makefile", 5, 1_000), ("makefile", 5, 1_000)];
+    let mut one_missing = Mem::new(&both, &[("makefile", 5, 1_000)]);
+    assert_eq!(
+        met(&mut one_missing, false),
+        [
+            (some("Makefile"), None, Sign::Right),
+            (some("makefile"), some("makefile"), Sign::Equal),
+        ]
+    );
+    // each with its own name, whatever the order of the listings
+    let other_way = [("makefile", 5, 1_000), ("Makefile", 5, 1_000)];
+    let equal = [
+        (some("Makefile"), some("Makefile"), Sign::Equal),
+        (some("makefile"), some("makefile"), Sign::Equal),
+    ];
+    assert_eq!(met(&mut Mem::new(&both, &other_way), false), equal);
+    // another case alone is still the same name
+    let mut windows = Mem::new(&[("Photo.JPG", 5, 1_000)], &[("photo.jpg", 5, 1_000)]);
+    let photo = [(some("Photo.JPG"), some("photo.jpg"), Sign::Equal)];
+    assert_eq!(met(&mut windows, false), photo);
+}
+
+#[test]
+fn twins_by_case_have_their_own_contents() {
+    let both = [("Makefile", 5, 1_000), ("makefile", 5, 1_000)];
+    for (changed, signs) in [
+        ("Makefile", [Sign::Differs, Sign::Equal]),
+        ("makefile", [Sign::Equal, Sign::Differs]),
+    ] {
+        let mut source = Mem::new(&both, &both);
+        source.other_contents.insert(changed.to_string());
+        let met: Vec<Sign> = met(&mut source, true).into_iter().map(|l| l.2).collect();
+        assert_eq!(met, signs, "{changed}");
+    }
+}

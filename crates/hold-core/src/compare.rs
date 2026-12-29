@@ -105,6 +105,30 @@ pub fn name_key(name: &str) -> String {
     name.chars().flat_map(char::to_lowercase).collect()
 }
 
+/// The name of `right` each name of `left` meets, one to one: the very same one first, then, of
+/// those left, one of the same [`name_key`]. In WSL a folder can have `Makefile` and `makefile`,
+/// and neither may pass for the other.
+fn meet(left: &[String], right: &[String]) -> Vec<Option<usize>> {
+    let exact: HashMap<&str, usize> = (right.iter().enumerate())
+        .map(|(i, n)| (n.as_str(), i))
+        .collect();
+    let mut met: Vec<Option<usize>> = (left.iter())
+        .map(|n| exact.get(n.as_str()).copied())
+        .collect();
+    let mut taken = vec![false; right.len()];
+    for &i in met.iter().flatten() {
+        taken[i] = true;
+    }
+    let mut loose: HashMap<String, Vec<usize>> = HashMap::new();
+    for (i, n) in right.iter().enumerate().rev().filter(|(i, _)| !taken[*i]) {
+        loose.entry(name_key(n)).or_default().push(i);
+    }
+    for (n, at) in left.iter().zip(&mut met).filter(|(_, at)| at.is_none()) {
+        *at = loose.get_mut(&name_key(n)).and_then(Vec::pop);
+    }
+    met
+}
+
 /// A finished contents check of one pair of files, kept with the facts it was made on: once a
 /// file changes, it no longer counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,7 +143,7 @@ pub struct ContentCheck {
     pub same: bool,
 }
 
-/// Contents checks by [`name_key`].
+/// Contents checks by the left file's own name.
 pub type ContentChecks = HashMap<String, ContentCheck>;
 
 /// The mark of two items of the same name, from the left one's view; `None` when nothing tells
@@ -161,7 +185,7 @@ pub fn mark(l: &Item, r: &Item, check: Option<&ContentCheck>, ignore_date: bool)
 /// not tell them apart, so nothing else does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ContentPair {
-    /// Their [`name_key`].
+    /// The left file's own name, which no other of its folder has.
     pub key: String,
     /// The left file's own name.
     pub left_name: String,
@@ -196,13 +220,14 @@ pub fn content_pairs(
     checks: &ContentChecks,
     ignore_date: bool,
 ) -> Vec<ContentPair> {
-    let right_by_key: HashMap<String, &Item> =
-        right.iter().map(|i| (name_key(i.name), i)).collect();
+    let of = |items: &[Item]| items.iter().map(|i| i.name.to_string()).collect::<Vec<_>>();
+    let met = meet(&of(left), &of(right));
     left.iter()
-        .filter(|l| !l.dir && l.size > 0)
-        .filter_map(|l| {
-            let key = name_key(l.name);
-            let r = right_by_key.get(&key)?;
+        .zip(met)
+        .filter(|(l, _)| !l.dir && l.size > 0)
+        .filter_map(|(l, r)| {
+            let key = l.name.to_string();
+            let r = &right[r?];
             if r.dir || mark(l, r, None, ignore_date).is_some() {
                 return None;
             }
@@ -924,7 +949,7 @@ fn pair_line(
         (Some(_), None) => (Sign::Right, None),
         (None, Some(_)) => (Sign::Left, None),
         (Some(l), Some(r)) => {
-            let check = checks.get(&name_key(&l.name));
+            let check = checks.get(&l.name);
             match mark(&l.item(), &r.item(), check, ignore_date) {
                 None => (Sign::Equal, None),
                 Some(Mark::Newer) => (Sign::Right, None),
@@ -1036,16 +1061,14 @@ fn level(
         left: left_rel,
         right: right_rel,
     };
-    let right_by_key: HashMap<String, usize> = r
-        .iter()
-        .enumerate()
-        .map(|(i, t)| (name_key(&t.name), i))
-        .collect();
+    let of = |items: &[TreeItem]| items.iter().map(|t| t.name.clone()).collect::<Vec<_>>();
+    let met = meet(&of(&l), &of(&r));
     let mut matched = vec![false; r.len()];
     let mut pairs: Vec<Pair<'_>> = l
         .iter()
-        .map(|t| {
-            let other = right_by_key.get(&name_key(&t.name)).map(|&i| {
+        .zip(met)
+        .map(|(t, met)| {
+            let other = met.map(|i| {
                 matched[i] = true;
                 &r[i]
             });
@@ -1090,7 +1113,7 @@ fn level(
             }
             _ => {
                 let mut line = pair_line(&frame.left, left, right, &checks, opts.ignore_date);
-                if left.is_some_and(|t| failed.contains(&name_key(&t.name))) {
+                if left.is_some_and(|t| failed.contains(&t.name)) {
                     line.base = Sign::Differs;
                     line.why = Some(Why::Unreadable);
                 }
