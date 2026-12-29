@@ -11,7 +11,7 @@ use std::hash::BuildHasher;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use russh::keys::ssh_key::private::Ed25519Keypair;
 use russh::keys::{HashAlg, PrivateKey, PublicKey};
@@ -212,13 +212,16 @@ impl Sshd {
 
     /// Waits until no connection is open; fails the test past [`PATIENCE`].
     pub fn wait_until_closed(&self) {
+        assert!(self.closed_in_time(), "a connection is still open");
+    }
+
+    /// Whether no connection is open, within [`PATIENCE`].
+    fn closed_in_time(&self) -> bool {
         let mut open = self.state.open.subscribe();
         runtime().block_on(async {
-            tokio::time::timeout(PATIENCE, open.wait_for(|n| *n == 0))
-                .await
-                .expect("a connection is still open")
-                .unwrap();
-        });
+            let closed = tokio::time::timeout(PATIENCE, open.wait_for(|n| *n == 0)).await;
+            closed.is_ok()
+        })
     }
 
     /// Stops listening and cuts every connection: the port refuses from here on.
@@ -237,10 +240,20 @@ impl Sshd {
         }
     }
 
-    /// Listens again on the same port, after [`Sshd::stop`].
+    /// Listens again on the same port, after [`Sshd::stop`]. Windows refuses the port while a
+    /// connection accepted on it still closes: they end first, then it is asked for again for up
+    /// to [`PATIENCE`].
     pub fn restart(&mut self) {
         assert!(self.accepting.is_none(), "still running");
-        let listener = std::net::TcpListener::bind(self.address).unwrap();
+        self.closed_in_time();
+        let since = Instant::now();
+        let listener = loop {
+            match std::net::TcpListener::bind(self.address) {
+                Ok(listener) => break listener,
+                Err(e) if since.elapsed() >= PATIENCE => panic!("the port is still taken: {e}"),
+                Err(_) => std::thread::sleep(Duration::from_millis(50)),
+            }
+        };
         self.accepting = Some(serve(listener, self.state.clone()));
     }
 }
