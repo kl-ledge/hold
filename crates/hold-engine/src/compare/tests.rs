@@ -9,9 +9,11 @@ use std::time::Duration;
 use hold_core::compare::{Line, Options, Side, Sign, Why};
 use hold_core::entry::{Entry, EntryKind};
 use hold_core::listing::ListError;
-use hold_core::state::{CompareEnd, CompareJob};
+use hold_core::state::{CompareEnd, CompareJob, RemoteContents};
 
 use super::{Event, run, run_with};
+
+mod server;
 use crate::lister::DirSource;
 
 fn file(name: &str, size: u64, ms: i64) -> Entry {
@@ -80,6 +82,8 @@ fn job(left: &Path, right: &Path, options: Options) -> CompareJob {
         left: left.to_path_buf(),
         right: right.to_path_buf(),
         options,
+        remote_contents: RemoteContents::Ask,
+        date_chosen: false,
     }
 }
 
@@ -93,6 +97,7 @@ fn collect(f: impl FnOnce(&mut dyn FnMut(Event))) -> (Vec<(Vec<Line>, u64)>, Com
         match event {
             Event::Found { lines, seen } => batches.push((lines, seen)),
             Event::Done(e) => end = Some(e),
+            Event::MinuteDates(_) | Event::Progress(_) => {}
         }
     });
     (batches, end.expect("an end"))
@@ -147,7 +152,7 @@ fn the_lines_of_two_trees_come_through_the_batches_and_the_end_is_clean() {
     let fake = two_trees();
     let j = job(Path::new("/g"), Path::new("/d"), Options::default());
     let cancel = AtomicBool::new(false);
-    let (batches, end) = collect(|sink| run(&fake, &j, &cancel, sink));
+    let (batches, end) = collect(|sink| run(&fake, None, &j, &cancel, sink));
     assert_eq!(
         signs(&lines(&batches)),
         [
@@ -170,7 +175,7 @@ fn equal_trees_give_only_equal_lines() {
         .with("/g", vec![file("x", 3, 5), file("y", 4, 6)])
         .with("/d", vec![file("y", 4, 6), file("x", 3, 5)]);
     let j = job(Path::new("/g"), Path::new("/d"), Options::default());
-    let (batches, end) = collect(|sink| run(&fake, &j, &AtomicBool::new(false), sink));
+    let (batches, end) = collect(|sink| run(&fake, None, &j, &AtomicBool::new(false), sink));
     let all = lines(&batches);
     assert_eq!(all.len(), 2);
     assert!(all.iter().all(|l| l.base == Sign::Equal));
@@ -186,6 +191,7 @@ fn many_lines_go_in_several_batches_and_the_last_ones_are_flushed() {
     let (batches, _) = collect(|sink| {
         run_with(
             &fake,
+            None,
             &j,
             &AtomicBool::new(false),
             Duration::from_secs(3600),
@@ -210,7 +216,7 @@ fn a_cancel_stops_the_walk_and_says_so_without_untrue_lines() {
     // (cut while `sous` is listed: the walk would take it as unreadable)
     fake.cut = Some((PathBuf::from("/g/sous"), cancel.clone()));
     let j = job(Path::new("/g"), Path::new("/d"), Options::default());
-    let (batches, end) = collect(|sink| run(&fake, &j, &cancel, sink));
+    let (batches, end) = collect(|sink| run(&fake, None, &j, &cancel, sink));
     let all = lines(&batches);
     assert_eq!(all.len(), 4, "the roots' lines, found before the cancel");
     assert!(all.iter().all(|l| l.why != Some(Why::Unreadable)));
@@ -223,7 +229,7 @@ fn a_cancel_stops_the_walk_and_says_so_without_untrue_lines() {
 fn a_cancel_before_the_start_lists_nothing() {
     let fake = two_trees();
     let j = job(Path::new("/g"), Path::new("/d"), Options::default());
-    let (batches, end) = collect(|sink| run(&fake, &j, &AtomicBool::new(true), sink));
+    let (batches, end) = collect(|sink| run(&fake, None, &j, &AtomicBool::new(true), sink));
     assert!(lines(&batches).is_empty());
     assert!(end.cancelled);
     assert_eq!(fake.lists.load(Ordering::SeqCst), 0);
@@ -235,7 +241,7 @@ fn an_unreadable_root_is_told_with_its_side_and_its_error() {
         .with("/g", vec![file("x", 1, 0)])
         .refused("/d", ListError::AccessDenied);
     let j = job(Path::new("/g"), Path::new("/d"), Options::default());
-    let (batches, end) = collect(|sink| run(&fake, &j, &AtomicBool::new(false), sink));
+    let (batches, end) = collect(|sink| run(&fake, None, &j, &AtomicBool::new(false), sink));
     assert!(lines(&batches).is_empty(), "nothing compared");
     assert_eq!(
         end.unreadable_root,
@@ -244,7 +250,7 @@ fn an_unreadable_root_is_told_with_its_side_and_its_error() {
     assert!(!end.cancelled);
 
     let j = job(Path::new("/nulle"), Path::new("/d"), Options::default());
-    let (_, end) = collect(|sink| run(&fake, &j, &AtomicBool::new(false), sink));
+    let (_, end) = collect(|sink| run(&fake, None, &j, &AtomicBool::new(false), sink));
     assert_eq!(end.unreadable_root, Some((Side::Left, ListError::NotFound)));
 }
 
@@ -256,7 +262,7 @@ fn an_unreadable_subfolder_is_a_line_and_not_a_root() {
         .with("/g/prive", Vec::new())
         .refused("/d/prive", ListError::AccessDenied);
     let j = job(Path::new("/g"), Path::new("/d"), Options::default());
-    let (batches, end) = collect(|sink| run(&fake, &j, &AtomicBool::new(false), sink));
+    let (batches, end) = collect(|sink| run(&fake, None, &j, &AtomicBool::new(false), sink));
     let all = lines(&batches);
     assert_eq!(all.len(), 1);
     assert_eq!(all[0].why, Some(Why::Unreadable));
@@ -330,7 +336,7 @@ fn contents_mode_reads_the_files_and_tells_apart_those_whose_bytes_differ() {
         ..Options::default()
     };
     let j = job(&t.0.join("g"), &t.0.join("d"), options);
-    let (batches, end) = collect(|sink| run(&Disk, &j, &AtomicBool::new(false), sink));
+    let (batches, end) = collect(|sink| run(&Disk, None, &j, &AtomicBool::new(false), sink));
     let mut got = signs(&lines(&batches));
     got.sort_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(
@@ -349,7 +355,7 @@ fn contents_mode_reads_the_files_and_tells_apart_those_whose_bytes_differ() {
 
     // without it, the same facts are equal
     let j = job(&t.0.join("g"), &t.0.join("d"), Options::default());
-    let (batches, _) = collect(|sink| run(&Disk, &j, &AtomicBool::new(false), sink));
+    let (batches, _) = collect(|sink| run(&Disk, None, &j, &AtomicBool::new(false), sink));
     assert!(lines(&batches).iter().all(|l| l.base == Sign::Equal));
 }
 
@@ -365,7 +371,7 @@ fn contents_mode_reads_the_files_of_the_subfolders() {
         ..Options::default()
     };
     let j = job(&t.0.join("g"), &t.0.join("d"), options);
-    let (batches, end) = collect(|sink| run(&Disk, &j, &AtomicBool::new(false), sink));
+    let (batches, end) = collect(|sink| run(&Disk, None, &j, &AtomicBool::new(false), sink));
     let all = lines(&batches);
     assert_eq!(signs(&all), [("sous\\a.bin".to_string(), Sign::Equal)]);
     assert_eq!(end, CompareEnd::default());

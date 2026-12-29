@@ -20,7 +20,7 @@ use hold_core::entry::Entry;
 use hold_core::listing::ListError;
 use hold_core::ops::Stamp;
 use hold_core::remote::{
-    Connection, ConnectionId, Health, Hop, Refusal, RemoteKind, RemoteLocation, Secret,
+    Connection, ConnectionId, Dates, Health, Hop, Refusal, RemoteKind, RemoteLocation, Secret,
 };
 use hold_core::state::{HopJob, TrialFailure, Tried};
 
@@ -215,6 +215,22 @@ pub trait Session: Send + Sync {
     /// `If-Match` on a range. A kind without that says no, and a cut read starts again.
     fn reads_resume(&self) -> bool {
         false
+    }
+
+    /// What the dates this server lists are worth.
+    fn dates(&self) -> Dates {
+        Dates::Exact
+    }
+
+    /// The file's own date (Unix milliseconds) where the listed one is when it was sent
+    /// ([`Dates::Apart`]); `None` for a file that carries none.
+    ///
+    /// # Errors
+    ///
+    /// Why it could not be read.
+    fn file_date(&self, path: &str) -> Result<Option<i64>, RemoteError> {
+        let _ = path;
+        Ok(None)
     }
 
     /// Whether a write under a file's own name replaces it in one go, the server having no
@@ -747,6 +763,12 @@ pub struct MemoryTree {
     resumes: bool,
     /// What it kept, by path and source.
     kept: BTreeMap<(String, String), Vec<u8>>,
+    /// What its sessions' listed dates are worth.
+    listed_dates: Dates,
+    /// The files' own dates, by path (`Dates::Apart`).
+    own_dates: BTreeMap<String, i64>,
+    /// How many of those were asked.
+    dates_read: u64,
     /// A read resumed after a cut goes on only while the file is as its read from the start
     /// found it (S3's range under `If-Match`).
     reads_resume: bool,
@@ -880,7 +902,22 @@ impl MemoryRemote {
         lock(&self.tree).duplicate_takes = Some(time);
     }
 
-    /// Its sessions set a file's date (`true`), as `MFMT` does, or cannot.
+    /// What its sessions say their listed dates are worth.
+    pub fn set_listed_dates(&self, dates: Dates) {
+        lock(&self.tree).listed_dates = dates;
+    }
+
+    /// The file `path` carries its own date `ms` (with [`Dates::Apart`]).
+    pub fn put_date(&self, path: &str, ms: i64) {
+        lock(&self.tree).own_dates.insert(path.to_string(), ms);
+    }
+
+    /// How many files' own dates were asked.
+    pub fn dates_read(&self) -> u64 {
+        lock(&self.tree).dates_read
+    }
+
+    /// Its sessions set a file's date (`MFMT`), or not.
     pub fn set_dates(&self, yes: bool) {
         lock(&self.tree).dates = yes;
     }
@@ -996,6 +1033,17 @@ impl Session for MemorySession {
             on_batch(chunk.to_vec());
         }
         Ok(entries.len())
+    }
+
+    fn dates(&self) -> Dates {
+        lock(&self.tree).listed_dates
+    }
+
+    fn file_date(&self, path: &str) -> Result<Option<i64>, RemoteError> {
+        self.alive()?;
+        let mut tree = lock(&self.tree);
+        tree.dates_read += 1;
+        Ok(tree.own_dates.get(path).copied())
     }
 
     fn health(&self) -> Health {

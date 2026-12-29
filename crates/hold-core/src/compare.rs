@@ -329,6 +329,23 @@ pub trait TreeSource {
     /// runs ([`busy_text`]); [`Outcome::items_seen`] is the same count at the end.
     fn list(&mut self, side: Side, rel: &str) -> std::io::Result<Vec<TreeItem>>;
 
+    /// Called once both folders of a pair are listed, before their names are compared: a source
+    /// whose listing does not give the files' own dates (a server that lists when each was
+    /// sent) puts them in place here. Nothing to do for the others.
+    ///
+    /// # Errors
+    ///
+    /// The pair cannot be compared: it is told as unreadable.
+    fn dates(
+        &mut self,
+        _left_rel: &str,
+        _left: &mut [TreeItem],
+        _right_rel: &str,
+        _right: &mut [TreeItem],
+    ) -> std::io::Result<()> {
+        Ok(())
+    }
+
     /// Whether the file at `left` (under the left root) and the one at `right` have the same
     /// bytes; `None` when the reading was cancelled. Asked only with [`Options::contents`], for
     /// files that nothing else tells apart; `pair` holds their facts (a source may answer from a
@@ -738,6 +755,8 @@ pub struct Outcome {
     pub peak_pending: usize,
     /// The walk was cancelled: what it found before that is true, but it did not see everything.
     pub cancelled: bool,
+    /// Pairs of folders found and not walked because of that cancel.
+    pub left_out: usize,
 }
 
 impl Outcome {
@@ -836,6 +855,9 @@ pub fn walk(
         let Some(child) = next else {
             let done = stack.pop().expect("the top frame is there");
             pending_now -= done.pending.len();
+            if out.cancelled {
+                out.left_out += done.pending.len();
+            }
             continue;
         };
         pending_now -= 1;
@@ -958,8 +980,27 @@ fn level(
         out.cancelled = true;
         return Err(Stop::Cancelled);
     }
-    let l = list_side(source, Side::Left, &left_rel, out).ok_or(Stop::Unreadable)?;
-    let r = list_side(source, Side::Right, &right_rel, out).ok_or(Stop::Unreadable)?;
+    // (a source may give up while it reads: then the walk stops, nothing is unreadable)
+    let stopped = |out: &mut Outcome| {
+        if cancelled() {
+            out.cancelled = true;
+            Stop::Cancelled
+        } else {
+            Stop::Unreadable
+        }
+    };
+    let Some(mut l) = list_side(source, Side::Left, &left_rel, out) else {
+        return Err(stopped(out));
+    };
+    let Some(mut r) = list_side(source, Side::Right, &right_rel, out) else {
+        return Err(stopped(out));
+    };
+    if let Err(e) = source.dates(&left_rel, &mut l, &right_rel, &mut r) {
+        if !cancelled() {
+            out.unreadable(None, &left_rel, e);
+        }
+        return Err(stopped(out));
+    }
     let mut checks = ContentChecks::new();
     // keys of the pairs whose contents could not be read
     let mut failed: Vec<String> = Vec::new();

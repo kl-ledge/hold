@@ -12,13 +12,13 @@ use std::io::{self, BufRead, Write};
 use hold_core::entry::{Entry, EntryKind};
 use hold_core::listing::ListError;
 use hold_core::ops::Stamp;
-use hold_core::remote::{Health, Refusal, Secret};
+use hold_core::remote::{Dates, Health, Refusal, Secret};
 use hold_engine::remote::RemoteError;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// The wire's version: a program that answers another is not used.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 /// How often a long request says it is still at work ([`Body::Alive`]).
 #[cfg(not(test))]
@@ -160,6 +160,15 @@ pub enum Body {
     ReadsResume {
         session: u64,
     },
+    /// What its listed dates are worth (`Session::dates`); `DatesAre` answers.
+    Dates {
+        session: u64,
+    },
+    /// The file's own date (`Session::file_date`); `Dated` answers.
+    FileDate {
+        session: u64,
+        path: String,
+    },
     /// What is at the file `path` and its ETag; `Tagged` answers.
     Tag {
         session: u64,
@@ -253,6 +262,14 @@ pub enum Body {
     /// The answer to `Tag`.
     Tagged {
         result: Result<Option<WireTag>, WireError>,
+    },
+    /// The answer to `Dates`.
+    DatesAre {
+        dates: Dates,
+    },
+    /// The answer to `FileDate`.
+    Dated {
+        result: Result<Option<i64>, WireError>,
     },
     /// A request this program does not know.
     Unknown,

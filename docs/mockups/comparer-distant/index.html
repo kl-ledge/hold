@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hold — maquette : Comparer avec un serveur : S3, SFTP, FTP (#82)</title>
+<style>
+:root { color-scheme: dark; --bg: #12100c; --ink: #f3eee6; --ink2: #a09a93; --line: #f3eee62b; --coral: #f27a63; }
+body.light { color-scheme: light; --bg: #f4f1ec; --ink: #221f1b; --ink2: #6d675f; --line: #221f1b2b; --coral: #d6543d; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 Geist, "Segoe UI", sans-serif; }
+main { max-width: 1180px; margin: 0 auto; padding: 32px 20px 64px; }
+h1 { margin: 0 0 8px; font-size: 28px; } h2 { margin: 40px 0 4px; font-size: 18px; }
+p { margin: 0 0 12px; color: var(--ink2); }
+img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 10px; }
+figure { margin: 0; }
+button { font: inherit; color: var(--ink); background: none; border: 1px solid var(--line); border-radius: 8px; padding: 6px 14px; cursor: pointer; }
+button[aria-pressed="true"] { border-color: var(--coral); color: var(--coral); }
+li { margin: 0 0 10px; } li span { color: var(--ink2); }
+</style>
+</head>
+<body>
+<main>
+<h1>Comparer avec un serveur : S3, SFTP, FTP (#82)</h1>
+<p>Mêmes fenêtres que sur le disque, dessinées ici avec la ligne de commande masquée. Les captures viennent des vraies vues de Hold, retouchées pour les nouveaux états. Les noms et les chiffres sont inventés.</p>
+<div role="group" aria-label="Thème"><button type="button" data-t="sombre" aria-pressed="true">Sombre</button> <button type="button" data-t="clair" aria-pressed="false">Clair</button></div>
+<h2>Décidé par le propriétaire le 2026-12-29</h2>
+<ol><li><b>Écrire sur un serveur dans cette issue ?</b> <span>Non : lecture seule d’abord. Il n’y a pas de corbeille sur un serveur. « Marquer dans les volets » puis F5 envoie les fichiers, avec les questions habituelles. Synchroniser fera l’objet d’une autre issue.</span></li><li><b>Quelles dates comparer ?</b> <span>Taille et date, comme sur le disque. Sur S3, la date du fichier (<code>mtime</code>), déjà décidé dans la spec des sources distantes (décision 12). Sur un serveur trop imprécis, « Ignorer la date » est coché et annoncé.</span></li><li><b>Demander avant de télécharger ?</b> <span>Oui, à chaque « Par contenu » qui télécharge. Pour ouvrir deux fichiers, non : avancement et « Annuler » suffisent.</span></li></ol>
+<figure><h2>Disque ↔ S3</h2><p>L’adresse se lit et se tape comme ailleurs. « Synchroniser… » est grisé, et le bilan dit comment envoyer les fichiers.</p><a href="captures/dossiers-sombre.png" data-n="dossiers"><img src="captures/dossiers-sombre.png" alt="Disque ↔ S3" data-n="dossiers"></a></figure>
+<figure><h2>Lecture en cours</h2><p>Sur S3, la date du fichier se lit objet par objet : l’avancement le dit, « Arrêter » l’interrompt.</p><a href="captures/lecture-sombre.png" data-n="lecture"><img src="captures/lecture-sombre.png" alt="Lecture en cours" data-n="lecture"></a></figure>
+<figure><h2>SFTP ↔ FTPS, dates imprécises</h2><p>Hold coche « Ignorer la date » et le dit. La case reste libre.</p><a href="captures/serveurs-sombre.png" data-n="serveurs"><img src="captures/serveurs-sombre.png" alt="SFTP ↔ FTPS, dates imprécises" data-n="serveurs"></a></figure>
+<figure><h2>Par contenu : accord avant de télécharger</h2><p>Demandé une fois les noms et les tailles connus, avec le volume exact.</p><a href="captures/contenu-sombre.png" data-n="contenu"><img src="captures/contenu-sombre.png" alt="Par contenu : accord avant de télécharger" data-n="contenu"></a></figure>
+<figure><h2>Connexion perdue</h2><p>La comparaison s’arrête. Ce qui n’a pas été lu n’apparaît ni absent ni différent.</p><a href="captures/coupure-sombre.png" data-n="coupure"><img src="captures/coupure-sombre.png" alt="Connexion perdue" data-n="coupure"></a></figure>
+<figure><h2>Deux fichiers : téléchargement</h2><p>Avancement et « Annuler ».</p><a href="captures/fichiers-lecture-sombre.png" data-n="fichiers-lecture"><img src="captures/fichiers-lecture-sombre.png" alt="Deux fichiers : téléchargement" data-n="fichiers-lecture"></a></figure>
+<figure><h2>Deux fichiers, dont un distant</h2><p>Le côté distant se lit seulement. Les « Copier vers… » (qui passent par la synchronisation) sont retirés.</p><a href="captures/fichiers-sombre.png" data-n="fichiers"><img src="captures/fichiers-sombre.png" alt="Deux fichiers, dont un distant" data-n="fichiers"></a></figure>
+</main>
+<script>
+for (const b of document.querySelectorAll("button[data-t]")) b.addEventListener("click", () => {
+  const t = b.dataset.t;
+  document.body.classList.toggle("light", t === "clair");
+  for (const o of document.querySelectorAll("button[data-t]")) o.setAttribute("aria-pressed", String(o === b));
+  for (const i of document.querySelectorAll("img[data-n]")) i.src = i.parentElement.href = `captures/${i.dataset.n}-${t}.png`;
+});
+</script>
+</body>
+</html>

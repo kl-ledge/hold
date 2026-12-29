@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use hold_core::entry::{Entry, EntryKind};
 use hold_core::remote::{
-    Bastion, Components, Connection, ConnectionId, Health, Hop, Refusal, RemoteKind, Secret,
+    Bastion, Components, Connection, ConnectionId, Dates, Health, Hop, Refusal, RemoteKind, Secret,
 };
 use hold_engine::remote::{
     Access, Conditions, HopAccess, MemoryRemote, RemoteError, RemoteSource, Session,
@@ -232,6 +232,20 @@ fn the_other_operations_cross_the_wire() {
     s.remove_dir("/b/new").unwrap();
     assert_eq!(s.stat("/b/new").unwrap(), None);
     assert_eq!(s.free_space("/b"), None);
+}
+
+#[test]
+fn what_the_dates_are_worth_crosses_the_wire() {
+    let remote = Arc::new(MemoryRemote::default());
+    remote.put("/b/a.txt", b"abc");
+    remote.put("/b/b.txt", b"abc");
+    remote.put_date("/b/a.txt", 1_766_880_000_500);
+    let s = open(&companion(&remote));
+    assert_eq!(s.dates(), Dates::Exact);
+    remote.set_listed_dates(Dates::Apart);
+    assert_eq!(s.dates(), Dates::Apart);
+    assert_eq!(s.file_date("/b/a.txt"), Ok(Some(1_766_880_000_500)));
+    assert_eq!(s.file_date("/b/b.txt"), Ok(None));
 }
 
 #[test]

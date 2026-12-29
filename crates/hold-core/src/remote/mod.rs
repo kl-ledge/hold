@@ -35,5 +35,5 @@ pub use kind::{OFFERED_KINDS, RemoteKind};
 pub use location::RemoteLocation;
 pub use route::{Hop, jump_of, route};
 pub use secret::{MemoryStore, Secret, SecretSlot, SecretStore, StoreError};
-pub use session::{Health, LOST_TRIES, Refusal, SessionState};
+pub use session::{Dates, Health, LOST_TRIES, Refusal, SessionState};
 pub use windows::{MemoryUses, ServerUse, WindowsUses};

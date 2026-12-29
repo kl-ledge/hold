@@ -69,9 +69,9 @@ apps/hold/src        React views (Vite, port 1421: Berth's dev server keeps 1420
 | `CARGO_TARGET_DIR=target/xwin cargo xwin check --target x86_64-pc-windows-msvc` | WSL with the msvc rust-std, as a quick check without linking. Plain `cargo check` cannot do it: `zstd` (hold-archive) compiles C and finds no `lib.exe` |
 | `tools/check-msvc.sh` | WSL, no Windows linker nor C compiler needed: `cargo clippy -D warnings` for `x86_64-pc-windows-msvc` on the whole workspace, the app included (`check` for `cargo check`). Types and lints only: nothing linked, no test run; its header says what it stands in for |
 | The window | `tools/win/hold-build tauri dev` (Windows) |
-| The installer | `cargo build --release --locked -p hold-mcp`, then in `apps/hold` `pnpm tauri build --bundles nsis --config src-tauri/tauri.bundle.conf.json`, as `build-windows.yml` does. That file wants `target/release/hold-mcp.exe`: `tools/win/hold-build` has its cargo target elsewhere |
+| The installer | `cargo build --release --locked -p hold-mcp`, then in `apps/hold` `pnpm tauri build --bundles nsis --config src-tauri/tauri.bundle.conf.json` (`build-windows.yml` builds the programs side by side, then runs `tauri bundle`). That file wants `target/release/hold-mcp.exe`: `tools/win/hold-build` has its cargo target elsewhere |
 | An agent on the development Hold | `tools/win/hold-build cargo build -p hold-mcp`, then `hold-mcp.exe --dev` (from cargo's target, under `debug`) as a stdio MCP server; `--distro <name>` when it is not launched from a folder of the WSL distribution. Without `--dev` it speaks to the installed Hold |
-| The built app, installed and driven by key presses, with pictures, and an agent on it | `tools/smoke/smoke.ps1`, on a CI runner only: job `smoke` of `.github/workflows/build-windows.yml`, by a push on `build/**`, and on every release pull request (`chore/release-v*`): the release pull request passes the smoke test, or `release.yml` publishes nothing. It takes the keyboard and the screen: never on a PC in use |
+| The built app, installed and driven by key presses, with pictures, and an agent on it | `tools/smoke/smoke.ps1`, on a CI runner only: job `smoke` of `.github/workflows/build-windows.yml`, by a push on `build/**`, and on every release pull request (`chore/release-v*`): the release pull request passes the smoke test, or `release.yml` publishes nothing; it publishes the installer tested there, and `pnpm release-merge` merges that pull request. It takes the keyboard and the screen: never on a PC in use |
 | The views against the mockup | `pnpm --filter @hold/app build`, then `node tools/render/{mockup,window,compare}.cjs docs/recette/captures/lot-4 dark` (one folder per lot, lot 3's is `lot-3`; PNGs, not committed; the `hold-icon` pictures are painted as the mockup draws its rows, `tools/render/fixtures.cjs`; the states are in `tools/render/states.cjs`, those of lots 2 to 4 against `lot-1/Window.dc.html` or, dark only, the canvas mockups) |
 
 `tools/win/hold-build` mirrors the tree to `%USERPROFILE%\Workspace\hold` and runs there, with cargo's target in `%TEMP%\hold-target`; overrides go in an untracked `.hold-build.env`. `tools/check.sh` runs the whole gate. On a PC without Rust on the Windows side, `hold-build cargo` stops with code 127 (« cargo is not installed on the Windows side »), and so does `check.sh`; `HOLD_SKIP_WINDOWS=1 tools/check.sh` runs the rest and ends by saying the Windows lines were not run. Never install GTK in WSL to build the app on Linux.
@@ -95,6 +95,15 @@ Git hooks are opt-in: `git config core.hooksPath .githooks` (lefthook, Berth's s
   // Copyright (c) 2026 kl-ledge. MIT License: see https://github.com/kl-ledge/berth/blob/main/LICENSE.
   // From Berth crates/berth-core/src/settings/store.rs at fde6d58, adapted for Hold.
   ```
+
+## Releasing
+
+The steps are in [CONTRIBUTING.md](CONTRIBUTING.md#releasing): follow them in order. A pushed final tag is the deployment: `release.yml` signs the installer that the release pull request tested and publishes it, and every installed Hold is offered it.
+
+- Merge the release pull request with `pnpm release-merge <number>`, never with GitHub's button or `gh pr merge`. If it refuses, do what it says: do not go around it.
+- Merge nothing else into `main` from the moment the release pull request's checks start until it is merged: they would have to run again.
+- Rehearse `release.yml` before the tag when it or `tools/release/` changed since the last release.
+- Never move or delete a tag already pushed. A release that failed for good is replaced by the next version.
 
 ## Commits
 

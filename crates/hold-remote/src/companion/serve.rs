@@ -158,6 +158,8 @@ fn answer(shared: &Shared, id: u64, body: Body, follows: &Receiver<Follow>) -> B
         | Body::CheckFile { session, .. }
         | Body::PublishesInPlace { session }
         | Body::ReadsResume { session }
+        | Body::Dates { session }
+        | Body::FileDate { session, .. }
         | Body::Tag { session, .. }
         | Body::PutOver { session, .. }
         | Body::PutResumable { session, .. }
@@ -248,6 +250,10 @@ fn answer(shared: &Shared, id: u64, body: Body, follows: &Receiver<Follow>) -> B
         Body::ReadsResume { .. } => Body::Answer {
             result: Ok(s.reads_resume()),
         },
+        Body::Dates { .. } => Body::DatesAre { dates: s.dates() },
+        Body::FileDate { path, .. } => Body::Dated {
+            result: s.file_date(&path).map_err(wire_err),
+        },
         Body::Tag { path, .. } => Body::Tagged {
             result: s
                 .tag(&path)
@@ -325,6 +331,12 @@ fn lost(body: &Body) -> Body {
             result: Err(WireError::Lost),
         },
         Body::Tag { .. } => Body::Tagged {
+            result: Err(WireError::Lost),
+        },
+        Body::Dates { .. } => Body::DatesAre {
+            dates: Default::default(),
+        },
+        Body::FileDate { .. } => Body::Dated {
             result: Err(WireError::Lost),
         },
         Body::FreeSpace { .. } | Body::Resumable { .. } => Body::Space { space: None },

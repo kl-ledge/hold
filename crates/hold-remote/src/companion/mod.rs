@@ -23,7 +23,7 @@ use hold_core::entry::Entry;
 use hold_core::listing::ListError;
 use hold_core::ops::Stamp;
 use hold_core::remote::session::CONNECT_SECONDS;
-use hold_core::remote::{Components, Health, Refusal, RemoteKind};
+use hold_core::remote::{Components, Dates, Health, Refusal, RemoteKind};
 use hold_engine::remote::{Access, Conditions, PutWhen, RemoteError, RemoteSource, Session};
 
 pub use serve::serve;
@@ -683,6 +683,25 @@ impl Session for Remote {
             data,
             cancelled,
         )
+    }
+
+    fn dates(&self) -> Dates {
+        match self.ask(&Body::Dates {
+            session: self.session,
+        }) {
+            Some(Body::DatesAre { dates }) => dates,
+            _ => Dates::default(),
+        }
+    }
+
+    fn file_date(&self, path: &str) -> Result<Option<i64>, RemoteError> {
+        match self.ask(&Body::FileDate {
+            session: self.session,
+            path: path.to_string(),
+        }) {
+            Some(Body::Dated { result }) => result.map_err(Into::into),
+            _ => Err(RemoteError::Lost),
+        }
     }
 
     fn reads_resume(&self) -> bool {

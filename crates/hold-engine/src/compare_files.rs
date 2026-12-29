@@ -1,30 +1,201 @@
 //! « Comparer deux fichiers » (lot 8, PR 34): the reading of a [`CompareFilesJob`], on the
 //! `hold-compare-files` thread, never on the window's (decision 237). Each file is read whole
 //! when neither is over [`MAX_TEXT`]; else both are read side by side, a piece at a time, up to
-//! their first byte that differs (decision 230). The differences are [`hold_core::compare_files`]'s.
+//! their first byte that differs (decision 230). A file on a server is downloaded for that,
+//! kept in memory or compared as it comes ([`crate::compare_server`]). The differences are
+//! [`hold_core::compare_files`]'s.
 
 use std::fs::{self, File, Metadata};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use hold_core::compare_files::MAX_TEXT;
+use hold_core::remote::{Dates, RemoteLocation};
 use hold_core::state::{
-    CompareFilesJob, CompareFilesSave, FileFacts, FileSide, FilesRead, Written,
+    CompareFilesJob, CompareFilesSave, FileFacts, FileSide, FilesProgress, FilesRead, Written,
 };
 
+use crate::compare::Servers;
+use crate::compare_server::{self, End, Stop};
 use crate::ops::words;
+use crate::remote::RemoteError;
+
+/// The progress of a download is told at most this often.
+const PROGRESS_EVERY: Duration = Duration::from_millis(100);
 
 /// What is read of each file at a time when they are too big to be read whole.
 const PIECE: usize = 64 << 10;
 
-/// Reads the two files of `job`; `None`: stopped by `cancel` (the screen closed or another).
-pub fn read(job: &CompareFilesJob, cancel: &AtomicBool) -> Option<FilesRead> {
-    match read_both(&job.left, &job.right, cancel) {
+/// Reads the two files of `job`, those on a server through `servers`, `progress` told their
+/// sizes and dates, then the bytes downloaded and those to download; `None`: stopped by `cancel` (the screen closed or
+/// another).
+pub fn read(
+    job: &CompareFilesJob,
+    servers: Option<Servers<'_>>,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(FilesProgress),
+) -> Option<FilesRead> {
+    let remote = [&job.left, &job.right]
+        .iter()
+        .any(|p| RemoteLocation::from_path(p).is_some());
+    let read = match remote {
+        false => read_both(&job.left, &job.right, cancel),
+        true => read_remote(job, servers, cancel, progress),
+    };
+    match read {
         Ok(read) => read,
         Err(reason) => Some(FilesRead::Failed { reason }),
     }
+}
+
+/// [`read_both`] with one file or both on a server.
+fn read_remote(
+    job: &CompareFilesJob,
+    servers: Option<Servers<'_>>,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(FilesProgress),
+) -> Result<Option<FilesRead>, String> {
+    let cancelled = || cancel.load(Ordering::SeqCst);
+    let at = |path: &Path, side: FileSide| -> Result<(End, FileFacts), String> {
+        let end = servers
+            .as_ref()
+            .ok_or(RemoteError::Lost)
+            .and_then(|s| End::of(s.dirs, path))
+            .map_err(|e| reason_of(path, side, &e))?;
+        let facts = match &end {
+            End::Disk(path) => open(path, side)?.1,
+            End::Server(session, from) => {
+                let stamp = (session.stat(from))
+                    .and_then(|s| s.ok_or(RemoteError::NotFound))
+                    .map_err(|e| reason_of(path, side, &e))?;
+                if stamp.dir {
+                    let e = io::Error::from(io::ErrorKind::IsADirectory);
+                    return Err(reason_on(path, side, &e));
+                }
+                // (the file's own date where the server lists when it was sent)
+                let own = (session.dates() == Dates::Apart)
+                    .then(|| session.file_date(from).ok().flatten())
+                    .flatten();
+                FileFacts {
+                    size: stamp.size,
+                    modified_ms: own.unwrap_or(stamp.modified_ms),
+                    read_only: false,
+                }
+            }
+        };
+        Ok((end, facts))
+    };
+    let (left, left_facts) = at(&job.left, FileSide::Left)?;
+    let (right, right_facts) = at(&job.right, FileSide::Right)?;
+    if cancelled() {
+        return Ok(None);
+    }
+    let total = [(&left, &left_facts), (&right, &right_facts)]
+        .iter()
+        .filter(|(end, _)| matches!(end, End::Server(..)))
+        .map(|(_, f)| f.size)
+        .sum::<u64>();
+    let mut done = 0;
+    let mut told = Instant::now();
+    progress(FilesProgress::Facts {
+        left: left_facts.clone(),
+        right: right_facts.clone(),
+    });
+    progress(FilesProgress::Received { done: 0, total });
+    let mut received = |n: u64| {
+        done += n;
+        if told.elapsed() >= PROGRESS_EVERY {
+            told = Instant::now();
+            progress(FilesProgress::Received { done, total });
+        }
+    };
+    if left_facts.size <= MAX_TEXT && right_facts.size <= MAX_TEXT {
+        let mut bytes = |end: &End, path: &Path, side: FileSide| match end {
+            End::Disk(path) => {
+                whole(&mut open(path, side)?.0).map_err(|e| reason_on(path, side, &e))
+            }
+            End::Server(session, from) => {
+                let mut out = Capped {
+                    bytes: Vec::new(),
+                    over: false,
+                    received: &mut received,
+                };
+                let got = session.read(from, 0, &mut out, &cancelled);
+                match (out.over, got) {
+                    (true, _) => Ok(None),
+                    (false, Ok(_)) => Ok(Some(out.bytes)),
+                    (false, Err(_)) if cancelled() => Ok(Some(out.bytes)),
+                    (false, Err(e)) => Err(reason_of(path, side, &e)),
+                }
+            }
+        };
+        let l_bytes = bytes(&left, &job.left, FileSide::Left)?;
+        let r_bytes = bytes(&right, &job.right, FileSide::Right)?;
+        if cancelled() {
+            return Ok(None);
+        }
+        // (else one grew since its size was read: compared as they come)
+        if let (Some(lb), Some(rb)) = (l_bytes, r_bytes) {
+            return Ok(Some(FilesRead::Both {
+                left: (left_facts, lb),
+                right: (right_facts, rb),
+            }));
+        }
+    }
+    let scratch = servers
+        .as_ref()
+        .map(|s| s.scratch)
+        .ok_or_else(|| reason_of(&job.left, FileSide::Left, &RemoteError::Lost))?;
+    let found = compare_server::first_difference(&left, &right, scratch, &cancelled, &mut received);
+    match found {
+        Ok(first_difference) => Ok(Some(FilesRead::TooBig {
+            left: left_facts,
+            right: right_facts,
+            first_difference,
+        })),
+        Err(Stop::Cancelled) => Ok(None),
+        Err(Stop::Failed(FileSide::Left, e)) => Err(reason_of(&job.left, FileSide::Left, &e)),
+        Err(Stop::Failed(FileSide::Right, e)) => Err(reason_of(&job.right, FileSide::Right, &e)),
+    }
+}
+
+/// A file received in memory, up to [`MAX_TEXT`] bytes.
+struct Capped<'r> {
+    bytes: Vec<u8>,
+    /// It is longer than that.
+    over: bool,
+    received: &'r mut dyn FnMut(u64),
+}
+
+impl Write for Capped<'_> {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if self.bytes.len() as u64 + data.len() as u64 > MAX_TEXT {
+            self.over = true;
+            return Err(io::Error::other("too big"));
+        }
+        self.bytes.extend_from_slice(data);
+        (self.received)(data.len() as u64);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// [`reason_on`] for a file of a server.
+fn reason_of(path: &Path, side: FileSide, e: &RemoteError) -> String {
+    let kind = match e {
+        RemoteError::NotFound => io::ErrorKind::NotFound,
+        RemoteError::Lost => {
+            let named = reason_on(path, side, &io::Error::other("connexion perdue"));
+            return format!("{named}.");
+        }
+        _ => return format!("{}.", reason_on(path, side, &io::Error::other(e.message()))),
+    };
+    reason_on(path, side, &io::Error::from(kind))
 }
 
 fn read_both(left: &Path, right: &Path, cancel: &AtomicBool) -> Result<Option<FilesRead>, String> {

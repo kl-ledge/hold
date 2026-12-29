@@ -11,9 +11,11 @@
 // not answer included, proves nothing, and the release waits for main's run as before.
 //
 // Usage: GH_TOKEN=… GITHUB_REPOSITORY=owner/name node tools/release/pr-proof.mjs <workflow> <commit>
-// Exits 0 with the run that proves it, 1 with why none does.
+// Exits 0 with the run that proves it, 1 with why none does. In a workflow, the step's output
+// `run` is that run's id.
 
 import { execFileSync } from "node:child_process";
+import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const OBJECT_ID = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
@@ -60,5 +62,6 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   }
   const p = proof(gh, { repository, workflow, commit });
   console.log(p.says);
+  if (p.run !== undefined && process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `run=${p.run}\n`);
   process.exit(p.run === undefined ? 1 : 0);
 }

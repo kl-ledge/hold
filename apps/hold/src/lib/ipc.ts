@@ -1053,6 +1053,8 @@ export const compareSetPaths = (id: number, left: string, right: string) => inte
  * @returns The command's pending result.
  */
 export const compareStop = (id: number) => intent<void>("compare_stop", { id });
+/** The download asked before contents are compared: `yes` downloads and compares, else they are not compared. */
+export const compareDownload = (id: number, yes: boolean) => intent<void>("compare_download", { id, yes });
 
 /**
  * A click on a line's sign: its way turns (→ ← ·; a fixed line does not change).

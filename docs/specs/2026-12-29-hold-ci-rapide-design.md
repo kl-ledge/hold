@@ -38,5 +38,9 @@ Le cache Rust dépasse les 10 Go du dépôt, car chaque PR y écrit le sien.
 ## Seconde PR
 
 1. **Le tag publie l'installeur testé par la PR de release**, signé à ce moment-là, sans le recompiler. Sans preuve, rien n'est publié, comme aujourd'hui.
-2. **Une seule compilation** pour `hold.exe`, `hold-mcp.exe` et `hold-s3.exe`, à confirmer par un essai.
-3. **Tests Windows** : mesurer avec `cargo --timings`, puis choisir entre un autre linker et des tests en parallèle.
+2. **`hold.exe` et ses deux outils sont compilés en parallèle**, sur deux runners. Une compilation commune a été écartée : cargo y réunit les options des dépendances, et `hold-s3.exe` se mettrait à lire le proxy système de Windows (`client-proxy-system` de `hyper-util`), ce qu'il ne fait pas aujourd'hui.
+3. **`pnpm release-merge`** refuse de fusionner une PR de release dont l'arbre fusionné n'a pas été testé. C'est une commande, pas un verrou : le bouton de GitHub reste possible tant que la règle de `main` est désactivée.
+
+## Troisième PR
+
+**Les tests de la CI ne compilent plus `hold-core` et `hold-win` en mode optimisé** (`.github/cargo-tests.toml`). Sous Windows, avec le cache : 132 s de compilation au lieu de 339 s, et des tests aussi longs (239 s et 230 s). `opt-level = 1` ne gagne rien (393 s), un autre linker (`rust-lld`) non plus. Le développement local et la release gardent leurs réglages.

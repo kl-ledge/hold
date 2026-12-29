@@ -19,11 +19,23 @@ use crate::messages::count_fr;
 use crate::ops::dest::{self, DestRefusal};
 use crate::ops::{About, OnConflict, Resolve, Source, Stamp, SyncCopy, Work};
 use crate::path;
+use crate::remote::{RemoteKind, RemoteLocation};
 use crate::settings::CompareOptions;
 
-/// Compares two folders for the window: its lines come back by batches through
-/// [`Core::on_compare_found`], its end through [`Core::on_compare_done`], with `token`. A newer
-/// job takes its place.
+/// What a comparison « Par contenu » does with the files it would have to download from a
+/// server: it counts them and asks first, or the person said yes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RemoteContents {
+    /// Nothing is downloaded: the files that would be are counted ([`CompareEnd::to_download`]).
+    #[default]
+    Ask,
+    /// They are downloaded and read.
+    Download,
+}
+
+/// Compares two folders for the window, of the disk or of a server: its lines come back by
+/// batches through [`Core::on_compare_found`], its end through [`Core::on_compare_done`], with
+/// `token`. A newer job takes its place.
 #[derive(Debug, Clone)]
 pub struct CompareJob {
     /// Given back with the lines and the end.
@@ -34,11 +46,47 @@ pub struct CompareJob {
     pub right: PathBuf,
     /// How to compare.
     pub options: compare::Options,
+    /// What it does with the contents of files on a server.
+    pub remote_contents: RemoteContents,
+    /// The person set « Ignorer la date » themselves: it is not checked for them, even for a
+    /// server whose dates are to the minute.
+    pub date_chosen: bool,
+}
+
+/// Where a comparison was when a server stopped answering.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompareLost {
+    /// The side of that server.
+    pub side: Side,
+    /// The folder being read, its names joined by `\`; "" for the roots.
+    pub folder: String,
+    /// Other folders were left unread too.
+    pub more: bool,
+}
+
+/// What a comparison « Par contenu » has to download before it can answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ToDownload {
+    /// How many files.
+    pub files: u64,
+    /// Their bytes.
+    pub bytes: u64,
+}
+
+/// What a comparison with a server has done beside reading names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CompareProgress {
+    /// The files' own dates read so far (S3, one request each).
+    pub dates: u64,
+    /// Those to read, as far as the walk got.
+    pub dates_total: u64,
+    /// The bytes downloaded so far to compare contents.
+    pub downloaded: u64,
 }
 
 /// How the comparison of a [`CompareJob`] ended, as the engine reads it from
 /// [`compare::Outcome`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CompareEnd {
     /// It was stopped: what was found is true, but not everything was seen.
     pub cancelled: bool,
@@ -50,6 +98,12 @@ pub struct CompareEnd {
     pub links_not_entered: usize,
     /// Pairs of folders not entered for their depth.
     pub too_deep: usize,
+    /// A server stopped answering: the comparison stopped there.
+    pub lost: Option<CompareLost>,
+    /// Contents not compared until the person says yes to the download.
+    pub to_download: Option<ToDownload>,
+    /// Files of a pair whose server keeps no date of their own: compared by size.
+    pub undated: u64,
 }
 
 /// The window's options: those kept between openings ([`CompareOptions`]) and « Asymétrique ».
@@ -137,6 +191,14 @@ pub(crate) struct CompareWin {
     /// What « Copier vers… » of « Comparer deux fichiers » did (decision 229), until the next
     /// change of a way or the next comparison.
     pub said: Option<String>,
+    /// The person set « Ignorer la date » themselves.
+    pub date_chosen: bool,
+    /// « Ignorer la date » was checked for them: this side's dates are to the minute.
+    pub minute_dates: Option<Side>,
+    /// What the comparison under way has done beside reading names.
+    pub progress: CompareProgress,
+    /// What the comparison under way downloads in all, as the one before counted it.
+    pub downloading: Option<ToDownload>,
 }
 
 /// A part of the synchronisation its confirmation can leave out.
@@ -341,6 +403,25 @@ impl CompareWin {
         self.ways[i].unwrap_or_else(|| self.base(i))
     }
 
+    /// Whether a side is on a server: it compares, it is not synchronised.
+    fn on_a_server(&self) -> bool {
+        [&self.left, &self.right]
+            .iter()
+            .any(|p| RemoteLocation::from_path(p).is_some())
+    }
+
+    fn root(&self, side: Side) -> &Path {
+        match side {
+            Side::Left => &self.left,
+            Side::Right => &self.right,
+        }
+    }
+
+    /// What is waiting for the person's yes to be downloaded.
+    fn asked(&self) -> Option<ToDownload> {
+        self.end.as_ref().and_then(|e| e.to_download)
+    }
+
     fn passes(&self, i: usize) -> bool {
         let line = &self.lines[i];
         self.filters.shows(self.base(i), line.one_sided())
@@ -484,6 +565,21 @@ impl CompareEndView {
     }
 }
 
+/// The confirmation before files are downloaded to compare their contents.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompareDownloadView {
+    /// « Pour comparer le contenu, Hold télécharge depuis sauvegardes les fichiers de même
+    /// taille des deux côtés : ».
+    pub lead: String,
+    /// « 2 fichiers, 2,9 Mo. ».
+    pub amount: String,
+    /// « Ils sont lus puis jetés : rien n’est gardé sur ce PC. » and, for S3, who may charge.
+    pub warning: String,
+    /// « Télécharger 2,9 Mo et comparer ».
+    pub button: String,
+}
+
 /// « Comparer les dossiers », as the snapshot carries it (without its lines).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -522,6 +618,10 @@ pub struct CompareView {
     /// The status line's sentence after « Copier vers… » of « Comparer deux fichiers »:
     /// « logo.svg : copié vers la droite à la synchronisation. » (decision 229).
     pub said: Option<String>,
+    /// What to know of a server's dates, one sentence each.
+    pub info: Vec<String>,
+    /// The download asked before contents are compared, while it waits for an answer.
+    pub download: Option<CompareDownloadView>,
 }
 
 /// One box of « Synchroniser… »'s confirmation.
@@ -654,6 +754,10 @@ impl Core {
             confirm: None,
             refused: None,
             said: None,
+            date_chosen: false,
+            minute_dates: None,
+            progress: CompareProgress::default(),
+            downloading: None,
         });
         self.compare_start(&mut fx);
         fx
@@ -662,12 +766,21 @@ impl Core {
     /// Starts the window's comparison again from nothing: a new token, the old one stopped,
     /// the lines and the ways chosen forgotten.
     fn compare_start(&mut self, fx: &mut Effects) {
+        self.compare_start_with(RemoteContents::Ask, fx);
+    }
+
+    fn compare_start_with(&mut self, remote_contents: RemoteContents, fx: &mut Effects) {
         let token = self.next_window();
         let Some(win) = self.compare.as_mut() else {
             return;
         };
         fx.compare_stop |= win.running.is_some();
         win.running = Some(token);
+        win.downloading = match remote_contents {
+            RemoteContents::Ask => None,
+            RemoteContents::Download => win.asked(),
+        };
+        win.progress = CompareProgress::default();
         win.lines.clear();
         win.ways.clear();
         win.shown.clear();
@@ -681,6 +794,8 @@ impl Core {
             left: win.left.clone(),
             right: win.right.clone(),
             options: win.choices.walk(),
+            remote_contents,
+            date_chosen: win.date_chosen,
         });
     }
 
@@ -704,10 +819,20 @@ impl Core {
             return fx;
         }
         let again = !win.choices.walks_like(choices);
+        if win.choices.ignore_date != choices.ignore_date {
+            win.date_chosen = true;
+            win.minute_dates = None;
+        }
         win.choices = choices;
         win.refilter();
         win.version += 1;
+        // (« Ignorer la date » checked by Hold for a server is not the person's choice)
+        let hold_checked = win.minute_dates.is_some();
+        let ignore_date = self.compare_kept.ignore_date;
         self.compare_kept = choices.to_keep();
+        if hold_checked {
+            self.compare_kept.ignore_date = ignore_date;
+        }
         if again {
             self.compare_start(&mut fx);
         }
@@ -724,9 +849,10 @@ impl Core {
     }
 
     /// « Comparer » with the folders typed in the window's fields (`%NOM%` expanded; one not
-    /// from a root is read from the folder it takes the place of): the window compares them from
-    /// nothing, the ways chosen by hand forgotten. A path that cannot be a folder (empty, a
-    /// forbidden character, a server alone) is refused in the alert line, and nothing else
+    /// from a root is read from the folder it takes the place of), a server's by its address
+    /// (`sftp://vps-prod/var/www`), its connection open in a pane: the window compares them
+    /// from nothing, the ways chosen by hand forgotten. A path that cannot be a folder (empty,
+    /// a forbidden character, a server alone) is refused in the alert line, and nothing else
     /// changes. A folder that does not exist or cannot be listed is said there by the
     /// comparison, as the panes say it (decision 45). The window stays open either way.
     pub fn compare_set_paths(&mut self, id: u64, left: &str, right: &str) -> Effects {
@@ -735,23 +861,23 @@ impl Core {
         else {
             return fx;
         };
-        let read = |typed: &str, base: &Path| -> Result<PathBuf, String> {
-            let typed = self.env.vars.expand(typed);
-            let folder = dest::read(&typed, base).and_then(|p| {
-                dest::not_a_server(&p)?;
-                Ok(p)
-            });
-            folder.map_err(|e| match e {
-                DestRefusal::Empty => compare::TWO_FOLDERS_TYPED.to_string(),
-                e => e.text(),
-            })
-        };
-        let (l, r) = (read(left, &win.left), read(right, &win.right));
+        let (l, r) = (
+            self.compare_read(left, &win.left),
+            self.compare_read(right, &win.right),
+        );
+        let kept_date = self.compare_kept.ignore_date;
         let Some(win) = self.compare_free(id) else {
             return fx;
         };
         match (l, r) {
             (Ok(l), Ok(r)) => {
+                // (another folder: what Hold checked for the one before no longer holds)
+                if l != win.left || r != win.right {
+                    if win.minute_dates.take().is_some() {
+                        win.choices.ignore_date = kept_date;
+                    }
+                    win.date_chosen = false;
+                }
                 win.left = l;
                 win.right = r;
                 self.compare_start(&mut fx);
@@ -764,12 +890,47 @@ impl Core {
         fx
     }
 
+    /// The folder a field of the window says: `typed`, in the place of `base`.
+    fn compare_read(&self, typed: &str, base: &Path) -> Result<PathBuf, String> {
+        let typed = typed.trim();
+        // (the field left as the window wrote it)
+        let folder = if typed == self.with_addresses(&base.to_string_lossy()) {
+            base.to_path_buf()
+        } else if let Some(Err(why)) = self.book.resolve(typed, self.env.offered) {
+            return Err(why);
+        } else if let Some(at) = self.dest_location(typed, false) {
+            at.ok()
+                .and_then(|at| at.to_path())
+                .ok_or_else(|| not_open(typed))?
+        } else {
+            let typed = self.env.vars.expand(typed);
+            dest::read(&typed, base)
+                .and_then(|p| {
+                    dest::not_a_server(&p)?;
+                    Ok(p)
+                })
+                .map_err(|e| match e {
+                    DestRefusal::Empty => compare::TWO_FOLDERS_TYPED.to_string(),
+                    e => e.text(),
+                })?
+        };
+        // (nothing opens from this window: a server's folder is one a pane already reaches)
+        match RemoteLocation::from_path(&folder) {
+            Some(at) if !self.session_live(at.connection) => Err(not_open(typed)),
+            _ => Ok(folder),
+        }
+    }
+
     /// « Arrêter »: the comparison stops; what it found stays.
     pub fn compare_stop(&mut self, id: u64) -> Effects {
         let mut fx = Effects::default();
         let Some(win) = self.compare_win(id) else {
             return fx;
         };
+        // (waiting for the yes to a download: « Arrêter » is a no)
+        if win.asked().is_some() && win.running.is_none() {
+            return self.compare_download(id, false);
+        }
         if win.running.take().is_some() {
             fx.compare_stop = true;
             win.end = Some(CompareEnd {
@@ -779,6 +940,49 @@ impl Core {
             win.version += 1;
         }
         fx
+    }
+
+    /// « Télécharger … et comparer » (`yes`): compares again, reading the contents from the
+    /// server. « Comparer sans le contenu »: what was compared stays, « Par contenu »
+    /// unchecked.
+    pub fn compare_download(&mut self, id: u64, yes: bool) -> Effects {
+        let mut fx = Effects::default();
+        let Some(win) = self.compare_free(id) else {
+            return fx;
+        };
+        if win.running.is_some() || win.asked().is_none() {
+            return fx;
+        }
+        if yes {
+            self.compare_start_with(RemoteContents::Download, &mut fx);
+        } else {
+            win.choices.contents = false;
+            if let Some(end) = &mut win.end {
+                end.to_download = None;
+            }
+            win.version += 1;
+        }
+        fx
+    }
+
+    /// The server of `side` gives its dates to the minute: « Ignorer la date » is checked, for
+    /// the comparison of `token` only.
+    pub fn on_compare_minute_dates(&mut self, token: u64, side: Side) {
+        let Some(win) = self.compare.as_mut().filter(|w| w.running == Some(token)) else {
+            return;
+        };
+        win.minute_dates = Some(side);
+        win.choices.ignore_date = true;
+        win.version += 1;
+    }
+
+    /// What the comparison of `token` has done beside reading names.
+    pub fn on_compare_progress(&mut self, token: u64, progress: CompareProgress) {
+        let Some(win) = self.compare.as_mut().filter(|w| w.running == Some(token)) else {
+            return;
+        };
+        win.progress = progress;
+        win.version += 1;
     }
 
     /// A click on the sign of line `index` (among all the lines): its way turns
@@ -832,7 +1036,8 @@ impl Core {
         let Some(win) = self.compare.as_ref().filter(|w| w.id == id) else {
             return fx;
         };
-        if win.running.is_some() || win.confirm.is_some() {
+        // (nothing is written on a server from this window)
+        if win.running.is_some() || win.confirm.is_some() || win.on_a_server() {
             return fx;
         }
         let tally = win.tally();
@@ -1111,15 +1316,21 @@ impl Core {
             }
         }
         let tally = win.tally();
-        let alert = win.end.and_then(|e| e.unreadable_root).and_then(|(s, e)| {
-            let root = match s {
-                Side::Left => &win.left,
-                Side::Right => &win.right,
-            };
-            messages::list_failed(e, root, &*self.env.os_message).map(|a| a.text())
-        });
+        let lost = win.end.as_ref().and_then(|e| e.lost.as_ref());
+        let alert = lost
+            .map(|l| {
+                format!(
+                    "Connexion à {} perdue : la comparaison s’est arrêtée.",
+                    self.server_name(win.root(l.side))
+                )
+            })
+            .or_else(|| {
+                let (side, e) = win.end.as_ref()?.unreadable_root?;
+                let failed = messages::list_failed(e, win.root(side), &*self.env.os_message)?;
+                Some(self.with_addresses(&failed.text()))
+            });
         let alert = win.refused.clone().or(alert);
-        let end = win.end.map(|e| CompareEndView {
+        let end = win.end.as_ref().map(|e| CompareEndView {
             stopped: e.cancelled,
             unreadable: e.unreadable_count,
             links_not_entered: e.links_not_entered,
@@ -1128,22 +1339,152 @@ impl Core {
         Some(CompareView {
             id: win.id,
             version: win.version,
-            left: win.left.to_string_lossy().into_owned(),
-            right: win.right.to_string_lossy().into_owned(),
+            left: self.with_addresses(&win.left.to_string_lossy()),
+            right: self.with_addresses(&win.right.to_string_lossy()),
             options: win.choices,
             filters: win.filters,
             counts,
             shown: win.shown.len(),
-            note: tally.text(),
-            busy: win.running.map(|_| compare::busy_text(win.seen)),
-            can_sync: tally.to_right + tally.to_left + tally.bins > 0,
+            note: match win.on_a_server() {
+                true => format!("{} {NO_SYNC_TO_A_SERVER}", tally.text()),
+                false => tally.text(),
+            },
+            busy: self.compare_busy(win),
+            can_sync: !win.on_a_server() && tally.to_right + tally.to_left + tally.bins > 0,
             alert,
-            end_note: end.and_then(|e| e.note()),
+            end_note: lost.map(lost_note).or_else(|| end.and_then(|e| e.note())),
             end,
             confirm: win.chosen().map(|c| confirm_view(win, &c)),
             said: win.said.clone(),
+            info: self.compare_info(win),
+            download: self.compare_asks(win),
         })
     }
+
+    /// What the window calls the server of `path`: its connection's name.
+    pub(super) fn server_name(&self, path: &Path) -> String {
+        let Some(at) = RemoteLocation::from_path(path) else {
+            return String::new();
+        };
+        self.any_connection(at.connection)
+            .map_or_else(|| at.connection.to_string(), |c| c.name.clone())
+    }
+
+    /// The servers of the window's sides of a kind `of` takes, by name: « sauvegardes », or
+    /// « vps-prod et sauvegardes ».
+    fn compare_servers(&self, win: &CompareWin, of: impl Fn(RemoteKind) -> bool) -> String {
+        let mut names: Vec<String> = [&win.left, &win.right]
+            .iter()
+            .filter(|p| RemoteLocation::from_path(p).is_some_and(|at| of(at.kind)))
+            .map(|p| self.server_name(p))
+            .collect();
+        names.dedup();
+        names.join(" et ")
+    }
+
+    /// The line under the bilan while something is still going on.
+    fn compare_busy(&self, win: &CompareWin) -> Option<String> {
+        if win.running.is_none() {
+            return (win.asked()).map(|_| {
+                "Noms et tailles lus. En attente de votre accord pour le contenu.".into()
+            });
+        }
+        let mut busy = compare::busy_text(win.seen);
+        let p = win.progress;
+        if p.dates_total > 0 {
+            let servers = self.compare_servers(win, |k| k == RemoteKind::S3);
+            busy.push_str(&format!(
+                " · dates lues sur {servers} : {} sur {}",
+                count_fr(p.dates),
+                count_fr(p.dates_total)
+            ));
+        }
+        if let Some(all) = win.downloading.filter(|_| p.downloaded > 0) {
+            busy.push_str(&format!(
+                " · contenu téléchargé : {} sur {}",
+                size_fr(p.downloaded.min(all.bytes)),
+                size_fr(all.bytes)
+            ));
+        }
+        Some(busy)
+    }
+
+    /// What to know of the servers' dates.
+    fn compare_info(&self, win: &CompareWin) -> Vec<String> {
+        let mut info = Vec::new();
+        if let Some(side) = win.minute_dates {
+            info.push(format!(
+                "Les dates de {} sont à la minute près : « Ignorer la date » a été coché. Vous \
+                 pouvez le décocher.",
+                self.server_name(win.root(side))
+            ));
+        }
+        let s3 = self.compare_servers(win, |k| k == RemoteKind::S3);
+        if !s3.is_empty() && !win.choices.ignore_date {
+            info.push(format!(
+                "{s3} (S3) : la date comparée est celle du fichier, pas celle de l’envoi."
+            ));
+        }
+        match win.end.as_ref().map_or(0, |e| e.undated) {
+            0 => {}
+            1 => info.push(
+                "1 fichier sur S3 ne garde pas sa date : seules les tailles sont comparées."
+                    .to_string(),
+            ),
+            n => info.push(format!(
+                "{} fichiers sur S3 ne gardent pas leur date : seules leurs tailles sont comparées.",
+                count_fr(n)
+            )),
+        }
+        info
+    }
+
+    /// The confirmation before a download, while it waits.
+    fn compare_asks(&self, win: &CompareWin) -> Option<CompareDownloadView> {
+        let all = win.asked().filter(|_| win.running.is_none())?;
+        let servers = self.compare_servers(win, |_| true);
+        let charged = (!self
+            .compare_servers(win, |k| k == RemoteKind::S3)
+            .is_empty())
+        .then_some(" Le fournisseur S3 peut facturer ce transfert.");
+        Some(CompareDownloadView {
+            lead: format!(
+                "Pour comparer le contenu, Hold télécharge depuis {servers} les fichiers de même \
+                 taille des deux côtés :"
+            ),
+            amount: format!("{}.", what_fr(all.files as usize, all.bytes)),
+            warning: format!(
+                "Ils sont lus puis jetés : rien n’est gardé sur ce PC.{}",
+                charged.unwrap_or_default()
+            ),
+            button: format!("Télécharger {} et comparer", size_fr(all.bytes)),
+        })
+    }
+}
+
+/// After the bilan, when a side is on a server.
+pub const NO_SYNC_TO_A_SERVER: &str =
+    "Vers un serveur, pas de synchronisation : « Marquer dans les volets », puis F5.";
+
+/// A server's folder typed in a field with no open connection.
+fn not_open(typed: &str) -> String {
+    format!("Ouvrez d’abord {typed} dans un volet pour le comparer.")
+}
+
+/// « Incomplet : le dossier Photos n’a pas été lu. … »
+fn lost_note(lost: &CompareLost) -> String {
+    let folder = lost.folder.rsplit('\\').next().unwrap_or_default();
+    let unread = match (folder.is_empty(), lost.more) {
+        (true, _) => return "Incomplet : rien n’a été lu. « Comparer » reprend tout.".to_string(),
+        (false, false) => format!(
+            "le dossier {folder} n’a pas été lu. Ses fichiers ne sont pas comptés comme absents."
+        ),
+        (false, true) => format!(
+            "le dossier {folder} et d’autres n’ont pas été lus. Leurs fichiers ne sont pas comptés \
+             comme absents."
+        ),
+    };
+    format!("Incomplet : {unread} « Comparer » reprend tout.")
 }
 
 /// The confirmation as the window shows it, as the mockup writes it.

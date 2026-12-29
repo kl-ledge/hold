@@ -5228,6 +5228,10 @@ input:focus-visible {
   margin: 0 4px;
   background: var(--at-line2);
 }
+/* (what to know of a server's dates, over the list) */
+.hold-cmp-info {
+  font-size: var(--text-sm);
+}
 .hold-cmp-alert {
   font-size: var(--text-sm);
   color: var(--danger-text);
@@ -5375,6 +5379,10 @@ input:focus-visible {
    small line, a greyed one faded; the items to the recycle bin name by name, in the well, in red. */
 .hold-modal.hold-cmp-confirm {
   width: min(560px, calc(100vw - 32px));
+}
+.hold-cmp-download p {
+  margin: 0 0 8px;
+  font-size: var(--text-sm);
 }
 
 .hold-cmp-confirm .hold-cmp-part {
@@ -5910,6 +5918,26 @@ input:focus-visible {
 .hold-cmpf-big {
   font-size: 20px;
   font-weight: 600;
+}
+/* (the files of a server being downloaded: the verdict's panel, with its bar) */
+.hold-cmpf-download {
+  display: grid;
+  gap: 12px;
+  justify-items: center;
+  padding: 28px 16px 40px;
+  border: 1px solid var(--at-line);
+  border-radius: var(--radius-sm);
+  background: var(--at-pane);
+}
+.hold-cmpf-download p {
+  margin: 0;
+  color: var(--at-ink2);
+  font-size: var(--text-sm);
+}
+.hold-cmpf-download progress {
+  width: min(320px, 100%);
+  height: 6px;
+  accent-color: var(--at-coral);
 }
 .hold-cmpf-verdict p {
   margin: 0;

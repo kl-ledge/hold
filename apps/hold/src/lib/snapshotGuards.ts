@@ -770,6 +770,12 @@ const isSyncConfirm = (value: unknown): value is SyncConfirmView =>
   isFlag(value.checking) &&
   typeof value.button === "string" &&
   isFlag(value.canGo);
+const isCompareDownload = (value: unknown) =>
+  isRecord(value) &&
+  typeof value.lead === "string" &&
+  typeof value.amount === "string" &&
+  typeof value.warning === "string" &&
+  typeof value.button === "string";
 export function isCompareView(value: unknown): value is CompareView {
   return (
     isRecord(value) &&
@@ -788,7 +794,10 @@ export function isCompareView(value: unknown): value is CompareView {
     (value.end === null || isCompareEnd(value.end)) &&
     isNullableString(value.endNote) &&
     isNullableString(value.said) &&
-    (value.confirm === null || isSyncConfirm(value.confirm))
+    (value.confirm === null || isSyncConfirm(value.confirm)) &&
+    Array.isArray(value.info) &&
+    value.info.every((line) => typeof line === "string") &&
+    (value.download === null || isCompareDownload(value.download))
   );
 }
 const isCompareSide = (value: unknown) =>
@@ -826,6 +835,7 @@ const isFileSide = (value: unknown): value is CompareFileSide =>
   typeof value.date === "string" &&
   isNullableString(value.written) &&
   isFlag(value.readOnly) &&
+  isFlag(value.onServer) &&
   isFlag(value.modified);
 const isFilesVerdict = (value: unknown) =>
   isRecord(value) &&
@@ -833,6 +843,8 @@ const isFilesVerdict = (value: unknown) =>
   typeof value.text === "string" &&
   (value.why === null || value.why === "notText" || value.why === "tooBig") &&
   isNullableString(value.firstDifference);
+const isFilesDownload = (value: unknown) =>
+  isRecord(value) && typeof value.text === "string" && typeof value.amount === "string" && isCount(value.done) && isCount(value.total);
 export function isCompareFilesView(value: unknown): value is CompareFilesView {
   return (
     isRecord(value) &&
@@ -850,7 +862,9 @@ export function isCompareFilesView(value: unknown): value is CompareFilesView {
     value.starts.every(isCount) &&
     isFlag(value.ignoreSpaces) &&
     (value.verdict === null || isFilesVerdict(value.verdict)) &&
-    isFlag(value.fromCompare)
+    isFlag(value.fromCompare) &&
+    isNullableString(value.serverNote) &&
+    (value.download === null || isFilesDownload(value.download))
   );
 }
 const isFilesHalf = (value: unknown): value is CompareFilesHalf | null =>

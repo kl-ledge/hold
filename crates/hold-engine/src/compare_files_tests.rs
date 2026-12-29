@@ -3,9 +3,17 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use hold_core::entry::Entry;
+use hold_core::listing::ListError;
+use hold_core::remote::{Connection, ConnectionId, RemoteKind, RemoteLocation};
+
 use super::*;
+use crate::compare::Servers;
+use crate::lister::DirSource;
+use crate::remote::{Access, MemoryRemote, RemoteDirs};
 
 /// A folder of its own under the temporary folder, emptied when dropped.
 struct Dir(PathBuf);
@@ -65,7 +73,13 @@ fn job(left: &Path, right: &Path) -> CompareFilesJob {
 }
 
 fn go(left: &Path, right: &Path) -> FilesRead {
-    read(&job(left, right), &AtomicBool::new(false)).expect("not stopped")
+    read(
+        &job(left, right),
+        None,
+        &AtomicBool::new(false),
+        &mut |_| {},
+    )
+    .expect("not stopped")
 }
 
 #[test]
@@ -176,8 +190,8 @@ fn a_reading_stopped_gives_nothing() {
     let a = dir.file("a.txt", b"x");
     let big = dir.big("b.bin", MAX_TEXT + 1, None);
     let stop = AtomicBool::new(true);
-    assert_eq!(read(&job(&a, &a), &stop), None);
-    assert_eq!(read(&job(&big, &big), &stop), None);
+    assert_eq!(read(&job(&a, &a), None, &stop, &mut |_| {}), None);
+    assert_eq!(read(&job(&big, &big), None, &stop, &mut |_| {}), None);
 }
 
 /// A bin of the test's own, a folder of its `hold-*` folder: never the owner's Recycle Bin.
@@ -412,5 +426,134 @@ fn a_save_beside_another_s_hidden_files_takes_a_name_of_its_own() {
         names(&dir).len(),
         1 + others.len(),
         "no hidden file of its own left"
+    );
+}
+
+/// The sessions of one connection to `remote`, open.
+fn open_server(remote: &Arc<MemoryRemote>) -> RemoteDirs {
+    struct NoDisk;
+    impl DirSource for NoDisk {
+        fn list(
+            &self,
+            _: &Path,
+            _: usize,
+            _: &dyn Fn() -> bool,
+            _: &mut dyn FnMut(Vec<Entry>),
+        ) -> Result<usize, ListError> {
+            Err(ListError::NotFound)
+        }
+    }
+    let dirs = RemoteDirs::new(Arc::new(NoDisk), remote.clone());
+    let c = Connection::new(ConnectionId::Saved(1), "vps-prod", RemoteKind::Sftp);
+    dirs.open(&Access::direct(&c, None, None), 1, &mut |_| {})
+        .unwrap();
+    dirs
+}
+
+fn on_server(path: &str) -> PathBuf {
+    RemoteLocation {
+        kind: RemoteKind::Sftp,
+        connection: ConnectionId::Saved(1),
+        path: path.into(),
+    }
+    .to_path()
+    .unwrap()
+}
+
+/// What is read of `left` and `right` through `dirs`, and the last bytes told downloaded.
+fn go_server(dirs: &RemoteDirs, dir: &Dir, left: &Path, right: &Path) -> (FilesRead, (u64, u64)) {
+    let mut told = (0, 0);
+    let servers = Servers {
+        dirs,
+        scratch: &dir.0,
+    };
+    let read = read(
+        &job(left, right),
+        Some(servers),
+        &AtomicBool::new(false),
+        &mut |progress| {
+            if let FilesProgress::Received { done, total } = progress {
+                told = (done, total);
+            }
+        },
+    )
+    .expect("not stopped");
+    (read, told)
+}
+
+#[test]
+fn a_file_of_a_server_is_read_with_the_size_to_download_said() {
+    let dir = Dir::new("serveur");
+    let left = dir.file("a.txt", b"un\ndeux\n");
+    let remote = Arc::new(MemoryRemote::new(&[]));
+    remote.put("/www/a.txt", b"un\ntrois\n");
+    let dirs = open_server(&remote);
+    let (read, told) = go_server(&dirs, &dir, &left, &on_server("/www/a.txt"));
+    let FilesRead::Both { left, right } = read else {
+        panic!("{read:?}");
+    };
+    assert_eq!(left.1, b"un\ndeux\n");
+    assert_eq!(right.1, b"un\ntrois\n");
+    assert_eq!(right.0.size, 9);
+    assert_eq!(told, (0, 9), "told before the download");
+}
+
+#[test]
+fn a_file_over_the_limit_on_a_server_is_compared_as_it_comes() {
+    let dir = Dir::new("serveur-gros");
+    let len = MAX_TEXT + 10;
+    let left = dir.big("g.bin", len, Some((MAX_TEXT, 1)));
+    let right = dir.big("d.bin", len, None);
+    let remote = Arc::new(MemoryRemote::new(&[]));
+    remote.put("/www/pareil.bin", &fs::read(&left).unwrap());
+    remote.put("/www/court.bin", &vec![0; MAX_TEXT as usize + 3]);
+    let dirs = open_server(&remote);
+    let first = |read: FilesRead| match read {
+        FilesRead::TooBig {
+            first_difference, ..
+        } => first_difference,
+        other => panic!("{other:?}"),
+    };
+    // the same, a byte that differs, and a shorter one; one server's file and two
+    let same = on_server("/www/pareil.bin");
+    assert_eq!(first(go_server(&dirs, &dir, &left, &same).0), None);
+    assert_eq!(
+        first(go_server(&dirs, &dir, &same, &right).0),
+        Some(MAX_TEXT)
+    );
+    let short = on_server("/www/court.bin");
+    assert_eq!(
+        first(go_server(&dirs, &dir, &right, &short).0),
+        Some(MAX_TEXT + 3)
+    );
+    assert_eq!(
+        first(go_server(&dirs, &dir, &same, &short).0),
+        Some(MAX_TEXT)
+    );
+    assert_eq!(first(go_server(&dirs, &dir, &same, &same).0), None);
+    // nothing left of what passed from one server to the other
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 2);
+}
+
+#[test]
+fn a_file_missing_on_a_server_or_a_server_lost_is_said_by_its_side() {
+    let dir = Dir::new("serveur-perdu");
+    let left = dir.file("a.txt", b"a");
+    let remote = Arc::new(MemoryRemote::new(&[]));
+    remote.put("/www/a.txt", b"a");
+    let dirs = open_server(&remote);
+    let said = |read: FilesRead| match read {
+        FilesRead::Failed { reason } => reason,
+        other => panic!("{other:?}"),
+    };
+    let missing = on_server("/www/absent.txt");
+    assert_eq!(
+        said(go_server(&dirs, &dir, &left, &missing).0),
+        "« absent.txt », à droite, est introuvable."
+    );
+    remote.cut_at(0);
+    assert_eq!(
+        said(go_server(&dirs, &dir, &left, &on_server("/www/a.txt")).0),
+        "« a.txt », à droite : connexion perdue."
     );
 }

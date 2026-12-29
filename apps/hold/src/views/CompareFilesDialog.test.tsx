@@ -565,3 +565,32 @@ test("marked: a changed blank shows « · » or « ⇥ », its text the real cha
   ]);
   expect(m.querySelectorAll("mark")[1]?.textContent).toBe(" c ");
 });
+
+test("a file on a server: said in its head, its note, no arrow toward it, the other side saved alone", async () => {
+  const base = view("differences");
+  const served: CompareFilesView = {
+    ...base,
+    right: { ...base.right, path: "s3://sauvegardes/site/logo.svg", onServer: true, readOnly: true },
+    fromCompare: false,
+    serverNote: "« logo.svg », à droite, est sur sauvegardes : il se compare, il ne se modifie pas. Les flèches vers lui sont retirées.",
+  };
+  expect(isCompareFilesView(served)).toBe(true);
+  render(<CompareFilesDialog view={served} />);
+  expect(screen.getByTitle(served.right.path).nextSibling?.textContent).toContain("· sur un serveur");
+  expect(screen.getByRole("note").textContent).toBe(served.serverNote);
+  await waitFor(() => expect(rows()).toHaveLength(6));
+  expect(screen.queryByTitle("Reprendre à droite (Alt →)")).toBeNull();
+  expect(screen.getByRole("button", { name: "Enregistrer à gauche" })).toBeTruthy();
+  expect(screen.getByText(/dans le fichier du disque/)).toBeTruthy();
+});
+
+test("while a file is downloaded: how far it is, and « Annuler »", () => {
+  const download = { text: "Téléchargement depuis sauvegardes…", amount: "6,1 Mo sur 9,4 Mo", done: 61, total: 94 };
+  const reading = { ...view("reading"), download };
+  expect(isCompareFilesView(reading)).toBe(true);
+  render(<CompareFilesDialog view={reading} />);
+  expect(screen.getByText(download.amount)).toBeTruthy();
+  expect(screen.getByRole("progressbar", { name: download.text }).getAttribute("value")).toBe("61");
+  fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
+  expect(calls("compare_files_close")).toEqual([{ id: reading.id }]);
+});

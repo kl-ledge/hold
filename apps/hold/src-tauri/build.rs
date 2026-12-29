@@ -160,6 +160,7 @@ fn main() {
             "compare_set",
             "compare_run",
             "compare_stop",
+            "compare_download",
             "compare_way",
             "compare_filter",
             "compare_close",
