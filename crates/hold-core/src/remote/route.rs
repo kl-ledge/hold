@@ -142,6 +142,34 @@ pub fn jump_of(host: &str, ssh_config: &str) -> Result<Option<Hop>, Refusal> {
     }
 }
 
+/// The name of the program by which `ssh_config` has `host` reached (`connect.exe`), for the
+/// forms; `None` for a direct connection, or no host yet. `hold-remote` reads the line again when
+/// it connects.
+///
+/// # Errors
+///
+/// [`Refusal::ProxyCommandUnread`].
+pub fn program_to(
+    host: &str,
+    port: u16,
+    user: &str,
+    ssh_config: &str,
+) -> Result<Option<String>, Refusal> {
+    if host.is_empty() {
+        return Ok(None);
+    }
+    let found = host_config(ssh_config, host);
+    // (none given: the Windows account's, which is only known where it connects)
+    let given = [Some(user), found.user.as_deref()];
+    let user = (given.into_iter().flatten())
+        .find(|u| !u.is_empty())
+        .unwrap_or("moi");
+    match found.proxy(host, port, user) {
+        Ok(command) => Ok(command.map(|c| c.name().to_string())),
+        Err(_) => Err(Refusal::ProxyCommandUnread),
+    }
+}
+
 /// Refuses a bastion that `ssh_config` itself reaches through another: Hold follows one.
 ///
 /// # Errors
