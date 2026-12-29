@@ -260,12 +260,13 @@ async function render(browser, base, shot) {
               : null;
           // Paramètres › Connexions: a connection's form as Rust writes it (states.cjs `connectionForms`)
           if (cmd === "connection_form") return snap.connectionForms?.[args.id] ?? null;
-          // « Passer par » and the bastions (states.cjs, `bastionScenes`)
+          // « Bastion » and the bastions (states.cjs, `bastionScenes`)
           if (cmd === "connection_route")
             return {
               jump: args.form.host === "labo" && !args.form.bastion ? "rebond.exemple.fr" : null,
               line: args.form.bastion === "b9" ? "Le bastion de srv-perdu n'existe plus : choisissez-en un autre dans la connexion." : null,
             };
+          if (cmd === "bastion_create_from") return { id: "b3", line: null, refusals: [], gone: false };
           if (cmd === "bastion_form") return snap.bastionForms?.[args.id] ?? null;
           // a folder renamed: refused (states.cjs `folderRefusal`), else as Rust answers one that is gone
           if (cmd === "connection_folder_rename") {

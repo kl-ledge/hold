@@ -7,7 +7,7 @@ import { keepFocus, tabWithin } from "../views/modalKeys";
 import type { ConnectionsView, FieldError, FormAnswer, FormField, RemoteKind, SettingsGo, Span } from "../lib/snapshot";
 import { AddBastionDialog, BastionPane, BastionsSection, type BastionHandle } from "./bastions";
 import { alertText, Mono } from "./formParts";
-import { useRoute, ViaField } from "./via";
+import { BastionField, useRoute } from "./via";
 import {
   type Draft,
   filled,
@@ -148,6 +148,10 @@ export function ConnectionsSection({
   // the result line of « Créer » / « Appliquer »: its text, and its pieces when Rust gives them (owner, e91df7b6, B)
   const [line, setLine] = useState<{ text: string; spans: Span[] | null } | null>(null);
   const [nameTouched, setNameTouched] = useState(false);
+  // the text typed in « Bastion » that is no bastion chosen: nothing is sent while there is one, the connection would go
+  // another way than the one shown
+  const [waiting, setWaiting] = useState<string | null>(null);
+  const bastionField = useRef<(() => void) | null>(null);
   const [filter, setFilter] = useState("");
   const [ask, setAsk] = useState<Ask | null>(null);
   const [deleting, setDeleting] = useState<{ id: string; text: string; forget: string | null } | null>(null);
@@ -163,15 +167,15 @@ export function ConnectionsSection({
   const panel = useId();
 
   const savedId = page.at === "connection" ? page.id : null;
-  // the bastion shown, and what its page holds when it is left; « Ajouter un bastion », and what asked for it
+  // the bastion shown, and what its page holds when it is left; « Ajouter un bastion »
   const bastionId = page.at === "bastion" ? page.id : null;
   const bastion = connections.bastions.find((b) => b.id === bastionId) ?? null;
   const bastionForm = useRef<BastionHandle | null>(null);
-  const [adding, setAdding] = useState<"field" | "section" | null>(null);
+  const [adding, setAdding] = useState(false);
   const saved = savedId ? (connections.list.find((c) => c.id === savedId) ?? null) : null;
   const isNew = page.at === "connection" && page.id === null;
-  const started = page.at === "connection" && isNew && draft !== null && filled(draft, password, page.folder ?? null);
-  const dirty = draft !== null && (isNew ? started : shape(draft) !== base || password !== "" || forgetServer);
+  const started = page.at === "connection" && isNew && draft !== null && (waiting !== null || filled(draft, password, page.folder ?? null));
+  const dirty = draft !== null && (isNew ? started : shape(draft) !== base || password !== "" || forgetServer || waiting !== null);
   // dots in « Mot de passe »: Windows keeps one for the account as saved (design-ux m-l), while share and user are those
   const saved0 = base && base !== "null" ? (JSON.parse(base) as Draft) : null;
   const keeps = draft?.windowsKeeps === true && saved0 !== null && draft.share === saved0.share && draft.user === saved0.user && password === "";
@@ -213,6 +217,8 @@ export function ConnectionsSection({
     };
   }, [savedId, formSeq]);
   if ((saved ?? bastion)?.id === fresh) setFresh(null);
+  // (no field « Bastion » any more: its text holds nothing back)
+  if (waiting !== null && draft && draft.kind !== "sftp") setWaiting(null);
   // a connection or a bastion removed meanwhile (here, in the drives' window or in settings.json): its page goes, its list
   // is back (review-qa m-e; what was typed in it could not be applied: Rust answers `gone`)
   const openId = savedId ?? bastionId;
@@ -233,7 +239,7 @@ export function ConnectionsSection({
     land.current = { what, on: null };
     carried.current = null;
     setPage(next);
-    setAdding(null);
+    setAdding(false);
     setAsk(null);
     setDeleting(null);
     setFormSeq((n) => n + 1);
@@ -243,6 +249,7 @@ export function ConnectionsSection({
     setRefusals([]);
     setLine(null);
     setNameTouched(false);
+    setWaiting(null);
     send("connection_test_clear", intents.connectionTestClear());
   };
 
@@ -320,27 +327,19 @@ export function ConnectionsSection({
     show({ at: "connection", id });
   };
   const openBastion = (id: string) => leave(() => show({ at: "bastion", id }));
-  // « Passer par »: the bastion of an SFTP connection's form, and the way it goes
+  // « Bastion »: the one an SFTP connection's form goes through, and the way it goes
   const via = typeof draft?.bastion === "string" ? draft.bastion : null;
   const route = useRoute(
     draft?.kind === "sftp" ? sent(draft) : null,
     connections.bastions.some((b) => b.id === via),
   );
-  const manageBastions = () => {
-    const first = connections.bastions.find((b) => b.id === via) ?? connections.bastions[0];
-    if (first) openBastion(first.id);
-    else leave(() => show({ at: "list", tab: "bastions" }));
-  };
   // another way than the one saved: the password kept is not for it (Rust forgets it at « Appliquer »)
   const sftpSaved = saved0?.kind === "sftp" ? sftpKeptFor({ ...saved0, address: sftpCompose(saved0) }) : null;
   const goBy = (id: string | undefined) => draft && set(sftpMoved(draft, sftpSaved, { bastion: id }));
   const bastionAdded = (id: string) => {
-    setAdding(null);
-    if (adding === "field") goBy(id);
-    else {
-      setFresh(id);
-      openBastion(id);
-    }
+    setAdding(false);
+    setFresh(id);
+    openBastion(id);
   };
 
   // the drives' window: « Nouvelle connexion… » (N), « Gérer les connexions… » (G), F4 on a connection
@@ -398,8 +397,8 @@ export function ConnectionsSection({
   };
 
   // the form as it is when an answer comes, not as it was sent
-  const typed = useRef({ draft, password });
-  typed.current = { draft, password };
+  const typed = useRef({ draft, password, waiting });
+  typed.current = { draft, password, waiting };
 
   const answered = (answer: FormAnswer | null, then?: () => void) => {
     if (!answer) return;
@@ -416,7 +415,7 @@ export function ConnectionsSection({
       // created: its form, « Ouvrir dans le volet » active again (design-ux, 6)
       setFresh(answer.id);
       const now = typed.current;
-      if (draft && (now.draft !== draft || now.password !== password)) {
+      if (draft && (now.draft !== draft || now.password !== password || now.waiting !== null)) {
         // (typed meanwhile: the same page goes on, now the new connection's, with the keyboard)
         visit.current += 1;
         carried.current = draft;
@@ -447,9 +446,16 @@ export function ConnectionsSection({
     return refused !== null;
   };
 
+  // a text in « Bastion » that is no choice, or a bastion being made: nothing goes, the keyboard is back in the field
+  const bastionWaits = () => {
+    if (waiting === null || draft?.kind !== "sftp") return false;
+    bastionField.current?.();
+    return true;
+  };
+
   const submit = (then?: () => void) => {
     const at = visit.current;
-    if (!draft || locked || busy.current === at) return;
+    if (!draft || locked || busy.current === at || bastionWaits()) return;
     if (portRefused(draft)) return;
     const forget = forgetServer && kept !== null;
     const asked = isNew
@@ -561,7 +567,7 @@ export function ConnectionsSection({
         <div key="bastions" ref={listRef} className="hold-conn-scroll" data-list>
           <ListHead tabs={tabs("bastions")} />
           <div role="tabpanel" id={panel} aria-labelledby={`${panel}-bastions`}>
-            <BastionsSection bastions={connections.bastions} locked={locked} onSelect={openBastion} onAdd={() => setAdding("section")} />
+            <BastionsSection bastions={connections.bastions} locked={locked} onSelect={openBastion} onAdd={() => setAdding(true)} />
           </div>
         </div>
       ) : (
@@ -636,14 +642,20 @@ export function ConnectionsSection({
                     s3Line={connections.s3 && connections.s3.state !== "present" ? (connections.s3.line ?? connections.s3.short) : null}
                     draft={draft}
                     via={
-                      <ViaField
+                      <BastionField
                         value={via}
                         route={route}
                         bastions={connections.bastions}
                         locked={locked}
+                        waiting={waiting}
+                        onWaiting={(text) => {
+                          setWaiting(text);
+                          // (what was said is not of the way being typed)
+                          setLine(null);
+                          send("connection_test_clear", intents.connectionTestClear());
+                        }}
+                        focusRef={bastionField}
                         onPick={(id) => goBy(id ?? undefined)}
-                        onAdd={() => setAdding("field")}
-                        onManage={manageBastions}
                       />
                     }
                     isNew={isNew}
@@ -678,7 +690,9 @@ export function ConnectionsSection({
                     type="button"
                     className="hold-conn-button"
                     disabled={locked || Boolean(trial?.busy)}
-                    onClick={() => portRefused(draft) || send("connection_test", intents.connectionTest(sent(draft), passwordSent()))}
+                    onClick={() =>
+                      bastionWaits() || portRefused(draft) || send("connection_test", intents.connectionTest(sent(draft), passwordSent()))
+                    }
                   >
                     {trial?.button ?? "Tester"}
                   </button>
@@ -693,7 +707,7 @@ export function ConnectionsSection({
                       type="button"
                       className="hold-conn-button"
                       disabled={isNew || !openIn}
-                      onClick={() => savedId && leave(() => openIn?.(savedId))}
+                      onClick={() => savedId && !bastionWaits() && leave(() => openIn?.(savedId))}
                     >
                       Ouvrir dans le volet
                     </button>
@@ -721,7 +735,7 @@ export function ConnectionsSection({
         </div>
       )}
 
-      {adding && <AddBastionDialog trial={connections.bastionTrial} onAdded={bastionAdded} onClose={() => setAdding(null)} />}
+      {adding && <AddBastionDialog trial={connections.bastionTrial} onAdded={bastionAdded} onClose={() => setAdding(false)} />}
       {deleting && (
         <ConnectionDeleteDialog
           question={deleting.text}
@@ -734,7 +748,7 @@ export function ConnectionsSection({
           }}
         />
       )}
-      {/* (last, above « Ajouter un bastion » and its question: the title bar and the drives' window ask over them) */}
+      {/* (last, above the question of a bastion's test: the title bar and the drives' window ask over it) */}
       {ask && (
         <Question
           title={ask.title}

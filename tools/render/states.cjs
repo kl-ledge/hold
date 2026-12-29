@@ -1959,8 +1959,8 @@ LOT6["reglages-nouvelle-smb-720-agrandi"] = (s) => {
   reglages(s);
   s.theme.uiScale = 125;
 };
-// the bastions (docs/mockups/sources-distantes/bastions/index.html, its scenes): « Passer par », « Ajouter un bastion », its
-// test's questions, a bastion at right, the section folded; each at 1280, 760 and 680 px. (mockup.cjs draws templates only: open that page)
+// the bastions (docs/mockups/sources-distantes/bastions/index.html, its scenes; the field « Bastion », mockup
+// `reglages-connexions`, #A.3.p): the field, « Ajouter un bastion », its test's questions, a bastion's page; each at 1280, 760 and 680 px. (mockup.cjs draws templates only: open that page)
 LOT6["reglages-bastions"] = (s) => {
   reglages(s);
   s.offeredKinds = ["smb", "s3", "sftp", "ftp"];
@@ -2099,7 +2099,7 @@ for (const [name, from, row, list] of [
       settingsAct: { steps: [[`[data-id="${row}"]`], ...(list ? [['[role="combobox"][aria-label="Dossier"]']] : [])] },
       size,
     });
-// (a bastion gone: Rust's line under « Passer par », tools/render/window.cjs)
+// (a bastion gone: Rust's line under « Bastion », tools/render/window.cjs)
 LOT6["reglages-bastions-introuvable"] = (s) => {
   LOT6["reglages-bastions"](s);
   s.connections.list[2] = { ...s.connections.list[2], name: "srv-perdu", via: "Bastion introuvable" };
@@ -2162,12 +2162,13 @@ const bastionScenes = () => {
   // (each scene starts from the list: srv-interne's page, or the bastions' tab)
   const c1 = ['[data-id="c1"]'];
   const tab = ["text=/^Bastions · /"];
-  const via = '.hold-conn-page [aria-haspopup="menu"]';
+  const via = '[role="combobox"][aria-label="Bastion"]';
+  const typed = (text) => [via, text];
+  const NEW = "alice@192.0.2.8";
   const dialog = ".hold-bast-dialog";
   const add = (key) => [
-    c1,
-    [via],
-    ["text=Ajouter un bastion…"],
+    tab,
+    [".hold-bast-add"],
     [`${dialog} [aria-label="Nom"]`, "Bastion client"],
     [`${dialog} [aria-label="Adresse"]`, "alice@203.0.113.20"],
     ...(key ? [[`${dialog} >> text="Clé"`], [`${dialog} [aria-label="Clé"]`, "~/.ssh/id_client"]] : []),
@@ -2176,7 +2177,13 @@ const bastionScenes = () => {
   const asked = (question) => ({ bastionTrial: { trial: busy, question } });
   const b1 = ['.hold-bast [data-id="b1"]'];
   const scenes = {
+    direct: { act: { steps: [c1] } },
     choisir: { act: { steps: [c1, [via]] } },
+    creer: { act: { steps: [c1, typed(NEW)] } },
+    cree: { act: { steps: [c1, typed(NEW), [via, { press: "Enter" }]] } },
+    // (left with the text in it: « Tester » gives it the keyboard back)
+    attente: { act: { steps: [c1, typed(NEW), ['.hold-conn-bar >> text="Tester"']] } },
+    inconnu: { act: { steps: [c1, typed("rebond")] } },
     ajouter: { act: { steps: add(false) } },
     empreinte: { act: { steps: testing, connections: asked(hostNew) } },
     phrase: { act: { steps: testing, connections: asked(secret) } },
@@ -2190,13 +2197,13 @@ const bastionScenes = () => {
     },
     choisi: {
       act: {
-        steps: [c1, [via], [".hold-via-menu >> text=Bastion prod"]],
+        steps: [c1, [via], [".hold-combo-menu >> text=Bastion prod"]],
         connections: { trial: { button: "Tester", busy: false, line: line("Connexion réussie en 0,2 s."), failed: false } },
       },
     },
     echec: {
       act: {
-        steps: [c1, [via], [".hold-via-menu >> text=Bastion test"]],
+        steps: [c1, [via], [".hold-combo-menu >> text=Bastion test"]],
         connections: {
           trial: {
             button: "Tester",
@@ -2217,7 +2224,7 @@ const bastionScenes = () => {
     // (the drives' window asks for a new connection, `go`, over the test's question)
     "quitter-question": {
       act: {
-        steps: [c1, ['.hold-conn-page [aria-label="Nom"]', "srv-interne 2"], ...testing.slice(1)],
+        steps: [tab, ['.hold-bast [data-id="b2"]'], ['.hold-conn-page [aria-label="Nom"]', "Bastion essai"], ['.hold-conn-page >> text="Tester"']],
         connections: asked(hostNew),
         go: { seq: 1, to: { kind: "new" } },
       },
@@ -2227,13 +2234,18 @@ const bastionScenes = () => {
     six: { ops: "reglages-bastions-six", act: { steps: [tab, ['.hold-bast [data-id="b5"]']] } },
   };
   return Object.entries(scenes).flatMap(([name, { ops = "reglages-bastions", act }]) =>
-    [1280, 760, 680].map((width) => ({
-      name: `reglages-bastions-${name}${width === 1280 ? "" : `-${width}`}`,
+    [
+      [1280, 800],
+      [760, 800],
+      [680, 800],
+      [720, 420],
+    ].map(([width, height]) => ({
+      name: `reglages-bastions-${name}${width === 1280 ? "" : height === 800 ? `-${width}` : `-${width}x${height}`}`,
       state: "normal",
       ops6: ops,
       settingsSection: "Connexions",
       settingsAct: act,
-      size: [width, 800],
+      size: [width, height],
     })),
   );
 };

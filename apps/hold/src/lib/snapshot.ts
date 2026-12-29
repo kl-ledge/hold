@@ -1345,7 +1345,7 @@ export interface BastionTrialView {
   question: RemoteQuestion | null;
 }
 
-/** Which way a connection goes, for « Passer par »: both empty, directly or by the bastion chosen. */
+/** Which way a connection goes, for « Bastion »: both empty, directly or by the bastion chosen. */
 export interface RouteView {
   /** The bastion of the `ProxyJump` of `~/.ssh/config`, followed as no other was chosen. */
   jump: string | null;

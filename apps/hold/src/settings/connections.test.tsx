@@ -1767,7 +1767,7 @@ test("each kind's page: its fields in the cards « Serveur » and « Identificat
   };
   forms.k4 = { ...base, id: "k4", name: "k", kind: "smb", share: "\\\\nas\\photos", account: "other", user: "alice", letter: null };
   const expected: [string, string[], string[]][] = [
-    ["k1", ["Nom", "Adresse", "Passer par", "Dossier"], ["Authentification", "Mot de passe", "Empreinte de l’hôte"]],
+    ["k1", ["Nom", "Adresse", "Bastion", "Dossier"], ["Authentification", "Mot de passe", "Empreinte de l’hôte"]],
     ["k2", ["Nom", "Adresse", "Chiffrement", "Mode", "Dossier"], ["Mot de passe"]],
     ["k3", ["Nom", "Adresse", "Service", "Point d’accès", "Région", "Dossier"], ["Accès", "Clé d’accès", "Clé secrète"]],
     ["k4", ["Nom", "Adresse", "Lettre de lecteur", "Dossier"], ["Compte", "Utilisateur", "Mot de passe"]],

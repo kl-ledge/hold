@@ -134,3 +134,34 @@ test("the cross, only when there is something to clear, keeps the keyboard in th
   key("ArrowDown");
   expect(screen.queryByRole("listbox")).toBeNull();
 });
+
+test("`onEscape` takes Échap and `onEnter` an Entrée that picks nothing, the list closed too; `whole` selects the text", () => {
+  const props = {
+    label: "Bastion",
+    options: OPTIONS,
+    selected: null,
+    disabled: false,
+    onText: () => {},
+    onPick: (v: string) => log.push(`pick ${v}`),
+  };
+  render(
+    <div onKeyDown={(e) => !e.defaultPrevented && log.push(`page ${e.key}`)}>
+      <Combo {...props} text="neuf" whole icon={<svg data-testid="icon" />} onEscape={() => log.push("back")} onEnter={() => log.push("enter")} />
+    </div>,
+  );
+  const box = screen.getByRole<HTMLInputElement>("combobox");
+  expect(screen.getByTestId("icon")).toBeTruthy();
+  fireEvent.keyDown(box, { key: "Escape" });
+  fireEvent.keyDown(box, { key: "Enter" });
+  fireEvent.keyDown(box, { key: "ArrowDown" });
+  expect([box.selectionStart, box.selectionEnd]).toEqual([0, 4]);
+  fireEvent.keyDown(box, { key: "Enter" });
+  expect(screen.queryByRole("listbox")).toBeNull();
+  fireEvent.keyDown(box, { key: "ArrowDown" });
+  fireEvent.keyDown(box, { key: "Escape" });
+  expect(screen.queryByRole("listbox")).toBeNull();
+  fireEvent.keyDown(box, { key: "ArrowDown" });
+  fireEvent.keyDown(box, { key: "ArrowDown" });
+  fireEvent.keyDown(box, { key: "Enter" });
+  expect(log.filter((l) => !l.startsWith("page Arrow"))).toEqual(["back", "enter", "enter", "back", "pick Travail"]);
+});

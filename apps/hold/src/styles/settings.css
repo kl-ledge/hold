@@ -2451,6 +2451,25 @@ h1.hold-conn-title {
 .hold-combo > .hold-conn-input[data-clear] {
   padding-right: 34px;
 }
+.hold-combo > .hold-conn-input[data-icon] {
+  padding-left: 36px;
+}
+.hold-combo-icon {
+  position: absolute;
+  top: 9px;
+  left: 10px;
+  display: flex;
+  color: var(--at-ink2);
+  pointer-events: none;
+}
+/* (something is chosen: the cross is there) */
+.hold-combo-icon:has(+ [data-clear]) {
+  color: var(--at-coral);
+}
+.hold-combo-menu .hold-set-option svg {
+  stroke: var(--at-ink2);
+  stroke-width: 1.8;
+}
 .hold-settings .hold-combo-clear {
   position: absolute;
   top: 4px;
@@ -2462,13 +2481,17 @@ h1.hold-conn-title {
   font-size: 16px;
 }
 .hold-set-menu.hold-combo-menu {
-  top: 38px;
+  top: 35px;
   width: 100%;
   max-height: min(240px, 60vh);
   overflow-y: auto;
 }
 .hold-combo-menu > * {
   flex-shrink: 0;
+}
+/* (the detail right after its name) */
+.hold-combo-menu .hold-set-option-text:not(:last-child) {
+  flex: 0 1 auto;
 }
 .hold-combo-detail {
   color: var(--at-ink2);
@@ -2538,17 +2561,7 @@ h1.hold-conn-title {
 .hold-settings .hold-menu-item {
   padding: 0 10px;
 }
-/* « Passer par »: the field as « Groupe »'s, its menu Hold's own; the bastion's name, then its address in Geist Mono */
-.hold-settings .hold-set-select[data-refused] {
-  color: var(--at-coral);
-}
-.hold-via-name {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+/* A bastion's address in the list of « Bastion », after its name */
 .hold-via-address {
   flex: 1 100 0;
   min-width: 0;
@@ -2559,21 +2572,8 @@ h1.hold-conn-title {
   font-size: 11px;
   color: var(--at-ink2);
 }
-.hold-via-mark {
-  flex: none;
-  width: 12px;
-  color: var(--at-coral);
-}
 .hold-conn-controls > .hold-conn-wide {
   min-width: 0;
-}
-.hold-set-menu.hold-via-menu {
-  top: 36px;
-  max-height: 60vh;
-  overflow-y: auto;
-}
-.hold-via-menu > * {
-  flex-shrink: 0;
 }
 /* « Ajouter un bastion »: Paramètres' dialog, the form's own bar under it */
 .hold-bast-dialog {

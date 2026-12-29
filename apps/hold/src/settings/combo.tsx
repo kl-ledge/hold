@@ -1,11 +1,12 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 
-/** One line of a `Combo`'s list: `value` is what `onPick` gives, `detail` stands after `text` (`mono`: in Geist Mono). */
+/** One line of a `Combo`'s list: `value` is what `onPick` gives, `detail` stands after `text` (`mono`: in Geist Mono), `icon` before. */
 export interface ComboOption {
   value: string;
   text: string;
   detail?: string;
   mono?: boolean;
+  icon?: ReactNode;
 }
 
 /**
@@ -14,8 +15,11 @@ export interface ComboOption {
  * close it without picking.
  * @param props - `label`, its name; `text`, what it shows; `options`; `selected`, the value active as the list opens and
  * as the text changes (`null`: none, Entrée keeps the text); `placeholder`; `disabled`; `refused`; `clearLabel`, the
- * cross's name; `note`, under the options; `describedBy`, the id of the hint or refusal under the field; `onText`, what is typed; `onPick`; `onClear`, the cross is there with it;
- * `onLeave`, the keyboard left the field.
+ * cross's name; `note`, under the options; `describedBy`, the id of the hint or refusal under the field; `icon`, in the
+ * field, before the text; `whole`, the list opens with the text selected, so typing replaces it; `fieldRef`, set to the
+ * field; `onText`, what is typed; `onPick`; `onClear`, the cross is there with it; `onLeave`, the keyboard left the field;
+ * `onEnter`, an Entrée that picks nothing, the list closed or without an active option; `onEscape`, Échap, the list open or
+ * not: it is then never the page's.
  * @returns The field and its list.
  */
 export function Combo({
@@ -29,10 +33,15 @@ export function Combo({
   clearLabel,
   note,
   describedBy,
+  icon,
+  whole,
+  fieldRef: given,
   onText,
   onPick,
   onClear,
   onLeave,
+  onEnter,
+  onEscape,
 }: {
   label: string;
   text: string;
@@ -44,17 +53,23 @@ export function Combo({
   clearLabel?: string;
   note?: string;
   describedBy?: string;
+  icon?: ReactNode;
+  whole?: boolean;
+  fieldRef?: RefObject<HTMLInputElement | null>;
   onText: (text: string) => void;
   onPick: (value: string) => void;
   onClear?: () => void;
   onLeave?: () => void;
+  onEnter?: (() => void) | undefined;
+  onEscape?: (() => void) | undefined;
 }) {
   const [open, setOpen] = useState(false);
   // the option the keyboard or the mouse went to; `null`: `selected`'s
   const [hot, setHot] = useState<number | null>(null);
   if (open && disabled) setOpen(false);
   const boxRef = useRef<HTMLSpanElement>(null);
-  const fieldRef = useRef<HTMLInputElement>(null);
+  const own = useRef<HTMLInputElement>(null);
+  const fieldRef = given ?? own;
   const menuRef = useRef<HTMLDivElement>(null);
   const id = useId();
   const shown = open && !disabled && (options.length > 0 || Boolean(note));
@@ -76,6 +91,7 @@ export function Combo({
     if (open || disabled) return;
     setHot(null);
     setOpen(true);
+    if (whole) fieldRef.current?.select();
   };
   const pick = (value: string) => {
     setOpen(false);
@@ -88,16 +104,17 @@ export function Combo({
       if (!shown) return show();
       const down = e.key === "ArrowDown";
       if (options.length) setHot(active < 0 && !down ? options.length - 1 : (active + (down ? 1 : -1) + options.length) % options.length);
-    } else if (!shown) return;
-    else if (e.key === "Enter") {
+    } else if (e.key === "Enter" && (shown || onEnter)) {
       e.preventDefault();
-      const option = options[active];
-      if (option) pick(option.value);
-      else setOpen(false);
-    } else if (e.key === "Escape") {
+      const option = shown ? options[active] : undefined;
+      if (option) return pick(option.value);
+      setOpen(false);
+      onEnter?.();
+    } else if (e.key === "Escape" && (shown || onEscape)) {
       // (taken: the page does not leave)
       e.preventDefault();
       setOpen(false);
+      onEscape?.();
     } else if (e.key === "Tab") setOpen(false);
   };
 
@@ -111,6 +128,7 @@ export function Combo({
         onLeave?.();
       }}
     >
+      {icon && <span className="hold-combo-icon">{icon}</span>}
       <input
         ref={fieldRef}
         className="hold-set-input hold-conn-input"
@@ -126,6 +144,7 @@ export function Combo({
         spellCheck={false}
         data-wrong={refused || undefined}
         data-clear={onClear ? true : undefined}
+        data-icon={icon ? true : undefined}
         placeholder={placeholder}
         value={text}
         disabled={disabled}
@@ -164,9 +183,11 @@ export function Combo({
                 aria-selected={o.value === selected}
                 className="hold-menu-item hold-set-option"
                 data-hot={i === active || undefined}
-                onMouseEnter={() => setHot(i)}
+                // (not `mouseenter`: a line that typing brings under a still mouse would be the one Entrée takes)
+                onMouseMove={() => setHot(i)}
                 onClick={() => pick(o.value)}
               >
+                {o.icon}
                 <span className="hold-set-option-text">{o.text}</span>
                 {o.detail !== undefined && <span className={o.mono ? "hold-via-address" : "hold-combo-detail"}>{o.detail}</span>}
               </div>

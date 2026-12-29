@@ -49,6 +49,8 @@ Les textes et les dispositions sont ceux de la maquette. Ce qui suit dit les rè
 
 ### Le champ « Passer par »
 
+> **2026-12-29 :** ce champ devient « Bastion », où l'on choisit un bastion ou tape une adresse pour en créer un. Ses textes et ses règles sont dans « Bastion » de la spec [Réglages et connexions](2026-12-29-hold-reglages-connexions-design.md), qui l'emporte sur ce qui suit.
+
 - Dans le formulaire SFTP, sous l'authentification. Absent des autres types.
 - Le menu : « Aucun bastion », les bastions dans leur ordre, un trait, « Ajouter un bastion… », « Gérer les bastions… ». Flèches, Entrée, Échap.
 - Quand `~/.ssh/config` donne un `ProxyJump` à l'hôte, « Aucun bastion » est remplacé par « Selon ~/.ssh/config » suivi du bastion trouvé, avec la phrase de la maquette dessous. Un bastion choisi dans Hold l'emporte. **(E)**

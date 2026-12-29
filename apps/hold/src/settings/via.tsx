@@ -1,15 +1,27 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type MutableRefObject } from "react";
 import { intents } from "../lib/ipc";
 import type { BastionView, RouteView } from "../lib/snapshot";
-import { BastionIcon, Chevron, FormRow, Mono } from "./formParts";
+import { Combo, type ComboOption } from "./combo";
+import { BastionIcon, FormRow, Mono } from "./formParts";
 
-/** No bastion saved, and none chosen. */
+/** The list of the bastions, empty. */
 export const NO_BASTION = "Aucun bastion";
 /** The bastion chosen is no longer in the list, as Rust writes it in the connections' list. */
 const GONE = "Bastion introuvable";
-/** Under « Passer par » (mockup `bastions`). */
-const VIA_NONE = "Pour un serveur qui ne se joint pas directement.";
-const VIA_BASTION = "Hold ouvre d’abord le bastion, puis le serveur à travers lui. Le terminal (Ctrl Alt T) aussi.";
+/** The choice of no bastion. */
+const DIRECT = "Aucun, connexion directe";
+/** The same while `~/.ssh/config` names one, before its address. */
+const CONFIG = "Selon ~/.ssh/config";
+/** Under the field without a bastion (spec « Bastion »). */
+const NONE_HINT = "Vide : Hold se connecte directement au serveur.";
+/** Under the whole list, and under the field while its text is no choice yet. */
+const MAKE_HINT = "Pour un nouveau bastion, tapez utilisateur@serveur.";
+/** An address left in the field, unknown. */
+const NOT_YET = "Ce bastion n’existe pas encore : Entrée le crée.";
+/** Another text, which no bastion has. */
+const UNKNOWN = "Aucun bastion de ce nom. Tapez utilisateur@serveur pour en créer un.";
+/** The list's values for « Aucun… » and « Créer le bastion… »: no bastion's id. */
+const [NONE, CREATE] = ["", "+"];
 /** How long after the last change of the address the way is asked again, in milliseconds. */
 const ROUTE_WAIT = 300;
 
@@ -70,151 +82,211 @@ export function useRoute(form: Record<string, unknown> | null, listed: boolean):
 }
 
 /**
- * « Passer par » (mockup `bastions`): the bastion an SFTP connection goes through, its menu and the sentence under it.
- * ↑ ↓ move, Entrée or a click picks, Échap closes the menu alone.
+ * What the text typed offers to make.
+ * @param text - The text.
+ * @returns `user@host`, or a host with a dot; `null` for none. Rust reads it: a wrong port is its refusal.
+ */
+export function bastionAddress(text: string): string | null {
+  const address = text.trim();
+  return /^[^\s@]+@[^\s@]+$/.test(address) || /^[^\s@]+\.[^\s@]+$/.test(address) ? address : null;
+}
+
+/**
+ * The choice a text stands for: the bastion with exactly that name, else that address, whatever the case.
+ * @param text - The text; empty, no bastion.
+ * @param bastions - Those saved.
+ * @param value - The one chosen: it stays when another has its address.
+ * @returns Its id, `null` for no bastion, `undefined` when the text is no choice.
+ */
+export function bastionNamed(text: string, bastions: readonly BastionView[], value: string | null): string | null | undefined {
+  const q = text.trim().toLowerCase();
+  if (!q) return null;
+  const at = bastions.filter((b) => b.address.toLowerCase() === q);
+  return (bastions.find((b) => b.name.toLowerCase() === q) ?? at.find((b) => b.id === value) ?? at[0])?.id;
+}
+
+/** An icon of the list, drawn as the mockup's. */
+const LineIcon = ({ d }: { d: string }) => (
+  <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24">
+    <path d={d} />
+  </svg>
+);
+
+/**
+ * « Bastion » (spec « Bastion »; mockup `reglages-connexions`, #A.3.p): the bastion an SFTP connection goes through, picked
+ * by its name or its address, or made from an address typed. A text that is no choice yet is `waiting`; left there, it is
+ * chosen when it is exactly a bastion, else it stays, refused. While Rust makes a bastion the text does not move, so it
+ * waits until the answer; an answer that comes once the field is gone is for nobody.
  * @param props - `value`, the bastion chosen (`null` for none); `route`, the way as Rust says it; `bastions`; `locked`;
- * `onPick`; `onAdd` and `onManage`, the menu's last two entries.
+ * `waiting`, `onWaiting`, `focusRef` and `onPick`, below.
  * @returns The line of the form.
  */
-export function ViaField({
+export function BastionField({
   value,
   route,
   bastions,
   locked,
+  waiting,
+  onWaiting,
+  focusRef,
   onPick,
-  onAdd,
-  onManage,
 }: {
   value: string | null;
   route: Route | null;
   bastions: readonly BastionView[];
   locked: boolean;
+  /** The text typed that is no bastion chosen; `null` for none. The form sends nothing while there is one. */
+  waiting: string | null;
+  onWaiting: (text: string | null) => void;
+  /** Set to what gives the field the keyboard, its refusal shown. */
+  focusRef: MutableRefObject<(() => void) | null>;
   onPick: (id: string | null) => void;
-  onAdd: () => void;
-  onManage: () => void;
 }) {
-  const [open, setOpen] = useState(false);
-  if (open && locked) setOpen(false);
-  const boxRef = useRef<HTMLSpanElement>(null);
-  const id = useId();
-  const fieldRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
+  const hintId = useId();
+  const fieldRef = useRef<HTMLInputElement>(null);
+  // the text was left, or a button asked for it: what is wrong with it is said
+  const [left, setLeft] = useState(false);
+  // Rust's refusal of the bastion to make
+  const [refusal, setRefusal] = useState<string | null>(null);
+  // the bastion made here; `listed`, once the snapshot had it: before, it is not a removed one
+  const [made, setMade] = useState<{ id: string; address: string; listed: boolean } | null>(null);
+  const creating = useRef(false);
+  const live = useRef(true);
   useEffect(() => {
-    if (!open) return;
-    const menu = menuRef.current;
-    (menu?.querySelector<HTMLElement>('[aria-checked="true"]') ?? menu?.querySelector<HTMLElement>("button"))?.focus();
-    // (the form scrolls: all the menu in sight, not its first entry alone)
-    menu?.scrollIntoView?.({ block: "nearest" });
-    const away = (e: MouseEvent) => !boxRef.current?.contains(e.target as Node) && setOpen(false);
-    document.addEventListener("mousedown", away);
-    return () => document.removeEventListener("mousedown", away);
-  }, [open]);
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
 
   const chosen = bastions.find((b) => b.id === value);
+  if (made && !made.listed && bastions.some((b) => b.id === made.id)) setMade({ ...made, listed: true });
+  const fresh = made !== null && made.id === value ? made : null;
+  const address = chosen?.address ?? (fresh && !fresh.listed ? fresh.address : null);
+  const gone = value !== null && address === null;
+  const shown = value === null ? "" : (chosen?.name ?? address ?? GONE);
   const jump = route?.jump ?? null;
-  const none = jump === null ? { name: NO_BASTION, address: "" } : { name: "Selon ~/.ssh/config", address: jump };
-  const gone = value !== null && !chosen;
-  const shown = value === null ? none : (chosen ?? { name: GONE, address: "" });
+
+  const choose = (id: string | null) => {
+    setLeft(false);
+    setRefusal(null);
+    onWaiting(null);
+    if (id !== value) onPick(id);
+  };
+  // (the answer's: the draft may have changed since it was asked)
+  const chooseNow = useRef(choose);
+  chooseNow.current = choose;
+
+  const create = (typed: string) => {
+    creating.current = true;
+    setRefusal(null);
+    intents
+      .bastionCreateFrom(typed)
+      .then((answer) => {
+        if (!live.current) return;
+        if (answer?.id) {
+          setMade({ id: answer.id, address: typed, listed: false });
+          chooseNow.current(answer.id);
+        } else {
+          setLeft(true);
+          setRefusal(answer?.refusals[0]?.text ?? null);
+        }
+      })
+      .catch((error: unknown) => {
+        console.error("bastion_create_from failed", error);
+        if (live.current) setLeft(true);
+      })
+      .finally(() => {
+        creating.current = false;
+      });
+  };
+
+  /** Chooses what the waiting text is exactly; else it stays, refused. */
+  const settle = () => {
+    if (waiting === null || creating.current) return;
+    const id = bastionNamed(waiting, bastions, value);
+    if (id === undefined) setLeft(true);
+    else choose(id);
+  };
+  useEffect(() => {
+    focusRef.current = () => {
+      settle();
+      fieldRef.current?.focus();
+    };
+    return () => {
+      focusRef.current = null;
+    };
+  });
+
+  const query = waiting?.trim().toLowerCase() ?? "";
+  const exact = waiting === null ? value : bastionNamed(waiting, bastions, value);
+  const toMake = waiting !== null && exact === undefined ? bastionAddress(waiting) : null;
+  const options: ComboOption[] = bastions
+    .filter((b) => b.name.toLowerCase().includes(query) || b.address.toLowerCase().includes(query))
+    .map((b) => ({ value: b.id, text: b.name, detail: b.address, mono: true, icon: <BastionIcon /> }));
+  if (!query)
+    options.unshift({
+      value: NONE,
+      ...(jump === null ? { text: DIRECT } : { text: CONFIG, detail: jump, mono: true }),
+      icon: <LineIcon d="M4 12h15M14 7l5 5-5 5" />,
+    });
+  if (toMake) options.push({ value: CREATE, text: `Créer le bastion ${toMake}`, icon: <LineIcon d="M12 5v14M5 12h14" /> });
+  const active = exact !== undefined ? (exact ?? NONE) : toMake ? CREATE : (options[0]?.value ?? null);
+
   // (what Rust said of another choice is not said of this one)
-  const refusal = route && route.bastion === value ? route.view.line : null;
-  const sentence =
-    value !== null ? (
-      chosen && VIA_BASTION
-    ) : route && jump !== null ? (
+  const wrong =
+    waiting !== null
+      ? left && exact === undefined && (refusal ?? (toMake ? NOT_YET : UNKNOWN))
+      : route && route.bastion === value
+        ? route.view.line
+        : null;
+  const hint =
+    wrong ||
+    (waiting !== null ? (
+      MAKE_HINT
+    ) : address !== null ? (
+      `Hold passe par ${address}, puis ouvre le serveur.${fresh ? " Nouveau bastion, avec l’agent SSH : il se règle dans l’onglet Bastions." : ""}`
+    ) : gone ? undefined : route && jump !== null ? (
       <>
         Votre fichier ~/.ssh/config fait déjà passer « {route.host} » par <Mono>{jump}</Mono> (ProxyJump). Hold fait pareil, sans rien régler ici.
       </>
     ) : (
-      VIA_NONE
-    );
-  const hint = refusal ?? sentence;
-
-  /** Closes the menu, the keyboard back on the field, then does what was picked. */
-  const act = (then: () => void) => {
-    setOpen(false);
-    fieldRef.current?.focus();
-    then();
-  };
-  const onKey = (e: KeyboardEvent) => {
-    if (!open) {
-      if (["ArrowDown", "ArrowUp", "Enter", " "].includes(e.key)) {
-        e.preventDefault();
-        if (!locked) setOpen(true);
-      }
-      return;
-    }
-    const items = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
-    const i = items.indexOf(document.activeElement as HTMLButtonElement);
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
-    } else if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      items[i]?.click();
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      act(() => {});
-    } else if (e.key === "Tab") act(() => {});
-  };
-  const entry = (id: string | null, b: { name: string; address: string }) => (
-    <button
-      key={id ?? ""}
-      type="button"
-      role="menuitemradio"
-      aria-checked={id === value}
-      tabIndex={-1}
-      className="hold-menu-item"
-      onClick={() => act(() => id !== value && onPick(id))}
-    >
-      <span aria-hidden="true" className="hold-via-mark">
-        {id === value && "✓"}
-      </span>
-      <span className="hold-via-name">{b.name}</span>
-      <span className="hold-via-address">{b.address}</span>
-    </button>
-  );
-  const command = (mark: string, text: string, then: () => void) => (
-    <button type="button" role="menuitem" tabIndex={-1} className="hold-menu-item" onClick={() => act(then)}>
-      <span aria-hidden="true" className="hold-via-mark">
-        {mark}
-      </span>
-      {text}
-    </button>
-  );
+      NONE_HINT
+    ));
   return (
-    <FormRow label="Passer par" labelId={`${id}l`} hint={hint} hintId={`${id}h`} refused={refusal !== null}>
-      <span ref={boxRef} className="hold-set-select-wrap hold-conn-wide" onKeyDown={onKey}>
-        <button
-          ref={fieldRef}
-          type="button"
-          aria-haspopup="menu"
-          aria-expanded={open}
-          aria-labelledby={`${id}l ${id}n ${id}a`}
-          aria-describedby={hint ? `${id}h` : undefined}
-          disabled={locked}
-          className="hold-set-select"
-          data-refused={gone || undefined}
-          onClick={() => setOpen(!open)}
-        >
-          {(value !== null || jump !== null) && <BastionIcon />}
-          <span id={`${id}n`} className="hold-via-name">
-            {shown.name}
-          </span>
-          <span id={`${id}a`} className="hold-via-address">
-            {shown.address}
-          </span>
-          <Chevron />
-        </button>
-        {open && (
-          <div ref={menuRef} role="menu" aria-label="Passer par" className="hold-menu hold-set-menu hold-via-menu">
-            {entry(null, none)}
-            {bastions.map((b) => entry(b.id, b))}
-            <div role="separator" className="hold-menu-sep" />
-            {command("+", "Ajouter un bastion…", onAdd)}
-            {command("", "Gérer les bastions…", onManage)}
-          </div>
-        )}
-      </span>
+    <FormRow label="Bastion" hint={hint} hintId={hintId} refused={Boolean(wrong)}>
+      <Combo
+        label="Bastion"
+        fieldRef={fieldRef}
+        icon={<BastionIcon />}
+        text={waiting ?? shown}
+        whole={waiting === null}
+        options={options}
+        selected={active}
+        placeholder={jump === null ? DIRECT : `${CONFIG} · ${jump}`}
+        disabled={locked}
+        refused={Boolean(wrong) || (gone && waiting === null)}
+        clearLabel="Retirer le bastion"
+        {...(!query ? { note: MAKE_HINT } : options.length === 0 ? { note: UNKNOWN } : {})}
+        {...(hint && { describedBy: hintId })}
+        onText={(text) => {
+          if (creating.current) return;
+          setLeft(false);
+          setRefusal(null);
+          onWaiting(text === shown ? null : text);
+        }}
+        onPick={(id) => {
+          if (creating.current) return;
+          if (id === CREATE) {
+            if (toMake) create(toMake);
+          } else choose(id === NONE ? null : id);
+        }}
+        {...(value !== null && { onClear: () => creating.current || choose(null) })}
+        onLeave={settle}
+        // (Entrée on a text left there: what it is exactly, or the bastion to make, never one that only looks like it)
+        onEnter={waiting === null ? undefined : () => (toMake && !creating.current ? create(toMake) : settle())}
+        onEscape={waiting === null ? undefined : () => creating.current || choose(value)}
+      />
     </FormRow>
   );
 }

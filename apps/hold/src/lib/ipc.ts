@@ -176,7 +176,7 @@ export const intents = {
   connectionTest: (form: Record<string, unknown>, password: string | null) => intent<void>("connection_test", { form, password }),
   /** The form closed, or a field changed: « Tester » and its line start again. */
   connectionTestClear: () => intent<void>("connection_test_clear"),
-  /** Which way a connection's form goes, saved or not, for « Passer par » (reads `~/.ssh/config`); `null`: the form is not a connection. */
+  /** Which way a connection's form goes, saved or not, for « Bastion » (reads `~/.ssh/config`); `null`: the form is not a connection. */
   connectionRoute: (form: Record<string, unknown>) => invoke<RouteView | null>("connection_route", { form }),
   /** A bastion's form: `{ id, name, address, auth, key, remember }`, with `keeps` and `hostKey` to read only; `null` for a bastion gone. Never a secret. */
   bastionForm: (id: string) => invoke<Record<string, unknown> | null>("bastion_form", { id }),

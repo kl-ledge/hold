@@ -394,7 +394,7 @@ function useFocusBack(): void {
 }
 
 /**
- * « Ajouter un bastion » (mockup, scene `ajouter`), over the form it was asked from, which does not change. Its refusals
+ * « Ajouter un bastion » (mockup, scene `ajouter`), over the list it was asked from. Its refusals
  * are under its fields; the questions of its test come over it.
  * @param props - `trial`, the snapshot's test; `onAdded`, with the new bastion; `onClose`, « Annuler » or Échap.
  * @returns The window.

@@ -138,7 +138,7 @@ export function ConnectionForm({
   onRemove,
 }: {
   draft: Draft;
-  /** The line of « Passer par », an SFTP connection's only. */
+  /** The line of « Bastion », an SFTP connection's only. */
   via: ReactNode;
   isNew: boolean;
   groups: readonly string[];
@@ -597,9 +597,9 @@ function S3Fields({
 
 /**
  * An SFTP connection's cards (mockup `Reglages.dc.html`, scene sftp; design-ux qitem-20261227185846-47acd491).
- * « Serveur »: Adresse, « Passer par ». « Identification »: Authentification (« Agent SSH », « Clé », « Mot de passe »), the
+ * « Serveur »: Adresse, « Bastion ». « Identification »: Authentification (« Agent SSH », « Clé », « Mot de passe »), the
  * key and « Parcourir… » or the password and « Retenir … », the host key read only.
- * @param props - `KindProps`, `via` (the line of « Passer par »), `savedFor` (`sftpKeptFor` of it as saved).
+ * @param props - `KindProps`, `via` (the line of « Bastion »), `savedFor` (`sftpKeptFor` of it as saved).
  * @returns The two cards.
  */
 function SftpFields({
