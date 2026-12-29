@@ -84,15 +84,32 @@ export function useRoute(form: Record<string, unknown> | null, listed: boolean):
 /**
  * What the text typed offers to make.
  * @param text - The text.
- * @returns `user@host`, or a host with a dot; `null` for none. Rust reads it: a wrong port is its refusal.
+ * @returns `user@host` (the last at sign ends the user, as in Rust), or a host with a dot; `null` for none. Rust reads it:
+ * a wrong port is its refusal.
  */
 export function bastionAddress(text: string): string | null {
   const address = text.trim();
-  return /^[^\s@]+@[^\s@]+$/.test(address) || /^[^\s@]+\.[^\s@]+$/.test(address) ? address : null;
+  return /^\S+@[^\s@]+$/.test(address) || /^[^\s@]+\.[^\s@]+$/.test(address) ? address : null;
 }
 
 /**
- * The choice a text stands for: the bastion with exactly that name, else that address, whatever the case.
+ * An address to compare, read as Rust does (`Bastion::parse_address`): no user is none, no port is 22, an IPv6 host with
+ * or without its brackets; the host without case, the user as written.
+ * @param text - The address.
+ * @returns What two writings of one address share; `null` when it does not read.
+ */
+function addressKey(text: string): string | null {
+  const address = text.trim();
+  const at = address.lastIndexOf("@");
+  if (at === 0) return null;
+  const place = address.slice(at + 1);
+  // (several « : » without brackets: all of it is the host, an IPv6 one)
+  const m = /^\[([^\]]+)\](?::(\d+))?$/.exec(place) ?? /^([^:[\]]+)(?::(\d+))?$/.exec(place) ?? /^([^[\]]*:[^[\]]*:[^[\]]*)$/.exec(place);
+  return m && JSON.stringify([address.slice(0, Math.max(at, 0)), m[1]?.toLowerCase(), Number(m[2] ?? 22)]);
+}
+
+/**
+ * The choice a text stands for: the bastion with exactly that name, whatever the case, else that address (`addressKey`).
  * @param text - The text; empty, no bastion.
  * @param bastions - Those saved.
  * @param value - The one chosen: it stays when another has its address.
@@ -101,7 +118,8 @@ export function bastionAddress(text: string): string | null {
 export function bastionNamed(text: string, bastions: readonly BastionView[], value: string | null): string | null | undefined {
   const q = text.trim().toLowerCase();
   if (!q) return null;
-  const at = bastions.filter((b) => b.address.toLowerCase() === q);
+  const key = addressKey(text);
+  const at = key === null ? [] : bastions.filter((b) => addressKey(b.address) === key);
   return (bastions.find((b) => b.name.toLowerCase() === q) ?? at.find((b) => b.id === value) ?? at[0])?.id;
 }
 
@@ -170,7 +188,8 @@ export function BastionField({
   const choose = (id: string | null) => {
     setLeft(false);
     setRefusal(null);
-    onWaiting(null);
+    // (the choice already made: nothing changed, the test and its line stay)
+    if (waiting !== null || id !== value) onWaiting(null);
     if (id !== value) onPick(id);
   };
   // (the answer's: the draft may have changed since it was asked)
@@ -222,7 +241,7 @@ export function BastionField({
   const exact = waiting === null ? value : bastionNamed(waiting, bastions, value);
   const toMake = waiting !== null && exact === undefined ? bastionAddress(waiting) : null;
   const options: ComboOption[] = bastions
-    .filter((b) => b.name.toLowerCase().includes(query) || b.address.toLowerCase().includes(query))
+    .filter((b) => b.name.toLowerCase().includes(query) || b.address.toLowerCase().includes(query) || b.id === exact)
     .map((b) => ({ value: b.id, text: b.name, detail: b.address, mono: true, icon: <BastionIcon /> }));
   if (!query)
     options.unshift({

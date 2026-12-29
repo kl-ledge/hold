@@ -397,8 +397,8 @@ export function ConnectionsSection({
   };
 
   // the form as it is when an answer comes, not as it was sent
-  const typed = useRef({ draft, password, waiting });
-  typed.current = { draft, password, waiting };
+  const typed = useRef({ draft, password, waiting, forgetServer });
+  typed.current = { draft, password, waiting, forgetServer };
 
   const answered = (answer: FormAnswer | null, then?: () => void) => {
     if (!answer) return;
@@ -436,7 +436,10 @@ export function ConnectionsSection({
       }
       setLine(answerLine(answer));
     }
-    then?.();
+    // (changed since it was sent: neither the way out nor the connection it opens is for what is shown; the page stays)
+    const now = typed.current;
+    const same = draft && now.draft && shape(now.draft) === shape(draft) && now.password === password && now.forgetServer === forgetServer;
+    if (same && now.waiting === null) then?.();
   };
 
   // a port out of range is refused here, nothing sent: Rust would keep its default in silence (recette 1.6)

@@ -109,7 +109,8 @@ export function Combo({
       const option = shown ? options[active] : undefined;
       if (option) return pick(option.value);
       setOpen(false);
-      onEnter?.();
+      // (not one held since a button that gave the field the keyboard)
+      if (!e.repeat) onEnter?.();
     } else if (e.key === "Escape" && (shown || onEscape)) {
       // (taken: the page does not leave)
       e.preventDefault();

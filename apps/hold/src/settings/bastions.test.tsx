@@ -22,6 +22,7 @@ const rust: {
   create: () => Promise<BastionAnswer>;
   createFrom: (address: string) => Promise<BastionAnswer>;
   connectionCreate: () => Promise<FormAnswer>;
+  connectionApply: () => Promise<unknown>;
   apply: BastionAnswer;
   question: BastionDelete;
   hostKey: { key: string | null; help: string };
@@ -59,10 +60,7 @@ vi.mock("../lib/ipc", () => ({
     connectionForm: (id: string) => say("form", forms[id] ?? null),
     connectionServerKept: () => Promise.resolve(null),
     connectionTestClear: () => (calls.push(["connectionTestClear"]), Promise.resolve()),
-    connectionApply: (id: string, form: unknown) => (
-      calls.push(["connectionApply", id, form]),
-      Promise.resolve({ id: null, line: "Appliqué.", refusals: [], gone: false })
-    ),
+    connectionApply: (id: string, form: unknown) => (calls.push(["connectionApply", id, form]), rust.connectionApply()),
     connectionCreate: (form: unknown) => (calls.push(["connectionCreate", form]), rust.connectionCreate()),
     connectionTest: (form: unknown) => (calls.push(["connectionTest", form]), Promise.resolve()),
     s3Profiles: () => Promise.resolve([]),
@@ -236,6 +234,7 @@ beforeEach(() => {
   rust.route = () => Promise.resolve(straight);
   rust.create = () => Promise.resolve({ id: "b3", line: null, refusals: [], gone: false });
   rust.createFrom = () => Promise.resolve({ id: "b3", line: null, refusals: [], gone: false });
+  rust.connectionApply = () => Promise.resolve({ id: null, line: "Appliqué.", refusals: [], gone: false });
   rust.connectionCreate = () => Promise.resolve({ id: "c9", line: "Créé.", spans: null, refusals: [], gone: false } as unknown as FormAnswer);
   rust.apply = { id: null, line: "Appliqué.", refusals: [], gone: false };
   rust.question = { kind: "confirm", text: "Aucune connexion ne passe par lui." };
@@ -475,7 +474,9 @@ test("the click that leaves the field on an exact bastion sends that one, never 
     button("Tester").focus();
     fireEvent.click(button("Tester"));
   });
-  for (const [, form] of calls.filter((c) => c[0] === "connectionTest")) expect(form).toMatchObject({ bastion: "b2" });
+  nothingSent();
+  await press(button("Tester"));
+  expect(calls.filter((c) => c[0] === "connectionTest").map((c) => (c[1] as { bastion: string }).bastion)).toEqual(["b2"]);
   // and a click that does not take the keyboard from the field
   calls.length = 0;
   await typeBastion("Bastion prod");
@@ -523,6 +524,69 @@ test("a text that is no bastion makes the page changed: leaving asks, and « App
   await click(row("srv-interne"));
   expect(field().value).toBe("");
   expect(button("Appliquer")).toHaveProperty("disabled", true);
+});
+
+test("« Appliquer » in the question: what is typed before the answer keeps the page, its changes and the way out for later", async () => {
+  let answer: () => Promise<void> = async () => {};
+  rust.connectionApply = () =>
+    new Promise((resolve) => {
+      answer = () => act(async () => resolve({ id: null, line: "Appliqué.", refusals: [], gone: false }));
+    });
+  const { openIn } = await shown();
+  const back = () => document.querySelector<HTMLElement>(".hold-conn-back")!;
+  const applyBy = async (way: () => HTMLElement, name: string) => {
+    await type("Nom", name);
+    await press(way());
+    await click(button("Appliquer", screen.getByRole("dialog")));
+  };
+  let n = 0;
+  const typedIn: [() => Promise<unknown>, () => unknown, unknown][] = [
+    [() => typeBastion("prod"), () => field().value, "prod"],
+    // (from none to « Bastion prod », then to « Bastion test »: another choice each time)
+    [() => pick(field().value ? 2 : 1), () => field().value.startsWith("Bastion "), true],
+    [() => type("Adresse", `sftp://bob@autre${n}`), () => screen.getByLabelText<HTMLInputElement>("Adresse").value === `sftp://bob@autre${n}`, true],
+  ];
+  for (const way of [() => button("Ouvrir dans le volet"), back])
+    for (const [change, now, expected] of typedIn) {
+      await applyBy(way, `srv-${(n += 1)}`);
+      await change();
+      await answer();
+      expect(openIn).not.toHaveBeenCalled();
+      expect(now()).toBe(expected);
+      expect(button("Appliquer")).toHaveProperty("disabled", false);
+      if (expected === "prod") await key("Escape", field());
+    }
+  // nothing typed meanwhile: the way out goes on
+  await applyBy(() => button("Ouvrir dans le volet"), "srv");
+  await answer();
+  expect(openIn).toHaveBeenCalledWith("c1");
+  await applyBy(back, "srv-interne");
+  await answer();
+  expect(rows().length).toBeGreaterThan(0);
+});
+
+test("a password typed before the answer of « Appliquer » keeps the page too", async () => {
+  let answer: () => void = () => {};
+  rust.connectionApply = () => new Promise((resolve) => (answer = () => resolve({ id: null, line: "Appliqué.", refusals: [], gone: false })));
+  await shown();
+  await click(screen.getByRole("radio", { name: "Mot de passe" }));
+  await goBack();
+  await click(button("Appliquer", screen.getByRole("dialog")));
+  await type("Mot de passe", "s3cret-tapé");
+  await act(async () => answer());
+  expect(screen.getByLabelText("Mot de passe")).toHaveProperty("value", "s3cret-tapé");
+});
+
+test("picking the bastion already chosen changes nothing: the test and what it said stay", async () => {
+  await shown();
+  await other("srv-rapports");
+  await type("Nom", "srv-rapports 2");
+  await click(button("Appliquer"));
+  expect(status()).toBe("Appliqué.");
+  calls.length = 0;
+  await pick(1);
+  expect(names()).not.toContain("connectionTestClear");
+  expect(status()).toBe("Appliqué.");
 });
 
 test("« Annuler » drops the text, which holds back no other page: another connection, nor one without the field", async () => {

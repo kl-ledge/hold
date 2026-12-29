@@ -78,15 +78,16 @@ beforeEach(() => {
 afterEach(cleanup);
 
 test("an address offers a bastion: user@host, or a host with a dot", () => {
-  for (const text of ["alice@192.0.2.8", "bastion.exemple.fr", "alice@[2001:db8::1]:2222", "alice@prod"]) expect(bastionAddress(text)).toBe(text);
+  for (const text of ["alice@192.0.2.8", "bastion.exemple.fr", "alice@[2001:db8::1]:2222", "alice@prod", "alice@corp.lan@host"])
+    expect(bastionAddress(text)).toBe(text);
   expect(bastionAddress("  alice@192.0.2.8 ")).toBe("alice@192.0.2.8");
-  for (const text of ["", "prod", "alice@", "@prod", "a b@c", "a@b@c"]) expect(bastionAddress(text)).toBeNull();
+  for (const text of ["", "prod", "alice@", "@prod", "a b@c", "a@b@"]) expect(bastionAddress(text)).toBeNull();
 });
 
-test("a text is a bastion by its whole name or address, whatever the case; an empty one is none", () => {
+test("a text is a bastion by its whole name or address, the user's case kept; an empty one is none", () => {
   const list = [PROD, TEST, { ...TEST, id: "b4", name: "Autre" }];
   expect(bastionNamed(" bastion PROD ", list, null)).toBe("b1");
-  expect(bastionNamed("ALICE@bastion.exemple.fr", list, null)).toBe("b1");
+  expect(bastionNamed("alice@BASTION.exemple.fr", list, null)).toBe("b1");
   expect(bastionNamed(" ", list, null)).toBeNull();
   expect(bastionNamed("Bastion", list, null)).toBeUndefined();
   // two at the same address: the one chosen stays
@@ -228,17 +229,17 @@ test("a creation refused is said under the field, nothing chosen; typing takes t
 
 test("left on an exact name or address, it is chosen; emptied, none is", async () => {
   render(<Held />);
-  await type("ALICE@192.0.2.80");
+  await type("alice@BASTION.exemple.fr");
   await leave();
-  expect(picked).toEqual(["b2"]);
-  await type("bastion PROD");
+  expect(picked).toEqual(["b1"]);
+  await type("bastion TEST");
   await leave();
-  expect(picked).toEqual(["b2", "b1"]);
-  expect(field().value).toBe("Bastion prod");
+  expect(picked).toEqual(["b1", "b2"]);
+  expect(field().value).toBe("Bastion test");
   await type("");
   expect(waits).toBe("");
   await leave();
-  expect(picked).toEqual(["b2", "b1", null]);
+  expect(picked).toEqual(["b1", "b2", null]);
   expect(waits).toBeNull();
 });
 
@@ -338,4 +339,43 @@ test("a line that comes under a still mouse as the text changes is not active: E
   // (moved on it, it is)
   await act(async () => void fireEvent.mouseMove(other));
   expect(active()).toContain("Bastion test");
+});
+
+test("an address is compared as Rust writes it: port 22 and the brackets of an IPv6 host are the same bastion", () => {
+  const at = (id: string, address: string): BastionView => ({ ...PROD, id, name: id, address });
+  const list = [at("v4", "alice@hote"), at("v6", "alice@[2001:db8::1]"), at("sans", "autre"), at("deux", "alice@corp.lan@hote")];
+  const named = (text: string) => bastionNamed(text, list, null);
+  for (const text of ["alice@hote", "alice@hote:22", "alice@HOTE:022"]) expect(named(text)).toBe("v4");
+  for (const text of ["alice@2001:db8::1", "alice@[2001:DB8::1]", "alice@[2001:db8::1]:22"]) expect(named(text)).toBe("v6");
+  // (no user is another one than alice)
+  expect(named("autre:22")).toBe("sans");
+  expect(named("alice@corp.lan@hote:22")).toBe("deux");
+  for (const text of ["alice@hote:2222", "alice@[2001:db8::1]:2222", "alice@2001:db8::1:22", "hote", "alice@autre", "@autre", "alice@hote:"])
+    expect(named(text)).toBeUndefined();
+  // the user is compared as written, a name whatever the case
+  expect(named("Alice@hote")).toBeUndefined();
+  expect(named("SANS")).toBe("sans");
+});
+
+test("a known address written another way is its own line, active; another user's case is a bastion to make", async () => {
+  render(<Held />);
+  await type("alice@192.0.2.80:22");
+  expect(options()).toEqual(["Bastion testalice@192.0.2.80"]);
+  expect(active()).toContain("Bastion test");
+  await key("Enter");
+  expect(picked).toEqual(["b2"]);
+  expect(asked).toEqual([]);
+  await type("Alice@192.0.2.80");
+  expect(active()).toBe("Créer le bastion Alice@192.0.2.80");
+});
+
+test("an Entrée held since a button does not make the bastion", async () => {
+  render(<Held />);
+  await type("alice@192.0.2.8");
+  await leave();
+  await act(async () => focusField!());
+  await act(async () => void fireEvent.keyDown(field(), { key: "Enter", repeat: true }));
+  expect(asked).toEqual([]);
+  await key("Enter");
+  expect(asked).toEqual(["alice@192.0.2.8"]);
 });
