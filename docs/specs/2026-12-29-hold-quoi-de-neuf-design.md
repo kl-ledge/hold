@@ -66,7 +66,7 @@ Une ligne « Quoi de neuf » sous « Mises à jour » : un bouton « Revoir », 
 
 ## Les notes et les clips
 
-Un dossier par version, `apps/hold/whats-new/<x.y.z>/` : `notes.json`, et pour chaque nouveauté `<id>.webm`, `<id>.webp` (l'image fixe) et `<id>.story.ts` (le scénario qui la filme, non embarqué).
+Un dossier par version, `apps/hold/whats-new/<x.y.z>/` : `notes.json`, et pour chaque nouveauté `<id>.webm`, `<id>.webp` (l'image fixe) et `<id>.story.mjs` (le scénario qui la filme, non embarqué).
 
 ```json
 { "version": "0.12.0", "features": [{ "id": "bastion", "seconds": 20, "title": "Un serveur derrière un bastion SSH", "text": "Dans une connexion SFTP…" }] }
@@ -77,7 +77,7 @@ Un dossier par version, `apps/hold/whats-new/<x.y.z>/` : `notes.json`, et pour c
 - **Format (E)** : WebM VP9, 864 × 540, 30 images par seconde, sans son, 45 s et 3 Mo au plus, aussi court que possible. Ledge fait du MP4 H.264, que le Chromium des tests ne lit pas ; WebView2 lit les deux. Les clips d'exemple font moins de 300 Ko.
 - **Trois versions au plus** dans le dossier, pour la taille de l'installeur : la plus ancienne sort quand une nouvelle entre, l'historique git la garde.
 - **Contenu** : la vraie interface, en français, avec des données inventées (« Anonymize everything » vaut pour chaque image), un pointeur et une légende courte par étape.
-- **Tournage** : `tools/whats-new/record.ts <x.y.z> <id>`, tiré des outils de Ledge, filme les vues construites avec le faux pont de `tools/render`. `ffmpeg` est nécessaire sur la machine qui filme, pas dans la CI.
+- **Tournage** : `pnpm whats-new:record <x.y.z> <id>`, tiré des outils de Ledge, filme les vues construites avec le faux pont de `tools/render`. `ffmpeg` est nécessaire sur la machine qui filme, pas dans la CI.
 - Un test vérifie chaque dossier : nom égal à `version`, au moins une nouveauté, `id` uniques, textes non vides, fichiers présents et sous 3 Mo.
 
 `seconds` est la durée du clip, écrite par l'outil de tournage : la liste et l'en-tête la montrent avant que la vidéo soit chargée.
