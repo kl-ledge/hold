@@ -159,6 +159,17 @@ pub enum Request {
         /// The time given, in seconds.
         timeout_s: u32,
     },
+    /// What takes room in a folder: [`Reply::Sizes`].
+    FolderSizes {
+        /// The folder.
+        path: String,
+        /// How many levels of entries are given, 1 to 3.
+        depth: u32,
+        /// How many entries at most.
+        max: u32,
+        /// The time given, in seconds.
+        timeout_s: u32,
+    },
     /// Show `path` in Hold's window: [`Reply::Done`].
     Show {
         /// A folder or a file.
@@ -268,6 +279,8 @@ pub enum Reply {
     Names(NamesReply),
     /// To [`Request::SearchFiles`].
     Files(FilesReply),
+    /// To [`Request::FolderSizes`].
+    Sizes(SizesReply),
     /// To a preview of [`Request::RenameMany`]: every entry given, in its order.
     NewNames {
         /// The names.
@@ -357,6 +370,42 @@ pub struct FilesReply {
     pub timed_out: bool,
     /// Something could not be read: results may be missing.
     pub unread: bool,
+}
+
+/// What a folder weighs, and its biggest entries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SizesReply {
+    /// In bytes, everything below counted.
+    pub total: u64,
+    /// How many files are below.
+    pub files: u64,
+    /// The entries, the biggest first.
+    pub items: Vec<SizedItem>,
+    /// How many entries there are, those not given included.
+    pub items_total: u32,
+    /// The measure stopped at the time given: the sizes are what it had found.
+    pub timed_out: bool,
+    /// The folders that could not be read, counted for nothing.
+    pub unreadable: u32,
+    /// The files that are only online: counted, though they take no room here.
+    pub online_only: u32,
+}
+
+/// An entry measured.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SizedItem {
+    /// The full path.
+    pub path: String,
+    /// Whether it is a folder.
+    pub is_dir: bool,
+    /// In bytes, everything below counted.
+    pub size: u64,
+    /// How many files are below; 1 for a file.
+    pub files: u32,
+    /// It was measured to its end.
+    pub whole: bool,
 }
 
 /// An operation of an agent, as it is now.
@@ -579,6 +628,12 @@ mod tests {
                 max: 10,
                 timeout_s: 30,
             },
+            Request::FolderSizes {
+                path: r"C:\Docs".into(),
+                depth: 2,
+                max: 20,
+                timeout_s: 30,
+            },
             Request::Show {
                 path: r"C:\Docs\été.txt".into(),
             },
@@ -664,6 +719,21 @@ mod tests {
                 truncated: false,
                 timed_out: true,
                 unread: true,
+            }),
+            Reply::Sizes(SizesReply {
+                total: 12,
+                files: 3,
+                items: vec![SizedItem {
+                    path: r"C:\Docs\gros".into(),
+                    is_dir: true,
+                    size: 10,
+                    files: 2,
+                    whole: false,
+                }],
+                items_total: 4,
+                timed_out: true,
+                unreadable: 1,
+                online_only: 1,
             }),
             Reply::NewNames {
                 lines: vec![NewName {

@@ -12,6 +12,7 @@ mod ops;
 mod read;
 mod renames;
 mod session;
+mod sizes;
 #[cfg(test)]
 mod tests;
 

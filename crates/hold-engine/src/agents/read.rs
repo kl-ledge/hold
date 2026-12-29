@@ -18,17 +18,18 @@ use hold_core::state::{Core, Effects, Env};
 
 use super::ops;
 use super::session::{BROKEN, Session, failed};
+use super::sizes::folder_sizes;
 use crate::finder::{FindEnd, FindSink, Found, Progress};
 use crate::lister::BATCH;
 
 /// The most entries of a reply.
-const MOST: u32 = 1000;
+pub(super) const MOST: u32 = 1000;
 
 /// The longest an advanced search lasts, in seconds.
-const LONGEST: u32 = 60;
+pub(super) const LONGEST: u32 = 60;
 
 /// How long a search told to stop has to say what it found.
-const STOPPING: Duration = Duration::from_secs(2);
+pub(super) const STOPPING: Duration = Duration::from_secs(2);
 
 /// How long a request waits for the drives to be known: a Hold started for it reads them as it
 /// starts.
@@ -67,6 +68,12 @@ pub(super) fn answer(session: &Session, request: Request) -> Reply {
                 max,
                 timeout_s,
             } => search_files(session, env, rule, max, timeout_s),
+            Request::FolderSizes {
+                path,
+                depth,
+                max,
+                timeout_s,
+            } => folder_sizes(session, &env, &path, depth, max, timeout_s),
             Request::Show { path } => show(session, &path),
             acts => ops::answer(session, &env, acts),
         },
@@ -127,7 +134,7 @@ fn list_folder(
     }))
 }
 
-fn unlisted(error: ListError, dir: &Path, env: &Env) -> String {
+pub(super) fn unlisted(error: ListError, dir: &Path, env: &Env) -> String {
     match (error, path::file_name(dir)) {
         (ListError::NotADirectory, Some(name)) => messages::not_a_folder(name),
         _ => messages::list_failed(error, dir, &*env.os_message)

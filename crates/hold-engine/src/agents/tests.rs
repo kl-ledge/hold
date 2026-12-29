@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 
 use hold_core::agents::protocol::{
     FilesReply, FolderReply, Frame, Hello, Item, MAX_FRAME, NamesReply, NewName, NewNames, OnClash,
-    OperationReply, PROTOCOL, Renaming, Reply, Request, Welcome, read_frame, write_frame,
+    OperationReply, PROTOCOL, Renaming, Reply, Request, SizesReply, Welcome, read_frame,
+    write_frame,
 };
 use hold_core::archive::{ArchiveFault, ArchivePlace, Place};
 use hold_core::drive::{Drive, DriveKind};
@@ -127,6 +128,8 @@ const DISK: &[(&str, bool)] = &[
     (r"d:\x\rapport long.txt", false),
     (r"d:\x\lien", true),
     (r"d:\grand", true),
+    (r"d:\sans fin", true),
+    (r"d:\refusé", true),
     (r"e:\", true),
     (r"e:\y", true),
     (r"e:\y\photos.zip", false),
@@ -400,6 +403,7 @@ impl FindSource for Fake {
             r"D:\sans fin" => Ok(vec![file("trouvé.txt", 3), dir("bloque")]),
             r"D:\x" => Ok(vec![file("a.txt", 1), file("b.txt", 2), online]),
             r"D:\daté" => Ok(vec![Entry::new("a.txt", EntryKind::File, 1, 0, 0)]),
+            r"D:\refusé" => Err(FindSkip::Refused),
             _ => Err(FindSkip::Gone),
         }
     }
@@ -1296,4 +1300,77 @@ fn a_hub_gone_fails_the_requests() {
     assert_eq!(r.agent().refused(Request::Status), "Hold se ferme.");
     let gone: HubHandle = r.agents.hub.clone();
     assert_eq!(gone.intent_wait(|_| ((), Effects::default())), None);
+}
+
+fn sizes(path: &str, timeout_s: u32) -> Request {
+    Request::FolderSizes {
+        path: path.into(),
+        depth: 1,
+        max: 2,
+        timeout_s,
+    }
+}
+
+#[track_caller]
+fn measured(r: &Rig, body: Request) -> SizesReply {
+    match r.agent().ask(body) {
+        Reply::Sizes(sizes) => sizes,
+        other => panic!("not measured: {other:?}"),
+    }
+}
+
+#[test]
+fn a_folder_is_measured_the_biggest_first() {
+    let r = rig();
+    let s = measured(&r, sizes(r"D:\x", 30));
+    assert_eq!((s.total, s.files, s.items_total), (8, 3, 3));
+    assert_eq!((s.online_only, s.unreadable), (1, 0));
+    let items: Vec<_> = s.items.iter().map(|i| (i.path.as_str(), i.size)).collect();
+    assert_eq!(items, [(r"D:\x\nuage.txt", 5), (r"D:\x\b.txt", 2)]);
+    assert!(!s.timed_out && s.items.iter().all(|i| i.whole));
+}
+
+#[test]
+fn a_disk_that_no_longer_answers_does_not_hold_the_measure() {
+    let r = rig();
+    let began = Instant::now();
+    let s = measured(&r, sizes(r"D:\sans fin", 1));
+    assert!(began.elapsed() < LONG / 2, "held");
+    assert!(s.timed_out);
+    assert_eq!(s.total, 3);
+    let whole: Vec<_> = s.items.iter().map(|i| (i.path.as_str(), i.whole)).collect();
+    assert_eq!(
+        whole,
+        [
+            (r"D:\sans fin\trouvé.txt", true),
+            (r"D:\sans fin\bloque", false)
+        ]
+    );
+}
+
+#[test]
+fn a_measure_ends_with_its_session() {
+    let r = rig();
+    let mut agent = r.agent();
+    agent.send(7, sizes(r"D:\sans fin", 60));
+    until("the measure", || r.fake.gate.waiting() == 1);
+    drop(agent);
+    r.gone();
+}
+
+#[test]
+fn what_is_no_folder_to_measure_is_refused() {
+    let r = rig();
+    let mut agent = r.agent();
+    for path in [
+        r"D:\x\a.txt",
+        r"D:\x\docs.zip",
+        r"D:\absent",
+        r"D:\refusé",
+        "x",
+        r"\\wsl.localhost\Ubuntu\mnt",
+        r"\\wsl.localhost\Ubuntu\mnt\c",
+    ] {
+        agent.refused(sizes(path, 30));
+    }
 }
