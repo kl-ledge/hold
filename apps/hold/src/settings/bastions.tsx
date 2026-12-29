@@ -15,7 +15,7 @@ import { send } from "../lib/send";
 import type { BastionAnswer, BastionDelete, BastionTrialView, BastionView, FieldError, FormField, RemoteQuestion } from "../lib/snapshot";
 import { RemoteQuestionDialog } from "../views/RemoteQuestionDialog";
 import { keepFocus, keepRun, modalKey, tabWithin } from "../views/modalKeys";
-import { alertText, BastionIcon, Chevron, FormRow, HostKeyRow, isHostKey, SignInRows, type HostKey, type SshAuth } from "./formParts";
+import { alertText, BastionIcon, FormRow, HostKeyRow, isHostKey, SignInRows, type HostKey, type SshAuth } from "./formParts";
 import { NO_BASTION } from "./via";
 
 /** Under a bastion's address (mockup `bastions`). */
@@ -45,83 +45,62 @@ export interface BastionHandle {
   dirty: boolean;
   /** « Appliquer », then `then` once Rust took it. */
   submit: (then?: () => void) => void;
-  /** Lets go of its test: « Ajouter un bastion », over it, has its own. */
-  stopTest: () => void;
 }
 
 /**
- * « Bastions » under the connections' list: its title, which folds it, « Ajouter… », and the bastions in their order.
- * ↑ ↓ go from a row to the next, Entrée opens the one that has the keyboard. Past four, they scroll here.
- * @param props - `bastions`; `folded`; `selected`, the one open at right; `locked`; `addRef`, set to « Ajouter… »; `onSelect`; `onAdd`; `onFold`, with
- * the state wanted.
+ * The tab « Bastions »: « Ajouter… », and the bastions in their order. ↑ ↓ go from a row to the next; a click or Entrée
+ * opens a bastion's page.
+ * @param props - `bastions`; `locked`; `onSelect`; `onAdd`.
  * @returns The section.
  */
 export function BastionsSection({
   bastions,
-  folded,
-  selected,
   locked,
-  addRef,
   onSelect,
   onAdd,
-  onFold,
 }: {
   bastions: readonly BastionView[];
-  folded: boolean;
-  selected: string | null;
   locked: boolean;
-  addRef?: RefObject<HTMLButtonElement | null>;
   onSelect: (id: string) => void;
   onAdd: () => void;
-  onFold: (folded: boolean) => void;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
-  // the keyboard follows once the row is chosen: after the answer to « pas appliqués », not under « Rester »
-  const focusAfter = useRef<string | null>(null);
-  useEffect(() => {
-    if (selected === null) return;
-    const row = listRef.current?.querySelector<HTMLElement>(`[data-id="${selected}"]`);
-    row?.scrollIntoView?.({ block: "nearest" });
-    if (focusAfter.current === selected) row?.focus();
-    focusAfter.current = null;
-  }, [selected, folded]);
+  // the row Tab goes to: the last one that had the keyboard
+  const [stop, setStop] = useState<string | null>(null);
+  const tabStop = (bastions.find((b) => b.id === stop) ?? bastions[0])?.id;
   const onRowKey = (e: KeyboardEvent, i: number) => {
-    const next = e.key === "Enter" ? bastions[i] : e.key === "ArrowDown" ? bastions[i + 1] : e.key === "ArrowUp" ? bastions[i - 1] : undefined;
     if (!["Enter", "ArrowDown", "ArrowUp"].includes(e.key) || e.altKey || e.ctrlKey) return;
     e.preventDefault();
-    if (!next) return;
-    focusAfter.current = next.id;
-    onSelect(next.id);
+    if (e.key === "Enter") {
+      onSelect(bastions[i]!.id);
+      return;
+    }
+    const next = bastions[i + (e.key === "ArrowDown" ? 1 : -1)];
+    if (next) listRef.current?.querySelector<HTMLElement>(`[data-id="${next.id}"]`)?.focus();
   };
   return (
     <div className="hold-bast">
-      <div className="hold-conn-cap hold-bast-head" data-folded={folded || undefined}>
-        <button type="button" className="hold-bast-fold" aria-expanded={!folded} onClick={() => onFold(!folded)}>
-          <Chevron />
-          <span id={titleId}>Bastions</span>
-          {folded && <span className="hold-bast-count">{bastions.length}</span>}
-        </button>
-        <button ref={addRef} type="button" className="hold-bast-add" disabled={locked} onClick={onAdd}>
+      <div className="hold-bast-head">
+        <span id={titleId}>Bastions</span>
+        <button type="button" className="hold-bast-add" disabled={locked} onClick={onAdd}>
           Ajouter…
         </button>
       </div>
-      {!folded && bastions.length === 0 && <span className="hold-conn-none">{NO_BASTION}</span>}
-      {!folded && bastions.length > 0 && (
-        <div ref={listRef} role="listbox" aria-labelledby={titleId} className="hold-bast-rows">
+      {bastions.length === 0 && <span className="hold-conn-none">{NO_BASTION}</span>}
+      {bastions.length > 0 && (
+        <div ref={listRef} role="group" aria-labelledby={titleId} className="hold-conn-card-list">
           {bastions.map((b, i) => (
-            <div
+            <button
               key={b.id}
-              role="option"
-              aria-selected={b.id === selected}
+              type="button"
               data-id={b.id}
-              tabIndex={b.id === selected || (selected === null && i === 0) ? 0 : -1}
+              tabIndex={b.id === tabStop ? 0 : -1}
               className="hold-conn-row"
+              onFocus={() => setStop(b.id)}
               onClick={() => onSelect(b.id)}
               onKeyDown={(e) => onRowKey(e, i)}
             >
-              {/* (no handle: their order is that of « Ajouter »; its place kept, the names under the connections') */}
-              <span aria-hidden="true" className="hold-conn-grip" />
               <span className="hold-conn-icon">
                 <BastionIcon />
               </span>
@@ -129,7 +108,7 @@ export function BastionsSection({
                 <span className="hold-conn-name">{b.name}</span>
                 <span className="hold-conn-addr">{b.address}</span>
               </span>
-            </div>
+            </button>
           ))}
         </div>
       )}
@@ -215,11 +194,6 @@ function useBastion(id: string | null, trial: BastionTrialView | null) {
     },
     /** « Annuler » in the test's question. */
     giveUp,
-    /** Another form is about to test: a test that ended goes without a word. */
-    stopTest: () => {
-      if (own?.trial.line) letGo();
-      else if (asked) giveUp();
-    },
   };
 }
 
@@ -532,28 +506,33 @@ function read(form: Record<string, unknown>): { draft: BastionDraft; keeps: bool
 }
 
 /**
- * A saved bastion at right (mockup, scene `gerer`): its fields, « Tester », « Annuler », « Appliquer », and « Supprimer… ».
- * @param props - `id`; `name`, as saved; `usedBy`, its connections; `trial`, the snapshot's test; `locked`; `handle`, set
- * to what Connexions asks before leaving; `onOpen`, a connection of « Utilisé par »; `onGone`, once it is deleted.
+ * A saved bastion's page (mockup, scene `gerer`): its fields, « Tester », « Annuler », « Appliquer », and « Supprimer… ».
+ * @param props - `id`; `name`, as saved; `top`, the way back, over its fields; `usedBy`, its connections; `trial`, the
+ * snapshot's test; `locked`; `handle`, set to what Connexions asks before leaving; `onOpen`, a connection of « Utilisé
+ * par »; `onCancel`, « Annuler »: what is typed is dropped; `onGone`, once it is deleted.
  * @returns The fields and their bar.
  */
 export function BastionPane({
   id,
   name,
+  top,
   usedBy,
   trial,
   locked,
   handle,
   onOpen,
+  onCancel,
   onGone,
 }: {
   id: string;
   name: string;
+  top: ReactNode;
   usedBy: readonly { id: string; name: string }[];
   trial: BastionTrialView | null;
   locked: boolean;
   handle: MutableRefObject<BastionHandle | null>;
   onOpen: (id: string) => void;
+  onCancel: () => void;
   onGone: () => void;
 }) {
   const form = useBastion(id, trial);
@@ -619,16 +598,9 @@ export function BastionPane({
         busy.current = false;
       });
   };
-  handle.current = { dirty, submit, stopTest: form.stopTest };
+  handle.current = { dirty, submit };
 
-  if (!draft || !saved) return null;
-  const cancel = () => {
-    setDraft(saved.draft);
-    form.setPassword("");
-    form.clearRefusals();
-    form.setLine(null);
-    form.letGo();
-  };
+  if (!draft || !saved) return <div className="hold-conn-scroll">{top}</div>;
   const remove = () =>
     void intents
       .bastionDeleteQuestion(id)
@@ -639,6 +611,7 @@ export function BastionPane({
   return (
     <>
       <div ref={fieldsRef} className="hold-conn-scroll">
+        {top}
         <BastionForm
           draft={draft}
           isNew={false}
@@ -652,7 +625,7 @@ export function BastionPane({
         />
       </div>
       <BastionBar form={form} rest={NOT_TESTED} locked={locked} testRef={testRef}>
-        <button type="button" className="hold-conn-button" onClick={cancel}>
+        <button type="button" className="hold-conn-button" onClick={onCancel}>
           Annuler
         </button>
         <button type="button" className="hold-conn-button" data-primary disabled={locked || !dirty} onClick={() => submit()}>

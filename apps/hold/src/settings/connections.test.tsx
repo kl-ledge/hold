@@ -65,7 +65,7 @@ vi.mock("../lib/ipc", () => ({
 }));
 
 const { ftpCompose, ftpName, ftpParse, portRefusal, PORT_REFUSAL, sftpName, sftpCompose, sftpParse, smbName } = await import("./connectionDraft");
-const { ConnectionsSection, CONNECTIONS_LEAD, CONNECTIONS_LEAD_SHOWN, chooseText, cardsOf } = await import("./connections");
+const { ConnectionsSection, chooseText, cardsOf } = await import("./connections");
 
 const connections: ConnectionsView = {
   list: [
@@ -106,17 +106,17 @@ const connections: ConnectionsView = {
  * @returns What the test reads.
  */
 async function shown(more: Props = {}) {
-  const close = vi.fn();
   const guard = { current: null };
+  const back = { current: null };
   const element = (props: Props) => (
     <ConnectionsSection
       connections={props.view ?? connections}
       offered={props.offered ?? ["smb"]}
       go={props.go ?? null}
-      locked={false}
+      locked={props.locked ?? false}
       openIn={props.openIn ?? null}
       guard={guard}
-      close={close}
+      back={back}
     />
   );
   const view = render(element(more));
@@ -126,9 +126,20 @@ async function shown(more: Props = {}) {
     view.rerender(element(props));
     await act(async () => {});
   };
-  return { ...view, close, guard, again };
+  return { ...view, guard, back, again };
 }
-type Props = { go?: SettingsGo | null; openIn?: ((id: string) => void) | null; view?: ConnectionsView; offered?: RemoteKind[] };
+type Props = { go?: SettingsGo | null; openIn?: ((id: string) => void) | null; view?: ConnectionsView; offered?: RemoteKind[]; locked?: boolean };
+
+/** The row of a connection in the list. */
+const row = (name: string) => screen.getByText(name, { selector: ".hold-conn-name" }).closest<HTMLElement>(".hold-conn-row")!;
+/** The rows on screen, by their names. */
+const rows = () => [...document.querySelectorAll(".hold-conn-row .hold-conn-name")].map((n) => n.textContent);
+/** Opens a connection's page from the list. */
+const open = (name: string) => act(async () => void fireEvent.click(row(name)));
+/** « ‹ Connexions ». */
+const back = () => act(async () => void fireEvent.click(screen.getByRole("button", { name: "Connexions" })));
+const nameField = () => screen.queryByRole<HTMLInputElement>("textbox", { name: "Nom" });
+const filterField = () => screen.getByRole<HTMLInputElement>("searchbox", { name: "Filtrer" });
 
 beforeEach(() => {
   calls.length = 0;
@@ -156,19 +167,286 @@ test("only the kinds offered have a card, numbered 1 to n; the bottom line follo
   expect(chooseText(4)).toBe("Choisissez un type : 1, 2, 3 ou 4, ou un clic.");
 });
 
-test("the list: those without a group first, then each group, empty ones with their title", async () => {
+/** The snapshot of `connections` with these ones instead: `[id, name, folder, via]`. */
+const listed = (list: [string, string, string | null, (string | null)?][], groups: string[], bastions: ConnectionsView["bastions"] = []) => ({
+  ...connections,
+  list: list.map(([id, name, group, via = null]) => ({ ...connections.list[0]!, id, name, group, address: `\\\\${name}`, via })),
+  groups,
+  bastions,
+});
+
+test("the section opens on the list, without a form: those without a folder first, then a block for each folder, empty ones too", async () => {
   await shown();
-  const list = screen.getByRole("listbox", { name: "Connexions" });
-  expect(
-    within(list)
-      .getAllByRole("option")
-      .map((o) => o.querySelector(".hold-conn-name")?.textContent),
-  ).toEqual(["depot", "photos (nas)"]);
-  expect([...list.querySelectorAll(".hold-conn-cap")].map((c) => c.textContent)).toEqual(["Travail", "Perso"]);
-  // the first row's form, with Dupliquer and Supprimer…
-  expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", "depot");
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Connexions");
+  expect(rows()).toEqual(["depot", "photos (nas)"]);
+  expect([...document.querySelectorAll(".hold-conn-folder")].map((c) => c.textContent)).toEqual(["Travail0", "Perso1"]);
+  expect(screen.getByText("Dossier vide. Glissez-y une connexion.")).toBeTruthy();
+  expect(nameField()).toBeNull();
+  expect(screen.queryByRole("button", { name: "Appliquer" })).toBeNull();
+});
+
+test("a folder's title is its whole path; one that only holds folders has no block", async () => {
+  await shown({ view: listed([["a", "api", "Travail/Prod"]], ["Travail", "Travail/Prod"]) });
+  expect([...document.querySelectorAll(".hold-conn-folder")].map((c) => c.textContent)).toEqual(["Travail / Prod1"]);
+});
+
+test("a click on a row opens its page: its name as the title, Dupliquer, Supprimer…, nothing to apply", async () => {
+  await shown();
+  await open("depot");
+  expect(screen.getByRole("group", { name: "depot" }).contains(nameField())).toBe(true);
+  expect(nameField()!.value).toBe("depot");
   expect(screen.getByRole("button", { name: "Dupliquer" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Appliquer" })).toHaveProperty("disabled", true);
+  // the list has given way, and the keyboard is in the page
+  expect(rows()).toEqual([]);
+  expect(document.activeElement).toBe(screen.getByRole("group", { name: "depot" }));
+});
+
+test("the list by its keys: one tab stop, ↑ ↓ go from a row to the next without opening, Entrée opens", async () => {
+  await shown();
+  const stops = () => [...document.querySelectorAll<HTMLElement>(".hold-conn-row")].filter((r) => r.tabIndex === 0).map((r) => r.dataset.id);
+  expect(stops()).toEqual(["c2"]);
+  act(() => row("depot").focus());
+  await act(async () => void fireEvent.keyDown(row("depot"), { key: "ArrowDown" }));
+  expect(document.activeElement).toBe(row("photos (nas)"));
+  expect(stops()).toEqual(["c1"]);
+  expect(nameField()).toBeNull();
+  await act(async () => void fireEvent.keyDown(row("photos (nas)"), { key: "ArrowUp" }));
+  expect(document.activeElement).toBe(row("depot"));
+  await act(async () => void fireEvent.keyDown(row("depot"), { key: "Enter" }));
+  expect(nameField()!.value).toBe("depot");
+});
+
+test("« ‹ Connexions » comes back to the same filter, the same folds, the keyboard on the row left", async () => {
+  const view = listed(
+    [
+      ["c2", "depot", null],
+      ["c1", "photos (nas)", "Perso"],
+      ["c3", "vps", "Travail"],
+    ],
+    ["Travail", "Perso"],
+  );
+  await shown({ view });
+  fireEvent.click(screen.getByText("Travail"));
+  await open("photos (nas)");
+  await back();
+  expect(rows()).toEqual(["depot", "photos (nas)"]);
+  expect(document.activeElement).toBe(row("photos (nas)"));
+  fireEvent.change(filterField(), { target: { value: "depot" } });
+  await open("depot");
+  await back();
+  expect(filterField().value).toBe("depot");
+  expect(document.activeElement).toBe(row("depot"));
+});
+
+test("the list comes back scrolled where it was", async () => {
+  await shown();
+  const box = () => document.querySelector<HTMLElement>(".hold-conn-scroll")!;
+  box().scrollTop = 120;
+  await open("depot");
+  expect(box().scrollTop).toBe(0);
+  await back();
+  expect(box().scrollTop).toBe(120);
+});
+
+test("« ‹ Connexions » on a page changed asks; « Rester » leaves the page and its fields", async () => {
+  await shown();
+  await open("photos (nas)");
+  fireEvent.change(nameField()!, { target: { value: "vacances" } });
+  await back();
+  const dialog = screen.getByRole("dialog", { name: "Les changements de photos (nas) ne sont pas appliqués." });
+  await act(async () => void fireEvent.click(within(dialog).getByRole("button", { name: "Rester" })));
+  expect(nameField()!.value).toBe("vacances");
+  await back();
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Abandonner" })));
+  expect(document.activeElement).toBe(row("photos (nas)"));
+  expect(calls.filter((c) => c[0] === "apply")).toEqual([]);
+});
+
+test("« Annuler » goes back to the list, no question, nothing sent: a saved connection, a new one, the type's step", async () => {
+  await shown();
+  await open("depot");
+  fireEvent.change(nameField()!, { target: { value: "autre" } });
+  const cancel = () => act(async () => void fireEvent.click(screen.getByRole("button", { name: "Annuler" })));
+  await cancel();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(row("depot"));
+  // (what was typed is gone)
+  await open("depot");
+  expect(nameField()!.value).toBe("depot");
+  await cancel();
+  const create = screen.getByRole("button", { name: "Nouvelle connexion" });
+  fireEvent.click(create);
+  fireEvent.keyDown(screen.getByRole("radio"), { key: "&", code: "Digit1" });
+  fireEvent.change(nameField()!, { target: { value: "neuve" } });
+  await cancel();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(rows()).toEqual(["depot", "photos (nas)"]);
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Nouvelle connexion" }));
+  fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
+  await cancel();
+  expect(rows()).toHaveLength(2);
+  expect(calls.filter((c) => c[0] === "apply" || c[0] === "create")).toEqual([]);
+});
+
+test("Échap on a page goes back to the list, asking when it is changed; on the list it is the window's", async () => {
+  await shown();
+  const escape = (el: Element) => {
+    let taken = false;
+    act(() => void (taken = !fireEvent.keyDown(el, { key: "Escape" })));
+    return taken;
+  };
+  expect(escape(row("depot"))).toBe(false);
+  await open("depot");
+  expect(escape(nameField()!)).toBe(true);
+  expect(document.activeElement).toBe(row("depot"));
+  await open("depot");
+  fireEvent.change(nameField()!, { target: { value: "autre" } });
+  expect(escape(nameField()!)).toBe(true);
+  const ask = () => screen.queryByRole("dialog", { name: "Les changements de depot ne sont pas appliqués." });
+  // (Échap in the question closes it alone)
+  expect(escape(within(ask()!).getByRole("button", { name: "Rester" }))).toBe(true);
+  expect(ask()).toBeNull();
+  expect(nameField()!.value).toBe("autre");
+});
+
+test("the window's own Échap, the keyboard nowhere, goes back from a page too", async () => {
+  const { back: escape } = await shown();
+  const press = () => act(async () => void (taken = (escape.current as unknown as () => boolean)()));
+  let taken = false;
+  await press();
+  expect(taken).toBe(false);
+  await open("depot");
+  fireEvent.change(nameField()!, { target: { value: "autre" } });
+  await press();
+  expect(taken).toBe(true);
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  // (the question is up: it does not close under it)
+  await press();
+  expect(taken).toBe(true);
+  expect(screen.getByRole("dialog")).toBeTruthy();
+});
+
+test("the filter reads the folder's path and the bastion; empty blocks go, folded ones show", async () => {
+  const view = listed(
+    [
+      ["a", "racine", null],
+      ["b", "api", "Travail/Prod"],
+      ["c", "nas", "Perso"],
+      ["d", "labo", "Perso", "Bastion prod"],
+    ],
+    ["Travail", "Travail/Prod", "Travail/Vide", "Perso"],
+    [{ id: "b1", name: "Bastion prod", address: "alice@bastion.exemple.fr", auth: "agent", usedBy: ["d"] }],
+  );
+  await shown({ view });
+  const folders = () => [...document.querySelectorAll<HTMLElement>(".hold-conn-folder [aria-expanded]")];
+  fireEvent.click(screen.getByText("Prod"));
+  expect(rows()).toEqual(["racine", "nas", "labo"]);
+  fireEvent.change(filterField(), { target: { value: "PROD" } });
+  expect(rows()).toEqual(["api", "labo"]);
+  expect(folders().map((f) => [f.textContent, f.getAttribute("aria-expanded")])).toEqual([
+    ["Travail / Prod1", "true"],
+    ["Perso1", "true"],
+  ]);
+  // the path as it is written too; nothing found is said
+  fireEvent.change(filterField(), { target: { value: "travail / prod" } });
+  expect(rows()).toEqual(["api"]);
+  fireEvent.change(filterField(), { target: { value: "zzz" } });
+  expect(screen.getByText("Aucune connexion ne correspond.")).toBeTruthy();
+  // emptied, the folds are back
+  fireEvent.change(filterField(), { target: { value: "" } });
+  expect(rows()).toEqual(["racine", "nas", "labo"]);
+});
+
+test("Alt ↑ ↓ move nothing while the filter is typed, nor while settings.json does not read", async () => {
+  const { again } = await shown();
+  fireEvent.change(filterField(), { target: { value: "p" } });
+  fireEvent.keyDown(row("photos (nas)"), { key: "ArrowUp", altKey: true });
+  fireEvent.change(filterField(), { target: { value: "" } });
+  await again({ locked: true });
+  fireEvent.keyDown(row("photos (nas)"), { key: "ArrowUp", altKey: true });
+  expect(calls.filter((c) => c[0] === "move")).toEqual([]);
+  expect(screen.getByRole("button", { name: "Nouvelle connexion" })).toHaveProperty("disabled", true);
+});
+
+test("a row says its bastion and its kind; « Bastion introuvable » is a refusal", async () => {
+  const view = listed(
+    [
+      ["a", "api", null, "Bastion prod"],
+      ["b", "perdu", null, "Bastion introuvable"],
+    ],
+    [],
+    [{ id: "b1", name: "Bastion prod", address: "alice@bastion.exemple.fr", auth: "agent", usedBy: ["a"] }],
+  );
+  await shown({ view });
+  const via = (name: string) => row(name).querySelector(".hold-conn-via")!;
+  expect(via("api").textContent).toBe("Bastion prod");
+  expect(via("api").hasAttribute("data-refused")).toBe(false);
+  expect(via("perdu").textContent).toBe("Bastion introuvable");
+  expect(via("perdu").hasAttribute("data-refused")).toBe(true);
+  expect(row("api").querySelector(".hold-conn-kind")!.textContent).toBe("SMB");
+});
+
+test("the tabs: their counts, ← → go from one to the other, the keyboard with them", async () => {
+  await shown({
+    view: { ...connections, bastions: [{ id: "b1", name: "Bastion prod", address: "alice@bastion.exemple.fr", auth: "agent", usedBy: [] }] },
+  });
+  const tabs = () => within(screen.getByRole("tablist")).getAllByRole("tab");
+  expect(tabs().map((t) => [t.textContent, t.getAttribute("aria-selected"), t.tabIndex])).toEqual([
+    ["Connexions · 2", "true", 0],
+    ["Bastions · 1", "false", -1],
+  ]);
+  act(() => tabs()[0]!.focus());
+  await act(async () => void fireEvent.keyDown(tabs()[0]!, { key: "ArrowRight" }));
+  expect(tabs()[1]!.getAttribute("aria-selected")).toBe("true");
+  expect(document.activeElement).toBe(tabs()[1]);
+  expect(screen.getByRole("tabpanel", { name: "Bastions · 1" }).textContent).toContain("alice@bastion.exemple.fr");
+  expect(rows()).toEqual(["Bastion prod"]);
+  await act(async () => void fireEvent.keyDown(tabs()[1]!, { key: "ArrowRight" }));
+  expect(document.activeElement).toBe(tabs()[0]);
+  expect(screen.getByRole("tabpanel", { name: "Connexions · 2" })).toBeTruthy();
+});
+
+test("« Gérer les connexions… » shows the list, asking first when the page is changed", async () => {
+  const { again } = await shown();
+  await open("depot");
+  await again({ go: { seq: 1, to: { kind: "list" } } });
+  expect(rows()).toHaveLength(2);
+  await open("depot");
+  fireEvent.change(nameField()!, { target: { value: "autre" } });
+  await again({ go: { seq: 2, to: { kind: "list" } } });
+  expect(screen.getByRole("dialog", { name: "Les changements de depot ne sont pas appliqués." })).toBeTruthy();
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Abandonner" })));
+  expect(rows()).toHaveLength(2);
+});
+
+test("F4 on a connection of a folded folder: back on the list, its row is there", async () => {
+  const { again } = await shown();
+  fireEvent.click(screen.getByText("Perso"));
+  fireEvent.change(filterField(), { target: { value: "depot" } });
+  await again({ go: { seq: 1, to: { kind: "connection", id: "c1" } } });
+  await back();
+  expect(document.activeElement).toBe(row("photos (nas)"));
+});
+
+test("an answer that comes after the page changed touches nothing", async () => {
+  await shown();
+  await open("depot");
+  fireEvent.change(nameField()!, { target: { value: "autre" } });
+  let late: (a: FormAnswer) => void = () => {};
+  answer.next = new Promise<FormAnswer>((r) => (late = r)) as never;
+  fireEvent.click(screen.getByRole("button", { name: "Appliquer" }));
+  fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
+  await open("photos (nas)");
+  await act(async () => late({ id: null, line: "Appliqué.", refusals: [], gone: true }));
+  expect(nameField()!.value).toBe("photos (nas)");
+  expect(screen.getByRole("status").textContent).toBe("Pas encore testée.");
+  // (and this page's own « Appliquer » is not held back by the other's)
+  answer.next = { id: null, line: "Appliqué.", refusals: [], gone: false };
+  fireEvent.change(nameField()!, { target: { value: "vacances" } });
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Appliquer" })));
+  expect(calls.filter((c) => c[0] === "apply").map((c) => c[1])).toEqual(["c2", "c1"]);
+  expect(screen.getByRole("status").textContent).toBe("Appliqué.");
 });
 
 test("« Nouvelle connexion »: the type first, then the SMB form with Nom; « Créer » sends it, no password under « Mon compte Windows »", async () => {
@@ -176,7 +454,7 @@ test("« Nouvelle connexion »: the type first, then the SMB form with Nom; « C
   fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
   expect(screen.getByRole("status").textContent).toBe("Choisissez un type : 1 ou un clic.");
   expect(screen.getAllByRole("radio").map((r) => r.textContent)).toEqual(["1Partage SMBWindows, NAS, Samba\\\\nas\\photos"]);
-  expect(screen.getByText("type à choisir")).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Nouvelle connexion");
   // 2, 3, 4 do nothing; 1 chooses SMB
   fireEvent.keyDown(screen.getByRole("radio"), { key: "é", code: "Digit2" });
   expect(screen.getByRole("button", { name: "Continuer" })).toBeTruthy();
@@ -209,10 +487,11 @@ test("« Un autre compte » shows Utilisateur, Mot de passe and Retenir; what wa
   expect(screen.getByRole("textbox", { name: "Utilisateur" })).toHaveProperty("value", "NAS\\moi");
 });
 
-test("a form changed and not applied asks before another row: Appliquer, Abandonner, Rester", async () => {
+test("a form changed and not applied asks before it is left: Appliquer, Abandonner, Rester", async () => {
   await shown();
+  await open("depot");
   fireEvent.change(screen.getByRole("textbox", { name: "Nom" }), { target: { value: "dépôt" } });
-  fireEvent.click(screen.getByText("photos (nas)"));
+  await back();
   const dialog = screen.getByRole("dialog", { name: "Les changements de depot ne sont pas appliqués." });
   expect(
     within(dialog)
@@ -223,46 +502,14 @@ test("a form changed and not applied asks before another row: Appliquer, Abandon
   await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Appliquer" })));
   expect(calls.find((c) => c[0] === "apply")?.slice(0, 2)).toEqual(["apply", "c2"]);
   await act(async () => {});
-  expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", "photos (nas)");
+  expect(nameField()).toBeNull();
+  expect(document.activeElement).toBe(row("depot"));
 });
 
 test("Alt ↑ Alt ↓ move a row within its group", async () => {
   await shown();
-  fireEvent.keyDown(screen.getByText("photos (nas)").closest("[role=option]")!, { key: "ArrowUp", altKey: true });
+  fireEvent.keyDown(row("photos (nas)"), { key: "ArrowUp", altKey: true });
   expect(calls).toContainEqual(["move", "c1", -1]);
-});
-
-test("the group's menu (design-ux 7): three entries on a group, only « Nouveau groupe » on a row without one", async () => {
-  await shown();
-  fireEvent.contextMenu(screen.getByText("Travail"));
-  expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Nouveau groupe", "Renommer", "Supprimer le groupe"]);
-  await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Nouveau groupe" })));
-  expect(calls).toContainEqual(["folderCreate", null]);
-  fireEvent.contextMenu(screen.getByText("depot").closest("[role=option]")!);
-  expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Nouveau groupe"]);
-});
-
-test("renaming a group: Entrée with a refused name shows the refusal and stays; Échap gives the name back", async () => {
-  await shown();
-  fireEvent.contextMenu(screen.getByText("Travail"));
-  fireEvent.click(screen.getByRole("menuitem", { name: "Renommer" }));
-  const field = screen.getByRole("textbox", { name: "Nom du groupe" });
-  fireEvent.change(field, { target: { value: " " } });
-  await act(async () => fireEvent.keyDown(field, { key: "Enter" }));
-  expect(screen.getByText("Indiquez un nom.")).toBeTruthy();
-  fireEvent.keyDown(field, { key: "Escape" });
-  expect(screen.queryByRole("textbox", { name: "Nom du groupe" })).toBeNull();
-});
-
-test("renaming a nested folder sends its path and its last name only", async () => {
-  await shown({ view: { ...connections, groups: ["Travail", "Travail/Prod"] } });
-  fireEvent.contextMenu(screen.getByText("Travail/Prod"));
-  fireEvent.click(screen.getByRole("menuitem", { name: "Renommer" }));
-  const field = screen.getByRole("textbox", { name: "Nom du groupe" });
-  expect(field).toHaveProperty("value", "Prod");
-  fireEvent.change(field, { target: { value: "Recette" } });
-  await act(async () => fireEvent.keyDown(field, { key: "Enter" }));
-  expect(calls).toContainEqual(["folderRename", "Travail/Prod", "Recette"]);
 });
 
 test("the drives' window's F4 opens the connection, then says it went", async () => {
@@ -297,20 +544,21 @@ test("a click on a group's title folds it, and again unfolds it", async () => {
 test("« Ouvrir dans le volet » stays greyed on a new connection until « Créer » succeeds, even with a tab to open in (owner, 06ad4dfe)", async () => {
   const openIn = vi.fn();
   await shown({ openIn });
-  const open = () => screen.getByRole("button", { name: "Ouvrir dans le volet" });
+  const inPane = () => screen.getByRole("button", { name: "Ouvrir dans le volet" });
   fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
   fireEvent.keyDown(screen.getByRole("radio"), { key: "&", code: "Digit1" });
-  expect(open()).toHaveProperty("disabled", true);
+  expect(inPane()).toHaveProperty("disabled", true);
   // a refused « Créer »: still new, still greyed
   answer.next = { id: null, line: null, refusals: [{ field: "share", text: "Adresse à compléter." }], gone: false };
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Créer" })));
-  expect(open()).toHaveProperty("disabled", true);
-  fireEvent.click(open());
+  expect(inPane()).toHaveProperty("disabled", true);
+  fireEvent.click(inPane());
   expect(openIn).not.toHaveBeenCalled();
   // a saved connection: active
   answer.next = { id: null, line: "Appliqué.", refusals: [], gone: false };
-  await act(async () => fireEvent.click(screen.getByText("photos (nas)")));
-  expect(open()).toHaveProperty("disabled", false);
+  await back();
+  await act(async () => fireEvent.click(row("photos (nas)")));
+  expect(inPane()).toHaveProperty("disabled", false);
 });
 
 test("« Créer » shows the line Rust gives, as « Appliquer » does (owner, e91df7b6, B)", async () => {
@@ -439,7 +687,8 @@ test("« Créer » and « Dupliquer » show the new connection before the snapsh
   // Dupliquer: the copy, not listed yet
   forms.c8 = { ...forms.c2, id: "c8", name: "depot (2)" };
   duplicated.id = "c8";
-  await act(async () => fireEvent.click(screen.getByText("depot")));
+  await back();
+  await open("depot");
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Dupliquer" })));
   expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", "depot (2)");
   delete forms.c9;
@@ -454,16 +703,10 @@ test("« Annuler » unticks « Oublier le mot de passe … » (review-qa2 m1)", 
   fireEvent.click(box());
   expect(box().getAttribute("aria-checked")).toBe("true");
   fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
+  await open("depot");
   expect(box().getAttribute("aria-checked")).toBe("false");
   expect(screen.getByRole("button", { name: "Appliquer" })).toHaveProperty("disabled", true);
   delete keptBy["\\\\srv\\depot"];
-});
-
-test("a row dropped on a row of a group takes that place, once (review-qa2 m2)", async () => {
-  await shown();
-  const target = screen.getByText("photos (nas)").closest("[role=option]")!;
-  fireEvent.drop(target, { dataTransfer: { getData: () => "c2" } });
-  expect(calls.filter((c) => c[0] === "place")).toEqual([["place", "c2", "Perso", 0]]);
 });
 
 test("↑ ↓ pass over a folded group's rows (review-qa2 m3)", async () => {
@@ -479,16 +722,15 @@ test("↑ ↓ pass over a folded group's rows (review-qa2 m3)", async () => {
   forms.c3 = { ...forms.c2, id: "c3", name: "vps", group: "Travail" };
   await shown({ view });
   fireEvent.click(screen.getByText("Travail"));
-  await act(async () => fireEvent.keyDown(screen.getByText("depot").closest("[role=option]")!, { key: "ArrowDown" }));
-  expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", "photos (nas)");
+  await act(async () => fireEvent.keyDown(row("depot"), { key: "ArrowDown" }));
+  expect(document.activeElement).toBe(row("photos (nas)"));
   delete forms.c3;
 });
 
-test("at the type's step, a digit typed in « Filtrer » is written, not a choice (review-qa2 d1)", async () => {
+test("a digit typed in « Filtrer » is written, not a choice (review-qa2 d1)", async () => {
   await shown();
-  fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
-  fireEvent.keyDown(screen.getByRole("searchbox", { name: "Filtrer" }), { key: "&", code: "Digit1" });
-  expect(screen.getByRole("status").textContent).toBe("Choisissez un type : 1 ou un clic.");
+  expect(fireEvent.keyDown(filterField(), { key: "&", code: "Digit1" })).toBe(true);
+  expect(rows()).toHaveLength(2);
 });
 
 test("at the type's step, the digit is read by its key: AZERTY's top row and the keypad choose, a & typed elsewhere does not (review-qa M3)", async () => {
@@ -522,50 +764,48 @@ test("leaving the section (another section, Paramètres closed) clears « Tester
   expect(calls).toEqual([["testClear"]]);
 });
 
-test("a connection removed elsewhere while its form is shown, changed: the form goes, the first row is chosen (review-qa m-e)", async () => {
+test("a connection removed elsewhere while its form is shown, changed: the form goes, the list is back (review-qa m-e)", async () => {
   const { again } = await shown();
   fireEvent.click(screen.getByText("photos (nas)"));
   await act(async () => {});
   fireEvent.change(screen.getByRole("textbox", { name: "Nom" }), { target: { value: "photos changé" } });
   // Suppr in the drives' window: the snapshot comes without it
   await again({ view: { ...connections, list: connections.list.filter((c) => c.id !== "c1") } });
-  expect((screen.getByRole("textbox", { name: "Nom" }) as HTMLInputElement).value).toBe("depot");
-  expect(screen.queryByDisplayValue("photos changé")).toBeNull();
+  expect(rows()).toEqual(["depot"]);
+  expect(nameField()).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-test("without any connection, the type's step opens; « Annuler » shows the page without any, its button goes back (mockup connexions-vide)", async () => {
+test("without any connection, the type's step opens; « Annuler » shows the empty list, its button goes back (mockup connexions-vide)", async () => {
   await shown({ view: { ...connections, list: [], groups: [] } });
-  // A: the draft alone in the list, the card focused, the bottom line of the type's step
-  expect(screen.getByText("type à choisir")).toBeTruthy();
+  // A: the card focused, the bottom line of the type's step
   expect(document.activeElement?.textContent).toContain("Partage SMB");
   expect(screen.getByRole("button", { name: "Continuer" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
   await act(async () => {});
-  // B: nothing in the list, the short page, no bar, the focus on its « Nouvelle connexion »
-  expect(screen.getByText("Aucune connexion enregistrée.")).toBeTruthy();
+  // B: the empty list, no bar, the focus on « Nouvelle connexion »
   expect(screen.getByText("Aucune connexion")).toBeTruthy();
-  expect(screen.queryByText("type à choisir")).toBeNull();
+  expect(screen.queryByRole("radio")).toBeNull();
   expect(screen.queryByRole("status")).toBeNull();
   expect(screen.queryByRole("button", { name: "Annuler" })).toBeNull();
-  const button = document.querySelector<HTMLButtonElement>(".hold-conn-nothing button")!;
+  const button = screen.getByRole("button", { name: "Nouvelle connexion" });
   expect(document.activeElement).toBe(button);
   fireEvent.click(button);
   await act(async () => {});
-  expect(screen.getByText("type à choisir")).toBeTruthy();
+  expect(screen.getByRole("radio")).toBeTruthy();
   // Échap at the type's step goes back to B too
   fireEvent.keyDown(document.activeElement!, { key: "Escape" });
   await act(async () => {});
-  expect(screen.getByText("Aucune connexion enregistrée.")).toBeTruthy();
+  expect(screen.getByText("Aucune connexion")).toBeTruthy();
 });
 
-test("the last connection removed elsewhere: the page without any connection (mockup connexions-vide, B)", async () => {
+test("the last connection removed elsewhere: the empty list (mockup connexions-vide, B)", async () => {
   const one = { ...connections, list: connections.list.filter((c) => c.id === "c2"), groups: [] };
   const { again } = await shown({ view: one });
-  expect((screen.getByRole("textbox", { name: "Nom" }) as HTMLInputElement).value).toBe("depot");
+  await open("depot");
   await again({ view: { ...one, list: [] } });
-  expect(screen.queryByRole("textbox", { name: "Nom" })).toBeNull();
+  expect(nameField()).toBeNull();
   expect(screen.getByText("Aucune connexion")).toBeTruthy();
-  expect(screen.getByText("Aucune connexion enregistrée.")).toBeTruthy();
 });
 
 test("« Mot de passe » shows dots while Windows keeps one for the account, never sent back (design-ux m-l)", async () => {
@@ -611,12 +851,6 @@ test("a password typed goes when « Mon compte Windows » is chosen: nothing lef
   fireEvent.click(screen.getByRole("radio", { name: "Mon compte Windows" }));
   fireEvent.click(screen.getByRole("radio", { name: "Un autre compte" }));
   expect(screen.getByLabelText("Mot de passe")).toHaveProperty("value", "");
-});
-
-test("the lead as shown: \\\\serveur in Geist Mono, the same words as its text (review-qa2 m4)", () => {
-  const { container } = render(<p>{CONNECTIONS_LEAD_SHOWN}</p>);
-  expect(container.textContent).toBe(CONNECTIONS_LEAD);
-  expect([...container.querySelectorAll(".hold-conn-mono")].map((m) => m.textContent)).toEqual(["\\\\serveur"]);
 });
 
 /** A saved SFTP connection, as Rust gives its form: the address composed, the host key read (dev-back2, aee5c62d). */

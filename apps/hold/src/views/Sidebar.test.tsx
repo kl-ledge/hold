@@ -557,4 +557,8 @@ test("Connexions: folders nest, a folder's own connections before its subfolders
   expect(names(part)).toEqual(["Travail", "depot", "Prod", "Perso", "Maison", "nas"]);
   expect(getByRole("button", { name: "Prod" }).classList.contains("is-current")).toBe(true);
   expect(work.classList.contains("is-current")).toBe(false);
+  // and keeps it through its parent's
+  fireEvent.click(work);
+  fireEvent.click(work);
+  expect(names(part)).toEqual(["Travail", "depot", "Prod", "Perso", "Maison", "nas"]);
 });

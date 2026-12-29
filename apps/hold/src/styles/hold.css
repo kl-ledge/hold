@@ -1731,9 +1731,7 @@ input:focus-visible {
 /* Scroll bars: a 6 px thumb in the line colour, 3 px from the edge (the mockup's reading state). */
 .hold-list::-webkit-scrollbar,
 .hold-pal-list::-webkit-scrollbar,
-.hold-conn-rows::-webkit-scrollbar,
 .hold-conn-scroll::-webkit-scrollbar,
-.hold-bast-rows::-webkit-scrollbar,
 .hold-set-form::-webkit-scrollbar,
 .hold-set-scroll::-webkit-scrollbar,
 .hold-keys-table::-webkit-scrollbar,
@@ -1754,9 +1752,7 @@ input:focus-visible {
 
 .hold-list::-webkit-scrollbar-thumb,
 .hold-pal-list::-webkit-scrollbar-thumb,
-.hold-conn-rows::-webkit-scrollbar-thumb,
 .hold-conn-scroll::-webkit-scrollbar-thumb,
-.hold-bast-rows::-webkit-scrollbar-thumb,
 .hold-set-form::-webkit-scrollbar-thumb,
 .hold-set-scroll::-webkit-scrollbar-thumb,
 .hold-keys-table::-webkit-scrollbar-thumb,
@@ -1780,9 +1776,7 @@ input:focus-visible {
 
 .hold-list::-webkit-scrollbar-track,
 .hold-pal-list::-webkit-scrollbar-track,
-.hold-conn-rows::-webkit-scrollbar-track,
 .hold-conn-scroll::-webkit-scrollbar-track,
-.hold-bast-rows::-webkit-scrollbar-track,
 .hold-set-form::-webkit-scrollbar-track,
 .hold-set-scroll::-webkit-scrollbar-track,
 .hold-keys-table::-webkit-scrollbar-track,

@@ -20,6 +20,14 @@ test("a folder of folders has no block, an empty one has", () => {
   ]);
 });
 
+test("a folder with its own connections and a subfolder: its block comes first", () => {
+  const blocks = blocksOf([at("1", "Travail/Prod"), at("2", "Travail")], ["Travail", "Travail/Prod"]);
+  expect(blocks.map((b) => [b.path, b.rows.map((r) => r.id)])).toEqual([
+    ["Travail", ["2"]],
+    ["Travail/Prod", ["1"]],
+  ]);
+});
+
 test("the root has a block only with rows", () => {
   expect(blocksOf([at("1", "Perso")], ["Perso"]).map((b) => b.path)).toEqual(["Perso"]);
 });

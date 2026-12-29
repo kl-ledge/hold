@@ -1985,8 +1985,8 @@ LOT6["reglages-bastions"] = (s) => {
       conn("c5", "photos", "Perso", "s3://photos-exemple"),
     ],
     bastions: [
-      { id: "b1", name: "Bastion prod", address: "alice@bastion.exemple.fr", usedBy: ["c2"] },
-      { id: "b2", name: "Bastion test", address: "alice@198.51.100.7:2222", usedBy: [] },
+      { id: "b1", name: "Bastion prod", address: "alice@bastion.exemple.fr", auth: "key", usedBy: ["c2"] },
+      { id: "b2", name: "Bastion test", address: "alice@198.51.100.7:2222", auth: "agent", usedBy: [] },
     ],
   };
   const form = (id, name, group, user, host) => ({
@@ -2014,6 +2014,60 @@ LOT6["reglages-bastions"] = (s) => {
   };
   s.bastionDelete = { kind: "used", names: ["srv-rapports"] };
 };
+// Connexions' list with nested folders (mockup `reglages-connexions`, #A.3), at the plan's four sizes
+LOT6["reglages-connexions"] = (s) => {
+  LOT6["reglages-bastions"](s);
+  const conn = (id, name, group, address, via = null) => ({
+    ...s.connections.list[0],
+    id,
+    name,
+    kind: address.startsWith("s3:") ? "s3" : "sftp",
+    group,
+    address,
+    via,
+  });
+  s.connections.list = [
+    conn("c1", "srv-interne", "Travail/Serveurs", "deploy@srv-interne.exemple.lan", "Bastion prod"),
+    conn("c2", "srv-rapports", "Travail/Serveurs", "alice@srv-rapports.exemple.lan", "Bastion prod"),
+    conn("c3", "vps-prod", "Travail/Serveurs", "deploy@vps-prod.exemple.fr"),
+    conn("c6", "documents-prod", "Travail/Documents/Production", "s3://documents-prod"),
+    conn("c7", "archives-prod", "Travail/Documents/Production", "s3://archives-prod"),
+    conn("c8", "documents-recette", "Travail/Documents/Recette", "s3://documents-recette"),
+    conn("c4", "labo", "Perso", "labo", "Bastion introuvable"),
+    conn("c5", "photos", "Perso", "s3://photos-exemple"),
+    // (names that leave less and less place: the bastion goes, then the kind, then the name is cut)
+    conn("c9", "serveur-de-sauvegarde-des-documents-1", "Perso", "alice@sauvegarde.exemple.lan", "Bastion prod"),
+    conn("c10", "serveur-de-sauvegarde-des-documents-de-recette-01", "Perso", "alice@sauvegarde.exemple.lan", "Bastion prod"),
+    conn("c11", "serveur-de-sauvegarde-des-documents-de-recette-pour-alice-et-bob", "Perso", "alice@sauvegarde.exemple.lan", "Bastion prod"),
+  ];
+  s.connections.groups = [
+    "Travail",
+    "Travail/Serveurs",
+    "Travail/Documents",
+    "Travail/Documents/Production",
+    "Travail/Documents/Recette",
+    "Travail/Anciens",
+    "Perso",
+  ];
+  s.connections.bastions[0].usedBy = ["c1", "c2", "c9", "c10", "c11"];
+  s.connectionForms.c2.group = "Travail/Serveurs";
+};
+const connexionsScenes = { liste: { steps: [] }, fin: { scrollEnd: ".hold-conn-scroll" }, page: { steps: [['[data-id="c2"]']] } };
+for (const [name, settingsAct] of Object.entries(connexionsScenes))
+  for (const size of [
+    [1280, 800],
+    [1000, 800],
+    [760, 800],
+    [720, 420],
+  ])
+    STATES.push({
+      name: `reglages-connexions-${name}-${size.join("x")}`,
+      state: "normal",
+      ops6: "reglages-connexions",
+      settingsSection: "Connexions",
+      settingsAct,
+      size,
+    });
 // (a bastion gone: Rust's line under « Passer par », tools/render/window.cjs)
 LOT6["reglages-bastions-introuvable"] = (s) => {
   LOT6["reglages-bastions"](s);
@@ -2035,7 +2089,7 @@ LOT6["reglages-bastions-libre"] = (s) => {
 LOT6["reglages-bastions-six"] = (s) => {
   LOT6["reglages-bastions"](s);
   for (const n of [3, 4, 5, 6]) {
-    const b = { id: `b${n}`, name: `Bastion ${n}`, address: `alice@203.0.113.${n}` };
+    const b = { id: `b${n}`, name: `Bastion ${n}`, address: `alice@203.0.113.${n}`, auth: "agent" };
     s.connections.bastions.push({ ...b, usedBy: [] });
     s.bastionForms[b.id] = { ...s.bastionForms.b2, ...b };
   }
@@ -2078,9 +2132,13 @@ const bastionScenes = () => {
     field: true,
     confirm: "Continuer",
   });
-  const via = '.hold-conn-form [aria-haspopup="menu"]';
+  // (each scene starts from the list: srv-interne's page, or the bastions' tab)
+  const c1 = ['[data-id="c1"]'];
+  const tab = ["text=/^Bastions · /"];
+  const via = '.hold-conn-page [aria-haspopup="menu"]';
   const dialog = ".hold-bast-dialog";
   const add = (key) => [
+    c1,
     [via],
     ["text=Ajouter un bastion…"],
     [`${dialog} [aria-label="Nom"]`, "Bastion client"],
@@ -2089,9 +2147,9 @@ const bastionScenes = () => {
   ];
   const testing = [...add(true), [`${dialog} >> text="Tester"`]];
   const asked = (question) => ({ bastionTrial: { trial: busy, question } });
-  const b1 = '.hold-bast [data-id="b1"]';
+  const b1 = ['.hold-bast [data-id="b1"]'];
   const scenes = {
-    choisir: { act: { steps: [[via]] } },
+    choisir: { act: { steps: [c1, [via]] } },
     ajouter: { act: { steps: add(false) } },
     empreinte: { act: { steps: testing, connections: asked(hostNew) } },
     phrase: { act: { steps: testing, connections: asked(secret) } },
@@ -2105,13 +2163,13 @@ const bastionScenes = () => {
     },
     choisi: {
       act: {
-        steps: [[via], [".hold-via-menu >> text=Bastion prod"]],
+        steps: [c1, [via], [".hold-via-menu >> text=Bastion prod"]],
         connections: { trial: { button: "Tester", busy: false, line: line("Connexion réussie en 0,2 s."), failed: false } },
       },
     },
     echec: {
       act: {
-        steps: [[via], [".hold-via-menu >> text=Bastion test"]],
+        steps: [c1, [via], [".hold-via-menu >> text=Bastion test"]],
         connections: {
           trial: {
             button: "Tester",
@@ -2122,18 +2180,25 @@ const bastionScenes = () => {
         },
       },
     },
-    gerer: { act: { steps: [[b1]] } },
-    replie: { ops: "reglages-bastions-replies", act: { steps: [] } },
-    supprimer: { act: { steps: [[b1], [".hold-conn-head >> text=Supprimer…"]] } },
-    "supprimer-libre": { ops: "reglages-bastions-libre", act: { steps: [['.hold-bast [data-id="b2"]'], [".hold-conn-head >> text=Supprimer…"]] } },
+    gerer: { act: { steps: [tab, b1] } },
+    replie: { ops: "reglages-bastions-replies", act: { steps: [tab] } },
+    supprimer: { act: { steps: [tab, b1, [".hold-conn-head >> text=Supprimer…"]] } },
+    "supprimer-libre": {
+      ops: "reglages-bastions-libre",
+      act: { steps: [tab, ['.hold-bast [data-id="b2"]'], [".hold-conn-head >> text=Supprimer…"]] },
+    },
     config: { act: { steps: [['[data-id="c4"]']] } },
     // (the drives' window asks for a new connection, `go`, over the test's question)
     "quitter-question": {
-      act: { steps: [[".hold-conn-title", "srv-interne 2"], ...testing], connections: asked(hostNew), go: { seq: 1, to: { kind: "new" } } },
+      act: {
+        steps: [c1, [".hold-conn-title", "srv-interne 2"], ...testing.slice(1)],
+        connections: asked(hostNew),
+        go: { seq: 1, to: { kind: "new" } },
+      },
     },
     introuvable: { ops: "reglages-bastions-introuvable", act: { steps: [['[data-id="c3"]']] } },
-    vide: { ops: "reglages-bastions-vide", act: { steps: [] } },
-    six: { ops: "reglages-bastions-six", act: { steps: [['.hold-bast [data-id="b5"]']] } },
+    vide: { ops: "reglages-bastions-vide", act: { steps: [tab] } },
+    six: { ops: "reglages-bastions-six", act: { steps: [tab, ['.hold-bast [data-id="b5"]']] } },
   };
   return Object.entries(scenes).flatMap(([name, { ops = "reglages-bastions", act }]) =>
     [1280, 760, 680].map((width) => ({
