@@ -8,6 +8,9 @@ import { checkAll, checkFolder } from "./check.mjs";
 
 const feature = (id, more = {}) => ({ id, seconds: 12, title: "Un titre", text: "Un texte.", ...more });
 
+/** The start of a clip in VP8, as far as the check reads it. */
+const VP8 = "webm V_VP8 video";
+
 /**
  * A releases' folder with one version in it, right unless `more` says otherwise.
  * @param t - The test, which deletes it at its end.
@@ -22,7 +25,7 @@ function release(t, { version = "0.13.0", notes = {}, files = {} } = {}) {
     mkdirSync(dir);
     const all = {
       "notes.json": JSON.stringify({ version: name, features: [feature("bastion")], ...notes }),
-      "bastion.webm": "video",
+      "bastion.webm": VP8,
       "bastion.webp": "still",
       "bastion.story.mjs": "story",
       ...files,
@@ -109,8 +112,15 @@ test("a clip or a still picture that is a link to nothing, a folder, or empty", 
 
 test("a clip over 3 MiB", (t) => {
   const limit = 3 * 1024 * 1024;
-  assert.deepEqual(said(t, { files: { "bastion.webm": Buffer.alloc(limit) } }), []);
-  assert.deepEqual(said(t, { files: { "bastion.webm": Buffer.alloc(limit + 1) } }), ["0.13.0/bastion.webm weighs 3.01 MiB, over 3 MiB"]);
+  const clip = (size) => Buffer.concat([Buffer.from(VP8), Buffer.alloc(size - VP8.length)]);
+  assert.deepEqual(said(t, { files: { "bastion.webm": clip(limit) } }), []);
+  assert.deepEqual(said(t, { files: { "bastion.webm": clip(limit + 1) } }), ["0.13.0/bastion.webm weighs 3.01 MiB, over 3 MiB"]);
+});
+
+test("a clip that is not in VP8: a graphics card may fail to decode it", (t) => {
+  assert.deepEqual(said(t, { files: { "bastion.webm": "webm V_VP9 video" } }), [
+    "0.13.0/bastion.webm is not in VP8: film it again with `pnpm whats-new:record`",
+  ]);
 });
 
 test("a file no feature uses", (t) => {

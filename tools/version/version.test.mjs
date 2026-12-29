@@ -314,7 +314,7 @@ function addNews({ dir, g }, missing = []) {
   mkdirSync(folder, { recursive: true });
   const feature = { id: "demo", seconds: 5, title: "Titre", text: "Texte." };
   writeFileSync(join(folder, "notes.json"), JSON.stringify({ version: "99.0.0", features: [feature] }));
-  for (const file of ["demo.webm", "demo.webp"]) if (!missing.includes(file)) writeFileSync(join(folder, file), "x");
+  for (const file of ["demo.webm", "demo.webp"]) if (!missing.includes(file)) writeFileSync(join(folder, file), "V_VP8");
   g("add", ".");
   g("commit", "-q", "-m", "chore: clips");
 }
