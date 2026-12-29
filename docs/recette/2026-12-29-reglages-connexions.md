@@ -45,7 +45,7 @@ Pour la partie 7, il faut en plus : le service « OpenSSH Authentication Agent �
 
 | # | Geste | Ce qu'on doit voir | Résultat |
 |---|---|---|---|
-| 2.1 | Ctrl , | Les rubriques sont rangées par familles : Général, puis Apparence, Fichiers, Réseau, Clavier, Hold ; chacune a son icône ; « Modifications non renvoyées » se lit en entier | |
+| 2.1 | Ctrl , | Les rubriques sont rangées par familles : Général, puis Apparence, Fichiers, Réseau, Clavier, Hold ; chacune a son icône ; sans compteur à côté, chaque nom se lit en entier, dont « Modifications non renvoyées » | |
 | 2.2 | Cliquer une rubrique, puis ↑ ↓, puis Ctrl Tab | On passe de rubrique en rubrique dans l'ordre affiché, sans s'arrêter sur les titres de famille | |
 | 2.3 | Ouvrir Affichage, Copies, Recherche et index | Chaque groupe est un bloc arrondi avec son titre au-dessus ; la commande est à droite de son libellé ; une liste ou un éditeur prend toute la largeur sous le sien | |
 | 2.4 | « Chercher un réglage » : taper « vitesse », Entrée ; puis effacer la recherche par sa croix | La rubrique « Copies » s'ouvre sur son réglage « Vitesse » | |
@@ -116,7 +116,7 @@ Pour la partie 7, il faut en plus : le service « OpenSSH Authentication Agent �
 | # | Geste | Ce qu'on doit voir | Résultat |
 |---|---|---|---|
 | 8.1 | Dans la fenêtre des fichiers, Alt F1, puis Échap | Chaque dossier qui a des connexions a son chemin en titre, dont « Essai / Neuf » ; les chiffres 1 à 9 suivent l'ordre affiché | |
-| 8.2 | Dans la fenêtre des fichiers, Alt F1, curseur sur une connexion, F4 ; revenir à la fenêtre des fichiers, Alt F1, G | F4 ouvre la page de la connexion ; G montre la liste | |
+| 8.2 | Dans la fenêtre des fichiers, Alt F1, curseur sur une connexion, F4 ; revenir à la fenêtre des fichiers, Alt F1, G (sur un PC qui a un lecteur G:, G ouvre ce lecteur : cliquer « Gérer les connexions… » à la place) | F4 ouvre la page de la connexion ; G, ou « Gérer les connexions… », montre la liste | |
 | 8.3 | Barre latérale, section « Connexions » | Les dossiers s'imbriquent, décalés à chaque niveau, et se replient ; un dossier sans connexion à montrer n'a pas de ligne | |
 | 8.4 | Ouvrir la connexion de « Essai / Neuf », puis replier « Essai » | Le dossier replié s'allume | |
 

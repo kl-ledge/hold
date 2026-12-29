@@ -1,6 +1,6 @@
 # Paramètres et connexions : une vue plus claire, des sous-dossiers
 
-Date : 2026-12-29 · État : **à valider par le propriétaire.** La maquette est validée (2026-12-29). Rien n'est codé.
+Date : 2026-12-29 · État : **approuvé par le propriétaire le 2026-12-29**, maquette comprise. Codé sur la branche `feat/connection-folders` ; la recette sous Windows reste à faire ([`2026-12-29-reglages-connexions.md`](../recette/2026-12-29-reglages-connexions.md)).
 
 Maquette : [`docs/mockups/reglages-connexions/index.html`](../mockups/reglages-connexions/index.html), cliquable, à ouvrir dans un navigateur ; « Vue actuelle » y montre l'écran d'aujourd'hui. Elle est faite avec le HTML et le CSS de Hold. Les premières propositions sont dans [`propositions.html`](../mockups/reglages-connexions/propositions.html).
 
