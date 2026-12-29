@@ -91,6 +91,7 @@ struct Plan {
     over_older: u64,
     /// Of those older ones, those lost for good: no recycle bin takes them.
     lost_for_good: u64,
+    /// Files and folders, a folder counting for one.
     to_recycle_bin: u64,
 }
 
@@ -140,8 +141,10 @@ impl Server {
             }
         };
         match self.ask(context, request).await {
-            Ok(Reply::Sync(reply)) => Ok(self.synced_text(reply)),
-            Ok(Reply::Done) if args.stop => Ok(STOPPED.into()),
+            Ok(Reply::Sync(reply)) => Ok(self.synced_text(*reply)),
+            Ok(Reply::Done) if args.stop => Ok(format!(
+                "{STOPPED} If the person was asked already, the question stays: cancel its operation."
+            )),
             other => Err(unexpected(other)),
         }
     }
@@ -204,8 +207,8 @@ impl Server {
         }
         let (state, meaning) = match reply.asked {
             Some(_) => (
-                "waiting_for_the_person",
-                "Nothing is changed yet: the person must allow it in Hold, where the whole plan is shown. Tell them, then follow it with operation.",
+                "asked_to_the_person",
+                "Nothing changes before the person allows it in Hold, where the whole plan is shown. Tell them, then follow it with operation, by its number.",
             ),
             None => (
                 "nothing_to_do",

@@ -417,6 +417,20 @@ pub fn agent_still_works(item: &Path) -> String {
         quoted(item)
     )
 }
+/// Asking for a synchronisation of what an operation not over works on, or waits to.
+pub fn agent_sync_busy(item: &Path) -> String {
+    format!(
+        "Une opération pas encore finie, ou qui attend l'accord de la personne, change déjà {} : suivez-la, ou attendez sa fin.",
+        quoted(item)
+    )
+}
+/// An agent's synchronisation, once allowed, leaves an item that is no longer what was shown.
+pub const SYNC_CHANGED: &str = "A changé depuis la demande : laissé tel quel.";
+/// The same: the recycle bin would no longer keep all that was to go there.
+pub const SYNC_NO_ROOM: &str = "La corbeille ne garderait plus tout ce qui devait y aller : rien n'a été changé. Videz-la, ou refaites la demande.";
+/// The same, a mirror whose copies failed in part.
+pub const SYNC_NOT_ALL_COPIED: &str =
+    "Tout n'a pas été copié : rien n'a été mis à la corbeille de ce qui n'existe qu'à droite.";
 /// Undoing one that is not over.
 pub const AGENT_OP_UNDER_WAY: &str = "Cette opération n'est pas terminée.";
 /// Undoing one a second time.

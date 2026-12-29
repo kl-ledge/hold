@@ -535,9 +535,10 @@ fn an_archive_is_tested_good_then_damaged() {
 #[test]
 fn mirrored_once_allowed_then_undone() {
     let mut r = Real::new("miroir");
-    for dir in [r"g\neuf", "d"] {
+    for dir in [r"g\neuf", r"d\album", r"d\rempli"] {
         std::fs::create_dir_all(r.at(dir)).unwrap();
     }
+    std::fs::write(r.at(r"d\album\1.txt"), "1").unwrap();
     let now = std::time::SystemTime::now();
     let hour = Duration::from_secs(3600);
     for (at, text, when) in [
@@ -566,13 +567,21 @@ fn mirrored_once_allowed_then_undone() {
     };
     assert!(!said.running);
     assert_eq!((said.to_right, said.replaced), (2, 1), "{said:?}");
-    assert_eq!((said.to_bin, said.erased), (2, 0), "{said:?}");
+    assert_eq!((said.to_bin, said.erased), (4, 0), "{said:?}");
     let aside: Vec<_> = said.aside.iter().map(|a| (&*a.path, a.why)).collect();
     assert_eq!(aside, [("b.txt", AsideWhy::NewerRight)]);
-    let before = ["a.txt", "b.txt", "change.txt", "trop.txt"];
+    let before = [
+        "a.txt",
+        "album",
+        "b.txt",
+        "change.txt",
+        "rempli",
+        "trop.txt",
+    ];
     assert_eq!(r.names("d"), before, "nothing before the yes");
 
     std::fs::write(r.at(r"d\change.txt"), "après, plus long").unwrap();
+    std::fs::write(r.at(r"d\rempli\depuis.txt"), "ajouté").unwrap();
     let id = said.asked.unwrap();
     r._hub.intent_wait(move |core| {
         core.agent_question_open(id);
@@ -596,4 +605,5 @@ fn mirrored_once_allowed_then_undone() {
     r.done(Request::Undo { id });
     assert_eq!(r.names("d"), before);
     assert_eq!(r.read(r"d\a.txt").as_deref(), Some("ancien"));
+    assert_eq!(r.read(r"d\album\1.txt").as_deref(), Some("1"));
 }

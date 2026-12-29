@@ -16,7 +16,7 @@ mod read;
 mod renames;
 mod session;
 mod sizes;
-mod syncs;
+pub(crate) mod syncs;
 mod tags;
 #[cfg(test)]
 mod tests;

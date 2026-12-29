@@ -478,7 +478,7 @@ pub enum Reply {
     /// To [`Request::Compare`].
     Compared(ComparedReply),
     /// To [`Request::Sync`], and to [`Request::Lookup`] about one.
-    Sync(SyncReply),
+    Sync(Box<SyncReply>),
     /// To [`Request::Duplicates`].
     Duplicates(DuplicatesReply),
     /// To a preview of [`Request::RenameMany`]: every entry given, in its order.
@@ -1136,7 +1136,7 @@ mod tests {
                 unreadable: 1,
                 online_only: 1,
             }),
-            Reply::Sync(SyncReply {
+            Reply::Sync(Box::new(SyncReply {
                 id: 3,
                 asked: Some(OpId(4)),
                 erased: 1,
@@ -1146,7 +1146,7 @@ mod tests {
                     why: AsideWhy::NoBin,
                 }],
                 ..SyncReply::default()
-            }),
+            })),
             Reply::Compared(ComparedReply {
                 id: 3,
                 running: true,

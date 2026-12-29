@@ -140,6 +140,9 @@ const DISK: &[(&str, bool)] = &[
     (r"d:\doubles", true),
     (r"d:\gauche\sous", true),
     (r"d:\copie", true),
+    (r"d:\pleine", true),
+    (r"d:\refus", true),
+    (r"\\nas\part\copie", true),
     (r"\\wsl.localhost\ubuntu\cible", true),
     (r"e:\", true),
     (r"e:\y", true),
@@ -228,6 +231,9 @@ impl OpSource for Fake {
             () if !self.bin_refused(std::slice::from_ref(p)).is_empty() => Some(BinRefusal::Never),
             () if full && big(&p) => Some(BinRefusal::NoRoom),
             () if is(p, &[r"D:\x\sous"]) => Some(BinRefusal::Unmeasured),
+            () if p.starts_with(r"D:\pleine") || p.to_string_lossy().starts_with(r"D:\pleine\") => {
+                Some(BinRefusal::NoRoom)
+            }
             () => None,
         };
         (paths.iter())
@@ -311,6 +317,9 @@ impl DirSource for Fake {
             r"D:\gauche" => looks::left(),
             r"D:\droite" => looks::right(),
             r"D:\copie" => vec![file("pareil.txt", 1)],
+            r"D:\pleine" => vec![file("neuf.txt", 1)],
+            r"D:\refus" => vec![dir("fermé")],
+            r"\\nas\part\copie" => vec![file("neuf.txt", 1), file("trop.txt", 1)],
             r"\\wsl.localhost\Ubuntu\cible" => vec![dir("SOUS")],
             r"\\wsl.localhost\Ubuntu\cible\SOUS" => Vec::new(),
             r"D:\gauche\sous" => vec![file("c.txt", 1), file("d.txt", 1)],
@@ -436,7 +445,7 @@ impl FindSource for Fake {
             r"D:\sans fin" => Ok(vec![file("trouvé.txt", 3), dir("bloque")]),
             r"D:\x" => Ok(vec![file("a.txt", 1), file("b.txt", 2), online]),
             r"D:\daté" => Ok(vec![Entry::new("a.txt", EntryKind::File, 1, 0, 0)]),
-            r"D:\refusé" => Err(FindSkip::Refused),
+            r"D:\refusé" | r"D:\refus\fermé" => Err(FindSkip::Refused),
             _ => Err(FindSkip::Gone),
         }
     }

@@ -840,7 +840,7 @@ fn apart(all: Vec<Here>) -> Result<Vec<Here>, String> {
 }
 
 /// Whether `real` is on a server, WSL's apart.
-fn on_network(real: &Path) -> bool {
+pub(super) fn on_network(real: &Path) -> bool {
     real.to_string_lossy().starts_with(r"\\") && !path::is_wsl(real)
 }
 

@@ -2189,8 +2189,8 @@ export type QuestionView =
     }
   /** `items`: every one of them. */
   | { kind: "delete"; op: number; count: number; items: ApprovalItem[] }
-  /** A synchronisation an agent asks; `erased`: what would be lost for good, a sentence a drive. */
-  | { kind: "agentSync"; op: number; left: string; right: string; parts: SyncAskPart[]; erased: string[] }
+  /** A synchronisation an agent asks; `erased`: what would be lost for good, a sentence a drive; it is then not `undoable`. */
+  | { kind: "agentSync"; op: number; left: string; right: string; parts: SyncAskPart[]; erased: string[]; undoable: boolean }
   /**
    * « Abandonner les modifications de nginx.conf ? » or « Supprimer ce dossier d'édition ? » (« Modifications non renvoyées »,
    * PR 8b2): the window « Supprimer définitivement »'s, « Annuler » the default, `confirm` in red; `mono`, the address in `text`,
@@ -2207,6 +2207,8 @@ export interface SyncAskPart {
   /** All of those replaced or thrown away, the first of those copied. */
   items: ApprovalItem[];
   more: number;
+  /** These are replaced or thrown away: they show at once. */
+  lost: boolean;
 }
 
 /** An item of what an agent asks to allow. */

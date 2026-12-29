@@ -7,12 +7,12 @@ import { keepFocus, keepRun, modalKey, tabWithin } from "./modalKeys";
 import { useArmed } from "./useArmed";
 
 /**
- * One thing the synchronisation would do: what and how many, its items behind « Voir ».
+ * One thing the synchronisation would do: what and how many, its items behind « Voir », those replaced or thrown away at once.
  * @param props - `part`, the snapshot's.
  * @returns The line, and its list once open.
  */
 function Part({ part }: { part: SyncAskPart }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(part.lost);
   const list = useId();
   return (
     <div className="hold-agents-paths">
@@ -75,7 +75,7 @@ export function AgentSync({
   const armed = useArmed(String(question.op));
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
-    else if (!box.current || !tabWithin(box.current, event)) modalKey(event, later, () => answer(false));
+    else if (!box.current || !tabWithin(box.current, event, "button, ul")) modalKey(event, later, () => answer(false));
   };
   return (
     <div className="hold-modal-backdrop" onMouseDown={keepFocus} onClick={keepRun}>
@@ -85,7 +85,7 @@ export function AgentSync({
         aria-modal="true"
         aria-label={title}
         aria-describedby={`${sentence} ${lost}`}
-        className="hold-modal is-wide hold-agents-approval"
+        className="hold-modal is-wide hold-agents-approval is-sync"
         onKeyDown={onKeyDown}
       >
         <div className="hold-agents-top">
@@ -112,6 +112,7 @@ export function AgentSync({
               <b className="hold-agents-asker">{line}</b>
             </div>
           ))}
+          {!question.undoable && <div>Cette synchronisation ne pourra pas être annulée.</div>}
         </div>
         <div className="hold-modal-buttons">
           <button type="button" className="hold-modal-button is-left" onClick={later}>

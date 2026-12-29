@@ -460,18 +460,22 @@ impl Core {
     }
 
     /// Asks the person to let `agent` do the synchronisation `sync`, as a deletion for good is asked:
-    /// nothing starts before their yes. `elsewhere`, `undoable`: as for
+    /// nothing starts before their yes. `elsewhere`: as for
     /// [`agent_start_at`](Self::agent_start_at).
-    pub fn agent_ask_sync(
-        &mut self,
-        agent: AgentId,
-        sync: &AgentSync,
-        undoable: bool,
-        elsewhere: Touched,
-    ) -> OpId {
+    pub fn agent_ask_sync(&mut self, agent: AgentId, sync: &AgentSync, elsewhere: Touched) -> OpId {
+        let undoable = sync.undoable;
         let work = sync.work();
         let touched = work.touched();
         if let Err(why) = self.awaits_deletion(&[&touched, &elsewhere], false) {
+            return self.agent_op_refused(agent, work, why);
+        }
+        // (asked twice, it would be done twice)
+        let its = Awaited::new(touched.moved().iter().chain(elsewhere.moved()));
+        let busy = (self.agents.ops.iter().filter(|o| o.end.is_none()))
+            .flat_map(|o| [&o.touched, &o.elsewhere])
+            .find_map(|t| t.hits(&its));
+        if let Some(item) = busy {
+            let why = messages::agent_sync_busy(item);
             return self.agent_op_refused(agent, work, why);
         }
         let id = self.next_op();

@@ -1707,7 +1707,8 @@
                 "folder": false
               }
             ],
-            "more": 0
+            "more": 0,
+            "lost": false
           },
           {
             "label": "dont remplacer, à droite",
@@ -1718,23 +1719,26 @@
                 "folder": false
               }
             ],
-            "more": 0
+            "more": 0,
+            "lost": true
           },
           {
             "label": "Envoyer à la corbeille, à droite",
-            "what": "1 élément",
+            "what": "1 204 fichiers, 2,1 Go, dont 1 dossier entier",
             "items": [
               {
                 "path": "E:\\Sauvegarde\\vieux",
                 "folder": true
               }
             ],
-            "more": 0
+            "more": 0,
+            "lost": true
           }
         ],
         "erased": [
           "Sur E:, la corbeille ne prend pas un fichier remplacé : il sera effacé, et rien ne le rendra."
-        ]
+        ],
+        "undoable": false
       },
       "askedBy": "claude-code",
       "canUndo": false,

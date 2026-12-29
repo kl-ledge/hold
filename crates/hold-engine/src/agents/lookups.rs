@@ -72,7 +72,7 @@ impl Found {
         match self {
             Found::Compared(c) => Reply::Compared(c.reply(id, running, offset, max)),
             Found::Doubles(d) => Reply::Duplicates(d.reply(id, running, offset, max)),
-            Found::Synced(s) => Reply::Sync(s.reply(id, running, max)),
+            Found::Synced(s) => Reply::Sync(Box::new(s.reply(id, running, max))),
         }
     }
 }

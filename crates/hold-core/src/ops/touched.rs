@@ -54,6 +54,11 @@ impl<'a> Awaited<'a> {
 }
 
 impl Touched {
+    /// The items it moves, or makes by their name.
+    pub fn moved(&self) -> &[PathBuf] {
+        &self.moved
+    }
+
     /// The first of the items `awaited` that is touched.
     pub fn hits<'a>(&self, awaited: &Awaited<'a>) -> Option<&'a PathBuf> {
         if awaited.items.is_empty() {
@@ -148,8 +153,9 @@ impl Work {
             }
             Work::Recycle { sources } => t.moved = paths(sources),
             Work::Sync { copies, bin, .. } => {
+                let mut into = HashSet::new();
                 for c in copies {
-                    if !t.written.iter().any(|w| path::same(w, &c.dest)) {
+                    if into.insert(path::key(&c.dest)) {
                         t.written.push(c.dest.clone());
                     }
                     t.moved.push(path::join(&c.dest, &c.source.name));

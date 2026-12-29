@@ -285,6 +285,7 @@ pub(super) fn sync_work<'a>(
         on_conflict: OnConflict::ReplaceSame,
         answers,
         asked,
+        allowed: None,
     }
 }
 

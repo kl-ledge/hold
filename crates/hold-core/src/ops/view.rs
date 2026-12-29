@@ -266,6 +266,8 @@ pub struct SyncAskView {
     pub parts: Vec<SyncAskPart>,
     /// What would be lost for good, a sentence a drive.
     pub erased: Vec<String>,
+    /// It can be undone.
+    pub undoable: bool,
 }
 
 /// One thing a synchronisation would do.
@@ -280,6 +282,8 @@ pub struct SyncAskPart {
     pub items: Vec<ApprovalItem>,
     /// How many more there are.
     pub more: u32,
+    /// These are replaced or thrown away: they show at once.
+    pub lost: bool,
 }
 
 /// An item of what an agent asks the person to allow.

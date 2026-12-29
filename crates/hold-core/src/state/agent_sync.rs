@@ -7,7 +7,7 @@ use crate::agents::protocol::{Aside, AsideWhy, SyncMode};
 use crate::compare::{Line, Sign, Why};
 use crate::format::size_fr;
 use crate::ops::view::{ApprovalItem, SyncAskPart, SyncAskView};
-use crate::ops::{OpId, Source, Stamp, Work};
+use crate::ops::{OpId, Source, Stamp, SyncAllowed, Work};
 use crate::path;
 use crate::plain;
 
@@ -63,12 +63,25 @@ pub struct AgentBin {
     source: Source,
     seen: Stamp,
     inner: String,
+    /// As a copy's.
+    files: u64,
+    bytes: u64,
 }
 
 impl AgentBin {
     /// Where it is.
     pub fn path(&self) -> &PathBuf {
         &self.source.path
+    }
+
+    /// It is a folder.
+    pub fn is_dir(&self) -> bool {
+        self.source.is_dir
+    }
+
+    /// What a folder holds, once measured.
+    pub fn measured(&mut self, files: u64, bytes: u64) {
+        (self.files, self.bytes) = (files, bytes);
     }
 }
 
@@ -88,6 +101,8 @@ pub struct AgentSync {
     pub erased: Vec<PathBuf>,
     /// What it leaves as it is, though the two sides differ.
     pub aside: Vec<Aside>,
+    /// It can be undone.
+    pub undoable: bool,
 }
 
 impl AgentSync {
@@ -102,6 +117,7 @@ impl AgentSync {
             bin: Vec::new(),
             erased: Vec::new(),
             aside: Vec::new(),
+            undoable: true,
         }
     }
 
@@ -149,6 +165,8 @@ impl AgentSync {
                     source: Source::new(&dir, &r.name, r.dir),
                     seen: stamp(r),
                     inner,
+                    files: u64::from(!r.dir),
+                    bytes: if r.dir { 0 } else { r.size },
                 });
                 return;
             }
@@ -176,9 +194,9 @@ impl AgentSync {
     }
 
     /// Leaves aside, of what goes to the bin, what `why` gives a reason for.
-    pub fn hold_bin(&mut self, mut why: impl FnMut(&AgentBin) -> Option<AsideWhy>) {
-        for item in std::mem::take(&mut self.bin) {
-            match why(&item) {
+    pub fn hold_bin(&mut self, mut why: impl FnMut(&mut AgentBin) -> Option<AsideWhy>) {
+        for mut item in std::mem::take(&mut self.bin) {
+            match why(&mut item) {
                 Some(why) => self.aside.push(Aside {
                     path: item.inner,
                     is_dir: item.source.is_dir,
@@ -214,7 +232,15 @@ impl AgentSync {
     pub fn work(&self) -> Work {
         let bin = self.bin.iter().map(|b| (b.source.clone(), b.seen));
         let copies = self.copies().map(|c| &c.planned);
-        sync_work((&self.left, &self.right), copies, bin.collect())
+        let mut work = sync_work((&self.left, &self.right), copies, bin.collect());
+        if let Work::Sync { allowed, .. } = &mut work {
+            let folders = self.bin.iter().filter(|b| b.is_dir());
+            *allowed = Some(SyncAllowed {
+                erased: self.erased.clone(),
+                folders: (folders.map(|b| (b.source.path.clone(), b.files, b.bytes))).collect(),
+            });
+        }
+        work
     }
 
     /// The question's title: `Synchroniser Photos → Sauvegarde`.
@@ -240,14 +266,16 @@ impl AgentSync {
                 continue;
             }
             let (files, bytes) = Self::amount(copies);
+            let dirs = copies.iter().filter(|c| c.source().is_dir).count();
             let new = copies.iter().filter(|c| c.replaces().is_none());
             let shown = new.clone().take(COPIES_SHOWN);
             let items: Vec<_> = shown.map(|c| item(c.source())).collect();
             parts.push(SyncAskPart {
                 label: format!("Copier vers la {way}"),
-                what: format!("{}, {}", counted(files, "fichier"), size_fr(bytes)),
+                what: amount_fr(files, bytes, dirs),
                 more: (new.count() - items.len()) as u32,
                 items,
+                lost: false,
             });
             let replaced: Vec<_> = (copies.iter().filter_map(AgentCopy::replaces))
                 .map(|p| shown_at(p, false))
@@ -258,15 +286,21 @@ impl AgentSync {
                     what: counted(replaced.len() as u64, "fichier"),
                     items: replaced,
                     more: 0,
+                    lost: true,
                 });
             }
         }
         if !self.bin.is_empty() {
             parts.push(SyncAskPart {
                 label: "Envoyer à la corbeille, à droite".into(),
-                what: counted(self.bin.len() as u64, "élément"),
+                what: amount_fr(
+                    self.bin.iter().map(|b| b.files).sum(),
+                    self.bin.iter().map(|b| b.bytes).sum(),
+                    self.bin.iter().filter(|b| b.is_dir()).count(),
+                ),
                 items: self.bin.iter().map(|b| item(&b.source)).collect(),
                 more: 0,
+                lost: true,
             });
         }
         let erased = by_drive(&self.erased).into_iter().map(|(drive, n)| {
@@ -286,6 +320,7 @@ impl AgentSync {
             right: exact(&self.right.to_string_lossy()),
             parts,
             erased: erased.collect(),
+            undoable: self.undoable,
         }
     }
 }
@@ -304,6 +339,16 @@ fn shown_at(path: &Path, folder: bool) -> ApprovalItem {
 
 fn item(source: &Source) -> ApprovalItem {
     shown_at(&source.path, source.is_dir)
+}
+
+/// `128 fichiers, 2,1 Go, dont 2 dossiers entiers`.
+fn amount_fr(files: u64, bytes: u64, dirs: usize) -> String {
+    let amount = format!("{}, {}", counted(files, "fichier"), size_fr(bytes));
+    match dirs {
+        0 => amount,
+        1 => format!("{amount}, dont 1 dossier entier"),
+        n => format!("{amount}, dont {n} dossiers entiers"),
+    }
 }
 
 /// `1 fichier`, `1 204 fichiers`.

@@ -2796,7 +2796,7 @@ fn a_synchronisation_is_asked_to_the_person() {
         ..SyncReply::default()
     };
     let args = json!({"left": "/mnt/c/a", "right": "/mnt/e/b", "mode": "mirror", "wait_s": 500});
-    let c = called("sync_folders", args, Reply::Sync(reply));
+    let c = called("sync_folders", args, Reply::Sync(reply.into()));
     let asked = Request::Sync {
         left: r"C:\a".into(),
         right: r"E:\b".into(),
@@ -2807,7 +2807,7 @@ fn a_synchronisation_is_asked_to_the_person() {
     };
     assert_eq!(c.asked, Some(asked));
     let json = c.json();
-    assert_eq!(json["state"], "waiting_for_the_person");
+    assert_eq!(json["state"], "asked_to_the_person");
     assert_eq!((&json["operation"], json.get("search")), (&json!(9), None));
     let plan = json!({
         "files_to_right": 5, "files_to_left": 0, "bytes": 33,
@@ -2829,7 +2829,11 @@ fn a_synchronisation_is_followed_until_it_asks() {
         seen: 40,
         ..SyncReply::default()
     };
-    let c = called("sync_folders", json!({"search": 3}), Reply::Sync(running));
+    let c = called(
+        "sync_folders",
+        json!({"search": 3}),
+        Reply::Sync(running.into()),
+    );
     let asked = Request::Lookup {
         id: 3,
         about: LookupKind::Sync,
@@ -2845,7 +2849,7 @@ fn a_synchronisation_is_followed_until_it_asks() {
     );
     assert_eq!((json.get("operation"), json.get("plan")), (None, None));
 
-    let nothing = Reply::Sync(SyncReply::default());
+    let nothing = Reply::Sync(Box::default());
     let args = json!({"left": "/mnt/c/a", "right": "/mnt/c/b"});
     let json = called("sync_folders", args, nothing).json();
     assert_eq!(json["state"], "nothing_to_do");

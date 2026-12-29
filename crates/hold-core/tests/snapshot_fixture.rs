@@ -466,7 +466,9 @@ fn agents_match_fixture() {
     ));
     plan.add(&line(None, Some(item("vieux", true, 0)), Sign::Left));
     plan.erased = plan.replaced().cloned().collect();
-    let sync = core.agent_ask_sync(agent, &plan, true, Touched::default());
+    plan.undoable = false;
+    plan.bin[0].measured(1204, 2_254_857_830);
+    let sync = core.agent_ask_sync(agent, &plan, Touched::default());
     let sync = shown(&mut core, sync);
     let all = serde_json::json!({ "delete": delete, "conflict": copy, "sync": sync });
     let got = serde_json::to_string_pretty(&all).unwrap() + "\n";

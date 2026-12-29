@@ -906,7 +906,7 @@ fn a_synchronisation_never_starts_by_itself() {
     assert_eq!(op(&core, id).state, AgentOpState::Failed);
     assert!(fx.is_empty());
 
-    let id = core.agent_ask_sync(agent, &sync, true, Touched::default());
+    let id = core.agent_ask_sync(agent, &sync, Touched::default());
     assert_eq!(op(&core, id).state, AgentOpState::Approval);
     // (out of sight until the person opens it)
     assert_eq!(shown(&core), None);
@@ -929,7 +929,7 @@ fn a_synchronisation_shows_all_that_goes() {
         sync.add(&line(name("vieux"), name("vieux"), Sign::Right));
         sync.add(&line(None, name("trop"), Sign::Left));
     }
-    let id = core.agent_ask_sync(agent, &sync, true, Touched::default());
+    let id = core.agent_ask_sync(agent, &sync, Touched::default());
     core.agent_question_open(id);
     let Some(QuestionView::AgentSync(view)) = ops(&core).question else {
         panic!("the synchronisation");
@@ -940,10 +940,45 @@ fn a_synchronisation_shows_all_that_goes() {
     let expected = [
         ("300 fichiers, 300\u{a0}o", 100, 50),
         ("150 fichiers", 150, 0),
-        ("150 éléments", 150, 0),
+        ("150 fichiers, 150\u{a0}o", 150, 0),
     ];
     assert_eq!(parts, expected);
     core.agent_approve(id, false);
     let op = op(&core, id);
     assert_eq!(op.state, REFUSED);
+}
+
+/// Asked again before the answer, it would be done twice.
+#[test]
+fn a_synchronisation_is_not_asked_twice() {
+    let (mut core, agent) = with_agent();
+    let sync = plan(SyncMode::Mirror);
+    let first = core.agent_ask_sync(agent, &sync, Touched::default());
+    let again = core.agent_ask_sync(agent, &plan(SyncMode::Update), Touched::default());
+    let refused = op(&core, again);
+    assert_eq!(refused.state, AgentOpState::Failed);
+    assert!(refused.errors[0].message.contains("change déjà"));
+    assert_eq!(op(&core, first).state, AgentOpState::Approval);
+    // answered, it can be
+    core.agent_question_open(first);
+    core.agent_approve(first, false);
+    let after = core.agent_ask_sync(agent, &sync, Touched::default());
+    assert_eq!(op(&core, after).state, AgentOpState::Approval);
+}
+
+/// What the person allows is what they were shown: what is erased, what each folder holds.
+#[test]
+fn a_synchronisation_says_what_was_allowed() {
+    let mut sync = plan(SyncMode::Mirror);
+    sync.bin[0].measured(3, 40);
+    sync.erased = sync.replaced().cloned().collect();
+    let Work::Sync {
+        allowed: Some(allowed),
+        ..
+    } = sync.work()
+    else {
+        panic!("a synchronisation allowed");
+    };
+    assert_eq!(allowed.erased, [PathBuf::from(r"E:\d\sous\B")]);
+    assert_eq!(allowed.folders, [(r"E:\d\sous\d".into(), 3, 40)]);
 }

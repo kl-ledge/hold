@@ -995,10 +995,16 @@ function isQuestion(value: unknown): value is QuestionView {
       Array.isArray(value.parts) &&
       value.parts.every(
         (part) =>
-          isRecord(part) && typeof part.label === "string" && typeof part.what === "string" && isApprovalItems(part.items) && isCount(part.more),
+          isRecord(part) &&
+          typeof part.label === "string" &&
+          typeof part.what === "string" &&
+          isApprovalItems(part.items) &&
+          isCount(part.more) &&
+          typeof part.lost === "boolean",
       ) &&
       Array.isArray(value.erased) &&
-      value.erased.every((line) => typeof line === "string")
+      value.erased.every((line) => typeof line === "string") &&
+      typeof value.undoable === "boolean"
     );
   if (typeof value.text !== "string") return false;
   if (value.kind === "room" || value.kind === "streams") return true;

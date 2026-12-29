@@ -1,7 +1,7 @@
 //! Two folders made alike for an agent: compared as a lookup, then asked to the person as one
 //! operation, once the request that follows the lookup finds it over.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -13,7 +13,7 @@ use hold_core::path;
 use hold_core::state::{AgentSync, CompareJob, Env, RemoteContents};
 
 use super::lookups::{self, Found, Lookup};
-use super::ops::Asked;
+use super::ops::{Asked, on_network};
 use super::read::{Answer, STOPPED, absolute, unlisted};
 use super::session::Session;
 use super::sizes::not_measured;
@@ -21,6 +21,7 @@ use crate::compare::{Asker, Event, run_local};
 use crate::disk_usage::measure;
 use crate::duplicates::DupSource;
 use crate::finder::is_online_only;
+use crate::ops::{BinRefusal, OpSource};
 
 /// The most copies of a synchronisation, and the most items replaced or thrown away: the person is
 /// shown all of these.
@@ -98,6 +99,49 @@ impl Asker for Asking<'_> {
     }
 }
 
+/// Those of `going` that the recycle bin never takes; and those it might not keep, with all it holds
+/// already. Each kind is judged without the other: what never goes there takes no room in it.
+pub(crate) fn bin_verdict(
+    ops: &dyn OpSource,
+    mut going: Vec<PathBuf>,
+    stop: &dyn Fn() -> bool,
+) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    if going.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let refused = ops.not_for_bin(&going, stop).into_iter();
+    let never: Vec<PathBuf> = (refused.filter(|(_, why)| *why == BinRefusal::Never))
+        .map(|(p, _)| p)
+        .collect();
+    let keys: HashSet<String> = never.iter().map(|p| path::key(p)).collect();
+    going.retain(|p| !keys.contains(&path::key(p)));
+    if going.is_empty() {
+        return (never, Vec::new());
+    }
+    let unsure = ops.not_for_bin(&going, stop);
+    (never, unsure.into_iter().map(|(p, _)| p).collect())
+}
+
+/// Whether `inner` is `outer` or in it, one of them by a share: a path does not say it there, only the
+/// numbers of the folders do.
+fn inside_by_share(ops: &dyn OpSource, outer: &Path, inner: &Path) -> bool {
+    if !(on_network(outer) || on_network(inner)) || path::root(outer) == path::root(inner) {
+        return false;
+    }
+    let number = |p: &Path| ops.identity(p).and_then(|s| s.id);
+    let Some(outer) = number(outer) else {
+        return false;
+    };
+    let mut at = Some(inner.to_path_buf());
+    while let Some(dir) = at {
+        if number(&dir) == Some(outer) {
+            return true;
+        }
+        at = path::parent(&dir);
+    }
+    false
+}
+
 /// Compares `left` and `right`, then asks the person to allow what `mode` makes of them.
 pub(super) fn sync(
     session: &Session,
@@ -137,6 +181,8 @@ pub(super) fn sync(
         }
         if path::below(&real_left, &real_right).is_some()
             || path::below(&real_right, &real_left).is_some()
+            || inside_by_share(&*ops, &real_left, &real_right)
+            || inside_by_share(&*ops, &real_right, &real_left)
         {
             return Err("L'un des deux dossiers est dans l'autre.".into());
         }
@@ -171,6 +217,14 @@ pub(super) fn sync(
             return Err(STOPPED.into());
         }
 
+        // (before the disk is asked about each)
+        let lost = plan.replaced().count() + plan.bin.len();
+        if plan.copies().count() > COPIES || lost > LOST {
+            return Err(format!(
+                "C'est trop pour une seule question : {COPIES} copies, et {LOST} éléments remplacés ou mis à la corbeille au plus. Donnez des sous-dossiers, ou la personne peut le faire dans Hold, par « Comparer les dossiers »."
+            ));
+        }
+
         // a folder of another case is another folder there: nothing is made nor thrown away by it
         let mut known: HashMap<PathBuf, bool> = HashMap::new();
         let by_case = path::is_wsl(&real_left) || path::is_wsl(&real_right);
@@ -183,7 +237,10 @@ pub(super) fn sync(
         };
         plan.hold_copies(|copy| {
             let dirs = [Some(copy.dest().into()), path::parent(&copy.source().path)];
-            let case = !dirs.into_iter().all(&mut there);
+            // (and a file of another case, another file)
+            let old = copy.replaces().and_then(|p| path::file_name(p));
+            let renamed = by_case && old.is_some_and(|old| old != copy.source().name);
+            let case = renamed || !dirs.into_iter().all(&mut there);
             case.then_some(AsideWhy::OtherCase)
         });
         plan.hold_bin(|item| {
@@ -191,46 +248,74 @@ pub(super) fn sync(
             case.then_some(AsideWhy::OtherCase)
         });
 
-        plan.hold_copies(|copy| {
-            let at = copy.source().path.clone();
-            if !copy.source().is_dir {
-                return match files.facts(&at) {
-                    Some(facts) if is_online_only(facts.attrs) => Some(AsideWhy::Online),
-                    Some(_) => None,
-                    None => Some(AsideWhy::Unreadable),
+        // what a folder holds, and why an item is to be left: a copy would download what is only online, and
+        // the bin of a disk may not keep it
+        let holds = |at: &Path, is_dir: bool| -> Result<Option<(u64, u64)>, AsideWhy> {
+            if !is_dir {
+                let facts = files.facts(at).ok_or(AsideWhy::Unreadable)?;
+                return match is_online_only(facts.attrs) {
+                    true => Err(AsideWhy::Online),
+                    false => Ok(None),
                 };
             }
             if lookup.stopped() {
-                return None;
+                return Ok(None);
             }
-            let (tree, gone) = measure(&*find, &at, &|| lookup.stopped(), &mut |_| {});
-            copy.measured(tree.files(0).into(), tree.size(0));
-            match tree.uncounted().online_only {
-                _ if gone => Some(AsideWhy::Unreadable),
-                0 => None,
-                _ => Some(AsideWhy::Online),
+            let (tree, gone) = measure(&*find, at, &|| lookup.stopped(), &mut |_| {});
+            let uncounted = tree.uncounted();
+            match (uncounted.online_only, uncounted.unreadable) {
+                _ if gone => Err(AsideWhy::Unreadable),
+                (0, 0) => Ok(Some((tree.files(0).into(), tree.size(0)))),
+                (0, _) => Err(AsideWhy::Unreadable),
+                _ => Err(AsideWhy::Online),
+            }
+        };
+        plan.hold_copies(|copy| {
+            if let Some(Err(why)) = copy.replaces().map(|old| holds(old, false)) {
+                return Some(why);
+            }
+            match holds(&copy.source().path, copy.source().is_dir) {
+                Ok(within) => {
+                    if let Some((files, bytes)) = within {
+                        copy.measured(files, bytes);
+                    }
+                    None
+                }
+                Err(why) => Some(why),
             }
         });
-        let bin: Vec<PathBuf> = plan.bin.iter().map(|b| b.path().clone()).collect();
-        if !bin.is_empty() {
-            let refused = ops.not_for_bin(&bin, &|| lookup.stopped());
-            plan.hold_bin(|item| {
-                let refused = refused.iter().any(|(p, _)| p == item.path());
-                refused.then_some(AsideWhy::NoBin)
-            });
-        }
+        plan.hold_bin(|item| match holds(item.path(), item.is_dir()) {
+            Ok(within) => {
+                if let Some((files, bytes)) = within {
+                    item.measured(files, bytes);
+                }
+                None
+            }
+            Err(why) => Some(why),
+        });
+
+        let keys = |all: &[PathBuf]| all.iter().map(|p| path::key(p)).collect::<HashSet<_>>();
         let replaced: Vec<PathBuf> = plan.replaced().cloned().collect();
-        if !replaced.is_empty() {
-            plan.erased = ops.bin_refused(&replaced);
-        }
+        let mut going: Vec<PathBuf> = plan.bin.iter().map(|b| b.path().clone()).collect();
+        going.extend(replaced.iter().cloned());
+        let (never, unsure) = bin_verdict(&*ops, going, &|| lookup.stopped());
+        let (never, unsure) = (keys(&never), keys(&unsure));
+        plan.hold_bin(|item| {
+            let key = path::key(item.path());
+            (never.contains(&key) || unsure.contains(&key)).then_some(AsideWhy::NoBin)
+        });
+        // (where the bin is only full, Windows would make room in it with what the person threw away)
+        plan.hold_copies(|copy| {
+            let old = copy.replaces().map(|p| path::key(p))?;
+            unsure.contains(&old).then_some(AsideWhy::NoBin)
+        });
+        let replaced: Vec<PathBuf> = plan.replaced().cloned().collect();
+        plan.erased = (replaced.iter().filter(|p| never.contains(&path::key(p))))
+            .cloned()
+            .collect();
         // (what is told once stopped is nothing to go by)
         if lookup.stopped() {
             return Err(STOPPED.into());
-        }
-        if plan.copies().count() > COPIES || replaced.len() + plan.bin.len() > LOST {
-            return Err(format!(
-                "C'est trop pour une seule question : {COPIES} copies, et {LOST} éléments remplacés ou mis à la corbeille au plus. Donnez des sous-dossiers, ou la personne peut le faire dans Hold, par « Comparer les dossiers »."
-            ));
         }
         asking.change(|s| {
             let (right, left) = (
@@ -334,11 +419,14 @@ impl Asked<'_> {
         let sides = [&plan.to_right, &plan.to_left];
         let mut sides = sides.into_iter().filter_map(|copies| copies.first());
         let undoable = sides.all(|copy| self.bin_at(copy.dest()));
+        let mut plan = plan.clone();
+        // (what is erased would not come back: neither version would be left)
+        plan.undoable = undoable && plan.erased.is_empty();
+        let undoable = plan.undoable;
         let elsewhere = self.elsewhere(&work);
         let agent = super::ops::agent(self.session)?;
-        let plan = plan.clone();
         let asked = self.started(undoable, move |core| {
-            let id = core.agent_ask_sync(agent, &plan, undoable, elsewhere);
+            let id = core.agent_ask_sync(agent, &plan, elsewhere);
             (id, Default::default())
         });
         match asked? {

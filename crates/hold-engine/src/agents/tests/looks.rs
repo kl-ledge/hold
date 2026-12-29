@@ -134,7 +134,7 @@ fn sync(left: &str, right: &str, mode: SyncMode, wait_s: u32) -> Request {
 #[track_caller]
 fn synced(agent: &mut Client, body: Request) -> SyncReply {
     match agent.ask(body) {
-        Reply::Sync(reply) => reply,
+        Reply::Sync(reply) => *reply,
         other => panic!("not synchronised: {other:?}"),
     }
 }
@@ -197,7 +197,11 @@ fn a_synchronisation_waits_for_the_person_s_yes() {
     let parts: Vec<_> = (view.parts.iter())
         .map(|p| (&*p.label, &*p.what, p.items.len()))
         .collect();
-    let copies = ("Copier vers la droite", "5 fichiers, 33\u{a0}o", 3);
+    let copies = (
+        "Copier vers la droite",
+        "5 fichiers, 33\u{a0}o, dont 1 dossier entier",
+        3,
+    );
     let over = ("dont remplacer, à droite", "1 fichier", 1);
     assert_eq!(parts, [copies, over]);
     assert!(view.erased.is_empty());
@@ -296,6 +300,45 @@ fn a_synchronisation_makes_no_folder_of_another_case() {
     let inside = [r"sous\c.txt", r"sous\d.txt"].map(|p| (p, AsideWhy::OtherCase));
     let aside = aside(&reply);
     assert!(inside.iter().all(|i| aside.contains(i)), "{aside:?}");
+}
+
+/// Where no recycle bin is, the window says what is erased, and that nothing brings it back; where the
+/// bin is only full, the old file is kept in its place.
+#[test]
+fn a_synchronisation_says_what_no_bin_keeps() {
+    let r = rig();
+    let mut agent = r.agent();
+    let nas = r"\\nas\part\copie";
+    let reply = synced(&mut agent, sync(r"D:\gauche", nas, SyncMode::Mirror, 20));
+    assert_eq!((reply.replaced, reply.erased), (1, 1), "{reply:?}");
+    // (nothing is thrown away there: it stays)
+    assert_eq!(reply.to_bin, 0);
+    assert!(aside(&reply).contains(&("trop.txt", AsideWhy::NoBin)));
+    let op = reply.asked.unwrap();
+    let view = question(&r, op);
+    assert_eq!((view.erased.len(), view.undoable), (1, false));
+    assert!(!agent.operation(op, 0).undoable);
+
+    let full = synced(
+        &mut agent,
+        sync(r"D:\gauche", r"D:\pleine", SyncMode::Mirror, 20),
+    );
+    assert_eq!((full.replaced, full.erased, full.to_bin), (0, 0, 0));
+    let aside = aside(&full);
+    assert!(aside.contains(&("neuf.txt", AsideWhy::NoBin)), "{aside:?}");
+}
+
+/// A folder that is not wholly read may hold what is only online.
+#[test]
+fn a_synchronisation_leaves_a_folder_it_cannot_read() {
+    let r = rig();
+    let mut agent = r.agent();
+    let reply = synced(
+        &mut agent,
+        sync(r"D:\refus", r"D:\copie", SyncMode::Update, 20),
+    );
+    assert_eq!(aside(&reply)[0], ("fermé", AsideWhy::Unreadable));
+    assert_eq!(reply.asked, None);
 }
 
 /// Its comparison goes on after the answer; the question comes with the reply that ends it.
