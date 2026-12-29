@@ -116,7 +116,10 @@ pub fn from_flat(
             flat: None,
         }
     };
-    if let Work::Transfer { flat, .. } = &mut work {
+    // (one file sent as it is goes as from a folder: the field may give it a new name)
+    if let Work::Transfer { flat, sources, .. } = &mut work
+        && (from.keep || sources.len() > 1)
+    {
         *flat = Some(from);
     }
     Ok(work)

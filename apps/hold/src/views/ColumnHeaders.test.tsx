@@ -28,30 +28,30 @@ beforeEach(() => {
 afterEach(cleanup);
 
 test("the grid follows the columns: their order, a width pulled, Dossier after Nom in a search's results", () => {
-  expect(tracksOf(cellsOf(five, false))).toBe("minmax(0, 1fr) 44px 100px 64px 128px");
-  expect(cellsOf(five, true).map((c) => c.id)).toEqual(["name", "folder", "attributes", "size", "ext", "modified"]);
-  expect(tracksOf(cellsOf([five[0]!, five[3]!, five[4]!], true))).toBe("minmax(0, 1fr) 168px 32px 116px");
+  expect(tracksOf(cellsOf(five, "folder"))).toBe("minmax(0, 1fr) 44px 100px 64px 128px");
+  expect(cellsOf(five, "results").map((c) => c.id)).toEqual(["name", "folder", "attributes", "size", "ext", "modified"]);
+  expect(tracksOf(cellsOf([five[0]!, five[3]!, five[4]!], "results"))).toBe("minmax(0, 1fr) 168px 32px 116px");
 });
 
 test("an edge resizes the column on the far side of Nom, so that it follows the pointer; Dossier takes none", () => {
-  const cells = cellsOf(five, true);
+  const cells = cellsOf(five, "results");
   expect(edgeOf(cells, 0)).toBeNull(); // Nom | Dossier
   expect(edgeOf(cells, 1)).toEqual({ id: "attributes", width: 44, sign: -1 }); // Dossier | Attr.
   expect(edgeOf(cells, 2)).toEqual({ id: "size", width: 100, sign: -1 });
   expect(edgeOf(cells, 5)).toBeNull(); // the last
   // before Nom, the columns are pinned left: an edge resizes the one at its left
-  expect(edgeOf(cellsOf([five[2]!, five[0]!, five[3]!], false), 0)).toEqual({ id: "size", width: 100, sign: 1 });
-  expect(edgeOf(cellsOf([five[2]!, five[0]!, five[3]!], false), 1)).toEqual({ id: "ext", width: 64, sign: -1 });
+  expect(edgeOf(cellsOf([five[2]!, five[0]!, five[3]!], "folder"), 0)).toEqual({ id: "size", width: 100, sign: 1 });
+  expect(edgeOf(cellsOf([five[2]!, five[0]!, five[3]!], "folder"), 1)).toEqual({ id: "ext", width: 64, sign: -1 });
 });
 
 test("the rename field covers Nom, then Dossier and Ext. when they come right after it", () => {
-  expect(renameSpan(cellsOf([five[0]!, five[3]!, five[2]!], true))).toBe(3);
-  expect(renameSpan(cellsOf(five, false))).toBe(1);
-  expect(renameSpan(cellsOf([five[2]!, five[0]!, five[3]!], false))).toBe(2);
+  expect(renameSpan(cellsOf([five[0]!, five[3]!, five[2]!], "results"))).toBe(3);
+  expect(renameSpan(cellsOf(five, "folder"))).toBe(1);
+  expect(renameSpan(cellsOf([five[2]!, five[0]!, five[3]!], "folder"))).toBe(2);
 });
 
 test("the headers: Attr. says its letters and does not sort; the others sort", () => {
-  const { container } = render(<ColumnHeaders tab={base} cells={cellsOf(five, false)} onPull={() => {}} />);
+  const { container } = render(<ColumnHeaders tab={base} cells={cellsOf(five, "folder")} onPull={() => {}} />);
   const headers = [...container.querySelectorAll<HTMLButtonElement>(".hold-column")];
   expect(headers.map((h) => h.textContent?.replace(/ [↑↓]$/, ""))).toEqual(["Nom", "Attr.", "Taille", "Ext.", "Modifié"]);
   expect(headers[1]!.title).toBe("Attributs\u00a0: L lecture seule, C caché, S système, A archive");
@@ -63,7 +63,7 @@ test("the headers: Attr. says its letters and does not sort; the others sort", (
 
 test("pulling an edge redraws at once and keeps the width on release, said nowhere; a click sends nothing", () => {
   const pulled: unknown[] = [];
-  const { container } = render(<ColumnHeaders tab={base} cells={cellsOf(five, false)} onPull={(p) => pulled.push(p)} />);
+  const { container } = render(<ColumnHeaders tab={base} cells={cellsOf(five, "folder")} onPull={(p) => pulled.push(p)} />);
   const edge = container.querySelectorAll<HTMLElement>(".hold-column-edge")[1]!; // Attr. | Taille: Taille
   fireEvent.pointerDown(edge, { clientX: 500, pointerId: 1 });
   fireEvent.pointerMove(edge, { clientX: 470, pointerId: 1, buttons: 1 });
@@ -93,7 +93,7 @@ test("the rows' cells follow the columns; Attr. writes the letters, nothing with
   cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
   cache.ensure(0, 1);
   await act(async () => {});
-  const { container } = render(<FileList tab={tab} cells={cellsOf(five, false)} cache={cache} onLayout={() => {}} steer={{ current: 0 }} />);
+  const { container } = render(<FileList tab={tab} cells={cellsOf(five, "folder")} cache={cache} onLayout={() => {}} steer={{ current: 0 }} />);
   const options = [...container.querySelectorAll('[role="option"]')];
   expect([...options[0]!.children].map((c) => c.className)).toEqual([
     "hold-row-name",
@@ -108,7 +108,7 @@ test("the rows' cells follow the columns; Attr. writes the letters, nothing with
 
 test("a pointer lost or Échap during the gesture puts the width back and keeps nothing (review-qa F2)", () => {
   const pulled: unknown[] = [];
-  const { container } = render(<ColumnHeaders tab={base} cells={cellsOf(five, false)} onPull={(p) => pulled.push(p)} />);
+  const { container } = render(<ColumnHeaders tab={base} cells={cellsOf(five, "folder")} onPull={(p) => pulled.push(p)} />);
   const edge = container.querySelectorAll<HTMLElement>(".hold-column-edge")[1]!;
   fireEvent.pointerDown(edge, { clientX: 500, pointerId: 1 });
   fireEvent.pointerMove(edge, { clientX: 470, pointerId: 1, buttons: 1 });
@@ -144,7 +144,7 @@ test("columns stepped aside for lack of room: « ⋯ n » ends the headers, and 
   cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
   cache.ensure(0, 1);
   await act(async () => {});
-  const { cells, aside } = fitCells(cellsOf([five[0]!, five[3]!, five[2]!, five[4]!], false), 332);
+  const { cells, aside } = fitCells(cellsOf([five[0]!, five[3]!, five[2]!, five[4]!], "folder"), 332);
   const headers = render(<ColumnHeaders tab={tab} cells={cells} aside={aside} onPull={() => {}} />).container;
   const more = headers.querySelector(".hold-column-more")!;
   expect(more.textContent).toBe("⋯ 2");

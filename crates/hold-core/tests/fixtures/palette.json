@@ -583,6 +583,13 @@
         "off": ""
       },
       {
+        "action": "flatView",
+        "label": "Vue à plat, sous-dossiers compris",
+        "category": "Affichage",
+        "keys": "Ctrl B",
+        "off": ""
+      },
+      {
         "action": "refresh",
         "label": "Actualiser",
         "category": "Affichage",
@@ -965,7 +972,7 @@
       51,
       14,
       82,
-      134,
+      135,
       58
     ],
     "programs": []

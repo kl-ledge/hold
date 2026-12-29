@@ -18,7 +18,7 @@ pub mod touched;
 pub mod undo;
 pub mod view;
 
-pub use flat_copy::FromFlat;
+pub use flat_copy::{FlatPart, FromFlat};
 pub use pack::PackFormat;
 pub use request::{
     About, ArchiveEdit, CheckFailed, CutCopy, Done, Failure, LeftOut, Made, Member, Mode,

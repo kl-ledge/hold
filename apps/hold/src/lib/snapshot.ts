@@ -312,6 +312,8 @@ export interface TabView {
   rename: RenameView | null;
   /** The tab shows a search's results (lot 5): the rows then have the « Dossier » column, `drive` is empty. */
   results: ResultsTab | null;
+  /** The tab shows its folder flat (Ctrl B): the rows have the « Chemin » column; `path`, `drive` and `crumbs` are the folder's it started from, `results` is `null`. */
+  flat: FlatTab | null;
   /** Lot 8 (PR 30, decision 208): the pane line's Git part, beside the folder; absent without Git or out of a repository. */
   git?: GitLine;
   /** Lot 8: the tab's « Regrouper par », for the check of its menu; absent when it is not grouped. */
@@ -327,6 +329,26 @@ export type FileState = "modified" | "added" | "deleted" | "renamed" | "untracke
 
 /** Lot 8 (PR 30): « main · 2 ↑ 1 ↓ », or « Git trop lent ici : état non montré » (decision 109). */
 export type GitLine = { kind: "branch"; head: string; ahead: number; behind: number } | { kind: "slow" };
+
+/** What a flat view (Ctrl B) shows besides its list. */
+export interface FlatTab {
+  /** The folder it started from. */
+  root: string;
+  /** The gray line's name, in bold: `Lecture…`, `Vue à plat arrêtée`, `Vue à plat`. */
+  title: string;
+  /** Its counts: `19 fichiers dans 10 dossiers · 3 marqués`. */
+  status: string;
+  /** The keys it ends with: `Ctrl B ou Retour arrière pour revenir`. */
+  hint: string;
+  /** It reads: the thin coral bar. */
+  reading: boolean;
+  /** Once read, the button that unfolds the folders skipped: `2 dossiers illisibles, sautés`; `null` without any. */
+  skipped: string | null;
+  /** The folders skipped, each with why: `accès refusé`. */
+  skippedFolders: { path: string; reason: string }[];
+  /** Once read, without a single file: said in the list's place. */
+  empty: { title: string; text: string } | null;
+}
 
 /** A search's results tab (lot 5, Partie 3). */
 export interface ResultsTab {
@@ -2469,7 +2491,7 @@ export interface RowsPage {
   start: number;
   /** The rows. */
   rows: Row[];
-  /** In a results tab only: the « Dossier » column of each row, `[shown, whole]`; the whole path is the tip. */
+  /** In a results tab and a flat view: the « Dossier » or « Chemin » column of each row, `[shown, whole]`; the whole path is the tip. */
   folders?: [shown: string, whole: string][];
   /** Once the view asked for them (`tags_show`, lot 8): each row's colour tags, in the menu's order; empty for `..` and an untagged row. */
   tags?: TagColor[][];

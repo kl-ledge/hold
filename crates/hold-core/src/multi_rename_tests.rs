@@ -7,6 +7,7 @@ const NOEL: i64 = 1_798_192_800_000;
 fn file(name: &str) -> RenameItem {
     RenameItem {
         name: name.to_string(),
+        folder: String::new(),
         is_dir: false,
         modified_ms: NOEL,
     }
@@ -15,6 +16,7 @@ fn file(name: &str) -> RenameItem {
 fn folder(name: &str) -> RenameItem {
     RenameItem {
         name: name.to_string(),
+        folder: String::new(),
         is_dir: true,
         modified_ms: NOEL,
     }

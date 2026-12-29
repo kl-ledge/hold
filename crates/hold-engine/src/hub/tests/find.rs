@@ -223,7 +223,7 @@ fn a_flat_view_reads_its_folder_through_the_walk() {
             .tab
             .flat
             .as_ref()
-            .is_some_and(|f| f.reading && f.status.starts_with("Lecture… "))
+            .is_some_and(|f| f.reading && f.title == "Lecture…")
     });
     assert!(reading.panes[0].tab.results.is_none());
     let s = r.until(|s| {
@@ -231,10 +231,7 @@ fn a_flat_view_reads_its_folder_through_the_walk() {
             && s.panes[0].tab.listing == ListingState::Ready
     });
     let f = s.panes[0].tab.flat.as_ref().unwrap();
-    assert_eq!(
-        f.status,
-        "Vue à plat · 2 fichiers dans 3 dossiers · Ctrl B ou Retour arrière pour revenir"
-    );
+    assert_eq!(f.status, "2 fichiers dans 3 dossiers");
     let names: Vec<String> = r.result_rows(&s).into_iter().map(|(n, _)| n).collect();
     assert_eq!(names.len(), 2, "{names:?}");
     assert!(names.iter().any(|n| n.ends_with("ailleurs 1")), "{names:?}");
@@ -261,10 +258,7 @@ fn a_flat_view_lists_every_row_at_its_end_and_names_the_folders_skipped() {
             && tab.row_count as u64 == MANY
     });
     let f = s.panes[0].tab.flat.as_ref().unwrap();
-    assert_eq!(
-        f.status,
-        "Vue à plat · 450 fichiers dans 1 dossier · Ctrl B ou Retour arrière pour revenir"
-    );
+    assert_eq!(f.status, "450 fichiers dans 1 dossier");
     assert_eq!(f.skipped.as_deref(), Some("3 dossiers illisibles, sautés"));
     let mut skipped: Vec<(String, String)> = f
         .skipped_folders

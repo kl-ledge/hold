@@ -1461,3 +1461,64 @@ fn the_folders_missing_are_told_from_the_highest() {
             .is_empty()
     );
 }
+
+/// Names taken in several folders of a server: one question for them all, not one a folder.
+#[test]
+fn a_flat_view_asks_once_for_all_its_folders() {
+    use hold_core::ops::FromFlat;
+    let s = setup();
+    let root = scratch_dir("flat-once");
+    let sources: Vec<Source> = ["un.txt", "deux.txt"]
+        .into_iter()
+        .map(|name| {
+            let path = root.join(name);
+            fs::write(&path, name).unwrap();
+            Source {
+                path,
+                name: name.into(),
+                is_dir: false,
+            }
+        })
+        .collect();
+    let twice = [sources.clone(), sources].concat();
+    let work = |sources: &[Source]| Work::Transfer {
+        mode: Mode::Copy,
+        sources: sources.to_vec(),
+        dest: at("/srv/neuf"),
+        folder: true,
+        on_conflict: OnConflict::Ask,
+        answers: Vec::new(),
+        asked: Vec::new(),
+        flat: Some(FromFlat {
+            root: root.clone(),
+            keep: false,
+        }),
+    };
+    let none = OpCtl::answering(|_| Vec::new());
+    assert!(s.ops.run(&work(&twice[..2]), &none).failed.is_empty());
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let told = asked.clone();
+    let ctl = OpCtl::answering(move |list| {
+        told.lock().unwrap().push(list.len());
+        list.iter()
+            .map(|c| (hold_core::path::join(&c.folder, &c.name), Resolve::KeepBoth))
+            .collect()
+    });
+    let out = s.ops.run(&work(&twice), &ctl);
+    assert!(out.failed.is_empty() && out.fatal.is_none(), "{out:?}");
+    // both at first; then each second of a name, in its turn
+    assert_eq!(*asked.lock().unwrap(), [2, 2]);
+    // cancelled at the question: nothing written
+    let before = s.server.paths().len();
+    let flag: Arc<std::sync::OnceLock<Arc<std::sync::atomic::AtomicBool>>> = Arc::default();
+    let set = flag.clone();
+    let ctl = OpCtl::answering(move |_| {
+        let cancel = set.get().unwrap();
+        cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+        Vec::new()
+    });
+    flag.set(ctl.cancel_flag()).unwrap();
+    let out = s.ops.run(&work(&twice), &ctl);
+    assert!(out.cancelled, "{out:?}");
+    assert_eq!(s.server.paths().len(), before);
+}

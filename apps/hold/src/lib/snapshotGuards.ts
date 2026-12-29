@@ -29,6 +29,7 @@ import type {
   CutCard,
   DialogView,
   FlatCopyView,
+  FlatTab,
   DriveView,
   BastionTrialView,
   BastionView,
@@ -512,6 +513,7 @@ function isTabView(value: unknown): value is TabView {
     value.history.every(isHistoryPlace) &&
     (value.rename === null || isRename(value.rename)) &&
     (value.results === null || isResultsTab(value.results)) &&
+    (value.flat === null || isFlatTab(value.flat)) &&
     (value.git === undefined || isGitLine(value.git)) &&
     (value.groupBy === undefined || isGroupBy(value.groupBy))
   );
@@ -535,6 +537,19 @@ function isGitLine(value: unknown): value is GitLine {
   if (!isRecord(value)) return false;
   if (value.kind === "slow") return true;
   return value.kind === "branch" && typeof value.head === "string" && isCount(value.ahead) && isCount(value.behind);
+}
+
+/** A flat view: its gray line, its bar, the folders skipped, its empty state. */
+function isFlatTab(value: unknown): value is FlatTab {
+  return (
+    isRecord(value) &&
+    [value.root, value.title, value.status, value.hint].every((v) => typeof v === "string") &&
+    typeof value.reading === "boolean" &&
+    isNullableString(value.skipped) &&
+    Array.isArray(value.skippedFolders) &&
+    value.skippedFolders.every((f) => isRecord(f) && typeof f.path === "string" && typeof f.reason === "string") &&
+    (value.empty === null || (isRecord(value.empty) && typeof value.empty.title === "string" && typeof value.empty.text === "string"))
+  );
 }
 
 /** A results tab: its line, status, bar and gray line. */

@@ -3,18 +3,20 @@
 //! undoes whole. The lines are taken by slices ([`Core::multi_rename_lines`]): a snapshot,
 //! sent at each change, carries only the window's head.
 
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use super::ops::Origin;
 use super::{Core, Effects};
+use crate::entry::Entry;
 use crate::listing::TabId;
 use crate::multi_rename::{self, Line, Place, RenameItem, RenameMask};
 use crate::ops::Work;
 use crate::path;
 
-/// Where Ctrl M renames nothing: an archive, a results tab, `..` alone.
+/// Where Ctrl M renames nothing: an archive, a search's results, `..` alone.
 pub const NO_MULTI_RENAME: &str = "Pas de renommage multiple ici.";
 
 /// The window, while it is open.
@@ -108,7 +110,8 @@ impl MultiRenameWin {
 
 impl Core {
     /// Ctrl M: the window, on the marked entries of the active tab, else the one under the
-    /// cursor. Refused in an archive, a results tab, on `..` alone (alert line).
+    /// cursor; in a flat view, each file in its own folder. Refused in an archive, a search's
+    /// results, on `..` alone (alert line).
     pub(super) fn multi_rename_open(&mut self) {
         if self.dialog_view().is_some() || self.multi_rename.is_some() {
             return;
@@ -121,26 +124,58 @@ impl Core {
         }
         let sources = self.selection(p, t);
         let tab = self.tab(p, t);
-        if tab.shows_results() || sources.is_empty() || self.in_archive(p, t) {
+        let flat = tab.flat_root().map(std::path::Path::to_path_buf);
+        let elsewhere = (tab.shows_results() && flat.is_none()) || self.in_archive(p, t);
+        if elsewhere || sources.is_empty() {
             self.say(p, t, NO_MULTI_RENAME);
             return;
         }
-        let dir = tab.path().to_path_buf();
-        let chosen: std::collections::HashSet<&str> =
-            sources.iter().map(|s| s.name.as_str()).collect();
+        let dir = flat.clone().unwrap_or_else(|| tab.path().to_path_buf());
+        let chosen: HashSet<&str> = sources.iter().map(|s| s.name.as_str()).collect();
         let entries = &tab.list.entries;
+        let named: HashMap<&str, &Entry> = (entries.iter())
+            .filter(|e| chosen.contains(&*e.name))
+            .map(|e| (&*e.name, e))
+            .collect();
+        // (a flat view's entries are named by their whole path)
+        let below = |e: &Entry| match &flat {
+            Some(root) => path::below(root, Path::new(&*e.name))
+                .unwrap_or_default()
+                .replace('/', "\\"),
+            None => e.name.to_string(),
+        };
         let items: Vec<RenameItem> = (sources.iter())
-            .filter_map(|s| entries.iter().find(|e| *e.name == *s.name))
-            .map(|e| RenameItem {
-                name: e.name.to_string(),
-                is_dir: e.is_dir(),
-                modified_ms: e.modified_ms,
+            .filter_map(|s| named.get(s.name.as_str()))
+            .map(|e| {
+                let whole = below(e);
+                let (folder, name) = whole.rsplit_once('\\').unwrap_or(("", &whole));
+                RenameItem {
+                    name: name.to_string(),
+                    folder: folder.to_string(),
+                    is_dir: e.is_dir(),
+                    modified_ms: e.modified_ms,
+                }
             })
             .collect();
         let others = (entries.iter())
             .filter(|e| !chosen.contains(&*e.name))
-            .map(|e| e.name.to_string())
+            .map(below)
             .collect();
+        // (a flat view lists no folder: those its files are in have their names too)
+        let mut others: Vec<String> = others;
+        if flat.is_some() {
+            let mut folders: HashSet<String> = HashSet::new();
+            for e in entries.iter() {
+                let mut whole = below(e);
+                while let Some((up, _)) = whole.rsplit_once('\\') {
+                    if !folders.insert(up.to_string()) {
+                        break;
+                    }
+                    whole = up.to_string();
+                }
+            }
+            others.extend(folders);
+        }
         let parent = path::file_name(&dir).unwrap_or_default().to_string();
         let tab = tab.id;
         let mut win = MultiRenameWin {
@@ -196,8 +231,12 @@ impl Core {
         if !win.can_rename() {
             return fx;
         }
-        let names = (win.lines.iter().filter(|l| l.changes()))
-            .map(|l| (l.from.clone(), l.to.clone()))
+        let names = (win.items.iter().zip(&win.lines))
+            .filter(|(_, l)| l.changes())
+            .map(|(i, l)| {
+                let at = |name| multi_rename::under(i, name);
+                (at(&l.from), at(&l.to))
+            })
             .collect();
         let (dir, tab) = (win.dir.clone(), win.tab);
         self.multi_rename = None;

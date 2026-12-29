@@ -485,8 +485,6 @@ impl Action {
         !matches!(
             self,
             Action::TreeView
-                // (done by `act`; masked until PR 5 makes its view real: flat view, decision 9)
-                | Action::FlatView
                 | Action::FullScreen
                 | Action::NewWindow
                 | Action::MainMenu
@@ -573,6 +571,7 @@ pub(crate) fn hold_pairs() -> Vec<(String, Action)> {
         ("Ctrl+F7", SortNone),
         ("Ctrl+Shift+F3", SortReverse),
         ("Ctrl+H", ToggleHidden),
+        ("Ctrl+B", FlatView),
         ("Ctrl+R", Refresh),
         ("Alt+F4", Quit),
         ("Tab", OtherPane),
@@ -1253,6 +1252,7 @@ mod tests {
         ("Sans tri", Action::SortNone),
         ("Inverser l’ordre du tri", Action::SortReverse),
         ("Afficher les fichiers cachés", Action::ToggleHidden),
+        ("Vue à plat, sous-dossiers compris", Action::FlatView),
         ("Actualiser", Action::Refresh),
         ("Quitter", Action::Quit),
         ("Passer à l’autre volet", Action::OtherPane),

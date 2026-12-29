@@ -88,10 +88,27 @@ impl Default for RenameMask {
 pub struct RenameItem {
     /// Its name.
     pub name: String,
+    /// Its folder under the one the window is on, for the files of a flat view (`2025\\Énergie`);
+    /// `""` for an entry right in it.
+    pub folder: String,
     /// A folder: its name has no extension.
     pub is_dir: bool,
     /// Its last write, in milliseconds since 1970 (0 = unknown), for `[A]`, `[M]`, `[J]`.
     pub modified_ms: i64,
+}
+
+/// `name` in the folder of `item`, from the one the window is on: `2025\\Énergie\\a.pdf`, or
+/// `a.pdf` alone for an entry right in it.
+pub fn under(item: &RenameItem, name: &str) -> String {
+    joined(&item.folder, name)
+}
+
+/// `name` in `folder`, `""` for the one the window is on.
+fn joined(folder: &str, name: &str) -> String {
+    match folder {
+        "" => name.to_string(),
+        folder => format!("{folder}\\{name}"),
+    }
 }
 
 /// What the names are computed in.
@@ -99,6 +116,7 @@ pub struct Place<'a> {
     /// The name of the folder the entries are in (`[P]`); empty at a drive's root.
     pub parent: &'a str,
     /// The names of the folder's other entries, outside the renaming: a new name cannot be one.
+    /// Those of its subfolders, for the files of a flat view, as [`under`] writes them.
     pub others: &'a [String],
     /// The time zone of the dates.
     pub tz: &'a dyn LocalOffset,
@@ -211,7 +229,8 @@ pub fn compute(items: &[RenameItem], mask: &RenameMask, place: &Place) -> Vec<Li
             }
         })
         .collect();
-    settle(&mut lines, place.others);
+    let folders: Vec<&str> = items.iter().map(|i| i.folder.as_str()).collect();
+    settle(&mut lines, &folders, place.others);
     lines
 }
 
@@ -225,29 +244,34 @@ pub fn given(pairs: &[(String, String)], others: &[String]) -> Vec<Line> {
             refusal: None,
         })
         .collect();
-    settle(&mut lines, others);
+    settle(&mut lines, &vec![""; pairs.len()], others);
     lines
 }
 
 /// Refuses the names Windows does not take, those two lines would take, and those `others` have.
+/// Each line is in its folder of `folders`: two folders may well have the same names.
 /// A line that does not change is never refused, but its name is taken: WSL can hold names Windows
 /// does not take, and twins by case.
-fn settle(lines: &mut [Line], others: &[String]) {
+fn settle(lines: &mut [Line], folders: &[&str], others: &[String]) {
     let mut count: HashMap<String, usize> = HashMap::new();
-    for l in lines.iter() {
-        *count.entry(l.to.to_lowercase()).or_default() += 1;
+    for (l, folder) in lines.iter().zip(folders) {
+        *count
+            .entry(joined(folder, &l.to).to_lowercase())
+            .or_default() += 1;
     }
     // (with their case: a twin by case is not the entry renamed)
-    let ours: HashSet<&str> = lines.iter().map(|l| l.from.as_str()).collect();
+    let ours: HashSet<String> = (lines.iter().zip(folders))
+        .map(|(l, folder)| joined(folder, &l.from))
+        .collect();
     let others: HashSet<String> = (others.iter())
         .filter(|n| !ours.contains(n.as_str()))
         .map(|n| n.to_lowercase())
         .collect();
-    for l in lines.iter_mut() {
+    for (l, folder) in lines.iter_mut().zip(folders) {
         if l.refusal.is_some() || !l.changes() {
             continue;
         }
-        let key = l.to.to_lowercase();
+        let key = joined(folder, &l.to).to_lowercase();
         l.refusal = check(&l.to).err().or_else(|| {
             if count.get(&key).copied().unwrap_or(0) > 1 {
                 Some(Refusal::Duplicate)
@@ -485,7 +509,10 @@ impl<'a> Facts<'a> {
             stem,
             ext: ext.strip_prefix('.').unwrap_or(ext),
             counter,
-            parent: place.parent,
+            parent: match item.folder.as_str() {
+                "" => place.parent,
+                folder => crate::entry::shown_name(folder),
+            },
             date,
         }
     }
