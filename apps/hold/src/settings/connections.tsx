@@ -367,6 +367,40 @@ function sftpAccount(address: string): string {
 }
 
 /**
+ * Whom an SFTP connection's kept password is for: its account, and the bastion on its way, another one maybe leading to
+ * another machine of the same address (spec bastions, « Empreintes et secrets »).
+ * @param d - The form as shown.
+ * @returns `user@host:port`, and the bastion's id.
+ */
+function sftpKeptFor(d: Draft): string {
+  const bastion = typeof d.bastion === "string" ? d.bastion : null;
+  return JSON.stringify([sftpAccount(typeof d.address === "string" ? d.address : ""), bastion]);
+}
+
+/**
+ * Whether Hold keeps an SFTP connection's password (Rust's `keeps`).
+ * @param d - The form.
+ * @returns It keeps one, for the connection as saved.
+ */
+function sftpKeepsOne(d: Draft): boolean {
+  return typeof d.keeps === "object" && d.keeps !== null && (d.keeps as { password?: unknown }).password === true;
+}
+
+/**
+ * An SFTP form's change of address or bastion: another account or way, « Retenir… » off; back to the one saved, on again
+ * (pilot-lead, review-qa m1).
+ * @param d - The form before.
+ * @param savedFor - `sftpKeptFor` of the connection as saved, `null` for a new one.
+ * @param patch - What changes.
+ * @returns The change, « Retenir… » with it when it follows.
+ */
+function sftpMoved(d: Draft, savedFor: string | null, patch: Draft): Draft {
+  if (savedFor === null || !sftpKeepsOne(d)) return patch;
+  const back = sftpKeptFor({ ...d, ...patch }) === savedFor;
+  return back === (sftpKeptFor(d) === savedFor) ? patch : { ...patch, remember: back };
+}
+
+/**
  * The server of an SMB share (`\\nas\photos` → `nas`), for « C’est l’identifiant de nas… ».
  * @param share - The address.
  * @returns The server, or "".
@@ -654,9 +688,12 @@ export function ConnectionsSection({
       addBastionRef.current?.focus();
     }
   };
+  // another way than the one saved: the password kept is not for it (Rust forgets it at « Appliquer »)
+  const sftpSaved = saved0?.kind === "sftp" ? sftpKeptFor({ ...saved0, address: sftpCompose(saved0) }) : null;
+  const goBy = (id: string | undefined) => draft && set(sftpMoved(draft, sftpSaved, { bastion: id }));
   const bastionAdded = (id: string) => {
     setAdding(null);
-    if (adding === "field") set({ bastion: id });
+    if (adding === "field") goBy(id);
     else {
       setFresh(id);
       openBastion(id);
@@ -1111,7 +1148,7 @@ export function ConnectionsSection({
             {draft && (chosen?.kind === "saved" || isNew) && (
               <ConnectionForm
                 keeps={keeps}
-                savedAddress={saved0?.kind === "sftp" ? sftpCompose(saved0) : null}
+                sftpSaved={sftpSaved}
                 savedAccount={saved0?.kind === "ftp" ? ftpAccountOf(saved0) : null}
                 savedS3={saved0?.kind === "s3" ? saved0 : null}
                 s3Line={connections.s3 && connections.s3.state !== "present" ? (connections.s3.line ?? connections.s3.short) : null}
@@ -1122,7 +1159,7 @@ export function ConnectionsSection({
                     route={route}
                     bastions={connections.bastions}
                     locked={locked}
-                    onPick={(id) => set({ bastion: id ?? undefined })}
+                    onPick={(id) => goBy(id ?? undefined)}
                     onAdd={() => setAdding("field")}
                     onManage={manageBastions}
                   />
@@ -1262,7 +1299,7 @@ function ConnectionForm({
   groups,
   password,
   keeps,
-  savedAddress,
+  sftpSaved,
   savedAccount,
   savedS3,
   s3Line,
@@ -1285,8 +1322,8 @@ function ConnectionForm({
   password: string;
   /** Windows keeps a password for this « Un autre compte » (m-l): « Mot de passe » shows dots while none is typed. */
   keeps: boolean;
-  /** An SFTP connection's address as saved: its kept password is for that account only (review-qa m1). */
-  savedAddress: string | null;
+  /** `sftpKeptFor` of an SFTP connection as saved: its kept password is for that account and way only (review-qa m1). */
+  sftpSaved: string | null;
   /** An FTP connection's account as saved (`user@host:port`): its kept password is for that one only. */
   savedAccount: string | null;
   /** An S3 connection as saved: its kept secret key is for that key and that endpoint only. */
@@ -1433,7 +1470,7 @@ function ConnectionForm({
           <SftpFields
             draft={draft}
             via={via}
-            savedAddress={savedAddress}
+            savedFor={sftpSaved}
             isNew={isNew}
             password={password}
             locked={locked}
@@ -1771,14 +1808,14 @@ function S3Fields({
  * An SFTP connection's fields (mockup `Reglages.dc.html`, scene sftp; design-ux qitem-20261227185846-47acd491): Adresse,
  * Authentification (« Agent SSH », « Clé », « Mot de passe »), the key and « Parcourir… » or the password and « Retenir … »,
  * « Passer par », the host key read only.
- * @param props - The form's `draft`, `via`, the line of « Passer par », `savedAddress` (its address as saved), `isNew`,
- * `password`, `locked`, `refusal`, `onSet`, `onPassword`.
+ * @param props - The form's `draft`, `via`, the line of « Passer par », `savedFor` (`sftpKeptFor` of it as saved),
+ * `isNew`, `password`, `locked`, `refusal`, `onSet`, `onPassword`.
  * @returns The lines.
  */
 function SftpFields({
   draft,
   via,
-  savedAddress,
+  savedFor,
   isNew,
   password,
   locked,
@@ -1788,7 +1825,7 @@ function SftpFields({
 }: {
   draft: Draft;
   via: ReactNode;
-  savedAddress: string | null;
+  savedFor: string | null;
   isNew: boolean;
   password: string;
   locked: boolean;
@@ -1801,16 +1838,8 @@ function SftpFields({
   const hostKey = isHostKey(draft.hostKey) ? draft.hostKey : null;
   // dots while Hold keeps a password for it (Rust's `keeps`, design-ux m1): typing replaces them; nothing is forgotten
   // before « Appliquer », which forgets it when « Retenir… » is off or the authentication is no longer « Mot de passe »
-  // (only for the account as saved: another host or user is another account, as SMB's dots, review-qa m1)
-  const keepsOne = typeof draft.keeps === "object" && draft.keeps !== null && (draft.keeps as { password?: unknown }).password === true;
-  const isSaved = (address: string) => savedAddress !== null && sftpAccount(address) === sftpAccount(savedAddress);
-  const kept = keepsOne && isSaved(text("address"));
-  // another host or user: the field empty and « Retenir… » off; back to the account saved, its dots and the box again
-  // (pilot-lead, review-qa m1)
-  const onAddress = (address: string) => {
-    if (keepsOne && isSaved(address) !== isSaved(text("address"))) onSet({ address, remember: isSaved(address) });
-    else onSet({ address });
-  };
+  // (only for the account and the way as saved: another host, user or bastion is another one, as SMB's dots, review-qa m1)
+  const kept = sftpKeepsOne(draft) && sftpKeptFor(draft) === savedFor;
   // (an SFTP address holds Rust's host and port: their refusals show under it, as FTP's; recette 1.6)
   const addressRefusal = refusal("address") ?? refusal("host") ?? refusal("port");
   return (
@@ -1824,7 +1853,7 @@ function SftpFields({
           autoFocus={isNew}
           value={text("address")}
           disabled={locked}
-          onChange={(e) => onAddress(e.target.value)}
+          onChange={(e) => onSet(sftpMoved(draft, savedFor, { address: e.target.value }))}
         />
       </FormRow>
       <SignInRows

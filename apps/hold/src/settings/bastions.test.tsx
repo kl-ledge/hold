@@ -257,6 +257,50 @@ test("a bastion chosen is sent as its id; « Aucun bastion » takes the key out"
   expect(last("connectionApply")![2]).not.toHaveProperty("bastion");
 });
 
+test("another bastion: the password kept was for the way as saved, no dots and « Retenir… » off; back to it, both again", async () => {
+  forms.c2 = sftp("c2", "srv-rapports", "srv-rapports.exemple.lan", {
+    bastion: "b1",
+    auth: "password",
+    keeps: { password: true, passphrase: false },
+  });
+  try {
+    await shown();
+    await click(screen.getByText("srv-rapports"));
+    const password = () => screen.getByLabelText<HTMLInputElement>("Mot de passe");
+    const kept = () => [password().placeholder, screen.getByRole("checkbox", { name: /Retenir le mot de passe/ }).getAttribute("aria-checked")];
+    const pick = async (i: number) => {
+      await click(field());
+      await click(entries()[i]!);
+    };
+    const [dots, none] = [
+      ["••••••••••", "true"],
+      ["", "false"],
+    ];
+    expect(kept()).toEqual(dots);
+    await pick(2);
+    expect(kept()).toEqual(none);
+    await pick(1);
+    expect(kept()).toEqual(dots);
+    // « Aucun bastion » is another way too
+    await pick(0);
+    expect(kept()).toEqual(none);
+    // the address changed as well: back to one of the two is not back to the way as saved
+    await type("Adresse", "sftp://alice@srv-rapports.exemple.lan/");
+    await pick(1);
+    expect(kept()).toEqual(none);
+    await type("Adresse", "sftp://deploy@srv-rapports.exemple.lan/");
+    expect(kept()).toEqual(dots);
+    // a bastion just added is another one
+    await openAdd();
+    await click(button("Ajouter", adding()));
+    expect(kept()).toEqual(none);
+    await click(button("Appliquer"));
+    expect(last("connectionApply")![2]).toMatchObject({ bastion: "b3", remember: false });
+  } finally {
+    forms.c2 = sftp("c2", "srv-rapports", "srv-rapports.exemple.lan", { bastion: "b1" });
+  }
+});
+
 test("the jump of ~/.ssh/config: « Selon ~/.ssh/config » in place of « Aucun bastion », and its sentence", async () => {
   rust.route = (form) => Promise.resolve({ ...straight, jump: form.bastion ? null : "rebond.exemple.fr" });
   await shown();
