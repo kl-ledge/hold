@@ -301,6 +301,38 @@ pub fn complete<'a>(text: &str, names: impl IntoIterator<Item = &'a str>) -> Vec
         .collect()
 }
 
+/// `text` (UTF-16, as Windows takes it) with each of its quotes written `\"`, the backslashes
+/// before it doubled so that they do not escape that one.
+/// https://learn.microsoft.com/windows/win32/api/shellapi/nf-shellapi-commandlinetoargvw
+pub fn escaped_quotes(text: &[u16]) -> Vec<u16> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut slashes = 0;
+    for &unit in text {
+        if unit == u16::from(b'"') {
+            out.extend(std::iter::repeat_n(u16::from(b'\\'), slashes + 1));
+        }
+        slashes = if unit == u16::from(b'\\') {
+            slashes + 1
+        } else {
+            0
+        };
+        out.push(unit);
+    }
+    out
+}
+
+/// `text` as one argument of a command line: between quotes, its own [escaped](escaped_quotes),
+/// and its trailing backslashes doubled so that they do not escape the last one.
+pub fn quoted_argument(text: &[u16]) -> Vec<u16> {
+    let slash = u16::from(b'\\');
+    let trailing = text.iter().rev().take_while(|u| **u == slash).count();
+    let mut out = vec![u16::from(b'"')];
+    out.extend(escaped_quotes(text));
+    out.extend(std::iter::repeat_n(slash, trailing));
+    out.push(u16::from(b'"'));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -569,5 +601,32 @@ mod tests {
         assert!(complete("notepad zzz", names).is_empty());
         assert!(complete(r"cd src\a", names).is_empty());
         assert_eq!(complete("cd ", names).len(), names.len());
+    }
+
+    /// Windows' rule of a command line, which `ssh` and Windows Terminal read by.
+    #[test]
+    fn a_quote_and_the_backslashes_before_it_are_escaped() {
+        let wide = |s: &str| s.encode_utf16().collect::<Vec<_>>();
+        let quoted = |s: &str| String::from_utf16(&quoted_argument(&wide(s))).unwrap();
+        let escaped = |s: &str| String::from_utf16(&escaped_quotes(&wide(s))).unwrap();
+        for (text, argument) in [
+            ("", r#""""#),
+            (r"D:\Mes notes\a.txt", r#""D:\Mes notes\a.txt""#),
+            (r"C:\", r#""C:\\""#),
+            (r"C:\a\\", r#""C:\a\\\\""#),
+            (r#"say "a b""#, r#""say \"a b\"""#),
+            (r#"a\"b \\"c"#, r#""a\\\"b \\\\\"c""#),
+        ] {
+            assert_eq!(quoted(text), argument, "{text:?}");
+        }
+        // without a quote, nothing to escape
+        assert_eq!(escaped(r"C:\a b\"), r"C:\a b\");
+        assert_eq!(escaped(r#"a\"b"#), r#"a\\\"b"#);
+        // half of a surrogate pair, as a file's name may hold, stays
+        let lone = [0x61, 0xd800, u16::from(b'"')];
+        assert_eq!(
+            escaped_quotes(&lone),
+            [0x61, 0xd800, u16::from(b'\\'), u16::from(b'"')]
+        );
     }
 }

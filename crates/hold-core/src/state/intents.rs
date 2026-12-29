@@ -2053,15 +2053,15 @@ impl Core {
                 };
                 // (none chosen: `~/.ssh/config` is `ssh`'s to follow, not even read here)
                 let way = match &c.bastion {
-                    Some(_) => (self.route_of(c))
-                        .and_then(|hop| hop.map(crate::terminal::writable).transpose()),
+                    Some(_) => match self.route_of(c) {
+                        Ok(hop) => (hop.map(crate::terminal::writable).transpose()).map_err(Some),
+                        Err(refusal) => Err(crate::remote::session::refusal_alert(&refusal, c)),
+                    },
                     None => Ok(None),
                 };
                 let bastion = match way {
                     Ok(bastion) => bastion,
-                    Err(refusal) => {
-                        return Some(Err(crate::remote::session::refusal_alert(&refusal, c)));
-                    }
+                    Err(alert) => return Some(Err(alert)),
                 };
                 Some(crate::terminal::Ssh {
                     host: host.clone(),

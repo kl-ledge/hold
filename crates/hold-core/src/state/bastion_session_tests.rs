@@ -723,6 +723,7 @@ fn ctrl_alt_t_never_opens_a_terminal_that_would_go_direct() {
     set_bastions(&mut core, keyed);
     assert_eq!(
         said(&mut core),
-        "Clé du bastion Bastion prod introuvable : C:\\clés\\a\"b"
+        "Le terminal ne peut pas utiliser la clé du bastion Bastion prod : son chemin contient un \
+         caractère que ssh ne lit pas."
     );
 }

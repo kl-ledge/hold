@@ -5,7 +5,7 @@ use std::ffi::{OsStr, OsString};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
-use hold_core::command::{has_scheme, program_path};
+use hold_core::command::{has_scheme, program_path, quoted_argument};
 use windows::Win32::Foundation::{ERROR_INVALID_NAME, GetLastError};
 use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows::Win32::UI::Shell::{
@@ -176,25 +176,11 @@ pub(crate) fn system_dir() -> PathBuf {
     PathBuf::from(from_wide(&buf[..n.min(buf.len())]))
 }
 
-/// `text` as one argument of a command line: between quotes, each quote of its own written
-/// `\"`, and the backslashes before a quote (the last one included) doubled so that they do not
-/// escape it.
-/// https://learn.microsoft.com/windows/win32/api/shellapi/nf-shellapi-commandlinetoargvw
+/// `text` as one argument of a command line ([`quoted_argument`], unit by unit: a name that is
+/// not all characters stays as it is).
 pub(crate) fn argument(text: &OsStr) -> OsString {
-    const QUOTE: u16 = b'"' as u16;
-    const BACKSLASH: u16 = b'\\' as u16;
-    let mut quoted = vec![QUOTE];
-    let mut slashes = 0;
-    for unit in text.encode_wide() {
-        if unit == QUOTE {
-            quoted.extend(std::iter::repeat_n(BACKSLASH, slashes + 1));
-        }
-        slashes = if unit == BACKSLASH { slashes + 1 } else { 0 };
-        quoted.push(unit);
-    }
-    quoted.extend(std::iter::repeat_n(BACKSLASH, slashes));
-    quoted.push(QUOTE);
-    OsString::from_wide(&quoted)
+    let wide: Vec<u16> = text.encode_wide().collect();
+    OsString::from_wide(&quoted_argument(&wide))
 }
 
 /// The program to hand the shell, as typed in `dir`: a path is read from `dir` (see
