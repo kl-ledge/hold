@@ -252,7 +252,11 @@ mod tests {
                 );
             }
             let media = rules["media-src"].as_str().unwrap();
-            assert_eq!(media, "http://hold-view.localhost hold-view:", "{csp}");
+            // ('self': the clips of « Quoi de neuf », built into the app)
+            assert_eq!(
+                media, "'self' http://hold-view.localhost hold-view:",
+                "{csp}"
+            );
         }
     }
 
