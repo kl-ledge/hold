@@ -276,7 +276,7 @@ pub async fn connection_folder_move(
 }
 
 /// « Supprimer le dossier »: what is inside goes up to its parent. Answers once it is done: the
-/// view's folds follow then. The view sends it in its intents' queue, after a connection dropped.
+/// view's folds follow then. The view asks it after its intents, a connection dropped among them.
 #[tauri::command]
 pub async fn connection_folder_remove(app: AppHandle, path: String) {
     let _ = tauri::async_runtime::spawn_blocking(move || {

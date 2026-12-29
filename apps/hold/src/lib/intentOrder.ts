@@ -46,7 +46,7 @@ export function afterIntents(then: () => void): void {
 
 /**
  * Sends an intent after those sent before it.
- * @param command - The command, one that only queues an intent (a plain `fn` in Rust), but for `connection_folder_remove` (`ipc.ts` says why).
+ * @param command - The command, one that only queues an intent (a plain `fn` in Rust).
  * @param args - Its arguments, none when absent.
  * @returns The command's pending result: once it is there, the intent is in Hold's queue.
  */
