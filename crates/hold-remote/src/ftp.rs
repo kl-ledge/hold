@@ -17,6 +17,10 @@
 //! transfers, `FEAT` read (`MLSD`, `MLST`, `MFMT`, `UTF8`), the home folder (`PWD`), and the
 //! mode: passive (the default) or active.
 //!
+//! The connection is direct, through the PC's HTTP proxy, or through an SSH bastion ([`way`]); in
+//! passive mode only by these two, and a server whose transfers they do not let through is refused
+//! at once rather than at the first folder.
+//!
 //! The session ([`session`]) keeps two control connections, opened alike: one lists and asks,
 //! the other carries the files, so a folder can be browsed during a copy (spec, « Ce qui tourne
 //! hors du fil de la fenêtre »). A secret is never written anywhere and never said.
@@ -35,10 +39,12 @@ use suppaftp::{FtpError, Mode, Status};
 
 mod listing;
 mod session;
+mod way;
 
 pub use session::FtpSession;
 
 use crate::sftp::steps;
+use way::{Route, Way};
 
 /// One control connection.
 type Stream = AsyncRustlsFtpStream;
@@ -66,10 +72,19 @@ impl RemoteSource for Ftp {
         access: &Access<'_>,
         on_step: &mut dyn FnMut(&str),
     ) -> Result<Arc<dyn Session>, Refusal> {
-        access.without_hop()?;
-        let params = Params::of(access.connection, access.secret)?;
+        let mut params = Params::of(access.connection, access.secret)?;
+        if let Some(hop) = &access.hop {
+            params.route = Route::Bastion(hop.hop.clone(), hop.secret.cloned());
+        } else if access.connection.bastion.is_some() {
+            // (whoever calls: a bastion chosen never becomes a direct connection)
+            return Err(Refusal::BastionGone);
+        }
+        if !params.passive && !matches!(params.route, Route::Direct) {
+            return Err(Refusal::PassiveOnly);
+        }
         let mut step = |s: &str| on_step(s);
-        let control = crate::runtime().block_on(open_within(&params, &mut step))?;
+        let trust = access.hop.and_then(|hop| hop.trust);
+        let control = crate::runtime().block_on(open_new(&params, trust, &mut step))?;
         Ok(FtpSession::start(params, control))
     }
 }
@@ -88,6 +103,9 @@ struct Params {
     /// The certificate the person trusted, by its fingerprint (the connection's `trustedCert`).
     trusted: Option<String>,
     passive: bool,
+    /// The connection's name, for the steps; its host without one.
+    name: String,
+    route: Route,
 }
 
 impl Params {
@@ -99,6 +117,7 @@ impl Params {
             anonymous,
             tls,
             passive,
+            proxy,
         } = &connection.settings
         else {
             return Err(Refusal::Refused {
@@ -122,7 +141,25 @@ impl Params {
             tls: *tls,
             trusted: connection.trusted_cert.clone(),
             passive: *passive,
+            name: match connection.name.trim() {
+                "" => host.clone(),
+                name => name.to_string(),
+            },
+            route: match proxy {
+                true => Route::Proxy,
+                false => Route::Direct,
+            },
         })
+    }
+}
+
+impl Params {
+    /// The question of a password Hold does not have.
+    fn asks(&self) -> Result<(), Refusal> {
+        match self.anonymous || self.password.is_some() {
+            true => Ok(()),
+            false => Err(Refusal::NeedsSecret { tried: None }),
+        }
     }
 }
 
@@ -140,13 +177,53 @@ struct Control {
     features: Features,
     /// The user's home folder on the server (`PWD` after signing in).
     home: String,
+    /// The way it came by, for the session's other connections.
+    way: Way,
+}
+
+/// The first control connection of a session: its way opened, within its own limit, and tried
+/// for the transfers too. `trust` is the bastion's key the person trusted.
+async fn open_new<S: FnMut(&str)>(
+    params: &Params,
+    trust: Option<&str>,
+    step: &mut S,
+) -> Result<Control, Refusal> {
+    // (no password for an account: asked before anything is sent, but once the bastion is open,
+    // which asks first)
+    if matches!(params.route, Route::Direct | Route::Proxy) {
+        params.asks()?;
+    }
+    let to = (params.host.as_str(), params.port, params.name.as_str());
+    let way = params.route.open(to, trust, step).await?;
+    params.asks()?;
+    open_within(params, &way, true, step).await
 }
 
 /// [`open`] within [`CONNECT_SECONDS`]: past it, the server is unreachable.
-async fn open_within<S: FnMut(&str)>(params: &Params, step: &mut S) -> Result<Control, Refusal> {
-    tokio::time::timeout(Duration::from_secs(CONNECT_SECONDS), open(params, step))
+async fn open_within<S: FnMut(&str)>(
+    params: &Params,
+    way: &Way,
+    first: bool,
+    step: &mut S,
+) -> Result<Control, Refusal> {
+    let limit = Duration::from_secs(CONNECT_SECONDS);
+    tokio::time::timeout(limit, open(params, way, first, step))
         .await
         .unwrap_or(Err(Refusal::Unreachable))
+        .map_err(|refusal| way.blame(refusal))
+}
+
+/// The port of the server's answer to `EPSV` (`229 … (|||50012|)`) or to `PASV`
+/// (`227 … (192,0,2,7,195,92)`).
+fn data_port(answer: &[u8]) -> Option<u16> {
+    let text = String::from_utf8_lossy(answer);
+    let inside = text.rsplit_once('(')?.1.split(')').next()?;
+    if let Some(port) = inside.strip_prefix("|||") {
+        return port.trim_end_matches('|').parse().ok();
+    }
+    let mut parts = inside.rsplit(',').map(|n| n.trim().parse::<u8>().ok());
+    let (low, high) = (parts.next()??, parts.next()??);
+    Some(u16::from_be_bytes([high, low]))
 }
 
 /// What the server said, without its code: « 530 Login incorrect. » is « Login incorrect. ».
@@ -203,31 +280,17 @@ fn secure_refused(e: FtpError, check: &crate::tls::Check) -> Refusal {
 }
 
 /// Connects, secures as the connection says, signs in and reads what the server can do.
-async fn open<S: FnMut(&str)>(params: &Params, step: &mut S) -> Result<Control, Refusal> {
-    // (no password for an account: asked before anything is sent)
-    if !params.anonymous && params.password.is_none() {
-        return Err(Refusal::NeedsSecret { tried: None });
-    }
-    step(steps::RESOLVING);
-    let addresses: Vec<_> = tokio::net::lookup_host((params.host.as_str(), params.port))
-        .await
-        .map_err(|_| Refusal::NameNotFound)?
-        .collect();
-    if addresses.is_empty() {
-        return Err(Refusal::NameNotFound);
-    }
-    step(steps::CONNECTING);
-    let mut tcp = None;
-    for address in addresses {
-        if let Ok(s) = tokio::net::TcpStream::connect(address).await {
-            tcp = Some((s, address));
-            break;
-        }
-    }
-    let Some((tcp, address)) = tcp else {
-        return Err(Refusal::Unreachable);
+async fn open<S: FnMut(&str)>(
+    params: &Params,
+    way: &Way,
+    first: bool,
+    step: &mut S,
+) -> Result<Control, Refusal> {
+    let tcp = match way {
+        Way::Direct => direct(params, step).await?,
+        way => way.reach(&params.host, params.port).await?,
     };
-    let _ = tcp.set_nodelay(true);
+    let address = tcp.peer_addr().map_err(|_| Refusal::Unreachable)?;
 
     let mut stream = match params.tls {
         FtpTls::None => Stream::connect_with_stream(tcp).await.map_err(refused)?,
@@ -317,7 +380,36 @@ async fn open<S: FnMut(&str)>(params: &Params, step: &mut S) -> Result<Control, 
         .ok()
         .filter(|h| h.starts_with('/'))
         .unwrap_or_else(|| "/".to_string());
-    if params.passive {
+    if !way.is_direct() {
+        // (the way leads to a name: whether it reaches it in IPv4 or in IPv6 is not known here)
+        let (mode, answer) = match stream
+            .custom_command("EPSV", &[Status::ExtendedPassiveMode])
+            .await
+        {
+            Ok(answer) => (Mode::ExtendedPassive, answer),
+            Err(FtpError::UnexpectedResponse(_)) => {
+                let answer = stream.custom_command("PASV", &[Status::PassiveMode]).await;
+                (Mode::Passive, answer.map_err(refused)?)
+            }
+            Err(e) => return Err(refused(e)),
+        };
+        // (a proxy, or a bastion, may let through to the control connection's port alone)
+        if first && let Some(port) = data_port(&answer.body) {
+            way.reach(&params.host, port).await?;
+        }
+        stream.set_mode(mode);
+        stream.set_passive_nat_workaround(true);
+        let (by, host) = (way.clone(), params.host.clone());
+        stream = stream.passive_stream_builder(move |at| {
+            let (by, host) = (by.clone(), host.clone());
+            // (a task of its own: suppaftp wants a future that is `Sync`)
+            let reached = tokio::spawn(async move { by.reach(&host, at.port()).await });
+            Box::pin(async move {
+                let reached = reached.await.unwrap_or(Err(Refusal::Unreachable));
+                reached.map_err(way::carried)
+            })
+        });
+    } else if params.passive {
         stream.set_mode(if address.is_ipv6() {
             Mode::ExtendedPassive
         } else {
@@ -332,9 +424,32 @@ async fn open<S: FnMut(&str)>(params: &Params, step: &mut S) -> Result<Control, 
         stream,
         features,
         home,
+        way: way.clone(),
     })
 }
 
+/// The host's name resolved, then the TCP connection to the first of its addresses that takes it.
+async fn direct<S: FnMut(&str)>(
+    params: &Params,
+    step: &mut S,
+) -> Result<tokio::net::TcpStream, Refusal> {
+    step(steps::RESOLVING);
+    let addresses: Vec<_> = tokio::net::lookup_host((params.host.as_str(), params.port))
+        .await
+        .map_err(|_| Refusal::NameNotFound)?
+        .collect();
+    if addresses.is_empty() {
+        return Err(Refusal::NameNotFound);
+    }
+    step(steps::CONNECTING);
+    for address in addresses {
+        if let Ok(tcp) = tokio::net::TcpStream::connect(address).await {
+            let _ = tcp.set_nodelay(true);
+            return Ok(tcp);
+        }
+    }
+    Err(Refusal::Unreachable)
+}
 #[cfg(test)]
 mod tests {
     use hold_core::remote::{ConnectionId, RemoteKind};
@@ -384,10 +499,24 @@ mod tests {
     }
 
     #[test]
+    fn the_port_of_a_transfer_is_read_whatever_the_words() {
+        let port = |answer: &str| data_port(answer.as_bytes());
+        assert_eq!(
+            port("229 Entering Extended Passive Mode (|||50012|)\r\n"),
+            Some(50012)
+        );
+        assert_eq!(
+            port("227 Entering Passive Mode (192,0,2,7,195,92).\r\n"),
+            Some(50012)
+        );
+        assert_eq!(port("227 ok"), None);
+    }
+
+    #[test]
     fn an_account_without_its_password_is_asked_before_anything_is_sent() {
         let p = Params::of(&ftp("jdupont", false), None).unwrap();
         // (no server at this name: nothing was resolved, the question comes first)
-        let answer = crate::runtime().block_on(open_within(&p, &mut |_: &str| {}));
+        let answer = crate::runtime().block_on(open_new(&p, None, &mut |_: &str| {}));
         assert!(matches!(answer, Err(Refusal::NeedsSecret { tried: None })));
     }
 }

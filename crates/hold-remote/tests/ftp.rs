@@ -69,6 +69,7 @@ fn connection(host: &str, port: u16, user: &str, tls: FtpTls, passive: bool) -> 
         anonymous: user.is_empty(),
         tls,
         passive,
+        proxy: false,
     };
     c
 }

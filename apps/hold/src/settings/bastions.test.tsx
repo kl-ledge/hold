@@ -420,10 +420,10 @@ test("a connection or a bastion a program reaches says which; a line that does n
   expect(await typed("alice@bastion.exemple.fr")).toContain("Un nom de ~/.ssh/config marche aussi.");
 });
 
-test("no « Passer par » for SMB nor FTP", async () => {
+test("no « Passer par » for SMB", async () => {
   await shown();
   expect(field()).toBeTruthy();
-  for (const name of ["nas", "ftp"]) {
+  for (const name of ["nas"]) {
     await click(screen.getByText(name));
     expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", name);
     expect(screen.queryByRole("button", { name: /^Passer par/ })).toBeNull();
@@ -450,6 +450,40 @@ test("S3: the bastion chosen is sent, no word of the terminal, and the secret ke
     expect(last("connectionApply")![2]).toMatchObject({ kind: "s3", bastion: "b1", remember: true });
   } finally {
     forms.c6 = before;
+  }
+});
+
+test("FTP: a bastion or the PC's proxy, passive alone with either, and the password kept for the way as saved", async () => {
+  const before = forms.c5!;
+  forms.c5 = { ...before, passive: false, keeps: { password: true, passphrase: false, secretKey: false } };
+  try {
+    await shown();
+    await click(screen.getByText("ftp"));
+    const mode = (name: string) => screen.getByRole<HTMLButtonElement>("radio", { name });
+    const state = () => [mode("Passif").getAttribute("aria-checked"), mode("Actif").disabled];
+    const retained = () => screen.getByRole("checkbox", { name: /Retenir le mot de passe/ }).getAttribute("aria-checked");
+    expect([state(), retained()]).toEqual([["false", false], "true"]);
+    await click(field());
+    await click(entries()[1]!);
+    expect([state(), retained()]).toEqual([["true", true], "false"]);
+    expect(screen.queryByRole("radio", { name: "Celui du PC" })).toBeNull();
+    await click(field());
+    await click(entries()[0]!);
+    expect([state(), retained()]).toEqual([["true", false], "true"]);
+    await click(mode("Celui du PC"));
+    expect([state(), retained()]).toEqual([["true", true], "true"]);
+    await click(button("Appliquer"));
+    expect(last("connectionApply")![2]).toMatchObject({ proxy: true, passive: true });
+    expect(last("connectionApply")![2]).not.toHaveProperty("bastion");
+    await click(screen.getAllByRole("radio", { name: "Aucun" }).at(-1)!);
+    await click(button("Appliquer"));
+    expect(last("connectionApply")![2]).not.toHaveProperty("proxy");
+    await click(field());
+    await click(entries()[1]!);
+    await click(button("Appliquer"));
+    expect(last("connectionApply")![2]).toMatchObject({ kind: "ftp", bastion: "b1", passive: true, remember: false });
+  } finally {
+    forms.c5 = before;
   }
 });
 

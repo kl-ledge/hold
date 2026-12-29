@@ -315,27 +315,27 @@ mod tests {
 
     #[test]
     fn route_ignores_the_bastion_of_another_kind() {
-        for kind in [RemoteKind::Ftp, RemoteKind::Smb] {
-            let mut c = Connection::new(ConnectionId::Saved(1), "x", kind);
-            assert_eq!(route(&c, &bastions(), JUMP), Ok(None));
-            c.bastion = Some("b1".into());
-            assert_eq!(route(&c, &bastions(), JUMP), Ok(None));
-        }
+        let mut c = Connection::new(ConnectionId::Saved(1), "x", RemoteKind::Smb);
+        assert_eq!(route(&c, &bastions(), JUMP), Ok(None));
+        c.bastion = Some("b1".into());
+        assert_eq!(route(&c, &bastions(), JUMP), Ok(None));
     }
 
     #[test]
-    fn s3_goes_by_the_bastion_chosen_and_by_no_proxy_jump() {
-        let mut c = Connection::new(ConnectionId::Saved(1), "x", RemoteKind::S3);
-        assert_eq!(route(&c, &bastions(), JUMP), Ok(None));
-        let every = "Host *\n ProxyJump rebond.exemple.fr\n";
-        assert_eq!(route(&c, &bastions(), every), Ok(None));
-        c.bastion = Some("b1".into());
-        let hop = route(&c, &bastions(), "").unwrap().unwrap();
-        assert_eq!(hop.name, "Bastion prod");
-        // never directly, whatever is wrong with the bastion
-        assert_eq!(route(&c, &bastions(), every), Err(Refusal::ManyBastions));
-        c.bastion = Some("b9".into());
-        assert_eq!(route(&c, &bastions(), ""), Err(Refusal::BastionGone));
+    fn s3_and_ftp_go_by_the_bastion_chosen_and_by_no_proxy_jump() {
+        for kind in [RemoteKind::S3, RemoteKind::Ftp] {
+            let mut c = Connection::new(ConnectionId::Saved(1), "x", kind);
+            assert_eq!(route(&c, &bastions(), JUMP), Ok(None));
+            let every = "Host *\n ProxyJump rebond.exemple.fr\n";
+            assert_eq!(route(&c, &bastions(), every), Ok(None));
+            c.bastion = Some("b1".into());
+            let hop = route(&c, &bastions(), "").unwrap().unwrap();
+            assert_eq!(hop.name, "Bastion prod");
+            // never directly, whatever is wrong with the bastion
+            assert_eq!(route(&c, &bastions(), every), Err(Refusal::ManyBastions));
+            c.bastion = Some("b9".into());
+            assert_eq!(route(&c, &bastions(), ""), Err(Refusal::BastionGone));
+        }
     }
 
     #[test]
