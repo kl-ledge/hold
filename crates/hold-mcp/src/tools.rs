@@ -33,6 +33,7 @@ mod organize;
 mod pick;
 mod rename_many;
 mod sizes;
+mod sync;
 mod tags;
 
 use lookup::{CompareArgs, DuplicatesArgs};
@@ -40,6 +41,7 @@ use organize::OrganizeArgs;
 use pick::Told;
 use rename_many::RenameManyArgs;
 use sizes::FolderSizesArgs;
+use sync::SyncArgs;
 use tags::TagsArgs;
 
 /// The most items of a result, and how many without a `limit`.
@@ -530,6 +532,23 @@ impl Server {
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
         result(self.compared(&context, &args).await)
+    }
+
+    #[tool(
+        description = "Makes two folders alike, as to bring a backup up to date. Hold compares them, then asks the person once for the whole plan: nothing changes before their yes, and undo takes it back where there is a recycle bin. What no date settles, links and files only online stay as they are, in left_alone. When comparing lasts longer than wait_s, it goes on and gives search, its number: call again with it alone, or the person is never asked.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn sync_folders(
+        &self,
+        Parameters(args): Parameters<SyncArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        result(self.synced(&context, &args).await)
     }
 
     #[tool(
@@ -1177,7 +1196,7 @@ impl Server {
         let (state, meaning) = match op.state {
             AgentOpState::Approval => (
                 "waiting_for_the_person",
-                "Nothing is deleted yet: the person must allow it in Hold. Tell them, and ask again once they have answered.",
+                "Nothing is done yet: the person must allow it in Hold. Tell them, and ask again once they have answered.",
             ),
             AgentOpState::Asking => (
                 "waiting_for_the_person",
@@ -1185,7 +1204,7 @@ impl Server {
             ),
             AgentOpState::Refused => (
                 "refused",
-                "The person said no in Hold: nothing was deleted. Do not ask again unless they want it.",
+                "The person said no in Hold: nothing was done. Do not ask again unless they want it.",
             ),
             AgentOpState::Waiting => ("queued", "It starts once the disks it uses are free."),
             AgentOpState::Running => ("running", "It is under way."),

@@ -9,6 +9,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use hold_core::agents::protocol::SyncMode;
+use hold_core::compare::Sign;
 use hold_core::disk_tree::{
     Chunk, DiskTree, Listed, TopEntry, Uncounted, UsageNews, UsageProgress,
 };
@@ -17,9 +19,10 @@ use hold_core::entry::{Entry, EntryKind, attrs};
 use hold_core::favorites::{Favorite, written};
 use hold_core::keymap::Action;
 use hold_core::listing::ListError;
+use hold_core::ops::touched::Touched;
 use hold_core::settings::{PaneSession, Session, Settings, TabSession};
 use hold_core::sort::{SortDir, SortKey, SortSpec};
-use hold_core::state::{Content, Core, Env, ToDelete, View};
+use hold_core::state::{AgentSync, Content, Core, Env, ToDelete, View};
 use hold_core::update::UpdateView;
 use hold_core::whats_new::{Feature, Notes, Origin};
 
@@ -441,12 +444,46 @@ fn agents_match_fixture() {
     core.on_op_conflicts(copy, vec![conflict("rapport.pdf"), conflict("b.pdf")]);
     let delete = core.agent_ask_delete(agent, deletion(r"D:\Factures\2019", 102));
 
-    let mut shown = |id: OpId| {
+    let shown = |core: &mut Core, id: OpId| {
         core.agent_question_open(id);
         let now = core.snapshot();
         serde_json::json!({ "agents": now.agents, "ops": now.ops })
     };
-    let all = serde_json::json!({ "delete": shown(delete), "conflict": shown(copy) });
+    let (delete, copy) = (shown(&mut core, delete), shown(&mut core, copy));
+    // a synchronisation, one of whose files would be lost
+    let mut plan = AgentSync::new(
+        r"D:\Photos".into(),
+        r"E:\Sauvegarde".into(),
+        SyncMode::Mirror,
+    );
+    let item = |name: &str, dir, size| hold_core::compare::Facts {
+        name: name.into(),
+        dir,
+        size,
+        modified_ms: 1,
+        link: false,
+    };
+    let line = |left, right, base| hold_core::compare::Line {
+        folder: String::new(),
+        left,
+        right,
+        base,
+        why: None,
+    };
+    let older = item("neuf.jpg", false, 1);
+    plan.add(&line(Some(item("seul.jpg", false, 1)), None, Sign::Right));
+    plan.add(&line(
+        Some(item("neuf.jpg", false, 2)),
+        Some(older),
+        Sign::Right,
+    ));
+    plan.add(&line(None, Some(item("vieux", true, 0)), Sign::Left));
+    plan.erased = plan.replaced().cloned().collect();
+    plan.undoable = false;
+    plan.bin[0].measured(1204, 2_254_857_830);
+    let sync = core.agent_ask_sync(agent, &plan, Touched::default());
+    let sync = shown(&mut core, sync);
+    let all = serde_json::json!({ "delete": delete, "conflict": copy, "sync": sync });
     let got = serde_json::to_string_pretty(&all).unwrap() + "\n";
     check(&fixture("agents.json"), &got);
 }
@@ -546,6 +583,7 @@ fn compare_matches_fixture() {
         dir,
         size,
         modified_ms,
+        link: false,
     };
     let line = |folder: &str, left, right, base, why| Line {
         folder: folder.into(),
@@ -909,6 +947,7 @@ fn compare_files_matches_fixture() {
         dir: false,
         size,
         modified_ms: at,
+        link: false,
     };
     let line = Line {
         folder: "images".into(),

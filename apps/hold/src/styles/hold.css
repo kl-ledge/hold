@@ -3836,6 +3836,53 @@ input:focus-visible {
   border-top: 1px solid var(--at-line);
 }
 
+/* A synchronisation: its two folders, then one box for each thing it would do. */
+.hold-agents-sides {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 0;
+}
+
+.hold-agents-sides dt {
+  color: var(--at-ink2);
+}
+
+.hold-agents-sides dd {
+  margin: 0;
+  font-family: var(--hold-mono);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.hold-agents-parts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 0 1 auto;
+  min-height: 80px;
+  overflow-y: auto;
+}
+
+.hold-agents-approval.is-sync {
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+}
+
+.hold-agents-parts > * {
+  flex: none;
+}
+
+.hold-agents-more.is-part {
+  min-height: 34px;
+  border-top: 0;
+}
+
+.hold-agents-parts .hold-modal-names {
+  max-height: 180px;
+  border-top: 1px solid var(--at-line);
+}
+
 /* (six buttons: under each other rather than out of a narrow window) */
 .hold-modal.is-agent {
   width: 700px;

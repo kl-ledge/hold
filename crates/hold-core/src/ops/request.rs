@@ -314,6 +314,8 @@ pub enum Work {
         answers: Vec<(PathBuf, Resolve)>,
         /// What each of `answers` was given for.
         asked: Vec<About>,
+        /// For an agent's, what the person was shown and allowed.
+        allowed: Option<SyncAllowed>,
     },
     /// The steps that undo an operation (Ctrl Z), in order.
     Steps(Vec<Step>),
@@ -386,6 +388,15 @@ pub enum ArchiveEdit {
         /// The members.
         members: Vec<String>,
     },
+}
+
+/// What the person allowed of an agent's synchronisation, looked at again before it starts.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SyncAllowed {
+    /// The files replaced that no recycle bin takes: no other may be erased.
+    pub erased: Vec<PathBuf>,
+    /// What each folder thrown away held, files and bytes: one that has changed since stays.
+    pub folders: Vec<(PathBuf, u64, u64)>,
 }
 
 /// One copy of a synchronisation ([`Work::Sync`]).

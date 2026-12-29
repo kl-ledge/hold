@@ -111,7 +111,7 @@ impl Client {
 }
 
 impl Fake {
-    fn works(&self) -> Vec<Work> {
+    pub(super) fn works(&self) -> Vec<Work> {
         self.works.lock().unwrap().clone()
     }
 

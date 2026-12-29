@@ -231,12 +231,62 @@ pub(crate) struct SyncAsk {
 
 /// One copy of the plan, with what the window says of it.
 #[derive(Debug, Clone)]
-struct Planned {
-    copy: SyncCopy,
+pub(super) struct Planned {
+    pub copy: SyncCopy,
     /// The bytes copied (0 for a folder).
-    size: u64,
+    pub size: u64,
     /// The file it replaces, as the comparison saw it.
-    replaces: Option<(PathBuf, Stamp)>,
+    pub replaces: Option<(PathBuf, Stamp)>,
+}
+
+impl Planned {
+    /// The copy of `src`, an item of `line` under `from`, to the same folder under `to`, where
+    /// `there` has its name.
+    pub fn new(from: &Path, to: &Path, line: &Line, src: &Facts, there: Option<&Facts>) -> Self {
+        let dest = under(to, &line.folder);
+        let replaces = there
+            .filter(|t| !t.dir && !src.dir)
+            .map(|t| (path::join(&dest, &t.name), stamp(t)));
+        Planned {
+            copy: SyncCopy {
+                source: Source::new(&under(from, &line.folder), &src.name, src.dir),
+                dest,
+            },
+            size: if src.dir { 0 } else { src.size },
+            replaces,
+        }
+    }
+}
+
+/// The operation that does `copies` and sends `bin` to the recycle bin, the files replaced answered
+/// « Remplacer » beforehand for what the comparison saw.
+pub(super) fn sync_work<'a>(
+    (left, right): (&Path, &Path),
+    planned: impl Iterator<Item = &'a Planned>,
+    bin: Vec<(Source, Stamp)>,
+) -> Work {
+    let mut copies = Vec::new();
+    let (mut answers, mut asked) = (Vec::new(), Vec::new());
+    for c in planned {
+        copies.push(c.copy.clone());
+        if let Some((place, there)) = &c.replaces {
+            answers.push((place.clone(), Resolve::Replace));
+            asked.push(About {
+                source: place.clone(),
+                there: *there,
+            });
+        }
+    }
+    Work::Sync {
+        left: left.to_path_buf(),
+        right: right.to_path_buf(),
+        copies,
+        bin,
+        on_conflict: OnConflict::ReplaceSame,
+        answers,
+        asked,
+        allowed: None,
+    }
 }
 
 /// What the lines and their ways ask for, before the confirmation's boxes.
@@ -315,35 +365,14 @@ impl Chosen {
         notes
     }
 
-    /// The operation: the copies and the items to the bin checked, the replaced files answered
-    /// « Remplacer » beforehand for what the comparison saw.
+    /// The operation: the copies and the items to the bin checked.
     fn work(&self, left: &Path, right: &Path) -> Work {
-        let mut copies = Vec::new();
-        let (mut answers, mut asked) = (Vec::new(), Vec::new());
-        for c in self.copies() {
-            copies.push(c.copy.clone());
-            if let Some((place, there)) = &c.replaces {
-                answers.push((place.clone(), Resolve::Replace));
-                asked.push(About {
-                    source: place.clone(),
-                    there: *there,
-                });
-            }
-        }
-        Work::Sync {
-            left: left.to_path_buf(),
-            right: right.to_path_buf(),
-            copies,
-            bin: self.bins().to_vec(),
-            on_conflict: OnConflict::ReplaceSame,
-            answers,
-            asked,
-        }
+        sync_work((left, right), self.copies(), self.bins().to_vec())
     }
 }
 
 /// The drives of `paths` (`E:`), in their first order, with how many paths each has.
-fn by_drive(paths: &[PathBuf]) -> Vec<(String, usize)> {
+pub(super) fn by_drive(paths: &[PathBuf]) -> Vec<(String, usize)> {
     let mut out: Vec<(String, usize)> = Vec::new();
     for p in paths {
         let drive = path::drive_label(p);
@@ -365,7 +394,7 @@ pub(super) fn under(root: &Path, folder: &str) -> PathBuf {
 }
 
 /// What the comparison saw of an item.
-fn stamp(f: &Facts) -> Stamp {
+pub(super) fn stamp(f: &Facts) -> Stamp {
     Stamp {
         dir: f.dir,
         size: f.size,
@@ -435,29 +464,15 @@ impl CompareWin {
     /// into the right's same folder, ← (not held) the other way, × to the bin on the right.
     fn plan(&self) -> Plan {
         let mut plan = Plan::default();
-        let copy = |from: &Path, to: &Path, line: &Line, src: &Facts, there: Option<&Facts>| {
-            let dest = under(to, &line.folder);
-            let replaces = there
-                .filter(|t| !t.dir && !src.dir)
-                .map(|t| (path::join(&dest, &t.name), stamp(t)));
-            Planned {
-                copy: SyncCopy {
-                    source: Source::new(&under(from, &line.folder), &src.name, src.dir),
-                    dest,
-                },
-                size: if src.dir { 0 } else { src.size },
-                replaces,
-            }
-        };
         for (i, line) in self.lines.iter().enumerate() {
             let way = self.way(i);
             match (way, &line.left, &line.right) {
                 (Sign::Right, Some(l), r) => {
-                    let c = copy(&self.left, &self.right, line, l, r.as_ref());
+                    let c = Planned::new(&self.left, &self.right, line, l, r.as_ref());
                     plan.to_right.push(c);
                 }
                 (Sign::Left, l, Some(r)) if !compare::held(way, self.choices.asymmetric) => {
-                    let c = copy(&self.right, &self.left, line, r, l.as_ref());
+                    let c = Planned::new(&self.right, &self.left, line, r, l.as_ref());
                     plan.to_left.push(c);
                 }
                 (Sign::Bin, _, Some(r)) => {

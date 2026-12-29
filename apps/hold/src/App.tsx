@@ -14,6 +14,7 @@ import { useRootTheme } from "./lib/theme";
 import { CommandLine } from "./views/CommandLine";
 import { AdvancedSearch } from "./views/AdvancedSearch";
 import { AgentApproval } from "./views/AgentApproval";
+import { AgentSync } from "./views/AgentSync";
 import { shownName } from "./views/agentLogos";
 import { AgentsPanel } from "./views/AgentsPanel";
 import { AccountDialog } from "./views/AccountDialog";
@@ -926,6 +927,14 @@ export function App() {
           key={agents.approval.op}
           approval={agents.approval}
           items={snapshot.ops.question.items}
+          face={agents.agents.find((a) => a.name === agents.approval?.agent)}
+        />
+      )}
+      {snapshot?.ops.question?.kind === "agentSync" && agents?.approval?.op === snapshot.ops.question.op && (
+        <AgentSync
+          key={agents.approval.op}
+          approval={agents.approval}
+          question={snapshot.ops.question}
           face={agents.agents.find((a) => a.name === agents.approval?.agent)}
         />
       )}

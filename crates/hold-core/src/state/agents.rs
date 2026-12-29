@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use super::AgentSync;
 use super::agent_panel::DETAILS;
 use super::{Core, Effects, Env};
 use crate::agents::protocol::{DriveInfo, PaneInfo, StatusReply};
@@ -458,7 +459,39 @@ impl Core {
         id
     }
 
-    /// The person's answer to the deletion on screen: allowed, it starts under the same number.
+    /// Asks the person to let `agent` do the synchronisation `sync`, as a deletion for good is asked:
+    /// nothing starts before their yes. `elsewhere`: as for
+    /// [`agent_start_at`](Self::agent_start_at).
+    pub fn agent_ask_sync(&mut self, agent: AgentId, sync: &AgentSync, elsewhere: Touched) -> OpId {
+        let undoable = sync.undoable;
+        let work = sync.work();
+        let touched = work.touched();
+        if let Err(why) = self.awaits_deletion(&[&touched, &elsewhere], false) {
+            return self.agent_op_refused(agent, work, why);
+        }
+        // (asked twice, it would be done twice)
+        let its = Awaited::new(touched.moved().iter().chain(elsewhere.moved()));
+        let busy = (self.agents.ops.iter().filter(|o| o.end.is_none()))
+            .flat_map(|o| [&o.touched, &o.elsewhere])
+            .find_map(|t| t.hits(&its));
+        if let Some(item) = busy {
+            let why = messages::agent_sync_busy(item);
+            return self.agent_op_refused(agent, work, why);
+        }
+        let id = self.next_op();
+        self.keep_agent_op(id, agent, &work, undoable);
+        if let Some(op) = self.agents.op_mut(id) {
+            (op.touched, op.elsewhere) = (touched, elsewhere);
+        }
+        if self.agents.is_in(agent) {
+            self.ask_sync(id, sync, work);
+        } else {
+            self.agent_op_unstarted(id, work, AgentOpState::Cancelled, Outcome::default());
+        }
+        id
+    }
+
+    /// The person's answer to the deletion or the synchronisation on screen: allowed, it starts under the same number.
     /// Does nothing for a request that is not on screen: closed, withdrawn, or answered already.
     pub fn agent_approve(&mut self, id: OpId, allow: bool) -> Effects {
         let mut fx = Effects::default();
@@ -697,7 +730,10 @@ impl Core {
             unread: outcome.unread,
         });
         let said = match state {
-            AgentOpState::Refused => Said::plain(agent_words::NOTHING_DELETED),
+            AgentOpState::Refused => Said::plain(match work {
+                Work::Delete { .. } => agent_words::NOTHING_DELETED,
+                _ => agent_words::NOTHING_CHANGED,
+            }),
             AgentOpState::Cancelled => {
                 Said::plain(agent_words::stopped(&work, &outcome.done, deleted))
             }
@@ -827,6 +863,7 @@ fn text(path: &Path) -> String {
 fn not_allowed(work: &Work) -> Option<&'static str> {
     match work {
         Work::Delete { .. } => Some(messages::AGENT_DELETE_ASKS),
+        Work::Sync { .. } => Some(messages::AGENT_SYNC_ASKS),
         // (no agent's request makes one: an archive is changed by the person only)
         Work::EditArchive { .. } => Some(messages::ARCHIVE_READ_ONLY),
         Work::Transfer {
@@ -852,7 +889,6 @@ fn not_allowed(work: &Work) -> Option<&'static str> {
         | Work::Recycle { .. }
         | Work::Rename { .. }
         | Work::MultiRename { .. }
-        | Work::Sync { .. }
         | Work::NewFolder { .. }
         | Work::NewFile { .. }
         | Work::Paste { .. }

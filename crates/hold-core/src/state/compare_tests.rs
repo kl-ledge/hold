@@ -76,6 +76,7 @@ fn facts(name: &str, size: u64) -> Facts {
         dir: false,
         size,
         modified_ms: 1_766_244_780_000,
+        link: false,
     }
 }
 
@@ -603,7 +604,9 @@ fn synced(work: &Work) -> Synced {
             on_conflict,
             answers,
             asked,
+            allowed,
         } => {
+            assert_eq!(*allowed, None, "the person's own");
             assert_eq!((left, right), (&p(r"D:\a"), &p(r"E:\b")));
             assert_eq!(*on_conflict, OnConflict::ReplaceSame);
             Synced {
