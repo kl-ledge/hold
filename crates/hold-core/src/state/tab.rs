@@ -122,6 +122,21 @@ impl Listing {
         self.entries.get(at as usize)
     }
 
+    /// Whether each row holds the entry it holds in `old`, by its name, the folder being the
+    /// same: only sizes, dates and marks changed. A grouped list says no: its headers move the
+    /// rows too.
+    pub fn same_rows(&self, old: &Listing) -> bool {
+        self.groups.is_none()
+            && old.groups.is_none()
+            && self.order.len() == old.order.len()
+            && self.order.iter().zip(old.order.iter()).all(|(&i, &j)| {
+                match (self.entries.get(i as usize), old.entries.get(j as usize)) {
+                    (Some(a), Some(b)) => a.name == b.name && a.kind == b.kind,
+                    _ => false,
+                }
+            })
+    }
+
     /// The index in `entries` of the entry at `row` (`None` for `..`, a group's header and
     /// past the end).
     pub fn index_at(&self, row: u32, up: bool) -> Option<u32> {
@@ -709,8 +724,8 @@ pub(crate) struct Tab {
     pub awaiting: u64,
     /// The generation of the rows shown: changes with the content or the order.
     pub generation: u64,
-    /// The first generation of the rows' order as it is: a mark or a size changes the
-    /// generation, not the order. A click on rows drawn at a generation from this one on is
+    /// The first generation of the rows' order as it is: a mark, a size or a
+    /// folder read again with the same rows changes the generation, not the order. A click on rows drawn at a generation from this one on is
     /// on the row it was drawn on.
     pub order_from: u64,
     /// The tab has been listed once: a folder of the session not yet shown has not.

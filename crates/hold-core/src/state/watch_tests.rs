@@ -492,3 +492,75 @@ fn changes_kept_for_a_folder_refused_do_not_land_on_the_one_gone_back_to() {
     assert!(core.settle_changes(id).is_empty());
     assert_eq!(names(&core), ["..", "docs", "a.txt", "c.txt", "e.txt"]);
 }
+
+// ---- rows drawn before a change ----
+
+/// `a.txt` and `c.txt` marked, then `changes`: what a drag from the row of `a.txt` as drawn
+/// before them takes.
+fn dragged_after(changes: Changes) -> Vec<PathBuf> {
+    let mut core = sample();
+    for name in ["a.txt", "c.txt"] {
+        while under_cursor(&core) != name {
+            act(&mut core, Action::Down);
+        }
+        act(&mut core, Action::MarkNoSize);
+        act(&mut core, Action::First);
+    }
+    let drawn = tab_view(&core);
+    let row = names(&core).iter().position(|n| n == "a.txt").unwrap() as u32;
+    change(&mut core, changes);
+    assert_ne!(tab_view(&core).generation, drawn.generation, "read again");
+    core.drag_paths(drawn.id, drawn.generation, row)
+}
+
+#[test]
+fn rows_that_did_not_move_are_still_the_rows_drawn() {
+    // (a file changed in a subfolder gives it another date: a drag pressed right then did nothing)
+    let mut docs = dir("docs");
+    docs.modified_ms = 99;
+    let both = [PathBuf::from(r"D:\x\a.txt"), PathBuf::from(r"D:\x\c.txt")];
+    assert_eq!(dragged_after(read(vec![("docs", Some(docs))])), both);
+    assert_eq!(
+        dragged_after(read(vec![("e.txt", Some(file("e.txt", 7)))])),
+        both
+    );
+}
+
+#[test]
+fn rows_that_moved_are_not_the_rows_drawn() {
+    for changes in [
+        vec![("A0.txt", Some(file("A0.txt", 1)))],
+        vec![("c.txt", None)],
+        vec![("a.txt", None), ("a2.txt", Some(file("a2.txt", 1)))],
+        vec![("e.txt", Some(dir("e.txt")))],
+    ] {
+        assert!(dragged_after(read(changes)).is_empty());
+    }
+}
+
+#[test]
+fn a_folder_listed_again_the_same_keeps_the_rows_drawn() {
+    let again = |entries: Vec<Entry>| {
+        let mut core = sample();
+        while under_cursor(&core) != "a.txt" {
+            act(&mut core, Action::Down);
+        }
+        let drawn = tab_view(&core);
+        let fx = change(&mut core, Changes::Rescan);
+        Feed::of(&fx).batch(&mut core, entries, true);
+        assert_ne!(tab_view(&core).generation, drawn.generation, "listed again");
+        core.drag_paths(drawn.id, drawn.generation, drawn.cursor)
+    };
+    let same = || {
+        vec![
+            dir("docs"),
+            file("a.txt", 1),
+            file("c.txt", 3),
+            file("e.txt", 5),
+        ]
+    };
+    assert_eq!(again(same()), [PathBuf::from(r"D:\x\a.txt")]);
+    let mut more = same();
+    more.push(file("A0.txt", 1));
+    assert!(again(more).is_empty());
+}
