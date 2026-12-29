@@ -21,6 +21,9 @@ russh-sftp = { version = "4", optional = true }
 # platform verifier, both already in Cargo.lock through tauri-plugin-updater (tls.rs)
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-platform-verifier = "0.7"
+# (the proxy of the environment, proxy.rs; both already in Cargo.lock through the updater)
+http = "1"
+hyper-util = { version = "0.1", default-features = false, features = ["client-proxy"] }
 # (the companion programs' wire: a JSON line, then the bytes it announces)
 serde.workspace = true
 serde_json.workspace = true

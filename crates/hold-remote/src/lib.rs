@@ -21,6 +21,7 @@ pub mod companion;
 // (FTP shares SFTP's helpers; hold-s3.exe takes neither)
 #[cfg(feature = "sftp")]
 pub mod ftp;
+pub mod proxy;
 pub mod region;
 #[cfg(feature = "sftp")]
 pub mod sftp;

@@ -30,7 +30,10 @@ aws-smithy-runtime-api = { version = "1", default-features = false, features = [
 aws-smithy-types = { version = "1", default-features = false, features = ["http-body-1-x"] }
 # (Hold's own connector for the SDK, https.rs: its certificates checked by hold_remote::tls)
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "tls12", "ring"] }
-hyper-util = { version = "0.1", default-features = false, features = ["client-legacy", "http1", "tokio"] }
+hyper-util = { version = "0.1", default-features = false, features = ["client-legacy", "client-proxy", "http1", "tokio"] }
+# (the connector that goes through the proxy, https.rs)
+http = "1"
+tower-service = "0.3"
 # (the SHA-256 S3 keeps of an object sent in one go: its check, spec « Vérification »)
 sha2.workspace = true
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
