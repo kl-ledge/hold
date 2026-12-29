@@ -212,24 +212,45 @@ pub fn compute(items: &[RenameItem], mask: &RenameMask, place: &Place) -> Vec<Li
             }
         })
         .collect();
+    settle(&mut lines, place.others);
+    lines
+}
+
+/// The lines of names given one by one, `(old, new)`, in their order, refused as a rule's are;
+/// `others`: the folder's other entries.
+pub fn given(pairs: &[(String, String)], others: &[String]) -> Vec<Line> {
+    let mut lines: Vec<Line> = (pairs.iter())
+        .map(|(from, to)| Line {
+            from: from.clone(),
+            to: to.clone(),
+            refusal: check(to).err(),
+        })
+        .collect();
+    settle(&mut lines, others);
+    lines
+}
+
+/// Refuses the names two lines would take, and those `others` have. In WSL an entry and one of
+/// `others` can differ by their case alone: only a line that changes can meet it.
+fn settle(lines: &mut [Line], others: &[String]) {
     let mut count: HashMap<String, usize> = HashMap::new();
-    for l in &lines {
+    for l in lines.iter() {
         *count.entry(l.to.to_lowercase()).or_default() += 1;
     }
-    let ours: HashSet<String> = items.iter().map(|i| i.name.to_lowercase()).collect();
-    let others: HashSet<String> = (place.others.iter())
+    // (with their case: a twin by case is not the entry renamed)
+    let ours: HashSet<&str> = lines.iter().map(|l| l.from.as_str()).collect();
+    let others: HashSet<String> = (others.iter())
+        .filter(|n| !ours.contains(n.as_str()))
         .map(|n| n.to_lowercase())
-        .filter(|n| !ours.contains(n))
         .collect();
     for l in lines.iter_mut().filter(|l| l.refusal.is_none()) {
         let key = l.to.to_lowercase();
         if count.get(&key).copied().unwrap_or(0) > 1 {
             l.refusal = Some(Refusal::Duplicate);
-        } else if others.contains(&key) {
+        } else if l.changes() && others.contains(&key) {
             l.refusal = Some(Refusal::Exists);
         }
     }
-    lines
 }
 
 /// What is wrong with one new name on its own, Windows' rules.
