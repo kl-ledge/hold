@@ -1248,6 +1248,31 @@ fn a_test_that_does_not_do_says_why_in_coral() {
 }
 
 #[test]
+fn a_test_of_a_new_connection_says_to_create_it_before_opening_it() {
+    // « Ouvrir dans le volet » is greyed until « Créer »: the line says that step first
+    let cases = [
+        (
+            Refusal::UnknownHost {
+                host: "vps-prod.exemple.fr".into(),
+                key: "ED25519 SHA256:k3J0".into(),
+                known_hosts: r"C:\Users\moi\.ssh\known_hosts".into(),
+            },
+            "Première connexion à vps-prod : créez-la, puis ouvrez-la dans le volet pour vérifier son empreinte.",
+        ),
+        (
+            Refusal::Certificate(Box::new(cert(false))),
+            "Première connexion à vps-prod : créez-la, puis ouvrez-la dans le volet pour vérifier son certificat.",
+        ),
+    ];
+    for (refusal, said) in cases {
+        let (mut core, _) = core();
+        let attempt = core.connection_test_new(vps_form(), None).test[0].attempt;
+        core.on_connection_test(attempt, Err::<Duration, _>(TrialFailure::Refused(refusal)));
+        assert_eq!(trial(&core).line.unwrap().text(), said);
+    }
+}
+
+#[test]
 fn a_test_of_a_form_changed_to_another_server_keeps_the_saved_secret() {
     // the form of vps-prod (saved, its password kept), its host changed and not applied:
     // « Tester » gives it no secret, and erases none (review-qa, M1)

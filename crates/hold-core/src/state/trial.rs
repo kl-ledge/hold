@@ -94,6 +94,8 @@ pub(crate) struct Trial {
     attempt: u64,
     /// The connection tried, for the words of its answer.
     connection: Connection,
+    /// It is in the book; else « Créer » comes before « Ouvrir dans le volet ».
+    saved: bool,
     line: Option<Alert>,
     failed: bool,
     spans: Option<Vec<Span>>,
@@ -122,12 +124,12 @@ impl Core {
         // saved: a form changed to another server must not erase it (decision 159 erases a
         // secret asked for by another server, which a test, changing nothing, never does).
         // (a store that does not answer keeps none: the server asks, and the line says so)
-        let saved = (self.connection(draft.id))
+        let known = (self.connection(draft.id))
             .filter(|known| saved && known.server() == draft.server())
             .cloned();
         let secret = typed.or_else(|| {
             let slot = slot?;
-            book::recall(store.as_ref(), saved.as_ref()?, slot)
+            book::recall(store.as_ref(), known.as_ref()?, slot)
                 .ok()
                 .flatten()
         });
@@ -136,11 +138,12 @@ impl Core {
         if !self.component_ready(draft.kind()) {
             let os_message = self.env.os_message.clone();
             let refused = TrialFailure::Refused(Refusal::ComponentMissing);
-            let (line, spans) = failure_line(&draft, refused, &*os_message);
+            let (line, spans) = failure_line(&draft, saved, refused, &*os_message);
             self.sessions.trial = Some(Trial {
                 attempt,
                 line: Some(line),
                 connection: draft,
+                saved,
                 failed: true,
                 spans,
             });
@@ -155,6 +158,7 @@ impl Core {
                 self.sessions.trial = Some(Trial {
                     attempt,
                     connection: draft,
+                    saved,
                     line: Some(held_by_tabs(&server, user.as_deref())),
                     failed: true,
                     spans: None,
@@ -165,6 +169,7 @@ impl Core {
         self.sessions.trial = Some(Trial {
             attempt,
             connection: draft.clone(),
+            saved,
             line: None,
             failed: false,
             spans: None,
@@ -236,7 +241,10 @@ impl Core {
                 success_line(&trial.connection, &tried, session_account.as_deref()),
                 false,
             ),
-            Err(failure) => (failure_line(&trial.connection, failure, &*os_message), true),
+            Err(failure) => (
+                failure_line(&trial.connection, trial.saved, failure, &*os_message),
+                true,
+            ),
         };
         trial.line = Some(line);
         trial.spans = spans;
@@ -327,6 +335,7 @@ fn success_line(
 /// What a test that did not do says, with its pieces when it names an SMB server.
 fn failure_line(
     c: &Connection,
+    saved: bool,
     failure: TrialFailure,
     os_message: &dyn Fn(u32) -> String,
 ) -> (Alert, Option<Vec<Span>>) {
@@ -404,11 +413,11 @@ fn failure_line(
     let line = plain(&match refusal {
         Refusal::NeedsSecret { .. } => session::secret_asked(&name, slot, in_form),
         Refusal::SecretRefused => session::secret_refused(&name, slot),
-        Refusal::UnknownHost { .. } => session::tried_host_new(&name),
+        Refusal::UnknownHost { .. } => session::tried_host_new(&name, saved),
         // (a certificate FTPS or S3 refuses: the window of the pane asks, never « Tester »;
         // design-ux, acceptance 1.7)
         Refusal::Certificate(bad) if bad.trust_changed => session::tried_cert_changed(&name),
-        Refusal::Certificate(_) => session::tried_cert_new(&name),
+        Refusal::Certificate(_) => session::tried_cert_new(&name, saved),
         _ => session::tried_key_changed(&name),
     });
     (line, None)
