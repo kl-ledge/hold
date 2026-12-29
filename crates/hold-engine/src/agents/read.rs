@@ -381,7 +381,11 @@ pub(super) fn open(session: &Session, request: OpenRequest) -> Answer {
         return Err(STOPPED.into());
     }
     let opened = move |core: &mut Core| match core.agent_is_in(agent) {
-        true => (true, core.open_request(request)),
+        true => {
+            // (a hidden Hold this brings to the front: no news page over what is shown)
+            core.whats_new_wait();
+            (true, core.open_request(request))
+        }
         false => (false, Effects::default()),
     };
     let opened = agents.hub.intent_wait(opened).ok_or(CLOSING)?;

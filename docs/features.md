@@ -27,6 +27,7 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 | Barre des touches de fonction en bas (F3 à F8, Alt F4) : elle montre les touches en vigueur, seul endroit hors de Paramètres où des touches s'affichent ; elle peut être masquée | TC | 2 | proto |
 | Barre de raccourcis sous la barre de titre, à masquer dans Paramètres : des fonctions de Hold et des programmes, lancés avec le dossier ou les éléments du volet ; les programmes se trouvent aussi dans la palette ([spec](specs/2026-12-28-hold-raccourcis-design.md)) | TC | après 9 | proto |
 | Ligne de commande sous les volets, limitée à leur largeur ; Ctrl / y va, ou les lettres tapées avec le réglage `letters` | TC | 2 | proto |
+| « Quoi de neuf » : au premier démarrage après une mise à jour, une page montre une fois les nouveautés, un court clip et une ou deux phrases pour chacune ; à revoir depuis Paramètres › À propos ([spec](specs/2026-12-29-hold-quoi-de-neuf-design.md)) | Hold | suivant | proto |
 | Bouton Paramètres (engrenage) dans la barre de titre, Ctrl , | Hold | 6 | proto |
 | Look de Berth : palette « Établi » de Ledge, Geist, thème clair et sombre, fenêtre opaque | Hold | 1 | écran |
 

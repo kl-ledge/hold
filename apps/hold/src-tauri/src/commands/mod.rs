@@ -39,6 +39,7 @@ pub mod shortcuts;
 pub mod tabs;
 pub mod tags;
 pub mod update;
+pub mod whats_new;
 
 #[cfg(test)]
 mod allow_list;

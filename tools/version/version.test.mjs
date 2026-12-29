@@ -218,7 +218,7 @@ test("run bumps every file and lists commits since the last tag", (t) => {
   g("checkout", "-q", "main");
   g("merge", "-q", "--no-ff", "side", "-m", "Merge branch side");
 
-  const r = capture(dir, ["99.0.0"]);
+  const r = capture(dir, ["99.0.0", "--no-notes"]);
   assert.equal(r.code, 0, r.err);
   const files = Object.fromEntries(Object.values(FILES).map((p) => [p, readFileSync(join(dir, p), "utf8")]));
   assert.equal(currentVersion(files), "99.0.0");
@@ -237,7 +237,7 @@ test("run bumps every file and lists commits since the last tag", (t) => {
 test("run without a tag takes every commit", (t) => {
   const { dir, cleanup } = scratch();
   t.after(cleanup);
-  const r = capture(dir, ["99.0.0"]);
+  const r = capture(dir, ["99.0.0", "--no-notes"]);
   assert.equal(r.code, 0, r.err);
   assert.match(readFileSync(join(dir, "CHANGELOG.md"), "utf8"), /## 99\.0\.0 - 2026-12-09\n\n### Features\n\n- first\n/);
   assert.match(r.out, /since the start/);
@@ -281,7 +281,7 @@ test("a final release skips pre-release tags; a pre-release does not", (t) => {
   assert.doesNotMatch(changelog.slice(0, changelog.indexOf(`## ${currentVersion(repoFiles())} `)), /before the rc/);
 
   g("checkout", "-q", "--", ".");
-  const final = capture(dir, ["99.0.0"]);
+  const final = capture(dir, ["99.0.0", "--no-notes"]);
   assert.equal(final.code, 0, final.err);
   changelog = readFileSync(join(dir, "CHANGELOG.md"), "utf8");
   assert.match(final.out, /since v0\.0\.1\./);
@@ -294,5 +294,107 @@ test("run rejects a leading v with a clear message", (t) => {
   const r = capture(dir, ["v99.0.0"]);
   assert.equal(r.code, 2);
   assert.match(r.err, /without the v \("99\.0\.0"\)/);
+  assert.equal(g("status", "--porcelain").trim(), "");
+});
+
+const NEWS = "apps/hold/whats-new/99.0.0";
+
+/** A scratch repo whose commits since the last final release are `subjects`. */
+function released(t, ...subjects) {
+  const repo = scratch();
+  t.after(repo.cleanup);
+  repo.g("tag", "-a", "v0.0.1", "-m", "tag");
+  for (const subject of subjects) repo.g("commit", "-q", "--allow-empty", "-m", subject);
+  return repo;
+}
+
+/** Commits the news of 99.0.0, with the files of its one feature, or without those `missing`. */
+function addNews({ dir, g }, missing = []) {
+  const folder = join(dir, NEWS);
+  mkdirSync(folder, { recursive: true });
+  const feature = { id: "demo", seconds: 5, title: "Titre", text: "Texte." };
+  writeFileSync(join(folder, "notes.json"), JSON.stringify({ version: "99.0.0", features: [feature] }));
+  for (const file of ["demo.webm", "demo.webp"]) if (!missing.includes(file)) writeFileSync(join(folder, file), "x");
+  g("add", ".");
+  g("commit", "-q", "-m", "chore: clips");
+}
+
+test("a final release with a feature and no news is refused before anything is written", (t) => {
+  for (const subject of ["feat: a", "feat(shell): a", "feat!: a", "feat(shell)!: a"]) {
+    const { dir, g } = released(t, subject, "fix: b");
+    const r = capture(dir, ["99.0.0"]);
+    assert.equal(r.code, 1, subject);
+    assert.equal(
+      r.err,
+      `release-version: 99.0.0 has new features but no ${NEWS}.\n` +
+        "Film their clips there (CONTRIBUTING.md), or pass --no-notes if nobody will see the feature.",
+    );
+    assert.equal(r.out, "");
+    assert.equal(g("status", "--porcelain").trim(), "", subject);
+  }
+});
+
+test("a final release with its news goes through", (t) => {
+  const repo = released(t, "feat: a");
+  addNews(repo);
+  const r = capture(repo.dir, ["99.0.0"]);
+  assert.equal(r.code, 0, r.err);
+});
+
+test("a final release whose news are not whole is refused, the problem named", (t) => {
+  // (a folder is checked even when no commit is a feature)
+  for (const subject of ["feat: a", "fix: b"]) {
+    const repo = released(t, subject);
+    addNews(repo, ["demo.webp"]);
+    const r = capture(repo.dir, ["99.0.0"]);
+    assert.equal(r.code, 1, subject);
+    assert.equal(r.err, `release-version: ${NEWS} is not ready:\n  99.0.0/demo.webp is missing\nFix them, or pass --no-notes.`);
+    assert.equal(repo.g("status", "--porcelain").trim(), "", subject);
+    assert.equal(capture(repo.dir, ["99.0.0", "--no-notes"]).code, 0, subject);
+  }
+});
+
+test("--no-notes releases a feature without news", (t) => {
+  const { dir } = released(t, "feat: a");
+  const r = capture(dir, ["99.0.0", "--no-notes"]);
+  assert.equal(r.code, 0, r.err);
+});
+
+test("no news are asked of fixes, nor of the word feat elsewhere", (t) => {
+  const { dir } = released(t, "fix: a feat: of no kind", "docs(feat): b", "feature: c", "chore: feat", "Feat of arms");
+  const r = capture(dir, ["99.0.0"]);
+  assert.equal(r.code, 0, r.err);
+});
+
+test("a feature already in a final release asks for nothing", (t) => {
+  const { dir, g } = released(t, "feat: a");
+  g("tag", "-a", "v0.0.2", "-m", "tag");
+  g("commit", "-q", "--allow-empty", "-m", "fix: b");
+  const r = capture(dir, ["99.0.0"]);
+  assert.equal(r.code, 0, r.err);
+});
+
+test("a pre-release is never held back", (t) => {
+  const repo = released(t, "feat: a");
+  addNews(repo, ["demo.webm"]);
+  const r = capture(repo.dir, ["99.0.0-rc.1"]);
+  assert.equal(r.code, 0, r.err);
+});
+
+test("an unknown option after a version is refused and writes nothing", (t) => {
+  const { dir, g } = released(t, "fix: a");
+  const r = capture(dir, ["99.0.0", "--force"]);
+  assert.equal(r.code, 2);
+  assert.match(r.err, /usage: pnpm release-version <x\.y\.z> \[--no-notes\] \| --check/);
+  assert.equal(g("status", "--porcelain").trim(), "");
+});
+
+test("--no-notes goes with a version, and after it", (t) => {
+  const { dir, g } = released(t, "fix: a");
+  for (const args of [["--no-notes"], ["--check", "--no-notes"], ["--no-notes", "99.0.0"], ["--no-notes", "--no-notes"]]) {
+    const r = capture(dir, args);
+    assert.equal(r.code, 2, args.join(" "));
+    assert.match(r.err, /usage: pnpm release-version <x\.y\.z> \[--no-notes\] \| --check/, args.join(" "));
+  }
   assert.equal(g("status", "--porcelain").trim(), "");
 });

@@ -50,6 +50,7 @@ impl Core {
             self.show(p, t, &mut fx);
         }
         self.check_shortcuts(&mut fx);
+        self.whats_new.start();
         fx
     }
 
@@ -67,7 +68,9 @@ impl Core {
     /// list shows, for PgUp and PgDn; `columns` how many tiles a line of the Icons view
     /// holds, for ↑ and ↓ there. While the viewer is open, only its own keys act; while Alt
     /// F7's window is, none: it has its own (« Rechercher », « Annuler »). « Comparer les
-    /// dossiers » takes none either, but for the viewer F3 opens above it.
+    /// dossiers » takes none either, but for the viewer F3 opens above it. Nor does anything
+    /// while the « Quoi de neuf » page is open, but quitting: the page stays open, for the next
+    /// start to show it again.
     pub fn act(&mut self, action: Action, page_rows: u32, columns: u32) -> Effects {
         let compare = self.compare.is_some() && !self.viewing();
         if self.advanced.is_some()
@@ -75,6 +78,7 @@ impl Core {
             || compare
             || self.link.is_some()
             || self.shortcut_open()
+            || (self.whats_new.view.open.is_some() && action != Action::Quit)
         {
             return Effects::default();
         }

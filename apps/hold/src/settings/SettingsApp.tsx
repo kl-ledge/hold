@@ -28,6 +28,7 @@ export function SettingsApp() {
       keymap={snapshot.keymap}
       pane={pane}
       update={snapshot.update}
+      latest={snapshot.whatsNew.latest}
       connections={snapshot.connections}
       offered={snapshot.offeredKinds}
       openIn={openIn}

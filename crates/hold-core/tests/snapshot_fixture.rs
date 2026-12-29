@@ -24,6 +24,7 @@ use hold_core::settings::{PaneSession, Session, Settings, TabSession};
 use hold_core::sort::{SortDir, SortKey, SortSpec};
 use hold_core::state::{AgentSync, Content, Core, Env, ToDelete, View};
 use hold_core::update::UpdateView;
+use hold_core::whats_new::{Feature, Notes, Origin};
 
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -52,7 +53,7 @@ fn check(path: &Path, got: &str) {
 /// Two tabs, the first locked; the second on `D:\Projets\berth`, listed, its cursor on the
 /// folder `src`, with an alert left by a folder it could not enter; two drives; Hold 0.2.0
 /// downloaded and ready to install; a group of favourites holding the second tab's folder,
-/// and a favourite.
+/// and a favourite; release notes to show again, none open.
 fn state() -> Core {
     let tab = |path: &str, locked| TabSession {
         path: path.into(),
@@ -88,6 +89,17 @@ fn state() -> Core {
         ..Settings::default()
     };
     let mut core = Core::new(settings, PathBuf::from(r"C:\Users\moi"), Env::plain());
+    // (settings not kept: the notes to show again, and no page open)
+    let notes = Notes {
+        version: "0.2.0".into(),
+        features: vec![Feature {
+            id: "exemple".into(),
+            seconds: 20,
+            title: "Une nouveauté".into(),
+            text: "Ce qu'elle fait, en une phrase.".into(),
+        }],
+    };
+    core.whats_new_from(&[notes], "0.2.0", Origin::NotKept);
     let fx = core.start();
     let job = &fx.list[0];
     let at = 1_766_244_780_000;

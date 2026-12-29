@@ -203,6 +203,8 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     sidebar: fixture.sidebar,
     keymap: fixture.keymap,
     update: UPDATES[update],
+    // « Quoi de neuf » closed, no notes to show again
+    whatsNew: { open: null, latest: null },
     // lot 3: no operation, no window (the lot 3 states put theirs with `ops3`)
     // (lot 8: no copy cut short; Rust's fixture has them once PR 12 lands)
     ops: { cut: [], cutNote: null, ...fixture.ops },
@@ -3694,18 +3696,19 @@ LOT6["comparer-confirmation"] = confirming;
 LOT6["comparer-distant"] = (s) => comparingServer(s);
 LOT6["comparer-distant-lecture"] = (s) =>
   comparingServer(s, { busy: "Comparaison… 1 240 fichiers lus · dates lues sur sauvegardes : 318 sur 1 204", end: null });
-LOT6["comparer-distant-contenu"] = (s) =>
-  comparingServer(s, {
-    options: { subfolders: true, contents: true, ignoreDate: false, asymmetric: false },
-    busy: "Noms et tailles lus. En attente de votre accord pour le contenu.",
-    end: null,
-    download: {
-      lead: "Pour comparer le contenu, Hold télécharge depuis sauvegardes les fichiers de même taille des deux côtés :",
-      amount: "2 fichiers, 2,9 Mo.",
-      warning: "Ils sont lus puis jetés : rien n’est gardé sur ce PC. Le fournisseur S3 peut facturer ce transfert.",
-      button: "Télécharger 2,9 Mo et comparer",
-    },
-  });
+/** « Par contenu » checked: what it would download from the server, asked first. */
+const ASKING = {
+  options: { subfolders: true, contents: true, ignoreDate: false, asymmetric: false },
+  busy: "Noms et tailles lus. En attente de votre accord pour le contenu.",
+  end: null,
+  download: {
+    lead: "Pour comparer le contenu, Hold télécharge depuis sauvegardes les fichiers de même taille des deux côtés :",
+    amount: "2 fichiers, 2,9 Mo.",
+    warning: "Ils sont lus puis jetés : rien n’est gardé sur ce PC. Le fournisseur S3 peut facturer ce transfert.",
+    button: "Télécharger 2,9 Mo et comparer",
+  },
+};
+LOT6["comparer-distant-contenu"] = (s) => comparingServer(s, ASKING);
 const COMPARE_STATES = ["comparer", "comparer-asymetrique", "comparer-confirmation"];
 for (const name of [...COMPARE_STATES, "comparer-distant", "comparer-distant-lecture", "comparer-distant-contenu"])
   for (const size of [
@@ -3812,3 +3815,109 @@ LOT6["fichiers-distant-lecture"] = (s) =>
 const FILE_STATES = ["fichiers-differences", "fichiers-non-texte", "fichiers-modifie", "fichiers-identiques", "fichiers-trop-gros"];
 for (const name of [...FILE_STATES, "fichiers-distant", "fichiers-distant-lecture"])
   STATES.push({ name, state: "normal", split: true, ops6: name, size: [1180, 760] });
+
+// « Quoi de neuf » open at start (mockup docs/mockups/quoi-de-neuf), on the notes and the clips of this Hold: « La vidéo ne
+// se lit pas » without its clips; several versions, the older one made up; a single new thing; the smallest window
+// (the newest there are, whatever their version: the clips the page plays go by it, and invented notes would have none)
+const NEWS_FOLDER = path.join(root, "apps/hold/whats-new");
+const NEWEST = fs.readdirSync(NEWS_FOLDER).sort((a, b) => b.localeCompare(a, "en", { numeric: true }))[0];
+const NEWS = require(path.join(NEWS_FOLDER, NEWEST, "notes.json"));
+const OLDER = {
+  version: "0.11.0",
+  features: [
+    {
+      id: "raccourcis",
+      seconds: 11,
+      title: "La barre de raccourcis",
+      text: "Sous la barre de titre, vos fonctions de Hold et vos programmes à un clic. Ajoutez-en avec « + », ou déposez un programme sur la barre.",
+    },
+  ],
+};
+LOT6.nouveautes = (s) => (s.whatsNew = { open: { from: null, notes: [NEWS] }, latest: NEWS });
+LOT6["nouveautes-versions"] = (s) => (s.whatsNew = { open: { from: "0.10.0", notes: [NEWS, OLDER] }, latest: NEWS });
+LOT6["nouveautes-une"] = (s) => (s.whatsNew = { open: { from: null, notes: [OLDER] }, latest: OLDER });
+for (const name of ["nouveautes", "nouveautes-versions", "nouveautes-une"]) STATES.push({ name, state: "normal", split: true, ops6: name });
+STATES.push({ name: "nouveautes-etroite", state: "normal", ops6: "nouveautes", size: [720, 420] });
+// Paramètres › À propos with those notes (captures `a-propos`, 1180 × 720), then their page opened again (`rouverte`)
+LOT6["a-propos-nouveautes"] = (s) => (s.whatsNew = { open: null, latest: NEWS });
+const about = { state: "normal", ops6: "a-propos-nouveautes", settingsSection: "À propos", size: [1180, 720] };
+STATES.push({ ...about, name: "parametres-a-propos-nouveautes" });
+STATES.push({ ...about, name: "parametres-rouverte", settingsAct: { click: '[data-row="news"] button' } });
+
+// ---- The windows filmed for « Quoi de neuf » (tools/whats-new/record.mjs, the stories of apps/hold/whats-new) ----
+/** « Tous les fichiers, sans les dossiers », step by step: `D:\Factures`, read flat, listed, three files marked, copied. */
+const FILMED_FLAT = ["dossier", "lecture", "liste", "marque-1", "marque-2", "marque-3", "copier", "copie"];
+/** The three files marked, in the list by name (`aplatcopier`): two contracts, the washing machine. */
+const FILMED_MARKS = [14, 15, 16];
+FILMED_FLAT.forEach((step, at) => {
+  LOT5[`film-${step}`] = (s) => {
+    const [left, right] = s.panes;
+    const pages = step === "copier" ? LOT5.aplatcopier(s) : flatView(s);
+    const { rows, folders } = pages[left.tab.id];
+    // (each step is a new list for the view: it asks for its rows)
+    left.tab = { ...left.tab, generation: left.tab.generation + at, cursorName: null, history: [], favorite: false };
+    if (step === "dossier") {
+      const list = [up, D("2024", "02/01/2025 10:20"), D("2025", "03/01/2026 09:02"), D("2026", "28/08/2026 19:05")].map((r) =>
+        withKey(r, "details"),
+      );
+      list.push(...rows.filter((_, i) => folders[i][0] === ""));
+      left.tab = { ...left.tab, flat: null, parentRow: true, rowCount: list.length, received: list.length, cursor: 1 };
+      left.tab.summary = `3 dossiers · 2 fichiers, 413,1${NBSP}Ko`;
+      return { [left.tab.id]: { rows: list } };
+    }
+    if (step === "lecture") {
+      // (the four folders read first: « 7 fichiers dans 4 dossiers »)
+      const read = rows.map((row, i) => [row, folders[i]]).filter(([, [dir]]) => dir === "" || dir.startsWith("2024"));
+      left.tab = { ...left.tab, rowCount: read.length, received: read.length, summary: "7 fichiers" };
+      left.tab.flat = { ...left.tab.flat, title: "Lecture…", status: "7 fichiers dans 4 dossiers", hint: "Échap arrête", reading: true };
+      s.prompt = "D:\\Factures\\2024\\Énergie>";
+      return { [left.tab.id]: { rows: read.map(([row]) => row), folders: read.map(([, dir]) => dir) } };
+    }
+    // the marks, one more at each step, gone once the copy starts; the prompt is the folder of the file under the cursor
+    const marks = step === "copier" ? 3 : Number(/^marque-(\d)$/.exec(step)?.[1] ?? 0);
+    const cursor = step === "copie" ? FILMED_MARKS[2] : marks ? FILMED_MARKS[marks - 1] : 0;
+    for (const i of FILMED_MARKS.slice(0, marks)) rows[i] = rows[i].map((v, k) => (k === 6 ? v | MARKED : v));
+    left.tab = { ...left.tab, cursor, marked: marks };
+    if (marks) {
+      const counted = marks === 1 ? "1 marqué" : `${marks} marqués`;
+      left.tab.flat = { ...left.tab.flat, status: `19 fichiers dans 10 dossiers · ${counted}` };
+      left.tab.summary = `19 fichiers · ${counted}, ${[`640${NBSP}Ko`, `1,3${NBSP}Mo`, `2,5${NBSP}Mo`][marks - 1]}`;
+    }
+    s.prompt = `${folders[cursor][1]}>`;
+    if (step !== "copie") return pages;
+    // the subfolders made again in the other pane
+    const there = rightPane("details");
+    const list = Array.from({ length: there.pane.tab.rowCount }, (_, i) => there.rows(i));
+    list.splice(1, 0, ...["2025", "2026"].map((name) => withKey(D(name, "29/12/2026 10:12"), "details")));
+    const counts = { rowCount: list.length, received: list.length, cursor: right.tab.cursor + 2, summary: `5 dossiers · 3 fichiers, 49,6${NBSP}Mo` };
+    right.tab = { ...right.tab, ...counts, generation: right.tab.generation + 1 };
+    return { ...pages, [right.tab.id]: { rows: list } };
+  };
+  STATES.push({ name: `film-aplat-${step}`, state: "normal", split: true, ops5: `film-${step}`, size: [1160, 600] });
+});
+/** « Vos connexions rangées en dossiers »: two connections in no folder yet, one in `Travail / Serveurs`. */
+LOT6["film-connexions"] = (s) => {
+  LOT6["reglages-connexions"](s);
+  const { list, bastions } = s.connections;
+  const named = (id, name, group, address) => ({ ...list[0], id, name, group, address, via: null });
+  s.connections.list = [
+    named("c20", "srv-recette", null, "alice@srv-recette.exemple.lan"),
+    { ...named("c21", "documents", null, "s3://documents-exemple"), kind: "s3" },
+    list[0],
+  ];
+  s.connections.groups = ["Travail", "Travail/Serveurs"];
+  s.connections.bastions = [{ ...bastions[0], usedBy: ["c1"] }, bastions[1]];
+  // (its page is opened once it is in the folder the clip makes)
+  s.connectionForms.c20 = {
+    ...s.connectionForms.c1,
+    id: "c20",
+    name: "srv-recette",
+    group: "Clients/Recette",
+    user: "alice",
+    host: "srv-recette.exemple.lan",
+  };
+};
+const filmed = { state: "normal", settingsSection: "Connexions" };
+STATES.push({ ...filmed, name: "film-connexions", ops6: "film-connexions", size: [1116, 700] });
+STATES.push({ ...filmed, name: "film-bastion", ops6: "reglages-bastions", size: [1116, 800] });
+STATES.push({ ...filmed, name: "film-parametres", ops6: "general", settingsSection: "Général", size: [864, 540] });

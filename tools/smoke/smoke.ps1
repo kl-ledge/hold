@@ -89,6 +89,7 @@ function Step([string]$Name, [scriptblock]$Body) {
 . (Join-Path $PSScriptRoot 'dnd.ps1')
 . (Join-Path $PSScriptRoot 'player.ps1')
 . (Join-Path $PSScriptRoot 'links.ps1')
+. (Join-Path $PSScriptRoot 'news.ps1')
 . (Join-Path $PSScriptRoot 'installer.ps1')
 . (Join-Path $PSScriptRoot 'limit.ps1')
 
@@ -492,14 +493,17 @@ try {
     $RightBefore = @(Get-Tree $F.Right)
     $AppData = Join-Path $Work 'appdata'
     New-Item -ItemType Directory -Force (Join-Path $AppData 'Hold') | Out-Null
-    @{
+    $FirstSettings = @{
         version = 2
         window  = @{ x = 10; y = 10; width = [math]::Min(1180, $screen[0] - 20); height = [math]::Min(820, $screen[1] - 70); maximized = $false }
         session = @{
             split = $true; activePane = 0
             panes = @(@{ active = 0; tabs = @(@{ path = $F.Left }) }, @{ active = 0; tabs = @(@{ path = $F.Right }) })
         }
-    } | ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8NoBOM (Join-Path $AppData 'Hold\settings.json')
+    }
+    # (no Hold is that new: « Quoi de neuf » does not open over the checks and take their keys. Hold keeps the field in
+    # what it writes, so the later starts on these settings, or on a copy of them, have it too)
+    ConvertTo-Json -Depth 8 ($FirstSettings + @{ lastSeenVersion = '999.0.0' }) | Set-Content -Encoding utf8NoBOM (Join-Path $AppData 'Hold\settings.json')
 
     Step 'both panes list their folder' {
         Start-DrivenHold 'driven' $AppData
@@ -1073,6 +1077,9 @@ try {
         Assert-NoPanic
     }
     Stop-Leftover
+
+    # ---- « Quoi de neuf », on settings without the field ----
+    Test-News $Exe $Repo $Work $FirstSettings
 
     # ---- Windows shuts down ----
     # (its messages, sent to Hold's windows: the runner itself cannot be shut down)

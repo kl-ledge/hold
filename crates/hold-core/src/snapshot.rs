@@ -43,6 +43,8 @@ pub struct Snapshot {
     pub keymap: Vec<KeyBinding>,
     /// Where Hold's own update stands: the title bar's « Mise à jour prête » pill.
     pub update: UpdateView,
+    /// « Quoi de neuf »: the page open at start, and the notes to show again.
+    pub whats_new: crate::state::WhatsNewView,
     /// The command line's prompt: the active pane's folder and `>` (`D:\Projets\berth>`).
     pub prompt: String,
     /// Where letters typed in a pane go (`letters` in `settings.json`).
@@ -813,6 +815,7 @@ impl Core {
             show_hidden: self.show_hidden,
             keymap: self.keymap.clone(),
             update: self.update.clone(),
+            whats_new: self.whats_new.view.clone(),
             prompt: {
                 let tab = self.tab(ap, at);
                 let dir = tab.results_folder();

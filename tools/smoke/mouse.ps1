@@ -3,8 +3,9 @@
 #
 # Ctrl held during a drag is not driven here: the page's tests cover it (lib/dragSelect.test.ts).
 
-# Where on the screen the page's element $Selector has its middle, or the row named $Row in it.
-function Get-ScreenPoint([string]$Selector, [string]$Row) {
+# Where on the screen the page's element $Selector has its middle, or the row named $Row in it; $Across: at this share of
+# its width instead.
+function Get-ScreenPoint([string]$Selector, [string]$Row, [double]$Across = 0.5) {
     $r = Read-Page @"
 (() => {
     const box = document.querySelector('$Selector');
@@ -12,12 +13,12 @@ function Get-ScreenPoint([string]$Selector, [string]$Row) {
     const e = name ? [...(box?.querySelectorAll('[role="option"]') ?? [])].find((o) => o.querySelector('.hold-row-name')?.textContent === name) : box;
     if (!e) return null;
     const r = e.getBoundingClientRect();
-    return { x: r.x + r.width / 2, y: r.y + r.height / 2, s: devicePixelRatio };
+    return { x: r.x, y: r.y + r.height / 2, w: r.width, s: devicePixelRatio };
 })()
 "@
     if (-not $r) { throw "nothing in the page is « $Selector » $(if ($Row) { "with the row « $Row »" })" }
     $o = [Desk]::Client($script:Window)
-    [pscustomobject]@{ X = [int]($o.X + $r.x * $r.s); Y = [int]($o.Y + $r.y * $r.s) }
+    [pscustomobject]@{ X = [int]($o.X + ($r.x + $r.w * $Across) * $r.s); Y = [int]($o.Y + $r.y * $r.s) }
 }
 
 # A real press reaches what is under the pointer: Hold's window, in front, and nothing over it.

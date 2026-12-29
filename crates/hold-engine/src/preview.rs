@@ -18,7 +18,7 @@
 mod media;
 mod pdf_gate;
 
-pub use media::{CHUNK, MediaAnswer, MediaFile, MediaRespond, byte_range};
+pub use media::{CHUNK, MediaAnswer, MediaFile, MediaRespond, Portion, byte_range, portion};
 pub use pdf_gate::{FileId, PdfGate, Refused, Turn};
 
 use std::any::Any;

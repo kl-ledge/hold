@@ -999,6 +999,34 @@ export type UpdateView =
   | { state: "installing"; version: string }
   | { state: "failed" };
 
+/** One new thing of a version: its clip and the words under it. */
+export interface WhatsNewFeature {
+  /** The name of the clip's files, unique in its version. */
+  id: string;
+  /** How long the clip lasts. */
+  seconds: number;
+  /** The title. */
+  title: string;
+  /** One or two sentences. */
+  text: string;
+}
+
+/** The release notes of one version. */
+export interface WhatsNewNotes {
+  /** The version they are for. */
+  version: string;
+  /** Its new things, in the order they are shown. */
+  features: WhatsNewFeature[];
+}
+
+/** « Quoi de neuf »: the page open at start, and the notes to show again by hand. */
+export interface WhatsNewView {
+  /** The page open at start, newest notes first; `from` is the version last seen, given with several. */
+  open: { from: string | null; notes: WhatsNewNotes[] } | null;
+  /** The newest notes of this Hold; `null` without any. */
+  latest: WhatsNewNotes | null;
+}
+
 /** Everything the views render. */
 export interface Snapshot {
   /** The panes shown, left to right: one, or two with `split`. */
@@ -1015,6 +1043,8 @@ export interface Snapshot {
   keymap: KeyBinding[];
   /** Where Hold's own update stands. */
   update: UpdateView;
+  /** « Quoi de neuf ». */
+  whatsNew: WhatsNewView;
   /** The command line's prompt: the active pane's folder and `>`. */
   prompt: string;
   /** Where letters typed in a pane go: the quick filter, the command line, or the quick jump. */
