@@ -54,3 +54,4 @@ pub mod tags;
 pub mod terminal;
 pub mod treemap;
 pub mod update;
+pub mod whats_new;

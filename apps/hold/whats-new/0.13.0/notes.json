@@ -1,0 +1,17 @@
+{
+  "version": "0.13.0",
+  "features": [
+    {
+      "id": "comparer",
+      "seconds": 13,
+      "title": "Comparer avec un serveur",
+      "text": "« Comparer les dossiers » et « Comparer les fichiers » lisent aussi le SFTP, le FTP et S3. Rien n’est écrit sur le serveur."
+    },
+    {
+      "id": "bastion",
+      "seconds": 20,
+      "title": "Un serveur derrière un bastion SSH",
+      "text": "Dans une connexion SFTP, « Passer par » choisit un bastion ou en ajoute un. Le terminal (Ctrl Alt T) passe par le même chemin."
+    }
+  ]
+}
