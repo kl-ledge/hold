@@ -64,22 +64,8 @@ vi.mock("../lib/ipc", () => ({
   },
 }));
 
-const {
-  ftpCompose,
-  ftpName,
-  ftpParse,
-  portRefusal,
-  PORT_REFUSAL,
-  sftpName,
-  sftpCompose,
-  sftpParse,
-  ConnectionsSection,
-  CONNECTIONS_LEAD,
-  CONNECTIONS_LEAD_SHOWN,
-  chooseText,
-  cardsOf,
-  smbName,
-} = await import("./connections");
+const { ftpCompose, ftpName, ftpParse, portRefusal, PORT_REFUSAL, sftpName, sftpCompose, sftpParse, smbName } = await import("./connectionDraft");
+const { ConnectionsSection, CONNECTIONS_LEAD, CONNECTIONS_LEAD_SHOWN, chooseText, cardsOf } = await import("./connections");
 
 const connections: ConnectionsView = {
   list: [
