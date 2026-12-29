@@ -96,6 +96,7 @@ fn main() {
             commands::remote::connection_test,
             commands::remote::connection_test_clear,
             commands::bastions::connection_route,
+            commands::bastions::bastion_route,
             commands::bastions::bastion_form,
             commands::bastions::bastion_create,
             commands::bastions::bastion_apply,

@@ -2,6 +2,20 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
+## Unreleased
+
+A bastion or an SFTP server that `ssh` reaches through a company's proxy opens in Hold too.
+
+Tried: the tests on Linux; on a real Windows PC, a small program using Hold's SSH code signed in to a real bastion through `connect.exe` and an HTTP proxy. Not tried by hand in Hold's window.
+
+### Features
+
+- the `ProxyCommand` of `~/.ssh/config` is followed, for a bastion and for an SFTP server; it was ignored, and the host reached directly. Hold starts the program written there, as `ssh` does, and the form names it. Give the host by its name in that file, not by its address
+
+### Known limits
+
+- a `ProxyCommand` that needs a shell (a pipe, a redirection, a `.bat` file) is refused; the host was tried directly before
+
 ## 0.12.0 - 2026-12-29
 
 An SFTP connection can go through an SSH bastion, and folders and files can be compared with a server.

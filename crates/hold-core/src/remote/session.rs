@@ -121,6 +121,19 @@ pub enum Refusal {
     /// The `ProxyJump` of `~/.ssh/config` does not read, or names what Hold will not hand to
     /// `ssh`: nothing was tried.
     ProxyJumpUnread,
+    /// The `ProxyCommand` of `~/.ssh/config` does not read, or asks what Hold does not do:
+    /// nothing was tried.
+    ProxyCommandUnread,
+    /// The program of the `ProxyCommand` did not start: it is not there.
+    ProxyCommandMissing {
+        /// Its file name (`connect.exe`): never its arguments.
+        program: String,
+    },
+    /// The program of the `ProxyCommand` ended before the server said anything.
+    ProxyCommandEnded {
+        /// Its file name (`connect.exe`): never its arguments.
+        program: String,
+    },
 }
 
 /// « Ce serveur ne propose pas le chiffrement. » (spec, « Certificats TLS »).
@@ -436,6 +449,19 @@ pub fn refusal_alert(refusal: &Refusal, connection: &Connection) -> Option<Alert
         ),
         Refusal::ManyBastions => alert(&many_bastions(&name), String::new(), String::new()),
         Refusal::ProxyJumpUnread => alert(&proxy_jump_unread(&name), String::new(), String::new()),
+        Refusal::ProxyCommandUnread => {
+            alert(&proxy_command_unread(&name), String::new(), String::new())
+        }
+        Refusal::ProxyCommandMissing { program } => alert(
+            &format!("Le programme {}.", program_missing(program)),
+            String::new(),
+            String::new(),
+        ),
+        Refusal::ProxyCommandEnded { program } => alert(
+            &format!("Le programme {}.", program_ended(program)),
+            String::new(),
+            String::new(),
+        ),
         Refusal::BastionGone => alert(
             &format!(
                 "Le bastion de {name} n'existe plus : choisissez-en un autre dans la connexion."
@@ -477,6 +503,13 @@ fn bastion_alert(name: &str, address: &str, refusal: &Refusal) -> Option<Alert> 
         Refusal::KeyNotFound { path } => {
             alert(format!("Clé du bastion {name} introuvable : "), path, "")
         }
+        Refusal::ProxyCommandUnread => alert(proxy_command_unread(name), "", ""),
+        Refusal::ProxyCommandMissing { program } => {
+            alert(not_reached(name, &program_missing(program)), "", "")
+        }
+        Refusal::ProxyCommandEnded { program } => {
+            alert(not_reached(name, &program_ended(program)), "", "")
+        }
         _ => return None,
     })
 }
@@ -505,6 +538,22 @@ fn many_bastions(name: &str) -> String {
 
 fn proxy_jump_unread(name: &str) -> String {
     format!("Le ProxyJump de {name} dans ~/.ssh/config n'est pas lisible.")
+}
+
+fn proxy_command_unread(name: &str) -> String {
+    format!("Le ProxyCommand de {name} dans ~/.ssh/config n'est pas lisible.")
+}
+
+fn program_missing(program: &str) -> String {
+    format!("{program}, demandé par ~/.ssh/config, est introuvable")
+}
+
+fn program_ended(program: &str) -> String {
+    format!("{program}, demandé par ~/.ssh/config, s'est arrêté avant la connexion")
+}
+
+fn not_reached(bastion: &str, why: &str) -> String {
+    format!("Le bastion {bastion} n'a pas été joint : le programme {why}.")
 }
 
 /// What the person is asked for a secret (« Se connecter à vps-prod »): what did not do, then
@@ -937,6 +986,29 @@ mod tests {
             said(&Refusal::ProxyJumpUnread).0,
             "Le ProxyJump de srv-interne dans ~/.ssh/config n'est pas lisible."
         );
+        // the program of a ProxyCommand, for the server then for the bastion
+        let program = || "connect.exe".to_string();
+        for (refusal, server, bastion) in [
+            (
+                Refusal::ProxyCommandUnread,
+                "Le ProxyCommand de srv-interne dans ~/.ssh/config n'est pas lisible.",
+                "Le ProxyCommand de Bastion prod dans ~/.ssh/config n'est pas lisible.",
+            ),
+            (
+                Refusal::ProxyCommandMissing { program: program() },
+                "Le programme connect.exe, demandé par ~/.ssh/config, est introuvable.",
+                "Le bastion Bastion prod n'a pas été joint : le programme connect.exe, demandé par ~/.ssh/config, est introuvable.",
+            ),
+            (
+                Refusal::ProxyCommandEnded { program: program() },
+                "Le programme connect.exe, demandé par ~/.ssh/config, s'est arrêté avant la connexion.",
+                "Le bastion Bastion prod n'a pas été joint : le programme connect.exe, demandé par ~/.ssh/config, s'est arrêté avant la connexion.",
+            ),
+        ] {
+            assert_eq!(said(&refusal).0, server);
+            assert_eq!(said(&at(refusal.clone())).0, bastion);
+            assert_eq!(bastion_tried("Bastion prod", "", &refusal).text(), bastion);
+        }
         // what a window asks, of the bastion as of the server
         for asked in [
             Refusal::NeedsSecret { tried: None },

@@ -21,8 +21,8 @@ use crate::remote::connection::Field;
 use crate::remote::route::alone;
 use crate::remote::ssh_config::host_config;
 use crate::remote::{
-    Bastion, BastionId, Connection, ConnectionId, FieldError, Hop, Refusal, RemoteKind, Secret,
-    SecretSlot, bastion, session,
+    Bastion, BastionId, Connection, ConnectionId, ConnectionSettings, FieldError, Hop, Refusal,
+    RemoteKind, Secret, SecretSlot, bastion, program_to, session,
 };
 
 /// The bastion of a connection is no longer in the list.
@@ -59,17 +59,19 @@ pub struct BastionTrialView {
     pub question: Option<RemoteQuestion>,
 }
 
-/// Which way a connection goes, for « Passer par ». Both empty: directly, or by the bastion
-/// chosen.
+/// Which way a connection or a bastion goes, for its form. All empty: directly, or by the
+/// bastion chosen.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RouteView {
     /// The bastion of the `ProxyJump` of `~/.ssh/config` (`rebond.exemple.fr`), followed as no
     /// other was chosen.
     pub jump: Option<String>,
+    /// The program of the `ProxyCommand` of `~/.ssh/config` (`connect.exe`), which reaches it.
+    pub program: Option<String>,
     /// Why it goes nowhere, under the field, in the words of a connection that did not open:
-    /// the bastion chosen is gone, `~/.ssh/config` asks for several, or its `ProxyJump` does
-    /// not read.
+    /// the bastion chosen is gone, `~/.ssh/config` asks for several, or its `ProxyJump` or
+    /// `ProxyCommand` does not read.
     pub line: Option<String>,
 }
 
@@ -296,9 +298,19 @@ impl Core {
     /// by the form, never for a snapshot.
     pub fn connection_route(&self, draft: &Connection) -> RouteView {
         let nothing = RouteView::default();
-        match self.route_of(draft) {
-            Ok(None) => nothing,
-            Ok(Some(hop)) => RouteView {
+        let direct = || match &draft.settings {
+            ConnectionSettings::Sftp {
+                host, port, user, ..
+            } => program_to(host, *port, user, &(self.env.ssh_config)()),
+            _ => Ok(None),
+        };
+        let way = (self.route_of(draft)).and_then(|hop| match hop {
+            Some(hop) => Ok((Some(hop), None)),
+            None => Ok((None, direct()?)),
+        });
+        match way {
+            Ok((None, program)) => RouteView { program, ..nothing },
+            Ok((Some(hop), _)) => RouteView {
                 jump: (hop.id.is_none()).then(|| bastion::address(&hop.user, &hop.host, hop.port)),
                 ..nothing
             },
@@ -306,6 +318,34 @@ impl Core {
                 line: session::refusal_alert(&refusal, draft).map(|alert| alert.text()),
                 ..nothing
             },
+        }
+    }
+
+    /// Which way `draft`, a bastion's form saved or not, is reached; nothing of an address that
+    /// does not read. Reads `~/.ssh/config`, as [`Self::connection_route`].
+    pub fn bastion_route(&self, draft: &BastionDraft) -> RouteView {
+        let b = &draft.bastion;
+        if draft.refusal.is_some() {
+            return RouteView::default();
+        }
+        let config = (self.env.ssh_config)();
+        let way =
+            alone(&b.host, &config).and_then(|()| program_to(&b.host, b.port, &b.user, &config));
+        match way {
+            Ok(program) => RouteView {
+                program,
+                ..RouteView::default()
+            },
+            Err(refusal) => {
+                let name = match b.name.trim() {
+                    "" => b.address(),
+                    name => name.to_string(),
+                };
+                RouteView {
+                    line: Some(session::bastion_tried(&name, "", &refusal).text()),
+                    ..RouteView::default()
+                }
+            }
         }
     }
 
