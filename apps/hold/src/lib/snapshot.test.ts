@@ -428,8 +428,14 @@ test("an open « Comparer les dossiers » and its confirmation are checked", () 
     endNote: "Comparaison arrêtée : tout n’a pas été vu. 2 emplacements illisibles.",
     said: null,
     confirm,
+    info: [],
+    download: null,
   };
   expect(isCompareView(compare)).toBe(true);
+  const download = { lead: "a", amount: "b", warning: "c", button: "d" };
+  expect(isCompareView({ ...compare, info: ["x"], download })).toBe(true);
+  expect(isCompareView({ ...compare, info: [1] })).toBe(false);
+  expect(isCompareView({ ...compare, download: { ...download, button: 1 } })).toBe(false);
   expect(isSnapshot({ ...fixture, compare })).toBe(true);
   expect(isSnapshot({ ...fixture, compare: { ...compare, confirm: null } })).toBe(true);
   expect(isSnapshot({ ...fixture, compare: { ...compare, confirm: { ...confirm, bin: null, checking: true, canGo: false } } })).toBe(true);

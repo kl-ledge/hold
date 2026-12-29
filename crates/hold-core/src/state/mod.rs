@@ -206,13 +206,14 @@ pub use clip::{
 };
 pub use closing::{CloseChoice, CloseUnsent, CloseUnsentView};
 pub use compare::{
-    CompareChoices, CompareCounts, CompareEnd, CompareEndView, CompareJob, CompareLineView,
-    CompareLines, CompareSideView, CompareView, SyncConfirmView, SyncPart, SyncPartView,
+    CompareChoices, CompareCounts, CompareDownloadView, CompareEnd, CompareEndView, CompareJob,
+    CompareLineView, CompareLines, CompareLost, CompareProgress, CompareSideView, CompareView,
+    NO_SYNC_TO_A_SERVER, RemoteContents, SyncConfirmView, SyncPart, SyncPartView, ToDownload,
 };
 pub use compare_files::{
-    CompareFileSide, CompareFilesJob, CompareFilesLines, CompareFilesSave, CompareFilesSaved,
-    CompareFilesState, CompareFilesVerdict, CompareFilesView, FileFacts, FileSide, FilesRead,
-    SAVE_CLOSED, Written,
+    CompareFileSide, CompareFilesDownload, CompareFilesJob, CompareFilesLines, CompareFilesSave,
+    CompareFilesSaved, CompareFilesState, CompareFilesVerdict, CompareFilesView, FileFacts,
+    FileSide, FilesProgress, FilesRead, SAVE_CLOSED, Written,
 };
 pub use connections::{
     CONNECTIONS_SETTINGS, ConnectionView, ConnectionsGo, ConnectionsView, FormAnswer, SettingsGo,

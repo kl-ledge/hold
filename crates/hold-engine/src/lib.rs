@@ -18,6 +18,7 @@ pub mod archives;
 pub mod clip;
 pub mod compare;
 pub mod compare_files;
+mod compare_server;
 pub mod disk_usage;
 pub mod drives;
 pub mod duplicates;

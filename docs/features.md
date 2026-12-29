@@ -80,7 +80,7 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 | Ctrl C, X, V entre Hold et les autres programmes ; copier le chemin (Ctrl Maj C), les noms (Ctrl Alt C), avec un éclat vert sur ce qui vient d'être copié | TC, RF | 3 | proto |
 | Élévation pour une seule opération dans un dossier protégé, par la fenêtre de Windows (moteur du shell) | RF | 3 | — |
 | Renommage multiple (Ctrl M) | TC, RF | 8 | écran |
-| Comparer les deux volets et sélectionner ce qui diffère ; synchroniser | TC, RF | 8 | écran |
+| Comparer les deux volets et sélectionner ce qui diffère, disque, partage, SFTP, FTP/FTPS et S3 compris ; synchroniser (vers le disque et les partages seulement) | TC, RF | 8 | écran |
 | Clic droit : menu contextuel de l'Explorateur (`rf-win/src/ctxmenu.rs`), avec les articles de Hold ; Couper, Copier, Coller, Supprimer, Renommer et Nouveau dossier passent par les opérations de Hold ; Maj F10, Menu, Alt Entrée | RF | 3 | écran |
 | Glisser-déposer avec les autres programmes | RF | 8 | écran |
 | Utilisation du disque avec treemap, doublons | RF | 8 | — |

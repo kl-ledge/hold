@@ -28,6 +28,13 @@ pub fn compare_stop(app: AppHandle, id: u64) {
     hub(&app).intent(move |core| core.compare_stop(id));
 }
 
+/// The answer to the download asked before contents are compared (`yes`: download and
+/// compare; else compared without the contents).
+#[tauri::command]
+pub fn compare_download(app: AppHandle, id: u64, yes: bool) {
+    hub(&app).intent(move |core| core.compare_download(id, yes));
+}
+
 /// A click on the sign of line `index` (its place among all the lines): its way turns.
 #[tauri::command]
 pub fn compare_way(app: AppHandle, id: u64, index: u32) {

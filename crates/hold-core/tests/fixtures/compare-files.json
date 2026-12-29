@@ -10,6 +10,7 @@
       "date": "",
       "written": null,
       "readOnly": false,
+      "onServer": false,
       "modified": false
     },
     "right": {
@@ -19,6 +20,7 @@
       "date": "",
       "written": null,
       "readOnly": false,
+      "onServer": false,
       "modified": false
     },
     "state": "reading",
@@ -29,7 +31,9 @@
     "starts": [],
     "ignoreSpaces": false,
     "verdict": null,
-    "fromCompare": true
+    "fromCompare": true,
+    "serverNote": null,
+    "download": null
   },
   "differences": {
     "id": 4,
@@ -42,6 +46,7 @@
       "date": "18/12/2026 09:41",
       "written": "UTF-8 avec BOM · LF",
       "readOnly": false,
+      "onServer": false,
       "modified": false
     },
     "right": {
@@ -51,6 +56,7 @@
       "date": "18/12/2026 09:41",
       "written": "UTF-8 · LF",
       "readOnly": true,
+      "onServer": false,
       "modified": false
     },
     "state": "lines",
@@ -64,7 +70,9 @@
     ],
     "ignoreSpaces": false,
     "verdict": null,
-    "fromCompare": true
+    "fromCompare": true,
+    "serverNote": null,
+    "download": null
   },
   "rows": {
     "version": 2,
@@ -193,6 +201,7 @@
       "date": "18/12/2026 09:41",
       "written": "UTF-8 avec BOM · LF",
       "readOnly": false,
+      "onServer": false,
       "modified": false
     },
     "right": {
@@ -202,6 +211,7 @@
       "date": "18/12/2026 09:41",
       "written": "UTF-8 · LF",
       "readOnly": true,
+      "onServer": false,
       "modified": false
     },
     "state": "lines",
@@ -214,7 +224,9 @@
     ],
     "ignoreSpaces": true,
     "verdict": null,
-    "fromCompare": true
+    "fromCompare": true,
+    "serverNote": null,
+    "download": null
   },
   "same": {
     "id": 6,
@@ -227,6 +239,7 @@
       "date": "18/12/2026 09:41",
       "written": "UTF-8 avec BOM · LF",
       "readOnly": false,
+      "onServer": false,
       "modified": false
     },
     "right": {
@@ -236,6 +249,7 @@
       "date": "18/12/2026 09:41",
       "written": "UTF-8 avec BOM · LF",
       "readOnly": false,
+      "onServer": false,
       "modified": false
     },
     "state": "verdict",
@@ -251,7 +265,9 @@
       "why": null,
       "firstDifference": null
     },
-    "fromCompare": true
+    "fromCompare": true,
+    "serverNote": null,
+    "download": null
   },
   "notText": {
     "id": 8,
@@ -264,6 +280,7 @@
       "date": "18/12/2026 09:41",
       "written": "non texte",
       "readOnly": false,
+      "onServer": false,
       "modified": false
     },
     "right": {
@@ -273,6 +290,7 @@
       "date": "18/12/2026 09:41",
       "written": "non texte",
       "readOnly": false,
+      "onServer": false,
       "modified": false
     },
     "state": "verdict",
@@ -288,7 +306,9 @@
       "why": "notText",
       "firstDifference": "Premier octet qui diffère : à la position 5"
     },
-    "fromCompare": true
+    "fromCompare": true,
+    "serverNote": null,
+    "download": null
   },
   "tooBig": {
     "id": 10,
@@ -301,6 +321,7 @@
       "date": "18/12/2026 09:41",
       "written": null,
       "readOnly": false,
+      "onServer": false,
       "modified": false
     },
     "right": {
@@ -310,6 +331,7 @@
       "date": "18/12/2026 09:41",
       "written": null,
       "readOnly": false,
+      "onServer": false,
       "modified": false
     },
     "state": "verdict",
@@ -325,7 +347,9 @@
       "why": "tooBig",
       "firstDifference": "Premier octet qui diffère : à la position 1 042"
     },
-    "fromCompare": true
+    "fromCompare": true,
+    "serverNote": null,
+    "download": null
   },
   "failed": {
     "id": 12,
@@ -338,6 +362,7 @@
       "date": "",
       "written": null,
       "readOnly": false,
+      "onServer": false,
       "modified": false
     },
     "right": {
@@ -347,6 +372,7 @@
       "date": "",
       "written": null,
       "readOnly": false,
+      "onServer": false,
       "modified": false
     },
     "state": "verdict",
@@ -362,6 +388,8 @@
       "why": null,
       "firstDifference": null
     },
-    "fromCompare": true
+    "fromCompare": true,
+    "serverNote": null,
+    "download": null
   }
 }

@@ -24,8 +24,8 @@ use std::time::{Duration, Instant};
 use hold_core::entry::Entry;
 use hold_core::listing::ListError;
 use hold_core::ops::Stamp;
-use hold_core::remote::Health;
 use hold_core::remote::session::{LOST_TRIES, RETRY_SECONDS, SLOW_SECONDS};
+use hold_core::remote::{Dates, Health};
 use hold_engine::remote::{RemoteError, Session};
 use suppaftp::tokio::TransferStream;
 use suppaftp::{FtpError, FtpResult, Status};
@@ -785,6 +785,14 @@ impl Session for FtpSession {
             flush(&mut out, true);
             Ok(count)
         })
+    }
+
+    fn dates(&self) -> Dates {
+        // (`LIST` gives the minute, or the day for an old file)
+        match self.inner.link() {
+            Ok(link) if !link.features.mlsd => Dates::Minute,
+            _ => Dates::Exact,
+        }
     }
 
     fn health(&self) -> Health {

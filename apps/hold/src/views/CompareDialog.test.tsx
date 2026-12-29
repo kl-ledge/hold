@@ -25,6 +25,8 @@ const view = (over: Partial<CompareView> = {}): CompareView => ({
   endNote: null,
   said: null,
   confirm: null,
+  info: [],
+  download: null,
   ...over,
 });
 const side = (name: string, size: string, date = "24/12/2026 16:40"): CompareSideView => ({ name, dir: false, size, date });
@@ -524,5 +526,35 @@ test("« Comparer les fichiers », a double click or Entrée on a line opens the
     { compareId: 4, index: 2 },
   ]);
   // (Entrée on the list does not close nor press anything else)
+  expect(calls("compare_close")).toEqual([]);
+});
+
+test("with a server: what to know of its dates, and « Synchroniser… » greyed; a key's number is not in bold", () => {
+  const note = "1 copie vers la droite (1 Ko). Vers un serveur, pas de synchronisation : « Marquer dans les volets », puis F5.";
+  const info = ["sauvegardes (S3) : la date comparée est celle du fichier, pas celle de l’envoi."];
+  render(<CompareDialog view={view({ right: "s3://sauvegardes/photos", note, info, canSync: false })} />);
+  expect(screen.getByText(info[0]!)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Synchroniser…" }).getAttribute("aria-disabled")).toBe("true");
+  expect([...screen.getAllByRole("status")[0]!.querySelectorAll("b")].map((b) => b.textContent)).toEqual(["1"]);
+});
+
+test("a download is asked: what and how much; the keyboard on the no, Échap says no", () => {
+  const download = {
+    lead: "Pour comparer le contenu, Hold télécharge depuis sauvegardes les fichiers de même taille des deux côtés :",
+    amount: "2 fichiers, 2,9 Mo.",
+    warning: "Ils sont lus puis jetés : rien n’est gardé sur ce PC.",
+    button: "Télécharger 2,9 Mo et comparer",
+  };
+  render(<CompareDialog view={view({ download })} />);
+  const asked = screen.getByRole("dialog", { name: "Comparer par contenu" });
+  expect(within(asked).getByText(download.amount)).toBeTruthy();
+  const no = within(asked).getByRole("button", { name: "Comparer sans le contenu" });
+  expect(document.activeElement).toBe(no);
+  fireEvent.keyDown(no, { key: "Escape" });
+  fireEvent.click(within(asked).getByRole("button", { name: download.button }));
+  expect(calls("compare_download")).toEqual([
+    { id: 4, yes: false },
+    { id: 4, yes: true },
+  ]);
   expect(calls("compare_close")).toEqual([]);
 });

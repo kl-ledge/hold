@@ -28,7 +28,7 @@ use hold_core::listing::ListError;
 use hold_core::ops::Stamp;
 use hold_core::remote::connection::{S3Access, S3Service};
 use hold_core::remote::session::CONNECT_SECONDS;
-use hold_core::remote::{Connection, ConnectionSettings, Health, Refusal, Secret};
+use hold_core::remote::{Connection, ConnectionSettings, Dates, Health, Refusal, Secret};
 use hold_engine::remote::{Conditions, PutWhen, RemoteError, RemoteSource, Session};
 
 /// How long one request may take once connected (spec, « Délais »).
@@ -708,6 +708,10 @@ impl S3Session {
                 size: h.content_length().unwrap_or(0).max(0) as u64,
                 modified_ms: millis(h.last_modified()),
                 etag: h.e_tag().unwrap_or_default().to_string(),
+                file_date: h
+                    .metadata()
+                    .and_then(|m| m.get(MTIME))
+                    .and_then(|v| file_date(v)),
             })),
             Err(e) => match fault(&e) {
                 RemoteError::NotFound => Ok(None),
@@ -806,12 +810,26 @@ fn folder_stamp() -> Stamp {
     }
 }
 
+/// The metadata that keeps a file's own date (`x-amz-meta-mtime`, rclone's: seconds since
+/// 1970, with decimals).
+const MTIME: &str = "mtime";
+
+/// The date a `mtime` metadata says, in Unix milliseconds; `None` for anything else.
+fn file_date(said: &str) -> Option<i64> {
+    let seconds: f64 = said.trim().parse().ok()?;
+    let ms = seconds * 1000.0;
+    // (a date out of this world is not one: the year 9999 at most)
+    (ms.is_finite() && ms > 0.0 && ms < 253_402_300_800_000.0).then(|| ms.round() as i64)
+}
+
 /// What `HeadObject` says.
 #[derive(Debug, Clone)]
 struct Head {
     size: u64,
     modified_ms: i64,
     etag: String,
+    /// The file's own date, from its `mtime` metadata.
+    file_date: Option<i64>,
 }
 
 impl Session for S3Session {
@@ -913,6 +931,22 @@ impl Session for S3Session {
 
     fn health(&self) -> Health {
         Health::Open
+    }
+
+    // (a listing gives when each object was sent, never its metadata)
+    fn dates(&self) -> Dates {
+        Dates::Apart
+    }
+
+    fn file_date(&self, path: &str) -> Result<Option<i64>, RemoteError> {
+        let Some(at) = at(path) else {
+            return Ok(None);
+        };
+        self.allowed(&at)?;
+        hold_remote::runtime().block_on(async {
+            let head = self.head(&at).await?.ok_or(RemoteError::NotFound)?;
+            Ok(head.file_date)
+        })
     }
 
     fn stat(&self, path: &str) -> Result<Option<Stamp>, RemoteError> {

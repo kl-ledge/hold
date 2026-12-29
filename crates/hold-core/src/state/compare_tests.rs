@@ -3,6 +3,9 @@
 //! the bilan.
 
 use std::path::PathBuf;
+use std::sync::Arc;
+
+use serde_json::json;
 
 use super::archive_tests::entered;
 use super::tests::{dir, file, listed, tab_view};
@@ -13,6 +16,7 @@ use crate::format::{NBSP, size_fr};
 use crate::keymap::{Action, KeyPress, match_key};
 use crate::listing::ListError;
 use crate::ops::{About, Done, OnConflict, Outcome, Resolve, Source, Stamp, Work};
+use crate::remote::{ConnectionId, MemoryStore, RemoteKind};
 use crate::search::{Advanced, Places};
 use crate::settings::{CompareOptions, PaneSession, Session, Settings, TabSession};
 
@@ -1258,4 +1262,210 @@ fn the_end_note_says_what_was_left_aside() {
         view(&core).end_note.as_deref(),
         Some("3 dossiers trop profonds, non ouverts.")
     );
+}
+
+const SERVER: &str = "<s3 c1>/photos";
+
+/// The window open with the left pane on the bucket `photos` of the connection `sauvegardes`
+/// (S3) and the right one on `E:\b`.
+fn with_server() -> (Core, CompareJob) {
+    let settings = Settings {
+        session: Session {
+            panes: vec![pane(r"D:\a"), pane(r"E:\b")],
+            active_pane: 0,
+            split: true,
+        },
+        connections: json!([{ "id": "c1", "name": "sauvegardes", "kind": "s3",
+            "region": "eu-west-3", "bucket": "photos", "start": "" }]),
+        ..Settings::default()
+    };
+    let env = Env {
+        secrets: Arc::new(MemoryStore::default()),
+        offered: &[RemoteKind::S3],
+        ..Env::plain()
+    };
+    let mut core = Core::new(settings, PathBuf::from(r"D:\a"), env);
+    let _ = core.start();
+    let tab = tab_view(&core).id;
+    let fx = core.connection_open(tab, ConnectionId::Saved(1));
+    let attempt = fx.connect[0].attempt;
+    let _ = core.on_remote_open(ConnectionId::Saved(1), attempt, Ok(()));
+    let job = act(&mut core, Action::CompareFolders)
+        .compare
+        .expect("a comparison");
+    (core, job)
+}
+
+#[test]
+fn a_servers_folder_is_shown_and_typed_by_its_address() {
+    let (mut core, job) = with_server();
+    assert_eq!(job.left, PathBuf::from(SERVER));
+    let v = view(&core);
+    assert_eq!(v.left, "s3://sauvegardes/photos");
+    assert_eq!(v.right, r"E:\b");
+    // the field left as written is the same folder; another address of the connection too
+    let fx = core.compare_set_paths(v.id, &v.left, r"E:\b");
+    assert_eq!(fx.compare.unwrap().left, PathBuf::from(SERVER));
+    let fx = core.compare_set_paths(v.id, r"E:\b", "s3://sauvegardes/photos/2026/");
+    let job = fx.compare.unwrap();
+    assert_eq!(job.right, PathBuf::from("<s3 c1>/photos/2026"));
+    // a server no pane reaches is refused, nothing opens from the window
+    let fx = core.compare_set_paths(v.id, r"E:\b", "s3://ailleurs/x");
+    assert!(fx.compare.is_none());
+    assert_eq!(
+        view(&core).alert.as_deref(),
+        Some("Ouvrez d’abord s3://ailleurs/x dans un volet pour le comparer.")
+    );
+}
+
+#[test]
+fn with_a_server_nothing_is_synchronised_and_the_window_says_why() {
+    let (mut core, job) = with_server();
+    core.on_compare_found(job.token, five(), 10);
+    core.on_compare_done(job.token, CompareEnd::default());
+    let v = view(&core);
+    assert!(!v.can_sync);
+    assert!(v.note.ends_with(NO_SYNC_TO_A_SERVER), "{}", v.note);
+    assert_eq!(
+        v.info,
+        ["sauvegardes (S3) : la date comparée est celle du fichier, pas celle de l’envoi."]
+    );
+    assert!(core.compare_sync(v.id).is_empty());
+    assert!(view(&core).confirm.is_none());
+    // « Marquer dans les volets » still does
+    let fx = core.compare_mark(v.id);
+    assert!(!fx.compare_stop);
+    assert!(core.snapshot().compare.is_none());
+}
+
+#[test]
+fn the_dates_read_and_the_bytes_downloaded_are_said_while_comparing() {
+    let (mut core, job) = with_server();
+    core.on_compare_found(job.token, Vec::new(), 1_240);
+    core.on_compare_progress(
+        job.token,
+        CompareProgress {
+            dates: 312,
+            dates_total: 640,
+            downloaded: 0,
+        },
+    );
+    assert_eq!(
+        view(&core).busy.unwrap(),
+        format!("Comparaison… 1{NBSP}240 fichiers lus · dates lues sur sauvegardes : 312 sur 640")
+    );
+}
+
+#[test]
+fn a_download_is_asked_for_before_contents_are_compared() {
+    let (mut core, job) = with_server();
+    let id = view(&core).id;
+    let choices = CompareChoices {
+        contents: true,
+        ..view(&core).options
+    };
+    let job = core.compare_set(id, choices).compare.unwrap_or(job);
+    assert_eq!(job.remote_contents, RemoteContents::Ask);
+    let asked = CompareEnd {
+        to_download: Some(ToDownload {
+            files: 2,
+            bytes: 2048,
+        }),
+        ..CompareEnd::default()
+    };
+    core.on_compare_done(job.token, asked.clone());
+    let v = view(&core);
+    let d = v.download.expect("asked");
+    assert_eq!(
+        d.lead,
+        "Pour comparer le contenu, Hold télécharge depuis sauvegardes les fichiers de même \
+         taille des deux côtés :"
+    );
+    assert_eq!(d.amount, format!("2 fichiers, {}.", ko("2,0")));
+    assert_eq!(
+        d.warning,
+        "Ils sont lus puis jetés : rien n’est gardé sur ce PC. Le fournisseur S3 peut facturer \
+         ce transfert."
+    );
+    assert_eq!(d.button, format!("Télécharger {} et comparer", ko("2,0")));
+    assert_eq!(
+        v.busy.as_deref(),
+        Some("Noms et tailles lus. En attente de votre accord pour le contenu.")
+    );
+
+    // yes: compared again, the contents read
+    let again = core.compare_download(id, true).compare.expect("again");
+    assert_eq!(again.remote_contents, RemoteContents::Download);
+    assert!(view(&core).download.is_none());
+
+    // no (or « Arrêter »): what was compared stays, « Par contenu » unchecked
+    core.on_compare_done(again.token, CompareEnd::default());
+    let job = core.compare_run(id).compare.unwrap();
+    core.on_compare_done(job.token, asked);
+    assert!(core.compare_stop(id).compare.is_none());
+    let v = view(&core);
+    assert!(v.download.is_none());
+    assert!(!v.options.contents);
+    assert!(v.busy.is_none());
+}
+
+#[test]
+fn a_server_lost_is_said_and_its_folder_is_not_counted_as_missing() {
+    let (mut core, job) = with_server();
+    core.on_compare_found(job.token, five(), 10);
+    core.on_compare_done(
+        job.token,
+        CompareEnd {
+            lost: Some(CompareLost {
+                side: Side::Left,
+                folder: "2026\\Photos".into(),
+                more: false,
+            }),
+            ..CompareEnd::default()
+        },
+    );
+    let v = view(&core);
+    assert_eq!(
+        v.alert.as_deref(),
+        Some("Connexion à sauvegardes perdue : la comparaison s’est arrêtée.")
+    );
+    assert_eq!(
+        v.end_note.as_deref(),
+        Some(
+            "Incomplet : le dossier Photos n’a pas été lu. Ses fichiers ne sont pas comptés \
+             comme absents. « Comparer » reprend tout."
+        )
+    );
+}
+
+#[test]
+fn ignoring_the_date_checked_for_a_server_is_not_kept_nor_forced_again() {
+    let (mut core, job) = with_server();
+    assert!(!job.date_chosen);
+    core.on_compare_minute_dates(job.token, Side::Left);
+    let v = view(&core);
+    assert!(v.options.ignore_date);
+    assert_eq!(
+        v.info,
+        [
+            "Les dates de sauvegardes sont à la minute près : « Ignorer la date » a été coché. Vous \
+          pouvez le décocher."
+        ]
+    );
+    // another option changed: the box Hold checked is not the person's
+    let choices = CompareChoices {
+        subfolders: false,
+        ..v.options
+    };
+    let job = core.compare_set(v.id, choices).compare.unwrap();
+    assert!(!job.date_chosen);
+    assert!(!core.compare_kept.ignore_date);
+    // unchecked by the person: their choice, sent with the job
+    let choices = CompareChoices {
+        ignore_date: false,
+        ..view(&core).options
+    };
+    let job = core.compare_set(v.id, choices).compare.unwrap();
+    assert!(job.date_chosen);
+    assert!(view(&core).info.iter().all(|l| !l.contains("minute")));
 }

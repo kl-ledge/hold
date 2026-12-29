@@ -99,6 +99,18 @@ pub const NO_ENCRYPTION: &str = "Ce serveur ne propose pas le chiffrement.";
 /// The words for [`Refusal::FilesNotEncrypted`] (the owner's, qitem-20261228070005-f25bb10f).
 pub const FILES_NOT_ENCRYPTED: &str = "Ce serveur chiffre la connexion, mais refuse de chiffrer les fichiers : Hold ne s'est pas connecté.";
 
+/// What the dates a server lists are worth, for a comparison by date.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum Dates {
+    /// The files' own, to the second or finer.
+    #[default]
+    Exact,
+    /// The files' own, to the minute or coarser (FTP without `MLSD`).
+    Minute,
+    /// When each was sent (S3): the file's own is read one file at a time.
+    Apart,
+}
+
 /// How a session that was open is now.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

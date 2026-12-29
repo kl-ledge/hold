@@ -64,7 +64,9 @@ function shownBlanks(text: string): React.ReactNode[] {
 
 /** One file's head: its path, then « ● modifié », its size, its date, how it is written, « lecture seule ». */
 function Head({ side }: { side: CompareFileSide }) {
-  const facts = [side.size, side.date, side.written, side.readOnly ? "lecture seule" : null].filter(Boolean).join(" · ");
+  const facts = [side.size, side.date, side.written, side.onServer ? "sur un serveur" : side.readOnly ? "lecture seule" : null]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <div>
       <span className="hold-mono" title={side.path}>
@@ -660,15 +662,28 @@ export function CompareFilesDialog({ view }: { view: CompareFilesView }) {
   // (« Copier vers… » only from « Comparer les dossiers » (decision 229), on two files that differ)
   const copy = view.fromCompare && (lines || (view.state === "verdict" && view.verdict?.why != null));
   const copyNote = copy ? " « Copier vers… » copie le fichier entier à la synchronisation." : "";
+  const servers = Number(view.left.onServer) + Number(view.right.onServer);
+  const edit =
+    servers === 2
+      ? "Pour envoyer un fichier sur un serveur : F5 depuis les volets."
+      : servers === 1
+        ? "La flèche du milieu reprend un bloc dans le fichier du disque, qui se modifie aussi au clavier. Ctrl S l’enregistre ; l’ancienne version va à la corbeille. Pour envoyer un fichier sur un serveur : F5 depuis les volets."
+        : `Les flèches du milieu reprennent un bloc de l’autre côté ; chaque côté se modifie aussi au clavier. Ctrl S enregistre le côté où est le curseur ; l’ancienne version va à la corbeille. Ctrl Z annule dans l’écran.${copyNote}`;
   const note =
     view.state === "verdict" && view.verdict?.why
       ? `Rien à modifier : ce fichier se compare, il ne s’ouvre pas en texte.${copyNote}`
       : identical
         ? "Rien à copier."
         : lines
-          ? `Les flèches du milieu reprennent un bloc de l’autre côté ; chaque côté se modifie aussi au clavier. Ctrl S enregistre le côté où est le curseur ; l’ancienne version va à la corbeille. Ctrl Z annule dans l’écran.${copyNote}`
+          ? edit
           : null;
-  const readOnly = view.left.readOnly ? ["à gauche", view.left.name] : view.right.readOnly ? ["à droite", view.right.name] : null;
+  // (Windows' « lecture seule »; a file on a server has its own note, Rust's)
+  const readOnly =
+    view.left.readOnly && !view.left.onServer
+      ? ["à gauche", view.left.name]
+      : view.right.readOnly && !view.right.onServer
+        ? ["à droite", view.right.name]
+        : null;
   return (
     <div className="hold-modal-backdrop" onMouseDown={keepFocus}>
       <div ref={box} role="dialog" aria-modal="true" aria-labelledby="hold-cmpf-title" className="hold-modal hold-cmpf" onKeyDown={onKeyDown}>
@@ -679,7 +694,18 @@ export function CompareFilesDialog({ view }: { view: CompareFilesView }) {
           <Head side={view.left} />
           <Head side={view.right} />
         </div>
-        {view.state === "reading" && slow && (
+        {view.download && (
+          <div className="hold-cmpf-download" role="status">
+            <div className="hold-cmpf-big">{view.download.text}</div>
+            <p>{view.download.amount}</p>
+            <progress
+              aria-label={view.download.text}
+              max={view.download.total || undefined}
+              value={view.download.total ? view.download.done : undefined}
+            />
+          </div>
+        )}
+        {view.state === "reading" && !view.download && slow && (
           <div className="hold-cmpf-ro" role="status">
             Lecture des deux fichiers…
           </div>
@@ -688,6 +714,11 @@ export function CompareFilesDialog({ view }: { view: CompareFilesView }) {
         {lines && (
           <>
             <Bar view={view} />
+            {view.serverNote && (
+              <div className="hold-cmpf-ro" role="note">
+                {view.serverNote}
+              </div>
+            )}
             {readOnly && (
               <div className="hold-cmpf-ro" role="note">
                 {`« ${readOnly[1]} », ${readOnly[0]}, est en lecture seule (attribut de Windows) : il se compare, il ne se modifie pas. Les flèches vers lui sont retirées.`}
@@ -762,8 +793,8 @@ export function CompareFilesDialog({ view }: { view: CompareFilesView }) {
         )}
         {note && <div className="hold-modal-note">{note}</div>}
         <div className="hold-modal-buttons">
-          <button type="button" className={copy || lines ? "hold-modal-button" : "hold-modal-button is-push"} onClick={leave}>
-            Fermer
+          <button type="button" className={copy || lines || view.download ? "hold-modal-button" : "hold-modal-button is-push"} onClick={leave}>
+            {view.download ? "Annuler" : "Fermer"}
           </button>
           {copy && (
             <>
@@ -781,7 +812,7 @@ export function CompareFilesDialog({ view }: { view: CompareFilesView }) {
               ))}
             </>
           )}
-          {lines && (
+          {lines && servers < 2 && (
             <button
               type="button"
               className={copy ? "hold-modal-button is-primary" : "hold-modal-button is-primary is-push"}
