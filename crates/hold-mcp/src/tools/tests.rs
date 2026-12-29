@@ -2646,16 +2646,17 @@ fn a_test_says_what_it_proves() {
             id: OpId(7),
             undoable: false,
         };
-        let args = json!({"archives": ["/mnt/c/a.zip"]});
+        let args = json!({"archive": "/mnt/c/a.zip"});
         let (asked, json) = talked("test_archive", args, vec![started, Reply::Operation(op)]);
-        let archives = vec![r"C:\a.zip".into()];
-        assert_eq!(asked[0], Request::TestArchives { archives });
+        let archive = r"C:\a.zip".into();
+        assert_eq!(asked[0], Request::TestArchive { archive });
         json.unwrap()
     };
     let good = Tested {
         files: 12,
         unverified: false,
         open_ended: false,
+        unread: 0,
     };
     let json = tested(good, AgentOpState::Done);
     assert_eq!(
@@ -2666,6 +2667,7 @@ fn a_test_says_what_it_proves() {
     assert!(json["note"].as_str().unwrap().contains("nothing to undo"));
     for (doubt, word) in [
         (Tested { files: 0, ..good }, "no file"),
+        (Tested { unread: 2, ..good }, "2 of its items"),
         (
             Tested {
                 unverified: true,
@@ -2688,6 +2690,11 @@ fn a_test_says_what_it_proves() {
     let json = tested(good, AgentOpState::Failed);
     assert_eq!(json["state"], "done_with_errors");
     assert_eq!(json["errors"][0]["item"], "a.txt");
+    assert!(json["meaning"].as_str().unwrap().contains("not found good"));
+    // stopped: what it had read proves nothing
+    let json = tested(good, AgentOpState::Cancelled);
+    assert_eq!(json["state"], "stopped");
+    assert!(json["meaning"].as_str().unwrap().contains("not to its end"));
 }
 
 fn red(path: &str, gone: bool) -> TaggedItem {
@@ -2736,8 +2743,8 @@ fn tags_are_read_with_the_person_s_names() {
 fn tags_are_changed_and_what_they_were_is_told() {
     let args = json!({"paths": ["/mnt/c/x/a", "/home/b"], "add": ["green"], "remove": ["red"]});
     let before = vec![red(r"C:\x\a", false)];
-    let had_none = 1;
-    let c = called("tags", args, Reply::TagsChanged { before, had_none });
+    let changed = 2;
+    let c = called("tags", args, Reply::TagsChanged { changed, before });
     let asked = Request::ChangeTags {
         paths: vec![r"C:\x\a".into(), r"\\wsl.localhost\Ubuntu\home\b".into()],
         add: vec![TagColor::Green],
@@ -2748,7 +2755,6 @@ fn tags_are_changed_and_what_they_were_is_told() {
         c.json(),
         json!({
             "changed": 2,
-            "had_none": 1,
             "before": [{"path": "/mnt/c/x/a", "tags": ["red", "blue"]}],
         })
     );

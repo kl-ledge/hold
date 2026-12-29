@@ -1385,38 +1385,42 @@ fn a_name_windows_misreads_is_not_changed() {
     agent.done(&r, rename_many(r"D:\finales", &same, false));
 }
 
-fn test(archives: &[&str]) -> Request {
-    let archives = all(archives);
-    Request::TestArchives { archives }
+fn test(archive: &str) -> Request {
+    let archive = archive.into();
+    Request::TestArchive { archive }
 }
 
 #[test]
-fn archives_are_tested_and_what_it_proves_is_told() {
+fn an_archive_is_tested_and_what_it_proves_is_told() {
     let r = rig();
     let mut agent = r.agent();
     r.fake.behave(|_, _| Outcome {
         files: 12,
         unverified: true,
+        unread: 3,
         ..Outcome::default()
     });
-    let (id, undoable) = agent.started(test(&[r"D:\x\docs.zip", r"E:\y\photos.zip"]));
+    let (id, undoable) = agent.started(test(r"D:\x\docs.zip"));
     assert!(!undoable);
     let op = agent.operation(id, 60);
     let tested = Tested {
         files: 12,
         unverified: true,
         open_ended: false,
+        unread: 3,
     };
     assert_eq!((op.state, op.tested), (AgentOpState::Done, Some(tested)));
-    let archives = vec![r"D:\x\docs.zip".into(), r"E:\y\photos.zip".into()];
+    let archives = vec![r"D:\x\docs.zip".into()];
     assert_eq!(r.fake.works(), [Work::Check { archives }]);
     // another operation tests nothing
     let (_, op) = agent.done(&r, rename(r"D:\x\a.txt", "z.txt"));
     assert_eq!(op.tested, None);
-    for path in [r"D:\x\sous", r"D:\x\absent.zip"] {
-        agent.refused(test(&[path]));
+    for path in [r"D:\x\sous", r"D:\x\absent.zip", ""] {
+        agent.refused(test(path));
     }
-    agent.refused(test(&[]));
+    // testing it would download it
+    let said = agent.refused(test(r"D:\x\nuage.zip"));
+    assert!(said.contains("en ligne seulement"), "{said}");
 }
 
 fn tag(paths: &[&str], add: &[TagColor], remove: &[TagColor]) -> Request {
@@ -1457,7 +1461,8 @@ fn tags_are_changed_then_read() {
     let r = rig();
     let mut agent = r.agent();
     let (a, b) = (r"D:\x\a.txt", r"D:\x\b.txt");
-    let changed = |before: &[(&str, &[TagColor])], had_none| Reply::TagsChanged {
+    let told = |changed, before: &[(&str, &[TagColor])]| Reply::TagsChanged {
+        changed,
         before: (before.iter())
             .map(|(path, tags)| TaggedItem {
                 path: path.to_string(),
@@ -1465,11 +1470,10 @@ fn tags_are_changed_then_read() {
                 gone: false,
             })
             .collect(),
-        had_none,
     };
-    assert_eq!(agent.ask(tag(&[a], &[Red, Blue], &[])), changed(&[], 1));
+    assert_eq!(agent.ask(tag(&[a], &[Red, Blue], &[])), told(1, &[]));
     let reply = agent.ask(tag(&[a, b], &[Green], &[Red]));
-    assert_eq!(reply, changed(&[(a, &[Red, Blue])], 1));
+    assert_eq!(reply, told(2, &[(a, &[Red, Blue])]));
     let own = |path: &str, tags: &[TagColor]| (path.to_string(), tags.to_vec(), false);
     let all = [own(a, &[Green, Blue]), own(b, &[Green])];
     assert_eq!(tagged(&mut agent, tags(&[], None, &[])), all);
@@ -1511,7 +1515,7 @@ fn tags_in_doubt_change_nothing() {
         tag(&[a], &[], &[]),
         tag(&[], &[Red], &[]),
         tag(&["a.txt"], &[Red], &[]),
-        tag(&[a; 1_001], &[Red], &[]),
+        tag(&[a; 201], &[Red], &[]),
     ] {
         agent.refused(body);
     }

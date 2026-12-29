@@ -202,12 +202,18 @@ fn colours_are_added_and_taken_off_without_the_others() {
         path: path.clone(),
         tags: tags.to_vec(),
     };
-    let expected = [had(&a, &[TagColor::Red, TagColor::Blue]), had(&b, &[])];
-    assert_eq!(before, expected);
+    assert_eq!(before, (2, vec![had(&a, &[TagColor::Red, TagColor::Blue])]));
     assert_eq!(store.revision(), revision + 1);
+    // one that keeps its colours is told too: it is not among those that had none
+    let c = PathBuf::from(r"C:\x\c");
+    let mixed = [b.clone(), c.clone()];
+    let before = store.change(&mixed, &[TagColor::Green], &[]);
+    assert_eq!(before, (1, vec![had(&b, &[TagColor::Green])]));
+    store.change(&[c], &[], &[TagColor::Green]);
     // nothing to change: nothing to write
-    assert!(store.change(&both, &[TagColor::Green], &[]).is_empty());
-    assert_eq!(store.revision(), revision + 1);
+    let revision = store.revision();
+    assert_eq!(store.change(&both, &[TagColor::Green], &[]).0, 0);
+    assert_eq!(store.revision(), revision);
     store.change(&both, &[], &[TagColor::Green]);
     assert_eq!(store.len(), 1, "b has no colour left");
 }
@@ -230,4 +236,15 @@ fn tagged_paths_are_found_by_folder_and_colour() {
     assert_eq!(found(None, &[]).len(), 4);
     assert_eq!(found(Some(r"c:\X"), &[]), [r"C:\x", r"C:\x\a", r"C:\x\b"]);
     assert_eq!(found(Some(r"C:\x"), &[TagColor::Blue]), [r"C:\x\b"]);
+}
+
+/// Windows' server for WSL has two names.
+#[test]
+fn both_names_of_wsl_are_one_place() {
+    let mut store = TagStore::default();
+    store.change(&[r"\\wsl$\Ubuntu\h\a".into()], &[TagColor::Red], &[]);
+    let other = Path::new(r"\\WSL.localhost\Ubuntu\h\a");
+    assert_eq!(store.tags_of(other), [TagColor::Red]);
+    let under = Path::new(r"\\wsl$\ubuntu\h");
+    assert_eq!(store.tagged(Some(under), &[]).count(), 1);
 }

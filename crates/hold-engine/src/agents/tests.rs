@@ -126,6 +126,7 @@ const DISK: &[(&str, bool)] = &[
     (r"d:\x\sans-numero", true),
     (r"d:\x\docs.zip", false),
     (r"d:\x\secret.zip", false),
+    (r"d:\x\nuage.zip", false),
     (r"d:\x\sous\fond", true),
     (r"d:\x\rapport long.txt", false),
     (r"d:\x\lien", true),

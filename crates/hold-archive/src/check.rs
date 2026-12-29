@@ -22,6 +22,8 @@ pub struct Checked {
     /// Whether the archive says where it ends. Otherwise (a rar 4, a rar 5 whose names are encrypted)
     /// it could have been cut between two files, and nothing tells.
     pub complete: bool,
+    /// What the archive has and Hold does not read: links, names no folder of Windows can hold.
+    pub unread: u64,
 }
 
 /// Reads all of `file` without writing anything, not even a temporary file. Blocks. `w` is asked
@@ -94,6 +96,7 @@ pub fn check_table(
                     damaged,
                     verified: table.verified,
                     complete: table.end != End::Unknown,
+                    unread: table.hidden.len() as u64,
                 })
             }
             Err(ArchiveError::Damaged(Some(name))) => Ok(Checked {
@@ -104,6 +107,7 @@ pub fn check_table(
                 }],
                 verified: table.verified,
                 complete: table.end != End::Unknown,
+                unread: table.hidden.len() as u64,
             }),
             Err(e) => Err(e),
         }

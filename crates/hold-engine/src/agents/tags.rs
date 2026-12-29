@@ -12,7 +12,7 @@ use super::ops::{Asked, Found, counted, gone, whole};
 use super::read::{Answer, CLOSING, MOST, absolute};
 
 /// The most items of a request.
-const ITEMS: usize = 1_000;
+const ITEMS: usize = 200;
 
 fn told(tagged: Tagged, gone: bool) -> TaggedItem {
     TaggedItem {
@@ -24,7 +24,7 @@ fn told(tagged: Tagged, gone: bool) -> TaggedItem {
 
 /// What is tagged among `paths`, or `under` a folder, or everywhere, with one of `colors`.
 pub(super) fn tagged(
-    asked: &Asked,
+    mut asked: Asked,
     (paths, under, colors): (&[String], Option<&str>, Vec<TagColor>),
     offset: u32,
     max: u32,
@@ -32,8 +32,16 @@ pub(super) fn tagged(
     if !paths.is_empty() {
         counted(paths.len(), ITEMS)?;
     }
-    let paths = paths.iter().map(|p| absolute(p));
-    let paths = paths.collect::<Result<Vec<PathBuf>, _>>()?;
+    let mut there = Vec::with_capacity(paths.len());
+    for path in paths {
+        let path = absolute(path)?;
+        // (by the name the disk has, as a change does; what is gone can have tags still)
+        there.push(match asked.find(&path) {
+            Ok(Some(Found::OnDisk(here))) => here.source.path,
+            _ => path,
+        });
+    }
+    let paths: Vec<PathBuf> = there;
     let under = under.map(absolute).transpose()?;
     let read = |core: &Core| {
         let store = core.tags();
@@ -99,13 +107,12 @@ pub(super) fn change(
     asked.goes_on()?;
     let hub = &asked.session.agents.hub;
     let changed = move |core: &mut Core| {
-        let before = core.agent_tag(&items, &add, &remove);
-        (before, Default::default())
+        let told = core.agent_tag(&items, &add, &remove);
+        (told, Default::default())
     };
-    let changed = hub.intent_wait(changed).ok_or(CLOSING)?;
-    let (before, none): (Vec<_>, Vec<_>) = changed.into_iter().partition(|t| !t.tags.is_empty());
+    let (changed, before) = hub.intent_wait(changed).ok_or(CLOSING)?;
     Ok(Reply::TagsChanged {
+        changed: changed as u32,
         before: before.into_iter().map(|t| told(t, false)).collect(),
-        had_none: none.len() as u32,
     })
 }

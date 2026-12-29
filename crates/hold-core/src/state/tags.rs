@@ -107,8 +107,8 @@ impl Core {
         paths: &[PathBuf],
         add: &[TagColor],
         remove: &[TagColor],
-    ) -> Vec<Tagged> {
-        let mut before = Vec::new();
+    ) -> (usize, Vec<Tagged>) {
+        let mut before = (0, Vec::new());
         self.tags_edit(|tags| before = tags.change(paths, add, remove));
         before
     }

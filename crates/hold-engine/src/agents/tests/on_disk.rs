@@ -504,8 +504,8 @@ fn an_archive_is_tested_good_then_damaged() {
         sources: vec![r.text("de")],
         archive: archive.clone(),
     });
-    let test = Request::TestArchives {
-        archives: vec![archive.clone()],
+    let test = Request::TestArchive {
+        archive: archive.clone(),
     };
     let (id, _) = r.agent.started(test.clone());
     let op = r.agent.operation(id, 60);
@@ -513,6 +513,7 @@ fn an_archive_is_tested_good_then_damaged() {
         files: 1,
         unverified: false,
         open_ended: false,
+        unread: 0,
     };
     assert_eq!((op.state, op.tested), (AgentOpState::Done, Some(good)));
 

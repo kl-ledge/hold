@@ -308,9 +308,8 @@ struct ExtractArgs {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct TestArgs {
-    /// Absolute paths of the archives (zip, 7z, rar, tar.gz…).
-    #[schemars(length(min = 1, max = 10000))]
-    archives: Vec<String>,
+    /// Absolute path of the archive (zip, 7z, rar, tar.gz…); of a set in parts, the first.
+    archive: String,
     /// Seconds to wait for its end; 0 answers at once.
     #[serde(default = "short")]
     #[schemars(range(max = 60))]
@@ -754,7 +753,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Reads whole archives and compares them with what was packed, writing nothing, as before removing the originals: errors names what is damaged. The state done alone proves that they are good: done_without_proof says what the test cannot tell. Answers once it is over, or after wait_s seconds, with an operation number for operation to follow. An archive protected by a password fails.",
+        description = "Reads a whole archive and compares it with what was packed, writing nothing, as before removing the originals. Only the state done proves it good: done_without_proof says what the test cannot tell, and errors what is damaged. One archive a call. Answers once it is over, or after wait_s seconds, with an operation number for operation to follow. An archive protected by a password, or only online, is not tested.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn test_archive(
@@ -762,8 +761,8 @@ impl Server {
         Parameters(args): Parameters<TestArgs>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
-        let archives = self.windows(&args.archives);
-        let request = archives.map(|archives| Request::TestArchives { archives });
+        let request = to_windows(&args.archive, &self.caller);
+        let request = request.map(|archive| Request::TestArchive { archive });
         let how = How {
             wait_s: args.wait_s,
             ..How::not_undoable(NOTHING_DONE)
@@ -772,7 +771,7 @@ impl Server {
     }
 
     #[tool(
-        description = "The colour tags the person puts on files and folders in Hold: reads them (colors gives the person's own name for each), or changes them with add and remove, only when the person asks. A change is at once, seen in Hold, and undo does not take it back: before and had_none say what to put back. A tag is Hold's own: it is not in the file.",
+        description = "The colour tags the person puts on files and folders in Hold: reads them (colors gives the person's own name for each), or changes them with add and remove, only when the person asks. A change is at once, seen in Hold, and undo does not take it back: before gives those of paths that had tags, as they were: the others had none. A tag is Hold's own: it is not in the file.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -1208,9 +1207,13 @@ impl Server {
                 "done_with_items_left_out",
                 "It is over, but not everything is in it: left_out says what is missing. Tell the person before removing any original.",
             ),
+            AgentOpState::Failed | AgentOpState::Cancelled if op.tested.is_some() => (
+                state,
+                "The archive was not found good: it is damaged, could not be read, or not to its end. Do not rely on it.",
+            ),
             AgentOpState::Done if op.tested.is_some_and(|t| !proves(t)) => (
                 "done_without_proof",
-                "The archives were read to their end without error, but that does not prove them good: left_out says why. Tell the person before removing any original.",
+                "The archive was read to its end without error, but that does not prove it good: left_out says why. Tell the person before removing any original.",
             ),
             _ => (state, meaning),
         };
@@ -1556,7 +1559,7 @@ struct Operation {
     /// How many items it made.
     #[serde(skip_serializing_if = "Option::is_none")]
     made: Option<u32>,
-    /// How many files a test of archives read.
+    /// How many files a test of an archive read.
     #[serde(skip_serializing_if = "Option::is_none")]
     files_read: Option<u64>,
     #[serde(flatten)]
@@ -1675,9 +1678,9 @@ fn kind(item: &Item) -> &'static str {
     if item.is_dir { "folder" } else { "file" }
 }
 
-/// Whether a test of archives without error proves them good.
+/// Whether a test of an archive without error proves them good.
 fn proves(tested: Tested) -> bool {
-    tested.files > 0 && !tested.unverified && !tested.open_ended
+    tested.files > 0 && !tested.unverified && !tested.open_ended && tested.unread == 0
 }
 
 /// What a test without error does not tell.
@@ -1687,12 +1690,18 @@ fn not_proven(tested: Tested) -> Vec<String> {
         said.push("There was no file to read.".into());
     }
     if tested.unverified {
-        said.push("The format of an archive keeps no checksum: whether its files are those packed is not known.".into());
+        said.push(
+            "Its format keeps no checksum: whether its files are those packed is not known.".into(),
+        );
     }
     if tested.open_ended {
-        said.push(
-            "An archive does not say where it ends: files may be missing after the last.".into(),
-        );
+        said.push("It does not say where it ends: files may be missing after the last.".into());
+    }
+    if tested.unread > 0 {
+        said.push(format!(
+            "{} of its items were not read: links, or names Windows cannot hold.",
+            tested.unread
+        ));
     }
     said
 }

@@ -17,7 +17,7 @@ use crate::paths::to_windows;
 pub struct TagsArgs {
     /// Absolute paths of the files and folders to change, or to read alone.
     #[serde(default)]
-    #[schemars(length(max = 1000))]
+    #[schemars(length(max = 200))]
     paths: Vec<String>,
     /// To read: only this folder and what is in it. Everywhere without paths nor under.
     #[serde(default)]
@@ -89,10 +89,8 @@ struct Tags {
 
 #[derive(Serialize)]
 struct Changed {
-    changed: usize,
-    /// Those of them that had no tag before.
-    had_none: u32,
-    /// The others, with their tags before.
+    changed: u32,
+    /// Those of paths that had tags, changed or not, as they were.
     before: Vec<Item>,
 }
 
@@ -155,9 +153,8 @@ impl Server {
                     items: self.items(items),
                 }))
             }
-            Ok(Reply::TagsChanged { before, had_none }) => Ok(json(&Changed {
-                changed: before.len() + had_none as usize,
-                had_none,
+            Ok(Reply::TagsChanged { changed, before }) => Ok(json(&Changed {
+                changed,
                 before: self.items(before),
             })),
             other => Err(unexpected(other)),

@@ -292,10 +292,11 @@ pub enum Request {
         /// The names taken there.
         on_conflict: OnClash,
     },
-    /// Read whole archives and compare them with what was packed: [`Reply::Started`].
-    TestArchives {
-        /// The archives.
-        archives: Vec<String>,
+    /// Read a whole archive and compare it with what was packed: [`Reply::Started`]. One at a time:
+    /// the answer is about it alone.
+    TestArchive {
+        /// The archive.
+        archive: String,
     },
     /// The names of the colours, and what is tagged: [`Reply::Tags`].
     Tags {
@@ -395,12 +396,12 @@ pub enum Reply {
         /// How many there are.
         total: u32,
     },
-    /// To [`Request::ChangeTags`]: those changed that had a colour, as they were.
+    /// To [`Request::ChangeTags`].
     TagsChanged {
-        /// Them.
+        /// How many items changed.
+        changed: u32,
+        /// The items given that had a colour, changed or not, as they were: the others had none.
         before: Vec<TaggedItem>,
-        /// How many of those changed had none.
-        had_none: u32,
     },
     /// To a request that returns nothing.
     Done,
@@ -952,7 +953,9 @@ mod tests {
                 folder,
                 on_conflict: OnClash::Ask,
             },
-            Request::TestArchives { archives: some() },
+            Request::TestArchive {
+                archive: r"C:\a.zip".into(),
+            },
             Request::Tags {
                 paths: some(),
                 under: Some(r"C:\a".into()),
@@ -1068,8 +1071,8 @@ mod tests {
                 total: 3,
             },
             Reply::TagsChanged {
+                changed: 2,
                 before: Vec::new(),
-                had_none: 2,
             },
             Reply::NewNames {
                 lines: vec![NewName {
@@ -1106,6 +1109,7 @@ mod tests {
                     files: 3,
                     unverified: true,
                     open_ended: false,
+                    unread: 1,
                 }),
             }),
             Reply::Done,

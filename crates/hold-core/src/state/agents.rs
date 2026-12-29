@@ -694,6 +694,7 @@ impl Core {
             files: outcome.files,
             unverified: outcome.unverified,
             open_ended: outcome.open_ended,
+            unread: outcome.unread,
         });
         let said = match state {
             AgentOpState::Refused => Said::plain(agent_words::NOTHING_DELETED),

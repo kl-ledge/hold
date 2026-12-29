@@ -64,7 +64,7 @@ Vingt-trois outils :
 | `create_folder` | Crée un dossier ; refusé si le nom est pris | non |
 | `compress` | Crée une archive .zip, .7z, .tar.gz ou .tar.zst ; un nom pris donne `photos (2).zip` | non |
 | `extract` | Extrait des archives entières | si un nom est pris ou si la place manque |
-| `test_archive` | Lit des archives entières et vérifie qu’elles sont en bon état, avant de mettre les originaux à la corbeille par exemple ; dit quand le format ne permet pas d’en être sûr | non |
+| `test_archive` | Lit une archive entière et vérifie qu’elle est en bon état, avant de mettre les originaux à la corbeille par exemple ; dit quand le format ne permet pas d’en être sûr | non |
 | `tags` | Lit vos étiquettes de couleur, en met et en retire | non |
 | `recycle` | Met à la corbeille | non |
 | `delete_permanently` | Demande une suppression définitive | **toujours** |

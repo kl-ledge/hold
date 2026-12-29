@@ -16,13 +16,14 @@ use hold_core::open_request::OpenRequest;
 use hold_core::ops::check::{self, quoted};
 use hold_core::ops::dest::{self, DestRefusal};
 use hold_core::ops::names::{self, NameRefusal};
-use hold_core::ops::pack::{self, PackFormat};
+use hold_core::ops::pack::PackFormat;
 use hold_core::ops::{Member, Mode, OnConflict, OpId, Source, Work};
 use hold_core::path;
 use hold_core::state::{AgentId, AgentOp, AgentOpState, Core, Effects, Env, ToDelete};
 
 use super::read::{Answer, CLOSING, STOPPED, absolute, open};
 use super::session::Session;
+use crate::finder::is_online_only;
 use crate::lister::BATCH;
 use crate::ops::{BinRefusal, OpSource};
 
@@ -66,14 +67,14 @@ pub(super) fn answer(session: &Session, env: &Env, request: Request) -> Answer {
             folder,
             on_conflict,
         } => extract(asked, &archives, &folder, on_conflict),
-        Request::TestArchives { archives } => test(asked, &archives),
+        Request::TestArchive { archive } => test(asked, archive),
         Request::Tags {
             paths,
             under,
             colors,
             offset,
             max,
-        } => super::tags::tagged(&asked, (&paths, under.as_deref(), colors), offset, max),
+        } => super::tags::tagged(asked, (&paths, under.as_deref(), colors), offset, max),
         Request::ChangeTags { paths, add, remove } => {
             super::tags::change(asked, &paths, add, remove)
         }
@@ -317,10 +318,18 @@ fn whole_archives(asked: &mut Asked, given: Vec<PathBuf>) -> Result<Vec<Source>,
     }
 }
 
-/// As Alt Shift F9: a set in several parts counts once.
-fn test(mut asked: Asked, archives: &[String]) -> Answer {
-    let archives = whole_archives(&mut asked, items(archives, MOST)?)?;
-    let archives = pack::paths_of_each(&archives);
+/// As Alt Shift F9, for one archive or one part of a set.
+fn test(mut asked: Asked, archive: String) -> Answer {
+    let archives = whole_archives(&mut asked, items(&[archive], 1)?)?;
+    let archives: Vec<PathBuf> = archives.into_iter().map(|a| a.path).collect();
+    let files = &asked.session.agents.sources.dups;
+    let online = |a: &&PathBuf| (files.facts(a)).is_some_and(|f| is_online_only(f.attrs));
+    if let Some(archive) = archives.iter().find(online) {
+        return Err(format!(
+            "{} est en ligne seulement : le tester le téléchargerait en entier. La personne peut d'abord le rendre disponible sur ce PC.",
+            quoted(archive)
+        ));
+    }
     asked.start(Work::Check { archives }, false)
 }
 
