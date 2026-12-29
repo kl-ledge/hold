@@ -4,6 +4,8 @@
 
 > **2026-12-29 : les bastions SSH.** Une connexion SFTP peut passer par un bastion, choisi dans un champ « Passer par » (liste dans Paramètres › Connexions, ou `ProxyJump` de `~/.ssh/config`), et Ctrl Alt T passe par le même. Spec : [`2026-12-29-hold-bastions-design.md`](2026-12-29-hold-bastions-design.md).
 
+> **2026-12-29 :** la disposition de Paramètres › Connexions (liste, pages, dossiers imbriqués) est remplacée par celle de la spec [Réglages et connexions](2026-12-29-hold-reglages-connexions-design.md) ; les règles restent, sauf celles qu'elle nomme.
+
 Date : 2026-12-23, tours 2 et 3 le même jour · État : **validée par le propriétaire le 2026-12-23** (décisions 1 à 18, écrans du type d'abord) ; plus de question ouverte.
 
 ## Intention

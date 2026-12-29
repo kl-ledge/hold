@@ -17,12 +17,12 @@ use super::trial::plain;
 use super::{Core, Effects, HopJob, KnownKey, KnownKeys, RemoteQuestion, TrialView};
 use crate::messages::Alert;
 use crate::remote::book::{self, BookError};
-use crate::remote::connection::Field;
+use crate::remote::connection::{Field, SftpAuth};
 use crate::remote::route::alone;
 use crate::remote::ssh_config::host_config;
 use crate::remote::{
     Bastion, BastionId, Connection, ConnectionId, ConnectionSettings, FieldError, Hop, Refusal,
-    RemoteKind, Secret, SecretSlot, bastion, program_to, session,
+    Secret, SecretSlot, bastion, program_to, session,
 };
 
 /// The bastion of a connection is no longer in the list.
@@ -44,6 +44,8 @@ pub struct BastionView {
     pub name: String,
     /// `alice@bastion.exemple.fr`, `:2222` when not 22.
     pub address: String,
+    /// How it signs in.
+    pub auth: SftpAuth,
     /// The saved connections that choose it, whatever their kind, in the order they are shown.
     pub used_by: Vec<ConnectionId>,
 }
@@ -268,6 +270,7 @@ impl Core {
             id: b.id,
             name: b.name.clone(),
             address: b.address(),
+            auth: b.auth,
             used_by: self.used_by(b.id).iter().map(|c| c.id).collect(),
         };
         self.bastions.all().iter().map(view).collect()
@@ -275,8 +278,8 @@ impl Core {
 
     /// [`ConnectionView::via`](super::ConnectionView::via) of `c`.
     pub(super) fn via(&self, c: &Connection) -> Option<String> {
-        // (the only kind that goes through one yet: any other connects directly)
-        let chosen = (c.bastion.as_ref()).filter(|_| c.kind() == RemoteKind::Sftp)?;
+        // (the other kinds connect directly)
+        let chosen = (c.bastion.as_ref()).filter(|_| c.kind().goes_by_bastion())?;
         let bastion = self.bastions.usable(chosen);
         Some(bastion.map_or_else(|| GONE.to_string(), |b| b.name.clone()))
     }
@@ -425,6 +428,20 @@ impl Core {
             ..BastionAnswer::default()
         };
         (answer, fx)
+    }
+
+    /// « Créer le bastion alice@192.0.2.8 », from a connection's « Bastion »: `address` saved
+    /// at once, with the SSH agent and its host for a name. Refused as at « Ajouter ».
+    pub fn bastion_create_from(&mut self, address: &str) -> BastionAnswer {
+        let host = Bastion::parse_address(address).map(|(_, host, _)| host);
+        let form = json!({
+            "name": self.bastions.free_name(&host.unwrap_or_default()),
+            "address": address,
+            "auth": SftpAuth::Agent,
+        });
+        let draft = bastion_draft(&form).expect("an object");
+        // (the agent keeps no secret: nothing else to do)
+        self.bastion_create(draft, None).0
     }
 
     /// « Appliquer » on bastion `id`; the secret as at « Ajouter ». Another host, port, user,

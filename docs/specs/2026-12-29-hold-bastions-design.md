@@ -1,5 +1,7 @@
 # Bastions : ouvrir un serveur à travers un autre
 
+> **2026-12-29 :** la disposition de Paramètres › Connexions (onglet « Bastions », pages, champ « Bastion ») est remplacée par celle de la spec [Réglages et connexions](2026-12-29-hold-reglages-connexions-design.md) ; les règles restent, sauf celles qu'elle nomme.
+
 Date : 2026-12-29 · État : validée par le propriétaire le 2026-12-29 ; construite (branche `feat/bastions`), essayée sous Linux seulement. La [recette](../recette/2026-12-29-bastions.md) reste à jouer sous Windows.
 
 Maquette : [`docs/mockups/sources-distantes/bastions/index.html`](../mockups/sources-distantes/bastions/index.html), cliquable, à ouvrir dans un navigateur. Complète la spec des [sources distantes](2026-12-23-hold-sources-distantes-design.md) et l'[ADR 0008](../adr/0008-remote-sources.md).
@@ -48,6 +50,8 @@ La personne règle ses bastions une fois, dans une liste. Quand elle règle la c
 Les textes et les dispositions sont ceux de la maquette. Ce qui suit dit les règles.
 
 ### Le champ « Passer par »
+
+> **2026-12-29 :** ce champ devient « Bastion », où l'on choisit un bastion ou tape une adresse pour en créer un. Ses textes et ses règles sont dans « Bastion » de la spec [Réglages et connexions](2026-12-29-hold-reglages-connexions-design.md), qui l'emporte sur ce qui suit.
 
 - Dans le formulaire SFTP, sous l'authentification. Absent des autres types.
 - Le menu : « Aucun bastion », les bastions dans leur ordre, un trait, « Ajouter un bastion… », « Gérer les bastions… ». Flèches, Entrée, Échap.

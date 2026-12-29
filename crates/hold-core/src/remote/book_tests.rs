@@ -196,7 +196,7 @@ fn a_store_error_does_not_block_and_gives_the_alert_line() {
 }
 
 #[test]
-fn arranging_and_groups() {
+fn arranging() {
     let mut book = Book::default();
     let a = book.create(sftp("a", "h", "u")).unwrap();
     let b = book.create(sftp("b", "h", "u")).unwrap();
@@ -220,32 +220,75 @@ fn arranging_and_groups() {
     assert_eq!(shown(&book), ["b", "a", "c"]);
     assert!(book.place(b, Some("TRAVAIL"), 9));
     assert_eq!(shown(&book), ["a", "c", "b"]);
-    assert_eq!(book.add_group("perso", None).unwrap(), "perso");
-    // a name taken gets the first free number, never a refusal
-    assert_eq!(book.add_group(" PERSO ", None).unwrap(), "PERSO (2)");
-    book.add_group("x (3)", None).unwrap();
-    assert_eq!(book.add_group("X", None).unwrap(), "X");
-    assert_eq!(book.add_group("x", None).unwrap(), "x (2)");
-    assert_eq!(book.add_group("x", None).unwrap(), "x (4)");
-    for g in ["PERSO (2)", "x (3)", "X", "x (2)", "x (4)"] {
-        book.remove_group(g);
+}
+
+#[test]
+fn folders_never_lose_a_connection() {
+    let mut book = Book::default();
+    let mut c = sftp("a", "h", "u");
+    c.group = Some("travail/Prod".into());
+    let a = book.create(c).unwrap();
+    assert_eq!(book.groups(), ["travail", "travail/Prod"]);
+    assert_eq!(book.folder_rename("travail", "Bureau").unwrap(), "Bureau");
+    assert_eq!(book.find(a).unwrap().group.as_deref(), Some("Bureau/Prod"));
+    book.folder_remove("Bureau/Prod");
+    assert_eq!(book.find(a).unwrap().group.as_deref(), Some("Bureau"));
+    book.folder_remove("Bureau");
+    assert_eq!(book.find(a).unwrap().group, None);
+    assert!(book.groups().is_empty());
+}
+
+#[test]
+fn moved_and_merged_folders_keep_every_connection_in_sight() {
+    let mut book = Book::default();
+    for (name, group) in [
+        ("a", "Clients/Prod"),
+        ("b", "Perso"),
+        ("c", "Perso/Archive/prod"),
+        ("d", "Perso/Archive/PROD/Web"),
+    ] {
+        let mut c = sftp(name, "h", "u");
+        c.group = Some(group.into());
+        book.create(c).unwrap();
     }
+    let held = |book: &Book| {
+        for c in book.connections() {
+            let group = c.group.as_ref().expect("still in a folder");
+            assert!(book.groups().contains(group), "{group}");
+        }
+        assert_eq!(book.displayed().len(), book.connections().len());
+    };
+    let moved = book.folder_move("Clients", Some("Perso/Archive"));
+    assert_eq!(moved.as_deref(), Some("Perso/Archive/Clients"));
+    held(&book);
     assert_eq!(
-        book.add_group(" ", None).unwrap_err().text,
-        "Indiquez un nom."
+        book.folder_move("Perso/Archive/Clients/Prod", Some("Perso"))
+            .as_deref(),
+        Some("Perso/Prod")
     );
-    // under the group whose menu it is
-    assert_eq!(
-        book.add_group("clients", Some("TRAVAIL")).unwrap(),
-        "clients"
-    );
-    assert_eq!(book.groups(), ["TRAVAIL", "clients", "perso"]);
-    book.remove_group("clients");
-    book.rename_group("TRAVAIL", "BUREAU").unwrap();
-    assert_eq!(book.find(c).unwrap().group.as_deref(), Some("BUREAU"));
-    book.remove_group("BUREAU");
-    assert_eq!(book.groups(), ["perso"]);
-    assert!(book.connections().iter().all(|c| c.group.is_none()));
+    held(&book);
+    // its « prod » meets the « Prod » one level up, written in another case
+    book.folder_remove("Perso/Archive");
+    held(&book);
+    let group = |i: usize| book.connections()[i].group.as_deref();
+    assert_eq!(group(2), Some("Perso/Prod"));
+    assert_eq!(group(3), Some("Perso/Prod/Web"));
+}
+
+#[test]
+fn todays_groups_are_read_as_paths() {
+    let settings = Settings {
+        connection_groups: json!(["Travail", "travail / Prod", "//", "Vide"]),
+        connections: json!([
+            {"id": "c1", "kind": "sftp", "name": "a", "host": "h", "user": "u", "group": "TRAVAIL/prod"},
+            {"id": "c2", "kind": "sftp", "name": "b", "host": "h", "user": "u", "group": " / "}
+        ]),
+        ..Settings::default()
+    };
+    let book = Book::read(&settings);
+    assert_eq!(book.groups(), ["Travail", "Travail/Prod", "Vide"]);
+    let group = |i: usize| book.connections()[i].group.as_deref();
+    assert_eq!((group(0), group(1)), (Some("Travail/Prod"), None));
 }
 
 #[test]

@@ -39,7 +39,8 @@ import { NOT_SAVED_REST, NOT_YET_SAVED, notSavedDetail, notSavedTitle } from "./
 import { keysRestText, KeysSection, rowFound } from "./keys";
 import { ConnectionsSection, type LeaveGuard } from "./connections";
 import { KeptOldSection } from "./keptOld";
-import { rowMatches, SECTIONS, SFTP_SECTIONS, type Row, type SectionContext, type SectionId } from "./sections";
+import { NavIcon } from "./navIcons";
+import { rowMatches, SECTIONS, SFTP_SECTIONS, type Row, type SectionContext, type SectionFamily, type SectionId } from "./sections";
 import { UnsentSection } from "./unsent";
 
 /**
@@ -111,6 +112,9 @@ const LOW = "(height < 560px)";
 /** The step `ui_scale_step` takes for each key of Taille de l'interface. */
 const SCALE_STEPS = { uiScaleUp: "up", uiScaleDown: "down", uiScaleReset: "reset" } as const;
 
+/** The sections drawn by their own component, not as a form of cards. */
+const OWN_PAGES: readonly SectionId[] = ["keys", "unsent", "keptOld"];
+
 /**
  * The Settings window (spec lot 6, « La fenêtre » and « Compléments pour la PR 5 »; mockup
  * `docs/mockups/lot-6/Parametres.dc.html`): its title bar, the sections at left with « Chercher un réglage », the chosen
@@ -159,6 +163,8 @@ export function SettingsWindow({
   const [current, setCurrent] = useState<SectionId>(settings.go ? "connections" : "general");
   // Connexions asks before its form changed is left (another section, the cross, Échap)
   const leaveGuard = useRef<LeaveGuard | null>(null);
+  // and its Échap, on a page, goes back to its list
+  const connectionsBack = useRef<(() => boolean) | null>(null);
   const guarded = (then: () => void) => {
     if (current === "connections" && leaveGuard.current?.(then)) return;
     then();
@@ -289,6 +295,13 @@ export function SettingsWindow({
     return { section, blocks, found };
   });
   const shown = built.find((b) => b.section.id === current);
+  // the list at left, its sections by family (they follow each other in `SECTIONS`); a family with none has no title
+  const families: { name: SectionFamily | null; items: typeof built }[] = [];
+  for (const item of built) {
+    const last = families.at(-1);
+    if (last && last.name === item.section.family) last.items.push(item);
+    else families.push({ name: item.section.family, items: [item] });
+  }
 
   const go = (id: SectionId, focusNav = false) => {
     if (id === current) return;
@@ -322,12 +335,14 @@ export function SettingsWindow({
         step(e.shiftKey ? -1 : 1, document.activeElement?.closest("nav") != null);
       } else if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
-        // in Connexions, Ctrl F goes to « Filtrer »
-        const field = current === "connections" ? document.querySelector<HTMLInputElement>(".hold-conn-filter input") : searchRef.current;
+        // in Connexions' list, Ctrl F goes to « Filtrer »
+        const filter = current === "connections" ? document.querySelector<HTMLInputElement>(".hold-conn-filter input") : null;
+        const field = filter ?? searchRef.current;
         field?.focus();
         field?.select();
       } else if (e.key === "Escape" && !e.defaultPrevented) {
         e.preventDefault();
+        if (current === "connections" && connectionsBack.current?.()) return;
         closeGuarded();
       }
     };
@@ -409,44 +424,61 @@ export function SettingsWindow({
               </button>
             )}
           </label>
-          {built.map(({ section: s, found }) => (
-            <button
-              key={s.id}
-              type="button"
-              data-section={s.id}
-              aria-current={s.id === section ? "page" : undefined}
-              data-unfound={searching && found === 0 ? true : undefined}
-              tabIndex={s.id === section ? 0 : -1}
-              className="hold-set-nav-item"
-              onClick={() => go(s.id)}
-              onKeyDown={onNavKey}
-            >
-              <span className="hold-set-nav-name" title={s.name}>
-                {s.name}
-              </span>
-              {searching && found > 0 && <span className="hold-set-nav-badge">{found}</span>}
-              {!searching && (waiting[s.id] ?? 0) > 0 && (
-                <span className="hold-set-nav-badge" aria-label={`${waiting[s.id]} en attente`}>
-                  {waiting[s.id]}
-                </span>
-              )}
-              {!searching && s.id === "keys" && settings.notDefault.keys > 0 && (
-                <span className="hold-set-nav-badge" title={settings.notDefault.keys > 1 ? `${settings.notDefault.keys} modifiés` : "1 modifié"}>
-                  {settings.notDefault.keys}
-                  {/* (the word goes under 840 px: « 2 », spec 0.8.1) */}
-                  <span className="hold-set-nav-badge-word">{settings.notDefault.keys > 1 ? " modifiés" : " modifié"}</span>
-                </span>
-              )}
-            </button>
-          ))}
+          {/* (a box of its own: it scrolls, the search stays) */}
+          <div className="hold-set-nav-list">
+            {families.map(({ name, items }) => {
+              const buttons = items.map(({ section: s, found }) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  data-section={s.id}
+                  aria-current={s.id === section ? "page" : undefined}
+                  data-unfound={searching && found === 0 ? true : undefined}
+                  tabIndex={s.id === section ? 0 : -1}
+                  className="hold-set-nav-item"
+                  onClick={() => go(s.id)}
+                  onKeyDown={onNavKey}
+                >
+                  <NavIcon id={s.id} />
+                  <span className="hold-set-nav-name" title={s.name}>
+                    {s.name}
+                  </span>
+                  {searching && found > 0 && <span className="hold-set-nav-badge">{found}</span>}
+                  {!searching && (waiting[s.id] ?? 0) > 0 && (
+                    <span className="hold-set-nav-badge" aria-label={`${waiting[s.id]} en attente`}>
+                      {waiting[s.id]}
+                    </span>
+                  )}
+                  {!searching && s.id === "keys" && settings.notDefault.keys > 0 && (
+                    <span className="hold-set-nav-badge" title={settings.notDefault.keys > 1 ? `${settings.notDefault.keys} modifiés` : "1 modifié"}>
+                      {settings.notDefault.keys}
+                      {/* (the word goes under 840 px: « 2 », spec 0.8.1) */}
+                      <span className="hold-set-nav-badge-word">{settings.notDefault.keys > 1 ? " modifiés" : " modifié"}</span>
+                    </span>
+                  )}
+                </button>
+              ));
+              if (!name) return buttons;
+              const title = `hold-set-family-${items[0]!.section.id}`;
+              return (
+                <div key={name} role="group" aria-labelledby={title} className="hold-set-nav-group">
+                  <div id={title} className="hold-set-nav-family">
+                    {name}
+                  </div>
+                  {buttons}
+                </div>
+              );
+            })}
+          </div>
         </nav>
-        <main className="hold-set-main">
+        {/* (a form's page is centred; the pages with their own layout keep the whole width) */}
+        <main className="hold-set-main" data-page={section === "connections" ? "connections" : OWN_PAGES.includes(section) ? "wide" : "form"}>
           {/* (a box of its own only under 560 px of height, where the head scrolls with the page: spec 0.8.1) */}
           <div ref={scrollRef} className="hold-set-scroll">
-            {section !== "keys" && (
+            {section !== "keys" && section !== "connections" && (
               <div className="hold-set-head">
                 <h1>{shown.section.name}</h1>
-                <p>{searching ? foundText(shown.found, query.trim()) : (shown.section.leadShown ?? shown.section.lead)}</p>
+                <p>{searching ? foundText(shown.found, query.trim()) : shown.section.lead}</p>
               </div>
             )}
             {broken && (
@@ -517,23 +549,25 @@ export function SettingsWindow({
                 locked={broken !== null}
                 openIn={openIn}
                 guard={leaveGuard}
-                close={closeWindow}
+                back={connectionsBack}
               />
             )}
             {section === "unsent" && <UnsentSection items={unsent} question={question} locked={broken !== null} />}
             {section === "keptOld" && <KeptOldSection groups={keptOld} locked={broken !== null} close={closeWindow} />}
             <div
               ref={mainRef}
-              hidden={section === "keys" || section === "connections" || section === "unsent" || section === "keptOld"}
+              hidden={section === "connections" || OWN_PAGES.includes(section)}
               className="hold-set-form"
               data-locked={broken ? true : undefined}
             >
               {shown.blocks.map((block) => (
                 <section key={block.name || "_"} className={block.className ? `hold-set-block ${block.className}` : "hold-set-block"}>
                   {block.name && <h2 className="hold-set-cap">{block.name}</h2>}
-                  {block.rows.map((row) => (
-                    <SettingRow key={row.id} row={row} found={searching} locked={broken !== null} />
-                  ))}
+                  <div className="hold-set-card">
+                    {block.rows.map((row) => (
+                      <SettingRow key={row.id} row={row} found={searching} locked={broken !== null} />
+                    ))}
+                  </div>
                 </section>
               ))}
               {searching && shown.found === 0 && <p className="hold-set-none">Aucun réglage pour « {query.trim()} ».</p>}
@@ -775,7 +809,13 @@ function SettingRow({ row, found, locked }: { row: Row; found: boolean; locked: 
       </div>
     );
   return (
-    <div className="hold-set-row" data-row={row.id} data-found={found || undefined} aria-disabled={(locked && !row.live) || undefined}>
+    <div
+      className="hold-set-row"
+      data-row={row.id}
+      data-tall={row.tall || undefined}
+      data-found={found || undefined}
+      aria-disabled={(locked && !row.live) || undefined}
+    >
       <span className="hold-set-label">
         <span>{row.label}</span>
         {row.sub && <span className="hold-set-sub">{row.sub}</span>}

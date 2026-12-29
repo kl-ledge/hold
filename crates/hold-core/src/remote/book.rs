@@ -1,11 +1,11 @@
-//! The saved connections (spec, « Paramètres › Connexions »): their order and groups, the
+//! The saved connections (spec, « Paramètres › Connexions »): their order and folders, the
 //! next identifier, what managing them does (create, apply, duplicate, delete, arrange,
-//! group), which connection a typed address names, and the texts these say.
+//! file in [`Folders`]), which connection a typed address names, and the texts these say.
 //!
 //! In `settings.json` (decision 35): `connections`, the list the spec shows, in the order of
-//! the drives' window; `connectionGroups`, the groups in their order, empty ones included;
-//! `nextConnectionId`, so that an identifier is never reused. Entries this Hold cannot read
-//! are kept as written, at the end.
+//! the drives' window; `connectionGroups`, the folders' paths in their order, empty ones
+//! included; `nextConnectionId`, so that an identifier is never reused. Entries this Hold
+//! cannot read are kept as written, at the end.
 
 use serde_json::Value;
 
@@ -15,14 +15,14 @@ use super::connection::{
 };
 use super::kind::{is_offered, refusal};
 use super::secret::{SecretSlot, SecretStore, StoreError, agreed, forget, named};
-use super::{ConnectionId, RemoteKind, RemoteLocation, Secret};
+use super::{ConnectionId, Folders, Moved, RemoteKind, RemoteLocation, Secret};
 use crate::settings::Settings;
 
 /// The saved connections.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Book {
     connections: Vec<Connection>,
-    groups: Vec<String>,
+    folders: Folders,
     /// The number of the next identifier: above every one ever given.
     next: u32,
     /// Entries this Hold cannot read, kept as written.
@@ -33,7 +33,7 @@ impl Default for Book {
     fn default() -> Self {
         Self {
             connections: Vec::new(),
-            groups: Vec::new(),
+            folders: Folders::default(),
             next: 1,
             unread: Vec::new(),
         }
@@ -64,8 +64,8 @@ pub enum Resolved {
 impl Book {
     /// The book `settings` keeps, mended (decision 36): an entry without a readable id or
     /// kind is kept as written; a second entry with the same id gets a new one; a name that
-    /// breaks the rules or repeats another is mended; a group not in the list is added; the
-    /// next identifier is above every one written.
+    /// breaks the rules or repeats another is mended; a folder not in the list is added, its
+    /// parents with it; the next identifier is above every one written.
     pub fn read(settings: &Settings) -> Self {
         let mut book = Book {
             next: settings
@@ -74,12 +74,11 @@ impl Book {
                 .and_then(|n| u32::try_from(n).ok())
                 .unwrap_or(1)
                 .max(1),
-            groups: Vec::new(),
             ..Book::default()
         };
         if let Some(list) = settings.connection_groups.as_array() {
             for g in list.iter().filter_map(Value::as_str) {
-                book.add_group_name(g);
+                book.folders.add(g);
             }
         }
         let entries = settings.connections.as_array().cloned().unwrap_or_default();
@@ -102,9 +101,7 @@ impl Book {
                 c.id = book.new_id();
             }
             c.name = mended_name(&c.name, c.id.to_string(), book.names(None));
-            if let Some(g) = &c.group {
-                book.add_group_name(g);
-            }
+            c.group = c.group.as_deref().and_then(|g| book.folders.add(g));
             book.connections.push(c);
         }
         book
@@ -113,7 +110,8 @@ impl Book {
     /// Writes it into `settings` (never a secret). An empty book that was never written
     /// leaves the three keys out.
     pub fn write(&self, settings: &mut Settings) {
-        let never = self.connections.is_empty() && self.groups.is_empty() && self.unread.is_empty();
+        let never =
+            self.connections.is_empty() && self.groups().is_empty() && self.unread.is_empty();
         if never && self.next <= 1 {
             settings.connections = Value::Null;
             settings.connection_groups = Value::Null;
@@ -123,7 +121,7 @@ impl Book {
         let mut list: Vec<Value> = self.connections.iter().map(Connection::write).collect();
         list.extend(self.unread.iter().cloned());
         settings.connections = Value::Array(list);
-        settings.connection_groups = self.groups.clone().into();
+        settings.connection_groups = self.groups().to_vec().into();
         settings.next_connection_id = self.next.into();
     }
 
@@ -132,9 +130,9 @@ impl Book {
         &self.connections
     }
 
-    /// The groups, in their order.
+    /// The folders' paths, in their order.
     pub fn groups(&self) -> &[String] {
-        &self.groups
+        self.folders.all()
     }
 
     /// The connection `id`.
@@ -155,7 +153,7 @@ impl Book {
             .iter()
             .filter(|c| c.group.is_none())
             .collect();
-        for g in &self.groups {
+        for g in self.groups() {
             out.extend(
                 self.connections
                     .iter()
@@ -174,9 +172,7 @@ impl Book {
     pub fn create(&mut self, mut draft: Connection) -> Result<ConnectionId, BookError> {
         self.check(&mut draft, None)?;
         draft.id = self.new_id();
-        if let Some(g) = &draft.group {
-            self.add_group_name(g);
-        }
+        draft.group = draft.group.as_deref().and_then(|g| self.folders.add(g));
         let id = draft.id;
         self.connections.push(draft);
         Ok(id)
@@ -198,9 +194,7 @@ impl Book {
         if draft.probed.is_none() {
             draft.probed = self.connections[at].probed.clone();
         }
-        if let Some(g) = &draft.group {
-            self.add_group_name(g);
-        }
+        draft.group = draft.group.as_deref().and_then(|g| self.folders.add(g));
         let changed = self.connections[at].session_differs(&draft);
         self.connections[at] = draft;
         Ok(changed)
@@ -267,7 +261,7 @@ impl Book {
     /// line dragged). Returns whether it is there.
     pub fn place(&mut self, id: ConnectionId, group: Option<&str>, index: usize) -> bool {
         let Ok(at) = self.at(id) else { return false };
-        let group = group.map(|g| self.add_group_name(g));
+        let group = group.and_then(|g| self.folders.add(g));
         let mut c = self.connections.remove(at);
         c.group = group;
         let members: Vec<usize> = (0..self.connections.len())
@@ -281,67 +275,42 @@ impl Book {
         true
     }
 
-    /// Makes a group (its menu « Nouveau groupe »), right after the group `after`, last when
-    /// `after` is `None` or not a group; returns its name as kept. A name already taken is
-    /// followed by the first free « (2) », « (3) »…, as « Dupliquer » names (design-ux,
-    /// qitem-20261227020406-cc6dd0e1), so that the name given is never refused.
+    /// Makes « Nouveau dossier » in `parent` ([`Folders::create`]); returns its path.
+    pub fn folder_create(&mut self, parent: Option<&str>) -> String {
+        self.folders.create(parent)
+    }
+
+    /// Renames the folder `path`, what is inside it with it; returns its new path.
     ///
     /// # Errors
     ///
-    /// The refusal under « Groupe » for an empty name (decision 41).
-    pub fn add_group(&mut self, name: &str, after: Option<&str>) -> Result<String, FieldError> {
-        let base = check_group(name, None)?;
-        let taken = |n: &str| {
-            self.groups
-                .iter()
-                .any(|g| g.to_lowercase() == n.to_lowercase())
-        };
-        let name = (1..)
-            .map(|i| {
-                if i == 1 {
-                    base.clone()
-                } else {
-                    format!("{base} ({i})")
-                }
-            })
-            .find(|n| !taken(n))
-            .expect("a free number");
-        let at = (after.and_then(|a| self.groups.iter().position(|g| g == a)))
-            .map_or(self.groups.len(), |i| i + 1);
-        self.groups.insert(at, name.clone());
-        Ok(name)
+    /// The refusal under « Dossier ».
+    pub fn folder_rename(&mut self, path: &str, name: &str) -> Result<String, FieldError> {
+        let moved = self.folders.rename(path, name)?;
+        self.follow(&moved);
+        Ok(moved.of(path).flatten().unwrap_or(path).to_string())
     }
 
-    /// Renames the group `old`, its connections with it.
-    ///
-    /// # Errors
-    ///
-    /// The refusal under « Groupe ».
-    pub fn rename_group(&mut self, old: &str, new: &str) -> Result<(), FieldError> {
-        let others = self.groups.iter().filter(|g| *g != old).map(String::as_str);
-        let new = check_group(new, others)?;
-        for g in self.groups.iter_mut().filter(|g| *g == old) {
-            *g = new.clone();
-        }
-        for c in self
-            .connections
-            .iter_mut()
-            .filter(|c| c.group.as_deref() == Some(old))
-        {
-            c.group = Some(new.clone());
-        }
-        Ok(())
+    /// Moves the folder `path` into `parent` (`None`: the root); returns its new path, `None`
+    /// when refused ([`Folders::move_into`]).
+    pub fn folder_move(&mut self, path: &str, parent: Option<&str>) -> Option<String> {
+        let moved = self.folders.move_into(path, parent)?;
+        self.follow(&moved);
+        moved.of(path).flatten().map(String::from)
     }
 
-    /// Removes the group `name`; its connections stay, without a group.
-    pub fn remove_group(&mut self, name: &str) {
-        self.groups.retain(|g| g != name);
-        for c in self
-            .connections
-            .iter_mut()
-            .filter(|c| c.group.as_deref() == Some(name))
-        {
-            c.group = None;
+    /// Removes the folder `path`; its connections and folders go up to its parent.
+    pub fn folder_remove(&mut self, path: &str) {
+        let moved = self.folders.remove(path);
+        self.follow(&moved);
+    }
+
+    /// Takes each connection where its folder went.
+    fn follow(&mut self, moved: &Moved) {
+        for c in &mut self.connections {
+            if let Some(to) = c.group.as_deref().and_then(|g| moved.of(g)) {
+                c.group = to.map(String::from);
+            }
         }
     }
 
@@ -420,19 +389,13 @@ impl Book {
             .map(|c| c.name.as_str())
     }
 
-    /// Checks `draft`'s name and fields, its name and group trimmed.
+    /// Checks `draft`'s name and fields, its name trimmed.
     fn check(&self, draft: &mut Connection, me: Option<ConnectionId>) -> Result<(), BookError> {
         let mut errors = Vec::new();
         match check_name(&draft.name, self.names(me)) {
             Ok(name) => draft.name = name,
             Err(e) => errors.push(e),
         }
-        draft.group = draft
-            .group
-            .as_deref()
-            .map(str::trim)
-            .filter(|g| !g.is_empty())
-            .map(String::from);
         errors.extend(draft.field_errors());
         errors.extend(self.second_account(draft, me));
         match errors.is_empty() {
@@ -457,20 +420,6 @@ impl Book {
             ),
         })
     }
-
-    /// Adds the group `name` if no group has it (whatever the case); returns the one kept.
-    fn add_group_name(&mut self, name: &str) -> String {
-        let name = name.trim();
-        if let Some(g) = self
-            .groups
-            .iter()
-            .find(|g| g.to_lowercase() == name.to_lowercase())
-        {
-            return g.clone();
-        }
-        self.groups.push(name.to_string());
-        name.to_string()
-    }
 }
 
 /// Whether `c` is on the server `address` names: same kind, host (without case), port and user;
@@ -494,28 +443,6 @@ fn same_server(c: &Connection, address: &Address) -> bool {
         && host.eq_ignore_ascii_case(&a.host)
         && port == a.port.unwrap_or(default)
         && a.user.as_ref().is_none_or(|u| u == user)
-}
-
-/// A group's name trimmed, or its refusal (decision 41).
-fn check_group<'a>(
-    name: &str,
-    others: impl IntoIterator<Item = &'a str>,
-) -> Result<String, FieldError> {
-    let name = name.trim();
-    let refuse = |text: &str| FieldError {
-        field: Field::Group,
-        text: text.to_string(),
-    };
-    if name.is_empty() {
-        return Err(refuse("Indiquez un nom."));
-    }
-    if others
-        .into_iter()
-        .any(|o| o.to_lowercase() == name.to_lowercase())
-    {
-        return Err(refuse("Un groupe porte déjà ce nom."));
-    }
-    Ok(name.to_string())
 }
 
 /// Keeps `secret` of `connection` in `store` when the person asked to (« Retenir »), for

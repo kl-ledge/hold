@@ -1880,15 +1880,13 @@ input:focus-visible {
 /* Scroll bars: a 6 px thumb in the line colour, 3 px from the edge (the mockup's reading state). */
 .hold-list::-webkit-scrollbar,
 .hold-pal-list::-webkit-scrollbar,
-.hold-conn-rows::-webkit-scrollbar,
 .hold-conn-scroll::-webkit-scrollbar,
-.hold-bast-rows::-webkit-scrollbar,
 .hold-set-form::-webkit-scrollbar,
 .hold-set-scroll::-webkit-scrollbar,
 .hold-keys-table::-webkit-scrollbar,
 .hold-set-dialog-items::-webkit-scrollbar,
 .hold-set-dialog-body::-webkit-scrollbar,
-.hold-set-nav::-webkit-scrollbar,
+.hold-set-nav-list::-webkit-scrollbar,
 .hold-modal::-webkit-scrollbar,
 .hold-copies::-webkit-scrollbar,
 .hold-drives-scroll::-webkit-scrollbar,
@@ -1903,15 +1901,13 @@ input:focus-visible {
 
 .hold-list::-webkit-scrollbar-thumb,
 .hold-pal-list::-webkit-scrollbar-thumb,
-.hold-conn-rows::-webkit-scrollbar-thumb,
 .hold-conn-scroll::-webkit-scrollbar-thumb,
-.hold-bast-rows::-webkit-scrollbar-thumb,
 .hold-set-form::-webkit-scrollbar-thumb,
 .hold-set-scroll::-webkit-scrollbar-thumb,
 .hold-keys-table::-webkit-scrollbar-thumb,
 .hold-set-dialog-items::-webkit-scrollbar-thumb,
 .hold-set-dialog-body::-webkit-scrollbar-thumb,
-.hold-set-nav::-webkit-scrollbar-thumb,
+.hold-set-nav-list::-webkit-scrollbar-thumb,
 .hold-modal::-webkit-scrollbar-thumb,
 .hold-copies::-webkit-scrollbar-thumb,
 .hold-drives-scroll::-webkit-scrollbar-thumb,
@@ -1929,15 +1925,13 @@ input:focus-visible {
 
 .hold-list::-webkit-scrollbar-track,
 .hold-pal-list::-webkit-scrollbar-track,
-.hold-conn-rows::-webkit-scrollbar-track,
 .hold-conn-scroll::-webkit-scrollbar-track,
-.hold-bast-rows::-webkit-scrollbar-track,
 .hold-set-form::-webkit-scrollbar-track,
 .hold-set-scroll::-webkit-scrollbar-track,
 .hold-keys-table::-webkit-scrollbar-track,
 .hold-set-dialog-items::-webkit-scrollbar-track,
 .hold-set-dialog-body::-webkit-scrollbar-track,
-.hold-set-nav::-webkit-scrollbar-track,
+.hold-set-nav-list::-webkit-scrollbar-track,
 .hold-modal::-webkit-scrollbar-track,
 .hold-copies::-webkit-scrollbar-track,
 .hold-drives-scroll::-webkit-scrollbar-track,
@@ -2290,7 +2284,7 @@ input:focus-visible {
   background: var(--at-card);
 }
 
-/* A group's title: its name as written, aligned on the icons, cut with an ellipsis. */
+/* A folder's title: its path, aligned on the icons, cut with an ellipsis. */
 .hold-connection-group {
   flex: none;
   height: 22px;

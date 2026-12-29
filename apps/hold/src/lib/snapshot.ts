@@ -1343,6 +1343,9 @@ export interface ConnectionsView {
   bastionTrial: BastionTrialView | null;
 }
 
+/** How SSH signs in, to a server or to a bastion. */
+export type SshAuth = "agent" | "key" | "password";
+
 /** A saved bastion, as Paramètres lists it. */
 export interface BastionView {
   /** Its identifier (`b1`). */
@@ -1350,6 +1353,8 @@ export interface BastionView {
   name: string;
   /** `alice@bastion.exemple.fr`, `:2222` when not 22. */
   address: string;
+  /** How it signs in. */
+  auth: SshAuth;
   /** The saved connections that choose it, in the order they are shown. */
   usedBy: string[];
 }

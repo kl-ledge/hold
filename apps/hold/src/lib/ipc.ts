@@ -164,17 +164,23 @@ export const intents = {
   connectionMove: (id: string, by: number) => intent<void>("connection_move", { id, by }),
   /** Connection `id` dropped in `group` (`null`: those without one) at `index` among that group's connections. */
   connectionPlace: (id: string, group: string | null, index: number) => intent<void>("connection_place", { id, group, index }),
-  /** « Nouveau groupe », right after the group `after` (`null`: last): its name as kept, numbered « (2) »… when taken; an empty name is refused (thrown, as Tauri gives an `Err`). */
-  connectionGroupAdd: (name: string, after: string | null) => invoke<string>("connection_group_add", { name, after }),
-  /** « Renommer » group `old` to `new`; the refusal is thrown. */
-  connectionGroupRename: (old: string, name: string) => invoke<void>("connection_group_rename", { old, new: name }),
-  /** « Supprimer le groupe »: its connections go among those without one. */
-  connectionGroupRemove: (name: string) => intent<void>("connection_group_remove", { name }),
+  /** « Nouveau dossier » in `parent` (`null`: the root), numbered « (2) »… when taken: its path. */
+  connectionFolderCreate: (parent: string | null) => invoke<string>("connection_folder_create", { parent }),
+  /** « Renommer » the folder `path` to `name`, its name alone: its new path; the refusal is thrown. */
+  connectionFolderRename: (path: string, name: string) => invoke<string>("connection_folder_rename", { path, name }),
+  /** The folder `path` into `parent` (`null`: the root): its new path, `null` when refused. */
+  connectionFolderMove: (path: string, parent: string | null) => invoke<string | null>("connection_folder_move", { path, parent }),
+  /**
+   * « Supprimer le dossier »: what is inside goes up to its parent. In the intents' queue, though Rust answers once it is
+   * done and not once it is queued: a connection dropped in the folder just before must be in it by then. The intents sent
+   * after it wait for that answer.
+   */
+  connectionFolderRemove: (path: string) => intent<void>("connection_folder_remove", { path }),
   /** « Tester »: `form` tried as it is, with the password typed, else the one kept; the line comes in `connections.trial`. */
   connectionTest: (form: Record<string, unknown>, password: string | null) => intent<void>("connection_test", { form, password }),
   /** The form closed, or a field changed: « Tester » and its line start again. */
   connectionTestClear: () => intent<void>("connection_test_clear"),
-  /** Which way a connection's form goes, saved or not, for « Passer par » (reads `~/.ssh/config`); `null`: the form is not a connection. */
+  /** Which way a connection's form goes, saved or not, for « Bastion » (reads `~/.ssh/config`); `null`: the form is not a connection. */
   connectionRoute: (form: Record<string, unknown>) => invoke<RouteView | null>("connection_route", { form }),
   /** How a bastion's form is reached, by its `name` and `address` (reads `~/.ssh/config`). */
   bastionRoute: (form: Record<string, unknown>) => invoke<RouteView | null>("bastion_route", { form }),
@@ -182,6 +188,8 @@ export const intents = {
   bastionForm: (id: string) => invoke<Record<string, unknown> | null>("bastion_form", { id }),
   /** « Ajouter »: `form` without its `id`, and the password typed; `settings.json` is written before the answer. */
   bastionCreate: (form: Record<string, unknown>, password: string | null) => invoke<BastionAnswer | null>("bastion_create", { form, password }),
+  /** A bastion made from `address` alone, with the SSH agent: its identifier, or the refusals; `settings.json` is written before the answer. */
+  bastionCreateFrom: (address: string) => invoke<BastionAnswer | null>("bastion_create_from", { address }),
   /** « Appliquer » on bastion `id`: the line, or the refusals under `name` and `address`. */
   bastionApply: (id: string, form: Record<string, unknown>, password: string | null) =>
     invoke<BastionAnswer | null>("bastion_apply", { id, form, password }),
