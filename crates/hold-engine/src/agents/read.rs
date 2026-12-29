@@ -7,6 +7,7 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use hold_core::agents::protocol::{FilesReply, FolderReply, Item, NamesReply, Reply, Request};
+use hold_core::compare;
 use hold_core::entry::Entry;
 use hold_core::listing::{ListError, TabId};
 use hold_core::messages;
@@ -16,9 +17,9 @@ use hold_core::search::{Advanced, DateRule, Places, Query, messages as search_me
 use hold_core::sort::SortSpec;
 use hold_core::state::{Core, Effects, Env};
 
-use super::ops;
 use super::session::{BROKEN, Session, failed};
 use super::sizes::folder_sizes;
+use super::{compares, doubles, lookups, ops};
 use crate::finder::{FindEnd, FindSink, Found, Progress};
 use crate::lister::BATCH;
 
@@ -74,6 +75,37 @@ pub(super) fn answer(session: &Session, request: Request) -> Reply {
                 max,
                 timeout_s,
             } => folder_sizes(session, &env, &path, depth, max, timeout_s),
+            Request::Compare {
+                left,
+                right,
+                subfolders,
+                contents,
+                ignore_date,
+                max,
+                wait_s,
+            } => {
+                let options = compare::Options {
+                    subfolders,
+                    contents,
+                    ignore_date,
+                    ..compare::Options::default()
+                };
+                compares::compare(session, env, (&left, &right), options, (max, wait_s))
+            }
+            Request::Duplicates {
+                path,
+                min,
+                max,
+                wait_s,
+            } => doubles::duplicates(session, env, &path, min, (max, wait_s)),
+            Request::Lookup {
+                id,
+                about,
+                offset,
+                max,
+                wait_s,
+            } => lookups::follow(session, id, about, offset, (max, wait_s)),
+            Request::StopLookup { id, about } => lookups::stop(session, id, about),
             Request::Show { path } => show(session, &path),
             acts => ops::answer(session, &env, acts),
         },

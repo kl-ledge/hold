@@ -140,6 +140,8 @@ fn io_error(e: ListError) -> io::Error {
 struct Trees<'a, 's> {
     dirs: &'a dyn DirSource,
     servers: Option<Servers<'a>>,
+    /// The files whose contents are not to be read: taken as the same.
+    skip: Option<&'a dyn Fn(&Path) -> bool>,
     left: &'a Path,
     right: &'a Path,
     /// The options the walk runs with.
@@ -311,6 +313,9 @@ impl TreeSource for Trees<'_, '_> {
             .filter(|p| RemoteLocation::from_path(p).is_some())
             .count() as u64;
         if on_servers == 0 {
+            if self.skip.is_some_and(|skip| skip(&a) || skip(&b)) {
+                return Ok(Some(true));
+            }
             return self.same_on_disk(&a, &b);
         }
         // (nothing downloaded before the person said yes: counted, and taken as the same
@@ -387,6 +392,30 @@ pub fn run(
     run_with(dirs, servers, job, cancel, BATCH_EVERY, BATCH_LINES, sink);
 }
 
+/// [`run`] between two folders of this PC, without reading the contents of the files `skip` says:
+/// they are taken as the same, and it is for `skip` to count them.
+pub fn run_local(
+    dirs: &dyn DirSource,
+    job: &CompareJob,
+    cancel: &AtomicBool,
+    skip: &dyn Fn(&Path) -> bool,
+    sink: &mut dyn FnMut(Event),
+) {
+    let from = Sources {
+        dirs,
+        servers: None,
+        skip: Some(skip),
+    };
+    run_from(from, job, cancel, (BATCH_EVERY, BATCH_LINES), sink);
+}
+
+/// What a comparison reads.
+struct Sources<'a> {
+    dirs: &'a dyn DirSource,
+    servers: Option<Servers<'a>>,
+    skip: Option<&'a dyn Fn(&Path) -> bool>,
+}
+
 fn run_with(
     dirs: &dyn DirSource,
     servers: Option<Servers<'_>>,
@@ -394,6 +423,22 @@ fn run_with(
     cancel: &AtomicBool,
     every: Duration,
     max: usize,
+    sink: &mut dyn FnMut(Event),
+) {
+    let skip = None;
+    let from = Sources {
+        dirs,
+        servers,
+        skip,
+    };
+    run_from(from, job, cancel, (every, max), sink);
+}
+
+fn run_from(
+    from: Sources<'_>,
+    job: &CompareJob,
+    cancel: &AtomicBool,
+    (every, max): (Duration, usize),
     sink: &mut dyn FnMut(Event),
 ) {
     let batcher = RefCell::new(Batcher {
@@ -409,8 +454,9 @@ fn run_with(
     });
     let lost = RefCell::new(None);
     let mut tree = Trees {
-        dirs,
-        servers,
+        dirs: from.dirs,
+        servers: from.servers,
+        skip: from.skip,
         left: &job.left,
         right: &job.right,
         options: job.options,

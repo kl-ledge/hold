@@ -44,7 +44,7 @@ Nommez Hold dans vos demandes (« avec hold, range… ») : sinon, l’agent peu
 
 ## Ce que les agents peuvent faire
 
-Dix-neuf outils :
+Vingt et un outils :
 
 | Outil | Ce qu’il fait | Votre réponse |
 |---|---|---|
@@ -53,6 +53,8 @@ Dix-neuf outils :
 | `search_names` | Cherche par le nom, tout de suite, dans l’index de Hold | non |
 | `search_files` | Cherche sur le disque, par nom, contenu, taille ou date, et dans les archives par le nom. Donne les chemins ; tailles et dates sur demande, ou quand la recherche porte sur elles | non |
 | `folder_sizes` | Dit ce qui prend de la place dans un dossier : son total, puis ses plus gros éléments, sous-dossiers compris si on le demande | non |
+| `compare_folders` | Compare deux dossiers, pour vérifier une sauvegarde par exemple : ce qui manque d’un côté, ce qui est plus récent, ce qui diffère ; par taille et date, ou par contenu sur demande | non |
+| `find_duplicates` | Cherche les fichiers au même contenu dans un dossier, et dit la place à gagner. Ne supprime rien | non |
 | `show` | Ouvre un dossier, un fichier ou le résultat d’une opération dans Hold, et met Hold devant. L’agent a pour consigne de ne le faire que si vous demandez à voir | non |
 | `copy` | Copie vers un dossier, depuis une archive aussi : des éléments nommés, ou par règle (« tous les `*.jpg` de ce dossier ») | si un nom est pris ou si la place manque |
 | `move` | Déplace vers un dossier, de la même façon | si un nom est pris ou si la place manque |
@@ -119,6 +121,7 @@ Quand un agent part, ses questions sont retirées et ses autres opérations vont
 - **Chemins** : toujours complets (`C:\…`, `/mnt/c/…`, `/home/…`). Hold n’agit pas sur la racine d’un lecteur ou d’un partage.
 - **Noms** : depuis WSL, un nom qui contient `\` ou finit par un point ou une espace est refusé, comme ceux que Windows se réserve (`CON`, `NUL`…).
 - **Quantités** : 200 éléments par réponse, la suite sur demande pour un dossier ; 10 000 éléments par opération, 1 000 par suppression définitive ; 32 opérations non terminées par agent ; 60 secondes par recherche sur le disque ou par mesure.
+- **`compare_folders` et `find_duplicates`** peuvent durer plus qu’un appel : ils continuent alors dans Hold, et l’agent les suit par leur numéro. Deux à la fois par agent ; ils s’arrêtent quand il part, ou après 5 minutes sans qu’il les suive. Un fichier OneDrive en ligne seulement n’est jamais téléchargé. Les serveurs (SFTP, FTP, S3) sont refusés.
 - **`folder_sizes`** : au-delà du temps donné, la réponse est partielle, et le dit. Elle compte les fichiers cachés, ne suit pas les liens, et refuse la racine d’une distribution WSL, qui contient aussi les lecteurs de Windows.
 - **`search_names`** ne voit pas ce que l’index laisse de côté (`AppData`, `node_modules`, `.git`, le réseau, les fichiers de WSL). `search_files` y va, plus lentement.
 - **Archives** : un agent n’y écrit pas, et une archive à mot de passe échoue.

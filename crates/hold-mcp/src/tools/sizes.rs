@@ -57,7 +57,7 @@ struct Sized {
     partial: bool,
 }
 
-fn count(n: u32, one: &str, many: &str) -> String {
+pub(super) fn count(n: u64, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
@@ -83,13 +83,13 @@ impl Server {
         if sizes.unreadable > 0 {
             missing.push(format!(
                 "{} could not be read, and counted for nothing.",
-                count(sizes.unreadable, "folder", "folders")
+                count(sizes.unreadable.into(), "folder", "folders")
             ));
         }
         if sizes.online_only > 0 {
             missing.push(format!(
                 "{} counted, but only online: no room is taken on the disk.",
-                count(sizes.online_only, "file is", "files are")
+                count(sizes.online_only.into(), "file is", "files are")
             ));
         }
         let items = sizes.items.into_iter().map(|item| Sized {

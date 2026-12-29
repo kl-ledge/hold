@@ -11,6 +11,8 @@ Tried: the tests on Linux; on a real Windows PC, a small program using Hold's SS
 ### Features
 
 - the `ProxyCommand` of `~/.ssh/config` is followed, for a bastion and for an SFTP server; it was ignored, and the host reached directly. Hold starts the program written there, as `ssh` does, and the form names it. Give the host by its name in that file, not by its address
+- agents have four more tools. `rename_many` renames many items of a folder in one operation, by pairs or by Ctrl M's rule; `folder_sizes` says what takes room; `compare_folders` compares two folders, by their contents if asked; `find_duplicates` finds the files with the same content. The last two go on in Hold when they last longer than a call. An agent already open must be started again after the update
+- comparing folders (Maj F2) tells `a` from `A` in WSL: a file missing on one side could pass for its twin
 
 ### Known limits
 
