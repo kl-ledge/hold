@@ -17,12 +17,18 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use hold_core::remote::session::CONNECT_SECONDS;
-use hold_core::remote::{Hop, Refusal, Secret};
+use hold_core::remote::{Hop, ProxyFault, Refusal, Secret};
 use hold_engine::remote::HopAccess;
-use russh::ChannelOpenFailure;
+#[cfg(feature = "sftp")]
+use russh::ChannelMsg;
 use russh::client;
+use russh::{Channel, ChannelOpenFailure};
 pub use tokio::io::DuplexStream;
 use tokio::io::{AsyncRead, AsyncWrite, BufReader};
+#[cfg(feature = "sftp")]
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+#[cfg(feature = "sftp")]
+use tokio::net::TcpStream;
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
 
@@ -126,29 +132,49 @@ impl Gate {
     /// A stream to `host`:`port`, as the bastion reaches it. Without a time limit: the caller
     /// gives its own.
     ///
-    /// Either side's end closes both ways: SSH has no use for a half-closed stream. To revisit
-    /// for FTP, where the end of one way says that the file is whole.
+    /// Either side's end closes both ways: neither SSH nor HTTP has a use for a half-closed
+    /// stream.
     ///
     /// # Errors
     ///
     /// [`Refusal::BastionForbids`] or [`Refusal::BastionCannotReach`].
     pub(crate) async fn stream_to(&self, host: &str, port: u16) -> Result<DuplexStream, Refusal> {
+        let channel = self.channel_to(host, port).await?;
+        let (near, far) = tokio::io::duplex(RELAYED);
+        let over = self.line.over.clone();
+        tokio::spawn(relay_until(far, channel.into_stream(), over));
+        Ok(near)
+    }
+
+    /// [`Gate::stream_to`] as a TCP connection of the PC with itself, for a client that takes
+    /// nothing else (FTP). Each way ends apart, with every byte before it; a channel cut resets
+    /// the connection, so that a cut never reads as the end of a file.
+    ///
+    /// # Errors
+    ///
+    /// As [`Gate::stream_to`].
+    #[cfg(feature = "sftp")]
+    pub(crate) async fn tcp_to(&self, host: &str, port: u16) -> Result<TcpStream, Refusal> {
+        let channel = self.channel_to(host, port).await?;
+        let local = |e: std::io::Error| Refusal::Refused { why: e.to_string() };
+        let (near, far) = pair().await.map_err(local)?;
+        tokio::spawn(carry(far, channel, self.line.over.clone()));
+        Ok(near)
+    }
+
+    async fn channel_to(&self, host: &str, port: u16) -> Result<Channel<client::Msg>, Refusal> {
         let (from, from_port) = ORIGIN;
         let opened = self
             .handle
             .channel_open_direct_tcpip(host, u32::from(port), from, from_port)
             .await;
         let (name, to) = (self.name.clone(), address(host, port));
-        let channel = opened.map_err(|e| match e {
+        opened.map_err(|e| match e {
             russh::Error::ChannelOpenFailure(ChannelOpenFailure::AdministrativelyProhibited) => {
                 Refusal::BastionForbids { name, to }
             }
             _ => Refusal::BastionCannotReach { name, to },
-        })?;
-        let (near, far) = tokio::io::duplex(RELAYED);
-        let over = self.line.over.clone();
-        tokio::spawn(relay_until(far, channel.into_stream(), over));
-        Ok(near)
+        })
     }
 }
 
@@ -280,6 +306,9 @@ impl Door {
 pub fn passing(refusal: &Refusal) -> bool {
     match refusal {
         Refusal::AtBastion { refusal, .. } => passing(refusal),
+        Refusal::AtProxy { fault, .. } => {
+            matches!(fault, ProxyFault::Silent | ProxyFault::CannotReach)
+        }
         Refusal::Unreachable
         | Refusal::NameNotFound
         | Refusal::BastionCannotReach { .. }
@@ -313,6 +342,60 @@ async fn sign_on(
         .await
         .map_err(|refusal| reached.blame.of(refusal))?;
     Ok((handle, line))
+}
+
+/// Two ends of a TCP connection of the PC with itself. The port is open for that connection only,
+/// and another program that would take it first is turned away.
+#[cfg(feature = "sftp")]
+async fn pair() -> std::io::Result<(TcpStream, TcpStream)> {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
+    let near = TcpStream::connect(listener.local_addr()?).await?;
+    let me = near.local_addr()?;
+    loop {
+        let (far, from) = listener.accept().await?;
+        if from == me {
+            let _ = (near.set_nodelay(true), far.set_nodelay(true));
+            return Ok((near, far));
+        }
+    }
+}
+
+/// Carries what `tcp` and `channel` say to each other, each way to its own end, until both came to
+/// it. A cut, `over` included, resets `tcp`.
+#[cfg(feature = "sftp")]
+async fn carry(tcp: TcpStream, channel: Channel<client::Msg>, mut over: watch::Receiver<()>) {
+    let (mut heard, says) = channel.split();
+    let (mut from_tcp, mut to_tcp) = tokio::io::split(tcp);
+    let down = async {
+        loop {
+            match heard.wait().await {
+                Some(ChannelMsg::Data { data }) => to_tcp.write_all(&data).await.map_err(drop)?,
+                // (`Close` alone: a server that does not say its end first)
+                Some(ChannelMsg::Eof | ChannelMsg::Close) => {
+                    return to_tcp.shutdown().await.map_err(drop);
+                }
+                Some(_) => {}
+                None => return Err(()),
+            }
+        }
+    };
+    let up = async {
+        let mut buffer = vec![0; RELAYED];
+        loop {
+            match from_tcp.read(&mut buffer).await.map_err(drop)? {
+                0 => return says.eof().await.map_err(drop),
+                n => (says.data_bytes(buffer[..n].to_vec()).await).map_err(drop)?,
+            }
+        }
+    };
+    let whole = tokio::select! {
+        ended = async { tokio::try_join!(down, up) } => ended.is_ok(),
+        _ = over.changed() => false,
+    };
+    let _ = says.close().await;
+    if !whole {
+        let _ = from_tcp.unsplit(to_tcp).set_zero_linger();
+    }
 }
 
 /// Carries what `a` and `b` say to each other until one of them ends, then drops both: in SSH

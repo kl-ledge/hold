@@ -12,9 +12,9 @@ use std::sync::Arc;
 use http::{HeaderValue, Uri};
 use hyper_util::client::proxy::matcher::Matcher;
 
-/// The proxies of the environment.
+/// The proxies of the environment, and whether it names one for HTTPS.
 #[derive(Debug, Clone)]
-pub struct Proxies(Arc<Matcher>);
+pub struct Proxies(Arc<Matcher>, bool);
 
 /// A proxy to ask for a tunnel (`CONNECT`). Its `Debug` never shows the account.
 #[derive(Debug, Clone)]
@@ -29,7 +29,10 @@ impl Proxies {
     /// What the environment says now.
     #[must_use]
     pub fn from_env() -> Self {
-        Self(Arc::new(Matcher::from_env()))
+        let named = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
+            .iter()
+            .any(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()));
+        Self(Arc::new(Matcher::from_env()), named)
     }
 
     /// The proxy to reach `to` through; `None` to reach it directly: plain HTTP (a service on
@@ -48,6 +51,52 @@ impl Proxies {
     }
 }
 
+/// The way to a host that is not spoken to in HTTPS, where the person asked for the PC's proxy.
+#[derive(Debug)]
+pub enum ToHost {
+    By(Proxy),
+    /// The PC itself, or a host of `NO_PROXY`.
+    Direct,
+    /// The PC names no proxy, or one Hold does not speak to.
+    NoProxy,
+}
+
+impl Proxies {
+    /// The way to `host`:`port`, by what `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` say of it.
+    #[must_use]
+    pub fn to_host(&self, host: &str, port: u16) -> ToHost {
+        if is_this_pc(host) {
+            return ToHost::Direct;
+        }
+        let host = match host.contains(':') {
+            true => format!("[{host}]"),
+            false => host.to_string(),
+        };
+        let Ok(to) = format!("https://{host}:{port}").parse::<Uri>() else {
+            return ToHost::NoProxy;
+        };
+        match (self.of(&to), self.0.intercept(&to), self.1) {
+            (Some(proxy), ..) => ToHost::By(proxy),
+            (None, None, true) => ToHost::Direct,
+            _ => ToHost::NoProxy,
+        }
+    }
+}
+
+impl Proxy {
+    /// Where to connect to it.
+    pub(crate) fn at(&self) -> (&str, u16) {
+        let host = self.uri.host().unwrap_or_default().trim_matches(['[', ']']);
+        (host, self.uri.port_u16().unwrap_or(80))
+    }
+
+    /// `proxy.exemple.lan:3128`, for the texts: never its account.
+    pub(crate) fn place(&self) -> String {
+        let host = self.uri.host().unwrap_or_default();
+        format!("{host}:{}", self.at().1)
+    }
+}
+
 fn is_this_pc(host: &str) -> bool {
     host.eq_ignore_ascii_case("localhost")
         || (host.trim_matches(['[', ']']).parse::<IpAddr>()).is_ok_and(|ip| ip.is_loopback())
@@ -59,7 +108,31 @@ mod tests {
 
     fn of(proxy: &str, no: &str, to: &str) -> Option<Proxy> {
         let matcher = Matcher::builder().https(proxy).no(no).build();
-        Proxies(Arc::new(matcher)).of(&to.parse().unwrap())
+        Proxies(Arc::new(matcher), !proxy.is_empty()).of(&to.parse().unwrap())
+    }
+
+    #[test]
+    fn a_host_asked_by_the_pcs_proxy_says_when_there_is_none() {
+        let to = |proxy: &str, no: &str, host: &str| {
+            let matcher = Matcher::builder().https(proxy).no(no).build();
+            Proxies(Arc::new(matcher), !proxy.is_empty()).to_host(host, 21)
+        };
+        let proxy = "http://alice:secret@proxy.exemple.lan:3128";
+        let ToHost::By(found) = to(proxy, "", "ftp.exemple.fr") else {
+            panic!("no proxy");
+        };
+        assert_eq!(found.place(), "proxy.exemple.lan:3128");
+        assert!(matches!(to(proxy, "", "2001:db8::1"), ToHost::By(_)));
+        assert!(matches!(
+            to(proxy, ".exemple.lan", "ftp.exemple.lan"),
+            ToHost::Direct
+        ));
+        assert!(matches!(to(proxy, "", "127.0.0.1"), ToHost::Direct));
+        assert!(matches!(to("", "", "ftp.exemple.fr"), ToHost::NoProxy));
+        assert!(matches!(
+            to("socks5://192.0.2.1:1080", "", "ftp.exemple.fr"),
+            ToHost::NoProxy
+        ));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # S3 et FTP à travers un bastion
 
-Date : 2026-12-29 · État : validée par le propriétaire le 2026-12-29 ; S3 construit, FTP à venir. Complète la spec des [bastions](2026-12-29-hold-bastions-design.md) (« La suite »), dont toutes les règles valent ici sauf mention contraire, et l'[ADR 0008](../adr/0008-remote-sources.md).
+Date : 2026-12-29 · État : validée par le propriétaire le 2026-12-29 ; S3 et FTP construits, à essayer sous Windows. Complète la spec des [bastions](2026-12-29-hold-bastions-design.md) (« La suite »), dont toutes les règles valent ici sauf mention contraire, et l'[ADR 0008](../adr/0008-remote-sources.md).
 
 **(P)** marque ce que le propriétaire a demandé ou choisi, **(E)** un choix proposé par l'équipe, à corriger s'il ne convient pas.
 
@@ -45,7 +45,16 @@ Pour FTP, la bibliothèque (`suppaftp`) laisse Hold ouvrir lui-même la connexio
 - « Passer par » se place sous l'authentification, comme en SFTP, avec le même menu : « Aucun bastion », les bastions, « Ajouter un bastion… », « Gérer les bastions… ». « Selon ~/.ssh/config » n'y paraît jamais.
 - La liste dit « S3 · par Bastion prod », « FTP · par Bastion prod ». « Utilisé par » et le refus de supprimer un bastion comptent ces connexions.
 - Les étapes, les questions et les refus du bastion sont ceux de SFTP. « Tester » fait tout le chemin et ne demande rien.
-- **FTP, mode actif :** impossible derrière un bastion, car le serveur devrait joindre le PC. Avec un bastion choisi, « Actif » est grisé, avec dessous : « Avec un bastion, seul le mode passif est possible. » Choisir un bastion alors que « Actif » est coché passe à « Passif ». Une connexion écrite à la main avec les deux est refusée, sans rien tenter, avec la même phrase. **(E)**
+- **FTP, mode actif :** impossible derrière un bastion, car le serveur devrait joindre le PC. Avec un bastion choisi, « Actif » est grisé, avec dessous : « Avec un bastion ou un proxy, seul le mode passif est possible. » Choisir un bastion alors que « Actif » est coché passe à « Passif ». Une connexion écrite à la main avec les deux est refusée, sans rien tenter, avec la même phrase. **(E)**
+
+### Le proxy du PC (FTP)
+
+Demandé par le propriétaire le 2026-12-29 : sans bastion, FTP doit pouvoir passer par le proxy HTTP du PC. **(P)**
+
+- Un champ « Proxy » dans la connexion FTP : « Aucun » (par défaut) ou « Celui du PC » (`HTTPS_PROXY`, sinon `ALL_PROXY`). Choisi plutôt qu'automatique : un serveur interne joint en direct et absent de `NO_PROXY` serait sinon coupé. **(P)**
+- Un hôte de `NO_PROXY`, ou le PC lui-même, est joint en direct : c'est ce que disent les réglages du PC. Sans proxy HTTP réglé, la connexion est refusée.
+- Commandes et transferts passent par lui (`CONNECT`), en passif seulement, comme par un bastion. Un bastion choisi l'emporte, et le champ disparaît.
+- Beaucoup de proxys laissent passer le port 21 et pas ceux des transferts : Hold essaie un port de transfert à l'ouverture, et le refus se lit alors, pas au premier dossier : « Le proxy proxy.exemple.lan:3128 n'arrive pas à joindre ftp.exemple.fr:50012. » Il en va de même d'un bastion.
 
 ## Les secrets
 

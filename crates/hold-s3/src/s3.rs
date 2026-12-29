@@ -32,9 +32,7 @@ use hold_core::listing::ListError;
 use hold_core::ops::Stamp;
 use hold_core::remote::connection::{S3Access, S3Service};
 use hold_core::remote::session::{self, CONNECT_SECONDS};
-use hold_core::remote::{
-    Connection, ConnectionId, ConnectionSettings, Dates, Health, Refusal, RemoteKind, Secret,
-};
+use hold_core::remote::{Connection, ConnectionSettings, Dates, Health, Refusal, Secret};
 use hold_engine::remote::{Access, Conditions, PutWhen, RemoteError, RemoteSource, Session};
 use hold_remote::bastion::{self, Door};
 
@@ -466,18 +464,7 @@ fn account(e: &(dyn std::error::Error + 'static)) -> bool {
 /// What the bastion said no with, on the way of a request.
 fn bastion_said(e: &(dyn std::error::Error + 'static)) -> Option<String> {
     let refusal = https::blocked(e).filter(|refusal| !bastion::passing(refusal))?;
-    Some(match refusal {
-        Refusal::AtBastion {
-            name,
-            address,
-            refusal,
-        } => session::bastion_tried(name, address, refusal).text(),
-        // (they name the bastion and the service, never the connection)
-        refusal => {
-            let any = Connection::new(ConnectionId::Typed(0), "", RemoteKind::S3);
-            session::refusal_alert(refusal, &any)?.text()
-        }
-    })
+    Some(session::way_refused(refusal))
 }
 
 /// The account gave no keys (review M7 of PR 10), where the profile is not known; at the

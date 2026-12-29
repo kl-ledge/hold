@@ -73,10 +73,10 @@ impl RemoteKind {
     /// « FTP »).
     pub const ALL: [RemoteKind; 4] = [Self::Smb, Self::S3, Self::Sftp, Self::Ftp];
 
-    /// Whether a connection of this kind goes through the bastion it names: SMB's is made by
-    /// Windows, and FTP's not yet.
+    /// Whether a connection of this kind goes through the bastion it names: not SMB's, which
+    /// Windows makes.
     pub fn goes_by_bastion(self) -> bool {
-        matches!(self, Self::Sftp | Self::S3)
+        self != Self::Smb
     }
 
     /// What it allows.
