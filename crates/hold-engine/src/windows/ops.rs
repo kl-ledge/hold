@@ -3216,7 +3216,8 @@ mod tests {
                 assert_eq!(names(&root.join("c")), ["x.txt", "y.txt"]);
                 out_of_bin(&undo);
 
-                let (out, asked) = asked_twice(&work(mode, false, OnConflict::Ask), |_| {});
+                // (the first stays in the bin, for Ctrl Z)
+                let (out, asked) = asked_and_binned(&work(mode, false, OnConflict::Ask), |_| {});
                 assert_eq!(asked, [["x.txt"]], "the usual question, for the second");
                 assert_eq!(names(&to), ["x.txt", "y.txt", "z.txt"]);
                 assert_eq!(std::fs::read_to_string(to.join("x.txt")).unwrap(), "c");
@@ -3332,7 +3333,7 @@ mod tests {
         /// `from` copied or moved to `dest`: `meanwhile` runs while each
         /// question waits, given how many came before; every conflict is answered « Remplacer ».
         /// With the names each question told.
-        fn asked_twice(
+        fn asked_and_binned(
             work: &Work,
             meanwhile: impl Fn(usize) + Send + Sync + 'static,
         ) -> (Outcome, Vec<Vec<String>>) {
@@ -3347,8 +3348,18 @@ mod tests {
                     .collect()
             });
             let out = engine().run(work, &ctl);
-            out_of_bin(&out);
             let asked = lock(&asked).clone();
+            (out, asked)
+        }
+
+        /// [`asked_and_binned`], and nothing of it left in the bin: its undo brings back nothing
+        /// from there.
+        fn asked_twice(
+            work: &Work,
+            meanwhile: impl Fn(usize) + Send + Sync + 'static,
+        ) -> (Outcome, Vec<Vec<String>>) {
+            let (out, asked) = asked_and_binned(work, meanwhile);
+            out_of_bin(&out);
             (out, asked)
         }
 
