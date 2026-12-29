@@ -10,9 +10,10 @@ use serde_json::{Value, json};
 use super::bastion_session_tests::{
     B1_PASSWORD, BASTION_PASSWORD, at_bastion, behind, needs, two_bastions, unknown,
 };
+use super::connection_tests::core_with;
 use super::session_tests::{C1, go, www};
 use super::*;
-use crate::remote::connection::Field;
+use crate::remote::connection::{Field, SftpAuth};
 use crate::remote::{BastionId, Connection, MemoryStore, Refusal, RemoteKind, Secret, SecretStore};
 use crate::settings::Settings;
 
@@ -770,8 +771,8 @@ fn the_route_of_a_draft() {
         "as the view reads it"
     );
     // a kind that goes through none
-    let ftp = connection_draft(&json!({ "kind": "ftp", "host": "labo", "bastion": "b7" }));
-    assert_eq!(core.connection_route(&ftp.unwrap()), none());
+    let smb = connection_draft(&json!({ "kind": "smb", "share": r"\\labo\x", "bastion": "b7" }));
+    assert_eq!(core.connection_route(&smb.unwrap()), none());
 }
 
 #[test]
@@ -825,4 +826,22 @@ fn the_fold_is_kept_and_is_no_last_change() {
     assert!(written.bastions_folded);
     let again = Core::new(written, PathBuf::from(r"D:\Projets"), Env::plain());
     assert!(again.snapshot().connections.bastions_folded);
+}
+
+#[test]
+fn a_bastion_made_from_its_address_alone_gets_a_free_and_allowed_name() {
+    let (mut core, _) = core_with(Settings::default());
+    for (address, name) in [
+        ("alice@192.0.2.8", "192.0.2.8"),
+        ("bob@192.0.2.8", "192.0.2.8 (2)"),
+        ("alice@[2001:db8::1]:2222", "2001-db8--1"),
+    ] {
+        let answer = core.bastion_create_from(address);
+        assert!(answer.refusals.is_empty(), "{address}");
+        let made = core.snapshot().connections.bastions.pop().unwrap();
+        assert_eq!((made.name.as_str(), made.auth), (name, SftpAuth::Agent));
+        assert_eq!(answer.id, Some(made.id));
+    }
+    let refused = core.bastion_create_from("alice@");
+    assert!(refused.id.is_none() && !refused.refusals.is_empty());
 }

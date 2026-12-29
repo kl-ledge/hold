@@ -4,7 +4,7 @@
 //! its file, carry the same. Pieces go [`WINDOW`] at most ahead of their acks, both ways, so that
 //! neither side holds more than a few in memory and a slow file never stops the others.
 //!
-//! Never a secret here but the one `Connect` carries, on the pipe between the two programs only:
+//! Never a secret here but those `Connect` carries, the server's and its bastion's, on the pipe between the two programs only:
 //! no command line, no file, no log.
 
 use std::io::{self, BufRead, Write};
@@ -12,13 +12,14 @@ use std::io::{self, BufRead, Write};
 use hold_core::entry::{Entry, EntryKind};
 use hold_core::listing::ListError;
 use hold_core::ops::Stamp;
-use hold_core::remote::{Dates, Health, Refusal, Secret};
-use hold_engine::remote::RemoteError;
+use hold_core::remote::connection::SftpAuth;
+use hold_core::remote::{Dates, Health, Hop, Refusal, Secret};
+use hold_engine::remote::{HopAccess, RemoteError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// The wire's version: a program that answers another is not used.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 /// How often a long request says it is still at work ([`Body::Alive`]).
 #[cfg(not(test))]
@@ -60,6 +61,68 @@ fn exposed<S: serde::Serializer>(secret: &Option<Secret>, out: S) -> Result<S::O
     secret.as_ref().map(Secret::expose).serialize(out)
 }
 
+/// The bastion a connection goes through, and what signs in to it. What only hold.exe uses of a
+/// [`Hop`] (its identifier, « Retenir ») stays there.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WireHop {
+    name: String,
+    host: String,
+    port: u16,
+    user: String,
+    auth: WireAuth,
+    key: String,
+    /// Written on the pipe only, as the server's.
+    #[serde(serialize_with = "exposed")]
+    pub secret: Option<Secret>,
+    pub trust: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum WireAuth {
+    Agent,
+    Key,
+    Password,
+}
+
+impl WireHop {
+    pub fn of(access: &HopAccess<'_>) -> Self {
+        let hop = access.hop;
+        Self {
+            name: hop.name.clone(),
+            host: hop.host.clone(),
+            port: hop.port,
+            user: hop.user.clone(),
+            auth: match hop.auth {
+                SftpAuth::Agent => WireAuth::Agent,
+                SftpAuth::Key => WireAuth::Key,
+                SftpAuth::Password => WireAuth::Password,
+            },
+            key: hop.key.clone(),
+            secret: access.secret.cloned(),
+            trust: access.trust.map(str::to_string),
+        }
+    }
+
+    pub fn hop(&self) -> Hop {
+        Hop {
+            id: None,
+            name: self.name.clone(),
+            host: self.host.clone(),
+            port: self.port,
+            user: self.user.clone(),
+            auth: match self.auth {
+                WireAuth::Agent => SftpAuth::Agent,
+                WireAuth::Key => SftpAuth::Key,
+                WireAuth::Password => SftpAuth::Password,
+            },
+            key: self.key.clone(),
+            remember: false,
+        }
+    }
+}
+
 /// What a frame says: the requests of hold.exe, the pieces and acks of a file both ways, and
 /// the companion's answers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -79,6 +142,9 @@ pub enum Body {
         #[serde(serialize_with = "exposed")]
         secret: Option<Secret>,
         trust: Option<String>,
+        /// The bastion to go through; the connection is never opened without it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hop: Option<Box<WireHop>>,
     },
     /// Closes a session; nothing answers.
     Close {
@@ -574,6 +640,7 @@ mod tests {
             connection_id: "c3".into(),
             secret: None,
             trust: None,
+            hop: None,
         };
         let mut pipe = Vec::new();
         send(&mut pipe, 9, &connect, &[]).unwrap();
@@ -589,6 +656,7 @@ mod tests {
             connection_id: "c3".into(),
             secret: Some(Secret::new("cle-secrete-7Xq")),
             trust: None,
+            hop: None,
         };
         assert!(!format!("{connect:?}").contains("cle-secrete-7Xq"));
         assert!(format!("{connect:?}").contains("•••"));

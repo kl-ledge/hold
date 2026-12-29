@@ -2,7 +2,7 @@
 //! secret, the fields of its kind, its group. Read leniently and written back with what this
 //! Hold does not know (a field of a newer Hold stays, in its place at the end).
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::{ConnectionId, Hop, RemoteKind};
@@ -13,7 +13,8 @@ use super::{ConnectionId, Hop, RemoteKind};
 pub const SERVER_MAX: usize = 255;
 
 /// How SFTP signs in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum SftpAuth {
     /// « Agent SSH », the default.
     Agent,
@@ -139,8 +140,10 @@ pub enum ConnectionSettings {
         anonymous: bool,
         /// Its encryption.
         tls: FtpTls,
-        /// Passive (the default) or active.
+        /// Passive (the default) or active, which neither a bastion nor a proxy lets through.
         passive: bool,
+        /// « Celui du PC »: through the HTTP proxy of `HTTPS_PROXY`. A bastion chosen wins.
+        proxy: bool,
     },
     /// Amazon S3 or compatible.
     S3 {
@@ -197,6 +200,7 @@ impl ConnectionSettings {
                 anonymous: false,
                 tls: FtpTls::Explicit,
                 passive: true,
+                proxy: false,
             },
             RemoteKind::S3 => Self::S3 {
                 service: S3Service::Amazon,
@@ -336,12 +340,18 @@ impl Connection {
 
     /// [`Self::server`] as reached through `hop`: the same address behind two bastions may be
     /// two machines, so a secret is kept for one of them (decision 159). Without a hop, it is
-    /// `server()`.
+    /// `server()`; for S3 always: its secret key signs the requests and is never sent, so no
+    /// machine can take it.
     pub fn server_by(&self, hop: Option<&Hop>) -> String {
-        match hop {
+        match hop.filter(|_| self.secret_is_of_its_way()) {
             None => self.server(),
             Some(hop) => capped(format!("{} via {}", self.full_server(), hop.server())),
         }
+    }
+
+    /// Whether its secret is for the server as one way reaches it: not S3's, never sent.
+    pub(crate) fn secret_is_of_its_way(&self) -> bool {
+        self.kind() != RemoteKind::S3
     }
 
     /// The server its secrets are kept for, whatever its length.
@@ -431,6 +441,7 @@ impl Connection {
                     anonymous: flag("anonymous", false),
                     tls,
                     passive: flag("passive", true),
+                    proxy: flag("proxy", false),
                 }
             }
             RemoteKind::S3 => ConnectionSettings::S3 {
@@ -520,6 +531,7 @@ impl Connection {
                 anonymous,
                 tls,
                 passive,
+                proxy,
             } => {
                 put("host", host.clone().into());
                 // (no port written: none in the file nor in the form, the default at use)
@@ -535,6 +547,9 @@ impl Connection {
                 };
                 put("tls", tls.into());
                 put("passive", (*passive).into());
+                if *proxy {
+                    put("proxy", true.into());
+                }
             }
             ConnectionSettings::S3 {
                 service,
@@ -651,6 +666,7 @@ const KNOWN: &[&str] = &[
     "anonymous",
     "tls",
     "passive",
+    "proxy",
     "service",
     "endpoint",
     "region",
@@ -933,6 +949,21 @@ mod tests {
             *e = endpoint.to_string();
         }
         c
+    }
+
+    #[test]
+    fn ftps_proxy_is_written_only_when_chosen() {
+        let mut c = Connection::new(ConnectionId::Saved(1), "x", RemoteKind::Ftp);
+        assert!(
+            c.write().get("proxy").is_none(),
+            "a file of before stays as it was"
+        );
+        if let ConnectionSettings::Ftp { proxy, .. } = &mut c.settings {
+            *proxy = true;
+        }
+        let written = c.write();
+        assert_eq!(written["proxy"], serde_json::json!(true));
+        assert_eq!(Connection::read(&written), Some(c));
     }
 
     #[test]

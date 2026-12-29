@@ -284,6 +284,7 @@ function isBastion(value: unknown): value is BastionView {
     typeof value.id === "string" &&
     typeof value.name === "string" &&
     typeof value.address === "string" &&
+    (value.auth === "agent" || value.auth === "key" || value.auth === "password") &&
     Array.isArray(value.usedBy) &&
     value.usedBy.every((id) => typeof id === "string")
   );

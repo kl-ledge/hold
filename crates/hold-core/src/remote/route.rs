@@ -91,7 +91,8 @@ impl From<&Bastion> for Hop {
 }
 
 /// Which way `c` goes: `None` directly, or through a [`Hop`]. The bastion chosen wins over
-/// `ssh_config` (the text of `~/.ssh/config`). Only SFTP goes through one.
+/// `ssh_config` (the text of `~/.ssh/config`), whose `ProxyJump` is for SFTP only: it is said of
+/// SSH. A kind that goes through none ([`RemoteKind::goes_by_bastion`]) is direct.
 ///
 /// # Errors
 ///
@@ -104,11 +105,14 @@ pub fn route(
     bastions: &Bastions,
     ssh_config: &str,
 ) -> Result<Option<Hop>, Refusal> {
-    let ConnectionSettings::Sftp { host, .. } = &c.settings else {
+    if !c.kind().goes_by_bastion() {
         return Ok(None);
-    };
+    }
     let Some(chosen) = &c.bastion else {
-        return jump_of(host, ssh_config);
+        return match &c.settings {
+            ConnectionSettings::Sftp { host, .. } => jump_of(host, ssh_config),
+            _ => Ok(None),
+        };
     };
     let bastion = bastions.usable(chosen).ok_or(Refusal::BastionGone)?;
     alone(&bastion.host, ssh_config)?;
@@ -311,12 +315,34 @@ mod tests {
 
     #[test]
     fn route_ignores_the_bastion_of_another_kind() {
-        for kind in [RemoteKind::Ftp, RemoteKind::Smb, RemoteKind::S3] {
+        let mut c = Connection::new(ConnectionId::Saved(1), "x", RemoteKind::Smb);
+        assert_eq!(route(&c, &bastions(), JUMP), Ok(None));
+        c.bastion = Some("b1".into());
+        assert_eq!(route(&c, &bastions(), JUMP), Ok(None));
+    }
+
+    #[test]
+    fn s3_and_ftp_go_by_the_bastion_chosen_and_by_no_proxy_jump() {
+        for kind in [RemoteKind::S3, RemoteKind::Ftp] {
             let mut c = Connection::new(ConnectionId::Saved(1), "x", kind);
             assert_eq!(route(&c, &bastions(), JUMP), Ok(None));
+            let every = "Host *\n ProxyJump rebond.exemple.fr\n";
+            assert_eq!(route(&c, &bastions(), every), Ok(None));
             c.bastion = Some("b1".into());
-            assert_eq!(route(&c, &bastions(), JUMP), Ok(None));
+            let hop = route(&c, &bastions(), "").unwrap().unwrap();
+            assert_eq!(hop.name, "Bastion prod");
+            // never directly, whatever is wrong with the bastion
+            assert_eq!(route(&c, &bastions(), every), Err(Refusal::ManyBastions));
+            c.bastion = Some("b9".into());
+            assert_eq!(route(&c, &bastions(), ""), Err(Refusal::BastionGone));
         }
+    }
+
+    #[test]
+    fn an_s3_key_is_kept_whatever_the_bastion() {
+        let c = Connection::new(ConnectionId::Saved(1), "x", RemoteKind::S3);
+        let hop = Hop::from(bastions().find("b1").unwrap());
+        assert_eq!(c.server_by(Some(&hop)), c.server());
     }
 
     #[test]

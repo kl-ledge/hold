@@ -2,6 +2,8 @@
 
 > **2026-12-25 : l'import de Total Commander (`wincmd.ini`) est retiré du lot à la demande du propriétaire.** C'est un retrait, pas un report : la partie « Import de Total Commander » et ses renvois restent reste pour mémoire et ne se construit pas.
 
+> **2026-12-29 :** la disposition de la fenêtre (rubriques par familles, réglages en blocs, commande à droite) est remplacée par celle de la spec [Réglages et connexions](2026-12-29-hold-reglages-connexions-design.md) ; les règles restent.
+
 Date : 2026-12-24 · État : **validée par le propriétaire le 2026-12-24** (maquettes, et décisions en fin de document : les recommandations, sauf la 6) ; les choix marqués **(R)** se revoient à la recette · Spec générale : [`2026-12-21-hold-design.md`](2026-12-21-hold-design.md) (§ Paramètres) · Feuille de route : [`2026-12-21-hold-roadmap.md`](../plans/2026-12-21-hold-roadmap.md) (« Lot 6 ») · Étude technique : [`2026-12-24-hold-lot-6-etude.md`](../plans/2026-12-24-hold-lot-6-etude.md) (dev-back) · Maquettes : [`docs/mockups/lot-6/`](../mockups/lot-6/)
 
 ## Intention

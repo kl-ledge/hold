@@ -28,8 +28,8 @@ export const KIND_NAMES: Record<RemoteKind, string> = { smb: "SMB", sftp: "SFTP"
 
 /**
  * The connections the drives' window and the sidebar list: those of a kind offered, in the order Rust gives
- * (without a group first, then each group, decision 38), but an SMB share whose letter Windows has: that one is
- * a drive of LECTEURS only (spec l. 82, design-ux, PR 6).
+ * (without a folder first, then each folder's, depth first, decision 38), but an SMB share whose letter Windows
+ * has: that one is a drive of LECTEURS only (spec l. 82, design-ux, PR 6).
  * @param connections - The snapshot's connections.
  * @param offered - The kinds offered (`offeredKinds`).
  * @returns The connections shown.

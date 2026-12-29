@@ -21,12 +21,12 @@ use hold_engine::remote::{Access, HopAccess, RemoteSource, Session};
 use russh::client;
 use russh_sftp::client::RawSftpSession;
 
-pub(crate) mod hosts;
 mod session;
 mod wire;
 
 use crate::bastion::Gate;
 use crate::program::Running;
+use crate::ssh::hosts;
 pub use crate::ssh::steps;
 use crate::ssh::{self, Checker, Endpoint};
 pub use session::SftpSession;

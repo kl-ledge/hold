@@ -7,8 +7,9 @@ publish.workspace = true
 
 [features]
 default = ["sftp"]
-# (hold-s3.exe takes the TLS check and the companion's wire, without SSH or FTP)
-sftp = ["dep:russh", "dep:russh-sftp", "dep:suppaftp", "tokio/process"]
+# (hold-s3.exe takes the TLS check, the companion's wire and the bastions, without SFTP or FTP)
+sftp = ["ssh", "dep:russh-sftp", "dep:suppaftp"]
+ssh = ["dep:russh", "tokio/process"]
 
 [dependencies]
 hold-core.workspace = true

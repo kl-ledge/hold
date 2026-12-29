@@ -377,3 +377,23 @@ test("F4 on a connection opens its form in Paramètres", () => {
   fireEvent.keyDown(row, { key: "F4" });
   expect(invoke).toHaveBeenCalledWith("settings_go_connections", { to: { kind: "connection", id: expect.any(String) } });
 });
+
+test("a connection of a folder inside a folder has its path as title; the digits follow the order shown", () => {
+  render(
+    <DrivesMenu
+      drives={drives}
+      current="D:"
+      tab={7}
+      connections={connections([conn("c1", "depot", "sftp", "a", "Travail"), conn("c2", "api", "sftp", "b", "Travail/Serveurs")])}
+      offered={["sftp"]}
+      pane="Volet gauche"
+      left={40}
+      onClose={vi.fn()}
+    />,
+  );
+  const titles = [...document.querySelectorAll(".hold-connection-group")];
+  expect(titles.map((g) => g.textContent)).toEqual(["Travail", "Travail / Serveurs"]);
+  expect(titles.map((g) => g.getAttribute("title"))).toEqual(["Travail", "Travail / Serveurs"]);
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "2", code: "Digit2" });
+  expect(invoke).toHaveBeenCalledWith("connection_open", { tab: 7, id: "c2" });
+});

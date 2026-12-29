@@ -542,6 +542,40 @@ fn the_key_of_a_bastion_is_read_off_the_lock() {
     });
 }
 
+/// A connection's page opened by the click that ends its folder's renaming shows the new path:
+/// the form is read after the changes already queued, the state left free meanwhile.
+#[test]
+fn a_connections_form_is_read_after_the_changes_queued() {
+    let (hub, _rx) = rig(source());
+    let form = json!({ "name": "srv", "kind": "smb", "share": r"\\srv.exemple.lan\depot",
+        "account": "windows", "user": "", "letter": null, "remember": true, "group": "Travail" });
+    let draft = hold_core::state::connection_draft(&form).unwrap();
+    let id = hub
+        .connection_create(draft, None, false)
+        .unwrap()
+        .id
+        .unwrap();
+    let (go_on, wait) = mpsc::channel::<()>();
+    hub.inner.enqueue(move |_| {
+        let _ = wait.recv_timeout(Duration::from_secs(5));
+    });
+    hub.intent(|core| {
+        core.connection_folder_rename("Travail", "Bureau").unwrap();
+        Effects::default()
+    });
+    std::thread::scope(|s| {
+        let (given, answer) = mpsc::channel();
+        let hub = &hub;
+        s.spawn(move || given.send(hub.connection_form(id)));
+        let early = answer.recv_timeout(Duration::from_millis(200));
+        // (the queue waits, not the state)
+        hub.snapshot();
+        go_on.send(()).unwrap();
+        assert!(early.is_err(), "read before the renaming: {early:?}");
+        assert_eq!(answer.recv().unwrap().unwrap()["group"], "Bureau");
+    });
+}
+
 /// The hop of the state's job, with its secret and its key, reaches the source, for a session
 /// as for « Tester ».
 #[test]

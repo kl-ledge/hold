@@ -71,6 +71,7 @@ pub fn check(host: &str, port: u16, key: &PublicKey, path: &Path) -> KeyCheck {
     }
 }
 
+#[cfg(feature = "sftp")]
 /// The key `known_hosts` at `path` trusts for `host`:`port`, as [`key_text`] writes it: the
 /// ED25519 one of several, as Hold asks for it first; `None` when it has none, or when there is
 /// no such file.

@@ -41,6 +41,7 @@ fn main() -> ExitCode {
         anonymous: true,
         tls,
         passive: true,
+        proxy: false,
     };
     c.trusted_cert = args.get(3).cloned();
     let session = match Ftp.connect(&Access::direct(&c, None, None), &mut |_| {}) {

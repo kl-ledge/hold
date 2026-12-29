@@ -262,23 +262,75 @@ fn what_the_server_guarantees_crosses_the_wire() {
     assert_eq!(s.conditions("/b/photos"), both);
 }
 
+/// A source that says what it was opened with.
+#[derive(Default)]
+struct Told(std::sync::Mutex<Vec<String>>);
+
+impl RemoteSource for Told {
+    fn connect(
+        &self,
+        access: &Access<'_>,
+        _: &mut dyn FnMut(&str),
+    ) -> Result<Arc<dyn Session>, Refusal> {
+        let hop = access.hop.expect("told of the bastion");
+        let own = |s: Option<&Secret>| s.map(|s| s.expose().to_string());
+        self.0.lock().unwrap().push(format!(
+            "{} {:?} {} {:?} {:?} {:?}",
+            hop.hop.server(),
+            hop.hop.own_key(),
+            hop.hop.name,
+            own(hop.secret),
+            hop.trust,
+            own(access.secret),
+        ));
+        Err(Refusal::AtBastion {
+            name: hop.hop.name.clone(),
+            address: "bastion.exemple.fr:2222".into(),
+            refusal: Box::new(Refusal::NeedsSecret { tried: None }),
+        })
+    }
+}
+
 #[test]
-fn a_bastion_is_refused_before_the_program_starts() {
-    let c = Companion::started_by(|| panic!("started"));
-    let s3 = s3();
-    let hop = Hop::from(
-        &Bastion::read(&serde_json::json!({ "id": "b1", "name": "Bastion prod" })).unwrap(),
-    );
+fn the_program_is_told_of_the_bastion_and_of_each_ones_secret() {
+    let told = Arc::new(Told::default());
+    let source = told.clone();
+    let c = Companion::started_by(move || {
+        let (from_hold, to_program) = io::pipe()?;
+        let (from_program, to_hold) = io::pipe()?;
+        let source: Arc<dyn RemoteSource> = source.clone();
+        std::thread::spawn(move || serve(source, from_hold, to_hold));
+        Ok((Box::new(from_program), Box::new(to_program), None))
+    });
+    let bastion = Bastion::read(&serde_json::json!({
+        "id": "b1", "name": "Bastion prod", "host": "bastion.exemple.fr", "port": 2222,
+        "user": "alice", "auth": "key", "key": "~/.ssh/id_bastion",
+    }));
+    let (hop, s3) = (Hop::from(&bastion.unwrap()), s3());
+    let (of_bastion, of_server) = (Secret::new("phrase"), Secret::new("clé"));
     let access = Access {
         hop: Some(HopAccess {
             hop: &hop,
-            secret: None,
-            trust: None,
+            secret: Some(&of_bastion),
+            trust: Some("AB:CD"),
         }),
-        ..Access::direct(&s3, None, None)
+        ..Access::direct(&s3, Some(&of_server), None)
     };
     let refused = c.connect(&access, &mut |_| {}).err();
-    assert!(matches!(refused, Some(Refusal::Refused { .. })));
+    assert_eq!(
+        *told.0.lock().unwrap(),
+        [
+            "ssh://alice@bastion.exemple.fr:2222 Some(\"~/.ssh/id_bastion\") Bastion prod \
+          Some(\"phrase\") Some(\"AB:CD\") Some(\"clé\")"
+        ]
+    );
+    // what the bastion asks comes back as its own
+    assert!(matches!(
+        refused,
+        Some(Refusal::AtBastion { refusal, .. }) if matches!(*refusal, Refusal::NeedsSecret { .. })
+    ));
+    let frame = format!("{:?}", super::wire::WireHop::of(&access.hop.unwrap()));
+    assert!(!frame.contains("phrase"), "{frame}");
 }
 
 #[test]
