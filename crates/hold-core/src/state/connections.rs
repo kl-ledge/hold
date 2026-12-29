@@ -541,9 +541,11 @@ impl Core {
         }
         let mut fx = Effects::default();
         // its tabs go back to a local folder, as with Ctrl Maj F; its session closes once
-        // its copies have ended (the engine's, PR 7)
-        if self.copies_on(id) == 0 && self.session_state(id).is_some() {
-            fx.disconnect.push(id);
+        // its copies have ended (the engine's, PR 7); one still opening is given up
+        if let Some((attempt, opening)) = self.session_attempt(id)
+            && (opening || self.copies_on(id) == 0)
+        {
+            fx.disconnect.push((id, attempt));
         }
         self.end_session(id, None, &mut fx);
         self.tabs_back(id, &mut fx);

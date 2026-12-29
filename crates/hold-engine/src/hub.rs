@@ -1436,9 +1436,9 @@ impl Inner {
             self.results.keep(store);
         }
         // (the sessions before the listings that go through them)
-        for id in fx.disconnect {
+        for (id, attempt) in fx.disconnect {
             if let Some(remote) = &self.remote {
-                remote.close(id);
+                remote.close(id, attempt);
             }
         }
         for job in fx.connect {
@@ -2164,7 +2164,7 @@ impl Inner {
                     trust: job.trust.as_deref(),
                     hop: job.hop.as_ref().map(HopAccess::of),
                 };
-                let result = remote.open(&access, &mut |step| {
+                let result = remote.open(&access, attempt, &mut |step| {
                     let step = step.to_string();
                     if let Some(inner) = steps.upgrade() {
                         inner.intent(move |core| {
@@ -2175,21 +2175,23 @@ impl Inner {
                 });
                 // (the secret goes before the state hears the answer)
                 drop(job);
-                // what a cut left on this server is settled before anything else is done there
-                if result.is_ok() {
-                    settle_cuts(journals.as_deref(), &remote, kind, id);
+                // (given up meanwhile: there is no session, and nobody waits for the answer)
+                if result == Ok(false) {
+                    return;
                 }
+                // what a cut left on this server is settled before anything else is done there
                 let opened = result.is_ok();
+                if opened && let Some(session) = remote.session_of(id, attempt) {
+                    settle_cuts(journals.as_deref(), session.as_ref(), kind, id);
+                }
                 if let Some(inner) = me.upgrade() {
+                    let result = result.map(|_| ());
                     inner.intent(move |core| core.on_remote_open(id, attempt, result));
                 }
                 // then its health is told to the state as it changes: « perdue… Nouvel essai
                 // dans 5 s. », « hors ligne », « Reconnecter » (acceptance 3.11)
-                if opened
-                    && kind != hold_core::remote::RemoteKind::S3
-                    && let Some(session) = remote.session(id)
-                {
-                    watch_health(me, remote, id, session);
+                if opened && kind != hold_core::remote::RemoteKind::S3 {
+                    watch_health(me, remote, id, attempt);
                 }
             });
         if started.is_err() {
@@ -3454,17 +3456,17 @@ impl Trace {
     }
 }
 
-/// Settles, through the session of `connection` just opened, what the copies to it cut off
+/// Settles, through `session`, the one of `connection` just opened, what the copies to it cut off
 /// left (« Coupure pendant la publication », A1): an old file put aside is put back under its
 /// name where the new one was surely not published; what Hold cannot tell stays as it is, and
 /// nothing is deleted. Nothing is shown yet: the card « en pause » that would say it is to come.
 fn settle_cuts(
     journals: Option<&Path>,
-    remote: &RemoteDirs,
+    session: &dyn crate::remote::Session,
     kind: hold_core::remote::RemoteKind,
     connection: hold_core::remote::ConnectionId,
 ) {
-    let (Some(dir), Some(session)) = (journals, remote.session(connection)) else {
+    let Some(dir) = journals else {
         return;
     };
     let at = hold_core::remote::RemoteLocation {
@@ -3472,7 +3474,7 @@ fn settle_cuts(
         connection,
         path: "/".into(),
     };
-    crate::remote_journal::reconcile(dir, &at, session.as_ref());
+    crate::remote_journal::reconcile(dir, &at, session);
 }
 
 #[cfg(test)]
@@ -3481,28 +3483,24 @@ mod tests;
 /// How often the health of an open session is looked at: it reads a lock, never the network.
 const HEALTH_EVERY: Duration = Duration::from_secs(1);
 
-/// Tells the state each change of the health of `session`, the open session of `id`, on a thread
-/// of its own, until the session is no longer `id`'s (closed, or opened again by « Reconnecter »,
-/// whose session has its own) or the hub is gone. Not for S3, whose health asks its companion.
+/// Tells the state each change of the health of the session `attempt` opened for `id`, on a thread
+/// of its own, until it is no longer `id`'s (closed, or opened again by « Reconnecter », whose
+/// session has its own) or the hub is gone. Not for S3, whose health asks its companion.
 fn watch_health(
     me: Weak<Inner>,
     remote: Arc<RemoteDirs>,
     id: hold_core::remote::ConnectionId,
-    session: Arc<dyn crate::remote::Session>,
+    attempt: u64,
 ) {
-    // (the session by its address: « Reconnecter » puts another one under the same id)
-    let mine = Arc::as_ptr(&session).cast::<()>().addr();
-    let same =
-        move |s: &Arc<dyn crate::remote::Session>| Arc::as_ptr(s).cast::<()>().addr() == mine;
     let _ = std::thread::Builder::new()
         .name("hold-remote-health".into())
         .spawn(move || {
             let mut said = hold_core::remote::Health::Open;
             loop {
                 std::thread::sleep(HEALTH_EVERY);
-                if !remote.session(id).is_some_and(|s| same(&s)) {
+                let Some(session) = remote.session_of(id, attempt) else {
                     return;
-                }
+                };
                 let Some(inner) = me.upgrade() else {
                     return;
                 };

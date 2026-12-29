@@ -520,8 +520,9 @@ pub struct Effects {
     /// Whether a server's rename overwrites a name taken, to ask in a folder, once per session
     /// ([`NamesJob`]).
     pub probe_names: Vec<NamesJob>,
-    /// Remote sessions to close: before the sessions to open.
-    pub disconnect: Vec<crate::remote::ConnectionId>,
+    /// Remote sessions to close, before the sessions to open: each with the last attempt given
+    /// up ([`ConnectJob::attempt`]), which opens nothing any more, nor do those before it.
+    pub disconnect: Vec<(crate::remote::ConnectionId, u64)>,
     /// « Tester » in a connection's form.
     pub test: Vec<TrialJob>,
     /// « Tester » in a bastion's form.

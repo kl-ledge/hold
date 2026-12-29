@@ -80,7 +80,7 @@ fn setup(open: bool) -> Setup {
     let dirs = Arc::new(RemoteDirs::new(Arc::new(NoDirs), server.clone()));
     if open {
         let vps = Connection::new(ConnectionId::Saved(1), "vps-prod", RemoteKind::Sftp);
-        dirs.open(&Access::direct(&vps, None, None), &mut |_| {})
+        dirs.open(&Access::direct(&vps, None, None), 1, &mut |_| {})
             .unwrap();
     }
     let disk = Arc::new(Disk::default());

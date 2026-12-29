@@ -523,7 +523,17 @@ impl RemoteSource for KindSources {
 pub struct RemoteDirs {
     inner: Arc<dyn DirSource>,
     source: Arc<dyn RemoteSource>,
-    sessions: Mutex<HashMap<ConnectionId, Arc<dyn Session>>>,
+    sessions: Mutex<HashMap<ConnectionId, Slot>>,
+}
+
+/// The session of a connection, and which attempt may put one there. The attempts are numbered
+/// in the order the state asks for them, whichever thread comes first.
+#[derive(Default)]
+struct Slot {
+    /// The newest attempt begun, or the one after the last given up: any before it is stale.
+    attempt: u64,
+    /// The session `attempt` opened.
+    session: Option<Arc<dyn Session>>,
 }
 
 impl RemoteDirs {
@@ -536,18 +546,44 @@ impl RemoteDirs {
         }
     }
 
-    /// Opens a session to `access`'s connection (closing the one it had), telling `on_step`
-    /// its steps.
+    /// Opens a session to `access`'s connection as its `attempt` (closing the one it had),
+    /// telling `on_step` its steps. `false` when that attempt was given up meanwhile, or a newer
+    /// one begun: its session is closed, and the connection's is left as it is.
     ///
     /// # Errors
     ///
     /// Why it did not open; the session it had is closed all the same.
-    pub fn open(&self, access: &Access<'_>, on_step: &mut dyn FnMut(&str)) -> Result<(), Refusal> {
+    pub fn open(
+        &self,
+        access: &Access<'_>,
+        attempt: u64,
+        on_step: &mut dyn FnMut(&str),
+    ) -> Result<bool, Refusal> {
         let id = access.connection.id;
-        lock(&self.sessions).remove(&id);
+        let before = {
+            let mut sessions = lock(&self.sessions);
+            let slot = sessions.entry(id).or_default();
+            if attempt < slot.attempt {
+                return Ok(false);
+            }
+            slot.attempt = attempt;
+            slot.session.take()
+        };
+        // (a session closes off the lock, here and below)
+        drop(before);
         let session = self.source.connect(access, on_step)?;
-        lock(&self.sessions).insert(id, session);
-        Ok(())
+        let mut sessions = lock(&self.sessions);
+        match sessions.get_mut(&id) {
+            Some(slot) if slot.attempt == attempt => {
+                slot.session = Some(session);
+                Ok(true)
+            }
+            _ => {
+                drop(sessions);
+                drop(session);
+                Ok(false)
+            }
+        }
     }
 
     /// « Tester »: opens a session of its own to `access`'s connection (never the tabs'), lists
@@ -588,10 +624,20 @@ impl RemoteDirs {
         self.source.reach(hop, &mut |_| {})
     }
 
-    /// Closes the session of `id` (`Ctrl Maj F`, the connection removed); nothing when there
-    /// is none.
-    pub fn close(&self, id: ConnectionId) {
-        lock(&self.sessions).remove(&id);
+    /// Gives up `attempt` of `id` and those before it (« Annuler », `Ctrl Maj F`, the connection
+    /// removed): their session closes, and one still opening will not be kept. A newer attempt
+    /// is left as it is.
+    pub fn close(&self, id: ConnectionId, attempt: u64) {
+        let closed = {
+            let mut sessions = lock(&self.sessions);
+            let slot = sessions.entry(id).or_default();
+            if slot.attempt > attempt {
+                return;
+            }
+            slot.attempt = attempt + 1;
+            slot.session.take()
+        };
+        drop(closed);
     }
 
     /// How the session of `id` is; `None` when there is none.
@@ -601,7 +647,14 @@ impl RemoteDirs {
 
     /// The open session of `id`, for its operations.
     pub fn session(&self, id: ConnectionId) -> Option<Arc<dyn Session>> {
-        lock(&self.sessions).get(&id).cloned()
+        lock(&self.sessions).get(&id)?.session.clone()
+    }
+
+    /// The open session of `id` if `attempt` opened it, and nothing took its place since.
+    pub fn session_of(&self, id: ConnectionId, attempt: u64) -> Option<Arc<dyn Session>> {
+        let sessions = lock(&self.sessions);
+        let slot = sessions.get(&id).filter(|s| s.attempt == attempt)?;
+        slot.session.clone()
     }
 }
 
@@ -640,8 +693,7 @@ impl DirSource for RemoteDirs {
             return (self.inner).list_stepped(dir, batch, cancelled, on_step, on_place, on_batch);
         };
         // (no session: the connection is not open, which the state says before it lists)
-        let session = lock(&self.sessions).get(&at.connection).cloned();
-        let Some(session) = session else {
+        let Some(session) = self.session(at.connection) else {
             return Err(ListError::ServerSilent);
         };
         session.list(&at.path, batch, cancelled, on_batch)
@@ -1496,7 +1548,7 @@ mod tests {
             "not open"
         );
         let mut steps = Vec::new();
-        dirs.open(&Access::direct(&vps(), None, None), &mut |s| {
+        dirs.open(&Access::direct(&vps(), None, None), 1, &mut |s| {
             steps.push(s.to_string())
         })
         .unwrap();
@@ -1507,7 +1559,7 @@ mod tests {
             l.to_path().unwrap()
         });
         assert_eq!(listed(&dirs, &gone.unwrap()), Err(ListError::NotFound));
-        dirs.close(ConnectionId::Saved(1));
+        dirs.close(ConnectionId::Saved(1), 1);
         assert_eq!(listed(&dirs, &www()), Err(ListError::ServerSilent));
         assert_eq!(dirs.health(ConnectionId::Saved(1)), None);
     }
@@ -1516,25 +1568,49 @@ mod tests {
     fn a_refused_connection_keeps_no_session() {
         let source = remote();
         let dirs = RemoteDirs::new(Arc::new(Disk), source.clone());
-        dirs.open(&Access::direct(&vps(), None, None), &mut |_| {})
+        dirs.open(&Access::direct(&vps(), None, None), 1, &mut |_| {})
             .unwrap();
         source.refuse(Some(Refusal::Refused {
             why: "Mot de passe incorrect".into(),
         }));
         let secret = Secret::new("hunter2");
         let e = dirs
-            .open(&Access::direct(&vps(), Some(&secret), None), &mut |_| {})
+            .open(&Access::direct(&vps(), Some(&secret), None), 1, &mut |_| {})
             .unwrap_err();
         assert!(matches!(e, Refusal::Refused { .. }));
         assert_eq!(listed(&dirs, &www()), Err(ListError::ServerSilent));
         assert_eq!(source.given(), [None, Some("hunter2".to_string())]);
     }
 
+    /// The threads that open and close may come in any order: only the attempts' numbers tell.
+    #[test]
+    fn an_attempt_given_up_or_replaced_never_opens_a_session() {
+        let id = ConnectionId::Saved(1);
+        let source = remote();
+        let dirs = RemoteDirs::new(Arc::new(Disk), source.clone());
+        let (vps, tried) = (vps(), || source.given().len());
+        let open = |attempt| dirs.open(&Access::direct(&vps, None, None), attempt, &mut |_| {});
+        // closed before its thread begins: the server is not even tried
+        dirs.close(id, 1);
+        assert_eq!((open(1), tried()), (Ok(false), 0));
+        assert!(dirs.session(id).is_none());
+        // replaced before its thread begins: the newer one stays
+        assert_eq!((open(3), tried()), (Ok(true), 1));
+        assert_eq!((open(2), tried()), (Ok(false), 1));
+        // an older attempt closed late: the newer one stays
+        dirs.close(id, 2);
+        assert!(dirs.session_of(id, 3).is_some());
+        assert!(dirs.session_of(id, 2).is_none());
+        dirs.close(id, 3);
+        assert!(dirs.session(id).is_none() && dirs.session_of(id, 4).is_none());
+        assert_eq!(open(4), Ok(true));
+    }
+
     #[test]
     fn a_session_says_how_it_is() {
         let source = remote();
         let dirs = RemoteDirs::new(Arc::new(Disk), source.clone());
-        dirs.open(&Access::direct(&vps(), None, None), &mut |_| {})
+        dirs.open(&Access::direct(&vps(), None, None), 1, &mut |_| {})
             .unwrap();
         assert_eq!(dirs.health(ConnectionId::Saved(1)), Some(Health::Open));
         source.set_health(Health::Lost { tries: 2 });

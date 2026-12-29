@@ -557,7 +557,7 @@ fn cancel_at_the_bastion() {
     let fx = submit(&mut core, BASTION_PASSWORD, true);
     let attempt = fx.connect[0].attempt;
     core.on_remote_step(C1, attempt, "Connexion au bastion Bastion prod");
-    assert_eq!(core.remote_cancel(C1).disconnect, [C1]);
+    assert_eq!(core.remote_cancel(C1).disconnect, [(C1, attempt)]);
     let late = answer(&mut core, &fx, Ok(()));
     assert!(late.is_empty());
     assert!(core.snapshot().connections.sessions.is_empty());

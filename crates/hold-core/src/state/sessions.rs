@@ -747,11 +747,11 @@ impl Core {
             live.ask = None;
             return fx;
         }
-        let connecting = (self.sessions.live.get(&id))
-            .is_some_and(|l| matches!(l.state, SessionState::Connecting { .. }));
-        if connecting {
-            // (an answer still coming opens a session the state no longer waits for)
-            fx.disconnect.push(id);
+        if let Some(live) = self.sessions.live.get(&id)
+            && matches!(live.state, SessionState::Connecting { .. })
+        {
+            // (the engine keeps no session of an answer still coming)
+            fx.disconnect.push((id, live.attempt));
             self.end_session(id, None, &mut fx);
         }
         fx
@@ -803,8 +803,8 @@ impl Core {
     /// The connection `id` is left: its session closes, and each tab on it goes back to a
     /// local folder.
     fn leave(&mut self, id: ConnectionId, fx: &mut Effects) {
-        if self.sessions.live.contains_key(&id) {
-            fx.disconnect.push(id);
+        if let Some(live) = self.sessions.live.get(&id) {
+            fx.disconnect.push((id, live.attempt));
         }
         self.end_session(id, None, fx);
         self.tabs_back(id, fx);
@@ -944,7 +944,7 @@ impl Core {
         let mut fx = Effects::default();
         match self.sessions.live.get(&id) {
             Some(live) if matches!(live.state, SessionState::Connecting { .. }) => return fx,
-            Some(_) => {}
+            Some(live) => fx.disconnect.push((id, live.attempt)),
             None => {
                 let Some(connection) = self.any_connection(id).cloned() else {
                     return fx;
@@ -963,7 +963,6 @@ impl Core {
                 self.sessions.live.insert(id, live);
             }
         }
-        fx.disconnect.push(id);
         self.connect(id, None, &mut fx);
         fx
     }
@@ -1017,6 +1016,13 @@ impl Core {
     /// How the session of `id` is; `None` when none is open or opening.
     pub fn session_state(&self, id: ConnectionId) -> Option<&SessionState> {
         self.sessions.live.get(&id).map(|l| &l.state)
+    }
+
+    /// The attempt of the session of `id`, and whether it is still opening.
+    pub(super) fn session_attempt(&self, id: ConnectionId) -> Option<(u64, bool)> {
+        let live = self.sessions.live.get(&id)?;
+        let opening = matches!(live.state, SessionState::Connecting { .. });
+        Some((live.attempt, opening))
     }
 
     /// The sessions for the snapshot, by connection.

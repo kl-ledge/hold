@@ -77,7 +77,7 @@ fn setup(name: &str) -> Setup {
     server.put(FILE, b"worker 1;");
     let dirs = Arc::new(RemoteDirs::new(Arc::new(NoDirs), server.clone()));
     let vps = Connection::new(ConnectionId::Saved(1), "vps-prod", RemoteKind::Sftp);
-    dirs.open(&Access::direct(&vps, None, None), &mut |_| {})
+    dirs.open(&Access::direct(&vps, None, None), 1, &mut |_| {})
         .unwrap();
     let root = std::env::temp_dir().join(format!("hold-remote-edit-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);

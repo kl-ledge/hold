@@ -44,7 +44,7 @@ fn setup() -> (RemotePreview, Arc<MemoryRemote>, Arc<Disk>) {
     server.put_dir("/srv");
     let dirs = Arc::new(RemoteDirs::new(Arc::new(NoDirs), server.clone()));
     let vps = Connection::new(ConnectionId::Saved(1), "vps-prod", RemoteKind::Sftp);
-    dirs.open(&Access::direct(&vps, None, None), &mut |_| {})
+    dirs.open(&Access::direct(&vps, None, None), 1, &mut |_| {})
         .unwrap();
     let disk = Arc::new(Disk::default());
     (RemotePreview::new(disk.clone(), dirs), server, disk)

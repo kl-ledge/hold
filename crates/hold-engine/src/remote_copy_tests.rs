@@ -93,7 +93,7 @@ fn setup() -> Setup {
     server.set_checks(true);
     let dirs = Arc::new(RemoteDirs::new(Arc::new(NoDirs), server.clone()));
     let vps = Connection::new(ConnectionId::Saved(1), "vps-prod", RemoteKind::Sftp);
-    dirs.open(&Access::direct(&vps, None, None), &mut |_| {})
+    dirs.open(&Access::direct(&vps, None, None), 1, &mut |_| {})
         .unwrap();
     let disk = Arc::new(Disk::default());
     let mut ops = RemoteOps::new(disk.clone(), dirs);
@@ -1148,7 +1148,7 @@ fn replacing_on_a_server_that_overwrites_carries_its_limit() {
     let ftp = Connection::new(ConnectionId::Saved(2), "ovh-perso", RemoteKind::Ftp);
     s.ops
         .dirs()
-        .open(&Access::direct(&ftp, None, None), &mut |_| {})
+        .open(&Access::direct(&ftp, None, None), 1, &mut |_| {})
         .unwrap();
     let ftp_at = RemoteLocation {
         kind: RemoteKind::Ftp,

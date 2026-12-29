@@ -609,3 +609,213 @@ fn the_bastion_its_secret_and_its_key_reach_the_source() {
     });
     assert_eq!(way.passed.lock().unwrap()[3], hop(None, None));
 }
+
+/// The way a session goes: « direct », or the name of its bastion.
+fn way_of(access: &Access<'_>) -> String {
+    access
+        .hop
+        .map_or_else(|| "direct".to_string(), |h| h.hop.name.clone())
+}
+
+/// A session of [`Held`]: it lists one file, named after its way.
+struct Named {
+    way: String,
+    /// The ways of the sessions asked for anything but a listing.
+    asked: Arc<Mutex<Vec<String>>>,
+    dropped: Sender<String>,
+}
+
+impl crate::remote::Session for Named {
+    fn list(
+        &self,
+        _: &str,
+        _: usize,
+        _: &dyn Fn() -> bool,
+        on_batch: &mut dyn FnMut(Vec<Entry>),
+    ) -> Result<usize, ListError> {
+        on_batch(vec![Entry::new(&self.way, EntryKind::File, 1, 0, 0)]);
+        Ok(1)
+    }
+
+    fn health(&self) -> hold_core::remote::Health {
+        hold_core::remote::Health::Open
+    }
+
+    fn stat(&self, _: &str) -> Result<Option<hold_core::ops::Stamp>, crate::remote::RemoteError> {
+        self.asked.lock().unwrap().push(self.way.clone());
+        Ok(None)
+    }
+}
+
+impl Drop for Named {
+    fn drop(&mut self) {
+        let _ = self.dropped.send(self.way.clone());
+    }
+}
+
+/// A source whose attempts open only when the test lets them: each says its way in `started`,
+/// then waits for its own word.
+struct Held {
+    started: Mutex<Sender<String>>,
+    go_on: Mutex<Vec<(String, Receiver<()>)>>,
+    asked: Arc<Mutex<Vec<String>>>,
+    dropped: Mutex<Sender<String>>,
+}
+
+/// The test's end of [`Held`].
+struct Holding {
+    started: Receiver<String>,
+    go_on: Vec<(String, Sender<()>)>,
+    asked: Arc<Mutex<Vec<String>>>,
+    dropped: Receiver<String>,
+}
+
+const PATIENCE: Duration = Duration::from_secs(10);
+
+impl Holding {
+    /// Waits until the attempt by `way` has started.
+    #[track_caller]
+    fn started(&self, way: &str) {
+        assert_eq!(self.started.recv_timeout(PATIENCE).as_deref(), Ok(way));
+    }
+
+    /// The attempt by `way` succeeds.
+    fn let_in(&self, way: &str) {
+        let (_, word) = self.go_on.iter().find(|(w, _)| w == way).unwrap();
+        word.send(()).unwrap();
+    }
+}
+
+fn held(ways: &[&str]) -> (Arc<Held>, Holding) {
+    let (say_started, started) = mpsc::channel();
+    let (say_dropped, dropped) = mpsc::channel();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let (mut words, mut waits) = (Vec::new(), Vec::new());
+    for way in ways {
+        let (word, wait) = mpsc::channel();
+        words.push((way.to_string(), word));
+        waits.push((way.to_string(), wait));
+    }
+    let source = Held {
+        started: Mutex::new(say_started),
+        go_on: Mutex::new(waits),
+        asked: asked.clone(),
+        dropped: Mutex::new(say_dropped),
+    };
+    let holding = Holding {
+        started,
+        go_on: words,
+        asked,
+        dropped,
+    };
+    (Arc::new(source), holding)
+}
+
+impl RemoteSource for Held {
+    fn connect(
+        &self,
+        access: &Access<'_>,
+        _on_step: &mut dyn FnMut(&str),
+    ) -> Result<Arc<dyn crate::remote::Session>, RemoteRefusal> {
+        let way = way_of(access);
+        let wait = {
+            let mut all = self.go_on.lock().unwrap();
+            let at = all.iter().position(|(w, _)| *w == way).unwrap();
+            all.remove(at).1
+        };
+        self.started.lock().unwrap().send(way.clone()).unwrap();
+        // (the test over: refused)
+        wait.recv().map_err(|_| RemoteRefusal::Unreachable)?;
+        Ok(Arc::new(Named {
+            way,
+            asked: self.asked.clone(),
+            dropped: self.dropped.lock().unwrap().clone(),
+        }))
+    }
+}
+
+/// `c1` goes by `bastion` from now on, both bastions in the list.
+fn choose(hub: &Hub, bastion: Option<&'static str>) {
+    hub.intent_wait(move |core| {
+        let before = core.settings();
+        let mut read = before.clone();
+        read.bastions = json!([
+            { "id": "b1", "name": "Bastion prod", "host": "bastion.exemple.fr" },
+            { "id": "b2", "name": "Bastion client", "host": "client.exemple.fr" },
+        ]);
+        let c1 = read.connections[0].as_object_mut().unwrap();
+        c1.remove("bastion");
+        if let Some(id) = bastion {
+            c1.insert("bastion".into(), json!(id));
+        }
+        core.reload_settings(Some(before), read, Vec::new())
+    });
+}
+
+/// « Annuler » while a slow attempt connects, another way chosen and opened, then the first one
+/// succeeds: the folders go on by the way chosen, and the late session is closed.
+#[test]
+fn a_cancelled_attempt_that_succeeds_late_never_takes_the_place_of_the_new_session() {
+    for (first, slow) in [(None, "direct"), (Some("b2"), "Bastion client")] {
+        let (source, holding) = held(&[slow, "Bastion prod"]);
+        let (hub, rx, _) = rig_with(crate::hub::RemoteConfig::new(source));
+        let s = until(&rx, |s| s.panes[0].tab.listing == ListingState::Ready);
+        let tab = s.panes[0].tab.id;
+        choose(&hub, first);
+        hub.intent(move |core| core.navigate(tab, WWW));
+        holding.started(slow);
+        hub.intent_wait(|core| core.remote_cancel(ConnectionId::Saved(1)));
+        choose(&hub, Some("b1"));
+        hub.intent(move |core| core.navigate(tab, WWW));
+        holding.started("Bastion prod");
+        holding.let_in("Bastion prod");
+        let ready = |path: &str| {
+            let s = until(&rx, |s| {
+                s.panes[0].tab.path == path && s.panes[0].tab.listing == ListingState::Ready
+            });
+            let v = &s.panes[0].tab;
+            let page = hub.rows(v.id, v.generation, 0, 10).unwrap();
+            page.rows[0].0.to_string()
+        };
+        assert_eq!(ready(WWW), "Bastion prod");
+
+        holding.let_in(slow);
+        // (one of the two goes: whichever is not the connection's any more)
+        let dropped = holding.dropped.recv_timeout(PATIENCE);
+        let below = "<sftp c1>/var/www/css";
+        hub.intent(move |core| core.navigate(tab, below));
+        assert_eq!(ready(below), "Bastion prod", "listed by the way chosen");
+        assert_eq!(dropped.as_deref(), Ok(slow), "the late session is closed");
+    }
+}
+
+/// « Annuler » and nothing opened since: the session that opens late is closed, and nothing is
+/// settled through it.
+#[test]
+fn a_cancelled_attempt_that_succeeds_late_keeps_no_session() {
+    use crate::remote_journal::{Journal, Stage};
+    let journals = std::env::temp_dir().join(format!("hold-hub-late-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&journals);
+    std::fs::create_dir_all(&journals).unwrap();
+    Journal::new(Some(&journals), "abcd1234")
+        .note(cut_step(Stage::Aside, None))
+        .unwrap();
+    let (source, holding) = held(&["direct"]);
+    let mut config = crate::hub::RemoteConfig::new(source);
+    config.journals = Some(journals.clone());
+    let (hub, rx, _) = rig_with(config);
+    let s = until(&rx, |s| s.panes[0].tab.listing == ListingState::Ready);
+    let tab = s.panes[0].tab.id;
+    hub.intent(move |core| core.navigate(tab, WWW));
+    holding.started("direct");
+    hub.intent_wait(|core| core.remote_cancel(ConnectionId::Saved(1)));
+    holding.let_in("direct");
+    assert_eq!(
+        holding.dropped.recv_timeout(PATIENCE).as_deref(),
+        Ok("direct"),
+        "the late session is closed"
+    );
+    assert!(holding.asked.lock().unwrap().is_empty(), "nothing settled");
+    assert_eq!(std::fs::read_dir(&journals).unwrap().count(), 1);
+    let _ = std::fs::remove_dir_all(&journals);
+}

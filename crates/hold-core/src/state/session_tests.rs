@@ -196,7 +196,8 @@ fn a_lost_session_says_its_tries_and_the_listings_wait_for_its_return() {
     );
     assert_eq!(s.button.as_deref(), Some("Reconnecter"));
     let fx = core.remote_reconnect(C1);
-    assert_eq!(fx.disconnect, [C1]);
+    assert_eq!(closed(&fx), [C1]);
+    assert!(fx.disconnect[0].1 < fx.connect[0].attempt);
     assert_eq!(fx.connect[0].connection.id, C1);
     assert_eq!(
         session(&core).state,
@@ -545,7 +546,7 @@ fn cancelling_leaves_the_tab_where_it_was_without_an_alert() {
     let attempt = go(&mut core, www("/var/www")).connect[0].attempt;
     core.on_remote_open(C1, attempt, Err(Refusal::NeedsSecret { tried: None }));
     let fx = core.remote_cancel(C1);
-    assert_eq!(fx.disconnect, [C1]);
+    assert_eq!(fx.disconnect, [(C1, attempt)]);
     let tab = tab_view(&core);
     assert_eq!((tab.path.as_str(), tab.alert), (r"D:\Projets", None));
     assert!(core.snapshot().connections.sessions.is_empty());
@@ -867,6 +868,11 @@ fn a_ctrl_drop_into_the_folder_it_is_in_on_such_a_server_says_the_same() {
     );
 }
 
+/// The connections whose session `fx` closes.
+fn closed(fx: &Effects) -> Vec<ConnectionId> {
+    fx.disconnect.iter().map(|(id, _)| *id).collect()
+}
+
 /// A copy of the person through vps-prod, under way.
 fn copy_through_vps(core: &mut Core) -> crate::ops::OpId {
     core.act(crate::keymap::Action::Down, 10, 1); // (off `..`)
@@ -888,7 +894,7 @@ fn leaving_a_connection_sends_its_tabs_back_to_their_last_local_folder() {
     let (p, t) = core.active();
     core.tab_mut(p, t).locked = true;
     let fx = core.remote_disconnect();
-    assert_eq!(fx.disconnect, vec![C1]);
+    assert_eq!(closed(&fx), [C1]);
     assert_eq!(here(&core), PathBuf::from(r"D:\Projets"));
     assert_eq!(core.panes[p].tabs.len(), 1, "no tab opened beside it");
     assert!(core.tab(p, t).locked);
@@ -907,7 +913,7 @@ fn ctrl_shift_f_leaves_the_connection_of_the_pane() {
     let (mut core, _) = core();
     on_vps(&mut core);
     let fx = core.act(crate::keymap::Action::Disconnect, 10, 1);
-    assert_eq!(fx.disconnect, vec![C1]);
+    assert_eq!(closed(&fx), [C1]);
     assert_eq!(here(&core), PathBuf::from(r"D:\Projets"));
     // nothing on a local folder
     let fx = core.act(crate::keymap::Action::Disconnect, 10, 1);
@@ -1085,7 +1091,7 @@ fn leaving_with_copies_under_way_asks_first() {
         "an older question"
     );
     let fx = core.remote_leave(C1, attempt);
-    assert_eq!(fx.disconnect, vec![C1]);
+    assert_eq!(closed(&fx), [C1]);
     assert!(fx.op_control.contains(&(op, OpControl::Pause)));
     assert_eq!(here(&core), PathBuf::from(r"D:\Projets"));
 }
@@ -1095,7 +1101,7 @@ fn leaving_while_it_connects_gives_it_up() {
     let (mut core, _) = core();
     go(&mut core, www("/var/www"));
     let fx = core.remote_disconnect();
-    assert_eq!(fx.disconnect, vec![C1]);
+    assert_eq!(closed(&fx), [C1]);
     assert_eq!(here(&core), PathBuf::from(r"D:\Projets"));
     assert!(tab_view(&core).alert.is_none());
 }
@@ -1110,9 +1116,22 @@ fn removing_a_connection_counts_its_tabs_and_sends_them_back() {
         "{q}"
     );
     let fx = core.connection_delete(C1, false).unwrap();
-    assert_eq!(fx.disconnect, vec![C1]);
+    assert_eq!(closed(&fx), [C1]);
     assert_eq!(here(&core), PathBuf::from(r"D:\Projets"));
     assert!(core.snapshot().connections.sessions.is_empty());
+}
+
+/// Its copies under way or not, a session still opening is given up: it would open for a
+/// connection that is no more.
+#[test]
+fn removing_a_connection_gives_up_the_session_it_opens() {
+    let (mut core, _) = core();
+    copy_through_vps(&mut core);
+    on_vps(&mut core);
+    let attempt = core.remote_reconnect(C1).connect[0].attempt;
+    assert_eq!(core.copies_on(C1), 1);
+    let fx = core.connection_delete(C1, false).unwrap();
+    assert_eq!(fx.disconnect, [(C1, attempt)]);
 }
 
 /// vps-prod's form, as saved, starting at `/var/www`.
