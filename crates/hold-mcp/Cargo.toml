@@ -19,5 +19,9 @@ hold-win.workspace = true
 [dev-dependencies]
 tokio = { workspace = true, features = ["io-util", "time"] }
 
+[build-dependencies]
+# (the icon of the program; tauri-build has it already)
+tauri-winres = "0.3"
+
 [lints]
 workspace = true
