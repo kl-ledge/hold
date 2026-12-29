@@ -1012,6 +1012,155 @@ input:focus-visible {
   text-overflow: ellipsis;
 }
 
+/* A flat view (Ctrl B): its chip before the path, its gray line, the folders skipped, its empty state. */
+.hold-flat-chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 7px;
+  margin-right: 6px;
+  border-radius: 5px;
+  background: color-mix(in oklab, var(--at-coral) 16%, var(--at-pane));
+  color: var(--at-ink);
+  font: 600 var(--text-xs) var(--hold-font);
+  white-space: nowrap;
+}
+
+.hold-flat-chip svg {
+  fill: none;
+  stroke: var(--at-coral);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* (in a narrow pane its icon alone: the folder's name comes first) */
+.hold-pathline:has(.hold-flat-chip) {
+  container-type: inline-size;
+}
+
+@container (max-width: 440px) {
+  .hold-flat-chip > span {
+    display: none;
+  }
+}
+
+.hold-flat-note {
+  flex: none;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--at-line);
+  font-size: var(--text-sm);
+  line-height: 1.75;
+  color: var(--at-ink2);
+}
+
+.hold-flat-note b {
+  color: var(--at-ink);
+  font-weight: 600;
+}
+
+.hold-flat-note kbd {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--at-side);
+  box-shadow: inset 0 0 0 1px var(--at-line2);
+  font: 500 11px var(--hold-mono);
+  white-space: nowrap;
+}
+
+.hold-flat-skipped {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--warning, #e0a64b);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.hold-flat-errs {
+  flex: none;
+  max-height: 160px;
+  margin: 0;
+  padding: 6px 12px 8px 30px;
+  overflow: auto;
+  border-bottom: 1px solid var(--at-line);
+  background: var(--at-well);
+  font-size: var(--text-sm);
+  color: var(--at-ink2);
+}
+
+.hold-flat-errs li {
+  overflow-wrap: anywhere;
+  font-family: var(--hold-mono);
+  font-size: 12px;
+}
+
+.hold-flat-errs li span {
+  font-family: var(--hold-font);
+}
+
+.hold-flat-empty {
+  position: absolute;
+  inset: 40px 24px auto;
+  margin: 0;
+  text-align: center;
+  color: var(--at-ink2);
+  font-size: var(--text-sm);
+}
+
+.hold-flat-empty b {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--at-ink);
+  font-size: var(--text-base);
+}
+
+/* Copy and Move from a flat view: where each file goes, « Garder les sous-dossiers ». */
+.hold-modal.is-flat {
+  width: 520px;
+}
+
+.hold-flat-dest {
+  max-height: 160px;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border-radius: 6px;
+  background: var(--at-well);
+  color: var(--at-ink2);
+  font: 12px/1.6 var(--hold-mono);
+  list-style: none;
+}
+
+.hold-flat-dest b {
+  color: var(--at-ink);
+  font-weight: 500;
+}
+
+.hold-flat-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.hold-flat-check input {
+  margin-top: 3px;
+  accent-color: var(--at-coral);
+}
+
+.hold-flat-check small {
+  display: block;
+  color: var(--at-ink2);
+  font-size: inherit;
+}
+
 .hold-tab-new {
   flex: none;
   width: 26px;

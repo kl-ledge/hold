@@ -203,6 +203,16 @@ fn ctrl_left_leaves_for_the_file_s_folder_ctrl_right_opens_it_beside() {
     assert_eq!(fx.list[0].dir, Path::new(r"D:\Projets\2024"));
 }
 
+/// The gray line, as it reads.
+fn line(f: &crate::snapshot::FlatTab) -> String {
+    let skipped = f
+        .skipped
+        .as_ref()
+        .map_or(String::new(), |s| format!(" · {s}"));
+    let sep = if f.reading { " " } else { " · " };
+    format!("{}{sep}{}{skipped} · {}", f.title, f.status, f.hint)
+}
+
 fn flat_view(core: &Core) -> crate::snapshot::FlatTab {
     tab_view(core).flat.expect("a flat view")
 }
@@ -232,7 +242,7 @@ fn the_gray_line_counts_files_and_folders_while_reading() {
     let f = flat_view(&core);
     assert!(f.reading);
     assert_eq!(
-        f.status,
+        line(&f),
         "Lecture… 3 fichiers dans 2 dossiers · Échap arrête"
     );
     assert!(f.skipped.is_none() && f.empty.is_none());
@@ -252,8 +262,8 @@ fn the_gray_line_once_read_with_marks_and_folders_skipped() {
     let f = flat_view(&core);
     assert!(!f.reading);
     assert_eq!(
-        f.status,
-        "Vue à plat · 3 fichiers dans 3 dossiers · Ctrl B ou Retour arrière pour revenir"
+        line(&f),
+        "Vue à plat · 3 fichiers dans 3 dossiers · 1 dossier illisible, sauté · Ctrl B ou Retour arrière pour revenir"
     );
     assert_eq!(f.skipped.as_deref(), Some("1 dossier illisible, sauté"));
     assert_eq!(
@@ -266,8 +276,8 @@ fn the_gray_line_once_read_with_marks_and_folders_skipped() {
     on(&mut core, "a.pdf");
     act(&mut core, Action::Mark);
     assert_eq!(
-        flat_view(&core).status,
-        "Vue à plat · 3 fichiers dans 3 dossiers · Ctrl B ou Retour arrière pour revenir · 1 marqué"
+        line(&flat_view(&core)),
+        "Vue à plat · 3 fichiers dans 3 dossiers · 1 marqué · 1 dossier illisible, sauté · Ctrl B ou Retour arrière pour revenir"
     );
     // the plural
     let two = done(
@@ -283,10 +293,7 @@ fn the_gray_line_once_read_with_marks_and_folders_skipped() {
     let f = flat_view(&core);
     assert_eq!(f.skipped.as_deref(), Some("2 dossiers illisibles, sautés"));
     assert_eq!(f.skipped_folders[1].reason, "en ligne seulement");
-    assert!(
-        f.status
-            .starts_with("Vue à plat · 3 fichiers dans 1 dossier · ")
-    );
+    assert!(line(&f).starts_with("Vue à plat · 3 fichiers dans 1 dossier · "));
 }
 
 #[test]
@@ -297,7 +304,7 @@ fn escape_stops_the_reading_and_keeps_what_was_read() {
     let f = flat_view(&core);
     assert!(!f.reading);
     assert_eq!(
-        f.status,
+        line(&f),
         "Vue à plat arrêtée · 3 fichiers lus, la suite n'est pas listée · Ctrl B deux fois relance"
     );
     assert_eq!(tab_view(&core).row_count, 3);
@@ -325,7 +332,7 @@ fn a_folder_without_files_says_so() {
     let empty = |dirs: u64| skipping(dirs, 0);
     let f = empty(4);
     assert_eq!(
-        f.status,
+        line(&f),
         "Vue à plat · aucun fichier · Ctrl B ou Retour arrière pour revenir"
     );
     let e = f.empty.expect("the empty state");
@@ -358,7 +365,7 @@ fn a_folder_without_files_says_so() {
     served.serve(&mut core, &fx);
     let f = flat_view(&core);
     assert!(f.empty.is_none());
-    assert_eq!(f.status, "Lecture… 0 fichier dans 0 dossier · Échap arrête");
+    assert_eq!(line(&f), "Lecture… 0 fichier dans 0 dossier · Échap arrête");
 }
 
 /// 300 000 files, in the walk's batches of 200, one every 10 ms on the test's clock (spec,
@@ -551,23 +558,51 @@ fn the_entry_that_holds_a_file() {
     assert_eq!(holder(r"E:\b.pdf"), None);
 }
 
-/// Decision 9: Ctrl B stays reserved until PR 5 makes the view real; the action works on its
-/// intent all the same (the tests above go through `act`).
+/// The view is real, and Ctrl M works in it (decision 9): the key does it, in both schemes.
 #[test]
-fn ctrl_b_stays_reserved_until_the_view_is_real() {
-    use crate::keymap::{KeyScheme, effective, effective_all};
-    assert!(!Action::FlatView.is_coded());
-    let none = serde_json::json!([]);
+fn ctrl_b_shows_the_flat_view() {
+    use crate::keymap::{KeyScheme, effective};
+    assert!(Action::FlatView.is_coded());
     for scheme in [KeyScheme::Hold, KeyScheme::Explorer] {
-        let (matched, _) = effective(scheme, &none);
-        assert!(matched.iter().all(|b| b.action != Action::FlatView));
-        assert!(matched.iter().all(|b| b.keys != "Ctrl+B"));
-        let (all, _) = effective_all(scheme, &none);
+        let (matched, _) = effective(scheme, &serde_json::json!([]));
         assert!(
-            all.iter()
+            matched
+                .iter()
                 .any(|b| b.action == Action::FlatView && b.keys == "Ctrl+B")
         );
     }
+}
+
+/// The foot counts files alone, then the marks; hidden files read are neither counted nor said
+/// while Ctrl H masks them.
+#[test]
+fn the_foot_and_the_counts_are_the_files_shown() {
+    let (mut core, _) = flat();
+    assert_eq!(tab_view(&core).summary, "3 fichiers");
+    on(&mut core, "a.pdf");
+    act(&mut core, Action::Mark);
+    assert_eq!(tab_view(&core).summary, "3 fichiers · 1 marqué, 10\u{a0}o");
+
+    let mut core = listed(r"D:\Vide", vec![dir("a")]);
+    let mut served = Served::default();
+    let fx = act(&mut core, Action::FlatView);
+    served.serve(&mut core, &fx);
+    let (tab, run) = (tab_view(&core).id, run_of(&core));
+    let hidden = Entry::new(
+        "caché.txt",
+        crate::entry::EntryKind::File,
+        1,
+        0,
+        crate::entry::attrs::HIDDEN,
+    );
+    let found = vec![(PathBuf::from(r"D:\Vide\a\caché.txt"), hidden)];
+    arrive(&mut core, &mut served, run, found);
+    assert!(core.on_find_done(tab, run, done(2, vec![])));
+    assert!(flat_view(&core).empty.is_some(), "nothing to show");
+    let fx = act(&mut core, Action::ToggleHidden);
+    served.serve(&mut core, &fx);
+    assert!(flat_view(&core).empty.is_none());
+    assert_eq!(flat_view(&core).status, "1 fichier dans 2 dossiers");
 }
 
 /// `D:\Factures` flat: two files of one name, a third beside one of them, one of its own; the

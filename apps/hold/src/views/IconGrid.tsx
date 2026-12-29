@@ -1,3 +1,4 @@
+import { EmptyList } from "./EmptyList";
 import { useEffect, useLayoutEffect, useMemo, useRef, type MouseEvent as ReactMouseEvent } from "react";
 import { useFollowCursor, useKeptPlace, type Steer } from "../lib/followCursor";
 import { iconUrl, isTypeKey } from "../lib/icons";
@@ -220,7 +221,7 @@ export function IconGrid({
       <div className="hold-grid-body" style={{ height: `${layout.height}px` }}>
         {tiles}
       </div>
-      {tab.empty && <div className="hold-empty">Ce dossier est vide.</div>}
+      <EmptyList tab={tab} />
     </div>
   );
 }

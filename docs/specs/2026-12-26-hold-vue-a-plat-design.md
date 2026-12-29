@@ -117,6 +117,8 @@ Retenues par pilot-lead le 2026-12-26 à 10:52Z, sauf mention contraire.
 
 15. **`Ctrl M` renomme chaque fichier dans son propre dossier** (condition de la décision 9, avant le démasquage). Un nom n'est refusé que si le même dossier l'aurait deux fois, ou l'a déjà ; deux dossiers peuvent recevoir le même nom. `[P]` est le dossier de chaque fichier, et le compteur suit l'ordre de la liste. Tout est renommé ou rien, et `Ctrl Z` défait une seule opération. Les résultats d'une recherche refusent toujours `Ctrl M`.
 
+16. **Ce que la vue compte est ce qu'elle montre** (PR 5). Sans `Ctrl H`, les fichiers cachés lus ne sont comptés ni dans la ligne grise ni au pied, et une vue qui n'a que des fichiers cachés dit « Aucun fichier ». Dans la ligne grise, les marques et les dossiers sautés viennent avant le rappel des touches, comme dans la maquette. Dans un volet étroit, Ext., Modifié et Taille s'effacent avant Chemin, et la pastille se réduit à son icône pour laisser le nom du dossier.
+
 ## Laissé à l'équipe
 
 La forme de l'état dans l'instantané, le parcours (celui de la recherche avancée, décision 10), le découpage exact en PR et les tests. Les règles d'`AGENTS.md` valent : l'état est dans le processus Rust, et le fil de la fenêtre ne fait ni disque ni réseau.

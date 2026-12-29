@@ -40,41 +40,59 @@ pub const NO_NEW_FOLDER: &str = "Pas de nouveau dossier dans une vue à plat.";
 /// Shift F4 in a flat view.
 pub const NO_NEW_FILE: &str = "Pas de nouveau fichier dans une vue à plat.";
 
-/// The gray line while it reads: `Lecture… 7 fichiers dans 4 dossiers · Échap arrête`.
-pub fn reading_line(files: u64, dirs: u64) -> String {
-    format!(
-        "Lecture… {} dans {} · Échap arrête",
+/// The gray line's three parts: its name, in bold; its counts; the keys it tells.
+type Line = (&'static str, String, &'static str);
+
+/// The gray line while it reads: `Lecture…`, `7 fichiers dans 4 dossiers`, `Échap arrête`.
+pub fn reading_line(files: u64, dirs: u64) -> Line {
+    let counts = format!(
+        "{} dans {}",
         counted(files, "fichier", "fichiers"),
         counted(dirs, "dossier", "dossiers")
+    );
+    ("Lecture…", counts, "Échap arrête")
+}
+
+/// Escape stopped it: `Vue à plat arrêtée`, `5 fichiers lus, la suite n'est pas listée`,
+/// `Ctrl B deux fois relance`.
+pub fn stopped_line(files: u64) -> Line {
+    let read = counted(files, "fichier lu", "fichiers lus");
+    (
+        "Vue à plat arrêtée",
+        format!("{read}, la suite n'est pas listée"),
+        "Ctrl B deux fois relance",
     )
 }
 
-/// Escape stopped it: `Vue à plat arrêtée · 5 fichiers lus, la suite n'est pas listée · Ctrl B
-/// deux fois relance`.
-pub fn stopped_line(files: u64) -> String {
-    format!(
-        "Vue à plat arrêtée · {}, la suite n'est pas listée · Ctrl B deux fois relance",
-        counted(files, "fichier lu", "fichiers lus")
-    )
-}
-
-/// Once read: `Vue à plat · 19 fichiers dans 10 dossiers · Ctrl B ou Retour arrière pour
-/// revenir`, then `· 3 marqués`; `Vue à plat · aucun fichier · …` without a file.
-pub fn read_line(files: u64, dirs: u64, marked: u64) -> String {
-    let counts = if files == 0 {
+/// Once read: `Vue à plat`, `19 fichiers dans 10 dossiers · 3 marqués` (`aucun fichier` without
+/// any), `Ctrl B ou Retour arrière pour revenir`.
+pub fn read_line(files: u64, dirs: u64, marked: u64) -> Line {
+    let mut counts = if files == 0 {
         "aucun fichier".to_string()
     } else {
-        format!(
-            "{} dans {}",
-            counted(files, "fichier", "fichiers"),
-            counted(dirs, "dossier", "dossiers")
-        )
+        reading_line(files, dirs).1
     };
-    let mut line = format!("Vue à plat · {counts} · Ctrl B ou Retour arrière pour revenir");
     if marked > 0 {
-        line.push_str(&format!(" · {}", counted(marked, "marqué", "marqués")));
+        counts.push_str(&format!(" · {}", counted(marked, "marqué", "marqués")));
     }
-    line
+    (
+        "Vue à plat",
+        counts,
+        "Ctrl B ou Retour arrière pour revenir",
+    )
+}
+
+/// The line under the list: `19 fichiers`, then with marks ` · 3 marqués, 2,5 Mo`.
+pub fn foot(files: u64, marked: u64, bytes: u64) -> String {
+    let all = counted(files, "fichier", "fichiers");
+    match marked {
+        0 => all,
+        n => format!(
+            "{all} · {}, {}",
+            counted(n, "marqué", "marqués"),
+            crate::format::size_fr(bytes)
+        ),
+    }
 }
 
 /// The folders skipped: `2 dossiers illisibles, sautés`, `1 dossier illisible, sauté`.
@@ -321,47 +339,49 @@ impl Core {
     pub(crate) fn flat_view(&self, tab: &Tab) -> Option<FlatTab> {
         let root = tab.flat_root()?;
         let r = tab.results.as_ref()?;
-        let files = r.hits.len() as u64;
+        // (those the list may show: without Ctrl H, the hidden ones read are left out)
+        let hidden = self.show_hidden;
+        let files = r.hits.iter().filter(|e| hidden || !e.is_hidden()).count() as u64;
+        let marked = tab.marked().0;
+        let (title, status, hint) = match &r.state {
+            Run::Running(p) => reading_line(files, p.dirs),
+            Run::Stopped(_) => stopped_line(files),
+            Run::Done(end) => read_line(files, end.dirs, marked),
+            // (not a flat view's: a flat view is read, never Ctrl F's)
+            Run::Index { .. } => read_line(files, 0, marked),
+        };
         let mut view = FlatTab {
             root: root.to_string_lossy().into_owned(),
-            status: String::new(),
-            reading: false,
+            title: title.to_string(),
+            status,
+            hint: hint.to_string(),
+            reading: matches!(r.state, Run::Running(_)),
             skipped: None,
             skipped_folders: Vec::new(),
             empty: None,
         };
-        match &r.state {
-            Run::Running(p) => {
-                view.status = reading_line(files, p.dirs);
-                view.reading = true;
+        if let Run::Done(end) = &r.state {
+            if !end.unreadable.is_empty() {
+                view.skipped = Some(skipped_line(end.unreadable.len() as u64));
+                view.skipped_folders = end
+                    .unreadable
+                    .iter()
+                    .map(|(dir, why)| SkippedFolder {
+                        path: dir.to_string_lossy().into_owned(),
+                        reason: why.text().to_string(),
+                    })
+                    .collect();
             }
-            Run::Stopped(_) => view.status = stopped_line(files),
-            Run::Done(end) => {
-                view.status = read_line(files, end.dirs, tab.marked().0);
-                if !end.unreadable.is_empty() {
-                    view.skipped = Some(skipped_line(end.unreadable.len() as u64));
-                    view.skipped_folders = end
-                        .unreadable
-                        .iter()
-                        .map(|(dir, why)| SkippedFolder {
-                            path: dir.to_string_lossy().into_owned(),
-                            reason: why.text().to_string(),
-                        })
-                        .collect();
-                }
-                if files == 0 {
-                    view.empty = Some(FlatEmpty {
-                        title: NO_FILE.to_string(),
-                        text: empty_text(
-                            &path::title(root),
-                            end.dirs.saturating_sub(1),
-                            end.unreadable.len() as u64,
-                        ),
-                    });
-                }
+            if files == 0 {
+                view.empty = Some(FlatEmpty {
+                    title: NO_FILE.to_string(),
+                    text: empty_text(
+                        &path::title(root),
+                        end.dirs.saturating_sub(1),
+                        end.unreadable.len() as u64,
+                    ),
+                });
             }
-            // (not a flat view's: a flat view is read, never Ctrl F's)
-            Run::Index { .. } => view.status = read_line(files, 0, tab.marked().0),
         }
         Some(view)
     }

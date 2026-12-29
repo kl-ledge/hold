@@ -6,6 +6,7 @@ import {
   dialogCancel,
   dialogEdited,
   dialogFormat,
+  dialogKeep,
   dialogSubmit,
   passwordSubmit,
   type RoomChoice,
@@ -14,6 +15,7 @@ import { matchKey, pressOf } from "../lib/keyboard";
 import { formatOf } from "../lib/packFormats";
 import { send } from "../lib/send";
 import { useArmed } from "./useArmed";
+import { flatPlace } from "../lib/flat";
 import type { DialogView, KeyBinding, OnConflict, PackFormat, QuestionView } from "../lib/snapshot";
 import { AskerLine, type Asker } from "./AskerLine";
 import { focusField, keepFocus, keepRun, modalKey } from "./modalKeys";
@@ -46,6 +48,8 @@ export const LOOKING_DELAY = 300;
  * adds « Format : »: another one changes the extension of the name in the field (Rust's rule,
  * `dialog_format`), of a name typed meanwhile too if it still has the old one, and keeps the keyboard; an extension typed
  * is the format shown, and nothing but a choice ever writes in the field.
+ * From a flat view (Ctrl B) Copy and Move list where each file goes, as the field is typed, and add « Garder les
+ * sous-dossiers ».
  * @param props - `dialog`, the snapshot's; `keymap`, for F2 (« File d'attente », context
  * `copyDialog`); `behind`, a question is drawn over it: the keyboard is the question's, and comes
  * back after.
@@ -55,6 +59,9 @@ export function OpDialog({ dialog, keymap, behind = false }: { dialog: DialogVie
   const [text, setText] = useState(dialog.field?.value ?? "");
   // Copy's and Move's note goes under « Si un fichier existe » : `Sur vps-prod, un fichier remplacé ne va pas à la corbeille : il est perdu.`
   const under = dialog.note !== null && (dialog.kind === "copy" || dialog.kind === "move");
+  // from a flat view (Ctrl B): « Garder les sous-dossiers », unchecked at each opening
+  const flat = dialog.flat;
+  const [keep, setKeep] = useState(flat?.keep ?? false);
   const [onConflict, setOnConflict] = useState<OnConflict>(dialog.onConflict ?? "ask");
   const field = useRef<HTMLInputElement>(null);
   const main = useRef<HTMLButtonElement>(null);
@@ -194,7 +201,7 @@ export function OpDialog({ dialog, keymap, behind = false }: { dialog: DialogVie
   };
   return (
     <div className="hold-modal-backdrop" onMouseDown={keepFocus}>
-      <div role="dialog" aria-modal="true" aria-label={dialog.title} className="hold-modal" onKeyDown={onKeyDown}>
+      <div role="dialog" aria-modal="true" aria-label={dialog.title} className={`hold-modal${flat ? " is-flat" : ""}`} onKeyDown={onKeyDown}>
         <div className="hold-modal-title">{dialog.title}</div>
         <div className="hold-modal-text">{dialog.text}</div>
         {dialog.field && (
@@ -241,6 +248,35 @@ export function OpDialog({ dialog, keymap, behind = false }: { dialog: DialogVie
             </select>
           </label>
         )}
+        {flat && (
+          <>
+            <ul aria-label="Où va chaque fichier" className="hold-flat-dest">
+              {flat.files.map((f, i) => (
+                <li key={i}>
+                  {f.name} → <b>{flatPlace(text, f.folder, keep, flat.files.length > 1)}</b>
+                </li>
+              ))}
+              {flat.more !== null && <li>{flat.more}</li>}
+            </ul>
+            <label className="hold-flat-check">
+              <input
+                type="checkbox"
+                aria-label="Garder les sous-dossiers"
+                aria-describedby="hold-flat-help"
+                checked={keep}
+                onChange={(e) => {
+                  const kept = e.target.checked;
+                  setKeep(kept);
+                  tell("dialog_keep", () => dialogKeep(dialog.shown, kept));
+                }}
+              />
+              <span>
+                Garder les sous-dossiers
+                <small id="hold-flat-help">{flat.help}</small>
+              </span>
+            </label>
+          </>
+        )}
         {dialog.onConflict !== null && (
           <label className="hold-modal-choice">
             <span>Si un fichier existe :</span>
@@ -261,6 +297,7 @@ export function OpDialog({ dialog, keymap, behind = false }: { dialog: DialogVie
           </label>
         )}
         {under && <div className="hold-modal-after">{dialog.note}</div>}
+        {flat && <div className="hold-modal-after">{(!keep && onConflict === "ask" && flat.twins) || flat.undo}</div>}
         <div className="hold-modal-buttons">
           <button ref={stay} type="button" className={`hold-modal-button${quit ? " is-primary" : ""}`} onClick={cancel}>
             {dialog.cancel}
