@@ -2,19 +2,28 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
-## Unreleased
+## 0.13.0 - 2026-12-29
 
-A bastion or an SFTP server that `ssh` reaches through a company's proxy opens in Hold too.
+A bastion or an SFTP server that `ssh` reaches through a company's proxy opens in Hold too, and agents can rename many entries at once and see what takes room in a folder.
 
-Tried: the tests on Linux; on a real Windows PC, a small program using Hold's SSH code signed in to a real bastion through `connect.exe` and an HTTP proxy. Not tried by hand in Hold's window.
+Tried: the tests on Linux and on Windows in CI, and the release workflow's smoke test; on a real Windows PC, a small program using Hold's SSH code signed in to a real bastion through `connect.exe` and an HTTP proxy; on GitHub's machines, Hold closed and opened again some 4,900 times without staying behind. Not tried by hand in Hold's window: neither a `ProxyCommand`, nor the two new tools with a real agent, nor the new icons on an installed Hold.
 
 ### Features
 
 - the `ProxyCommand` of `~/.ssh/config` is followed, for a bastion and for an SFTP server; it was ignored, and the host reached directly. Hold starts the program written there, as `ssh` does, and the form names it. Give the host by its name in that file, not by its address
+- agents: `rename_many` renames entries of one folder in one operation, with one undo; if one name is refused or taken, nothing is renamed. `folder_sizes` gives what a folder takes and its biggest entries
+- `hold-mcp.exe` and `hold-s3.exe` have an icon and a name of their own in Explorer and the Task Manager
+
+### Fixes
+
+- Hold could, rarely, stay running without its window after it was closed, and then not open again, without a word: it now ends at once
+- Ctrl M: a name that does not change no longer blocks the others. In WSL, `a` can no longer become `A` when `A` is there, and names that differ only by case are renamed in a safe order
 
 ### Known limits
 
 - a `ProxyCommand` that needs a shell (a pipe, a redirection, a `.bat` file) is refused; the host was tried directly before
+- an agent's session started before the update must be started again: `hold-mcp.exe` and `hold.exe` have to be of the same version
+- `folder_sizes` gives the first level only when the disk stops answering, and does not say so
 
 ## 0.12.1 - 2026-12-29
 
