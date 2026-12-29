@@ -1,6 +1,7 @@
 // Renders Hold's window, the built views with a fake Tauri bridge fed the mockup's states
 // (states.cjs), to PNGs at 1280 × 800 and device scale 2. Modelled on Berth's tools/render.
 // Usage: pnpm --filter @hold/app build && node tools/render/window.cjs <outDir> [theme=dark|light] [state…]
+// Required, it renders nothing and lends its server and its bridge: tools/whats-new/record.mjs films the same views.
 const path = require("path");
 const fs = require("fs");
 const http = require("http");
@@ -10,9 +11,7 @@ const { scenario, STATES, LOT3, LOT4, LOT5, LOT6, BARRE, PALETTES } = require(".
 const { painter, views } = require("./fixtures.cjs");
 
 const root = path.resolve(__dirname, "../..");
-const [outDir, theme = "dark", ...only] = process.argv.slice(2);
-if (!outDir) throw new Error("usage: window.cjs <outDir> [theme] [state…]");
-fs.mkdirSync(outDir, { recursive: true });
+const [outDir, theme = "dark", ...only] = require.main === module ? process.argv.slice(2) : [];
 
 const MIME = {
   ".html": "text/html",
@@ -31,6 +30,15 @@ const server = http.createServer((req, res) => {
   if (!file.startsWith(dist) || !fs.existsSync(file)) return res.writeHead(404).end();
   res.writeHead(200, { "content-type": MIME[path.extname(file)] || "application/octet-stream" }).end(fs.readFileSync(file));
 });
+
+/**
+ * Serves the built views, on a free port of this machine only.
+ * @returns Their address.
+ */
+async function serve() {
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return `http://127.0.0.1:${server.address().port}`;
+}
 
 /**
  * The bytes of a video (WebM, VP9) or a sound (WebM, Opus: its head says how long it is, where
@@ -189,13 +197,11 @@ async function act(page, name) {
 }
 
 /**
- * Renders one state.
- * @param browser - Chromium.
- * @param base - The server's address.
+ * What the bridge serves for a state.
  * @param shot - An entry of STATES.
- * @returns The PNG's path.
+ * @returns `snapshot`; `served`, each tab's rows; `six`, what its lot 6 scene returns.
  */
-async function render(browser, base, shot) {
+function sceneOf(shot) {
   const { snapshot, rows } = scenario(shot.state, shot.hidden, shot.update, {
     split: shot.split,
     active: shot.popupPane === "droit" ? 1 : 0,
@@ -212,18 +218,33 @@ async function render(browser, base, shot) {
   const rowOf = six?.row ? (id, i) => six.row(rows(id, i), i) : rows;
   // (a results tab brings its rows and their folders)
   const pages = (shot.ops5 && LOT5[shot.ops5](snapshot)) || three?.pages || {};
-  const [width, height] = shot.size ?? [1280, 800];
   const served = Object.fromEntries(
     snapshot.panes.map(({ tab }) => [
       tab.id,
       pages[tab.id] ?? { rows: Array.from({ length: Math.min(tab.rowCount, 1024) }, (_, i) => rowOf(tab.id, i)) },
     ]),
   );
+  return { snapshot, served, six };
+}
+
+/**
+ * A browser context where the built views find the fake bridge and the pictures of a state.
+ * `window.__holdPublish(snapshot)` publishes a later snapshot, as Rust does; `window.__holdStory(cmd, args)`, when the page
+ * has it, is asked first what a command answers: `{ value }`, or nothing for the bridge's own answer.
+ * @param browser - Chromium.
+ * @param base - The server's address.
+ * @param shot - An entry of STATES.
+ * @param o - `theme`, dark or light; `scale`, the pixels of a CSS px.
+ * @returns The context, and what `sceneOf` gives.
+ */
+async function openContext(browser, base, shot, { theme, scale = 2 }) {
+  const { snapshot, served, six } = sceneOf(shot);
+  const [width, height] = shot.size ?? [1280, 800];
   // Taille de l'interface is the webview's zoom: the same window holds fewer CSS px, drawn with more pixels each
   const zoom = (snapshot.theme.uiScale ?? 100) / 100;
   const context = await browser.newContext({
     viewport: { width: Math.round(width / zoom), height: Math.round(height / zoom) },
-    deviceScaleFactor: 2 * zoom,
+    deviceScaleFactor: scale * zoom,
     colorScheme: theme,
     locale: "fr-FR",
   });
@@ -234,10 +255,16 @@ async function render(browser, base, shot) {
       const handlers = new Map();
       const listening = {};
       window.__holdEmit = (event, payload) => (listening[event] ?? []).forEach((id) => handlers.get(id)?.({ event, id, payload }));
+      window.__holdPublish = (next) => {
+        snap = next;
+        window.__holdEmit("hold://snapshot", next);
+      };
       window.__TAURI_INTERNALS__ = {
         metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
         transformCallback: (callback) => (handlers.set(++callbacks, callback), callbacks),
         invoke: async (cmd, args) => {
+          const said = await window.__holdStory?.(cmd, args);
+          if (said) return said.value;
           if (cmd === "get_snapshot") return snap;
           if (cmd === "plugin:event|listen") return ((listening[args.event] ??= []).push(args.handler), args.handler);
           if (cmd === "preview_text") return text;
@@ -321,6 +348,34 @@ async function render(browser, base, shot) {
     if (shot.name === "visionneusepagerefusee") return route.fulfill({ status: 404, body: "" });
     await route.fulfill({ status: 200, contentType: "image/svg+xml", body: page ? views.page(Number(page[1])) : views.image() });
   });
+  return { context, snapshot, served, six };
+}
+
+/**
+ * Opens the window of a state, drawn: the files' window, or Paramètres on the state's section.
+ * @param page - A page of `openContext`.
+ * @param base - The server's address.
+ * @param shot - An entry of STATES.
+ * @param theme - dark or light.
+ */
+async function openWindow(page, base, shot, theme) {
+  // the Settings window (lot 6): its own page, opened on the section the mockup draws
+  await page.goto(`${base}/index.html?${shot.settingsSection ? "window=settings&" : ""}theme=${theme}`);
+  await page.waitForSelector(shot.settingsSection ? ".hold-settings" : ".hold-pane");
+  await page.evaluate(() => document.fonts.ready);
+  if (shot.settingsSection) await page.click(`.hold-set-nav-item >> text="${shot.settingsSection}"`);
+}
+
+/**
+ * Renders one state.
+ * @param browser - Chromium.
+ * @param base - The server's address.
+ * @param shot - An entry of STATES.
+ * @returns The PNG's path.
+ */
+async function render(browser, base, shot) {
+  const [width, height] = shot.size ?? [1280, 800];
+  const { context, snapshot, six } = await openContext(browser, base, shot, { theme });
   const page = await context.newPage();
   // (a scene that dates its lines, « il y a 2 min », sets the clock the view reads)
   if (six?.now) await page.clock.setFixedTime(six.now);
@@ -330,11 +385,7 @@ async function render(browser, base, shot) {
   page.on("pageerror", (e) => console.log("pageerror:", e.message));
   page.on("console", (m) => m.type() === "error" && console.log("console:", m.text()));
   if (shot.settingsSection) {
-    // the Settings window (lot 6): its own page, opened on the section the mockup draws
-    await page.goto(`${base}/index.html?window=settings&theme=${theme}`);
-    await page.waitForSelector(".hold-settings");
-    await page.evaluate(() => document.fonts.ready);
-    await page.click(`.hold-set-nav-item >> text="${shot.settingsSection}"`);
+    await openWindow(page, base, shot, theme);
     // (a change Rust publishes after the opening: the bottom line says it, with Annuler)
     if (shot.settingsAct?.last)
       await page.evaluate((next) => window.__holdEmit("hold://snapshot", next), {
@@ -363,9 +414,7 @@ async function render(browser, base, shot) {
     await context.close();
     return file;
   }
-  await page.goto(`${base}/index.html?theme=${theme}`);
-  await page.waitForSelector(".hold-pane");
-  await page.evaluate(() => document.fonts.ready);
+  await openWindow(page, base, shot, theme);
   if (shot.state === "verrou") await page.click('[role="tab"] >> nth=0', { button: "right" });
   if (shot.popup === "lecteurs") await page.click(`.hold-crumb.is-root >> nth=${shot.popupPane === "droit" ? 1 : 0}`);
   await act(page, shot.name);
@@ -414,11 +463,16 @@ async function render(browser, base, shot) {
   return file;
 }
 
-(async () => {
-  await new Promise((resolve) => server.listen(0, resolve));
-  const base = `http://127.0.0.1:${server.address().port}`;
+async function main() {
+  if (!outDir) throw new Error("usage: window.cjs <outDir> [theme] [state…]");
+  fs.mkdirSync(outDir, { recursive: true });
+  const base = await serve();
   const browser = await launch();
   for (const shot of STATES.filter((s) => only.length === 0 || only.includes(s.name))) console.log(await render(browser, base, shot));
   await browser.close();
   server.close();
-})();
+}
+
+if (require.main === module) main();
+
+module.exports = { server, serve, sceneOf, openContext, openWindow };

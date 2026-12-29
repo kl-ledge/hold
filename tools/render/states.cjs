@@ -3478,18 +3478,19 @@ LOT6["comparer-confirmation"] = confirming;
 LOT6["comparer-distant"] = (s) => comparingServer(s);
 LOT6["comparer-distant-lecture"] = (s) =>
   comparingServer(s, { busy: "Comparaison… 1 240 fichiers lus · dates lues sur sauvegardes : 318 sur 1 204", end: null });
-LOT6["comparer-distant-contenu"] = (s) =>
-  comparingServer(s, {
-    options: { subfolders: true, contents: true, ignoreDate: false, asymmetric: false },
-    busy: "Noms et tailles lus. En attente de votre accord pour le contenu.",
-    end: null,
-    download: {
-      lead: "Pour comparer le contenu, Hold télécharge depuis sauvegardes les fichiers de même taille des deux côtés :",
-      amount: "2 fichiers, 2,9 Mo.",
-      warning: "Ils sont lus puis jetés : rien n’est gardé sur ce PC. Le fournisseur S3 peut facturer ce transfert.",
-      button: "Télécharger 2,9 Mo et comparer",
-    },
-  });
+/** « Par contenu » checked: what it would download from the server, asked first. */
+const ASKING = {
+  options: { subfolders: true, contents: true, ignoreDate: false, asymmetric: false },
+  busy: "Noms et tailles lus. En attente de votre accord pour le contenu.",
+  end: null,
+  download: {
+    lead: "Pour comparer le contenu, Hold télécharge depuis sauvegardes les fichiers de même taille des deux côtés :",
+    amount: "2 fichiers, 2,9 Mo.",
+    warning: "Ils sont lus puis jetés : rien n’est gardé sur ce PC. Le fournisseur S3 peut facturer ce transfert.",
+    button: "Télécharger 2,9 Mo et comparer",
+  },
+};
+LOT6["comparer-distant-contenu"] = (s) => comparingServer(s, ASKING);
 const COMPARE_STATES = ["comparer", "comparer-asymetrique", "comparer-confirmation"];
 for (const name of [...COMPARE_STATES, "comparer-distant", "comparer-distant-lecture", "comparer-distant-contenu"])
   for (const size of [
@@ -3621,3 +3622,55 @@ LOT6["a-propos-nouveautes"] = (s) => (s.whatsNew = { open: null, latest: NEWS })
 const about = { state: "normal", ops6: "a-propos-nouveautes", settingsSection: "À propos", size: [1180, 720] };
 STATES.push({ ...about, name: "parametres-a-propos-nouveautes" });
 STATES.push({ ...about, name: "parametres-rouverte", settingsAct: { click: '[data-row="news"] button' } });
+
+// ---- The windows filmed for « Quoi de neuf » (tools/whats-new/record.mjs, the stories of apps/hold/whats-new) ----
+/** The two folders of « Comparer les dossiers », `COMPARED`, in the panes: an association's papers, and their copy on S3. */
+function associationPanes(s) {
+  LOT3.distants3(s, { alert: null });
+  s.connections.sessions[0] = { ...s.connections.sessions[0], name: "sauvegardes" };
+  const row = (side) => {
+    const files = COMPARED.filter(([folder, , ...sides]) => folder === "" && sides[side]);
+    const named = files.map(([, name, ...sides]) => {
+      const dot = name.lastIndexOf(".");
+      return F(name.slice(0, dot), name.slice(dot + 1), ...sides[side]);
+    });
+    const photos = side === 0 ? D("Photos", "14/12/2026 15:33") : prefix(D("Photos", ""));
+    return [up, photos, ...named.sort((a, b) => a[0].localeCompare(b[0]))].map((r) => withKey(r, "details"));
+  };
+  const folders = [
+    { path: "D:\\Documents\\Association", names: ["D:", "Documents", "Association"], summary: `1 dossier · 5 fichiers, 523,1${NBSP}Ko` },
+    { path: "<s3 c2>/association", names: ["sauvegardes", "association"], summary: `1 dossier · 5 fichiers, 126,1${NBSP}Ko · bucket s3` },
+  ];
+  const pages = {};
+  s.panes.forEach((pane, side) => {
+    const { path, names, summary } = folders[side];
+    const rows = row(side);
+    const title = names[names.length - 1];
+    pane.tabs[0] = { ...pane.tabs[0], title };
+    pane.tab = {
+      ...pane.tab,
+      path,
+      drive: names[0],
+      crumbs: names.map((name, i) => ({ name, path: `${path}#${i}` })),
+      rowCount: rows.length,
+      received: rows.length,
+      cursor: 1,
+      cursorName: "Photos",
+      summary,
+      history: [{ name: title, path, step: 0 }],
+    };
+    pages[pane.tab.id] = { rows };
+  });
+  s.prompt = "D:\\Documents\\Association>";
+  return { pages };
+}
+LOT3["film-comparer"] = (s) => {
+  comparingServer(s);
+  return associationPanes(s);
+};
+LOT3["film-comparer-contenu"] = (s) => {
+  comparingServer(s, ASKING);
+  return associationPanes(s);
+};
+for (const name of ["film-comparer", "film-comparer-contenu"]) STATES.push({ name, state: "normal", split: true, ops3: name, size: [880, 664] });
+STATES.push({ name: "film-bastion", state: "normal", ops6: "reglages-bastions", settingsSection: "Connexions", size: [1088, 680] });
