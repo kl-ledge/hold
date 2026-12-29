@@ -16,6 +16,17 @@ Tried: the tests on Linux; on a real Windows PC, a small program using Hold's SS
 
 - a `ProxyCommand` that needs a shell (a pipe, a redirection, a `.bat` file) is refused; the host was tried directly before
 
+## 0.12.1 - 2026-12-29
+
+Hold's icon is easier to see.
+
+Tried: the new icon compared with the old one at every size on a dark and a light background, and the release's checks in CI, its smoke test included. Not looked at on an installed Hold.
+
+### Fixes
+
+- the app icon looked small beside the others and its tile was pale: the drawing is larger, on an almost black tile without the light border. Windows may keep showing the old one for a while, until it refreshes its icons
+
+
 ## 0.12.0 - 2026-12-29
 
 An SFTP connection can go through an SSH bastion, and folders and files can be compared with a server.
