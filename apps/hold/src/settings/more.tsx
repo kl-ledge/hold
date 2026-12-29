@@ -23,6 +23,7 @@ export const favorites: Section = {
       rows: [
         {
           id: "favorites",
+          tall: true,
           label: "Favoris",
           sub: "Glisser pour ranger ou mettre dans un groupe ; F2 renomme, Suppr retire.",
           controls: null,
@@ -273,6 +274,7 @@ export const search: Section = {
         rows: [
           {
             id: "indexDrives",
+            tall: true,
             label: "Lecteurs",
             sub: "Un lecteur non coché se cherche avec Alt\u00a0F7",
             controls: null,
@@ -285,6 +287,7 @@ export const search: Section = {
         rows: [
           {
             id: "indexExcluded",
+            tall: true,
             label: "Exclus de l’index",
             sub: "Le dossier lui-même reste trouvable",
             controls: null,
@@ -517,6 +520,7 @@ export const viewer: Section = {
         rows: [
           {
             id: "editor",
+            tall: true,
             label: "Éditeur",
             hint: "C’est la clé editor de settings.json.",
             controls: (

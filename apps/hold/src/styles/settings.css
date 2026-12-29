@@ -246,13 +246,50 @@
   flex-direction: column;
 }
 
+/* A form's page (mockup `docs/mockups/reglages-connexions`): centred, 820 px at most, no rule under its head. The pages
+   with their own layout (`data-page="wide"`) keep the whole width, their title at left; Connexions keeps its own head. */
+[data-page="form"] .hold-set-head,
+[data-page="wide"] .hold-set-head {
+  padding-top: 26px;
+  padding-bottom: 4px;
+  border-bottom: 0;
+}
+[data-page="form"] .hold-set-head > *,
+.hold-settings [data-page="form"] .hold-set-form > * {
+  width: 100%;
+  max-width: 820px;
+  margin-left: auto;
+  margin-right: auto;
+}
+[data-page="form"] .hold-set-form {
+  padding-top: 4px;
+  padding-bottom: 28px;
+}
+/* (the form's scroll bar takes its room in the head too, so the two stay centred on the same line) */
+[data-page="form"] .hold-set-head,
+[data-page="form"] .hold-set-form {
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
+}
+[data-page="form"] .hold-set-head {
+  overflow-y: hidden;
+}
+/* (a banner stands over the cards: the same width, off centre by half the scroll bar's room like them) */
+[data-page="form"] .hold-set-banner {
+  position: relative;
+  right: 6px;
+  box-sizing: border-box;
+  width: min(820px, 100% - 76px);
+  margin-left: auto;
+  margin-right: auto;
+}
+
+/* A group: its title, then its rows in one rounded card (not clipped: a list opens out of a row). */
 .hold-set-block {
   display: flex;
   flex-direction: column;
-  padding: 14px 0 6px;
-  border-bottom: 1px solid var(--at-line);
+  padding-top: 16px;
 }
-
 .hold-set-cap {
   margin: 0 0 6px;
   font-size: 11px;
@@ -262,17 +299,78 @@
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
+/* (Raccourcis clavier's categories keep the small capitals above) */
+.hold-set-block > .hold-set-cap {
+  margin-bottom: 8px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--at-ink);
+  letter-spacing: 0;
+  text-transform: none;
+}
+.hold-set-card {
+  border: 1px solid var(--at-line);
+  border-radius: 12px;
+  background: var(--at-card);
+}
+.hold-set-card > * + * {
+  border-top: 1px solid var(--at-line);
+}
+/* (a search's wash follows the card's corners) */
+.hold-set-card > :first-child {
+  border-top-left-radius: 11px;
+  border-top-right-radius: 11px;
+}
+.hold-set-card > :last-child {
+  border-bottom-left-radius: 11px;
+  border-bottom-right-radius: 11px;
+}
 
 .hold-set-row {
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
+  grid-template-columns: minmax(180px, 1fr) auto;
   gap: 16px;
-  align-items: start;
-  padding: 8px 10px;
-  margin: 0 -10px;
-  border-radius: 8px;
+  align-items: center;
+  min-height: 52px;
+  box-sizing: border-box;
+  padding: 10px 16px;
 }
-.hold-set-row[data-found] {
+/* a list or an editor: the label above, the controls across the card */
+.hold-set-row[data-tall] {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding-top: 12px;
+  padding-bottom: 14px;
+}
+.hold-set-wide {
+  padding: 12px 16px 14px;
+}
+.hold-set-card .hold-set-list,
+.hold-set-card .hold-set-empty {
+  max-width: none;
+}
+/* two columns: the controls and their sentence at the right of the label */
+@media (width >= 1040px) {
+  .hold-set-row:not([data-tall]) > .hold-set-cell {
+    align-items: flex-end;
+    max-width: 540px;
+  }
+  .hold-set-row:not([data-tall]) .hold-set-controls {
+    justify-content: flex-end;
+  }
+  .hold-set-row:not([data-tall]) .hold-set-hint {
+    text-align: right;
+  }
+  /* (a text field has no width of its own: its row gives the controls their 540 px, so it keeps the one it asks) */
+  .hold-set-row:not([data-tall]):has(input.hold-set-input) {
+    grid-template-columns: minmax(180px, 1fr) minmax(0, 540px);
+  }
+  .hold-set-row:not([data-tall]) > .hold-set-cell > .hold-set-controls:has(> input.hold-set-input) {
+    align-self: stretch;
+  }
+}
+.hold-set-row[data-found],
+.hold-set-wide[data-found] {
   background: var(--set-coral-soft);
 }
 .hold-set-none {
@@ -291,7 +389,6 @@
 .hold-set-label {
   display: flex;
   flex-direction: column;
-  padding-top: 6px;
 }
 .hold-set-sub {
   font-size: 12px;
@@ -1036,12 +1133,6 @@
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 16px;
   }
-  .hold-set-label {
-    padding-top: 0;
-  }
-  .hold-set-row:has(> .hold-set-cell > .hold-set-controls:only-child > .hold-set-toggle:only-child) .hold-set-label {
-    padding-top: 2px;
-  }
   .hold-set-foot {
     height: auto;
     min-height: 52px;
@@ -1061,10 +1152,19 @@
   .hold-set-nav {
     width: 184px;
   }
-  /* (tighter around the icons, so the names still fit) */
+  /* (tighter around the icons, and a thinner scroll bar at the column's edge, so the names still fit) */
   .hold-settings .hold-set-nav-item {
     gap: 6px;
-    padding: 0 8px;
+    padding: 0 6px;
+  }
+  .hold-set-nav-list {
+    padding-right: 3px;
+  }
+  .hold-settings .hold-set-nav-list::-webkit-scrollbar {
+    width: 8px;
+  }
+  .hold-settings .hold-set-nav-list::-webkit-scrollbar-thumb {
+    border-width: 2px;
   }
   .hold-set-nav-family {
     margin-left: 8px;
@@ -1092,6 +1192,16 @@
 .hold-settings .hold-set-seg[data-column] .hold-set-seg-option {
   text-align: left;
 }
+/* In a card's two columns the place follows the choice, which would stay a column once the window widens. */
+@media (width >= 1040px) {
+  .hold-set-form .hold-set-seg[data-column] {
+    flex: none;
+    flex-direction: row;
+  }
+  .hold-settings .hold-set-form .hold-set-seg[data-column] .hold-set-seg-option {
+    text-align: center;
+  }
+}
 
 /* ---- 0.8.1, low (spec « Paramètres », la hauteur): under 560 px the section's head scrolls with its page; only the
    title bar and the bottom line stay. Above, the wrapper has no box and the form scrolls alone. ---- */
@@ -1108,6 +1218,15 @@
   .hold-set-scroll > .hold-set-form {
     flex: none;
     overflow: visible;
+  }
+  /* (one scroll bar for the head and the page) */
+  [data-page="form"] .hold-set-head,
+  [data-page="form"] .hold-set-form {
+    scrollbar-gutter: auto;
+  }
+  [data-page="form"] .hold-set-banner {
+    right: 0;
+    width: min(820px, 100% - 64px);
   }
 }
 
@@ -1621,6 +1740,17 @@
     margin-left: 20px;
     margin-right: 20px;
   }
+  [data-page="form"] .hold-set-banner {
+    width: min(820px, 100% - 52px);
+    margin-left: auto;
+    margin-right: auto;
+  }
+}
+/* (low too: no room kept for a scroll bar, the banner is as wide as the cards) */
+@media (width < 840px) and (height < 560px) {
+  [data-page="form"] .hold-set-banner {
+    width: min(820px, 100% - 40px);
+  }
 }
 /* Under 560 px of height the head scrolls with the page (see .hold-set-scroll): the table no longer scrolls alone. */
 @media (height < 560px) {
@@ -1631,9 +1761,6 @@
 }
 
 /* Lot 8, Affichage › Étiquettes (mockup scene 24): a colour's dot and its name's field a line, 40 px high. */
-.hold-set-tags .hold-set-list {
-  max-width: 420px;
-}
 .hold-set-tags .hold-set-item {
   min-height: 40px;
 }

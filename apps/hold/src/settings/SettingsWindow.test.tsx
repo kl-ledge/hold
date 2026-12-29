@@ -130,6 +130,40 @@ test("with SFTP offered, « Modifications non renvoyées » and « Anciens fichi
   expect(screen.getByRole("status").textContent).toBe("");
 });
 
+test.each([
+  ["general", []],
+  ["display", ["columns", "colorRules"]],
+  ["sidebar", ["sidebarSections"]],
+  ["panes", []],
+  ["favorites", ["favorites"]],
+  ["copies", []],
+  ["search", ["indexDrives", "indexExcluded"]],
+  ["archives", []],
+  ["viewer", ["editor"]],
+  ["commandLine", []],
+  ["about", []],
+])("%s: each group is a card under its title, its lists and editor under their labels", (id, tall) => {
+  const { container } = render(<SettingsWindow settings={settings} theme={theme} />);
+  fireEvent.click(container.querySelector(`[data-section="${id}"]`)!);
+  const rows = [...container.querySelectorAll<HTMLElement>(".hold-set-row")];
+  expect(rows.length).toBeGreaterThan(0);
+  expect([...container.querySelectorAll<HTMLElement>(".hold-set-row[data-tall]")].map((r) => r.dataset.row)).toEqual(tall);
+  // the rows, and the one across the block (the tags' names), in the card; the title above it
+  for (const row of container.querySelectorAll(".hold-set-row, .hold-set-wide")) expect(row.parentElement?.className).toBe("hold-set-card");
+  for (const title of container.querySelectorAll(".hold-set-block > h2")) expect(title.nextElementSibling?.className).toBe("hold-set-card");
+  expect(container.querySelector("main")?.getAttribute("data-page")).toBe("form");
+});
+
+test("Raccourcis clavier, Connexions and the SFTP lists keep the whole width", () => {
+  const { container } = render(<SettingsWindow settings={settings} theme={theme} offered={["smb", "sftp"]} keptOld={[]} unsent={[]} />);
+  const page = (id: string) => {
+    fireEvent.click(container.querySelector(`[data-section="${id}"]`)!);
+    return container.querySelector("main")?.getAttribute("data-page");
+  };
+  expect(["keys", "unsent", "keptOld"].map(page)).toEqual(["wide", "wide", "wide"]);
+  expect(page("connections")).toBe("connections");
+});
+
 test("a choice is sent at once", () => {
   render(<SettingsWindow settings={settings} theme={theme} />);
   fireEvent.click(screen.getByRole("radio", { name: "Sombre" }));

@@ -112,6 +112,9 @@ const LOW = "(height < 560px)";
 /** The step `ui_scale_step` takes for each key of Taille de l'interface. */
 const SCALE_STEPS = { uiScaleUp: "up", uiScaleDown: "down", uiScaleReset: "reset" } as const;
 
+/** The sections drawn by their own component, not as a form of cards. */
+const OWN_PAGES: readonly SectionId[] = ["keys", "unsent", "keptOld"];
+
 /**
  * The Settings window (spec lot 6, « La fenêtre » and « Compléments pour la PR 5 »; mockup
  * `docs/mockups/lot-6/Parametres.dc.html`): its title bar, the sections at left with « Chercher un réglage », the chosen
@@ -464,7 +467,8 @@ export function SettingsWindow({
             })}
           </div>
         </nav>
-        <main className="hold-set-main">
+        {/* (a form's page is centred; the pages with their own layout keep the whole width) */}
+        <main className="hold-set-main" data-page={section === "connections" ? "connections" : OWN_PAGES.includes(section) ? "wide" : "form"}>
           {/* (a box of its own only under 560 px of height, where the head scrolls with the page: spec 0.8.1) */}
           <div ref={scrollRef} className="hold-set-scroll">
             {section !== "keys" && (
@@ -548,16 +552,18 @@ export function SettingsWindow({
             {section === "keptOld" && <KeptOldSection groups={keptOld} locked={broken !== null} close={closeWindow} />}
             <div
               ref={mainRef}
-              hidden={section === "keys" || section === "connections" || section === "unsent" || section === "keptOld"}
+              hidden={section === "connections" || OWN_PAGES.includes(section)}
               className="hold-set-form"
               data-locked={broken ? true : undefined}
             >
               {shown.blocks.map((block) => (
                 <section key={block.name || "_"} className={block.className ? `hold-set-block ${block.className}` : "hold-set-block"}>
                   {block.name && <h2 className="hold-set-cap">{block.name}</h2>}
-                  {block.rows.map((row) => (
-                    <SettingRow key={row.id} row={row} found={searching} locked={broken !== null} />
-                  ))}
+                  <div className="hold-set-card">
+                    {block.rows.map((row) => (
+                      <SettingRow key={row.id} row={row} found={searching} locked={broken !== null} />
+                    ))}
+                  </div>
                 </section>
               ))}
               {searching && shown.found === 0 && <p className="hold-set-none">Aucun réglage pour « {query.trim()} ».</p>}
@@ -799,7 +805,13 @@ function SettingRow({ row, found, locked }: { row: Row; found: boolean; locked: 
       </div>
     );
   return (
-    <div className="hold-set-row" data-row={row.id} data-found={found || undefined} aria-disabled={(locked && !row.live) || undefined}>
+    <div
+      className="hold-set-row"
+      data-row={row.id}
+      data-tall={row.tall || undefined}
+      data-found={found || undefined}
+      aria-disabled={(locked && !row.live) || undefined}
+    >
       <span className="hold-set-label">
         <span>{row.label}</span>
         {row.sub && <span className="hold-set-sub">{row.sub}</span>}

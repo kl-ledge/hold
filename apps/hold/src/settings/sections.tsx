@@ -42,7 +42,7 @@ export interface SectionContext {
   update: UpdateView;
 }
 
-/** One line of a form: its label at left (240 px), its controls at right, a grey sentence under them. */
+/** One line of a form: its label at left, its controls at right, a grey sentence under them. */
 export interface Row {
   id: string;
   label: string;
@@ -57,11 +57,13 @@ export interface Row {
   live?: boolean;
   /** A list under the controls (drives, folders, favourites), before the hint. */
   below?: ReactNode;
+  /** The label above, the controls across the card: a list or an editor. */
+  tall?: boolean;
   /** Only `below`, across the block, without a label (lot 8, the tags' names): the label is for « Chercher un réglage ». */
   wide?: boolean;
 }
 
-/** A block titled in small capitals. */
+/** A card of rows under its title. */
 export interface Block {
   name: string;
   rows: Row[];
@@ -304,6 +306,7 @@ const display: Section = {
           },
           {
             id: "columns",
+            tall: true,
             label: "Colonnes",
             sub: "Cochées\u00a0: affichées. Glisser pour l’ordre.",
             controls: null,
@@ -316,6 +319,7 @@ const display: Section = {
         rows: [
           {
             id: "colorRules",
+            tall: true,
             label: "Règles",
             sub: "La première règle qui s’applique colore le nom",
             controls: (
@@ -643,6 +647,7 @@ const sidebar: Section = {
     const rows: Row[] = [
       {
         id: "sidebarSections",
+        tall: true,
         label: "Sections",
         sub: "Dans l’ordre de la barre",
         controls: <SidebarSections ctx={{ settings, apply, locked, ...rest }} />,
