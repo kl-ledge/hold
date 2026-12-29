@@ -262,7 +262,7 @@ export const dialogFormat = (shown: number, text: string, format: PackFormat) =>
  * @param keep - Checked.
  * @returns A promise settled once the state has it.
  */
-export const dialogKeep = (shown: number, keep: boolean) => intent("dialog_keep", { shown, keep });
+export const dialogKeep = (shown: number, keep: boolean) => intent<void>("dialog_keep", { shown, keep });
 
 /**
  * Échap, « Annuler », « Continuer les copies »: the operation window closes.
