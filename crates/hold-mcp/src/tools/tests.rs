@@ -5,7 +5,10 @@ use std::sync::Mutex;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
-use hold_core::agents::protocol::{DriveInfo, PaneInfo};
+use hold_core::agents::protocol::{
+    DriveInfo, NewName, NewNames, PaneInfo, Renaming, SizedItem, SizesReply,
+};
+use hold_core::multi_rename::{Casing, RenameMask};
 use hold_core::ops::{Failure, LeftOut};
 use rmcp::ServiceExt;
 use serde_json::{Value, json};
@@ -192,12 +195,14 @@ fn the_tools_are_listed_with_their_words() {
             "create_folder",
             "delete_permanently",
             "extract",
+            "folder_sizes",
             "list_folder",
             "move",
             "operation",
             "organize",
             "recycle",
             "rename",
+            "rename_many",
             "search_files",
             "search_names",
             "show",
@@ -855,6 +860,18 @@ fn each_tool_asks_in_hold_s_paths() {
             Request::Rename {
                 path: r"C:\a".into(),
                 name: "b".into(),
+            },
+        ),
+        (
+            "rename_many",
+            json!({"folder": "/mnt/c/x", "renames": [{"from": "a:b", "to": "c"}]}),
+            Request::RenameMany {
+                folder: r"C:\x".into(),
+                names: NewNames::Given(vec![Renaming {
+                    from: "a\u{f03a}b".into(),
+                    to: "c".into(),
+                }]),
+                preview: false,
             },
         ),
         (
@@ -2127,4 +2144,214 @@ fn a_real_folder_of_any_name_is_taken() {
         assert_eq!(answer["result"]["isError"], true, "{answer}");
         assert!(asked.lock().unwrap().is_empty());
     }
+}
+
+#[test]
+fn a_rule_renames_the_files_that_match() {
+    let list = vec![
+        file(r"C:\x\a.txt"),
+        file(r"C:\x\b.jpg"),
+        hidden(r"C:\x\c.jpg"),
+    ];
+    let args =
+        json!({"folder": "/mnt/c/x", "match": ["*.jpg"], "name": "v-[C]", "digits": 3, "start": 5});
+    let mut answers = vec![page(list, 3)];
+    answers.extend(done(&[r"C:\x\v-005.jpg"]));
+    let (asked, json) = talked("rename_many", args, answers);
+    let mask = RenameMask {
+        name: "v-[C]".into(),
+        digits: 3,
+        start: 5,
+        ..RenameMask::default()
+    };
+    let names = vec!["b.jpg".into()];
+    let rule = Request::RenameMany {
+        folder: r"C:\x".into(),
+        names: NewNames::Rule { names, mask },
+        preview: false,
+    };
+    assert_eq!(asked[1], rule);
+    let json = json.unwrap();
+    assert_eq!(json["match"]["taken"], 1);
+    assert_eq!(json["match"]["hidden_left"], 1);
+    assert_eq!(json["names"], json!(["v-005.jpg"]));
+}
+
+#[test]
+fn every_part_of_a_rule_reaches_hold() {
+    let args = json!({"folder": "/mnt/c/x", "names": ["B", "a"], "name": "[N]", "ext": "txt",
+        "find": "(x)", "with": "$1y", "regex": true, "case_sensitive": true, "casing": "first",
+        "start": 10, "step": -2, "digits": 4});
+    let (asked, _) = talked("rename_many", args, done(&[]));
+    let mask = RenameMask {
+        name: "[N]".into(),
+        ext: "txt".into(),
+        find: "(x)".into(),
+        replace: "$1y".into(),
+        regex: true,
+        case_sensitive: true,
+        casing: Casing::First,
+        start: 10,
+        step: -2,
+        digits: 4,
+    };
+    let names = vec!["B".into(), "a".into()];
+    let names = NewNames::Rule { names, mask };
+    let (folder, preview) = (r"C:\x".into(), false);
+    let whole = Request::RenameMany {
+        folder,
+        names,
+        preview,
+    };
+    assert_eq!(asked[0], whole);
+}
+
+#[test]
+fn pairs_and_a_rule_do_not_mix() {
+    let pair = json!([{"from": "a", "to": "b"}]);
+    for args in [
+        json!({"folder": "/mnt/c/x"}),
+        json!({"folder": "/mnt/c/x", "renames": pair, "match": ["*"]}),
+        json!({"folder": "/mnt/c/x", "renames": pair, "names": ["a"]}),
+        json!({"folder": "/mnt/c/x", "renames": pair, "find": "a"}),
+        json!({"folder": "/mnt/c/x", "name": "[C]"}),
+        // no rule, or a part that does nothing
+        json!({"folder": "/mnt/c/x", "names": ["a"]}),
+        json!({"folder": "/mnt/c/x", "names": ["a"], "name": "[N]", "with": "b"}),
+        json!({"folder": "/mnt/c/x", "renames": [{"from": "d/a", "to": "b"}]}),
+    ] {
+        let (asked, said) = talked("rename_many", args.clone(), done(&[]));
+        assert!(asked.is_empty() && said.is_err(), "{args}: {said:?}");
+    }
+}
+
+#[test]
+fn a_preview_gives_the_refusals_first() {
+    let mut lines: Vec<NewName> = (0..250)
+        .map(|i| NewName {
+            from: format!("{i}"),
+            to: format!("n{i}"),
+            refusal: None,
+        })
+        .collect();
+    lines[0].to = "0".into();
+    lines[249].refusal = Some("Ce nom existe déjà dans le dossier.".into());
+    let args = json!({"folder": "/mnt/c/x", "names": ["a"], "name": "[C]", "preview": true});
+    let (asked, json) = talked("rename_many", args, vec![Reply::NewNames { lines }]);
+    assert!(matches!(
+        asked[..],
+        [Request::RenameMany { preview: true, .. }]
+    ));
+    let json = json.unwrap();
+    let names = json["names"].as_array().unwrap();
+    assert_eq!(names.len(), 200);
+    let first = json!({"from": "249", "to": "n249", "why": "Ce nom existe déjà dans le dossier."});
+    assert_eq!(names[0], first);
+    assert_eq!(names[1], json!({"from": "1", "to": "n1"}));
+    assert_eq!(
+        (&json["changed"], &json["unchanged"], &json["refused"]),
+        (&json!(248), &json!(1), &json!(1))
+    );
+    let note = json["note"].as_str().unwrap();
+    assert!(note.contains("Nothing was renamed"), "{note}");
+    assert!(json["missing"].to_string().contains("200 of the 249"));
+}
+
+fn measured(whole: bool, timed_out: bool) -> Reply {
+    let item = |path: &str, is_dir, size, files, whole| SizedItem {
+        path: path.into(),
+        is_dir,
+        size,
+        files,
+        whole,
+    };
+    Reply::Sizes(SizesReply {
+        total: 12,
+        files: 3,
+        items: vec![
+            item(r"C:\x\gros", true, 10, 2, whole),
+            item(r"C:\x\a.txt", false, 2, 1, true),
+        ],
+        items_total: 2,
+        timed_out,
+        unreadable: 0,
+        online_only: 0,
+    })
+}
+
+#[test]
+fn sizes_are_given_in_the_agent_s_paths() {
+    let args = json!({"path": "/mnt/c/x"});
+    let c = called("folder_sizes", args, measured(true, false));
+    let asked = Request::FolderSizes {
+        path: r"C:\x".into(),
+        depth: 1,
+        max: 20,
+        timeout_s: 30,
+    };
+    assert_eq!(c.asked, Some(asked));
+    assert_eq!(
+        c.json(),
+        json!({"total_bytes": 12, "files": 3, "items": [
+            {"path": "/mnt/c/x/gros", "type": "folder", "bytes": 10, "files": 2},
+            {"path": "/mnt/c/x/a.txt", "type": "file", "bytes": 2},
+        ]})
+    );
+}
+
+#[test]
+fn a_measure_cut_short_says_so() {
+    let said = |timeout_s: u32, reply: Reply| {
+        let args = json!({"path": "/mnt/c/x", "timeout_s": timeout_s});
+        called("folder_sizes", args, reply).json()
+    };
+    let json = said(30, measured(false, true));
+    assert_eq!(json["items"][0]["partial"], true);
+    let missing = json["missing"].to_string();
+    assert!(missing.contains("after 30 s") && missing.contains("longer timeout_s"));
+    let missing = said(60, measured(false, true))["missing"].to_string();
+    assert!(missing.contains("after 60 s") && !missing.contains("longer timeout_s"));
+
+    let Reply::Sizes(sizes) = measured(true, false) else {
+        unreachable!()
+    };
+    let less = SizesReply {
+        items_total: 9,
+        unreadable: 2,
+        online_only: 1,
+        ..sizes
+    };
+    let json = said(30, Reply::Sizes(less));
+    let missing = json["missing"].as_array().unwrap();
+    assert_eq!(missing.len(), 3, "{missing:?}");
+    let missing = json["missing"].to_string();
+    for word in ["2 of the 9", "2 folders", "1 file"] {
+        assert!(missing.contains(word), "{word}: {missing}");
+    }
+}
+
+#[test]
+fn a_text_to_find_is_as_hold_has_it() {
+    let find = |caller: Caller, regex: bool| {
+        let args =
+            json!({"folder": r"C:\x", "names": ["a"], "find": "1:2?", "with": "-", "regex": regex});
+        let args = match caller {
+            Caller::Windows => args,
+            _ => {
+                let mut args = args;
+                args["folder"] = json!("/mnt/c/x");
+                args
+            }
+        };
+        match called_by(caller, "rename_many", args, Ok(Reply::Done)).asked {
+            Some(Request::RenameMany {
+                names: NewNames::Rule { mask, .. },
+                ..
+            }) => mask.find,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(find(ubuntu(), false), "1\u{f03a}2\u{f03f}");
+    assert_eq!(find(ubuntu(), true), "1:2?");
+    assert_eq!(find(Caller::Windows, false), "1:2?");
 }

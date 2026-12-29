@@ -9,13 +9,14 @@ use std::io::{self, BufRead, Read, Write};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::multi_rename::RenameMask;
 use crate::ops::{Failure, LeftOut, OpId};
 use crate::search::Advanced;
 use crate::sort::SortSpec;
 use crate::state::AgentOpState;
 
 /// The version of these messages.
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 
 /// The longest frame, in bytes: one JSON line, its `\n` included.
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -92,6 +93,31 @@ pub enum OnClash {
     KeepBoth,
 }
 
+/// The new names a [`Request::RenameMany`] gives.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NewNames {
+    /// One by one.
+    Given(Vec<Renaming>),
+    /// By Ctrl M's rule, for the entries of these names; its counter goes in their order.
+    Rule {
+        /// The entries.
+        names: Vec<String>,
+        /// The rule.
+        mask: RenameMask,
+    },
+}
+
+/// An entry's name, and its new one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Renaming {
+    /// Its name now.
+    pub from: String,
+    /// Its new name.
+    pub to: String,
+}
+
 /// What an agent asks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
@@ -133,6 +159,17 @@ pub enum Request {
         /// The time given, in seconds.
         timeout_s: u32,
     },
+    /// What takes room in a folder: [`Reply::Sizes`].
+    FolderSizes {
+        /// The folder.
+        path: String,
+        /// How many levels of entries are given, 1 to 3.
+        depth: u32,
+        /// How many entries at most.
+        max: u32,
+        /// The time given, in seconds.
+        timeout_s: u32,
+    },
     /// Show `path` in Hold's window: [`Reply::Done`].
     Show {
         /// A folder or a file.
@@ -163,6 +200,16 @@ pub enum Request {
         path: String,
         /// Its new name.
         name: String,
+    },
+    /// Give entries of one folder new names, all of them or none: [`Reply::Started`], or
+    /// [`Reply::NewNames`] to a preview.
+    RenameMany {
+        /// The folder.
+        folder: String,
+        /// The new names.
+        names: NewNames,
+        /// Only say what the names would be.
+        preview: bool,
     },
     /// Make a folder, with those above it that are missing: [`Reply::Started`].
     CreateFolder {
@@ -232,6 +279,13 @@ pub enum Reply {
     Names(NamesReply),
     /// To [`Request::SearchFiles`].
     Files(FilesReply),
+    /// To [`Request::FolderSizes`].
+    Sizes(SizesReply),
+    /// To a preview of [`Request::RenameMany`]: every entry given, in its order.
+    NewNames {
+        /// The names.
+        lines: Vec<NewName>,
+    },
     /// An operation was started, or waits for the person ([`Request::DeletePermanently`]).
     Started {
         /// Its number.
@@ -248,6 +302,18 @@ pub enum Reply {
         /// Why, in French.
         message: String,
     },
+}
+
+/// The name an entry would take.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewName {
+    /// Its name now.
+    pub from: String,
+    /// The name it would take.
+    pub to: String,
+    /// Why it would not, in French.
+    pub refusal: Option<String>,
 }
 
 /// A file or a folder.
@@ -304,6 +370,42 @@ pub struct FilesReply {
     pub timed_out: bool,
     /// Something could not be read: results may be missing.
     pub unread: bool,
+}
+
+/// What a folder weighs, and its biggest entries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SizesReply {
+    /// In bytes, everything below counted.
+    pub total: u64,
+    /// How many files are below.
+    pub files: u64,
+    /// The entries, the biggest first.
+    pub items: Vec<SizedItem>,
+    /// How many entries there are, those not given included.
+    pub items_total: u32,
+    /// The measure stopped at the time given: the sizes are what it had found.
+    pub timed_out: bool,
+    /// The folders that could not be read, counted for nothing.
+    pub unreadable: u32,
+    /// The files that are only online: counted, though they take no room here.
+    pub online_only: u32,
+}
+
+/// An entry measured.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SizedItem {
+    /// The full path.
+    pub path: String,
+    /// Whether it is a folder.
+    pub is_dir: bool,
+    /// In bytes, everything below counted.
+    pub size: u64,
+    /// How many files are below; 1 for a file.
+    pub files: u32,
+    /// It was measured to its end.
+    pub whole: bool,
 }
 
 /// An operation of an agent, as it is now.
@@ -526,6 +628,12 @@ mod tests {
                 max: 10,
                 timeout_s: 30,
             },
+            Request::FolderSizes {
+                path: r"C:\Docs".into(),
+                depth: 2,
+                max: 20,
+                timeout_s: 30,
+            },
             Request::Show {
                 path: r"C:\Docs\été.txt".into(),
             },
@@ -546,6 +654,22 @@ mod tests {
             Request::Rename {
                 path: r"C:\a".into(),
                 name: "b".into(),
+            },
+            Request::RenameMany {
+                folder: folder.clone(),
+                names: NewNames::Given(vec![Renaming {
+                    from: "a".into(),
+                    to: "b".into(),
+                }]),
+                preview: true,
+            },
+            Request::RenameMany {
+                folder: folder.clone(),
+                names: NewNames::Rule {
+                    names: vec!["a".into()],
+                    mask: RenameMask::default(),
+                },
+                preview: false,
             },
             Request::CreateFolder {
                 path: folder.clone(),
@@ -596,6 +720,28 @@ mod tests {
                 timed_out: true,
                 unread: true,
             }),
+            Reply::Sizes(SizesReply {
+                total: 12,
+                files: 3,
+                items: vec![SizedItem {
+                    path: r"C:\Docs\gros".into(),
+                    is_dir: true,
+                    size: 10,
+                    files: 2,
+                    whole: false,
+                }],
+                items_total: 4,
+                timed_out: true,
+                unreadable: 1,
+                online_only: 1,
+            }),
+            Reply::NewNames {
+                lines: vec![NewName {
+                    from: "a".into(),
+                    to: "b?".into(),
+                    refusal: Some("Non.".into()),
+                }],
+            },
             Reply::Started {
                 id: OpId(7),
                 undoable: true,

@@ -367,3 +367,35 @@ fn copied_renamed_moved_then_undone() {
         r.agent.refused(body);
     }
 }
+
+#[test]
+fn renamed_in_number_then_undone() {
+    let mut r = Real::new("nombre");
+    std::fs::create_dir_all(r.at("de")).unwrap();
+    for name in ["a", "b", "c"] {
+        std::fs::write(r.at(&format!(r"de\{name}.txt")), name).unwrap();
+    }
+    let pairs = [("a.txt", "b.txt"), ("b.txt", "a.txt"), ("c.txt", "d.txt")];
+    let pairs = pairs.map(|(from, to)| Renaming {
+        from: from.into(),
+        to: to.into(),
+    });
+    let (id, made) = r.done(Request::RenameMany {
+        folder: r.text("de"),
+        names: NewNames::Given(pairs.to_vec()),
+        preview: false,
+    });
+    let mut made = made;
+    made.sort_unstable();
+    let there = ["a", "b", "d"].map(|n| r.text(&format!(r"de\{n}.txt")));
+    assert_eq!(made, there);
+    assert_eq!(r.read(r"de\a.txt").as_deref(), Some("b"));
+    assert_eq!(r.read(r"de\b.txt").as_deref(), Some("a"));
+    assert_eq!(r.names("de"), ["a.txt", "b.txt", "d.txt"]);
+
+    r.done(Request::Undo { id });
+    assert_eq!(r.names("de"), ["a.txt", "b.txt", "c.txt"]);
+    for name in ["a", "b", "c"] {
+        assert_eq!(r.read(&format!(r"de\{name}.txt")).as_deref(), Some(name));
+    }
+}

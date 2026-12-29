@@ -1228,3 +1228,159 @@ fn a_panic_in_a_wait_answers_and_the_session_goes_on() {
     };
     assert!(matches!(body, Reply::Operation(op) if op.state == AgentOpState::Done));
 }
+
+fn rename_many(folder: &str, pairs: &[(&str, &str)], preview: bool) -> Request {
+    let pairs = pairs.iter().map(|(from, to)| Renaming {
+        from: from.to_string(),
+        to: to.to_string(),
+    });
+    Request::RenameMany {
+        folder: folder.into(),
+        names: NewNames::Given(pairs.collect()),
+        preview,
+    }
+}
+
+fn by_rule(names: &[&str], mask: RenameMask, preview: bool) -> Request {
+    Request::RenameMany {
+        folder: r"D:\x".into(),
+        names: NewNames::Rule {
+            names: all(names),
+            mask,
+        },
+        preview,
+    }
+}
+
+#[test]
+fn many_names_change_in_one_operation() {
+    let r = rig();
+    let mut agent = r.agent();
+    // as the disk has them; what keeps its name is not renamed
+    let pairs = [("a.txt", "b.txt"), ("B.TXT", "a.txt"), ("sous", "sous")];
+    let (work, _) = agent.done(&r, rename_many(r"D:\x", &pairs, false));
+    let names = [("a.txt", "b.txt"), ("b.txt", "a.txt")];
+    let names = names.map(|(from, to)| (from.to_string(), to.to_string()));
+    let (dir, names) = (r"D:\x".into(), names.to_vec());
+    assert_eq!(work, Work::MultiRename { dir, names });
+    let (_, undoable) = agent.started(rename_many(r"D:\x", &[("a.txt", "z.txt")], false));
+    assert!(undoable);
+}
+
+#[test]
+fn one_name_refused_and_nothing_is_renamed() {
+    let r = rig();
+    let mut agent = r.agent();
+    for (pairs, why) in [
+        (
+            &[("a.txt", "SOUS"), ("b.txt", "c.txt")][..],
+            "« a.txt » → « SOUS » : Ce nom existe déjà dans le dossier.",
+        ),
+        (
+            &[("a.txt", "c?.txt")],
+            "Windows refuse le caractère « ? » dans un nom.",
+        ),
+        (&[("absent.txt", "c.txt")], "absent.txt"),
+        (&[("a.txt", "c.txt"), ("A.txt", "d.txt")], "deux fois"),
+        (&[("a.txt", "a.txt")], "Aucun nom ne change."),
+        (&[], "Aucun"),
+    ] {
+        let said = agent.refused(rename_many(r"D:\x", pairs, false));
+        assert!(said.contains(why), "{said}");
+    }
+    let wsl = r"\\wsl.localhost\Ubuntu\h";
+    let twin = agent.refused(rename_many(wsl, &[("a", "A")], false));
+    assert!(twin.contains("existe déjà"), "{twin}");
+    agent.refused(rename_many(
+        r"D:\x\docs.zip",
+        &[("lisez.txt", "b.txt")],
+        false,
+    ));
+    let regex = RenameMask {
+        find: "(".into(),
+        regex: true,
+        ..RenameMask::default()
+    };
+    let said = agent.refused(by_rule(&["a.txt", "b.txt"], regex, true));
+    assert_eq!(said.matches("Expression régulière").count(), 1, "{said}");
+    assert!(r.fake.works().is_empty());
+}
+
+#[test]
+fn too_many_names_are_refused_with_the_limit() {
+    let r = rig();
+    let names: Vec<String> = (0..10_001).map(|i| format!("{i}")).collect();
+    let pairs: Vec<_> = names.iter().map(|n| (n.as_str(), "x")).collect();
+    let said = r.agent().refused(rename_many(r"D:\x", &pairs, false));
+    assert!(said.contains("10000 au plus"), "{said}");
+}
+
+#[test]
+fn the_first_refusals_are_named_and_the_others_counted() {
+    let r = rig();
+    let names: Vec<String> = (0..12).map(|i| format!("f{i:03}")).collect();
+    let pairs: Vec<_> = names.iter().map(|n| (n.as_str(), "a:b")).collect();
+    let said = r.agent().refused(rename_many(r"D:\grand", &pairs, false));
+    assert_eq!(said.matches('→').count(), 10, "{said}");
+    assert!(said.contains("2 autres"), "{said}");
+    assert!(said.ends_with("Rien n'est renommé."), "{said}");
+}
+
+#[test]
+fn a_preview_renames_nothing() {
+    let r = rig();
+    let mask = RenameMask {
+        name: "p-[C]".into(),
+        digits: 2,
+        ..RenameMask::default()
+    };
+    let line = |from: &str, to: &str, refusal: Option<&str>| NewName {
+        from: from.into(),
+        to: to.into(),
+        refusal: refusal.map(String::from),
+    };
+    let mut agent = r.agent();
+    let lines = vec![
+        line("b.txt", "p-01.txt", None),
+        line("a.txt", "p-02.txt", None),
+    ];
+    let reply = agent.ask(by_rule(&["b.txt", "a.txt"], mask, true));
+    assert_eq!(reply, Reply::NewNames { lines });
+    // a refusal is a line as another
+    let taken = Some("Ce nom existe déjà dans le dossier.");
+    let lines = vec![line("a.txt", "sous", taken)];
+    let reply = agent.ask(rename_many(r"D:\x", &[("a.txt", "sous")], true));
+    assert_eq!(reply, Reply::NewNames { lines });
+    assert!(r.fake.works().is_empty());
+}
+
+/// `h` of WSL has `a`, `A` and `b`: there, another case is another file.
+#[test]
+fn a_name_in_another_case_is_no_item_of_wsl() {
+    let r = rig();
+    let mut agent = r.agent();
+    for wsl in [r"\\wsl.localhost\Ubuntu\h", r"U:\h"] {
+        let said = agent.refused(rename_many(wsl, &[("B", "c")], false));
+        assert!(said.contains("« B » n'est pas dans ce dossier"), "{said}");
+    }
+    assert!(r.fake.works().is_empty());
+}
+
+/// Hold could not give it its name back.
+#[test]
+fn a_name_windows_misreads_is_not_changed() {
+    let r = rig();
+    let mut agent = r.agent();
+    let pairs = [("b.txt", "c.txt"), ("notes.", "notes")];
+    let said = agent.refused(rename_many(r"D:\finales", &pairs, false));
+    let why = "Un nom ne peut pas finir par un point ou une espace.";
+    assert!(said.contains(why) && said.contains("« notes. »"), "{said}");
+    let Reply::NewNames { lines } = agent.ask(rename_many(r"D:\finales", &pairs, true)) else {
+        panic!("no preview")
+    };
+    assert_eq!(lines[0].refusal, None);
+    assert!(lines[1].refusal.as_ref().is_some_and(|r| r.contains(why)));
+    // left as it is, it stops nothing
+    let same = [("b.txt", "c.txt"), ("notes.", "notes.")];
+    agent.done(&r, rename_many(r"D:\finales", &same, false));
+}
