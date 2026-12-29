@@ -553,6 +553,14 @@ pub fn recall(
     }
 }
 
+/// The secret kept at `target` for `server`; `None` when there is none, when it was kept for
+/// another server, or when Windows does not answer (the secret is then asked). Unlike
+/// [`recall`], one kept for another server stays: it may be the newer settings'.
+pub fn peek(store: &dyn SecretStore, target: &str, server: &str) -> Option<Secret> {
+    let kept = store.holds(target, server).ok()?;
+    kept.then(|| store.get(target, server).ok().flatten())?
+}
+
 /// « 2 onglets », « 1 copie »…
 fn count(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })

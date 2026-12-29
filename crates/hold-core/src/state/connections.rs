@@ -305,13 +305,11 @@ impl Core {
         forget_server: bool,
     ) -> (FormAnswer, Effects) {
         let keep = password.filter(|_| draft.remember);
-        let was = self.book.find(id).map(signs_in_as);
+        let was = self.book.find(id).map(|c| self.signs_in_as(c));
         match self.connection_apply(id, draft) {
             Ok(line) => {
                 let mut fx = Effects::default();
-                let moved = was
-                    .filter(|w| Some(w) != self.book.find(id).map(signs_in_as).as_ref())
-                    .map(|(server, _)| server);
+                let moved = was != self.book.find(id).map(|c| self.signs_in_as(c));
                 self.forget_unkept(id, moved, &mut fx);
                 if let Some(s) = keep {
                     fx.merge(self.connection_remember(id, s));
@@ -333,11 +331,12 @@ impl Core {
     /// After « Appliquer » on an SFTP, FTP or S3 connection: forgets the secrets it no longer
     /// keeps, « Retenir » unticked or another authentication (PR 9, m1): the password unless it
     /// signs in with one, the passphrase unless with a key, S3's secret key unless with « Clés
-    /// d'accès » (its server holds the key id and the endpoint: another one is « moved »). `moved`: the server, the user or the key
-    /// changed (the old server given), and the secrets kept for it are the old account's:
-    /// forgotten too (a new one typed is kept after). An open session keeps what it has. Windows
-    /// refusing does not undo the change: the alert line says so (decision 44).
-    fn forget_unkept(&mut self, id: ConnectionId, moved: Option<String>, fx: &mut Effects) {
+    /// d'accès » (its server holds the key id and the endpoint: another one is « moved »).
+    /// `moved`: the server, the user, the key or the bastion on the way changed, and the secrets
+    /// kept are the old account's: forgotten too (a new one typed is kept after). An open session
+    /// keeps what it has. Windows refusing does not undo the change: the alert line says so
+    /// (decision 44).
+    fn forget_unkept(&mut self, id: ConnectionId, moved: bool, fx: &mut Effects) {
         let Some(c) = self.book.find(id) else { return };
         if !matches!(
             c.settings,
@@ -349,7 +348,6 @@ impl Core {
         }
         let keeps = c.secret_slot().filter(|_| c.remember);
         let store = self.env.secrets.clone();
-        let server = moved.clone().unwrap_or_else(|| c.server());
         let mut failed = Vec::new();
         let mut first = None;
         let slots: &[SecretSlot] = match c.settings {
@@ -357,16 +355,13 @@ impl Core {
             _ => &[SecretSlot::Password, SecretSlot::Passphrase],
         };
         for &slot in slots {
-            if Some(slot) == keeps && moved.is_none() {
+            if Some(slot) == keeps && !moved {
                 continue;
             }
             let Some(target) = slot.target(id) else {
                 continue;
             };
-            // (a store that cannot say is asked to forget all the same)
-            if matches!(store.holds(&target, &server), Ok(false)) {
-                continue;
-            }
+            // (whatever way it was kept for, it is this connection's; none there is no error)
             if let Err(e) = store.delete(&target) {
                 failed.push(slot);
                 first.get_or_insert(e);
@@ -595,24 +590,48 @@ impl Core {
         let Some(c) = self.book.find(id) else {
             return;
         };
+        // (no way to go: nothing says whose secret it is, the server asks for it once there is)
+        let Some(server) = self.kept_for(c) else {
+            return;
+        };
         let secrets = self.env.secrets.clone();
-        if let Some(text) = book::remember(secrets.as_ref(), c, &c.server(), slot, secret) {
+        if let Some(text) = book::remember(secrets.as_ref(), c, &server, slot, secret) {
             self.alert_line(&text, fx);
         }
     }
 
     /// The secrets the store keeps for `c`, for the deletion's question: asked by what each
     /// was kept for, never read, nothing removed (review-qa2, PR 2b). A store that does not
-    /// answer keeps none that Hold can name.
+    /// answer, or a connection without a way to go, keeps none that Hold can name.
     fn kept_slots(&self, c: &Connection) -> Vec<SecretSlot> {
         let store = self.env.secrets.as_ref();
-        let server = c.server();
+        let Some(server) = self.kept_for(c) else {
+            return Vec::new();
+        };
         (SecretSlot::ALL.into_iter())
             .filter(|s| {
                 s.target(c.id)
                     .is_some_and(|t| matches!(store.holds(&t, &server), Ok(true)))
             })
             .collect()
+    }
+
+    /// The server the secrets of `c` are kept for, by the way it goes now
+    /// ([`Connection::server_by`]); `None` when it has none (its bastion gone, a chain).
+    fn kept_for(&self, c: &Connection) -> Option<String> {
+        let hop = self.route_of(c).ok()?;
+        Some(c.server_by(hop.as_ref()))
+    }
+
+    /// What a connection's secrets were kept for: its server (`sftp://deploy@vps:22`, the user
+    /// in it) with the bastion on the way and, for SFTP, its key's file, whose passphrase it
+    /// is.
+    fn signs_in_as(&self, c: &Connection) -> (String, Option<String>, Option<String>) {
+        let key = match &c.settings {
+            ConnectionSettings::Sftp { key, .. } => Some(key.clone()),
+            _ => None,
+        };
+        (c.server(), self.kept_for(c), key)
     }
 
     /// `text` on the alert line of the active tab.
@@ -622,16 +641,6 @@ impl Core {
         self.say(p, t, text);
         self.follow_preview(fx);
     }
-}
-
-/// What a connection's secrets were kept for: its server (`sftp://deploy@vps:22`, the user
-/// in it) and, for SFTP, its key's file, whose passphrase it is.
-fn signs_in_as(c: &Connection) -> (String, Option<String>) {
-    let key = match &c.settings {
-        ConnectionSettings::Sftp { key, .. } => Some(key.clone()),
-        _ => None,
-    };
-    (c.server(), key)
 }
 
 /// The server of an SMB connection with « Un autre compte » (`nas` for `\\nas\photos`);

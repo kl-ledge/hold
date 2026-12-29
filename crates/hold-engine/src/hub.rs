@@ -81,7 +81,7 @@ use crate::lister::{DirSource, Lister, ListingSink};
 use crate::menu::{MenuSink, MenuSource, Menus};
 use crate::ops::{OpSink, OpSource, Operations, words};
 use crate::preview::{PreviewSink, PreviewSource, Previews};
-use crate::remote::{Access, RemoteDirs, RemoteSource};
+use crate::remote::{Access, HopAccess, RemoteDirs, RemoteSource};
 use crate::results::ResultsDirs;
 use crate::search::{
     FACT_LIMIT, FactSource, IndexSink, SearchService, SearchStart, StartSearch, read_facts,
@@ -2116,10 +2116,12 @@ impl Inner {
             .spawn(move || {
                 let kind = job.connection.kind();
                 let steps = me.clone();
-                // (no bastion is passed yet: SFTP's source refuses a connection that has chosen
-                // one; the other kinds keep the choice as written and ignore it)
-                let trust = job.trust.as_deref();
-                let access = Access::direct(&job.connection, job.secret.as_ref(), trust);
+                let access = Access {
+                    connection: &job.connection,
+                    secret: job.secret.as_ref(),
+                    trust: job.trust.as_deref(),
+                    hop: job.hop.as_ref().map(HopAccess::of),
+                };
                 let result = remote.open(&access, &mut |step| {
                     let step = step.to_string();
                     if let Some(inner) = steps.upgrade() {
@@ -2245,7 +2247,10 @@ impl Inner {
         let started = std::thread::Builder::new()
             .name("hold-remote-test".into())
             .spawn(move || {
-                let access = Access::direct(&job.connection, job.secret.as_ref(), None);
+                let access = Access {
+                    hop: job.hop.as_ref().map(HopAccess::of),
+                    ..Access::direct(&job.connection, job.secret.as_ref(), None)
+                };
                 let result = remote.trial(&access);
                 // (the secret goes before the state hears the answer)
                 drop(job);

@@ -46,6 +46,21 @@ impl Hop {
             SftpAuth::Password => Some(SecretSlot::Password),
         }
     }
+
+    /// `alice@bastion.exemple.fr`; the host alone without a user.
+    pub fn user_at(&self) -> String {
+        match self.user.is_empty() {
+            true => self.host.clone(),
+            false => format!("{}@{}", self.user, self.host),
+        }
+    }
+
+    /// Whether `other` signs in elsewhere or otherwise (host, port, user, sign-in, key): a
+    /// session open by one is then not by the other. The name and « Retenir » do not count.
+    pub fn differs(&self, other: &Hop) -> bool {
+        let way = |h: &Hop| (h.server(), h.auth, h.key.clone());
+        self.id != other.id || way(self) != way(other)
+    }
 }
 
 impl From<&Bastion> for Hop {

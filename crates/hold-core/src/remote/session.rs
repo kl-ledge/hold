@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Connection, ConnectionSettings, SecretSlot};
+use super::{Connection, ConnectionSettings, Hop, SecretSlot};
 use crate::messages::Alert;
 
 /// Why a connection did not open.
@@ -271,10 +271,7 @@ impl Connection {
     /// The key a passphrase opens (`id_ed25519`, the file's name), or S3's access key id.
     pub fn key_name(&self) -> String {
         match &self.settings {
-            ConnectionSettings::Sftp { key, .. } => {
-                let name = key.rsplit(['\\', '/']).next().unwrap_or(key);
-                name.to_string()
-            }
+            ConnectionSettings::Sftp { key, .. } => file_name(key),
             ConnectionSettings::S3 { access_key_id, .. } => access_key_id.clone(),
             _ => self.user_at(),
         }
@@ -301,6 +298,11 @@ impl Connection {
             },
         }
     }
+}
+
+/// The name of the key file `key` (`id_ed25519`).
+fn file_name(key: &str) -> String {
+    key.rsplit(['\\', '/']).next().unwrap_or(key).to_string()
 }
 
 /// « Connexion à vps-prod… »: the title of a connection under way.
@@ -475,6 +477,19 @@ pub fn secret_prompt(connection: &Connection, slot: SecretSlot, tried: Option<&s
         SecretSlot::Passphrase => ("Phrase de passe de ", connection.key_name()),
         SecretSlot::SecretKey => ("Clé secrète de ", connection.key_name()),
     };
+    prompt(what, subject, tried)
+}
+
+/// [`secret_prompt`] for a bastion: its own user and address, or its own key. « Mot de passe de
+/// alice@bastion.exemple.fr : »; « Phrase de passe de id_bastion : ».
+pub fn bastion_prompt(hop: &Hop, slot: SecretSlot, tried: Option<&str>) -> Alert {
+    match slot {
+        SecretSlot::Passphrase => prompt("Phrase de passe de ", file_name(&hop.key), tried),
+        _ => prompt("Mot de passe de ", hop.user_at(), tried),
+    }
+}
+
+fn prompt(what: &str, subject: String, tried: Option<&str>) -> Alert {
     let before = match tried {
         Some(tried) => format!("{tried} {what}"),
         None => what.to_string(),
@@ -512,9 +527,29 @@ pub fn remember_label(slot: SecretSlot) -> String {
     format!("Retenir {what} dans le Gestionnaire d'identification de Windows")
 }
 
+/// « Se connecter à vps-prod ».
+pub fn secret_title(name: &str) -> String {
+    format!("Se connecter à {name}")
+}
+
+/// « Se connecter au bastion Bastion prod ».
+pub fn bastion_secret_title(name: &str) -> String {
+    format!("Se connecter au bastion {name}")
+}
+
+/// « Mot de passe refusé par le bastion Bastion prod. »
+pub fn bastion_secret_refused(name: &str, slot: SecretSlot) -> String {
+    secret_refused(&format!("le bastion {name}"), slot)
+}
+
 /// « Première connexion à vps-prod ».
 pub fn host_new_title(name: &str) -> String {
     format!("Première connexion à {name}")
+}
+
+/// « Première connexion au bastion Bastion prod ».
+pub fn bastion_new_title(name: &str) -> String {
+    format!("Première connexion au bastion {name}")
 }
 
 /// The text of « Première connexion ».
@@ -533,6 +568,11 @@ pub fn host_new_note(known_hosts: &str) -> Alert {
 /// « L'empreinte de vps-prod a changé ».
 pub fn key_changed_title(name: &str) -> String {
     format!("L'empreinte de {name} a changé")
+}
+
+/// « L'empreinte du bastion Bastion prod a changé ».
+pub fn bastion_changed_title(name: &str) -> String {
+    format!("L'empreinte du bastion {name} a changé")
 }
 
 /// The text of « L'empreinte a changé ».
@@ -573,8 +613,16 @@ pub const TRYING: &str = "Test…";
 
 /// « Connexion réussie en 0,4 s. », what « Tester » says once it has listed the start folder.
 pub fn tried_ok(secs: f64) -> String {
-    let tenths = format!("{secs:.1}").replace('.', ",");
-    format!("Connexion réussie en {tenths} s.")
+    format!("Connexion réussie en {} s.", tenths(secs))
+}
+
+/// « Connexion réussie par Bastion prod, en 0,4 s. »
+pub fn tried_ok_by(bastion: &str, secs: f64) -> String {
+    format!("Connexion réussie par {bastion}, en {} s.", tenths(secs))
+}
+
+fn tenths(secs: f64) -> String {
+    format!("{secs:.1}").replace('.', ",")
 }
 
 /// « Connexion réussie : 3 buckets visibles. »: « Tester » on an S3 account without a bucket

@@ -37,14 +37,19 @@ pub fn start_path(c: &Connection) -> String {
 }
 
 /// The folders the tabs that waited for a connection were going to, when it did not open
-/// because the host does not answer or its name is not found: « Réessayer » goes there again
+/// because the host (or its bastion) does not answer or its name is not found, or the bastion
+/// does not reach it: « Réessayer » goes there again
 /// (spec, « États »). None for another refusal.
 pub(super) fn retries(refusal: &Refusal, waiting: &[ListJob]) -> Vec<(TabId, PathBuf)> {
-    match refusal {
-        Refusal::Unreachable | Refusal::NameNotFound => {
-            (waiting.iter()).map(|j| (j.tab, j.dir.clone())).collect()
-        }
-        _ => Vec::new(),
+    let silent = |r: &Refusal| matches!(r, Refusal::Unreachable | Refusal::NameNotFound);
+    let again = match refusal {
+        Refusal::AtBastion { refusal, .. } => silent(refusal),
+        Refusal::BastionCannotReach { .. } => true,
+        refusal => silent(refusal),
+    };
+    match again {
+        true => (waiting.iter()).map(|j| (j.tab, j.dir.clone())).collect(),
+        false => Vec::new(),
     }
 }
 

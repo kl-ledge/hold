@@ -250,7 +250,8 @@ pub use search::{
     SearchJob, SearchRow, SearchView,
 };
 pub use sessions::{
-    ConnectJob, KeyLine, NamesJob, RememberView, RemoteQuestion, RemoteQuestionKind, SessionView,
+    ConnectJob, HopJob, KeyLine, NamesJob, RememberView, RemoteQuestion, RemoteQuestionKind,
+    SessionView,
 };
 pub use settings::{
     DriveChoice, DriveRow, FavoriteCheckJob, FolderSwitch, HistoryCount, LastChange, MoveTo,

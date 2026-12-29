@@ -785,3 +785,52 @@ fn the_s3_form_keeps_its_secret_key_only_for_the_same_keys() {
     assert!(store.targets().is_empty());
     assert_eq!(alert(&core), None);
 }
+
+/// The password kept for a connection is kept for the way it goes (`server_by`): the form's
+/// dots, the deletion's question and « Appliquer » follow the bastion.
+#[test]
+fn a_password_is_kept_for_the_bastion_passed_through() {
+    let (mut core, store) = core_with(Settings {
+        bastions: json!([
+            { "id": "b1", "name": "Bastion prod", "host": "bastion.exemple.fr", "user": "alice" },
+            { "id": "b2", "name": "Bastion client", "host": "client.exemple.fr", "user": "alice" },
+        ]),
+        ..Settings::default()
+    });
+    let form = json!({ "name": "srv-interne", "kind": "sftp", "host": "srv-interne.exemple.lan",
+        "port": 22, "user": "deploy", "auth": "password", "remember": true, "bastion": "b1" });
+    let typed = || Some(Secret::new(PASSWORD));
+    let (answer, _) = core.connection_create_form(connection_draft(&form).unwrap(), typed(), false);
+    let id = answer.id.unwrap();
+    let target = format!("Hold/{id}/password");
+    let by = |host: &str| {
+        format!("sftp://deploy@srv-interne.exemple.lan:22 via ssh://alice@{host}.exemple.fr:22")
+    };
+    assert_eq!(store.holds(&target, &by("bastion")), Ok(true));
+    let written = core.connection_form(id).unwrap();
+    assert_eq!(written["keeps"]["password"], json!(true));
+    let asked = core.connection_delete_question(id).unwrap();
+    assert!(
+        asked.contains("Son mot de passe retenu est effacé"),
+        "{asked}"
+    );
+    // the same bastion: kept; another one: the old password is forgotten
+    core.connection_apply_form(id, connection_draft(&written).unwrap(), None, false);
+    assert_eq!(store.targets(), std::slice::from_ref(&target));
+    let mut other = written.clone();
+    other["bastion"] = json!("b2");
+    core.connection_apply_form(id, connection_draft(&other).unwrap(), None, false);
+    assert!(store.targets().is_empty());
+    core.connection_apply_form(id, connection_draft(&other).unwrap(), typed(), false);
+    assert_eq!(store.holds(&target, &by("client")), Ok(true));
+    // its bastion gone: no dots, nothing new kept, and « Retenir » unticked still forgets
+    core.bastions = crate::remote::Bastions::default();
+    let gone = core.connection_form(id).unwrap();
+    assert_eq!(gone["keeps"]["password"], json!(false));
+    let mut unticked = gone.clone();
+    unticked["remember"] = json!(false);
+    core.connection_apply_form(id, connection_draft(&unticked).unwrap(), None, false);
+    assert!(store.targets().is_empty());
+    core.connection_apply_form(id, connection_draft(&gone).unwrap(), typed(), false);
+    assert!(store.targets().is_empty(), "no way to keep it for");
+}

@@ -22,7 +22,7 @@ use hold_core::ops::Stamp;
 use hold_core::remote::{
     Connection, ConnectionId, Health, Hop, Refusal, RemoteKind, RemoteLocation, Secret,
 };
-use hold_core::state::{TrialFailure, Tried};
+use hold_core::state::{HopJob, TrialFailure, Tried};
 
 use crate::lister::DirSource;
 
@@ -394,6 +394,17 @@ pub struct HopAccess<'a> {
     pub secret: Option<&'a Secret>,
     /// The bastion's key, when the person trusted it.
     pub trust: Option<&'a str>,
+}
+
+impl<'a> HopAccess<'a> {
+    /// The bastion of the state's `job`.
+    pub fn of(job: &'a HopJob) -> Self {
+        Self {
+            hop: &job.hop,
+            secret: job.secret.as_ref(),
+            trust: job.trust.as_deref(),
+        }
+    }
 }
 
 impl<'a> Access<'a> {

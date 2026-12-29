@@ -2,11 +2,11 @@
 //! of its own, then the folder lists through it; refused, the tab stays where it was. The
 //! source is the double in memory: no kind is real yet.
 
-use hold_core::remote::{ConnectionId, Refusal as RemoteRefusal, RemoteKind, SessionState};
+use hold_core::remote::{ConnectionId, Refusal as RemoteRefusal, RemoteKind, Secret, SessionState};
 use serde_json::json;
 
 use super::*;
-use crate::remote::MemoryRemote;
+use crate::remote::{Access, MemoryRemote, RemoteSource};
 
 /// A hub on `D:\x` with connection `c1` (vps-prod, SFTP offered), whose sessions `remote` opens.
 fn rig(remote: Arc<MemoryRemote>) -> (Hub, Receiver<Snapshot>) {
@@ -399,4 +399,104 @@ fn what_hold_cannot_tell_after_a_cut_is_left_as_it_is() {
         remote.file("/var/www/.a.txt.hold-abcd1234-1").as_deref(),
         Some(&b"new"[..])
     );
+}
+
+/// What [`Way`] was opened with: the server's secret and key, then the bastion's address,
+/// secret and key.
+type Passed = (Option<String>, Option<String>, Option<[Option<String>; 3]>);
+
+/// A source that notes all it was given, and refuses with its next answer.
+#[derive(Default)]
+struct Way {
+    passed: Mutex<Vec<Passed>>,
+    answers: Mutex<Vec<RemoteRefusal>>,
+}
+
+impl RemoteSource for Way {
+    fn connect(
+        &self,
+        access: &Access<'_>,
+        _on_step: &mut dyn FnMut(&str),
+    ) -> Result<Arc<dyn crate::remote::Session>, RemoteRefusal> {
+        let secret = |s: Option<&Secret>| s.map(|s| s.expose().to_string());
+        let key = |k: Option<&str>| k.map(str::to_string);
+        let hop = access
+            .hop
+            .map(|h| [Some(h.hop.server()), secret(h.secret), key(h.trust)]);
+        let all = (secret(access.secret), key(access.trust), hop);
+        self.passed.lock().unwrap().push(all);
+        let mut answers = self.answers.lock().unwrap();
+        Err(match answers.is_empty() {
+            true => RemoteRefusal::Unreachable,
+            false => answers.remove(0),
+        })
+    }
+}
+
+/// The hop of the state's job, with its secret and its key, reaches the source, for a session
+/// as for « Tester ».
+#[test]
+fn the_bastion_its_secret_and_its_key_reach_the_source() {
+    let asks = |refusal: RemoteRefusal| RemoteRefusal::AtBastion {
+        name: "Bastion prod".into(),
+        address: "bastion.exemple.fr:22".into(),
+        refusal: Box::new(refusal),
+    };
+    let way = Arc::new(Way::default());
+    *way.answers.lock().unwrap() = vec![
+        asks(RemoteRefusal::NeedsSecret { tried: None }),
+        asks(RemoteRefusal::UnknownHost {
+            host: "bastion.exemple.fr:22".into(),
+            key: "ED25519 SHA256:k3J0".into(),
+            known_hosts: String::new(),
+        }),
+    ];
+    let (hub, rx, _) = rig_with(crate::hub::RemoteConfig::new(way.clone()));
+    let bastions = json!([{ "id": "b1", "name": "Bastion prod", "host": "bastion.exemple.fr",
+        "user": "alice", "auth": "password" }]);
+    let s = until(&rx, |s| s.panes[0].tab.listing == ListingState::Ready);
+    let tab = s.panes[0].tab.id;
+    hub.intent_wait(move |core| {
+        let before = core.settings();
+        let mut read = before.clone();
+        read.bastions = bastions;
+        read.connections[0]["bastion"] = json!("b1");
+        core.reload_settings(Some(before), read, Vec::new())
+    });
+    let id = ConnectionId::Saved(1);
+    hub.intent(move |core| core.navigate(tab, WWW));
+    let asked = |s: &Snapshot, title: &str| {
+        let session = s.connections.sessions.first();
+        let q = session.and_then(|v| v.question.clone());
+        q.filter(|q| q.title == title && q.busy.is_none())
+            .map(|q| q.attempt)
+    };
+    let title = "Se connecter au bastion Bastion prod";
+    let attempt = asked(&until(&rx, |s| asked(s, title).is_some()), title).unwrap();
+    hub.intent(move |core| core.remote_submit(id, attempt, Secret::new("rebond"), false));
+    let title = "Première connexion au bastion Bastion prod";
+    let attempt = asked(&until(&rx, |s| asked(s, title).is_some()), title).unwrap();
+    hub.intent(move |core| core.remote_trust(id, attempt));
+    until(&rx, |s| s.connections.sessions.is_empty());
+    let hop = |secret: Option<&str>, key: Option<&str>| {
+        let own = |s: Option<&str>| s.map(str::to_string);
+        let server = Some("ssh://alice@bastion.exemple.fr:22".to_string());
+        (None, None, Some([server, own(secret), own(key)]))
+    };
+    assert_eq!(
+        *way.passed.lock().unwrap(),
+        [
+            hop(None, None),
+            hop(Some("rebond"), None),
+            hop(Some("rebond"), Some("ED25519 SHA256:k3J0")),
+        ]
+    );
+    hub.intent(move |core| {
+        let form = core.connection(id).unwrap().clone();
+        core.connection_test(form, None)
+    });
+    until(&rx, |s| {
+        s.connections.trial.as_ref().is_some_and(|t| t.failed)
+    });
+    assert_eq!(way.passed.lock().unwrap()[3], hop(None, None));
 }

@@ -9,13 +9,13 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Core, Effects};
+use super::{Core, Effects, HopJob};
 use crate::listing::ListError;
 use crate::messages::{self, Alert, Span};
 use crate::remote::address::Address;
 use crate::remote::book;
 use crate::remote::session::{self, Refusal};
-use crate::remote::{Connection, Secret, SecretSlot};
+use crate::remote::{Connection, Hop, RemoteKind, Secret, SecretSlot, route};
 
 /// Connects to `connection`, lists its start folder and closes, off the state's lock; the
 /// answer comes back through [`Core::on_connection_test`], with `attempt`.
@@ -25,6 +25,8 @@ pub struct TrialJob {
     pub connection: Connection,
     /// The secret typed in the form, else the one kept for its server (decision 159).
     pub secret: Option<Secret>,
+    /// The bastion it goes through, with the secret kept for it; `None`: directly.
+    pub hop: Option<HopJob>,
     /// Given back with the answer: an older test's is dropped.
     pub attempt: u64,
     /// An SMB share with « Un autre compte » whose server Hold is already connected to with
@@ -94,6 +96,8 @@ pub(crate) struct Trial {
     attempt: u64,
     /// The connection tried, for the words of its answer.
     connection: Connection,
+    /// The bastion it goes through, named by its answer.
+    bastion: Option<String>,
     /// It is in the book; else « Créer » comes before « Ouvrir dans le volet ».
     saved: bool,
     line: Option<Alert>,
@@ -124,32 +128,50 @@ impl Core {
         // saved: a form changed to another server must not erase it (decision 159 erases a
         // secret asked for by another server, which a test, changing nothing, never does).
         // (a store that does not answer keeps none: the server asks, and the line says so)
-        let known = (self.connection(draft.id))
-            .filter(|known| saved && known.server() == draft.server())
-            .cloned();
-        let secret = typed.or_else(|| {
-            let slot = slot?;
-            let known = known.as_ref()?;
-            book::recall(store.as_ref(), known, &known.server(), slot)
-                .ok()
-                .flatten()
-        });
+        // (the way counts as the server does: the same address behind two bastions may be two
+        // machines; both ways by the same reading of `~/.ssh/config`)
+        let config = match draft.kind() {
+            RemoteKind::Sftp => (self.env.ssh_config)(),
+            _ => String::new(),
+        };
+        // (without hold-s3.exe, or a way to go, nothing is started: the line says so at once)
+        let way = match self.component_ready(draft.kind()) {
+            true => route(&draft, &self.bastions, &config),
+            false => Err(Refusal::ComponentMissing),
+        };
         let attempt = self.sessions.next();
-        // (without hold-s3.exe nothing is started: the line says so at once)
-        if !self.component_ready(draft.kind()) {
-            let os_message = self.env.os_message.clone();
-            let refused = TrialFailure::Refused(Refusal::ComponentMissing);
-            let (line, spans) = failure_line(&draft, saved, refused, &*os_message);
-            self.sessions.trial = Some(Trial {
-                attempt,
-                line: Some(line),
-                connection: draft,
-                saved,
-                failed: true,
-                spans,
-            });
-            return fx;
-        }
+        let hop = match way {
+            Ok(hop) => hop,
+            Err(refusal) => {
+                let os_message = self.env.os_message.clone();
+                let refused = TrialFailure::Refused(refusal);
+                let (line, spans) = failure_line(&draft, saved, refused, &*os_message);
+                self.sessions.trial = Some(Trial {
+                    attempt,
+                    line: Some(line),
+                    connection: draft,
+                    bastion: None,
+                    saved,
+                    failed: true,
+                    spans,
+                });
+                return fx;
+            }
+        };
+        let server = draft.server_by(hop.as_ref());
+        let secret = typed.or_else(|| {
+            let known = self.connection(draft.id).filter(|_| saved)?;
+            let known_hop = route(known, &self.bastions, &config).ok()?;
+            let target = slot?.target(known.id)?;
+            (known.server_by(known_hop.as_ref()) == server)
+                .then(|| book::peek(store.as_ref(), &target, &server))?
+        });
+        let hop = hop.map(|hop: Hop| HopJob {
+            secret: self.hop_secret(&hop),
+            hop,
+            trust: None,
+        });
+        let bastion = hop.as_ref().map(|job| job.hop.name.clone());
         let held = match self.held_for(&draft) {
             Held::No => false,
             Held::Same => true,
@@ -159,6 +181,7 @@ impl Core {
                 self.sessions.trial = Some(Trial {
                     attempt,
                     connection: draft,
+                    bastion,
                     saved,
                     line: Some(held_by_tabs(&server, user.as_deref())),
                     failed: true,
@@ -170,6 +193,7 @@ impl Core {
         self.sessions.trial = Some(Trial {
             attempt,
             connection: draft.clone(),
+            bastion,
             saved,
             line: None,
             failed: false,
@@ -179,6 +203,7 @@ impl Core {
         fx.test.push(TrialJob {
             connection: draft,
             secret,
+            hop,
             attempt,
             held,
             stored,
@@ -239,7 +264,13 @@ impl Core {
         };
         let ((line, spans), failed) = match result.map(Into::into) {
             Ok(tried) => (
-                success_line(&trial.connection, &tried, session_account.as_deref()),
+                match &trial.bastion {
+                    Some(bastion) => {
+                        let line = session::tried_ok_by(bastion, tried.took.as_secs_f64());
+                        (plain(&line), None)
+                    }
+                    None => success_line(&trial.connection, &tried, session_account.as_deref()),
+                },
                 false,
             ),
             Err(failure) => (
