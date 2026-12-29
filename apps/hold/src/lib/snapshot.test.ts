@@ -108,6 +108,16 @@ test("a snapshot without panes or with a bad active index is refused", () => {
   expect(isSnapshot(null)).toBe(false);
 });
 
+test("« Quoi de neuf » is checked: the page open or not, and the latest notes", () => {
+  const notes = fixture.whatsNew.latest;
+  const open = { from: "0.1.0", notes: [notes] };
+  expect(isSnapshot({ ...fixture, whatsNew: { open, latest: null } })).toBe(true);
+  expect(isSnapshot({ ...fixture, whatsNew: { open: { ...open, from: null }, latest: notes } })).toBe(true);
+  expect(isSnapshot({ ...fixture, whatsNew: undefined })).toBe(false);
+  expect(isSnapshot({ ...fixture, whatsNew: { open: { from: null }, latest: null } })).toBe(false);
+  expect(isSnapshot({ ...fixture, whatsNew: { open: null, latest: { ...notes, features: [{ id: "exemple" }] } } })).toBe(false);
+});
+
 test("the settings are checked (lot 6)", () => {
   expect(fixture.settings.file.state).toBe("ok");
   const broken: unknown = { ...fixture, settings: { ...fixture.settings, file: { state: "broken", reason: "expected value at line 3" } } };

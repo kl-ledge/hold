@@ -203,6 +203,8 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     sidebar: fixture.sidebar,
     keymap: fixture.keymap,
     update: UPDATES[update],
+    // « Quoi de neuf » closed, no notes to show again
+    whatsNew: { open: null, latest: null },
     // lot 3: no operation, no window (the lot 3 states put theirs with `ops3`)
     // (lot 8: no copy cut short; Rust's fixture has them once PR 12 lands)
     ops: { cut: [], cutNote: null, ...fixture.ops },

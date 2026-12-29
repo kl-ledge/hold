@@ -1505,6 +1505,10 @@ impl Core {
         }
         // (a file is read at last: what it says holds)
         fx.agents |= std::mem::take(&mut self.agents_access.held);
+        // (kept from the file: the next save must not write an older one over it)
+        if changed!(last_seen_version) {
+            self.whats_new.seen = read.last_seen_version.clone();
+        }
         if changed!(editor) {
             touched.push("editor");
             self.editor = read.editor.clone();
