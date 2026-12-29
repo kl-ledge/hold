@@ -19,8 +19,10 @@ pub mod id;
 pub mod kind;
 pub mod location;
 pub mod profiles;
+pub mod route;
 pub mod secret;
 pub mod session;
+pub mod ssh_config;
 pub mod windows;
 
 pub use address::{Address, AddressError, Authority};
@@ -31,6 +33,7 @@ pub use connection::{Connection, ConnectionSettings, Field, FieldError, FtpTls, 
 pub use id::ConnectionId;
 pub use kind::{OFFERED_KINDS, RemoteKind};
 pub use location::RemoteLocation;
+pub use route::{Hop, jump_of, route};
 pub use secret::{MemoryStore, Secret, SecretSlot, SecretStore, StoreError};
 pub use session::{Health, LOST_TRIES, Refusal, SessionState};
 pub use windows::{MemoryUses, ServerUse, WindowsUses};

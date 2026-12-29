@@ -311,9 +311,14 @@ impl Core {
         // (a store that does not answer keeps none: the server asks, as without one)
         let slot = live.slot();
         let secret = typed.or_else(|| {
-            book::recall(store.as_ref(), &live.connection, slot)
-                .ok()
-                .flatten()
+            book::recall(
+                store.as_ref(),
+                &live.connection,
+                &live.connection.server(),
+                slot,
+            )
+            .ok()
+            .flatten()
         });
         fx.connect.push(ConnectJob {
             connection: live.connection.clone(),
@@ -737,7 +742,13 @@ impl Core {
         fx: &mut Effects,
     ) {
         let store = self.env.secrets.clone();
-        if let Some(text) = book::remember(store.as_ref(), connection, slot, secret) {
+        if let Some(text) = book::remember(
+            store.as_ref(),
+            connection,
+            &connection.server(),
+            slot,
+            secret,
+        ) {
             self.alert_line(&text, fx);
         }
     }

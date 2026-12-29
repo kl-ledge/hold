@@ -129,7 +129,8 @@ impl Core {
             .cloned();
         let secret = typed.or_else(|| {
             let slot = slot?;
-            book::recall(store.as_ref(), known.as_ref()?, slot)
+            let known = known.as_ref()?;
+            book::recall(store.as_ref(), known, &known.server(), slot)
                 .ok()
                 .flatten()
         });
@@ -418,6 +419,12 @@ fn failure_line(
         // design-ux, acceptance 1.7)
         Refusal::Certificate(bad) if bad.trust_changed => session::tried_cert_changed(&name),
         Refusal::Certificate(_) => session::tried_cert_new(&name, saved),
+        // (what the bastion asks: the pane asks it, never « Tester » a connection)
+        Refusal::AtBastion {
+            name: bastion,
+            refusal,
+            ..
+        } => session::tried_at_bastion(&bastion, &refusal, saved),
         _ => session::tried_key_changed(&name),
     });
     (line, None)

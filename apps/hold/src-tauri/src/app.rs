@@ -210,6 +210,13 @@ fn home() -> PathBuf {
     std::env::var_os("USERPROFILE").map_or_else(|| PathBuf::from(r"C:\"), PathBuf::from)
 }
 
+/// The account's `~/.ssh/config`, as it is now; empty when missing or unreadable.
+fn ssh_config() -> String {
+    std::env::home_dir()
+        .and_then(|home| std::fs::read_to_string(home.join(".ssh").join("config")).ok())
+        .unwrap_or_default()
+}
+
 /// The settings read at launch: those to run with, the notes of their reading, where the
 /// file stands for the Settings window, and the file to keep writing (with the document
 /// read, written over) unless it is a newer Hold's or could not be read.
@@ -382,6 +389,7 @@ pub fn setup(app: &mut App, started: Instant, asked: OpenRequest) -> tauri::Resu
         windows: Arc::new(hold_win::accounts::WindowsConnections),
         components: Arc::new(Components::beside_hold()),
         offered: hold_core::remote::OFFERED_KINDS,
+        ssh_config: Arc::new(ssh_config),
     };
     let mut core = Core::new(settings, home(), env);
     core.set_settings_file(loaded.file, loaded.notes);

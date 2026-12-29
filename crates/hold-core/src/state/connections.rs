@@ -596,7 +596,7 @@ impl Core {
             return;
         };
         let secrets = self.env.secrets.clone();
-        if let Some(text) = book::remember(secrets.as_ref(), c, slot, secret) {
+        if let Some(text) = book::remember(secrets.as_ref(), c, &c.server(), slot, secret) {
             self.alert_line(&text, fx);
         }
     }

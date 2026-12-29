@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use hold_core::remote::connection::SftpAuth;
 use hold_core::remote::session::CONNECT_SECONDS;
-use hold_core::remote::{Connection, ConnectionSettings, Refusal, Secret};
+use hold_core::remote::{Connection, ConnectionSettings, Refusal, Secret, ssh_config};
 use hold_engine::remote::{RemoteSource, Session};
 use russh::MethodKind;
 use russh::client::{self, AuthResult};
@@ -32,7 +32,6 @@ use russh::keys::{HashAlg, PrivateKeyWithHashAlg};
 use russh_sftp::client::RawSftpSession;
 use tokio::io::{AsyncRead, AsyncWrite};
 
-mod config;
 mod hosts;
 mod session;
 mod wire;
@@ -150,9 +149,9 @@ impl Params {
             .as_ref()
             .and_then(|d| std::fs::read_to_string(d.join("config")).ok())
             .unwrap_or_default();
-        let found = config::host_config(&file, host);
+        let found = ssh_config::host_config(&file, host);
         let expand = |p: &str| match &home {
-            Some(h) => config::expand(p, h),
+            Some(h) => ssh_config::expand(p, h),
             None => PathBuf::from(p),
         };
         let mut keys: Vec<PathBuf> = found.identity_files.iter().map(|p| expand(p)).collect();

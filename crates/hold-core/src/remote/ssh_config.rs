@@ -1,9 +1,13 @@
 //! What `~/.ssh/config` says of a host, as `ssh` reads it (plan, PR 7: « `~/.ssh/config` lu pour
-//! l'hôte »): `HostName`, `Port`, `User` and `IdentityFile` under the `Host` blocks whose
-//! patterns take the name typed. The first value given wins, as in `ssh`; every `IdentityFile`
+//! l'hôte »): `HostName`, `Port`, `User`, `IdentityFile` and `ProxyJump` under the `Host` blocks
+//! whose patterns take the name typed. The first value given wins, as in `ssh`; every `IdentityFile`
 //! counts. `Match` blocks and `Include` are left out.
 
+use std::net::Ipv6Addr;
 use std::path::{Path, PathBuf};
+
+use super::Bastion;
+use super::address::split_port;
 
 /// The settings of `~/.ssh/config` for one host.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -16,6 +20,29 @@ pub struct HostConfig {
     pub user: Option<String>,
     /// The `IdentityFile`s, `~` not yet expanded.
     pub identity_files: Vec<String>,
+    /// `ProxyJump`; `None` without the line.
+    pub proxy_jump: Option<Jump>,
+}
+
+/// What a `ProxyJump` line says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Jump {
+    /// `none`: no jump.
+    Direct,
+    /// Through one host: `hôte`, `utilisateur@hôte:port`, `ssh://…`, or a name of the file.
+    One {
+        /// The user written.
+        user: Option<String>,
+        /// The host or name written; an IPv6 address without its brackets.
+        host: String,
+        /// The port written.
+        port: Option<u16>,
+    },
+    /// Through several, separated by commas.
+    Many,
+    /// A value that does not read, or that `ssh` or a shell would take otherwise (the rules
+    /// of a bastion's address): to be refused, never dropped.
+    Unreadable,
 }
 
 /// What `text` (a `~/.ssh/config`) says of `host`.
@@ -50,10 +77,39 @@ pub fn host_config(text: &str, host: &str) -> HostConfig {
                 }
             }
             "identityfile" => out.identity_files.push(value.to_string()),
+            "proxyjump" if out.proxy_jump.is_none() => out.proxy_jump = Some(jump(value)),
             _ => {}
         }
     }
     out
+}
+
+/// The value of a `ProxyJump` line.
+fn jump(value: &str) -> Jump {
+    if value.eq_ignore_ascii_case("none") {
+        return Jump::Direct;
+    }
+    if value.contains(',') {
+        return Jump::Many;
+    }
+    let place = match value.strip_prefix("ssh://") {
+        Some(url) => url.strip_suffix('/').unwrap_or(url),
+        None => value,
+    };
+    let Ok((user, host, _)) = Bastion::parse_address(place) else {
+        return Jump::Unreadable;
+    };
+    // (the port written, not the 22 the address takes without one; a bare IPv6 has none)
+    let after = place.rsplit_once('@').map_or(place, |(_, after)| after);
+    let port = match after.parse::<Ipv6Addr>() {
+        Ok(_) => None,
+        Err(_) => split_port(after).ok().and_then(|(_, port)| port),
+    };
+    Jump::One {
+        user: (!user.is_empty()).then_some(user),
+        host,
+        port,
+    }
 }
 
 /// `~/x` and `~\x` under `home`; any other path as it is.
@@ -195,5 +251,52 @@ Match host other
             Path::new("/home/moi/.ssh/id_rsa")
         );
         assert_eq!(expand("/etc/key", home), Path::new("/etc/key"));
+    }
+
+    #[test]
+    fn proxy_jump_forms() {
+        let of = |value: &str| host_config(&format!("ProxyJump {value}\n"), "srv").proxy_jump;
+        let one = |user: Option<&str>, host: &str, port| {
+            Some(Jump::One {
+                user: user.map(str::to_string),
+                host: host.into(),
+                port,
+            })
+        };
+        assert_eq!(
+            of("rebond.exemple.fr"),
+            one(None, "rebond.exemple.fr", None)
+        );
+        assert_eq!(
+            of("alice@rebond.exemple.fr:2222"),
+            one(Some("alice"), "rebond.exemple.fr", Some(2222))
+        );
+        assert_eq!(
+            of("ssh://alice@[2001:db8::1]:2222"),
+            one(Some("alice"), "2001:db8::1", Some(2222))
+        );
+        assert_eq!(
+            of("ssh://rebond.exemple.fr/"),
+            one(None, "rebond.exemple.fr", None)
+        );
+        assert_eq!(of("2001:db8::1"), one(None, "2001:db8::1", None));
+        assert_eq!(of("none"), Some(Jump::Direct));
+        assert_eq!(of("a.exemple.fr,b.exemple.fr"), Some(Jump::Many));
+        // neither read nor safe: said, never dropped
+        for bad in [
+            "",
+            "-oProxyCommand=x",
+            "-l@rebond.exemple.fr",
+            "a b",
+            "%h.exemple.fr",
+            "alice:secret@rebond.exemple.fr",
+            "rebond.exemple.fr:99999",
+        ] {
+            assert_eq!(of(bad), Some(Jump::Unreadable), "{bad}");
+        }
+        // the first line that applies wins, as in ssh
+        let text = "Host other\n ProxyJump no.exemple.fr\nHost srv\n ProxyJump=none\nHost *\n ProxyJump late.exemple.fr\n";
+        assert_eq!(host_config(text, "srv").proxy_jump, Some(Jump::Direct));
+        assert_eq!(host_config("Port 22\n", "srv").proxy_jump, None);
     }
 }

@@ -5,7 +5,7 @@
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use super::{ConnectionId, RemoteKind};
+use super::{ConnectionId, Hop, RemoteKind};
 
 /// The most UTF-16 units of [`Connection::server`]: Windows keeps a credential's `Comment` to
 /// `CRED_MAX_STRING_LENGTH`, 256 with its NUL (256 units without it: « Limites de tableau non
@@ -212,6 +212,24 @@ impl ConnectionSettings {
     }
 }
 
+/// `server`, or past [`SERVER_MAX`] UTF-16 units its start, `…#` and its BLAKE3 fingerprint.
+pub(super) fn capped(server: String) -> String {
+    if server.encode_utf16().count() <= SERVER_MAX {
+        return server;
+    }
+    let hash = blake3::hash(server.as_bytes()).to_hex();
+    let mut start = String::new();
+    let mut units = 0;
+    for ch in server.chars() {
+        units += ch.len_utf16();
+        if units > SERVER_MAX - 2 - hash.len() {
+            break;
+        }
+        start.push(ch);
+    }
+    format!("{start}…#{hash}")
+}
+
 /// A saved connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Connection {
@@ -313,21 +331,17 @@ impl Connection {
     /// read for another server is absent (decision 159). Longer than [`SERVER_MAX`] UTF-16
     /// units (an S3 endpoint can be), it is its start, `…#` and its BLAKE3 fingerprint.
     pub fn server(&self) -> String {
-        let server = self.full_server();
-        if server.encode_utf16().count() <= SERVER_MAX {
-            return server;
+        capped(self.full_server())
+    }
+
+    /// [`Self::server`] as reached through `hop`: the same address behind two bastions may be
+    /// two machines, so a secret is kept for one of them (decision 159). Without a hop, it is
+    /// `server()`.
+    pub fn server_by(&self, hop: Option<&Hop>) -> String {
+        match hop {
+            None => self.server(),
+            Some(hop) => capped(format!("{} via {}", self.full_server(), hop.server())),
         }
-        let hash = blake3::hash(server.as_bytes()).to_hex();
-        let mut start = String::new();
-        let mut units = 0;
-        for ch in server.chars() {
-            units += ch.len_utf16();
-            if units > SERVER_MAX - 2 - hash.len() {
-                break;
-            }
-            start.push(ch);
-        }
-        format!("{start}…#{hash}")
     }
 
     /// The server its secrets are kept for, whatever its length.

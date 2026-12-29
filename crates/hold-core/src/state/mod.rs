@@ -818,11 +818,14 @@ pub struct Env {
     /// The remote kinds offered: Hold's [`OFFERED_KINDS`](crate::remote::OFFERED_KINDS), each
     /// added by its kind's PR; tests give theirs.
     pub offered: &'static [crate::remote::RemoteKind],
+    /// The text of `~/.ssh/config`, read at each call and not kept; empty when it is missing
+    /// or cannot be read. For the route of a connection ([`crate::remote::route()`]).
+    pub ssh_config: Arc<dyn Fn() -> String + Send + Sync>,
 }
 
 impl Env {
-    /// UTC, error codes as numbers, no environment variables, the plain icon kinds: for
-    /// tests.
+    /// UTC, error codes as numbers, no environment variables nor `~/.ssh/config`, the plain
+    /// icon kinds: for tests.
     pub fn plain() -> Self {
         Self {
             tz: Arc::new(FixedOffset(0)),
@@ -833,6 +836,7 @@ impl Env {
             windows: Arc::new(crate::remote::MemoryUses::default()),
             components: Arc::new(crate::remote::AllInstalled),
             offered: crate::remote::OFFERED_KINDS,
+            ssh_config: Arc::new(String::new),
         }
     }
 }

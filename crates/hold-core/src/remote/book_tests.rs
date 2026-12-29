@@ -143,6 +143,7 @@ fn delete_forgets_its_secrets_and_only_its() {
         remember(
             &store,
             book.find(a).unwrap(),
+            &book.find(a).unwrap().server(),
             SecretSlot::Password,
             &Secret::new("x")
         ),
@@ -152,6 +153,7 @@ fn delete_forgets_its_secrets_and_only_its() {
         remember(
             &store,
             book.find(b).unwrap(),
+            &book.find(b).unwrap().server(),
             SecretSlot::Password,
             &Secret::new("y")
         ),
@@ -178,7 +180,13 @@ fn a_store_error_does_not_block_and_gives_the_alert_line() {
     store.fail_with(Some("le profil itinérant n'est pas disponible"));
     let mut c = sftp("x", "h", "u");
     c.id = ConnectionId::Saved(1);
-    let alert = remember(&store, &c, SecretSlot::Password, &Secret::new("x"));
+    let alert = remember(
+        &store,
+        &c,
+        &c.server(),
+        SecretSlot::Password,
+        &Secret::new("x"),
+    );
     assert_eq!(
         alert.as_deref(),
         Some(
@@ -380,6 +388,7 @@ fn settings_keep_connections_without_a_secret_and_an_earlier_hold_keeps_them() {
         remember(
             &store,
             book.find(id).unwrap(),
+            &book.find(id).unwrap().server(),
             SecretSlot::Password,
             &Secret::new(secret)
         ),
@@ -490,11 +499,17 @@ fn a_kept_secret_goes_only_to_its_server() {
     let id = book.create(sftp("vps", "vps-old", "deploy")).unwrap();
     let old = book.find(id).unwrap().clone();
     assert_eq!(
-        remember(&store, &old, SecretSlot::Password, &Secret::new("hunter2")),
+        remember(
+            &store,
+            &old,
+            &old.server(),
+            SecretSlot::Password,
+            &Secret::new("hunter2")
+        ),
         None
     );
     assert_eq!(
-        recall(&store, &old, SecretSlot::Password)
+        recall(&store, &old, &old.server(), SecretSlot::Password)
             .unwrap()
             .unwrap()
             .expose(),
@@ -503,7 +518,10 @@ fn a_kept_secret_goes_only_to_its_server() {
     // settings.json reset or restored: the same c1 now names another server
     let mut other = sftp("vps", "203.0.113.10", "root");
     other.id = id;
-    assert_eq!(recall(&store, &other, SecretSlot::Password).unwrap(), None);
+    assert_eq!(
+        recall(&store, &other, &other.server(), SecretSlot::Password).unwrap(),
+        None
+    );
     assert!(
         store.targets().is_empty(),
         "the old secret is removed, never sent"
@@ -516,11 +534,20 @@ fn a_connection_of_a_day_keeps_no_secret() {
     let mut day = sftp("x", "203.0.113.10", "deploy");
     day.id = ConnectionId::Typed(1);
     assert_eq!(
-        remember(&store, &day, SecretSlot::Password, &Secret::new("hunter2")),
+        remember(
+            &store,
+            &day,
+            &day.server(),
+            SecretSlot::Password,
+            &Secret::new("hunter2")
+        ),
         None
     );
     assert!(store.targets().is_empty(), "{:?}", store.targets());
-    assert_eq!(recall(&store, &day, SecretSlot::Password).unwrap(), None);
+    assert_eq!(
+        recall(&store, &day, &day.server(), SecretSlot::Password).unwrap(),
+        None
+    );
 }
 
 /// « jdupont », « NAS\\jdupont » and « jdupont@nas.lan » are one account on « nas »: not a second
