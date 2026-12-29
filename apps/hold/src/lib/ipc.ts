@@ -182,6 +182,8 @@ export const intents = {
   connectionTestClear: () => intent<void>("connection_test_clear"),
   /** Which way a connection's form goes, saved or not, for « Bastion » (reads `~/.ssh/config`); `null`: the form is not a connection. */
   connectionRoute: (form: Record<string, unknown>) => invoke<RouteView | null>("connection_route", { form }),
+  /** How a bastion's form is reached, by its `name` and `address` (reads `~/.ssh/config`). */
+  bastionRoute: (form: Record<string, unknown>) => invoke<RouteView | null>("bastion_route", { form }),
   /** A bastion's form: `{ id, name, address, auth, key, remember }`, with `keeps` and `hostKey` to read only; `null` for a bastion gone. Never a secret. */
   bastionForm: (id: string) => invoke<Record<string, unknown> | null>("bastion_form", { id }),
   /** « Ajouter »: `form` without its `id`, and the password typed; `settings.json` is written before the answer. */

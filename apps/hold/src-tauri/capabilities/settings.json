@@ -49,6 +49,7 @@
     "allow-connection-test",
     "allow-connection-test-clear",
     "allow-connection-route",
+    "allow-bastion-route",
     "allow-bastion-form",
     "allow-bastion-create",
     "allow-bastion-create-from",

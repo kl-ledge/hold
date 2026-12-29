@@ -8,6 +8,8 @@ import { BastionIcon, FormRow, Mono } from "./formParts";
 const GONE = "Bastion introuvable";
 /** The choice of no bastion. */
 const DIRECT = "Aucun, connexion directe";
+/** The same while a program of `~/.ssh/config` reaches the server: not directly. */
+const NO_BASTION = "Aucun bastion";
 /** The same while `~/.ssh/config` names one, before its address. */
 const CONFIG = "Selon ~/.ssh/config";
 /** Under the field without a bastion (spec « Bastion »). */
@@ -21,7 +23,20 @@ const UNKNOWN = "Aucun bastion de ce nom. Tapez utilisateur@serveur pour en cré
 /** The list's values for « Aucun… » and « Créer le bastion… »: no bastion's id. */
 const [NONE, CREATE] = ["", "+"];
 /** How long after the last change of the address the way is asked again, in milliseconds. */
-const ROUTE_WAIT = 300;
+export const ROUTE_WAIT = 300;
+
+/**
+ * The sentence of a form whose host a program of `~/.ssh/config` reaches (`ProxyCommand`).
+ * @param props - `program`, its file name.
+ * @returns The sentence.
+ */
+export function ByProgram({ program }: { program: string }) {
+  return (
+    <>
+      Passe par <Mono>{program}</Mono>, selon ~/.ssh/config.
+    </>
+  );
+}
 
 /** The way a connection's form goes, and for which form Rust said it. */
 export interface Route {
@@ -182,6 +197,7 @@ export function BastionField({
   const gone = value !== null && address === null;
   const shown = value === null ? "" : (chosen?.name ?? address ?? GONE);
   const jump = route?.jump ?? null;
+  const none = route?.view.program && route.bastion === null ? NO_BASTION : DIRECT;
 
   const choose = (id: string | null) => {
     setLeft(false);
@@ -244,7 +260,7 @@ export function BastionField({
   if (!query)
     options.unshift({
       value: NONE,
-      ...(jump === null ? { text: DIRECT } : { text: CONFIG, detail: jump, mono: true }),
+      ...(jump === null ? { text: none } : { text: CONFIG, detail: jump, mono: true }),
       icon: <LineIcon d="M4 12h15M14 7l5 5-5 5" />,
     });
   if (toMake) options.push({ value: CREATE, text: `Créer le bastion ${toMake}`, icon: <LineIcon d="M12 5v14M5 12h14" /> });
@@ -267,6 +283,8 @@ export function BastionField({
       <>
         Votre fichier ~/.ssh/config fait déjà passer « {route.host} » par <Mono>{jump}</Mono> (ProxyJump). Hold fait pareil, sans rien régler ici.
       </>
+    ) : route?.view.program && route.bastion === null ? (
+      <ByProgram program={route.view.program} />
     ) : (
       NONE_HINT
     ));
@@ -280,7 +298,7 @@ export function BastionField({
         whole={waiting === null}
         options={options}
         selected={active}
-        placeholder={jump === null ? DIRECT : `${CONFIG} · ${jump}`}
+        placeholder={jump === null ? none : `${CONFIG} · ${jump}`}
         disabled={locked}
         refused={Boolean(wrong) || (gone && waiting === null)}
         clearLabel="Retirer le bastion"

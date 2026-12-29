@@ -15,10 +15,11 @@ import type {
 const calls: [string, ...unknown[]][] = [];
 const names = () => calls.map((c) => c[0]);
 const last = (name: string) => calls.filter((c) => c[0] === name).at(-1);
-const straight: RouteView = { jump: null, line: null };
+const straight: RouteView = { jump: null, program: null, line: null };
 /** What Rust answers, a promise where the test chooses when. */
 const rust: {
   route: (form: Record<string, unknown>) => Promise<RouteView | null>;
+  reached: (form: Record<string, unknown>) => RouteView | null;
   create: () => Promise<BastionAnswer>;
   createFrom: (address: string) => Promise<BastionAnswer>;
   connectionCreate: () => Promise<FormAnswer>;
@@ -69,6 +70,7 @@ vi.mock("../lib/ipc", () => ({
     connectionTest: (form: unknown) => (calls.push(["connectionTest", form]), Promise.resolve()),
     s3Profiles: () => Promise.resolve([]),
     connectionRoute: (form: Record<string, unknown>) => (calls.push(["route", form]), rust.route(form)),
+    bastionRoute: (form: Record<string, unknown>) => Promise.resolve(rust.reached(form)),
     bastionForm: (id: string) => (
       calls.push(["bastionForm", id]),
       say("bastion", bastionForms[id] ? { ...bastionForms[id], hostKey: rust.hostKey } : null)
@@ -242,6 +244,7 @@ const status = (box: HTMLElement = document.body) => within(box).getByRole("stat
 beforeEach(() => {
   calls.length = 0;
   rust.route = () => Promise.resolve(straight);
+  rust.reached = () => straight;
   rust.create = () => Promise.resolve({ id: "b3", line: null, refusals: [], gone: false });
   rust.createFrom = () => Promise.resolve({ id: "b3", line: null, refusals: [], gone: false });
   rust.connectionApply = () => Promise.resolve({ id: null, line: "Appliqué.", refusals: [], gone: false });
@@ -403,6 +406,31 @@ test("the route is asked as the form opens, then 300 ms after the address change
   await type("Nom", "labo");
   await act(async () => void vi.advanceTimersByTime(1000));
   expect(answers).toHaveLength(2);
+});
+
+test("a connection or a bastion a program reaches says which; a line that does not read is said in its place", async () => {
+  rust.route = (form) => Promise.resolve(form.bastion ? straight : { ...straight, program: "connect.exe" });
+  const by = "Passe par connect.exe, selon ~/.ssh/config.";
+  await shown();
+  expect(field().placeholder).toBe("Aucun bastion");
+  expect(accessible(field()).description).toBe(by);
+
+  vi.useFakeTimers();
+  const unread = "Le ProxyCommand de tube dans ~/.ssh/config n'est pas lisible.";
+  rust.reached = ({ address }) =>
+    address === "b-prod" ? { ...straight, program: "connect.exe" } : address === "tube" ? { ...straight, line: unread } : straight;
+  await openAdd();
+  const box = within(screen.getByRole("dialog"));
+  const address = box.getByRole("textbox", { name: "Adresse" });
+  const typed = async (value: string) => {
+    await act(async () => void fireEvent.change(address, { target: { value } }));
+    await act(async () => void vi.advanceTimersByTime(300));
+    return accessible(address).description;
+  };
+  expect(await typed("b-prod")).toBe(by);
+  expect(await typed("tube")).toBe(unread);
+  expect(address.getAttribute("aria-invalid")).toBe("true");
+  expect(await typed("alice@bastion.exemple.fr")).toContain("Un nom de ~/.ssh/config marche aussi.");
 });
 
 test("no « Bastion » for SMB, FTP nor S3", async () => {

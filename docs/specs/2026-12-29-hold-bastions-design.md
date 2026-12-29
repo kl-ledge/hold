@@ -26,7 +26,7 @@ La personne règle ses bastions une fois, dans une liste. Quand elle règle la c
 - FTP et S3 par un bastion : lots suivants, préparés ici (« La suite »). SMB : c'est Windows qui se connecte, à étudier à part.
 - Les proxys HTTP ou SOCKS.
 - Une chaîne de plusieurs bastions.
-- `ProxyCommand` de `~/.ssh/config`, ignoré comme aujourd'hui.
+- `ProxyCommand` de `~/.ssh/config` : ignoré dans ce lot, suivi depuis ([spec](2026-12-29-hold-proxycommand-design.md)).
 
 ### Ce qui serait un échec
 

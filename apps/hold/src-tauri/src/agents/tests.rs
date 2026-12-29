@@ -17,7 +17,7 @@ use hold_engine::archives::Tables;
 use hold_engine::finder::NoIndex;
 use hold_engine::hub::{FRAME, HubConfig, Outside};
 use hold_engine::temp::TempDir;
-use hold_engine::windows::{WinDirs, WinFind, WinOps, WinSizes};
+use hold_engine::windows::{WinDirs, WinDups, WinFind, WinOps, WinSizes};
 
 use super::*;
 
@@ -126,6 +126,7 @@ fn rig(tag: &str) -> Rig {
             Tables::new(),
             TempDir::new(std::env::temp_dir().join("hold-app-nowhere"), 0, 0),
         )),
+        dups: Arc::new(WinDups),
         front: Arc::new(|| {}),
     };
     Rig {

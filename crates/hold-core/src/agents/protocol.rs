@@ -9,13 +9,15 @@ use std::io::{self, BufRead, Read, Write};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::ops::{Failure, LeftOut, OpId};
+use crate::multi_rename::RenameMask;
+use crate::ops::{Failure, LeftOut, OpId, Tested};
 use crate::search::Advanced;
 use crate::sort::SortSpec;
 use crate::state::AgentOpState;
+use crate::tags::TagColor;
 
 /// The version of these messages.
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 4;
 
 /// The longest frame, in bytes: one JSON line, its `\n` included.
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -92,6 +94,41 @@ pub enum OnClash {
     KeepBoth,
 }
 
+/// The new names a [`Request::RenameMany`] gives.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NewNames {
+    /// One by one.
+    Given(Vec<Renaming>),
+    /// By Ctrl M's rule, for the entries of these names; its counter goes in their order.
+    Rule {
+        /// The entries.
+        names: Vec<String>,
+        /// The rule.
+        mask: RenameMask,
+    },
+}
+
+/// An entry's name, and its new one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Renaming {
+    /// Its name now.
+    pub from: String,
+    /// Its new name.
+    pub to: String,
+}
+
+/// What a lookup is about: only the tool that started it follows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LookupKind {
+    /// [`Request::Compare`].
+    Compare,
+    /// [`Request::Duplicates`].
+    Duplicates,
+}
+
 /// What an agent asks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
@@ -133,6 +170,66 @@ pub enum Request {
         /// The time given, in seconds.
         timeout_s: u32,
     },
+    /// What takes room in a folder: [`Reply::Sizes`].
+    FolderSizes {
+        /// The folder.
+        path: String,
+        /// How many levels of entries are given, 1 to 3.
+        depth: u32,
+        /// How many entries at most.
+        max: u32,
+        /// The time given, in seconds.
+        timeout_s: u32,
+    },
+    /// Compare two folders: a lookup, [`Reply::Compared`]. It goes on after its reply when it is
+    /// not over: [`Request::Lookup`] follows it.
+    Compare {
+        /// The left folder.
+        left: String,
+        /// The right folder.
+        right: String,
+        /// The subfolders too.
+        subfolders: bool,
+        /// Read the files that nothing else tells apart.
+        contents: bool,
+        /// Files of the same size are equal, whatever their dates.
+        ignore_date: bool,
+        /// How many differences at most.
+        max: u32,
+        /// How many seconds to wait for its end, 60 at most.
+        wait_s: u32,
+    },
+    /// Search the files with the same content under a folder: a lookup, [`Reply::Duplicates`].
+    Duplicates {
+        /// The folder.
+        path: String,
+        /// The smallest size of a file, in bytes.
+        min: u64,
+        /// How many groups at most.
+        max: u32,
+        /// How many seconds to wait for its end, 60 at most.
+        wait_s: u32,
+    },
+    /// Where a lookup of this agent stands, and more of what it found.
+    Lookup {
+        /// Its number.
+        id: u64,
+        /// What it is about.
+        about: LookupKind,
+        /// How many differences or groups to skip.
+        offset: u32,
+        /// How many at most.
+        max: u32,
+        /// How many seconds to wait for its end, 60 at most.
+        wait_s: u32,
+    },
+    /// Stop a lookup of this agent, and forget it: [`Reply::Done`].
+    StopLookup {
+        /// Its number.
+        id: u64,
+        /// What it is about.
+        about: LookupKind,
+    },
     /// Show `path` in Hold's window: [`Reply::Done`].
     Show {
         /// A folder or a file.
@@ -164,6 +261,16 @@ pub enum Request {
         /// Its new name.
         name: String,
     },
+    /// Give entries of one folder new names, all of them or none: [`Reply::Started`], or
+    /// [`Reply::NewNames`] to a preview.
+    RenameMany {
+        /// The folder.
+        folder: String,
+        /// The new names.
+        names: NewNames,
+        /// Only say what the names would be.
+        preview: bool,
+    },
     /// Make a folder, with those above it that are missing: [`Reply::Started`].
     CreateFolder {
         /// The folder.
@@ -184,6 +291,34 @@ pub enum Request {
         folder: String,
         /// The names taken there.
         on_conflict: OnClash,
+    },
+    /// Read a whole archive and compare it with what was packed: [`Reply::Started`]. One at a time:
+    /// the answer is about it alone.
+    TestArchive {
+        /// The archive.
+        archive: String,
+    },
+    /// The names of the colours, and what is tagged: [`Reply::Tags`].
+    Tags {
+        /// Among these, when there are some.
+        paths: Vec<String>,
+        /// Only this folder and what is in it.
+        under: Option<String>,
+        /// Only with one of these colours, when there are some.
+        colors: Vec<TagColor>,
+        /// How many to skip.
+        offset: u32,
+        /// How many at most.
+        max: u32,
+    },
+    /// Add colours to items, and take others off: [`Reply::TagsChanged`].
+    ChangeTags {
+        /// The files and folders.
+        paths: Vec<String>,
+        /// The colours they get.
+        add: Vec<TagColor>,
+        /// The colours they lose.
+        remove: Vec<TagColor>,
     },
     /// To the recycle bin, all or nothing: [`Reply::Started`].
     Recycle {
@@ -232,6 +367,17 @@ pub enum Reply {
     Names(NamesReply),
     /// To [`Request::SearchFiles`].
     Files(FilesReply),
+    /// To [`Request::FolderSizes`].
+    Sizes(SizesReply),
+    /// To [`Request::Compare`].
+    Compared(ComparedReply),
+    /// To [`Request::Duplicates`].
+    Duplicates(DuplicatesReply),
+    /// To a preview of [`Request::RenameMany`]: every entry given, in its order.
+    NewNames {
+        /// The names.
+        lines: Vec<NewName>,
+    },
     /// An operation was started, or waits for the person ([`Request::DeletePermanently`]).
     Started {
         /// Its number.
@@ -241,6 +387,22 @@ pub enum Reply {
     },
     /// To [`Request::Operation`].
     Operation(OperationReply),
+    /// To [`Request::Tags`].
+    Tags {
+        /// The name of each colour, in the menu's order.
+        names: Vec<(TagColor, String)>,
+        /// Those asked for.
+        items: Vec<TaggedItem>,
+        /// How many there are.
+        total: u32,
+    },
+    /// To [`Request::ChangeTags`].
+    TagsChanged {
+        /// How many items changed.
+        changed: u32,
+        /// The items given that had a colour, changed or not, as they were: the others had none.
+        before: Vec<TaggedItem>,
+    },
     /// To a request that returns nothing.
     Done,
     /// The request was not carried out.
@@ -248,6 +410,30 @@ pub enum Reply {
         /// Why, in French.
         message: String,
     },
+}
+
+/// The name an entry would take.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewName {
+    /// Its name now.
+    pub from: String,
+    /// The name it would take.
+    pub to: String,
+    /// Why it would not, in French.
+    pub refusal: Option<String>,
+}
+
+/// A file or a folder and its colours.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaggedItem {
+    /// The full path.
+    pub path: String,
+    /// Its colours, in the menu's order.
+    pub tags: Vec<TagColor>,
+    /// It is not on the disk any more, or cannot be looked at.
+    pub gone: bool,
 }
 
 /// A file or a folder.
@@ -306,6 +492,164 @@ pub struct FilesReply {
     pub unread: bool,
 }
 
+/// What a folder weighs, and its biggest entries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SizesReply {
+    /// In bytes, everything below counted.
+    pub total: u64,
+    /// How many files are below.
+    pub files: u64,
+    /// The entries, the biggest first.
+    pub items: Vec<SizedItem>,
+    /// How many entries there are, those not given included.
+    pub items_total: u32,
+    /// The measure stopped at the time given: the sizes are what it had found.
+    pub timed_out: bool,
+    /// The folders that could not be read, counted for nothing.
+    pub unreadable: u32,
+    /// The files that are only online: counted, though they take no room here.
+    pub online_only: u32,
+}
+
+/// An entry measured.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SizedItem {
+    /// The full path.
+    pub path: String,
+    /// Whether it is a folder.
+    pub is_dir: bool,
+    /// In bytes, everything below counted.
+    pub size: u64,
+    /// How many files are below; 1 for a file.
+    pub files: u32,
+    /// It was measured to its end.
+    pub whole: bool,
+}
+
+/// What tells the two sides of a name apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DiffKind {
+    /// Only the left has it.
+    OnlyLeft,
+    /// Only the right has it.
+    OnlyRight,
+    /// The left is newer.
+    NewerLeft,
+    /// The right is newer.
+    NewerRight,
+    /// Other sizes, and no date to tell which is newer.
+    Size,
+    /// The same size and date, other bytes.
+    Contents,
+    /// A file on one side, a folder on the other.
+    FileAndFolder,
+    /// A link on one side only.
+    OneLink,
+    /// It could not be read.
+    Unreadable,
+}
+
+/// A name that differs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Difference {
+    /// Its path under the two folders.
+    pub path: String,
+    /// A folder, on the side that has it.
+    pub is_dir: bool,
+    /// What differs.
+    pub kind: DiffKind,
+}
+
+/// What a comparison found, so far or in all.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComparedReply {
+    /// The lookup's number.
+    pub id: u64,
+    /// It goes on: what is here is what it had found.
+    pub running: bool,
+    /// How many files and folders were read, both sides.
+    pub seen: u64,
+    /// How many files are the same.
+    pub equal: u64,
+    /// How many differences of each kind.
+    pub counts: Vec<(DiffKind, u64)>,
+    /// Those asked for, in the order they were found.
+    pub items: Vec<Difference>,
+    /// How many can be asked for.
+    pub items_total: u32,
+    /// The files only online whose contents were not compared, in neither count.
+    pub online_only: u64,
+    /// The folders too deep to be entered.
+    pub too_deep: u64,
+    /// The bytes compared so far, of each side.
+    pub read: u64,
+    /// The links on both sides, not entered.
+    pub links: u64,
+    /// The contents were compared, not the sizes and the dates alone.
+    pub contents: bool,
+}
+
+/// Files with the same content.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicateGroup {
+    /// The size of each.
+    pub size: u64,
+    /// What removing all of them but one would free, those to be left apart.
+    pub wasted: u64,
+    /// The first copies, the oldest first.
+    pub copies: Vec<DuplicateCopy>,
+    /// How many copies there are.
+    pub copies_total: u32,
+}
+
+/// One of the files with the same content.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicateCopy {
+    /// The full path.
+    pub path: String,
+    /// Last write, in Unix milliseconds.
+    pub modified_ms: i64,
+    /// Other names of this very file, on the disk: removing one frees nothing.
+    pub links: u32,
+    /// A file of Windows or of a program: to be left.
+    pub protected: bool,
+}
+
+/// What a search of duplicates found, once it is over.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicatesReply {
+    /// The lookup's number.
+    pub id: u64,
+    /// It goes on: there is no group yet.
+    pub running: bool,
+    /// How many files the folder has, as far as it was walked.
+    pub files: u64,
+    /// The bytes read, and to read; 0 while the folder is walked.
+    pub read: (u64, u64),
+    /// What all the groups would free.
+    pub wasted: u64,
+    /// The groups asked for, the biggest waste first.
+    pub groups: Vec<DuplicateGroup>,
+    /// How many can be asked for.
+    pub groups_total: u32,
+    /// How many there are.
+    pub groups_found: u32,
+    /// The files that could not be compared.
+    pub skipped: u32,
+    /// The folders that could not be read.
+    pub unreadable: u32,
+    /// The files only online, never read.
+    pub online_only: u32,
+}
+
 /// An operation of an agent, as it is now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -330,6 +674,8 @@ pub struct OperationReply {
     pub results_total: u32,
     /// What it left out without an error, once it is over.
     pub left_out: Box<LeftOut>,
+    /// What a test of archives read, once it is over.
+    pub tested: Option<Tested>,
 }
 
 /// The drives and what the window shows.
@@ -526,6 +872,38 @@ mod tests {
                 max: 10,
                 timeout_s: 30,
             },
+            Request::Compare {
+                left: r"C:\a".into(),
+                right: r"C:\b".into(),
+                subfolders: true,
+                contents: true,
+                ignore_date: false,
+                max: 200,
+                wait_s: 30,
+            },
+            Request::Duplicates {
+                path: r"C:\a".into(),
+                min: 1 << 40,
+                max: 50,
+                wait_s: 30,
+            },
+            Request::Lookup {
+                id: 3,
+                about: LookupKind::Compare,
+                offset: 200,
+                max: 200,
+                wait_s: 0,
+            },
+            Request::StopLookup {
+                id: 3,
+                about: LookupKind::Duplicates,
+            },
+            Request::FolderSizes {
+                path: r"C:\Docs".into(),
+                depth: 2,
+                max: 20,
+                timeout_s: 30,
+            },
             Request::Show {
                 path: r"C:\Docs\été.txt".into(),
             },
@@ -547,6 +925,22 @@ mod tests {
                 path: r"C:\a".into(),
                 name: "b".into(),
             },
+            Request::RenameMany {
+                folder: folder.clone(),
+                names: NewNames::Given(vec![Renaming {
+                    from: "a".into(),
+                    to: "b".into(),
+                }]),
+                preview: true,
+            },
+            Request::RenameMany {
+                folder: folder.clone(),
+                names: NewNames::Rule {
+                    names: vec!["a".into()],
+                    mask: RenameMask::default(),
+                },
+                preview: false,
+            },
             Request::CreateFolder {
                 path: folder.clone(),
             },
@@ -558,6 +952,21 @@ mod tests {
                 archives: some(),
                 folder,
                 on_conflict: OnClash::Ask,
+            },
+            Request::TestArchive {
+                archive: r"C:\a.zip".into(),
+            },
+            Request::Tags {
+                paths: some(),
+                under: Some(r"C:\a".into()),
+                colors: vec![TagColor::Red],
+                offset: 1,
+                max: 2,
+            },
+            Request::ChangeTags {
+                paths: some(),
+                add: vec![TagColor::Red],
+                remove: vec![TagColor::Blue],
             },
             Request::Recycle { paths: some() },
             Request::DeletePermanently { paths: some() },
@@ -596,6 +1005,82 @@ mod tests {
                 timed_out: true,
                 unread: true,
             }),
+            Reply::Sizes(SizesReply {
+                total: 12,
+                files: 3,
+                items: vec![SizedItem {
+                    path: r"C:\Docs\gros".into(),
+                    is_dir: true,
+                    size: 10,
+                    files: 2,
+                    whole: false,
+                }],
+                items_total: 4,
+                timed_out: true,
+                unreadable: 1,
+                online_only: 1,
+            }),
+            Reply::Compared(ComparedReply {
+                id: 3,
+                running: true,
+                seen: 9,
+                equal: 2,
+                counts: vec![(DiffKind::OnlyLeft, 1)],
+                items: vec![Difference {
+                    path: r"sous\été.txt".into(),
+                    is_dir: false,
+                    kind: DiffKind::OnlyLeft,
+                }],
+                items_total: 1,
+                online_only: 1,
+                too_deep: 1,
+                read: 5,
+                links: 1,
+                contents: true,
+            }),
+            Reply::Duplicates(DuplicatesReply {
+                id: 4,
+                running: false,
+                files: 9,
+                read: (5, 10),
+                wasted: 5,
+                groups: vec![DuplicateGroup {
+                    size: 5,
+                    wasted: 5,
+                    copies: vec![DuplicateCopy {
+                        path: r"C:\a\b.txt".into(),
+                        modified_ms: 1,
+                        links: 1,
+                        protected: true,
+                    }],
+                    copies_total: 2,
+                }],
+                groups_total: 1,
+                groups_found: 2,
+                skipped: 1,
+                unreadable: 1,
+                online_only: 1,
+            }),
+            Reply::Tags {
+                names: vec![(TagColor::Red, "À relire".into())],
+                items: vec![TaggedItem {
+                    path: r"C:\a".into(),
+                    tags: vec![TagColor::Red],
+                    gone: true,
+                }],
+                total: 3,
+            },
+            Reply::TagsChanged {
+                changed: 2,
+                before: Vec::new(),
+            },
+            Reply::NewNames {
+                lines: vec![NewName {
+                    from: "a".into(),
+                    to: "b?".into(),
+                    refusal: Some("Non.".into()),
+                }],
+            },
             Reply::Started {
                 id: OpId(7),
                 undoable: true,
@@ -619,6 +1104,12 @@ mod tests {
                     links_named: vec!["lien".into()],
                     skipped: 2,
                     no_streams: Some("2 fichiers".into()),
+                }),
+                tested: Some(Tested {
+                    files: 3,
+                    unverified: true,
+                    open_ended: false,
+                    unread: 1,
                 }),
             }),
             Reply::Done,

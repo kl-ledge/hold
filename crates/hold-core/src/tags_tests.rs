@@ -186,3 +186,65 @@ fn the_file_written_read_and_a_damaged_one_set_aside_not_written_over() {
             .starts_with("tags.json.bad-")
     );
 }
+
+#[test]
+fn colours_are_added_and_taken_off_without_the_others() {
+    let mut store = TagStore::default();
+    let (a, b) = (PathBuf::from(r"C:\x\a"), PathBuf::from(r"C:\x\b"));
+    store.toggle(std::slice::from_ref(&a), TagColor::Red);
+    store.toggle(std::slice::from_ref(&a), TagColor::Blue);
+    let revision = store.revision();
+    let both = [a.clone(), b.clone()];
+    let before = store.change(&both, &[TagColor::Green], &[TagColor::Red]);
+    assert_eq!(store.tags_of(&a), [TagColor::Green, TagColor::Blue]);
+    assert_eq!(store.tags_of(&b), [TagColor::Green]);
+    let had = |path: &PathBuf, tags: &[TagColor]| Tagged {
+        path: path.clone(),
+        tags: tags.to_vec(),
+    };
+    assert_eq!(before, (2, vec![had(&a, &[TagColor::Red, TagColor::Blue])]));
+    assert_eq!(store.revision(), revision + 1);
+    // one that keeps its colours is told too: it is not among those that had none
+    let c = PathBuf::from(r"C:\x\c");
+    let mixed = [b.clone(), c.clone()];
+    let before = store.change(&mixed, &[TagColor::Green], &[]);
+    assert_eq!(before, (1, vec![had(&b, &[TagColor::Green])]));
+    store.change(&[c], &[], &[TagColor::Green]);
+    // nothing to change: nothing to write
+    let revision = store.revision();
+    assert_eq!(store.change(&both, &[TagColor::Green], &[]).0, 0);
+    assert_eq!(store.revision(), revision);
+    store.change(&both, &[], &[TagColor::Green]);
+    assert_eq!(store.len(), 1, "b has no colour left");
+}
+
+#[test]
+fn tagged_paths_are_found_by_folder_and_colour() {
+    let mut store = TagStore::default();
+    for (path, color) in [
+        (r"C:\x", TagColor::Red),
+        (r"C:\x\a", TagColor::Red),
+        (r"C:\x\b", TagColor::Blue),
+        (r"C:\xy\c", TagColor::Red),
+    ] {
+        store.change(&[path.into()], &[color], &[]);
+    }
+    let found = |under: Option<&str>, colors: &[TagColor]| -> Vec<String> {
+        let found = store.tagged(under.map(Path::new), colors);
+        found.map(|t| t.path.display().to_string()).collect()
+    };
+    assert_eq!(found(None, &[]).len(), 4);
+    assert_eq!(found(Some(r"c:\X"), &[]), [r"C:\x", r"C:\x\a", r"C:\x\b"]);
+    assert_eq!(found(Some(r"C:\x"), &[TagColor::Blue]), [r"C:\x\b"]);
+}
+
+/// Windows' server for WSL has two names.
+#[test]
+fn both_names_of_wsl_are_one_place() {
+    let mut store = TagStore::default();
+    store.change(&[r"\\wsl$\Ubuntu\h\a".into()], &[TagColor::Red], &[]);
+    let other = Path::new(r"\\WSL.localhost\Ubuntu\h\a");
+    assert_eq!(store.tags_of(other), [TagColor::Red]);
+    let under = Path::new(r"\\wsl$\ubuntu\h");
+    assert_eq!(store.tagged(Some(under), &[]).count(), 1);
+}

@@ -21,7 +21,7 @@ const way = (more: Partial<Route> & { line?: string }): Route => ({
   host: "srv-interne.exemple.lan",
   bastion: null,
   jump: null,
-  view: { jump: null, line: more.line ?? null },
+  view: { jump: null, program: null, line: more.line ?? null },
   ...more,
 });
 

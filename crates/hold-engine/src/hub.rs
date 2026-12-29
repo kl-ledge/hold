@@ -969,6 +969,14 @@ impl Hub {
         lock(&self.inner.core).connection_route(draft)
     }
 
+    /// Which way `draft`, a bastion's form, is reached, read under the lock.
+    pub fn bastion_route(
+        &self,
+        draft: &hold_core::state::BastionDraft,
+    ) -> hold_core::state::RouteView {
+        lock(&self.inner.core).bastion_route(draft)
+    }
+
     /// Bastion `id` for its form, its key read once the lock is released; `None` for a bastion
     /// gone. Never a secret. Blocks on the disk: never on the window's thread.
     pub fn bastion_form(&self, id: hold_core::remote::BastionId) -> Option<serde_json::Value> {

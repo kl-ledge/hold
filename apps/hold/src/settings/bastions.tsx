@@ -21,11 +21,13 @@ import type {
   FieldError,
   FormField,
   RemoteQuestion,
+  RouteView,
 } from "../lib/snapshot";
 import { RemoteQuestionDialog } from "../views/RemoteQuestionDialog";
 import { keepFocus, keepRun, modalKey, tabWithin } from "../views/modalKeys";
 import { GoIcon, KindIcon, ListHead } from "./connectionList";
 import { alertText, BastionIcon, FormCard, FormRow, HostKeyRow, isHostKey, SignInRows, type HostKey, type SshAuth } from "./formParts";
+import { ByProgram, ROUTE_WAIT } from "./via";
 
 /** Under a bastion's address (mockup `bastions`). */
 const ADDRESS_HINT = "Utilisateur, hôte et port (22 par défaut). Un nom de ~/.ssh/config marche aussi.";
@@ -239,6 +241,37 @@ function useBastion(id: string | null, trial: BastionTrialView | null) {
 }
 
 /**
+ * How a bastion's form is reached: asked as it opens, then 300 ms after its address or its name changed. An answer for an
+ * older form is ignored.
+ * @param draft - The fields.
+ * @returns What Rust says of it, `null` until known.
+ */
+function useReached({ name, address }: BastionDraft): RouteView | null {
+  const [said, setSaid] = useState<{ address: string; view: RouteView | null } | null>(null);
+  const opened = useRef(false);
+  useEffect(() => {
+    let live = true;
+    const ask = () =>
+      void intents
+        .bastionRoute({ name, address })
+        .then((view) => live && setSaid({ address, view }))
+        .catch((error: unknown) => {
+          console.error("bastion_route failed", error);
+          if (live) setSaid(null);
+        });
+    const timer = opened.current ? setTimeout(ask, ROUTE_WAIT) : undefined;
+    if (!opened.current) ask();
+    opened.current = true;
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [name, address]);
+  // (what was said of another address is not said of this one)
+  return said?.address === address ? said.view : null;
+}
+
+/**
  * The keyboard on the first refused field, each time Rust refuses the form.
  * @param box - What holds the fields.
  * @param refused - How many times it did.
@@ -286,7 +319,8 @@ export function BastionForm({
 }) {
   const refusal = (field: FormField) => refusals.find((r) => r.field === field)?.text;
   const name = refusal("name");
-  const address = refusal("address");
+  const reached = useReached(draft);
+  const address = refusal("address") ?? reached?.line;
   const id = useId();
   const nameRow = (
     <FormRow label="Nom" hint={name} hintId={`${id}n`} refused>
@@ -302,7 +336,12 @@ export function BastionForm({
     </FormRow>
   );
   const addressRow = (
-    <FormRow label="Adresse" hint={address ?? ADDRESS_HINT} hintId={`${id}a`} refused={Boolean(address)}>
+    <FormRow
+      label="Adresse"
+      hint={address ?? (reached?.program ? <ByProgram program={reached.program} /> : ADDRESS_HINT)}
+      hintId={`${id}a`}
+      refused={Boolean(address)}
+    >
       <input
         className="hold-set-input hold-conn-input"
         data-mono

@@ -677,6 +677,52 @@ fn windows_refusing_a_secret_is_said_and_does_not_block() {
 }
 
 #[test]
+fn the_program_that_reaches_a_draft() {
+    let config = "Host labo b-*\n ProxyCommand \"C:\\Program Files\\connect.exe\" -H p:3128 %h %p %r\n\
+        Host tube\n ProxyCommand nc %h %p | tee x\n\
+        Host loin\n ProxyJump rebond.exemple.fr\n";
+    let (core, _) = behind(None, config);
+    let by = |program: &str| RouteView {
+        program: Some(program.to_string()),
+        ..RouteView::default()
+    };
+    let route = |host: &str, bastion: Option<&str>| {
+        let form = json!({ "kind": "sftp", "name": "", "host": host, "bastion": bastion });
+        core.connection_route(&connection_draft(&form).unwrap())
+    };
+    assert_eq!(route("labo", None), by("connect.exe"));
+    assert_eq!(
+        route("labo", Some("b2")),
+        RouteView::default(),
+        "the bastion chosen wins"
+    );
+    assert_eq!(route("", None), RouteView::default());
+    let line = |said: RouteView| said.line.unwrap();
+    assert_eq!(
+        line(route("tube", None)),
+        "Le ProxyCommand de tube dans ~/.ssh/config n'est pas lisible."
+    );
+
+    let bastion = |name: &str, address: &str| {
+        core.bastion_route(&bastion_draft(&json!({ "name": name, "address": address })).unwrap())
+    };
+    assert_eq!(bastion("", "b-prod"), by("connect.exe"));
+    assert_eq!(
+        bastion("", "alice@ailleurs.exemple.fr"),
+        RouteView::default()
+    );
+    assert_eq!(bastion("", "deux mots"), RouteView::default());
+    assert_eq!(
+        line(bastion("Bastion prod", "tube")),
+        "Le ProxyCommand de Bastion prod dans ~/.ssh/config n'est pas lisible."
+    );
+    assert_eq!(
+        line(bastion("Bastion prod", "loin")),
+        "~/.ssh/config fait passer Bastion prod par plusieurs bastions : Hold n'en suit qu'un."
+    );
+}
+
+#[test]
 fn the_route_of_a_draft() {
     let config = "Host labo\n ProxyJump bob@rebond.exemple.fr:2222\n\
         Host chaine\n ProxyJump a.exemple.fr,b.exemple.fr\n\
@@ -695,8 +741,8 @@ fn the_route_of_a_draft() {
     assert_eq!(route("labo", None), RouteView { jump, ..none() });
     // refused: in the words of a connection that did not open, its name else its host
     let refused = |line: &str| RouteView {
-        jump: None,
         line: Some(line.to_string()),
+        ..none()
     };
     assert_eq!(
         named("srv-interne", "labo", Some("b7")),
@@ -721,7 +767,7 @@ fn the_route_of_a_draft() {
     );
     assert_eq!(
         json!(unread),
-        json!({ "jump": null, "line": unread.line }),
+        json!({ "jump": null, "program": null, "line": unread.line }),
         "as the view reads it"
     );
     // a kind that goes through none
