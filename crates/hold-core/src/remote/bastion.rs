@@ -14,7 +14,7 @@ use std::net::Ipv6Addr;
 use serde_json::{Map, Value};
 
 use super::address::split_port;
-use super::connection::{Field, FieldError, PORT, SftpAuth, check_name, name_refusal};
+use super::connection::{Field, FieldError, PORT, SftpAuth, check_name, mended_name, name_refusal};
 use super::{AddressError, BookError};
 use crate::settings::Settings;
 
@@ -123,6 +123,13 @@ impl Bastion {
         Value::Object(o)
     }
 
+    /// Whether its host and user can be handed to `ssh` and to a shell: what
+    /// [`Self::parse_address`] takes. An entry of `settings.json` written by hand is read
+    /// without this check.
+    pub fn is_safe(&self) -> bool {
+        is_safe(&self.user, &self.host)
+    }
+
     /// `alice@bastion.exemple.fr`, `:2222` when not 22, an IPv6 host in brackets.
     pub fn address(&self) -> String {
         let mut out = String::new();
@@ -148,6 +155,10 @@ impl Bastion {
     /// refused, so that it never reaches `settings.json`.
     pub fn parse_address(text: &str) -> Result<(String, String, u16), FieldError> {
         let text = text.trim();
+        // an URL (`ssh://…`), not an address: its `:` is no password's
+        if text.contains("://") {
+            return Err(refuse(ADDRESS_INVALID));
+        }
         let (user, place) = match text.rsplit_once('@') {
             Some(("", _)) => return Err(refuse(ADDRESS_INVALID)),
             Some((user, _)) if user.contains(':') => {
@@ -166,7 +177,12 @@ impl Bastion {
                 },
                 _ => refuse(ADDRESS_INVALID),
             })?;
-            if host.contains(':') && !place.starts_with('[') {
+            // brackets hold an IPv6 address, and only they may hold one
+            let wrong = match place.starts_with('[') {
+                true => host.parse::<Ipv6Addr>().is_err(),
+                false => host.contains(':'),
+            };
+            if wrong {
                 return Err(refuse(ADDRESS_INVALID));
             }
             (host, port)
@@ -187,17 +203,24 @@ fn refuse(text: &str) -> FieldError {
     }
 }
 
-/// Why this user, host and port are not a bastion's. A leading `-` would be read by `ssh` as
-/// an option; a space, a quote or a control character would be read by a shell.
-fn address_refusal(user: &str, host: &str, port: u16) -> Option<FieldError> {
-    let unsafe_text = |s: &str| {
-        s.starts_with('-')
-            || s.chars()
-                .any(|c| c.is_whitespace() || c.is_control() || c == '"' || c == '\'')
+/// Whether neither `user` nor `host` would be read as something else: a leading `-` by `ssh`
+/// as an option; a space, a control character (line breaks included) or a shell's character by
+/// a shell. A user keeps the backslash (`DOMAINE\alice`); a host has none, nor `/` or `@`.
+fn is_safe(user: &str, host: &str) -> bool {
+    let safe = |s: &str| {
+        !s.starts_with('-')
+            && !s
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control() || "\"'`$;|&<>()^%!".contains(c))
     };
+    safe(user) && safe(host) && !host.contains(['\\', '/', '@'])
+}
+
+/// Why this user, host and port are not a bastion's.
+fn address_refusal(user: &str, host: &str, port: u16) -> Option<FieldError> {
     if host.is_empty() {
         Some(refuse(ADDRESS_EMPTY))
-    } else if unsafe_text(host) || host.contains(['/', '@']) || unsafe_text(user) {
+    } else if !is_safe(user, host) {
         Some(refuse(ADDRESS_INVALID))
     } else if user.contains(':') {
         Some(refuse(AddressError::Password.text()))
@@ -265,7 +288,7 @@ impl Bastions {
             if bastions.list.iter().any(|o| o.id == b.id) {
                 b.id = bastions.new_id();
             }
-            b.name = bastions.mended_name(&b.name, b.id);
+            b.name = mended_name(&b.name, b.id.to_string(), bastions.names(None));
             bastions.list.push(b);
         }
         bastions
@@ -350,12 +373,15 @@ impl Bastions {
             Ok(name) => draft.name = name,
             Err(mut e) => {
                 // (a connection's rules, said of a bastion)
-                e.text = match e.text.as_str() {
-                    name_refusal::EMPTY => NAME_EMPTY,
-                    name_refusal::TAKEN => NAME_TAKEN,
-                    _ => NAME_CHARACTERS,
+                let said = match e.text.as_str() {
+                    name_refusal::EMPTY => Some(NAME_EMPTY),
+                    name_refusal::TAKEN => Some(NAME_TAKEN),
+                    name_refusal::CHARACTERS => Some(NAME_CHARACTERS),
+                    _ => None,
+                };
+                if let Some(said) = said {
+                    e.text = said.to_string();
                 }
-                .to_string();
                 errors.push(e);
             }
         }
@@ -365,27 +391,13 @@ impl Bastions {
             false => Err(BookError::Fields(errors)),
         }
     }
-
-    /// `name` mended to the rules, for an entry written by hand.
-    fn mended_name(&self, name: &str, id: BastionId) -> String {
-        let clean: String = name.trim().replace(['/', ':', '@'], "-");
-        let base = if clean.is_empty() {
-            id.to_string()
-        } else {
-            clean
-        };
-        std::iter::once(base.clone())
-            .chain((2..).map(|n| format!("{base} ({n})")))
-            .find(|n| check_name(n, self.names(None)).is_ok())
-            .expect("a free name")
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::remote::connection::PORT;
-    use crate::settings::Settings;
+    use crate::settings::{Settings, lenient_notes};
     use serde_json::json;
 
     fn spec_example() -> Value {
@@ -482,8 +494,12 @@ mod tests {
 
     #[test]
     fn a_typo_in_the_fold_does_not_lose_the_file() {
-        let s: Settings =
-            serde_json::from_value(json!({"bastionsFolded": "yes", "showHidden": true})).unwrap();
+        let document = json!({"bastionsFolded": "yes", "showHidden": true});
+        assert_eq!(
+            lenient_notes(&document),
+            [r#"bastionsFolded: "yes" not understood, default used"#]
+        );
+        let s: Settings = serde_json::from_value(document).unwrap();
         assert!(!s.bastions_folded && s.show_hidden);
     }
 
@@ -558,6 +574,58 @@ mod tests {
             refused("alice:hunter2@h").text,
             crate::remote::AddressError::Password.text()
         );
+    }
+
+    #[test]
+    fn what_a_shell_or_ssh_would_read_is_refused() {
+        let invalid = "Cette adresse n'est pas valide.";
+        let refused = |t: &str| Bastion::parse_address(t).unwrap_err().text;
+        for c in "`$;|&<>()^%!\n\r\"'".chars() {
+            for text in [format!("a{c}b@h"), format!("a@h{c}x")] {
+                assert_eq!(refused(&text), invalid, "{text:?}");
+            }
+        }
+        // the backslash: a domain's in the user, nothing in a host
+        assert_eq!(refused("alice@h\\x"), invalid);
+        assert_eq!(
+            Bastion::parse_address("DOMAINE\\alice@h").unwrap().0,
+            "DOMAINE\\alice"
+        );
+        // between brackets, an IPv6 address and nothing else, without a zone
+        for text in [
+            "a@[h]",
+            "a@[198.51.100.7]",
+            "a@[fe80::1%eth0]",
+            "[2001:db8::g]:22",
+        ] {
+            assert_eq!(refused(text), invalid, "{text}");
+        }
+        // an URL is no address, and no password either
+        for text in ["ssh://alice@h", "ssh://h", "ssh://alice@h:22"] {
+            assert_eq!(refused(text), invalid, "{text}");
+        }
+    }
+
+    #[test]
+    fn an_entry_written_by_hand_says_whether_it_is_safe() {
+        let safe = |user: &str, host: &str| {
+            let mut b = bastion("x");
+            (b.user, b.host) = (user.into(), host.into());
+            b.is_safe()
+        };
+        assert!(safe("alice", "bastion.exemple.fr"));
+        assert!(safe("", "2001:db8::1"));
+        assert!(safe("DOMAINE\\alice", "h"));
+        for (user, host) in [
+            ("-l", "h"),
+            ("a", "-oProxyCommand=x"),
+            ("a;b", "h"),
+            ("a", "h$(x)"),
+            ("a", "h\\x"),
+            ("a b", "h"),
+        ] {
+            assert!(!safe(user, host), "{user:?} {host:?}");
+        }
     }
 
     #[test]

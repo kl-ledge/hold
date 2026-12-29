@@ -345,6 +345,7 @@ const LENIENT: &[(&str, Reads)] = &[
     ("functionBar", Value::is_boolean),
     ("shortcutBar", Value::is_boolean),
     ("shortcutNames", Value::is_boolean),
+    ("bastionsFolded", Value::is_boolean),
     ("agents", Value::is_boolean),
     ("editor", |v| v.is_null() || v.is_string()),
     ("commandHistory", |v| {

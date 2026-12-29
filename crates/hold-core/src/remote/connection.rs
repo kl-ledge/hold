@@ -730,6 +730,22 @@ pub fn check_name<'a>(
     Ok(name.to_string())
 }
 
+/// `name` mended to the rules, for an entry written by hand: `fallback` for an empty one,
+/// « (2) », « (3) »… when one of `others` has it.
+pub(super) fn mended_name<'a>(
+    name: &str,
+    fallback: String,
+    others: impl IntoIterator<Item = &'a str>,
+) -> String {
+    let others: Vec<&str> = others.into_iter().collect();
+    let clean: String = name.trim().replace(['/', ':', '@'], "-");
+    let base = if clean.is_empty() { fallback } else { clean };
+    std::iter::once(base.clone())
+        .chain((2..).map(|n| format!("{base} ({n})")))
+        .find(|n| check_name(n, others.iter().copied()).is_ok())
+        .expect("a free name")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use super::address::Address;
 use super::connection::{
-    Connection, ConnectionSettings, Field, FieldError, SmbAccount, check_name,
+    Connection, ConnectionSettings, Field, FieldError, SmbAccount, check_name, mended_name,
 };
 use super::kind::{is_offered, refusal};
 use super::secret::{SecretSlot, SecretStore, StoreError, agreed, forget, named};
@@ -101,7 +101,7 @@ impl Book {
             if book.find(c.id).is_some() {
                 c.id = book.new_id();
             }
-            c.name = book.mended_name(&c.name, c.id);
+            c.name = mended_name(&c.name, c.id.to_string(), book.names(None));
             if let Some(g) = &c.group {
                 book.add_group_name(g);
             }
@@ -456,20 +456,6 @@ impl Book {
                 other.1
             ),
         })
-    }
-
-    /// `name` mended to the rules, for an entry written by hand.
-    fn mended_name(&self, name: &str, id: ConnectionId) -> String {
-        let clean: String = name.trim().replace(['/', ':', '@'], "-");
-        let base = if clean.is_empty() {
-            id.to_string()
-        } else {
-            clean
-        };
-        std::iter::once(base.clone())
-            .chain((2..).map(|n| format!("{base} ({n})")))
-            .find(|n| check_name(n, self.names(None)).is_ok())
-            .expect("a free name")
     }
 
     /// Adds the group `name` if no group has it (whatever the case); returns the one kept.
