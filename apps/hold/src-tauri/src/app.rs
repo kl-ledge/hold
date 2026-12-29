@@ -192,17 +192,20 @@ const ENDS_WITH_OPS: &str =
 /// https://learn.microsoft.com/windows/win32/shutdown/shutdown-changes-for-windows-vista
 const OPS_STOP_SESSION: Duration = Duration::from_secs(4);
 
-/// Hold's last word, on the window's thread: the process ends as soon as this returns. Closed as
+/// Hold's last word, on the window's thread: it ends the process. Closed as
 /// usual, its operations are over already. When Windows shuts down, restarts or logs off, nothing
 /// else ran: a hidden window of tao's ends the process on `WM_ENDSESSION`, and a copy cut there
 /// leaves a part-written file; stopped here, it removes it. (Messages wait meanwhile: another
 /// window told of the same end would end the process at once.)
-pub(crate) fn ending(app: &AppHandle) {
+pub(crate) fn ending(app: &AppHandle) -> ! {
     if let Some(hub) = app.try_state::<Hub>()
         && !hub.close_ops(OPS_STOP_SESSION)
     {
         eprintln!("hold: ends with an operation that has not stopped");
     }
+    // (not left to tao's `std::process::exit`, which now and then never ended: the settings are
+    // written, the operations are over, and Windows lets go of the rest)
+    hold_win::process::end_at_once(0)
 }
 
 /// The personal folder, opened at the first launch.
