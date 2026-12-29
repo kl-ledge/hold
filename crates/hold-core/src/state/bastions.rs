@@ -22,7 +22,7 @@ use crate::remote::route::alone;
 use crate::remote::ssh_config::host_config;
 use crate::remote::{
     Bastion, BastionId, Connection, ConnectionId, ConnectionSettings, FieldError, Hop, Refusal,
-    RemoteKind, Secret, SecretSlot, bastion, program_to, session,
+    Secret, SecretSlot, bastion, program_to, session,
 };
 
 /// The bastion of a connection is no longer in the list.
@@ -275,8 +275,8 @@ impl Core {
 
     /// [`ConnectionView::via`](super::ConnectionView::via) of `c`.
     pub(super) fn via(&self, c: &Connection) -> Option<String> {
-        // (the only kind that goes through one yet: any other connects directly)
-        let chosen = (c.bastion.as_ref()).filter(|_| c.kind() == RemoteKind::Sftp)?;
+        // (the other kinds connect directly)
+        let chosen = (c.bastion.as_ref()).filter(|_| c.kind().goes_by_bastion())?;
         let bastion = self.bastions.usable(chosen);
         Some(bastion.map_or_else(|| GONE.to_string(), |b| b.name.clone()))
     }

@@ -325,8 +325,8 @@ impl Core {
     /// Which way `c` goes ([`route`]). It reads `~/.ssh/config`: on a person's action only,
     /// never for a snapshot.
     pub(super) fn route_of(&self, c: &Connection) -> Result<Option<Hop>, Refusal> {
-        // (the only kind that goes through a bastion yet: nothing read for the others)
-        if c.kind() != RemoteKind::Sftp {
+        // (nothing read for a kind that goes through no bastion)
+        if !c.kind().goes_by_bastion() {
             return Ok(None);
         }
         route(c, &self.bastions, &(self.env.ssh_config)())

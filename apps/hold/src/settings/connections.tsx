@@ -674,10 +674,10 @@ export function ConnectionsSection({
       show({ kind: "bastion", id });
     });
   };
-  // « Passer par »: the bastion of an SFTP connection's form, and the way it goes
+  // « Passer par »: the bastion of an SFTP or S3 connection's form, and the way it goes
   const via = typeof draft?.bastion === "string" ? draft.bastion : null;
   const route = useRoute(
-    draft?.kind === "sftp" ? sent(draft) : null,
+    draft?.kind === "sftp" || draft?.kind === "s3" ? sent(draft) : null,
     connections.bastions.some((b) => b.id === via),
   );
   const manageBastions = () => {
@@ -690,7 +690,8 @@ export function ConnectionsSection({
   };
   // another way than the one saved: the password kept is not for it (Rust forgets it at « Appliquer »)
   const sftpSaved = saved0?.kind === "sftp" ? sftpKeptFor({ ...saved0, address: sftpCompose(saved0) }) : null;
-  const goBy = (id: string | undefined) => draft && set(sftpMoved(draft, sftpSaved, { bastion: id }));
+  // (S3: its key signs and is never sent, so it is kept whatever the way)
+  const goBy = (id: string | undefined) => draft && set(draft.kind === "sftp" ? sftpMoved(draft, sftpSaved, { bastion: id }) : { bastion: id });
   const bastionAdded = (id: string) => {
     setAdding(null);
     if (adding === "field") goBy(id);
@@ -1156,6 +1157,7 @@ export function ConnectionsSection({
                 via={
                   <ViaField
                     value={via}
+                    terminal={draft.kind === "sftp"}
                     route={route}
                     bastions={connections.bastions}
                     locked={locked}
@@ -1315,7 +1317,7 @@ function ConnectionForm({
   onRemove,
 }: {
   draft: Draft;
-  /** The line of « Passer par », an SFTP connection's only. */
+  /** The line of « Passer par », an SFTP or S3 connection's. */
   via: ReactNode;
   isNew: boolean;
   groups: readonly string[];
@@ -1492,6 +1494,7 @@ function ConnectionForm({
         ) : draft.kind === "s3" ? (
           <S3Fields
             draft={draft}
+            via={via}
             saved={savedS3}
             componentLine={s3Line}
             isNew={isNew}
@@ -1556,14 +1559,15 @@ const S3_PROFILE_HINT = "Lu dans %USERPROFILE%\\.aws : Hold ne copie pas ses cl�
  * An S3 connection's fields (mockup `Reglages.dc.html`, scene nouvelle; the compatible service's and the keys' lines as in
  * `Distant.dc.html`, scenes nouvelle-s3 and nouvelle-s3-compatible, asked of design-ux): Adresse (its bucket), Service,
  * Point d’accès and the path style for a compatible one, Région, Accès, then Profil or Clé d’accès, Clé secrète and
- * « Retenir … ». The secret key is never in the form: typed, it goes as the password (dev-back2's contract).
- * @param props - The form's `draft`, `saved` (the connection as saved), `componentLine` (Rust's line when hold-s3 does
+ * « Retenir … », and « Passer par ». The secret key is never in the form: typed, it goes as the password (dev-back2's contract).
+ * @param props - The form's `draft`, `via` (the line of « Passer par »), `saved` (the connection as saved), `componentLine` (Rust's line when hold-s3 does
  * not answer), `isNew`, `password`, `locked`, `refusal`, `onSet`,
  * `onPassword`.
  * @returns The lines.
  */
 function S3Fields({
   draft,
+  via,
   saved,
   componentLine,
   isNew,
@@ -1574,6 +1578,7 @@ function S3Fields({
   onPassword,
 }: {
   draft: Draft;
+  via: ReactNode;
   saved: Draft | null;
   componentLine: string | null;
   isNew: boolean;
@@ -1800,6 +1805,7 @@ function S3Fields({
           )}
         </FormRow>
       )}
+      {via}
     </>
   );
 }

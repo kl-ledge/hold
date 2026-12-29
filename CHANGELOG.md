@@ -4,12 +4,13 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 ## Unreleased
 
-Agents compare folders and find duplicates.
+An S3 connection can go through an SSH bastion, and agents compare folders and find duplicates.
 
-Tried: the tests on Linux and on Windows, some of them on a real disk. Not tried with a real agent, on a real WSL folder, nor with OneDrive.
+Tried: the tests on Linux and on Windows, some of them on a real disk. S3 through a real OpenSSH bastion, in containers. Not tried with a real agent, on a real WSL folder, nor with OneDrive; nor a bucket behind a bastion by hand in Hold's window.
 
 ### Features
 
+- « Passer par » in an S3 connection: a bucket that only a private network reaches opens through one of the bastions of Paramètres › Connexions. Every request to the service goes through it, never directly nor through the PC's proxy; signing in to an AWS account (SSO) goes as before. The secret key kept stays kept when the bastion changes
 - agents: `compare_folders` compares two folders, by size and date, or by contents if asked; `find_duplicates` finds the files with the same content and the room to gain, and removes nothing. Both go on in Hold when they last longer than a call. An agent already open must be started again after the update
 
 ### Fixes
@@ -18,6 +19,7 @@ Tried: the tests on Linux and on Windows, some of them on a real disk. Not tried
 
 ### Known limits
 
+- FTP and SMB go through no bastion yet; a `ProxyJump` of `~/.ssh/config` is not followed for S3: the bastion is chosen in the connection
 - agents: the symbolic links of WSL may not be known as links when two folders are compared
 
 ## 0.13.0 - 2026-12-29

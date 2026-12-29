@@ -15,7 +15,7 @@ use crate::messages::{self, Alert, Span};
 use crate::remote::address::Address;
 use crate::remote::book;
 use crate::remote::session::{self, Refusal};
-use crate::remote::{Connection, Hop, RemoteKind, Secret, SecretSlot, route};
+use crate::remote::{Connection, Hop, Secret, SecretSlot, route};
 
 /// Connects to `connection`, lists its start folder and closes, off the state's lock; the
 /// answer comes back through [`Core::on_connection_test`], with `attempt`.
@@ -144,9 +144,9 @@ impl Core {
         // (a store that does not answer keeps none: the server asks, and the line says so)
         // (the way counts as the server does: the same address behind two bastions may be two
         // machines; both ways by the same reading of `~/.ssh/config`)
-        let config = match draft.kind() {
-            RemoteKind::Sftp => (self.env.ssh_config)(),
-            _ => String::new(),
+        let config = match draft.kind().goes_by_bastion() {
+            true => (self.env.ssh_config)(),
+            false => String::new(),
         };
         // (without hold-s3.exe, or a way to go, nothing is started: the line says so at once)
         let way = match self.component_ready(draft.kind()) {

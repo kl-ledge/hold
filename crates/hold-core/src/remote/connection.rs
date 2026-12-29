@@ -336,12 +336,18 @@ impl Connection {
 
     /// [`Self::server`] as reached through `hop`: the same address behind two bastions may be
     /// two machines, so a secret is kept for one of them (decision 159). Without a hop, it is
-    /// `server()`.
+    /// `server()`; for S3 always: its secret key signs the requests and is never sent, so no
+    /// machine can take it.
     pub fn server_by(&self, hop: Option<&Hop>) -> String {
-        match hop {
+        match hop.filter(|_| self.secret_is_of_its_way()) {
             None => self.server(),
             Some(hop) => capped(format!("{} via {}", self.full_server(), hop.server())),
         }
+    }
+
+    /// Whether its secret is for the server as one way reaches it: not S3's, never sent.
+    pub(crate) fn secret_is_of_its_way(&self) -> bool {
+        self.kind() != RemoteKind::S3
     }
 
     /// The server its secrets are kept for, whatever its length.

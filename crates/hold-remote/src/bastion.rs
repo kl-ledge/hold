@@ -8,19 +8,27 @@
 //! russh ends by itself only between two exchanges, so that one begun with a server that went
 //! silent would stay for ever, and the bastion's session under it. The reverse too: the bastion's
 //! session over, every stream it gave ends, even one waiting to write.
+//!
+//! [`Door`] is a gate that opens again: what a session made of many short connections (S3) goes
+//! through.
 
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
-use hold_core::remote::Refusal;
+use hold_core::remote::session::CONNECT_SECONDS;
+use hold_core::remote::{Hop, Refusal, Secret};
 use hold_engine::remote::HopAccess;
 use russh::ChannelOpenFailure;
 use russh::client;
-use tokio::io::{AsyncRead, AsyncWrite, BufReader, DuplexStream};
+pub use tokio::io::DuplexStream;
+use tokio::io::{AsyncRead, AsyncWrite, BufReader};
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
 
 use crate::program::Running;
-use crate::ssh::{self, Checker, Endpoint, address, steps};
+pub use crate::ssh::steps;
+use crate::ssh::{self, Checker, Endpoint, address, lock};
 
 /// What a relay holds, each way, before its writer waits.
 const RELAYED: usize = 64 * 1024;
@@ -92,6 +100,11 @@ impl Gate {
         }
     }
 
+    /// Whether its session is over.
+    fn ended(&self) -> bool {
+        self.handle.is_closed() || self.line.over.has_changed().is_err()
+    }
+
     /// Whose fault `refusal` is, met while the server behind was being opened: the bastion's,
     /// when its session has ended meanwhile and may be what stopped it. What the bastion or the
     /// server has said or asked stays as it is.
@@ -100,8 +113,7 @@ impl Gate {
             refusal,
             Refusal::Unreachable | Refusal::Refused { .. } | Refusal::BastionCannotReach { .. }
         );
-        let ended = self.handle.is_closed() || self.line.over.has_changed().is_err();
-        if !(cut && ended) {
+        if !(cut && self.ended()) {
             return refusal;
         }
         Refusal::AtBastion {
@@ -137,6 +149,142 @@ impl Gate {
         let over = self.line.over.clone();
         tokio::spawn(relay_until(far, channel.into_stream(), over));
         Ok(near)
+    }
+}
+
+/// The bastion of a session whose connections come and go: open as long as the session, and
+/// opened again, with the secrets it was opened with, by the first connection wanted after it
+/// was lost. Nothing ever goes round it.
+pub struct Door {
+    hop: Hop,
+    secret: Option<Secret>,
+    /// The time given to the bastion, then to each server behind it.
+    limit: Duration,
+    /// Held while it opens again: those that wait then share what came of it.
+    state: tokio::sync::Mutex<State>,
+    /// Why the last stream asked for did not open.
+    refused: Mutex<Option<Refusal>>,
+    shut: AtomicBool,
+}
+
+enum State {
+    Open(Arc<Gate>),
+    /// Not reached, when and why.
+    Lost(Instant, Refusal),
+    /// The bastion said no: it is not asked again. The same secret, tried by each request, would
+    /// lock the account.
+    Shut(Refusal),
+}
+
+impl std::fmt::Debug for Door {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Door")
+            .field("hop", &self.hop.name)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Door {
+    /// Signs in to the bastion of `access`.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::AtBastion`], what it needs to go on (a secret, a key to trust) included.
+    pub async fn open<S: FnMut(&str)>(
+        access: &HopAccess<'_>,
+        step: &mut S,
+    ) -> Result<Self, Refusal> {
+        Self::open_within(access, Duration::from_secs(CONNECT_SECONDS), step).await
+    }
+
+    async fn open_within<S: FnMut(&str)>(
+        access: &HopAccess<'_>,
+        limit: Duration,
+        step: &mut S,
+    ) -> Result<Self, Refusal> {
+        let gate = Gate::open(access, limit, step).await?;
+        Ok(Self {
+            hop: access.hop.clone(),
+            secret: access.secret.cloned(),
+            limit,
+            state: tokio::sync::Mutex::new(State::Open(Arc::new(gate))),
+            refused: Mutex::new(None),
+            shut: AtomicBool::new(false),
+        })
+    }
+
+    /// A stream to `host`:`port`, as the bastion reaches it, the bastion's session opened again
+    /// if it was lost.
+    ///
+    /// # Errors
+    ///
+    /// The bastion's refusal, or that of the way to the server.
+    pub async fn stream_to(&self, host: &str, port: u16) -> Result<DuplexStream, Refusal> {
+        let reached = self.reach(host, port).await;
+        *lock(&self.refused) = reached.as_ref().err().cloned();
+        reached
+    }
+
+    /// Why the last stream asked for did not open.
+    pub fn refused(&self) -> Option<Refusal> {
+        lock(&self.refused).clone()
+    }
+
+    /// Whether the bastion, asked again, said no: only a new session can go through it.
+    pub fn is_shut(&self) -> bool {
+        self.shut.load(Ordering::Relaxed)
+    }
+
+    async fn reach(&self, host: &str, port: u16) -> Result<DuplexStream, Refusal> {
+        let gate = self.gate().await?;
+        tokio::time::timeout(self.limit, gate.stream_to(host, port))
+            .await
+            .unwrap_or(Err(Refusal::Unreachable))
+            .map_err(|refusal| gate.blame(refusal))
+    }
+
+    async fn gate(&self) -> Result<Arc<Gate>, Refusal> {
+        let asked = Instant::now();
+        let mut state = self.state.lock().await;
+        match &*state {
+            State::Open(gate) if !gate.ended() => return Ok(gate.clone()),
+            State::Lost(when, refusal) if *when >= asked => return Err(refusal.clone()),
+            State::Shut(refusal) => return Err(refusal.clone()),
+            State::Open(_) | State::Lost(..) => {}
+        }
+        let access = HopAccess {
+            hop: &self.hop,
+            secret: self.secret.as_ref(),
+            trust: None,
+        };
+        match Gate::open(&access, self.limit, &mut |_: &str| {}).await {
+            Ok(gate) => {
+                let gate = Arc::new(gate);
+                *state = State::Open(gate.clone());
+                Ok(gate)
+            }
+            Err(refusal) => {
+                self.shut.store(!passing(&refusal), Ordering::Relaxed);
+                *state = match passing(&refusal) {
+                    true => State::Lost(Instant::now(), refusal.clone()),
+                    false => State::Shut(refusal.clone()),
+                };
+                Err(refusal)
+            }
+        }
+    }
+}
+
+/// Whether `refusal` may pass by itself (a network cut, a server that does not answer), unlike a
+/// secret or a key refused.
+pub fn passing(refusal: &Refusal) -> bool {
+    match refusal {
+        Refusal::AtBastion { refusal, .. } => passing(refusal),
+        Refusal::Unreachable
+        | Refusal::NameNotFound
+        | Refusal::BastionCannotReach { .. }
+        | Refusal::ProxyCommandEnded { .. } => true,
+        _ => false,
     }
 }
 

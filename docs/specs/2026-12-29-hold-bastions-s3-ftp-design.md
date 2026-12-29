@@ -1,6 +1,6 @@
 # S3 et FTP à travers un bastion
 
-Date : 2026-12-29 · État : à valider par le propriétaire. Complète la spec des [bastions](2026-12-29-hold-bastions-design.md) (« La suite »), dont toutes les règles valent ici sauf mention contraire, et l'[ADR 0008](../adr/0008-remote-sources.md).
+Date : 2026-12-29 · État : validée par le propriétaire le 2026-12-29 ; S3 construit, FTP à venir. Complète la spec des [bastions](2026-12-29-hold-bastions-design.md) (« La suite »), dont toutes les règles valent ici sauf mention contraire, et l'[ADR 0008](../adr/0008-remote-sources.md).
 
 **(P)** marque ce que le propriétaire a demandé ou choisi, **(E)** un choix proposé par l'équipe, à corriger s'il ne convient pas.
 
@@ -60,7 +60,7 @@ Pour FTP, la bibliothèque (`suppaftp`) laisse Hold ouvrir lui-même la connexio
 - `HTTPS_PROXY` n'est pas utilisé pour le serveur S3 quand un bastion est choisi.
 - L'aide du formulaire qui trouve la région d'un bucket Amazon (une requête sans compte) reste directe.
 - Une session de bastion par session S3, et un canal par connexion HTTP. Le bastion se connecte en 15 s au plus, puis le serveur en 15 s ; `hold.exe` attend la somme des deux.
-- **Bastion perdu :** la requête en cours échoue comme une coupure réseau aujourd'hui. La suivante rouvre le bastion avec les secrets en mémoire, une seule tentative à la fois. Si le bastion refuse alors, le refus se lit comme à l'ouverture ; rien ne passe en direct.
+- **Bastion perdu :** la requête en cours échoue comme une coupure réseau aujourd'hui. La suivante rouvre le bastion avec les secrets en mémoire, une seule tentative à la fois. Si le bastion refuse alors (mot de passe changé, par exemple), il n'est pas réessayé : la connexion est dite perdue, et « Reconnecter » repose la question. Rien ne passe en direct.
 - Le canal entre `hold.exe` et `hold-s3.exe` change de version (4 → 5).
 
 ## FTP

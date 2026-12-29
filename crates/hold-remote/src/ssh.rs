@@ -32,7 +32,9 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 
 use crate::program::{self, Heard, Running};
-use crate::sftp::hosts::{self, KeyCheck};
+use hosts::KeyCheck;
+
+pub(crate) mod hosts;
 
 /// The key files tried from `~/.ssh`, in OpenSSH's order.
 const KEY_FILES: [&str; 3] = ["id_ed25519", "id_ecdsa", "id_rsa"];
