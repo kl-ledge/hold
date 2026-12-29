@@ -593,6 +593,23 @@ fn the_refusals_are_under_their_fields() {
     assert!(bastion_draft(&json!("b1")).is_none());
 }
 
+/// « Clé » without a path is tested as « Agent SSH »: a password asked is one, for the test only.
+#[test]
+fn a_key_without_a_path_is_tested_as_the_agent() {
+    let (mut core, store) = empty("");
+    let keyless = with(client(), "key", "");
+    let fx = core.bastion_test(draft(&keyless), None);
+    answer(&mut core, &fx, Err(at_bastion(needs())));
+    let q = question(&core);
+    assert_eq!(q.text.text(), "Mot de passe de alice@203.0.113.20 :");
+    assert_eq!(q.note.unwrap().text(), "Il sert à ce test.");
+    let fx = core.bastion_test_answer(q.attempt, secret(PASSPHRASE));
+    answer(&mut core, &fx, Ok(()));
+    let (created, _) = core.bastion_create(draft(&keyless), None);
+    assert!(created.refusals.is_empty());
+    assert!(store.targets().is_empty());
+}
+
 /// `bastions` as Hold writes them.
 fn core_written(bastions: &Value) -> Value {
     let list = bastions.as_array().unwrap();

@@ -38,11 +38,17 @@ impl Hop {
         connection::capped(format!("ssh://{}@{}:{}", self.user, self.host, self.port))
     }
 
-    /// The secret it signs in with; `None` with the SSH agent.
+    /// The key file it signs in with; `None` without « Clé », or with no path given: then it
+    /// signs in as with the SSH agent.
+    pub fn own_key(&self) -> Option<&str> {
+        (self.auth == SftpAuth::Key && !self.key.is_empty()).then_some(self.key.as_str())
+    }
+
+    /// The secret it signs in with; `None` with the SSH agent, or a key without a path.
     pub fn secret_slot(&self) -> Option<SecretSlot> {
         match self.auth {
             SftpAuth::Agent => None,
-            SftpAuth::Key => Some(SecretSlot::Passphrase),
+            SftpAuth::Key => self.own_key().map(|_| SecretSlot::Passphrase),
             SftpAuth::Password => Some(SecretSlot::Password),
         }
     }
@@ -207,6 +213,14 @@ mod tests {
             assert_eq!(hop.secret_slot(), Some(SecretSlot::Passphrase));
             assert!(hop.remember);
         }
+    }
+
+    #[test]
+    fn a_bastion_with_a_key_but_no_path_signs_in_as_with_the_agent() {
+        let mut hop = Hop::from(bastions().find("b1").unwrap());
+        assert_eq!(hop.secret_slot(), Some(SecretSlot::Passphrase));
+        hop.key.clear();
+        assert_eq!(hop.secret_slot(), None);
     }
 
     #[test]

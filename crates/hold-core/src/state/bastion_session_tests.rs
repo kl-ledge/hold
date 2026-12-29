@@ -184,6 +184,30 @@ fn the_bastion_asks_for_its_own_keys_passphrase() {
     assert!(q.remember.unwrap().label.contains("la phrase de passe"));
 }
 
+/// « Clé » without a path signs in with the usual keys, then a password: it is asked, and kept,
+/// as one.
+#[test]
+fn a_bastion_with_a_key_but_no_path_asks_for_a_password() {
+    let (mut core, store) = behind(Some("b1"), "");
+    let mut keyless = two_bastions();
+    keyless[0]["auth"] = "key".into();
+    set_bastions(&mut core, keyless);
+    let fx = go(&mut core, www("/"));
+    answer(&mut core, &fx, Err(at_bastion(needs())));
+    let q = question(&core);
+    assert_eq!(q.text.text(), "Mot de passe de alice@bastion.exemple.fr :");
+    assert!(q.remember.unwrap().label.contains("le mot de passe"));
+    let fx = submit(&mut core, "faux", true);
+    answer(&mut core, &fx, Err(at_bastion(Refusal::SecretRefused)));
+    assert_eq!(
+        question(&core).refusal.as_deref(),
+        Some("Mot de passe refusé par le bastion Bastion prod.")
+    );
+    let fx = submit(&mut core, BASTION_PASSWORD, true);
+    answer(&mut core, &fx, Ok(()));
+    assert_eq!(store.targets(), [B1_PASSWORD]);
+}
+
 #[test]
 fn a_secret_typed_for_the_server_waits_for_the_bastion() {
     let (mut core, store) = behind(Some("b1"), "");
