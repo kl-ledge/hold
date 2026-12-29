@@ -26,7 +26,8 @@ use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::protocol::{FileAttributes, OpenFlags, Packet, SftpHandle, Status, StatusCode};
 use tokio::task::JoinHandle;
 
-use super::{Link, Params, lock, open_within, wire};
+use super::{Link, open_within, wire};
+use crate::ssh::{Endpoint, lock};
 
 /// How long a session may stay unused before it closes (spec, **(R)**).
 const IDLE: Duration = Duration::from_secs(15 * 60);
@@ -43,7 +44,8 @@ pub struct SftpSession {
 }
 
 struct Inner {
-    params: Params,
+    /// The server, to connect to it again.
+    at: Endpoint,
     /// The connection; `None` closed (unused) or lost.
     link: Mutex<Option<Arc<Link>>>,
     /// `Some(tries)` while lost.
@@ -75,9 +77,9 @@ impl Drop for Ask<'_> {
 
 impl SftpSession {
     /// The session of `link`, which keeps itself: closed when unused, tried again when lost.
-    pub(super) fn start(params: Params, link: Link) -> Arc<Self> {
+    pub(super) fn start(at: Endpoint, link: Link) -> Arc<Self> {
         let inner = Arc::new(Inner {
-            params,
+            at,
             link: Mutex::new(Some(Arc::new(link))),
             lost: Mutex::new(None),
             asks: Mutex::new(Asks {
@@ -113,7 +115,7 @@ async fn try_again(inner: Weak<Inner>) {
         let Some(strong) = inner.upgrade() else {
             return;
         };
-        if let Ok(link) = open_within(&strong.params, None, &mut |_: &str| {}).await {
+        if let Ok(link) = open_within(&strong.at, None, &mut |_: &str| {}).await {
             *lock(&strong.link) = Some(Arc::new(link));
             *lock(&strong.lost) = None;
             return;
@@ -133,7 +135,7 @@ impl Inner {
         if let Some(link) = kept.filter(|l| !l.handle.is_closed()) {
             return Ok(link);
         }
-        match crate::runtime().block_on(open_within(&self.params, None, &mut |_: &str| {})) {
+        match crate::runtime().block_on(open_within(&self.at, None, &mut |_: &str| {})) {
             Ok(link) => {
                 let link = Arc::new(link);
                 *lock(&self.link) = Some(link.clone());

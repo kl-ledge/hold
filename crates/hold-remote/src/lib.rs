@@ -25,6 +25,8 @@ pub mod proxy;
 pub mod region;
 #[cfg(feature = "sftp")]
 pub mod sftp;
+#[cfg(feature = "sftp")]
+mod ssh;
 pub mod tls;
 
 /// The sources of the kinds this crate speaks, for the application's hub: each kind's PR adds
