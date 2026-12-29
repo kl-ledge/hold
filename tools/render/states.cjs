@@ -3672,5 +3672,5 @@ LOT3["film-comparer-contenu"] = (s) => {
   comparingServer(s, ASKING);
   return associationPanes(s);
 };
-for (const name of ["film-comparer", "film-comparer-contenu"]) STATES.push({ name, state: "normal", split: true, ops3: name, size: [880, 664] });
-STATES.push({ name: "film-bastion", state: "normal", ops6: "reglages-bastions", settingsSection: "Connexions", size: [1088, 680] });
+for (const name of ["film-comparer", "film-comparer-contenu"]) STATES.push({ name, state: "normal", split: true, ops3: name, size: [880, 760] });
+STATES.push({ name: "film-bastion", state: "normal", ops6: "reglages-bastions", settingsSection: "Connexions", size: [1088, 766] });

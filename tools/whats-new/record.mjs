@@ -3,7 +3,8 @@
 
 // `pnpm whats-new:record <x.y.z> <id>`: films a clip of « Quoi de neuf » in the built views (pnpm --filter @hold/app build),
 // over the fake bridge of tools/render. The story is apps/hold/whats-new/<x.y.z>/<id>.story.mjs; the clip (<id>.webm), its
-// still picture (<id>.webp) and its length (`seconds` in notes.json) are written beside it. Needs ffmpeg and ffprobe.
+// still picture (<id>.webp) and its length (`seconds` in notes.json) are written beside it, once the take is known to be good:
+// a refused one changes nothing there. Needs ffmpeg and ffprobe.
 //
 // A story exports `state`, a state of tools/render/states.cjs (its `size` is the window's), and a default function given:
 // - `page`, the window, drawn; `wait(ms)`;
@@ -13,12 +14,12 @@
 // The clip ends with the function. One short sentence a step, 1.5 s to read it plus 0.5 s per five words; it covers nothing it
 // explains. Invented names only.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { MAX_SECONDS, checkFolder } from "./check.mjs";
+import { MAX_SECONDS, checkFolder, fileProblem } from "./check.mjs";
 
 const require = createRequire(import.meta.url);
 const { launch } = require("../render/browser.cjs");
@@ -160,6 +161,9 @@ class Shot {
   }
   /** Draws the caption: `text` (`null` keeps it), moved in `ms` with the frame. */
   async draw(text, ms) {
+    // (no line ends at a hyphen, « ajoutez-en »)
+    const whole = text?.replaceAll("-", "-\u2060") ?? null;
+    const { x, y, width, height } = this.inside ?? { ...this.frame, width: FRAME.w, height: FRAME.h };
     await this.page.evaluate(
       ([text, x, y, wide, px, ms]) => {
         let el = document.getElementById("whats-new-caption");
@@ -179,17 +183,15 @@ class Shot {
         el.style.top = `${y}px`;
         if (text !== null) el.textContent = text;
       },
-      [text, this.frame.x + FRAME.w / 2, this.captionY(), FRAME.w - 64, CAPTION_PX, ms],
+      [whole, x + width / 2, y + height - 14, width - 32, CAPTION_PX, ms],
     );
   }
-  captionY() {
-    return (this.above ?? this.frame.y + FRAME.h) - 14;
-  }
   /**
-   * The step's caption, at the frame's bottom; `above`: over this element, where the bottom holds what it explains.
+   * The step's caption, at the bottom of the frame; `inside`: at the bottom of this element or rectangle of the page, where
+   * nothing is hidden.
    */
-  async caption(text, { above = null } = {}) {
-    this.above = above && (await boxOf(above)).y;
+  async caption(text, { inside = null } = {}) {
+    this.inside = inside && (await boxOf(inside));
     await this.draw(text, 0);
   }
   /** Begins the clip on `at`, its first caption already there: the still picture is this image. */
@@ -262,9 +264,10 @@ const stateOf = (name) => {
   return found;
 };
 
-const frames = mkdtempSync(join(tmpdir(), "whats-new-"));
-const browser = await launch();
+let temporary, browser;
 try {
+  temporary = mkdtempSync(join(tmpdir(), "whats-new-"));
+  browser = await launch();
   const base = await serve();
   const state = stateOf(story.state);
   const scene = await openContext(browser, base, state, { theme: THEME, scale: 1 });
@@ -294,21 +297,28 @@ try {
   await openWindow(page, base, state, THEME);
   await sleep(600);
 
-  const shot = new Shot(page, frames);
+  const shot = new Shot(page, temporary);
   const pointer = new Pointer(page, () => shot.area());
   await story.default({ page, shot, pointer, bridge, wait: sleep });
-  await shot.stop(join(folder, id));
+  const take = join(temporary, id);
+  await shot.stop(take);
   if (wrong.length > 0) throw new Error(`the window said:\n${wrong.join("\n")}`);
-} finally {
-  await browser.close();
-  server.close();
-  rmSync(frames, { recursive: true, force: true });
-}
+  const probe = ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", `${take}.webm`];
+  const seconds = Number(execFileSync("ffprobe", probe, { encoding: "utf8" }));
+  if (!(seconds <= MAX_SECONDS)) throw new Error(`the clip lasts ${seconds} s, over ${MAX_SECONDS}`);
+  for (const end of ["webm", "webp"]) {
+    const problem = fileProblem(`${take}.${end}`);
+    if (problem) throw new Error(`${id}.${end} ${problem}`);
+  }
 
-const probe = ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", join(folder, `${id}.webm`)];
-const seconds = Number(execFileSync("ffprobe", probe, { encoding: "utf8" }));
-if (seconds > MAX_SECONDS) throw new Error(`the clip lasts ${seconds} s, over ${MAX_SECONDS}`);
-feature.seconds = Math.max(1, Math.round(seconds));
-writeFileSync(notesFile, `${JSON.stringify(notes, null, 2)}\n`);
-console.log(`${id}: ${seconds.toFixed(1)} s`);
+  // the take is good: its files take their place (copied: the temporary folder may be on another disk)
+  for (const end of ["webm", "webp"]) copyFileSync(`${take}.${end}`, join(folder, `${id}.${end}`));
+  feature.seconds = Math.max(1, Math.round(seconds));
+  writeFileSync(notesFile, `${JSON.stringify(notes, null, 2)}\n`);
+  console.log(`${id}: ${seconds.toFixed(1)} s`);
+} finally {
+  await browser?.close();
+  server.close();
+  if (temporary) rmSync(temporary, { recursive: true, force: true });
+}
 for (const problem of checkFolder(folder)) console.warn(problem);

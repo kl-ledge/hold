@@ -1,18 +1,35 @@
 // What a release's folder of « Quoi de neuf » must hold (apps/hold/whats-new/<x.y.z>): its notes, and
 // for each new thing its clip and its still picture. Used by the tests and by `pnpm release-version`.
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { compareVersions, parseVersion } from "../version/version.mjs";
 
 /** The longest clip, in seconds. */
 export const MAX_SECONDS = 45;
 /** The heaviest clip, in bytes. */
-export const MAX_BYTES = 3 * 1024 * 1024;
+const MAX_BYTES = 3 * 1024 * 1024;
 /** How many versions the installer carries. */
 const MAX_VERSIONS = 3;
 
 const isVersion = (name) => parseVersion(name)?.pre.length === 0;
 const written = (text) => typeof text === "string" && text.trim() !== "";
+
+/**
+ * What is wrong with a clip or its still picture.
+ * @param file - Its path.
+ * @returns The end of a sentence that begins with its name; `null` when all is well.
+ */
+export function fileProblem(file) {
+  // (a link is not followed: it would lead out of the repository)
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) return "is missing";
+  if (!stat.isFile()) return "is not a regular file";
+  if (stat.size === 0) return "is empty";
+  // (rounded up: one byte too many does not read « 3.00 MiB, over 3 MiB »)
+  if (file.endsWith(".webm") && stat.size > MAX_BYTES)
+    return `weighs ${(Math.ceil((stat.size / 1024 / 1024) * 100) / 100).toFixed(2)} MiB, over 3 MiB`;
+  return null;
+}
 
 /**
  * Checks one version's folder.
@@ -57,11 +74,9 @@ export function checkFolder(dir) {
     if (!written(text)) problems.push(`${version}: ${id} has no text`);
     if (!Number.isInteger(seconds) || seconds < 1 || seconds > MAX_SECONDS)
       problems.push(`${version}: ${id} lasts ${seconds} s, not 1 to ${MAX_SECONDS} whole seconds`);
-    for (const file of [`${id}.webm`, `${id}.webp`]) if (!files.includes(file)) problems.push(`${version}/${file} is missing`);
-    if (files.includes(`${id}.webm`)) {
-      const { size } = statSync(join(dir, `${id}.webm`));
-      // (rounded up: one byte too many does not read « 3.00 MiB, over 3 MiB »)
-      if (size > MAX_BYTES) problems.push(`${version}/${id}.webm weighs ${(Math.ceil((size / 1024 / 1024) * 100) / 100).toFixed(2)} MiB, over 3 MiB`);
+    for (const file of [`${id}.webm`, `${id}.webp`]) {
+      const problem = fileProblem(join(dir, file));
+      if (problem) problems.push(`${version}/${file} ${problem}`);
     }
     for (const end of ["webm", "webp", "story.mjs"]) used.add(`${id}.${end}`);
   }
@@ -75,10 +90,11 @@ export function checkFolder(dir) {
  * @returns The problems, as `checkFolder`.
  */
 export function checkAll(root) {
-  const versions = readdirSync(root, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name);
+  const entries = readdirSync(root, { withFileTypes: true });
+  const versions = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
   const problems = versions.flatMap((version) => checkFolder(join(root, version)));
+  // (a link to a folder too: hold-core's build.rs would follow it)
+  for (const entry of entries) if (!entry.isDirectory()) problems.push(`${entry.name} is not a folder: only version folders go here`);
   if (versions.length > MAX_VERSIONS) {
     const oldest = versions.filter(isVersion).sort(compareVersions)[0];
     problems.push(`${versions.length} version folders, ${MAX_VERSIONS} at most: remove the oldest${oldest ? `, ${oldest}` : ""}`);

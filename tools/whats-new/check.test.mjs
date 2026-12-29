@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -95,6 +95,18 @@ test("a missing clip or still picture", (t) => {
   assert.deepEqual(said(t, { files: { "bastion.webp": null } }), ["0.13.0/bastion.webp is missing"]);
 });
 
+test("a clip or a still picture that is a link to nothing, a folder, or empty", (t) => {
+  for (const file of ["bastion.webm", "bastion.webp"]) {
+    const { dir } = release(t, { files: { [file]: null } });
+    symlinkSync("nowhere", join(dir, file));
+    assert.deepEqual(checkFolder(dir), [`0.13.0/${file} is not a regular file`]);
+    rmSync(join(dir, file));
+    mkdirSync(join(dir, file));
+    assert.deepEqual(checkFolder(dir), [`0.13.0/${file} is not a regular file`]);
+    assert.deepEqual(said(t, { files: { [file]: "" } }), [`0.13.0/${file} is empty`]);
+  }
+});
+
 test("a clip over 3 MiB", (t) => {
   const limit = 3 * 1024 * 1024;
   assert.deepEqual(said(t, { files: { "bastion.webm": Buffer.alloc(limit) } }), []);
@@ -120,6 +132,16 @@ test("three versions at most, and each one checked", (t) => {
   assert.deepEqual(checkAll(root), ["4 version folders, 3 at most: remove the oldest, 0.9.0"]);
   rmSync(join(root, "0.12.0", "bastion.webp"));
   assert.ok(checkAll(root).includes("0.12.0/bastion.webp is missing"));
+});
+
+test("anything beside the version folders: a file, a link to a folder", (t) => {
+  const { root } = release(t);
+  writeFileSync(join(root, "README.md"), "stray");
+  symlinkSync(join(root, "0.13.0"), join(root, "0.12.0"));
+  assert.deepEqual(checkAll(root).sort(), [
+    "0.12.0 is not a folder: only version folders go here",
+    "README.md is not a folder: only version folders go here",
+  ]);
 });
 
 test("the notes and the clips of this repository", () => {

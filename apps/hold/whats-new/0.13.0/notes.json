@@ -9,7 +9,7 @@
     },
     {
       "id": "bastion",
-      "seconds": 19,
+      "seconds": 20,
       "title": "Un serveur derrière un bastion SSH",
       "text": "Dans une connexion SFTP, « Passer par » choisit un bastion ou en ajoute un. Le terminal (Ctrl Alt T) passe par le même chemin."
     }
