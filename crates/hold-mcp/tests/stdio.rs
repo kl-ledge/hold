@@ -123,6 +123,8 @@ fn it_speaks_mcp_on_stdio() {
             "search_names",
             "show",
             "status",
+            "tags",
+            "test_archive",
             "undo"
         ]
     );

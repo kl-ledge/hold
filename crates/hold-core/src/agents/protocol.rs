@@ -10,10 +10,11 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::multi_rename::RenameMask;
-use crate::ops::{Failure, LeftOut, OpId};
+use crate::ops::{Failure, LeftOut, OpId, Tested};
 use crate::search::Advanced;
 use crate::sort::SortSpec;
 use crate::state::AgentOpState;
+use crate::tags::TagColor;
 
 /// The version of these messages.
 pub const PROTOCOL: u32 = 4;
@@ -291,6 +292,34 @@ pub enum Request {
         /// The names taken there.
         on_conflict: OnClash,
     },
+    /// Read a whole archive and compare it with what was packed: [`Reply::Started`]. One at a time:
+    /// the answer is about it alone.
+    TestArchive {
+        /// The archive.
+        archive: String,
+    },
+    /// The names of the colours, and what is tagged: [`Reply::Tags`].
+    Tags {
+        /// Among these, when there are some.
+        paths: Vec<String>,
+        /// Only this folder and what is in it.
+        under: Option<String>,
+        /// Only with one of these colours, when there are some.
+        colors: Vec<TagColor>,
+        /// How many to skip.
+        offset: u32,
+        /// How many at most.
+        max: u32,
+    },
+    /// Add colours to items, and take others off: [`Reply::TagsChanged`].
+    ChangeTags {
+        /// The files and folders.
+        paths: Vec<String>,
+        /// The colours they get.
+        add: Vec<TagColor>,
+        /// The colours they lose.
+        remove: Vec<TagColor>,
+    },
     /// To the recycle bin, all or nothing: [`Reply::Started`].
     Recycle {
         /// The files and folders.
@@ -358,6 +387,22 @@ pub enum Reply {
     },
     /// To [`Request::Operation`].
     Operation(OperationReply),
+    /// To [`Request::Tags`].
+    Tags {
+        /// The name of each colour, in the menu's order.
+        names: Vec<(TagColor, String)>,
+        /// Those asked for.
+        items: Vec<TaggedItem>,
+        /// How many there are.
+        total: u32,
+    },
+    /// To [`Request::ChangeTags`].
+    TagsChanged {
+        /// How many items changed.
+        changed: u32,
+        /// The items given that had a colour, changed or not, as they were: the others had none.
+        before: Vec<TaggedItem>,
+    },
     /// To a request that returns nothing.
     Done,
     /// The request was not carried out.
@@ -377,6 +422,18 @@ pub struct NewName {
     pub to: String,
     /// Why it would not, in French.
     pub refusal: Option<String>,
+}
+
+/// A file or a folder and its colours.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaggedItem {
+    /// The full path.
+    pub path: String,
+    /// Its colours, in the menu's order.
+    pub tags: Vec<TagColor>,
+    /// It is not on the disk any more, or cannot be looked at.
+    pub gone: bool,
 }
 
 /// A file or a folder.
@@ -617,6 +674,8 @@ pub struct OperationReply {
     pub results_total: u32,
     /// What it left out without an error, once it is over.
     pub left_out: Box<LeftOut>,
+    /// What a test of archives read, once it is over.
+    pub tested: Option<Tested>,
 }
 
 /// The drives and what the window shows.
@@ -894,6 +953,21 @@ mod tests {
                 folder,
                 on_conflict: OnClash::Ask,
             },
+            Request::TestArchive {
+                archive: r"C:\a.zip".into(),
+            },
+            Request::Tags {
+                paths: some(),
+                under: Some(r"C:\a".into()),
+                colors: vec![TagColor::Red],
+                offset: 1,
+                max: 2,
+            },
+            Request::ChangeTags {
+                paths: some(),
+                add: vec![TagColor::Red],
+                remove: vec![TagColor::Blue],
+            },
             Request::Recycle { paths: some() },
             Request::DeletePermanently { paths: some() },
             Request::Operation { id, wait_s: 60 },
@@ -987,6 +1061,19 @@ mod tests {
                 unreadable: 1,
                 online_only: 1,
             }),
+            Reply::Tags {
+                names: vec![(TagColor::Red, "À relire".into())],
+                items: vec![TaggedItem {
+                    path: r"C:\a".into(),
+                    tags: vec![TagColor::Red],
+                    gone: true,
+                }],
+                total: 3,
+            },
+            Reply::TagsChanged {
+                changed: 2,
+                before: Vec::new(),
+            },
             Reply::NewNames {
                 lines: vec![NewName {
                     from: "a".into(),
@@ -1017,6 +1104,12 @@ mod tests {
                     links_named: vec!["lien".into()],
                     skipped: 2,
                     no_streams: Some("2 fichiers".into()),
+                }),
+                tested: Some(Tested {
+                    files: 3,
+                    unverified: true,
+                    open_ended: false,
+                    unread: 1,
                 }),
             }),
             Reply::Done,
