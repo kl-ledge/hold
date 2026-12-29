@@ -394,3 +394,49 @@ fn the_account_is_not_reached_by_the_bastion() {
         );
     });
 }
+
+/// A bastion that only the program of its `ProxyCommand` reaches (a company's proxy, by
+/// `connect.exe`): its port is one nobody listens on, the program knows the real one.
+#[cfg(unix)]
+#[test]
+fn the_bastion_is_reached_by_its_proxy_command() {
+    timed(|| {
+        let mut scene = Scene::new();
+        let script = common::home().join("connect.sh");
+        let noted = common::home().join("connect.asked");
+        std::fs::write(
+            &script,
+            format!(
+                "echo \"$1 $2\" >> {}\nexec 3<>/dev/tcp/127.0.0.1/{}\ncat <&3 &\ncat >&3\n",
+                noted.display(),
+                scene.bastion.port()
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            common::home().join(".ssh").join("config"),
+            format!(
+                "Host bastion-loin\n ProxyCommand bash {} %h %p\n",
+                script.display()
+            ),
+        )
+        .unwrap();
+        let (path, lock) = common::known_hosts();
+        let key = scene.bastion.setup().host_key;
+        russh::keys::known_hosts::learn_known_hosts_path(
+            "bastion-loin",
+            22,
+            key.public_key(),
+            path,
+        )
+        .unwrap();
+        drop(lock);
+        scene.hop.host = "bastion-loin".into();
+        scene.hop.port = 22;
+        assert_eq!(list(&scene.open().unwrap()), Ok(0));
+        assert_eq!(std::fs::read_to_string(noted).unwrap(), "bastion-loin 22\n");
+        // the program gone, never directly
+        std::fs::remove_file(&script).unwrap();
+        assert!(matches!(scene.refusal(), Refusal::AtBastion { .. }));
+    });
+}
