@@ -341,13 +341,12 @@ const S3_PROFILE_HINT = "Lu dans %USERPROFILE%\\.aws : Hold ne copie pas ses cl�
 
 /**
  * An S3 connection's cards (mockup `Reglages.dc.html`, scene nouvelle; the compatible service's and the keys' lines as in
- * `Distant.dc.html`, scenes nouvelle-s3 and nouvelle-s3-compatible, asked of design-ux): Adresse (its bucket), Service,
- * Point d’accès and the path style for a compatible one, Région, Accès, then Profil or Clé d’accès, Clé secrète and
- * « Retenir … ». The secret key is never in the form: typed, it goes as the password (dev-back2's contract).
- * @param props - The form's `draft`, `saved` (the connection as saved), `componentLine` (Rust's line when hold-s3 does
- * not answer), `isNew`, `password`, `locked`, `refusal`, `onSet`,
- * `onPassword`.
- * @returns The lines.
+ * `Distant.dc.html`, scenes nouvelle-s3 and nouvelle-s3-compatible, asked of design-ux). « Serveur »: Adresse (its
+ * bucket), Service, Point d’accès and the path style for a compatible one, Région. « Identification »: Accès, then Profil or
+ * Clé d’accès, Clé secrète and « Retenir … ». The secret key is never in the form: typed, it goes as the password (dev-back2's contract).
+ * @param props - `KindProps`, `saved` (the connection as saved), `componentLine` (Rust's line when hold-s3 does not
+ * answer).
+ * @returns The two cards.
  */
 function S3Fields({
   nameRow,
@@ -590,12 +589,11 @@ function S3Fields({
 }
 
 /**
- * An SFTP connection's cards (mockup `Reglages.dc.html`, scene sftp; design-ux qitem-20261227185846-47acd491): Adresse,
- * Authentification (« Agent SSH », « Clé », « Mot de passe »), the key and « Parcourir… » or the password and « Retenir … »,
- * « Passer par », the host key read only.
- * @param props - The form's `draft`, `via`, the line of « Passer par », `savedFor` (`sftpKeptFor` of it as saved),
- * `isNew`, `password`, `locked`, `refusal`, `onSet`, `onPassword`.
- * @returns The lines.
+ * An SFTP connection's cards (mockup `Reglages.dc.html`, scene sftp; design-ux qitem-20261227185846-47acd491).
+ * « Serveur »: Adresse, « Passer par ». « Identification »: Authentification (« Agent SSH », « Clé », « Mot de passe »), the
+ * key and « Parcourir… » or the password and « Retenir … », the host key read only.
+ * @param props - `KindProps`, `via` (the line of « Passer par »), `savedFor` (`sftpKeptFor` of it as saved).
+ * @returns The two cards.
  */
 function SftpFields({
   nameRow,
@@ -669,14 +667,13 @@ function ftpWithUser(address: string, user: string): string {
 }
 
 /**
- * An FTP connection's fields (mockup `Reglages.dc.html`, scene ftp; ftps-implicite-port; design-ux
- * qitem-20261228102207-5097d8e6): Adresse, Chiffrement and its hint or warning, « Anonyme », Mot de passe and « Retenir … »,
- * Mode. The address and « Chiffrement » follow each other (`ftp://` ↔ « Aucun : FTP simple »); the port shown follows the
+ * An FTP connection's cards (mockup `Reglages.dc.html`, scene ftp; ftps-implicite-port; design-ux
+ * qitem-20261228102207-5097d8e6). « Serveur »: Adresse, Chiffrement and its hint or warning, Mode. « Identification »:
+ * « Anonyme », Mot de passe and « Retenir … ». The address and « Chiffrement » follow each other (`ftp://` ↔ « Aucun : FTP simple »); the port shown follows the
  * encryption (21 ↔ 990) until it is changed by hand (rules 1, 2 and 4); « Anonyme » takes the user out of the address and
  * gives it back.
- * @param props - The form's `draft`, `savedAccount` (its account as saved), `isNew`, `password`, `locked`, `refusal`,
- * `onSet`, `onPassword`.
- * @returns The lines.
+ * @param props - `KindProps`, `savedAccount` (its account as saved).
+ * @returns The two cards.
  */
 function FtpFields({
   nameRow,
