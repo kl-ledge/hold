@@ -24,6 +24,7 @@ on:
       # a release pull request may change it alone, and release.yml wants this workflow's run
       - "CHANGELOG.md"
       - ".github/actions/**"
+      - ".github/cargo-tests.toml"
       - ".github/workflows/ci-windows.yml"
   push:
     branches:
@@ -41,6 +42,7 @@ on:
       # a release pull request may change it alone, and release.yml wants this workflow's run
       - "CHANGELOG.md"
       - ".github/actions/**"
+      - ".github/cargo-tests.toml"
       - ".github/workflows/ci-windows.yml"
   # Main, once a week, whatever was merged: a new stable Rust makes the cache stale, and
   # advisories come out, without any commit.
@@ -104,7 +106,7 @@ jobs:
         run: pnpm --filter @hold/app build
 
       - name: Test
-        run: cargo test --workspace --locked
+        run: cargo --config .github/cargo-tests.toml test --workspace --locked
 
       # release.yml takes a pull request's run for main's when the merge on main has the very
       # tree tested here (tools/release/pr-proof.mjs): the artifact's name says which tree.
@@ -148,7 +150,7 @@ jobs:
           node: "false"
 
       - name: Network tests
-        run: cargo test -p hold-win --lib --locked -- --ignored
+        run: cargo --config .github/cargo-tests.toml test -p hold-win --lib --locked -- --ignored
 
   # Clippy only checks: it builds nothing the tests can use, so it runs beside them, not
   # before them.
