@@ -81,8 +81,8 @@ export function WhatsNew({
     if (behind || !page.current || tabWithin(page.current, event)) return;
     const { key, target } = event;
     const onControl = target instanceof HTMLButtonElement || target instanceof HTMLInputElement;
-    // (from a button, the WebView scrolls)
-    const by = target === page.current ? SCROLL[key] : undefined;
+    // (from a button in the body, the WebView scrolls it; from the header or the footer it would scroll nothing)
+    const by = body.current?.contains(target as Node) ? undefined : SCROLL[key];
     if (event.ctrlKey || event.altKey || event.metaKey || /^F\d+$/.test(key)) {
       // (the WebView's own: F5, Ctrl R, Alt ←)
       event.preventDefault();

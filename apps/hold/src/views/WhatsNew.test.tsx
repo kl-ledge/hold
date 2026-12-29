@@ -200,7 +200,7 @@ test("Espace on « Suivante » is the button's: one clip further, and it plays",
   expect(document.activeElement).toBe(next);
 });
 
-test("↑ ↓ PgUp PgDn scroll the page while the focus is on it, held down too; on a button they are left alone", () => {
+test("↑ ↓ PgUp PgDn scroll the page from itself, the header and the footer, held down too; in the body they are left to the WebView", () => {
   show();
   const body = document.querySelector<HTMLElement>(".hold-news-body")!;
   expect(press("PageDown")).toBe(false);
@@ -213,8 +213,21 @@ test("↑ ↓ PgUp PgDn scroll the page while the focus is on it, held down too;
   expect(body.scrollTop).toBe(page);
   press("PageUp");
   expect(body.scrollTop).toBe(0);
-  expect(press("ArrowDown", button("Suivante"))).toBe(true);
-  expect(body.scrollTop).toBe(0);
+  // (the header's and the footer's controls have nothing to scroll: the WebView would do nothing there)
+  for (const on of [button("Fermer (Échap)"), screen.getByRole("checkbox"), button("Passer"), button("Suivante")]) {
+    body.scrollTop = 0;
+    expect(press("PageDown", on)).toBe(false);
+    expect(body.scrollTop).toBe(page);
+  }
+  // (a button in the body: the WebView scrolls it)
+  body.scrollTop = 0;
+  for (const on of [button("Mettre en pause"), button("2Un serveur derrière un bastion SSH0:20")]) {
+    expect(press("ArrowDown", on)).toBe(true);
+    expect(body.scrollTop).toBe(0);
+  }
+  // (their own keys stay theirs)
+  expect(press(" ", screen.getByRole("checkbox"))).toBe(true);
+  expect(press("Enter", button("Passer"))).toBe(true);
 });
 
 test("the play button says what it does; the bar is not read out, the time says it", () => {
