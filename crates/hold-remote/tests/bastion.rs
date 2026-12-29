@@ -9,7 +9,8 @@ mod common;
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use common::sshd::{self, Forward, STUCK, Setup, Sshd};
@@ -113,6 +114,19 @@ impl Scene {
         trust_in_file("127.0.0.1", scene.bastion.port(), &key(&scene.bastion));
         trust_in_file(host, 22, &key(&scene.server));
         scene
+    }
+
+    /// The server is asked for at its real address: a direct connection would reach it, and be
+    /// counted.
+    fn reachable_directly(&mut self) {
+        let port = self.server.port();
+        self.connection.settings = settings("127.0.0.1", port);
+        trust_in_file("127.0.0.1", port, &self.server.setup().host_key);
+        let forwards = [(
+            self.server.address().to_string(),
+            Forward::To(self.server.address()),
+        )];
+        self.bastion.set(|s| s.forwards = forwards.into());
     }
 
     /// What the bastion does for the server behind.
@@ -235,13 +249,10 @@ fn never_connects_directly() {
     timed(|| {
         // the server's address answers directly too: only the bastion must be asked
         let mut scene = Scene::new("direct.exemple.lan");
-        let port = scene.server.port();
-        scene.connection.settings = settings("127.0.0.1", port);
-        trust_in_file("127.0.0.1", port, &scene.server.setup().host_key);
-        let forwards = [(format!("127.0.0.1:{port}"), Forward::Forbidden)];
-        scene.bastion.set(|s| s.forwards = forwards.into());
+        scene.reachable_directly();
+        scene.forward(Forward::Forbidden);
 
-        let to = format!("127.0.0.1:{port}");
+        let to = scene.server.address().to_string();
         let forbids = Refusal::BastionForbids {
             name: BASTION.into(),
             to,
@@ -273,9 +284,7 @@ fn never_connects_directly() {
 fn a_bastion_chosen_and_not_given_is_refused() {
     timed(|| {
         let mut scene = Scene::new("disparu.exemple.lan");
-        let port = scene.server.port();
-        scene.connection.settings = settings("127.0.0.1", port);
-        trust_in_file("127.0.0.1", port, &scene.server.setup().host_key);
+        scene.reachable_directly();
         let _known = common::known_hosts();
         let without = Access {
             hop: None,
@@ -516,19 +525,60 @@ fn a_bastion_with_only_unknown_ways_is_refused() {
     timed(|| {
         let mut scene = Scene::new("inconnu.exemple.lan");
         (scene.bastion).set(|s| s.methods = vec![MethodKind::KeyboardInteractive]);
-        for auth in [SftpAuth::Password, SftpAuth::Agent] {
+        scene.hop.key = sshd::key_file("cle-bastion", &sshd::new_key(), Some("phrase"));
+        let why = "il demande une authentification que Hold ne connaît pas.".to_string();
+        let refusal = scene.at_bastion(Refusal::Refused { why });
+        for auth in [SftpAuth::Password, SftpAuth::Agent, SftpAuth::Key] {
             scene.hop.auth = auth;
             for secret in [None, Some(Secret::new(AT_BASTION))] {
                 scene.secrets.0 = secret;
-                let refusal = scene.refusal();
-                assert!(
-                    matches!(&refusal, Refusal::AtBastion { refusal, .. }
-                        if matches!(**refusal, Refusal::Refused { .. })),
-                    "{refusal:?}"
-                );
+                assert_eq!(scene.refusal(), refusal, "{auth:?}");
             }
         }
         assert!(scene.bastion.passwords().is_empty());
+        assert_eq!(scene.server.connections(), 0);
+    });
+}
+
+#[test]
+fn a_bastion_lost_while_the_server_opens_is_the_bastions_fault() {
+    timed(|| {
+        let mut scene = Scene::new("perdu.exemple.lan");
+        let refusal = scene.at_bastion(Refusal::Unreachable);
+        for silent in [Forward::Silent, Forward::Unanswered] {
+            scene.forward(silent);
+            let through = scene.bastion.asked().len();
+            let Scene {
+                bastion,
+                connection,
+                hop,
+                secrets,
+                ..
+            } = &mut scene;
+            let _known = common::known_hosts();
+            std::thread::scope(|s| {
+                let opening = s.spawn(|| {
+                    let access = Access {
+                        hop: Some(HopAccess {
+                            hop,
+                            secret: secrets.0.as_ref(),
+                            trust: None,
+                        }),
+                        ..Access::direct(connection, secrets.1.as_ref(), None)
+                    };
+                    refused(Sftp.connect(&access, &mut |_| {}))
+                });
+                while bastion.asked().len() == through {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                bastion.stop();
+                let since = Instant::now();
+                assert_eq!(opening.join().unwrap(), refusal, "{silent:?}");
+                // (its end was seen, not the limit reached)
+                assert!(since.elapsed() < Duration::from_secs(10));
+            });
+            bastion.restart();
+        }
         assert_eq!(scene.server.connections(), 0);
     });
 }
@@ -546,6 +596,7 @@ fn wait_until_open(session: &dyn Session) {
 fn comes_back_through_the_bastion() {
     timed(|| {
         let mut scene = Scene::new("retour.exemple.lan");
+        scene.reachable_directly();
         let session = scene.session();
         // (held to the end: the session reads known_hosts on its own when it comes back)
         let _known = common::known_hosts();
@@ -586,6 +637,44 @@ fn a_bastion_that_dies_loses_the_request_under_way() {
             assert!(since.elapsed() < Duration::from_secs(10));
         });
         assert!(matches!(session.health(), Health::Lost { .. }));
+        scene.all_through_the_bastion();
+    });
+}
+
+/// A listing goes on with the connection it began on: what it finds once that one is replaced
+/// says nothing of the new one.
+#[test]
+fn a_late_failure_leaves_the_new_connection_alone() {
+    timed(|| {
+        let mut scene = Scene::new("tardif.exemple.lan");
+        let session = scene.session();
+        let session = session.as_ref();
+        let _known = common::known_hosts();
+        let bastion = Mutex::new(&mut scene.bastion);
+        let replaced = AtomicBool::new(false);
+        // (asked between two requests of the listing, inside the session's runtime: on a thread
+        // apart)
+        let between = || {
+            if !replaced.swap(true, Ordering::SeqCst) {
+                std::thread::scope(|s| {
+                    s.spawn(|| {
+                        let mut bastion = bastion.lock().unwrap();
+                        bastion.stop();
+                        bastion.restart();
+                        // (found closed and opened again now, or lost and coming back)
+                        let _ = list(session, "");
+                        wait_until_open(session);
+                        assert_eq!(list(session, ""), Ok(0));
+                    });
+                });
+            }
+            false
+        };
+        let late = session.list("", 100, &between, &mut |_| panic!("an entry"));
+        assert_eq!(late, Err(ListError::ServerSilent));
+        assert_eq!(session.health(), Health::Open);
+        assert_eq!(list(session, ""), Ok(0));
+        assert_eq!(scene.bastion.connections(), 2);
         scene.all_through_the_bastion();
     });
 }

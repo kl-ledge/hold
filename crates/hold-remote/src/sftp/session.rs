@@ -132,8 +132,8 @@ impl Inner {
         }
         *lock(&self.used) = Instant::now();
         let kept = lock(&self.link).clone();
-        if let Some(link) = kept.filter(|l| !l.handle.is_closed()) {
-            return Ok(link);
+        if let Some(link) = kept.as_ref().filter(|l| !l.handle.is_closed()) {
+            return Ok(link.clone());
         }
         match crate::runtime().block_on(open_within(&self.params, None, None, &mut |_: &str| {})) {
             Ok(link) => {
@@ -142,20 +142,31 @@ impl Inner {
                 Ok(link)
             }
             Err(_) => {
-                self.lose();
+                self.lose(kept.as_ref());
                 Err(RemoteError::Lost)
             }
         }
     }
 
-    /// The session no longer answers: it is tried again.
-    fn lose(self: &Arc<Self>) {
+    /// The connection `failed` no longer answers (`None`: there was none, and none opens): the
+    /// session is tried again. Unless it has another one by now: a request that failed late, on
+    /// the connection it began with, says nothing of the new one.
+    fn lose(self: &Arc<Self>, failed: Option<&Arc<Link>>) {
         let mut lost = lock(&self.lost);
         if lost.is_some() {
             return;
         }
+        let mut link = lock(&self.link);
+        let current = match (link.as_ref(), failed) {
+            (Some(link), Some(failed)) => Arc::ptr_eq(link, failed),
+            (None, None) => true,
+            _ => false,
+        };
+        if !current {
+            return;
+        }
         *lost = Some(0);
-        lock(&self.link).take();
+        link.take();
         crate::runtime().spawn(try_again(Arc::downgrade(self)));
     }
 
@@ -174,29 +185,29 @@ impl Inner {
         request.await
     }
 
-    /// What an operation's failure is; a lost connection is tried again.
-    fn fault(self: &Arc<Self>, e: &SftpError) -> RemoteError {
+    /// What the failure of an operation on `link` is; a lost connection is tried again.
+    fn fault(self: &Arc<Self>, link: &Arc<Link>, e: &SftpError) -> RemoteError {
         match e {
             SftpError::Status(status) => match status.status_code {
                 StatusCode::NoSuchFile => RemoteError::NotFound,
                 StatusCode::PermissionDenied => RemoteError::Denied(says(status)),
                 StatusCode::NoConnection | StatusCode::ConnectionLost => {
-                    self.lose();
+                    self.lose(Some(link));
                     RemoteError::Lost
                 }
                 _ => RemoteError::Other(says(status)),
             },
             e if cut(e) => {
-                self.lose();
+                self.lose(Some(link));
                 RemoteError::Lost
             }
             e => RemoteError::Other(e.to_string()),
         }
     }
 
-    /// What a listing's failure is; a lost connection is tried again.
-    fn list_fault(self: &Arc<Self>, e: &SftpError) -> ListError {
-        match self.fault(e) {
+    /// What the failure of a listing on `link` is; a lost connection is tried again.
+    fn list_fault(self: &Arc<Self>, link: &Arc<Link>, e: &SftpError) -> ListError {
+        match self.fault(link, e) {
             RemoteError::NotFound => ListError::NotFound,
             RemoteError::Denied(_) => ListError::AccessDenied,
             RemoteError::Lost => ListError::ServerSilent,
@@ -339,7 +350,7 @@ impl Session for SftpSession {
                     {
                         return Err(ListError::NotADirectory);
                     }
-                    return Err(inner.list_fault(&e));
+                    return Err(inner.list_fault(&link, &e));
                 }
             };
             let mut count = 0;
@@ -353,7 +364,7 @@ impl Session for SftpSession {
                     Err(SftpError::Status(s)) if s.status_code == StatusCode::Eof => {
                         break Ok(());
                     }
-                    Err(e) => break Err(inner.list_fault(&e)),
+                    Err(e) => break Err(inner.list_fault(&link, &e)),
                 };
                 for file in files {
                     if !safe_name(&file.filename) {
@@ -405,7 +416,7 @@ impl Session for SftpSession {
                 Err(SftpError::Status(s)) if s.status_code == StatusCode::NoSuchFile => {
                     return Ok(None);
                 }
-                Err(e) => return Err(inner.fault(&e)),
+                Err(e) => return Err(inner.fault(&link, &e)),
             };
             let a = if own.is_symlink() {
                 inner
@@ -432,7 +443,7 @@ impl Session for SftpSession {
             match inner.asked(link.list.lstat(path.as_str())).await {
                 Ok(a) => Ok(a.attrs.is_symlink()),
                 Err(SftpError::Status(s)) if s.status_code == StatusCode::NoSuchFile => Ok(false),
-                Err(e) => Err(inner.fault(&e)),
+                Err(e) => Err(inner.fault(&link, &e)),
             }
         })
     }
@@ -454,7 +465,7 @@ impl Session for SftpSession {
                         .open(path.as_str(), OpenFlags::READ, FileAttributes::empty()),
                 )
                 .await
-                .map_err(|e| inner.fault(&e))?
+                .map_err(|e| inner.fault(&link, &e))?
                 .handle;
             let read = read_from(inner, &link, &handle, from, out, cancelled).await;
             let _ = link.transfer.close(handle).await;
@@ -490,13 +501,13 @@ impl Session for SftpSession {
                     if from == 0 && inner.taken(&link, &path).await {
                         return Err(RemoteError::Exists);
                     }
-                    return Err(inner.fault(&e));
+                    return Err(inner.fault(&link, &e));
                 }
             };
             let written = write_from(inner, &link, &handle, from, data, cancelled).await;
             let closed = link.transfer.close(handle).await;
             let written = written?;
-            closed.map_err(|e| inner.fault(&e))?;
+            closed.map_err(|e| inner.fault(&link, &e))?;
             Ok(written)
         })
     }
@@ -536,7 +547,7 @@ impl Session for SftpSession {
                     {
                         return Err(RemoteError::Exists);
                     }
-                    Err(inner.fault(&e))
+                    Err(inner.fault(&link, &e))
                 }
             }
         })
@@ -578,7 +589,7 @@ impl Session for SftpSession {
                 .asked(link.list.remove(path.as_str()))
                 .await
                 .map(|_| ())
-                .map_err(|e| inner.fault(&e))
+                .map_err(|e| inner.fault(&link, &e))
         })
     }
 
@@ -591,7 +602,7 @@ impl Session for SftpSession {
                 .asked(link.list.rmdir(path.as_str()))
                 .await
                 .map(|_| ())
-                .map_err(|e| inner.fault(&e))
+                .map_err(|e| inner.fault(&link, &e))
         })
     }
 
@@ -609,7 +620,7 @@ impl Session for SftpSession {
                     if inner.taken(&link, &path).await {
                         return Err(RemoteError::Exists);
                     }
-                    Err(inner.fault(&e))
+                    Err(inner.fault(&link, &e))
                 }
             }
         })
@@ -706,7 +717,7 @@ async fn read_from(
             }
             Err(e) => {
                 stop(&mut pending);
-                return Err(inner.fault(&e));
+                return Err(inner.fault(link, &e));
             }
         }
     }
@@ -759,7 +770,7 @@ async fn write_from(
             .map_err(|e| RemoteError::Other(e.to_string()))?;
         if let Err(e) = answer {
             stop(&mut pending);
-            return Err(inner.fault(&e));
+            return Err(inner.fault(link, &e));
         }
         written += len;
     }

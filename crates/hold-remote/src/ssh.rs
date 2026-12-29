@@ -11,8 +11,9 @@
 //! password already known for it, alone; else the keys of the SSH agent (Windows' own
 //! `ssh-agent`; elsewhere the one `SSH_AUTH_SOCK` names), then the keys of `~/.ssh` and of
 //! `~/.ssh/config` that have no passphrase, then a password asked for. (The way named comes
-//! first because a server stops after a few tries: OpenSSH's MaxAuthTries is 6.) A secret is
-//! never written anywhere and never said.
+//! first because a server stops after a few tries: OpenSSH's MaxAuthTries is 6.) A way the
+//! server does not take is neither tried nor asked for. A secret is never written anywhere and
+//! never said.
 //!
 //! Neither sets a time limit: the caller gives its own around them.
 
@@ -79,8 +80,12 @@ mod texts {
     pub const ONLY_KEYS: &str =
         "seules les clés SSH sont acceptées, et aucune des clés essayées n'a suffi.";
 
-    /// The connection's key, opened, was refused by the server: after « vps-prod a refusé
-    /// la connexion : » (text of design-ux, decision 80).
+    /// The server takes neither a key nor a password (keyboard-interactive alone): after
+    /// « vps-prod a refusé la connexion : ».
+    pub const UNKNOWN_WAY: &str = "il demande une authentification que Hold ne connaît pas.";
+
+    /// The connection's key was refused by the server, or the server takes no key: after
+    /// « vps-prod a refusé la connexion : » (text of design-ux, decision 80).
     pub fn key_refused(key: &str) -> String {
         format!("la clé {key} n'a pas suffi.")
     }
@@ -331,12 +336,22 @@ where
     Ok(handle)
 }
 
-/// How signing in goes: whether the server still takes a password.
+/// How signing in goes: the ways the server still takes, as its last answer lists them (they
+/// change once a first one is taken, where it wants two).
 struct Ways {
     password: bool,
+    key: bool,
 }
 
 impl Ways {
+    /// Both, until the server says otherwise.
+    fn untold() -> Self {
+        Self {
+            password: true,
+            key: true,
+        }
+    }
+
     /// Takes in one answer of the server: `true` when signed in. The connection lost on the
     /// way (a server that stops after too many tries) is no refusal of a key or a password.
     fn take(&mut self, answer: Result<AuthResult, impl std::fmt::Debug>) -> Result<bool, Refusal> {
@@ -346,6 +361,9 @@ impl Ways {
                 remaining_methods, ..
             }) => {
                 self.password = remaining_methods.contains(&MethodKind::Password);
+                // (a list without a way russh knows says nothing against keys: still tried)
+                self.key = remaining_methods.is_empty()
+                    || remaining_methods.contains(&MethodKind::PublicKey);
                 Ok(false)
             }
             Err(_) => Err(Refusal::Unreachable),
@@ -360,48 +378,46 @@ async fn sign_in<S: FnMut(&str)>(
     step: &mut S,
 ) -> Result<(), Refusal> {
     let user = at.user.as_str();
-    // (a password is taken as allowed until the server says otherwise)
-    let mut ways = Ways { password: true };
+    let mut ways = Ways::untold();
     // "none" first: its refusal lists the ways in the server takes
     if ways.take(handle.authenticate_none(user).await)? {
         return Ok(());
+    }
+    if !ways.key && !ways.password {
+        return Err(Refusal::Refused {
+            why: texts::UNKNOWN_WAY.to_string(),
+        });
     }
     // the way the connection names, before any other: a server stops after a few tries
     // (OpenSSH's MaxAuthTries, 6), and the agent and ~/.ssh may hold more keys than that
     // (review-qa's C7). Its own key; else a password already known for it.
     if let Some(path) = &at.key {
-        let rsa = handle
-            .best_supported_rsa_hash()
-            .await
-            .ok()
-            .flatten()
-            .flatten();
-        return with_own_key(handle, at, path, rsa, step).await;
+        return with_own_key(handle, at, path, &ways, step).await;
     }
     if let Some(secret) = &at.secret
         && ways.password
     {
         return with_password(handle, user, secret, step).await;
     }
-    let rsa = handle
-        .best_supported_rsa_hash()
-        .await
-        .ok()
-        .flatten()
-        .flatten();
-
-    #[cfg(windows)]
-    let agent = AgentClient::connect_named_pipe(AGENT_PIPE).await;
-    #[cfg(not(windows))]
-    let agent = AgentClient::connect_env().await;
-    if let Ok(mut agent) = agent
-        && with_agent(handle, user, rsa, &mut agent, &mut ways, step).await?
-    {
-        return Ok(());
+    let mut rsa = None;
+    if ways.key {
+        rsa = rsa_hash(handle).await;
+        #[cfg(windows)]
+        let agent = AgentClient::connect_named_pipe(AGENT_PIPE).await;
+        #[cfg(not(windows))]
+        let agent = AgentClient::connect_env().await;
+        if let Ok(mut agent) = agent
+            && with_agent(handle, user, rsa, &mut agent, &mut ways, step).await?
+        {
+            return Ok(());
+        }
     }
 
     let mut tried = None;
     for path in &at.keys {
+        if !ways.key {
+            break;
+        }
         // (a key with a passphrase is left to the agent, which asks for it itself)
         let Ok(key) = russh::keys::load_secret_key(path, None) else {
             continue;
@@ -416,13 +432,22 @@ async fn sign_in<S: FnMut(&str)>(
     }
 
     if !ways.password {
-        return Err(Refusal::Refused {
-            why: texts::ONLY_KEYS.to_string(),
-        });
+        let why = if ways.key {
+            texts::ONLY_KEYS
+        } else {
+            texts::UNKNOWN_WAY
+        };
+        return Err(Refusal::Refused { why: why.into() });
     }
     Err(Refusal::NeedsSecret {
         tried: tried.as_deref().map(texts::key_not_enough),
     })
+}
+
+/// How the server wants its RSA signatures.
+async fn rsa_hash(handle: &client::Handle<Checker>) -> Option<HashAlg> {
+    let best = handle.best_supported_rsa_hash().await;
+    best.ok().flatten().flatten()
 }
 
 /// The password `secret`: refused only when the server says so.
@@ -474,6 +499,9 @@ where
         if ways.take(answer)? {
             return Ok(true);
         }
+        if !ways.key {
+            break;
+        }
     }
     Ok(false)
 }
@@ -491,12 +519,13 @@ fn from_agent(
     }
 }
 
-/// The connection's own key ([`SftpAuth::Key`]), opened with its passphrase when it has one.
+/// The connection's own key ([`SftpAuth::Key`]), opened with its passphrase when it has one;
+/// neither opened nor asked for when the server takes no key.
 async fn with_own_key<S: FnMut(&str)>(
     handle: &mut client::Handle<Checker>,
     at: &Endpoint,
     path: &std::path::Path,
-    rsa: Option<HashAlg>,
+    ways: &Ways,
     step: &mut S,
 ) -> Result<(), Refusal> {
     let name = file_name(path);
@@ -504,6 +533,12 @@ async fn with_own_key<S: FnMut(&str)>(
         return Err(Refusal::KeyNotFound {
             path: path.display().to_string(),
         });
+    }
+    let refused = || Refusal::Refused {
+        why: texts::key_refused(&name),
+    };
+    if !ways.key {
+        return Err(refused());
     }
     let key = match russh::keys::load_secret_key(path, None) {
         Ok(key) => key,
@@ -516,12 +551,10 @@ async fn with_own_key<S: FnMut(&str)>(
         }
     };
     step(&steps::key(&name));
-    let key = PrivateKeyWithHashAlg::new(Arc::new(key), rsa);
+    let key = PrivateKeyWithHashAlg::new(Arc::new(key), rsa_hash(handle).await);
     match handle.authenticate_publickey(at.user.as_str(), key).await {
         Ok(AuthResult::Success) => Ok(()),
-        Ok(AuthResult::Failure { .. }) => Err(Refusal::Refused {
-            why: texts::key_refused(&name),
-        }),
+        Ok(AuthResult::Failure { .. }) => Err(refused()),
         Err(_) => Err(Refusal::Unreachable),
     }
 }
@@ -541,7 +574,7 @@ mod tests {
     #[test]
     fn a_key_the_agent_does_not_sign_passes_to_the_next_and_only_a_lost_connection_stops() {
         // (review-qa's N1: an agent that would not sign stopped everything on « injoignable »)
-        let mut ways = Ways { password: true };
+        let mut ways = Ways::untold();
         let unsigned = Err(russh::AgentAuthError::Key(russh::keys::Error::AgentFailure));
         assert!(from_agent(unsigned).is_none());
         let signed = from_agent(Ok(AuthResult::Success)).expect("an answer");
@@ -549,5 +582,24 @@ mod tests {
         let lost =
             from_agent(Err(russh::AgentAuthError::Send(russh::SendError {}))).expect("an answer");
         assert_eq!(ways.take(lost), Err(Refusal::Unreachable));
+    }
+
+    #[test]
+    fn a_server_that_lists_no_way_is_still_tried_and_each_answer_says_what_is_left() {
+        let mut ways = Ways::untold();
+        let mut answered = |left: &[MethodKind]| {
+            let answer: Result<_, russh::Error> = Ok(AuthResult::Failure {
+                remaining_methods: left.into(),
+                partial_success: false,
+            });
+            assert_eq!(ways.take(answer), Ok(false));
+            (ways.key, ways.password)
+        };
+        // nothing Hold knows the name of: the keys are tried, as before
+        assert_eq!(answered(&[]), (true, false));
+        assert_eq!(answered(&[MethodKind::PublicKey]), (true, false));
+        // a key taken and not enough: then the password
+        assert_eq!(answered(&[MethodKind::Password]), (false, true));
+        assert_eq!(answered(&[MethodKind::KeyboardInteractive]), (false, false));
     }
 }

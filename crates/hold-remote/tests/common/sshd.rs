@@ -256,6 +256,21 @@ pub fn key_text(key: &PrivateKey) -> String {
     format!("ED25519 {}", key.public_key().fingerprint(HashAlg::Sha256))
 }
 
+/// Writes `key` as a key file of the tests' home, encrypted with `passphrase` if any; its path.
+pub fn key_file(name: &str, key: &PrivateKey, passphrase: Option<&str>) -> String {
+    let mut text = Vec::new();
+    match passphrase {
+        Some(phrase) => {
+            russh::keys::encode_pkcs8_pem_encrypted(key, phrase.as_bytes(), 16, &mut text)
+        }
+        None => russh::keys::encode_pkcs8_pem(key, &mut text),
+    }
+    .unwrap();
+    let path = super::home().join(".ssh").join(name);
+    std::fs::write(&path, text).unwrap();
+    path.display().to_string()
+}
+
 /// `known_hosts` at `path` without its lines for `port`.
 fn forget(path: &std::path::Path, port: u16) {
     let Ok(text) = std::fs::read_to_string(path) else {

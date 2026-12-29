@@ -31,6 +31,8 @@ pub(crate) struct Gate {
     handle: client::Handle<Checker>,
     /// The bastion's name, for the refusals.
     name: String,
+    /// `hôte:port`, for the refusals.
+    address: String,
     line: Line,
 }
 
@@ -69,6 +71,7 @@ impl Gate {
             &hop.key,
             access.secret,
         );
+        let address = address(&at.host, at.port);
         let signed = tokio::time::timeout(limit, sign_on(&at, access.trust))
             .await
             .unwrap_or(Err(Refusal::Unreachable));
@@ -76,18 +79,41 @@ impl Gate {
             Ok((handle, line)) => Ok(Self {
                 handle,
                 name: hop.name.clone(),
+                address,
                 line,
             }),
             Err(refusal) => Err(Refusal::AtBastion {
                 name: hop.name.clone(),
-                address: address(&at.host, at.port),
+                address,
                 refusal: Box::new(refusal),
             }),
         }
     }
 
+    /// Whose fault `refusal` is, met while the server behind was being opened: the bastion's,
+    /// when its session has ended meanwhile and may be what stopped it. What the bastion or the
+    /// server has said or asked stays as it is.
+    pub(crate) fn blame(&self, refusal: Refusal) -> Refusal {
+        let cut = matches!(
+            refusal,
+            Refusal::Unreachable | Refusal::Refused { .. } | Refusal::BastionCannotReach { .. }
+        );
+        let ended = self.handle.is_closed() || self.line.over.has_changed().is_err();
+        if !(cut && ended) {
+            return refusal;
+        }
+        Refusal::AtBastion {
+            name: self.name.clone(),
+            address: self.address.clone(),
+            refusal: Box::new(Refusal::Unreachable),
+        }
+    }
+
     /// A stream to `host`:`port`, as the bastion reaches it. Without a time limit: the caller
     /// gives its own.
+    ///
+    /// Either side's end closes both ways: SSH has no use for a half-closed stream. To revisit
+    /// for FTP, where the end of one way says that the file is whole.
     ///
     /// # Errors
     ///

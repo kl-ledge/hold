@@ -185,20 +185,31 @@ async fn open_within<S: FnMut(&str)>(
         }
         None => None,
     };
-    tokio::time::timeout(params.within.server, open(&params.at, gate, trust, step))
+    let opening = open(&params.at, gate.as_ref(), trust, step);
+    let opened = tokio::time::timeout(params.within.server, opening)
         .await
-        .unwrap_or(Err(Refusal::Unreachable))
+        .unwrap_or(Err(Refusal::Unreachable));
+    match opened {
+        Ok(link) => Ok(Link {
+            _gate: gate,
+            ..link
+        }),
+        Err(refusal) => Err(match &gate {
+            Some(gate) => gate.blame(refusal),
+            None => refusal,
+        }),
+    }
 }
 
 /// Connects (by `gate`, or directly without one), checks the server's key, signs in and opens
 /// the two SFTP channels.
 async fn open<S: FnMut(&str)>(
     at: &Endpoint,
-    gate: Option<Gate>,
+    gate: Option<&Gate>,
     trust: Option<&str>,
     step: &mut S,
 ) -> Result<Link, Refusal> {
-    let handle = match &gate {
+    let handle = match gate {
         Some(gate) => {
             let stream = gate.stream_to(&at.host, at.port).await?;
             // (no address: only the bastion knows the one it took. And the steps of the server
@@ -226,7 +237,8 @@ async fn open<S: FnMut(&str)>(
         list: Arc::new(list),
         transfer: Arc::new(transfer),
         home,
-        _gate: gate,
+        // (the caller's, who puts it here)
+        _gate: None,
     })
 }
 

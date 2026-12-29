@@ -15,7 +15,7 @@ use hold_engine::remote::{Access, RemoteSource, Session};
 use hold_remote::sftp::{Sftp, steps};
 use russh::client::{self, AuthResult};
 use russh::keys::PrivateKeyWithHashAlg;
-use russh::{ChannelOpenFailure, Error};
+use russh::{ChannelOpenFailure, Error, MethodKind};
 
 const PASSWORD: &str = "mot-de-passe-du-test";
 
@@ -173,6 +173,63 @@ fn a_wrong_password_is_refused() {
 
     assert_eq!(refused, Refusal::SecretRefused);
     assert_eq!(server.passwords(), ["un-autre"]);
+}
+
+/// The ways in a server announces are the only ones tried, and asked for.
+#[test]
+fn a_way_the_server_does_not_take_is_neither_tried_nor_asked_for() {
+    common::timed(|| {
+        let setup = Setup::with_password(PASSWORD);
+        let key = setup.host_key.clone();
+        let server = Sshd::start(setup);
+        trust_in_file(server.port(), &key);
+        let own = sshd::new_key();
+        let plain = sshd::key_file("cle-claire", &own, None);
+        let closed = sshd::key_file("cle-fermee", &own, Some("phrase"));
+        let with = |key: &str| {
+            let mut c = connection(server.port());
+            if let ConnectionSettings::Sftp { auth, key: k, .. } = &mut c.settings {
+                (*auth, *k) = (SftpAuth::Key, key.into());
+            }
+            let _known = common::known_hosts();
+            let mut said = Vec::new();
+            let made = Sftp.connect(&Access::direct(&c, None, None), &mut |s| {
+                said.push(s.to_string())
+            });
+            (made.err(), said.last().cloned().unwrap())
+        };
+        let refused = |why: &str| Some(Refusal::Refused { why: why.into() });
+        let checked = || steps::CHECKING_HOST.to_string();
+
+        server.set(|s| s.methods = vec![MethodKind::KeyboardInteractive]);
+        let unknown = "il demande une authentification que Hold ne connaît pas.";
+        for key in [&plain, &closed] {
+            assert_eq!(with(key), (refused(unknown), checked()));
+        }
+        assert_eq!(
+            refusal(connect(&server, PASSWORD, None)),
+            refused(unknown).unwrap()
+        );
+
+        server.set(|s| s.methods = vec![MethodKind::Password]);
+        for (key, name) in [(&plain, "cle-claire"), (&closed, "cle-fermee")] {
+            let why = format!("la clé {name} n'a pas suffi.");
+            assert_eq!(with(key), (refused(&why), checked()));
+        }
+
+        server.set(|s| s.methods = vec![MethodKind::PublicKey]);
+        assert_eq!(with(&closed).0, Some(Refusal::NeedsSecret { tried: None }));
+        assert_eq!(with(&plain).1, steps::key("cle-claire"));
+        server.set(|s| s.key = Some(own.public_key().clone()));
+        assert_eq!(with(&plain).0, None);
+        let only_keys =
+            "seules les clés SSH sont acceptées, et aucune des clés essayées n'a suffi.";
+        assert_eq!(
+            refusal(connect(&server, PASSWORD, None)),
+            refused(only_keys).unwrap()
+        );
+        assert!(server.passwords().is_empty());
+    });
 }
 
 #[test]

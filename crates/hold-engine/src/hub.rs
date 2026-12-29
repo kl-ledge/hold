@@ -2116,7 +2116,8 @@ impl Inner {
             .spawn(move || {
                 let kind = job.connection.kind();
                 let steps = me.clone();
-                // (a connection that has a bastion is refused by its source without a `hop`)
+                // (no bastion is passed yet: SFTP's source refuses a connection that has chosen
+                // one; the other kinds keep the choice as written and ignore it)
                 let trust = job.trust.as_deref();
                 let access = Access::direct(&job.connection, job.secret.as_ref(), trust);
                 let result = remote.open(&access, &mut |step| {
