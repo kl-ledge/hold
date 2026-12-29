@@ -400,6 +400,13 @@ impl Bastions {
         id
     }
 
+    /// The name of a new bastion made from its address alone: `host`, its characters allowed,
+    /// numbered when taken.
+    pub fn free_name(&self, host: &str) -> String {
+        // (no host: the address is refused, and the name with nothing to say)
+        mended_name(host, "bastion".to_string(), self.names(None))
+    }
+
     fn names(&self, except: Option<BastionId>) -> impl Iterator<Item = &str> {
         (self.list.iter())
             .filter(move |b| Some(b.id) != except)

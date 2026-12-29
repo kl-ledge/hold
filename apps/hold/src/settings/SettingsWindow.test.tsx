@@ -154,6 +154,27 @@ test.each([
   expect(container.querySelector("main")?.getAttribute("data-page")).toBe("form");
 });
 
+test("Connexions: Échap with the keyboard nowhere goes back to the list, then closes the window; Ctrl F goes to its filter", async () => {
+  const { container } = render(<SettingsWindow settings={settings} theme={theme} offered={["smb"]} />);
+  fireEvent.click(container.querySelector('[data-section="connections"]')!);
+  // (no connection: the type's step)
+  expect(screen.getByRole("radiogroup", { name: "Type de connexion" })).toBeTruthy();
+  // one title, the section's own: neither the window's nor its lead
+  expect(screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent)).toEqual(["Nouvelle connexion"]);
+  expect(container.querySelector(".hold-set-head")).toBeNull();
+  calls.length = 0;
+  fireEvent.keyDown(window, { key: "f", ctrlKey: true });
+  expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "Chercher un réglage" }));
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByRole("radiogroup", { name: "Type de connexion" })).toBeNull();
+  await act(async () => {});
+  expect(calls).not.toContain("close");
+  fireEvent.keyDown(window, { key: "f", ctrlKey: true });
+  expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "Filtrer" }));
+  await act(async () => void fireEvent.keyDown(window, { key: "Escape" }));
+  expect(calls).toContain("close");
+});
+
 test("Raccourcis clavier, Connexions and the SFTP lists keep the whole width", () => {
   const { container } = render(<SettingsWindow settings={settings} theme={theme} offered={["smb", "sftp"]} keptOld={[]} unsent={[]} />);
   const page = (id: string) => {
@@ -776,7 +797,7 @@ test("Affichage › Étiquettes: the six names under the block's title; the tags
 test("the drives' window asks for Connexions: the window opens there, on a new connection, and says it went", async () => {
   render(<SettingsWindow settings={{ ...settings, go: { seq: 3, to: { kind: "new" } } }} theme={theme} offered={["smb"]} />);
   await act(async () => {});
-  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Connexions");
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Nouvelle connexion");
   expect(screen.getByRole("status").textContent).toBe("Choisissez un type : 1 ou un clic.");
   expect(calls).toContain("went 3");
   // (the window's own bottom line gives way to the form's)

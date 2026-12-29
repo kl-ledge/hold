@@ -125,11 +125,14 @@ pub async fn s3_bucket_region(bucket: String) -> Option<String> {
         .flatten()
 }
 
-/// Connection `id` as `settings.json` writes it, for Paramètres › Connexions' form; `None` for
-/// a connection gone. Never a secret.
+/// Connection `id` as `settings.json` writes it, for Paramètres › Connexions' form, after the
+/// changes already queued; `None` for a connection gone. Never a secret.
 #[tauri::command]
 pub async fn connection_form(app: AppHandle, id: ConnectionId) -> Option<serde_json::Value> {
-    hub(&app).connection_form(id)
+    tauri::async_runtime::spawn_blocking(move || hub(&app).connection_form(id))
+        .await
+        .ok()
+        .flatten()
 }
 
 /// « Créer »: `form`, a connection as `settings.json` writes it without its `id`, saved, and
@@ -212,18 +215,35 @@ pub fn connection_place(app: AppHandle, id: ConnectionId, group: Option<String>,
     });
 }
 
-/// « Nouveau groupe », right after the group `after` (last when `None`): `Ok` with its name
-/// as kept, or the refusal under the field.
+/// « Nouveau dossier » in `parent` (`None`: the root): its path, empty if the hub went.
 #[tauri::command]
-pub async fn connection_group_add(
+pub async fn connection_folder_create(app: AppHandle, parent: Option<String>) -> String {
+    tauri::async_runtime::spawn_blocking(move || {
+        hub(&app).ask(move |core| {
+            (
+                core.connection_folder_create(parent.as_deref()),
+                Effects::default(),
+            )
+        })
+    })
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or_default()
+}
+
+/// « Renommer » the folder `path` to `name`: `Ok` with its new path, or the refusal under the
+/// field.
+#[tauri::command]
+pub async fn connection_folder_rename(
     app: AppHandle,
+    path: String,
     name: String,
-    after: Option<String>,
 ) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         hub(&app).ask(move |core| {
             (
-                core.connection_group_add(&name, after.as_deref()),
+                core.connection_folder_rename(&path, &name),
                 Effects::default(),
             )
         })
@@ -234,29 +254,38 @@ pub async fn connection_group_add(
     .unwrap_or_else(|| Err(String::new()))
 }
 
-/// « Renommer » group `old` to `new`: `Ok`, or the refusal under the field.
+/// The folder `path` into `parent` (`None`: the root): its new path, `None` when refused.
 #[tauri::command]
-pub async fn connection_group_rename(
+pub async fn connection_folder_move(
     app: AppHandle,
-    old: String,
-    new: String,
-) -> Result<(), String> {
+    path: String,
+    parent: Option<String>,
+) -> Option<String> {
     tauri::async_runtime::spawn_blocking(move || {
-        hub(&app).ask(move |core| (core.connection_group_rename(&old, &new), Effects::default()))
+        hub(&app).ask(move |core| {
+            (
+                core.connection_folder_move(&path, parent.as_deref()),
+                Effects::default(),
+            )
+        })
     })
     .await
     .ok()
     .flatten()
-    .unwrap_or_else(|| Err(String::new()))
+    .flatten()
 }
 
-/// « Supprimer le groupe »: its connections go among those without one.
+/// « Supprimer le dossier »: what is inside goes up to its parent. Answers once it is done: the
+/// view's folds follow then. The view asks it after its intents, a connection dropped among them.
 #[tauri::command]
-pub fn connection_group_remove(app: AppHandle, name: String) {
-    hub(&app).intent(move |core| {
-        core.connection_group_remove(&name);
-        Effects::default()
-    });
+pub async fn connection_folder_remove(app: AppHandle, path: String) {
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        hub(&app).ask(move |core| {
+            core.connection_folder_remove(&path);
+            ((), Effects::default())
+        })
+    })
+    .await;
 }
 
 /// « Tester » in the form: `form` tried as it is, with `password` typed, else the secret kept.

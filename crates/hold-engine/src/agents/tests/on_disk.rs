@@ -588,11 +588,12 @@ fn mirrored_once_allowed_then_undone() {
         core.agent_approve(id, true)
     });
     let op = r.agent.operation(id, 60);
-    assert_eq!(
-        r.names("d"),
-        ["a.txt", "b.txt", "change.txt", "neuf"],
-        "{op:?}"
-    );
+    // what changed since the question stays, and is named
+    let after = ["a.txt", "b.txt", "change.txt", "neuf", "rempli"];
+    assert_eq!(r.names("d"), after, "{op:?}");
+    let mut named: Vec<_> = op.errors.iter().map(|e| &*e.name).collect();
+    named.sort_unstable();
+    assert_eq!(named, ["change.txt", "rempli"], "{op:?}");
     assert_eq!(r.read(r"d\a.txt").as_deref(), Some("nouveau"));
     assert_eq!(r.read(r"d\b.txt").as_deref(), Some("nouveau"));
     assert_eq!(r.read(r"d\neuf\x.txt").as_deref(), Some("x"));

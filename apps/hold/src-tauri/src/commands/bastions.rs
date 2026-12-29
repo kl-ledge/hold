@@ -49,6 +49,16 @@ pub async fn bastion_create(
         .flatten()
 }
 
+/// « Créer le bastion… » in a connection's form: a bastion made from `address` alone, with the
+/// SSH agent; `settings.json` is written before the answer. `None`: the hub went.
+#[tauri::command]
+pub async fn bastion_create_from(app: AppHandle, address: String) -> Option<BastionAnswer> {
+    tauri::async_runtime::spawn_blocking(move || hub(&app).bastion_create_from(address))
+        .await
+        .ok()
+        .flatten()
+}
+
 /// « Appliquer » on bastion `id`: the result line, or the refusals under the fields; `password`
 /// as at « Ajouter ».
 #[tauri::command]

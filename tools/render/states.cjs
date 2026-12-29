@@ -1945,8 +1945,8 @@ LOT6["reglages-non-renvoyees-etats"] = (s) =>
   ]);
 LOT6["reglages-type"] = reglages;
 LOT6["reglages-nouvelle-smb"] = reglages;
-// without any connection (owner, mockup connexions-vide): A, the type's step opens by itself; B, after « Annuler ». The
-// four kinds offered, as in the mockup's captures (docs/mockups/sources-distantes/connexions-vide/captures)
+// without any connection (owner, mockup connexions-vide): the type's step opens by itself (after « Annuler », the state
+// `reglages-connexions-vide`). The four kinds offered, as in the mockup's captures (docs/mockups/sources-distantes/connexions-vide/captures)
 LOT6["reglages-vide"] = (s) => {
   reglages(s);
   s.offeredKinds = ["smb", "s3", "sftp", "ftp"];
@@ -1959,8 +1959,8 @@ LOT6["reglages-nouvelle-smb-720-agrandi"] = (s) => {
   reglages(s);
   s.theme.uiScale = 125;
 };
-// the bastions (docs/mockups/sources-distantes/bastions/index.html, its scenes): « Passer par », « Ajouter un bastion », its
-// test's questions, a bastion at right, the section folded; each at 1280, 760 and 680 px. (mockup.cjs draws templates only: open that page)
+// the bastions (docs/mockups/sources-distantes/bastions/index.html, its scenes; the field « Bastion », mockup
+// `reglages-connexions`, #A.3.p): the field, « Ajouter un bastion », its test's questions, a bastion's page; each at 1280, 760 and 680 px. (mockup.cjs draws templates only: open that page)
 LOT6["reglages-bastions"] = (s) => {
   reglages(s);
   s.offeredKinds = ["smb", "s3", "sftp", "ftp"];
@@ -1985,8 +1985,8 @@ LOT6["reglages-bastions"] = (s) => {
       conn("c5", "photos", "Perso", "s3://photos-exemple"),
     ],
     bastions: [
-      { id: "b1", name: "Bastion prod", address: "alice@bastion.exemple.fr", usedBy: ["c2"] },
-      { id: "b2", name: "Bastion test", address: "alice@198.51.100.7:2222", usedBy: [] },
+      { id: "b1", name: "Bastion prod", address: "alice@bastion.exemple.fr", auth: "key", usedBy: ["c2"] },
+      { id: "b2", name: "Bastion test", address: "alice@198.51.100.7:2222", auth: "agent", usedBy: [] },
     ],
   };
   const form = (id, name, group, user, host) => ({
@@ -2014,15 +2014,113 @@ LOT6["reglages-bastions"] = (s) => {
   };
   s.bastionDelete = { kind: "used", names: ["srv-rapports"] };
 };
-// (a bastion gone: Rust's line under « Passer par », tools/render/window.cjs)
+// Connexions' list with nested folders (mockup `reglages-connexions`, #A.3), at the plan's four sizes
+LOT6["reglages-connexions"] = (s) => {
+  LOT6["reglages-bastions"](s);
+  const conn = (id, name, group, address, via = null) => ({
+    ...s.connections.list[0],
+    id,
+    name,
+    kind: address.startsWith("s3:") ? "s3" : "sftp",
+    group,
+    address,
+    via,
+  });
+  s.connections.list = [
+    conn("c1", "srv-interne", "Travail/Serveurs", "deploy@srv-interne.exemple.lan", "Bastion prod"),
+    conn("c2", "srv-rapports", "Travail/Serveurs", "alice@srv-rapports.exemple.lan", "Bastion prod"),
+    conn("c3", "vps-prod", "Travail/Serveurs", "deploy@vps-prod.exemple.fr"),
+    conn("c6", "documents-prod", "Travail/Documents/Production", "s3://documents-prod"),
+    conn("c7", "archives-prod", "Travail/Documents/Production", "s3://archives-prod"),
+    conn("c8", "documents-recette", "Travail/Documents/Recette", "s3://documents-recette"),
+    conn("c4", "labo", "Perso", "labo", "Bastion introuvable"),
+    conn("c5", "photos", "Perso", "s3://photos-exemple"),
+    // (names that leave less and less place: the bastion goes, then the kind, then the name is cut)
+    conn("c9", "serveur-de-sauvegarde-des-documents-1", "Perso", "alice@sauvegarde.exemple.lan", "Bastion prod"),
+    conn("c10", "serveur-de-sauvegarde-des-documents-de-recette-01", "Perso", "alice@sauvegarde.exemple.lan", "Bastion prod"),
+    conn("c11", "serveur-de-sauvegarde-des-documents-de-recette-pour-alice-et-bob", "Perso", "alice@sauvegarde.exemple.lan", "Bastion prod"),
+  ];
+  s.connections.groups = [
+    "Travail",
+    "Travail/Serveurs",
+    "Travail/Documents",
+    "Travail/Documents/Production",
+    "Travail/Documents/Recette",
+    "Travail/Anciens",
+    "Perso",
+  ];
+  s.connections.bastions[0].usedBy = ["c1", "c2", "c9", "c10", "c11"];
+  s.connectionForms.c2.group = "Travail/Serveurs";
+  s.folderRefusal = "Un dossier porte déjà ce nom.";
+};
+const folderMenu = ['[aria-label="Autres actions sur Travail / Documents / Production"]'];
+const folderName = [folderMenu, ['[role="menuitem"] >> text="Renommer"']];
+const connexionsScenes = {
+  liste: { steps: [] },
+  filtre: { steps: [['[placeholder="Nom, adresse, dossier ou bastion"]', "zzz"]] },
+  fin: { scrollEnd: ".hold-conn-scroll" },
+  page: { steps: [['[data-id="c2"]']] },
+  menu: { steps: [folderMenu] },
+  deplacer: { steps: [folderMenu, ['[role="menuitem"] >> text="Déplacer vers…"']] },
+  nom: { steps: folderName },
+  refus: { steps: [...folderName, ['[aria-label="Nom du dossier"]', "recette"], ['[aria-label="Nom du dossier"]', { press: "Enter" }]] },
+};
+for (const [name, settingsAct] of Object.entries(connexionsScenes))
+  for (const size of [
+    [1280, 800],
+    [1000, 800],
+    [760, 800],
+    [720, 420],
+  ])
+    STATES.push({
+      name: `reglages-connexions-${name}-${size.join("x")}`,
+      state: "normal",
+      ops6: "reglages-connexions",
+      settingsSection: "Connexions",
+      settingsAct,
+      size,
+    });
+// without any connection, after « Annuler » on the type's step: the list, empty
+for (const size of [
+  [1280, 800],
+  [1000, 800],
+  [760, 800],
+  [720, 420],
+])
+  STATES.push({
+    name: `reglages-connexions-vide-${size.join("x")}`,
+    state: "normal",
+    ops6: "reglages-vide",
+    settingsSection: "Connexions",
+    settingsAct: { click: ".hold-conn-actions .hold-conn-button:not([data-primary])" },
+    size,
+  });
+// a connection's page, its two cards (mockup `reglages-connexions`, #A.3.p); « dossiers », the folders « Dossier » suggests
+for (const [name, from, row, list] of [
+  ["sftp", "reglages-sftp", "c1"],
+  ["ftp", "reglages-ftp", "c5"],
+  ["s3", "reglages-s3", "c4"],
+  ["smb", "reglages-smb", "c6"],
+  ["dossiers", "reglages-sftp", "c1", true],
+])
+  // (at 1280 × 800, a type's page is the state `reglages-<type>`)
+  for (const size of [
+    [1280, 800],
+    [720, 420],
+  ].slice(list ? 0 : 1))
+    STATES.push({
+      name: `reglages-fiche-${name}-${size.join("x")}`,
+      state: "normal",
+      ops6: from,
+      settingsSection: "Connexions",
+      settingsAct: { steps: [[`[data-id="${row}"]`], ...(list ? [['[role="combobox"][aria-label="Dossier"]']] : [])] },
+      size,
+    });
+// (a bastion gone: Rust's line under « Bastion », tools/render/window.cjs)
 LOT6["reglages-bastions-introuvable"] = (s) => {
   LOT6["reglages-bastions"](s);
   s.connections.list[2] = { ...s.connections.list[2], name: "srv-perdu", via: "Bastion introuvable" };
   s.connectionForms.c3 = { ...s.connectionForms.c1, id: "c3", name: "srv-perdu", host: "srv-perdu.exemple.lan", bastion: "b9" };
-};
-LOT6["reglages-bastions-replies"] = (s) => {
-  LOT6["reglages-bastions"](s);
-  s.connections.bastionsFolded = true;
 };
 LOT6["reglages-bastions-vide"] = (s) => {
   LOT6["reglages-bastions"](s);
@@ -2035,8 +2133,9 @@ LOT6["reglages-bastions-libre"] = (s) => {
 LOT6["reglages-bastions-six"] = (s) => {
   LOT6["reglages-bastions"](s);
   for (const n of [3, 4, 5, 6]) {
-    const b = { id: `b${n}`, name: `Bastion ${n}`, address: `alice@203.0.113.${n}` };
-    s.connections.bastions.push({ ...b, usedBy: [] });
+    const b = { id: `b${n}`, name: `Bastion ${n}`, address: `alice@203.0.113.${n}`, auth: "agent" };
+    // (the third leads to several connections)
+    s.connections.bastions.push({ ...b, usedBy: n === 3 ? ["c1", "c3", "c4", "c5"] : [] });
     s.bastionForms[b.id] = { ...s.bastionForms.b2, ...b };
   }
 };
@@ -2078,20 +2177,31 @@ const bastionScenes = () => {
     field: true,
     confirm: "Continuer",
   });
-  const via = '.hold-conn-form [aria-haspopup="menu"]';
+  // (each scene starts from the list: srv-interne's page, or the bastions' tab)
+  const c1 = ['[data-id="c1"]'];
+  const tab = ["text=/^Bastions · /"];
+  const via = '[role="combobox"][aria-label="Bastion"]';
+  const typed = (text) => [via, text];
+  const NEW = "alice@192.0.2.8";
   const dialog = ".hold-bast-dialog";
   const add = (key) => [
-    [via],
-    ["text=Ajouter un bastion…"],
+    tab,
+    [".hold-bast-add"],
     [`${dialog} [aria-label="Nom"]`, "Bastion client"],
     [`${dialog} [aria-label="Adresse"]`, "alice@203.0.113.20"],
     ...(key ? [[`${dialog} >> text="Clé"`], [`${dialog} [aria-label="Clé"]`, "~/.ssh/id_client"]] : []),
   ];
   const testing = [...add(true), [`${dialog} >> text="Tester"`]];
   const asked = (question) => ({ bastionTrial: { trial: busy, question } });
-  const b1 = '.hold-bast [data-id="b1"]';
+  const b1 = ['.hold-bast [data-id="b1"]'];
   const scenes = {
-    choisir: { act: { steps: [[via]] } },
+    direct: { act: { steps: [c1] } },
+    choisir: { act: { steps: [c1, [via]] } },
+    creer: { act: { steps: [c1, typed(NEW)] } },
+    cree: { act: { steps: [c1, typed(NEW), [via, { press: "Enter" }]] } },
+    // (left with the text in it: « Tester » gives it the keyboard back)
+    attente: { act: { steps: [c1, typed(NEW), ['.hold-conn-bar >> text="Tester"']] } },
+    inconnu: { act: { steps: [c1, typed("rebond")] } },
     ajouter: { act: { steps: add(false) } },
     empreinte: { act: { steps: testing, connections: asked(hostNew) } },
     phrase: { act: { steps: testing, connections: asked(secret) } },
@@ -2105,13 +2215,13 @@ const bastionScenes = () => {
     },
     choisi: {
       act: {
-        steps: [[via], [".hold-via-menu >> text=Bastion prod"]],
+        steps: [c1, [via], [".hold-combo-menu >> text=Bastion prod"]],
         connections: { trial: { button: "Tester", busy: false, line: line("Connexion réussie en 0,2 s."), failed: false } },
       },
     },
     echec: {
       act: {
-        steps: [[via], [".hold-via-menu >> text=Bastion test"]],
+        steps: [c1, [via], [".hold-combo-menu >> text=Bastion test"]],
         connections: {
           trial: {
             button: "Tester",
@@ -2122,27 +2232,39 @@ const bastionScenes = () => {
         },
       },
     },
-    gerer: { act: { steps: [[b1]] } },
-    replie: { ops: "reglages-bastions-replies", act: { steps: [] } },
-    supprimer: { act: { steps: [[b1], [".hold-conn-head >> text=Supprimer…"]] } },
-    "supprimer-libre": { ops: "reglages-bastions-libre", act: { steps: [['.hold-bast [data-id="b2"]'], [".hold-conn-head >> text=Supprimer…"]] } },
+    gerer: { act: { steps: [tab, b1] } },
+    supprimer: { act: { steps: [tab, b1, [".hold-conn-head >> text=Supprimer…"]] } },
+    "supprimer-libre": {
+      ops: "reglages-bastions-libre",
+      act: { steps: [tab, ['.hold-bast [data-id="b2"]'], [".hold-conn-head >> text=Supprimer…"]] },
+    },
     config: { act: { steps: [['[data-id="c4"]']] } },
     // (the drives' window asks for a new connection, `go`, over the test's question)
     "quitter-question": {
-      act: { steps: [[".hold-conn-title", "srv-interne 2"], ...testing], connections: asked(hostNew), go: { seq: 1, to: { kind: "new" } } },
+      act: {
+        steps: [tab, ['.hold-bast [data-id="b2"]'], ['.hold-conn-page [aria-label="Nom"]', "Bastion essai"], ['.hold-conn-page >> text="Tester"']],
+        connections: asked(hostNew),
+        go: { seq: 1, to: { kind: "new" } },
+      },
     },
     introuvable: { ops: "reglages-bastions-introuvable", act: { steps: [['[data-id="c3"]']] } },
-    vide: { ops: "reglages-bastions-vide", act: { steps: [] } },
-    six: { ops: "reglages-bastions-six", act: { steps: [['.hold-bast [data-id="b5"]']] } },
+    vide: { ops: "reglages-bastions-vide", act: { steps: [tab] } },
+    liste: { act: { steps: [tab] } },
+    six: { ops: "reglages-bastions-six", act: { steps: [tab] } },
   };
   return Object.entries(scenes).flatMap(([name, { ops = "reglages-bastions", act }]) =>
-    [1280, 760, 680].map((width) => ({
-      name: `reglages-bastions-${name}${width === 1280 ? "" : `-${width}`}`,
+    [
+      [1280, 800],
+      [760, 800],
+      [680, 800],
+      [720, 420],
+    ].map(([width, height]) => ({
+      name: `reglages-bastions-${name}${width === 1280 ? "" : height === 800 ? `-${width}` : `-${width}x${height}`}`,
       state: "normal",
       ops6: ops,
       settingsSection: "Connexions",
       settingsAct: act,
-      size: [width, 800],
+      size: [width, height],
     })),
   );
 };
@@ -2222,14 +2344,7 @@ STATES.push(
     settingsAct: { click: ".hold-conn-new" },
     mockup: { file: "sources-distantes/Reglages.dc.html", props: { scene: "type" }, themes: true },
   },
-  { name: "reglages-vide-a", state: "normal", ops6: "reglages-vide", settingsSection: "Connexions" },
-  {
-    name: "reglages-vide-b",
-    state: "normal",
-    ops6: "reglages-vide",
-    settingsSection: "Connexions",
-    settingsAct: { click: ".hold-conn-actions .hold-conn-button:not([data-primary])" },
-  },
+  { name: "reglages-vide", state: "normal", ops6: "reglages-vide", settingsSection: "Connexions" },
   // under 760 px of height: the form scrolls, its bottom line stays (spec)
   {
     name: "reglages-smb-1180x720",

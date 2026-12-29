@@ -4,14 +4,18 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 ## Unreleased
 
-S3 and FTP connections can go through an SSH bastion, FTP through the PC's proxy too, and agents compare folders and synchronise them with your yes, find duplicates, test archives and use the colour tags.
+The settings are laid out anew, connections are kept in nested folders, S3 and FTP connections can go through an SSH bastion, FTP through the PC's proxy too, and agents compare folders and synchronise them with your yes, find duplicates, test archives and use the colour tags.
 
-Tried: the tests on Linux and on Windows, some of them on a real disk. S3 and FTP through a real OpenSSH bastion, in containers. Not tried with a real agent, on a real WSL folder, nor with OneDrive; nor a bucket or an FTP server behind a bastion or a proxy by hand in Hold's window.
+Tried: the tests on Linux and on Windows, some of them on a real disk. S3 and FTP through a real OpenSSH bastion, in containers. Not tried with a real agent, on a real WSL folder, nor with OneDrive; nor a bucket or an FTP server behind a bastion or a proxy by hand in Hold's window. The new settings and connections were compared with their mockup in pictures of the built views, not used by hand in Hold's window.
 
 ### Features
 
-- « Passer par » in an S3 connection: a bucket that only a private network reaches opens through one of the bastions of Paramètres › Connexions. Every request to the service goes through it, never directly nor through the PC's proxy; signing in to an AWS account (SSO) goes as before. The secret key kept stays kept when the bastion changes
-- « Passer par » in an FTP connection too: its commands and its files go through the bastion, in passive mode
+- Paramètres: the sections are grouped by family, and the settings of a page sit in cards. No setting changes
+- Paramètres › Connexions: a list over the whole width, filtered as you type, and a page for each connection
+- connections are kept in folders and subfolders: « Nouveau dossier », a folder's menu, or dragging. Removing a folder removes no connection: what it holds goes up one level. The connections' folders show in the drives' menu and the sidebar too
+- « Bastion » replaces « Passer par »: one field, where you pick a bastion or type `utilisateur@serveur` to make one. The bastions have their own tab
+- « Bastion » in an S3 connection: a bucket that only a private network reaches opens through one of the bastions of Paramètres › Connexions. Every request to the service goes through it, never directly nor through the PC's proxy; signing in to an AWS account (SSO) goes as before. The secret key kept stays kept when the bastion changes
+- « Bastion » in an FTP connection too: its commands and its files go through the bastion, in passive mode
 - « Proxy » in an FTP connection: « Celui du PC » goes through the HTTP proxy of `HTTPS_PROXY`. Many proxies let the connection through and not the transfers, whose ports change: Hold tries one as it connects, and says so
 - agents: `compare_folders` compares two folders, by size and date, or by contents if asked; `find_duplicates` finds the files with the same content and the room to gain, and removes nothing. Both go on in Hold when they last longer than a call. An agent already open must be started again after the update
 - agents: `test_archive` reads a whole archive and says whether it is good, or what the format does not let it prove; `tags` reads the colour tags, and adds or takes them off when asked
