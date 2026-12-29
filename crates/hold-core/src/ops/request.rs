@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use super::flat_copy::FromFlat;
 use super::pack::PackFormat;
 use crate::path;
 
@@ -113,6 +114,9 @@ pub enum Work {
         /// `dest` can only be a folder: typed with a final `\\`, or the other pane's. A file
         /// there is then no name to take: the operation is refused.
         folder: bool,
+        /// The flat view the sources come from: each goes to the folder it says, and the second of
+        /// a name asks ([`FromFlat::parts`]). `dest` is then always a folder.
+        flat: Option<FromFlat>,
         /// The rule when a file exists.
         on_conflict: OnConflict,
         /// The conflicts answered, by the path of the file that existed: given again when

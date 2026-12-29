@@ -121,6 +121,7 @@ fn transfer(mode: Mode, from: PathBuf, name: &str, dest: PathBuf, rule: OnConfli
         on_conflict: rule,
         answers: Vec::new(),
         asked: Vec::new(),
+        flat: None,
     }
 }
 
@@ -508,6 +509,7 @@ fn a_folder_is_sent_with_what_it_holds() {
         on_conflict: OnConflict::Ask,
         answers: Vec::new(),
         asked: Vec::new(),
+        flat: None,
     };
     let outcome = s.ops.run(&work, &ctl());
     assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
@@ -637,6 +639,7 @@ fn a_skipped_file_does_not_stop_the_folders_after_it() {
         on_conflict: OnConflict::Skip,
         answers: Vec::new(),
         asked: Vec::new(),
+        flat: None,
     };
     let outcome = s.ops.run(&work, &ctl());
     assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
@@ -1382,4 +1385,79 @@ fn an_agents_replace_on_a_server_that_overwrites_shows_the_conflict() {
     );
     assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
     assert_eq!(s.server.file("/srv/a.txt").unwrap(), b"there");
+}
+
+/// Files of a flat view (Ctrl B) sent to a server: with « Garder les sous-dossiers », each in
+/// its own subfolder, made there, and one Ctrl Z takes them all back; without it, all in one
+/// folder, the second of a name asked about.
+#[test]
+fn the_files_of_a_flat_view_go_to_their_folders_on_a_server() {
+    use hold_core::ops::FromFlat;
+    let s = setup();
+    let root = scratch_dir("flat");
+    let mut sources = Vec::new();
+    for dir in ["a", "c"] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+        let path = root.join(dir).join("x.txt");
+        fs::write(&path, dir).unwrap();
+        sources.push(Source {
+            path,
+            name: "x.txt".into(),
+            is_dir: false,
+        });
+    }
+    // (the disk's paths are Windows' for the subfolders: told by `FromFlat` in hold-core; here,
+    // a server's folder gives each its own)
+    let work = |keep| Work::Transfer {
+        mode: Mode::Copy,
+        sources: sources.clone(),
+        dest: at("/srv/neuf"),
+        folder: true,
+        on_conflict: OnConflict::Ask,
+        answers: Vec::new(),
+        asked: Vec::new(),
+        flat: Some(FromFlat {
+            root: root.clone(),
+            keep,
+        }),
+    };
+    // unchecked: one question, for the second
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let told = asked.clone();
+    let ctl = OpCtl::answering(move |list| {
+        told.lock().unwrap().push(list.len());
+        list.iter()
+            .map(|c| (hold_core::path::join(&c.folder, &c.name), Resolve::KeepBoth))
+            .collect()
+    });
+    let out = s.ops.run(&work(false), &ctl);
+    assert!(out.failed.is_empty() && out.fatal.is_none(), "{out:?}");
+    assert_eq!(*asked.lock().unwrap(), [1]);
+    assert_eq!(s.server.file("/srv/neuf/x.txt").unwrap(), b"a");
+    assert_eq!(s.server.file("/srv/neuf/x (2).txt").unwrap(), b"c");
+    // Ctrl Z: the files, then the folder it made
+    let steps = hold_core::ops::undo::inverse(&out.done, &out.seen);
+    let undo = s
+        .ops
+        .run(&Work::Steps(steps), &OpCtl::answering(|_| Vec::new()));
+    assert!(undo.failed.is_empty() && undo.changed == 0, "{undo:?}");
+    assert!(
+        !s.server.paths().iter().any(|p| p.starts_with("/srv/neuf")),
+        "{:?}",
+        s.server.paths()
+    );
+}
+
+/// The folders between the destination and a file's own are made one by one, and told.
+#[test]
+fn the_folders_missing_are_told_from_the_highest() {
+    let s = setup();
+    let made = folders_made(&s.ops, &at("/srv"), &at("/srv/2025/Énergie")).unwrap();
+    let paths: Vec<PathBuf> = made.into_iter().map(|(p, _)| p).collect();
+    assert_eq!(paths, [at("/srv/2025"), at("/srv/2025/Énergie")]);
+    assert!(
+        folders_made(&s.ops, &at("/srv"), &at("/srv/2025/Énergie"))
+            .unwrap()
+            .is_empty()
+    );
 }

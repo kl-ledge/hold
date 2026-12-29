@@ -155,6 +155,7 @@ test("the operation window's own waits hold behind an intent unanswered: the for
     danger: false,
     note: null,
     names: [],
+    flat: null,
     id: 7,
     shown: 7,
   };

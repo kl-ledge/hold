@@ -368,6 +368,7 @@ fn an_agent_s_copy_runs_out_of_sight() {
             on_conflict: OnConflict::Ask,
             answers: Vec::new(),
             asked: Vec::new(),
+            flat: None,
         };
         core.agent_start(agent, work, true).1
     });
@@ -401,6 +402,7 @@ fn agent_copy(r: &Rig) -> OpId {
             on_conflict: OnConflict::Ask,
             answers: Vec::new(),
             asked: Vec::new(),
+            flat: None,
         };
         core.agent_start(agent, work, true).1
     });

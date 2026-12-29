@@ -273,6 +273,7 @@ impl Core {
             note: None,
             names: Vec::new(),
             limit: None,
+            flat: None,
             id: ask.shown,
             shown: ask.shown,
         })

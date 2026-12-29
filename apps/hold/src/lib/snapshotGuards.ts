@@ -28,6 +28,7 @@ import type {
   Crumb,
   CutCard,
   DialogView,
+  FlatCopyView,
   DriveView,
   BastionTrialView,
   BastionView,
@@ -1138,6 +1139,16 @@ const DIALOG_KINDS: readonly unknown[] = [
 const PACK_FORMATS: readonly unknown[] = ["zip", "sevenZ", "tarGz", "tarZst"];
 const ON_CONFLICTS: readonly unknown[] = ["ask", "replace", "skip", "keepBoth"];
 
+const isFlatCopy = (value: unknown): value is FlatCopyView =>
+  isRecord(value) &&
+  typeof value.keep === "boolean" &&
+  typeof value.help === "string" &&
+  Array.isArray(value.files) &&
+  value.files.every((f) => isRecord(f) && typeof f.name === "string" && typeof f.folder === "string") &&
+  isNullableString(value.more) &&
+  isNullableString(value.twins) &&
+  typeof value.undo === "string";
+
 function isDialog(value: unknown): value is DialogView {
   return (
     isRecord(value) &&
@@ -1163,6 +1174,7 @@ function isDialog(value: unknown): value is DialogView {
     typeof value.danger === "boolean" &&
     isNullableString(value.note) &&
     isStrings(value.names) &&
+    (value.flat === null || isFlatCopy(value.flat)) &&
     typeof value.id === "number" &&
     typeof value.shown === "number"
   );

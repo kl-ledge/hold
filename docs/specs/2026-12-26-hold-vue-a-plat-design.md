@@ -111,6 +111,10 @@ Retenues par pilot-lead le 2026-12-26 à 10:52Z, sauf mention contraire.
 
 12. **L'état vide dit les dossiers qui n'ont pas pu être lus** (tranché par pilot-lead le 26/12, sur recommandation de design-ux, PR 3). Les dossiers sautés ne comptent pas parmi les sous-dossiers : sans réserve, « ne contient aucun fichier » affirmerait ce que Hold n'a pas pu lire. Seulement si des dossiers ont été sautés, une deuxième phrase suit celle de l'état vide, qui reste telle quelle : « 2 dossiers n'ont pas pu être lus. », « 1 dossier n'a pas pu être lu. ». Écarté : « ne contient aucun fichier lisible », qui changeait la phrase validée.
 
+13. **Deux fichiers de même nom se copient l'un après l'autre** (PR 4). Dans une seule passe, la copie gardait le second à côté du premier (`contrat (2).pdf`) sans rien demander, alors que la fenêtre annonce la question. La copie d'une vue à plat se découpe donc en passes sans nom en double, dans une seule opération, que `Ctrl Z` défait d'un coup : la question vient pour le second, une fois le premier arrivé. « Remplacer » choisi d'avance vaut pour ce qui était déjà dans le dossier, jamais pour le fichier que la même copie vient d'y mettre : le second est alors gardé à côté. Déplacé, le premier serait perdu. Écarté : changer la règle de toutes les copies.
+
+14. **La fenêtre de copie garde son champ et « Si un fichier existe »** (PR 4). La maquette montre la destination en texte et n'a pas ce choix ; la spec demande « la fenêtre habituelle ». Au-delà de 100 fichiers, la liste nomme les 100 premiers, puis dit « et 1 148 autres fichiers ». Avec « Garder les sous-dossiers », la destination est toujours un dossier. Vers le dossier de départ lui-même, F5 fait des copies à côté des originaux et F6 est refusé, comme dans un dossier. Vers une archive, la case n'est pas proposée.
+
 ## Laissé à l'équipe
 
 La forme de l'état dans l'instantané, le parcours (celui de la recherche avancée, décision 10), le découpage exact en PR et les tests. Les règles d'`AGENTS.md` valent : l'état est dans le processus Rust, et le fil de la fenêtre ne fait ni disque ni réseau.

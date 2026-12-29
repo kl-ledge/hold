@@ -25,6 +25,7 @@ const dialog = (over: Partial<DialogView> = {}, user = ""): Asked => ({
   danger: false,
   note: "Hold les passe à Windows.",
   names: [],
+  flat: null,
   id: 4,
   shown: 4,
   ...over,
