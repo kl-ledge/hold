@@ -5,6 +5,9 @@
  *
  * It also stamps its events with `Date.now()`, when a browser counts from the page's start as `performance.now()` does.
  *
+ * Nor does it play media: its `play()` returns nothing, when a browser's returns a promise, which the clips of « Quoi de neuf »
+ * wait for. A player that starts at once stands in; a test that looks at the playing stubs its own.
+ *
  * The views' tests look at what each gesture sends, at once: there an intent does not wait for the answer to the one before it.
  * What needs the real order takes it back (`vi.unmock`, `lib/intentOrder.test.tsx`).
  */
@@ -33,4 +36,8 @@ if (typeof window !== "undefined" && typeof window.matchMedia !== "function") {
 }
 if (typeof window !== "undefined") {
   Object.defineProperty(window.Event.prototype, "timeStamp", { configurable: true, get: () => performance.now() });
+}
+if (typeof HTMLMediaElement !== "undefined") {
+  HTMLMediaElement.prototype.play = () => Promise.resolve();
+  HTMLMediaElement.prototype.pause = () => {};
 }
