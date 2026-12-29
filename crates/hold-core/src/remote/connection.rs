@@ -688,8 +688,6 @@ pub enum Field {
     Group,
     /// « Adresse » of a bastion, its host and port in one.
     Address,
-    /// « Clé » of a bastion.
-    Key,
 }
 
 /// A refusal under a field, the form staying open.

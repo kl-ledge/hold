@@ -31,11 +31,13 @@ fn empty(config: &'static str) -> (Core, Arc<MemoryStore>) {
         secrets: store.clone(),
         offered: &[RemoteKind::Sftp],
         ssh_config: Arc::new(move || config.to_string()),
-        known_key: Arc::new(|host, port| {
-            (host == "203.0.113.20" && port == 2222).then(|| KnownKey {
+        known_key: Arc::new(|host, port| match (host, port) {
+            ("203.0.113.20", 2222) => KnownKey::Trusted {
                 key: KEY.into(),
                 file: r"C:\Users\Alice\.ssh\known_hosts".into(),
-            })
+            },
+            ("illisible.exemple.fr", _) => KnownKey::Unreadable,
+            _ => KnownKey::NotMet,
         }),
         ..Env::plain()
     };
@@ -290,7 +292,6 @@ fn nothing_is_tried_behind_another_bastion_or_without_an_address() {
             "Le ProxyJump de Bastion client dans ~/.ssh/config n'est pas lisible.",
         ),
         (with(client(), "address", " "), "Indiquez son adresse."),
-        (with(client(), "key", ""), "Indiquez sa clé."),
     ] {
         let (mut core, _) = empty(config);
         let fx = core.bastion_test(draft(&form), None);
@@ -339,6 +340,14 @@ fn a_secret_typed_in_the_test_is_kept_only_on_save() {
     let (mut core, store) = empty("");
     passphrase_taken(&mut core, &client());
     core.bastion_test_clear();
+    core.bastion_create(draft(&client()), None);
+    assert!(store.targets().is_empty());
+    // the window closed
+    let (mut core, store) = empty("");
+    core.settings_window_open(true);
+    passphrase_taken(&mut core, &client());
+    core.settings_window_open(false);
+    assert_eq!(core.snapshot().connections.bastion_trial, None);
     core.bastion_create(draft(&client()), None);
     assert!(store.targets().is_empty());
     // typed and refused, or not answered yet, or the bastion then silent
@@ -550,16 +559,25 @@ fn a_session_open_through_the_bastion_keeps_its_old_settings() {
 #[test]
 fn the_refusals_are_under_their_fields() {
     let (mut core, store) = behind(None, "");
-    let bad = json!({ "name": "bastion CLIENT", "address": "alice:mdp@x", "auth": "key",
-        "key": " ", "remember": true });
+    let bad = json!({ "name": "bastion CLIENT", "address": "alice:mdp@x" });
     let fields = |a: &BastionAnswer| a.refusals.iter().map(|e| e.field).collect::<Vec<_>>();
-    let all = [Field::Name, Field::Address, Field::Key];
+    let all = [Field::Name, Field::Address];
     let (created, _) = core.bastion_create(draft(&bad), secret("x"));
     assert_eq!(fields(&created), all);
     assert_eq!(created.refusals[0].text, "Un bastion porte déjà ce nom.");
     let (applied, _) = core.bastion_apply(b(1), draft(&bad), secret("x"));
     assert_eq!(fields(&applied), all);
     assert_eq!((created.id, applied.line), (None, None));
+    // « Clé » without a path: the usual keys, as for a connection
+    let keyless = with(client(), "key", "");
+    assert_eq!(
+        core.bastion_test(draft(&keyless), None).test_bastion.len(),
+        1
+    );
+    let keyless = with(with(prod(), "auth", "key"), "key", "");
+    let (applied, _) = core.bastion_apply(b(1), draft(&keyless), None);
+    assert_eq!(applied.line.as_deref(), Some("Appliqué."));
+    core.bastion_apply(b(1), draft(&prod()), None);
     // (a port, in the one field of the address)
     let port = draft(&with(prod(), "address", "bastion.exemple.fr:0"));
     let (applied, _) = core.bastion_apply(b(1), port, None);
@@ -588,8 +606,9 @@ fn the_form_gives_the_address_the_secrets_kept_and_the_key() {
     let (mut core, _) = empty(config);
     let form = with(client(), "address", "alice@client");
     core.bastion_create(draft(&form), secret(PASSPHRASE));
+    let read = |core: &Core| core.bastion_form(b(1)).map(BastionForm::read);
     assert_eq!(
-        core.bastion_form(b(1)),
+        read(&core),
         Some(json!({
             "id": "b1", "name": "Bastion client", "address": "alice@client", "auth": "key",
             "key": "~/.ssh/id_client", "remember": true,
@@ -605,14 +624,20 @@ fn the_form_gives_the_address_the_secrets_kept_and_the_key() {
         draft(&with(form, "address", "autre.exemple.fr:2200")),
         None,
     );
-    let form = core.bastion_form(b(1)).unwrap();
+    let form = read(&core).unwrap();
     assert_eq!(form["address"], "autre.exemple.fr:2200");
     assert_eq!(form["keeps"]["passphrase"], false);
     assert_eq!(
         form["hostKey"],
         json!({ "key": null, "help": "Vous la vérifierez à la première ouverture." })
     );
-    assert_eq!(core.bastion_form(b(2)), None);
+    let unreadable = with(client(), "address", "illisible.exemple.fr");
+    core.bastion_apply(b(1), draft(&unreadable), None);
+    assert_eq!(
+        read(&core).unwrap()["hostKey"],
+        json!({ "key": null, "help": "Le fichier known_hosts n'est pas lisible." })
+    );
+    assert!(core.bastion_form(b(2)).is_none());
 }
 
 #[test]

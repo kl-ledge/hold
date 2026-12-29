@@ -481,7 +481,9 @@ pub fn bastion_tried(name: &str, address: &str, refusal: &Refusal) -> Alert {
         Refusal::ManyBastions => plain(many_bastions(name)),
         Refusal::ProxyJumpUnread => plain(proxy_jump_unread(name)),
         Refusal::KeyChanged { .. } => plain(tried_at_bastion(name, refusal, true)),
-        _ => bastion_alert(name, address, refusal).unwrap_or_else(|| plain(String::new())),
+        // (nothing else is expected of a bastion: said all the same)
+        _ => bastion_alert(name, address, refusal)
+            .unwrap_or_else(|| plain(format!("Le bastion {name} a refusé la connexion."))),
     }
 }
 
@@ -834,6 +836,17 @@ mod tests {
                 .text(),
             "Ce serveur chiffre la connexion, mais refuse de chiffrer les fichiers : Hold ne s'est pas connecté."
         );
+    }
+
+    #[test]
+    fn a_bastions_test_never_ends_without_a_word() {
+        for refusal in [Refusal::ComponentSilent, Refusal::NoEncryption] {
+            let said = bastion_tried("Bastion prod", "bastion.exemple.fr:22", &refusal);
+            assert_eq!(
+                said.text(),
+                "Le bastion Bastion prod a refusé la connexion."
+            );
+        }
     }
 
     #[test]

@@ -7,15 +7,17 @@
 //! secret typed in it stays in memory, until « Ajouter » or « Appliquer » keeps it or the test
 //! is let go.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::sessions::{bastion_secret_question, hop_slot, host_new_question};
 use super::trial::plain;
-use super::{Core, Effects, HopJob, RemoteQuestion, TrialView};
+use super::{Core, Effects, HopJob, KnownKey, KnownKeys, RemoteQuestion, TrialView};
 use crate::messages::Alert;
 use crate::remote::book::{self, BookError};
-use crate::remote::connection::{Field, SftpAuth};
+use crate::remote::connection::Field;
 use crate::remote::route::alone;
 use crate::remote::ssh_config::host_config;
 use crate::remote::{
@@ -25,10 +27,10 @@ use crate::remote::{
 
 /// The bastion of a connection is no longer in the list.
 const GONE: &str = "Bastion introuvable";
-/// « Clé » chosen, and none given.
-const KEY_EMPTY: &str = "Indiquez sa clé.";
 /// Under « Empreinte de l'hôte » while `known_hosts` has none.
 const VERIFY_LATER: &str = "Vous la vérifierez à la première ouverture.";
+/// There while `known_hosts` cannot be read: not said as a server never met.
+const KEYS_UNREADABLE: &str = "Le fichier known_hosts n'est pas lisible.";
 /// Under « Supprimer Bastion prod ? ».
 const USED_BY_NONE: &str = "Aucune connexion ne passe par lui.";
 
@@ -82,7 +84,7 @@ pub struct BastionAnswer {
     pub id: Option<BastionId>,
     /// « Appliqué. »…, after « Appliquer ».
     pub line: Option<String>,
-    /// The refusals under « Nom », « Adresse » and « Clé », the form staying open.
+    /// The refusals under « Nom » and « Adresse », the form staying open.
     pub refusals: Vec<FieldError>,
     /// The bastion was removed meanwhile.
     pub gone: bool,
@@ -142,6 +144,31 @@ pub fn bastion_draft(form: &Value) -> Option<BastionDraft> {
         saved,
         refusal,
     })
+}
+
+/// A saved bastion's form, its key in `~/.ssh/known_hosts` still to read.
+pub struct BastionForm {
+    fields: Value,
+    /// Where the bastion is, after `~/.ssh/config`.
+    host: String,
+    port: u16,
+    known_key: Arc<KnownKeys>,
+}
+
+impl BastionForm {
+    /// The form as the view takes it: `{ id, name, address, auth, key, remember }`, then what it
+    /// reads and never sends back: `keeps`, the secrets kept for the bastion, and `hostKey`, its
+    /// `key` (`None` when there is none to show) and the line under it (`help`). Never a secret.
+    /// Reads the disk: off the state's lock.
+    pub fn read(mut self) -> Value {
+        let (key, help) = match (self.known_key)(&self.host, self.port) {
+            KnownKey::Trusted { key, file } => (Some(key), format!("Lue dans {file}.")),
+            KnownKey::NotMet => (None, VERIFY_LATER.to_string()),
+            KnownKey::Unreadable => (None, KEYS_UNREADABLE.to_string()),
+        };
+        self.fields["hostKey"] = json!({ "key": key, "help": help });
+        self.fields
+    }
 }
 
 /// Signs in to a bastion and leaves, off the state's lock; the answer comes back through
@@ -286,21 +313,14 @@ impl Core {
         }
     }
 
-    /// Bastion `id` for its form: `{ id, name, address, auth, key, remember }`, then what the
-    /// view reads and never sends back: `keeps`, the secrets kept for it, and `hostKey`, its
-    /// key in `~/.ssh/known_hosts` (`key`, `None` when not met yet) and the line under it
-    /// (`help`). Never a secret. `None` for a bastion removed meanwhile.
-    pub fn bastion_form(&self, id: BastionId) -> Option<Value> {
+    /// Bastion `id` for its form, all but its key, which [`BastionForm::read`] reads once the
+    /// state's lock is released. `None` for a bastion removed meanwhile.
+    pub fn bastion_form(&self, id: BastionId) -> Option<BastionForm> {
         let b = self.bastion(id)?;
         let kept = self.bastion_keeps(b);
         let config = (self.env.ssh_config)();
         let (host, port) = host_config(&config, &b.host).place(&b.host, b.port);
-        let known = (self.env.known_key)(&host, port);
-        let help = known.as_ref().map_or_else(
-            || VERIFY_LATER.to_string(),
-            |known| format!("Lue dans {}.", known.file),
-        );
-        Some(json!({
+        let fields = json!({
             "id": b.id,
             "name": b.name,
             "address": b.address(),
@@ -311,8 +331,13 @@ impl Core {
                 "password": kept.contains(&SecretSlot::Password),
                 "passphrase": kept.contains(&SecretSlot::Passphrase),
             },
-            "hostKey": { "key": known.map(|known| known.key), "help": help },
-        }))
+        });
+        Some(BastionForm {
+            fields,
+            host,
+            port,
+            known_key: self.env.known_key.clone(),
+        })
     }
 
     /// The secrets kept for `b` at its address, none of them read. A store that does not
@@ -338,7 +363,6 @@ impl Core {
                 e.field = Field::Address;
             }
         }
-        all.extend(key_refusal(&draft.bastion));
         all
     }
 
@@ -490,8 +514,7 @@ impl Core {
             hop.name = draft.bastion.address();
         }
         // (nothing is tried of a form that does not read, nor of a bastion behind another)
-        let refusal = draft.refusal.or_else(|| key_refusal(&draft.bastion));
-        let line = match refusal {
+        let line = match draft.refusal {
             Some(refusal) => Some(plain(&refusal.text)),
             None => (alone(&hop.host, &(self.env.ssh_config)()).err())
                 .map(|refusal| session::bastion_tried(&hop.name, "", &refusal)),
@@ -626,14 +649,6 @@ impl Core {
 
 /// The secrets a bastion may keep.
 const BASTION_SLOTS: [SecretSlot; 2] = [SecretSlot::Password, SecretSlot::Passphrase];
-
-/// The refusal under « Clé », when that sign-in is chosen without one.
-fn key_refusal(b: &Bastion) -> Option<FieldError> {
-    (b.auth == SftpAuth::Key && b.key.trim().is_empty()).then(|| FieldError {
-        field: Field::Key,
-        text: KEY_EMPTY.to_string(),
-    })
-}
 
 fn refused(refusals: Vec<FieldError>) -> BastionAnswer {
     BastionAnswer {

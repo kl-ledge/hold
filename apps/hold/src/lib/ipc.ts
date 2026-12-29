@@ -180,7 +180,7 @@ export const intents = {
   bastionForm: (id: string) => invoke<Record<string, unknown> | null>("bastion_form", { id }),
   /** « Ajouter »: `form` without its `id`, and the password typed; `settings.json` is written before the answer. */
   bastionCreate: (form: Record<string, unknown>, password: string | null) => invoke<BastionAnswer | null>("bastion_create", { form, password }),
-  /** « Appliquer » on bastion `id`: the line, or the refusals under `name`, `address` and `key`. */
+  /** « Appliquer » on bastion `id`: the line, or the refusals under `name` and `address`. */
   bastionApply: (id: string, form: Record<string, unknown>, password: string | null) =>
     invoke<BastionAnswer | null>("bastion_apply", { id, form, password }),
   /** « Supprimer… » on bastion `id`: the connections that go through it, or the question; `null` for a bastion gone. */

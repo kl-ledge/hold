@@ -21,6 +21,11 @@ fn rig_app(remote: Arc<MemoryRemote>) -> (Hub, Receiver<Snapshot>, Arc<App>) {
 
 /// [`rig_app`] with the remote sources of `config`.
 fn rig_with(config: crate::hub::RemoteConfig) -> (Hub, Receiver<Snapshot>, Arc<App>) {
+    rig_env(config, Env::plain())
+}
+
+/// [`rig_with`] in `env`.
+fn rig_env(config: crate::hub::RemoteConfig, env: Env) -> (Hub, Receiver<Snapshot>, Arc<App>) {
     let (tx, rx) = mpsc::channel();
     let disk = Arc::new(Disk::default());
     let app = Arc::new(App {
@@ -42,7 +47,7 @@ fn rig_with(config: crate::hub::RemoteConfig) -> (Hub, Receiver<Snapshot>, Arc<A
     };
     let env = Env {
         offered: &[RemoteKind::Sftp],
-        ..Env::plain()
+        ..env
     };
     let core = Core::new(settings, PathBuf::from(r"D:\x"), env);
     let hub = Hub::new(
@@ -500,6 +505,41 @@ fn the_test_of_a_bastion_goes_to_the_source_and_back() {
         *way.passed.lock().unwrap(),
         [hop(None), hop(Some("ED25519 SHA256:k3J0"))]
     );
+}
+
+/// The form of a bastion reads `known_hosts` once the state's lock is released: a slow disk holds
+/// nothing else.
+#[test]
+fn the_key_of_a_bastion_is_read_off_the_lock() {
+    let (reading, started) = mpsc::channel();
+    let (go_on, wait) = mpsc::channel::<()>();
+    let ends = Mutex::new((reading, wait));
+    let env = Env {
+        known_key: Arc::new(move |_, _| {
+            let ends = ends.lock().unwrap();
+            ends.0.send(()).unwrap();
+            // (held by the lock, the snapshot never comes, and this ends without its word)
+            match ends.1.recv_timeout(Duration::from_secs(5)) {
+                Ok(()) => hold_core::state::KnownKey::NotMet,
+                Err(_) => hold_core::state::KnownKey::Unreadable,
+            }
+        }),
+        ..Env::plain()
+    };
+    let (hub, _rx, _) = rig_env(crate::hub::RemoteConfig::new(source()), env);
+    let form = json!({ "name": "Bastion client", "address": "alice@203.0.113.20" });
+    let draft = hold_core::state::bastion_draft(&form).unwrap();
+    let id = hub.bastion_create(draft, None).unwrap().id.unwrap();
+    std::thread::scope(|s| {
+        let read = s.spawn(|| hub.bastion_form(id).unwrap());
+        started.recv().unwrap();
+        hub.snapshot();
+        let _ = go_on.send(());
+        assert_eq!(
+            read.join().unwrap()["hostKey"]["help"],
+            "Vous la vérifierez à la première ouverture."
+        );
+    });
 }
 
 /// The hop of the state's job, with its secret and its key, reaches the source, for a session

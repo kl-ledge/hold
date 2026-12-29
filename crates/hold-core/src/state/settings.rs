@@ -1632,12 +1632,14 @@ impl Core {
     }
 
     /// The Settings window opened or closed: opened, the terminals are found again (one
-    /// may have been installed meanwhile), and the favourites' folders looked at.
+    /// may have been installed meanwhile), and the favourites' folders looked at. Closed, the
+    /// test of a bastion is let go, with the secret typed in it.
     pub fn settings_window_open(&mut self, open: bool) -> Effects {
         self.settings_open = open;
         if !open {
             self.settings_state.keymap_preview = None;
             self.settings_state.go = None;
+            self.bastion_test_clear();
         }
         let mut fx = Effects {
             find_terminals: open,

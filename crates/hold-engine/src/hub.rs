@@ -963,10 +963,11 @@ impl Hub {
         lock(&self.inner.core).connection_route(draft)
     }
 
-    /// Bastion `id` for its form, read under the lock; `None` for a bastion gone. Never a
-    /// secret.
+    /// Bastion `id` for its form, its key read once the lock is released; `None` for a bastion
+    /// gone. Never a secret. Blocks on the disk: never on the window's thread.
     pub fn bastion_form(&self, id: hold_core::remote::BastionId) -> Option<serde_json::Value> {
-        lock(&self.inner.core).bastion_form(id)
+        let form = lock(&self.inner.core).bastion_form(id)?;
+        Some(form.read())
     }
 
     /// What « Supprimer… » shows for bastion `id`, read under the lock; `None` for a bastion

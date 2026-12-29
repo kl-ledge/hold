@@ -206,8 +206,8 @@ pub use agent_panel::{
 };
 pub use agents::{AGENT_OPS, AGENT_TOLD, AgentId, AgentOp, AgentOpState, ToDelete};
 pub use bastions::{
-    BastionAnswer, BastionDelete, BastionDraft, BastionTestJob, BastionTrialView, BastionView,
-    RouteView, bastion_draft,
+    BastionAnswer, BastionDelete, BastionDraft, BastionForm, BastionTestJob, BastionTrialView,
+    BastionView, RouteView, bastion_draft,
 };
 pub use clip::{
     ClipJob, CopiedFrom, CopiedView, CopiedWhat, MenuAt, MenuChoice, MenuJob, MenuTarget,
@@ -835,21 +835,28 @@ pub struct Env {
     /// The text of `~/.ssh/config`, read at each call and not kept; empty when it is missing
     /// or cannot be read. For the route of a connection ([`crate::remote::route()`]).
     pub ssh_config: Arc<dyn Fn() -> String + Send + Sync>,
-    /// The key `~/.ssh/known_hosts` trusts for a host and port, read at each call; `None` when
-    /// it has none. For the form of a bastion.
+    /// The key `~/.ssh/known_hosts` trusts for a host and port, read at each call. For the form
+    /// of a bastion ([`BastionForm::read`]), never under the state's lock.
     pub known_key: Arc<KnownKeys>,
 }
 
 /// [`Env::known_key`].
-pub type KnownKeys = dyn Fn(&str, u16) -> Option<KnownKey> + Send + Sync;
+pub type KnownKeys = dyn Fn(&str, u16) -> KnownKey + Send + Sync;
 
-/// A key `~/.ssh/known_hosts` trusts.
+/// What `~/.ssh/known_hosts` says of a server.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct KnownKey {
-    /// `ED25519 SHA256:k3J0…`, as `ssh` writes it.
-    pub key: String,
-    /// The file it was read in (`C:\Users\moi\.ssh\known_hosts`).
-    pub file: String,
+pub enum KnownKey {
+    /// It trusts this key.
+    Trusted {
+        /// `ED25519 SHA256:k3J0…`, as `ssh` writes it.
+        key: String,
+        /// The file it was read in (`C:\Users\moi\.ssh\known_hosts`).
+        file: String,
+    },
+    /// The server was never met, or there is no such file yet.
+    NotMet,
+    /// The file is there, and cannot be read.
+    Unreadable,
 }
 
 impl Env {
@@ -866,7 +873,7 @@ impl Env {
             components: Arc::new(crate::remote::AllInstalled),
             offered: crate::remote::OFFERED_KINDS,
             ssh_config: Arc::new(String::new),
-            known_key: Arc::new(|_, _| None),
+            known_key: Arc::new(|_, _| KnownKey::NotMet),
         }
     }
 }

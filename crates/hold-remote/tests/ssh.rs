@@ -11,6 +11,7 @@ use hold_core::remote::connection::SftpAuth;
 use hold_core::remote::{
     Connection, ConnectionId, ConnectionSettings, Refusal, RemoteKind, Secret,
 };
+use hold_core::state::KnownKey;
 use hold_engine::remote::{Access, RemoteSource, Session};
 use hold_remote::sftp::{Sftp, steps};
 use russh::client::{self, AuthResult};
@@ -143,12 +144,14 @@ fn the_key_trusted_is_told_with_its_file() {
         let _known = common::known_hosts();
         hold_remote::sftp::known_key("127.0.0.1", server.port())
     };
-    assert_eq!(told(), None);
+    assert_eq!(told(), KnownKey::NotMet);
     trust_in_file(server.port(), &key);
-    let told = told().expect("a key");
-    assert_eq!(told.key, server.key_text());
     let path = common::home().join(".ssh").join("known_hosts");
-    assert_eq!(told.file, path.display().to_string());
+    let trusted = KnownKey::Trusted {
+        key: server.key_text(),
+        file: path.display().to_string(),
+    };
+    assert_eq!(told(), trusted);
 }
 
 #[test]
