@@ -8981,29 +8981,62 @@ input:focus-visible {
 
 </style>
 <style data-app>
-/* What this mockup adds to Hold: the notes. The same card in the files window, in Paramètres, and (variant) alone in its window. */
-.news { width: min(560px, calc(100vw - 32px)); max-height: min(640px, calc(100vh - 72px)); display: flex; flex-direction: column; overflow: hidden; border-radius: var(--radius-xl); background: var(--at-card); color: var(--at-ink); box-shadow: 0 0 0 1px var(--at-line2), var(--shadow-overlay); }
-.news-head { flex: none; display: flex; align-items: center; gap: 12px; padding: 16px 12px 14px 20px; }
-.news-head > svg { flex: none; color: var(--at-coral); }
-.news-title { flex: 1; min-width: 0; margin: 0; font-size: 18px; line-height: 24px; font-weight: 600; }
-.news-close { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; color: var(--at-ink2); }
-.news-close:hover { background: var(--at-raise); color: var(--at-ink); }
+/* What this mockup adds to Hold: the sheet, after Ledge's « What's up ? ». */
+.news { width: min(1000px, calc(100vw - 32px)); max-height: calc(100vh - 32px); display: flex; flex-direction: column; overflow: hidden; border-radius: var(--radius-xl); background: var(--at-pane); color: var(--at-ink); box-shadow: 0 0 0 1px var(--at-line2), var(--shadow-overlay); }
+.news.is-one { width: min(780px, calc(100vw - 32px)); }
+.hold-settings .news { max-height: calc(100vh - 72px); }
+.news:focus { outline: none; }
+.news svg { flex: none; }
+.news-head { flex: none; display: flex; align-items: center; gap: 12px; padding: 14px 14px 12px 20px; }
+.news-head > svg { color: var(--at-coral); }
+.news-title { margin: 0; font-size: 18px; line-height: 22px; font-weight: 600; }
+.news-sub { font-size: var(--text-sm); line-height: 16px; color: var(--at-ink2); }
+.news-fill { flex: 1; }
+.news .news-close { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; color: var(--at-ink2); }
+.news .news-close:hover { background: var(--at-raise); color: var(--at-ink); }
 .news-close svg { fill: none; stroke: currentColor; }
-.news-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; padding: 2px 20px 20px; scrollbar-width: thin; scrollbar-color: var(--at-line3) transparent; }
-.news-list:focus-visible { outline: 2px solid var(--at-coral); outline-offset: -2px; border-radius: 8px; }
-.news-version { margin: 0 0 10px; font-size: var(--text-sm); line-height: 16px; font-weight: 500; color: var(--at-ink2); }
-.news-release + .news-release { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--at-line); }
-.news-item + .news-item { margin-top: 16px; }
-.news-item h3 { margin: 0 0 3px; font-size: var(--text-md); line-height: 20px; font-weight: 600; }
-.news-item p { margin: 0; color: var(--at-ink2); max-width: 66ch; }
-.news-foot { flex: none; display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-top: 1px solid var(--at-line); }
-.news-foot span { flex: 1; min-width: 0; font-size: var(--text-sm); line-height: 16px; color: var(--at-ink2); }
-.news .news-go { flex: none; height: 32px; padding: 0 16px; border-radius: var(--radius-sm); background: var(--at-coral); color: var(--at-coral-ink); font-weight: 600; }
-.news-alone { position: absolute; left: 50%; top: 50%; translate: -50% -50%; z-index: 30; }
+.news-body { flex: 0 1 auto; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr) 268px; gap: 18px; padding: 2px 20px 16px; scrollbar-width: thin; scrollbar-color: var(--at-line3) transparent; }
+.news.is-one .news-body { grid-template-columns: minmax(0, 1fr); }
+/* 16:10, as the clips; lower in a low window, so that the text under it is seen */
+.news-stage { position: relative; aspect-ratio: 16 / 10; max-height: max(180px, calc(100vh - 290px)); width: 100%; border-radius: 10px; overflow: hidden; background: #12100c; }
+.news-stage video, .news-stage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.news .news-big { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(18, 16, 12, .35); }
+.news-big span { display: grid; place-items: center; width: 60px; height: 60px; border-radius: 50%; background: var(--at-pane); box-shadow: 0 0 0 1px var(--at-line2); color: var(--at-ink); }
+.news-broken { position: absolute; inset: 0; display: grid; place-content: center; gap: 4px; padding: 24px; text-align: center; color: #a09a93; }
+.news-broken b { color: #f3eee6; font-weight: 600; }
+.news-ctrl { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.news .news-play { display: grid; place-items: center; width: 32px; height: 28px; border-radius: 8px; background: var(--at-raise); }
+.news .news-play:disabled { opacity: .4; }
+.news-track { flex: 1; height: 16px; position: relative; cursor: pointer; }
+.news-track::before, .news-track i { content: ""; position: absolute; left: 0; top: 5px; height: 6px; width: 100%; border-radius: 3px; background: var(--at-raise); }
+.news-track i { width: 0; background: var(--at-coral); }
+.news-time { font-size: var(--text-sm); color: var(--at-ink2); font-variant-numeric: tabular-nums; }
+.news-text { margin-top: 12px; }
+.news-text h3 { margin: 0 0 3px; font-size: var(--text-lg); line-height: 21px; font-weight: 600; }
+.news-text p { margin: 0; color: var(--at-ink2); max-width: 74ch; }
+.news-version { padding: 12px 10px 5px; font-size: var(--text-sm); line-height: 16px; color: var(--at-ink2); }
+.news-version:first-child { padding-top: 2px; }
+.news .news-item { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 10px; align-items: start; width: 100%; box-sizing: border-box; padding: 9px 10px; border-radius: 10px; text-align: left; }
+.news .news-item:hover { background: var(--at-side); }
+.news .news-item[aria-current] { background: var(--at-card); box-shadow: 0 0 0 1px var(--at-line2); font-weight: 500; }
+.news-n { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--at-raise); font-size: var(--text-xs); font-weight: 600; color: var(--at-ink2); }
+.news-item[aria-current] .news-n { background: var(--at-coral); color: var(--at-coral-ink); }
+.news-item.is-seen .news-n { background: color-mix(in srgb, var(--success) 18%, transparent); color: var(--success); }
+.news-d { font-size: var(--text-xs); color: var(--at-ink2); font-variant-numeric: tabular-nums; }
+.news-foot { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 20px; border-top: 1px solid var(--at-line); background: var(--at-side); }
+.news-check { display: flex; align-items: center; gap: 8px; }
+.news-check input { width: 16px; height: 16px; margin: 0; accent-color: var(--at-coral); }
+.news-again { font-size: var(--text-sm); color: var(--at-ink2); }
+.news .news-btn { height: 32px; padding: 0 14px; border-radius: 8px; color: var(--at-ink2); white-space: nowrap; }
+.news .news-btn:hover { background: var(--at-raise); color: var(--at-ink); }
+.news .news-btn.is-primary { background: var(--at-coral); color: var(--at-coral-ink); font-weight: 600; }
+@media (max-width: 860px) { .news-body { grid-template-columns: minmax(0, 1fr); } }
 .about-version { min-height: 32px; }
 .about-logo { color: var(--at-coral); flex: none; }
 .about-ver { color: var(--at-ink2); }
 .about-line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.news .news-big[hidden] { display: none; }
+.hold-settings .news-stage { max-height: max(180px, calc(100vh - 340px)); }
 </style>
 <style>
 /* The page around the window. */
@@ -9030,16 +9063,11 @@ li b { color: var(--at-ink); font-weight: 600; }
 <body>
 <main class="page">
 <h1>Quoi de neuf dans Hold</h1>
-<p>Après une mise à jour qui apporte une nouveauté, Hold la présente une fois. Tout se clique : fermez la carte, rouvrez-la depuis À propos. Les fichiers sont inventés.</p>
+<p>Après une mise à jour qui apporte une nouveauté, Hold la montre en courte vidéo, une fois. Même page que « What’s up ? » de Ledge, dans la fenêtre de Hold. Tout se clique. Les clips sont filmés dans les maquettes de Hold, pour l’exemple ; ceux de l’application le seront dans ses vraies vues.</p>
 <div class="bar"><div class="pick" id="cases" role="group" aria-label="Scènes"></div>
 <div class="pick" id="themes" role="group" aria-label="Thème"><button type="button" data-theme-set="dark">Sombre</button><button type="button" data-theme-set="light">Clair</button></div></div>
 <p class="say" id="say" role="status"></p>
-<div class="stage" tabindex="0" role="region" aria-label="La fenêtre de Hold"><iframe id="win" title="La fenêtre de Hold"></iframe></div>
-<h2>À décider</h2>
-<ol>
-<li><b>Où : une carte dans la fenêtre de Hold (recommandé).</b> Hold a déjà sa fenêtre ouverte au démarrage. Une fenêtre à part, comme dans Berth, ajoute une entrée dans la barre des tâches et peut se perdre derrière une autre. Scène « Variante : fenêtre à part ».</li>
-<li><b>Sans vidéo (recommandé).</b> Berth en joue une par version. Hold publie bien plus souvent : du texte seul ne retarde pas une version.</li>
-</ol>
+<div class="stage" tabindex="0" role="region" aria-label="La fenêtre de Hold"><iframe id="win" title="La fenêtre de Hold" allow="autoplay"></iframe></div>
 </main>
 <script>
 {
@@ -9078,21 +9106,39 @@ const LOGO20 = `<svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 2
 const LOGO24 = `<svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24"><rect x="4" y="3" width="7.5" height="3.2" rx="1.4" fill="currentColor"/><rect x="12.5" y="3.6" width="7.5" height="2.6" rx="1.2" fill="currentColor" opacity="0.55"/><path d="M2 10.2A2.2 2.2 0 0 1 4.2 8H6.8A1.2 1.2 0 0 1 8 9.2V9.5A4 4 0 0 0 16 9.5V9.2A1.2 1.2 0 0 1 17.2 8H19.8A2.2 2.2 0 0 1 22 10.2V18.3A2.2 2.2 0 0 1 19.8 20.5H4.2A2.2 2.2 0 0 1 2 18.3Z" fill="currentColor"/></svg>`;
 const NOTES = [
   { version: "0.12.0", features: [
-    ["Un serveur derrière un bastion SSH", "Dans une connexion SFTP, « Passer par » choisit un bastion, ou en ajoute un sans quitter le formulaire. Le terminal (Ctrl Alt T) passe par le même chemin. Si vous ne choisissez rien, Hold suit le ProxyJump de votre ~/.ssh/config."],
-    ["Comparer avec un serveur", "« Comparer les dossiers » et « Comparer les fichiers » lisent aussi le SFTP, le FTP et S3 : un disque et un serveur, ou deux serveurs. Ouvrez d’abord la connexion dans un volet. Rien n’est écrit sur le serveur."]] },
+    { id: "bastion", s: 20, title: "Un serveur derrière un bastion SSH", text: "Dans une connexion SFTP, « Passer par » choisit un bastion ou en ajoute un. Le terminal (Ctrl Alt T) passe par le même chemin." },
+    { id: "comparer", s: 13, title: "Comparer avec un serveur", text: "« Comparer les dossiers » et « Comparer les fichiers » lisent aussi le SFTP, le FTP et S3. Rien n’est écrit sur le serveur." }] },
   { version: "0.11.0", features: [
-    ["La barre de raccourcis", "Sous la barre de titre, vos fonctions de Hold et vos programmes à un clic. Ajoutez-en avec « + », ou déposez un programme sur la barre. Un programme peut recevoir le dossier ouvert ou les fichiers marqués."],
-    ["Vos programmes dans la palette", "Ctrl K trouve aussi, par leur nom, les programmes de la barre de raccourcis."]] },
-  { version: "0.10.0", features: [
-    ["Les connexions rangées par groupes", "La barre latérale montre vos connexions sous leurs groupes, dans l’ordre de Paramètres › Connexions. Un clic sur un groupe le replie."]] },
+    { id: "raccourcis", s: 11, title: "La barre de raccourcis", text: "Sous la barre de titre, vos fonctions de Hold et vos programmes à un clic. Ajoutez-en avec « + », ou déposez un programme sur la barre." }] },
 ];
 const CROSS = '<svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10"/></svg>';
-/** The card. `again`: opened from À propos, so its foot does not say where to find it. */
-function newsHtml(notes, again, cls = "") {
-  const many = notes.length > 1;
-  return `<div class="news ${cls}" role="dialog" aria-modal="true" aria-labelledby="news-title"><header class="news-head">${LOGO24}<h2 class="news-title" id="news-title">Quoi de neuf dans Hold${many ? "" : ` ${notes[0].version}`}</h2><button type="button" class="news-close" data-close aria-label="Fermer" title="Fermer">${CROSS}</button></header>
-<div class="news-list" tabindex="0" role="region" aria-label="Nouveautés">${notes.map((n) => `<section class="news-release">${many ? `<div class="news-version">Hold ${n.version}</div>` : ""}${n.features.map(([t, x]) => `<article class="news-item"><h3>${esc(t)}</h3><p>${esc(x)}</p></article>`).join("")}</section>`).join("")}</div>
-<footer class="news-foot"><span>${again ? "" : "À revoir dans Paramètres › À propos."}</span><button type="button" class="news-go" data-close>${again ? "Fermer" : "Continuer"}</button></footer></div>`;
+const PLAY = '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l12.5-7.5z"/></svg>', PAUSE = '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4.5" width="4" height="15" rx="1"/><rect x="14" y="4.5" width="4" height="15" rx="1"/></svg>';
+const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const clipUrl = (f) => new URL(`clips/${f}`, location.href).href;
+/* the player's state: the clip in front, those seen, whether it plays */
+let clip = 0, seen = new Set(), playing = true;
+const clipsOf = (o) => (o.notes ?? NOTES.slice(0, 1)).flatMap((n) => n.features.map((f) => ({ ...f, version: n.version })));
+function newsHtml(o) {
+  const clips = clipsOf(o), c = clips[clip], one = clips.length === 1, notes = o.notes ?? NOTES.slice(0, 1), last = clip === clips.length - 1;
+  const total = clips.reduce((a, x) => a + x.s, 0), n = one ? "Une nouveauté" : `${clips.length} nouveautés`;
+  let k = -1;
+  return `<div class="news${one ? " is-one" : ""}" role="dialog" aria-modal="true" aria-labelledby="news-title" tabindex="-1"><header class="news-head">${LOGO24}<div><h2 class="news-title" id="news-title">Quoi de neuf dans Hold${notes.length > 1 ? "" : ` ${c.version}`}</h2><div class="news-sub">${o.from ? `Vous passez de la ${o.from} à la 0.12.0 · ` : ""}${n} · ${clock(total)}</div></div><span class="news-fill"></span><button type="button" class="news-close" data-close aria-label="Fermer (Échap)" title="Fermer (Échap)">${CROSS}</button></header>
+<div class="news-body"><div><div class="news-stage">${o.broken ? '<div class="news-broken" role="status"><b>La vidéo ne se lit pas</b><span>Le texte ci-dessous dit l’essentiel.</span></div>' : `<video muted playsinline preload="auto" src="${clipUrl(c.id + ".webm")}" poster="${clipUrl(c.id + ".webp")}"></video><button type="button" class="news-big" data-toggle aria-label="Lire"${playing ? " hidden" : ""}><span>${PLAY}</span></button>`}</div>
+<div class="news-ctrl"><button type="button" class="news-play" data-toggle aria-label="Lire ou mettre en pause (Espace)" title="Lire ou mettre en pause (Espace)"${o.broken ? " disabled" : ""}>${playing && !o.broken ? PAUSE : PLAY}</button><div class="news-track" data-track><i></i></div><span class="news-time">0:00 / ${clock(o.broken ? 0 : c.s)}</span></div>
+<div class="news-text" aria-live="polite"><h3>${esc(c.title)}</h3><p>${esc(c.text)}</p></div></div>
+${one ? "" : `<div>${notes.map((r) => `${notes.length > 1 ? `<div class="news-version">Hold ${r.version}</div>` : ""}${r.features.map((f) => { k++; const s = seen.has(k) && k !== clip; return `<button type="button" class="news-item${s ? " is-seen" : ""}" data-clip="${k}"${k === clip ? ' aria-current="true"' : ""}><span class="news-n">${s ? "✓" : k + 1}</span><span>${esc(f.title)}</span><span class="news-d">${clock(f.s)}</span></button>`; }).join("")}`).join("")}</div>`}</div>
+<footer class="news-foot">${o.settings ? "" : '<label class="news-check"><input type="checkbox" checked>Ne plus afficher pour cette version</label>'}<span class="news-fill"></span>${clip > 0 ? '<button type="button" class="news-btn" data-step="-1" title="Précédente (←)">Précédente</button>' : ""}${one || last ? "" : '<button type="button" class="news-btn" data-close>Passer</button>'}${one || last ? `<button type="button" class="news-btn is-primary" data-close>${one ? "Fermer" : "Terminer"}</button>` : '<button type="button" class="news-btn is-primary" data-step="1" title="Suivante (→)">Suivante</button>'}</footer></div>`;
+}
+function goTo(k) { const n = clipsOf(CASES[at][3]).length; if (k < 0 || k >= n || k === clip) return; seen.add(clip); clip = k; playing = true; draw(); }
+/** Wires the video just drawn: progress, end (the next clip follows), pause. */
+function wire(doc) {
+  const v = doc.querySelector(".news video"); if (!v) return;
+  const c = clipsOf(CASES[at][3])[clip], bar = doc.querySelector(".news-track i"), time = doc.querySelector(".news-time");
+  const read = () => { const d = v.duration || c.s; bar.style.width = `${(v.currentTime / d) * 100}%`; time.textContent = `${clock(v.currentTime)} / ${clock(d)}`; if (v.isConnected && !v.paused) requestAnimationFrame(read); };
+  const face = () => { if (!v.isConnected) return; playing = !v.paused; doc.querySelector(".news-big").hidden = playing; doc.querySelector(".news-play").innerHTML = playing ? PAUSE : PLAY; read(); };
+  v.onplay = v.onpause = v.onseeked = face;
+  v.onended = () => (clip < clipsOf(CASES[at][3]).length - 1 ? goTo(clip + 1) : face());
+  if (playing) v.play().catch(() => face());
 }
 const FILES = [["up", ".."], ["dir", "images"], ["dir", "pages"], ["dir", "styles"], ["file", "accueil", "html", "12 Ko", "27/12/2026 18:20"], ["file", "budget", "ods", "44 Ko", "19/12/2026 07:02"], ["file", "LISEZMOI", "md", "9,8 Ko", "26/12/2026 14:47"], ["file", "plan", "pdf", "1,2 Mo", "21/12/2026 09:02"]];
 const RIGHT = [["up", ".."], ["dir", "2025"], ["dir", "2026"], ["file", "a-trier", "txt", "1,1 Ko", "20/12/2026 18:02"]];
@@ -9105,35 +9151,38 @@ function settingsHtml(over) {
 <main class="hold-set-main"><div class="hold-set-scroll"><div class="hold-set-head"><h1>À propos</h1><p>La version de Hold et ses mises à jour.</p></div><div class="hold-set-form"><section class="hold-set-block"><h2 class="hold-set-cap">Version</h2>
 ${rowHtml("Version installée", `<span class="hold-set-version">${LOGO20}<span>Hold 0.12.1</span></span>`)}
 ${rowHtml("Mises à jour", '<button type="button" class="hold-set-button">Rechercher</button>', "Hold cherche aussi de lui-même, toutes les six heures.")}
-${rowHtml("Quoi de neuf", '<button type="button" class="hold-set-button" data-again>Voir</button><span class="about-ver">Hold 0.12.0</span>', `<span class="about-line">${NOTES[0].features.map(([t]) => t).join(" · ")}</span>`)}
+${rowHtml("Quoi de neuf", '<button type="button" class="hold-set-button" data-again>Revoir</button><span class="about-ver">Hold 0.12.0</span>', `<span class="about-line">${NOTES[0].features.map((f) => f.title).join(" · ")}</span>`)}
 </section></div></div><footer class="hold-set-foot"><span class="hold-set-foot-text"></span></footer></main></div>${over ? `<div class="hold-set-veil">${over}</div>` : ""}</div>`;
 }
 const CASES = [
-  ["maj", "Après une mise à jour", "Premier démarrage de la 0.12.0. ×, « Continuer » ou Échap ferment la carte ; elle ne revient pas.", {}],
-  ["plusieurs", "Plusieurs versions", "La personne passe de la 0.9.13 à la 0.12.0 : les nouveautés de chaque version sautée, la plus récente en haut. La liste défile.", { many: true }],
-  ["etroite", "Fenêtre au plus petit", "720 × 420, la plus petite taille de la fenêtre : la liste défile, le titre et le bouton restent.", { many: true, size: [720, 420] }],
-  ["a-propos", "Bouton dans À propos", "Une ligne de plus sous « Mises à jour ». Ici la 0.12.1, qui ne corrige que des défauts : la ligne garde les nouveautés de la 0.12.0. « Voir » se clique.", { settings: true, open: false }],
-  ["rouverte", "Rouverte depuis À propos", "La même carte, dans Paramètres, sans ramener la fenêtre des fichiers.", { settings: true }],
-  ["a-part", "Variante : fenêtre à part", "Non recommandée, comme dans Berth : une vraie fenêtre Windows posée sur Hold, avec sa place dans la barre des tâches.", { alone: true }],
+  ["maj", "Après une mise à jour", "Premier démarrage de la 0.12.0, volets déjà chargés derrière. Le premier clip part seul, sans son ; à la fin, le suivant enchaîne. ← → changent de clip, Espace met en pause, Échap ferme.", {}],
+  ["une", "Une seule nouveauté", "Pas de liste : la vidéo, son texte et « Fermer ».", { notes: NOTES.slice(1) }],
+  ["plusieurs", "Versions sautées", "De la 0.10.0 à la 0.12.0 : les clips de chaque version, groupés, la plus récente d’abord.", { notes: NOTES, from: "0.10.0" }],
+  ["etroite", "Fenêtre au plus petit", "720 × 420, la plus petite taille de la fenêtre : la vidéo se réduit, la liste passe dessous et défile, les boutons restent.", { size: [720, 420] }],
+  ["pause", "Animations coupées", "Quand Windows coupe les animations, rien ne part seul : une image et le bouton « Lire ».", { still: true }],
+  ["illisible", "Vidéo illisible", "Le titre, le texte et la navigation restent.", { broken: true }],
+  ["a-propos", "Bouton dans À propos", "Une ligne de plus sous « Mises à jour ». Ici la 0.12.1, qui ne corrige que des défauts : la ligne garde les nouveautés de la 0.12.0. « Revoir » se clique.", { settings: true, open: false }],
+  ["rouverte", "Rouverte depuis À propos", "La même page, dans Paramètres. Pas de case à cocher : la revoir ne change rien au démarrage.", { settings: true }],
 ];
 const frame = $("#win"), css = [...document.querySelectorAll("style[data-app]")].map((s) => s.textContent).join("\n");
 let at = 0, open = true, theme = "dark";
 function draw() {
-  const o = CASES[at][3], [w, h] = o.size ?? [1180, 720], notes = o.many ? NOTES : NOTES.slice(0, 1);
-  const card = open ? newsHtml(notes, o.settings, o.alone ? "news-alone" : "") : "";
+  const o = CASES[at][3], [w, h] = o.size ?? [1180, 720];
+  const card = open ? newsHtml(o) : "";
   document.documentElement.dataset.theme = theme;
   frame.style.width = `${w}px`; frame.style.height = `${h}px`;
   $("#say").textContent = CASES[at][2];
   for (const b of document.querySelectorAll("[data-case]")) b.setAttribute("aria-pressed", String(+b.dataset.case === at));
   for (const b of document.querySelectorAll("[data-theme-set]")) b.setAttribute("aria-pressed", String(b.dataset.themeSet === theme));
   const panes = paneHtml({ side: 0, root: "D:", parts: ["Projets", "site"], free: "612 Go", tabs: [{ name: "site", on: true }], rows: rowsOf(FILES), cursor: 1, active: true }) + (o.size ? "" : paneHtml({ side: 1, root: "E:", parts: ["Sauvegardes"], free: "21,4 Go", tabs: [{ name: "Sauvegardes", on: true }], rows: rowsOf(RIGHT), cursor: 1, active: false }));
-  const over = !card ? "" : o.alone ? card : `<div class="hold-modal-backdrop">${card}</div>`;
+  const over = !card ? "" : `<div class="hold-modal-backdrop">${card}</div>`;
   const doc = frame.contentDocument;
   doc.documentElement.dataset.theme = theme;
   doc.getElementById("root").innerHTML = o.settings ? settingsHtml(card) : windowHtml(panes, "D:\\Projets\\site", over);
-  doc.querySelector(".news-go")?.focus({ preventScroll: true, focusVisible: false });
+  doc.querySelector(".news")?.focus({ preventScroll: true });
+  wire(doc);
 }
-function show(i) { at = i; open = CASES[i][3].open ?? true; draw(); }
+function show(i) { at = i; open = CASES[i][3].open ?? true; clip = 0; seen = new Set(); playing = !CASES[i][3].still; draw(); }
 $("#cases").innerHTML = CASES.map(([, n], i) => `<button type="button" data-case="${i}">${n}</button>`).join("");
 document.addEventListener("click", (e) => {
   const d = e.target.closest("button")?.dataset ?? {};
@@ -9142,11 +9191,24 @@ document.addEventListener("click", (e) => {
 });
 frame.onload = () => {
   const doc = frame.contentDocument;
+  const shut = () => { open = false; draw(); doc.querySelector("[data-again]")?.focus(); };
+  const toggle = () => { const v = doc.querySelector(".news video"); if (v) v.paused ? v.play() : v.pause(); };
   doc.addEventListener("click", (e) => {
-    if (e.target.closest("[data-close]")) { open = false; draw(); doc.querySelector("[data-again]")?.focus(); }
-    if (e.target.closest("[data-again]")) { open = true; draw(); }
+    const b = e.target.closest("button, [data-track]"), d = b?.dataset ?? {};
+    if ("close" in d) shut();
+    else if ("again" in d) { open = true; clip = 0; seen = new Set(); playing = true; draw(); }
+    else if ("toggle" in d) toggle();
+    else if (d.step) goTo(clip + +d.step);
+    else if (d.clip) goTo(+d.clip);
+    else if ("track" in d) { const v = doc.querySelector(".news video"), r = b.getBoundingClientRect(); if (v?.duration) v.currentTime = ((e.clientX - r.left) / r.width) * v.duration; }
   });
-  doc.addEventListener("keydown", (e) => { if (e.key === "Escape" && open) { open = false; draw(); doc.querySelector("[data-again]")?.focus(); } });
+  doc.addEventListener("keydown", (e) => {
+    if (!open) return;
+    if (e.key === "Escape") shut();
+    else if (e.key === "ArrowRight") goTo(clip + 1);
+    else if (e.key === "ArrowLeft") goTo(clip - 1);
+    else if (e.key === " " && !e.target.closest("button, input")) { e.preventDefault(); toggle(); }
+  });
   const q = new URLSearchParams(location.search), i = CASES.findIndex(([id]) => id === q.get("scene"));
   if (q.get("theme") === "light") theme = "light";
   show(Math.max(i, 0));

@@ -2,38 +2,41 @@
 
 Date : 2026-12-29 · État : **à valider par le propriétaire.** Rien n'est codé.
 
-Maquette : [`docs/mockups/quoi-de-neuf/index.html`](../mockups/quoi-de-neuf/index.html), cliquable, à ouvrir dans un navigateur. Modèle : la fenêtre « Quoi de neuf » de Berth (`docs/superpowers/specs/2026-12-18-whats-new-design.md` de `kl-ledge/berth`), livrée.
+Maquette : [`docs/mockups/quoi-de-neuf/index.html`](../mockups/quoi-de-neuf/index.html), cliquable, à ouvrir dans un navigateur. Modèles, livrés : la page « What's up ? » de Ledge pour la forme et les clips **(P)** (`docs/whats-up/README.md` et `apps/desktop/src/whats-up/` de `kl-ledge/ledge`), la fenêtre « Quoi de neuf » de Berth pour la dernière version vue.
 
 **(P)** marque ce que le propriétaire a demandé, **(E)** un choix proposé, à corriger s'il ne convient pas.
 
 ## Intention
 
-Hold se met à jour et rien ne dit ce qui a changé : une nouveauté passe inaperçue. Au premier démarrage d'une version qui en apporte, Hold la présente une fois, en français. **(P)**
+Hold se met à jour et rien ne dit ce qui a changé : une nouveauté passe inaperçue. Au premier démarrage d'une version qui en apporte, Hold la montre une fois, en courte vidéo, avec un titre et une ou deux phrases en français. **(P)**
 
 - On peut la revoir depuis Paramètres › À propos. **(P)**
 - Une release porte ses notes, et ne peut pas les oublier. **(P)**
 - Hors du lot : les corrections (elles restent dans `CHANGELOG.md`), l'historique complet des versions, tout accès au réseau.
 
-Ce serait un échec si la carte s'ouvrait dans un Hold lancé par un agent, si elle revenait après avoir été fermée, ou si elle restait vide sur la version installée.
+Ce serait un échec si la page s'ouvrait dans un Hold lancé par un agent, si elle revenait après avoir été fermée, ou si ses vidéos ne se lisaient pas sur la version installée.
 
 ## Approches
 
 | Approche | Pour | Contre |
 |---|---|---|
-| **A. Une carte dans la fenêtre de Hold (recommandée)** | Même forme que les autres dialogues ; rien à créer du côté de Windows ; un Hold caché ne peut pas la montrer | Couvre les volets jusqu'à ce qu'on la ferme |
-| B. Une fenêtre à part, comme Berth | Les volets restent libres | Une entrée de plus dans la barre des tâches, une fenêtre qui peut se perdre derrière, une capability et un suivi de thème et de taille à tenir. Berth n'avait pas le choix : il n'a pas de fenêtre principale |
+| **A. Une page posée dans la fenêtre de Hold, comme Ledge (retenue)** | Même forme que les autres dialogues ; rien à créer du côté de Windows ; un Hold caché ne peut pas la montrer | Couvre les volets jusqu'à ce qu'on la ferme |
+| B. Une fenêtre à part, comme Berth | Les volets restent libres | Une fenêtre qui peut se perdre derrière, une capability, un suivi de thème et de taille. Berth n'a pas de fenêtre principale, Hold si |
 
-**Sans vidéo (E).** Berth joue une vidéo de 15 à 45 s par version à nouveautés. Hold publie bien plus souvent : du texte ne retarde pas une version. Une vidéo pourra s'ajouter plus tard.
+**Un clip par nouveauté, comme Ledge (P)**, et non une vidéo par version comme Berth : chaque clip se tourne avec sa fonctionnalité, aucun montage ne retarde la release.
 
-## La carte
+## La page
 
-- Titre « Quoi de neuf dans Hold 0.12.0 » : la version **des notes**, qui peut être plus ancienne que la version installée. À plusieurs versions, le titre est « Quoi de neuf dans Hold », avec un intertitre par version, la plus récente en haut.
-- Une nouveauté : un titre court, puis une à trois phrases, au vouvoiement comme le reste de Hold.
-- Elle se ferme par ×, « Continuer » ou Échap ; un clic à côté ne la ferme pas. Le clavier revient au volet.
-- 560 px de large, 640 de haut au plus ; la liste défile, le titre et le bouton restent. Elle tient dans la plus petite fenêtre (720 × 420).
-- Au clavier : le focus arrive sur « Continuer », Tab reste dans la carte, la liste défile aux flèches.
-- Tant qu'elle est ouverte, les touches de Hold n'agissent pas sur les volets.
-- Si un autre dialogue est ouvert ou une question posée au démarrage, elle attend qu'il se ferme. Une question qui arrive ensuite passe devant elle.
+- En-tête : « Quoi de neuf dans Hold 0.12.0 » (la version **des notes**, parfois plus ancienne que la version installée), le nombre de nouveautés et la durée totale. À plusieurs versions, le titre est sans numéro et la ligne dit d'où vient la personne.
+- Le clip en 16:10, sans son ; dessous, lecture ou pause, barre d'avancement cliquable, temps ; puis le titre et une ou deux phrases, au vouvoiement.
+- À droite, la liste des nouveautés avec leur durée : celle en cours, celles vues (✓). Groupée par version, la plus récente d'abord. Pas de liste pour une seule nouveauté.
+- Le premier clip part seul ; à la fin, le suivant enchaîne ; le dernier reste sur sa dernière image. Quand Windows coupe les animations, rien ne part seul : une image et « Lire ». **(E)**
+- Boutons : « Précédente », « Passer », « Suivante », « Terminer » sur la dernière, « Fermer » s'il n'y en a qu'une. ← → changent de clip, Espace lit ou met en pause, Échap ferme.
+- Case « Ne plus afficher pour cette version », cochée d'avance : décochée, la page revient au démarrage suivant.
+- Vidéo illisible : un message à sa place ; le texte et la navigation restent.
+- Le focus arrive dans la page et y reste, puis revient au volet. Les touches de Hold n'agissent pas sur les volets pendant ce temps.
+- Elle tient dans la plus petite fenêtre (720 × 420) : le clip se réduit, le reste défile, les boutons restent.
+- Si un autre dialogue est ouvert au démarrage, elle attend qu'il se ferme. Une question qui arrive ensuite passe devant elle et met le clip en pause.
 
 ## Quand elle s'ouvre
 
@@ -41,16 +44,16 @@ Hold garde `lastSeenVersion` dans `settings.json`. La décision est une fonction
 
 | Situation | Ce que voit la personne | `lastSeenVersion` |
 |---|---|---|
-| Mise à jour | Les notes de toutes les versions après la dernière vue, jusqu'à la version installée | La version installée, à la fermeture |
+| Mise à jour | Les nouveautés des versions après la dernière vue, jusqu'à la version installée (les trois dernières versions à nouveautés au plus, celles que le programme embarque) | La version installée, à la fermeture, case cochée |
 | Mise à jour sans notes dans l'intervalle | Rien | La version installée, au démarrage |
-| Réglages d'avant ce champ, ou valeur illisible | Les notes les plus récentes, jusqu'à la version installée : une seule version | La version installée, à la fermeture |
+| Réglages d'avant ce champ, ou valeur illisible | Les notes les plus récentes, jusqu'à la version installée : une seule version | La version installée, à la fermeture, case cochée |
 | **Première installation** (pas de `settings.json`) | Rien : tout est nouveau pour elle | La version installée, dès la première écriture des réglages |
 | Réglages illisibles, mis de côté | Rien | La version installée |
-| Réglages d'un Hold plus récent, ou fichier qu'on ne peut pas lire | Rien : Hold n'y écrit pas, la carte reviendrait à chaque démarrage | Inchangé |
+| Réglages d'un Hold plus récent, ou fichier qu'on ne peut pas lire | Rien : Hold n'y écrit pas, la page reviendrait à chaque démarrage | Inchangé |
 | Même version, ou retour à une version plus ancienne | Rien | Ne descend jamais |
 | **Hold lancé par un agent** (`--background`) | Rien, et rien n'est marqué vu | Inchangé (sauf première installation) |
-| Ce Hold caché, quand la personne ouvre sa fenêtre | La carte, comme à un démarrage ordinaire | Comme ci-dessus |
-| Hold quitté sans fermer la carte | Elle revient au démarrage suivant | Inchangé |
+| Ce Hold caché, quand la personne ouvre sa fenêtre | La page, comme à un démarrage ordinaire | Comme ci-dessus |
+| Hold quitté sans fermer la page, ou case décochée | Elle revient au démarrage suivant | Inchangé |
 
 La fenêtre qu'une question d'agent met dans la barre des tâches compte comme cachée tant que la personne ne l'a pas ouverte. La décision se prend donc là où commence un Hold ordinaire : `Core::start`, que `window::begin` appelle aussi quand un Hold caché est ouvert.
 
@@ -58,31 +61,33 @@ La fenêtre qu'une question d'agent met dans la barre des tâches compte comme c
 
 ## Rouvrir depuis À propos
 
-Une ligne « Quoi de neuf » sous « Mises à jour » : un bouton « Voir », la version des notes, et les titres des nouveautés en dessous. « Voir » ouvre la même carte dans Paramètres, sur les notes les plus récentes jusqu'à la version installée, avec « Fermer » au lieu de « Continuer ». Cela ne change pas `lastSeenVersion`. Sans notes, pas de ligne. Rien d'autre ne change dans À propos.
+Une ligne « Quoi de neuf » sous « Mises à jour » : un bouton « Revoir », la version des notes, et les titres des nouveautés en dessous. « Revoir » ouvre la même page dans Paramètres, sur les notes les plus récentes jusqu'à la version installée, sans la case. Cela ne change pas `lastSeenVersion`. Sans notes, pas de ligne. Rien d'autre ne change dans À propos.
 
-## Les notes
+## Les notes et les clips
 
-Un fichier par version, `crates/hold-core/whats-new/<x.y.z>.json` :
+Un dossier par version, `apps/hold/whats-new/<x.y.z>/` : `notes.json`, et pour chaque nouveauté `<id>.webm`, `<id>.webp` (l'image fixe) et `<id>.story.ts` (le scénario qui la filme, non embarqué).
 
 ```json
-{
-  "version": "0.12.0",
-  "features": [{ "title": "Comparer avec un serveur", "text": "« Comparer les dossiers » lit aussi…" }]
-}
+{ "version": "0.12.0", "features": [{ "id": "bastion", "title": "Un serveur derrière un bastion SSH", "text": "Dans une connexion SFTP…" }] }
 ```
 
-Le `build.rs` de `hold-core` les embarque dans le programme, et la vue les reçoit de Rust avec le reste de l'état. Elle ne lit donc aucun fichier : le `fetch()` que la CSP de production refusait dans Berth n'a pas d'équivalent ici, et la CSP ne change pas.
+- **Textes** : le `build.rs` de `hold-core` embarque les `notes.json`, et la vue les reçoit de Rust avec l'état. Aucun `fetch()`, que la CSP de production refuse (piège de Berth).
+- **Clips** : Vite les embarque par `import.meta.glob` (adresses seulement), servis par l'application, sans réseau. **La CSP change** : `media-src` ne permet aujourd'hui que `hold-view`, il lui faut `'self'`. Sans cela, les clips marcheraient en développement et seraient refusés sur la version installée. Un test lit `tauri.conf.json` et le vérifie.
+- **Format (E)** : WebM VP9, 864 × 540, 30 images par seconde, sans son, 45 s et 3 Mo au plus, aussi court que possible. Ledge fait du MP4 H.264, que le Chromium des tests ne lit pas ; WebView2 lit les deux. Les clips d'exemple font moins de 300 Ko.
+- **Trois versions au plus** dans le dossier, pour la taille de l'installeur : la plus ancienne sort quand une nouvelle entre, l'historique git la garde.
+- **Contenu** : la vraie interface, en français, avec des données inventées (« Anonymize everything » vaut pour chaque image), un pointeur et une légende courte par étape.
+- **Tournage** : `tools/whats-new/record.ts <x.y.z> <id>`, tiré des outils de Ledge, filme les vues construites avec le faux pont de `tools/render`. `ffmpeg` est nécessaire sur la machine qui filme, pas dans la CI.
+- Un test vérifie chaque dossier : nom égal à `version`, au moins une nouveauté, `id` uniques, textes non vides, fichiers présents et sous 3 Mo.
 
-Un test lit tous les fichiers livrés : nom égal à `version`, version `x.y.z`, au moins une nouveauté, titres et textes non vides. La 0.12.0 reçoit ses notes avec ce lot, pour qu'il y en ait dès le départ.
+La 0.12.0 reçoit ses deux clips avec ce lot, filmés dans les vraies vues. Ceux de la maquette viennent des maquettes, pour l'exemple.
 
 ## La release
 
-- Une version finale qui a au moins un commit `feat:` depuis la précédente doit avoir son fichier. `pnpm release-version X.Y.Z` s'arrête sinon, avant d'écrire quoi que ce soit, et dit quel fichier créer. **(E)**
-- `pnpm release-version X.Y.Z --no-notes` passe outre, pour un `feat:` que personne ne verra. Les corrections seules et les préversions n'ont rien à fournir.
-- Le fichier entre dans la pull request de la release, relu avec `CHANGELOG.md`. `CONTRIBUTING.md` et `AGENTS.md` le disent. `release.yml` ne change pas.
-- Le test de l'application installée (`tools/smoke/smoke.ps1`) écrit des réglages sans `lastSeenVersion` : la carte s'y ouvrirait et prendrait le clavier. Il reçoit ce champ, et une étape vérifie la carte : ouverte avec d'anciens réglages, fermée par Échap, absente au démarrage suivant.
+- Une fonctionnalité visible apporte son clip dans la même pull request, dans le dossier de la prochaine version. Le propriétaire valide le clip avec elle. Une correction n'en a pas. `AGENTS.md` et `CONTRIBUTING.md` le disent.
+- `pnpm release-version X.Y.Z` s'arrête avant d'écrire si une version finale a un `feat:` depuis la précédente et pas de dossier. `--no-notes` passe outre, pour un `feat:` que personne ne verra. Rien n'est demandé aux corrections seules ni aux préversions. **(E)** `release.yml` ne change pas.
+- Le test de l'application installée (`tools/smoke/smoke.ps1`) écrit des réglages sans `lastSeenVersion` : la page s'y ouvrirait et prendrait le clavier. Il reçoit ce champ, et une étape vérifie la page : ouverte avec d'anciens réglages, **clip en lecture**, fermée par Échap, absente au démarrage suivant.
 
 ## Vérification
 
-- Sous Linux : la décision et chaque ligne du tableau, les fichiers de notes, l'outil de release, la carte et la ligne d'À propos (Vitest), le rendu comparé à la maquette.
-- Sous Windows seulement : le démarrage caché puis ouvert, le focus réel, la version installée. Ce qui n'aura pas été essayé sera dit à la livraison.
+- Sous Linux : la décision et chaque ligne du tableau, les dossiers, la CSP, l'outil de release, la page et la ligne d'À propos (Vitest), le rendu comparé à la maquette, un clip lu dans Chromium.
+- Sous Windows seulement : la lecture et l'avance dans un clip sous WebView2 avec la CSP de production, le démarrage caché puis ouvert, le focus réel, la version installée. Ce qui n'aura pas été essayé sera dit à la livraison.
