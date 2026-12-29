@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use hold_core::remote::session::CONNECT_SECONDS;
 use hold_core::remote::{Connection, ConnectionSettings, Hop, Refusal, Secret};
+use hold_core::state::KnownKey;
 use hold_engine::remote::{Access, HopAccess, RemoteSource, Session};
 use russh::client;
 use russh_sftp::client::RawSftpSession;
@@ -37,6 +38,16 @@ const ASK_SECONDS: u64 = 20;
 mod texts {
     /// Not an SFTP connection: never given by the state.
     pub const NOT_SFTP: &str = "Ce n'est pas une connexion SFTP.";
+}
+
+/// The key `~/.ssh/known_hosts` trusts for `host`:`port` (after `~/.ssh/config`: what a session
+/// connects to); `None` when it has none, or does not read. Reads the disk.
+pub fn known_key(host: &str, port: u16) -> Option<KnownKey> {
+    let path = std::env::home_dir()?.join(".ssh").join("known_hosts");
+    Some(KnownKey {
+        key: hosts::known(host, port, &path)?,
+        file: path.display().to_string(),
+    })
 }
 
 /// The SFTP source: what opens an SFTP session.

@@ -34,7 +34,7 @@ impl SftpAuth {
     }
 
     /// As `settings.json` writes it.
-    pub(super) fn written(self) -> &'static str {
+    pub(crate) fn written(self) -> &'static str {
         match self {
             Self::Agent => "agent",
             Self::Key => "key",
@@ -686,6 +686,10 @@ pub enum Field {
     Share,
     /// « Groupe ».
     Group,
+    /// « Adresse » of a bastion, its host and port in one.
+    Address,
+    /// « Clé » of a bastion.
+    Key,
 }
 
 /// A refusal under a field, the form staying open.

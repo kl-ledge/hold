@@ -6,7 +6,7 @@ use hold_core::remote::{ConnectionId, Refusal as RemoteRefusal, RemoteKind, Secr
 use serde_json::json;
 
 use super::*;
-use crate::remote::{Access, MemoryRemote, RemoteSource};
+use crate::remote::{Access, HopAccess, MemoryRemote, RemoteSource};
 
 /// A hub on `D:\x` with connection `c1` (vps-prod, SFTP offered), whose sessions `remote` opens.
 fn rig(remote: Arc<MemoryRemote>) -> (Hub, Receiver<Snapshot>) {
@@ -412,25 +412,94 @@ struct Way {
     answers: Mutex<Vec<RemoteRefusal>>,
 }
 
+impl Way {
+    fn refuse(
+        &self,
+        secret: Option<&Secret>,
+        trust: Option<&str>,
+        hop: Option<HopAccess<'_>>,
+    ) -> RemoteRefusal {
+        let own = |s: Option<&Secret>| s.map(|s| s.expose().to_string());
+        let key = |k: Option<&str>| k.map(str::to_string);
+        let hop = hop.map(|h| [Some(h.hop.server()), own(h.secret), key(h.trust)]);
+        self.passed
+            .lock()
+            .unwrap()
+            .push((own(secret), key(trust), hop));
+        let mut answers = self.answers.lock().unwrap();
+        match answers.is_empty() {
+            true => RemoteRefusal::Unreachable,
+            false => answers.remove(0),
+        }
+    }
+}
+
 impl RemoteSource for Way {
     fn connect(
         &self,
         access: &Access<'_>,
         _on_step: &mut dyn FnMut(&str),
     ) -> Result<Arc<dyn crate::remote::Session>, RemoteRefusal> {
-        let secret = |s: Option<&Secret>| s.map(|s| s.expose().to_string());
-        let key = |k: Option<&str>| k.map(str::to_string);
-        let hop = access
-            .hop
-            .map(|h| [Some(h.hop.server()), secret(h.secret), key(h.trust)]);
-        let all = (secret(access.secret), key(access.trust), hop);
-        self.passed.lock().unwrap().push(all);
-        let mut answers = self.answers.lock().unwrap();
-        Err(match answers.is_empty() {
-            true => RemoteRefusal::Unreachable,
-            false => answers.remove(0),
-        })
+        Err(self.refuse(access.secret, access.trust, access.hop))
     }
+
+    fn reach(
+        &self,
+        hop: &HopAccess<'_>,
+        _on_step: &mut dyn FnMut(&str),
+    ) -> Result<(), RemoteRefusal> {
+        Err(self.refuse(None, None, Some(*hop)))
+    }
+}
+
+/// « Tester » a bastion: its secret, then the key trusted, reach the source on their own, and the
+/// answers come back to the form.
+#[test]
+fn the_test_of_a_bastion_goes_to_the_source_and_back() {
+    let way = Arc::new(Way::default());
+    *way.answers.lock().unwrap() = vec![RemoteRefusal::AtBastion {
+        name: "Bastion client".into(),
+        address: "203.0.113.20:22".into(),
+        refusal: Box::new(RemoteRefusal::UnknownHost {
+            host: "203.0.113.20:22".into(),
+            key: "ED25519 SHA256:k3J0".into(),
+            known_hosts: String::new(),
+        }),
+    }];
+    let (hub, rx, _) = rig_with(crate::hub::RemoteConfig::new(way.clone()));
+    let form = json!({ "name": "Bastion client", "address": "alice@203.0.113.20",
+        "auth": "password" });
+    hub.intent(move |core| {
+        let draft = hold_core::state::bastion_draft(&form).unwrap();
+        core.bastion_test(draft, Some(Secret::new("rebond")))
+    });
+    let asked = |s: &Snapshot| {
+        let trial = s.connections.bastion_trial.as_ref()?;
+        trial.question.as_ref().map(|q| q.attempt)
+    };
+    let attempt = asked(&until(&rx, |s| asked(s).is_some())).unwrap();
+    hub.intent(move |core| core.bastion_test_answer(attempt, None));
+    let done = until(&rx, |s| {
+        (s.connections.bastion_trial.as_ref()).is_some_and(|t| t.trial.failed)
+    });
+    let line = done.connections.bastion_trial.unwrap().trial.line.unwrap();
+    assert_eq!(
+        line.text(),
+        "Le bastion Bastion client (203.0.113.20:22) ne répond pas."
+    );
+    let hop = |key: Option<&str>| {
+        let server = Some("ssh://alice@203.0.113.20:22".to_string());
+        let own = |s: &str| s.to_string();
+        (
+            None,
+            None,
+            Some([server, Some(own("rebond")), key.map(own)]),
+        )
+    };
+    assert_eq!(
+        *way.passed.lock().unwrap(),
+        [hop(None), hop(Some("ED25519 SHA256:k3J0"))]
+    );
 }
 
 /// The hop of the state's job, with its secret and its key, reaches the source, for a session

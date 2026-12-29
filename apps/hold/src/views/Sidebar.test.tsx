@@ -361,12 +361,26 @@ test("Connexions: kind icon, name and kind; a click opens the connection in the 
         letter: null,
         inDrives: false,
         ftps: false,
+        via: null,
       },
-      { id: "c2", name: "photos", kind: "smb" as const, group: null, address: "\\\\nas\\photos", letter: null, inDrives: false, ftps: false },
+      {
+        id: "c2",
+        name: "photos",
+        kind: "smb" as const,
+        group: null,
+        address: "\\\\nas\\photos",
+        letter: null,
+        inDrives: false,
+        ftps: false,
+        via: null,
+      },
     ],
     groups: [],
     sessions: [],
     trial: null,
+    bastions: [],
+    bastionsFolded: false,
+    bastionTrial: null,
   };
   const onNew = vi.fn();
   const { container } = render(
@@ -401,11 +415,15 @@ test("a connection opens in a new tab by Ctrl click or the middle button; its ri
         letter: null,
         inDrives: false,
         ftps: false,
+        via: null,
       },
     ],
     groups: [],
     sessions: [],
     trial: null,
+    bastions: [],
+    bastionsFolded: false,
+    bastionTrial: null,
   };
   const { container, getByRole } = render(
     <Sidebar {...props} other={5} view={filled({}, { sections: [section("connections")] })} connections={connections} offeredKinds={["sftp"]} />,
@@ -449,6 +467,7 @@ test("Connexions: those without a group first, then each group under a row that 
     letter: null,
     inDrives: false,
     ftps: false,
+    via: null,
   });
   const connections = {
     list: [
@@ -462,6 +481,9 @@ test("Connexions: those without a group first, then each group under a row that 
     groups: ["Travail", "Perso", "Images", "Vide"],
     sessions: [],
     trial: null,
+    bastions: [],
+    bastionsFolded: false,
+    bastionTrial: null,
   };
   const { container, getByRole } = render(
     <Sidebar

@@ -403,33 +403,14 @@ pub fn refusal_alert(refusal: &Refusal, connection: &Connection) -> Option<Alert
             name: bastion,
             address,
             refusal,
-        } => match refusal.as_ref() {
-            Refusal::Unreachable => alert(
-                &format!("Le bastion {bastion} ("),
-                address.clone(),
-                format!(") ne répond pas. Le serveur {name} n'a pas été essayé."),
-            ),
-            Refusal::NameNotFound => {
-                let host = address
-                    .rsplit_once(':')
-                    .map_or(&**address, |(host, _)| host);
-                alert(
-                    "Nom d'hôte du bastion introuvable : ",
-                    host.trim_matches(['[', ']']).to_string(),
-                    ".".into(),
-                )
+        } => match bastion_alert(bastion, address, refusal) {
+            Some(mut said) => {
+                if matches!(**refusal, Refusal::Unreachable) {
+                    (said.after).push_str(&format!(" Le serveur {name} n'a pas été essayé."));
+                }
+                said
             }
-            Refusal::Refused { why } => alert(
-                &format!("Le bastion {bastion} a refusé la connexion : {why}"),
-                String::new(),
-                String::new(),
-            ),
-            Refusal::KeyNotFound { path } => alert(
-                &format!("Clé du bastion {bastion} introuvable : "),
-                path.clone(),
-                String::new(),
-            ),
-            other => return refusal_alert(other, connection),
+            None => return refusal_alert(refusal, connection),
         },
         Refusal::BastionForbids { name: bastion, to } => alert(
             &format!("Le bastion {bastion} n'autorise pas le passage vers "),
@@ -441,18 +422,8 @@ pub fn refusal_alert(refusal: &Refusal, connection: &Connection) -> Option<Alert
             to.clone(),
             ".".into(),
         ),
-        Refusal::ManyBastions => alert(
-            &format!(
-                "~/.ssh/config fait passer {name} par plusieurs bastions : Hold n'en suit qu'un."
-            ),
-            String::new(),
-            String::new(),
-        ),
-        Refusal::ProxyJumpUnread => alert(
-            &format!("Le ProxyJump de {name} dans ~/.ssh/config n'est pas lisible."),
-            String::new(),
-            String::new(),
-        ),
+        Refusal::ManyBastions => alert(&many_bastions(&name), String::new(), String::new()),
+        Refusal::ProxyJumpUnread => alert(&proxy_jump_unread(&name), String::new(), String::new()),
         Refusal::BastionGone => alert(
             &format!(
                 "Le bastion de {name} n'existe plus : choisissez-en un autre dans la connexion."
@@ -466,6 +437,60 @@ pub fn refusal_alert(refusal: &Refusal, connection: &Connection) -> Option<Alert
         | Refusal::KeyChanged { .. }
         | Refusal::Certificate(_) => return None,
     })
+}
+
+/// What the bastion `name`, at `address` (`bastion.exemple.fr:22`), said when it did not let
+/// in; `None` for what a window asks, and what only a server says.
+fn bastion_alert(name: &str, address: &str, refusal: &Refusal) -> Option<Alert> {
+    let alert = |before: String, subject: &str, after: &str| Alert {
+        before,
+        subject: subject.to_string(),
+        after: after.to_string(),
+    };
+    Some(match refusal {
+        Refusal::Unreachable => alert(format!("Le bastion {name} ("), address, ") ne répond pas."),
+        Refusal::NameNotFound => {
+            let host = address.rsplit_once(':').map_or(address, |(host, _)| host);
+            alert(
+                "Nom d'hôte du bastion introuvable : ".into(),
+                host.trim_matches(['[', ']']),
+                ".",
+            )
+        }
+        Refusal::Refused { why } => alert(
+            format!("Le bastion {name} a refusé la connexion : {why}"),
+            "",
+            "",
+        ),
+        Refusal::KeyNotFound { path } => {
+            alert(format!("Clé du bastion {name} introuvable : "), path, "")
+        }
+        _ => return None,
+    })
+}
+
+/// What « Tester » says of the bastion `name`, at `address`, that did not do: the words of a
+/// connection through it, without the server. What the test asks for has none.
+pub fn bastion_tried(name: &str, address: &str, refusal: &Refusal) -> Alert {
+    let plain = |before: String| Alert {
+        before,
+        subject: String::new(),
+        after: String::new(),
+    };
+    match refusal {
+        Refusal::ManyBastions => plain(many_bastions(name)),
+        Refusal::ProxyJumpUnread => plain(proxy_jump_unread(name)),
+        Refusal::KeyChanged { .. } => plain(tried_at_bastion(name, refusal, true)),
+        _ => bastion_alert(name, address, refusal).unwrap_or_else(|| plain(String::new())),
+    }
+}
+
+fn many_bastions(name: &str) -> String {
+    format!("~/.ssh/config fait passer {name} par plusieurs bastions : Hold n'en suit qu'un.")
+}
+
+fn proxy_jump_unread(name: &str) -> String {
+    format!("Le ProxyJump de {name} dans ~/.ssh/config n'est pas lisible.")
 }
 
 /// What the person is asked for a secret (« Se connecter à vps-prod »): what did not do, then
@@ -607,6 +632,30 @@ pub fn leave_text(name: &str, copies: usize) -> String {
 
 /// « Tester », in the form of a connection.
 pub const TRY: &str = "Tester";
+
+/// « Bastion joint, connexion acceptée. », what « Tester » says of a bastion that let in.
+pub const BASTION_REACHED: &str = "Bastion joint, connexion acceptée.";
+
+/// « Connexion au bastion Bastion prod… », while the secret typed in its test is tried.
+pub fn bastion_connecting(name: &str) -> String {
+    format!("Connexion au bastion {name}…")
+}
+
+/// Under the secret's field in a bastion's test, which has no box of its own; `form_keeps`: its
+/// form has « Retenir » for this secret.
+pub fn bastion_test_note(slot: SecretSlot, form_keeps: bool) -> String {
+    let (it, object) = match slot {
+        SecretSlot::Password => ("Il", "le"),
+        SecretSlot::Passphrase | SecretSlot::SecretKey => ("Elle", "la"),
+    };
+    let serves = format!("{it} sert à ce test.");
+    match form_keeps {
+        true => format!(
+            "{serves} Hold {object} retient si vous enregistrez le bastion avec « Retenir » coché."
+        ),
+        false => serves,
+    }
+}
 
 /// « Test… », while it tries.
 pub const TRYING: &str = "Test…";

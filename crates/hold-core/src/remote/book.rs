@@ -594,7 +594,17 @@ pub fn delete_question(name: &str, tabs: usize, copies: usize, kept: &[SecretSlo
         out.push_str(&parts.join(", "));
         out.push('.');
     }
-    let secret = (!kept.is_empty()).then(|| {
+    if let Some(s) = kept_erased(kept) {
+        out.push(' ');
+        out.push_str(&s);
+    }
+    out
+}
+
+/// « Son mot de passe retenu est effacé. », the end of a deletion's question; `None` when no
+/// secret is kept.
+pub fn kept_erased(kept: &[SecretSlot]) -> Option<String> {
+    (!kept.is_empty()).then(|| {
         let (words, plural, feminine) = named(kept, true);
         let verb = if plural { "sont" } else { "est" };
         format!(
@@ -602,12 +612,7 @@ pub fn delete_question(name: &str, tabs: usize, copies: usize, kept: &[SecretSlo
             agreed("retenu", plural, feminine),
             agreed("effacé", plural, feminine)
         )
-    });
-    if let Some(s) = secret {
-        out.push(' ');
-        out.push_str(&s);
-    }
-    out
+    })
 }
 
 /// The result line of « Appliquer » (spec): « Appliqué. » alone, or, when an open session

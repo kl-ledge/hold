@@ -16,8 +16,8 @@ use crate::remote::{
 };
 use crate::settings::Settings;
 
-const BASTION_PASSWORD: &str = "rebond-Kp4";
-const B1_PASSWORD: &str = "Hold/b1/password";
+pub(super) const BASTION_PASSWORD: &str = "rebond-Kp4";
+pub(super) const B1_PASSWORD: &str = "Hold/b1/password";
 const PRIVATE: &str = "srv-interne.exemple.lan";
 
 /// srv-interne, a password, by `bastion`.
@@ -35,7 +35,7 @@ fn private(bastion: Option<&str>) -> Connection {
 }
 
 /// The bastions of the tests: « Bastion prod » (b1) and « Bastion client » (b2), a password each.
-fn two_bastions() -> serde_json::Value {
+pub(super) fn two_bastions() -> serde_json::Value {
     let one = |id: &str, name: &str, host: &str| {
         serde_json::json!({ "id": id, "name": name, "host": host, "port": 22,
             "user": "alice", "auth": "password", "key": "", "remember": true })
@@ -48,7 +48,7 @@ fn two_bastions() -> serde_json::Value {
 
 /// A state on `D:\Projets` with srv-interne (`c1`) by `bastion`, no secret kept, and `config`
 /// as `~/.ssh/config`.
-fn behind(bastion: Option<&str>, config: &'static str) -> (Core, Arc<MemoryStore>) {
+pub(super) fn behind(bastion: Option<&str>, config: &'static str) -> (Core, Arc<MemoryStore>) {
     let store = Arc::new(MemoryStore::default());
     let env = Env {
         secrets: store.clone(),
@@ -77,7 +77,7 @@ fn set_bastions(core: &mut Core, bastions: serde_json::Value) {
     core.bastions = crate::remote::Bastions::read(&settings);
 }
 
-fn at_bastion(refusal: Refusal) -> Refusal {
+pub(super) fn at_bastion(refusal: Refusal) -> Refusal {
     Refusal::AtBastion {
         name: "Bastion prod".into(),
         address: "bastion.exemple.fr:22".into(),
@@ -85,11 +85,11 @@ fn at_bastion(refusal: Refusal) -> Refusal {
     }
 }
 
-fn needs() -> Refusal {
+pub(super) fn needs() -> Refusal {
     Refusal::NeedsSecret { tried: None }
 }
 
-fn unknown(host: &str, key: &str) -> Refusal {
+pub(super) fn unknown(host: &str, key: &str) -> Refusal {
     Refusal::UnknownHost {
         host: host.into(),
         key: key.into(),

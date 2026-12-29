@@ -22,6 +22,18 @@ pub struct HostConfig {
     pub proxy_jump: Option<Jump>,
 }
 
+impl HostConfig {
+    /// Where `host` and `port`, as typed, lead: `HostName`, and `Port` when 22 was typed.
+    pub fn place(&self, host: &str, port: u16) -> (String, u16) {
+        let port = match port {
+            22 => self.port.unwrap_or(22),
+            _ => port,
+        };
+        let host = self.host_name.as_deref().unwrap_or(host);
+        (host.to_string(), port)
+    }
+}
+
 /// What a `ProxyJump` line says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Jump {

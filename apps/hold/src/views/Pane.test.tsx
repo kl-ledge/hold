@@ -79,7 +79,17 @@ test("what was just copied lights up: its row in both views, the path line for t
 
 const sessionOf = (state: SessionState, more: Partial<SessionView> = {}): ConnectionsView => ({
   list: [
-    { id: "c1", name: "vps-prod", kind: "sftp", group: null, address: "deploy@vps-prod.exemple.fr", letter: null, inDrives: false, ftps: false },
+    {
+      id: "c1",
+      name: "vps-prod",
+      kind: "sftp",
+      group: null,
+      address: "deploy@vps-prod.exemple.fr",
+      letter: null,
+      inDrives: false,
+      ftps: false,
+      via: null,
+    },
   ],
   groups: [],
   sessions: [
@@ -99,6 +109,9 @@ const sessionOf = (state: SessionState, more: Partial<SessionView> = {}): Connec
     },
   ],
   trial: null,
+  bastions: [],
+  bastionsFolded: false,
+  bastionTrial: null,
 });
 const remote: PaneView = { ...pane, tab: { ...pane.tab, path: "<sftp c1>/var/www/site", alert: null, retry: null } };
 const onRemote = (connections: ConnectionsView, p: PaneView = remote) =>

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-connection-route"
+description = "Enables the connection_route command without any pre-configured scope."
+commands.allow = ["connection_route"]
+
+[[permission]]
+identifier = "deny-connection-route"
+description = "Denies the connection_route command without any pre-configured scope."
+commands.deny = ["connection_route"]

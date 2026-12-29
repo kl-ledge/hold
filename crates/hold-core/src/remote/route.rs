@@ -58,8 +58,14 @@ impl Hop {
     /// Whether `other` signs in elsewhere or otherwise (host, port, user, sign-in, key): a
     /// session open by one is then not by the other. The name and « Retenir » do not count.
     pub fn differs(&self, other: &Hop) -> bool {
+        self.id != other.id || !self.signs_in_as(other)
+    }
+
+    /// Whether `other`, saved or not, has the same host, port, user, sign-in and key: a secret
+    /// of one is then the other's.
+    pub fn signs_in_as(&self, other: &Hop) -> bool {
         let way = |h: &Hop| (h.server(), h.auth, h.key.clone());
-        self.id != other.id || way(self) != way(other)
+        way(self) == way(other)
     }
 }
 
@@ -98,9 +104,7 @@ pub fn route(
     let Some(chosen) = &c.bastion else {
         return jump_of(host, ssh_config);
     };
-    let bastion = (bastions.find(chosen))
-        .filter(|b| !b.host.is_empty() && b.is_safe())
-        .ok_or(Refusal::BastionGone)?;
+    let bastion = bastions.usable(chosen).ok_or(Refusal::BastionGone)?;
     alone(&bastion.host, ssh_config)?;
     Ok(Some(Hop::from(bastion)))
 }
@@ -133,7 +137,11 @@ pub fn jump_of(host: &str, ssh_config: &str) -> Result<Option<Hop>, Refusal> {
 }
 
 /// Refuses a bastion that `ssh_config` itself reaches through another: Hold follows one.
-fn alone(bastion: &str, ssh_config: &str) -> Result<(), Refusal> {
+///
+/// # Errors
+///
+/// [`Refusal::ManyBastions`], or [`Refusal::ProxyJumpUnread`].
+pub(crate) fn alone(bastion: &str, ssh_config: &str) -> Result<(), Refusal> {
     match host_config(ssh_config, bastion).proxy_jump {
         None | Some(Jump::Direct) => Ok(()),
         Some(Jump::Unreadable) => Err(Refusal::ProxyJumpUnread),

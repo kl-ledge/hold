@@ -1021,6 +1021,76 @@ fn sessions_match_fixture() {
     check(&fixture("sessions.json"), &got);
 }
 
+/// The bastions (`docs/specs/2026-12-29-hold-bastions-design.md`): « Bastion prod », through
+/// which srv-rapports goes, « Bastion test », and a connection whose bastion is gone; the test of
+/// a new one that asks its key's passphrase, then a first key, then has let in. Their own
+/// fixture; `snapshot.json` has none.
+#[test]
+fn bastions_match_fixture() {
+    use hold_core::remote::{Refusal, RemoteKind, Secret};
+    use hold_core::state::bastion_draft;
+    let connection = |id: &str, name: &str, host: &str, bastion: Option<&str>| {
+        let mut c = serde_json::json!({ "id": id, "name": name, "kind": "sftp", "host": host,
+            "port": 22, "user": "alice" });
+        if let Some(bastion) = bastion {
+            c["bastion"] = bastion.into();
+        }
+        c
+    };
+    let settings = Settings {
+        connections: serde_json::json!([
+            connection("c1", "vps-prod", "vps-prod.exemple.fr", None),
+            connection("c2", "srv-rapports", "srv-rapports.exemple.lan", Some("b1")),
+            connection("c3", "srv-interne", "srv-interne.exemple.lan", Some("b7")),
+        ]),
+        next_connection_id: serde_json::json!(4),
+        bastions: serde_json::json!([
+            { "id": "b1", "name": "Bastion prod", "host": "bastion.exemple.fr", "port": 22,
+              "user": "alice", "auth": "key", "key": "~/.ssh/id_bastion", "remember": true },
+            { "id": "b2", "name": "Bastion test", "host": "198.51.100.7", "port": 2222,
+              "user": "alice", "auth": "agent", "key": "", "remember": true }
+        ]),
+        next_bastion_id: serde_json::json!(8),
+        ..Settings::default()
+    };
+    let env = Env {
+        offered: &[RemoteKind::Sftp],
+        ..Env::plain()
+    };
+    let mut core = Core::new(settings, PathBuf::from(r"D:\Projets"), env);
+    let form = serde_json::json!({ "name": "Bastion client", "address": "alice@203.0.113.20",
+        "auth": "key", "key": "~/.ssh/id_client", "remember": true });
+    let asks = |refusal: Refusal| Refusal::AtBastion {
+        name: "Bastion client".into(),
+        address: "203.0.113.20:22".into(),
+        refusal: Box::new(refusal),
+    };
+    let trial = |core: &Core| core.snapshot().connections.bastion_trial;
+    let fx = core.bastion_test(bastion_draft(&form).unwrap(), None);
+    let attempt = fx.test_bastion[0].attempt;
+    let new = Refusal::UnknownHost {
+        host: "203.0.113.20:22 (203.0.113.20)".into(),
+        key: "ED25519 SHA256:k3J0wqQ8m2vZx9TfL4bN7cR1yU6pE5sA0dH8gK2jW3o".into(),
+        known_hosts: r"C:\Users\Alice\.ssh\known_hosts".into(),
+    };
+    core.on_bastion_test(attempt, Err(asks(new)));
+    let host_new = trial(&core);
+    let attempt = core.bastion_test_answer(attempt, None).test_bastion[0].attempt;
+    core.on_bastion_test(attempt, Err(asks(Refusal::NeedsSecret { tried: None })));
+    let connections = core.snapshot().connections;
+    let fx = core.bastion_test_answer(attempt, Some(Secret::new("x")));
+    core.on_bastion_test(fx.test_bastion[0].attempt, Ok(()));
+    let reached = trial(&core);
+    let got = serde_json::to_string_pretty(&serde_json::json!({
+        "connections": connections,
+        "hostNew": host_new,
+        "reached": reached,
+    }))
+    .unwrap()
+        + "\n";
+    check(&fixture("bastions.json"), &got);
+}
+
 /// An SMB server (PR 3), for the views of PR 4: a tab on its way to `\\nas\photos` (the pane's
 /// « Connexion à nas… » with its step), then the account window, then its conflict with Hold's
 /// own access. Their own fixture; `snapshot.json` has none of them.

@@ -68,7 +68,15 @@ export const KIND_ICONS: Record<RemoteKind, React.ReactNode> = {
   ),
 };
 
-export const NO_CONNECTIONS: ConnectionsView = { list: [], groups: [], sessions: [], trial: null };
+export const NO_CONNECTIONS: ConnectionsView = {
+  list: [],
+  groups: [],
+  sessions: [],
+  trial: null,
+  bastions: [],
+  bastionsFolded: false,
+  bastionTrial: null,
+};
 
 /**
  * The drives popup, under the drive's chip of the path line (Alt F1, Alt F2, or a click on the

@@ -578,6 +578,16 @@ impl RemoteDirs {
         })
     }
 
+    /// « Tester » a bastion: signs in to it and leaves; no session is kept. A key is trusted when
+    /// the person did, in the test's own question.
+    ///
+    /// # Errors
+    ///
+    /// As [`RemoteSource::reach`].
+    pub fn reach(&self, hop: &HopAccess<'_>) -> Result<(), Refusal> {
+        self.source.reach(hop, &mut |_| {})
+    }
+
     /// Closes the session of `id` (`Ctrl Maj F`, the connection removed); nothing when there
     /// is none.
     pub fn close(&self, id: ConnectionId) {

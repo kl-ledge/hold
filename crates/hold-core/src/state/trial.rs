@@ -90,6 +90,20 @@ pub struct TrialView {
     pub spans: Option<Vec<Span>>,
 }
 
+impl TrialView {
+    /// A test that found `line`, or that still tries.
+    pub(super) fn of(line: Option<Alert>, failed: bool) -> Self {
+        let busy = line.is_none();
+        Self {
+            button: if busy { session::TRYING } else { session::TRY }.to_string(),
+            busy,
+            line,
+            failed,
+            spans: None,
+        }
+    }
+}
+
 /// A test, under way or answered.
 #[derive(Debug)]
 pub(crate) struct Trial {
@@ -291,13 +305,9 @@ impl Core {
     /// « Tester » for the snapshot.
     pub(crate) fn trial_view(&self) -> Option<TrialView> {
         let trial = self.sessions.trial.as_ref()?;
-        let busy = trial.line.is_none();
         Some(TrialView {
-            button: if busy { session::TRYING } else { session::TRY }.to_string(),
-            busy,
-            line: trial.line.clone(),
-            failed: trial.failed,
             spans: trial.spans.clone(),
+            ..TrialView::of(trial.line.clone(), trial.failed)
         })
     }
 }
@@ -461,7 +471,7 @@ fn failure_line(
     (line, None)
 }
 
-fn plain(text: &str) -> Alert {
+pub(super) fn plain(text: &str) -> Alert {
     Alert {
         before: text.to_string(),
         subject: String::new(),

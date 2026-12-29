@@ -15,6 +15,7 @@ mod accounts;
 mod agent_panel;
 mod agents;
 mod archives;
+mod bastions;
 mod clip;
 mod closing;
 mod command;
@@ -80,6 +81,8 @@ mod archive_edit_tests;
 mod archive_tests;
 #[cfg(test)]
 mod bastion_session_tests;
+#[cfg(test)]
+mod bastion_tests;
 #[cfg(test)]
 mod clip_tests;
 #[cfg(test)]
@@ -202,6 +205,10 @@ pub use agent_panel::{
     AgentOpView, AgentRowState, AgentShow, AgentView, AgentsView, ApprovalView, Harness,
 };
 pub use agents::{AGENT_OPS, AGENT_TOLD, AgentId, AgentOp, AgentOpState, ToDelete};
+pub use bastions::{
+    BastionAnswer, BastionDelete, BastionDraft, BastionTestJob, BastionTrialView, BastionView,
+    RouteView, bastion_draft,
+};
 pub use clip::{
     ClipJob, CopiedFrom, CopiedView, CopiedWhat, MenuAt, MenuChoice, MenuJob, MenuTarget,
     PropertiesJob,
@@ -517,6 +524,8 @@ pub struct Effects {
     pub disconnect: Vec<crate::remote::ConnectionId>,
     /// « Tester » in a connection's form.
     pub test: Vec<TrialJob>,
+    /// « Tester » in a bastion's form.
+    pub test_bastion: Vec<BastionTestJob>,
     /// Password windows closed: what was typed in them is no longer tried
     /// ([`PasswordJob::ask`]).
     pub password_stops: Vec<u64>,
@@ -646,6 +655,7 @@ impl Effects {
         self.probe_names.extend(other.probe_names);
         self.disconnect.extend(other.disconnect);
         self.test.extend(other.test);
+        self.test_bastion.extend(other.test_bastion);
         self.password_stops.extend(other.password_stops);
         self.clip.extend(other.clip);
         self.menus.extend(other.menus);
@@ -733,6 +743,7 @@ impl Effects {
             && self.probe_names.is_empty()
             && self.disconnect.is_empty()
             && self.test.is_empty()
+            && self.test_bastion.is_empty()
             && self.password_stops.is_empty()
             && self.clip.is_empty()
             && self.menus.is_empty()
@@ -824,11 +835,26 @@ pub struct Env {
     /// The text of `~/.ssh/config`, read at each call and not kept; empty when it is missing
     /// or cannot be read. For the route of a connection ([`crate::remote::route()`]).
     pub ssh_config: Arc<dyn Fn() -> String + Send + Sync>,
+    /// The key `~/.ssh/known_hosts` trusts for a host and port, read at each call; `None` when
+    /// it has none. For the form of a bastion.
+    pub known_key: Arc<KnownKeys>,
+}
+
+/// [`Env::known_key`].
+pub type KnownKeys = dyn Fn(&str, u16) -> Option<KnownKey> + Send + Sync;
+
+/// A key `~/.ssh/known_hosts` trusts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnownKey {
+    /// `ED25519 SHA256:k3J0…`, as `ssh` writes it.
+    pub key: String,
+    /// The file it was read in (`C:\Users\moi\.ssh\known_hosts`).
+    pub file: String,
 }
 
 impl Env {
-    /// UTC, error codes as numbers, no environment variables nor `~/.ssh/config`, the plain
-    /// icon kinds: for tests.
+    /// UTC, error codes as numbers, no environment variables nor `~/.ssh`, the plain icon
+    /// kinds: for tests.
     pub fn plain() -> Self {
         Self {
             tz: Arc::new(FixedOffset(0)),
@@ -840,6 +866,7 @@ impl Env {
             components: Arc::new(crate::remote::AllInstalled),
             offered: crate::remote::OFFERED_KINDS,
             ssh_config: Arc::new(String::new),
+            known_key: Arc::new(|_, _| None),
         }
     }
 }

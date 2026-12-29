@@ -135,6 +135,23 @@ fn an_unknown_key_is_asked_then_trusted() {
 }
 
 #[test]
+fn the_key_trusted_is_told_with_its_file() {
+    let setup = Setup::with_password(PASSWORD);
+    let key = setup.host_key.clone();
+    let server = Sshd::start(setup);
+    let told = || {
+        let _known = common::known_hosts();
+        hold_remote::sftp::known_key("127.0.0.1", server.port())
+    };
+    assert_eq!(told(), None);
+    trust_in_file(server.port(), &key);
+    let told = told().expect("a key");
+    assert_eq!(told.key, server.key_text());
+    let path = common::home().join(".ssh").join("known_hosts");
+    assert_eq!(told.file, path.display().to_string());
+}
+
+#[test]
 fn a_changed_key_is_refused() {
     let server = Sshd::start(Setup::with_password(PASSWORD));
     let port = server.port();

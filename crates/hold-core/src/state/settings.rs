@@ -117,6 +117,9 @@ pub enum SettingChange {
     /// A section's title folded in the bar (`sidebar.sections[].folded`): kept, but no « last
     /// change ».
     SidebarSectionFolded(SectionSwitch),
+    /// The section « Bastions » of Paramètres folded (`bastionsFolded`): kept, but no « last
+    /// change ».
+    BastionsFolded(bool),
     /// A section moved (`sidebar.sections`): one place up or down, past the known section
     /// beside it, or before or after another, as a drag drops it; one change, which Annuler
     /// undoes at once. A move that leaves the order as it is changes nothing.
@@ -831,6 +834,7 @@ impl SettingChange {
             | Self::SidebarMove(_)
             | Self::SidebarSections(_)
             | Self::SidebarOrder(_) => "sidebarSections",
+            Self::BastionsFolded(_) => "bastionsFolded",
             Self::SidebarFolder(_) => "sidebarFolders",
             Self::SidebarDriveSpace(_) => "sidebarDriveSpace",
             Self::SidebarRecents(_) => "sidebarRecents",
@@ -870,7 +874,10 @@ impl SettingChange {
 
     /// Kept, but said nowhere and not undone: the sidebar's edge pulled, a title folded.
     fn quiet(&self) -> bool {
-        matches!(self, Self::SidebarWidth(_) | Self::SidebarSectionFolded(_))
+        matches!(
+            self,
+            Self::SidebarWidth(_) | Self::SidebarSectionFolded(_) | Self::BastionsFolded(_)
+        )
     }
 }
 
@@ -1052,6 +1059,7 @@ impl Core {
             SettingChange::SidebarVisible(_) => SettingChange::SidebarVisible(p.sidebar.visible),
             SettingChange::SidebarSide(_) => SettingChange::SidebarSide(p.sidebar.side),
             SettingChange::SidebarWidth(_) => SettingChange::SidebarWidth(p.sidebar.width),
+            SettingChange::BastionsFolded(_) => SettingChange::BastionsFolded(self.bastions_folded),
             SettingChange::SidebarSections(_) => {
                 SettingChange::SidebarSections(p.sidebar.known_sections())
             }
@@ -1282,6 +1290,9 @@ impl Core {
             }
             SettingChange::SidebarWidth(v) => {
                 SettingChange::SidebarWidth(swap(&mut self.prefs.sidebar.width, v))
+            }
+            SettingChange::BastionsFolded(v) => {
+                SettingChange::BastionsFolded(swap(&mut self.bastions_folded, v))
             }
             // (Annuler puts back this box alone: a title folded since stays folded)
             SettingChange::SidebarSectionShown(sw) => {

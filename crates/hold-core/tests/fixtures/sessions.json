@@ -9,7 +9,8 @@
         "address": "deploy@vps-prod.exemple.fr",
         "letter": null,
         "inDrives": false,
-        "ftps": false
+        "ftps": false,
+        "via": null
       },
       {
         "id": "c2",
@@ -19,7 +20,8 @@
         "address": "moi@backup.exemple.fr",
         "letter": null,
         "inDrives": false,
-        "ftps": false
+        "ftps": false,
+        "via": null
       }
     ],
     "groups": [],
@@ -110,6 +112,9 @@
       "card": null,
       "line": null,
       "short": null
-    }
+    },
+    "bastions": [],
+    "bastionsFolded": false,
+    "bastionTrial": null
   }
 }

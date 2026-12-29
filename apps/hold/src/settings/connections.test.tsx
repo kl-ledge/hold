@@ -91,6 +91,7 @@ const connections: ConnectionsView = {
       letter: null,
       inDrives: false,
       ftps: false,
+      via: null,
     },
     {
       id: "c1",
@@ -101,11 +102,15 @@ const connections: ConnectionsView = {
       letter: null,
       inDrives: false,
       ftps: false,
+      via: null,
     },
   ],
   groups: ["Travail", "Perso"],
   sessions: [],
   trial: null,
+  bastions: [],
+  bastionsFolded: false,
+  bastionTrial: null,
 };
 
 /**
@@ -427,6 +432,7 @@ test("« Créer » and « Dupliquer » show the new connection before the snapsh
         letter: null,
         inDrives: false,
         ftps: false,
+        via: null,
       },
     ],
   };
@@ -468,7 +474,7 @@ test("↑ ↓ pass over a folded group's rows (review-qa2 m3)", async () => {
     // in the list's order vps comes between them; on screen Travail, folded, hides it
     list: [
       connections.list[0]!,
-      { id: "c3", name: "vps", kind: "smb", group: "Travail", address: "\\\\vps\\www", letter: null, inDrives: false, ftps: false },
+      { id: "c3", name: "vps", kind: "smb", group: "Travail", address: "\\\\vps\\www", letter: null, inDrives: false, ftps: false, via: null },
       connections.list[1]!,
     ],
   };
@@ -639,7 +645,17 @@ const withSftp: ConnectionsView = {
   ...connections,
   list: [
     ...connections.list,
-    { id: "c5", name: "vps-prod", kind: "sftp", group: null, address: "deploy@vps-prod.exemple.fr", letter: null, inDrives: false, ftps: false },
+    {
+      id: "c5",
+      name: "vps-prod",
+      kind: "sftp",
+      group: null,
+      address: "deploy@vps-prod.exemple.fr",
+      letter: null,
+      inDrives: false,
+      ftps: false,
+      via: null,
+    },
   ],
 };
 const hintOf = (label: string) => screen.getByLabelText(label).closest(".hold-conn-cell")?.querySelector(".hold-conn-hint")?.textContent;
@@ -835,7 +851,17 @@ const withFtp: ConnectionsView = {
   ...connections,
   list: [
     ...connections.list,
-    { id: "c6", name: "ovh-perso", kind: "ftp", group: null, address: "ftps://moi@ftp.exemple.fr", letter: null, inDrives: false, ftps: true },
+    {
+      id: "c6",
+      name: "ovh-perso",
+      kind: "ftp",
+      group: null,
+      address: "ftps://moi@ftp.exemple.fr",
+      letter: null,
+      inDrives: false,
+      ftps: true,
+      via: null,
+    },
   ],
 };
 
@@ -1075,7 +1101,7 @@ const withS3: ConnectionsView = {
   ...connections,
   list: [
     ...connections.list,
-    { id: "c7", name: "archives-compat", kind: "s3", group: null, address: "s3://archives", letter: null, inDrives: false, ftps: false },
+    { id: "c7", name: "archives-compat", kind: "s3", group: null, address: "s3://archives", letter: null, inDrives: false, ftps: false, via: null },
   ],
 };
 

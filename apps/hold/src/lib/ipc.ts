@@ -15,6 +15,8 @@ import type {
   KeptKind,
   Action,
   Advanced,
+  BastionAnswer,
+  BastionDelete,
   ColumnId,
   CompareChoices,
   CompareFilters,
@@ -36,6 +38,7 @@ import type {
   Refusal,
   RenameLines,
   RenameMask,
+  RouteView,
   RowsPage,
   Program,
   SettingChange,
@@ -171,6 +174,25 @@ export const intents = {
   connectionTest: (form: Record<string, unknown>, password: string | null) => intent<void>("connection_test", { form, password }),
   /** The form closed, or a field changed: « Tester » and its line start again. */
   connectionTestClear: () => intent<void>("connection_test_clear"),
+  /** Which way a connection's form goes, saved or not, for « Passer par » (reads `~/.ssh/config`); `null`: the form is not a connection. */
+  connectionRoute: (form: Record<string, unknown>) => invoke<RouteView | null>("connection_route", { form }),
+  /** A bastion's form: `{ id, name, address, auth, key, remember }`, with `keeps` and `hostKey` to read only; `null` for a bastion gone. Never a secret. */
+  bastionForm: (id: string) => invoke<Record<string, unknown> | null>("bastion_form", { id }),
+  /** « Ajouter »: `form` without its `id`, and the password typed; `settings.json` is written before the answer. */
+  bastionCreate: (form: Record<string, unknown>, password: string | null) => invoke<BastionAnswer | null>("bastion_create", { form, password }),
+  /** « Appliquer » on bastion `id`: the line, or the refusals under `name`, `address` and `key`. */
+  bastionApply: (id: string, form: Record<string, unknown>, password: string | null) =>
+    invoke<BastionAnswer | null>("bastion_apply", { id, form, password }),
+  /** « Supprimer… » on bastion `id`: the connections that go through it, or the question; `null` for a bastion gone. */
+  bastionDeleteQuestion: (id: string) => invoke<BastionDelete | null>("bastion_delete_question", { id }),
+  /** « Supprimer », the question answered; nothing while a connection goes through it. */
+  bastionDelete: (id: string) => intent<void>("bastion_delete", { id }),
+  /** « Tester » a bastion: `form` as it is, with the password typed, else the one kept; the line and the questions come in `connections.bastionTrial`. */
+  bastionTest: (form: Record<string, unknown>, password: string | null) => intent<void>("bastion_test", { form, password }),
+  /** The question of that test, drawn for `attempt`: the secret (« Continuer »), or `null` (« Faire confiance et continuer »). */
+  bastionTestAnswer: (attempt: number, secret: string | null) => intent<void>("bastion_test_answer", { attempt, secret }),
+  /** The bastion's form closed or changed, or « Annuler » in its test's question: the test is let go. */
+  bastionTestClear: () => intent<void>("bastion_test_clear"),
   /** The drives' window's « Nouvelle connexion… », « Gérer les connexions… » or F4: Paramètres opens on Connexions there. */
   settingsGoConnections: (to: ConnectionsGo) => intent<void>("settings_go_connections", { to }),
   /** The Settings window went where `settings.go` asked (`seq`). */

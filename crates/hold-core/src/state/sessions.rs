@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::trial::plain;
 use super::{Core, Effects, ListJob};
 use crate::listing::ListError;
 use crate::messages::Alert;
@@ -20,7 +21,7 @@ use crate::remote::book;
 use crate::remote::certificate::{BadCertificate, CertFor};
 use crate::remote::session::{self, Health, Refusal, SessionState};
 use crate::remote::{
-    Connection, ConnectionId, Hop, RemoteKind, RemoteLocation, Secret, SecretSlot, route,
+    BastionId, Connection, ConnectionId, Hop, RemoteKind, RemoteLocation, Secret, SecretSlot, route,
 };
 
 /// Asks the open session of a connection whether its rename overwrites a name taken
@@ -304,6 +305,8 @@ pub(crate) struct Sessions {
     attempts: u64,
     /// « Tester » in the form, and its last answer.
     pub(super) trial: Option<super::trial::Trial>,
+    /// « Tester » in a bastion's form.
+    pub(super) bastion_trial: Option<super::bastions::BastionTrial>,
 }
 
 impl Sessions {
@@ -314,7 +317,7 @@ impl Sessions {
 }
 
 /// The secret `hop` signs in with: its own, else a password (as [`Live::slot`]).
-fn hop_slot(hop: &Hop) -> SecretSlot {
+pub(super) fn hop_slot(hop: &Hop) -> SecretSlot {
     hop.secret_slot().unwrap_or(SecretSlot::Password)
 }
 
@@ -998,6 +1001,19 @@ impl Core {
         true
     }
 
+    /// « Appliquer » on `bastion`: the sessions through it take its new name at once, and keep
+    /// the rest of its settings until they are disconnected. Their connections.
+    pub(super) fn sessions_through(&mut self, bastion: BastionId, name: &str) -> Vec<ConnectionId> {
+        let mut through = Vec::new();
+        for (id, live) in &mut self.sessions.live {
+            if let Some(hop) = live.hop.as_mut().filter(|hop| hop.id == Some(bastion)) {
+                hop.name = name.to_string();
+                through.push(*id);
+            }
+        }
+        through
+    }
+
     /// How the session of `id` is; `None` when none is open or opening.
     pub fn session_state(&self, id: ConnectionId) -> Option<&SessionState> {
         self.sessions.live.get(&id).map(|l| &l.state)
@@ -1126,24 +1142,21 @@ fn session_view(live: &Live, old_settings: bool) -> SessionView {
     }
 }
 
-fn question_view(live: &Live, ask: &Ask) -> RemoteQuestion {
-    let c = &live.connection;
-    let bastion = |who: &Party| live.hop.as_ref().filter(|_| *who == Party::Bastion);
-    let plain = |text: &str| Alert {
-        before: text.to_string(),
-        subject: String::new(),
-        after: String::new(),
-    };
-    let key = |label: &str, value: &str, coral: bool| KeyLine {
+fn key(label: &str, value: &str, coral: bool) -> KeyLine {
+    KeyLine {
         label: label.to_string(),
         value: value.to_string(),
         coral,
         muted: false,
-    };
-    let mut view = RemoteQuestion {
+    }
+}
+
+/// A question with its title alone, « Se connecter » and « Annuler ».
+fn blank_question(attempt: u64, title: String) -> RemoteQuestion {
+    RemoteQuestion {
         kind: RemoteQuestionKind::Secret,
-        attempt: live.attempt,
-        title: session::secret_title(&c.name),
+        attempt,
+        title,
         warn: false,
         text: plain(""),
         keys: Vec::new(),
@@ -1156,7 +1169,48 @@ fn question_view(live: &Live, ask: &Ask) -> RemoteQuestion {
         cancel: "Annuler".to_string(),
         cancel_default: false,
         danger: false,
-    };
+    }
+}
+
+/// The secret of the bastion `hop`, `tried` saying what did not do, `refused` the last one
+/// typed: for a session, or for the bastion's own test.
+pub(super) fn bastion_secret_question(
+    attempt: u64,
+    hop: &Hop,
+    tried: Option<&str>,
+    refused: bool,
+) -> RemoteQuestion {
+    let slot = hop_slot(hop);
+    RemoteQuestion {
+        text: session::bastion_prompt(hop, slot, tried),
+        field: true,
+        refusal: refused.then(|| session::bastion_secret_refused(&hop.name, slot)),
+        ..blank_question(attempt, session::bastion_secret_title(&hop.name))
+    }
+}
+
+/// A server's or a bastion's key never met: for a session, or for a bastion's own test.
+pub(super) fn host_new_question(
+    attempt: u64,
+    title: String,
+    host: &str,
+    shown: &str,
+    known_hosts: &str,
+) -> RemoteQuestion {
+    RemoteQuestion {
+        kind: RemoteQuestionKind::HostNew,
+        text: plain(session::HOST_NEW_TEXT),
+        keys: vec![key("Hôte", host, false), key("Clé", shown, false)],
+        note: Some(session::host_new_note(known_hosts)),
+        confirm: "Faire confiance et se connecter".to_string(),
+        ..blank_question(attempt, title)
+    }
+}
+
+fn question_view(live: &Live, ask: &Ask) -> RemoteQuestion {
+    let c = &live.connection;
+    let bastion = |who: &Party| live.hop.as_ref().filter(|_| *who == Party::Bastion);
+    let mut view = blank_question(live.attempt, session::secret_title(&c.name));
     match ask {
         Ask::Secret {
             who,
@@ -1166,21 +1220,19 @@ fn question_view(live: &Live, ask: &Ask) -> RemoteQuestion {
             trying,
         } => {
             let tried = tried.as_deref();
-            let (slot, no) = match bastion(who) {
+            let slot = match bastion(who) {
                 Some(hop) => {
-                    let slot = hop_slot(hop);
-                    view.title = session::bastion_secret_title(&hop.name);
-                    view.text = session::bastion_prompt(hop, slot, tried);
-                    (slot, session::bastion_secret_refused(&hop.name, slot))
+                    view = bastion_secret_question(live.attempt, hop, tried, *refused);
+                    hop_slot(hop)
                 }
                 None => {
                     let slot = live.slot();
                     view.text = session::secret_prompt(c, slot, tried);
-                    (slot, session::secret_refused(&c.name, slot))
+                    view.field = true;
+                    view.refusal = refused.then(|| session::secret_refused(&c.name, slot));
+                    slot
                 }
             };
-            view.field = true;
-            view.refusal = refused.then_some(no);
             view.remember = live.keeps(*who).then(|| RememberView {
                 label: session::remember_label(slot),
                 checked: *remember,
@@ -1193,15 +1245,11 @@ fn question_view(live: &Live, ask: &Ask) -> RemoteQuestion {
             key: k,
             known_hosts,
         } => {
-            view.kind = RemoteQuestionKind::HostNew;
-            view.title = match bastion(who) {
+            let title = match bastion(who) {
                 Some(hop) => session::bastion_new_title(&hop.name),
                 None => session::host_new_title(&c.name),
             };
-            view.text = plain(session::HOST_NEW_TEXT);
-            view.keys = vec![key("Hôte", host, false), key("Clé", k, false)];
-            view.note = Some(session::host_new_note(known_hosts));
-            view.confirm = "Faire confiance et se connecter".to_string();
+            view = host_new_question(live.attempt, title, host, k, known_hosts);
         }
         Ask::KeyChanged {
             who,

@@ -51,6 +51,19 @@ impl fmt::Display for BastionId {
     }
 }
 
+impl serde::Serialize for BastionId {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(self)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for BastionId {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(d)?;
+        Self::parse(&text).ok_or_else(|| serde::de::Error::custom("not a bastion id"))
+    }
+}
+
 /// A saved bastion.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bastion {
@@ -328,6 +341,21 @@ impl Bastions {
     pub fn find(&self, id: &str) -> Option<&Bastion> {
         let id = BastionId::parse(id)?;
         self.list.iter().find(|b| b.id == id)
+    }
+
+    /// [`Self::find`], when a connection can go through it: not one written by hand without a
+    /// host or with an address Hold would not take.
+    pub fn usable(&self, id: &str) -> Option<&Bastion> {
+        self.find(id).filter(|b| !b.host.is_empty() && b.is_safe())
+    }
+
+    /// The refusals under the fields of `draft`, for the bastion `me` or a new one; saves
+    /// nothing.
+    pub fn refusals(&self, draft: &Bastion, me: Option<BastionId>) -> Vec<FieldError> {
+        match self.check(&mut draft.clone(), me) {
+            Err(BookError::Fields(refusals)) => refusals,
+            _ => Vec::new(),
+        }
     }
 
     /// Saves `draft` as a new bastion (« Ajouter »), at the end, with a new identifier.

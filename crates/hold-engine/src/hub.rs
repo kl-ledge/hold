@@ -60,12 +60,12 @@ use hold_core::settings::Terminal;
 use hold_core::shortcuts::Program;
 use hold_core::snapshot::Snapshot;
 use hold_core::state::{
-    AccountJob, CommandJob, CommandKind, CompareEnd, CompareFilesJob, CompareJob, CompareLines,
-    Conflict, ConnectError, ConnectJob, Content, CopiedFrom, Core, DestRefused, EditJob, Effects,
-    FavoriteCheckJob, FileFault, FilesRead, FindJob, FindProgress, HereEnd, HereJob, IndexRoots,
-    KEYMAP_FILE_MAX, KeymapFileJob, LetterJob, ListJob, LookJob, NamesJob, PasswordJob, Refusal,
-    SearchJob, SettingsFile, ShortcutCheckJob, ShortcutPreview, SortJob, TerminalJob, TrialFailure,
-    TrialJob, Tried, Unreadable, ViewToken, WatchJob,
+    AccountJob, BastionTestJob, CommandJob, CommandKind, CompareEnd, CompareFilesJob, CompareJob,
+    CompareLines, Conflict, ConnectError, ConnectJob, Content, CopiedFrom, Core, DestRefused,
+    EditJob, Effects, FavoriteCheckJob, FileFault, FilesRead, FindJob, FindProgress, HereEnd,
+    HereJob, IndexRoots, KEYMAP_FILE_MAX, KeymapFileJob, LetterJob, ListJob, LookJob, NamesJob,
+    PasswordJob, Refusal, SearchJob, SettingsFile, ShortcutCheckJob, ShortcutPreview, SortJob,
+    TerminalJob, TrialFailure, TrialJob, Tried, Unreadable, ViewToken, WatchJob,
 };
 use hold_core::terminal::Installed;
 
@@ -955,6 +955,44 @@ impl Hub {
         lock(&self.inner.core).connection_form(id)
     }
 
+    /// Which way `draft`, a connection's form, goes, read under the lock.
+    pub fn connection_route(
+        &self,
+        draft: &hold_core::remote::Connection,
+    ) -> hold_core::state::RouteView {
+        lock(&self.inner.core).connection_route(draft)
+    }
+
+    /// Bastion `id` for its form, read under the lock; `None` for a bastion gone. Never a
+    /// secret.
+    pub fn bastion_form(&self, id: hold_core::remote::BastionId) -> Option<serde_json::Value> {
+        lock(&self.inner.core).bastion_form(id)
+    }
+
+    /// What « Supprimer… » shows for bastion `id`, read under the lock; `None` for a bastion
+    /// gone.
+    pub fn bastion_delete_question(
+        &self,
+        id: hold_core::remote::BastionId,
+    ) -> Option<hold_core::state::BastionDelete> {
+        lock(&self.inner.core).bastion_delete_question(id)
+    }
+
+    /// « Ajouter » a bastion: saved, then `settings.json` written at once, as
+    /// [`connection_create`](Self::connection_create). Blocks on the disk: never on the
+    /// window's thread.
+    pub fn bastion_create(
+        &self,
+        draft: hold_core::state::BastionDraft,
+        typed: Option<hold_core::remote::Secret>,
+    ) -> Option<hold_core::state::BastionAnswer> {
+        let answer = self.ask(move |core| core.bastion_create(draft, typed))?;
+        if answer.id.is_some() {
+            self.settings_save_now();
+        }
+        Some(answer)
+    }
+
     /// An intent that answers: queued after those sent before it, applied, and its answer
     /// given back once it is. `None` if the hub went meanwhile. Never call it from an intent.
     pub fn ask<T: Send + 'static>(
@@ -1410,6 +1448,9 @@ impl Inner {
         }
         for job in fx.test {
             self.try_connection(job);
+        }
+        for job in fx.test_bastion {
+            self.try_bastion(job);
         }
         for tab in fx.cancel {
             self.lister.cancel(tab);
@@ -2266,6 +2307,32 @@ impl Inner {
                 core.on_connection_test(attempt, unreachable());
                 Effects::default()
             });
+        }
+    }
+
+    /// « Tester » a bastion's form on a thread of its own (never the window's, nor under the
+    /// state's lock), and gives the state the answer.
+    fn try_bastion(&self, job: BastionTestJob) {
+        let attempt = job.attempt;
+        let unreachable =
+            move |core: &mut Core| core.on_bastion_test(attempt, Err(RemoteRefusal::Unreachable));
+        let Some(remote) = self.remote.clone() else {
+            self.intent(unreachable);
+            return;
+        };
+        let me = self.me.clone();
+        let started = std::thread::Builder::new()
+            .name("hold-bastion-test".into())
+            .spawn(move || {
+                let result = remote.reach(&HopAccess::of(&job.hop));
+                // (the secret goes before the state hears the answer)
+                drop(job);
+                if let Some(inner) = me.upgrade() {
+                    inner.intent(move |core| core.on_bastion_test(attempt, result));
+                }
+            });
+        if started.is_err() {
+            self.intent(unreachable);
         }
     }
 

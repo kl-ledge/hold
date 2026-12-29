@@ -115,6 +115,7 @@ const conn = (id: string, name: string, kind: ConnectionView["kind"], address: s
   letter: null,
   inDrives: false,
   ftps: false,
+  via: null,
 });
 const connections = (list: ConnectionView[], open: string[] = []): ConnectionsView => ({
   list,
@@ -133,6 +134,9 @@ const connections = (list: ConnectionView[], open: string[] = []): ConnectionsVi
     oldSettings: false,
   })),
   trial: null,
+  bastions: [],
+  bastionsFolded: false,
+  bastionTrial: null,
 });
 const four = [
   conn("c1", "vps-prod", "sftp", "deploy@vps-prod.exemple.fr"),

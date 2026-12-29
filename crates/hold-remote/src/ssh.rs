@@ -150,6 +150,7 @@ impl Endpoint {
             keys.retain(|k| k != own);
         }
         keys.dedup();
+        let (host, port) = found.place(host, port);
         let user = if user.is_empty() {
             found
                 .user
@@ -159,12 +160,8 @@ impl Endpoint {
             user.to_string()
         };
         Self {
-            host: found.host_name.unwrap_or_else(|| host.to_string()),
-            port: if port == 22 {
-                found.port.unwrap_or(22)
-            } else {
-                port
-            },
+            host,
+            port,
             user,
             key,
             keys,

@@ -182,7 +182,7 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     // the toolbar: drawn in its own states (`raccourcis…`), as its mockup; hidden in the others, as theirs
     shortcuts: { shown: false, names: false, rev: 1, items: [], window: null },
     favorites: favorites(folders),
-    connections: { list: [], groups: [], sessions: [], trial: null },
+    connections: { list: [], groups: [], sessions: [], trial: null, bastions: [], bastionsFolded: false, bastionTrial: null },
     compareFiles: null,
     offeredKinds: [],
     connectionsSettings: false,
@@ -545,7 +545,17 @@ function asking(s, step, question) {
 const LOT3 = {
   // remote sources, PR 4: the four connections of the mockup (Distant.dc.html, conns()), vps-prod connected
   connexions: (s) => {
-    const conn = (id, name, kind, address) => ({ id, name, kind, group: null, address, letter: null, inDrives: false, ftps: kind === "ftp" });
+    const conn = (id, name, kind, address) => ({
+      id,
+      name,
+      kind,
+      group: null,
+      address,
+      letter: null,
+      inDrives: false,
+      ftps: kind === "ftp",
+      via: null,
+    });
     s.offeredKinds = ["smb", "sftp", "ftp", "s3"];
     s.connections = {
       list: [
@@ -571,12 +581,25 @@ const LOT3 = {
         },
       ],
       trial: null,
+      bastions: [],
+      bastionsFolded: false,
+      bastionTrial: null,
     };
   },
   // fourteen connections in groups (fenetre-lecteurs/index.html, MANY; validated 2026-12-26)
   connexionsbeaucoup: (s) => {
     LOT3.connexions(s);
-    const conn = (id, name, kind, address, group = null) => ({ id, name, kind, group, address, letter: null, inDrives: false, ftps: kind === "ftp" });
+    const conn = (id, name, kind, address, group = null) => ({
+      id,
+      name,
+      kind,
+      group,
+      address,
+      letter: null,
+      inDrives: false,
+      ftps: kind === "ftp",
+      via: null,
+    });
     const clients = "Clients, sauvegardes de fin de mois des serveurs de fichiers";
     s.connections.list = [
       conn("c1", "vps-prod", "sftp", "deploy@vps-prod.exemple.fr"),
@@ -1665,6 +1688,9 @@ const reglages = (s) => {
     groups: ["Travail", "Perso"],
     sessions: [],
     trial: null,
+    bastions: [],
+    bastionsFolded: false,
+    bastionTrial: null,
   };
   s.connectionForms = {
     c6: {
@@ -2819,7 +2845,7 @@ const BARRE = {
   // what the owner sees today, SMB alone offered (decision 69): « photos » lit, its share in the active pane; « films »
   // with a letter Windows has not given yet, « SMB · Z: » (review-qa, PR 6 M1)
   barreConnexionsSmb: (s) => {
-    const conn = (id, name, address, letter) => ({ id, name, kind: "smb", group: null, address, letter, inDrives: false, ftps: false });
+    const conn = (id, name, address, letter) => ({ id, name, kind: "smb", group: null, address, letter, inDrives: false, ftps: false, via: null });
     const sections = [...shownOnly("favorites", "folders", "drives"), { id: "connections", shown: true, folded: false }];
     bar(s, { sections }, { lit: "connection:c1" });
     s.offeredKinds = ["smb"];
@@ -2828,7 +2854,17 @@ const BARRE = {
 };
 /** The bar with Connexions checked (`sections` as Rust gives them once a kind is offered), the right pane on vps-prod. */
 function withConnections(s, remote = true, list = null) {
-  const conn = (id, name, kind, address) => ({ id, name, kind, group: null, address, letter: null, inDrives: false, ftps: kind === "ftp" });
+  const conn = (id, name, kind, address) => ({
+    id,
+    name,
+    kind,
+    group: null,
+    address,
+    letter: null,
+    inDrives: false,
+    ftps: kind === "ftp",
+    via: null,
+  });
   const sections = [...shownOnly("favorites", "folders", "drives"), { id: "connections", shown: true, folded: false }];
   bar(s, { sections }, { lit: list === null && remote ? "connection:c1" : "favorite:0" });
   s.offeredKinds = ["smb", "sftp", "ftp", "s3"];

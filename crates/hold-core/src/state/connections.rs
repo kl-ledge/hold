@@ -45,6 +45,11 @@ pub struct ConnectionView {
     /// An FTP connection that encrypts (FTPS explicit or implicit): its kind is written « FTPS »,
     /// « FTP » for plain FTP (spec l.169, design-ux, PR 6). `false` for another kind.
     pub ftps: bool,
+    /// The bastion chosen for it, by its name (« SFTP · par Bastion prod »), or « Bastion
+    /// introuvable »; `None` without one, or for a kind that goes through none. Never the
+    /// `ProxyJump` of `~/.ssh/config`, which a snapshot does not read ([`Core::connection_route`]).
+    #[serde(default)]
+    pub via: Option<String>,
 }
 
 /// The saved connections, in the order they are shown (decision 38), and the groups.
@@ -63,6 +68,15 @@ pub struct ConnectionsView {
     /// The S3 component, hold-s3.exe: installed, missing or silent, with its texts.
     #[serde(default)]
     pub s3: crate::remote::ComponentView,
+    /// The saved bastions, in their order.
+    #[serde(default)]
+    pub bastions: Vec<super::BastionView>,
+    /// Their section of Paramètres is folded.
+    #[serde(default)]
+    pub bastions_folded: bool,
+    /// « Tester » in the form of a bastion: its line, and what it asks.
+    #[serde(default)]
+    pub bastion_trial: Option<super::BastionTrialView>,
 }
 
 /// What « Créer » or « Appliquer » of Paramètres › Connexions answers: the connection
@@ -166,6 +180,7 @@ impl Core {
                             c.settings,
                             ConnectionSettings::Ftp { tls, .. } if tls != FtpTls::None
                         ),
+                        via: self.via(c),
                     }
                 })
                 .collect(),
@@ -173,6 +188,9 @@ impl Core {
             sessions: self.sessions_view(),
             trial: self.trial_view(),
             s3: self.component_view(),
+            bastions: self.bastions_view(),
+            bastions_folded: self.bastions_folded,
+            bastion_trial: self.bastion_trial_view(),
         }
     }
 

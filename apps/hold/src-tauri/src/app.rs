@@ -390,6 +390,7 @@ pub fn setup(app: &mut App, started: Instant, asked: OpenRequest) -> tauri::Resu
         components: Arc::new(Components::beside_hold()),
         offered: hold_core::remote::OFFERED_KINDS,
         ssh_config: Arc::new(ssh_config),
+        known_key: Arc::new(hold_remote::sftp::known_key),
     };
     let mut core = Core::new(settings, home(), env);
     core.set_settings_file(loaded.file, loaded.notes);

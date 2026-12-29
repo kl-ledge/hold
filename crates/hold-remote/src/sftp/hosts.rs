@@ -71,6 +71,16 @@ pub fn check(host: &str, port: u16, key: &PublicKey, path: &Path) -> KeyCheck {
     }
 }
 
+/// The key `known_hosts` at `path` trusts for `host`:`port`, as [`key_text`] writes it: the
+/// ED25519 one of several, as Hold asks for it first; `None` when it has none.
+pub fn known(host: &str, port: u16, path: &Path) -> Option<String> {
+    let keys = known_host_keys_path(host, port, path).ok()?;
+    keys.iter()
+        .find(|(_, k)| k.algorithm() == Algorithm::Ed25519)
+        .or_else(|| keys.first())
+        .map(|(_, k)| key_text(k))
+}
+
 /// The key trusted that `received` stands against: one of its kind, else the first.
 fn trusted_text(keys: &[(usize, PublicKey)], received: &PublicKey) -> String {
     keys.iter()
