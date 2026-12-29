@@ -12,7 +12,7 @@ use hold_core::state::{CompareEnd, CompareJob, CompareLost, RemoteContents, ToDo
 
 use super::{Disk, TempTree, dir, file, job, signs};
 use crate::compare::{Event, Servers, run_with};
-use crate::remote::{MemoryRemote, RemoteDirs};
+use crate::remote::{Access, MemoryRemote, RemoteDirs};
 
 /// Two connections to one [`MemoryRemote`], open.
 struct Server {
@@ -30,7 +30,8 @@ impl Server {
         let dirs = RemoteDirs::new(Arc::new(Disk), remote.clone());
         for (id, name) in [(1, "vps-prod"), (2, "sauvegardes")] {
             let c = Connection::new(ConnectionId::Saved(id), name, RemoteKind::Sftp);
-            dirs.open(&c, None, None, &mut |_| {}).unwrap();
+            dirs.open(&Access::direct(&c, None, None), 1, &mut |_| {})
+                .unwrap();
         }
         let scratch = std::env::temp_dir().join(format!(
             "hold-engine-compare-scratch-{}-{name}",

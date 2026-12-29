@@ -2,9 +2,10 @@
 //! never `runas`, in the folder of the pane.
 
 use std::ffi::{OsStr, OsString};
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
-use hold_core::command::{has_scheme, program_path};
+use hold_core::command::{has_scheme, program_path, quoted_argument};
 use windows::Win32::Foundation::{ERROR_INVALID_NAME, GetLastError};
 use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows::Win32::UI::Shell::{
@@ -175,17 +176,11 @@ pub(crate) fn system_dir() -> PathBuf {
     PathBuf::from(from_wide(&buf[..n.min(buf.len())]))
 }
 
-/// `text`, a path (so without quotes in it), as one argument of a command line: between
-/// quotes, its trailing backslashes doubled so that they do not escape the last one.
-/// https://learn.microsoft.com/windows/win32/api/shellapi/nf-shellapi-commandlinetoargvw
+/// `text` as one argument of a command line ([`quoted_argument`], unit by unit: a name that is
+/// not all characters stays as it is).
 pub(crate) fn argument(text: &OsStr) -> OsString {
-    let bytes = text.as_encoded_bytes();
-    let trailing = bytes.iter().rev().take_while(|b| **b == b'\\').count();
-    let mut quoted = OsString::from("\"");
-    quoted.push(text);
-    quoted.push("\\".repeat(trailing));
-    quoted.push("\"");
-    quoted
+    let wide: Vec<u16> = text.encode_wide().collect();
+    OsString::from_wide(&quoted_argument(&wide))
 }
 
 /// The program to hand the shell, as typed in `dir`: a path is read from `dir` (see
@@ -426,6 +421,9 @@ mod tests {
             r"\\nas\partage\日本語.txt",
             r"C:\Mes notes\",
             r"C:\double\\",
+            // (a `ProxyCommand` of Ctrl Alt T holds quotes, and a server's folder may)
+            r#"ProxyCommand=ssh.exe -i "C:\id bastion" -W [%h]:%p -- bastion.exemple.fr"#,
+            r#"a\"b \\"c\\""#,
         ] {
             assert_eq!(argv(&argument(OsStr::new(name))), [name]);
         }

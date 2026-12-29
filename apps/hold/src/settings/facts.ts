@@ -123,6 +123,7 @@ export const LABELS: Record<SettingKey, string> = {
   sidebarWidth: "Largeur",
   sidebarSectionShown: "Sections",
   sidebarSectionFolded: "Sections",
+  bastionsFolded: "Bastions",
   sidebarMove: "Sections",
   sidebarFolder: "Dossiers",
   sidebarDriveSpace: "Espace libre des lecteurs",
@@ -351,6 +352,7 @@ export function changeOf(key: SettingKey, v: SettingsValues): SettingChange {
     case "favorite":
     case "sidebarSectionShown":
     case "sidebarSectionFolded":
+    case "bastionsFolded":
     case "sidebarMove":
     case "sidebarFolder":
       throw new Error(`${key}: not a value of its own`);

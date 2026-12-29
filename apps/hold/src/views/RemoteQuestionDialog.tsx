@@ -35,10 +35,24 @@ export function Warn() {
  * the window says « Connexion à vps-prod… » and only gives up. When the answering button turns into « Remplacer », the keyboard
  * stays on « Ne pas se connecter » (design-ux, 2026-12-27): Entrée never replaces a key. The buttons never wrap; the window
  * grows to 520 px for them, and a long title ends with « … », whole in its tooltip.
- * @param props - `id`, the connection; `question`, its session's.
+ * The test of a bastion asks in the same window, over Paramètres: it gives what the buttons send.
+ * @param props - `id`, the connection (none for a bastion's test); `question`, its session's; `onSubmit`, `onTrust` and
+ * `onCancel`, in place of `remote_submit`, `remote_trust` and `remote_cancel`.
  * @returns The window over the panes.
  */
-export function RemoteQuestionDialog({ id, question }: { id: string; question: RemoteQuestion }) {
+export function RemoteQuestionDialog({
+  id = "",
+  question,
+  onSubmit = (secret, remember) => send("remote_submit", remoteSubmit(id, question.attempt, secret, remember)),
+  onTrust = () => send("remote_trust", intents.remoteTrust(id, question.attempt)),
+  onCancel = () => send("remote_cancel", intents.remoteCancel(id)),
+}: {
+  id?: string;
+  question: RemoteQuestion;
+  onSubmit?: (secret: string, remember: boolean) => void;
+  onTrust?: () => void;
+  onCancel?: () => void;
+}) {
   const [secret, setSecret] = useState("");
   const [remember, setRemember] = useState(question.remember?.checked ?? false);
   const field = useRef<HTMLInputElement>(null);
@@ -53,12 +67,12 @@ export function RemoteQuestionDialog({ id, question }: { id: string; question: R
   const answer = () => {
     if (trying) return;
     if (question.kind === "secret") {
-      send("remote_submit", remoteSubmit(id, question.attempt, secret, remember));
+      onSubmit(secret, remember);
       setSecret("");
     } else if (question.kind === "leave") send("remote_leave", intents.remoteLeave(id, question.attempt));
-    else send("remote_trust", intents.remoteTrust(id, question.attempt));
+    else onTrust();
   };
-  const cancel = () => send("remote_cancel", intents.remoteCancel(id));
+  const cancel = onCancel;
   const answerClass =
     (question.danger ? " is-danger" : question.cancelDefault ? " is-quiet" : " is-primary") + (question.cancelDefault ? " is-left" : "");
   return (

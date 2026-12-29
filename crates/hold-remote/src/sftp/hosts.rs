@@ -71,13 +71,34 @@ pub fn check(host: &str, port: u16, key: &PublicKey, path: &Path) -> KeyCheck {
     }
 }
 
+/// The key `known_hosts` at `path` trusts for `host`:`port`, as [`key_text`] writes it: the
+/// ED25519 one of several, as Hold asks for it first; `None` when it has none, or when there is
+/// no such file.
+///
+/// # Errors
+///
+/// Why the file could not be read.
+pub fn known(host: &str, port: u16, path: &Path) -> std::io::Result<Option<String>> {
+    // (russh takes a file it cannot open for an empty one)
+    match std::fs::File::open(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        opened => opened?,
+    };
+    let keys = known_host_keys_path(host, port, path).map_err(std::io::Error::other)?;
+    Ok(text_of(&keys, &Algorithm::Ed25519))
+}
+
 /// The key trusted that `received` stands against: one of its kind, else the first.
 fn trusted_text(keys: &[(usize, PublicKey)], received: &PublicKey) -> String {
+    text_of(keys, &received.algorithm()).unwrap_or_default()
+}
+
+/// The first of `keys` of the kind `first`, else the first of all.
+fn text_of(keys: &[(usize, PublicKey)], first: &Algorithm) -> Option<String> {
     keys.iter()
-        .find(|(_, k)| k.algorithm() == received.algorithm())
+        .find(|(_, k)| k.algorithm() == *first)
         .or_else(|| keys.first())
         .map(|(_, k)| key_text(k))
-        .unwrap_or_default()
 }
 
 /// The order in which to ask `host`:`port` for its key, from `default`: the kinds
@@ -292,5 +313,24 @@ mod tests {
         .unwrap();
         assert_eq!(preferred("vps", 22, &file, &default)[0], p256);
         assert_eq!(preferred("other", 22, &file, &default), default);
+    }
+
+    #[test]
+    fn a_file_that_does_not_read_is_no_host_never_met() {
+        let dir = dir("unreadable");
+        let file = dir.join("known_hosts");
+        assert_eq!(known("vps", 22, &file).unwrap(), None, "no file yet");
+        std::fs::write(&file, "autre ssh-ed25519 pas-une-cle\n").unwrap();
+        assert_eq!(known("vps", 22, &file).unwrap(), None);
+        assert!(
+            known("autre", 22, &file).is_err(),
+            "a key that does not read"
+        );
+        std::fs::write(&file, b"vps \xff\xfe\n").unwrap();
+        assert!(known("vps", 22, &file).is_err(), "not text");
+        // there, and not to be opened as a file
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert!(known("vps", 22, &file).is_err());
     }
 }

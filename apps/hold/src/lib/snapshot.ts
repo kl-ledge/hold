@@ -1133,6 +1133,8 @@ export type SettingChange =
   | { key: "viewerEncoding"; value: ViewerEncoding }
   /** `{ searches: [], names: [] }` is Recherche et index's « Effacer » (Annuler gives them back). */
   | { key: "searchHistory"; value: SearchHistory }
+  /** The section « Bastions » of Paramètres › Connexions, folded by its title: kept without a last change, as `sidebarSectionFolded`. */
+  | { key: "bastionsFolded"; value: boolean }
   /** « Rétablir cette rubrique »: one step for Annuler; `last.change` is this too. */
   | { key: "reset"; value: SettingsSection }
   /** Only in `last.change`, never sent: what a change of Favoris did (`favoriteEdit`). Once `undone`, it stays this. */
@@ -1228,6 +1230,8 @@ export interface ConnectionView {
   inDrives: boolean;
   /** An FTP connection that encrypts (FTPS explicit or implicit): « FTPS »; « FTP » for plain FTP. */
   ftps: boolean;
+  /** The bastion chosen for it, by its name (« SFTP · par Bastion prod »), or « Bastion introuvable »; `null` without one. Never a `ProxyJump`. */
+  via: string | null;
 }
 
 /** How a remote connection's session is: connecting at a step (as the kind words it), open, slow, lost with the tries made (3: only « Reconnecter » is left). */
@@ -1309,7 +1313,43 @@ export interface ConnectionsView {
   trial: TrialView | null;
   /** The S3 component, hold-s3.exe (PR 10, dev-back2): its texts come from Rust; absent until Rust gives it. */
   s3?: ComponentView;
+  /** The saved bastions, in their order. */
+  bastions: BastionView[];
+  /** Their section of Paramètres is folded. */
+  bastionsFolded: boolean;
+  /** « Tester » in the form of a bastion. */
+  bastionTrial: BastionTrialView | null;
 }
+
+/** A saved bastion, as Paramètres lists it. */
+export interface BastionView {
+  /** Its identifier (`b1`). */
+  id: string;
+  name: string;
+  /** `alice@bastion.exemple.fr`, `:2222` when not 22. */
+  address: string;
+  /** The saved connections that choose it, in the order they are shown. */
+  usedBy: string[];
+}
+
+/** « Tester » in a bastion's form. */
+export interface BastionTrialView {
+  /** The button and the line, as a connection's. */
+  trial: TrialView;
+  /** What it asks: the key to check, or the secret. */
+  question: RemoteQuestion | null;
+}
+
+/** Which way a connection goes, for « Passer par »: both empty, directly or by the bastion chosen. */
+export interface RouteView {
+  /** The bastion of the `ProxyJump` of `~/.ssh/config`, followed as no other was chosen. */
+  jump: string | null;
+  /** Why it goes nowhere, under the field in refusal colour: the bastion chosen gone, several in `~/.ssh/config`, or a `ProxyJump` that does not read. */
+  line: string | null;
+}
+
+/** What « Supprimer… » shows for a bastion: the names of the connections that go through it, or the question. */
+export type BastionDelete = { kind: "used"; names: string[] } | { kind: "confirm"; text: string };
 
 /** A server's group of « Anciens fichiers gardés ». */
 export interface KeptOldGroup {
@@ -1409,7 +1449,7 @@ export interface SettingsGo {
 }
 
 /** A field of the connection form a refusal goes under. */
-export type FormField = "name" | "host" | "port" | "user" | "share" | "address" | "key" | "group";
+export type FormField = "name" | "host" | "port" | "user" | "share" | "address" | "group";
 
 /** A refusal under a field of the form (« Ce nom est déjà pris. »), in coral; the form stays open. */
 export interface FieldError {
@@ -1426,6 +1466,9 @@ export interface FormAnswer {
   refusals: FieldError[];
   gone: boolean;
 }
+
+/** What « Ajouter » and « Appliquer » of a bastion answer, as `FormAnswer`. */
+export type BastionAnswer = Omit<FormAnswer, "spans">;
 
 export type SectionId = "favorites" | "folders" | "drives" | "recents" | "connections";
 /** One of Windows' folders the sidebar may show. */

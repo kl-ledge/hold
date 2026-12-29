@@ -60,12 +60,12 @@ use hold_core::settings::Terminal;
 use hold_core::shortcuts::Program;
 use hold_core::snapshot::Snapshot;
 use hold_core::state::{
-    AccountJob, CommandJob, CommandKind, CompareEnd, CompareFilesJob, CompareJob, CompareLines,
-    Conflict, ConnectError, ConnectJob, Content, CopiedFrom, Core, DestRefused, EditJob, Effects,
-    FavoriteCheckJob, FileFault, FilesRead, FindJob, FindProgress, HereEnd, HereJob, IndexRoots,
-    KEYMAP_FILE_MAX, KeymapFileJob, LetterJob, ListJob, LookJob, NamesJob, PasswordJob, Refusal,
-    SearchJob, SettingsFile, ShortcutCheckJob, ShortcutPreview, SortJob, TerminalJob, TrialFailure,
-    TrialJob, Tried, Unreadable, ViewToken, WatchJob,
+    AccountJob, BastionTestJob, CommandJob, CommandKind, CompareEnd, CompareFilesJob, CompareJob,
+    CompareLines, Conflict, ConnectError, ConnectJob, Content, CopiedFrom, Core, DestRefused,
+    EditJob, Effects, FavoriteCheckJob, FileFault, FilesRead, FindJob, FindProgress, HereEnd,
+    HereJob, IndexRoots, KEYMAP_FILE_MAX, KeymapFileJob, LetterJob, ListJob, LookJob, NamesJob,
+    PasswordJob, Refusal, SearchJob, SettingsFile, ShortcutCheckJob, ShortcutPreview, SortJob,
+    TerminalJob, TrialFailure, TrialJob, Tried, Unreadable, ViewToken, WatchJob,
 };
 use hold_core::terminal::Installed;
 
@@ -81,7 +81,7 @@ use crate::lister::{DirSource, Lister, ListingSink};
 use crate::menu::{MenuSink, MenuSource, Menus};
 use crate::ops::{OpSink, OpSource, Operations, words};
 use crate::preview::{PreviewSink, PreviewSource, Previews};
-use crate::remote::{RemoteDirs, RemoteSource};
+use crate::remote::{Access, HopAccess, RemoteDirs, RemoteSource};
 use crate::results::ResultsDirs;
 use crate::search::{
     FACT_LIMIT, FactSource, IndexSink, SearchService, SearchStart, StartSearch, read_facts,
@@ -959,6 +959,45 @@ impl Hub {
         lock(&self.inner.core).connection_form(id)
     }
 
+    /// Which way `draft`, a connection's form, goes, read under the lock.
+    pub fn connection_route(
+        &self,
+        draft: &hold_core::remote::Connection,
+    ) -> hold_core::state::RouteView {
+        lock(&self.inner.core).connection_route(draft)
+    }
+
+    /// Bastion `id` for its form, its key read once the lock is released; `None` for a bastion
+    /// gone. Never a secret. Blocks on the disk: never on the window's thread.
+    pub fn bastion_form(&self, id: hold_core::remote::BastionId) -> Option<serde_json::Value> {
+        let form = lock(&self.inner.core).bastion_form(id)?;
+        Some(form.read())
+    }
+
+    /// What « Supprimer… » shows for bastion `id`, read under the lock; `None` for a bastion
+    /// gone.
+    pub fn bastion_delete_question(
+        &self,
+        id: hold_core::remote::BastionId,
+    ) -> Option<hold_core::state::BastionDelete> {
+        lock(&self.inner.core).bastion_delete_question(id)
+    }
+
+    /// « Ajouter » a bastion: saved, then `settings.json` written at once, as
+    /// [`connection_create`](Self::connection_create). Blocks on the disk: never on the
+    /// window's thread.
+    pub fn bastion_create(
+        &self,
+        draft: hold_core::state::BastionDraft,
+        typed: Option<hold_core::remote::Secret>,
+    ) -> Option<hold_core::state::BastionAnswer> {
+        let answer = self.ask(move |core| core.bastion_create(draft, typed))?;
+        if answer.id.is_some() {
+            self.settings_save_now();
+        }
+        Some(answer)
+    }
+
     /// An intent that answers: queued after those sent before it, applied, and its answer
     /// given back once it is. `None` if the hub went meanwhile. Never call it from an intent.
     pub fn ask<T: Send + 'static>(
@@ -1401,9 +1440,9 @@ impl Inner {
             self.results.keep(store);
         }
         // (the sessions before the listings that go through them)
-        for id in fx.disconnect {
+        for (id, attempt) in fx.disconnect {
             if let Some(remote) = &self.remote {
-                remote.close(id);
+                remote.close(id, attempt);
             }
         }
         for job in fx.connect {
@@ -1414,6 +1453,9 @@ impl Inner {
         }
         for job in fx.test {
             self.try_connection(job);
+        }
+        for job in fx.test_bastion {
+            self.try_bastion(job);
         }
         for tab in fx.cancel {
             self.lister.cancel(tab);
@@ -2152,34 +2194,40 @@ impl Inner {
             .spawn(move || {
                 let kind = job.connection.kind();
                 let steps = me.clone();
-                let trust = job.trust.as_deref();
-                let result =
-                    remote.open(&job.connection, job.secret.as_ref(), trust, &mut |step| {
-                        let step = step.to_string();
-                        if let Some(inner) = steps.upgrade() {
-                            inner.intent(move |core| {
-                                core.on_remote_step(id, attempt, &step);
-                                Effects::default()
-                            });
-                        }
-                    });
+                let access = Access {
+                    connection: &job.connection,
+                    secret: job.secret.as_ref(),
+                    trust: job.trust.as_deref(),
+                    hop: job.hop.as_ref().map(HopAccess::of),
+                };
+                let result = remote.open(&access, attempt, &mut |step| {
+                    let step = step.to_string();
+                    if let Some(inner) = steps.upgrade() {
+                        inner.intent(move |core| {
+                            core.on_remote_step(id, attempt, &step);
+                            Effects::default()
+                        });
+                    }
+                });
                 // (the secret goes before the state hears the answer)
                 drop(job);
-                // what a cut left on this server is settled before anything else is done there
-                if result.is_ok() {
-                    settle_cuts(journals.as_deref(), &remote, kind, id);
+                // (given up meanwhile: there is no session, and nobody waits for the answer)
+                if result == Ok(false) {
+                    return;
                 }
+                // what a cut left on this server is settled before anything else is done there
                 let opened = result.is_ok();
+                if opened && let Some(session) = remote.session_of(id, attempt) {
+                    settle_cuts(journals.as_deref(), session.as_ref(), kind, id);
+                }
                 if let Some(inner) = me.upgrade() {
+                    let result = result.map(|_| ());
                     inner.intent(move |core| core.on_remote_open(id, attempt, result));
                 }
                 // then its health is told to the state as it changes: « perdue… Nouvel essai
                 // dans 5 s. », « hors ligne », « Reconnecter » (acceptance 3.11)
-                if opened
-                    && kind != hold_core::remote::RemoteKind::S3
-                    && let Some(session) = remote.session(id)
-                {
-                    watch_health(me, remote, id, session);
+                if opened && kind != hold_core::remote::RemoteKind::S3 {
+                    watch_health(me, remote, id, attempt);
                 }
             });
         if started.is_err() {
@@ -2279,7 +2327,11 @@ impl Inner {
         let started = std::thread::Builder::new()
             .name("hold-remote-test".into())
             .spawn(move || {
-                let result = remote.trial(&job.connection, job.secret.as_ref());
+                let access = Access {
+                    hop: job.hop.as_ref().map(HopAccess::of),
+                    ..Access::direct(&job.connection, job.secret.as_ref(), None)
+                };
+                let result = remote.trial(&access);
                 // (the secret goes before the state hears the answer)
                 drop(job);
                 if let Some(inner) = me.upgrade() {
@@ -2294,6 +2346,32 @@ impl Inner {
                 core.on_connection_test(attempt, unreachable());
                 Effects::default()
             });
+        }
+    }
+
+    /// « Tester » a bastion's form on a thread of its own (never the window's, nor under the
+    /// state's lock), and gives the state the answer.
+    fn try_bastion(&self, job: BastionTestJob) {
+        let attempt = job.attempt;
+        let unreachable =
+            move |core: &mut Core| core.on_bastion_test(attempt, Err(RemoteRefusal::Unreachable));
+        let Some(remote) = self.remote.clone() else {
+            self.intent(unreachable);
+            return;
+        };
+        let me = self.me.clone();
+        let started = std::thread::Builder::new()
+            .name("hold-bastion-test".into())
+            .spawn(move || {
+                let result = remote.reach(&HopAccess::of(&job.hop));
+                // (the secret goes before the state hears the answer)
+                drop(job);
+                if let Some(inner) = me.upgrade() {
+                    inner.intent(move |core| core.on_bastion_test(attempt, result));
+                }
+            });
+        if started.is_err() {
+            self.intent(unreachable);
         }
     }
 
@@ -3414,17 +3492,17 @@ impl Trace {
     }
 }
 
-/// Settles, through the session of `connection` just opened, what the copies to it cut off
+/// Settles, through `session`, the one of `connection` just opened, what the copies to it cut off
 /// left (« Coupure pendant la publication », A1): an old file put aside is put back under its
 /// name where the new one was surely not published; what Hold cannot tell stays as it is, and
 /// nothing is deleted. Nothing is shown yet: the card « en pause » that would say it is to come.
 fn settle_cuts(
     journals: Option<&Path>,
-    remote: &RemoteDirs,
+    session: &dyn crate::remote::Session,
     kind: hold_core::remote::RemoteKind,
     connection: hold_core::remote::ConnectionId,
 ) {
-    let (Some(dir), Some(session)) = (journals, remote.session(connection)) else {
+    let Some(dir) = journals else {
         return;
     };
     let at = hold_core::remote::RemoteLocation {
@@ -3432,7 +3510,7 @@ fn settle_cuts(
         connection,
         path: "/".into(),
     };
-    crate::remote_journal::reconcile(dir, &at, session.as_ref());
+    crate::remote_journal::reconcile(dir, &at, session);
 }
 
 #[cfg(test)]
@@ -3441,28 +3519,24 @@ mod tests;
 /// How often the health of an open session is looked at: it reads a lock, never the network.
 const HEALTH_EVERY: Duration = Duration::from_secs(1);
 
-/// Tells the state each change of the health of `session`, the open session of `id`, on a thread
-/// of its own, until the session is no longer `id`'s (closed, or opened again by « Reconnecter »,
-/// whose session has its own) or the hub is gone. Not for S3, whose health asks its companion.
+/// Tells the state each change of the health of the session `attempt` opened for `id`, on a thread
+/// of its own, until it is no longer `id`'s (closed, or opened again by « Reconnecter », whose
+/// session has its own) or the hub is gone. Not for S3, whose health asks its companion.
 fn watch_health(
     me: Weak<Inner>,
     remote: Arc<RemoteDirs>,
     id: hold_core::remote::ConnectionId,
-    session: Arc<dyn crate::remote::Session>,
+    attempt: u64,
 ) {
-    // (the session by its address: « Reconnecter » puts another one under the same id)
-    let mine = Arc::as_ptr(&session).cast::<()>().addr();
-    let same =
-        move |s: &Arc<dyn crate::remote::Session>| Arc::as_ptr(s).cast::<()>().addr() == mine;
     let _ = std::thread::Builder::new()
         .name("hold-remote-health".into())
         .spawn(move || {
             let mut said = hold_core::remote::Health::Open;
             loop {
                 std::thread::sleep(HEALTH_EVERY);
-                if !remote.session(id).is_some_and(|s| same(&s)) {
+                let Some(session) = remote.session_of(id, attempt) else {
                     return;
-                }
+                };
                 let Some(inner) = me.upgrade() else {
                     return;
                 };

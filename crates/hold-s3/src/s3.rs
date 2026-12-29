@@ -29,7 +29,7 @@ use hold_core::ops::Stamp;
 use hold_core::remote::connection::{S3Access, S3Service};
 use hold_core::remote::session::CONNECT_SECONDS;
 use hold_core::remote::{Connection, ConnectionSettings, Dates, Health, Refusal, Secret};
-use hold_engine::remote::{Conditions, PutWhen, RemoteError, RemoteSource, Session};
+use hold_engine::remote::{Access, Conditions, PutWhen, RemoteError, RemoteSource, Session};
 
 /// How long one request may take once connected (spec, « Délais »).
 const ASK_SECONDS: u64 = 20;
@@ -61,13 +61,13 @@ pub struct S3;
 impl RemoteSource for S3 {
     fn connect(
         &self,
-        connection: &Connection,
-        secret: Option<&Secret>,
-        // (a certificate trusted is the connection's `trustedCert`, not a key to add)
-        _trust: Option<&str>,
+        access: &Access<'_>,
         on_step: &mut dyn FnMut(&str),
     ) -> Result<Arc<dyn Session>, Refusal> {
-        let params = Params::of(connection, secret)?;
+        access.without_hop()?;
+        // (a certificate trusted is the connection's `trustedCert`, not a key to add)
+        let connection = access.connection;
+        let params = Params::of(connection, access.secret)?;
         let profile = params.profile_said();
         on_step(steps::CONNECTING);
         let (http, check) = crate::https::client(connection.trusted_cert.as_deref())
@@ -1984,6 +1984,32 @@ fn kept_object(marker: &str, size: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bastion_is_refused_before_any_request() {
+        use hold_core::remote::{ConnectionId, Hop, RemoteKind};
+        let bucket = Connection::new(ConnectionId::Typed(1), "aws-perso", RemoteKind::S3);
+        let hop = Hop {
+            id: None,
+            name: "Bastion prod".into(),
+            host: "bastion.exemple.fr".into(),
+            port: 22,
+            user: "alice".into(),
+            auth: hold_core::remote::connection::SftpAuth::Agent,
+            key: String::new(),
+            remember: false,
+        };
+        let access = Access {
+            hop: Some(hold_engine::remote::HopAccess {
+                hop: &hop,
+                secret: None,
+                trust: None,
+            }),
+            ..Access::direct(&bucket, None, None)
+        };
+        let refused = S3.connect(&access, &mut |_| panic!("a step")).err();
+        assert!(matches!(refused, Some(Refusal::Refused { .. })));
+    }
 
     #[test]
     fn an_account_without_keys_is_not_a_server_that_does_not_answer() {

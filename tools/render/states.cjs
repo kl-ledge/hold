@@ -182,7 +182,7 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     // the toolbar: drawn in its own states (`raccourcis…`), as its mockup; hidden in the others, as theirs
     shortcuts: { shown: false, names: false, rev: 1, items: [], window: null },
     favorites: favorites(folders),
-    connections: { list: [], groups: [], sessions: [], trial: null },
+    connections: { list: [], groups: [], sessions: [], trial: null, bastions: [], bastionsFolded: false, bastionTrial: null },
     compareFiles: null,
     offeredKinds: [],
     connectionsSettings: false,
@@ -545,7 +545,17 @@ function asking(s, step, question) {
 const LOT3 = {
   // remote sources, PR 4: the four connections of the mockup (Distant.dc.html, conns()), vps-prod connected
   connexions: (s) => {
-    const conn = (id, name, kind, address) => ({ id, name, kind, group: null, address, letter: null, inDrives: false, ftps: kind === "ftp" });
+    const conn = (id, name, kind, address) => ({
+      id,
+      name,
+      kind,
+      group: null,
+      address,
+      letter: null,
+      inDrives: false,
+      ftps: kind === "ftp",
+      via: null,
+    });
     s.offeredKinds = ["smb", "sftp", "ftp", "s3"];
     s.connections = {
       list: [
@@ -571,12 +581,25 @@ const LOT3 = {
         },
       ],
       trial: null,
+      bastions: [],
+      bastionsFolded: false,
+      bastionTrial: null,
     };
   },
   // fourteen connections in groups (fenetre-lecteurs/index.html, MANY; validated 2026-12-26)
   connexionsbeaucoup: (s) => {
     LOT3.connexions(s);
-    const conn = (id, name, kind, address, group = null) => ({ id, name, kind, group, address, letter: null, inDrives: false, ftps: kind === "ftp" });
+    const conn = (id, name, kind, address, group = null) => ({
+      id,
+      name,
+      kind,
+      group,
+      address,
+      letter: null,
+      inDrives: false,
+      ftps: kind === "ftp",
+      via: null,
+    });
     const clients = "Clients, sauvegardes de fin de mois des serveurs de fichiers";
     s.connections.list = [
       conn("c1", "vps-prod", "sftp", "deploy@vps-prod.exemple.fr"),
@@ -1651,7 +1674,17 @@ STATES.push(
 // remote sources, PR 5: Paramètres › Connexions (docs/mockups/sources-distantes/Reglages.dc.html), the mockup's list;
 // SMB alone offered (decision 69)
 const reglages = (s) => {
-  const conn = (id, name, kind, group, address) => ({ id, name, kind, group, address });
+  const conn = (id, name, kind, group, address, via = null) => ({
+    id,
+    name,
+    kind,
+    group,
+    address,
+    letter: null,
+    inDrives: false,
+    ftps: address.startsWith("ftps:"),
+    via,
+  });
   s.offeredKinds = ["smb"];
   s.connections = {
     list: [
@@ -1665,6 +1698,9 @@ const reglages = (s) => {
     groups: ["Travail", "Perso"],
     sessions: [],
     trial: null,
+    bastions: [],
+    bastionsFolded: false,
+    bastionTrial: null,
   };
   s.connectionForms = {
     c6: {
@@ -1923,6 +1959,194 @@ LOT6["reglages-nouvelle-smb-720-agrandi"] = (s) => {
   reglages(s);
   s.theme.uiScale = 125;
 };
+// the bastions (docs/mockups/sources-distantes/bastions/index.html, its scenes): « Passer par », « Ajouter un bastion », its
+// test's questions, a bastion at right, the section folded; each at 1280, 760 and 680 px. (mockup.cjs draws templates only: open that page)
+LOT6["reglages-bastions"] = (s) => {
+  reglages(s);
+  s.offeredKinds = ["smb", "s3", "sftp", "ftp"];
+  const conn = (id, name, group, address, via = null) => ({
+    id,
+    name,
+    kind: address.startsWith("s3:") ? "s3" : "sftp",
+    group,
+    address,
+    letter: null,
+    inDrives: false,
+    ftps: false,
+    via,
+  });
+  s.connections = {
+    ...s.connections,
+    list: [
+      conn("c1", "srv-interne", "Travail", "deploy@srv-interne.exemple.lan"),
+      conn("c2", "srv-rapports", "Travail", "alice@srv-rapports.exemple.lan", "Bastion prod"),
+      conn("c3", "vps-prod", "Travail", "deploy@vps-prod.exemple.fr"),
+      conn("c4", "labo", "Perso", "labo"),
+      conn("c5", "photos", "Perso", "s3://photos-exemple"),
+    ],
+    bastions: [
+      { id: "b1", name: "Bastion prod", address: "alice@bastion.exemple.fr", usedBy: ["c2"] },
+      { id: "b2", name: "Bastion test", address: "alice@198.51.100.7:2222", usedBy: [] },
+    ],
+  };
+  const form = (id, name, group, user, host) => ({
+    id,
+    name,
+    kind: "sftp",
+    group,
+    remember: true,
+    host,
+    port: 0,
+    user,
+    start: "",
+    auth: "agent",
+    key: "",
+  });
+  s.connectionForms = {
+    c1: form("c1", "srv-interne", "Travail", "deploy", "srv-interne.exemple.lan"),
+    c2: { ...form("c2", "srv-rapports", "Travail", "alice", "srv-rapports.exemple.lan"), bastion: "b1" },
+    c4: form("c4", "labo", "Perso", "", "labo"),
+  };
+  const hostKey = { key: null, help: "Vous la vérifierez à la première ouverture." };
+  s.bastionForms = {
+    b1: { id: "b1", name: "Bastion prod", address: "alice@bastion.exemple.fr", auth: "key", key: "~/.ssh/id_bastion", remember: true, hostKey },
+    b2: { id: "b2", name: "Bastion test", address: "alice@198.51.100.7:2222", auth: "agent", key: "", remember: true, hostKey },
+  };
+  s.bastionDelete = { kind: "used", names: ["srv-rapports"] };
+};
+// (a bastion gone: Rust's line under « Passer par », tools/render/window.cjs)
+LOT6["reglages-bastions-introuvable"] = (s) => {
+  LOT6["reglages-bastions"](s);
+  s.connections.list[2] = { ...s.connections.list[2], name: "srv-perdu", via: "Bastion introuvable" };
+  s.connectionForms.c3 = { ...s.connectionForms.c1, id: "c3", name: "srv-perdu", host: "srv-perdu.exemple.lan", bastion: "b9" };
+};
+LOT6["reglages-bastions-replies"] = (s) => {
+  LOT6["reglages-bastions"](s);
+  s.connections.bastionsFolded = true;
+};
+LOT6["reglages-bastions-vide"] = (s) => {
+  LOT6["reglages-bastions"](s);
+  s.connections.bastions = [];
+};
+LOT6["reglages-bastions-libre"] = (s) => {
+  LOT6["reglages-bastions"](s);
+  s.bastionDelete = { kind: "confirm", text: "Aucune connexion ne passe par lui. Sa phrase de passe retenue est effacée." };
+};
+LOT6["reglages-bastions-six"] = (s) => {
+  LOT6["reglages-bastions"](s);
+  for (const n of [3, 4, 5, 6]) {
+    const b = { id: `b${n}`, name: `Bastion ${n}`, address: `alice@203.0.113.${n}` };
+    s.connections.bastions.push({ ...b, usedBy: [] });
+    s.bastionForms[b.id] = { ...s.bastionForms.b2, ...b };
+  }
+};
+const bastionScenes = () => {
+  const busy = { button: "Test…", busy: true, line: null, failed: false };
+  const line = (before) => ({ before, subject: "", after: "" });
+  const question = (more) => ({
+    warn: false,
+    keys: [],
+    note: null,
+    field: false,
+    refusal: null,
+    remember: null,
+    busy: null,
+    cancel: "Annuler",
+    cancelDefault: false,
+    danger: false,
+    ...more,
+  });
+  // (as Rust words them: crates/hold-core/tests/fixtures/bastions.json)
+  const hostNew = question({
+    kind: "hostNew",
+    attempt: 1,
+    title: "Première connexion au bastion Bastion client",
+    text: line("Hold ne connaît pas encore ce serveur. Vérifiez que son empreinte est bien celle que donne son administrateur :"),
+    keys: [
+      { label: "Hôte", value: "203.0.113.20:22", coral: false, muted: false },
+      { label: "Clé", value: "ED25519 SHA256:k3J0wqQ8m2vZx9TfL4bN7cR1yU6pE5sA0dH8gK2jW3o", coral: false, muted: false },
+    ],
+    note: { before: "Faire confiance l'ajoute à ", subject: "C:\\Users\\Alice\\.ssh\\known_hosts", after: ", comme le fait ssh." },
+    confirm: "Faire confiance et continuer",
+  });
+  const secret = question({
+    kind: "secret",
+    attempt: 2,
+    title: "Se connecter au bastion Bastion client",
+    text: { before: "Phrase de passe de ", subject: "id_client", after: " :" },
+    note: line("Elle sert à ce test. Hold la retient si vous enregistrez le bastion avec « Retenir » coché."),
+    field: true,
+    confirm: "Continuer",
+  });
+  const via = '.hold-conn-form [aria-haspopup="menu"]';
+  const dialog = ".hold-bast-dialog";
+  const add = (key) => [
+    [via],
+    ["text=Ajouter un bastion…"],
+    [`${dialog} [aria-label="Nom"]`, "Bastion client"],
+    [`${dialog} [aria-label="Adresse"]`, "alice@203.0.113.20"],
+    ...(key ? [[`${dialog} >> text="Clé"`], [`${dialog} [aria-label="Clé"]`, "~/.ssh/id_client"]] : []),
+  ];
+  const testing = [...add(true), [`${dialog} >> text="Tester"`]];
+  const asked = (question) => ({ bastionTrial: { trial: busy, question } });
+  const b1 = '.hold-bast [data-id="b1"]';
+  const scenes = {
+    choisir: { act: { steps: [[via]] } },
+    ajouter: { act: { steps: add(false) } },
+    empreinte: { act: { steps: testing, connections: asked(hostNew) } },
+    phrase: { act: { steps: testing, connections: asked(secret) } },
+    joint: {
+      act: {
+        steps: testing,
+        connections: {
+          bastionTrial: { trial: { ...busy, button: "Tester", busy: false, line: line("Bastion joint, connexion acceptée.") }, question: null },
+        },
+      },
+    },
+    choisi: {
+      act: {
+        steps: [[via], [".hold-via-menu >> text=Bastion prod"]],
+        connections: { trial: { button: "Tester", busy: false, line: line("Connexion réussie en 0,2 s."), failed: false } },
+      },
+    },
+    echec: {
+      act: {
+        steps: [[via], [".hold-via-menu >> text=Bastion test"]],
+        connections: {
+          trial: {
+            button: "Tester",
+            busy: false,
+            line: line("Le bastion Bastion test (198.51.100.7:2222) ne répond pas. Le serveur srv-interne n'a pas été essayé."),
+            failed: true,
+          },
+        },
+      },
+    },
+    gerer: { act: { steps: [[b1]] } },
+    replie: { ops: "reglages-bastions-replies", act: { steps: [] } },
+    supprimer: { act: { steps: [[b1], [".hold-conn-head >> text=Supprimer…"]] } },
+    "supprimer-libre": { ops: "reglages-bastions-libre", act: { steps: [['.hold-bast [data-id="b2"]'], [".hold-conn-head >> text=Supprimer…"]] } },
+    config: { act: { steps: [['[data-id="c4"]']] } },
+    // (the drives' window asks for a new connection, `go`, over the test's question)
+    "quitter-question": {
+      act: { steps: [[".hold-conn-title", "srv-interne 2"], ...testing], connections: asked(hostNew), go: { seq: 1, to: { kind: "new" } } },
+    },
+    introuvable: { ops: "reglages-bastions-introuvable", act: { steps: [['[data-id="c3"]']] } },
+    vide: { ops: "reglages-bastions-vide", act: { steps: [] } },
+    six: { ops: "reglages-bastions-six", act: { steps: [['.hold-bast [data-id="b5"]']] } },
+  };
+  return Object.entries(scenes).flatMap(([name, { ops = "reglages-bastions", act }]) =>
+    [1280, 760, 680].map((width) => ({
+      name: `reglages-bastions-${name}${width === 1280 ? "" : `-${width}`}`,
+      state: "normal",
+      ops6: ops,
+      settingsSection: "Connexions",
+      settingsAct: act,
+      size: [width, 800],
+    })),
+  );
+};
+STATES.push(...bastionScenes());
 STATES.push(
   {
     name: "reglages-smb",
@@ -2819,7 +3043,7 @@ const BARRE = {
   // what the owner sees today, SMB alone offered (decision 69): « photos » lit, its share in the active pane; « films »
   // with a letter Windows has not given yet, « SMB · Z: » (review-qa, PR 6 M1)
   barreConnexionsSmb: (s) => {
-    const conn = (id, name, address, letter) => ({ id, name, kind: "smb", group: null, address, letter, inDrives: false, ftps: false });
+    const conn = (id, name, address, letter) => ({ id, name, kind: "smb", group: null, address, letter, inDrives: false, ftps: false, via: null });
     const sections = [...shownOnly("favorites", "folders", "drives"), { id: "connections", shown: true, folded: false }];
     bar(s, { sections }, { lit: "connection:c1" });
     s.offeredKinds = ["smb"];
@@ -2828,7 +3052,17 @@ const BARRE = {
 };
 /** The bar with Connexions checked (`sections` as Rust gives them once a kind is offered), the right pane on vps-prod. */
 function withConnections(s, remote = true, list = null) {
-  const conn = (id, name, kind, address) => ({ id, name, kind, group: null, address, letter: null, inDrives: false, ftps: kind === "ftp" });
+  const conn = (id, name, kind, address) => ({
+    id,
+    name,
+    kind,
+    group: null,
+    address,
+    letter: null,
+    inDrives: false,
+    ftps: kind === "ftp",
+    via: null,
+  });
   const sections = [...shownOnly("favorites", "folders", "drives"), { id: "connections", shown: true, folded: false }];
   bar(s, { sections }, { lit: list === null && remote ? "connection:c1" : "favorite:0" });
   s.offeredKinds = ["smb", "sftp", "ftp", "s3"];

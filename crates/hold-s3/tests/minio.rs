@@ -19,7 +19,7 @@ use hold_core::remote::connection::{S3Access, S3Service};
 use hold_core::remote::{
     Connection, ConnectionId, ConnectionSettings, Dates, Refusal, RemoteKind, Secret,
 };
-use hold_engine::remote::{Conditions, RemoteError, RemoteSource, Session};
+use hold_engine::remote::{Access, Conditions, RemoteError, RemoteSource, Session};
 use hold_s3::s3::S3;
 
 /// The S3 service of compose.yaml.
@@ -56,8 +56,11 @@ fn connection_at(endpoint: &str, bucket: &str) -> Connection {
 }
 
 fn open(bucket: &str) -> std::sync::Arc<dyn Session> {
-    S3.connect(&connection(bucket), Some(&secret()), None, &mut |_| {})
-        .expect("MinIO opens")
+    S3.connect(
+        &Access::direct(&connection(bucket), Some(&secret()), None),
+        &mut |_| {},
+    )
+    .expect("MinIO opens")
 }
 
 /// A bucket of its own for each test (made through the session itself: its root folder).
@@ -248,9 +251,7 @@ fn the_root_lists_the_buckets_or_only_the_fixed_one() {
     // another bucket than the fixed one: refused, never read as a key of it
     assert_eq!(list(&*fixed, "/autre"), Err(ListError::AccessDenied));
     let wrong = S3.connect(
-        &connection("nexiste-pas-du-tout"),
-        Some(&secret()),
-        None,
+        &Access::direct(&connection("nexiste-pas-du-tout"), Some(&secret()), None),
         &mut |_| {},
     );
     assert!(
@@ -271,9 +272,11 @@ fn a_refused_key_never_opens_the_session() {
     for fixed in ["", b.as_str()] {
         let wrong = S3
             .connect(
-                &connection(fixed),
-                Some(&Secret::new("pas-la-bonne-cle")),
-                None,
+                &Access::direct(
+                    &connection(fixed),
+                    Some(&Secret::new("pas-la-bonne-cle")),
+                    None,
+                ),
                 &mut |_| {},
             )
             .err();
@@ -283,7 +286,10 @@ fn a_refused_key_never_opens_the_session() {
             *access_key_id = "inconnue".into();
         }
         let unknown = S3
-            .connect(&unknown, Some(&secret()), None, &mut |_| {})
+            .connect(
+                &Access::direct(&unknown, Some(&secret()), None),
+                &mut |_| {},
+            )
             .err();
         assert_eq!(unknown, Some(Refusal::AccessKeyRefused), "bucket {fixed:?}");
     }
@@ -438,7 +444,7 @@ fn a_certificate_signed_by_itself_is_refused_then_taken_once_trusted() {
     if let ConnectionSettings::S3 { endpoint, .. } = &mut c.settings {
         *endpoint = TLS_ENDPOINT.into();
     }
-    let refused = S3.connect(&c, Some(&secret()), None, &mut |_| {});
+    let refused = S3.connect(&Access::direct(&c, Some(&secret()), None), &mut |_| {});
     let Err(Refusal::Certificate(bad)) = refused else {
         panic!("{:?}", refused.err());
     };
@@ -450,12 +456,13 @@ fn a_certificate_signed_by_itself_is_refused_then_taken_once_trusted() {
     // trusted by its fingerprint (`trustedCert`): it opens, and lists
     c.trusted_cert = Some(bad.fingerprint.clone());
     let s = S3
-        .connect(&c, Some(&secret()), None, &mut |_| {})
+        .connect(&Access::direct(&c, Some(&secret()), None), &mut |_| {})
         .expect("trusted, it opens");
     assert!(list(&*s, "/").is_ok());
     // another certificate trusted: refused, said as a changed trust
     c.trusted_cert = Some("00".repeat(32));
-    let Err(Refusal::Certificate(again)) = S3.connect(&c, Some(&secret()), None, &mut |_| {})
+    let Err(Refusal::Certificate(again)) =
+        S3.connect(&Access::direct(&c, Some(&secret()), None), &mut |_| {})
     else {
         panic!("refused");
     };
@@ -474,9 +481,7 @@ fn a_service_that_refuses_both_wrong_etags_is_said_with_if_match() {
     assert_eq!(refuses_a_wrong_etag(IF_MATCH_ENDPOINT, &b), (true, true));
     let s = S3
         .connect(
-            &connection_at(IF_MATCH_ENDPOINT, ""),
-            Some(&secret()),
-            None,
+            &Access::direct(&connection_at(IF_MATCH_ENDPOINT, ""), Some(&secret()), None),
             &mut |_| {},
         )
         .expect("the gateway opens");
@@ -550,9 +555,7 @@ fn bucket_at(endpoint: &str, name: &str) -> (std::sync::Arc<dyn Session>, String
     make_bucket_at(endpoint, &b);
     let s = S3
         .connect(
-            &connection_at(endpoint, ""),
-            Some(&secret()),
-            None,
+            &Access::direct(&connection_at(endpoint, ""), Some(&secret()), None),
             &mut |_| {},
         )
         .expect("the service opens");

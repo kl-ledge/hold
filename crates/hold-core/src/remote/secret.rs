@@ -12,7 +12,7 @@ use std::sync::{Mutex, PoisonError};
 
 use zeroize::Zeroizing;
 
-use super::ConnectionId;
+use super::{BastionId, ConnectionId};
 
 /// A secret, as typed or as the store gave it.
 #[derive(Clone)]
@@ -79,12 +79,22 @@ impl SecretSlot {
         if matches!(id, ConnectionId::Typed(_)) {
             return None;
         }
-        let what = match self {
+        Some(format!("Hold/{id}/{}", self.what()))
+    }
+
+    /// Its target for a bastion: `Hold/b1/password`.
+    #[must_use]
+    pub fn bastion_target(self, id: BastionId) -> String {
+        format!("Hold/{id}/{}", self.what())
+    }
+
+    /// The end of a target.
+    fn what(self) -> &'static str {
+        match self {
             Self::Password => "password",
             Self::SecretKey => "secret-key",
             Self::Passphrase => "passphrase",
-        };
-        Some(format!("Hold/{id}/{what}"))
+        }
     }
 
     /// « mot de passe », « clé secrète », « phrase de passe », and whether it is feminine.
@@ -500,6 +510,16 @@ mod tests {
         for slot in SecretSlot::ALL {
             assert_eq!(slot.target(ConnectionId::Typed(1)), None);
         }
+    }
+
+    #[test]
+    fn a_bastion_has_its_own_targets() {
+        let id = crate::remote::BastionId::parse("b1").unwrap();
+        assert_eq!(SecretSlot::Password.bastion_target(id), "Hold/b1/password");
+        assert_eq!(
+            SecretSlot::Passphrase.bastion_target(id),
+            "Hold/b1/passphrase"
+        );
     }
 
     #[test]

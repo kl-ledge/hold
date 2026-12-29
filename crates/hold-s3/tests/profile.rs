@@ -14,7 +14,7 @@ use std::process::Command;
 
 use hold_core::remote::connection::{S3Access, S3Service};
 use hold_core::remote::{Connection, ConnectionId, ConnectionSettings, Refusal, RemoteKind};
-use hold_engine::remote::RemoteSource;
+use hold_engine::remote::{Access, RemoteSource};
 use hold_s3::s3::S3;
 
 /// The S3 service of compose.yaml.
@@ -43,7 +43,10 @@ fn check_in(dir: &Path) {
     let credentials = dir.join("credentials");
     for profile in ["mauvaise-cle", "id-inconnu"] {
         let refused = S3
-            .connect(&connection(profile), None, None, &mut |_| {})
+            .connect(
+                &Access::direct(&connection(profile), None, None),
+                &mut |_| {},
+            )
             .err();
         assert_eq!(
             refused,

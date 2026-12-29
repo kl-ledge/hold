@@ -1246,7 +1246,10 @@
       "card": null,
       "line": null,
       "short": null
-    }
+    },
+    "bastions": [],
+    "bastionsFolded": false,
+    "bastionTrial": null
   },
   "keptOld": [],
   "closeUnsent": null,

@@ -55,6 +55,7 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 | Début, Fin, Page préc., Page suiv. | TC | 1 | proto |
 | Choisir le lecteur d'un volet (Alt F1, Alt F2) : `Alt F1` ouvre la liste des lecteurs pour le volet gauche, `Alt F2` pour le volet droit ; une lettre ou les flèches puis Entrée choisissent, et le lecteur s'ouvre dans ce volet ; avec un seul volet, les deux ouvrent les lecteurs de ce volet | TC | 1 | écran |
 | Partages SMB, buckets S3, SFTP et FTP comme des dossiers, connexions gérées dans Paramètres › Connexions et ouvertes sous la puce du lecteur ([spec](specs/2026-12-23-hold-sources-distantes-design.md)) | RF, TC, Hold | après 7 | écran |
+| Bastions SSH : une liste dans Paramètres › Connexions, le champ « Passer par » d'une connexion SFTP, `ProxyJump` de `~/.ssh/config` suivi, et Ctrl Alt T par le même chemin ([spec](specs/2026-12-29-hold-bastions-design.md)) | Hold | après 7 | proto |
 
 ## Sélection
 

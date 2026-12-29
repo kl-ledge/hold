@@ -84,6 +84,7 @@ export function changeText(last: LastChange, ctx: FactContext, detail: ChangeDet
     // (kept without a last change: never said)
     case "sidebarWidth":
     case "sidebarSectionFolded":
+    case "bastionsFolded":
       return "";
     default: {
       const label = LABELS[change.key];

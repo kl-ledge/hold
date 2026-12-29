@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use super::address::Address;
 use super::connection::{
-    Connection, ConnectionSettings, Field, FieldError, SmbAccount, check_name,
+    Connection, ConnectionSettings, Field, FieldError, SmbAccount, check_name, mended_name,
 };
 use super::kind::{is_offered, refusal};
 use super::secret::{SecretSlot, SecretStore, StoreError, agreed, forget, named};
@@ -101,7 +101,7 @@ impl Book {
             if book.find(c.id).is_some() {
                 c.id = book.new_id();
             }
-            c.name = book.mended_name(&c.name, c.id);
+            c.name = mended_name(&c.name, c.id.to_string(), book.names(None));
             if let Some(g) = &c.group {
                 book.add_group_name(g);
             }
@@ -458,20 +458,6 @@ impl Book {
         })
     }
 
-    /// `name` mended to the rules, for an entry written by hand.
-    fn mended_name(&self, name: &str, id: ConnectionId) -> String {
-        let clean: String = name.trim().replace(['/', ':', '@'], "-");
-        let base = if clean.is_empty() {
-            id.to_string()
-        } else {
-            clean
-        };
-        std::iter::once(base.clone())
-            .chain((2..).map(|n| format!("{base} ({n})")))
-            .find(|n| check_name(n, self.names(None)).is_ok())
-            .expect("a free name")
-    }
-
     /// Adds the group `name` if no group has it (whatever the case); returns the one kept.
     fn add_group_name(&mut self, name: &str) -> String {
         let name = name.trim();
@@ -532,23 +518,24 @@ fn check_group<'a>(
     Ok(name.to_string())
 }
 
-/// Keeps `secret` of `connection` in `store` when the person asked to (« Retenir »), for its
-/// server. Never blocks the connection: on Windows' refusal, the secret stays in memory and
+/// Keeps `secret` of `connection` in `store` when the person asked to (« Retenir »), for
+/// `server` ([`Connection::server_by`]). Never blocks the connection: on Windows' refusal, the secret stays in memory and
 /// this gives the alert line of the spec. A connection of a day keeps nothing (decision 159).
 pub fn remember(
     store: &dyn SecretStore,
     connection: &Connection,
+    server: &str,
     slot: SecretSlot,
     secret: &Secret,
 ) -> Option<String> {
     let target = slot.target(connection.id)?;
     store
-        .put(&target, &connection.server(), secret)
+        .put(&target, server, secret)
         .err()
         .map(|e| e.alert(slot))
 }
 
-/// The secret `slot` kept for `connection`, if it was kept for its server; `None` for a
+/// The secret `slot` kept for `connection`, if it was kept for `server`; `None` for a
 /// connection of a day, or one never kept.
 ///
 /// # Errors
@@ -557,12 +544,21 @@ pub fn remember(
 pub fn recall(
     store: &dyn SecretStore,
     connection: &Connection,
+    server: &str,
     slot: SecretSlot,
 ) -> Result<Option<Secret>, StoreError> {
     match slot.target(connection.id) {
-        Some(target) => store.get(&target, &connection.server()),
+        Some(target) => store.get(&target, server),
         None => Ok(None),
     }
+}
+
+/// The secret kept at `target` for `server`; `None` when there is none, when it was kept for
+/// another server, or when Windows does not answer (the secret is then asked). Unlike
+/// [`recall`], one kept for another server stays: it may be the newer settings'.
+pub fn peek(store: &dyn SecretStore, target: &str, server: &str) -> Option<Secret> {
+    let kept = store.holds(target, server).ok()?;
+    kept.then(|| store.get(target, server).ok().flatten())?
 }
 
 /// « 2 onglets », « 1 copie »…
@@ -598,7 +594,17 @@ pub fn delete_question(name: &str, tabs: usize, copies: usize, kept: &[SecretSlo
         out.push_str(&parts.join(", "));
         out.push('.');
     }
-    let secret = (!kept.is_empty()).then(|| {
+    if let Some(s) = kept_erased(kept) {
+        out.push(' ');
+        out.push_str(&s);
+    }
+    out
+}
+
+/// « Son mot de passe retenu est effacé. », the end of a deletion's question; `None` when no
+/// secret is kept.
+pub fn kept_erased(kept: &[SecretSlot]) -> Option<String> {
+    (!kept.is_empty()).then(|| {
         let (words, plural, feminine) = named(kept, true);
         let verb = if plural { "sont" } else { "est" };
         format!(
@@ -606,12 +612,7 @@ pub fn delete_question(name: &str, tabs: usize, copies: usize, kept: &[SecretSlo
             agreed("retenu", plural, feminine),
             agreed("effacé", plural, feminine)
         )
-    });
-    if let Some(s) = secret {
-        out.push(' ');
-        out.push_str(&s);
-    }
-    out
+    })
 }
 
 /// The result line of « Appliquer » (spec): « Appliqué. » alone, or, when an open session

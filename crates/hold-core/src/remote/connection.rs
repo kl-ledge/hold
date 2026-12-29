@@ -5,7 +5,7 @@
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use super::{ConnectionId, RemoteKind};
+use super::{ConnectionId, Hop, RemoteKind};
 
 /// The most UTF-16 units of [`Connection::server`]: Windows keeps a credential's `Comment` to
 /// `CRED_MAX_STRING_LENGTH`, 256 with its NUL (256 units without it: « Limites de tableau non
@@ -21,6 +21,26 @@ pub enum SftpAuth {
     Key,
     /// « Mot de passe ».
     Password,
+}
+
+impl SftpAuth {
+    /// The one `settings.json` writes as `text`; [`Self::Agent`], the default, for any other.
+    pub(super) fn from_written(text: &str) -> Self {
+        match text {
+            "key" => Self::Key,
+            "password" => Self::Password,
+            _ => Self::Agent,
+        }
+    }
+
+    /// As `settings.json` writes it.
+    pub(crate) fn written(self) -> &'static str {
+        match self {
+            Self::Agent => "agent",
+            Self::Key => "key",
+            Self::Password => "password",
+        }
+    }
 }
 
 /// FTP's encryption.
@@ -192,6 +212,24 @@ impl ConnectionSettings {
     }
 }
 
+/// `server`, or past [`SERVER_MAX`] UTF-16 units its start, `…#` and its BLAKE3 fingerprint.
+pub(super) fn capped(server: String) -> String {
+    if server.encode_utf16().count() <= SERVER_MAX {
+        return server;
+    }
+    let hash = blake3::hash(server.as_bytes()).to_hex();
+    let mut start = String::new();
+    let mut units = 0;
+    for ch in server.chars() {
+        units += ch.len_utf16();
+        if units > SERVER_MAX - 2 - hash.len() {
+            break;
+        }
+        start.push(ch);
+    }
+    format!("{start}…#{hash}")
+}
+
 /// A saved connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Connection {
@@ -209,6 +247,9 @@ pub struct Connection {
     pub remember: bool,
     /// The fields of its kind.
     pub settings: ConnectionSettings,
+    /// The bastion it goes through, as written (`b1`), whatever its kind (only SFTP uses it
+    /// yet). Kept even when it names no bastion or does not read: never taken for none.
+    pub bastion: Option<String>,
     /// The SHA-256 fingerprint of a TLS certificate trusted by the person (`trustedCert`, not
     /// a secret; choice 7). Written by PR 10 and 12.
     pub trusted_cert: Option<String>,
@@ -229,6 +270,7 @@ impl Connection {
             start: String::new(),
             remember: true,
             settings: ConnectionSettings::new(kind),
+            bastion: None,
             trusted_cert: None,
             probed: None,
             extra: Map::new(),
@@ -289,21 +331,17 @@ impl Connection {
     /// read for another server is absent (decision 159). Longer than [`SERVER_MAX`] UTF-16
     /// units (an S3 endpoint can be), it is its start, `…#` and its BLAKE3 fingerprint.
     pub fn server(&self) -> String {
-        let server = self.full_server();
-        if server.encode_utf16().count() <= SERVER_MAX {
-            return server;
+        capped(self.full_server())
+    }
+
+    /// [`Self::server`] as reached through `hop`: the same address behind two bastions may be
+    /// two machines, so a secret is kept for one of them (decision 159). Without a hop, it is
+    /// `server()`.
+    pub fn server_by(&self, hop: Option<&Hop>) -> String {
+        match hop {
+            None => self.server(),
+            Some(hop) => capped(format!("{} via {}", self.full_server(), hop.server())),
         }
-        let hash = blake3::hash(server.as_bytes()).to_hex();
-        let mut start = String::new();
-        let mut units = 0;
-        for ch in server.chars() {
-            units += ch.len_utf16();
-            if units > SERVER_MAX - 2 - hash.len() {
-                break;
-            }
-            start.push(ch);
-        }
-        format!("{start}…#{hash}")
     }
 
     /// The server its secrets are kept for, whatever its length.
@@ -331,11 +369,13 @@ impl Connection {
     }
 
     /// Whether `other` changes what its session uses (kind, host, port, user, sign-in, key,
-    /// account, bucket, region…): then a session already open keeps the old settings until
-    /// it is disconnected (spec, « Changements non appliqués, sessions ouvertes »). The name,
-    /// the group and the start folder do not.
+    /// account, bucket, region, bastion…): then a session already open keeps the old settings
+    /// until it is disconnected (spec, « Changements non appliqués, sessions ouvertes »). The
+    /// name, the group and the start folder do not.
     pub fn session_differs(&self, other: &Connection) -> bool {
-        self.settings != other.settings || self.trusted_cert != other.trusted_cert
+        self.settings != other.settings
+            || self.bastion != other.bastion
+            || self.trusted_cert != other.trusted_cert
     }
 
     /// Reads a connection written in `settings.json`; `None` when it is not one this Hold can
@@ -371,11 +411,7 @@ impl Connection {
                 host: text("host"),
                 port: port(22),
                 user: text("user"),
-                auth: match text("auth").as_str() {
-                    "key" => SftpAuth::Key,
-                    "password" => SftpAuth::Password,
-                    _ => SftpAuth::Agent,
-                },
+                auth: SftpAuth::from_written(&text("auth")),
                 key: text("key"),
             },
             RemoteKind::Ftp => {
@@ -426,6 +462,10 @@ impl Connection {
             start: text("start"),
             remember: flag("remember", true),
             settings,
+            bastion: o
+                .get("bastion")
+                .filter(|b| !b.is_null())
+                .map(|b| b.as_str().map_or_else(|| b.to_string(), String::from)),
             trusted_cert: Some(text("trustedCert")).filter(|t| !t.is_empty()),
             probed: o.get("probed").filter(|p| !p.is_null()).cloned(),
             extra,
@@ -470,12 +510,7 @@ impl Connection {
                 put("host", host.clone().into());
                 put("port", (*port).into());
                 put("user", user.clone().into());
-                let auth = match auth {
-                    SftpAuth::Agent => "agent",
-                    SftpAuth::Key => "key",
-                    SftpAuth::Password => "password",
-                };
-                put("auth", auth.into());
+                put("auth", auth.written().into());
                 put("key", key.clone().into());
             }
             ConnectionSettings::Ftp {
@@ -534,6 +569,9 @@ impl Connection {
             put("group", group.clone().into());
         }
         put("remember", self.remember.into());
+        if let Some(bastion) = &self.bastion {
+            put("bastion", bastion.clone().into());
+        }
         if let Some(cert) = &self.trusted_cert {
             put("trustedCert", cert.clone().into());
         }
@@ -599,6 +637,7 @@ const KNOWN: &[&str] = &[
     "group",
     "start",
     "remember",
+    "bastion",
     "trustedCert",
     "probed",
     "share",
@@ -647,6 +686,8 @@ pub enum Field {
     Share,
     /// « Groupe ».
     Group,
+    /// « Adresse » of a bastion, its host and port in one.
+    Address,
 }
 
 /// A refusal under a field, the form staying open.
@@ -703,6 +744,22 @@ pub fn check_name<'a>(
         return Err(FieldError::new(Field::Name, name_refusal::TAKEN));
     }
     Ok(name.to_string())
+}
+
+/// `name` mended to the rules, for an entry written by hand: `fallback` for an empty one,
+/// « (2) », « (3) »… when one of `others` has it.
+pub(super) fn mended_name<'a>(
+    name: &str,
+    fallback: String,
+    others: impl IntoIterator<Item = &'a str>,
+) -> String {
+    let others: Vec<&str> = others.into_iter().collect();
+    let clean: String = name.trim().replace(['/', ':', '@'], "-");
+    let base = if clean.is_empty() { fallback } else { clean };
+    std::iter::once(base.clone())
+        .chain((2..).map(|n| format!("{base} ({n})")))
+        .find(|n| check_name(n, others.iter().copied()).is_ok())
+        .expect("a free name")
 }
 
 #[cfg(test)]

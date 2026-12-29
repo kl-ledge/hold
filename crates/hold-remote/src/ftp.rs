@@ -27,7 +27,7 @@ use std::time::Duration;
 use hold_core::remote::connection::FtpTls;
 use hold_core::remote::session::CONNECT_SECONDS;
 use hold_core::remote::{Connection, ConnectionSettings, Refusal, Secret};
-use hold_engine::remote::{RemoteSource, Session};
+use hold_engine::remote::{Access, RemoteSource, Session};
 use suppaftp::tokio::{AsyncRustlsConnector, AsyncRustlsFtpStream};
 use suppaftp::tokio_rustls::TlsConnector;
 use suppaftp::types::FileType;
@@ -63,12 +63,11 @@ pub struct Ftp;
 impl RemoteSource for Ftp {
     fn connect(
         &self,
-        connection: &Connection,
-        secret: Option<&Secret>,
-        _trust: Option<&str>,
+        access: &Access<'_>,
         on_step: &mut dyn FnMut(&str),
     ) -> Result<Arc<dyn Session>, Refusal> {
-        let params = Params::of(connection, secret)?;
+        access.without_hop()?;
+        let params = Params::of(access.connection, access.secret)?;
         let mut step = |s: &str| on_step(s);
         let control = crate::runtime().block_on(open_within(&params, &mut step))?;
         Ok(FtpSession::start(params, control))

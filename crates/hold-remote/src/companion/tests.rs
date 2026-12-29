@@ -7,9 +7,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use hold_core::entry::{Entry, EntryKind};
 use hold_core::remote::{
-    Components, Connection, ConnectionId, Dates, Health, Refusal, RemoteKind, Secret,
+    Bastion, Components, Connection, ConnectionId, Dates, Health, Hop, Refusal, RemoteKind, Secret,
 };
-use hold_engine::remote::{Conditions, MemoryRemote, RemoteError, RemoteSource, Session};
+use hold_engine::remote::{
+    Access, Conditions, HopAccess, MemoryRemote, RemoteError, RemoteSource, Session,
+};
 
 use super::{Beside, Companion, S3_PROGRAM, serve};
 
@@ -30,8 +32,11 @@ fn companion(remote: &Arc<MemoryRemote>) -> Companion {
 }
 
 fn open(c: &Companion) -> Arc<dyn Session> {
-    c.connect(&s3(), Some(&Secret::new("k")), None, &mut |_| {})
-        .unwrap()
+    c.connect(
+        &Access::direct(&s3(), Some(&Secret::new("k")), None),
+        &mut |_| {},
+    )
+    .unwrap()
 }
 
 #[test]
@@ -40,9 +45,12 @@ fn a_session_opens_through_the_program_telling_its_steps() {
     let c = companion(&remote);
     let mut steps = Vec::new();
     let s = c
-        .connect(&s3(), Some(&Secret::new("clé")), Some("AB:CD"), &mut |s| {
-            steps.push(s.to_string());
-        })
+        .connect(
+            &Access::direct(&s3(), Some(&Secret::new("clé")), Some("AB:CD")),
+            &mut |s| {
+                steps.push(s.to_string());
+            },
+        )
         .unwrap();
     assert_eq!(steps, ["Connexion", "Lecture du dossier"]);
     assert_eq!(remote.given(), [Some("clé".to_string())]);
@@ -59,7 +67,9 @@ fn a_refusal_comes_back_whole() {
         why: "Access Denied".into(),
     }));
     let c = companion(&remote);
-    let refused = c.connect(&s3(), None, None, &mut |_| {}).err();
+    let refused = c
+        .connect(&Access::direct(&s3(), None, None), &mut |_| {})
+        .err();
     assert_eq!(
         refused,
         Some(Refusal::Refused {
@@ -81,12 +91,10 @@ fn a_listing_comes_in_its_batches() {
         .list("/photos", 1000, &|| false, &mut |b| got.extend(b))
         .unwrap();
     assert_eq!((n, got), (2500, entries));
-    let direct = (remote.connect(&s3(), None, None, &mut |_| {}).unwrap()).list(
-        "/nothing",
-        1000,
-        &|| false,
-        &mut |_| {},
-    );
+    let direct = (remote
+        .connect(&Access::direct(&s3(), None, None), &mut |_| {})
+        .unwrap())
+    .list("/nothing", 1000, &|| false, &mut |_| {});
     assert_eq!(s.list("/nothing", 1000, &|| false, &mut |_| {}), direct);
 }
 
@@ -215,7 +223,7 @@ fn the_other_operations_cross_the_wire() {
     assert_eq!(
         sum,
         remote
-            .connect(&s3(), None, None, &mut |_| {})
+            .connect(&Access::direct(&s3(), None, None), &mut |_| {})
             .unwrap()
             .check_file("/b/new/a.txt", 3)
             .unwrap()
@@ -255,10 +263,31 @@ fn what_the_server_guarantees_crosses_the_wire() {
 }
 
 #[test]
+fn a_bastion_is_refused_before_the_program_starts() {
+    let c = Companion::started_by(|| panic!("started"));
+    let s3 = s3();
+    let hop = Hop::from(
+        &Bastion::read(&serde_json::json!({ "id": "b1", "name": "Bastion prod" })).unwrap(),
+    );
+    let access = Access {
+        hop: Some(HopAccess {
+            hop: &hop,
+            secret: None,
+            trust: None,
+        }),
+        ..Access::direct(&s3, None, None)
+    };
+    let refused = c.connect(&access, &mut |_| {}).err();
+    assert!(matches!(refused, Some(Refusal::Refused { .. })));
+}
+
+#[test]
 fn a_program_missing_starts_nothing() {
     let dir = std::env::temp_dir().join(format!("hold-companion-{}", std::process::id()));
     let c = Companion::program(dir.join(S3_PROGRAM));
-    let refused = c.connect(&s3(), None, None, &mut |_| {}).err();
+    let refused = c
+        .connect(&Access::direct(&s3(), None, None), &mut |_| {})
+        .err();
     assert_eq!(refused, Some(Refusal::ComponentMissing));
     assert!(!Beside::in_dir(&dir).installed(RemoteKind::S3));
     assert!(Beside::in_dir(&dir).installed(RemoteKind::Sftp));
@@ -276,11 +305,15 @@ fn a_program_that_does_not_answer_is_silent() {
         });
         Ok((Box::new(from_program), Box::new(to_program), None))
     });
-    let refused = mute.connect(&s3(), None, None, &mut |_| {}).err();
+    let refused = mute
+        .connect(&Access::direct(&s3(), None, None), &mut |_| {})
+        .err();
     assert_eq!(refused, Some(Refusal::ComponentSilent));
     // (one that cannot start at all)
     let broken = Companion::started_by(|| Err(io::Error::other("pas de programme")));
-    let refused = broken.connect(&s3(), None, None, &mut |_| {}).err();
+    let refused = broken
+        .connect(&Access::direct(&s3(), None, None), &mut |_| {})
+        .err();
     assert_eq!(refused, Some(Refusal::ComponentSilent));
 }
 

@@ -13,7 +13,7 @@ use hold_core::remote::{Connection, ConnectionId, RemoteKind, RemoteLocation};
 use super::*;
 use crate::compare::Servers;
 use crate::lister::DirSource;
-use crate::remote::{MemoryRemote, RemoteDirs};
+use crate::remote::{Access, MemoryRemote, RemoteDirs};
 
 /// A folder of its own under the temporary folder, emptied when dropped.
 struct Dir(PathBuf);
@@ -445,7 +445,8 @@ fn open_server(remote: &Arc<MemoryRemote>) -> RemoteDirs {
     }
     let dirs = RemoteDirs::new(Arc::new(NoDisk), remote.clone());
     let c = Connection::new(ConnectionId::Saved(1), "vps-prod", RemoteKind::Sftp);
-    dirs.open(&c, None, None, &mut |_| {}).unwrap();
+    dirs.open(&Access::direct(&c, None, None), 1, &mut |_| {})
+        .unwrap();
     dirs
 }
 

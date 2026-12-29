@@ -102,7 +102,7 @@ function foundText(count: number, query: string): string {
 /** Under 560 px of height, Raccourcis clavier opens scrolled to its search, this many px under the top (mockup `Raccourcis683x384`). */
 const KEYS_SEARCH_GAP = 8;
 /** No connection, before the snapshot has them. */
-const NO_CONNECTIONS: ConnectionsView = { list: [], groups: [], sessions: [], trial: null };
+const NO_CONNECTIONS: ConnectionsView = { list: [], groups: [], sessions: [], trial: null, bastions: [], bastionsFolded: false, bastionTrial: null };
 /** Hold's own update before the first check. */
 const NOT_CHECKED: UpdateView = { state: "idle" };
 /** Where the page scrolls with its head (settings.css, spec 0.8.1). */

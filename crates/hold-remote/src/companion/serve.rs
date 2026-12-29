@@ -10,7 +10,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use hold_core::remote::{Connection, ConnectionId, Refusal, Secret};
-use hold_engine::remote::{RemoteError, RemoteSource, Session};
+use hold_engine::remote::{Access, RemoteError, RemoteSource, Session};
 use serde_json::Value;
 
 use super::wire::{self, Body, CHUNK, VERSION, WINDOW, WireError, WireListError, WireTag};
@@ -369,20 +369,16 @@ fn connect(
         };
     };
     let request = flow.id;
-    let opened = shared.source.connect(
-        &connection,
-        secret.as_ref(),
-        trust.as_deref(),
-        &mut |step| {
-            let _ = shared.send(
-                request,
-                &Body::Step {
-                    text: step.to_string(),
-                },
-                &[],
-            );
-        },
-    );
+    let access = Access::direct(&connection, secret.as_ref(), trust.as_deref());
+    let opened = shared.source.connect(&access, &mut |step| {
+        let _ = shared.send(
+            request,
+            &Body::Step {
+                text: step.to_string(),
+            },
+            &[],
+        );
+    });
     match opened {
         Ok(session) => {
             let n = shared.next_session.fetch_add(1, Ordering::Relaxed);

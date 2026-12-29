@@ -15,8 +15,18 @@ test("a tab's remote path names its kind, its connection and the path on the ser
 
 const view: ConnectionsView = {
   list: [
-    { id: "c1", name: "vps-prod", kind: "sftp", group: null, address: "deploy@vps-prod.exemple.fr", letter: null, inDrives: false, ftps: false },
-    { id: "c2", name: "nas", kind: "smb", group: "PERSO", address: "\\\\nas", letter: null, inDrives: false, ftps: false },
+    {
+      id: "c1",
+      name: "vps-prod",
+      kind: "sftp",
+      group: null,
+      address: "deploy@vps-prod.exemple.fr",
+      letter: null,
+      inDrives: false,
+      ftps: false,
+      via: null,
+    },
+    { id: "c2", name: "nas", kind: "smb", group: "PERSO", address: "\\\\nas", letter: null, inDrives: false, ftps: false, via: null },
   ],
   groups: ["PERSO"],
   sessions: (["open", "slow", "lost"] as const).map((kind, n) => ({
@@ -33,6 +43,9 @@ const view: ConnectionsView = {
     oldSettings: false,
   })),
   trial: null,
+  bastions: [],
+  bastionsFolded: false,
+  bastionTrial: null,
 };
 
 test("the drives' window lists the kinds offered, « connectée » while the session answers", () => {
@@ -46,6 +59,9 @@ test("an open session that keeps its old settings says so in the drives' window"
     list: [],
     groups: [],
     trial: null,
+    bastions: [],
+    bastionsFolded: false,
+    bastionTrial: null,
     sessions: [
       {
         id: "c1",
@@ -77,6 +93,7 @@ test("an SMB share with a letter says it, and is a drive of LECTEURS once Window
     letter: "Z:",
     inDrives,
     ftps: false,
+    via: null,
   });
   const list = { ...view, list: [smb("photos", false), smb("films", true), view.list[0]!] };
   expect(shownConnections(list, ["smb", "sftp"]).map((c) => c.id)).toEqual(["photos", "c1"]);
@@ -94,6 +111,7 @@ test("an FTP connection that encrypts says « FTPS », a plain one « FTP » (sp
     letter: null,
     inDrives: false,
     ftps,
+    via: null,
   });
   expect(kindWords(ftp(true))).toBe("FTPS");
   expect(kindWords(ftp(false))).toBe("FTP");

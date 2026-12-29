@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-bastion-apply"
+description = "Enables the bastion_apply command without any pre-configured scope."
+commands.allow = ["bastion_apply"]
+
+[[permission]]
+identifier = "deny-bastion-apply"
+description = "Denies the bastion_apply command without any pre-configured scope."
+commands.deny = ["bastion_apply"]

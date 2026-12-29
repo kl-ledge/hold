@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react";
-import { open as openFile } from "@tauri-apps/plugin-dialog";
-import { intents } from "../lib/ipc";
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react";
+import { intents, settingsApply } from "../lib/ipc";
 import { digitOf } from "../lib/keyboard";
 import { ConnectionDeleteDialog } from "../views/ConnectionDeleteDialog";
-import type { Alert, ConnectionsView, ConnectionView, FieldError, FormAnswer, FormField, RemoteKind, SettingsGo, Span } from "../lib/snapshot";
+import { keepFocus, tabWithin } from "../views/modalKeys";
+import type { ConnectionsView, ConnectionView, FieldError, FormAnswer, FormField, RemoteKind, SettingsGo, Span } from "../lib/snapshot";
+import { AddBastionDialog, BastionPane, BastionsSection, type BastionHandle } from "./bastions";
 import { Check, Segmented, Select, type Choice } from "./controls";
+import { alertText, FormRow, HostKeyRow, isHostKey, KEPT_DOTS, Mono, SignInRows } from "./formParts";
+import { useRoute, ViaField } from "./via";
 
 /** Section Connexions' lead (mockup `Reglages.dc.html`, without « Importer depuis Total Commander », abandoned on 2026-12-25). */
 export const CONNECTIONS_LEAD =
@@ -62,8 +65,6 @@ const NONE_TEXT =
   "Une connexion garde un serveur, son compte et son dossier de départ. Elle s’ouvre ensuite sous la puce du lecteur (Alt F1, Alt F2).";
 const NONE_LIST = "Aucune connexion enregistrée.";
 const ONCE = "Pour ouvrir un serveur une seule fois, tapez son adresse dans la ligne du chemin du volet : rien n’est enregistré.";
-/** « Mot de passe » while Windows keeps one for the account (mockup `Reglages.dc.html`, scene smb; design-ux m-l). */
-const KEPT_DOTS = "••••••••••";
 /** Under « Adresse » of an SMB connection (mockup, scene `smb`). */
 const SMB_HINT = "Un serveur seul (\\\\nas) montre ses partages. Sans connexion enregistrée, taper l’adresse dans la ligne du chemin suffit.";
 
@@ -71,8 +72,6 @@ const SMB_HINT = "Un serveur seul (\\\\nas) montre ses partages. Sans connexion 
 const SFTP_HINT = "Le type, l’hôte, le port, l’utilisateur et le dossier de départ se lisent dans l’adresse. Un nom de ~/.ssh/config marche aussi.";
 /** The example in a new SFTP connection's empty address (design-ux, qitem-20261227185846-47acd491, 5). */
 const SFTP_EXAMPLE = "sftp://utilisateur@serveur/dossier";
-/** The host key's field while Hold has not checked it (design-ux, 3). */
-const NOT_VERIFIED = "Pas encore vérifiée";
 /** Its help on a new connection, before Rust has one to give (design-ux, 3; Rust's `hostKey.help` says the same). */
 const VERIFY_LATER = "Vous la vérifierez à la première ouverture dans le volet.";
 
@@ -88,19 +87,11 @@ const FTP_CLEAR_WARNING = "Sans chiffrement, le mot de passe et les fichiers pas
 /** An FTP connection's encryption, as Rust writes it (`tls`). */
 type FtpTls = "explicit" | "implicit" | "none";
 
-/** An SFTP connection's host key, as Rust gives it with the form (dev-back2, qitem-20261227185918-aee5c62d5cc93f38). */
-interface HostKey {
-  /** `ED25519 SHA256:…`; `null`: not checked yet. */
-  key: string | null;
-  /** The line under the field, composed by Rust. */
-  help: string;
-}
-
 /** A connection as `settings.json` writes it (`Connection::write`), the form's fields. */
 export type Draft = Record<string, unknown>;
 
 /** What the right side shows. */
-type Chosen = { kind: "saved"; id: string } | { kind: "type" } | { kind: "new"; of: RemoteKind } | null;
+type Chosen = { kind: "saved"; id: string } | { kind: "bastion"; id: string } | { kind: "type" } | { kind: "new"; of: RemoteKind } | null;
 
 /** A question over the window before leaving a form. */
 interface Ask {
@@ -376,6 +367,40 @@ function sftpAccount(address: string): string {
 }
 
 /**
+ * Whom an SFTP connection's kept password is for: its account, and the bastion on its way, another one maybe leading to
+ * another machine of the same address (spec bastions, « Empreintes et secrets »).
+ * @param d - The form as shown.
+ * @returns `user@host:port`, and the bastion's id.
+ */
+function sftpKeptFor(d: Draft): string {
+  const bastion = typeof d.bastion === "string" ? d.bastion : null;
+  return JSON.stringify([sftpAccount(typeof d.address === "string" ? d.address : ""), bastion]);
+}
+
+/**
+ * Whether Hold keeps an SFTP connection's password (Rust's `keeps`).
+ * @param d - The form.
+ * @returns It keeps one, for the connection as saved.
+ */
+function sftpKeepsOne(d: Draft): boolean {
+  return typeof d.keeps === "object" && d.keeps !== null && (d.keeps as { password?: unknown }).password === true;
+}
+
+/**
+ * An SFTP form's change of address or bastion: another account or way, « Retenir… » off; back to the one saved, on again
+ * (pilot-lead, review-qa m1).
+ * @param d - The form before.
+ * @param savedFor - `sftpKeptFor` of the connection as saved, `null` for a new one.
+ * @param patch - What changes.
+ * @returns The change, « Retenir… » with it when it follows.
+ */
+function sftpMoved(d: Draft, savedFor: string | null, patch: Draft): Draft {
+  if (savedFor === null || !sftpKeepsOne(d)) return patch;
+  const back = sftpKeptFor({ ...d, ...patch }) === savedFor;
+  return back === (sftpKeptFor(d) === savedFor) ? patch : { ...patch, remember: back };
+}
+
+/**
  * The server of an SMB share (`\\nas\photos` → `nas`), for « C’est l’identifiant de nas… ».
  * @param share - The address.
  * @returns The server, or "".
@@ -442,6 +467,7 @@ function sent(d: Draft): Draft {
   delete rest.windowsKeeps;
   delete rest.hostKey;
   delete rest.keeps;
+  if (rest.bastion === undefined) delete rest.bastion; // (« Aucun bastion » writes none)
   if (rest.kind === "ftp") return ftpSent(rest);
   // an S3 address goes back as its bucket (empty: all the account's)
   if (rest.kind === "s3" && typeof rest.address === "string") {
@@ -458,13 +484,6 @@ function sent(d: Draft): Draft {
   }
   return rest.kind === "smb" && rest.account !== "other" ? { ...rest, user: "" } : rest;
 }
-
-/**
- * An alert line as text.
- * @param line - The line.
- * @returns Its words.
- */
-const alertText = (line: Alert) => `${line.before}${line.subject}${line.after}`;
 
 /**
  * Paramètres › Connexions (spec « Paramètres › Connexions », « Créer une connexion : le type d'abord »; mockups
@@ -536,6 +555,12 @@ export function ConnectionsSection({
   const filterRef = useRef<HTMLInputElement>(null);
 
   const savedId = chosen?.kind === "saved" ? chosen.id : null;
+  // the bastion at right, and what it holds when it is left; « Ajouter un bastion », and what asked for it
+  const bastionId = chosen?.kind === "bastion" ? chosen.id : null;
+  const bastion = connections.bastions.find((b) => b.id === bastionId) ?? null;
+  const bastionForm = useRef<BastionHandle | null>(null);
+  const [adding, setAdding] = useState<"field" | "section" | null>(null);
+  const addBastionRef = useRef<HTMLButtonElement>(null);
   const focusAfter = useRef<string | null>(null);
   useEffect(() => {
     if (savedId === null || focusAfter.current !== savedId) return;
@@ -583,10 +608,11 @@ export function ConnectionsSection({
       live = false;
     };
   }, [savedId, formSeq]);
-  if (saved && fresh === savedId) setFresh(null);
+  if ((saved ?? bastion)?.id === fresh) setFresh(null);
   // a connection removed meanwhile (here, in the drives' window or in settings.json): its form goes, the first row is
   // chosen (review-qa m-e; what was typed in it could not be applied: Rust answers `gone`)
-  const removed = chosen?.kind === "saved" && !saved && fresh !== savedId ? savedId : null;
+  const openId = savedId ?? bastionId;
+  const removed = openId !== null && !saved && !bastion && fresh !== openId ? openId : null;
   const firstId = connections.list[0]?.id ?? null;
   useEffect(() => {
     // the last one removed: the page without any connection (mockup connexions-vide, B)
@@ -596,6 +622,7 @@ export function ConnectionsSection({
   /** Clears the form's state, then shows `next`. */
   const show = (next: Chosen) => {
     setChosen(next);
+    setAdding(null);
     if (next?.kind === "saved") setFormSeq((n) => n + 1);
     setDraft(next?.kind === "new" ? blank(next.of) : null);
     setBase("");
@@ -616,6 +643,10 @@ export function ConnectionsSection({
       setAsk({ title: `Les changements de ${saved.name} ne sont pas appliqués.`, apply: true, then });
       return true;
     }
+    if (bastion && bastionForm.current?.dirty) {
+      setAsk({ title: `Les changements de ${bastion.name} ne sont pas appliqués.`, apply: true, then });
+      return true;
+    }
     then();
     return false;
   };
@@ -625,6 +656,48 @@ export function ConnectionsSection({
   const choose = (id: string) => {
     if (savedId === id) return;
     leave(() => show({ kind: "saved", id }));
+  };
+
+  const showFirst = () => show(connections.list[0] ? { kind: "saved", id: connections.list[0].id } : null);
+  /** Shows connection `c`, the keyboard on its row, in sight even in a folded group or left out by « Filtrer ». */
+  const showRow = (c: ConnectionView) => {
+    focusAfter.current = c.id;
+    setFilter("");
+    if (c.group !== null && folded.has(c.group)) toggleGroup(c.group);
+    show({ kind: "saved", id: c.id });
+  };
+  const foldBastions = (folded: boolean) => send("settings_apply", settingsApply({ key: "bastionsFolded", value: folded }));
+  const openBastion = (id: string) => {
+    if (bastionId === id) return;
+    leave(() => {
+      if (connections.bastionsFolded) foldBastions(false);
+      show({ kind: "bastion", id });
+    });
+  };
+  // « Passer par »: the bastion of an SFTP connection's form, and the way it goes
+  const via = typeof draft?.bastion === "string" ? draft.bastion : null;
+  const route = useRoute(
+    draft?.kind === "sftp" ? sent(draft) : null,
+    connections.bastions.some((b) => b.id === via),
+  );
+  const manageBastions = () => {
+    const first = connections.bastions.find((b) => b.id === via) ?? connections.bastions[0];
+    if (first) openBastion(first.id);
+    else {
+      if (connections.bastionsFolded) foldBastions(false);
+      addBastionRef.current?.focus();
+    }
+  };
+  // another way than the one saved: the password kept is not for it (Rust forgets it at « Appliquer »)
+  const sftpSaved = saved0?.kind === "sftp" ? sftpKeptFor({ ...saved0, address: sftpCompose(saved0) }) : null;
+  const goBy = (id: string | undefined) => draft && set(sftpMoved(draft, sftpSaved, { bastion: id }));
+  const bastionAdded = (id: string) => {
+    setAdding(null);
+    if (adding === "field") goBy(id);
+    else {
+      setFresh(id);
+      openBastion(id);
+    }
   };
 
   // the drives' window: « Nouvelle connexion… » (N), « Gérer les connexions… » (G), F4 on a connection
@@ -691,7 +764,7 @@ export function ConnectionsSection({
   const answered = (answer: FormAnswer | null, then?: () => void) => {
     if (!answer) return;
     if (answer.gone) {
-      show(connections.list[0] ? { kind: "saved", id: connections.list[0].id } : null);
+      showFirst();
       return;
     }
     if (answer.refusals.length > 0) {
@@ -745,7 +818,7 @@ export function ConnectionsSection({
   const cancel = () => {
     if (chosen?.kind === "type") {
       // Échap or Annuler at the type's step takes the new row away, without asking
-      show(connections.list[0] ? { kind: "saved", id: connections.list[0].id } : null);
+      showFirst();
     } else if (isNew && draft) {
       const back = () => show({ kind: "type" });
       if (filled(draft, password)) setAsk({ title: "Abandonner les champs remplis ?", apply: false, then: back });
@@ -788,12 +861,12 @@ export function ConnectionsSection({
 
   const onRootKey = (e: KeyboardEvent<HTMLDivElement>) => {
     // (a key a control already took, such as Échap closing « Groupe »'s list, is not the form's: review-qa M4)
-    if (ask || deleting || menu || e.defaultPrevented) return;
+    if (ask || deleting || menu || adding || e.defaultPrevented) return;
     if (e.key === "Escape") {
       if (chosen?.kind === "type" || isNew) {
         e.preventDefault();
         cancel();
-      } else if (dirty) {
+      } else if (dirty || (bastionId && bastionForm.current?.dirty)) {
         e.preventDefault();
         leave(close);
       }
@@ -820,6 +893,11 @@ export function ConnectionsSection({
       if (locked) return;
       send("connection_move", intents.connectionMove(c.id, e.key === "ArrowUp" ? -1 : 1));
       return;
+    }
+    if (e.key === "Enter") {
+      // (a bastion is at right: no connection is chosen, the first has the keyboard)
+      e.preventDefault();
+      choose(c.id);
     }
     if (e.key === "ArrowUp" || e.key === "ArrowDown") {
       e.preventDefault();
@@ -885,7 +963,9 @@ export function ConnectionsSection({
       <span className="hold-conn-text">
         <span className="hold-conn-line">
           <span className="hold-conn-name">{c.name}</span>
-          <span className="hold-conn-kind">{KIND_NAMES[c.kind]}</span>
+          <span className="hold-conn-kind" title={c.via ?? undefined}>
+            {c.via === null ? KIND_NAMES[c.kind] : `${KIND_NAMES[c.kind]} · par ${c.via}`}
+          </span>
         </span>
         <span className="hold-conn-addr">{c.address}</span>
       </span>
@@ -974,147 +1054,190 @@ export function ConnectionsSection({
           )}
         </div>
         <div className="hold-conn-foot">Glisser pour ranger, ou Alt ↑ Alt ↓. L’ordre est celui de la fenêtre des lecteurs.</div>
+        <BastionsSection
+          bastions={connections.bastions}
+          folded={connections.bastionsFolded}
+          selected={bastionId}
+          locked={locked}
+          onSelect={openBastion}
+          addRef={addBastionRef}
+          onAdd={() => {
+            if (bastionId) bastionForm.current?.stopTest();
+            setAdding("section");
+          }}
+          onFold={foldBastions}
+        />
       </div>
 
-      <div className="hold-conn-form">
-        <div className="hold-conn-scroll">
-          {chosen?.kind === "type" && (
-            <>
-              <div className="hold-conn-type-head">
-                <span className="hold-conn-type-title">Nouvelle connexion</span>
-                <span className="hold-conn-type-text">Quel serveur voulez-vous ouvrir ? Les champs suivent le type choisi.</span>
-              </div>
-              <div ref={cardsRef} role="radiogroup" aria-label="Type de connexion" className="hold-conn-cards">
-                {cards.map((c) => (
-                  <button
-                    key={c.kind}
-                    type="button"
-                    role="radio"
-                    aria-checked={c.kind === hotCard}
-                    tabIndex={c.kind === hotCard ? 0 : -1}
-                    className="hold-conn-card"
-                    onFocus={() => setHotCard(c.kind)}
-                    data-kind={c.kind}
-                    onClick={() => show({ kind: "new", of: c.kind })}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        show({ kind: "new", of: c.kind });
-                      } else if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
-                        // ← → move by one card, ↑ ↓ by a row of two (the grid's columns)
-                        e.preventDefault();
-                        const i = cards.findIndex((k) => k.kind === c.kind);
-                        const by = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -2, ArrowDown: 2 }[e.key] ?? 0;
-                        const next = cards[i + by];
-                        if (next) cardsRef.current?.querySelector<HTMLElement>(`[data-kind="${next.kind}"]`)?.focus();
-                      }
-                    }}
-                  >
-                    <span className="hold-conn-card-key">{c.key}</span>
-                    <span className="hold-conn-card-text">
-                      <span className="hold-conn-card-name">{c.name}</span>
-                      <span className="hold-conn-card-sub">{c.text}</span>
-                      <span className="hold-conn-card-ex">{c.ex}</span>
-                    </span>
-                  </button>
-                ))}
-              </div>
-              <span className="hold-conn-once">{ONCE}</span>
-            </>
-          )}
-          {none && (
-            <div className="hold-conn-nothing">
-              <span className="hold-conn-type-title">{NONE_TITLE}</span>
-              <span className="hold-conn-type-text">{NONE_TEXT}</span>
-              <span>
-                <button ref={noneRef} type="button" className="hold-conn-button" disabled={locked} onClick={startNew}>
-                  {NEW_NAME}
-                </button>
-              </span>
-              <span className="hold-conn-once">{ONCE}</span>
-            </div>
-          )}
-          {draft && (chosen?.kind === "saved" || isNew) && (
-            <ConnectionForm
-              keeps={keeps}
-              savedAddress={saved0?.kind === "sftp" ? sftpCompose(saved0) : null}
-              savedAccount={saved0?.kind === "ftp" ? ftpAccountOf(saved0) : null}
-              savedS3={saved0?.kind === "s3" ? saved0 : null}
-              s3Line={connections.s3 && connections.s3.state !== "present" ? (connections.s3.line ?? connections.s3.short) : null}
-              draft={draft}
-              isNew={isNew}
-              groups={connections.groups}
-              password={password}
-              kept={kept}
-              forgetServer={forgetServer}
-              onForgetServer={(on) => {
-                setForgetServer(on);
-                setLine(null);
-              }}
-              locked={locked}
-              refusal={refusal}
-              onSet={set}
-              onName={(name) => {
-                setNameTouched(true);
-                set({ name });
-              }}
-              onPassword={(p) => {
-                setPassword(p);
-                send("connection_test_clear", intents.connectionTestClear());
-              }}
-              onDuplicate={duplicate}
-              onRemove={() => void remove()}
-            />
-          )}
+      {bastionId ? (
+        <div className="hold-conn-form">
+          <BastionPane
+            key={bastionId}
+            id={bastionId}
+            name={bastion?.name ?? ""}
+            usedBy={connections.list.filter((c) => bastion?.usedBy.includes(c.id))}
+            trial={adding ? null : connections.bastionTrial}
+            locked={locked}
+            handle={bastionForm}
+            onOpen={(id) => {
+              const c = connections.list.find((x) => x.id === id);
+              if (c) leave(() => showRow(c));
+            }}
+            onGone={() => (connections.list[0] ? showRow(connections.list[0]) : show(null))}
+          />
         </div>
-        {/* (nothing to test or apply without any connection: no bar, mockup connexions-vide, B) */}
-        {!none && (
-          <div className="hold-conn-bar">
-            {chosen?.kind !== "type" && draft && (
-              <button
-                type="button"
-                className="hold-conn-button"
-                disabled={locked || Boolean(trial?.busy)}
-                onClick={() => portRefused(draft) || send("connection_test", intents.connectionTest(sent(draft), passwordSent()))}
-              >
-                {trial?.button ?? "Tester"}
-              </button>
+      ) : (
+        <div className="hold-conn-form">
+          <div className="hold-conn-scroll">
+            {chosen?.kind === "type" && (
+              <>
+                <div className="hold-conn-type-head">
+                  <span className="hold-conn-type-title">Nouvelle connexion</span>
+                  <span className="hold-conn-type-text">Quel serveur voulez-vous ouvrir ? Les champs suivent le type choisi.</span>
+                </div>
+                <div ref={cardsRef} role="radiogroup" aria-label="Type de connexion" className="hold-conn-cards">
+                  {cards.map((c) => (
+                    <button
+                      key={c.kind}
+                      type="button"
+                      role="radio"
+                      aria-checked={c.kind === hotCard}
+                      tabIndex={c.kind === hotCard ? 0 : -1}
+                      className="hold-conn-card"
+                      onFocus={() => setHotCard(c.kind)}
+                      data-kind={c.kind}
+                      onClick={() => show({ kind: "new", of: c.kind })}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          show({ kind: "new", of: c.kind });
+                        } else if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
+                          // ← → move by one card, ↑ ↓ by a row of two (the grid's columns)
+                          e.preventDefault();
+                          const i = cards.findIndex((k) => k.kind === c.kind);
+                          const by = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -2, ArrowDown: 2 }[e.key] ?? 0;
+                          const next = cards[i + by];
+                          if (next) cardsRef.current?.querySelector<HTMLElement>(`[data-kind="${next.kind}"]`)?.focus();
+                        }
+                      }}
+                    >
+                      <span className="hold-conn-card-key">{c.key}</span>
+                      <span className="hold-conn-card-text">
+                        <span className="hold-conn-card-name">{c.name}</span>
+                        <span className="hold-conn-card-sub">{c.text}</span>
+                        <span className="hold-conn-card-ex">{c.ex}</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+                <span className="hold-conn-once">{ONCE}</span>
+              </>
             )}
-            <span className="hold-conn-status" role="status" data-failed={statusFailed || undefined} title={status}>
-              {statusSpans ? statusSpans.map((piece, i) => (piece.mono ? <Mono key={i}>{piece.text}</Mono> : piece.text)) : status}
-            </span>
-            {/* the buttons together: on a line of their own when the place lacks, in their order, on the right (design-ux, 18:40Z) */}
-            <span className="hold-conn-actions">
+            {none && (
+              <div className="hold-conn-nothing">
+                <span className="hold-conn-type-title">{NONE_TITLE}</span>
+                <span className="hold-conn-type-text">{NONE_TEXT}</span>
+                <span>
+                  <button ref={noneRef} type="button" className="hold-conn-button" disabled={locked} onClick={startNew}>
+                    {NEW_NAME}
+                  </button>
+                </span>
+                <span className="hold-conn-once">{ONCE}</span>
+              </div>
+            )}
+            {draft && (chosen?.kind === "saved" || isNew) && (
+              <ConnectionForm
+                keeps={keeps}
+                sftpSaved={sftpSaved}
+                savedAccount={saved0?.kind === "ftp" ? ftpAccountOf(saved0) : null}
+                savedS3={saved0?.kind === "s3" ? saved0 : null}
+                s3Line={connections.s3 && connections.s3.state !== "present" ? (connections.s3.line ?? connections.s3.short) : null}
+                draft={draft}
+                via={
+                  <ViaField
+                    value={via}
+                    route={route}
+                    bastions={connections.bastions}
+                    locked={locked}
+                    onPick={(id) => goBy(id ?? undefined)}
+                    onAdd={() => setAdding("field")}
+                    onManage={manageBastions}
+                  />
+                }
+                isNew={isNew}
+                groups={connections.groups}
+                password={password}
+                kept={kept}
+                forgetServer={forgetServer}
+                onForgetServer={(on) => {
+                  setForgetServer(on);
+                  setLine(null);
+                }}
+                locked={locked}
+                refusal={refusal}
+                onSet={set}
+                onName={(name) => {
+                  setNameTouched(true);
+                  set({ name });
+                }}
+                onPassword={(p) => {
+                  setPassword(p);
+                  send("connection_test_clear", intents.connectionTestClear());
+                }}
+                onDuplicate={duplicate}
+                onRemove={() => void remove()}
+              />
+            )}
+          </div>
+          {/* (nothing to test or apply without any connection: no bar, mockup connexions-vide, B) */}
+          {!none && (
+            <div className="hold-conn-bar">
               {chosen?.kind !== "type" && draft && (
                 <button
                   type="button"
                   className="hold-conn-button"
-                  disabled={isNew || !openIn}
-                  onClick={() => savedId && leave(() => openIn?.(savedId))}
+                  disabled={locked || Boolean(trial?.busy)}
+                  onClick={() => portRefused(draft) || send("connection_test", intents.connectionTest(sent(draft), passwordSent()))}
                 >
-                  Ouvrir dans le volet
+                  {trial?.button ?? "Tester"}
                 </button>
               )}
-              {(chosen?.kind === "type" || draft) && (
-                <>
-                  <button type="button" className="hold-conn-button" onClick={cancel}>
-                    Annuler
-                  </button>
+              <span className="hold-conn-status" role="status" data-failed={statusFailed || undefined} title={status}>
+                {statusSpans ? statusSpans.map((piece, i) => (piece.mono ? <Mono key={i}>{piece.text}</Mono> : piece.text)) : status}
+              </span>
+              {/* the buttons together: on a line of their own when the place lacks, in their order, on the right (design-ux, 18:40Z) */}
+              <span className="hold-conn-actions">
+                {chosen?.kind !== "type" && draft && (
                   <button
                     type="button"
                     className="hold-conn-button"
-                    data-primary
-                    disabled={locked || (chosen?.kind === "saved" && !dirty)}
-                    onClick={() => (chosen?.kind === "type" ? show({ kind: "new", of: hotCard }) : submit())}
+                    disabled={isNew || !openIn}
+                    onClick={() => savedId && leave(() => openIn?.(savedId))}
                   >
-                    {chosen?.kind === "type" ? "Continuer" : isNew ? "Créer" : "Appliquer"}
+                    Ouvrir dans le volet
                   </button>
-                </>
-              )}
-            </span>
-          </div>
-        )}
-      </div>
+                )}
+                {(chosen?.kind === "type" || draft) && (
+                  <>
+                    <button type="button" className="hold-conn-button" onClick={cancel}>
+                      Annuler
+                    </button>
+                    <button
+                      type="button"
+                      className="hold-conn-button"
+                      data-primary
+                      disabled={locked || (chosen?.kind === "saved" && !dirty)}
+                      onClick={() => (chosen?.kind === "type" ? show({ kind: "new", of: hotCard }) : submit())}
+                    >
+                      {chosen?.kind === "type" ? "Continuer" : isNew ? "Créer" : "Appliquer"}
+                    </button>
+                  </>
+                )}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
 
       {menu && !locked && (
         <GroupMenu
@@ -1131,14 +1254,7 @@ export function ConnectionsSection({
           }}
         />
       )}
-      {ask && (
-        <Question
-          title={ask.title}
-          buttons={[...(ask.apply ? [{ text: "Appliquer", act: () => submit(ask.then) }] : []), { text: "Abandonner", act: () => ask.then() }]}
-          onStay={() => setAsk(null)}
-          onDone={() => setAsk(null)}
-        />
-      )}
+      {adding && <AddBastionDialog trial={connections.bastionTrial} onAdded={bastionAdded} onClose={() => setAdding(null)} />}
       {deleting && (
         <ConnectionDeleteDialog
           question={deleting.text}
@@ -1151,6 +1267,18 @@ export function ConnectionsSection({
             const next = connections.list.find((c) => c.id !== deleting.id);
             show(next ? { kind: "saved", id: next.id } : null);
           }}
+        />
+      )}
+      {/* (last, above « Ajouter un bastion » and its question: the title bar and the drives' window ask over them) */}
+      {ask && (
+        <Question
+          title={ask.title}
+          buttons={[
+            ...(ask.apply ? [{ text: "Appliquer", act: () => (bastionId ? bastionForm.current?.submit(ask.then) : submit(ask.then)) }] : []),
+            { text: "Abandonner", act: () => ask.then() },
+          ]}
+          onStay={() => setAsk(null)}
+          onDone={() => setAsk(null)}
         />
       )}
     </div>
@@ -1166,11 +1294,12 @@ export function ConnectionsSection({
  */
 function ConnectionForm({
   draft,
+  via,
   isNew,
   groups,
   password,
   keeps,
-  savedAddress,
+  sftpSaved,
   savedAccount,
   savedS3,
   s3Line,
@@ -1186,13 +1315,15 @@ function ConnectionForm({
   onRemove,
 }: {
   draft: Draft;
+  /** The line of « Passer par », an SFTP connection's only. */
+  via: ReactNode;
   isNew: boolean;
   groups: readonly string[];
   password: string;
   /** Windows keeps a password for this « Un autre compte » (m-l): « Mot de passe » shows dots while none is typed. */
   keeps: boolean;
-  /** An SFTP connection's address as saved: its kept password is for that account only (review-qa m1). */
-  savedAddress: string | null;
+  /** `sftpKeptFor` of an SFTP connection as saved: its kept password is for that account and way only (review-qa m1). */
+  sftpSaved: string | null;
   /** An FTP connection's account as saved (`user@host:port`): its kept password is for that one only. */
   savedAccount: string | null;
   /** An S3 connection as saved: its kept secret key is for that key and that endpoint only. */
@@ -1338,7 +1469,8 @@ function ConnectionForm({
         ) : draft.kind === "sftp" ? (
           <SftpFields
             draft={draft}
-            savedAddress={savedAddress}
+            via={via}
+            savedFor={sftpSaved}
             isNew={isNew}
             password={password}
             locked={locked}
@@ -1675,14 +1807,15 @@ function S3Fields({
 /**
  * An SFTP connection's fields (mockup `Reglages.dc.html`, scene sftp; design-ux qitem-20261227185846-47acd491): Adresse,
  * Authentification (« Agent SSH », « Clé », « Mot de passe »), the key and « Parcourir… » or the password and « Retenir … »,
- * the host key read only.
- * @param props - The form's `draft`, `savedAddress` (its address as saved), `isNew`, `password`, `locked`, `refusal`,
- * `onSet`, `onPassword`.
+ * « Passer par », the host key read only.
+ * @param props - The form's `draft`, `via`, the line of « Passer par », `savedFor` (`sftpKeptFor` of it as saved),
+ * `isNew`, `password`, `locked`, `refusal`, `onSet`, `onPassword`.
  * @returns The lines.
  */
 function SftpFields({
   draft,
-  savedAddress,
+  via,
+  savedFor,
   isNew,
   password,
   locked,
@@ -1691,7 +1824,8 @@ function SftpFields({
   onPassword,
 }: {
   draft: Draft;
-  savedAddress: string | null;
+  via: ReactNode;
+  savedFor: string | null;
   isNew: boolean;
   password: string;
   locked: boolean;
@@ -1704,23 +1838,8 @@ function SftpFields({
   const hostKey = isHostKey(draft.hostKey) ? draft.hostKey : null;
   // dots while Hold keeps a password for it (Rust's `keeps`, design-ux m1): typing replaces them; nothing is forgotten
   // before « Appliquer », which forgets it when « Retenir… » is off or the authentication is no longer « Mot de passe »
-  // (only for the account as saved: another host or user is another account, as SMB's dots, review-qa m1)
-  const keepsOne = typeof draft.keeps === "object" && draft.keeps !== null && (draft.keeps as { password?: unknown }).password === true;
-  const isSaved = (address: string) => savedAddress !== null && sftpAccount(address) === sftpAccount(savedAddress);
-  const kept = keepsOne && isSaved(text("address"));
-  // another host or user: the field empty and « Retenir… » off; back to the account saved, its dots and the box again
-  // (pilot-lead, review-qa m1)
-  const onAddress = (address: string) => {
-    if (keepsOne && isSaved(address) !== isSaved(text("address"))) onSet({ address, remember: isSaved(address) });
-    else onSet({ address });
-  };
-  const browse = () =>
-    openFile(text("key") ? { directory: false, defaultPath: text("key") } : { directory: false }).then(
-      (picked) => {
-        if (typeof picked === "string") onSet({ key: picked });
-      },
-      (error: unknown) => console.error("Parcourir…", error),
-    );
+  // (only for the account and the way as saved: another host, user or bastion is another one, as SMB's dots, review-qa m1)
+  const kept = sftpKeepsOne(draft) && sftpKeptFor(draft) === savedFor;
   // (an SFTP address holds Rust's host and port: their refusals show under it, as FTP's; recette 1.6)
   const addressRefusal = refusal("address") ?? refusal("host") ?? refusal("port");
   return (
@@ -1734,69 +1853,21 @@ function SftpFields({
           autoFocus={isNew}
           value={text("address")}
           disabled={locked}
-          onChange={(e) => onAddress(e.target.value)}
+          onChange={(e) => onSet(sftpMoved(draft, savedFor, { address: e.target.value }))}
         />
       </FormRow>
-      <FormRow label="Authentification">
-        <Segmented
-          label="Authentification"
-          options={[
-            ["agent", "Agent SSH"],
-            ["key", "Clé"],
-            ["password", "Mot de passe"],
-          ]}
-          value={auth}
-          disabled={locked}
-          onPick={(a) => onSet({ auth: a })}
-        />
-      </FormRow>
-      {auth === "key" && (
-        <FormRow label="Clé" hint={refusal("key")} refused={Boolean(refusal("key"))}>
-          <input
-            className="hold-set-input hold-conn-input"
-            data-mono
-            aria-label="Clé"
-            value={text("key")}
-            disabled={locked}
-            onChange={(e) => onSet({ key: e.target.value })}
-          />
-          <button type="button" className="hold-conn-button" disabled={locked} onClick={() => void browse()}>
-            Parcourir…
-          </button>
-        </FormRow>
-      )}
-      {auth === "password" && (
-        <>
-          <FormRow label="Mot de passe">
-            <input
-              className="hold-set-input hold-conn-input"
-              data-mono
-              type="password"
-              aria-label="Mot de passe"
-              placeholder={kept ? KEPT_DOTS : undefined}
-              data-kept={kept || undefined}
-              value={password}
-              disabled={locked}
-              onChange={(e) => onPassword(e.target.value)}
-            />
-          </FormRow>
-          <FormRow label="">
-            <Check
-              text="Retenir le mot de passe dans le Gestionnaire d’identification de Windows"
-              on={draft.remember !== false}
-              disabled={locked}
-              onFlip={(remember) => onSet({ remember })}
-            />
-          </FormRow>
-        </>
-      )}
-      <FormRow label="Empreinte de l’hôte" hint={hostKey?.help ?? VERIFY_LATER}>
-        {hostKey?.key ? (
-          <input className="hold-set-input hold-conn-input" data-mono data-readonly aria-label="Empreinte de l’hôte" value={hostKey.key} readOnly />
-        ) : (
-          <input className="hold-set-input hold-conn-input" data-readonly aria-label="Empreinte de l’hôte" value={NOT_VERIFIED} readOnly />
-        )}
-      </FormRow>
+      <SignInRows
+        auth={auth}
+        keyPath={text("key")}
+        remember={draft.remember !== false}
+        password={password}
+        kept={kept}
+        locked={locked}
+        onSet={onSet}
+        onPassword={onPassword}
+      />
+      {via}
+      <HostKeyRow hostKey={hostKey} help={VERIFY_LATER} />
     </>
   );
 }
@@ -1975,17 +2046,6 @@ function FtpFields({
 }
 
 /**
- * Whether Rust's `hostKey` has its shape.
- * @param value - The form's field.
- * @returns It is one.
- */
-function isHostKey(value: unknown): value is HostKey {
-  if (typeof value !== "object" || value === null) return false;
-  const v = value as Record<string, unknown>;
-  return (v.key === null || typeof v.key === "string") && typeof v.help === "string";
-}
-
-/**
  * The result line of an answer of « Créer » or « Appliquer »: the pieces Rust gives (the line Windows gives, B), else
  * its plain line; none for neither.
  * @param answer - The answer.
@@ -1994,37 +2054,6 @@ function isHostKey(value: unknown): value is HostKey {
 function answerLine(answer: FormAnswer): { text: string; spans: Span[] | null } | null {
   if (answer.spans?.length) return { text: answer.spans.map((s) => s.text).join(""), spans: answer.spans };
   return answer.line === null ? null : { text: answer.line, spans: null };
-}
-
-/**
- * A server, an account or a letter in a hint or a status line: Geist Mono (design-ux, PR 5: in the help and state
- * sentences of the SMB form; never in a control's label).
- * @param props - `children`.
- * @returns The span.
- */
-function Mono({ children }: { children: ReactNode }) {
-  return <span className="hold-conn-mono">{children}</span>;
-}
-
-/**
- * A line of the form: its label at left (128 px), its control, the hint under it (in coral for a refusal).
- * @param props - `label`; `hint`; `refused`; `children`.
- * @returns The line.
- */
-function FormRow({ label, hint, refused, children }: { label: string; hint?: ReactNode; refused?: boolean; children: ReactNode }) {
-  return (
-    <>
-      <span className="hold-conn-label">{label}</span>
-      <div className="hold-conn-cell">
-        <div className="hold-conn-controls">{children}</div>
-        {hint && (
-          <span className="hold-conn-hint" data-refused={refused || undefined}>
-            {hint}
-          </span>
-        )}
-      </div>
-    </>
-  );
 }
 
 /**
@@ -2142,7 +2171,7 @@ function GroupMenu({
 
 /**
  * A question before leaving a form (spec « Formulaire modifié et non appliqué »): its title, then « Appliquer » when
- * offered, « Abandonner », and « Rester », the default (Échap).
+ * offered, « Abandonner », and « Rester », the default (Échap). Above every window of the section; it alone has the keyboard.
  * @param props - `title`; `buttons`, before « Rester »; `onStay`; `onDone`, once a button other than « Rester » acted.
  * @returns The dialog.
  */
@@ -2158,20 +2187,47 @@ function Question({
   onDone: () => void;
 }) {
   const stayRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => stayRef.current?.focus(), []);
+  const boxRef = useRef<HTMLDivElement>(null);
+  /** Gives the keyboard back: where it was, else in the window that is now the topmost under this one. */
+  const giveBack = useRef(() => {});
+  useLayoutEffect(() => {
+    const box = boxRef.current;
+    const before = document.activeElement;
+    stayRef.current?.focus();
+    // (a window under this one that opens or closes meanwhile takes no keyboard)
+    const keep = (e: FocusEvent) => {
+      if (!box?.contains(e.target as Node)) stayRef.current?.focus();
+    };
+    document.addEventListener("focusin", keep);
+    const release = () => document.removeEventListener("focusin", keep);
+    giveBack.current = () => {
+      release();
+      const under = [...document.querySelectorAll('[aria-modal="true"]')].filter((d) => d !== box).at(-1);
+      const first = under && (under.querySelector("input") ?? under.querySelector(".is-primary") ?? under.querySelector("button"));
+      const back = under?.contains(before) === false ? first : before;
+      if (back instanceof HTMLElement) back.focus();
+    };
+    return release;
+  }, []);
+  const stay = () => {
+    giveBack.current();
+    onStay();
+  };
   return (
-    <div className="hold-set-veil">
+    <div className="hold-set-veil hold-conn-ask" onMouseDown={keepFocus}>
       <div
+        ref={boxRef}
         role="dialog"
         aria-modal="true"
         aria-label={title}
         className="hold-set-dialog"
         style={{ width: 480 }}
         onKeyDown={(e) => {
+          if (tabWithin(e.currentTarget, e)) return;
           if (e.key === "Escape") {
             e.preventDefault();
             e.stopPropagation();
-            onStay();
+            stay();
           }
         }}
       >
@@ -2186,6 +2242,7 @@ function Question({
               type="button"
               className="hold-set-dialog-button"
               onClick={() => {
+                giveBack.current(); // (before what it does, which may move the keyboard on)
                 onDone();
                 b.act();
               }}
@@ -2193,7 +2250,7 @@ function Question({
               {b.text}
             </button>
           ))}
-          <button ref={stayRef} type="button" className="hold-set-dialog-button" data-primary onClick={onStay}>
+          <button ref={stayRef} type="button" className="hold-set-dialog-button" data-primary onClick={stay}>
             Rester
           </button>
         </div>

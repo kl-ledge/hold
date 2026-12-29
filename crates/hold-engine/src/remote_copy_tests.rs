@@ -12,7 +12,7 @@ use hold_core::remote::{Connection, ConnectionId, Health, RemoteKind, RemoteLoca
 use super::*;
 use crate::lister::DirSource;
 use crate::ops::OpSource;
-use crate::remote::{MemoryRemote, RemoteDirs};
+use crate::remote::{Access, MemoryRemote, RemoteDirs};
 use crate::remote_ops::RemoteOps;
 
 struct NoDirs;
@@ -93,7 +93,8 @@ fn setup() -> Setup {
     server.set_checks(true);
     let dirs = Arc::new(RemoteDirs::new(Arc::new(NoDirs), server.clone()));
     let vps = Connection::new(ConnectionId::Saved(1), "vps-prod", RemoteKind::Sftp);
-    dirs.open(&vps, None, None, &mut |_| {}).unwrap();
+    dirs.open(&Access::direct(&vps, None, None), 1, &mut |_| {})
+        .unwrap();
     let disk = Arc::new(Disk::default());
     let mut ops = RemoteOps::new(disk.clone(), dirs);
     // (a cut mends itself while Hold waits)
@@ -1145,7 +1146,10 @@ fn replacing_on_a_server_that_overwrites_carries_its_limit() {
     assert_eq!(limits_asked(&s, at("/srv"), "sftp"), [Some(sftp)]);
     // FTP that overwrites: the same, for its own connection
     let ftp = Connection::new(ConnectionId::Saved(2), "ovh-perso", RemoteKind::Ftp);
-    s.ops.dirs().open(&ftp, None, None, &mut |_| {}).unwrap();
+    s.ops
+        .dirs()
+        .open(&Access::direct(&ftp, None, None), 1, &mut |_| {})
+        .unwrap();
     let ftp_at = RemoteLocation {
         kind: RemoteKind::Ftp,
         connection: ConnectionId::Saved(2),

@@ -117,6 +117,9 @@ pub enum SettingChange {
     /// A section's title folded in the bar (`sidebar.sections[].folded`): kept, but no « last
     /// change ».
     SidebarSectionFolded(SectionSwitch),
+    /// The section « Bastions » of Paramètres folded (`bastionsFolded`): kept, but no « last
+    /// change ».
+    BastionsFolded(bool),
     /// A section moved (`sidebar.sections`): one place up or down, past the known section
     /// beside it, or before or after another, as a drag drops it; one change, which Annuler
     /// undoes at once. A move that leaves the order as it is changes nothing.
@@ -831,6 +834,7 @@ impl SettingChange {
             | Self::SidebarMove(_)
             | Self::SidebarSections(_)
             | Self::SidebarOrder(_) => "sidebarSections",
+            Self::BastionsFolded(_) => "bastionsFolded",
             Self::SidebarFolder(_) => "sidebarFolders",
             Self::SidebarDriveSpace(_) => "sidebarDriveSpace",
             Self::SidebarRecents(_) => "sidebarRecents",
@@ -870,7 +874,10 @@ impl SettingChange {
 
     /// Kept, but said nowhere and not undone: the sidebar's edge pulled, a title folded.
     fn quiet(&self) -> bool {
-        matches!(self, Self::SidebarWidth(_) | Self::SidebarSectionFolded(_))
+        matches!(
+            self,
+            Self::SidebarWidth(_) | Self::SidebarSectionFolded(_) | Self::BastionsFolded(_)
+        )
     }
 }
 
@@ -1052,6 +1059,7 @@ impl Core {
             SettingChange::SidebarVisible(_) => SettingChange::SidebarVisible(p.sidebar.visible),
             SettingChange::SidebarSide(_) => SettingChange::SidebarSide(p.sidebar.side),
             SettingChange::SidebarWidth(_) => SettingChange::SidebarWidth(p.sidebar.width),
+            SettingChange::BastionsFolded(_) => SettingChange::BastionsFolded(self.bastions_folded),
             SettingChange::SidebarSections(_) => {
                 SettingChange::SidebarSections(p.sidebar.known_sections())
             }
@@ -1283,6 +1291,9 @@ impl Core {
             SettingChange::SidebarWidth(v) => {
                 SettingChange::SidebarWidth(swap(&mut self.prefs.sidebar.width, v))
             }
+            SettingChange::BastionsFolded(v) => {
+                SettingChange::BastionsFolded(swap(&mut self.bastions_folded, v))
+            }
             // (Annuler puts back this box alone: a title folded since stays folded)
             SettingChange::SidebarSectionShown(sw) => {
                 self.take_up_connections(sw.id);
@@ -1511,6 +1522,13 @@ impl Core {
             touched.push("connections");
             self.book = crate::remote::Book::read(&read);
         }
+        if changed!(bastions) || changed!(next_bastion_id) {
+            touched.push("bastions");
+            self.bastions = crate::remote::Bastions::read(&read);
+        }
+        if changed!(bastions_folded) {
+            self.bastions_folded = read.bastions_folded;
+        }
         if changed!(advanced_names) {
             touched.push("searchHistory");
             self.advanced_names = read.advanced_names.clone();
@@ -1614,12 +1632,14 @@ impl Core {
     }
 
     /// The Settings window opened or closed: opened, the terminals are found again (one
-    /// may have been installed meanwhile), and the favourites' folders looked at.
+    /// may have been installed meanwhile), and the favourites' folders looked at. Closed, the
+    /// test of a bastion is let go, with the secret typed in it.
     pub fn settings_window_open(&mut self, open: bool) -> Effects {
         self.settings_open = open;
         if !open {
             self.settings_state.keymap_preview = None;
             self.settings_state.go = None;
+            self.bastion_test_clear();
         }
         let mut fx = Effects {
             find_terminals: open,

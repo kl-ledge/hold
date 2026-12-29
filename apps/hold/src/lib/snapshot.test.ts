@@ -8,6 +8,7 @@ import duplicates from "../../../../crates/hold-core/tests/fixtures/duplicates.j
 import link from "../../../../crates/hold-core/tests/fixtures/link.json";
 import previews from "../../../../crates/hold-core/tests/fixtures/previews.json";
 import rows from "../../../../crates/hold-core/tests/fixtures/rows.json";
+import bastions from "../../../../crates/hold-core/tests/fixtures/bastions.json";
 import sessions from "../../../../crates/hold-core/tests/fixtures/sessions.json";
 import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
 import { isAction, isCompareLines, isCompareView, isRowsPage, isSnapshot } from "./snapshotGuards";
@@ -471,6 +472,20 @@ test("the remote sessions, their states and questions, pass the guard; a secret'
   expect(trial.line?.before).toBe("Connexion réussie en 0,4 s.");
   expect(isSnapshot({ ...fixture, connections: { ...sessions.connections, trial: { ...trial, busy: "non" } } })).toBe(false);
   expect(isSnapshot({ ...fixture, connections: { ...sessions.connections, trial: null } })).toBe(true);
+});
+
+test("the bastions, and the questions of their test, pass the guard", () => {
+  const { connections, hostNew, reached } = bastions;
+  const pass = (part: object) => isSnapshot({ ...fixture, connections: { ...connections, ...part } });
+  expect(pass({})).toBe(true);
+  expect(connections.list.map((c) => c.via)).toEqual([null, "Bastion prod", "Bastion introuvable"]);
+  expect(connections.bastions[0]!.usedBy).toEqual(["c2"]);
+  for (const bastionTrial of [hostNew, reached, null]) expect(pass({ bastionTrial })).toBe(true);
+  expect(pass({ bastionTrial: { ...reached, question: undefined } })).toBe(false);
+  expect(pass({ bastionTrial: { ...reached, trial: null } })).toBe(false);
+  expect(pass({ bastions: [{ ...connections.bastions[0]!, usedBy: null }] })).toBe(false);
+  expect(pass({ bastionsFolded: undefined })).toBe(false);
+  expect(pass({ list: [{ ...connections.list[0]!, via: 1 }] })).toBe(false);
 });
 
 test("each connection has its address line; the kinds offered and Paramètres › Connexions pass the guard", () => {

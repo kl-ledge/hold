@@ -19,10 +19,25 @@ services:
     volumes:
       - ./keys/cle.pub:/home/cle/.ssh/keys/cle.pub:ro
     ports:
-      - "127.0.0.1:2222:22"
+      # (another port where the machine's own sshd has 2222: HOLD_SFTP_PORT, for the tests too)
+      - "127.0.0.1:${HOLD_SFTP_PORT:-2222}:22"
     networks:
       hold-remote-test:
         ipv4_address: 10.80.15.10
+
+  bastion:
+    # An SSH bastion in front of `sftp`, which it alone knows by that name (bastion/sshd_config):
+    # one key account, `rebond`, the same key as `cle`
+    image: atmoz/sftp:alpine@sha256:cf3fbb95fb4577657af5962164a3dc020df68d56ad416014f5b9fafdec62dbb3
+    command: ["rebond::1001:100"]
+    volumes:
+      - ./keys/cle.pub:/home/rebond/.ssh/keys/cle.pub:ro
+      - ./bastion/sshd_config:/etc/ssh/sshd_config:ro
+    ports:
+      - "127.0.0.1:2224:22"
+    networks:
+      hold-remote-test:
+        ipv4_address: 10.80.15.14
 
   s3:
     # MinIO (S3 with If-Match, versions on request). minio/minio is no longer published on

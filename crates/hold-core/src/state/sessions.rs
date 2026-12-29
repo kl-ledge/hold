@@ -13,13 +13,16 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::trial::plain;
 use super::{Core, Effects, ListJob};
 use crate::listing::ListError;
 use crate::messages::Alert;
 use crate::remote::book;
 use crate::remote::certificate::{BadCertificate, CertFor};
 use crate::remote::session::{self, Health, Refusal, SessionState};
-use crate::remote::{Connection, ConnectionId, RemoteKind, RemoteLocation, Secret, SecretSlot};
+use crate::remote::{
+    BastionId, Connection, ConnectionId, Hop, RemoteKind, RemoteLocation, Secret, SecretSlot, route,
+};
 
 /// Asks the open session of a connection whether its rename overwrites a name taken
 /// (`Session::refuses_taken_names_in`): two test names written and removed in `folder`. The
@@ -35,6 +38,18 @@ pub struct NamesJob {
     pub folder: String,
 }
 
+/// The bastion a session or a test goes through, with its own secret and key: never the
+/// server's, which never get these.
+#[derive(Debug, Clone)]
+pub struct HopJob {
+    /// The bastion.
+    pub hop: Hop,
+    /// The secret it signs in with: typed in its question, or kept in the store for its address.
+    pub secret: Option<Secret>,
+    /// Its key the person trusted in the question.
+    pub trust: Option<String>,
+}
+
 /// Opens a session to `connection` off the state's lock; the steps come back through
 /// [`Core::on_remote_step`], the end through [`Core::on_remote_open`], with `attempt`.
 #[derive(Debug, Clone)]
@@ -47,6 +62,8 @@ pub struct ConnectJob {
     /// The server's key the person trusted in the question (« Faire confiance », « Remplacer
     /// »), which the kind adds where `ssh` keeps them before it connects.
     pub trust: Option<String>,
+    /// The bastion it goes through; `None`: directly.
+    pub hop: Option<HopJob>,
     /// Given back with the answers: an older attempt's are dropped.
     pub attempt: u64,
 }
@@ -161,10 +178,18 @@ pub struct SessionView {
     pub old_settings: bool,
 }
 
+/// Who asks: the server, or the bastion on the way to it. The answer goes to that one only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Party {
+    Server,
+    Bastion,
+}
+
 /// What a session asks.
 #[derive(Debug)]
 enum Ask {
     Secret {
+        who: Party,
         tried: Option<String>,
         refused: bool,
         remember: bool,
@@ -172,11 +197,13 @@ enum Ask {
         trying: bool,
     },
     HostNew {
+        who: Party,
         host: String,
         key: String,
         known_hosts: String,
     },
     KeyChanged {
+        who: Party,
         known: String,
         received: String,
         /// « Remplacer l'empreinte… » was pressed: « Remplacer » confirms.
@@ -197,13 +224,19 @@ enum Ask {
 #[derive(Debug)]
 struct Live {
     connection: Connection,
+    /// The bastion it goes through, decided as it opened ([`route`]) and kept for every attempt
+    /// and question until it closes, whatever the settings become.
+    hop: Option<Hop>,
+    /// The bastion's secret, kept or typed: sent again with every attempt, so that it is never
+    /// asked twice, until the bastion refuses it. `true`: to keep once the bastion takes it.
+    hop_secret: Option<(Secret, bool)>,
     state: SessionState,
     attempt: u64,
     /// The listings that wait for it to open (or to come back).
     waiting: Vec<ListJob>,
     ask: Option<Ask>,
-    /// The secret typed, until the server takes it (then kept, when the box was ticked) or
-    /// refuses it.
+    /// The server's secret typed, until the server takes it (then kept, when the box was
+    /// ticked) or refuses it.
     typed: Option<(Secret, bool)>,
     /// « Garder … comme connexion » is offered.
     keep: bool,
@@ -215,6 +248,47 @@ struct Live {
 }
 
 impl Live {
+    /// A session of `connection` by `hop`, whose secret is kept, that `waiting` waits for: not
+    /// asked of the engine yet.
+    fn new(
+        connection: Connection,
+        hop: Option<Hop>,
+        hop_secret: Option<Secret>,
+        waiting: Vec<ListJob>,
+    ) -> Self {
+        Self {
+            connection,
+            hop,
+            hop_secret: hop_secret.map(|secret| (secret, false)),
+            state: SessionState::Connecting { step: None },
+            attempt: 0,
+            waiting,
+            ask: None,
+            typed: None,
+            keep: false,
+            overwrites: None,
+            names_asked: false,
+        }
+    }
+
+    /// Whether « Retenir » can be offered to `who`: a connection of a day and a `ProxyJump`
+    /// keep no secret.
+    fn keeps(&self, who: Party) -> bool {
+        match who {
+            Party::Server => self.connection.id.is_saved(),
+            Party::Bastion => self.hop.as_ref().is_some_and(|hop| hop.id.is_some()),
+        }
+    }
+
+    /// Whether « Retenir » is ticked at first for `who`.
+    fn remembers(&self, who: Party) -> bool {
+        self.keeps(who)
+            && match who {
+                Party::Server => self.connection.remember,
+                Party::Bastion => self.hop.as_ref().is_some_and(|hop| hop.remember),
+            }
+    }
+
     /// The secret its server signs in with: its connection's, else a password (the SSH
     /// agent's keys did not do, as `ssh` falls back).
     fn slot(&self) -> SecretSlot {
@@ -231,6 +305,8 @@ pub(crate) struct Sessions {
     attempts: u64,
     /// « Tester » in the form, and its last answer.
     pub(super) trial: Option<super::trial::Trial>,
+    /// « Tester » in a bastion's form.
+    pub(super) bastion_trial: Option<super::bastions::BastionTrial>,
 }
 
 impl Sessions {
@@ -240,7 +316,28 @@ impl Sessions {
     }
 }
 
+/// The secret `hop` signs in with: its own, else a password (as [`Live::slot`]).
+pub(super) fn hop_slot(hop: &Hop) -> SecretSlot {
+    hop.secret_slot().unwrap_or(SecretSlot::Password)
+}
+
 impl Core {
+    /// Which way `c` goes ([`route`]). It reads `~/.ssh/config`: on a person's action only,
+    /// never for a snapshot.
+    pub(super) fn route_of(&self, c: &Connection) -> Result<Option<Hop>, Refusal> {
+        // (the only kind that goes through a bastion yet: nothing read for the others)
+        if c.kind() != RemoteKind::Sftp {
+            return Ok(None);
+        }
+        route(c, &self.bastions, &(self.env.ssh_config)())
+    }
+
+    /// The secret kept for the bastion `hop`, at its address; `None` for a `ProxyJump`.
+    pub(super) fn hop_secret(&self, hop: &Hop) -> Option<Secret> {
+        let target = hop_slot(hop).bastion_target(hop.id?);
+        book::peek(self.env.secrets.as_ref(), &target, &hop.server())
+    }
+
     /// Whether connection `id` has a session, open or opening, that a copy can use.
     pub(crate) fn session_live(&self, id: ConnectionId) -> bool {
         self.sessions.live.contains_key(&id)
@@ -266,43 +363,34 @@ impl Core {
             fx.list.push(job);
             return;
         };
-        let attempt = self.sessions.next();
-        let kind = connection.kind();
-        self.sessions.live.insert(
-            connection.id,
-            Live {
-                connection,
-                state: SessionState::Connecting { step: None },
-                attempt,
-                waiting: vec![job],
-                ask: None,
-                typed: None,
-                keep: false,
-                overwrites: None,
-                names_asked: false,
-            },
-        );
-        // (without hold-s3.exe nothing is started: the tab stays, the alert says what to do)
-        if !self.component_ready(kind) {
-            let alert = (self.sessions.live.get(&at.connection))
-                .and_then(|l| session::refusal_alert(&Refusal::ComponentMissing, &l.connection));
-            self.end_session(at.connection, alert, fx);
-            return;
-        }
-        self.connect(at.connection, None, None, fx);
+        // (without hold-s3.exe, or a way to go, nothing is started: the tab stays, the alert
+        // says what to do)
+        let way = match self.component_ready(connection.kind()) {
+            true => self.route_of(&connection),
+            false => Err(Refusal::ComponentMissing),
+        };
+        let hop = match way {
+            Ok(hop) => hop,
+            Err(refusal) => {
+                let alert = session::refusal_alert(&refusal, &connection);
+                self.send_back(vec![job], alert, fx);
+                return;
+            }
+        };
+        let hop_secret = hop.as_ref().and_then(|hop| self.hop_secret(hop));
+        let mut live = Live::new(connection, hop, hop_secret, vec![job]);
+        live.attempt = self.sessions.next();
+        self.sessions.live.insert(at.connection, live);
+        self.connect(at.connection, None, fx);
     }
 
-    /// Asks the engine for the session of `id` again, with `typed` (else the secret kept for
-    /// its server) and the key `trust`ed, as a new attempt.
-    fn connect(
-        &mut self,
-        id: ConnectionId,
-        typed: Option<Secret>,
-        trust: Option<String>,
-        fx: &mut Effects,
-    ) {
+    /// Asks the engine for the session of `id` again, with the server's secret typed (else the
+    /// one kept for it, by this way), the bastion's, and the key `trust`ed, as a new attempt.
+    fn connect(&mut self, id: ConnectionId, trust: Option<(Party, String)>, fx: &mut Effects) {
         let attempt = self.sessions.next();
         let store = self.env.secrets.clone();
+        let old = (self.sessions.live.get(&id))
+            .is_some_and(|live| live.typed.is_none() && self.moved_on(live));
         let Some(live) = self.sessions.live.get_mut(&id) else {
             return;
         };
@@ -310,15 +398,32 @@ impl Core {
         live.state = SessionState::Connecting { step: None };
         // (a store that does not answer keeps none: the server asks, as without one)
         let slot = live.slot();
+        let typed = live.typed.as_ref().map(|(secret, _)| secret.clone());
         let secret = typed.or_else(|| {
-            book::recall(store.as_ref(), &live.connection, slot)
+            let server = live.connection.server_by(live.hop.as_ref());
+            if old {
+                // (what is kept there now may be the new settings': left as it is)
+                return book::peek(store.as_ref(), &slot.target(id)?, &server);
+            }
+            book::recall(store.as_ref(), &live.connection, &server, slot)
                 .ok()
                 .flatten()
+        });
+        let (trust, hop_trust) = match trust {
+            Some((Party::Server, key)) => (Some(key), None),
+            Some((Party::Bastion, key)) => (None, Some(key)),
+            None => (None, None),
+        };
+        let hop = live.hop.clone().map(|hop| HopJob {
+            hop,
+            secret: live.hop_secret.as_ref().map(|(secret, _)| secret.clone()),
+            trust: hop_trust,
         });
         fx.connect.push(ConnectJob {
             connection: live.connection.clone(),
             secret,
             trust,
+            hop,
             attempt,
         });
     }
@@ -413,8 +518,10 @@ impl Core {
     /// The engine's answer for the session of `id`, `attempt`. Open, the listings that wait
     /// start, and a secret typed with the box ticked is kept; a secret or a key to trust
     /// asked, the session asks the person; refused, each tab that waited goes back to where
-    /// it was, with the alert of the spec. Late (another attempt since, the session closed):
-    /// nothing.
+    /// it was, with the alert of the spec. What the bastion asks is asked for it, the server
+    /// not tried: its secret typed waits. An answer that shows the bastion let through
+    /// ([`let_through`]) keeps its secret typed with the box ticked. Late (another attempt since, the session
+    /// closed): nothing.
     pub fn on_remote_open(
         &mut self,
         id: ConnectionId,
@@ -432,18 +539,45 @@ impl Core {
             _ => return fx,
         };
         self.component_answered(kind, result.as_ref().err());
+        let at_bastion = matches!(result, Err(Refusal::AtBastion { .. }));
+        if let_through(&result) {
+            self.keep_hop_secret(id, &mut fx);
+        }
+        // (for the secret typed only: `~/.ssh/config` is read for nothing else here)
+        let old = (self.sessions.live.get(&id)).is_some_and(|live| {
+            result.is_ok() && matches!(live.typed, Some((_, true))) && self.moved_on(live)
+        });
         let Some(live) = self.sessions.live.get_mut(&id) else {
             return fx;
         };
-        let typed = live.typed.take();
+        let typed = (!at_bastion).then(|| live.typed.take()).flatten();
+        let mut who = Party::Server;
+        let result = result.map_err(|refusal| match refusal {
+            Refusal::AtBastion { refusal, .. } if asks(&refusal) => {
+                who = Party::Bastion;
+                *refusal
+            }
+            refusal => refusal,
+        });
+        if who == Party::Bastion
+            && matches!(
+                result,
+                Err(Refusal::NeedsSecret { .. } | Refusal::SecretRefused)
+            )
+        {
+            // (the one it had did not do)
+            live.hop_secret = None;
+        }
         let asked = match result {
             Ok(()) => {
                 live.state = SessionState::Open;
                 live.ask = None;
                 let waiting = std::mem::take(&mut live.waiting);
                 let (connection, slot) = (live.connection.clone(), live.slot());
-                if let Some((secret, true)) = typed {
-                    self.keep_secret(&connection, slot, &secret, &mut fx);
+                let server = connection.server_by(live.hop.as_ref());
+                // (the new settings' secret, kept since, is not replaced)
+                if let Some((secret, true)) = typed.filter(|_| !old) {
+                    self.keep_secret(&connection, &server, slot, &secret, &mut fx);
                 }
                 if self.offers_keep(id)
                     && let Some(live) = self.sessions.live.get_mut(&id)
@@ -455,24 +589,30 @@ impl Core {
                 return fx;
             }
             Err(Refusal::NeedsSecret { tried }) => Ask::Secret {
+                who,
                 tried,
                 refused: false,
-                remember: live.connection.remember && live.connection.id.is_saved(),
+                remember: live.remembers(who),
                 trying: false,
             },
             Err(Refusal::SecretRefused) => match live.ask.take() {
                 Some(Ask::Secret {
-                    tried, remember, ..
-                }) => Ask::Secret {
+                    who: asked,
+                    tried,
+                    remember,
+                    ..
+                }) if asked == who => Ask::Secret {
+                    who,
                     tried,
                     refused: true,
                     remember,
                     trying: false,
                 },
                 _ => Ask::Secret {
+                    who,
                     tried: None,
                     refused: true,
-                    remember: live.connection.remember && live.connection.id.is_saved(),
+                    remember: live.remembers(who),
                     trying: false,
                 },
             },
@@ -481,11 +621,13 @@ impl Core {
                 key,
                 known_hosts,
             }) => Ask::HostNew {
+                who,
                 host,
                 key,
                 known_hosts,
             },
             Err(Refusal::KeyChanged { known, received }) => Ask::KeyChanged {
+                who,
                 known,
                 received,
                 confirming: false,
@@ -511,8 +653,8 @@ impl Core {
     }
 
     /// « Se connecter » in the secret's question of `id`, `attempt`: the engine connects
-    /// again with `secret`, kept once the server takes it when `remember`. Nothing for an
-    /// older question, nor while the last secret is tried.
+    /// again with `secret`, kept once who asked (the server, or its bastion) takes it when
+    /// `remember`. Nothing for an older question, nor while the last secret is tried.
     pub fn remote_submit(
         &mut self,
         id: ConnectionId,
@@ -525,6 +667,7 @@ impl Core {
             return fx;
         };
         let Some(Ask::Secret {
+            who,
             trying,
             remember: kept,
             ..
@@ -537,9 +680,13 @@ impl Core {
         }
         *trying = true;
         *kept = remember;
-        let remember = remember && live.connection.id.is_saved();
-        live.typed = Some((secret.clone(), remember));
-        self.connect(id, Some(secret), None, &mut fx);
+        let who = *who;
+        let answer = Some((secret, remember && live.keeps(who)));
+        match who {
+            Party::Server => live.typed = answer,
+            Party::Bastion => live.hop_secret = answer,
+        }
+        self.connect(id, None, &mut fx);
         fx
     }
 
@@ -556,12 +703,12 @@ impl Core {
             return fx;
         }
         let trust = match &mut live.ask {
-            Some(Ask::HostNew { key, .. }) => key.clone(),
+            Some(Ask::HostNew { who, key, .. }) => (*who, key.clone()),
             Some(Ask::KeyChanged { confirming, .. }) if !*confirming => {
                 *confirming = true;
                 return fx;
             }
-            Some(Ask::KeyChanged { received, .. }) => received.clone(),
+            Some(Ask::KeyChanged { who, received, .. }) => (*who, received.clone()),
             Some(Ask::Certificate { confirming, .. }) if !*confirming => {
                 *confirming = true;
                 return fx;
@@ -577,13 +724,13 @@ impl Core {
                     kept.trusted_cert = Some(noted);
                     let _ = self.book.apply(id, kept);
                 }
-                self.connect(id, None, None, &mut fx);
+                self.connect(id, None, &mut fx);
                 return fx;
             }
             _ => return fx,
         };
         live.ask = None;
-        self.connect(id, None, Some(trust), &mut fx);
+        self.connect(id, Some(trust), &mut fx);
         fx
     }
 
@@ -600,11 +747,11 @@ impl Core {
             live.ask = None;
             return fx;
         }
-        let connecting = (self.sessions.live.get(&id))
-            .is_some_and(|l| matches!(l.state, SessionState::Connecting { .. }));
-        if connecting {
-            // (an answer still coming opens a session the state no longer waits for)
-            fx.disconnect.push(id);
+        if let Some(live) = self.sessions.live.get(&id)
+            && matches!(live.state, SessionState::Connecting { .. })
+        {
+            // (the engine keeps no session of an answer still coming)
+            fx.disconnect.push((id, live.attempt));
             self.end_session(id, None, &mut fx);
         }
         fx
@@ -656,8 +803,8 @@ impl Core {
     /// The connection `id` is left: its session closes, and each tab on it goes back to a
     /// local folder.
     fn leave(&mut self, id: ConnectionId, fx: &mut Effects) {
-        if self.sessions.live.contains_key(&id) {
-            fx.disconnect.push(id);
+        if let Some(live) = self.sessions.live.get(&id) {
+            fx.disconnect.push((id, live.attempt));
         }
         self.end_session(id, None, fx);
         self.tabs_back(id, fx);
@@ -717,7 +864,12 @@ impl Core {
         let Some(live) = self.sessions.live.remove(&id) else {
             return;
         };
-        for job in live.waiting {
+        self.send_back(live.waiting, alert, fx);
+    }
+
+    /// Each tab of `waiting` goes back to where it was, with `alert`.
+    fn send_back(&mut self, waiting: Vec<ListJob>, alert: Option<Alert>, fx: &mut Effects) {
+        for job in waiting {
             let more = self.take_failure(job.tab, job.generation, ListError::ServerSilent);
             fx.merge(more);
             if let Some((p, t)) = self.locate(job.tab) {
@@ -727,17 +879,41 @@ impl Core {
         self.follow_preview(fx);
     }
 
-    /// Keeps `secret`, which the server took, for `connection`; Windows' refusal gives the
+    /// Keeps the secret typed for the bastion of the session `id`, which it took, if the box was
+    /// ticked; Windows' refusal gives the alert line. Nothing once the bastion is gone from the
+    /// list, or is another: the secret would be left behind, or replace the new one's.
+    fn keep_hop_secret(&mut self, id: ConnectionId, fx: &mut Effects) {
+        let Some(live) = self.sessions.live.get_mut(&id) else {
+            return;
+        };
+        let (Some(hop), Some((secret, keep))) = (&live.hop, &mut live.hop_secret) else {
+            return;
+        };
+        let saved =
+            (self.bastions.all().iter()).any(|b| Some(b.id) == hop.id && !hop.differs(&b.into()));
+        if !std::mem::take(keep) || !saved {
+            return;
+        }
+        let Some(bastion) = hop.id else { return };
+        let slot = hop_slot(hop);
+        let target = slot.bastion_target(bastion);
+        if let Err(e) = (self.env.secrets).put(&target, &hop.server(), secret) {
+            self.alert_line(&e.alert(slot), fx);
+        }
+    }
+
+    /// Keeps `secret`, which `server` took, for `connection`; Windows' refusal gives the
     /// alert line, as « Créer » does.
     fn keep_secret(
         &mut self,
         connection: &Connection,
+        server: &str,
         slot: SecretSlot,
         secret: &Secret,
         fx: &mut Effects,
     ) {
         let store = self.env.secrets.clone();
-        if let Some(text) = book::remember(store.as_ref(), connection, slot, secret) {
+        if let Some(text) = book::remember(store.as_ref(), connection, server, slot, secret) {
             self.alert_line(&text, fx);
         }
     }
@@ -762,34 +938,32 @@ impl Core {
     }
 
     /// « Reconnecter » on connection `id`: its session closes and opens again, the listings
-    /// that waited for it still waiting. Nothing while it connects.
+    /// that waited for it still waiting. Nothing while it connects; without a way to go, the
+    /// alert line only.
     pub fn remote_reconnect(&mut self, id: ConnectionId) -> Effects {
         let mut fx = Effects::default();
         match self.sessions.live.get(&id) {
             Some(live) if matches!(live.state, SessionState::Connecting { .. }) => return fx,
-            Some(_) => {}
+            Some(live) => fx.disconnect.push((id, live.attempt)),
             None => {
                 let Some(connection) = self.any_connection(id).cloned() else {
                     return fx;
                 };
-                self.sessions.live.insert(
-                    id,
-                    Live {
-                        connection,
-                        state: SessionState::Connecting { step: None },
-                        attempt: 0,
-                        waiting: Vec::new(),
-                        ask: None,
-                        typed: None,
-                        keep: false,
-                        overwrites: None,
-                        names_asked: false,
-                    },
-                );
+                let hop = match self.route_of(&connection) {
+                    Ok(hop) => hop,
+                    Err(refusal) => {
+                        if let Some(alert) = session::refusal_alert(&refusal, &connection) {
+                            self.alert_line(&alert.text(), &mut fx);
+                        }
+                        return fx;
+                    }
+                };
+                let hop_secret = hop.as_ref().and_then(|hop| self.hop_secret(hop));
+                let live = Live::new(connection, hop, hop_secret, Vec::new());
+                self.sessions.live.insert(id, live);
             }
         }
-        fx.disconnect.push(id);
-        self.connect(id, None, None, &mut fx);
+        self.connect(id, None, &mut fx);
         fx
     }
 
@@ -826,9 +1000,29 @@ impl Core {
         true
     }
 
+    /// « Appliquer » on `bastion`: the sessions through it take its new name at once, and keep
+    /// the rest of its settings until they are disconnected. Their connections.
+    pub(super) fn sessions_through(&mut self, bastion: BastionId, name: &str) -> Vec<ConnectionId> {
+        let mut through = Vec::new();
+        for (id, live) in &mut self.sessions.live {
+            if let Some(hop) = live.hop.as_mut().filter(|hop| hop.id == Some(bastion)) {
+                hop.name = name.to_string();
+                through.push(*id);
+            }
+        }
+        through
+    }
+
     /// How the session of `id` is; `None` when none is open or opening.
     pub fn session_state(&self, id: ConnectionId) -> Option<&SessionState> {
         self.sessions.live.get(&id).map(|l| &l.state)
+    }
+
+    /// The attempt of the session of `id`, and whether it is still opening.
+    pub(super) fn session_attempt(&self, id: ConnectionId) -> Option<(u64, bool)> {
+        let live = self.sessions.live.get(&id)?;
+        let opening = matches!(live.state, SessionState::Connecting { .. });
+        Some((live.attempt, opening))
     }
 
     /// The sessions for the snapshot, by connection.
@@ -854,13 +1048,71 @@ impl Core {
     }
 
     pub(crate) fn sessions_view(&self) -> Vec<SessionView> {
-        let view = |live: &Live| {
-            let saved = self.book.find(live.connection.id);
-            let old = saved.is_some_and(|c| c.session_differs(&live.connection));
-            session_view(live, old)
-        };
+        let view = |live: &Live| session_view(live, self.old_settings(live));
         self.sessions.live.values().map(view).collect()
     }
+}
+
+impl Core {
+    /// Whether `live` runs on settings that « Appliquer » has changed since, its bastion's
+    /// included.
+    fn old_settings(&self, live: &Live) -> bool {
+        (self.book.find(live.connection.id)).is_some_and(|saved| {
+            saved.session_differs(&live.connection) || self.bastion_changed(live, saved)
+        })
+    }
+
+    /// [`Self::old_settings`], or the `ProxyJump` of `~/.ssh/config` changed since: the secret
+    /// kept for the connection may then be the new way's. Reads that file, never for a
+    /// snapshot.
+    fn moved_on(&self, live: &Live) -> bool {
+        self.old_settings(live)
+            || (self.book.find(live.connection.id))
+                .filter(|saved| saved.bastion.is_none())
+                .is_some_and(|saved| match (self.route_of(saved), &live.hop) {
+                    (Ok(None), None) => false,
+                    (Ok(Some(now)), Some(hop)) => now.differs(hop),
+                    _ => true,
+                })
+    }
+
+    /// Whether the bastion chosen in `saved` is gone from the list or no longer the one `live`
+    /// goes through. A `ProxyJump` is not read again: snapshots are frequent.
+    fn bastion_changed(&self, live: &Live, saved: &Connection) -> bool {
+        let (Some(hop), Some(chosen)) = (&live.hop, &saved.bastion) else {
+            return false;
+        };
+        (self.bastions.find(chosen)).is_none_or(|b| hop.differs(&b.into()))
+    }
+}
+
+/// Whether an answer shows that the bastion let through: the session open, what only the server
+/// behind says, or the bastion's own word on the way to it. Silence shows nothing: the engine
+/// says it too when it could not even start.
+fn let_through(result: &Result<(), Refusal>) -> bool {
+    match result {
+        Ok(()) => true,
+        Err(refusal) => {
+            asks(refusal)
+                || matches!(
+                    refusal,
+                    Refusal::Refused { .. }
+                        | Refusal::BastionForbids { .. }
+                        | Refusal::BastionCannotReach { .. }
+                )
+        }
+    }
+}
+
+/// Whether the person is asked for this (a secret, a key to trust), by the server or its bastion.
+fn asks(refusal: &Refusal) -> bool {
+    matches!(
+        refusal,
+        Refusal::NeedsSecret { .. }
+            | Refusal::SecretRefused
+            | Refusal::UnknownHost { .. }
+            | Refusal::KeyChanged { .. }
+    )
 }
 
 fn session_view(live: &Live, old_settings: bool) -> SessionView {
@@ -896,23 +1148,21 @@ fn session_view(live: &Live, old_settings: bool) -> SessionView {
     }
 }
 
-fn question_view(live: &Live, ask: &Ask) -> RemoteQuestion {
-    let c = &live.connection;
-    let plain = |text: &str| Alert {
-        before: text.to_string(),
-        subject: String::new(),
-        after: String::new(),
-    };
-    let key = |label: &str, value: &str, coral: bool| KeyLine {
+fn key(label: &str, value: &str, coral: bool) -> KeyLine {
+    KeyLine {
         label: label.to_string(),
         value: value.to_string(),
         coral,
         muted: false,
-    };
-    let mut view = RemoteQuestion {
+    }
+}
+
+/// A question with its title alone, « Se connecter » and « Annuler ».
+fn blank_question(attempt: u64, title: String) -> RemoteQuestion {
+    RemoteQuestion {
         kind: RemoteQuestionKind::Secret,
-        attempt: live.attempt,
-        title: format!("Se connecter à {}", c.name),
+        attempt,
+        title,
         warn: false,
         text: plain(""),
         keys: Vec::new(),
@@ -925,43 +1175,99 @@ fn question_view(live: &Live, ask: &Ask) -> RemoteQuestion {
         cancel: "Annuler".to_string(),
         cancel_default: false,
         danger: false,
-    };
+    }
+}
+
+/// The secret of the bastion `hop`, `tried` saying what did not do, `refused` the last one
+/// typed: for a session, or for the bastion's own test.
+pub(super) fn bastion_secret_question(
+    attempt: u64,
+    hop: &Hop,
+    tried: Option<&str>,
+    refused: bool,
+) -> RemoteQuestion {
+    let slot = hop_slot(hop);
+    RemoteQuestion {
+        text: session::bastion_prompt(hop, slot, tried),
+        field: true,
+        refusal: refused.then(|| session::bastion_secret_refused(&hop.name, slot)),
+        ..blank_question(attempt, session::bastion_secret_title(&hop.name))
+    }
+}
+
+/// A server's or a bastion's key never met: for a session, or for a bastion's own test.
+pub(super) fn host_new_question(
+    attempt: u64,
+    title: String,
+    host: &str,
+    shown: &str,
+    known_hosts: &str,
+) -> RemoteQuestion {
+    RemoteQuestion {
+        kind: RemoteQuestionKind::HostNew,
+        text: plain(session::HOST_NEW_TEXT),
+        keys: vec![key("Hôte", host, false), key("Clé", shown, false)],
+        note: Some(session::host_new_note(known_hosts)),
+        confirm: "Faire confiance et se connecter".to_string(),
+        ..blank_question(attempt, title)
+    }
+}
+
+fn question_view(live: &Live, ask: &Ask) -> RemoteQuestion {
+    let c = &live.connection;
+    let bastion = |who: &Party| live.hop.as_ref().filter(|_| *who == Party::Bastion);
+    let mut view = blank_question(live.attempt, session::secret_title(&c.name));
     match ask {
         Ask::Secret {
+            who,
             tried,
             refused,
             remember,
             trying,
         } => {
-            let slot = live.slot();
-            view.text = session::secret_prompt(c, slot, tried.as_deref());
-            view.field = true;
-            view.refusal = refused.then(|| session::secret_refused(&c.name, slot));
-            view.remember = c.id.is_saved().then(|| RememberView {
+            let tried = tried.as_deref();
+            let slot = match bastion(who) {
+                Some(hop) => {
+                    view = bastion_secret_question(live.attempt, hop, tried, *refused);
+                    hop_slot(hop)
+                }
+                None => {
+                    let slot = live.slot();
+                    view.text = session::secret_prompt(c, slot, tried);
+                    view.field = true;
+                    view.refusal = refused.then(|| session::secret_refused(&c.name, slot));
+                    slot
+                }
+            };
+            view.remember = live.keeps(*who).then(|| RememberView {
                 label: session::remember_label(slot),
                 checked: *remember,
             });
             view.busy = trying.then(|| session::connecting_title(&c.name));
         }
         Ask::HostNew {
+            who,
             host,
             key: k,
             known_hosts,
         } => {
-            view.kind = RemoteQuestionKind::HostNew;
-            view.title = session::host_new_title(&c.name);
-            view.text = plain(session::HOST_NEW_TEXT);
-            view.keys = vec![key("Hôte", host, false), key("Clé", k, false)];
-            view.note = Some(session::host_new_note(known_hosts));
-            view.confirm = "Faire confiance et se connecter".to_string();
+            let title = match bastion(who) {
+                Some(hop) => session::bastion_new_title(&hop.name),
+                None => session::host_new_title(&c.name),
+            };
+            view = host_new_question(live.attempt, title, host, k, known_hosts);
         }
         Ask::KeyChanged {
+            who,
             known,
             received,
             confirming,
         } => {
             view.kind = RemoteQuestionKind::KeyChanged;
-            view.title = session::key_changed_title(&c.name);
+            view.title = match bastion(who) {
+                Some(hop) => session::bastion_changed_title(&hop.name),
+                None => session::key_changed_title(&c.name),
+            };
             view.warn = true;
             view.text = plain(session::KEY_CHANGED_TEXT);
             view.keys = vec![key("Connue", known, false), key("Reçue", received, true)];

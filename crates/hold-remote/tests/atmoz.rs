@@ -13,6 +13,9 @@
 //!
 //! The tests run in a home folder of their own (its `.ssh/known_hosts`), without the user's
 //! SSH agent.
+//!
+//! On a machine whose own sshd has the port 2222, set `HOLD_SFTP_PORT` to a free one for both
+//! commands.
 
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
@@ -23,13 +26,18 @@ use std::time::{Duration, Instant};
 
 use hold_core::remote::connection::SftpAuth;
 use hold_core::remote::{
-    Connection, ConnectionId, ConnectionSettings, Refusal, RemoteKind, Secret,
+    Connection, ConnectionId, ConnectionSettings, Hop, Refusal, RemoteKind, Secret,
 };
-use hold_engine::remote::{RemoteError, RemoteSource, Session};
+use hold_engine::remote::{Access, HopAccess, RemoteError, RemoteSource, Session};
 use hold_remote::sftp::Sftp;
 
-/// The SFTP server of compose.yaml.
-const SERVER: &str = "127.0.0.1:2222";
+/// The port of compose.yaml's SFTP server, `HOLD_SFTP_PORT` as given to up.sh.
+fn sftp_port() -> u16 {
+    std::env::var("HOLD_SFTP_PORT").map_or(2222, |p| p.parse().unwrap())
+}
+
+/// The port of its bastion, which lets through to `sftp:22` and `sftp:23` only.
+const BASTION_PORT: u16 = 2224;
 
 /// tools/remote-test/keys, made by up.sh.
 fn keys() -> PathBuf {
@@ -88,10 +96,10 @@ fn session(port: u16) -> Arc<dyn Session> {
 
 fn sign_in(c: &Connection, secret: Option<&Secret>) -> Arc<dyn Session> {
     let _known = home().lock().unwrap();
-    match Sftp.connect(c, secret, None, &mut |_| {}) {
+    match Sftp.connect(&Access::direct(c, secret, None), &mut |_| {}) {
         Ok(s) => s,
         Err(Refusal::UnknownHost { key, .. }) => Sftp
-            .connect(c, secret, Some(&key), &mut |_| {})
+            .connect(&Access::direct(c, secret, Some(&key)), &mut |_| {})
             .unwrap_or_else(|e| panic!("trusted, then {e:?}")),
         Err(e) => panic!("{e:?}"),
     }
@@ -129,7 +137,7 @@ impl Cutter {
         std::thread::spawn(move || {
             for client in listener.incoming() {
                 let Ok(client) = client else { continue };
-                let Ok(server) = TcpStream::connect(SERVER) else {
+                let Ok(server) = TcpStream::connect(("127.0.0.1", sftp_port())) else {
                     continue;
                 };
                 relay(client, server, armed.clone());
@@ -183,7 +191,7 @@ fn an_unknown_host_is_asked_then_learned_and_a_changed_key_is_refused() {
     let c = connection("mdp", relay.port, SftpAuth::Password);
     let secret = password();
     let home = home().lock().unwrap().clone();
-    let key = match Sftp.connect(&c, Some(&secret), None, &mut |_| {}) {
+    let key = match Sftp.connect(&Access::direct(&c, Some(&secret), None), &mut |_| {}) {
         Err(Refusal::UnknownHost { key, .. }) => key,
         other => panic!("{:?}", other.map(|_| ())),
     };
@@ -192,9 +200,10 @@ fn an_unknown_host_is_asked_then_learned_and_a_changed_key_is_refused() {
         "{key}"
     );
     // trusted: it is written where ssh keeps them, and known from then on
-    Sftp.connect(&c, Some(&secret), Some(&key), &mut |_| {})
+    Sftp.connect(&Access::direct(&c, Some(&secret), Some(&key)), &mut |_| {})
         .unwrap();
-    Sftp.connect(&c, Some(&secret), None, &mut |_| {}).unwrap();
+    Sftp.connect(&Access::direct(&c, Some(&secret), None), &mut |_| {})
+        .unwrap();
     // the server shows another key than the one kept: refused, nothing written
     let known_hosts = home.join(".ssh/known_hosts");
     let text = std::fs::read_to_string(&known_hosts).unwrap();
@@ -213,7 +222,7 @@ fn an_unknown_host_is_asked_then_learned_and_a_changed_key_is_refused() {
         })
         .collect();
     std::fs::write(&known_hosts, changed.join("\n") + "\n").unwrap();
-    match Sftp.connect(&c, Some(&secret), None, &mut |_| {}) {
+    match Sftp.connect(&Access::direct(&c, Some(&secret), None), &mut |_| {}) {
         Err(Refusal::KeyChanged { known, received }) => assert_ne!(known, received),
         other => panic!("{:?}", other.map(|_| ())),
     }
@@ -226,16 +235,18 @@ fn an_unknown_host_is_asked_then_learned_and_a_changed_key_is_refused() {
 #[test]
 #[ignore = "needs tools/remote-test/up.sh and HOLD_REMOTE_TESTS=1"]
 fn a_key_account_signs_in_with_its_key_file_and_a_wrong_password_is_refused() {
-    let s = sign_in(&connection("cle", 2222, SftpAuth::Key), None);
+    let s = sign_in(&connection("cle", sftp_port(), SftpAuth::Key), None);
     let dir = folder(s.as_ref(), "cle");
     put(s.as_ref(), &format!("{dir}/a.txt"), b"a").unwrap();
     assert_eq!(get(s.as_ref(), &format!("{dir}/a.txt")), b"a");
     let _known = home().lock().unwrap();
     let wrong = Secret::new("pas le bon");
     match Sftp.connect(
-        &connection("mdp", 2222, SftpAuth::Password),
-        Some(&wrong),
-        None,
+        &Access::direct(
+            &connection("mdp", sftp_port(), SftpAuth::Password),
+            Some(&wrong),
+            None,
+        ),
         &mut |_| {},
     ) {
         Err(Refusal::SecretRefused) => {}
@@ -246,7 +257,7 @@ fn a_key_account_signs_in_with_its_key_file_and_a_wrong_password_is_refused() {
 #[test]
 #[ignore = "needs tools/remote-test/up.sh and HOLD_REMOTE_TESTS=1"]
 fn the_plain_rename_never_takes_a_name_that_is_there() {
-    let s = session(2222);
+    let s = session(sftp_port());
     // (its home is not writable, as OpenSSH's chroot wants: not known before a first rename)
     assert!(!s.refuses_taken_names());
     let dir = folder(s.as_ref(), "rename");
@@ -265,7 +276,7 @@ fn the_plain_rename_never_takes_a_name_that_is_there() {
 #[test]
 #[ignore = "needs tools/remote-test/up.sh and HOLD_REMOTE_TESTS=1"]
 fn a_final_name_made_between_the_two_renames_is_not_replaced() {
-    let (mine, other) = (session(2222), session(2222));
+    let (mine, other) = (session(sftp_port()), session(sftp_port()));
     let dir = folder(mine.as_ref(), "between");
     let (name, temp, aside) = (
         format!("{dir}/rapport.pdf"),
@@ -290,7 +301,7 @@ fn a_final_name_made_between_the_two_renames_is_not_replaced() {
 #[test]
 #[ignore = "needs tools/remote-test/up.sh and HOLD_REMOTE_TESTS=1"]
 fn a_concurrent_write_never_takes_a_file_being_made() {
-    let (mine, other) = (session(2222), session(2222));
+    let (mine, other) = (session(sftp_port()), session(sftp_port()));
     let dir = folder(mine.as_ref(), "concurrent");
     let temp = format!("{dir}/.a.txt.hold-1-0");
     put(mine.as_ref(), &temp, b"le mien").unwrap();
@@ -312,7 +323,7 @@ fn a_concurrent_write_never_takes_a_file_being_made() {
 #[test]
 #[ignore = "needs tools/remote-test/up.sh and HOLD_REMOTE_TESTS=1"]
 fn openssh_has_free_space_and_no_check_file_so_a_cut_send_starts_again() {
-    let s = session(2222);
+    let s = session(sftp_port());
     assert!(s.free_space("/depot").is_some_and(|n| n > 0));
     let dir = folder(s.as_ref(), "check");
     let path = format!("{dir}/a.bin");
@@ -335,7 +346,7 @@ fn a_cut_in_the_middle_of_a_write_ends_it_and_leaves_a_part() {
     assert!(matches!(cut, Err(RemoteError::Lost)), "{cut:?}");
     assert!(start.elapsed() < Duration::from_secs(30), "ended, not hung");
     // what reached the server is a part, never the whole: a resume would need check-file
-    let fresh = session(2222);
+    let fresh = session(sftp_port());
     let part = fresh.stat(&path).unwrap().map_or(0, |st| st.size);
     assert!(part < bytes.len() as u64, "{part}");
     // the name stays Hold's own, and the next send can take it again
@@ -359,7 +370,7 @@ fn link_on_server(dir: &str, name: &str, target: &str) {
 #[test]
 #[ignore = "needs tools/remote-test/up.sh and HOLD_REMOTE_TESTS=1"]
 fn a_link_is_told_apart_and_deleting_it_takes_the_link_only() {
-    let s = session(2222);
+    let s = session(sftp_port());
     let dir = folder(s.as_ref(), "links");
     let target = format!("{dir}/releases");
     let _ = s.make_dir(&target);
@@ -378,4 +389,75 @@ fn a_link_is_told_apart_and_deleting_it_takes_the_link_only() {
     s.remove_file(&current).unwrap();
     assert!(s.stat(&current).unwrap().is_none());
     assert_eq!(get(s.as_ref(), &format!("{target}/index.php")), b"<?php");
+}
+
+#[test]
+#[ignore = "needs tools/remote-test/up.sh and HOLD_REMOTE_TESTS=1"]
+fn a_server_behind_a_bastion_opens_and_its_refusals_are_told_apart() {
+    // `sftp` is a name of the containers' network: only the bastion can resolve it
+    let behind = |port| {
+        let mut c = connection("mdp", port, SftpAuth::Password);
+        if let ConnectionSettings::Sftp { host, .. } = &mut c.settings {
+            *host = "sftp".into();
+        }
+        c
+    };
+    let hop = Hop {
+        id: None,
+        name: "Bastion prod".into(),
+        host: "127.0.0.1".into(),
+        port: BASTION_PORT,
+        user: "rebond".into(),
+        auth: SftpAuth::Key,
+        key: keys().join("cle").to_string_lossy().into_owned(),
+        remember: false,
+    };
+    let secret = password();
+    let _known = home().lock().unwrap();
+    let connect = |c: &Connection, bastion: Option<&str>, server: Option<&str>| {
+        let access = Access {
+            hop: Some(HopAccess {
+                hop: &hop,
+                secret: None,
+                trust: bastion,
+            }),
+            ..Access::direct(c, Some(&secret), server)
+        };
+        Sftp.connect(&access, &mut |_| {})
+    };
+    let c = behind(22);
+    let bastion_key = match connect(&c, None, None).map(|_| ()) {
+        Err(Refusal::AtBastion { refusal, .. }) => match *refusal {
+            Refusal::UnknownHost { key, .. } => key,
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    };
+    let key = match connect(&c, Some(&bastion_key), None).map(|_| ()) {
+        Err(Refusal::UnknownHost { host, key, .. }) if host == "sftp:22" => key,
+        other => panic!("{other:?}"),
+    };
+    let s = connect(&c, None, Some(&key)).unwrap_or_else(|e| panic!("trusted, then {e:?}"));
+    let dir = folder(s.as_ref(), "bastion");
+    // (larger than what an SSH channel lets through without an answer)
+    let bytes: Vec<u8> = (0..5_000_000u32).map(|i| (i % 251) as u8).collect();
+    let file = format!("{dir}/a.bin");
+    assert_eq!(put(s.as_ref(), &file, &bytes), Ok(bytes.len() as u64));
+    assert!(get(s.as_ref(), &file) == bytes);
+
+    let name = || hop.name.clone();
+    assert_eq!(
+        connect(&behind(23), None, None).err(),
+        Some(Refusal::BastionCannotReach {
+            name: name(),
+            to: "sftp:23".into()
+        })
+    );
+    assert_eq!(
+        connect(&behind(24), None, None).err(),
+        Some(Refusal::BastionForbids {
+            name: name(),
+            to: "sftp:24".into()
+        })
+    );
 }

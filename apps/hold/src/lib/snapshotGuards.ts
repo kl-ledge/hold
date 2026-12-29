@@ -29,6 +29,8 @@ import type {
   CutCard,
   DialogView,
   DriveView,
+  BastionTrialView,
+  BastionView,
   ConnectionView,
   ComponentView,
   KeptOldGroup,
@@ -270,8 +272,24 @@ function isConnection(value: unknown): value is ConnectionView {
     typeof value.kind === "string" &&
     REMOTE_KINDS.includes(value.kind) &&
     isNullableString(value.group) &&
-    typeof value.address === "string"
+    typeof value.address === "string" &&
+    isNullableString(value.via)
   );
+}
+
+function isBastion(value: unknown): value is BastionView {
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    typeof value.name === "string" &&
+    typeof value.address === "string" &&
+    Array.isArray(value.usedBy) &&
+    value.usedBy.every((id) => typeof id === "string")
+  );
+}
+
+function isBastionTrial(value: unknown): value is BastionTrialView {
+  return isRecord(value) && isTrial(value.trial) && (value.question === null || isRemoteQuestion(value.question));
 }
 
 function isSessionState(value: unknown): value is SessionState {
@@ -351,7 +369,11 @@ function isConnections(value: unknown): value is ConnectionsView {
     Array.isArray(value.sessions) &&
     value.sessions.every(isSession) &&
     (value.trial === null || isTrial(value.trial)) &&
-    (value.s3 === undefined || isComponent(value.s3))
+    (value.s3 === undefined || isComponent(value.s3)) &&
+    Array.isArray(value.bastions) &&
+    value.bastions.every(isBastion) &&
+    typeof value.bastionsFolded === "boolean" &&
+    (value.bastionTrial === null || isBastionTrial(value.bastionTrial))
   );
 }
 

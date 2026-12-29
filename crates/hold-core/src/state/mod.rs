@@ -15,6 +15,7 @@ mod accounts;
 mod agent_panel;
 mod agents;
 mod archives;
+mod bastions;
 mod clip;
 mod closing;
 mod command;
@@ -78,6 +79,10 @@ mod agents_tests;
 mod archive_edit_tests;
 #[cfg(test)]
 mod archive_tests;
+#[cfg(test)]
+mod bastion_session_tests;
+#[cfg(test)]
+mod bastion_tests;
 #[cfg(test)]
 mod clip_tests;
 #[cfg(test)]
@@ -200,6 +205,10 @@ pub use agent_panel::{
     AgentOpView, AgentRowState, AgentShow, AgentView, AgentsView, ApprovalView, Harness,
 };
 pub use agents::{AGENT_OPS, AGENT_TOLD, AgentId, AgentOp, AgentOpState, ToDelete};
+pub use bastions::{
+    BastionAnswer, BastionDelete, BastionDraft, BastionForm, BastionTestJob, BastionTrialView,
+    BastionView, RouteView, bastion_draft,
+};
 pub use clip::{
     ClipJob, CopiedFrom, CopiedView, CopiedWhat, MenuAt, MenuChoice, MenuJob, MenuTarget,
     PropertiesJob,
@@ -251,7 +260,8 @@ pub use search::{
     SearchJob, SearchRow, SearchView,
 };
 pub use sessions::{
-    ConnectJob, KeyLine, NamesJob, RememberView, RemoteQuestion, RemoteQuestionKind, SessionView,
+    ConnectJob, HopJob, KeyLine, NamesJob, RememberView, RemoteQuestion, RemoteQuestionKind,
+    SessionView,
 };
 pub use settings::{
     DriveChoice, DriveRow, FavoriteCheckJob, FolderSwitch, HistoryCount, LastChange, MoveTo,
@@ -511,10 +521,13 @@ pub struct Effects {
     /// Whether a server's rename overwrites a name taken, to ask in a folder, once per session
     /// ([`NamesJob`]).
     pub probe_names: Vec<NamesJob>,
-    /// Remote sessions to close: before the sessions to open.
-    pub disconnect: Vec<crate::remote::ConnectionId>,
+    /// Remote sessions to close, before the sessions to open: each with the last attempt given
+    /// up ([`ConnectJob::attempt`]), which opens nothing any more, nor do those before it.
+    pub disconnect: Vec<(crate::remote::ConnectionId, u64)>,
     /// « Tester » in a connection's form.
     pub test: Vec<TrialJob>,
+    /// « Tester » in a bastion's form.
+    pub test_bastion: Vec<BastionTestJob>,
     /// Password windows closed: what was typed in them is no longer tried
     /// ([`PasswordJob::ask`]).
     pub password_stops: Vec<u64>,
@@ -644,6 +657,7 @@ impl Effects {
         self.probe_names.extend(other.probe_names);
         self.disconnect.extend(other.disconnect);
         self.test.extend(other.test);
+        self.test_bastion.extend(other.test_bastion);
         self.password_stops.extend(other.password_stops);
         self.clip.extend(other.clip);
         self.menus.extend(other.menus);
@@ -731,6 +745,7 @@ impl Effects {
             && self.probe_names.is_empty()
             && self.disconnect.is_empty()
             && self.test.is_empty()
+            && self.test_bastion.is_empty()
             && self.password_stops.is_empty()
             && self.clip.is_empty()
             && self.menus.is_empty()
@@ -819,11 +834,36 @@ pub struct Env {
     /// The remote kinds offered: Hold's [`OFFERED_KINDS`](crate::remote::OFFERED_KINDS), each
     /// added by its kind's PR; tests give theirs.
     pub offered: &'static [crate::remote::RemoteKind],
+    /// The text of `~/.ssh/config`, read at each call and not kept; empty when it is missing
+    /// or cannot be read. For the route of a connection ([`crate::remote::route()`]).
+    pub ssh_config: Arc<dyn Fn() -> String + Send + Sync>,
+    /// The key `~/.ssh/known_hosts` trusts for a host and port, read at each call. For the form
+    /// of a bastion ([`BastionForm::read`]), never under the state's lock.
+    pub known_key: Arc<KnownKeys>,
+}
+
+/// [`Env::known_key`].
+pub type KnownKeys = dyn Fn(&str, u16) -> KnownKey + Send + Sync;
+
+/// What `~/.ssh/known_hosts` says of a server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KnownKey {
+    /// It trusts this key.
+    Trusted {
+        /// `ED25519 SHA256:k3J0…`, as `ssh` writes it.
+        key: String,
+        /// The file it was read in (`C:\Users\moi\.ssh\known_hosts`).
+        file: String,
+    },
+    /// The server was never met, or there is no such file yet.
+    NotMet,
+    /// The file is there, and cannot be read.
+    Unreadable,
 }
 
 impl Env {
-    /// UTC, error codes as numbers, no environment variables, the plain icon kinds: for
-    /// tests.
+    /// UTC, error codes as numbers, no environment variables nor `~/.ssh`, the plain icon
+    /// kinds: for tests.
     pub fn plain() -> Self {
         Self {
             tz: Arc::new(FixedOffset(0)),
@@ -834,6 +874,8 @@ impl Env {
             windows: Arc::new(crate::remote::MemoryUses::default()),
             components: Arc::new(crate::remote::AllInstalled),
             offered: crate::remote::OFFERED_KINDS,
+            ssh_config: Arc::new(String::new),
+            known_key: Arc::new(|_, _| KnownKey::NotMet),
         }
     }
 }
@@ -889,6 +931,10 @@ pub struct Core {
     pub(crate) favorites: serde_json::Value,
     /// The saved remote connections (`connections`, sources distantes).
     pub(crate) book: crate::remote::Book,
+    /// The saved bastions (`bastions`).
+    pub(crate) bastions: crate::remote::Bastions,
+    /// The section « Bastions » of Paramètres is folded (`bastionsFolded`).
+    pub(crate) bastions_folded: bool,
     /// The operations, their queue, the copies window, the questions, undo and redo.
     pub(crate) ops: ops::Ops,
     /// The archives' passwords asked for.
@@ -1013,6 +1059,8 @@ impl Core {
             palette_recent: palette::read_recent(&settings.palette_recent),
             favorites: settings.favorites.clone(),
             book: crate::remote::Book::read(&settings),
+            bastions: crate::remote::Bastions::read(&settings),
+            bastions_folded: settings.bastions_folded,
             ops: ops::Ops::default(),
             asks: passwords::Asks::default(),
             accounts: accounts::Accounts::default(),
@@ -1168,9 +1216,11 @@ impl Core {
                 ..self.compare_kept
             },
             prefs: self.prefs.clone(),
+            bastions_folded: self.bastions_folded,
             ..Settings::default()
         };
         self.book.write(&mut settings);
+        self.bastions.write(&mut settings);
         settings
     }
 

@@ -2,6 +2,26 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
+## Unreleased
+
+An SFTP connection can go through an SSH bastion.
+
+Tried: the tests on Linux, a real OpenSSH in a container among them. Not tried on Windows, in Hold's window, or with a real bastion.
+
+### Features
+
+- Paramètres › Connexions has a list of bastions, which folds; « Passer par » in an SFTP connection chooses one, or adds one without leaving the form. « Tester » on a bastion shows the key to check and asks for its passphrase or password
+- a `ProxyJump` of `~/.ssh/config` is followed when no bastion is chosen; it was ignored, and the server was reached directly
+- Ctrl Alt T goes through the same bastion
+
+### Known limits
+
+- SFTP only: FTP, S3 and SMB connect without the bastion
+- one bastion, not a chain of them; a `ProxyJump` under `Match` or in an `Include` is not read
+- a bastion that asks for a one-time code is not taken
+- a host already behind a `ProxyJump` is asked for its kept password once more: a kept password now belongs to the way it was typed for
+- a host behind a chain of jumps, or behind a `Host *` jump that also matches the bastion itself, is now refused; it was tried directly
+
 ## 0.11.2 - 2026-12-29
 
 0.11.1 was tagged but never published: this version is the first with what follows.

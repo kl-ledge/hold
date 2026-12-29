@@ -1,0 +1,157 @@
+{
+  "connections": {
+    "list": [
+      {
+        "id": "c1",
+        "name": "vps-prod",
+        "kind": "sftp",
+        "group": null,
+        "address": "alice@vps-prod.exemple.fr",
+        "letter": null,
+        "inDrives": false,
+        "ftps": false,
+        "via": null
+      },
+      {
+        "id": "c2",
+        "name": "srv-rapports",
+        "kind": "sftp",
+        "group": null,
+        "address": "alice@srv-rapports.exemple.lan",
+        "letter": null,
+        "inDrives": false,
+        "ftps": false,
+        "via": "Bastion prod"
+      },
+      {
+        "id": "c3",
+        "name": "srv-interne",
+        "kind": "sftp",
+        "group": null,
+        "address": "alice@srv-interne.exemple.lan",
+        "letter": null,
+        "inDrives": false,
+        "ftps": false,
+        "via": "Bastion introuvable"
+      }
+    ],
+    "groups": [],
+    "sessions": [],
+    "trial": null,
+    "s3": {
+      "state": "present",
+      "card": null,
+      "line": null,
+      "short": null
+    },
+    "bastions": [
+      {
+        "id": "b1",
+        "name": "Bastion prod",
+        "address": "alice@bastion.exemple.fr",
+        "usedBy": [
+          "c2"
+        ]
+      },
+      {
+        "id": "b2",
+        "name": "Bastion test",
+        "address": "alice@198.51.100.7:2222",
+        "usedBy": []
+      }
+    ],
+    "bastionsFolded": false,
+    "bastionTrial": {
+      "trial": {
+        "button": "Test…",
+        "busy": true,
+        "line": null,
+        "failed": false
+      },
+      "question": {
+        "kind": "secret",
+        "attempt": 2,
+        "title": "Se connecter au bastion Bastion client",
+        "warn": false,
+        "text": {
+          "before": "Phrase de passe de ",
+          "subject": "id_client",
+          "after": " :"
+        },
+        "keys": [],
+        "note": {
+          "before": "Elle sert à ce test. Hold la retient si vous enregistrez le bastion avec « Retenir » coché.",
+          "subject": "",
+          "after": ""
+        },
+        "field": true,
+        "refusal": null,
+        "remember": null,
+        "busy": null,
+        "confirm": "Continuer",
+        "cancel": "Annuler",
+        "cancelDefault": false,
+        "danger": false
+      }
+    }
+  },
+  "hostNew": {
+    "trial": {
+      "button": "Test…",
+      "busy": true,
+      "line": null,
+      "failed": false
+    },
+    "question": {
+      "kind": "hostNew",
+      "attempt": 1,
+      "title": "Première connexion au bastion Bastion client",
+      "warn": false,
+      "text": {
+        "before": "Hold ne connaît pas encore ce serveur. Vérifiez que son empreinte est bien celle que donne son administrateur :",
+        "subject": "",
+        "after": ""
+      },
+      "keys": [
+        {
+          "label": "Hôte",
+          "value": "203.0.113.20:22 (203.0.113.20)",
+          "coral": false,
+          "muted": false
+        },
+        {
+          "label": "Clé",
+          "value": "ED25519 SHA256:k3J0wqQ8m2vZx9TfL4bN7cR1yU6pE5sA0dH8gK2jW3o",
+          "coral": false,
+          "muted": false
+        }
+      ],
+      "note": {
+        "before": "Faire confiance l'ajoute à ",
+        "subject": "C:\\Users\\Alice\\.ssh\\known_hosts",
+        "after": ", comme le fait ssh."
+      },
+      "field": false,
+      "refusal": null,
+      "remember": null,
+      "busy": null,
+      "confirm": "Faire confiance et continuer",
+      "cancel": "Annuler",
+      "cancelDefault": false,
+      "danger": false
+    }
+  },
+  "reached": {
+    "trial": {
+      "button": "Tester",
+      "busy": false,
+      "line": {
+        "before": "Bastion joint, connexion acceptée.",
+        "subject": "",
+        "after": ""
+      },
+      "failed": false
+    },
+    "question": null
+  }
+}

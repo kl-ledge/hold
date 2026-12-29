@@ -1,0 +1,220 @@
+//! The SSH bastion a connection goes through (spec `2026-12-29-hold-bastions-design.md`, « Se
+//! connecter »): [`Gate`] is a session of its own on the bastion, which gives streams to the
+//! servers behind it. It knows nothing of what is spoken in them.
+//!
+//! The server's name is handed to the bastion as it is, which resolves it: the PC never does.
+//!
+//! Dropping the gate cuts its connection to the bastion at once, whatever its session is doing:
+//! russh ends by itself only between two exchanges, so that one begun with a server that went
+//! silent would stay for ever, and the bastion's session under it. The reverse too: the bastion's
+//! session over, every stream it gave ends, even one waiting to write.
+
+use std::time::Duration;
+
+use hold_core::remote::Refusal;
+use hold_engine::remote::HopAccess;
+use russh::ChannelOpenFailure;
+use russh::client;
+use tokio::io::{AsyncRead, AsyncWrite, BufReader, DuplexStream};
+use tokio::sync::watch;
+use tokio::task::AbortHandle;
+
+use crate::ssh::{self, Checker, Endpoint, address, steps};
+
+/// What a relay holds, each way, before its writer waits.
+const RELAYED: usize = 64 * 1024;
+/// Where a stream is said to come from (RFC 4254, 7.2): neither the PC's address nor its name.
+const ORIGIN: (&str, u32) = ("127.0.0.1", 0);
+
+/// An open session on a bastion, kept as long as what goes through it.
+pub(crate) struct Gate {
+    handle: client::Handle<Checker>,
+    /// The bastion's name, for the refusals.
+    name: String,
+    /// `hôte:port`, for the refusals.
+    address: String,
+    line: Line,
+}
+
+/// The connection to the bastion, cut when dropped.
+struct Line {
+    relay: AbortHandle,
+    /// Its sender goes with the relay: closed once the connection has ended.
+    over: watch::Receiver<()>,
+}
+
+impl Drop for Line {
+    fn drop(&mut self) {
+        self.relay.abort();
+    }
+}
+
+impl Gate {
+    /// Signs in to the bastion of `access` within `limit`.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::AtBastion`] whatever stops it, what it needs to go on (a secret, a key to
+    /// trust) included.
+    pub(crate) async fn open<S: FnMut(&str)>(
+        access: &HopAccess<'_>,
+        limit: Duration,
+        step: &mut S,
+    ) -> Result<Self, Refusal> {
+        let hop = access.hop;
+        step(&steps::bastion(&hop.name));
+        let at = Endpoint::of(
+            &hop.host,
+            hop.port,
+            &hop.user,
+            hop.auth,
+            &hop.key,
+            access.secret,
+        );
+        let address = address(&at.host, at.port);
+        let signed = tokio::time::timeout(limit, sign_on(&at, access.trust))
+            .await
+            .unwrap_or(Err(Refusal::Unreachable));
+        match signed {
+            Ok((handle, line)) => Ok(Self {
+                handle,
+                name: hop.name.clone(),
+                address,
+                line,
+            }),
+            Err(refusal) => Err(Refusal::AtBastion {
+                name: hop.name.clone(),
+                address,
+                refusal: Box::new(refusal),
+            }),
+        }
+    }
+
+    /// Whose fault `refusal` is, met while the server behind was being opened: the bastion's,
+    /// when its session has ended meanwhile and may be what stopped it. What the bastion or the
+    /// server has said or asked stays as it is.
+    pub(crate) fn blame(&self, refusal: Refusal) -> Refusal {
+        let cut = matches!(
+            refusal,
+            Refusal::Unreachable | Refusal::Refused { .. } | Refusal::BastionCannotReach { .. }
+        );
+        let ended = self.handle.is_closed() || self.line.over.has_changed().is_err();
+        if !(cut && ended) {
+            return refusal;
+        }
+        Refusal::AtBastion {
+            name: self.name.clone(),
+            address: self.address.clone(),
+            refusal: Box::new(Refusal::Unreachable),
+        }
+    }
+
+    /// A stream to `host`:`port`, as the bastion reaches it. Without a time limit: the caller
+    /// gives its own.
+    ///
+    /// Either side's end closes both ways: SSH has no use for a half-closed stream. To revisit
+    /// for FTP, where the end of one way says that the file is whole.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::BastionForbids`] or [`Refusal::BastionCannotReach`].
+    pub(crate) async fn stream_to(&self, host: &str, port: u16) -> Result<DuplexStream, Refusal> {
+        let (from, from_port) = ORIGIN;
+        let opened = self
+            .handle
+            .channel_open_direct_tcpip(host, u32::from(port), from, from_port)
+            .await;
+        let (name, to) = (self.name.clone(), address(host, port));
+        let channel = opened.map_err(|e| match e {
+            russh::Error::ChannelOpenFailure(ChannelOpenFailure::AdministrativelyProhibited) => {
+                Refusal::BastionForbids { name, to }
+            }
+            _ => Refusal::BastionCannotReach { name, to },
+        })?;
+        let (near, far) = tokio::io::duplex(RELAYED);
+        let over = self.line.over.clone();
+        tokio::spawn(relay_until(far, channel.into_stream(), over));
+        Ok(near)
+    }
+}
+
+/// The TCP connection to `at` and the SSH session on it. Dropped on the way, nothing of either
+/// is left.
+async fn sign_on(
+    at: &Endpoint,
+    trust: Option<&str>,
+) -> Result<(client::Handle<Checker>, Line), Refusal> {
+    // (the bastion's own steps would read as the server's: its first step stands for them)
+    let mut quiet = |_: &str| {};
+    let (stream, reached) = ssh::dial(at, &mut quiet).await?;
+    let (near, far) = tokio::io::duplex(RELAYED);
+    let (running, over) = watch::channel(());
+    let relay = tokio::spawn(async move {
+        let _running = running;
+        relay(far, stream).await;
+    });
+    let line = Line {
+        relay: relay.abort_handle(),
+        over,
+    };
+    let shown = format!("{} ({})", address(&at.host, at.port), reached.ip());
+    let handle = ssh::sign_on(at, near, shown, trust, &mut quiet).await?;
+    Ok((handle, line))
+}
+
+/// Carries what `a` and `b` say to each other until one of them ends, then drops both: in SSH
+/// neither side goes on alone.
+async fn relay<A, B>(a: A, b: B)
+where
+    A: AsyncRead + AsyncWrite,
+    B: AsyncRead + AsyncWrite,
+{
+    let (from_a, mut to_a) = tokio::io::split(a);
+    let (from_b, mut to_b) = tokio::io::split(b);
+    let mut from_a = BufReader::with_capacity(RELAYED, from_a);
+    let mut from_b = BufReader::with_capacity(RELAYED, from_b);
+    tokio::select! {
+        _ = tokio::io::copy_buf(&mut from_a, &mut to_b) => {}
+        _ = tokio::io::copy_buf(&mut from_b, &mut to_a) => {}
+    }
+}
+
+/// [`relay`], ended with the sender of `over`, even while a write waits.
+async fn relay_until<A, B>(a: A, b: B, mut over: watch::Receiver<()>)
+where
+    A: AsyncRead + AsyncWrite,
+    B: AsyncRead + AsyncWrite,
+{
+    tokio::select! {
+        () = relay(a, b) => {}
+        _ = over.changed() => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn a_stream_waiting_to_write_ends_with_the_bastions_session() {
+        crate::runtime().block_on(async {
+            let (mut near, far) = tokio::io::duplex(16);
+            // (`_stuck` reads nothing: the relay fills up)
+            let (channel, _stuck) = tokio::io::duplex(16);
+            let (running, over) = watch::channel(());
+            tokio::spawn(relay_until(far, channel, over));
+            let writing = tokio::spawn(async move {
+                let written = near.write_all(&[0; 4 * RELAYED]).await;
+                (written, near.read(&mut [0]).await)
+            });
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert!(!writing.is_finished());
+            drop(running);
+            let ended = tokio::time::timeout(Duration::from_secs(10), writing).await;
+            let (written, read) = ended.expect("still waiting").unwrap();
+            assert!(written.is_err());
+            assert_eq!(read.unwrap(), 0);
+        });
+    }
+}

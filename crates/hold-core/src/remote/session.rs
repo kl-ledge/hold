@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Connection, ConnectionSettings, SecretSlot};
+use super::{Connection, ConnectionSettings, Hop, SecretSlot};
 use crate::messages::Alert;
 
 /// Why a connection did not open.
@@ -91,6 +91,36 @@ pub enum Refusal {
     /// but refuses `PBSZ` or `PROT P` (« Ce serveur chiffre la connexion, mais refuse de
     /// chiffrer les fichiers »): the files are never sent in the clear instead (decision 10).
     FilesNotEncrypted,
+    /// The bastion, not the server behind it, said `refusal`: the server was not tried.
+    AtBastion {
+        /// The bastion's name.
+        name: String,
+        /// `bastion.exemple.fr:22`.
+        address: String,
+        /// What it answered, or what it asks for.
+        refusal: Box<Refusal>,
+    },
+    /// The bastion does not let through to the server.
+    BastionForbids {
+        /// The bastion's name.
+        name: String,
+        /// `srv-interne.exemple.lan:22`.
+        to: String,
+    },
+    /// The bastion does not reach the server.
+    BastionCannotReach {
+        /// The bastion's name.
+        name: String,
+        /// `srv-interne.exemple.lan:22`.
+        to: String,
+    },
+    /// `~/.ssh/config` asks for a chain of bastions: Hold follows one.
+    ManyBastions,
+    /// The connection's bastion is not in the saved list: nothing was tried.
+    BastionGone,
+    /// The `ProxyJump` of `~/.ssh/config` does not read, or names what Hold will not hand to
+    /// `ssh`: nothing was tried.
+    ProxyJumpUnread,
 }
 
 /// « Ce serveur ne propose pas le chiffrement. » (spec, « Certificats TLS »).
@@ -253,10 +283,7 @@ impl Connection {
     /// The key a passphrase opens (`id_ed25519`, the file's name), or S3's access key id.
     pub fn key_name(&self) -> String {
         match &self.settings {
-            ConnectionSettings::Sftp { key, .. } => {
-                let name = key.rsplit(['\\', '/']).next().unwrap_or(key);
-                name.to_string()
-            }
+            ConnectionSettings::Sftp { key, .. } => file_name(key),
             ConnectionSettings::S3 { access_key_id, .. } => access_key_id.clone(),
             _ => self.user_at(),
         }
@@ -283,6 +310,11 @@ impl Connection {
             },
         }
     }
+}
+
+/// The name of the key file `key` (`id_ed25519`).
+fn file_name(key: &str) -> String {
+    key.rsplit(['\\', '/']).next().unwrap_or(key).to_string()
 }
 
 /// « Connexion à vps-prod… »: the title of a connection under way.
@@ -377,12 +409,102 @@ pub fn refusal_alert(refusal: &Refusal, connection: &Connection) -> Option<Alert
         }
         Refusal::NoEncryption => alert(NO_ENCRYPTION, String::new(), String::new()),
         Refusal::FilesNotEncrypted => alert(FILES_NOT_ENCRYPTED, String::new(), String::new()),
+        // (which of the two refused: the bastion is named; what a window asks, and what only
+        // the server can say, go on to the server's words)
+        Refusal::AtBastion {
+            name: bastion,
+            address,
+            refusal,
+        } => match bastion_alert(bastion, address, refusal) {
+            Some(mut said) => {
+                if matches!(**refusal, Refusal::Unreachable) {
+                    (said.after).push_str(&format!(" Le serveur {name} n'a pas été essayé."));
+                }
+                said
+            }
+            None => return refusal_alert(refusal, connection),
+        },
+        Refusal::BastionForbids { name: bastion, to } => alert(
+            &format!("Le bastion {bastion} n'autorise pas le passage vers "),
+            to.clone(),
+            ".".into(),
+        ),
+        Refusal::BastionCannotReach { name: bastion, to } => alert(
+            &format!("Le bastion {bastion} n'arrive pas à joindre "),
+            to.clone(),
+            ".".into(),
+        ),
+        Refusal::ManyBastions => alert(&many_bastions(&name), String::new(), String::new()),
+        Refusal::ProxyJumpUnread => alert(&proxy_jump_unread(&name), String::new(), String::new()),
+        Refusal::BastionGone => alert(
+            &format!(
+                "Le bastion de {name} n'existe plus : choisissez-en un autre dans la connexion."
+            ),
+            String::new(),
+            String::new(),
+        ),
         Refusal::NeedsSecret { .. }
         | Refusal::SecretRefused
         | Refusal::UnknownHost { .. }
         | Refusal::KeyChanged { .. }
         | Refusal::Certificate(_) => return None,
     })
+}
+
+/// What the bastion `name`, at `address` (`bastion.exemple.fr:22`), said when it did not let
+/// in; `None` for what a window asks, and what only a server says.
+fn bastion_alert(name: &str, address: &str, refusal: &Refusal) -> Option<Alert> {
+    let alert = |before: String, subject: &str, after: &str| Alert {
+        before,
+        subject: subject.to_string(),
+        after: after.to_string(),
+    };
+    Some(match refusal {
+        Refusal::Unreachable => alert(format!("Le bastion {name} ("), address, ") ne répond pas."),
+        Refusal::NameNotFound => {
+            let host = address.rsplit_once(':').map_or(address, |(host, _)| host);
+            alert(
+                "Nom d'hôte du bastion introuvable : ".into(),
+                host.trim_matches(['[', ']']),
+                ".",
+            )
+        }
+        Refusal::Refused { why } => alert(
+            format!("Le bastion {name} a refusé la connexion : {why}"),
+            "",
+            "",
+        ),
+        Refusal::KeyNotFound { path } => {
+            alert(format!("Clé du bastion {name} introuvable : "), path, "")
+        }
+        _ => return None,
+    })
+}
+
+/// What « Tester » says of the bastion `name`, at `address`, that did not do: the words of a
+/// connection through it, without the server. What the test asks for has none.
+pub fn bastion_tried(name: &str, address: &str, refusal: &Refusal) -> Alert {
+    let plain = |before: String| Alert {
+        before,
+        subject: String::new(),
+        after: String::new(),
+    };
+    match refusal {
+        Refusal::ManyBastions => plain(many_bastions(name)),
+        Refusal::ProxyJumpUnread => plain(proxy_jump_unread(name)),
+        Refusal::KeyChanged { .. } => plain(tried_at_bastion(name, refusal, true)),
+        // (nothing else is expected of a bastion: said all the same)
+        _ => bastion_alert(name, address, refusal)
+            .unwrap_or_else(|| plain(format!("Le bastion {name} a refusé la connexion."))),
+    }
+}
+
+fn many_bastions(name: &str) -> String {
+    format!("~/.ssh/config fait passer {name} par plusieurs bastions : Hold n'en suit qu'un.")
+}
+
+fn proxy_jump_unread(name: &str) -> String {
+    format!("Le ProxyJump de {name} dans ~/.ssh/config n'est pas lisible.")
 }
 
 /// What the person is asked for a secret (« Se connecter à vps-prod »): what did not do, then
@@ -394,6 +516,19 @@ pub fn secret_prompt(connection: &Connection, slot: SecretSlot, tried: Option<&s
         SecretSlot::Passphrase => ("Phrase de passe de ", connection.key_name()),
         SecretSlot::SecretKey => ("Clé secrète de ", connection.key_name()),
     };
+    prompt(what, subject, tried)
+}
+
+/// [`secret_prompt`] for a bastion: its own user and address, or its own key. « Mot de passe de
+/// alice@bastion.exemple.fr : »; « Phrase de passe de id_bastion : ».
+pub fn bastion_prompt(hop: &Hop, slot: SecretSlot, tried: Option<&str>) -> Alert {
+    match slot {
+        SecretSlot::Passphrase => prompt("Phrase de passe de ", file_name(&hop.key), tried),
+        _ => prompt("Mot de passe de ", hop.user_at(), tried),
+    }
+}
+
+fn prompt(what: &str, subject: String, tried: Option<&str>) -> Alert {
     let before = match tried {
         Some(tried) => format!("{tried} {what}"),
         None => what.to_string(),
@@ -431,9 +566,29 @@ pub fn remember_label(slot: SecretSlot) -> String {
     format!("Retenir {what} dans le Gestionnaire d'identification de Windows")
 }
 
+/// « Se connecter à vps-prod ».
+pub fn secret_title(name: &str) -> String {
+    format!("Se connecter à {name}")
+}
+
+/// « Se connecter au bastion Bastion prod ».
+pub fn bastion_secret_title(name: &str) -> String {
+    format!("Se connecter au bastion {name}")
+}
+
+/// « Mot de passe refusé par le bastion Bastion prod. »
+pub fn bastion_secret_refused(name: &str, slot: SecretSlot) -> String {
+    secret_refused(&format!("le bastion {name}"), slot)
+}
+
 /// « Première connexion à vps-prod ».
 pub fn host_new_title(name: &str) -> String {
     format!("Première connexion à {name}")
+}
+
+/// « Première connexion au bastion Bastion prod ».
+pub fn bastion_new_title(name: &str) -> String {
+    format!("Première connexion au bastion {name}")
 }
 
 /// The text of « Première connexion ».
@@ -452,6 +607,11 @@ pub fn host_new_note(known_hosts: &str) -> Alert {
 /// « L'empreinte de vps-prod a changé ».
 pub fn key_changed_title(name: &str) -> String {
     format!("L'empreinte de {name} a changé")
+}
+
+/// « L'empreinte du bastion Bastion prod a changé ».
+pub fn bastion_changed_title(name: &str) -> String {
+    format!("L'empreinte du bastion {name} a changé")
 }
 
 /// The text of « L'empreinte a changé ».
@@ -487,13 +647,45 @@ pub fn leave_text(name: &str, copies: usize) -> String {
 /// « Tester », in the form of a connection.
 pub const TRY: &str = "Tester";
 
+/// « Bastion joint, connexion acceptée. », what « Tester » says of a bastion that let in.
+pub const BASTION_REACHED: &str = "Bastion joint, connexion acceptée.";
+
+/// « Connexion au bastion Bastion prod… », while the secret typed in its test is tried.
+pub fn bastion_connecting(name: &str) -> String {
+    format!("Connexion au bastion {name}…")
+}
+
+/// Under the secret's field in a bastion's test, which has no box of its own; `form_keeps`: its
+/// form has « Retenir » for this secret.
+pub fn bastion_test_note(slot: SecretSlot, form_keeps: bool) -> String {
+    let (it, object) = match slot {
+        SecretSlot::Password => ("Il", "le"),
+        SecretSlot::Passphrase | SecretSlot::SecretKey => ("Elle", "la"),
+    };
+    let serves = format!("{it} sert à ce test.");
+    match form_keeps {
+        true => format!(
+            "{serves} Hold {object} retient si vous enregistrez le bastion avec « Retenir » coché."
+        ),
+        false => serves,
+    }
+}
+
 /// « Test… », while it tries.
 pub const TRYING: &str = "Test…";
 
 /// « Connexion réussie en 0,4 s. », what « Tester » says once it has listed the start folder.
 pub fn tried_ok(secs: f64) -> String {
-    let tenths = format!("{secs:.1}").replace('.', ",");
-    format!("Connexion réussie en {tenths} s.")
+    format!("Connexion réussie en {} s.", tenths(secs))
+}
+
+/// « Connexion réussie par Bastion prod, en 0,4 s. »
+pub fn tried_ok_by(bastion: &str, secs: f64) -> String {
+    format!("Connexion réussie par {bastion}, en {} s.", tenths(secs))
+}
+
+fn tenths(secs: f64) -> String {
+    format!("{secs:.1}").replace('.', ",")
 }
 
 /// « Connexion réussie : 3 buckets visibles. »: « Tester » on an S3 account without a bucket
@@ -536,6 +728,21 @@ fn open_it(saved: bool) -> &'static str {
         "ouvrez-la dans le volet"
     } else {
         "créez-la, puis ouvrez-la dans le volet"
+    }
+}
+
+/// What « Tester » says of a question the bastion `name` asks (`asked`, what
+/// [`refusal_alert`] has no line for): it asks nothing itself.
+pub fn tried_at_bastion(name: &str, asked: &Refusal, saved: bool) -> String {
+    let open = open_it(saved);
+    match asked {
+        Refusal::UnknownHost { .. } => {
+            format!("Première connexion au bastion {name} : {open} pour vérifier son empreinte.")
+        }
+        Refusal::KeyChanged { .. } => {
+            format!("L'empreinte du bastion {name} a changé : Hold ne s'est pas connecté.")
+        }
+        _ => format!("Le bastion {name} demande à s'authentifier : {open}."),
     }
 }
 
@@ -640,6 +847,137 @@ mod tests {
                 .unwrap()
                 .text(),
             "Ce serveur chiffre la connexion, mais refuse de chiffrer les fichiers : Hold ne s'est pas connecté."
+        );
+    }
+
+    #[test]
+    fn a_bastions_test_never_ends_without_a_word() {
+        for refusal in [Refusal::ComponentSilent, Refusal::NoEncryption] {
+            let said = bastion_tried("Bastion prod", "bastion.exemple.fr:22", &refusal);
+            assert_eq!(
+                said.text(),
+                "Le bastion Bastion prod a refusé la connexion."
+            );
+        }
+    }
+
+    #[test]
+    fn bastion_refusals_say_who() {
+        let mut c = vps();
+        c.name = "srv-interne".into();
+        let said = |r: &Refusal| {
+            let a = refusal_alert(r, &c).unwrap();
+            (a.text(), a.subject)
+        };
+        let at = |refusal| Refusal::AtBastion {
+            name: "Bastion prod".into(),
+            address: "bastion.exemple.fr:22".into(),
+            refusal: Box::new(refusal),
+        };
+        let to = || "srv-interne.exemple.lan:22".to_string();
+        let name = || "Bastion prod".to_string();
+        assert_eq!(
+            said(&at(Refusal::Unreachable)),
+            (
+                "Le bastion Bastion prod (bastion.exemple.fr:22) ne répond pas. Le serveur srv-interne n'a pas été essayé.".into(),
+                "bastion.exemple.fr:22".into()
+            )
+        );
+        assert_eq!(
+            said(&at(Refusal::NameNotFound)),
+            (
+                "Nom d'hôte du bastion introuvable : bastion.exemple.fr.".into(),
+                "bastion.exemple.fr".into()
+            )
+        );
+        assert_eq!(
+            said(&at(Refusal::Refused {
+                why: "compte verrouillé".into()
+            }))
+            .0,
+            "Le bastion Bastion prod a refusé la connexion : compte verrouillé"
+        );
+        assert_eq!(
+            said(&Refusal::BastionForbids {
+                name: name(),
+                to: to()
+            }),
+            (
+                "Le bastion Bastion prod n'autorise pas le passage vers srv-interne.exemple.lan:22."
+                    .into(),
+                to()
+            )
+        );
+        assert_eq!(
+            said(&Refusal::BastionCannotReach {
+                name: name(),
+                to: to()
+            }),
+            (
+                "Le bastion Bastion prod n'arrive pas à joindre srv-interne.exemple.lan:22.".into(),
+                to()
+            )
+        );
+        assert_eq!(
+            said(&Refusal::ManyBastions).0,
+            "~/.ssh/config fait passer srv-interne par plusieurs bastions : Hold n'en suit qu'un."
+        );
+        assert_eq!(
+            said(&Refusal::BastionGone).0,
+            "Le bastion de srv-interne n'existe plus : choisissez-en un autre dans la connexion."
+        );
+        assert_eq!(
+            said(&at(Refusal::KeyNotFound {
+                path: r"C:\Users\Alice\.ssh\id_bastion".into()
+            }))
+            .0,
+            r"Clé du bastion Bastion prod introuvable : C:\Users\Alice\.ssh\id_bastion"
+        );
+        assert_eq!(
+            said(&Refusal::ProxyJumpUnread).0,
+            "Le ProxyJump de srv-interne dans ~/.ssh/config n'est pas lisible."
+        );
+        // what a window asks, of the bastion as of the server
+        for asked in [
+            Refusal::NeedsSecret { tried: None },
+            Refusal::SecretRefused,
+            Refusal::UnknownHost {
+                host: "bastion.exemple.fr:22".into(),
+                key: "ED25519 SHA256:x".into(),
+                known_hosts: String::new(),
+            },
+            Refusal::KeyChanged {
+                known: "a".into(),
+                received: "b".into(),
+            },
+        ] {
+            assert_eq!(refusal_alert(&at(asked), &c), None);
+        }
+        // « Tester » asks nothing, and never says a key changed for another question
+        assert_eq!(
+            tried_at_bastion("Bastion prod", &Refusal::NeedsSecret { tried: None }, true),
+            "Le bastion Bastion prod demande à s'authentifier : ouvrez-la dans le volet."
+        );
+        assert_eq!(
+            tried_at_bastion("Bastion prod", &Refusal::SecretRefused, false),
+            "Le bastion Bastion prod demande à s'authentifier : créez-la, puis ouvrez-la dans le volet."
+        );
+        let unknown = Refusal::UnknownHost {
+            host: String::new(),
+            key: String::new(),
+            known_hosts: String::new(),
+        };
+        assert_eq!(
+            tried_at_bastion("Bastion prod", &unknown, true),
+            "Première connexion au bastion Bastion prod : ouvrez-la dans le volet pour vérifier son empreinte."
+        );
+        let changed = Refusal::KeyChanged {
+            known: String::new(),
+            received: String::new(),
+        };
+        assert_eq!(
+            tried_at_bastion("Bastion prod", &changed, true),
+            "L'empreinte du bastion Bastion prod a changé : Hold ne s'est pas connecté."
         );
     }
 

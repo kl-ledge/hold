@@ -2,11 +2,11 @@
 //! of its own, then the folder lists through it; refused, the tab stays where it was. The
 //! source is the double in memory: no kind is real yet.
 
-use hold_core::remote::{ConnectionId, Refusal as RemoteRefusal, RemoteKind, SessionState};
+use hold_core::remote::{ConnectionId, Refusal as RemoteRefusal, RemoteKind, Secret, SessionState};
 use serde_json::json;
 
 use super::*;
-use crate::remote::MemoryRemote;
+use crate::remote::{Access, HopAccess, MemoryRemote, RemoteSource};
 
 /// A hub on `D:\x` with connection `c1` (vps-prod, SFTP offered), whose sessions `remote` opens.
 fn rig(remote: Arc<MemoryRemote>) -> (Hub, Receiver<Snapshot>) {
@@ -21,6 +21,11 @@ fn rig_app(remote: Arc<MemoryRemote>) -> (Hub, Receiver<Snapshot>, Arc<App>) {
 
 /// [`rig_app`] with the remote sources of `config`.
 fn rig_with(config: crate::hub::RemoteConfig) -> (Hub, Receiver<Snapshot>, Arc<App>) {
+    rig_env(config, Env::plain())
+}
+
+/// [`rig_with`] in `env`.
+fn rig_env(config: crate::hub::RemoteConfig, env: Env) -> (Hub, Receiver<Snapshot>, Arc<App>) {
     let (tx, rx) = mpsc::channel();
     let disk = Arc::new(Disk::default());
     let app = Arc::new(App {
@@ -42,7 +47,7 @@ fn rig_with(config: crate::hub::RemoteConfig) -> (Hub, Receiver<Snapshot>, Arc<A
     };
     let env = Env {
         offered: &[RemoteKind::Sftp],
-        ..Env::plain()
+        ..env
     };
     let core = Core::new(settings, PathBuf::from(r"D:\x"), env);
     let hub = Hub::new(
@@ -399,4 +404,418 @@ fn what_hold_cannot_tell_after_a_cut_is_left_as_it_is() {
         remote.file("/var/www/.a.txt.hold-abcd1234-1").as_deref(),
         Some(&b"new"[..])
     );
+}
+
+/// What [`Way`] was opened with: the server's secret and key, then the bastion's address,
+/// secret and key.
+type Passed = (Option<String>, Option<String>, Option<[Option<String>; 3]>);
+
+/// A source that notes all it was given, and refuses with its next answer.
+#[derive(Default)]
+struct Way {
+    passed: Mutex<Vec<Passed>>,
+    answers: Mutex<Vec<RemoteRefusal>>,
+}
+
+impl Way {
+    fn refuse(
+        &self,
+        secret: Option<&Secret>,
+        trust: Option<&str>,
+        hop: Option<HopAccess<'_>>,
+    ) -> RemoteRefusal {
+        let own = |s: Option<&Secret>| s.map(|s| s.expose().to_string());
+        let key = |k: Option<&str>| k.map(str::to_string);
+        let hop = hop.map(|h| [Some(h.hop.server()), own(h.secret), key(h.trust)]);
+        self.passed
+            .lock()
+            .unwrap()
+            .push((own(secret), key(trust), hop));
+        let mut answers = self.answers.lock().unwrap();
+        match answers.is_empty() {
+            true => RemoteRefusal::Unreachable,
+            false => answers.remove(0),
+        }
+    }
+}
+
+impl RemoteSource for Way {
+    fn connect(
+        &self,
+        access: &Access<'_>,
+        _on_step: &mut dyn FnMut(&str),
+    ) -> Result<Arc<dyn crate::remote::Session>, RemoteRefusal> {
+        Err(self.refuse(access.secret, access.trust, access.hop))
+    }
+
+    fn reach(
+        &self,
+        hop: &HopAccess<'_>,
+        _on_step: &mut dyn FnMut(&str),
+    ) -> Result<(), RemoteRefusal> {
+        Err(self.refuse(None, None, Some(*hop)))
+    }
+}
+
+/// « Tester » a bastion: its secret, then the key trusted, reach the source on their own, and the
+/// answers come back to the form.
+#[test]
+fn the_test_of_a_bastion_goes_to_the_source_and_back() {
+    let way = Arc::new(Way::default());
+    *way.answers.lock().unwrap() = vec![RemoteRefusal::AtBastion {
+        name: "Bastion client".into(),
+        address: "203.0.113.20:22".into(),
+        refusal: Box::new(RemoteRefusal::UnknownHost {
+            host: "203.0.113.20:22".into(),
+            key: "ED25519 SHA256:k3J0".into(),
+            known_hosts: String::new(),
+        }),
+    }];
+    let (hub, rx, _) = rig_with(crate::hub::RemoteConfig::new(way.clone()));
+    let form = json!({ "name": "Bastion client", "address": "alice@203.0.113.20",
+        "auth": "password" });
+    hub.intent(move |core| {
+        let draft = hold_core::state::bastion_draft(&form).unwrap();
+        core.bastion_test(draft, Some(Secret::new("rebond")))
+    });
+    let asked = |s: &Snapshot| {
+        let trial = s.connections.bastion_trial.as_ref()?;
+        trial.question.as_ref().map(|q| q.attempt)
+    };
+    let attempt = asked(&until(&rx, |s| asked(s).is_some())).unwrap();
+    hub.intent(move |core| core.bastion_test_answer(attempt, None));
+    let done = until(&rx, |s| {
+        (s.connections.bastion_trial.as_ref()).is_some_and(|t| t.trial.failed)
+    });
+    let line = done.connections.bastion_trial.unwrap().trial.line.unwrap();
+    assert_eq!(
+        line.text(),
+        "Le bastion Bastion client (203.0.113.20:22) ne répond pas."
+    );
+    let hop = |key: Option<&str>| {
+        let server = Some("ssh://alice@203.0.113.20:22".to_string());
+        let own = |s: &str| s.to_string();
+        (
+            None,
+            None,
+            Some([server, Some(own("rebond")), key.map(own)]),
+        )
+    };
+    assert_eq!(
+        *way.passed.lock().unwrap(),
+        [hop(None), hop(Some("ED25519 SHA256:k3J0"))]
+    );
+}
+
+/// The form of a bastion reads `known_hosts` once the state's lock is released: a slow disk holds
+/// nothing else.
+#[test]
+fn the_key_of_a_bastion_is_read_off_the_lock() {
+    let (reading, started) = mpsc::channel();
+    let (go_on, wait) = mpsc::channel::<()>();
+    let ends = Mutex::new((reading, wait));
+    let env = Env {
+        known_key: Arc::new(move |_, _| {
+            let ends = ends.lock().unwrap();
+            ends.0.send(()).unwrap();
+            // (held by the lock, the snapshot never comes, and this ends without its word)
+            match ends.1.recv_timeout(Duration::from_secs(5)) {
+                Ok(()) => hold_core::state::KnownKey::NotMet,
+                Err(_) => hold_core::state::KnownKey::Unreadable,
+            }
+        }),
+        ..Env::plain()
+    };
+    let (hub, _rx, _) = rig_env(crate::hub::RemoteConfig::new(source()), env);
+    let form = json!({ "name": "Bastion client", "address": "alice@203.0.113.20" });
+    let draft = hold_core::state::bastion_draft(&form).unwrap();
+    let id = hub.bastion_create(draft, None).unwrap().id.unwrap();
+    std::thread::scope(|s| {
+        let read = s.spawn(|| hub.bastion_form(id).unwrap());
+        started.recv().unwrap();
+        hub.snapshot();
+        let _ = go_on.send(());
+        assert_eq!(
+            read.join().unwrap()["hostKey"]["help"],
+            "Vous la vérifierez à la première ouverture."
+        );
+    });
+}
+
+/// The hop of the state's job, with its secret and its key, reaches the source, for a session
+/// as for « Tester ».
+#[test]
+fn the_bastion_its_secret_and_its_key_reach_the_source() {
+    let asks = |refusal: RemoteRefusal| RemoteRefusal::AtBastion {
+        name: "Bastion prod".into(),
+        address: "bastion.exemple.fr:22".into(),
+        refusal: Box::new(refusal),
+    };
+    let way = Arc::new(Way::default());
+    *way.answers.lock().unwrap() = vec![
+        asks(RemoteRefusal::NeedsSecret { tried: None }),
+        asks(RemoteRefusal::UnknownHost {
+            host: "bastion.exemple.fr:22".into(),
+            key: "ED25519 SHA256:k3J0".into(),
+            known_hosts: String::new(),
+        }),
+    ];
+    let (hub, rx, _) = rig_with(crate::hub::RemoteConfig::new(way.clone()));
+    let bastions = json!([{ "id": "b1", "name": "Bastion prod", "host": "bastion.exemple.fr",
+        "user": "alice", "auth": "password" }]);
+    let s = until(&rx, |s| s.panes[0].tab.listing == ListingState::Ready);
+    let tab = s.panes[0].tab.id;
+    hub.intent_wait(move |core| {
+        let before = core.settings();
+        let mut read = before.clone();
+        read.bastions = bastions;
+        read.connections[0]["bastion"] = json!("b1");
+        core.reload_settings(Some(before), read, Vec::new())
+    });
+    let id = ConnectionId::Saved(1);
+    hub.intent(move |core| core.navigate(tab, WWW));
+    let asked = |s: &Snapshot, title: &str| {
+        let session = s.connections.sessions.first();
+        let q = session.and_then(|v| v.question.clone());
+        q.filter(|q| q.title == title && q.busy.is_none())
+            .map(|q| q.attempt)
+    };
+    let title = "Se connecter au bastion Bastion prod";
+    let attempt = asked(&until(&rx, |s| asked(s, title).is_some()), title).unwrap();
+    hub.intent(move |core| core.remote_submit(id, attempt, Secret::new("rebond"), false));
+    let title = "Première connexion au bastion Bastion prod";
+    let attempt = asked(&until(&rx, |s| asked(s, title).is_some()), title).unwrap();
+    hub.intent(move |core| core.remote_trust(id, attempt));
+    until(&rx, |s| s.connections.sessions.is_empty());
+    let hop = |secret: Option<&str>, key: Option<&str>| {
+        let own = |s: Option<&str>| s.map(str::to_string);
+        let server = Some("ssh://alice@bastion.exemple.fr:22".to_string());
+        (None, None, Some([server, own(secret), own(key)]))
+    };
+    assert_eq!(
+        *way.passed.lock().unwrap(),
+        [
+            hop(None, None),
+            hop(Some("rebond"), None),
+            hop(Some("rebond"), Some("ED25519 SHA256:k3J0")),
+        ]
+    );
+    hub.intent(move |core| {
+        let form = core.connection(id).unwrap().clone();
+        core.connection_test(form, None)
+    });
+    until(&rx, |s| {
+        s.connections.trial.as_ref().is_some_and(|t| t.failed)
+    });
+    assert_eq!(way.passed.lock().unwrap()[3], hop(None, None));
+}
+
+/// The way a session goes: « direct », or the name of its bastion.
+fn way_of(access: &Access<'_>) -> String {
+    access
+        .hop
+        .map_or_else(|| "direct".to_string(), |h| h.hop.name.clone())
+}
+
+/// A session of [`Held`]: it lists one file, named after its way.
+struct Named {
+    way: String,
+    /// The ways of the sessions asked for anything but a listing.
+    asked: Arc<Mutex<Vec<String>>>,
+    dropped: Sender<String>,
+}
+
+impl crate::remote::Session for Named {
+    fn list(
+        &self,
+        _: &str,
+        _: usize,
+        _: &dyn Fn() -> bool,
+        on_batch: &mut dyn FnMut(Vec<Entry>),
+    ) -> Result<usize, ListError> {
+        on_batch(vec![Entry::new(&self.way, EntryKind::File, 1, 0, 0)]);
+        Ok(1)
+    }
+
+    fn health(&self) -> hold_core::remote::Health {
+        hold_core::remote::Health::Open
+    }
+
+    fn stat(&self, _: &str) -> Result<Option<hold_core::ops::Stamp>, crate::remote::RemoteError> {
+        self.asked.lock().unwrap().push(self.way.clone());
+        Ok(None)
+    }
+}
+
+impl Drop for Named {
+    fn drop(&mut self) {
+        let _ = self.dropped.send(self.way.clone());
+    }
+}
+
+/// A source whose attempts open only when the test lets them: each says its way in `started`,
+/// then waits for its own word.
+struct Held {
+    started: Mutex<Sender<String>>,
+    go_on: Mutex<Vec<(String, Receiver<()>)>>,
+    asked: Arc<Mutex<Vec<String>>>,
+    dropped: Mutex<Sender<String>>,
+}
+
+/// The test's end of [`Held`].
+struct Holding {
+    started: Receiver<String>,
+    go_on: Vec<(String, Sender<()>)>,
+    asked: Arc<Mutex<Vec<String>>>,
+    dropped: Receiver<String>,
+}
+
+const PATIENCE: Duration = Duration::from_secs(10);
+
+impl Holding {
+    /// Waits until the attempt by `way` has started.
+    #[track_caller]
+    fn started(&self, way: &str) {
+        assert_eq!(self.started.recv_timeout(PATIENCE).as_deref(), Ok(way));
+    }
+
+    /// The attempt by `way` succeeds.
+    fn let_in(&self, way: &str) {
+        let (_, word) = self.go_on.iter().find(|(w, _)| w == way).unwrap();
+        word.send(()).unwrap();
+    }
+}
+
+fn held(ways: &[&str]) -> (Arc<Held>, Holding) {
+    let (say_started, started) = mpsc::channel();
+    let (say_dropped, dropped) = mpsc::channel();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let (mut words, mut waits) = (Vec::new(), Vec::new());
+    for way in ways {
+        let (word, wait) = mpsc::channel();
+        words.push((way.to_string(), word));
+        waits.push((way.to_string(), wait));
+    }
+    let source = Held {
+        started: Mutex::new(say_started),
+        go_on: Mutex::new(waits),
+        asked: asked.clone(),
+        dropped: Mutex::new(say_dropped),
+    };
+    let holding = Holding {
+        started,
+        go_on: words,
+        asked,
+        dropped,
+    };
+    (Arc::new(source), holding)
+}
+
+impl RemoteSource for Held {
+    fn connect(
+        &self,
+        access: &Access<'_>,
+        _on_step: &mut dyn FnMut(&str),
+    ) -> Result<Arc<dyn crate::remote::Session>, RemoteRefusal> {
+        let way = way_of(access);
+        let wait = {
+            let mut all = self.go_on.lock().unwrap();
+            let at = all.iter().position(|(w, _)| *w == way).unwrap();
+            all.remove(at).1
+        };
+        self.started.lock().unwrap().send(way.clone()).unwrap();
+        // (the test over: refused)
+        wait.recv().map_err(|_| RemoteRefusal::Unreachable)?;
+        Ok(Arc::new(Named {
+            way,
+            asked: self.asked.clone(),
+            dropped: self.dropped.lock().unwrap().clone(),
+        }))
+    }
+}
+
+/// `c1` goes by `bastion` from now on, both bastions in the list.
+fn choose(hub: &Hub, bastion: Option<&'static str>) {
+    hub.intent_wait(move |core| {
+        let before = core.settings();
+        let mut read = before.clone();
+        read.bastions = json!([
+            { "id": "b1", "name": "Bastion prod", "host": "bastion.exemple.fr" },
+            { "id": "b2", "name": "Bastion client", "host": "client.exemple.fr" },
+        ]);
+        let c1 = read.connections[0].as_object_mut().unwrap();
+        c1.remove("bastion");
+        if let Some(id) = bastion {
+            c1.insert("bastion".into(), json!(id));
+        }
+        core.reload_settings(Some(before), read, Vec::new())
+    });
+}
+
+/// « Annuler » while a slow attempt connects, another way chosen and opened, then the first one
+/// succeeds: the folders go on by the way chosen, and the late session is closed.
+#[test]
+fn a_cancelled_attempt_that_succeeds_late_never_takes_the_place_of_the_new_session() {
+    for (first, slow) in [(None, "direct"), (Some("b2"), "Bastion client")] {
+        let (source, holding) = held(&[slow, "Bastion prod"]);
+        let (hub, rx, _) = rig_with(crate::hub::RemoteConfig::new(source));
+        let s = until(&rx, |s| s.panes[0].tab.listing == ListingState::Ready);
+        let tab = s.panes[0].tab.id;
+        choose(&hub, first);
+        hub.intent(move |core| core.navigate(tab, WWW));
+        holding.started(slow);
+        hub.intent_wait(|core| core.remote_cancel(ConnectionId::Saved(1)));
+        choose(&hub, Some("b1"));
+        hub.intent(move |core| core.navigate(tab, WWW));
+        holding.started("Bastion prod");
+        holding.let_in("Bastion prod");
+        let ready = |path: &str| {
+            let s = until(&rx, |s| {
+                s.panes[0].tab.path == path && s.panes[0].tab.listing == ListingState::Ready
+            });
+            let v = &s.panes[0].tab;
+            let page = hub.rows(v.id, v.generation, 0, 10).unwrap();
+            page.rows[0].0.to_string()
+        };
+        assert_eq!(ready(WWW), "Bastion prod");
+
+        holding.let_in(slow);
+        // (one of the two goes: whichever is not the connection's any more)
+        let dropped = holding.dropped.recv_timeout(PATIENCE);
+        let below = "<sftp c1>/var/www/css";
+        hub.intent(move |core| core.navigate(tab, below));
+        assert_eq!(ready(below), "Bastion prod", "listed by the way chosen");
+        assert_eq!(dropped.as_deref(), Ok(slow), "the late session is closed");
+    }
+}
+
+/// « Annuler » and nothing opened since: the session that opens late is closed, and nothing is
+/// settled through it.
+#[test]
+fn a_cancelled_attempt_that_succeeds_late_keeps_no_session() {
+    use crate::remote_journal::{Journal, Stage};
+    let journals = std::env::temp_dir().join(format!("hold-hub-late-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&journals);
+    std::fs::create_dir_all(&journals).unwrap();
+    Journal::new(Some(&journals), "abcd1234")
+        .note(cut_step(Stage::Aside, None))
+        .unwrap();
+    let (source, holding) = held(&["direct"]);
+    let mut config = crate::hub::RemoteConfig::new(source);
+    config.journals = Some(journals.clone());
+    let (hub, rx, _) = rig_with(config);
+    let s = until(&rx, |s| s.panes[0].tab.listing == ListingState::Ready);
+    let tab = s.panes[0].tab.id;
+    hub.intent(move |core| core.navigate(tab, WWW));
+    holding.started("direct");
+    hub.intent_wait(|core| core.remote_cancel(ConnectionId::Saved(1)));
+    holding.let_in("direct");
+    assert_eq!(
+        holding.dropped.recv_timeout(PATIENCE).as_deref(),
+        Ok("direct"),
+        "the late session is closed"
+    );
+    assert!(holding.asked.lock().unwrap().is_empty(), "nothing settled");
+    assert_eq!(std::fs::read_dir(&journals).unwrap().count(), 1);
+    let _ = std::fs::remove_dir_all(&journals);
 }

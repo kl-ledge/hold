@@ -17,6 +17,8 @@ use hold_core::remote::RemoteKind;
 #[cfg(feature = "sftp")]
 use hold_engine::remote::KindSources;
 
+#[cfg(feature = "sftp")]
+mod bastion;
 pub mod companion;
 // (FTP shares SFTP's helpers; hold-s3.exe takes neither)
 #[cfg(feature = "sftp")]
@@ -25,6 +27,8 @@ pub mod proxy;
 pub mod region;
 #[cfg(feature = "sftp")]
 pub mod sftp;
+#[cfg(feature = "sftp")]
+mod ssh;
 pub mod tls;
 
 /// The sources of the kinds this crate speaks, for the application's hub: each kind's PR adds

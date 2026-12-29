@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-bastion-form"
+description = "Enables the bastion_form command without any pre-configured scope."
+commands.allow = ["bastion_form"]
+
+[[permission]]
+identifier = "deny-bastion-form"
+description = "Denies the bastion_form command without any pre-configured scope."
+commands.deny = ["bastion_form"]

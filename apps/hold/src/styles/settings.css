@@ -2045,6 +2045,195 @@
   text-align: left;
 }
 
+/* Bastions (mockup sources-distantes/bastions): under the connections' list, always there; past four, they scroll */
+.hold-conn-list > .hold-conn-foot {
+  flex: none;
+}
+.hold-conn-line > .hold-conn-kind {
+  /* (« · par … » is cut before the connection's name; « SFTP » alone never is) */
+  flex: 1 1 0;
+  min-width: 28px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hold-bast {
+  flex: none;
+  padding: 4px 8px 10px;
+  border-top: 1px solid var(--at-line);
+}
+.hold-bast-head {
+  justify-content: space-between;
+  padding: 6px 4px 4px 10px;
+}
+.hold-settings .hold-bast-fold {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: inherit;
+}
+.hold-bast-count {
+  font-weight: 400;
+}
+.hold-settings .hold-bast-add {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--at-raise);
+  color: var(--at-ink);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: nowrap;
+}
+.hold-settings .hold-bast-add:disabled,
+.hold-settings .hold-conn-button[aria-disabled="true"] {
+  opacity: 0.45;
+}
+.hold-bast-rows {
+  max-height: 194px; /* (four rows, and the outline of the one open) */
+  margin: 0 -1px;
+  padding: 1px;
+  overflow-y: auto;
+}
+.hold-settings .hold-bast-icon {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+}
+.hold-bast-used {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  padding-top: 7px;
+}
+.hold-settings .hold-bast-used button {
+  max-width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-decoration-color: var(--at-line2);
+  text-underline-offset: 3px;
+}
+/* The windows and the menus shared with the panes, whose own buttons `.hold-settings button` would strip */
+.hold-settings .hold-modal-button {
+  padding: 0 14px;
+}
+.hold-settings .hold-modal-button:not(.is-primary, .is-danger, .is-quiet) {
+  background: var(--at-raise);
+}
+.hold-settings .hold-menu-item {
+  padding: 0 10px;
+}
+/* « Passer par »: the field as « Groupe »'s, its menu Hold's own; the bastion's name, then its address in Geist Mono */
+.hold-settings .hold-set-select[data-refused] {
+  color: var(--at-coral);
+}
+.hold-via-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hold-via-address {
+  flex: 1 100 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--hold-mono);
+  font-size: 11px;
+  color: var(--at-ink2);
+}
+.hold-via-mark {
+  flex: none;
+  width: 12px;
+  color: var(--at-coral);
+}
+.hold-conn-controls > .hold-conn-wide {
+  min-width: 0;
+}
+.hold-set-menu.hold-via-menu {
+  top: 36px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.hold-via-menu > * {
+  flex-shrink: 0;
+}
+/* « Ajouter un bastion »: Paramètres' dialog, the form's own bar under it */
+.hold-bast-dialog {
+  max-width: calc(100% - 32px);
+}
+/* « pas appliqués », asked by the title bar or the drives' window: above it, and above its test's question (20) */
+.hold-conn-ask {
+  z-index: 21;
+}
+.hold-bast-dialog-body {
+  padding: 4px 24px 20px;
+}
+.hold-bast-dialog > .hold-conn-bar {
+  flex: none;
+  padding: 12px 24px;
+}
+
+/* Connexions, narrow (spec 0.8.1's widths): under 1040 the label above its setting and a list of 260 px, under 720 of 220 px;
+   the margins 20 px, the buttons on a second line when the place lacks, never out of sight. */
+@media (width < 1040px) {
+  .hold-conn-list {
+    width: 260px;
+  }
+  .hold-conn-tools {
+    flex-wrap: wrap;
+  }
+  .hold-conn-filter {
+    flex-basis: 110px;
+  }
+  .hold-conn-scroll,
+  .hold-conn-bar {
+    padding-left: 20px;
+    padding-right: 20px;
+  }
+  .hold-conn-form .hold-conn-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .hold-conn-form .hold-conn-label {
+    padding-top: 4px;
+  }
+  .hold-conn-form .hold-conn-label:empty {
+    display: none;
+  }
+  .hold-conn-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+}
+@media (width < 840px) {
+  .hold-conn-head {
+    flex-wrap: wrap;
+  }
+  .hold-conn-title {
+    flex-basis: 110px;
+  }
+  /* (a connection's two buttons together, under its name) */
+  .hold-conn-head:has(> :nth-child(3)) > .hold-conn-title {
+    flex-basis: 100%;
+  }
+}
+@media (width < 720px) {
+  .hold-conn-list {
+    width: 220px;
+  }
+}
+
 /* Paramètres › « Modifications non renvoyées » and « Anciens fichiers gardés » (maquette sources-distantes/rubriques-f4) */
 .hold-f4-list {
   flex: 1;

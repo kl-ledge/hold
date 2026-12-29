@@ -519,6 +519,19 @@ pub fn launch_failed(program: &str, message: &str) -> Alert {
     )
 }
 
+/// Ctrl Alt T through a bastion whose key path `ssh` would not read (a `%`, a quote…): no
+/// terminal opens. Not « introuvable »: the file may be there.
+pub fn terminal_bastion_key(name: &str) -> Alert {
+    Alert::new(
+        &format!(
+            "Le terminal ne peut pas utiliser la clé du bastion {name} : son chemin contient un \
+             caractère que ssh ne lit pas."
+        ),
+        "",
+        "",
+    )
+}
+
 /// The alert Ctrl Alt T gives, once a session, when the terminal chosen in Ligne de commande
 /// is not there and another opens (spec lot 6, approved by the owner 2026-12-24):
 /// `Terminal Windows est introuvable : PowerShell 7 s'ouvre dans la console Windows.

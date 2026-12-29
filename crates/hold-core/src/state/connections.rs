@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use super::{Core, Effects};
 use crate::remote::book::{self, BookError};
+use crate::remote::session;
 use crate::remote::{
     Connection, ConnectionId, ConnectionSettings, FieldError, FtpTls, RemoteKind, Secret,
     SecretSlot,
@@ -44,6 +45,11 @@ pub struct ConnectionView {
     /// An FTP connection that encrypts (FTPS explicit or implicit): its kind is written « FTPS »,
     /// « FTP » for plain FTP (spec l.169, design-ux, PR 6). `false` for another kind.
     pub ftps: bool,
+    /// The bastion chosen for it, by its name (« SFTP · par Bastion prod »), or « Bastion
+    /// introuvable »; `None` without one, or for a kind that goes through none. Never the
+    /// `ProxyJump` of `~/.ssh/config`, which a snapshot does not read ([`Core::connection_route`]).
+    #[serde(default)]
+    pub via: Option<String>,
 }
 
 /// The saved connections, in the order they are shown (decision 38), and the groups.
@@ -62,6 +68,15 @@ pub struct ConnectionsView {
     /// The S3 component, hold-s3.exe: installed, missing or silent, with its texts.
     #[serde(default)]
     pub s3: crate::remote::ComponentView,
+    /// The saved bastions, in their order.
+    #[serde(default)]
+    pub bastions: Vec<super::BastionView>,
+    /// Their section of Paramètres is folded.
+    #[serde(default)]
+    pub bastions_folded: bool,
+    /// « Tester » in the form of a bastion: its line, and what it asks.
+    #[serde(default)]
+    pub bastion_trial: Option<super::BastionTrialView>,
 }
 
 /// What « Créer » or « Appliquer » of Paramètres › Connexions answers: the connection
@@ -165,6 +180,7 @@ impl Core {
                             c.settings,
                             ConnectionSettings::Ftp { tls, .. } if tls != FtpTls::None
                         ),
+                        via: self.via(c),
                     }
                 })
                 .collect(),
@@ -172,6 +188,9 @@ impl Core {
             sessions: self.sessions_view(),
             trial: self.trial_view(),
             s3: self.component_view(),
+            bastions: self.bastions_view(),
+            bastions_folded: self.bastions_folded,
+            bastion_trial: self.bastion_trial_view(),
         }
     }
 
@@ -305,13 +324,11 @@ impl Core {
         forget_server: bool,
     ) -> (FormAnswer, Effects) {
         let keep = password.filter(|_| draft.remember);
-        let was = self.book.find(id).map(signs_in_as);
+        let was = self.book.find(id).map(|c| self.signs_in_as(c));
         match self.connection_apply(id, draft) {
             Ok(line) => {
                 let mut fx = Effects::default();
-                let moved = was
-                    .filter(|w| Some(w) != self.book.find(id).map(signs_in_as).as_ref())
-                    .map(|(server, _)| server);
+                let moved = was != self.book.find(id).map(|c| self.signs_in_as(c));
                 self.forget_unkept(id, moved, &mut fx);
                 if let Some(s) = keep {
                     fx.merge(self.connection_remember(id, s));
@@ -333,11 +350,12 @@ impl Core {
     /// After « Appliquer » on an SFTP, FTP or S3 connection: forgets the secrets it no longer
     /// keeps, « Retenir » unticked or another authentication (PR 9, m1): the password unless it
     /// signs in with one, the passphrase unless with a key, S3's secret key unless with « Clés
-    /// d'accès » (its server holds the key id and the endpoint: another one is « moved »). `moved`: the server, the user or the key
-    /// changed (the old server given), and the secrets kept for it are the old account's:
-    /// forgotten too (a new one typed is kept after). An open session keeps what it has. Windows
-    /// refusing does not undo the change: the alert line says so (decision 44).
-    fn forget_unkept(&mut self, id: ConnectionId, moved: Option<String>, fx: &mut Effects) {
+    /// d'accès » (its server holds the key id and the endpoint: another one is « moved »).
+    /// `moved`: the server, the user, the key or the bastion on the way changed, and the secrets
+    /// kept are the old account's: forgotten too (a new one typed is kept after). An open session
+    /// keeps what it has. Windows refusing does not undo the change: the alert line says so
+    /// (decision 44).
+    fn forget_unkept(&mut self, id: ConnectionId, moved: bool, fx: &mut Effects) {
         let Some(c) = self.book.find(id) else { return };
         if !matches!(
             c.settings,
@@ -349,7 +367,6 @@ impl Core {
         }
         let keeps = c.secret_slot().filter(|_| c.remember);
         let store = self.env.secrets.clone();
-        let server = moved.clone().unwrap_or_else(|| c.server());
         let mut failed = Vec::new();
         let mut first = None;
         let slots: &[SecretSlot] = match c.settings {
@@ -357,16 +374,13 @@ impl Core {
             _ => &[SecretSlot::Password, SecretSlot::Passphrase],
         };
         for &slot in slots {
-            if Some(slot) == keeps && moved.is_none() {
+            if Some(slot) == keeps && !moved {
                 continue;
             }
             let Some(target) = slot.target(id) else {
                 continue;
             };
-            // (a store that cannot say is asked to forget all the same)
-            if matches!(store.holds(&target, &server), Ok(false)) {
-                continue;
-            }
+            // (whatever way it was kept for, it is this connection's; none there is no error)
             if let Err(e) = store.delete(&target) {
                 failed.push(slot);
                 first.get_or_insert(e);
@@ -527,9 +541,11 @@ impl Core {
         }
         let mut fx = Effects::default();
         // its tabs go back to a local folder, as with Ctrl Maj F; its session closes once
-        // its copies have ended (the engine's, PR 7)
-        if self.copies_on(id) == 0 && self.session_state(id).is_some() {
-            fx.disconnect.push(id);
+        // its copies have ended (the engine's, PR 7); one still opening is given up
+        if let Some((attempt, opening)) = self.session_attempt(id)
+            && (opening || self.copies_on(id) == 0)
+        {
+            fx.disconnect.push((id, attempt));
         }
         self.end_session(id, None, &mut fx);
         self.tabs_back(id, &mut fx);
@@ -584,7 +600,8 @@ impl Core {
         self.book.remove_group(name);
     }
 
-    /// Keeps `secret` for connection `id` in the store; Windows' refusal gives the alert line.
+    /// Keeps `secret` for connection `id` in the store; Windows' refusal, or that of a connection
+    /// without a way to go, gives the alert line.
     fn remember_secret(
         &mut self,
         id: ConnectionId,
@@ -595,24 +612,54 @@ impl Core {
         let Some(c) = self.book.find(id) else {
             return;
         };
+        // (no way to go: nothing says whose secret it is, so none is kept, and the line says why)
+        let server = match self.route_of(c) {
+            Ok(hop) => c.server_by(hop.as_ref()),
+            Err(refusal) => {
+                if let Some(alert) = session::refusal_alert(&refusal, c) {
+                    self.alert_line(&alert.text(), fx);
+                }
+                return;
+            }
+        };
         let secrets = self.env.secrets.clone();
-        if let Some(text) = book::remember(secrets.as_ref(), c, slot, secret) {
+        if let Some(text) = book::remember(secrets.as_ref(), c, &server, slot, secret) {
             self.alert_line(&text, fx);
         }
     }
 
     /// The secrets the store keeps for `c`, for the deletion's question: asked by what each
     /// was kept for, never read, nothing removed (review-qa2, PR 2b). A store that does not
-    /// answer keeps none that Hold can name.
+    /// answer, or a connection without a way to go, keeps none that Hold can name.
     fn kept_slots(&self, c: &Connection) -> Vec<SecretSlot> {
         let store = self.env.secrets.as_ref();
-        let server = c.server();
+        let Some(server) = self.kept_for(c) else {
+            return Vec::new();
+        };
         (SecretSlot::ALL.into_iter())
             .filter(|s| {
                 s.target(c.id)
                     .is_some_and(|t| matches!(store.holds(&t, &server), Ok(true)))
             })
             .collect()
+    }
+
+    /// The server the secrets of `c` are kept for, by the way it goes now
+    /// ([`Connection::server_by`]); `None` when it has none (its bastion gone, a chain).
+    fn kept_for(&self, c: &Connection) -> Option<String> {
+        let hop = self.route_of(c).ok()?;
+        Some(c.server_by(hop.as_ref()))
+    }
+
+    /// What a connection's secrets were kept for: its server (`sftp://deploy@vps:22`, the user
+    /// in it) with the bastion on the way and, for SFTP, its key's file, whose passphrase it
+    /// is.
+    fn signs_in_as(&self, c: &Connection) -> (String, Option<String>, Option<String>) {
+        let key = match &c.settings {
+            ConnectionSettings::Sftp { key, .. } => Some(key.clone()),
+            _ => None,
+        };
+        (c.server(), self.kept_for(c), key)
     }
 
     /// `text` on the alert line of the active tab.
@@ -622,16 +669,6 @@ impl Core {
         self.say(p, t, text);
         self.follow_preview(fx);
     }
-}
-
-/// What a connection's secrets were kept for: its server (`sftp://deploy@vps:22`, the user
-/// in it) and, for SFTP, its key's file, whose passphrase it is.
-fn signs_in_as(c: &Connection) -> (String, Option<String>) {
-    let key = match &c.settings {
-        ConnectionSettings::Sftp { key, .. } => Some(key.clone()),
-        _ => None,
-    };
-    (c.server(), key)
 }
 
 /// The server of an SMB connection with « Un autre compte » (`nas` for `\\nas\photos`);

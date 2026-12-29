@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-bastion-delete-question"
+description = "Enables the bastion_delete_question command without any pre-configured scope."
+commands.allow = ["bastion_delete_question"]
+
+[[permission]]
+identifier = "deny-bastion-delete-question"
+description = "Denies the bastion_delete_question command without any pre-configured scope."
+commands.deny = ["bastion_delete_question"]
