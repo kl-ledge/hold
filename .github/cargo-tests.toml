@@ -1,0 +1,10 @@
+# For CI's tests only: `cargo --config .github/cargo-tests.toml test …`.
+#
+# Cargo.toml optimizes these two crates in debug builds, for the speed of the Hold a developer
+# runs. Compiling them so took most of the tests' build on Windows (339 s, against 132 s without,
+# measured 2026-12-29), and the tests themselves run no faster for it.
+[profile.dev.package.hold-core]
+opt-level = 0
+
+[profile.dev.package.hold-win]
+opt-level = 0

@@ -87,7 +87,7 @@ jobs:
         run: cargo clippy -p hold-core -p hold-engine -p hold-archive -p hold-mcp -p hold-remote --all-targets --locked -- -D warnings
 
       - name: Test
-        run: cargo test -p hold-core -p hold-engine -p hold-archive -p hold-mcp -p hold-remote --locked
+        run: cargo --config .github/cargo-tests.toml test -p hold-core -p hold-engine -p hold-archive -p hold-mcp -p hold-remote --locked
 
       - name: Typecheck
         run: pnpm -r exec tsc --noEmit
@@ -157,7 +157,7 @@ jobs:
       - name: Test against them
         env:
           HOLD_REMOTE_TESTS: "1"
-        run: cargo test -p hold-remote --locked -- --ignored
+        run: cargo --config .github/cargo-tests.toml test -p hold-remote --locked -- --ignored
 
       - name: Stop them
         if: always()
