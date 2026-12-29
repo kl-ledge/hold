@@ -1,6 +1,6 @@
 # « Quoi de neuf » on the installed Hold, started on settings from before `lastSeenVersion`: the page opens with the
-# newest notes and the clip plays in WebView2, under the CSP of the installed application; Escape closes it, and it does
-# not come back. Dot-sourced by smoke.ps1.
+# newest notes and the clip plays in WebView2, under the CSP of the installed application; a click on its bar goes there;
+# Escape closes it, and it does not come back. Dot-sourced by smoke.ps1.
 #
 # The other checks have `lastSeenVersion` 999.0.0 in their settings: the page would take their keys.
 
@@ -53,6 +53,19 @@ function Get-NewsWhy {
         "video.error $($said.code) « $($said.message) »"
     }
     catch { "why is not known: $_" }
+}
+
+# Clicks the clip's bar at $Share of its width, as a person does, and checks that the clip lands there. Without ranges in
+# the application's answer (clips.rs), WebView2 can only go back to the start.
+function Invoke-NewsBar([double]$Share) {
+    # (where it lands is read as it does: the clip plays on)
+    [void](Read-Page "(() => { window.holdNewsSeek = null; document.addEventListener('seeked', ({ target: v }) => { window.holdNewsSeek = { at: v.currentTime, length: v.duration }; }, { capture: true, once: true }); return true; })()")
+    $at = Get-ScreenPoint '.hold-news-track' '' $Share
+    Assert-HoldAt $at
+    [Desk]::Click($at.X, $at.Y)
+    $landed = Wait-Until 'the clip moves after a click on its bar' 10 { Read-Page 'window.holdNewsSeek' }
+    $wanted = $Share * $landed.length
+    Assert-That ([math]::Abs($landed.at - $wanted) -le 0.05 * $landed.length) "a click at $Share of the bar put the clip at $($landed.at) s of $($landed.length), not near $wanted$(if ($landed.at -lt 1) { ': it started again, its file is not served by ranges' })"
 }
 
 function Close-NewsHold {
@@ -116,6 +129,8 @@ function Test-News([string]$Exe, [string]$Repo, [string]$Work, $FirstSettings) {
             throw "$stuck ($(Get-NewsWhy))"
         }
         Save-Shot 'news-playing'
+        Invoke-NewsBar 0.7
+        Save-Shot 'news-seek'
         $shown = @((Get-State).whatsNew.open.notes.version)
         Assert-That ("$shown" -eq "$wanted") "the notes shown are those of « $shown », not of $wanted alone"
         # (read first: Get-LastSeen says $null too of a file it cannot read, as one Hold is replacing)
