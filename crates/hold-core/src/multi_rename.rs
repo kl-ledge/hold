@@ -255,7 +255,9 @@ pub fn given(pairs: &[(String, String)], others: &[String]) -> Vec<Line> {
 fn settle(lines: &mut [Line], folders: &[&str], others: &[String]) {
     let mut count: HashMap<String, usize> = HashMap::new();
     for (l, folder) in lines.iter().zip(folders) {
-        *count.entry(joined(folder, &l.to).to_lowercase()).or_default() += 1;
+        *count
+            .entry(joined(folder, &l.to).to_lowercase())
+            .or_default() += 1;
     }
     // (with their case: a twin by case is not the entry renamed)
     let ours: HashSet<String> = (lines.iter().zip(folders))
