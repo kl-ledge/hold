@@ -2,6 +2,8 @@
 
 > **2026-12-25 : l'import des connexions FTP de Total Commander (`wcx_ftp.ini`) est retiré le 2026-12-25 à la demande du propriétaire (décision de coord sur recommandation).** Le propriétaire a demandé de supprimer l'import de Total Commander ; la même raison vaut ici. C'est un retrait, pas un report. Le bouton « Importer depuis Total Commander » de Paramètres › Connexions et la décision 9 restent écrits pour mémoire et ne se construisent pas.
 
+> **2026-12-29 : les bastions SSH.** Une connexion SFTP peut passer par un bastion, choisi dans un champ « Passer par » (liste dans Paramètres › Connexions, ou `ProxyJump` de `~/.ssh/config`), et Ctrl Alt T passe par le même. Spec : [`2026-12-29-hold-bastions-design.md`](2026-12-29-hold-bastions-design.md).
+
 Date : 2026-12-23, tours 2 et 3 le même jour · État : **validée par le propriétaire le 2026-12-23** (décisions 1 à 18, écrans du type d'abord) ; plus de question ouverte.
 
 ## Intention
@@ -155,7 +157,7 @@ Tour 1 : la fenêtre modale ci-dessous n'est plus retenue (voir « Créer une co
 |---|---|
 | Partage SMB | Partage (`\\nas\photos` ; `\\nas` seul montre ses partages) · Compte : « Mon compte Windows » ou « Un autre compte » · Utilisateur (`domaine\utilisateur` ou `utilisateur@domaine`) · Mot de passe · Lettre de lecteur (« Aucune » par défaut) |
 | S3 | Service : « Amazon S3 » ou « Autre service compatible S3 » · Point d'accès (compatible seulement) · Région (liste pour Amazon, champ libre sinon) · « Adresse avec le bucket dans le chemin » (compatible seulement) · Bucket (vide : tous les buckets du compte, comme des dossiers) · Accès : « Profil AWS » (liste lue dans `%USERPROFILE%\.aws`, Hold ne copie pas ses clés) ou « Clés d'accès » (clé d'accès, clé secrète) |
-| SFTP | Hôte et Port (22 ; un nom de `~/.ssh/config` marche) · Utilisateur · Authentification : « Agent SSH » (par défaut), « Clé » (chemin et « Parcourir… »), « Mot de passe » · Dossier de départ (vide : le dossier personnel) · Empreinte de l'hôte (lecture seule, remplie après un test ou une connexion) |
+| SFTP | Hôte et Port (22 ; un nom de `~/.ssh/config` marche) · Utilisateur · Authentification : « Agent SSH » (par défaut), « Clé » (chemin et « Parcourir… »), « Mot de passe » · Dossier de départ (vide : le dossier personnel) · Empreinte de l'hôte (lecture seule, remplie après un test ou une connexion) · Passer par (aucun, ou un [bastion](2026-12-29-hold-bastions-design.md)) |
 | FTP | Hôte et Port (21) · Chiffrement : « FTPS explicite » (par défaut), « FTPS implicite », « Aucun : FTP simple » · Utilisateur et « Anonyme » · Mot de passe · Mode : « Passif » (par défaut) ou « Actif » |
 
 - FTP sans chiffrement écrit sous le choix, en corail : « Sans chiffrement, le mot de passe et les fichiers passent en clair sur le réseau. »

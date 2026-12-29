@@ -106,6 +106,18 @@ Les choix ci-dessous sont ceux du plan (« Laissé à l'équipe », choix 1 à 7
 - Précisé le 2026-12-28 : le refus d'écraser au renommage se sonde à la première copie vers la connexion (fenêtre Copier ou Déplacer vers ce serveur, sinon premier conflit), dans le dossier de destination. Jamais en parcourant un serveur, puisque la sonde y écrit deux noms de test.
 - Pour une adresse tapée sans connexion : tout cela reste en mémoire jusqu'à la fermeture de Hold.
 
+### Les bastions SSH (2026-12-29)
+
+Spec : [`2026-12-29-hold-bastions-design.md`](../specs/2026-12-29-hold-bastions-design.md).
+
+- **Une liste à part** (`bastions` dans `settings.json`), et non une connexion SFTP qui en servirait une autre : un bastion ne s'ouvre pas en dossier. La connexion le désigne par `bastion`, champ commun à tous les types, que seul SFTP lit aujourd'hui. Un seul endroit (`hold_core::remote::route`) décide du chemin, et aucun bastion choisi, disparu ou en échec ne devient une connexion directe.
+- **Une session de bastion par connexion** (`hold_remote::bastion::Gate`), ouverte et fermée avec celle du serveur, sans partage entre connexions. Le bastion rend un flux `direct-tcpip` ; `sftp` le prend à la place de la connexion TCP. Aucune dépendance nouvelle : `russh` ouvre ce canal.
+- **Le nom du serveur est résolu par le bastion**, jamais par le PC.
+- **Le secret est lié à son bastion** : celui du bastion à l'adresse du bastion, celui du serveur à son adresse et à celle du bastion (décision 159). Sans bastion, les secrets déjà retenus restent valables.
+- **Exception à la décision 167 :** « Tester » un bastion peut demander (empreinte à vérifier, phrase de passe, mot de passe). Un bastion ne s'ouvre jamais dans un volet, où ces questions se posent d'habitude.
+- **Limites acceptées :** `ProxyJump` n'est pas lu sous `Match` ni dans un `Include` (le lecteur de `~/.ssh/config` ne les lit pas), et ces hôtes restent joints en direct comme avant ; un seul bastion, sans chaîne ; `ProxyCommand` ignoré ; aucune authentification `keyboard-interactive`, ni clé puis mot de passe. Le terminal ne peut pas recevoir une clé dont le chemin contient `%`, `${`, un guillemet ou un caractère de contrôle, ou finit par `\`.
+- **La suite.** FTP : le même flux pour la connexion de contrôle, un canal de plus par transfert, en passif seulement ; le flux se ferme aujourd'hui dans les deux sens dès qu'un côté finit (`stream_to`), ce qui est à revoir, la fin d'un sens disant en FTP qu'un fichier est entier. S3 : `hold-s3.exe` est un programme à part ; `hold.exe` garde la session du bastion et devra lui passer le flux.
+
 ## Conséquences
 
 - Nouvelles dépendances : `russh`, `russh-sftp`, `aws-sdk-s3`, `aws-config` (dans `hold-s3.exe` seulement), `suppaftp`. Leurs licences sont vérifiées par `cargo deny` dans la PR qui les ajoute ; une licence non permise remonte à pilot-lead.

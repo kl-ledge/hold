@@ -1,6 +1,6 @@
 # Bastions : ouvrir un serveur à travers un autre
 
-Date : 2026-12-29 · État : validée par le propriétaire le 2026-12-29
+Date : 2026-12-29 · État : validée par le propriétaire le 2026-12-29 ; construite (branche `feat/bastions`), essayée sous Linux seulement. La [recette](../recette/2026-12-29-bastions.md) reste à jouer sous Windows.
 
 Maquette : [`docs/mockups/sources-distantes/bastions/index.html`](../mockups/sources-distantes/bastions/index.html), cliquable, à ouvrir dans un navigateur. Complète la spec des [sources distantes](2026-12-23-hold-sources-distantes-design.md) et l'[ADR 0008](../adr/0008-remote-sources.md).
 
@@ -54,6 +54,7 @@ Les textes et les dispositions sont ceux de la maquette. Ce qui suit dit les rè
 - Quand `~/.ssh/config` donne un `ProxyJump` à l'hôte, « Aucun bastion » est remplacé par « Selon ~/.ssh/config » suivi du bastion trouvé, avec la phrase de la maquette dessous. Un bastion choisi dans Hold l'emporte. **(E)**
 - La liste de gauche dit « SFTP · par Bastion prod ».
 - Un bastion enregistré dans la connexion mais absent de la liste s'affiche « Bastion introuvable », en refus. La connexion ne s'ouvre pas : « Le bastion de srv-interne n'existe plus : choisissez-en un autre dans la connexion. » **(E)**
+- `ProxyJump` n'est pas lu sous un bloc `Match` ni dans un fichier inclus (`Include`), que Hold ne lit pas : la connexion est directe, comme avant. Un `ProxyJump` illisible est refusé : « Le ProxyJump de {connexion} dans ~/.ssh/config n'est pas lisible. »
 - Changer « Passer par » compte comme changer l'hôte pour une session ouverte : elle garde ses anciens réglages jusqu'à la déconnexion, avec la phrase actuelle de « Appliquer ».
 - « Dupliquer » garde le bastion.
 
@@ -62,7 +63,7 @@ Les textes et les dispositions sont ceux de la maquette. Ce qui suit dit les rè
 - Une fenêtre par-dessus le formulaire : Nom, Adresse (`utilisateur@hôte:port`, ou un nom de `~/.ssh/config`), Authentification (Agent SSH, Clé, Mot de passe, comme SFTP). « Tester », « Annuler », « Ajouter ».
 - « Ajouter » enregistre le bastion tout de suite, puis le choisit dans le brouillon de la connexion. Le reste du brouillon ne bouge pas. Annuler ensuite la connexion ne retire pas le bastion. **(E)**
 - Depuis « Ajouter… » de la section, le nouveau bastion est ouvert à droite.
-- Le nom est obligatoire et unique sans tenir compte de la casse, avec les règles des noms de connexion. L'adresse est obligatoire. Les refus se lisent sous les champs.
+- Le nom est obligatoire et unique sans tenir compte de la casse, avec les règles des noms de connexion. L'adresse est obligatoire. L'hôte et l'utilisateur refusent les caractères qu'un shell lit (espaces, guillemets, `` ` $ ; | & < > ( ) ^ % ! ``), un `-` en tête, et pour l'hôte `\ / @` ; un utilisateur garde sa barre oblique inverse (`DOMAINE\alice`). Une entrée écrite à la main qui enfreint ces règles vaut un bastion introuvable. Les refus se lisent sous les champs : « Cette adresse n'est pas valide. », « Un nom de bastion ne peut pas contenir / : @ ».
 
 ### La section « Bastions »
 
@@ -73,10 +74,11 @@ Les textes et les dispositions sont ceux de la maquette. Ce qui suit dit les rè
 - Un bastion choisi s'ouvre à droite : les champs de l'ajout, l'empreinte de l'hôte, « Utilisé par » avec un lien vers chaque connexion. « Tester », « Annuler », « Appliquer ». Un formulaire modifié et quitté pose la question actuelle.
 - Pas de groupes, ni de rangement à la main : l'ordre est celui de l'ajout. **(E)**
 - « Filtrer » ne touche pas les bastions. **(E)**
+- Fenêtre étroite : sous 1040 px, le libellé passe au-dessus du réglage et la liste fait 260 px ; sous 720 px, 220 px ; les boutons passent à la ligne plutôt que de sortir. Aucune maquette ne montre cette disposition : elle est à valider. **(E)**
 
 ### Supprimer
 
-- Utilisé par une connexion enregistrée : refusé, avec les noms des connexions.
+- Utilisé par une connexion enregistrée : refusé, avec les noms des connexions (« Choisissez-lui un autre bastion, ou aucun » pour une seule, « Choisissez-leur » pour plusieurs).
 - Sinon, une confirmation. Son secret retenu est effacé du Gestionnaire d'identification. Une session ouverte à travers lui continue jusqu'à la déconnexion. **(E)**
 
 ## Se connecter
@@ -90,6 +92,7 @@ Règles :
 - `~/.ssh/config` est lu pour le bastion comme pour un serveur (`HostName`, `Port`, `User`, `IdentityFile`).
 - Chaque étape a son délai de 15 s, l'une après l'autre. **(E)**
 - Chaque connexion ouvre sa propre session sur le bastion ; elles ne se partagent pas. **(E)** Plus simple, au prix d'une authentification de plus par connexion.
+- Un bastion, ou un serveur, qui ne propose ni clé ni mot de passe (code à usage unique…) est refusé : « il demande une authentification que Hold ne connaît pas. » Un serveur qui veut une clé puis un mot de passe n'est pas pris non plus, avec ou sans bastion (limite plus ancienne).
 - La session du bastion vit et se ferme avec celle du serveur. Si elle se perd, c'est la connexion qui est perdue : reprise actuelle (2, 5, 15 s), à travers le bastion, avec les secrets déjà en mémoire. Rien n'est redemandé.
 - Les étapes affichées nomment le bastion : « Connexion au bastion Bastion prod », puis « Connexion à srv-interne par Bastion prod ».
 
@@ -97,7 +100,7 @@ Règles :
 
 - L'empreinte du bastion et celle du serveur se vérifient dans `~/.ssh/known_hosts`, chacune sous son propre hôte et port. Une empreinte inconnue ou changée pose la question actuelle, le bastion nommé : « Première connexion au bastion Bastion prod ». Une confiance donnée vaut pour la seule clé montrée.
 - Un secret demandé dit pour qui : « Se connecter au bastion Bastion prod ». Les deux peuvent être demandés à la suite, le bastion d'abord ; une réponse déjà donnée n'est pas redemandée.
-- Le secret du bastion est retenu comme les autres (`Hold/b1/password`, `Hold/b1/passphrase`), lié à l'adresse du bastion : lu pour une autre adresse, il est absent. Il n'est jamais écrit dans `settings.json`, ni envoyé au serveur final, et réciproquement.
+- Le secret du bastion est retenu comme les autres (`Hold/b1/password`, `Hold/b1/passphrase`), lié à l'adresse du bastion : lu pour une autre adresse, il est absent. Il n'est jamais écrit dans `settings.json`, ni envoyé au serveur final, et réciproquement. Un secret demandé n'est retenu qu'une fois que le bastion a laissé entrer Hold ; un mot de passe saisi dans le formulaire du bastion l'est avec « Ajouter » ou « Appliquer ». En « Agent SSH », un mot de passe demandé par le test ne sert qu'au test.
 - **Le secret retenu du serveur final est lié aussi à l'adresse de son bastion**, choisi ou venu de `ProxyJump` : une même adresse interne derrière deux bastions peut être deux machines (décision 159). Changer de bastion fait donc redemander le mot de passe une fois. Sans bastion, rien ne change : les mots de passe déjà retenus restent valables. **(E)**
 - Pour un `ProxyJump`, le secret du bastion reste en mémoire pour la session, sans « Retenir » : aucun bastion enregistré ne peut le porter. **(E)**
 
@@ -110,13 +113,15 @@ Règles :
 | Le bastion refuse la connexion | « Le bastion Bastion prod a refusé la connexion : … » |
 | Le bastion interdit le passage | « Le bastion Bastion prod n'autorise pas le passage vers srv-interne.exemple.lan:22. » |
 | Le bastion ne joint pas le serveur | « Le bastion Bastion prod n'arrive pas à joindre srv-interne.exemple.lan:22. » |
+| `ProxyJump` illisible | « Le ProxyJump de srv-interne dans ~/.ssh/config n'est pas lisible. » |
+| Clé du bastion absente | « Clé du bastion Bastion prod introuvable : C:\Users\Alice\.ssh\id_bastion » |
 | `ProxyJump` à plusieurs bastions | « ~/.ssh/config fait passer srv-interne par plusieurs bastions : Hold n'en suit qu'un. » |
 
 Les refus du serveur final gardent leurs textes actuels.
 
 ### Tester
 
-- Une connexion : tout le chemin, à travers le bastion. « Connexion réussie par Bastion prod, en 180 ms. »
+- Une connexion : tout le chemin, à travers le bastion. « Connexion réussie par Bastion prod, en 0,2 s. »
 - Le test d'une connexion ne demande rien, comme aujourd'hui (décision 167) : devant une empreinte inconnue, celle du bastion ou du serveur, il renvoie à l'ouverture dans le volet.
 - Un bastion : jusqu'à l'authentification comprise. « Bastion joint, connexion acceptée. » Ce test, lui, montre l'empreinte à vérifier et demande la phrase de passe de la clé ou le mot de passe manquant **(P)**, dans une fenêtre par-dessus Paramètres. C'est une exception à la décision 167 : un bastion ne s'ouvre jamais dans un volet, donc sans elle, tester un bastion neuf échouerait presque toujours. Une empreinte changée reste un refus, sans remplacement depuis le test. Un secret saisi là sert au test ; il n'est retenu qu'avec « Ajouter » ou « Appliquer ».
 - Le test ne prouve pas que le bastion laisse passer vers un serveur donné.
@@ -129,7 +134,7 @@ Les refus du serveur final gardent leurs textes actuels.
 
 ### Le terminal (Ctrl Alt T)
 
-`ssh.exe` passe par le même bastion. `-J` suffit avec l'agent ou un mot de passe. `-J` ne sait pas recevoir de clé : avec « Clé », Hold utilise `ProxyCommand` et `ssh -W`. Sans bastion choisi, rien ne change : `ssh.exe` suit déjà `~/.ssh/config`. Les valeurs sont protégées contre l'interprétation par `ssh`, le shell et Windows Terminal ; un hôte ou un utilisateur qui commence par `-` est refusé dès le formulaire.
+`ssh.exe` passe par le même bastion. `-J` suffit avec l'agent ou un mot de passe. `-J` ne sait pas recevoir de clé : avec « Clé », Hold utilise `ProxyCommand` et `ssh -W`. Sans bastion choisi, rien ne change : `ssh.exe` suit déjà `~/.ssh/config`. Les valeurs sont protégées contre l'interprétation par `ssh`, le shell et Windows Terminal ; un hôte ou un utilisateur qui commence par `-` est refusé dès le formulaire. Un chemin de clé du bastion qui contient `%`, `${`, un guillemet ou un caractère de contrôle, ou qui finit par `\`, ne peut pas être donné à `ssh` : le terminal ne s'ouvre pas et le dit (« Le terminal ne peut pas utiliser la clé du bastion Bastion prod : son chemin contient un caractère que ssh ne lit pas. ») ; les volets, eux, marchent. Un bastion disparu, ou lui-même derrière un `ProxyJump`, n'ouvre pas de terminal non plus.
 
 ## Données
 
@@ -145,7 +150,7 @@ Dans `settings.json` :
 "connections": [ { "id": "c2", "…": "…", "bastion": "b1" } ]
 ```
 
-- `bastion` est un champ de la connexion, **commun à tous les types**, et non un champ de SFTP. Absent : aucun bastion choisi. Seul SFTP le montre et s'en sert dans ce lot ; les autres types le gardent tel quel.
+- `bastion` est un champ de la connexion, **commun à tous les types**, et non un champ de SFTP. Absent : aucun bastion choisi. Seul SFTP le montre et s'en sert dans ce lot ; les autres types (FTP, S3, SMB) le gardent tel quel et se connectent sans lui.
 - Mêmes règles que les connexions : identifiant jamais réutilisé, champs et entrées inconnus gardés tels quels, aucun secret.
 - Un Hold plus ancien garde `bastion` sans le comprendre et tente une connexion directe. C'est accepté : elle échoue si le serveur n'est pas joignable en direct.
 
@@ -158,7 +163,7 @@ Dans `settings.json` :
 
 ### La suite : FTP et S3
 
-- **FTP** : le flux sert à la connexion de contrôle, et un canal de plus à chaque transfert, en mode passif seulement.
+- **FTP** : le flux sert à la connexion de contrôle, et un canal de plus à chaque transfert, en mode passif seulement. Le flux que rend aujourd'hui le bastion se ferme dans les deux sens dès qu'un côté finit : à revoir, FTP disant qu'un fichier est entier par la fin d'un seul sens.
 - **S3** : `hold-s3.exe` est un programme à part ; Hold garde la session du bastion et lui passe le flux.
 - Le champ « Passer par », la liste et le champ `bastion` ne changent pas.
 
