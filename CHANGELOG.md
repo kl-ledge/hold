@@ -2,25 +2,33 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
-## Unreleased
+## 0.12.0 - 2026-12-29
 
-An SFTP connection can go through an SSH bastion.
+An SFTP connection can go through an SSH bastion, and folders and files can be compared with a server.
 
-Tried: the tests on Linux, a real OpenSSH in a container among them. Not tried on Windows, in Hold's window, or with a real bastion.
+Tried: the tests on Linux and on Windows in CI, and the release workflow's smoke test; SFTP through a real OpenSSH bastion, in a container. Not tried by hand in Hold's window: neither the bastions, nor Ctrl Alt T with Windows' own `ssh.exe` through one, nor a comparison with a real server.
 
 ### Features
 
-- Paramètres › Connexions has a list of bastions, which folds; « Passer par » in an SFTP connection chooses one, or adds one without leaving the form. « Tester » on a bastion shows the key to check and asks for its passphrase or password
+- bastions: Paramètres › Connexions has their list, which folds. « Passer par » in an SFTP connection chooses one, or adds one without leaving the form. « Tester » on a bastion shows the key to check and asks for its passphrase or password
+- when a bastion is chosen, Hold never connects directly: if the bastion is gone, refuses or does not answer, the connection stops and the message says which of the two failed
 - a `ProxyJump` of `~/.ssh/config` is followed when no bastion is chosen; it was ignored, and the server was reached directly
 - Ctrl Alt T goes through the same bastion
+- « Comparer les dossiers » and « Comparer les fichiers » read SFTP, FTP and S3 too: a disk and a server, or two servers. The connection must be open in a pane. Nothing is written to a server, and « Par contenu » says how much it will download before it does
+
+### Fixes
+
+- « Oublier le mot de passe » could, rarely, leave the password in Windows' Credential Manager without saying so; a password just kept could be lost the same way
+- an attempt to connect given up with « Annuler », and which succeeded late, could replace the connection opened since
 
 ### Known limits
 
-- SFTP only: FTP, S3 and SMB connect without the bastion
-- one bastion, not a chain of them; a `ProxyJump` under `Match` or in an `Include` is not read
+- bastions are for SFTP only: FTP, S3 and SMB connect without them
+- one bastion, not a chain of them; a `ProxyJump` under `Match` or in an `Include` is not read, and the server is then tried directly
 - a bastion that asks for a one-time code is not taken
 - a host already behind a `ProxyJump` is asked for its kept password once more: a kept password now belongs to the way it was typed for
 - a host behind a chain of jumps, or behind a `Host *` jump that also matches the bastion itself, is now refused; it was tried directly
+- a comparison with a server does not synchronise: use « Marquer dans les volets », then F5. A file sent to S3 by Hold does not carry its date, so it is compared by its size
 
 ## 0.11.2 - 2026-12-29
 
