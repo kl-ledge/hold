@@ -10,12 +10,14 @@
 //! credential's `Comment` is the server it was kept for (not a secret): read for another
 //! server, the secret is removed and absent, never sent (decision 159).
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
 use hold_core::remote::{Secret, SecretStore, StoreError};
 use windows::Win32::Foundation::{ERROR_NOT_FOUND, FILETIME};
 use windows::Win32::Security::Credentials::{
     CRED_FLAGS, CRED_MAX_CREDENTIAL_BLOB_SIZE, CRED_PERSIST_ENTERPRISE, CRED_PERSIST_LOCAL_MACHINE,
-    CRED_TYPE_DOMAIN_PASSWORD, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredFree, CredReadW,
-    CredWriteW,
+    CRED_TYPE, CRED_TYPE_DOMAIN_PASSWORD, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredFree,
+    CredReadW, CredWriteW,
 };
 use windows::core::{PCWSTR, PWSTR};
 
@@ -24,6 +26,22 @@ use crate::wide::wide;
 /// Why a secret over `CRED_MAX_CREDENTIAL_BLOB_SIZE` (2 560 bytes, 1 280 UTF-16 units) is not
 /// kept, as the end of the alert line.
 const TOO_LONG: &str = "il est trop long pour Windows (1 280 caractères au plus)";
+
+/// How many times a credential is removed before Hold says that Windows still keeps it.
+const REMOVALS: usize = 10;
+
+/// Why a credential that Windows keeps giving back is not forgotten, as the end of the alert line.
+const STILL_KEPT: &str = "Windows le garde encore après l'avoir supprimé";
+
+/// Held for each call that reads, writes or removes a credential. When several run at the same
+/// time, even on different targets, Windows can answer that a write or a removal is done and
+/// lose it: a kept password is not found, a forgotten one comes back. Reads count too: with
+/// only the changes one at a time, a removed secret still came back.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+pub(crate) fn one_at_a_time() -> MutexGuard<'static, ()> {
+    ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Windows' Credential Manager, for Hold's targets.
 #[derive(Debug, Default, Clone, Copy)]
@@ -51,6 +69,23 @@ fn not_found(e: &windows::core::Error) -> bool {
     e.code() == ERROR_NOT_FOUND.to_hresult()
 }
 
+/// Removes `target`, again until Windows says there is no such target: [`ONE_AT_A_TIME`] covers
+/// Hold's own calls only, and another program's at the same time can undo a removal.
+fn remove(target: &str, kind: CRED_TYPE) -> Result<(), StoreError> {
+    let name = wide(target);
+    let _alone = one_at_a_time();
+    for _ in 0..REMOVALS {
+        // SAFETY: `name` is NUL-terminated UTF-16 that outlives the call.
+        // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-creddeletew
+        match unsafe { CredDeleteW(PCWSTR(name.as_ptr()), kind, None) } {
+            Ok(()) => {}
+            Err(e) if not_found(&e) => return Ok(()),
+            Err(e) => return Err(answer(&e)),
+        }
+    }
+    Err(StoreError(STILL_KEPT.to_string()))
+}
+
 impl SecretStore for CredentialStore {
     fn put(&self, target: &str, server: &str, secret: &Secret) -> Result<(), StoreError> {
         let units = Units(secret.expose().encode_utf16().collect());
@@ -74,6 +109,7 @@ impl SecretStore for CredentialStore {
             TargetAlias: PWSTR::null(),
             UserName: PWSTR::null(),
         };
+        let _alone = one_at_a_time();
         // SAFETY: `credential` and the buffers it points at (`name`, `comment`, `units`) outlive the call,
         // which only reads them; the blob's size is within `units`.
         // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-credwritew
@@ -83,10 +119,13 @@ impl SecretStore for CredentialStore {
     fn get(&self, target: &str, server: &str) -> Result<Option<Secret>, StoreError> {
         let name = wide(target);
         let mut read: *mut CREDENTIALW = std::ptr::null_mut();
+        let alone = one_at_a_time();
         // SAFETY: `name` is NUL-terminated UTF-16 that outlives the call; `read` receives a
         // buffer Windows allocates, freed by `CredFree` below.
         // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-credreadw
-        match unsafe { CredReadW(PCWSTR(name.as_ptr()), CRED_TYPE_GENERIC, None, &mut read) } {
+        let found = unsafe { CredReadW(PCWSTR(name.as_ptr()), CRED_TYPE_GENERIC, None, &mut read) };
+        drop(alone);
+        match found {
             Ok(()) => {}
             Err(e) if not_found(&e) => return Ok(None),
             Err(e) => return Err(answer(&e)),
@@ -128,9 +167,12 @@ impl SecretStore for CredentialStore {
     fn holds(&self, target: &str, server: &str) -> Result<bool, StoreError> {
         let name = wide(target);
         let mut read: *mut CREDENTIALW = std::ptr::null_mut();
+        let alone = one_at_a_time();
         // SAFETY: as in `get`: `name` outlives the call, `read` is freed by `CredFree` below.
         // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-credreadw
-        match unsafe { CredReadW(PCWSTR(name.as_ptr()), CRED_TYPE_GENERIC, None, &mut read) } {
+        let found = unsafe { CredReadW(PCWSTR(name.as_ptr()), CRED_TYPE_GENERIC, None, &mut read) };
+        drop(alone);
+        match found {
             Ok(()) => {}
             Err(e) if not_found(&e) => return Ok(false),
             Err(e) => return Err(answer(&e)),
@@ -153,25 +195,11 @@ impl SecretStore for CredentialStore {
     }
 
     fn delete(&self, target: &str) -> Result<(), StoreError> {
-        let name = wide(target);
-        // SAFETY: `name` is NUL-terminated UTF-16 that outlives the call.
-        // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-creddeletew
-        match unsafe { CredDeleteW(PCWSTR(name.as_ptr()), CRED_TYPE_GENERIC, None) } {
-            Ok(()) => Ok(()),
-            Err(e) if not_found(&e) => Ok(()),
-            Err(e) => Err(answer(&e)),
-        }
+        remove(target, CRED_TYPE_GENERIC)
     }
 
     fn forget_server(&self, server: &str) -> Result<(), StoreError> {
-        let name = wide(server);
-        // SAFETY: `name` is NUL-terminated UTF-16 that outlives the call.
-        // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-creddeletew
-        match unsafe { CredDeleteW(PCWSTR(name.as_ptr()), CRED_TYPE_DOMAIN_PASSWORD, None) } {
-            Ok(()) => Ok(()),
-            Err(e) if not_found(&e) => Ok(()),
-            Err(e) => Err(answer(&e)),
-        }
+        remove(server, CRED_TYPE_DOMAIN_PASSWORD)
     }
 
     fn keep_server(&self, server: &str, user: &str, secret: &Secret) -> Result<(), StoreError> {
@@ -197,6 +225,7 @@ impl SecretStore for CredentialStore {
             TargetAlias: PWSTR::null(),
             UserName: PWSTR(name.as_mut_ptr()),
         };
+        let _alone = one_at_a_time();
         // SAFETY: `credential` and the buffers it points at (`target`, `name`, `units`) outlive
         // the call, which only reads them; the blob's size is within `units`.
         // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-credwritew
@@ -206,6 +235,7 @@ impl SecretStore for CredentialStore {
     fn server_user(&self, server: &str) -> Result<Option<String>, StoreError> {
         let name = wide(server);
         let mut read: *mut CREDENTIALW = std::ptr::null_mut();
+        let alone = one_at_a_time();
         // SAFETY: `name` is NUL-terminated UTF-16 that outlives the call; `read` receives a
         // buffer Windows allocates, freed by `CredFree` below.
         // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-credreadw
@@ -217,6 +247,7 @@ impl SecretStore for CredentialStore {
                 &mut read,
             )
         };
+        drop(alone);
         match found {
             Ok(()) => {}
             Err(e) if not_found(&e) => return Ok(None),

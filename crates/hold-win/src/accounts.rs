@@ -239,6 +239,7 @@ fn keep(server: &str, user: &str, secret: &Secret) -> bool {
         TargetAlias: PWSTR::null(),
         UserName: PWSTR(name.as_mut_ptr()),
     };
+    let _alone = crate::credentials::one_at_a_time();
     // SAFETY: `credential` and what it points at outlive the call, which only reads them; the
     // blob's size is within its buffer.
     // https://learn.microsoft.com/windows/win32/api/wincred/nf-wincred-credwritew
