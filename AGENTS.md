@@ -19,6 +19,7 @@ Read before any work: the spec (`docs/specs/2026-12-21-hold-design.md`), the ADR
 - Nothing that touches the disk, the shell or the network runs on the window's thread.
 - All `unsafe` and Win32 live in `crates/hold-win` once it exists.
 - Default keys follow Total Commander. Changing one means changing `docs/shortcuts.md` in the same commit.
+- A feature a person sees brings its clip of « Quoi de neuf » in the same pull request, in the next version's folder, `apps/hold/whats-new/<x.y.z>/`: invented data only, three version folders at most; a fix has none ([how](CONTRIBUTING.md#whats-new-clips)). `pnpm release-version` refuses a final version whose features have none.
 
 ## Anonymize everything
 
@@ -72,6 +73,7 @@ apps/hold/src        React views (Vite, port 1421: Berth's dev server keeps 1420
 | The installer | `cargo build --release --locked -p hold-mcp`, then in `apps/hold` `pnpm tauri build --bundles nsis --config src-tauri/tauri.bundle.conf.json` (`build-windows.yml` builds the programs side by side, then runs `tauri bundle`). That file wants `target/release/hold-mcp.exe`: `tools/win/hold-build` has its cargo target elsewhere |
 | An agent on the development Hold | `tools/win/hold-build cargo build -p hold-mcp`, then `hold-mcp.exe --dev` (from cargo's target, under `debug`) as a stdio MCP server; `--distro <name>` when it is not launched from a folder of the WSL distribution. Without `--dev` it speaks to the installed Hold |
 | The built app, installed and driven by key presses, with pictures, and an agent on it | `tools/smoke/smoke.ps1`, on a CI runner only: job `smoke` of `.github/workflows/build-windows.yml`, by a push on `build/**`, and on every release pull request (`chore/release-v*`): the release pull request passes the smoke test, or `release.yml` publishes nothing; it publishes the installer tested there, and `pnpm release-merge` merges that pull request. It takes the keyboard and the screen: never on a PC in use |
+| A clip of « Quoi de neuf » | `pnpm --filter @hold/app build`, then `pnpm whats-new:record <x.y.z> <id>`: WSL or Linux, with `ffmpeg` and `ffprobe`; not in CI |
 | The views against the mockup | `pnpm --filter @hold/app build`, then `node tools/render/{mockup,window,compare}.cjs docs/recette/captures/lot-4 dark` (one folder per lot, lot 3's is `lot-3`; PNGs, not committed; the `hold-icon` pictures are painted as the mockup draws its rows, `tools/render/fixtures.cjs`; the states are in `tools/render/states.cjs`, those of lots 2 to 4 against `lot-1/Window.dc.html` or, dark only, the canvas mockups) |
 
 `tools/win/hold-build` mirrors the tree to `%USERPROFILE%\Workspace\hold` and runs there, with cargo's target in `%TEMP%\hold-target`; overrides go in an untracked `.hold-build.env`. `tools/check.sh` runs the whole gate. On a PC without Rust on the Windows side, `hold-build cargo` stops with code 127 (« cargo is not installed on the Windows side »), and so does `check.sh`; `HOLD_SKIP_WINDOWS=1 tools/check.sh` runs the rest and ends by saying the Windows lines were not run. Never install GTK in WSL to build the app on Linux.
