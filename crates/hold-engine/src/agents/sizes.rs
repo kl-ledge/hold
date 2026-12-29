@@ -150,7 +150,7 @@ pub(super) fn folder_sizes(
 
 /// Why `dir`, which is `there`, is not measured: no folder, or one of WSL that holds the drives of
 /// Windows.
-fn not_measured(dir: &Path, there: Looked) -> Option<String> {
+pub(super) fn not_measured(dir: &Path, there: Looked) -> Option<String> {
     if !there.is_dir {
         return Some(messages::not_a_folder(&path::title(dir)));
     }

@@ -96,6 +96,10 @@ pub(super) fn answer(session: &Session, env: &Env, request: Request) -> Answer {
         | Request::SearchNames { .. }
         | Request::SearchFiles { .. }
         | Request::FolderSizes { .. }
+        | Request::Compare { .. }
+        | Request::Duplicates { .. }
+        | Request::Lookup { .. }
+        | Request::StopLookup { .. }
         | Request::Show { .. } => Err(super::session::BROKEN.into()),
     }
 }

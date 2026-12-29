@@ -2,6 +2,24 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
+## Unreleased
+
+Agents compare folders and find duplicates.
+
+Tried: the tests on Linux and on Windows, some of them on a real disk. Not tried with a real agent, on a real WSL folder, nor with OneDrive.
+
+### Features
+
+- agents: `compare_folders` compares two folders, by size and date, or by contents if asked; `find_duplicates` finds the files with the same content and the room to gain, and removes nothing. Both go on in Hold when they last longer than a call. An agent already open must be started again after the update
+
+### Fixes
+
+- comparing folders (Maj F2) tells `a` from `A` in WSL: a file missing on one side could pass for its twin. « Par contenu » reads `a.txt.` itself, and no longer `a.txt` in its place
+
+### Known limits
+
+- agents: the symbolic links of WSL may not be known as links when two folders are compared
+
 ## 0.13.0 - 2026-12-29
 
 A bastion or an SFTP server that `ssh` reaches through a company's proxy opens in Hold too, and agents can rename many entries at once and see what takes room in a folder.

@@ -516,6 +516,7 @@ pub fn setup(app: &mut App, started: Instant, asked: OpenRequest) -> tauri::Resu
         index: find_index,
         find: Arc::new(WinFind),
         ops,
+        dups: Arc::new(WinDups),
         front,
     };
     agents::start(app.handle(), hub_handle, sources);

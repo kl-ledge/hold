@@ -7,7 +7,10 @@
 //! The state is reached through a [`HubHandle`], its lock held only to read memory; the disk is
 //! read on the requests' threads.
 
+mod compares;
+mod doubles;
 pub mod idle;
+mod lookups;
 mod ops;
 mod read;
 mod renames;
@@ -24,6 +27,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use hold_core::listing::TabId;
 
+use crate::duplicates::DupSource;
 use crate::finder::{FindIndex, FindSource, Finder};
 use crate::hub::HubHandle;
 use crate::lister::DirSource;
@@ -53,6 +57,8 @@ pub struct AgentSources {
     /// What carries the operations out, the hub's own: asked here what is on the disk and what the
     /// recycle bin takes.
     pub ops: Arc<dyn OpSource>,
+    /// Where the files compared are read, and what they are is told without opening them.
+    pub dups: Arc<dyn DupSource>,
     /// Brings the window to the front. Called on a request's thread.
     pub front: Arc<dyn Fn() + Send + Sync>,
 }

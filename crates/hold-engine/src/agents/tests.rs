@@ -42,6 +42,7 @@ use crate::search::{SearchService, SearchStart};
 use crate::sizes::SizeSource;
 
 mod acts;
+mod looks;
 #[cfg(windows)]
 mod on_disk;
 
@@ -131,6 +132,10 @@ const DISK: &[(&str, bool)] = &[
     (r"d:\sans fin", true),
     (r"d:\refusé", true),
     (r"d:\finales", true),
+    (r"d:\gauche", true),
+    (r"d:\droite", true),
+    (r"d:\lent", true),
+    (r"d:\doubles", true),
     (r"e:\", true),
     (r"e:\y", true),
     (r"e:\y\photos.zip", false),
@@ -249,7 +254,7 @@ impl OpSource for Fake {
     fn look(&self, path: &Path) -> Result<Looked, ListError> {
         // (neither the window's thread nor the state's)
         let thread = std::thread::current();
-        let asks = ["hold-agent-ask", "hold-agent-sizes"].map(Some);
+        let asks = ["hold-agent-ask", "hold-agent-sizes", "hold-agent-lookup"].map(Some);
         assert!(asks.contains(&thread.name()), "{thread:?}");
         if path == Path::new(r"D:\mort") {
             self.gate.pass();
@@ -296,7 +301,16 @@ impl DirSource for Fake {
         _cancelled: &dyn Fn() -> bool,
         on_batch: &mut dyn FnMut(Vec<Entry>),
     ) -> Result<usize, ListError> {
-        let entries = match dir_path.to_string_lossy().as_ref() {
+        // (what the comparison joins, on Linux)
+        let entries = match dir_path.to_string_lossy().replace('/', r"\").as_str() {
+            r"D:\gauche" => looks::left(),
+            r"D:\droite" => looks::right(),
+            r"D:\gauche\sous" => vec![file("c.txt", 1), file("d.txt", 1)],
+            r"D:\droite\sous" => vec![file("c.txt", 1)],
+            r"D:\lent" => {
+                self.gate.pass();
+                Vec::new()
+            }
             r"D:\x" => vec![file("b.txt", 2), dir("sous"), file("a.txt", 1)],
             r"D:\caché" => vec![
                 Entry::new("c.txt", EntryKind::File, 1, 0, 0x2),
@@ -406,7 +420,9 @@ impl FindSource for Fake {
             self.gate.pass();
             return Ok(Vec::new());
         }
-        match dir_path.to_string_lossy().as_ref() {
+        match dir_path.to_string_lossy().replace('/', r"\").as_str() {
+            r"D:\doubles" => Ok(looks::doubles()),
+            r"D:\doubles\programmes" => Ok(vec![file("a.bin", 4)]),
             r"D:\sans fin" => Ok(vec![file("trouvé.txt", 3), dir("bloque")]),
             r"D:\x" => Ok(vec![file("a.txt", 1), file("b.txt", 2), online]),
             r"D:\daté" => Ok(vec![Entry::new("a.txt", EntryKind::File, 1, 0, 0)]),
@@ -584,6 +600,7 @@ fn rig_starting(index: impl FnOnce(Arc<Fake>) -> Arc<dyn FindIndex>) -> Rig {
         index: index(fake.clone()),
         find: fake.clone(),
         ops: fake.clone(),
+        dups: fake.clone(),
         front: Arc::new(move || {
             let thread = std::thread::current().name().map(String::from);
             let shown = handle.read(shown).unwrap();

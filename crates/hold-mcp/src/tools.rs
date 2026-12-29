@@ -28,11 +28,13 @@ use serde::{Deserialize, Serialize};
 use crate::link::{ClientName, GivenUp, Link};
 use crate::paths::{Caller, child, in_words, item_name, to_caller, to_windows};
 
+mod lookup;
 mod organize;
 mod pick;
 mod rename_many;
 mod sizes;
 
+use lookup::{CompareArgs, DuplicatesArgs};
 use organize::OrganizeArgs;
 use pick::Told;
 use rename_many::RenameManyArgs;
@@ -502,6 +504,30 @@ impl Server {
             Ok(Reply::Sizes(sizes)) => Ok(self.sizes_text(timeout_s, sizes)),
             other => Err(unexpected(other)),
         })
+    }
+
+    #[tool(
+        description = "Compares two folders, as to check a backup: how many files are equal, and the paths of what differs (only on one side, newer, other size, other contents). A folder on one side only is one path, for all it holds. It changes nothing: copy what is missing after. When it lasts longer than wait_s, it goes on and gives search, its number: call again with it. 2 searches at once.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn compare_folders(
+        &self,
+        Parameters(args): Parameters<CompareArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        result(self.compared(&context, &args).await)
+    }
+
+    #[tool(
+        description = "Finds the files with the same content under a folder, by reading them: groups, the most room to free first, with the path and date of each copy, the oldest first. It removes nothing: ask the person which to keep, then recycle; leave those marked leave. When it lasts longer than wait_s, it goes on and gives search, its number: call again with it. 2 searches at once.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn find_duplicates(
+        &self,
+        Parameters(args): Parameters<DuplicatesArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        result(self.duplicated(&context, &args).await)
     }
 
     #[tool(

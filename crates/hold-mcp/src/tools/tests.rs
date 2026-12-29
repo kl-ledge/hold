@@ -6,7 +6,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use hold_core::agents::protocol::{
-    DriveInfo, NewName, NewNames, PaneInfo, Renaming, SizedItem, SizesReply,
+    ComparedReply, DiffKind, Difference, DriveInfo, DuplicateCopy, DuplicateGroup, DuplicatesReply,
+    LookupKind, NewName, NewNames, PaneInfo, Renaming, SizedItem, SizesReply,
 };
 use hold_core::multi_rename::{Casing, RenameMask};
 use hold_core::ops::{Failure, LeftOut};
@@ -190,11 +191,13 @@ fn the_tools_are_listed_with_their_words() {
         names,
         [
             "cancel",
+            "compare_folders",
             "compress",
             "copy",
             "create_folder",
             "delete_permanently",
             "extract",
+            "find_duplicates",
             "folder_sizes",
             "list_folder",
             "move",
@@ -2354,4 +2357,271 @@ fn a_text_to_find_is_as_hold_has_it() {
     assert_eq!(find(ubuntu(), false), "1\u{f03a}2\u{f03f}");
     assert_eq!(find(ubuntu(), true), "1:2?");
     assert_eq!(find(Caller::Windows, false), "1:2?");
+}
+
+fn difference(path: &str, is_dir: bool, kind: DiffKind) -> Difference {
+    Difference {
+        path: path.into(),
+        is_dir,
+        kind,
+    }
+}
+
+fn compared() -> ComparedReply {
+    ComparedReply {
+        id: 3,
+        running: false,
+        seen: 20,
+        equal: 8,
+        counts: vec![(DiffKind::OnlyLeft, 2), (DiffKind::NewerRight, 1)],
+        items: vec![
+            difference("sous\\a\u{f03a}b.txt", false, DiffKind::OnlyLeft),
+            difference("album", true, DiffKind::OnlyLeft),
+            difference("c.txt", false, DiffKind::NewerRight),
+        ],
+        items_total: 3,
+        online_only: 0,
+        too_deep: 0,
+        read: 0,
+        links: 0,
+        contents: true,
+    }
+}
+
+#[test]
+fn folders_are_compared_in_the_agent_s_paths() {
+    let args = json!({"left": "/mnt/c/a", "right": "/mnt/d/a", "contents": true});
+    let c = called("compare_folders", args, Reply::Compared(compared()));
+    let asked = Request::Compare {
+        left: r"C:\a".into(),
+        right: r"D:\a".into(),
+        subfolders: true,
+        contents: true,
+        ignore_date: false,
+        max: 200,
+        wait_s: 30,
+    };
+    assert_eq!(c.asked, Some(asked));
+    assert_eq!(
+        c.json(),
+        json!({
+            "state": "done",
+            "equal_files": 8,
+            "counts": {"only_left": 2, "newer_right": 1},
+            "differences": {
+                "only_left": ["sous/a:b.txt", "album/"],
+                "newer_right": ["c.txt"],
+            },
+        })
+    );
+    // by size and date alone, the same file is only thought so
+    let args = json!({"left": "/mnt/c/a", "right": "/mnt/d/a"});
+    let by_date = ComparedReply {
+        contents: false,
+        ..compared()
+    };
+    let json = called("compare_folders", args, Reply::Compared(by_date)).json();
+    assert!(json["missing"].to_string().contains("contents"), "{json}");
+}
+
+#[test]
+fn a_comparison_that_goes_on_says_how_to_follow_it() {
+    let running = ComparedReply {
+        running: true,
+        ..compared()
+    };
+    let args = json!({"left": "/mnt/c/a", "right": "/mnt/d/a", "contents": true});
+    let json = called("compare_folders", args, Reply::Compared(running)).json();
+    assert_eq!(
+        (&json["state"], &json["search"], &json["next_offset"]),
+        (&json!("running"), &json!(3), &json!(3))
+    );
+    let meaning = json["meaning"].as_str().unwrap();
+    assert!(meaning.contains("not all") && meaning.contains("search"));
+
+    let args = json!({"search": 3, "offset": 3, "limit": 10, "wait_s": 60});
+    let c = called("compare_folders", args, Reply::Compared(compared()));
+    let asked = Request::Lookup {
+        id: 3,
+        about: LookupKind::Compare,
+        offset: 3,
+        max: 10,
+        wait_s: 60,
+    };
+    assert_eq!(c.asked, Some(asked));
+    let c = called(
+        "compare_folders",
+        json!({"search": 3, "stop": true}),
+        Reply::Done,
+    );
+    let (id, about) = (3, LookupKind::Compare);
+    assert_eq!(c.asked, Some(Request::StopLookup { id, about }));
+    assert!(!c.error, "{}", c.text);
+}
+
+#[test]
+fn what_a_comparison_lacks_is_said() {
+    let part = ComparedReply {
+        items_total: 10_000,
+        counts: vec![(DiffKind::OnlyLeft, 12_000)],
+        online_only: 2,
+        links: 1,
+        too_deep: 3,
+        ..compared()
+    };
+    let args = json!({"left": "/mnt/c/a", "right": "/mnt/d/a", "contents": true});
+    let json = called("compare_folders", args, Reply::Compared(part)).json();
+    // (more to ask for, though it is over)
+    assert_eq!(
+        (&json["search"], &json["next_offset"]),
+        (&json!(3), &json!(3))
+    );
+    let missing = json["missing"].as_array().unwrap();
+    assert_eq!(missing.len(), 4, "{missing:?}");
+    let missing = json["missing"].to_string();
+    for word in ["3 folders", "10000", "12000", "2 files", "1 link"] {
+        assert!(missing.contains(word), "{word}: {missing}");
+    }
+}
+
+#[test]
+fn a_lookup_is_started_or_followed_not_both() {
+    let both = "compare_folders";
+    for (tool, args) in [
+        (both, json!({})),
+        (both, json!({"left": "/mnt/c/a"})),
+        (
+            both,
+            json!({"left": "/mnt/c/a", "right": "/mnt/d/a", "search": 1}),
+        ),
+        (
+            both,
+            json!({"left": "/mnt/c/a", "right": "/mnt/d/a", "stop": true}),
+        ),
+        (
+            both,
+            json!({"left": "/mnt/c/a", "right": "/mnt/d/a", "offset": 5}),
+        ),
+        ("find_duplicates", json!({})),
+        ("find_duplicates", json!({"path": "/mnt/c/a", "search": 1})),
+        ("find_duplicates", json!({"path": "/mnt/c/a", "stop": true})),
+    ] {
+        let c = called(tool, args.clone(), Reply::Done);
+        assert!(c.error && c.asked.is_none(), "{tool} {args}: {}", c.text);
+    }
+}
+
+fn duplicates() -> DuplicatesReply {
+    let copy = |path: &str, protected, links| DuplicateCopy {
+        path: path.into(),
+        modified_ms: 1_766_570_400_500,
+        links,
+        protected,
+    };
+    DuplicatesReply {
+        id: 4,
+        running: false,
+        files: 100,
+        read: (10, 10),
+        wasted: 5,
+        groups: vec![DuplicateGroup {
+            size: 5,
+            wasted: 5,
+            copies: vec![copy(r"C:\a\x.bin", false, 0), copy(r"C:\w\x.bin", true, 1)],
+            copies_total: 2,
+        }],
+        groups_total: 1,
+        groups_found: 1,
+        skipped: 0,
+        unreadable: 0,
+        online_only: 0,
+    }
+}
+
+#[test]
+fn duplicates_are_given_by_groups() {
+    let args = json!({"path": "/mnt/c/a"});
+    let c = called("find_duplicates", args, Reply::Duplicates(duplicates()));
+    let asked = Request::Duplicates {
+        path: r"C:\a".into(),
+        min: 1024 * 1024,
+        max: 50,
+        wait_s: 30,
+    };
+    assert_eq!(c.asked, Some(asked));
+    let json = c.json();
+    assert_eq!(json["state"], "done");
+    assert_eq!(json["bytes_to_free"], 5);
+    let modified = "2025-12-24T10:00:00Z";
+    assert_eq!(
+        json["groups"],
+        json!([{
+            "bytes_each": 5,
+            "bytes_to_free": 5,
+            "copies": [
+                {"path": "/mnt/c/a/x.bin", "modified": modified},
+                {"path": "/mnt/c/w/x.bin", "modified": modified, "leave": "It belongs to Windows or to a program.", "other_names": 1},
+            ],
+        }])
+    );
+    assert_eq!((json.get("search"), json.get("missing")), (None, None));
+}
+
+#[test]
+fn duplicates_say_where_they_are_and_what_they_miss() {
+    let walking = DuplicatesReply {
+        running: true,
+        groups: Vec::new(),
+        groups_total: 0,
+        read: (0, 0),
+        ..duplicates()
+    };
+    let args = || json!({"path": "/mnt/c/a", "min_size": 1});
+    let json = called(
+        "find_duplicates",
+        args(),
+        Reply::Duplicates(walking.clone()),
+    )
+    .json();
+    assert_eq!(
+        (&json["state"], &json["search"]),
+        (&json!("running"), &json!(4))
+    );
+    assert!(json["meaning"].as_str().unwrap().contains("100 files"));
+    assert_eq!(
+        (json.get("groups"), json.get("bytes_to_free")),
+        (None, None)
+    );
+    let reading = DuplicatesReply {
+        read: (25, 100),
+        ..walking
+    };
+    let json = called("find_duplicates", args(), Reply::Duplicates(reading)).json();
+    assert!(
+        json["meaning"]
+            .as_str()
+            .unwrap()
+            .contains("25 of 100 bytes")
+    );
+
+    let mut part = duplicates();
+    part.groups[0].copies_total = 30;
+    let part = DuplicatesReply {
+        groups_total: 60,
+        groups_found: 70,
+        skipped: 1,
+        unreadable: 2,
+        online_only: 3,
+        ..part
+    };
+    let json = called("find_duplicates", args(), Reply::Duplicates(part)).json();
+    assert_eq!(
+        (&json["search"], &json["next_offset"]),
+        (&json!(4), &json!(1))
+    );
+    assert_eq!(json["groups"][0]["copies_total"], 30);
+    let missing = json["missing"].to_string();
+    for word in ["60 of the 70", "1 file could", "2 folders", "3 files are"] {
+        assert!(missing.contains(word), "{word}: {missing}");
+    }
 }
