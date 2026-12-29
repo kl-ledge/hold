@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use super::{Core, Effects};
 use crate::remote::book::{self, BookError};
+use crate::remote::session;
 use crate::remote::{
     Connection, ConnectionId, ConnectionSettings, FieldError, FtpTls, RemoteKind, Secret,
     SecretSlot,
@@ -579,7 +580,8 @@ impl Core {
         self.book.remove_group(name);
     }
 
-    /// Keeps `secret` for connection `id` in the store; Windows' refusal gives the alert line.
+    /// Keeps `secret` for connection `id` in the store; Windows' refusal, or that of a connection
+    /// without a way to go, gives the alert line.
     fn remember_secret(
         &mut self,
         id: ConnectionId,
@@ -590,9 +592,15 @@ impl Core {
         let Some(c) = self.book.find(id) else {
             return;
         };
-        // (no way to go: nothing says whose secret it is, the server asks for it once there is)
-        let Some(server) = self.kept_for(c) else {
-            return;
+        // (no way to go: nothing says whose secret it is, so none is kept, and the line says why)
+        let server = match self.route_of(c) {
+            Ok(hop) => c.server_by(hop.as_ref()),
+            Err(refusal) => {
+                if let Some(alert) = session::refusal_alert(&refusal, c) {
+                    self.alert_line(&alert.text(), fx);
+                }
+                return;
+            }
         };
         let secrets = self.env.secrets.clone();
         if let Some(text) = book::remember(secrets.as_ref(), c, &server, slot, secret) {
