@@ -52,6 +52,7 @@ Hold garde `lastSeenVersion` dans `settings.json`. La décision est une fonction
 | Réglages d'un Hold plus récent, ou fichier qu'on ne peut pas lire | Rien : Hold n'y écrit pas, la page reviendrait à chaque démarrage | Inchangé |
 | Même version, ou retour à une version plus ancienne | Rien | Ne descend jamais |
 | **Hold lancé par un agent** (`--background`) | Rien, et rien n'est marqué vu | Inchangé (sauf première installation) |
+| Ce Hold caché, quand un agent lui demande de montrer un dossier ou un fichier | Ce que l'agent montre, sans la page par-dessus. Elle vient au prochain démarrage | Inchangé |
 | Ce Hold caché, quand la personne ouvre sa fenêtre | La page, comme à un démarrage ordinaire | Comme ci-dessus |
 | Hold quitté sans fermer la page, ou case décochée | Elle revient au démarrage suivant | Inchangé |
 
