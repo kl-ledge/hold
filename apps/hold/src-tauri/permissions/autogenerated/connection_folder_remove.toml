@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-connection-folder-remove"
+description = "Enables the connection_folder_remove command without any pre-configured scope."
+commands.allow = ["connection_folder_remove"]
+
+[[permission]]
+identifier = "deny-connection-folder-remove"
+description = "Denies the connection_folder_remove command without any pre-configured scope."
+commands.deny = ["connection_folder_remove"]

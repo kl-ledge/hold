@@ -45,15 +45,15 @@ Le compte, le mot de passe et l'adresse de chaque serveur sont donnés à celui 
 |---|---|---|---|
 | 1.1 | Alt F1 | La fenêtre des lecteurs a la rubrique CONNEXIONS, avec « Nouvelle connexion… » (N) et « Gérer les connexions… » (G) ; maquette `fenetre-lecteurs` | |
 | 1.2 | Ctrl , › Connexions sans aucune connexion | Le choix du type s'ouvre seul, carte 1 au focus, « Choisissez un type : 1, 2, 3 ou 4, ou un clic. » ; maquette `connexions-vide`, état A | |
-| 1.2b | Puis « Annuler » ou Échap | « Aucune connexion enregistrée. », « Aucune connexion », bouton « Nouvelle connexion » ; maquette `connexions-vide`, état B | |
-| 1.3 | « Nouvelle connexion » | Le choix du type : quatre cartes (seulement les types proposés par ce build), touches 1 à 4, Échap retire la ligne neuve sans demande | |
-| 1.4 | Une carte, puis Échap dans le formulaire après avoir rempli un champ | « Abandonner les champs remplis ? », « Rester » par défaut | |
+| 1.2b | Puis « Annuler » ou Échap | La liste vide : « Aucune connexion » et son explication, bouton « Nouvelle connexion » | |
+| 1.3 | « Nouvelle connexion » | Le choix du type : quatre cartes (seulement les types proposés par ce build), touches 1 à 4, Échap revient à la liste sans demande | |
+| 1.4 | Une carte, remplir un champ, puis Échap | « Abandonner la nouvelle connexion ? », « Rester » par défaut | |
 | 1.5 | Créer une connexion de chaque type proposé | Elle apparaît dans la liste et sous CONNEXIONS, avec son chiffre, son icône et son adresse en mono | |
 | 1.6 | Nom déjà pris, nom avec `/`, port 70000 | « Ce nom est déjà pris. », « Un nom de connexion ne peut pas contenir / : @ », « Le port est un nombre de 1 à 65535. » | |
 | 1.7 | « Tester » sur chaque type | « Connexion réussie en … s. » ou l'erreur en corail ; la fenêtre reste utilisable pendant « Test… » | |
-| 1.8 | Modifier un champ sans appliquer, puis choisir une autre ligne | « Les changements de … ne sont pas appliqués. », « Rester » par défaut | |
+| 1.8 | Modifier un champ sans appliquer, puis « ‹ Connexions » | « Les changements de … ne sont pas appliqués. », « Rester » par défaut | |
 | 1.9 | Appliquer un changement d'hôte sur une connexion ouverte | « Appliqué. La session ouverte garde les anciens réglages jusqu'à la déconnexion… » ; la fenêtre des lecteurs dit « connectée · anciens réglages » | |
-| 1.10 | Ranger : glisser une connexion dans un groupe, Alt ↑ / Alt ↓ | L'ordre et les groupes suivent dans la fenêtre des lecteurs | |
+| 1.10 | Ranger : glisser une connexion dans un dossier, Alt ↑ / Alt ↓ | L'ordre et les dossiers suivent dans la fenêtre des lecteurs | |
 | 1.11 | Supprimer une connexion avec 2 onglets ouverts dessus et une copie en cours | La confirmation le dit ; les onglets reviennent au local, la copie finit, les favoris restent grisés | |
 | 1.12 | Plus de neuf connexions | Les suivantes n'ont pas de chiffre, `/` puis des lettres y mène | |
 | 1.13 | Une adresse tapée (Ctrl L) sans connexion, puis ouverture réussie | La ligne d'alerte propose une fois « Garder … comme connexion » (pas pour SMB) ; la puce du volet et les phrases (« Sur …, ») nomment la connexion par son hôte, ou son bucket pour S3, jamais par un nom comme « t1 » | |

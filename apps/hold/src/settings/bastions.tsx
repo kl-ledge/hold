@@ -12,11 +12,22 @@ import {
 } from "react";
 import { intents } from "../lib/ipc";
 import { send } from "../lib/send";
-import type { BastionAnswer, BastionDelete, BastionTrialView, BastionView, FieldError, FormField, RemoteQuestion, RouteView } from "../lib/snapshot";
+import type {
+  BastionAnswer,
+  BastionDelete,
+  BastionTrialView,
+  BastionView,
+  ConnectionView,
+  FieldError,
+  FormField,
+  RemoteQuestion,
+  RouteView,
+} from "../lib/snapshot";
 import { RemoteQuestionDialog } from "../views/RemoteQuestionDialog";
 import { keepFocus, keepRun, modalKey, tabWithin } from "../views/modalKeys";
-import { alertText, BastionIcon, Chevron, FormRow, HostKeyRow, isHostKey, SignInRows, type HostKey, type SshAuth } from "./formParts";
-import { ByProgram, NO_BASTION, ROUTE_WAIT } from "./via";
+import { GoIcon, KindIcon, ListHead } from "./connectionList";
+import { alertText, BastionIcon, FormCard, FormRow, HostKeyRow, isHostKey, SignInRows, type HostKey, type SshAuth } from "./formParts";
+import { ByProgram, ROUTE_WAIT } from "./via";
 
 /** Under a bastion's address (mockup `bastions`). */
 const ADDRESS_HINT = "Utilisateur, hôte et port (22 par défaut). Un nom de ~/.ssh/config marche aussi.";
@@ -45,95 +56,106 @@ export interface BastionHandle {
   dirty: boolean;
   /** « Appliquer », then `then` once Rust took it. */
   submit: (then?: () => void) => void;
-  /** Lets go of its test: « Ajouter un bastion », over it, has its own. */
-  stopTest: () => void;
 }
 
+/** A bastion's sign-in, as its block says it. */
+const AUTH_NAMES: Record<SshAuth, string> = { agent: "Agent SSH", key: "Clé", password: "Mot de passe" };
+/** Over the bastions (spec « Les bastions »). */
+const WHAT_IS = "Un bastion est un serveur SSH par lequel Hold passe pour en atteindre d’autres.";
+
 /**
- * « Bastions » under the connections' list: its title, which folds it, « Ajouter… », and the bastions in their order.
- * ↑ ↓ go from a row to the next, Entrée opens the one that has the keyboard. Past four, they scroll here.
- * @param props - `bastions`; `folded`; `selected`, the one open at right; `locked`; `addRef`, set to « Ajouter… »; `onSelect`; `onAdd`; `onFold`, with
- * the state wanted.
- * @returns The section.
+ * The tab « Bastions »: « Ajouter un bastion » beside the section's title, then a block for each bastion, in their order:
+ * its name, address and sign-in, and a button for each connection that goes through it. ↑ ↓ go from a bastion to the next;
+ * a click or Entrée opens its page.
+ * @param props - `tabs` and `panel`, the section's tabs and the id of what they show; `bastions`; `connections`, all of
+ * them; `locked`; `addRef`, set to « Ajouter un bastion »; `onOpen`, a bastion's page; `onAdd`; `onConnection`, a
+ * connection's page, from the block of `bastion`.
+ * @returns The list, with the section's head.
  */
-export function BastionsSection({
+export function BastionList({
+  tabs,
+  panel,
   bastions,
-  folded,
-  selected,
+  connections,
   locked,
   addRef,
-  onSelect,
+  onOpen,
   onAdd,
-  onFold,
+  onConnection,
 }: {
+  tabs: ReactNode;
+  panel: string;
   bastions: readonly BastionView[];
-  folded: boolean;
-  selected: string | null;
+  connections: readonly ConnectionView[];
   locked: boolean;
-  addRef?: RefObject<HTMLButtonElement | null>;
-  onSelect: (id: string) => void;
+  addRef: RefObject<HTMLButtonElement | null>;
+  onOpen: (id: string) => void;
   onAdd: () => void;
-  onFold: (folded: boolean) => void;
+  onConnection: (id: string, bastion: string) => void;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
-  const titleId = useId();
-  // the keyboard follows once the row is chosen: after the answer to « pas appliqués », not under « Rester »
-  const focusAfter = useRef<string | null>(null);
-  useEffect(() => {
-    if (selected === null) return;
-    const row = listRef.current?.querySelector<HTMLElement>(`[data-id="${selected}"]`);
-    row?.scrollIntoView?.({ block: "nearest" });
-    if (focusAfter.current === selected) row?.focus();
-    focusAfter.current = null;
-  }, [selected, folded]);
+  // the bastion Tab goes to: the last one that had the keyboard
+  const [stop, setStop] = useState<string | null>(null);
+  const tabStop = (bastions.find((b) => b.id === stop) ?? bastions[0])?.id;
   const onRowKey = (e: KeyboardEvent, i: number) => {
-    const next = e.key === "Enter" ? bastions[i] : e.key === "ArrowDown" ? bastions[i + 1] : e.key === "ArrowUp" ? bastions[i - 1] : undefined;
     if (!["Enter", "ArrowDown", "ArrowUp"].includes(e.key) || e.altKey || e.ctrlKey) return;
     e.preventDefault();
-    if (!next) return;
-    focusAfter.current = next.id;
-    onSelect(next.id);
+    if (e.key === "Enter") {
+      onOpen(bastions[i]!.id);
+      return;
+    }
+    const next = bastions[i + (e.key === "ArrowDown" ? 1 : -1)];
+    if (next) listRef.current?.querySelector<HTMLElement>(`[data-id="${next.id}"]`)?.focus();
   };
   return (
-    <div className="hold-bast">
-      <div className="hold-conn-cap hold-bast-head" data-folded={folded || undefined}>
-        <button type="button" className="hold-bast-fold" aria-expanded={!folded} onClick={() => onFold(!folded)}>
-          <Chevron />
-          <span id={titleId}>Bastions</span>
-          {folded && <span className="hold-bast-count">{bastions.length}</span>}
-        </button>
-        <button ref={addRef} type="button" className="hold-bast-add" disabled={locked} onClick={onAdd}>
-          Ajouter…
-        </button>
-      </div>
-      {!folded && bastions.length === 0 && <span className="hold-conn-none">{NO_BASTION}</span>}
-      {!folded && bastions.length > 0 && (
-        <div ref={listRef} role="listbox" aria-labelledby={titleId} className="hold-bast-rows">
-          {bastions.map((b, i) => (
-            <div
-              key={b.id}
-              role="option"
-              aria-selected={b.id === selected}
-              data-id={b.id}
-              tabIndex={b.id === selected || (selected === null && i === 0) ? 0 : -1}
-              className="hold-conn-row"
-              onClick={() => onSelect(b.id)}
-              onKeyDown={(e) => onRowKey(e, i)}
-            >
-              {/* (no handle: their order is that of « Ajouter »; its place kept, the names under the connections') */}
-              <span aria-hidden="true" className="hold-conn-grip" />
-              <span className="hold-conn-icon">
-                <BastionIcon />
-              </span>
-              <span className="hold-conn-text">
-                <span className="hold-conn-name">{b.name}</span>
-                <span className="hold-conn-addr">{b.address}</span>
-              </span>
+    <>
+      <ListHead
+        tabs={tabs}
+        action={
+          <button ref={addRef} type="button" className="hold-conn-button hold-bast-add" data-primary disabled={locked} onClick={onAdd}>
+            Ajouter un bastion
+          </button>
+        }
+      />
+      <div ref={listRef} role="tabpanel" id={panel} aria-labelledby={`${panel}-bastions`} className="hold-bast">
+        <p className="hold-bast-what">{WHAT_IS}</p>
+        {bastions.map((b, i) => {
+          const leads = connections.filter((c) => b.usedBy.includes(c.id));
+          return (
+            <div key={b.id} role="group" aria-label={b.name} className="hold-conn-card-list hold-bast-block">
+              <button
+                type="button"
+                data-id={b.id}
+                tabIndex={b.id === tabStop ? 0 : -1}
+                className="hold-conn-row"
+                onFocus={() => setStop(b.id)}
+                onClick={() => onOpen(b.id)}
+                onKeyDown={(e) => onRowKey(e, i)}
+              >
+                <span className="hold-conn-icon">
+                  <BastionIcon />
+                </span>
+                <span className="hold-conn-text">
+                  <span className="hold-conn-name">{b.name}</span>
+                  <span className="hold-conn-addr">{b.address}</span>
+                </span>
+                <span className="hold-bast-auth">{AUTH_NAMES[b.auth]}</span>
+                <GoIcon />
+              </button>
+              <div className="hold-bast-leads">
+                <span>{leads.length > 0 ? "Mène à" : "Aucune connexion ne passe par lui."}</span>
+                {/* (the address tells two of the same name apart) */}
+                {leads.map((c) => (
+                  <button key={c.id} type="button" title={c.address} onClick={() => onConnection(c.id, b.id)}>
+                    {c.name}
+                  </button>
+                ))}
+              </div>
             </div>
-          ))}
-        </div>
-      )}
-    </div>
+          );
+        })}
+      </div>
+    </>
   );
 }
 
@@ -215,11 +237,6 @@ function useBastion(id: string | null, trial: BastionTrialView | null) {
     },
     /** « Annuler » in the test's question. */
     giveUp,
-    /** Another form is about to test: a test that ended goes without a word. */
-    stopTest: () => {
-      if (own?.trial.line) letGo();
-      else if (asked) giveUp();
-    },
   };
 }
 
@@ -266,11 +283,11 @@ function useRefusedFocus(box: RefObject<HTMLElement | null>, refused: number): v
 }
 
 /**
- * A bastion's fields: a new one's with « Nom » among them, in « Ajouter un bastion »; a saved one's under its title, with
- * « Supprimer… », the host's key and « Utilisé par ».
+ * A bastion's fields: a new one's in « Ajouter un bastion »; a saved one's under its name, with « Supprimer… », in the
+ * cards « Serveur » and « Identification » with the host's key, then the connections that go through it.
  * @param props - `draft`; `isNew`; `password`, typed; `kept`, Windows keeps one for this bastion; `locked`; `refusals`;
- * `onSet`; `onPassword`; `saved`, for a saved one: `hostKey` (`null`: not checked), `usedBy`, its connections, `onOpen`
- * one of them, `onRemove`.
+ * `onSet`; `onPassword`; `saved`, for a saved one: `name`, as saved, `hostKey` (`null`: not checked), `usedBy`, its
+ * connections, `onOpen` one of them, `onRemove`.
  * @returns The fields.
  */
 export function BastionForm({
@@ -292,94 +309,102 @@ export function BastionForm({
   refusals: readonly FieldError[];
   onSet: (patch: Partial<BastionDraft>) => void;
   onPassword: (password: string) => void;
-  saved?: { hostKey: HostKey | null; usedBy: readonly { id: string; name: string }[]; onOpen: (id: string) => void; onRemove: () => void };
+  saved?: {
+    name: string;
+    hostKey: HostKey | null;
+    usedBy: readonly ConnectionView[];
+    onOpen: (id: string) => void;
+    onRemove: () => void;
+  };
 }) {
   const refusal = (field: FormField) => refusals.find((r) => r.field === field)?.text;
   const name = refusal("name");
   const reached = useReached(draft);
   const address = refusal("address") ?? reached?.line;
   const id = useId();
-  const nameHint = { "aria-invalid": name ? true : undefined, "aria-describedby": name ? `${id}n` : undefined };
+  const nameRow = (
+    <FormRow label="Nom" hint={name} hintId={`${id}n`} refused>
+      <input
+        className="hold-set-input hold-conn-input"
+        aria-label="Nom"
+        aria-invalid={name ? true : undefined}
+        aria-describedby={name ? `${id}n` : undefined}
+        value={draft.name}
+        disabled={locked}
+        onChange={(e) => onSet({ name: e.target.value })}
+      />
+    </FormRow>
+  );
+  const addressRow = (
+    <FormRow
+      label="Adresse"
+      hint={address ?? (reached?.program ? <ByProgram program={reached.program} /> : ADDRESS_HINT)}
+      hintId={`${id}a`}
+      refused={Boolean(address)}
+    >
+      <input
+        className="hold-set-input hold-conn-input"
+        data-mono
+        aria-label="Adresse"
+        aria-invalid={address ? true : undefined}
+        aria-describedby={`${id}a`}
+        placeholder={isNew ? ADDRESS_EXAMPLE : undefined}
+        value={draft.address}
+        disabled={locked}
+        onChange={(e) => onSet({ address: e.target.value })}
+      />
+    </FormRow>
+  );
+  const signIn = (
+    <SignInRows
+      auth={draft.auth}
+      keyPath={draft.key}
+      remember={draft.remember}
+      keepsPassphrase
+      password={password}
+      kept={kept}
+      locked={locked}
+      onSet={onSet}
+      onPassword={onPassword}
+    />
+  );
+  if (!saved)
+    return (
+      <div className="hold-conn-grid">
+        {nameRow}
+        {addressRow}
+        {signIn}
+      </div>
+    );
   return (
     <>
-      {!isNew && (
-        <div className="hold-conn-head">
-          <input
-            className="hold-conn-title"
-            aria-label="Nom"
-            {...nameHint}
-            value={draft.name}
-            disabled={locked}
-            onChange={(e) => onSet({ name: e.target.value })}
-          />
-          <button type="button" className="hold-conn-button" data-quiet disabled={locked} onClick={saved?.onRemove}>
-            Supprimer…
-          </button>
-        </div>
-      )}
-      {!isNew && name && (
-        <span id={`${id}n`} className="hold-conn-refusal">
-          {name}
-        </span>
-      )}
-      <div className="hold-conn-grid">
-        {isNew && (
-          <FormRow label="Nom" hint={name} hintId={`${id}n`} refused>
-            <input
-              className="hold-set-input hold-conn-input"
-              aria-label="Nom"
-              {...nameHint}
-              value={draft.name}
-              onChange={(e) => onSet({ name: e.target.value })}
-            />
-          </FormRow>
-        )}
-        <FormRow
-          label="Adresse"
-          hint={address ?? (reached?.program ? <ByProgram program={reached.program} /> : ADDRESS_HINT)}
-          hintId={`${id}a`}
-          refused={Boolean(address)}
-        >
-          <input
-            className="hold-set-input hold-conn-input"
-            data-mono
-            aria-label="Adresse"
-            aria-invalid={address ? true : undefined}
-            aria-describedby={`${id}a`}
-            placeholder={isNew ? ADDRESS_EXAMPLE : undefined}
-            value={draft.address}
-            disabled={locked}
-            onChange={(e) => onSet({ address: e.target.value })}
-          />
-        </FormRow>
-        <SignInRows
-          auth={draft.auth}
-          keyPath={draft.key}
-          remember={draft.remember}
-          keepsPassphrase
-          password={password}
-          kept={kept}
-          locked={locked}
-          onSet={onSet}
-          onPassword={onPassword}
-        />
-        {saved && (
-          <>
-            <HostKeyRow hostKey={saved.hostKey} />
-            <FormRow label="Utilisé par">
-              <span className="hold-bast-used">
-                {saved.usedBy.length === 0
-                  ? "Aucune connexion"
-                  : saved.usedBy.map((c) => (
-                      <button key={c.id} type="button" onClick={() => saved.onOpen(c.id)}>
-                        {c.name}
-                      </button>
-                    ))}
-              </span>
-            </FormRow>
-          </>
-        )}
+      <div className="hold-conn-head">
+        <h1 className="hold-conn-title">{draft.name || saved.name}</h1>
+        <button type="button" className="hold-conn-button" data-quiet disabled={locked} onClick={saved.onRemove}>
+          Supprimer…
+        </button>
       </div>
+      <FormCard title="Serveur">
+        {nameRow}
+        {addressRow}
+      </FormCard>
+      <FormCard title="Identification">
+        {signIn}
+        <HostKeyRow hostKey={saved.hostKey} />
+      </FormCard>
+      <FormCard title="Connexions qui passent par lui">
+        {saved.usedBy.length === 0 && <p className="hold-bast-free">Aucune pour l’instant.</p>}
+        {saved.usedBy.map((c) => (
+          <button key={c.id} type="button" className="hold-conn-row" onClick={() => saved.onOpen(c.id)}>
+            <KindIcon kind={c.kind} />
+            <span className="hold-conn-text">
+              <span className="hold-conn-name">{c.name}</span>
+              <span className="hold-conn-addr">{c.address}</span>
+            </span>
+            <GoIcon />
+          </button>
+        ))}
+      </FormCard>
     </>
   );
 }
@@ -457,7 +482,7 @@ function useFocusBack(): void {
 }
 
 /**
- * « Ajouter un bastion » (mockup, scene `ajouter`), over the form it was asked from, which does not change. Its refusals
+ * « Ajouter un bastion » (mockup, scene `ajouter`), over the list it was asked from. Its refusals
  * are under its fields; the questions of its test come over it.
  * @param props - `trial`, the snapshot's test; `onAdded`, with the new bastion; `onClose`, « Annuler » or Échap.
  * @returns The window.
@@ -569,28 +594,33 @@ function read(form: Record<string, unknown>): { draft: BastionDraft; keeps: bool
 }
 
 /**
- * A saved bastion at right (mockup, scene `gerer`): its fields, « Tester », « Annuler », « Appliquer », and « Supprimer… ».
- * @param props - `id`; `name`, as saved; `usedBy`, its connections; `trial`, the snapshot's test; `locked`; `handle`, set
- * to what Connexions asks before leaving; `onOpen`, a connection of « Utilisé par »; `onGone`, once it is deleted.
+ * A saved bastion's page (mockup, scene `gerer`): its fields, « Tester », « Annuler », « Appliquer », and « Supprimer… ».
+ * @param props - `id`; `name`, as saved; `top`, the way back, over its fields; `usedBy`, its connections; `trial`, the
+ * snapshot's test; `locked`; `handle`, set to what Connexions asks before leaving; `onOpen`, a connection that goes
+ * through it; `onCancel`, « Annuler »: what is typed is dropped; `onGone`, once it is deleted.
  * @returns The fields and their bar.
  */
 export function BastionPane({
   id,
   name,
+  top,
   usedBy,
   trial,
   locked,
   handle,
   onOpen,
+  onCancel,
   onGone,
 }: {
   id: string;
   name: string;
-  usedBy: readonly { id: string; name: string }[];
+  top: ReactNode;
+  usedBy: readonly ConnectionView[];
   trial: BastionTrialView | null;
   locked: boolean;
   handle: MutableRefObject<BastionHandle | null>;
   onOpen: (id: string) => void;
+  onCancel: () => void;
   onGone: () => void;
 }) {
   const form = useBastion(id, trial);
@@ -631,6 +661,10 @@ export function BastionPane({
   useEffect(() => load(), [load, ended]);
 
   const dirty = draft !== null && saved !== null && (form.password !== "" || JSON.stringify(draft) !== JSON.stringify(saved.draft));
+  // the fields as they are when an answer comes, not as they were sent
+  const typed = useRef({ draft, password: form.password });
+  typed.current = { draft, password: form.password };
+
   const answered = (answer: BastionAnswer | null, password: string, then?: () => void) => {
     // (left meanwhile: what comes next was already chosen)
     if (!answer || !live.current) return;
@@ -643,7 +677,9 @@ export function BastionPane({
       form.setLine(answer.line);
       load(draft);
     }
-    then?.();
+    // (changed since it was sent: the way out would drop it without a question; the page stays)
+    const now = typed.current;
+    if (JSON.stringify(now.draft) === JSON.stringify(draft) && now.password === password) then?.();
   };
   const submit = (then?: () => void) => {
     if (!draft || locked || busy.current) return;
@@ -656,16 +692,9 @@ export function BastionPane({
         busy.current = false;
       });
   };
-  handle.current = { dirty, submit, stopTest: form.stopTest };
+  handle.current = { dirty, submit };
 
-  if (!draft || !saved) return null;
-  const cancel = () => {
-    setDraft(saved.draft);
-    form.setPassword("");
-    form.clearRefusals();
-    form.setLine(null);
-    form.letGo();
-  };
+  if (!draft || !saved) return <div className="hold-conn-scroll">{top}</div>;
   const remove = () =>
     void intents
       .bastionDeleteQuestion(id)
@@ -676,6 +705,7 @@ export function BastionPane({
   return (
     <>
       <div ref={fieldsRef} className="hold-conn-scroll">
+        {top}
         <BastionForm
           draft={draft}
           isNew={false}
@@ -685,11 +715,11 @@ export function BastionPane({
           refusals={form.refusals}
           onSet={form.set}
           onPassword={form.type}
-          saved={{ hostKey: same ? saved.hostKey : null, usedBy, onOpen, onRemove: remove }}
+          saved={{ name, hostKey: same ? saved.hostKey : null, usedBy, onOpen, onRemove: remove }}
         />
       </div>
       <BastionBar form={form} rest={NOT_TESTED} locked={locked} testRef={testRef}>
-        <button type="button" className="hold-conn-button" onClick={cancel}>
+        <button type="button" className="hold-conn-button" onClick={onCancel}>
           Annuler
         </button>
         <button type="button" className="hold-conn-button" data-primary disabled={locked || !dirty} onClick={() => submit()}>

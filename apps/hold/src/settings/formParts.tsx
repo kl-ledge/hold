@@ -1,6 +1,6 @@
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { open as openFile } from "@tauri-apps/plugin-dialog";
-import type { Alert } from "../lib/snapshot";
+import type { Alert, SshAuth } from "../lib/snapshot";
 import { Check, Segmented } from "./controls";
 
 /** « Mot de passe » while Windows keeps one for the account (mockup `Reglages.dc.html`, scene smb; design-ux m-l). */
@@ -16,8 +16,7 @@ export interface HostKey {
   help: string;
 }
 
-/** How SSH signs in, to a server or to a bastion. */
-export type SshAuth = "agent" | "key" | "password";
+export type { SshAuth };
 
 /**
  * An alert line as text.
@@ -48,7 +47,8 @@ export function Mono({ children }: { children: ReactNode }) {
 }
 
 /**
- * A line of the form: its label at left (128 px), its control, the hint under it (in coral for a refusal).
+ * A line of the form: its label at left, its control, the hint under it (in coral for a refusal). In a `FormCard` it is a
+ * row of the card; in a `hold-conn-grid`, two cells of the grid.
  * @param props - `label`; `hint`; `refused`; `labelId` and `hintId`, for a control named or described by them; `children`.
  * @returns The line.
  */
@@ -68,7 +68,7 @@ export function FormRow({
   children: ReactNode;
 }) {
   return (
-    <>
+    <div className="hold-conn-line">
       <span id={labelId} className="hold-conn-label">
         {label}
       </span>
@@ -80,7 +80,22 @@ export function FormRow({
           </span>
         )}
       </div>
-    </>
+    </div>
+  );
+}
+
+/**
+ * A card of a connection's page: its title, then its lines.
+ * @param props - `title`; `children`, `FormRow`s.
+ * @returns The card.
+ */
+export function FormCard({ title, children }: { title: string; children: ReactNode }) {
+  const id = useId();
+  return (
+    <section className="hold-form-card" aria-labelledby={id}>
+      <h2 id={id}>{title}</h2>
+      <div className="hold-form-box">{children}</div>
+    </section>
   );
 }
 

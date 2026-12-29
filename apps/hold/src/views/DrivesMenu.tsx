@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from "react";
+import { shownPath } from "../lib/folders";
 import { intents } from "../lib/ipc";
 import { digitOf } from "../lib/keyboard";
 import { kindWords, liveWords, remotePlace, shownConnections } from "../lib/remote";
@@ -228,7 +229,7 @@ export function DrivesMenu({
     } else if (event.key !== "Tab") return;
     event.preventDefault();
   };
-  // the connections, each group under its title (decision 38: those without a group first, without a title)
+  // the connections, each folder's under its path (decision 38: those without a folder first, without a title)
   let group: string | null = null;
   const wide = shown.length > 0 || manage;
   // a drive's letter wins over N and G (design-ux, PR 5): the line then promises no key
@@ -312,7 +313,7 @@ export function DrivesMenu({
               </div>
               {shown.map((c, n) => {
                 const mine = c.id === here;
-                const title = c.group !== group && c.group !== null ? c.group : null;
+                const title = c.group !== group && c.group !== null ? shownPath(c.group) : null;
                 group = c.group;
                 const found = hit?.id === c.id && typed ? typed.length : 0;
                 return (
