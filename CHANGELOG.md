@@ -19,6 +19,8 @@ Tried: the tests on Linux, a real OpenSSH in a container among them. Not tried o
 - SFTP only: FTP, S3 and SMB connect without the bastion
 - one bastion, not a chain of them; a `ProxyJump` under `Match` or in an `Include` is not read
 - a bastion that asks for a one-time code is not taken
+- a host already behind a `ProxyJump` is asked for its kept password once more: a kept password now belongs to the way it was typed for
+- a host behind a chain of jumps, or behind a `Host *` jump that also matches the bastion itself, is now refused; it was tried directly
 
 ## 0.11.2 - 2026-12-29
 
