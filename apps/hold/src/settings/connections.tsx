@@ -75,6 +75,12 @@ export type Page =
 /** The button that adds, in either list: it has the keyboard when no row has. */
 const ADD = ".hold-conn-new:not(:disabled), .hold-bast-add:not(:disabled)";
 
+/** What has the keyboard in a list: the row of `what`, « Nouvelle connexion » (`add`) or the tab; `on`, once it has it. */
+interface Landing {
+  what: string;
+  on: HTMLElement | null;
+}
+
 /** A question over the window before leaving a form. */
 interface Ask {
   title: string;
@@ -123,6 +129,8 @@ export function ConnectionsSection({
   // which page this is: an answer asked for on another one comes too late
   const visit = useRef(0);
   const [draft, setDraft] = useState<Draft | null>(null);
+  // the draft « Créer » sent, when it changed before the answer: what was typed since goes over the saved form
+  const carried = useRef<Draft | null>(null);
   const [base, setBase] = useState<string>("");
   const [password, setPassword] = useState("");
   // each « show » is a new page: a saved connection's form is read again, even the one already open (F4 on it, review-qa2 M1)
@@ -197,7 +205,9 @@ export function ConnectionsSection({
       .then((form) => {
         if (!live) return;
         const shown = form ? fromRust(form) : null;
-        setDraft(shown);
+        const was = carried.current;
+        carried.current = null;
+        setDraft((now) => (shown && now && was ? { ...shown, ...changedSince(was, now) } : shown));
         setBase(shown ? shape(shown) : "null");
       })
       .catch((error: unknown) => console.error("connection_form failed", error));
@@ -215,15 +225,16 @@ export function ConnectionsSection({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once it is gone only
   }, [removed]);
 
-  // where the keyboard goes in the list shown next (a selector); where each list was scrolled
-  const land = useRef<string | null>(null);
+  // what has the keyboard in the list shown; where each list was scrolled
+  const land = useRef<Landing | null>(null);
   const tops = useRef<Record<ConnectionsTab, number>>({ connections: 0, bastions: 0 });
 
-  /** Clears the page's state, then shows `next`; `at`, what has the keyboard in a list. */
-  const show = (next: Page, at: string | null = null) => {
+  /** Clears the page's state, then shows `next`; `what` has the keyboard in a list: a row's id, `add` or `tab`. */
+  const show = (next: Page, what = "add") => {
     if (page.at === "list" && listRef.current) tops.current[page.tab] = listRef.current.scrollTop;
     visit.current += 1;
-    land.current = at;
+    land.current = { what, on: null };
+    carried.current = null;
     setPage(next);
     setAdding(null);
     setAsk(null);
@@ -238,30 +249,43 @@ export function ConnectionsSection({
     send("connection_test_clear", intents.connectionTestClear());
   };
 
-  /** The list a page came from, the keyboard on its row, the row's folder unfolded; `tab` for another list. */
-  const toList = (tab: ConnectionsTab = page.at === "bastion" ? "bastions" : "connections") => {
-    const folder = saved?.group ?? null;
-    if (folder !== null && folded.has(folder)) toggleFolder(folder);
-    show({ at: "list", tab }, openId === null ? null : `[data-id="${openId}"]`);
-  };
+  /** The list a page came from, the keyboard on its row; `tab` for another list. */
+  const toList = (tab: ConnectionsTab = page.at === "bastion" ? "bastions" : "connections") => show({ at: "list", tab }, openId ?? "add");
 
   /** The list of a connection or a bastion that is gone: its row, if it is still drawn, goes too. */
   const toGone = () => show({ at: "list", tab: page.at === "bastion" ? "bastions" : "connections" });
 
-  // the page or the list just shown takes the keyboard; not the list the section opens on, the keyboard is on its name
+  // the page just shown takes the keyboard (at the type's step from the start: 1 to 4 choose a card)
   useLayoutEffect(() => {
-    // (at the type's step always: 1 to 4 choose a card)
-    if (page.at === "type") {
-      cardsRef.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
+    if (page.at === "type") cardsRef.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
+    else if (page.at !== "list" && !pageRef.current?.contains(document.activeElement)) {
+      // (created while « Nom » was typed: it is the title now)
+      const name = carried.current && pageRef.current?.querySelector<HTMLElement>(".hold-conn-title");
+      (name || pageRef.current)?.focus();
+    }
+  }, [page]);
+
+  // so does the list, on the row left: read from the snapshot as it is now, the connection may have changed folder or name.
+  // Not the list the section opens on: the keyboard is on the section's name
+  useLayoutEffect(() => {
+    const to = land.current;
+    if (page.at !== "list" || !to) return;
+    // (once there, only a row that a later snapshot took away is looked for again: it may come after Rust's answer)
+    if (to.on && (to.on.isConnected || document.activeElement !== document.body)) return;
+    if (!to.on && listRef.current) listRef.current.scrollTop = tops.current[page.tab];
+    const find = (selector: string) => rootRef.current?.querySelector<HTMLElement>(selector) ?? null;
+    const left = page.tab === "connections" ? connections.list.find((c) => c.id === to.what) : undefined;
+    const typed = filter.trim() !== "";
+    // (a folder's fold hides its own block only; under the filter nothing is folded)
+    if (left?.group && !typed && folded.has(left.group)) {
+      toggleFolder(left.group);
       return;
     }
-    if (visit.current === 0) return;
-    if (page.at === "list") {
-      if (listRef.current) listRef.current.scrollTop = tops.current[page.tab];
-      const row = land.current === null ? null : rootRef.current?.querySelector<HTMLElement>(land.current);
-      (row ?? rootRef.current?.querySelector<HTMLElement>(ADD))?.focus();
-    } else if (!pageRef.current?.contains(document.activeElement)) pageRef.current?.focus();
-  }, [page]);
+    const tab = find('[role="tab"][aria-selected="true"]');
+    to.on =
+      to.what === "tab" ? tab : (find(`[data-id="${to.what}"]`) ?? (left && typed ? find(".hold-conn-filter input") : null) ?? find(ADD) ?? tab);
+    to.on?.focus();
+  }, [page, connections, folded, filter]);
 
   /** Runs `then` once the form is left: asks first when it holds changes (spec, « Formulaire modifié et non appliqué »). */
   const leave = (then: () => void): boolean => {
@@ -379,6 +403,10 @@ export function ConnectionsSection({
     return password || null;
   };
 
+  // the form as it is when an answer comes, not as it was sent
+  const typed = useRef({ draft, password });
+  typed.current = { draft, password };
+
   const answered = (answer: FormAnswer | null, then?: () => void) => {
     if (!answer) return;
     if (answer.gone) {
@@ -392,12 +420,22 @@ export function ConnectionsSection({
     if (answer.id) {
       // created: its form, « Ouvrir dans le volet » active again (design-ux, 6)
       setFresh(answer.id);
-      reach(answer.id);
+      const now = typed.current;
+      if (draft && (now.draft !== draft || now.password !== password)) {
+        // (typed meanwhile: the same page goes on, now the new connection's, with the keyboard)
+        visit.current += 1;
+        carried.current = draft;
+        setFilter("");
+        setAsk(null);
+        setBase(shape(draft));
+        setPassword((p) => (p === password ? "" : p));
+        setPage({ at: "connection", id: answer.id });
+      } else reach(answer.id);
       // « Créé. », and what Windows keeps (decision of the owner, e91df7b6, B), when Rust says it
       setLine(answerLine(answer));
     } else if (draft) {
       setBase(shape(draft));
-      setPassword("");
+      setPassword((now) => (now === password ? "" : now)); // (the one sent, not one typed since)
       if (forgetServer) {
         setForgetServer(false);
         setKept(null);
@@ -489,7 +527,7 @@ export function ConnectionsSection({
       tab={tab}
       counts={{ connections: connections.list.length, bastions: connections.bastions.length }}
       panel={panel}
-      onTab={(next) => show({ at: "list", tab: next }, '[role="tab"][aria-selected="true"]')}
+      onTab={(next) => show({ at: "list", tab: next }, "tab")}
     />
   );
   const backTo = (text: string) => (
@@ -514,8 +552,14 @@ export function ConnectionsSection({
               locked={locked}
               tabs={tabs("connections")}
               panel={panel}
-              onFilter={setFilter}
-              onFold={toggleFolder}
+              onFilter={(text) => {
+                land.current = null;
+                setFilter(text);
+              }}
+              onFold={(path) => {
+                land.current = null;
+                toggleFolder(path);
+              }}
               onOpen={openConnection}
               onNew={startNew}
             />
@@ -723,6 +767,16 @@ function shape(d: Draft): string {
   const s = { ...sent(d) };
   if (s.group === null) delete s.group;
   return JSON.stringify(s);
+}
+
+/**
+ * What was typed in a form since a draft of it.
+ * @param was - The draft.
+ * @param now - The form now.
+ * @returns The fields that changed.
+ */
+function changedSince(was: Draft, now: Draft): Draft {
+  return Object.fromEntries([...new Set([...Object.keys(was), ...Object.keys(now)])].filter((k) => was[k] !== now[k]).map((k) => [k, now[k]]));
 }
 
 /**

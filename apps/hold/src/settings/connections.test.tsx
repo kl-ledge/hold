@@ -146,7 +146,10 @@ beforeEach(() => {
   answer.next = { id: null, line: "Appliqué.", refusals: [], gone: false };
   duplicated.id = null;
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 test("the name proposed from the share (design-ux 5)", () => {
   expect(smbName("\\\\nas\\photos")).toBe("photos (nas)");
@@ -237,6 +240,127 @@ test("« ‹ Connexions » comes back to the same filter, the same folds, the ke
   await back();
   expect(filterField().value).toBe("depot");
   expect(document.activeElement).toBe(row("depot"));
+});
+
+test("back from a page opened under the filter, the folder folded before stays folded", async () => {
+  await shown({ view: listed([["c2", "api", "Prod"]], ["Prod"]) });
+  fireEvent.click(screen.getByText("Prod"));
+  for (const leave of ["Connexions", "Annuler"]) {
+    fireEvent.change(filterField(), { target: { value: "prod" } });
+    await open("api");
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: leave })));
+    expect(document.activeElement).toBe(row("api"));
+    fireEvent.change(filterField(), { target: { value: "" } });
+    expect(rows()).toEqual([]);
+  }
+});
+
+/** `api`'s page, changed and left by « Appliquer » in the question; `before` acts on the list; `after`, the
+ * snapshot then, comes before the answer or `late`. */
+async function appliedAndLeft(view: ConnectionsView, before: () => void, after: ConnectionsView, late: boolean) {
+  forms.a = { ...forms.c2, id: "a", name: "api", group: "Perso" };
+  const { again } = await shown({ view });
+  before();
+  await open("api");
+  fireEvent.change(nameField()!, { target: { value: "neuf" } });
+  await back();
+  let answered: (a: FormAnswer) => void = () => {};
+  answer.next = new Promise<FormAnswer>((r) => (answered = r)) as never;
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Appliquer" }));
+  if (!late) await again({ view: after });
+  await act(async () => answered({ id: null, line: "Appliqué.", refusals: [], gone: false }));
+  if (late) await again({ view: after });
+  delete forms.a;
+  return again;
+}
+
+test.each([false, true])(
+  "applied in the question, now in a folded folder: that one unfolds, no other (snapshot after the answer: %s)",
+  async (late) => {
+    const others: Parameters<typeof listed>[0] = [
+      ["t", "outil", "Travail"],
+      ["p", "vps", "Travail/Prod"],
+    ];
+    const groups = ["Travail", "Travail/Prod", "Perso"];
+    const after = listed([...others, ["a", "neuf", "Travail/Prod"]], groups);
+    const again = await appliedAndLeft(
+      listed([...others, ["a", "api", "Perso"]], groups),
+      () => {
+        fireEvent.click(screen.getByRole("button", { name: "Travail" }));
+        fireEvent.click(screen.getByRole("button", { name: "Travail / Prod" }));
+      },
+      after,
+      late,
+    );
+    expect(document.activeElement).toBe(row("neuf"));
+    // (a folder's fold hides its own block only: « Travail », above, hides nothing of it and stays folded)
+    expect(rows()).toEqual(["vps", "neuf"]);
+    // folded again by hand, it stays so
+    fireEvent.click(screen.getByRole("button", { name: "Travail / Prod" }));
+    await again({ view: { ...after } });
+    expect(rows()).toEqual([]);
+  },
+);
+
+test.each([false, true])("applied in the question, the filter finds it no more: the filter stays, with the keyboard (late: %s)", async (late) => {
+  const after = listed([["a", "neuf", "Perso"]], ["Perso"]);
+  await appliedAndLeft(listed([["a", "api", "Perso"]], ["Perso"]), () => fireEvent.change(filterField(), { target: { value: "api" } }), after, late);
+  expect(filterField().value).toBe("api");
+  expect(rows()).toEqual([]);
+  expect(document.activeElement).toBe(filterField());
+});
+
+test("settings.json does not read: « Annuler » on the type's step gives the keyboard to the tab", async () => {
+  const { again } = await shown();
+  fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
+  await again({ locked: true });
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Annuler" })));
+  expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Connexions · 2" }));
+});
+
+test("what is typed while « Appliquer » is not answered stays, the password too", async () => {
+  await shown();
+  await open("photos (nas)");
+  const password = () => screen.getByLabelText<HTMLInputElement>("Mot de passe");
+  fireEvent.change(password(), { target: { value: "un" } });
+  let answered: (a: FormAnswer) => void = () => {};
+  answer.next = new Promise<FormAnswer>((r) => (answered = r)) as never;
+  fireEvent.click(screen.getByRole("button", { name: "Appliquer" }));
+  fireEvent.change(password(), { target: { value: "deux" } });
+  fireEvent.change(nameField()!, { target: { value: "vacances" } });
+  await act(async () => answered({ id: null, line: "Appliqué.", refusals: [], gone: false }));
+  expect(password().value).toBe("deux");
+  expect(nameField()!.value).toBe("vacances");
+  expect(screen.getByRole("button", { name: "Appliquer" })).toHaveProperty("disabled", false);
+});
+
+test("what is typed while « Créer » is not answered stays, to apply to the new connection", async () => {
+  const { again } = await shown();
+  fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
+  fireEvent.click(screen.getByRole("radio"));
+  fireEvent.click(screen.getByRole("radio", { name: "Un autre compte" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Adresse" }), { target: { value: "\\\\nas\\films" } });
+  const password = () => screen.getByLabelText<HTMLInputElement>("Mot de passe");
+  fireEvent.change(password(), { target: { value: "un" } });
+  let answered: (a: FormAnswer) => void = () => {};
+  const { intents } = await import("../lib/ipc");
+  vi.spyOn(intents, "connectionCreate").mockReturnValue(new Promise<FormAnswer>((r) => (answered = r)));
+  fireEvent.click(screen.getByRole("button", { name: "Créer" }));
+  act(() => nameField()!.focus());
+  fireEvent.change(nameField()!, { target: { value: "cinéma" } });
+  fireEvent.change(password(), { target: { value: "deux" } });
+  forms.c9 = { ...forms.c1, id: "c9", name: "films (nas)", group: null, share: "\\\\nas\\films", user: "NAS\\rust" };
+  await act(async () => answered({ id: "c9", line: "Créé.", refusals: [], gone: false }));
+  await again({ view: listed([["c9", "films (nas)", null]], []) });
+  expect(nameField()!.value).toBe("cinéma");
+  expect(password().value).toBe("deux");
+  // (the rest is as Rust saved it, and the keyboard is still in « Nom », now the title)
+  expect(screen.getByRole("textbox", { name: "Utilisateur" })).toHaveProperty("value", "NAS\\rust");
+  expect(document.activeElement).toBe(nameField());
+  expect(screen.getByRole("status").textContent).toBe("Créé.");
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Appliquer" })));
+  expect(calls.find((c) => c[0] === "apply")).toMatchObject(["apply", "c9", { name: "cinéma" }, "deux", false]);
+  delete forms.c9;
 });
 
 test("the list comes back scrolled where it was", async () => {

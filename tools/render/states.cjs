@@ -2074,10 +2074,6 @@ LOT6["reglages-bastions-introuvable"] = (s) => {
   s.connections.list[2] = { ...s.connections.list[2], name: "srv-perdu", via: "Bastion introuvable" };
   s.connectionForms.c3 = { ...s.connectionForms.c1, id: "c3", name: "srv-perdu", host: "srv-perdu.exemple.lan", bastion: "b9" };
 };
-LOT6["reglages-bastions-replies"] = (s) => {
-  LOT6["reglages-bastions"](s);
-  s.connections.bastionsFolded = true;
-};
 LOT6["reglages-bastions-vide"] = (s) => {
   LOT6["reglages-bastions"](s);
   s.connections.bastions = [];
@@ -2181,7 +2177,6 @@ const bastionScenes = () => {
       },
     },
     gerer: { act: { steps: [tab, b1] } },
-    replie: { ops: "reglages-bastions-replies", act: { steps: [tab] } },
     supprimer: { act: { steps: [tab, b1, [".hold-conn-head >> text=Supprimer…"]] } },
     "supprimer-libre": {
       ops: "reglages-bastions-libre",
